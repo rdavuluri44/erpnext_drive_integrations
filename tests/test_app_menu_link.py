@@ -35,7 +35,7 @@ class AppMenuLinkTests(unittest.TestCase):
         self.assertIn("'uf-hide-home'", HEADER)
 
     def test_browsers_get_the_new_script_version(self):
-        self.assertIn("module-header-20261115.js?v=5", HOOKS)
+        self.assertIn("module-header-20261115.js?v=6", HOOKS)
 
 
 if __name__ == '__main__':

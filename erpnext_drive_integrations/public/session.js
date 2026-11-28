@@ -68,6 +68,12 @@
       for (const el of document.querySelectorAll('.dropdown-item,[role="menuitem"],.menu-item')) {
         if (!el.dataset.cloudDesk && /^log ?out$/i.test(el.textContent.trim())) { el.dataset.cloudDesk = '1'; el.style.display = 'none'; }
       }
+      // Owner, 28 November 2026: Insights' left pane has no Collapse button inside the Desk.
+      if (location.pathname.startsWith('/insights')) {
+        for (const el of document.querySelectorAll('button,[role="button"]')) {
+          if (!el.dataset.cloudDesk && /^collapse$/i.test(el.textContent.trim())) { el.dataset.cloudDesk = '1'; el.style.display = 'none'; }
+        }
+      }
     };
     const startSweep = () => new MutationObserver(() => { if (!sweepQueued) { sweepQueued = true; setTimeout(sweep, 150); } }).observe(document.body, { childList: true, subtree: true });
     if (document.body) startSweep(); else document.addEventListener('DOMContentLoaded', startSweep);
