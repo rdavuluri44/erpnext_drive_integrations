@@ -55,7 +55,7 @@ for(const heading of side.querySelectorAll('h6.sidebar-heading')){const list=hea
 if(!heading.classList.contains('uf-group')){heading.classList.add('uf-group');heading.setAttribute('role','button');heading.tabIndex=0;const toggle=()=>{open[name]=!open[name];try{localStorage.setItem(KEY,JSON.stringify(open));}catch(_){}arrange();};heading.addEventListener('click',toggle);heading.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle();}});}
 list.classList.add('uf-group-items');
 /* "Attributes" keeps its own row and its own drop-down whatever "Manage" does */
-for(const li of list.children)li.classList.toggle('uf-keep',!!li.querySelector('.attributes-row'));
+for(const li of list.children)li.classList.toggle('uf-keep',!!li.querySelector('.attributes-row')||/paperless-ngx v/i.test(li.textContent));
 /* a group holding the page that is open stays open */
 const current=!!list.querySelector('li:not(.uf-keep) a.active');const shown=open[name]===true||(open[name]===undefined&&current);
 list.classList.toggle('uf-closed',!shown);heading.setAttribute('aria-expanded',String(shown));}

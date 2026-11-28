@@ -1,3 +1,5 @@
+import re
+
 import frappe
 from frappe.boot import get_app_data
 from frappe.utils.oauth import get_oauth2_authorize_url
@@ -63,6 +65,12 @@ def get_context(context):
             frappe.log_error('Alerts entry on the Desk')
         except Exception:
             pass
+    # The chat screen (P73) is one more application inside the Desk (P111); the proxy lets its sign-in pages
+    # show there. Listed only where the site names its address.
+    chat = frappe.conf.get('cloud_chat_web_url')
+    if isinstance(chat, str) and re.fullmatch(r'https://[a-z0-9.-]+/', chat):
+        apps.append({'id': 'chat', 'name': 'Chat', 'url': chat,
+                     'logo': '/assets/erpnext_drive_integrations/app-logos/external-chat.svg'})
     context.portal_apps = apps
     # About (P111): our application under the name the business system installs it, with the version it carries.
     import erpnext_drive_integrations as ours

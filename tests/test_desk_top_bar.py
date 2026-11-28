@@ -314,8 +314,22 @@ class InsideTheDesk(unittest.TestCase):
         self.assertIn("'body.uf-lane-top .uf-rail-parent{padding-top:44px!important;box-sizing:border-box}' +", MAIL_DESK)
         self.assertNotIn('flex-direction:column', MAIL_DESK)
 
-    def test_mail_follows_the_desks_font_size(self):
-        self.assertIn("e.data.type === 'look' && [0.9, 1, 1.15].includes(e.data.font)", MAIL)
+    def test_mail_follows_the_desks_font_size_and_mode(self):
+        self.assertIn("if ([0.9, 1, 1.15].includes(e.data.font)) document.documentElement.style.setProperty('zoom', String(e.data.font));", MAIL)
+        self.assertIn("const mode = e.data.theme === 'dark' ? 'dark' : e.data.theme === 'light' ? 'light' : 'system';", MAIL)
+        self.assertIn('useThemeStore.getState().setTheme(mode)', MAIL)
+
+    def test_mail_answers_the_desks_search_and_notification_questions(self):
+        self.assertIn("client.searchEmails(e.data.text, undefined, undefined, 8)", MAIL)
+        self.assertIn("path: '/mail/message/' + encodeURIComponent(String(m.id))", MAIL)
+        self.assertIn("window.parent.postMessage({ source: 'cloud-session', type: 'search-results', round, items }, DESK)", MAIL)
+        self.assertIn("b.role === 'inbox'", MAIL)
+        self.assertIn("if (!framed || e.origin !== DESK || e.source !== window.parent || e.data?.source !== 'cloud-desk') return;", MAIL)
+
+    def test_drive_follows_the_desks_mode_without_reloading_an_open_file(self):
+        self.assertIn("if(document.body.classList.contains('uf-editor'))return;", DRIVE_DESK)
+        self.assertIn("want=theme==='auto'?null:(theme==='dark'?'Dark Theme':'Light Theme')", DRIVE_DESK)
+        self.assertIn("if(sessionStorage.getItem('cloud-desk-mode')===theme)return;", DRIVE_DESK)
 
     def test_dms_left_pane_has_no_fold_button_and_is_narrower(self):
         self.assertIn('#sidebarMenu .sidebar-slim-toggler{display:none!important}', DMS_DESK)
@@ -325,7 +339,7 @@ class InsideTheDesk(unittest.TestCase):
     def test_dms_manage_and_administration_are_drop_downs_and_attributes_keeps_its_own(self):
         self.assertIn("for(const heading of side.querySelectorAll('h6.sidebar-heading'))", DMS_DESK)
         self.assertIn('#sidebarMenu ul.uf-group-items.uf-closed>li:not(.uf-keep){display:none!important}', DMS_DESK)
-        self.assertIn("li.classList.toggle('uf-keep',!!li.querySelector('.attributes-row'))", DMS_DESK)
+        self.assertIn("li.classList.toggle('uf-keep',!!li.querySelector('.attributes-row')||", DMS_DESK)
         self.assertIn("heading.setAttribute('aria-expanded',String(shown))", DMS_DESK)
         # a group holding the page that is open stays open; Dashboard and Documents are not touched
         self.assertIn("const current=!!list.querySelector('li:not(.uf-keep) a.active')", DMS_DESK)

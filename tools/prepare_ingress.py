@@ -102,8 +102,12 @@ def prepare(source, profile):
           '(Path(`/api/admin/policy`) && Method(`GET`))')
     route('dms',hosts['dms'],'dms',middleware=['dms-frame'])
     # Chat (P73), only where the profile names its two hosts. The sign-in service (MAS) answers its own host and
-    # the three client paths Synapse delegates to it; everything else on the chat host is Synapse. No frame
-    # middleware: nothing here is shown inside the portal.
+    # the three client paths Synapse delegates to it; everything else on the chat host is Synapse.
+    # P111/P112 (owner, 28 November 2026): the chat screen is used inside the Desk. Its sign-in passes through
+    # pages of the chat sign-in service, which forbids every frame; here they may be shown inside the Desk, and
+    # nowhere else.
+    in_desk={'headers':{'customResponseHeaders':{'X-Frame-Options':'',
+        'Content-Security-Policy':"frame-ancestors 'self' https://"+hosts['erp']}}}
     if 'chat' in hosts and 'chat-auth' in hosts:
         service('chat','http://chat-synapse:8008')
         service('chat-auth','http://chat-mas:8080')
@@ -111,15 +115,16 @@ def prepare(source, profile):
               path='(PathPrefix(`/_matrix`) || PathPrefix(`/_synapse/client`) || PathPrefix(`/_synapse/mas`))')
         route('chat-delegated',hosts['chat'],'chat-auth',300,
               'PathRegexp(`^/_matrix/client/[^/]+/(login|logout|refresh)$`)')
-        route('chat-auth',hosts['chat-auth'],'chat-auth')
+        middlewares['chat-auth-frame']=in_desk
+        route('chat-auth',hosts['chat-auth'],'chat-auth',middleware=['chat-auth-frame'])
     # The browser's chat screen (Element Web) has a name of its own, never the chat server's: files people
-    # upload are served from the server's name and must not share an origin with the screen. It opens in its
-    # own tab and may not be shown inside another page.
+    # upload are served from the server's name and must not share an origin with the screen. It may be shown
+    # inside the Desk and inside no other page.
     if 'chat-web' in hosts and 'chat' in hosts:
         service('chat-web','http://chat-web:8080')
-        middlewares['chat-web']={'headers':{'customResponseHeaders':{'X-Frame-Options':'SAMEORIGIN',
+        middlewares['chat-web']={'headers':{'customResponseHeaders':{'X-Frame-Options':'',
             'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
-            'Content-Security-Policy':"frame-ancestors 'self'"}}}
+            'Content-Security-Policy':"frame-ancestors 'self' https://"+hosts['erp']}}}
         route('chat-web',hosts['chat-web'],'chat-web',middleware=['chat-web'])
     # P112: an application is not opened on its own. A person's page visit to an application's own address
     # (a browser says so: a GET with "Sec-Fetch-Dest: document"; inside the Desk it says "iframe") goes to the
@@ -142,6 +147,8 @@ def prepare(source, profile):
             'usersgroups|tasks|logs)(/|$)`)'])
         desk_only('mail',hosts['mail'],'mail',['Path(`/`)','PathRegexp(`^(/[a-z]{2}(-[A-Za-z]{2,4})?)?/(mail|calendar|'
             'contacts|settings)(/|$)`)'])
+        # The chat screen keeps its place after "#", which a server never sees: its own address opens the Desk's chat.
+        if 'chat-web' in hosts and 'chat' in hosts:desk_only('chat-web',hosts['chat-web'],'chat',['Path(`/`)'])
         # The business system's own pages, opened on their own, open inside the Desk too ("#open:/desk/...").
         desk_only('erp',hosts['erp'],'open',['PathRegexp(`^/(desk|insights)(/|$)`)'])
     middlewares['office-home']={'redirectRegex':{'regex':'^https://'+re.escape(hosts['office'])+'/?$',

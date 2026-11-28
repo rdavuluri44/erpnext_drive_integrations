@@ -1,6 +1,7 @@
 'use client';
 import { useEffect } from 'react';
 import { useAuthStore } from '@/stores/auth-store';
+import { useThemeStore } from '@/stores/theme-store';
 import { DESK, logoutEpoch, markRemoteCleanup } from '@/lib/cloud-session';
 export function CloudSessionGuard() {
   useEffect(() => {
@@ -40,9 +41,33 @@ export function CloudSessionGuard() {
       } else if (e.data.type === 'signout') {
         if (useAuthStore.getState().isAuthenticated) void useAuthStore.getState().logoutAll();
         else window.parent.postMessage({ source: 'cloud-session', type: 'logout' }, DESK);
-      } else if (e.data.type === 'look' && [0.9, 1, 1.15].includes(e.data.font)) {
-        // P111: the font size chosen in the Desk's bar.
-        document.documentElement.style.setProperty('zoom', String(e.data.font));
+      } else if (e.data.type === 'look') {
+        // P111: the font size and the mode (light, dark, automatic) chosen in the Desk's bar.
+        if ([0.9, 1, 1.15].includes(e.data.font)) document.documentElement.style.setProperty('zoom', String(e.data.font));
+        const mode = e.data.theme === 'dark' ? 'dark' : e.data.theme === 'light' ? 'light' : 'system';
+        if (useThemeStore.getState().theme !== mode) useThemeStore.getState().setTheme(mode);
+      } else if (e.data.type === 'search' && typeof e.data.text === 'string') {
+        // P111: the Desk's search. Mail searches with the person's own session and answers titles and paths.
+        const round = e.data.round;
+        const answer = (items: Array<{ title: string; detail: string; path: string }>) =>
+          window.parent.postMessage({ source: 'cloud-session', type: 'search-results', round, items }, DESK);
+        const client = useAuthStore.getState().client;
+        if (!client) { answer([]); return; }
+        client.searchEmails(e.data.text, undefined, undefined, 8).then(result => {
+          const found = (result as unknown as { emails?: Array<{ id?: string; subject?: string; from?: Array<{ name?: string; email?: string }> }> }).emails || [];
+          answer(found.filter(m => !!m.id).map(m => ({ title: m.subject || '(no subject)', detail: m.from?.[0]?.name || m.from?.[0]?.email || '',
+            path: '/mail/message/' + encodeURIComponent(String(m.id)) })));
+        }).catch(() => answer([]));
+      } else if (e.data.type === 'notifications?') {
+        // P111: the Desk's bell shows how many unread messages the inbox holds.
+        void import('@/stores/email-store').then(m => {
+          const boxes = (m.useEmailStore.getState().mailboxes as unknown as Array<{ role?: string; unreadEmails?: number }>) || [];
+          const unread = boxes.filter(b => b.role === 'inbox').reduce((n, b) => n + (b.unreadEmails || 0), 0);
+          window.parent.postMessage({ source: 'cloud-session', type: 'notifications',
+            items: unread ? [{ title: unread + ' unread in the inbox', detail: '', path: '/mail/folder/inbox' }] : [] }, DESK);
+        }).catch(() => undefined);
+      } else if (e.data.type === 'open' && typeof e.data.path === 'string' && /^\/(?!\/)[^\s\\]*$/.test(e.data.path)) {
+        window.location.assign(e.data.path);
       }
     };
     window.addEventListener('message', onMessage);
