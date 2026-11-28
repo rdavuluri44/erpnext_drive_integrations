@@ -77,7 +77,9 @@ class TheBar(unittest.TestCase):
     def test_font_size_and_mode_are_kept_in_the_browser_and_told_to_every_application(self):
         self.assertIn("localStorage.setItem('cloud-desk-look',JSON.stringify(look))", SCRIPT)
         self.assertIn("tell(f,'look',{font:look.font,theme:look.theme,dark:dark()})", SCRIPT)
-        self.assertIn("frame.addEventListener('load',()=>sendLook(frame))", SCRIPT)
+        # an application may start listening a moment after its page has loaded (found on the test site)
+        self.assertIn("frame.addEventListener('load',()=>{sendLook(frame);for(const ms of[1500,5000,12000])setTimeout(()=>sendLook(frame),ms);});", SCRIPT)
+        self.assertIn("new MutationObserver(hold).observe(document.documentElement,{attributes:true,attributeFilter:['data-bs-theme']})", DMS_DESK)
         for app in (ERP, DRIVE_DESK, DMS_DESK):
             self.assertIn("'look'", app)
             self.assertIn('[0.9,1,1.15].includes(' if app is not ERP else '[0.9, 1, 1.15].includes(', app)
