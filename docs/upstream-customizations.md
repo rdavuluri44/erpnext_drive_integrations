@@ -555,6 +555,20 @@ Made against: v16.60.0 (`886ab6a`). See also FRAPPE-5, -7, -8, -18.
 - **How:** `onboarding/hooks.py`, `onboarding/client/request_response.js`.
 - **Upgrade:** **re-check** the button works.
 
+### ERPNEXT-4 Team tasks read Employee, Designation, Department and Project (P121)
+
+- **What:** our own task records rely on ERPNext's and Frappe HR's records without changing them: `Employee`
+  (`user_id`, `designation`, `department`, `reports_to`, `status` = `Active`) gives a person's level, department and
+  team; `Designation`, `Department` and `Project` are linked by name. A person's slice is also given to Frappe's own
+  lists through `permission_query_conditions` and `has_permission` on our `Team Task`.
+- **How:** `erpnext_drive_integrations/team_tasks/service.py` (`who`, `assignable`), `permissions.py`, `hooks.py`.
+  No custom field, no override, nothing added to an upstream form.
+- **Upgrade:** **re-check** that the five Employee fields still exist with these names and that `Active` is still
+  the status of a working employee. **Silent** if one is renamed: people fall back to "Team member" and managers
+  see only their own tasks.
+- **Tests:** `tests/test_team_tasks.py` (offline, on a stand-in); the levels on the test site with the made-up
+  accounts.
+
 ## HRMS (Frappe HR)
 
 Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.

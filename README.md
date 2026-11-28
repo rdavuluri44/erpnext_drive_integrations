@@ -33,6 +33,7 @@ module on its own.
 | `website` | Company front page: static, tenant-neutral page with an original pencil tunnel-construction drawing drawn in batches, typed launch text and an Employee Zone link; pinned read-only nginx stack, production routes for `www` and the bare domain, and the test front-page route. | [integrations/website/README.md](integrations/website/README.md) |
 | `test-refresh` | Restricted production snapshot export, test-side restore with quarantine of outbound integrations and credentials, refresh button and progress, test profiles, egress policy and the verification tools used for acceptance. | [docs/modules/test-refresh.md](docs/modules/test-refresh.md) |
 | `mobile-app` | Native iOS and Android app (Expo): passkey sign-in bound to the browser session, role-filtered menus, read-only lists and records, app lock, tablet split view and sunlight mode. | [mobile/README.md](mobile/README.md) |
+| `team-tasks` | Work that needs a person and a finish: the task record with its trail, six levels from the designation (top management to no login) that decide who sees and does what, and the calls for the Desk board and the phone app. Step 1 of P121: no pick-up, reminders or screens yet. | [erpnext_drive_integrations/team_tasks/README.md](erpnext_drive_integrations/team_tasks/README.md) |
 
 One Frappe app is installed: **erpnext_drive_integrations**. Logical navigation entries do not create extra installed apps. Features can be selected through site configuration cloud_features; disabling a feature does not delete its data.
 

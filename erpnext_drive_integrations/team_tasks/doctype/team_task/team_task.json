@@ -1,0 +1,289 @@
+{
+ "doctype": "DocType",
+ "name": "Team Task",
+ "module": "Team Tasks",
+ "engine": "InnoDB",
+ "autoname": "TASK-.#####",
+ "title_field": "title",
+ "track_changes": 0,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "field_order": [
+  "title",
+  "description",
+  "kind",
+  "priority",
+  "column_what",
+  "state",
+  "due_date",
+  "waiting_reason",
+  "section_where",
+  "project",
+  "column_where",
+  "department",
+  "section_who",
+  "responsible",
+  "column_who",
+  "assigned_by",
+  "section_done",
+  "needs_proof",
+  "needs_check",
+  "completion_note",
+  "proof_file",
+  "column_done",
+  "completed_by",
+  "completed_on",
+  "checked_by",
+  "checked_on",
+  "section_source",
+  "source_app",
+  "source_doctype",
+  "source_name",
+  "column_source",
+  "source_key",
+  "revision",
+  "section_trail",
+  "trail"
+ ],
+ "fields": [
+  {
+   "fieldname": "title",
+   "label": "Title",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "description",
+   "label": "Description",
+   "fieldtype": "Small Text"
+  },
+  {
+   "fieldname": "kind",
+   "label": "Kind",
+   "fieldtype": "Select",
+   "options": "Request\nMaintenance\nFiling\nRenewal\nRecurring job\nAlert",
+   "default": "Request",
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "priority",
+   "label": "Priority",
+   "fieldtype": "Select",
+   "options": "Low\nMedium\nHigh\nUrgent",
+   "default": "Medium"
+  },
+  {
+   "fieldname": "column_what",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "state",
+   "label": "State",
+   "fieldtype": "Select",
+   "options": "Open\nIn progress\nWaiting\nDone\nCancelled",
+   "default": "Open",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "due_date",
+   "label": "Due date",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "waiting_reason",
+   "label": "Waiting for",
+   "fieldtype": "Small Text",
+   "depends_on": "eval:doc.state=='Waiting'",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_where",
+   "label": "Where it belongs",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "project",
+   "label": "Project",
+   "fieldtype": "Link",
+   "options": "Project",
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "description": "Empty for head-office work."
+  },
+  {
+   "fieldname": "column_where",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "department",
+   "label": "Department",
+   "fieldtype": "Link",
+   "options": "Department",
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "section_who",
+   "label": "Who",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "responsible",
+   "label": "Responsible person",
+   "fieldtype": "Link",
+   "options": "User",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_who",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "assigned_by",
+   "label": "Given by",
+   "fieldtype": "Link",
+   "options": "User",
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_done",
+   "label": "Finishing",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "needs_proof",
+   "label": "Finishing needs",
+   "fieldtype": "Select",
+   "options": "\nNote\nFile",
+   "description": "What the person must give to mark the task done."
+  },
+  {
+   "fieldname": "needs_check",
+   "label": "A second person confirms",
+   "fieldtype": "Check"
+  },
+  {
+   "fieldname": "completion_note",
+   "label": "Note of what was done",
+   "fieldtype": "Small Text",
+   "read_only": 1
+  },
+  {
+   "fieldname": "proof_file",
+   "label": "File or photo",
+   "fieldtype": "Attach",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_done",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "completed_by",
+   "label": "Finished by",
+   "fieldtype": "Link",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "completed_on",
+   "label": "Finished on",
+   "fieldtype": "Datetime",
+   "read_only": 1
+  },
+  {
+   "fieldname": "checked_by",
+   "label": "Confirmed by",
+   "fieldtype": "Link",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "checked_on",
+   "label": "Confirmed on",
+   "fieldtype": "Datetime",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_source",
+   "label": "Where it came from",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "source_app",
+   "label": "Source",
+   "fieldtype": "Data",
+   "description": "Empty when a person added the task.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_doctype",
+   "label": "Source record type",
+   "fieldtype": "Link",
+   "options": "DocType",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_name",
+   "label": "Source record",
+   "fieldtype": "Dynamic Link",
+   "options": "source_doctype",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_source",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "source_key",
+   "label": "Source key",
+   "fieldtype": "Data",
+   "unique": 1,
+   "description": "One task per key: the same thing is never picked up twice.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "revision",
+   "label": "Revision",
+   "fieldtype": "Int",
+   "default": "0",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_trail",
+   "label": "Trail",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "trail",
+   "label": "Trail",
+   "fieldtype": "Table",
+   "options": "Team Task Step",
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "delete": 1
+  },
+  {
+   "role": "Employee",
+   "read": 1,
+   "report": 1
+  }
+ ]
+}

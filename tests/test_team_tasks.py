@@ -1,0 +1,492 @@
+"""Team tasks (P121), step 1: the rules, and the service and calls on a stand-in for Frappe kept in memory.
+
+Offline. The rules have no Frappe in them and run for real. The service, the permission conditions and the calls
+are the project's own modules, imported for real; only Frappe itself is replaced. The live part is the test site.
+"""
+import datetime
+import sys
+import types
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+TODAY = datetime.date(2026, 11, 29)
+
+
+class Doc(dict):
+    """A record: fields by name, child rows in lists."""
+
+    def __init__(self, doctype, store, **values):
+        super().__init__(values)
+        self.doctype, self.store, self.flags = doctype, store, types.SimpleNamespace(from_service=False)
+
+    name = property(lambda self: self.get('name'))
+
+    def set(self, key, value):
+        self[key] = value
+
+    def append(self, key, row):
+        self.setdefault(key, []).append(dict(row))
+
+    def insert(self, ignore_permissions=False):
+        assert self.flags.from_service, 'only the service writes tasks'
+        if self.get('source_key') and any(d.get('source_key') == self['source_key']
+                                          for d in self.store[self.doctype].values()):
+            raise AssertionError('duplicate source key reached the database')
+        self['name'] = 'TASK-%05d' % (len(self.store[self.doctype]) + 1)
+        self.store[self.doctype][self['name']] = self
+        return self
+
+    def save(self, ignore_permissions=False):
+        assert self.flags.from_service, 'only the service writes tasks'
+        self.store[self.doctype][self['name']] = self
+        return self
+
+
+class Site:
+    """The few parts of Frappe the module uses, over dictionaries."""
+
+    def __init__(self):
+        self.store = {'Team Task': {}, 'Employee': {}, 'Team Task Level': {}, 'Team Task Scope Item': {}}
+        self.user = 'Guest'
+
+    def match(self, row, filters):
+        for key, want in (filters or {}).items():
+            have = row.get(key)
+            if isinstance(want, (list, tuple)):
+                assert want[0] == 'in', want
+                if have not in want[1]:
+                    return False
+            elif have != want and not (want == 1 and have is True):
+                return False
+        return True
+
+    def get_all(self, doctype, filters=None, fields=None, pluck=None):
+        found = [row for row in self.store[doctype].values() if self.match(row, filters)]
+        if pluck:
+            return [row.get(pluck) for row in found]
+        return [{key: row.get(key) for key in fields} for row in found]
+
+    def get_value(self, doctype, filters, fieldname, as_dict=False):
+        if isinstance(filters, str):
+            row = self.store[doctype].get(filters)
+        else:
+            row = next((r for r in self.store[doctype].values() if self.match(r, filters)), None)
+        if row is None:
+            return None
+        if isinstance(fieldname, (list, tuple)):
+            return {key: row.get(key) for key in fieldname}
+        return row.get(fieldname)
+
+    def get_doc(self, doctype, name, for_update=False):
+        return self.store[doctype][name]
+
+    def new_doc(self, doctype):
+        return Doc(doctype, self.store)
+
+
+SITE = Site()
+frappe = types.ModuleType('frappe')
+frappe.session = type('Session', (), {'user': property(lambda self: SITE.user)})()
+frappe.flags = types.SimpleNamespace(in_install=False, in_migrate=False, in_patch=False)
+frappe.db = types.SimpleNamespace(get_value=lambda *a, **k: SITE.get_value(*a, **k),
+                                  escape=lambda value: "'" + str(value).replace("'", "''") + "'")
+frappe.get_all = lambda *a, **k: SITE.get_all(*a, **k)
+frappe.get_doc = lambda *a, **k: SITE.get_doc(*a, **k)
+frappe.new_doc = lambda doctype: SITE.new_doc(doctype)
+frappe.whitelist = lambda **kw: (lambda fn: fn)
+frappe.AuthenticationError = type('AuthenticationError', (Exception,), {})
+frappe.PermissionError = type('PermissionError', (Exception,), {})
+
+
+def _throw(message, exc=Exception):
+    raise exc(message)
+
+
+frappe.throw = _throw
+utils = types.ModuleType('frappe.utils')
+utils.cint = lambda value: int(value or 0)
+utils.getdate = lambda value: value if isinstance(value, datetime.date) else datetime.date.fromisoformat(str(value)[:10])
+utils.nowdate = lambda: TODAY.isoformat()
+utils.now_datetime = lambda: datetime.datetime(2026, 11, 29, 9, 0, 0)
+frappe.utils = utils
+sys.modules.update({'frappe': frappe, 'frappe.utils': utils})
+
+from erpnext_drive_integrations.team_tasks import api, permissions, rules, service  # noqa: E402
+
+D = datetime.timedelta
+CEO, HEAD, PM, SUP, MECH, CLERK, OTHER, WORKER = ('ceo@example.net', 'head@example.net', 'pm@example.net',
+                                                  'sup@example.net', 'mech@example.net', 'clerk@example.net',
+                                                  'other@example.net', 'worker@example.net')
+
+
+def task(name, **values):
+    base = {'name': name, 'title': name, 'state': rules.OPEN, 'due_date': TODAY + D(days=10), 'project': 'Site 1',
+            'department': 'Assets', 'responsible': MECH, 'assigned_by': HEAD, 'needs_proof': '',
+            'needs_check': False, 'checked_by': None, 'completed_by': None, 'revision': 0}
+    base.update(values)
+    return base
+
+
+PEOPLE = {
+    CEO: rules.person(CEO, rules.TOP),
+    HEAD: rules.person(HEAD, rules.HEAD, departments=['Assets']),
+    PM: rules.person(PM, rules.PM, projects=['Site 2']),
+    SUP: rules.person(SUP, rules.SUPERVISOR, team=[MECH]),
+    MECH: rules.person(MECH, rules.MEMBER),
+    OTHER: rules.person(OTHER, rules.MEMBER),
+    WORKER: rules.person(WORKER, rules.NO_LOGIN),
+}
+TASKS = [
+    task('assets-site1', due_date=TODAY - D(days=4)),
+    task('assets-site2', project='Site 2', responsible=CLERK, due_date=TODAY + D(days=2)),
+    task('accounts-site2', project='Site 2', department='Accounts', responsible=OTHER, assigned_by=CEO),
+    task('accounts-head-office', project=None, department='Accounts', responsible=OTHER, assigned_by=CEO),
+    task('assets-unassigned', responsible=None, project='Site 2', due_date=TODAY - D(days=1)),
+    task('given-by-mech', department='Stores', project='Site 3', responsible=OTHER, assigned_by=MECH),
+]
+EVERYONE = {CEO, HEAD, PM, SUP, MECH, CLERK, OTHER}
+
+
+def seen(user):
+    return sorted(t['name'] for t in rules.visible(PEOPLE[user], TASKS))
+
+
+class Levels(unittest.TestCase):
+    """One test per level: each sees exactly its slice and nothing else."""
+
+    def test_top_management_sees_everything(self):
+        self.assertEqual(len(seen(CEO)), len(TASKS))
+
+    def test_department_head_sees_their_department_in_every_project(self):
+        self.assertEqual(seen(HEAD), ['assets-site1', 'assets-site2', 'assets-unassigned'])
+
+    def test_project_manager_sees_every_department_in_their_project(self):
+        self.assertEqual(seen(PM), ['accounts-site2', 'assets-site2', 'assets-unassigned'])
+
+    def test_supervisor_sees_their_team_and_nothing_else(self):
+        self.assertEqual(seen(SUP), ['assets-site1'], 'the mechanic reports to the supervisor')
+
+    def test_team_member_sees_their_own_and_what_they_gave(self):
+        self.assertEqual(seen(MECH), ['assets-site1', 'given-by-mech'])
+        self.assertEqual(seen(OTHER), ['accounts-head-office', 'accounts-site2', 'given-by-mech'])
+
+    def test_a_designation_without_a_login_sees_nothing_even_its_own(self):
+        own = task('for-a-worker', responsible=WORKER)
+        self.assertFalse(rules.can_see(PEOPLE[WORKER], own))
+        self.assertEqual(seen(WORKER), [])
+
+    def test_two_levels_are_seen_together(self):
+        both = rules.person(PM, rules.PM, projects=['Site 2'], departments=['Accounts'])
+        self.assertEqual(sorted(t['name'] for t in rules.visible(both, TASKS)),
+                         ['accounts-head-office', 'accounts-site2', 'assets-site2', 'assets-unassigned'])
+
+    def test_rows_given_to_a_team_member_open_nothing(self):
+        wrong = rules.person(MECH, rules.MEMBER, projects=['Site 2'], departments=['Accounts'])
+        self.assertEqual(sorted(t['name'] for t in rules.visible(wrong, TASKS)), ['assets-site1', 'given-by-mech'])
+
+    def test_every_designation_maps_to_a_level_and_an_unknown_one_is_a_team_member(self):
+        for code, label in rules.LEVEL_LABELS.items():
+            self.assertEqual(rules.level_of(label), code)
+        self.assertEqual(rules.level_of('Something else'), rules.MEMBER)
+        self.assertEqual(rules.person('x', 'nonsense')['level'], rules.MEMBER)
+
+
+class Actions(unittest.TestCase):
+    def check(self, user, t, action, **kw):
+        return rules.check_action(PEOPLE[user], t, action, **kw)
+
+    def refused(self, code, user, t, action, **kw):
+        with self.assertRaises(rules.RuleError) as raised:
+            self.check(user, t, action, **kw)
+        self.assertEqual(raised.exception.code, code)
+
+    def test_states_follow_each_other(self):
+        t = task('t')
+        self.assertEqual(self.check(MECH, t, 'start'), rules.WORKING)
+        self.assertEqual(self.check(MECH, dict(t, state=rules.WORKING), 'wait', reason='spare part'), rules.WAITING)
+        self.assertEqual(self.check(MECH, dict(t, state=rules.WAITING), 'start'), rules.WORKING)
+        self.assertEqual(self.check(MECH, dict(t, state=rules.WORKING), 'done'), rules.DONE)
+        self.assertEqual(self.check(HEAD, dict(t, state=rules.DONE), 'reopen', reason='not finished'), rules.OPEN)
+        self.refused('wrong_state', MECH, dict(t, state=rules.DONE), 'start')
+        self.refused('wrong_state', HEAD, dict(t, state=rules.CANCELLED), 'cancel', reason='x')
+        self.refused('unknown_action', MECH, t, 'delete')
+
+    def test_someone_outside_the_slice_can_do_nothing(self):
+        for action in rules.ACTIONS:
+            self.refused('not_allowed', OTHER, task('t'), action, reason='x', to_user=OTHER, assignable=EVERYONE,
+                         due_date=TODAY)
+
+    def test_reasons_are_asked_for(self):
+        t = task('t')
+        self.refused('reason_needed', MECH, t, 'wait')
+        self.refused('reason_needed', HEAD, t, 'cancel', reason='  ')
+        self.refused('reason_needed', HEAD, t, 'move_due', due_date=TODAY)
+        self.refused('reason_needed', HEAD, dict(t, state=rules.DONE), 'reopen')
+
+    def test_done_needs_what_the_task_asks_for(self):
+        self.refused('proof_needed', MECH, task('t', needs_proof='Note'), 'done', note=' ')
+        self.assertEqual(self.check(MECH, task('t', needs_proof='Note'), 'done', note='changed the filter'), rules.DONE)
+        self.refused('proof_needed', MECH, task('t', needs_proof='File'), 'done', note='see photo')
+        self.assertEqual(self.check(MECH, task('t', needs_proof='File'), 'done', has_file=True), rules.DONE)
+
+    def test_an_unassigned_task_cannot_be_started_or_finished(self):
+        t = task('t', responsible=None)
+        self.refused('unassigned', HEAD, t, 'start')
+        self.refused('unassigned', HEAD, t, 'done')
+
+    def test_the_second_check_is_another_person_who_manages_the_task(self):
+        done = task('t', state=rules.DONE, needs_check=True, completed_by=MECH)
+        self.assertEqual(self.check(HEAD, done, 'confirm'), rules.DONE)
+        self.refused('not_allowed', MECH, done, 'confirm')
+        self.refused('not_allowed', HEAD, dict(done, completed_by=HEAD), 'confirm')
+        self.refused('wrong_state', HEAD, dict(done, checked_by=CEO), 'confirm')
+        self.refused('wrong_state', HEAD, dict(done, needs_check=False), 'confirm')
+
+    def test_the_due_date_is_moved_by_the_giver_or_a_manager_never_by_the_person_for_themselves(self):
+        t = task('t')
+        self.assertEqual(self.check(HEAD, t, 'move_due', reason='machine away', due_date=TODAY), rules.OPEN)
+        self.refused('not_allowed', MECH, t, 'move_due', reason='busy', due_date=TODAY)
+        self.refused('date_needed', HEAD, t, 'move_due', reason='x', due_date='soon')
+        own = task('t', assigned_by=MECH)
+        self.assertEqual(self.check(MECH, own, 'move_due', reason='my own list', due_date=TODAY), rules.OPEN)
+        head_is_responsible = task('t', responsible=HEAD, assigned_by=CEO)
+        self.refused('not_allowed', HEAD, head_is_responsible, 'move_due', reason='busy', due_date=TODAY)
+
+    def test_who_may_give_a_task_to_whom(self):
+        t = task('t')
+        give = lambda user, to: self.check(user, t, 'assign', to_user=to, assignable=EVERYONE)  # noqa: E731
+        self.assertEqual(give(HEAD, CLERK), rules.OPEN)
+        self.assertEqual(give(CEO, OTHER), rules.OPEN)
+        self.assertEqual(give(SUP, SUP), rules.OPEN, 'a supervisor may take over a team task')
+        self.refused('not_allowed', SUP, t, 'assign', to_user=OTHER, assignable=EVERYONE)
+        self.refused('not_allowed', MECH, t, 'assign', to_user=CLERK, assignable=EVERYONE)
+        self.refused('not_allowed', HEAD, t, 'assign', to_user=WORKER, assignable=EVERYONE)
+
+    def test_a_stale_screen_is_refused(self):
+        t = task('t', revision=3)
+        self.assertEqual(self.check(MECH, t, 'start', revision=3), rules.WORKING)
+        self.refused('changed', MECH, t, 'start', revision=2)
+
+    def test_adding_a_task(self):
+        new = {'title': 'Check the stock', 'needs_proof': '', 'responsible': MECH}
+        rules.check_new(PEOPLE[MECH], new, EVERYONE)
+        rules.check_new(PEOPLE[HEAD], dict(new, responsible=CLERK), EVERYONE)
+        rules.check_new(PEOPLE[SUP], new, EVERYONE)
+        rules.check_new(PEOPLE[HEAD], dict(new, responsible=None, department='Assets'), EVERYONE)
+        for who, values, code in [
+                (MECH, dict(new, responsible=CLERK), 'not_allowed'),
+                (MECH, dict(new, responsible=None, department='Assets'), 'not_allowed'),
+                (SUP, dict(new, responsible=OTHER), 'not_allowed'),
+                (HEAD, dict(new, responsible=None), 'place_needed'),
+                (HEAD, dict(new, title=' '), 'title_needed'),
+                (WORKER, new, 'not_allowed')]:
+            with self.assertRaises(rules.RuleError) as raised:
+                rules.check_new(PEOPLE[who], values, EVERYONE)
+            self.assertEqual(raised.exception.code, code, (who, values))
+
+
+class Numbers(unittest.TestCase):
+    def test_overdue_and_due_soon_are_worked_out_from_the_date(self):
+        self.assertEqual(rules.days_late(task('t', due_date=TODAY - D(days=3)), TODAY), 3)
+        self.assertEqual(rules.days_late(task('t', due_date=TODAY), TODAY), 0, 'due today is not late')
+        self.assertEqual(rules.days_late(task('t', due_date=TODAY - D(days=3), state=rules.DONE), TODAY), 0)
+        self.assertEqual(rules.days_late(task('t', due_date=None), TODAY), 0)
+        self.assertTrue(rules.due_soon(task('t', due_date=TODAY + D(days=6)), TODAY))
+        self.assertFalse(rules.due_soon(task('t', due_date=TODAY + D(days=7)), TODAY))
+        self.assertFalse(rules.due_soon(task('t', due_date=TODAY - D(days=1)), TODAY))
+
+    def test_the_boards_numbers_equal_the_list_behind_them(self):
+        for user in (CEO, HEAD, PM, SUP, MECH):
+            b = rules.board(PEOPLE[user], TASKS, TODAY)
+            pending = [t for t in b['tasks'] if t['state'] in rules.PENDING]
+            self.assertEqual(b['numbers']['open'], len(pending), user)
+            self.assertEqual(sum(c['open'] for c in b['grid']['cells']), len(pending), user)
+            self.assertEqual(sum(p['open'] for p in b['by_person']), len(pending), user)
+            self.assertEqual(sum(c['overdue'] for c in b['grid']['cells']), b['numbers']['overdue'], user)
+            self.assertEqual(sorted(t['name'] for t in b['tasks']), seen(user), user)
+
+    def test_top_management_gets_projects_by_departments(self):
+        b = rules.board(PEOPLE[CEO], TASKS, TODAY)
+        self.assertEqual(b['grid']['columns_are'], 'departments')
+        self.assertEqual(b['grid']['rows'], ['Site 1', 'Site 2', 'Site 3', ''], 'head-office work is the last row')
+        self.assertEqual(b['numbers'], {'open': 6, 'due_soon': 1, 'overdue': 2, 'unassigned': 1, 'to_confirm': 0,
+                                        'needs_me': 1})
+        self.assertEqual(b['by_person'][0]['user'], '', 'unassigned comes first')
+        self.assertEqual(b['tasks'][0]['name'], 'assets-site1', 'the most overdue first')
+
+    def test_a_department_head_gets_projects_by_their_people(self):
+        b = rules.board(PEOPLE[HEAD], TASKS, TODAY)
+        self.assertEqual(b['grid']['columns_are'], 'people')
+        self.assertEqual(b['grid']['columns'], [CLERK, MECH, ''])
+        self.assertEqual(b['grid']['rows'], ['Site 1', 'Site 2'])
+
+    def test_a_project_manager_gets_one_row(self):
+        b = rules.board(PEOPLE[PM], TASKS, TODAY)
+        self.assertEqual((b['grid']['rows'], b['grid']['columns']), (['Site 2'], ['Accounts', 'Assets']))
+
+    def test_filters_cut_everything_together(self):
+        b = rules.board(PEOPLE[CEO], TASKS, TODAY, project='Site 2', department='Assets')
+        self.assertEqual(b['numbers']['open'], 2)
+        self.assertEqual(rules.board(PEOPLE[CEO], TASKS, TODAY, project='')['numbers']['open'], 1,
+                         'an empty project is head-office work')
+        self.assertEqual(rules.board(PEOPLE[CEO], TASKS, TODAY, user='')['numbers']['open'], 1, 'unassigned')
+        self.assertEqual(rules.board(PEOPLE[PM], TASKS, TODAY, project='Site 1')['numbers']['open'], 0,
+                         'a filter never opens more than the level does')
+
+    def test_a_finished_task_waiting_for_its_check_needs_the_manager_not_the_one_who_did_it(self):
+        waiting = TASKS + [task('done-wait', state=rules.DONE, needs_check=True, completed_by=MECH)]
+        self.assertEqual(rules.board(PEOPLE[HEAD], waiting, TODAY)['numbers']['to_confirm'], 1)
+        self.assertEqual(rules.board(PEOPLE[HEAD], waiting, TODAY)['numbers']['open'], 3, 'it is not open any more')
+        self.assertEqual(rules.board(PEOPLE[MECH], waiting, TODAY)['numbers']['to_confirm'], 0)
+
+    def test_my_tasks_are_grouped_by_date(self):
+        mine = [task('late', due_date=TODAY - D(days=1)), task('today', due_date=TODAY),
+                task('week', due_date=TODAY + D(days=3)), task('later', due_date=TODAY + D(days=30)),
+                task('no-date', due_date=None), task('done', state=rules.DONE), task('not-mine', responsible=CLERK)]
+        result = rules.my_tasks(PEOPLE[MECH], mine, TODAY)
+        self.assertEqual({k: [t['name'] for t in v] for k, v in result['groups'].items()},
+                         {'overdue': ['late'], 'today': ['today'], 'this_week': ['week'],
+                          'later': ['later', 'no-date'], 'to_confirm': []})
+        self.assertEqual(result['counts'], {'open': 5, 'due_soon': 2, 'overdue': 1, 'to_confirm': 0})
+        self.assertEqual([t['name'] for t in rules.given_by_me(PEOPLE[HEAD], mine)],
+                         ['late', 'today', 'week', 'later', 'no-date', 'not-mine'])
+
+
+class Service(unittest.TestCase):
+    """The real service, permissions and calls over the stand-in site."""
+
+    def setUp(self):
+        SITE.store = {'Team Task': {}, 'Team Task Scope Item': {}, 'Employee': {}, 'Team Task Level': {}}
+        for designation, level in [('Managing Director', 'Top management'), ('Assets Manager', 'Department head'),
+                                   ('Project Manager', 'Project manager'), ('Foreman', 'Site supervisor or engineer'),
+                                   ('Helper', 'No login')]:
+            SITE.store['Team Task Level'][designation] = {'designation': designation, 'level': level}
+        for user, name, designation, department, reports_to in [
+                (CEO, 'E1', 'Managing Director', 'Management', None), (HEAD, 'E2', 'Assets Manager', 'Assets', 'E1'),
+                (PM, 'E3', 'Project Manager', 'Projects', 'E1'), (SUP, 'E4', 'Foreman', 'Assets', 'E2'),
+                (MECH, 'E5', 'Mechanic', 'Assets', 'E4'), (CLERK, 'E6', 'Clerk', 'Assets', 'E2'),
+                (OTHER, 'E7', 'Accountant', 'Accounts', 'E1'), (WORKER, 'E8', 'Helper', 'Assets', 'E4'),
+                (None, 'E9', 'Helper', 'Assets', 'E4')]:
+            SITE.store['Employee'][name] = {'name': name, 'user_id': user, 'employee_name': name, 'status': 'Active',
+                                            'designation': designation, 'department': department,
+                                            'reports_to': reports_to}
+        SITE.store['Team Task Scope Item']['r1'] = {'parent': PM, 'parenttype': 'Team Task Scope',
+                                                    'project': 'Site 2', 'department': None}
+
+    def as_user(self, user):
+        SITE.user = user
+
+    def test_the_level_comes_from_the_designation_and_the_slice_from_onboarding(self):
+        self.assertEqual(service.who(CEO)['level'], rules.TOP)
+        head = service.who(HEAD)
+        self.assertEqual((head['level'], head['departments'], head['team']), (rules.HEAD, {'Assets'}, {SUP, CLERK}),
+                         'a head without rows heads the department of their employee record')
+        pm = service.who(PM)
+        self.assertEqual((pm['level'], pm['projects'], pm['departments']), (rules.PM, {'Site 2'}, set()))
+        self.assertEqual(service.who(SUP)['team'], {MECH, WORKER}, 'only people with a login are in a team')
+        self.assertEqual(service.who(MECH)['level'], rules.MEMBER, 'a designation nobody listed is a team member')
+        self.assertEqual(service.who(WORKER)['level'], rules.NO_LOGIN)
+        self.assertEqual(service.who('stranger@example.net')['level'], rules.MEMBER)
+        self.assertEqual(service.who('Guest')['level'], rules.NO_LOGIN)
+        self.assertEqual(service.who('Administrator')['level'], rules.TOP)
+
+    def test_people_without_a_login_cannot_be_given_tasks(self):
+        self.assertEqual(set(service.assignable()), {CEO, HEAD, PM, SUP, MECH, CLERK, OTHER})
+
+    def test_a_task_lives_from_added_to_confirmed_and_keeps_its_trail(self):
+        self.as_user(HEAD)
+        made = api.add('Excavator service', project='Site 1', department='Assets', responsible=MECH,
+                       due_date='2026-12-05', needs_proof='Note', needs_check=1)
+        self.assertTrue(made['ok'])
+        name = made['name']
+        self.as_user(MECH)
+        self.assertEqual(api.mine()['counts']['open'], 1)
+        self.assertEqual(api.act(name, 'start', revision=0)['task']['state'], rules.WORKING)
+        self.assertEqual(api.act(name, 'done', revision=1)['code'], 'proof_needed')
+        self.assertEqual(api.act(name, 'done', note='oil and filters changed', revision=0)['code'], 'changed')
+        done = api.act(name, 'done', note='oil and filters changed', revision=1)['task']
+        self.assertEqual((done['state'], done['waits_for_check'], done['revision']), (rules.DONE, True, 2))
+        self.assertEqual(api.act(name, 'confirm')['code'], 'not_allowed', 'not by the person who did it')
+        self.as_user(HEAD)
+        self.assertEqual(api.mine()['counts']['to_confirm'], 1)
+        self.assertEqual(api.act(name, 'confirm')['task']['checked_by'], HEAD)
+        trail = api.task(name)['task']['trail']
+        self.assertEqual([(s['step'], s['by']) for s in trail],
+                         [('added', HEAD), ('assign', HEAD), ('start', MECH), ('done', MECH), ('confirm', HEAD)])
+        self.assertEqual(trail[3]['reason'], 'oil and filters changed')
+        self.assertEqual(api.board()['numbers']['open'], 0)
+
+    def test_reassigning_and_moving_the_date_are_on_the_trail_with_the_reason(self):
+        self.as_user(HEAD)
+        name = api.add('Insurance renewal', department='Assets', responsible=MECH, due_date='2026-12-01')['name']
+        self.assertEqual(api.act(name, 'assign', to_user=CLERK, reason='office work')['task']['responsible'], CLERK)
+        self.assertEqual(api.act(name, 'move_due', due_date='2026-12-10')['code'], 'reason_needed')
+        moved = api.act(name, 'move_due', due_date='2026-12-10', reason='insurer closed')['task']
+        self.assertEqual(moved['due_date'], '2026-12-10')
+        steps = api.task(name)['task']['trail'][-2:]
+        self.assertEqual([(s['step'], s['from_value'], s['to_value'], s['reason']) for s in steps],
+                         [('assign', MECH, CLERK, 'office work'),
+                          ('move_due', '2026-12-01', '2026-12-10', 'insurer closed')])
+        self.as_user(MECH)
+        self.assertEqual(api.task(name)['code'], 'not_allowed', 'the task left the mechanic: it is not theirs to see')
+
+    def test_each_level_gets_its_slice_through_the_calls_and_the_lists(self):
+        self.as_user(CEO)
+        api.add('Assets, site 1', project='Site 1', department='Assets', responsible=MECH)
+        api.add('Assets, site 2', project='Site 2', department='Assets', responsible=CLERK)
+        api.add('Accounts, site 2', project='Site 2', department='Accounts', responsible=OTHER)
+        api.add('Assets, nobody yet', project='Site 2', department='Assets')
+        expected = {CEO: 4, HEAD: 3, PM: 3, SUP: 1, MECH: 1, OTHER: 1, WORKER: 0}
+        for user, count in expected.items():
+            self.as_user(user)
+            self.assertEqual(api.board()['numbers']['open'], count, user)
+            docs = list(SITE.store['Team Task'].values())
+            self.assertEqual(sum(1 for d in docs if permissions.has_permission(d, 'read', user)), count, user)
+            self.assertFalse(any(permissions.has_permission(d, 'write', user) for d in docs), user)
+        self.assertEqual(permissions.task_query(CEO), '')
+        self.assertEqual(permissions.task_query(WORKER), '1=0')
+        self.assertEqual(permissions.task_query(MECH),
+                         "(`tabTeam Task`.`responsible` = 'mech@example.net' or "
+                         "`tabTeam Task`.`assigned_by` = 'mech@example.net')")
+        head = permissions.task_query(HEAD)
+        self.assertIn("`tabTeam Task`.`department` in ('Assets')", head)
+        self.assertIn("`tabTeam Task`.`responsible` in ('clerk@example.net', 'sup@example.net')", head)
+        self.assertIn("`tabTeam Task`.`project` in ('Site 2')", permissions.task_query(PM))
+        self.as_user(HEAD)
+        b = api.board()
+        self.assertEqual((b['numbers']['unassigned'], b['by_person'][0]['label']), (1, 'Unassigned'))
+        self.assertIn('assign', [t for t in b['tasks'] if not t['responsible']][0]['can'])
+
+    def test_the_screens_are_told_which_actions_will_work(self):
+        self.as_user(HEAD)
+        name = api.add('Stock count', department='Assets', responsible=MECH)['name']
+        self.assertEqual(api.task(name)['task']['can'], ['start', 'wait', 'done', 'cancel', 'assign', 'move_due'])
+        self.as_user(MECH)
+        self.assertEqual(api.task(name)['task']['can'], ['start', 'wait', 'done'])
+        self.assertEqual([p['user'] for p in api.people()['people']], [MECH], 'a member gives tasks to themselves')
+        self.as_user(SUP)
+        self.assertEqual(sorted(p['user'] for p in api.people()['people']), [MECH, SUP])
+
+    def test_a_source_is_picked_up_once(self):
+        self.as_user(HEAD)
+        source = {'app': 'erp', 'key': 'Asset Maintenance Log/AML-0001', 'doctype': 'Asset Maintenance Log',
+                  'name': 'AML-0001'}
+        first = service.add({'title': 'Service', 'department': 'Assets', 'responsible': MECH}, source=source)
+        second = service.add({'title': 'Service again', 'department': 'Assets', 'responsible': MECH}, source=source)
+        self.assertEqual((first, len(SITE.store['Team Task'])), (second, 1))
+
+    def test_refusals_are_answers_with_a_code_and_a_guest_is_sent_to_sign_in(self):
+        self.as_user(MECH)
+        self.assertEqual(api.add('For the clerk', responsible=CLERK)['code'], 'not_allowed')
+        self.assertEqual(api.add('  ', responsible=MECH)['code'], 'title_needed')
+        self.assertEqual(api.add('Odd', responsible=MECH, kind='Party')['code'], 'bad_value')
+        self.as_user('Guest')
+        with self.assertRaises(frappe.AuthenticationError):
+            api.mine()
+
+
+if __name__ == '__main__':
+    unittest.main()

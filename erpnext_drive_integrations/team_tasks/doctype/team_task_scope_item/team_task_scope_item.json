@@ -1,0 +1,29 @@
+{
+ "doctype": "DocType",
+ "name": "Team Task Scope Item",
+ "module": "Team Tasks",
+ "engine": "InnoDB",
+ "istable": 1,
+ "track_changes": 0,
+ "field_order": [
+  "project",
+  "department"
+ ],
+ "fields": [
+  {
+   "fieldname": "project",
+   "label": "Project",
+   "fieldtype": "Link",
+   "options": "Project",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "department",
+   "label": "Department",
+   "fieldtype": "Link",
+   "options": "Department",
+   "in_list_view": 1
+  }
+ ],
+ "permissions": []
+}

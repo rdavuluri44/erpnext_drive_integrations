@@ -1,0 +1,60 @@
+{
+ "doctype": "DocType",
+ "name": "Team Task Step",
+ "module": "Team Tasks",
+ "engine": "InnoDB",
+ "istable": 1,
+ "track_changes": 0,
+ "field_order": [
+  "step",
+  "by",
+  "at",
+  "reason",
+  "from_value",
+  "to_value"
+ ],
+ "fields": [
+  {
+   "fieldname": "step",
+   "label": "Step",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "by",
+   "label": "By",
+   "fieldtype": "Link",
+   "options": "User",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "at",
+   "label": "When",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "reason",
+   "label": "Reason",
+   "fieldtype": "Small Text",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "from_value",
+   "label": "From",
+   "fieldtype": "Data",
+   "read_only": 1
+  },
+  {
+   "fieldname": "to_value",
+   "label": "To",
+   "fieldtype": "Data",
+   "read_only": 1
+  }
+ ],
+ "permissions": []
+}

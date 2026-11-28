@@ -4,6 +4,39 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+## 2026-11-29
+
+### Team tasks: our own record; a person's level comes from the designation, set at onboarding (P121)
+
+- **Decision (owner, 29 November 2026):**
+  1. **The task is a record of our own** (`Team Task`), not ERPNext's project Task.
+  2. **A person's level is another side of the designation.** There may be many designations; each fits one of the
+     pre-defined levels of the escalation matrix, or the last one, people who have no login. It is filled in when
+     the person is onboarded, not in a table kept up afterwards.
+- **The levels:** top management; department head; project manager; site supervisor or engineer; team member; no
+  login. A designation nobody listed counts as team member.
+- **Why:** ERPNext's Task is the project's schedule: tasks added to a project change its percentage complete and
+  its costing, and only the Projects roles reach it. And who stands where in the escalation is a fact about the
+  post, so it belongs with the designation and is settled once, when the person joins.
+- **How it is built (step 1):**
+  - `Team Task Level` maps a designation to its level; `Team Task Scope` holds a person's projects and departments,
+    given at onboarding. A department head without rows heads the department of their employee record. A
+    supervisor's team is the people who report to them. Nothing is added to ERPNext's own forms.
+  - A task changes only through its actions; each is checked against the rules and written on the trail. A due
+    date is never moved by the task's own person. A finished task that asks for a second check is confirmed by
+    another person who manages it. A task is cancelled with a reason, never deleted.
+  - One set of calls for the Desk and the phone; a refusal is an answer with a code; a task changed since the
+    screen showed it is refused.
+- **The agent's defaults, taken while the owner was away (each can be changed; listed in P121):** a supervisor or
+  engineer sees the tasks of the people who report to them, not a whole site; team members do not see each other's
+  tasks; a person without an employee record counts as team member; only `Administrator` is top management
+  without a designation; rows of projects or departments count only for the three management levels; child
+  departments are not followed.
+- **Not built yet:** picking tasks up from other records and tools, reminders and escalation, the Desk board and
+  counter, the phone screen (P121, steps 2 to 6).
+- **Where:** `erpnext_drive_integrations/team_tasks/` (`rules.py`, `service.py`, `api.py`, `permissions.py`),
+  `tests/test_team_tasks.py`, `docs/sop/team-tasks.md`, register entry ERPNEXT-4.
+
 ## 2026-11-28
 
 ### Request IDs on every save, and decisions made on the revision the person saw (P103)

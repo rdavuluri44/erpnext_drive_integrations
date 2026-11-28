@@ -1,0 +1,54 @@
+{
+ "doctype": "DocType",
+ "name": "Team Task Level",
+ "module": "Team Tasks",
+ "engine": "InnoDB",
+ "autoname": "field:designation",
+ "naming_rule": "By fieldname",
+ "track_changes": 1,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "field_order": [
+  "designation",
+  "level"
+ ],
+ "fields": [
+  {
+   "fieldname": "designation",
+   "label": "Designation",
+   "fieldtype": "Link",
+   "options": "Designation",
+   "reqd": 1,
+   "unique": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "level",
+   "label": "Level",
+   "fieldtype": "Select",
+   "options": "Top management\nDepartment head\nProject manager\nSite supervisor or engineer\nTeam member\nNo login",
+   "reqd": 1,
+   "default": "Team member",
+   "in_list_view": 1,
+   "description": "Where this designation stands in the escalation matrix. \"No login\" is for designations whose people do not sign in."
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1
+  },
+  {
+   "role": "HR Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1
+  }
+ ]
+}
