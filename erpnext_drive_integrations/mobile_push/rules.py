@@ -39,10 +39,10 @@ def message(token, kind, about=None, mark=None, extra=None):
 
 
 def dead_token(status, body):
-    """FCM v1 says the app was removed from that phone or the address was replaced: stop sending to it. A 400 is
-    not taken as dead, so a mistake in the message can never switch off every phone."""
-    if status == 404:
-        return True
+    """FCM v1 says the app was removed from that phone or the address was replaced: stop sending to it. Only
+    Google's own "UNREGISTERED" counts. A bare 404 does not (a wrong project in the key file answers 404 for every
+    phone and would switch them all off, P123 review), and neither does a 400, so a mistake in the message can never
+    switch off every phone."""
     error = (body or {}).get('error') or {}
     return any(d.get('errorCode') == 'UNREGISTERED' for d in error.get('details') or [] if isinstance(d, dict))
 

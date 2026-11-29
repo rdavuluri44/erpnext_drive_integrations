@@ -53,20 +53,35 @@ def send(users, kind, about=None, marks=None, extra=None, include_actor=False):
                        users=users, kind=kind, about=about, marks=marks, extra=extra)
 
 
+# What can go wrong on the way to Google without being our mistake: the key file missing or unreadable, a key
+# without its fields, Google's sign-in or sending refused, no network. None of it may stop the caller (P123 review:
+# the notification service sends inline and falls back to mail when no phone took the message).
+TROUBLE = (OSError, ValueError, KeyError, TypeError, requests.RequestException, jwt.PyJWTError)
+
+
 def deliver(users, kind, about=None, marks=None, extra=None):
     """Background job: one data message per phone of these people. A dead address is switched off; other failures
-    are logged without the address or the message. Returns how many phones Google accepted the message for."""
+    are logged without the address or the message. Returns how many phones Google accepted the message for, and
+    never raises for Google's or the key's trouble: 0 then means "not on any phone", so the caller can mail."""
     devices = frappe.get_all('Mobile Device', filters={'user': ['in', users], 'enabled': 1}, fields=['name', 'user', 'token'])
     if not devices or not configured():
         return 0
-    key = _key()
-    url = f"https://fcm.googleapis.com/v1/projects/{key['project_id']}/messages:send"
-    headers = {'Authorization': f'Bearer {_access_token(key)}'}
+    try:
+        key = _key()
+        url = f"https://fcm.googleapis.com/v1/projects/{key['project_id']}/messages:send"
+        headers = {'Authorization': f'Bearer {_access_token(key)}'}
+    except TROUBLE as error:
+        frappe.log_error('Mobile push not sent', f'No Google access ({type(error).__name__}, {kind}).')
+        return 0
     accepted = 0
     for device in devices:
         mark = (marks or {}).get(device.user)
-        response = requests.post(url, json=rules.message(device.token, kind, about, mark, extra),
-                                 headers=headers, timeout=10)
+        try:
+            response = requests.post(url, json=rules.message(device.token, kind, about, mark, extra),
+                                     headers=headers, timeout=10)
+        except TROUBLE as error:
+            frappe.log_error('Mobile push not delivered', f'No answer from Google ({type(error).__name__}, {kind}).')
+            continue
         if response.ok:
             accepted += 1
             continue

@@ -60,8 +60,10 @@ class Rules(unittest.TestCase):
         self.assertEqual(bare['data'], {'v': '2', 'kind': 'reminder', 'count': '2', 'oldest_hours': '5'})
         self.assertEqual(bare['android']['collapse_key'], 'reminder:')
 
-    def test_dead_address_only_on_404_or_unregistered(self):
-        self.assertTrue(rules.dead_token(404, None))
+    def test_dead_address_only_on_googles_unregistered(self):
+        # P123 review: a bare 404 is also what a wrong project in the key file answers, for every phone
+        self.assertFalse(rules.dead_token(404, None), 'a bare 404 switches nothing off')
+        self.assertTrue(rules.dead_token(404, {'error': {'details': [{'errorCode': 'UNREGISTERED'}]}}))
         self.assertTrue(rules.dead_token(400, {'error': {'details': [{'errorCode': 'UNREGISTERED'}]}}))
         self.assertFalse(rules.dead_token(400, {'error': {'status': 'INVALID_ARGUMENT'}}), 'a bad message switches nothing off')
         for status in (401, 403, 429, 500, 503):
@@ -78,7 +80,8 @@ class Surface(unittest.TestCase):
 
     def test_calls_are_post_only_and_for_the_signed_in_person(self):
         for name in ('register_device', 'unregister_device'):
-            self.assertRegex(self.API, r"@frappe\.whitelist\(methods=\['POST'\]\)\s*def " + name + r'\(', name)
+            self.assertRegex(self.API, r"@frappe\.whitelist\(methods=\['POST'\]\)\s*@rate_limit\([^)]*user_based=True\)\s*def "
+                             + name + r'\(', name)
         self.assertNotIn('user=None', self.API, 'nobody registers a phone for someone else')
         self.assertIn("filters={'user': user, 'token_hash'", self.API, 'sign-out removes only the own record')
         self.assertIn("platform != 'android' or not rules.valid_token(token)", self.API)

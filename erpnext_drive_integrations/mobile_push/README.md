@@ -27,8 +27,13 @@ details only after the app lock, from ERPNext, as the signed-in person.
 - `events.py`: a disabled person's phones are removed. **What sends an alert, and to whom, is decided by the
   notification service** (`../notifications/`): it uses this module to reach phones, so an event has one trigger.
 - `sender.py`: queued after commit on the `short` queue; Google token signed with the service-account key (RS256,
-  PyJWT), cached until a minute before expiry. A 404 / `UNREGISTERED` answer switches that phone off; a 400 never
-  does (a bad message must not switch off every phone). No retry: a missed alert still shows in the app.
+  PyJWT), cached until a minute before expiry. Only Google's `UNREGISTERED` answer switches that phone off; a bare
+  404 (also what a wrong project in the key file answers) and a 400 never do, so one mistake cannot switch off every
+  phone. Trouble with the key file or with Google (refused, timed out, no network) is logged without the address
+  and never stops the caller: `deliver` then returns 0, and the notification service mails instead. No retry: a
+  missed alert still shows in the app.
+- `api.py`: a removed phone is deleted for good (no copy of its address in Deleted Document), and each person may
+  call each of the two calls 30 times an hour.
 - `rules.py`: the rules without Frappe.
 
 ## Requirements
@@ -62,9 +67,11 @@ Without `mobile_push_fcm_key_file` nothing is sent and nothing fails. Switch the
 ## Tests
 
 `python tests/test_mobile_push.py`: the rules on the real module (data only, no text, document or site for Google, dead addresses
-only on 404 / `UNREGISTERED`, the service's fields never replace the message's) and the surface (POST only, own
-records only, sending after commit, nothing secret in logs, the device list for System Managers only). Who is
-alerted and when: `python tests/test_notification_service.py`.
+only on `UNREGISTERED`, the service's fields never replace the message's) and the surface (POST only, own
+records only, sending after commit, nothing secret in logs, the device list for System Managers only).
+`python tests/test_mobile_push_behaviour.py`: the calls and the sender as they run, on a fake site with Google
+faked (my phone replaced, deleted for good, another person cannot remove it; Google's trouble returns 0; a bare 404
+keeps the phone). Who is alerted and when: `python tests/test_notification_service.py`.
 
 ## Licenses
 

@@ -514,6 +514,21 @@ Made against: v16.60.2 (`2df0425`).
 - **What:** `bench uninstall-app` drops the doctypes the app owns (`docs/deployment.md`).
 - **Upgrade:** none; a standing rule.
 
+### FRAPPE-29 Phone registrations: permanent deletion and the rate limiter (P123)
+
+- **What:** the phone channel (`mobile_push`) deletes a phone's record with `frappe.delete_doc(...,
+  delete_permanently=True)`, so no copy of the phone's push address goes to Deleted Document, and limits its two calls
+  with `frappe.rate_limiter.rate_limit(limit=30, seconds=3600, methods=['POST'], ip_based=False, user_based=True)`.
+  Made against Frappe 16.60.2 on 29 November 2026.
+- **How:** our code only; nothing of Frappe's is patched.
+- **Files:** `erpnext_drive_integrations/mobile_push/api.py`, `mobile_push/events.py`.
+- **Upgrade:** **re-check** that `delete_permanently` still skips Deleted Document and that `rate_limit` keeps
+  `user_based`; **loud** if `rate_limit` moves (the module does not import), **silent** if Deleted Document starts
+  keeping copies again. Test: `tests/test_mobile_push_behaviour.py` (fake site), and on the test site one
+  registration replaced, then no Mobile Device row in Deleted Document.
+- **Also relied on (Google, not an app we change):** FCM HTTP v1 answers `UNREGISTERED` in its error details for a
+  dead phone address; only that switches a phone off.
+
 ### FRAPPE-27 Face templates rely on Frappe's encryption, field levels and permanent deletion (P95)
 
 - **What:** face templates of field workers are stored encrypted with `frappe.utils.password.encrypt` (the site's
