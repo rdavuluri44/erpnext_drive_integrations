@@ -12,6 +12,7 @@
     "user",
     "kind",
     "reason",
+    "subject",
     "reference_doctype",
     "reference_name",
     "state",
@@ -23,6 +24,7 @@
     "last_reminder",
     "reminders",
     "resolved_at",
+    "read_at",
     "record_key",
     "open_key"
   ],
@@ -47,7 +49,7 @@
       "read_only": 1,
       "in_list_view": 1,
       "in_standard_filter": 1,
-      "description": "decide: it waits for this person's decision. inform: the person only needs to know."
+      "description": "decide: it waits for this person's decision. work: work given to this person, or overdue. inform: the person only needs to know."
     },
     {
       "fieldname": "reason",
@@ -55,6 +57,13 @@
       "fieldtype": "Data",
       "read_only": 1,
       "in_list_view": 1
+    },
+    {
+      "fieldname": "subject",
+      "label": "Notice",
+      "fieldtype": "Small Text",
+      "read_only": 1,
+      "description": "For information only: the sentence the person reads in the Inbox. A decision or work never carries a text."
     },
     {
       "fieldname": "reference_doctype",
@@ -109,7 +118,7 @@
       "fieldtype": "Data",
       "read_only": 1,
       "in_list_view": 1,
-      "description": "phone, chat, mail, or the workflow's own mail. Empty: not sent yet, or it could not be sent."
+      "description": "phone, mail or the workflow's own mail; inbox for information, which is read in the Inbox only. Empty: not sent yet, or it could not be sent."
     },
     {
       "fieldname": "sent_at",
@@ -136,6 +145,13 @@
       "read_only": 1,
       "search_index": 1,
       "description": "When it was decided; for information, when it was recorded. Closed records are removed after 90 days."
+    },
+    {
+      "fieldname": "read_at",
+      "label": "Read",
+      "fieldtype": "Datetime",
+      "read_only": 1,
+      "description": "For information: when the person read it in the Inbox. A read notice leaves the Inbox."
     },
     {
       "fieldname": "record_key",

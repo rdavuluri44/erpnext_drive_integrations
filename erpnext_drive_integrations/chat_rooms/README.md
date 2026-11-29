@@ -1,6 +1,6 @@
 # Chat rooms from sites and teams (`chat-rooms`)
 
-The business system's bot keeps the chat rooms in step with the field sites: a room per site, a room per supervisor's team, and a read-only Notices room per person.
+The business system's bot keeps the chat rooms in step with the field sites: a room per site and a room per supervisor's team. (The read-only Notices room per person is no longer made: since 29 November 2026 notices are in the Desk's Inbox and the phone's Inbox only. Rooms made earlier are left as they are.)
 
 ## Purpose
 
@@ -10,7 +10,6 @@ People should find themselves in the right chat rooms without anyone managing ro
 |---|---|---|---|
 | Site | `#site-<site record>` | every enabled member of an enabled Field Site | members |
 | Team | `#team-<site record>-<supervisor's chat name>` | the supervisor, the engineer assigned to them (while an active engineer of the site) and the site's approvers | members |
-| Notices | `#notices-<chat name>` | that person | only the bot |
 
 Rules that follow from this:
 

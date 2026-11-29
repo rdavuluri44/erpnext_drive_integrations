@@ -158,7 +158,8 @@ class Site:
                 if values.get('open_key') and site.rows(RECORD, {'open_key': values['open_key']}):
                     raise Duplicate()
                 self.name = f'R{len(site.records) + 1}'
-                site.records[self.name] = Row(values, name=self.name, channel=None, last_reminder=None, reminders=0)
+                site.records[self.name] = Row(dict(dict(channel=None), **values), name=self.name, last_reminder=None,
+                                              reminders=0)
                 return self
         return Doc()
 
@@ -255,6 +256,7 @@ class Work(unittest.TestCase):
         for word in ('Team Task', 'TT-1', 'Open'):
             self.assertNotIn(word, json.dumps(site.pushes), 'the sort of thing and a mark, never the task')
         self.assertEqual((site.notices, site.mails), ([], []), 'work is not a notice and needs no mail')
+        self.assertIsNone(site.record('a@x')[0].get('subject'))
         record = site.record('a@x')[0]
         self.assertEqual((record.channel, record.kind, record.resolved_at), ('phone', 'work', None),
                          'work stays open until it is dealt with')
@@ -293,29 +295,46 @@ class Information(unittest.TestCase):
         site.commit()
         return made
 
-    def test_information_goes_to_the_notices_room_and_never_rings(self):
-        site = Site(phones={'a@x'}, in_chat={'a@x'})
-        self.inform(site)
-        self.assertEqual((site.notices, site.pushes, site.mails), ([('a@x', 'Your leave was approved.')], [], []))
-        record = site.record('a@x')[0]
-        self.assertEqual((record.channel, record.open_key, record.resolved_at), ('chat', None, site.now),
-                         'information waits for nobody: recorded and closed at once')
-
-    def test_not_in_chat_means_mail_with_the_text_made_safe(self):
-        for in_chat, conf in ((set(), {}), ({'a@x'}, {'cloud_features': {'chat_rooms': False}})):
+    def test_information_stays_on_its_record_for_the_inbox_and_goes_nowhere_else(self):
+        """Information is read in the Inbox only (owner, 29 November 2026): its record is the notice."""
+        for in_chat in (set(), {'a@x'}):
             site = Site(phones={'a@x'}, in_chat=in_chat)
-            fake.conf = conf
-            self.inform(site, text='Returned <b>today</b>')
-            self.assertEqual((site.pushes, site.notices), ([], []))
-            self.assertIn('Returned &lt;b>today', site.mails[0]['message'])
-            self.assertEqual(site.record('a@x')[0].channel, 'mail')
+            self.inform(site)
+            self.assertEqual((site.notices, site.pushes, site.mails, site.jobs), ([], [], [], []),
+                             'no Notices room, no phone, no mail, no job')
+            record = site.record('a@x')[0]
+            self.assertEqual((record.channel, record.sent_at, record.subject),
+                             ('inbox', site.now, 'Your leave was approved.'))
+            self.assertEqual((record.open_key, record.resolved_at, record.get('read_at')), (None, site.now, None),
+                             'information waits for nobody; it is unread until the Inbox marks it read')
 
-    def test_the_same_notice_is_sent_once_and_a_new_state_is_a_new_notice(self):
-        site = Site(in_chat={'a@x'})
+    def test_a_notice_without_a_text_keeps_no_subject(self):
+        site = Site()
+        self.inform(site, text='  ')
+        self.assertIsNone(site.record('a@x')[0].subject, 'the Inbox then shows the reason, state and title')
+
+    def test_the_same_notice_is_kept_once_and_a_new_state_is_a_new_notice(self):
+        site = Site()
         self.inform(site)
         self.assertEqual(self.inform(site), [])
         self.assertEqual(len(self.inform(site, state='Cancelled', text='Cancelled.')), 1)
-        self.assertEqual(len(site.notices), 2)
+        self.assertEqual([r.subject for r in site.record('a@x')], ['Your leave was approved.', 'Cancelled.'])
+
+    def test_a_decision_or_work_never_keeps_a_text(self):
+        site = Site(phones={'a@x'})
+        service.notify(['a@x'], rules.DECIDE, 'Purchase Order', 'PO-1', reason='approval', state='Pending',
+                       text='Pay 500000 to someone')
+        service.notify(['a@x'], rules.WORK, 'Team Task', 'TT-1', reason='given', state='Open', text='A task text')
+        site.commit()
+        self.assertEqual([r.get('subject') for r in site.record('a@x')], [None, None])
+        self.assertNotIn('500000', json.dumps(site.pushes))
+
+    def test_a_job_queued_by_the_earlier_version_still_runs(self):
+        site = Site(phones={'pm@x'})
+        made = service.notify(['pm@x'], rules.DECIDE, 'Purchase Order', 'PO-1', reason='approval', state='Pending')
+        site.jobs = []
+        service.deliver(made, text='an old job carried a text')
+        self.assertEqual(len(site.pushes), 1)
 
 
 class Decided(unittest.TestCase):
@@ -565,7 +584,9 @@ class Surface(unittest.TestCase):
         self.assertEqual(set(fields), set(doc['field_order']))
         self.assertTrue(fields['open_key']['unique'], 'the database refuses a second open record')
         self.assertTrue(all(f.get('read_only') for f in fields.values()))
-        self.assertFalse({'text', 'message', 'subject', 'content'} & set(fields), 'what was said is not kept')
+        self.assertFalse({'text', 'message', 'content'} & set(fields), 'no text but the sentence of a notice')
+        self.assertEqual((fields['subject']['fieldtype'], fields['read_at']['fieldtype']), ('Small Text', 'Datetime'),
+                         'the Inbox shows the sentence of a notice and clears it once read (P121)')
         self.assertEqual(doc['module'], 'Notifications')
         self.assertIn('Notifications', (ROOT / 'erpnext_drive_integrations/modules.txt').read_text(encoding='utf-8').splitlines())
 

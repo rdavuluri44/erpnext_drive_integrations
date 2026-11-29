@@ -1,0 +1,287 @@
+/* The Inbox on the Desk's home page (P121, step 2; owner, 29 November 2026: one Inbox is the home).
+ *
+ * It fills the Desk's home view (#ph-homeview) with what the call
+ * erpnext_drive_integrations.team_tasks.inbox.home returns for the signed-in person: three cards, then
+ * "Needs my decision", "My work" (Mine | Team for supervisors and above), "For my information" and the dashboards.
+ * The headings are drawn at once, before the answer comes, so the page never looks empty. Parts that have no
+ * source yet arrive as examples and are marked "Example".
+ *
+ * Every text is set as text, never as markup. A click opens the thing in the business system inside the Desk: the
+ * Desk is asked through the event "ph:open"; a Desk that does not answer it is reloaded with ?open=<path>.
+ * Colours come from the Desk's own variables, so light and dark follow the Desk.
+ */
+(() => {
+  'use strict';
+  const CALL = '/api/method/erpnext_drive_integrations.team_tasks.inbox.home';
+  const REFRESH_MS = 120000;
+  const HEADINGS = {decide: 'Needs my decision', work: 'My work', inform: 'For my information',
+                    dashboards: 'Dashboards'};
+  const READ = '/api/method/erpnext_drive_integrations.team_tasks.inbox.read';
+  const GROUPS = [['overdue', 'Overdue'], ['today', 'Today'], ['this_week', 'This week'], ['later', 'Later']];
+  const KIND = {approval: 'Approval', verify: 'To check', returned: 'Returned to me',
+                confirm: 'Done, waiting for my confirmation', unassigned: 'No person yet'};
+  let box = null, view = 'mine', last = null, loading = false, wasHome = true, token = null;
+
+  const el = (tag, cls, text) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  };
+  const when = (stamp) => {
+    if (!stamp) return '';
+    const d = new Date(String(stamp).replace(' ', 'T'));
+    return isNaN(d) ? String(stamp) : d.toLocaleDateString(undefined, {day: 'numeric', month: 'short'});
+  };
+
+  function open(path, url) {
+    if (url && /^https:\/\//.test(url)) { window.open(url, '_blank', 'noopener'); return; }
+    if (!path || !/^\/desk\/[^\s\\]*$/.test(path)) return;
+    const asked = new CustomEvent('ph:open', {detail: {app: 'erp', path}, cancelable: true});
+    if (!document.dispatchEvent(asked)) return;  // the Desk opened it
+    location.assign(location.pathname + '?open=' + encodeURIComponent(path));
+  }
+
+  function badge(text) { return el('span', 'ph-ib-example', text || 'Example'); }
+
+  function section(id, title, extra) {
+    const s = el('section', 'ph-ib-section');
+    s.dataset.part = id;
+    const head = el('div', 'ph-ib-head');
+    head.append(el('h2', '', title));
+    if (extra) head.append(extra);
+    s.append(head);
+    const body = el('div', 'ph-ib-body');
+    body.append(el('p', 'ph-ib-quiet', 'Loading…'));
+    s.append(body);
+    return s;
+  }
+
+  function line(title, detail, onClick, mark) {
+    const b = el(onClick ? 'button' : 'div', 'ph-ib-line');
+    if (onClick) { b.type = 'button'; b.addEventListener('click', onClick); }
+    const t = el('span', 'ph-ib-title', title);
+    b.append(t);
+    if (mark) b.append(mark);
+    if (detail) b.append(el('small', '', detail));
+    return b;
+  }
+
+  function skeleton() {
+    box.replaceChildren();
+    const inner = el('div', 'ph-ib');
+    const cards = el('div', 'ph-ib-cards');
+    for (const [id, name] of [['approvals', 'Approvals'], ['mail', 'Mail'], ['chat', 'Chat']]) {
+      const c = el('div', 'ph-ib-card');
+      c.dataset.card = id;
+      c.append(el('h3', '', name), el('p', 'ph-ib-quiet', '…'));
+      cards.append(c);
+    }
+    inner.append(cards);
+    const switcher = el('div', 'ph-ib-switch');
+    switcher.hidden = true;
+    for (const [id, name] of [['mine', 'Mine'], ['team', 'Team']]) {
+      const b = el('button', '', name);
+      b.type = 'button';
+      b.dataset.view = id;
+      b.setAttribute('aria-pressed', String(id === view));
+      b.addEventListener('click', () => { view = id; if (last) draw(last); });
+      switcher.append(b);
+    }
+    const allRead = el('button', 'ph-ib-allread', 'Mark all as read');
+    allRead.type = 'button';
+    allRead.hidden = true;
+    allRead.addEventListener('click', () => {
+      if (!last) return;
+      const keys = last.inform.filter((n) => n.kind !== 'alert').map((n) => n.key);
+      last.inform = last.inform.filter((n) => n.kind === 'alert');
+      markRead(keys);
+      drawInform(last);
+    });
+    for (const id of ['decide', 'work', 'inform', 'dashboards'])
+      inner.append(section(id, HEADINGS[id], id === 'work' ? switcher : (id === 'inform' ? allRead : null)));
+    box.append(inner);
+  }
+
+  const part = (id) => box.querySelector('[data-part="' + id + '"] .ph-ib-body');
+
+  function drawCards(data) {
+    const a = data.cards.approvals, m = data.cards.mail, c = data.cards.chat;
+    const fill = (id, figure, label, lines, example) => {
+      const card = box.querySelector('[data-card="' + id + '"]');
+      card.replaceChildren(el('h3', '', (data.card_titles || {})[id] || id));
+      if (example) card.querySelector('h3').append(badge());
+      card.append(el('p', 'ph-ib-figure', figure), el('small', 'ph-ib-quiet', label));
+      for (const text of lines || []) card.append(el('p', 'ph-ib-cardline', text));
+    };
+    fill('approvals', a.count, 'waiting for me',
+         a.alerts ? [a.alerts + (a.alerts === 1 ? ' open alert' : ' open alerts')] : [], false);
+    fill('mail', m.unread, 'unread', m.lines, m.example);
+    fill('chat', c.mentions, 'mentions', c.lines, c.example);
+  }
+
+  function drawDecide(data) {
+    const body = part('decide');
+    body.replaceChildren();
+    if (!data.decide.length) { body.append(el('p', 'ph-ib-quiet', 'Nothing waits for your decision.')); return; }
+    for (const item of data.decide) {
+      const detail = [KIND[item.kind] || item.kind, item.state, item.site,
+                      item.deadline ? 'by ' + when(item.deadline) : (item.since ? 'since ' + when(item.since) : '')]
+        .filter(Boolean).join(' · ');
+      const mark = item.days_late ? el('span', 'ph-ib-late', 'late') : null;
+      body.append(line(item.title || item.name, detail, item.path ? () => open(item.path) : null, mark));
+    }
+  }
+
+  function taskLine(t) {
+    const detail = [t.project, t.department, t.due_date ? 'due ' + when(t.due_date) : '',
+                    t.days_late ? t.days_late + (t.days_late === 1 ? ' day late' : ' days late') : '', t.state]
+      .filter(Boolean).join(' · ');
+    return line(t.title, detail, () => open('/desk/team-task/' + encodeURIComponent(t.name)),
+                t.days_late ? el('span', 'ph-ib-late', 'late') : null);
+  }
+
+  function drawWork(data) {
+    const body = part('work');
+    body.replaceChildren();
+    const switcher = box.querySelector('.ph-ib-switch');
+    switcher.hidden = !data.can_team;
+    for (const b of switcher.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.view === view));
+    if (view === 'team' && data.team) { drawTeam(body, data.team); return; }
+    let any = false;
+    for (const [id, name] of GROUPS) {
+      const found = (data.work.groups || {})[id] || [];
+      if (!found.length) continue;
+      any = true;
+      body.append(el('h3', 'ph-ib-group', name + ' (' + found.length + ')'));
+      for (const t of found) body.append(taskLine(t));
+    }
+    const given = data.work.given_by_me || [];
+    if (given.length) {
+      any = true;
+      body.append(el('h3', 'ph-ib-group', 'Given by me (' + given.length + ')'));
+      for (const t of given) body.append(taskLine(t));
+    }
+    if (!any) body.append(el('p', 'ph-ib-quiet', 'No open work for you.'));
+  }
+
+  function drawTeam(body, team) {
+    const n = team.numbers || {};
+    const nums = el('div', 'ph-ib-numbers');
+    for (const [key, name] of [['open', 'Open'], ['due_soon', 'Due this week'], ['overdue', 'Overdue'],
+                               ['needs_me', 'Needs me']]) {
+      const cell = el('div', 'ph-ib-number');
+      cell.append(el('strong', '', n[key] || 0), el('small', '', name));
+      nums.append(cell);
+    }
+    body.append(nums);
+    const speed = team.turnaround && team.turnaround.total;
+    if (speed && speed.done)
+      body.append(el('p', 'ph-ib-quiet', 'Last ' + team.turnaround.days + ' days: ' + speed.done + ' done, ' +
+                     speed.share_on_time + '% on time, ' + speed.average_days + ' days on average.'));
+    if ((team.by_person || []).length) {
+      body.append(el('h3', 'ph-ib-group', 'By person'));
+      for (const p of team.by_person)
+        body.append(line(p.label, p.open + ' open · ' + p.due_soon + ' due soon · ' + p.overdue + ' overdue', null,
+                         p.overdue ? el('span', 'ph-ib-late', p.overdue + ' late') : null));
+    }
+    if ((team.tasks || []).length) {
+      body.append(el('h3', 'ph-ib-group', 'Tasks'));
+      for (const t of team.tasks) body.append(taskLine(t));
+    } else body.append(el('p', 'ph-ib-quiet', 'No open work in your team.'));
+  }
+
+  async function markRead(keys) {
+    if (!keys.length || !token) return;
+    try {
+      await fetch(READ, {method: 'POST', credentials: 'same-origin',
+                         headers: {Accept: 'application/json', 'Content-Type': 'application/json',
+                                   'X-Frappe-CSRF-Token': token},
+                         body: JSON.stringify({keys})});
+    } catch (_) { /* it stays unread and shows again next time */ }
+  }
+
+  function drawInform(data) {
+    const body = part('inform');
+    body.replaceChildren();
+    const all = box.querySelector('.ph-ib-allread');
+    const notices = data.inform.filter((n) => n.kind !== 'alert');
+    if (all) all.hidden = !notices.length;
+    if (!data.inform.length) { body.append(el('p', 'ph-ib-quiet', 'Nothing new for you.')); return; }
+    for (const n of data.inform) {
+      const detail = [n.kind === 'alert' ? 'Alert' : '', n.reason, n.state, n.site, when(n.at)]
+        .filter(Boolean).join(' · ');
+      const mark = n.kind === 'alert' ? el('span', 'ph-ib-sev ph-ib-' + (n.severity || 'info'), n.severity || 'info')
+                                      : el('span', 'ph-ib-dot', 'new');
+      const act = n.kind === 'alert'
+        ? ((n.path || n.url) ? () => open(n.path, n.url) : null)
+        : () => { markRead([n.key]); b.remove(); if (n.path) open(n.path); };
+      const b = line(n.subject || n.title || n.name, detail, act, mark);
+      body.append(b);
+    }
+  }
+
+  function drawDashboards(data) {
+    const body = part('dashboards');
+    body.replaceChildren();
+    const grid = el('div', 'ph-ib-tiles');
+    for (const d of data.dashboards) {
+      const tile = el('div', 'ph-ib-tile');
+      const head = el('h3', '', d.name);
+      if (d.example) head.append(badge());
+      tile.append(head, el('p', 'ph-ib-figure', d.figure), el('small', 'ph-ib-quiet', d.note || ''));
+      grid.append(tile);
+    }
+    body.append(grid);
+  }
+
+  function draw(data) {
+    last = data;
+    token = data.csrf_token || token;
+    drawCards(data);
+    drawDecide(data);
+    drawWork(data);
+    drawInform(data);
+    drawDashboards(data);
+  }
+
+  function failed() {
+    for (const id of ['decide', 'work', 'inform', 'dashboards']) {
+      const body = part(id);
+      if (body && body.querySelector('.ph-ib-quiet') && !last)
+        body.replaceChildren(el('p', 'ph-ib-quiet', 'Could not load. It will try again.'));
+    }
+  }
+
+  async function load() {
+    if (loading || !box) return;
+    loading = true;
+    try {
+      const r = await fetch(CALL, {credentials: 'same-origin', headers: {Accept: 'application/json'}});
+      if (!r.ok) throw new Error(String(r.status));
+      const data = (await r.json()).message;
+      if (data && data.ok) draw(data); else failed();
+    } catch (_) { failed(); } finally { loading = false; }
+  }
+
+  const onHome = () => !document.body.classList.contains('ph-active');
+
+  function start() {
+    box = document.getElementById('ph-homeview');
+    if (!box) return;  // a Desk page without a home view: nothing to fill
+    box.classList.add('ph-inbox-on');
+    box.setAttribute('aria-label', 'Inbox');
+    skeleton();
+    load();
+    // Fresh figures when the person comes back to the home page, and every two minutes while it is shown.
+    new MutationObserver(() => { const home = onHome(); if (home && !wasHome) load(); wasHome = home; })
+      .observe(document.body, {attributes: true, attributeFilter: ['class']});
+    setInterval(() => { if (onHome() && !document.hidden) load(); }, REFRESH_MS);
+  }
+
+  const css = document.createElement('link');
+  css.rel = 'stylesheet';
+  css.href = '/assets/erpnext_drive_integrations/team_tasks/inbox.css';
+  document.head.append(css);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();

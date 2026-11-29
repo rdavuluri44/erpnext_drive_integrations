@@ -1,7 +1,8 @@
 """The notification service (P108): the one function through which the system tells a person something.
 
-`notify` writes one record per person and thing and sends the message after the save commits: a decision to the
-phone, information to the person's Notices room in chat, mail when neither reaches them. `resolve` closes the
+`notify` writes one record per person and thing. A decision or work goes to the phone after the save commits, or by
+mail when the person has no phone; information stays on its record, which the Inbox reads (P121) until the person
+has read it. `resolve` closes the
 records of something that was decided and tells the phones to remove its alert. The hourly job reminds people of
 what still waits (07:00 to 21:00 only) and closes records the events missed; the daily job removes closed
 records after 90 days. The decisions themselves are in `rules.py`, without Frappe.
@@ -45,39 +46,43 @@ def notify(users, kind, doctype, name, reason=None, state=None, site=None, deadl
     (they only need to know). reason: why, in one word the phone app knows (`approval`, `verify`, `returned`; for
     work `given`, `overdue`). state: the state the thing is in now; a decision is closed
     when the thing leaves it, and two notices about the same thing are told apart by it. text: for `inform` only,
-    what the person reads in chat or mail; a decision never carries a text. The person whose action caused the
-    message gets none. Returns the names of the records made."""
+    the sentence the person reads in the Inbox, kept on the record as `subject`; a decision or work never carries
+    a text. The person whose action caused the message gets none. Returns the names of the records made."""
     now, made, waits = frappe.utils.now_datetime(), [], rules.waits(kind)
     for user in sorted({u for u in users if u and u not in ('Guest', 'Administrator', frappe.session.user)}):
         key = rules.record_key(kind, doctype, name, user)
         again = {'open_key': key} if waits else {'record_key': key, 'state': state or ''}
         if frappe.db.exists(RECORD, again):
             continue
+        # Information is not sent anywhere: its record is what the Inbox shows.
+        told = {} if waits else dict(subject=(text or '').strip() or None, channel=rules.INBOX, sent_at=now)
         try:
             made.append(frappe.get_doc(dict(
                 doctype=RECORD, user=user, kind=kind, reason=reason, reference_doctype=doctype, reference_name=name,
                 state=state or '', site=site, waiting_since=now, deadline=deadline, record_key=key,
-                open_key=key if waits else None, resolved_at=None if waits else now)).insert(ignore_permissions=True).name)
+                open_key=key if waits else None, resolved_at=None if waits else now, **told)).insert(
+                    ignore_permissions=True).name)
         except frappe.UniqueValidationError:
             continue  # the same event arrived twice at the same moment; the other one sends it
-    if made:
-        frappe.enqueue(JOB + 'deliver', queue='short', enqueue_after_commit=True, records=made, text=text)
+    if made and waits:
+        frappe.enqueue(JOB + 'deliver', queue='short', enqueue_after_commit=True, records=made)
     return made
 
 
 def deliver(records, text=None):
-    """Background job: send each new record by the channel the rules give, and write on the record how it went."""
+    """Background job: send each new decision or work by the channel the rules give, and write on the record how it
+    went. `text` is no longer used; it stays so that jobs queued before information moved to the Inbox still run."""
     for name in records:
         record = frappe.db.get_value(RECORD, name, FIELDS, as_dict=True)
         if not record or record.channel or (rules.waits(record.kind) and not record.open_key):
             continue  # gone, sent already, or dealt with before it went out
-        channel = _send(record, text)
+        channel = _send(record)
         if channel:
             frappe.db.set_value(RECORD, name, {'channel': channel, 'sent_at': frappe.utils.now_datetime()},
                                 update_modified=False)
 
 
-def _send(record, text):
+def _send(record):
     if record.kind == rules.DECIDE:
         sender = _sender()
         if sender and sender.deliver(
@@ -87,7 +92,7 @@ def _send(record, text):
             return rules.PHONE
         if record.reason == 'approval' and _workflow(record.reference_doctype, 'send_email_alert'):
             return rules.OWN_MAIL  # the workflow mails its approvers itself; a second mail would say the same
-        return _mail(record, None)
+        return _mail(record)
     if record.kind == rules.WORK:
         sender = _sender()
         if sender and sender.deliver(
@@ -95,34 +100,21 @@ def _send(record, text):
                 {record.user: _mark(record.user, record.reference_doctype, record.reference_name)},
                 rules.phone_fields(record.kind)):
             return rules.PHONE
-        return _mail(record, None)
-    return rules.CHAT if text and _chat(record, text) else _mail(record, text)
+        return _mail(record)
+    return None  # information is read in the Inbox; nothing to send
 
 
-def _chat(record, text):
-    if not _feature('chat_rooms'):
-        return False
-    from erpnext_drive_integrations.chat_rooms import sync
-    try:
-        return bool(sync.notify(record.user, record.name, text))
-    except Exception:
-        frappe.log_error('Notice not posted to chat', f'The chat server refused a notice about {record.reference_doctype}.')
-        return False
-
-
-def _mail(record, text):
-    """The fallback. The mail for a decision or for work says only that something waits, with the link; a notice
-    carries its text."""
+def _mail(record):
+    """The fallback for a decision or work when the person has no phone: it says only that something waits, with the
+    link."""
     address = frappe.db.get_value('User', {'name': record.user, 'enabled': 1}, 'email')
     if not address:
         return None
     link = frappe.utils.get_url_to_form(record.reference_doctype, record.reference_name)
     if record.kind == rules.DECIDE:
         subject, body = _('Something waits for your decision'), _('Something waits for your decision.')
-    elif record.kind == rules.WORK:
-        subject, body = _('Work waits for you'), _('Work waits for you.')
     else:
-        subject, body = _('A notice for you'), frappe.utils.escape_html(text or _('There is a notice for you.'))
+        subject, body = _('Work waits for you'), _('Work waits for you.')
     frappe.sendmail(recipients=[address], subject=subject,
                     message=f'<p>{body}</p><p><a href="{link}">{_("Open it")}</a></p>')
     return rules.MAIL

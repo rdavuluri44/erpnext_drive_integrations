@@ -58,23 +58,19 @@ class Rules(unittest.TestCase):
         self.assertEqual(self.rooms['team-north-yard-phase-2-lata.p']['members'], ['lata.p', 'meena.s'],
                          'another team: no engineer assigned, and not the first team\'s engineer')
 
-    def test_notices_room_is_one_person_and_read_only(self):
-        notices = self.rooms['notices-asha.k']
-        self.assertEqual(notices['members'], ['asha.k'])
-        self.assertGreater(notices['levels']['events_default'], notices['levels']['users_default'],
-                           'a member cannot write there')
+    def test_no_notices_room_any_more_and_members_write_in_site_rooms(self):
+        # Owner, 29 November 2026: notices are in the Inbox only; the per-person Notices room is not made.
+        self.assertFalse([alias for alias in self.rooms if alias.startswith('notices-')])
         self.assertEqual(self.rooms['site-north-yard-phase-2']['levels']['events_default'], 0, 'members write in a site room')
         for room in self.rooms.values():
             self.assertNotIn('users', room['levels'], 'the creator is not listed: the room rules give it every right')
             self.assertEqual((room['levels']['invite'], room['levels']['kick'], room['levels']['state_default']),
                              (100, 100, 100), 'only the bot invites, removes and changes the room')
-        self.assertNotIn('notices-None', self.rooms)
 
     def test_a_disabled_site_keeps_its_rooms_and_loses_its_people(self):
         rooms = rules.wanted_rooms([dict(SITE, enabled=False)], NAMES)
         self.assertEqual(rooms['site-north-yard-phase-2']['members'], [])
         self.assertEqual(rooms['team-north-yard-phase-2-asha.k']['members'], [])
-        self.assertEqual(rooms['notices-asha.k']['members'], ['asha.k'], 'the person keeps their notices')
         self.assertEqual(rules.missing_people([dict(SITE, enabled=False)], NAMES), [])
 
     def test_membership_changes_never_touch_the_bot_or_another_server(self):
@@ -356,12 +352,10 @@ class Applying(unittest.TestCase):
         first = sync.apply(self.chat, wanted)
         self.assertEqual(first['not_signed_in_yet'], 1)
         self.assertEqual(self.people('site-north-yard-phase-2'), ['asha.k', 'lata.p', 'meena.s'], 'no early invitation')
-        self.assertNotIn('notices-ravi.m', self.chat.rooms)
         self.chat.no_account = set()
         later = sync.apply(self.chat, wanted)
         self.assertEqual(self.people('site-north-yard-phase-2'), ['asha.k', 'lata.p', 'meena.s', 'ravi.m'])
         self.assertEqual(self.people('team-north-yard-phase-2-asha.k'), ['asha.k', 'meena.s', 'ravi.m'])
-        self.assertIn('notices-ravi.m', self.chat.rooms)
         self.assertEqual(later['not_signed_in_yet'], 0)
 
     def test_a_pending_invitation_is_made_again_or_withdrawn(self):
@@ -396,7 +390,6 @@ class Applying(unittest.TestCase):
         sync.apply(self.chat, rules.wanted_rooms([SITE], NAMES))
         sync.apply(self.chat, rules.wanted_rooms([dict(SITE, enabled=False)], NAMES))
         self.assertEqual(self.people('site-north-yard-phase-2'), [])
-        self.assertEqual(self.people('notices-asha.k'), ['asha.k'])
 
     def test_one_failing_room_is_logged_without_stopping_the_rest(self):
         self.chat.fail.add('site-north-yard-phase-2')

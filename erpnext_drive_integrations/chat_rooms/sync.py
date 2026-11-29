@@ -237,7 +237,7 @@ def sync_all():
 
 
 def sync_site(site):
-    """Only the rooms of one site (and its members' Notices rooms), right after it changed."""
+    """Only the rooms of one site, right after it changed."""
     chat = bot()
     if not chat:
         return None
@@ -260,20 +260,3 @@ def user_changed(doc, method=None):
         frappe.enqueue('erpnext_drive_integrations.chat_rooms.sync.sync_all', queue='short',
                        enqueue_after_commit=True)
 
-
-def notify(user, key, text):
-    """One informing message into a person's Notices room (for the notification service, P108). Returns False
-    when the person has no chat name, has never signed in to chat, or chat is not set up; a repeat with the same
-    key posts nothing new."""
-    chat = bot()
-    chat_name = frappe.db.get_value('User', {'name': user, 'enabled': 1}, CHAT_NAME_FIELD)
-    if not chat or not rules.valid_chat_name(chat_name):
-        return False
-    alias = rules.notices_alias(chat_name)
-    person = rules.user_id(chat_name, chat.server)
-    if not chat.exists(person):
-        return False
-    room_id = chat.room_id(alias) or chat.create_room(alias, 'Notices', rules.NOTICES_TOPIC, rules.READ_ONLY_LEVELS,
-                                                      [person])
-    chat.post(room_id, key, text, notice=True)
-    return True

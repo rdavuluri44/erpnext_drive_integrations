@@ -10,7 +10,8 @@ message has a **kind**:
 - **work**: work was given to this person, or their work is overdue (owner, 29 November 2026). It reaches the
   phone with the normal sound and does not ring. It stays open until the module that asked closes it (`resolve`);
   it gets no 4-hour reminders and is not counted in "what waits for me", which is about decisions.
-- **inform**: the person only needs to know. It goes to their read-only Notices room in chat. It never rings.
+- **inform**: the person only needs to know. It is read in the Inbox, on the Desk and in the phone app, and
+  nowhere else (owner, 29 November 2026): no Notices room in chat, no mail, no phone message. It never rings.
 
 **Only a decision rings** (owner, 29 November 2026). Every phone message carries two short fields so the phone
 need not guess: `needs` (`decide`, `work` or `inform`) and `sound` (`ring`, `normal` or `silent`).
@@ -21,11 +22,13 @@ need not guess: `needs` (`decide`, `work` or `inform`) and `sound` (`ring`, `nor
 | Work given to me, or overdue | `work` | `normal` | `given`, `overdue` |
 | A notice | `inform` | `silent` | none yet |
 
-The owner also decided that notices will be read in the app's Inbox only, without each person's Notices room. That
-part is **not built**: it comes with the call that returns the Inbox, so that notices are never nowhere. Until then
-`inform` goes to chat or mail as described here, and no `inform` message is sent to a phone.
+**Notices in the Inbox.** An `inform` record is the notice itself: `notify` keeps its sentence as `subject`, marks it
+`inbox` and sends nothing. The Inbox call of team tasks (P121, `team_tasks.inbox`) reads the person's notices of the
+last 30 days that have no `read_at`, and sets `read_at` when the person reads them, so a read notice leaves the
+Inbox. Each person's read-only Notices room in chat is no longer posted to; group rooms for announcements (chat
+spaces, P73) are a different thing and stay.
 
-Mail is the fallback when the person cannot be reached otherwise. Each event is sent once per person. When
+Mail is the fallback for a decision or work when the person has no phone. Each event is sent once per person. When
 something is decided, by anyone and anywhere, its alert is removed from the phones.
 
 **What leaves the server** (owner, 28 November 2026): to the phone, a reason (`approval`, `verify`, `returned`),
@@ -35,7 +38,7 @@ without saying what it is: only this server can compute it, and it is different 
 carries a count and the oldest wait in hours. A removal carries the mark alone. Never a document type, a document
 ID, a site, a person's name, an amount or a text. The phone learns what a mark stands for from "what waits for me",
 as the signed-in person. The mail for a decision says only that something waits, with the link. A notice's text
-goes to the company's own chat or mail.
+stays on this server, on its record, and is shown in the Inbox to the person it is for.
 
 ## Contents
 
@@ -58,8 +61,9 @@ goes to the company's own chat or mail.
   removal was lost: an alert whose mark is not in `items` is no longer waiting. Chat and mail unread counts are
   not in it: the app asks those servers.
 - `Notification Record` (DocType, System Manager, read only): who, kind, why, about what, the state it was in,
-  since when, how it was sent (`phone`, `chat`, `mail`, `workflow mail`), reminders, when it was closed. It holds
-  no text.
+  since when, how it was sent (`phone`, `mail`, `workflow mail`; `inbox` for a notice), reminders, when it was
+  closed; for a notice only, its sentence (`subject`) and when it was read (`read_at`). A decision or work holds no
+  text.
 - `rules.py`: the decisions without Frappe (channels, one record per person and thing, reminder hours, 90 days,
   the numbers of "what waits for me", the `about` codes and the mark).
 
@@ -84,7 +88,7 @@ site restored with another key computes other marks; the phones then set their l
 ## Requirements
 
 Frappe / ERPNext as for the rest of this app. For phone alerts the `mobile-push` module with its key; for notices
-the `chat-rooms` module with a chat server; outgoing mail for the fallback.
+the Inbox of the `team-tasks` module; outgoing mail for the fallback.
 
 ## Reuse
 
@@ -95,7 +99,7 @@ Any Frappe site can use it. The approval trigger is the standard `Workflow Actio
 ## Configuration
 
 `bench --site <site> migrate` creates `Notification Record`. Nothing else is needed: without the phone key
-decisions go by mail, without chat notices go by mail. Switch the service off with
+decisions and work go by mail. Switch the service off with
 `cloud_features: {"notifications": false}`; then nothing triggers a phone alert either.
 
 On a test site, mail follows the test site's own rules for outgoing mail (see the work list, test-site items).
@@ -104,7 +108,8 @@ On a test site, mail follows the test site's own rules for outgoing mail (see th
 
 `python tests/test_notifications.py`: the rules. `python tests/test_notification_service.py`: the real service and
 triggers on a fake site. They fail if an event could be sent twice, if a decision's alert or mail could carry
-content, if a document, a site or its name could go to a phone, if a phone could ring for information, if a reminder could go out at night or more often than every
+content, if a document, a site or its name could go to a phone, if a phone could ring for information, if a notice could go
+anywhere but its record for the Inbox, if a decision or work could keep a text, if a reminder could go out at night or more often than every
 4 hours per person, if a decided thing could stay on a phone, or if a waiting record could be removed.
 
 ## Licenses

@@ -18,14 +18,15 @@ def at(day, hour, minute=0):
 
 
 class Channels(unittest.TestCase):
-    def test_a_decision_goes_to_the_phone_and_information_to_chat(self):
-        self.assertEqual(rules.channels(rules.DECIDE, has_phone=True, in_chat=True), ['phone'])
-        self.assertEqual(rules.channels(rules.INFORM, has_phone=True, in_chat=True), ['chat'])
+    def test_a_decision_goes_to_the_phone_and_information_to_the_inbox_only(self):
+        self.assertEqual(rules.channels(rules.DECIDE, has_phone=True), ['phone'])
+        for has_phone in (True, False):
+            self.assertEqual(rules.channels(rules.INFORM, has_phone=has_phone), ['inbox'],
+                             'information is read in the Inbox and nowhere else: no chat room, no mail, no phone')
 
     def test_work_goes_to_the_phone_with_the_normal_sound_and_only_a_decision_rings(self):
-        self.assertEqual(rules.channels(rules.WORK, has_phone=True, in_chat=True), ['phone'])
-        self.assertEqual(rules.channels(rules.WORK, has_phone=False, in_chat=True), ['mail'],
-                         'work is never put into chat')
+        self.assertEqual(rules.channels(rules.WORK, has_phone=True), ['phone'])
+        self.assertEqual(rules.channels(rules.WORK, has_phone=False), ['mail'])
         self.assertEqual(rules.phone_fields(rules.DECIDE), {'needs': 'decide', 'sound': 'ring'})
         self.assertEqual(rules.phone_fields(rules.WORK), {'needs': 'work', 'sound': 'normal'})
         self.assertEqual(rules.phone_fields(rules.INFORM), {'needs': 'inform', 'sound': 'silent'})
@@ -41,14 +42,11 @@ class Channels(unittest.TestCase):
             rules.waits('urgent')
 
     def test_mail_is_the_fallback(self):
-        self.assertEqual(rules.channels(rules.DECIDE, has_phone=False, in_chat=True), ['mail'],
-                         'a decision is never put into chat')
-        self.assertEqual(rules.channels(rules.INFORM, has_phone=True, in_chat=False), ['mail'],
-                         'information never rings the phone')
+        self.assertEqual(rules.channels(rules.DECIDE, has_phone=False), ['mail'])
 
     def test_an_unknown_kind_is_refused(self):
         with self.assertRaises(rules.RuleError):
-            rules.channels('urgent', True, True)
+            rules.channels('urgent', True)
 
     def test_one_record_per_kind_thing_and_person(self):
         key = rules.record_key(rules.DECIDE, 'Leave Application', 'HR-LAP-0001', 'a@example.net')

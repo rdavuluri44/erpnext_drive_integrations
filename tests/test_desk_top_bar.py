@@ -147,7 +147,8 @@ class UniversalSearchAndNotifications(unittest.TestCase):
             self.assertIn(app, CODE)
 
     def test_a_search_waits_for_the_application_to_be_ready_and_says_when_it_cannot_answer(self):
-        self.assertIn("if(e.data?.source==='cloud-session'&&e.data.type==='ready'){const id=idOf(e.source);if(id){ready.add(id);sendLook(frames.get(id));deliver(id);}return;}", SCRIPT)
+        # A page that loads again (a redirect after sign-in) says ready again; a search it may have missed is sent again.
+        self.assertIn("if(e.data?.source==='cloud-session'&&e.data.type==='ready'){const id=idOf(e.source);if(id){ready.add(id);sendLook(frames.get(id));const w=waiting.get(id);if(w&&w.sent)w.sent=false;deliver(id);}return;}", SCRIPT)
         self.assertIn("if(ready.has(id))deliver(id);else w.timer=setTimeout(()=>{if(waiting.get(id)===w&&!w.sent)deliver(id);},10000);", SCRIPT)
         self.assertIn("' did not answer. Try again.'", SCRIPT)
         self.assertIn("'Sign in to '+nameFor(id)+' first, then search again.'", SCRIPT)

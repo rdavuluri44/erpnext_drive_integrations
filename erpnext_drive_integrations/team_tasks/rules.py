@@ -294,6 +294,56 @@ def board(who, tasks, today, project=None, department=None, user=None):
                                                  t.get('name') or ''))}
 
 
+TURNAROUND_DAYS = 30
+
+
+def _day(value):
+    if isinstance(value, datetime.datetime):
+        return value.date()
+    if isinstance(value, datetime.date):
+        return value
+    if value:
+        try:
+            return datetime.date.fromisoformat(str(value)[:10])
+        except ValueError:
+            return None
+    return None
+
+
+def turnaround(who, tasks, today, days=TURNAROUND_DAYS):
+    """How fast work is finished, for what this person may see (owner, 29 November 2026: "turnaround times").
+
+    Counts the tasks finished in the last `days` days, per person and per department: how many, how many on time
+    (finished on or before the due date; a task without a due date counts as on time), the share on time in
+    percent, and the average number of days from given to done. The rows add up to the total."""
+    since = today - datetime.timedelta(days=days)
+    done = []
+    for t in visible(who, tasks):
+        finished = _day(t.get('completed_on'))
+        if t.get('state') != DONE or not finished or finished < since or finished > today:
+            continue
+        given = _day(t.get('creation')) or finished
+        due = t.get('due_date')
+        done.append((t, max(0, (finished - given).days), not due or finished <= due))
+
+    def summary(rows):
+        count = len(rows)
+        on_time = sum(1 for row in rows if row[2])
+        return {'done': count, 'on_time': on_time,
+                'share_on_time': round(100 * on_time / count) if count else None,
+                'average_days': round(sum(row[1] for row in rows) / count, 1) if count else None}
+
+    def by(field, label):
+        groups = {}
+        for row in done:
+            groups.setdefault(row[0].get(field) or '', []).append(row)
+        out = [dict({label: name}, **summary(rows)) for name, rows in groups.items()]
+        return sorted(out, key=lambda r: (-r['done'], r[label]))
+
+    return {'days': days, 'since': since.isoformat(), 'total': summary(done),
+            'by_person': by('responsible', 'user'), 'by_department': by('department', 'department')}
+
+
 def step(action, by, at, reason=None, old=None, new=None):
     """One line of a task's trail: who did what, when and why."""
     return {'step': action, 'by': by, 'at': at, 'reason': (reason or '').strip() or None,

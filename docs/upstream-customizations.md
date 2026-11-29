@@ -531,6 +531,25 @@ Made against: v16.60.2 (`2df0425`).
   Document row.
 - **Workaround to retire:** no.
 
+### FRAPPE-28 The Desk's Inbox reads Workflow Action and Notification Log, and marks notices read (P121)
+
+- **What:** the Inbox on the Desk's home page (and the phone's Inbox tab) lists a person's open approvals from
+  Frappe's `Workflow Action` (`status` = `Open`, `reference_doctype`, `reference_name`, `workflow_state`), read with
+  `frappe.get_list` so Frappe's own permission condition on that DocType decides whose they are (version 16:
+  the person's roles through `Workflow Action Permitted Role`, everything for Administrator). It lists the person's
+  notifications from `Notification Log` (`for_user`, `subject`, `document_type`, `document_name`, `read`,
+  `creation`), strips markup from the subject, and sets `read` = 1 when the person reads one in the Inbox. A
+  thing's title comes from its DocType's title field (`get_meta().get_title_field()`), and everything is shown
+  only while `frappe.has_permission(doctype, 'read', name)` allows it. The Inbox's page is not a Desk form, so the
+  Inbox call hands it the session's CSRF token (`frappe.sessions.get_csrf_token`) for the one write it makes.
+- **How:** `erpnext_drive_integrations/team_tasks/inbox.py`; no hook, no override, no field added.
+- **Upgrade:** **re-check** the field names above, that `get_list` on Workflow Action still applies its condition
+  for a normal user, and that `get_csrf_token` still exists. **Silent** if Workflow Action's condition changes:
+  people would see approvals of others' roles (they still cannot act on them, ERPNext checks on the form), or none.
+  Test on the test site: a made-up approver sees their approval and another person does not; a notice read in the
+  Inbox is read in Frappe's own list too.
+- **Tests:** `tests/test_team_tasks_inbox.py` (offline; Frappe's condition itself only on the test site).
+
 ## ERPNext
 
 Made against: v16.60.0 (`886ab6a`). See also FRAPPE-5, -7, -8, -18.
@@ -572,6 +591,9 @@ Made against: v16.60.0 (`886ab6a`). See also FRAPPE-5, -7, -8, -18.
   see only their own tasks.
 - **Tests:** `tests/test_team_tasks.py` (offline, on a stand-in); the levels on the test site with the made-up
   accounts.
+- **The Inbox (P121 step 2):** the turnaround figures read the task's own `creation` and `completed_on`; a task made
+  from a chat message keeps the room and the event in `source_key` (`chat:<room>/<event>`). Nothing upstream is
+  changed. **Upgrade: none** beyond the line above. Tests: `tests/test_team_tasks_inbox.py`.
 
 ## HRMS (Frappe HR)
 

@@ -12,7 +12,7 @@ TASK = 'Team Task'
 FIELDS = ['name', 'title', 'description', 'kind', 'priority', 'state', 'due_date', 'waiting_reason', 'project',
           'department', 'responsible', 'assigned_by', 'needs_proof', 'needs_check', 'completion_note', 'proof_file',
           'completed_by', 'completed_on', 'checked_by', 'checked_on', 'source_app', 'source_doctype', 'source_name',
-          'revision']
+          'source_key', 'revision', 'creation']
 EDITABLE = ('title', 'description', 'kind', 'priority', 'due_date', 'project', 'department', 'needs_proof',
             'needs_check')
 
@@ -79,6 +79,13 @@ def rows(with_done=False):
     found = frappe.get_all(TASK, filters={'state': ['in', states]}, fields=FIELDS)
     if not with_done:
         found += frappe.get_all(TASK, filters={'state': rules.DONE, 'needs_check': 1}, fields=FIELDS)
+    return [_clean(row) for row in found]
+
+
+def finished_since(day):
+    """The tasks finished on or after this day, for the turnaround figures. The caller cuts them to a person with the
+    rules."""
+    found = frappe.get_all(TASK, filters={'state': rules.DONE, 'completed_on': ['>=', str(day)]}, fields=FIELDS)
     return [_clean(row) for row in found]
 
 

@@ -5,7 +5,9 @@ The business system's bot keeps three kinds of room in step with the sites (owne
 * a **site room** per enabled site, for everyone assigned to that site;
 * a **team room** per supervisor at a site, for that supervisor, the engineer assigned to them and the site's
   project managers (approvers);
-* a read-only **Notices room** per person, for system messages that only inform.
+* (until 29 November 2026 also a read-only **Notices room** per person; the owner moved notices into the Desk's
+  Inbox and the phone's Inbox, so no such room is made any more. Rooms made earlier are left as they are; their
+  addresses stay in the bot's namespace.)
 
 Nothing about rooms is stored in the business system. A room is found by its fixed address (alias), made from the
 site's record name and, for a team, the supervisor's chat name, and the members are read from the chat server every
@@ -218,10 +220,6 @@ def wanted_rooms(sites, chat_names):
             rooms[team_alias(site['name'], named(row['user']))] = {
                 'kind': 'team', 'name': '%s: team of %s' % (site.get('label') or site['name'], label),
                 'topic': COMPANY_TOPIC, 'levels': MEMBER_LEVELS, 'members': sorted(team - {None})}
-    for user, chat_name in sorted(chat_names.items()):
-        if valid_chat_name(chat_name):
-            rooms[notices_alias(chat_name)] = {'kind': 'notices', 'name': 'Notices', 'topic': NOTICES_TOPIC,
-                                               'levels': READ_ONLY_LEVELS, 'members': [chat_name]}
     return rooms
 
 

@@ -5,9 +5,16 @@ Every call answers for the signed-in person only. A refusal by the rules is an a
 (`not_allowed`, `changed`, `wrong_state`, `reason_needed`, `proof_needed`, `unassigned`, `date_needed`,
 `title_needed`, `place_needed`, `bad_value`, `unknown_action`).
 """
+import re
+
 import frappe
 
 from erpnext_drive_integrations.team_tasks import rules, service
+
+# A chat message a task is made from (owner, 29 November 2026: "Make a task" on a chat message, for managers): the
+# room's and the event's Matrix identifiers, as the chat server writes them.
+CHAT_ROOM = re.compile(r'![A-Za-z0-9._~=+/-]{1,255}:[A-Za-z0-9.-]{1,255}(:[0-9]{1,5})?')
+CHAT_EVENT = re.compile(r'\$[A-Za-z0-9._~=+/:-]{1,255}')
 
 
 def _me():
@@ -26,6 +33,11 @@ def _out(task, today, me=None, people=None):
     out['days_late'] = rules.days_late(task, today)
     out['due_soon'] = rules.due_soon(task, today)
     out['waits_for_check'] = rules.waits_for_check(task)
+    key = out.pop('source_key', None)
+    out.pop('creation', None)
+    if task.get('source_app') == 'chat' and key and key.startswith('chat:'):
+        room, _, event = key[5:].partition('/')
+        out['source_chat'] = {'room': room, 'event': event}
     if me is not None:
         out['can'] = service.allowed_actions(me, task, people or {})
     return out
@@ -87,15 +99,29 @@ def people():
                                          key=lambda p: p['label'])}
 
 
+def chat_source(me, room, event):
+    """The source of a task made from a chat message, or a refusal. Only managers make tasks from chat messages;
+    the same message makes one task (a second call returns the first)."""
+    if me['level'] not in rules.MANAGERS:
+        raise rules.RuleError('not_allowed', 'Only a manager can make a task from a chat message.')
+    if not (isinstance(room, str) and CHAT_ROOM.fullmatch(room) and isinstance(event, str)
+            and CHAT_EVENT.fullmatch(event)):
+        raise rules.RuleError('bad_value', 'That chat message cannot be found.')
+    return {'app': 'chat', 'key': 'chat:' + room + '/' + event}
+
+
 @frappe.whitelist(methods=['POST'])
 def add(title, description=None, kind=None, priority=None, due_date=None, project=None, department=None,
-        responsible=None, needs_proof=None, needs_check=None):
-    """Add a task: for myself, or for someone I may give tasks to. Managers may leave it unassigned."""
-    _me()
+        responsible=None, needs_proof=None, needs_check=None, chat_room=None, chat_event=None):
+    """Add a task: for myself, or for someone I may give tasks to. Managers may leave it unassigned. With
+    `chat_room` and `chat_event` a manager makes the task from that chat message; the task links back to it."""
+    me = _me()
     try:
+        source = chat_source(me, chat_room, chat_event) if (chat_room or chat_event) else None
         name = service.add({'title': title, 'description': description, 'kind': kind, 'priority': priority,
                             'due_date': due_date, 'project': project, 'department': department,
-                            'responsible': responsible, 'needs_proof': needs_proof, 'needs_check': needs_check})
+                            'responsible': responsible, 'needs_proof': needs_proof, 'needs_check': needs_check},
+                           source=source)
     except rules.RuleError as error:
         return _refused(error)
     return {'ok': True, 'name': name}

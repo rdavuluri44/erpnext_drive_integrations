@@ -230,10 +230,6 @@ class PageTests(unittest.TestCase):
         self.assertIn('hls.light.min.js?v=1.7.4', page)
 
 
-if __name__ == '__main__':
-    unittest.main(verbosity=2)
-
-
 class DarkMode(unittest.TestCase):
     def test_the_page_follows_the_desks_dark_mode(self):
         # Owner, 29 November 2026: every application follows the Desk's mode; session.js sets data-theme.
@@ -242,3 +238,6 @@ class DarkMode(unittest.TestCase):
         for light_only in ('.cam-card{background:#fff', 'button{font:inherit;border:1px solid var(--line);background:#fff'):
             self.assertNotIn(light_only, css)
 
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

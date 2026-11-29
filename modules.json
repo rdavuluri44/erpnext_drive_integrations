@@ -500,17 +500,20 @@
     {
       "id": "team-tasks",
       "title": "Team tasks",
-      "summary": "Work that needs a person and a finish: the task record with its trail, six levels from the designation (top management to no login) that decide who sees and does what, and the calls for the Desk board and the phone app. Step 1 of P121: no pick-up, reminders or screens yet.",
+      "summary": "Work that needs a person and a finish: the task record with its trail, six levels from the designation (top management to no login) that decide who sees and does what, the calls for the phone app, and the Desk's Inbox on the home page (decisions, my work with Mine | Team and turnaround, notices, dashboards). Steps 1 and 2 of P121: no pick-up, reminders or escalation yet.",
       "readme": "erpnext_drive_integrations/team_tasks/README.md",
       "paths": [
         "erpnext_drive_integrations/team_tasks/**",
-        "tests/test_team_tasks.py"
+        "erpnext_drive_integrations/public/team_tasks/**",
+        "tests/test_team_tasks.py",
+        "tests/test_team_tasks_inbox.py"
       ],
       "depends_on": [
         "erp-addon-shell"
       ],
       "tests": [
-        "tests/test_team_tasks.py"
+        "tests/test_team_tasks.py",
+        "tests/test_team_tasks_inbox.py"
       ],
       "upstream": [
         {

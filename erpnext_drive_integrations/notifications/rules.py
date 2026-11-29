@@ -7,8 +7,9 @@ Every message the system sends to a person has a **kind** (owner, 27 November 20
 * ``work``: work was given to this person, or their work is overdue (owner, 29 November 2026). It appears under
   Tasks and reaches the phone with the normal sound: it does not ring. It stays open until the module that asked
   closes it; the 4-hour reminders are for decisions only.
-* ``inform``: the person only needs to know. It goes to their read-only Notices room in chat, and by mail when
-  they cannot be reached there. It makes no sound.
+* ``inform``: the person only needs to know. It is read in the Inbox and nowhere else (owner, 29 November 2026:
+  each person's Notices room in chat is dropped), and leaves the Inbox once read. It makes no sound and sends no
+  mail.
 
 Only a decision rings (owner, 29 November 2026): every phone message says which of the three it is (``needs``) and
 how loud (``sound``), so the phone need not guess. Alerts carry no content: a kind and a reference, never a name, an amount or a text.
@@ -33,12 +34,13 @@ class RuleError(ValueError):
     pass
 
 
-def channels(kind, has_phone, in_chat):
-    """Where one message goes, in order. Mail is the fallback when the person cannot be reached otherwise."""
+def channels(kind, has_phone):
+    """Where one message goes. Mail is the fallback for a decision or work when the person has no phone; information
+    is read in the Inbox only, so it needs no fallback."""
     if kind in (DECIDE, WORK):
         return ['phone'] if has_phone else ['mail']
     if kind == INFORM:
-        return ['chat'] if in_chat else ['mail']
+        return ['inbox']
     raise RuleError('A message is "decide", "work" or "inform".')
 
 
@@ -95,7 +97,7 @@ def expired(now, resolved_at):
 
 
 # What follows is used by the service (service.py), still without Frappe.
-PHONE, CHAT, MAIL, OWN_MAIL = 'phone', 'chat', 'mail', 'workflow mail'
+PHONE, INBOX, MAIL, OWN_MAIL = 'phone', 'inbox', 'mail', 'workflow mail'
 REMOVE, REMINDER = 'remove', 'reminder'
 ATTENDANCE = 'Field Attendance Entry'
 # Why an attendance entry waits for someone, by its state (owner, 26 November 2026): to approve, to verify, or it
