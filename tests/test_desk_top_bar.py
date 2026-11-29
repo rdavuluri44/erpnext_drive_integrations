@@ -57,7 +57,7 @@ class TheBar(unittest.TestCase):
         # Owner, 29 November 2026: the brand icon minimises every application and shows the Desk's home; there is
         # no full-screen button any more, no bell and no second home icon.
         self.assertIn('<a href="/place_holder" id="ph-home" title="Home" aria-label="Home">'
-                      '<img src="{{ entity_logo | e }}" alt=""></a><nav id="ph-apps"', BAR)
+                      '<img src="{{ entity_logo | e }}" alt=""></a><button id="ph-strip-prev"', BAR)
         self.assertIn("$('ph-home').addEventListener('click',e=>{if(!plain(e))return;e.preventDefault();show('');});", SCRIPT)
         for gone in ('ph-fullscreen', 'requestFullscreen', 'ph-bell', 'ph-notes', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7"/>'):
             self.assertNotIn(gone, PAGE, gone)
@@ -127,18 +127,43 @@ class About(unittest.TestCase):
 
 
 class UniversalSearchAndNotifications(unittest.TestCase):
-    def test_the_desk_asks_the_business_system_itself_and_every_other_application_in_its_page(self):
-        self.assertIn("call('frappe.utils.global_search.search',{text,start:0,limit:8})", SCRIPT)
-        self.assertIn("tell(f,'search',{text,round})", SCRIPT)
-        self.assertIn("for(const a of apps)if(!a.url.startsWith('/'))frameFor(a.id);", SCRIPT)   # not opened yet: loaded, hidden
+    def test_the_person_picks_one_application_and_its_own_search_runs_there(self):
+        # Owner, 29 November 2026: a list beside the box names the application; Enter shows it and runs its own
+        # search, so only that application is woken and its own results screen shows.
+        self.assertIn('<div id="ph-search-box"><select id="ph-search-app" aria-label="Search in"></select><input id="ph-search"', BAR)
+        self.assertIn("search.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();runFind();}", SCRIPT)
+        self.assertIn("let id=pick.value;if(id==='erp')id=isErp(current)?current:erpId();", SCRIPT)
+        self.assertIn("tell(f,'find',{text:w.text,round:w.round});", SCRIPT)
+        self.assertIn("for(const a of apps)if(a.find&&!isErp(a.id))list.push([a.id,a.name]);", SCRIPT)
+        # the open application is the list's default
+        self.assertIn("current=app?id:'';if(app)choose(id);", SCRIPT)
+        # no application is asked in the background any more
+        self.assertNotIn("tell(f,'search'", SCRIPT)
+        self.assertNotIn("frappe.utils.global_search.search", SCRIPT)
         self.assertIn("call('erpnext_drive_integrations.portal.desk.notifications')", SCRIPT)
         self.assertIn("tell(f,'notifications?')", SCRIPT)
+        for app in ("'id': 'drive', 'find': True", "'id': 'mail', 'find': True", "'id': 'dms', 'find': True",
+                    "'id': 'chat', 'find': True"):
+            self.assertIn(app, CODE)
 
-    def test_answers_are_taken_only_from_our_own_frames_and_only_for_the_current_search(self):
+    def test_a_search_waits_for_the_application_to_be_ready_and_says_when_it_cannot_answer(self):
+        self.assertIn("if(e.data?.source==='cloud-session'&&e.data.type==='ready'){const id=idOf(e.source);if(id){ready.add(id);sendLook(frames.get(id));deliver(id);}return;}", SCRIPT)
+        self.assertIn("if(ready.has(id))deliver(id);else w.timer=setTimeout(()=>{if(waiting.get(id)===w&&!w.sent)deliver(id);},10000);", SCRIPT)
+        self.assertIn("' did not answer. Try again.'", SCRIPT)
+        self.assertIn("'Sign in to '+nameFor(id)+' first, then search again.'", SCRIPT)
+        self.assertIn("function found(id,d){const w=waiting.get(id);if(!w||d.round!==w.round)return;", SCRIPT)
+
+    def test_answers_are_taken_only_from_our_own_frames(self):
         self.assertIn("if((!trusted.has(e.origin)&&e.origin!==location.origin)||![...frames.values()].some(f=>f.contentWindow===e.source))return;", SCRIPT)
-        self.assertIn("if(e.data.round===searchRound){answers.search.set(idOf(e.source),clean(e.data.items));drawResults();}", SCRIPT)
+        self.assertIn("for(const a of apps)if(a.id==='chat'){try{trusted.add(new URL(a.url).origin);}catch(_){}}", SCRIPT)
         self.assertIn("f.contentWindow.postMessage(Object.assign({source:'cloud-desk',type},extra||{}),o)", SCRIPT)
         self.assertNotIn(",'*')", SCRIPT)
+
+    def test_the_business_system_answers_with_its_own_search_screen(self):
+        self.assertIn("else if (e.data.type === 'find' && typeof e.data.text === 'string') {", ERP)
+        self.assertIn("dialog.init_search(text, 'global_search'); answer(true);", ERP)
+        self.assertIn("if (user === 'Guest') { answer(false, 'signed-out'); return; }", ERP)
+        self.assertIn("window.parent.postMessage({ source: 'cloud-session', type: 'ready' }, DESK);", ERP)
 
     def test_an_application_loaded_in_the_background_never_takes_the_person_away(self):
         # 28 November 2026, on the test site: searching loaded Mail hidden, Mail asked to sign in, and the Desk
@@ -355,7 +380,21 @@ class InsideTheDesk(unittest.TestCase):
 
     def test_insights_has_no_collapse_button_inside_the_desk(self):
         self.assertIn("if (location.pathname.startsWith('/insights')) {", ERP)
-        self.assertIn("/^collapse$/i.test(el.textContent.trim())", ERP)
+        self.assertIn("if (el.dataset.cloudDesk || !/^(collapse|expand)$/i.test(text)) continue;", ERP)
+        # Insights' control is a clickable block, not a button (seen on the test site, 29 November 2026)
+        self.assertIn("document.querySelectorAll('button,[role=\"button\"],div.cursor-pointer,a.cursor-pointer')", ERP)
+
+    def test_the_business_systems_phone_bar_is_not_drawn_inside_the_desk(self):
+        self.assertIn("'body.has-mobile-nav frappe-mobile-nav.desk-mobile-nav{display:none!important}body.has-mobile-nav{--desk-mobile-nav-height:0px!important}'", ERP)
+
+    def test_applications_cut_off_on_a_narrow_window_are_reached_with_arrows(self):
+        self.assertIn('<button id="ph-strip-next" class="ph-strip-arrow" type="button" title="More applications"', BAR)
+        self.assertIn("prev.hidden=!l;next.hidden=!r;", SCRIPT)
+        self.assertIn("@media(pointer:coarse){.ph-strip-arrow{display:none!important}}", PAGE)
+
+    def test_the_test_refresh_box_opens_over_an_open_application(self):
+        self.assertIn("right:8px;z-index:75!important;", PAGE)
+        self.assertIn("addEventListener('blur',()=>{if(Date.now()-poppedAt>400&&", SCRIPT)
 
     def test_my_settings_manage_dock_and_reload_sit_above_edit_sidebar(self):
         header = (ROOT / 'erpnext_drive_integrations/public/module-header-20261115.js').read_text(encoding='utf-8')

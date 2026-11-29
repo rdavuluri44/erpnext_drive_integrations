@@ -49,16 +49,17 @@ def get_context(context):
         if route.startswith('/desk/'):
             route += ('&' if '?' in route else '?') + 'uf_entry=1'
         apps.append({'id': name, 'name': app.get('app_title') or name, 'url': route, 'logo': logo})
+    # 'find': the application runs its own search when the Desk's search names it (owner, 29 November 2026).
     apps.extend([
-        {'id': 'drive', 'name': 'Drive', 'url': 'https://drive.example.com/files/spaces/projects', 'logo': '/assets/erpnext_drive_integrations/app-logos/external-office.svg'},
-        {'id': 'mail', 'name': 'Mail', 'url': 'https://mail.example.com/mail/folder/inbox', 'logo': '/assets/erpnext_drive_integrations/app-logos/external-mail.svg'},
-        {'id': 'dms', 'name': 'DMS', 'url': 'https://dms.example.com/', 'logo': '/assets/erpnext_drive_integrations/app-logos/external-dms.svg'},
+        {'id': 'drive', 'find': True, 'name': 'Drive', 'url': 'https://drive.example.com/files/spaces/projects', 'logo': '/assets/erpnext_drive_integrations/app-logos/external-office.svg'},
+        {'id': 'mail', 'find': True, 'name': 'Mail', 'url': 'https://mail.example.com/mail/folder/inbox', 'logo': '/assets/erpnext_drive_integrations/app-logos/external-mail.svg'},
+        {'id': 'dms', 'find': True, 'name': 'DMS', 'url': 'https://dms.example.com/', 'logo': '/assets/erpnext_drive_integrations/app-logos/external-dms.svg'},
     ])
     # The chat screen (P73) is one more application inside the Desk (P111); the proxy lets its sign-in pages
     # show there. Listed only where the site names its address.
     chat = frappe.conf.get('cloud_chat_web_url')
     if isinstance(chat, str) and re.fullmatch(r'https://[a-z0-9.-]+/', chat):
-        apps.append({'id': 'chat', 'name': 'Chat', 'url': chat,
+        apps.append({'id': 'chat', 'find': True, 'name': 'Chat', 'url': chat,
                      'logo': '/assets/erpnext_drive_integrations/app-logos/external-chat.svg'})
 
     # Cameras (P87): only on sites with camera settings, only for people who may watch.

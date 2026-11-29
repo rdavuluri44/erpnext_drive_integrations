@@ -232,3 +232,13 @@ class PageTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
+
+
+class DarkMode(unittest.TestCase):
+    def test_the_page_follows_the_desks_dark_mode(self):
+        # Owner, 29 November 2026: every application follows the Desk's mode; session.js sets data-theme.
+        css = (ROOT / 'erpnext_drive_integrations/public/cameras/cameras.css').read_text(encoding='utf-8')
+        self.assertIn(':root[data-theme=dark]{color-scheme:dark;', css)
+        for light_only in ('.cam-card{background:#fff', 'button{font:inherit;border:1px solid var(--line);background:#fff'):
+            self.assertNotIn(light_only, css)
+

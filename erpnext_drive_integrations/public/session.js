@@ -68,10 +68,17 @@
       for (const el of document.querySelectorAll('.dropdown-item,[role="menuitem"],.menu-item')) {
         if (!el.dataset.cloudDesk && /^log ?out$/i.test(el.textContent.trim())) { el.dataset.cloudDesk = '1'; el.style.display = 'none'; }
       }
-      // Owner, 28 November 2026: Insights' left pane has no Collapse button inside the Desk.
+      // Owner, 28 and 29 November 2026: Insights' left pane has no Collapse button inside the Desk. The control
+      // is a plain clickable block (Insights' SidebarLink), not a button. A pane folded earlier is opened once
+      // through its "Expand", then that goes too.
       if (location.pathname.startsWith('/insights')) {
-        for (const el of document.querySelectorAll('button,[role="button"]')) {
-          if (!el.dataset.cloudDesk && /^collapse$/i.test(el.textContent.trim())) { el.dataset.cloudDesk = '1'; el.style.display = 'none'; }
+        for (const el of document.querySelectorAll('button,[role="button"],div.cursor-pointer,a.cursor-pointer')) {
+          const text = el.textContent.trim();
+          if (el.dataset.cloudDesk || !/^(collapse|expand)$/i.test(text)) continue;
+          if (el.querySelector('div.cursor-pointer,button')) continue;
+          el.dataset.cloudDesk = '1';
+          if (/^expand$/i.test(text)) el.click();
+          el.style.display = 'none';
         }
       }
     };
@@ -84,6 +91,22 @@
         try { dirty = !!window.cur_frm?.is_dirty?.(); } catch (_) {}
         window.parent.postMessage({ source: 'cloud-session', type: 'unsaved', value: dirty }, DESK);
       } else if (e.data.type === 'signout') window.parent.postMessage({ source: 'cloud-session', type: 'logout' }, DESK);
+      else if (e.data.type === 'find' && typeof e.data.text === 'string') {
+        // Owner, 29 November 2026: the Desk's search, with the business system chosen, opens Frappe's own
+        // search screen here, so its own results (and its own permissions) show.
+        const round = e.data.round, text = e.data.text.slice(0, 200);
+        const answer = (ok, reason) => window.parent.postMessage({ source: 'cloud-session', type: 'found', round, ok, ...(reason ? { reason } : {}) }, DESK);
+        if (location.pathname.startsWith('/insights')) { answer(false, 'unsupported'); return; }
+        let tries = 0;
+        const run = () => {
+          const user = window.frappe?.session?.user;
+          if (user === 'Guest') { answer(false, 'signed-out'); return; }
+          const dialog = window.frappe?.searchdialog?.search;
+          if (user && dialog?.init_search) { try { dialog.init_search(text, 'global_search'); answer(true); } catch (_) { answer(false, 'unsupported'); } return; }
+          if (++tries < 25) setTimeout(run, 200); else answer(false, 'unsupported');
+        };
+        run();
+      }
       else if (e.data.type === 'look') {
         // P111: font size and mode chosen in the Desk's bar.
         if ([0.9, 1, 1.15].includes(e.data.font)) document.documentElement.style.zoom = String(e.data.font);
@@ -97,8 +120,23 @@
     const bar = document.createElement('style');
     bar.id = 'cloud-desk-bar';
     bar.textContent = 'body .body-sidebar .standard-items-band,body .body-sidebar .uf-help,' +
-      'body .body-sidebar .navbar-modal-search-mobile,body .body-sidebar .sidebar-notification{display:none!important}';
+      'body .body-sidebar .navbar-modal-search-mobile,body .body-sidebar .sidebar-notification{display:none!important}' +
+      // Owner, 29 November 2026: Frappe 16's phone bar (Home, Search, Notifications, Profile) duplicates the Desk's
+      // bar, so it is not drawn inside the Desk at any width, and the page keeps no room for it.
+      'body.has-mobile-nav frappe-mobile-nav.desk-mobile-nav{display:none!important}body.has-mobile-nav{--desk-mobile-nav-height:0px!important}';
     (document.head || document.documentElement).append(bar);
+    // Owner, 29 November 2026: tell the Desk when this page can answer (after sign-in), so the Desk sends its
+    // search and the chosen mode only then. Once per page.
+    let told = false, waited = 0;
+    const tellReady = () => {
+      if (told) return;
+      const user = window.frappe?.session?.user;
+      if ((user && user !== 'Guest') || (location.pathname.startsWith('/insights') && document.readyState !== 'loading') || ++waited > 100) {
+        told = true; window.parent.postMessage({ source: 'cloud-session', type: 'ready' }, DESK); return;
+      }
+      setTimeout(tellReady, 200);
+    };
+    tellReady();
   }
   let busy = false, checking = false;
   // Bounded requests: a stalled connection (for example after computer sleep)
