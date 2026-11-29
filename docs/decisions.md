@@ -98,6 +98,10 @@ discussion that led to a decision is not repeated here.
   - The recorder's certificate is its own, so it is not checked by name. The address must be a private or
     tailnet IP, and the tailnet authenticates the machine.
   - Live video uses the upload of the place where the recorder stands.
+  - **The ERP's `viewer` account in Frigate (owner accepted, 29 November 2026).** The Frigate trial (P46) was
+    accepted with administrator accounts only while advisories for lower roles stay open. This account is the one
+    exception: it is not camera-limited (GHSA-74x4-gw64-2mq5 concerns those), its token never reaches a browser, and
+    the ERP forwards only allowed addresses, so `/api/notifications/` (GHSA-w3c4-957q-2jw4) is out of reach.
 - **Where:** `erpnext_drive_integrations/cameras/`, `www/cameras.*`, `public/cameras/`, the `/cameras/stream/`
   location in `deployment/erp/frappe.conf.template`, `integrations/frigate/config.yml` (restream, retention),
   register FRIGATE-1 to FRIGATE-3 and BUILD-2, `docs/sop/cameras.md`, `tests/test_cameras.py`.
