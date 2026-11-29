@@ -270,9 +270,9 @@
       "title": "Mobile push",
       "summary": "Alerts to the mobile app while it is closed: the Mobile Device list, register / unregister calls, and data-only messages to Google FCM when something waits for a person or was returned to them.",
       "readme": "erpnext_drive_integrations/mobile_push/README.md",
-      "paths": ["erpnext_drive_integrations/mobile_push/**", "tests/test_mobile_push.py"],
+      "paths": ["erpnext_drive_integrations/mobile_push/**", "tests/test_mobile_push.py", "tests/test_mobile_push_behaviour.py"],
       "depends_on": ["erp-addon-shell"],
-      "tests": ["tests/test_mobile_push.py"],
+      "tests": ["tests/test_mobile_push.py", "tests/test_mobile_push_behaviour.py"],
       "upstream": [
         {"name": "Frappe Framework", "license": "MIT", "url": "https://github.com/frappe/frappe"},
         {"name": "Firebase Cloud Messaging HTTP v1 (Google service, no code included)", "license": "Google APIs Terms of Service", "url": "https://firebase.google.com/docs/cloud-messaging"}
@@ -396,7 +396,8 @@
         "tools/prepare_mail.py",
         "tools/refresh_webmail_overlay_base.py",
         "tests/test_webmail_overlay_base.py",
-        "tests/test_mail_retention.py"
+        "tests/test_mail_retention.py",
+        "tests/test_mail_clients_only.py"
       ],
       "depends_on": [
         "authentik-identity",
@@ -405,7 +406,8 @@
       "tests": [
         "tests/test_rebuild_templates.py",
         "tests/test_webmail_overlay_base.py",
-        "tests/test_mail_retention.py"
+        "tests/test_mail_retention.py",
+        "tests/test_mail_clients_only.py"
       ],
       "upstream": [
         {
