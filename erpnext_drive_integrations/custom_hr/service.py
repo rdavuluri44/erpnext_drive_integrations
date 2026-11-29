@@ -397,20 +397,30 @@ def review_remarks(remarks, decision):
 
 
 def made_up_location(site, worker, user):
-    """Refuse an own check-in, correction or check-out whose phone reports a made-up location, and leave a note for
-    the site's approvers and the attendance managers that someone tried. Everything the call wrote so far is undone
-    first (also its request ID, so the ID is not used up, as with any refusal); then only the note is committed."""
-    frappe.db.rollback()
-    people = set(frappe.get_all('Field Site Member', filters={'parent': site.name, 'team_role': 'Approver', 'enabled': 1},
+    """Refuse an own check-in, correction or check-out whose phone reports a made-up location, and have the site's
+    approvers and the attendance managers told that someone tried. The refusal undoes the call as any refusal does
+    (its request ID too); the note is written by a background job, queued at once and not after a commit, so it is
+    written although the call is refused, and this call never commits half of its work."""
+    frappe.enqueue('erpnext_drive_integrations.custom_hr.service.note_made_up_location', queue='short',
+                   enqueue_after_commit=False, site=site.name, employee=worker.name, user=user)
+    fail_rule(domain.refuse_made_up, True)
+
+
+def note_made_up_location(site, employee, user):
+    """Background job: the note for a refused made-up location (see made_up_location)."""
+    name = frappe.db.get_value('Employee', employee, 'employee_name')
+    if not name:
+        return 0
+    people = set(frappe.get_all('Field Site Member', filters={'parent': site, 'team_role': 'Approver', 'enabled': 1},
                                 pluck='user'))
     people |= set(frappe.get_all('Has Role', filters={'role': 'Field Attendance Manager', 'parenttype': 'User'},
                                  pluck='parent'))
-    for person in sorted(people - {user, 'Administrator', 'Guest'}):
+    people = [p for p in sorted(people - {user, 'Administrator', 'Guest'}) if frappe.db.exists('User', p)]
+    for person in people:
         frappe.get_doc(dict(doctype='Notification Log', for_user=person, type='Alert',
-                            subject=f'Check-in refused: the phone of {worker.employee_name} reported a made-up location',
-                            document_type='Employee', document_name=worker.name)).insert(ignore_permissions=True)
-    frappe.db.commit()
-    fail_rule(domain.refuse_made_up, True)
+                            subject=f'Check-in refused: the phone of {name} reported a made-up location',
+                            document_type='Employee', document_name=employee)).insert(ignore_permissions=True)
+    return len(people)
 
 
 def self_capture(data):

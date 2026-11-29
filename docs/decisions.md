@@ -61,6 +61,8 @@ discussion that led to a decision is not repeated here.
   could disagree; a returned check-in had no way back, since a second one for the same shift is refused; refusing a
   check-in without a location punishes people for where they work, but it must not approve itself; an app that
   drops a made-up location silently hides an attempt nobody learns of; an app should not read sentences.
+- **The note about a made-up location** is written by a background job queued at once, so it survives the
+  refusal while the call itself is undone like any refusal (its request ID too).
 - **Two hours** before a shift is the agent's number, not the owner's; it is `domain.SHIFT_LEAD`.
 - **Not in this change:** the proof that a fingerprint was used (P82); codes for the supervisors' screens (team
   capture, transfer, review), which still refuse with a sentence and the code `refused`.

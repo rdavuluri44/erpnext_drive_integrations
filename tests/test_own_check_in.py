@@ -149,11 +149,11 @@ class Service(unittest.TestCase):
         for name in ('self_capture', 'self_correct', 'self_checkout'):
             self.assertIn("domain.flag(data.get('mock_location'))", self.body(name), name)
         made_up = self.body('made_up_location')
-        self.assertLess(made_up.index('frappe.db.rollback()'), made_up.index('frappe.get_doc('),
-                        'what the call wrote, its request ID too, is undone before the note')
-        self.assertLess(made_up.index('frappe.db.commit()'), made_up.index('domain.refuse_made_up'),
-                        'the note survives the refusal')
-        self.assertIn('Field Attendance Manager', made_up)
+        self.assertIn('enqueue_after_commit=False', made_up, 'the note is queued at once, so it survives the refusal')
+        self.assertLess(made_up.index('frappe.enqueue('), made_up.index('domain.refuse_made_up'))
+        for never in ('frappe.db.commit()', 'frappe.db.rollback()'):
+            self.assertNotIn(never, made_up, 'the call never commits or undoes part of its own work')
+        self.assertIn('Field Attendance Manager', self.body('note_made_up_location'))
 
     def test_a_correction_is_the_same_entry_back_to_the_approvers(self):
         body = self.body('self_correct')
