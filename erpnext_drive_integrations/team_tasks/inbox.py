@@ -107,13 +107,16 @@ def inform_records(user, since):
     if not _exists(RECORD):
         return []
     with_read = _has_field(RECORD, READ_FIELD)
+    with_subject = _has_field(RECORD, 'subject')
     fields = ['name', 'reference_doctype', 'reference_name', 'reason', 'state', 'site', 'waiting_since']
+    fields += ([READ_FIELD] if with_read else []) + (['subject'] if with_subject else [])
     rows = frappe.get_all(RECORD, filters={'user': user, 'kind': 'inform', 'waiting_since': ['>=', str(since)]},
-                          fields=fields + ([READ_FIELD] if with_read else []), order_by='waiting_since desc',
+                          fields=fields, order_by='waiting_since desc',
                           limit=inbox_rules.MAX_ITEMS)
     return [{'record': r.get('name'), 'doctype': r.get('reference_doctype'), 'name': r.get('reference_name'),
              'reason': r.get('reason'), 'state': r.get('state'), 'site': r.get('site'), 'at': r.get('waiting_since'),
-             'read': bool(r.get(READ_FIELD)) if with_read else False} for r in rows]
+             'read': bool(r.get(READ_FIELD)) if with_read else False,
+             'subject': _plain(r.get('subject')) if with_subject else ''} for r in rows]
 
 
 def _plain(text):
@@ -141,7 +144,8 @@ def _finish(items):
         if item.get('doctype') and item.get('name'):
             if item['doctype'] != inbox_rules.TASK and not _may_read(item['doctype'], item['name']):
                 continue
-            item['title'] = item.get('title') or _title(item['doctype'], item['name'])
+            # A notice's own sentence is its line; without one, the document's title (P108's subject).
+            item['title'] = item.get('title') or item.get('subject') or _title(item['doctype'], item['name'])
             item['path'] = path(item['doctype'], item['name'])
         else:
             item['title'], item['path'] = item.get('subject') or '', None

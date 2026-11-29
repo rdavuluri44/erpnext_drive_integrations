@@ -154,7 +154,8 @@ def notices(logs=(), records=(), waiting=(), alerts=()):
             continue
         seen.add(thing)
         items.append({'key': 'record/' + str(row.get('record') or thing), 'source': 'record', 'kind': 'notice',
-                      'doctype': row['doctype'], 'name': row['name'], 'subject': '', 'reason': row.get('reason'),
+                      'doctype': row['doctype'], 'name': row['name'], 'subject': row.get('subject') or '',
+                      'reason': row.get('reason'),
                       'state': row.get('state') or None, 'site': row.get('site') or None,
                       'at': _stamp(row.get('at')), 'unread': True})
     items.sort(key=lambda n: _sort_moment(n['at']), reverse=True)

@@ -396,6 +396,10 @@ class InsideTheDesk(unittest.TestCase):
     def test_the_test_refresh_box_opens_over_an_open_application(self):
         self.assertIn("right:8px;z-index:75!important;", PAGE)
         self.assertIn("addEventListener('blur',()=>{if(Date.now()-poppedAt>400&&", SCRIPT)
+        # seen on the test site, 29 November 2026: an old rule of the refresh panel's own stylesheet hid it whenever
+        # an application was open
+        refresh_css = (ROOT / 'erpnext_drive_integrations/public/test-refresh.css').read_text(encoding='utf-8')
+        self.assertNotIn('.ph-active .ph-test-refresh', refresh_css)
 
     def test_my_settings_manage_dock_and_reload_sit_above_edit_sidebar(self):
         header = (ROOT / 'erpnext_drive_integrations/public/module-header-20261115.js').read_text(encoding='utf-8')

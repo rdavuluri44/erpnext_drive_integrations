@@ -198,6 +198,13 @@ class Grouping(unittest.TestCase):
         self.assertEqual(inbox_rules.read_keys(['alert/A-crit', 'log/N1', 'record/R1', 'log/N1', 7, 'x/y']),
                          {'log': ['N1'], 'record': ['R1']})
 
+    def test_a_notice_record_keeps_its_own_sentence(self):
+        # acts-21's check on the test site, 29 November 2026: the notification service's notice carries a sentence
+        # (`subject`), and that sentence is its line in the Inbox.
+        found = inbox_rules.notices(records=[{'record': 'R9', 'doctype': 'Field Attendance Entry', 'name': 'F-9',
+                                              'subject': 'Your check-in was approved', 'at': stamp(0)}])
+        self.assertEqual(found[0]['subject'], 'Your check-in was approved')
+
     def test_a_notice_about_something_waiting_for_me_is_not_repeated_and_a_record_and_a_log_are_one(self):
         found = inbox_rules.notices(
             logs=[{'name': 'N1', 'subject': 'Your leave was approved', 'doctype': 'Leave Application',

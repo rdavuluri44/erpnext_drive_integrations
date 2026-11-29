@@ -17,7 +17,7 @@
 #ph-apps a:hover{background:var(--ph-hover)}#ph-apps a[aria-current=page]{background:var(--ph-hover);box-shadow:inset 0 -2px 0 var(--ph-accent)}
 #ph-apps img{width:26px;height:26px;object-fit:contain;border-radius:6px}#ph-apps a>span{font-weight:600}
 #ph-search-box{position:relative;display:flex;align-items:center;flex:0 1 330px;min-width:34px}
-#ph-search-app{flex:none;max-width:124px;height:32px;padding:0 4px 0 8px;border:1px solid var(--ph-line);border-right:0;border-radius:8px 0 0 8px;color:var(--ph-fg);background:var(--ph-card);font:inherit;font-size:13px;cursor:pointer}
+#ph-search-app{flex:none;max-width:160px;height:32px;padding:0 4px 0 8px;border:1px solid var(--ph-line);border-right:0;border-radius:8px 0 0 8px;color:var(--ph-fg);background:var(--ph-card);font:inherit;font-size:13px;cursor:pointer}
 #ph-search-app+#ph-search{border-radius:0 8px 8px 0}
 .ph-strip-arrow{flex:none!important;width:22px!important;height:34px!important;border-radius:6px!important}.ph-strip-arrow svg{width:16px!important;height:16px!important}
 #ph-apps.ph-more-right{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 28px),transparent)}
@@ -124,7 +124,7 @@ const erpId=()=>erpHome||(erpHome=(manifest.get('erpnext')||apps.find(a=>a.url.s
 const isErp=id=>!!manifest.get(id)&&manifest.get(id).url.startsWith('/desk/');
 const nameFor=id=>isErp(id)?'the business system':(manifest.get(id)?.name||id);
 {const list=[];if(erpId())list.push(['erp','Business system']);for(const a of apps)if(a.find&&!isErp(a.id))list.push([a.id,a.name]);for(const[v,t]of list){const o=document.createElement('option');o.value=v;o.textContent=t;pick.append(o);}if(!list.length)$('ph-search-box').hidden=true;}
-const placeholder=()=>{const o=pick.selectedOptions[0];search.placeholder=o?'Search '+(o.value==='erp'?'the business system':o.textContent):'Search';};
+const placeholder=()=>{const o=pick.selectedOptions[0];search.placeholder='Search';search.setAttribute('aria-label',o?'Search in '+o.textContent:'Search');};
 const choose=id=>{const v=isErp(id)?'erp':id;if([...pick.options].some(o=>o.value===v)){pick.value=v;placeholder();}};
 pick.addEventListener('change',()=>{placeholder();search.focus();});placeholder();
 const ready=new Set(),waiting=new Map();let findRound=0;
