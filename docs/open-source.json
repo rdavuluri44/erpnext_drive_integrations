@@ -500,6 +500,17 @@
       ]
     },
     {
+      "name": "hls.js",
+      "repo": "https://github.com/video-dev/hls.js",
+      "licence": "Apache-2.0",
+      "used_in": [
+        "cameras (P87): recordings in browsers without native HLS"
+      ],
+      "status": "adopted",
+      "note": "1.7.4 light build copied into erpnext_drive_integrations/public/cameras/ with its licence; npm integrity checked; no advisories (OSV and GitHub, 29 November 2026); the player Frigate's own interface uses",
+      "not_watched": "a copied browser file, not an image or a lock entry: compare with the latest release at every Frigate upgrade (register FRIGATE-1)"
+    },
+    {
       "name": "OpenVINO Open Model Zoo (SSDLite MobileNet v2)",
       "repo": "https://github.com/openvinotoolkit/open_model_zoo",
       "licence": "Apache-2.0",

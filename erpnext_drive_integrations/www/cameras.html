@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><title>Cameras</title><link rel="icon" type="image/svg+xml" href="/assets/erpnext_drive_integrations/company-favicon.svg"><link rel="stylesheet" href="/assets/erpnext_drive_integrations/cameras/cameras.css?v=1"><script defer src="/assets/erpnext_drive_integrations/cameras/hls.light.min.js?v=1.7.4"></script><script defer src="/assets/erpnext_drive_integrations/cameras/cameras.js?v=1"></script></head><body>
+<header class="cam-head"><h1>Cameras</h1><p class="cam-note">Live view and recordings, played here only.</p></header>
+<main class="cam-grid" id="cam-grid">{% for camera in cameras %}
+<section class="cam-card" data-camera="{{ camera.name | e }}" data-live="{{ camera.live | e }}" data-still="{{ camera.still | e }}" data-title="{{ camera.title | e }}">
+<div class="cam-frame"><img class="cam-still" alt="" src="{{ camera.still | e }}"><video class="cam-video" muted playsinline autoplay disablepictureinpicture controlslist="nodownload noplaybackrate noremoteplayback" hidden></video><span class="cam-badge" hidden>Live</span></div>
+<div class="cam-bar"><h2>{{ camera.title | e }}</h2><button type="button" class="cam-open">Watch</button></div>
+</section>{% endfor %}</main>
+<section class="cam-detail" id="cam-detail" hidden aria-labelledby="cam-detail-title">
+<div class="cam-detail-head"><button type="button" class="cam-back" id="cam-back">‹ All cameras</button><h2 id="cam-detail-title"></h2><span class="cam-mode" id="cam-mode">Live</span></div>
+<div class="cam-player"><video id="cam-player" playsinline muted controls disablepictureinpicture controlslist="nodownload noplaybackrate noremoteplayback" oncontextmenu="return false"></video></div>
+<div class="cam-tools"><button type="button" id="cam-live">Live</button><label>Day <input type="date" id="cam-day"></label></div>
+<p class="cam-status" id="cam-status" role="status"></p>
+<div class="cam-lists"><section><h3>Alerts</h3><ol id="cam-alerts" class="cam-list"></ol></section><section><h3>Recorded hours</h3><ol id="cam-hours" class="cam-list cam-hours"></ol></section></div>
+</section>
+<noscript>Enable JavaScript to watch the cameras.</noscript>
+</body></html>

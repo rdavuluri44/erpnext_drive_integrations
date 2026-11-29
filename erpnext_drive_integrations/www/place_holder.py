@@ -60,6 +60,10 @@ def get_context(context):
     if isinstance(chat, str) and re.fullmatch(r'https://[a-z0-9.-]+/', chat):
         apps.append({'id': 'chat', 'name': 'Chat', 'url': chat,
                      'logo': '/assets/erpnext_drive_integrations/app-logos/external-chat.svg'})
+
+    # Cameras (P87): only on sites with camera settings, only for people who may watch.
+    from erpnext_drive_integrations.cameras import desk as cameras_desk
+    apps.extend(cameras_desk.entries())
     context.portal_apps = apps
     # About (P111): our application under the name the business system installs it, with the version it carries.
     import erpnext_drive_integrations as ours

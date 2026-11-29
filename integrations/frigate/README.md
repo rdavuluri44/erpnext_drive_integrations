@@ -11,9 +11,12 @@ internet.
 ## Contents
 
 - `config.yml`: Frigate settings (login on, no MQTT, detection with OpenVINO on
-  the processor, 3 days of continuous recording, 14 days of alerts, detections
-  and snapshots) and the trial camera `cam1`, whose address and login come
-  from app environment variables.
+  the processor, recordings kept until the space runs out and snapshots for 30
+  days, see "Retention") and the trial camera `cam1`, whose address and login
+  come from app environment variables. The camera is read once per stream by
+  Frigate's restream (go2rtc: `cam1` main, `cam1_sub` small); recording,
+  detection and the Desk's live view (P87, `erpnext_drive_integrations/cameras/`)
+  read from it.
 - `../../tests/test_frigate.py`: checks the settings and the version pin.
 
 ## Requirements
@@ -39,8 +42,11 @@ internet.
 3. Put `config.yml` in the config folder and start the app.
 4. Read the first administrator password from the app log in the TrueNAS
    screen yourself, sign in and change it. Do not copy the log anywhere.
-5. Do not create viewer accounts while advisories without a fix remain open for
-   the viewer role (see below).
+5. Do not create accounts for people while advisories without a fix remain open
+   for limited roles (see below). The one exception is the ERP's own account for
+   the Cameras application (role `viewer`, `docs/sop/cameras.md`): it sees every
+   camera anyway, its token never reaches a browser, and the ERP forwards only
+   the addresses it allows (not `/api/notifications/`, GHSA-w3c4-957q-2jw4).
 
 ## Configuration
 
@@ -56,7 +62,20 @@ file holds no address and no login and is deployed unchanged:
 Stream paths are Hikvision style (`/Streaming/Channels/101` main, `102`
 sub-stream); some Annke firmware uses `/h264/0/main/av_stream` and
 `/h264/0/sub/av_stream` instead. Add more cameras the same way (`cam2`,
-`FRIGATE_CAM2_*`).
+`FRIGATE_CAM2_*`): two go2rtc streams (`cam2`, `cam2_sub`), the camera's inputs
+from `rtsp://127.0.0.1:8554/...` with `preset-rtsp-restream`, and its live
+streams.
+
+### Retention
+
+Owner, 29 November 2026: recordings stay as long as the recorder's storage
+allows. Frigate has no such setting, so the day limits are only a far ceiling
+(3650 days) and Frigate's own low-space cleanup does the work: when less than
+about an hour of space is left in `/media/frigate/recordings`, it deletes the
+oldest recordings (alerts included). On the trial the space is the dataset's
+100 GiB quota, about four days at the camera's full rate. Snapshots are not part
+of that cleanup and keep 30 days. Check after a change that the app sees the
+quota as its free space (`df -h /media/frigate/recordings` in the app's shell).
 
 ### Preparing an Annke (Hikvision-based) camera
 

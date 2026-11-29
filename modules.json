@@ -521,6 +521,39 @@
       ]
     },
     {
+      "id": "cameras",
+      "title": "Cameras on the Desk",
+      "summary": "Live view and recordings of the Frigate recorder for administrators, played through the ERP: the ERP checks every request and forwards only allowed recorder addresses; nothing to download (P87).",
+      "readme": "erpnext_drive_integrations/cameras/README.md",
+      "paths": [
+        "erpnext_drive_integrations/cameras/**",
+        "erpnext_drive_integrations/www/cameras.html",
+        "erpnext_drive_integrations/www/cameras.py",
+        "erpnext_drive_integrations/public/cameras/**",
+        "tests/test_cameras.py"
+      ],
+      "depends_on": [
+        "erp-addon-shell",
+        "portal-sso",
+        "frigate"
+      ],
+      "tests": [
+        "tests/test_cameras.py"
+      ],
+      "upstream": [
+        {
+          "name": "Frigate",
+          "license": "MIT",
+          "url": "https://github.com/blakeblackshear/frigate"
+        },
+        {
+          "name": "hls.js",
+          "license": "Apache-2.0",
+          "url": "https://github.com/video-dev/hls.js"
+        }
+      ]
+    },
+    {
       "id": "document-worker",
       "title": "Drive to DMS document worker",
       "summary": "Moves new Drive uploads into Paperless with owner-preserving permissions and generated links; enrollment and link retargeting tools.",

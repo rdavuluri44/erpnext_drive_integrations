@@ -36,6 +36,7 @@
   "refresh_ready": false,
   "test_oauth_clients": [{"app_name": "ERP Mobile", "client_id": "exampleclient1", "native": true, "skip_authorization": true, "redirect_uris": "erpmobile://oauth/callback exp://192.0.2.20:8081/--/oauth/callback", "default_redirect_uri": "erpmobile://oauth/callback"}],
   "test_form_smtp": {"host": "mail.example.com", "address": "100.64.0.10", "port": 465, "user": "test-forms@example.com", "sender": "Test forms <test-forms@example.com>", "password_file": "/etc/cloud-integrations/test-form-smtp.password"},
+  "test_cameras": {"recorder_url": "https://100.64.0.20:8971", "recorder_user": "erp_gateway", "password_file": "/etc/cloud-integrations/test-cameras-recorder.password", "role": "System Manager", "cameras": {"cam1": {"title": "Camera 1", "live": "cam1_sub"}}},
   "refresh_users": ["alex@example.com"],
   "export_ssh": {
     "destination": "root@production-host.example.com",

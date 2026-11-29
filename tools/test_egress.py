@@ -12,6 +12,7 @@ from pathlib import Path
 import socket
 import secrets
 import subprocess
+import urllib.parse
 
 
 def allowed_sso_addresses(profile,resolve=None):
@@ -23,6 +24,15 @@ def allowed_sso_addresses(profile,resolve=None):
     pinned=(profile.get('proxy_hosts') or {}).get(sso)
     if pinned:addresses.add(str(ipaddress.IPv4Address(pinned)))
     return addresses
+
+
+def camera_recorder(profile):
+    """(IPv4 address, port) of the camera recorder from `test_cameras.recorder_url`, or (None, None)."""
+    url=(profile.get('test_cameras') or {}).get('recorder_url')
+    if not url:return None,None
+    parts=urllib.parse.urlsplit(url)
+    if parts.scheme!='https' or not parts.port:raise ValueError('test_cameras.recorder_url must be https://<IPv4>:<port>')
+    return str(ipaddress.IPv4Address(parts.hostname)),int(parts.port)
 
 
 def apply(profile):
@@ -49,6 +59,10 @@ def apply(profile):
     if smtp and smtp.get('address'):
         # P38: owner-approved form emails reach only this SMTP address/port.
         call('-A',staging,'-d',str(ipaddress.IPv4Address(smtp['address'])),'-p','tcp','--dport',str(int(smtp.get('port',465))),'-j','ACCEPT')
+    address,port=camera_recorder(profile)
+    if address:
+        # P87: the Cameras application reaches only the recorder's own address and port.
+        call('-A',staging,'-d',address,'-p','tcp','--dport',str(port),'-j','ACCEPT')
     call('-A',staging,'-j','REJECT')
     # Only this workspace source subnet jumps through this instance's chain.
     if call('-C','DOCKER-USER','-s',subnet,'-j',chain,check=False).returncode:

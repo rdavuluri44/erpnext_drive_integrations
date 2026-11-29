@@ -88,6 +88,15 @@ def prepare(source,runtime,receipts,profile,output):
             'address':form_smtp.get('address') or form_smtp['host'],
             'user':form_smtp['user'],'sender':form_smtp['sender'],
             'password':Path(form_smtp['password_file']).read_text().strip()}
+    cameras=profile.get('test_cameras')
+    if cameras:
+        # P87: the Cameras application on the test site. The recorder account's password comes from a
+        # root-only file, never Git; the test firewall lets the ERP reach only this address (test_egress.py).
+        missing=[k for k in ('recorder_url','recorder_user','password_file','cameras') if not cameras.get(k)]
+        if missing:raise ValueError('test_cameras lacks '+', '.join(missing))
+        erp['site_settings']['cloud_cameras']={'recorder_url':cameras['recorder_url'],
+            'recorder_user':cameras['recorder_user'],'role':cameras.get('role') or 'System Manager',
+            'cameras':cameras['cameras'],'recorder_password':Path(cameras['password_file']).read_text().strip()}
     erp_file=write('erp-bootstrap.private.json',erp,1000)
     mail={'tier':'test','admin_url':'http://127.0.0.1:'+str(values['CI_MAIL_STALWART_HOST_PORT']),
         'container':containers['mail'],'public_url':'https://'+hosts['mail'],

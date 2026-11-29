@@ -33,21 +33,37 @@ objects:
     - motorcycle
     - bicycle
 
+# Recordings stay as long as the recorder's storage allows (owner, 29 November
+# 2026). Frigate has no such setting: the day limits below are only a far
+# ceiling, and Frigate's own low-space cleanup deletes the oldest recordings
+# when less than about an hour of space is left in /media/frigate/recordings
+# (on the trial: the dataset's quota). Snapshots are not part of that cleanup,
+# so they keep a day limit.
 record:
   enabled: true
   continuous:
-    days: 3
+    days: 3650
   alerts:
     retain:
-      days: 14
+      days: 3650
   detections:
     retain:
-      days: 14
+      days: 3650
 
 snapshots:
   enabled: true
   retain:
-    default: 14
+    default: 30
+
+# Live view (P87): the recorder's own restream (go2rtc) connects to the camera
+# once per stream; recording, detection and the live view all read from it.
+# Its ports (8554, 1984) stay inside the app and are never published.
+go2rtc:
+  streams:
+    cam1:
+      - rtsp://{FRIGATE_CAM1_USER}:{FRIGATE_CAM1_PASSWORD}@{FRIGATE_CAM1_HOST}:554/Streaming/Channels/101
+    cam1_sub:
+      - rtsp://{FRIGATE_CAM1_USER}:{FRIGATE_CAM1_PASSWORD}@{FRIGATE_CAM1_HOST}:554/Streaming/Channels/102
 
 # The trial camera (an Annke I51DS). Its address, view-only user and password
 # come from the app's environment variables (see README.md), so the same file
@@ -56,10 +72,16 @@ cameras:
   cam1:
     ffmpeg:
       inputs:
-        - path: rtsp://{FRIGATE_CAM1_USER}:{FRIGATE_CAM1_PASSWORD}@{FRIGATE_CAM1_HOST}:554/Streaming/Channels/101
+        - path: rtsp://127.0.0.1:8554/cam1
+          input_args: preset-rtsp-restream
           roles: [record]
-        - path: rtsp://{FRIGATE_CAM1_USER}:{FRIGATE_CAM1_PASSWORD}@{FRIGATE_CAM1_HOST}:554/Streaming/Channels/102
+        - path: rtsp://127.0.0.1:8554/cam1_sub
+          input_args: preset-rtsp-restream
           roles: [detect]
+    live:
+      streams:
+        Main: cam1
+        Small: cam1_sub
     detect:
       width: 640
       height: 360

@@ -22,6 +22,12 @@ map $http_origin $socketio_origin {
 	default $http_origin;
 }
 
+# Cameras (P87): the live socket needs Connection: upgrade; recordings and stills keep a normal connection.
+map $http_upgrade $camera_connection {
+	default upgrade;
+	"" "";
+}
+
 server {
 	listen ${NGINX_LISTEN_PORT};
 	server_name ${FRAPPE_SITE_NAME_HEADER};
@@ -60,6 +66,62 @@ server {
 		proxy_set_header Host $host;
 
 		proxy_pass http://socketio-server;
+	}
+
+	# Cameras (P87). The recorder is never published: this is its only way in from a browser. Before each
+	# request (every recording piece, every still and the live socket) the ERP checks the person and the exact
+	# address (erpnext_drive_integrations/cameras/rules.py) and answers with the one recorder address this
+	# request may reach and the recorder's sign-in header; anything else is refused. Only GET; the ERP's cookies
+	# and any sign-in or proxy header from the browser never reach the recorder; its cookies never come back.
+	location ^~ /cameras/stream/ {
+		include /etc/nginx/snippets/security_headers.conf;
+		limit_except GET { deny all; }
+		auth_request /cameras-authorize;
+		auth_request_set $camera_upstream $upstream_http_x_camera_upstream;
+		auth_request_set $camera_authorization $upstream_http_x_camera_authorization;
+		proxy_http_version 1.1;
+		proxy_set_header Upgrade $http_upgrade;
+		proxy_set_header Connection $camera_connection;
+		proxy_set_header Authorization $camera_authorization;
+		proxy_set_header Cookie "";
+		proxy_set_header Origin "";
+		proxy_set_header Referer "";
+		proxy_set_header X-Proxy-Secret "";
+		proxy_set_header X-Ingress-Path "";
+		proxy_set_header X-Forwarded-For "";
+		proxy_set_header X-Forwarded-User "";
+		proxy_set_header X-Forwarded-Groups "";
+		proxy_set_header Remote-User "";
+		proxy_set_header Remote-Role "";
+		proxy_hide_header Set-Cookie;
+		proxy_hide_header Content-Disposition;
+		add_header Cache-Control "no-store" always;
+		# The recorder answers on a private or tailnet IP with its own certificate (TLS 1.3 only); the address
+		# is checked by the ERP, the tailnet authenticates the machine.
+		proxy_ssl_protocols TLSv1.3;
+		proxy_ssl_verify off;
+		proxy_ssl_server_name off;
+		proxy_buffering off;
+		proxy_read_timeout 1h;
+		proxy_redirect off;
+		proxy_pass $camera_upstream;
+	}
+
+	location = /cameras-authorize {
+		internal;
+		proxy_pass_request_body off;
+		proxy_http_version 1.1;
+		proxy_set_header Content-Length "";
+		proxy_set_header Upgrade "";
+		proxy_set_header Connection "";
+		proxy_set_header X-Original-URI $request_uri;
+		proxy_set_header X-Forwarded-For $remote_addr;
+		proxy_set_header X-Forwarded-Proto $proxy_x_forwarded_proto;
+		proxy_set_header X-Forwarded-SSL "";
+		proxy_set_header X-Forwarded-Protocol "";
+		proxy_set_header X-Frappe-Site-Name ${FRAPPE_SITE_NAME_HEADER};
+		proxy_set_header Host $host;
+		proxy_pass http://backend-server/api/method/erpnext_drive_integrations.cameras.api.authorize_stream;
 	}
 
 	location / {

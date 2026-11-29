@@ -26,7 +26,8 @@ class RealtimeOriginTests(unittest.TestCase):
         self.assertIn('proxy_set_header Origin $socketio_origin;', location)
         self.assertIn('proxy_set_header Host $host;', location)
         self.assertNotIn('FRAPPE_SITE_NAME_HEADER}://', TEMPLATE.replace('${', '{'))
-        self.assertEqual(len(re.findall(r'proxy_set_header Origin', TEMPLATE)), 1)
+        # Only the realtime socket fills in an Origin; the camera location (P87) only clears it.
+        self.assertEqual(len(re.findall(r'proxy_set_header Origin (?!"";)', TEMPLATE)), 1)
 
 
 

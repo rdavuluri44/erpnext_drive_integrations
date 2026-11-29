@@ -68,6 +68,48 @@ discussion that led to a decision is not repeated here.
   capture, transfer, review), which still refuse with a sentence and the code `refused`.
 - **Where:** `custom_hr/domain.py`, `custom_hr/service.py`, `custom_hr/api.py`, `custom_hr/API.md`, the module
   README, `docs/sop/attendance-approval.md`; P122.
+### Cameras on the Desk: the ERP checks every request and forwards it to the recorder; play only (P87)
+
+- **Decision (owner, 29 November 2026):** a **Cameras** application in the Desk menu, for **administrators only for
+  now**; **play only** (nothing to download); recordings kept **as long as the recorder's storage allows**. People
+  watch from the Desk in an ordinary browser, without the private network or any app ("user will not be using
+  tailnet"); only the ERP server talks to the recorder (Frigate), which stays unpublished.
+- **How it works:**
+  - The page `/cameras` is part of the ERP. Video comes through `/cameras/stream/...` on the ERP's own address.
+  - Before each such request (every recording piece, every still and the live socket) the ERP's web server asks
+    the ERP (`cameras.api.authorize_stream`, nginx `auth_request`). The ERP checks the signed-in person's role and
+    the exact address against an allow list (`cameras/rules.py`), and answers with the one recorder address the
+    request may reach and the recorder's sign-in header. Everything else is refused: Frigate's download addresses,
+    its settings, users and notifications, any other camera.
+  - The ERP signs in to Frigate with its own `viewer` account and keeps the token until shortly before it expires
+    (Frigate has no API keys).
+  - Video does not pass through the ERP's Python workers: the web server streams it, so a viewer does not hold a
+    worker.
+  - Live view uses Frigate's restream (go2rtc) over its MSE socket; recordings play as HLS, natively on Safari and
+    iPad, with **hls.js** elsewhere (the player Frigate's own interface uses).
+- **Why this and not the alternatives:**
+  - *Frigate's own page through a proxy:* it would publish its whole interface (settings, exports, users) to
+    anyone the proxy lets in, and its camera limits for non-admin roles have an open flaw (GHSA-74x4-gw64-2mq5).
+  - *Each person a Frigate account:* a second sign-in to keep in step with ours, and the same flaw.
+  - *Video through Python:* each viewer would hold an ERP worker for as long as they watch.
+- **Accepted limits:**
+  - "Play only" means no download button and no download address; a determined person can still record their
+    screen or capture the stream. Nothing in a browser can prevent that.
+  - The recorder's certificate is its own, so it is not checked by name. The address must be a private or
+    tailnet IP, and the tailnet authenticates the machine.
+  - Live video uses the upload of the place where the recorder stands.
+- **Where:** `erpnext_drive_integrations/cameras/`, `www/cameras.*`, `public/cameras/`, the `/cameras/stream/`
+  location in `deployment/erp/frappe.conf.template`, `integrations/frigate/config.yml` (restream, retention),
+  register FRIGATE-1 to FRIGATE-3 and BUILD-2, `docs/sop/cameras.md`, `tests/test_cameras.py`.
+
+### Recordings are kept until the space runs out (P87, P46)
+
+- **Decision (owner, 29 November 2026):** "as long as its allocated storage allows". The recorder's day limits are
+  only a far ceiling (3650 days); Frigate's own cleanup deletes the oldest recordings when less than about an hour
+  of space is left. On the trial that space is the recordings dataset's quota (100 GiB: about four days at the
+  trial camera's full rate). Snapshots are outside that cleanup and keep 30 days.
+- **Why:** the owner wants the longest history the disk allows, not a fixed number of days.
+- **Where:** `integrations/frigate/config.yml`, register FRIGATE-2.
 
 ## 2026-11-28
 

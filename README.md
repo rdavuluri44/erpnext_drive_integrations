@@ -73,7 +73,7 @@ RazorpayX Integration, Frappe Bench, frappe_docker (official build recipe), Frap
 authentik, ownCloud Infinite Scale, ownCloud Web, ocis-konnectd, ONLYOFFICE Docs, Stalwart Mail Server,
 Bulwark Webmail, Paperless-ngx, Apache Tika, Gotenberg, Coolify, Traefik, nginx, Docker Engine (Moby),
 MariaDB, PostgreSQL, Redis, Python, Node.js, CoreDNS, Tailscale, Linux kernel, Ubuntu, TrueNAS, Frigate,
-OpenVINO Open Model Zoo (SSDLite MobileNet v2), restic, RustFS, Grafana, Loki, Alloy, Prometheus,
+hls.js, OpenVINO Open Model Zoo (SSDLite MobileNet v2), restic, RustFS, Grafana, Loki, Alloy, Prometheus,
 node_exporter, cAdvisor, Expo and Expo Router, React Native, React, OpenCV (opencv-python-headless), OpenCV
 Zoo: SFace and YuNet, Synapse, Matrix Authentication Service and Firebase Cloud Messaging (Google service).
 Used before: Raven (removed from the ERP image in P108 (owner, 27 November 2026); Matrix replaces it as the

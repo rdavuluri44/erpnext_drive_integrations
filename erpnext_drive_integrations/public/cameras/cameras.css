@@ -1,0 +1,27 @@
+:root{color-scheme:light;--ink:#1f2a37;--muted:#5b6b7f;--line:#dbe3ec;--accent:#0f766e;--bg:#f6f8fb}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+.cam-head{padding:18px 20px 6px}.cam-head h1{margin:0;font-size:22px}.cam-note{margin:2px 0 0;color:var(--muted);font-size:13px}
+.cam-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px;padding:14px 20px 24px}
+.cam-card{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.cam-frame{position:relative;aspect-ratio:16/9;background:#0b1220}
+.cam-frame img,.cam-frame video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.cam-badge{position:absolute;top:8px;left:8px;background:#dc2626;color:#fff;font-size:11px;font-weight:600;padding:2px 7px;border-radius:999px}
+.cam-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px}
+.cam-bar h2{margin:0;font-size:15px;font-weight:600}
+button{font:inherit;border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:8px;padding:6px 12px;cursor:pointer;min-height:36px}
+button:hover{border-color:var(--accent)}button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.cam-open{background:var(--accent);border-color:var(--accent);color:#fff}
+.cam-detail{padding:14px 20px 24px}.cam-detail-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.cam-detail-head h2{margin:0;font-size:18px}.cam-mode{font-size:12px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:2px 8px}
+.cam-player{margin:12px 0;background:#0b1220;border-radius:12px;overflow:hidden;aspect-ratio:16/9;max-height:70vh}
+.cam-player video{width:100%;height:100%;object-fit:contain;display:block}
+.cam-tools{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.cam-tools input{font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:8px;min-height:36px}
+.cam-status{min-height:1.4em;color:var(--muted);font-size:13px}
+.cam-lists{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px}
+.cam-lists h3{font-size:14px;margin:0 0 6px}
+.cam-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;max-height:40vh;overflow:auto}
+.cam-list button{width:100%;text-align:left;display:flex;justify-content:space-between;gap:8px}
+.cam-list button[aria-current]{border-color:var(--accent);background:#ecfdf5}
+.cam-hours{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr))}
+.cam-empty{color:var(--muted);font-size:13px}
