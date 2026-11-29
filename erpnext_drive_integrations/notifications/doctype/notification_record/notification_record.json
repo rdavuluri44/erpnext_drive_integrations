@@ -42,7 +42,7 @@
       "fieldname": "kind",
       "label": "Kind",
       "fieldtype": "Select",
-      "options": "decide\ninform",
+      "options": "decide\nwork\ninform",
       "reqd": 1,
       "read_only": 1,
       "in_list_view": 1,

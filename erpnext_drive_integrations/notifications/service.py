@@ -41,12 +41,13 @@ def _mark(user, doctype, name):
 def notify(users, kind, doctype, name, reason=None, state=None, site=None, deadline=None, text=None):
     """Tell these people about one thing, once each.
 
-    kind: `decide` (it waits for the person) or `inform` (they only need to know). reason: why, in one word the
-    phone app knows (`approval`, `verify`, `returned`). state: the state the thing is in now; a decision is closed
+    kind: `decide` (it waits for the person's decision), `work` (work given to the person, or overdue) or `inform`
+    (they only need to know). reason: why, in one word the phone app knows (`approval`, `verify`, `returned`; for
+    work `given`, `overdue`). state: the state the thing is in now; a decision is closed
     when the thing leaves it, and two notices about the same thing are told apart by it. text: for `inform` only,
     what the person reads in chat or mail; a decision never carries a text. The person whose action caused the
     message gets none. Returns the names of the records made."""
-    now, made, waits = frappe.utils.now_datetime(), [], kind == rules.DECIDE
+    now, made, waits = frappe.utils.now_datetime(), [], rules.waits(kind)
     for user in sorted({u for u in users if u and u not in ('Guest', 'Administrator', frappe.session.user)}):
         key = rules.record_key(kind, doctype, name, user)
         again = {'open_key': key} if waits else {'record_key': key, 'state': state or ''}
@@ -68,8 +69,8 @@ def deliver(records, text=None):
     """Background job: send each new record by the channel the rules give, and write on the record how it went."""
     for name in records:
         record = frappe.db.get_value(RECORD, name, FIELDS, as_dict=True)
-        if not record or record.channel or (record.kind == rules.DECIDE and not record.open_key):
-            continue  # gone, sent already, or decided before it went out
+        if not record or record.channel or (rules.waits(record.kind) and not record.open_key):
+            continue  # gone, sent already, or dealt with before it went out
         channel = _send(record, text)
         if channel:
             frappe.db.set_value(RECORD, name, {'channel': channel, 'sent_at': frappe.utils.now_datetime()},
@@ -87,6 +88,14 @@ def _send(record, text):
         if record.reason == 'approval' and _workflow(record.reference_doctype, 'send_email_alert'):
             return rules.OWN_MAIL  # the workflow mails its approvers itself; a second mail would say the same
         return _mail(record, None)
+    if record.kind == rules.WORK:
+        sender = _sender()
+        if sender and sender.deliver(
+                [record.user], record.reason or rules.GIVEN, rules.about(record.reference_doctype),
+                {record.user: _mark(record.user, record.reference_doctype, record.reference_name)},
+                rules.phone_fields(record.kind)):
+            return rules.PHONE
+        return _mail(record, None)
     return rules.CHAT if text and _chat(record, text) else _mail(record, text)
 
 
@@ -102,13 +111,16 @@ def _chat(record, text):
 
 
 def _mail(record, text):
-    """The fallback. A decision's mail says only that something waits, with the link; a notice carries its text."""
+    """The fallback. The mail for a decision or for work says only that something waits, with the link; a notice
+    carries its text."""
     address = frappe.db.get_value('User', {'name': record.user, 'enabled': 1}, 'email')
     if not address:
         return None
     link = frappe.utils.get_url_to_form(record.reference_doctype, record.reference_name)
     if record.kind == rules.DECIDE:
         subject, body = _('Something waits for your decision'), _('Something waits for your decision.')
+    elif record.kind == rules.WORK:
+        subject, body = _('Work waits for you'), _('Work waits for you.')
     else:
         subject, body = _('A notice for you'), frappe.utils.escape_html(text or _('There is a notice for you.'))
     frappe.sendmail(recipients=[address], subject=subject,

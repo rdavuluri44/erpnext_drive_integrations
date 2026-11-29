@@ -4,17 +4,26 @@ Every message the system sends to a person has a **kind** (owner, 27 November 20
 
 * ``decide``: something waits for this person's decision. It appears in the app's Inbox and alerts the phone,
   round the clock. While it still waits, the person is reminded every 4 hours, but only between 07:00 and 21:00.
+* ``work``: work was given to this person, or their work is overdue (owner, 29 November 2026). It appears under
+  Tasks and reaches the phone with the normal sound: it does not ring. It stays open until the module that asked
+  closes it; the 4-hour reminders are for decisions only.
 * ``inform``: the person only needs to know. It goes to their read-only Notices room in chat, and by mail when
-  they cannot be reached there.
+  they cannot be reached there. It makes no sound.
 
-Alerts carry no content: a kind and a reference, never a name, an amount or a text.
+Only a decision rings (owner, 29 November 2026): every phone message says which of the three it is (``needs``) and
+how loud (``sound``), so the phone need not guess. Alerts carry no content: a kind and a reference, never a name, an amount or a text.
 """
 import datetime
 import hashlib
 import hmac
 
-DECIDE, INFORM = 'decide', 'inform'
-KINDS = (DECIDE, INFORM)
+DECIDE, WORK, INFORM = 'decide', 'work', 'inform'
+KINDS = (DECIDE, WORK, INFORM)
+# How a phone announces each kind. Only a decision rings.
+RING, NORMAL, SILENT = 'ring', 'normal', 'silent'
+SOUND = {DECIDE: RING, WORK: NORMAL, INFORM: SILENT}
+# Why work reaches a person: it was given to them, or it is overdue.
+GIVEN, OVERDUE = 'given', 'overdue'
 REMINDER_EVERY = datetime.timedelta(hours=4)
 DAY_START, DAY_END = datetime.time(7, 0), datetime.time(21, 0)
 KEEP_DAYS = 90
@@ -26,11 +35,18 @@ class RuleError(ValueError):
 
 def channels(kind, has_phone, in_chat):
     """Where one message goes, in order. Mail is the fallback when the person cannot be reached otherwise."""
-    if kind == DECIDE:
+    if kind in (DECIDE, WORK):
         return ['phone'] if has_phone else ['mail']
     if kind == INFORM:
         return ['chat'] if in_chat else ['mail']
-    raise RuleError('A message is either "decide" or "inform".')
+    raise RuleError('A message is "decide", "work" or "inform".')
+
+
+def waits(kind):
+    """Whether a record of this kind stays open until the thing is dealt with. Information waits for nobody."""
+    if kind not in KINDS:
+        raise RuleError('A message is "decide", "work" or "inform".')
+    return kind != INFORM
 
 
 def record_key(kind, doctype, name, user):
@@ -97,7 +113,7 @@ def attendance_reason(state):
 # A document type that is not listed gets no code, and the phone says only that an approval waits.
 ABOUT = {ATTENDANCE: 'attendance', 'Payment Entry': 'payment', 'Purchase Order': 'purchase',
          'Purchase Invoice': 'purchase', 'Material Request': 'purchase', 'Leave Application': 'leave',
-         'Expense Claim': 'petty_cash', 'Stock Entry': 'store'}
+         'Expense Claim': 'petty_cash', 'Stock Entry': 'store', 'Team Task': 'task'}
 
 
 def about(doctype):
@@ -132,10 +148,11 @@ def moved_on(record_state, current_state):
 
 
 def phone_fields(kind):
-    """What a phone alert says beyond its reason: whether it needs a decision or only informs."""
+    """What a phone alert says beyond its reason: which kind it is (a decision, work, or information) and how the
+    phone announces it. Only a decision rings; work has the normal sound; information is silent."""
     if kind not in KINDS:
-        raise RuleError('A message is either "decide" or "inform".')
-    return {'needs': kind}
+        raise RuleError('A message is "decide", "work" or "inform".')
+    return {'needs': kind, 'sound': SOUND[kind]}
 
 
 def due_reminders(now, rows):

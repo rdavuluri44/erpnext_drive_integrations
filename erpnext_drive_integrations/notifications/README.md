@@ -7,14 +7,30 @@ message has a **kind**:
 
 - **decide**: something waits for this person's decision. It alerts the phone, round the clock. While it still
   waits, the person is reminded every 4 hours, but only between 07:00 and 21:00 (the site's time).
+- **work**: work was given to this person, or their work is overdue (owner, 29 November 2026). It reaches the
+  phone with the normal sound and does not ring. It stays open until the module that asked closes it (`resolve`);
+  it gets no 4-hour reminders and is not counted in "what waits for me", which is about decisions.
 - **inform**: the person only needs to know. It goes to their read-only Notices room in chat. It never rings.
+
+**Only a decision rings** (owner, 29 November 2026). Every phone message carries two short fields so the phone
+need not guess: `needs` (`decide`, `work` or `inform`) and `sound` (`ring`, `normal` or `silent`).
+
+| Kind | `needs` | `sound` | Reasons |
+|---|---|---|---|
+| A decision waits | `decide` | `ring` | `approval`, `verify`, `returned` |
+| Work given to me, or overdue | `work` | `normal` | `given`, `overdue` |
+| A notice | `inform` | `silent` | none yet |
+
+The owner also decided that notices will be read in the app's Inbox only, without each person's Notices room. That
+part is **not built**: it comes with the call that returns the Inbox, so that notices are never nowhere. Until then
+`inform` goes to chat or mail as described here, and no `inform` message is sent to a phone.
 
 Mail is the fallback when the person cannot be reached otherwise. Each event is sent once per person. When
 something is decided, by anyone and anywhere, its alert is removed from the phones.
 
 **What leaves the server** (owner, 28 November 2026): to the phone, a reason (`approval`, `verify`, `returned`),
-whether it needs a decision, a short code for the sort of thing (`about`: `attendance`, `payment`, `purchase`,
-`leave`, `petty_cash`, `store`; none for other document types) and a **mark**. The mark stands for the thing
+`needs` and `sound` (see the table above), a short code for the sort of thing (`about`: `attendance`, `payment`, `purchase`,
+`leave`, `petty_cash`, `store`, `task`; none for other document types) and a **mark**. The mark stands for the thing
 without saying what it is: only this server can compute it, and it is different for every person. A reminder
 carries a count and the oldest wait in hours. A removal carries the mark alone. Never a document type, a document
 ID, a site, a person's name, an amount or a text. The phone learns what a mark stands for from "what waits for me",
@@ -56,7 +72,8 @@ site restored with another key computes other marks; the phones then set their l
 - The phone channel (`mobile_push`) keeps the phone list and the sending; its own triggers moved here, so an
   event has one trigger and a phone rings once.
 - A returned attendance entry counts as `decide`: it waits for the person who made it.
-- Nothing sends `inform` yet. `notify` accepts it for the modules that will (admin alerts, document notices).
+- Nothing sends `inform` or `work` yet. `notify` accepts them for the modules that will (admin alerts, document
+  notices; team tasks for work given and overdue).
 - A person without a phone gets one mail when the decision starts to wait and no reminders. Where the document's
   workflow already mails its approvers (`Send Email Alert`), the service sends no second mail and records
   `workflow mail`.

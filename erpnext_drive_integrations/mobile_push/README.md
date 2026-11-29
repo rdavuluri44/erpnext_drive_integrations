@@ -12,8 +12,9 @@ notifications send nothing.
 
 **What leaves the server** (owner, 28 November 2026): the kind (`approval`, `verify`, `returned`; from the
 notification service also `reminder` and `remove`), a short code for the sort of thing (`about`, such as
-`payment`), a mark that stands for the thing without saying what it is, and the service's short fields (`needs`,
-and for a reminder a count and hours). Never a document type, a document ID, a site or its name, a person's name,
+`payment`), a mark that stands for the thing without saying what it is, and the service's short fields (`needs` and
+`sound`: only a decision rings, work has the normal sound, a notice is silent; and for a reminder a count and
+hours). Never a document type, a document ID, a site or its name, a person's name,
 an amount or other business data: `rules.message` drops those fields whoever passes them. The phone opens the
 details only after the app lock, from ERPNext, as the signed-in person.
 

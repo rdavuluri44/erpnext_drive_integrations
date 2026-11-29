@@ -22,6 +22,24 @@ class Channels(unittest.TestCase):
         self.assertEqual(rules.channels(rules.DECIDE, has_phone=True, in_chat=True), ['phone'])
         self.assertEqual(rules.channels(rules.INFORM, has_phone=True, in_chat=True), ['chat'])
 
+    def test_work_goes_to_the_phone_with_the_normal_sound_and_only_a_decision_rings(self):
+        self.assertEqual(rules.channels(rules.WORK, has_phone=True, in_chat=True), ['phone'])
+        self.assertEqual(rules.channels(rules.WORK, has_phone=False, in_chat=True), ['mail'],
+                         'work is never put into chat')
+        self.assertEqual(rules.phone_fields(rules.DECIDE), {'needs': 'decide', 'sound': 'ring'})
+        self.assertEqual(rules.phone_fields(rules.WORK), {'needs': 'work', 'sound': 'normal'})
+        self.assertEqual(rules.phone_fields(rules.INFORM), {'needs': 'inform', 'sound': 'silent'})
+        self.assertEqual([kind for kind in rules.KINDS if rules.phone_fields(kind)['sound'] == 'ring'],
+                         ['decide'], 'only a decision rings')
+        with self.assertRaises(rules.RuleError):
+            rules.phone_fields('urgent')
+
+    def test_work_and_decisions_stay_open_and_information_does_not(self):
+        self.assertEqual([rules.waits(kind) for kind in (rules.DECIDE, rules.WORK, rules.INFORM)],
+                         [True, True, False])
+        with self.assertRaises(rules.RuleError):
+            rules.waits('urgent')
+
     def test_mail_is_the_fallback(self):
         self.assertEqual(rules.channels(rules.DECIDE, has_phone=False, in_chat=True), ['mail'],
                          'a decision is never put into chat')
@@ -95,7 +113,7 @@ class Marks(unittest.TestCase):
                          ['attendance', 'payment', 'purchase', 'purchase', 'purchase', 'leave', 'petty_cash', 'store'])
         self.assertIsNone(rules.about('Some Other Document'))
         self.assertLessEqual(set(rules.ABOUT.values()),
-                             {'attendance', 'payment', 'purchase', 'leave', 'petty_cash', 'store', 'machinery'})
+                             {'attendance', 'payment', 'purchase', 'leave', 'petty_cash', 'store', 'machinery', 'task'})
 
     def test_a_mark_is_stable_keyed_and_different_for_every_person_and_thing(self):
         one = rules.mark('secret', 'pm@x', 'Purchase Order', 'PO-1')

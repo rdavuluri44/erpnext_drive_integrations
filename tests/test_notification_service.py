@@ -190,7 +190,8 @@ class Decisions(unittest.TestCase):
         self.assertEqual(site.pushes, [], 'nothing leaves before the save is committed')
         site.commit()
         self.assertEqual(site.pushes, [(['pm@x'], 'approval', 'purchase',
-                                        {'pm@x': mark('pm@x', 'Purchase Order', 'PO-1')}, {'needs': 'decide'})])
+                                        {'pm@x': mark('pm@x', 'Purchase Order', 'PO-1')},
+                                        {'needs': 'decide', 'sound': 'ring'})])
         for word in ('Purchase Order', 'PO-1', 'Pending'):
             self.assertNotIn(word, json.dumps(site.pushes), 'the sort of thing and a mark, never the document')
         self.assertEqual(site.mails, [])
@@ -238,6 +239,52 @@ class Decisions(unittest.TestCase):
         Site()
         with self.assertRaises(rules.RuleError):
             service.notify(['pm@x'], 'urgent', 'Purchase Order', 'PO-1')
+
+
+class Work(unittest.TestCase):
+    def give(self, site, reason='given', state='Open'):
+        made = service.notify(['a@x'], rules.WORK, 'Team Task', 'TT-1', reason=reason, state=state)
+        site.commit()
+        return made
+
+    def test_work_reaches_the_phone_with_the_normal_sound_and_carries_no_content(self):
+        site = Site(phones={'a@x'}, in_chat={'a@x'})
+        self.give(site)
+        self.assertEqual(site.pushes, [(['a@x'], 'given', 'task', {'a@x': mark('a@x', 'Team Task', 'TT-1')},
+                                        {'needs': 'work', 'sound': 'normal'})])
+        for word in ('Team Task', 'TT-1', 'Open'):
+            self.assertNotIn(word, json.dumps(site.pushes), 'the sort of thing and a mark, never the task')
+        self.assertEqual((site.notices, site.mails), ([], []), 'work is not a notice and needs no mail')
+        record = site.record('a@x')[0]
+        self.assertEqual((record.channel, record.kind, record.resolved_at), ('phone', 'work', None),
+                         'work stays open until it is dealt with')
+        self.assertEqual(self.give(site), [], 'the same event again makes no second record')
+        self.assertEqual(len(site.pushes), 1)
+
+    def test_work_without_a_phone_is_one_mail_that_says_nothing_about_it(self):
+        site = Site()
+        self.give(site)
+        self.assertEqual(site.pushes, [])
+        self.assertEqual(len(site.mails), 1)
+        self.assertNotIn('decision', json.dumps(site.mails), 'work is not a decision')
+        self.assertEqual(site.record('a@x')[0].channel, 'mail')
+
+    def test_work_is_not_a_decision_that_waits_and_is_never_reminded(self):
+        site = Site(phones={'a@x'})
+        self.give(site)
+        self.assertEqual(service.waiting('a@x')['count'], 0, '"what waits for me" counts decisions')
+        site.now += datetime.timedelta(days=2)
+        site.now = site.now.replace(hour=10)
+        self.assertEqual(service.remind(), 0, 'the 4-hour reminder is for decisions')
+        self.assertEqual(len(site.pushes), 1)
+
+    def test_work_that_is_done_is_closed_and_its_alert_removed(self):
+        site = Site(phones={'a@x'})
+        self.give(site)
+        self.assertEqual(service.resolve('Team Task', 'TT-1', 'Done'), 1)
+        self.assertIsNotNone(site.record('a@x')[0].resolved_at)
+        self.assertEqual(len(self.give(site, reason='overdue', state='Open')), 1,
+                         'closed work can be raised again')
 
 
 class Information(unittest.TestCase):
@@ -469,7 +516,8 @@ class Triggers(unittest.TestCase):
     def test_attendance_alerts_only_when_it_waits_or_was_returned_and_the_site_stays_on_the_server(self):
         site = self.notice('Submitted')
         self.assertEqual(site.pushes, [(['pm@x'], 'approval', 'attendance',
-                                        {'pm@x': mark('pm@x', rules.ATTENDANCE, 'FAE-1')}, {'needs': 'decide'})])
+                                        {'pm@x': mark('pm@x', rules.ATTENDANCE, 'FAE-1')},
+                                        {'needs': 'decide', 'sound': 'ring'})])
         self.assertEqual(site.record('pm@x')[0].site, 'S1', 'the record keeps the site for "what waits for me"')
         for word in ('S1', 'Site A', 'FAE-1', rules.ATTENDANCE):
             self.assertNotIn(word, json.dumps(site.pushes), word)
