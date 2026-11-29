@@ -320,6 +320,9 @@ class InsideTheDesk(unittest.TestCase):
         # nothing is written when nothing changes, so the page does not observe its own changes forever
         self.assertIn("if (document.documentElement.style.getPropertyValue(name) !== value)", MAIL_DESK)
         self.assertNotIn("classList.toggle('uf-lane-top', !row)", MAIL_DESK)
+        # the pane opens after its fold button is clicked without a change the observer sees: its size is watched
+        self.assertIn("if (sized !== pane) { sizes.disconnect(); sizes.observe(pane); sized = pane; }", MAIL_DESK)
+        self.assertIn("const sizes = new ResizeObserver(later);", MAIL_DESK)
 
     def test_mails_own_search_box_filter_and_slash_key_are_not_used_in_the_desk(self):   # P116, owner (iv)
         self.assertIn("document.querySelectorAll('[data-search-input]').forEach(input => mark(input.closest('form')?.parentElement, 'uf-search-hide'));", MAIL_DESK)

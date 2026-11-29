@@ -217,6 +217,9 @@ export function CloudSessionGuard() {
       if (row && pane) {
         setVar('--uf-lane-top', Math.round(row.getBoundingClientRect().bottom) + 'px');
         setVar('--uf-lane-width', Math.round(pane.getBoundingClientRect().width) + 'px');
+        // The pane opens after the fold button is clicked, without a change the observer sees: its size is watched,
+        // so the row is measured again once it is open (seen on the test site: a row 48 px wide after widening).
+        if (sized !== pane) { sizes.disconnect(); sizes.observe(pane); sized = pane; }
       }
       // The account menu opens from the account name, below the row of entries rather than over it (owner,
       // 29 November 2026). The webmail places it under the name; it moves down by the row's height.
@@ -226,12 +229,15 @@ export function CloudSessionGuard() {
       if (menu && menu.style.marginTop !== '44px') menu.style.marginTop = '44px';
     };
     let queued = false;
-    const observer = new MutationObserver(() => { if (!queued) { queued = true; window.requestAnimationFrame(() => { queued = false; arrange(); }); } });
+    const later = () => { if (!queued) { queued = true; window.requestAnimationFrame(() => { queued = false; arrange(); }); } };
+    const observer = new MutationObserver(later);
+    const sizes = new ResizeObserver(later);
+    let sized: Element | null = null;
     // The webmail redraws its elements and drops our marks with it, so class changes are watched too.
     observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
     window.addEventListener('resize', arrange); arrange();
     return () => {
-      observer.disconnect(); window.removeEventListener('resize', arrange); window.removeEventListener('keydown', slash, true);
+      observer.disconnect(); sizes.disconnect(); window.removeEventListener('resize', arrange); window.removeEventListener('keydown', slash, true);
       css.remove(); always.remove();
     };
   }, []);
