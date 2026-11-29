@@ -19,6 +19,10 @@ from render_runtime import render, FAVICON_FILES, public_mappings
 import runtime_mounts
 from runtime_mounts import copy_files, identity_proxy_files, copy_dirs
 
+# P18: the ports other mail apps use (POP3, IMAP, submission, IMAPS, POP3S, ManageSieve) are never published.
+MAIL_CLIENT_PORTS = {110, 143, 587, 993, 995, 4190}
+PRIVATE_NETWORKS = [ipaddress.IPv4Network(net) for net in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.0/8', '100.64.0.0/10')]
+
 # Default brand (P85): a deployment replaces it through its profile (branding/README.md).
 BRAND = json.loads((Path(__file__).resolve().parents[1] / 'branding/unformat/brand.json').read_text())
 
@@ -81,6 +85,25 @@ def missing_peer_networks(compose,project):
     return missing
 
 
+def check_mail_port(binding):
+    """One `production_mail_ports` entry, IPv4:host-port:container-port (P45, P18)."""
+    parts = binding.split(':')
+    if len(parts) != 3 or not parts[1].isdigit() or not parts[2].isdigit():
+        raise ValueError('Use explicit IPv4:host-port:container-port mail bindings')
+    address = ipaddress.IPv4Address(parts[0])
+    if parts[1] != parts[2]:
+        raise ValueError('Only matching standard mail protocol ports are supported')
+    # P18 (owner, 29 November 2026): people use mail only in our own clients, never in another mail app, so
+    # IMAP (993) and the people's submission port (587) are not published. Port 25 receives mail from other
+    # servers; 465 is for our sender-only service accounts and is bound to a private address only.
+    if int(parts[1]) in MAIL_CLIENT_PORTS:
+        raise ValueError('Mail app ports are not published: people use mail only in our own clients (P18)')
+    if int(parts[1]) not in {25, 465}:
+        raise ValueError('Only matching standard mail protocol ports are supported')
+    if int(parts[1]) == 465 and not any(address in net for net in PRIVATE_NETWORKS):
+        raise ValueError('Port 465 is for our service senders and binds a private address only (P18)')
+
+
 def prepare(source, output, profile):
     source, output = Path(source).resolve(), Path(output).resolve()
     if output == source or source in output.parents or output in source.parents:
@@ -93,12 +116,7 @@ def prepare(source, output, profile):
     if mail_ports and identity['tier'] != 'production':
         raise ValueError('Test may not publish mail protocol ports')
     for binding in mail_ports:
-        parts = binding.split(':')
-        if len(parts) != 3 or not parts[1].isdigit() or not parts[2].isdigit():
-            raise ValueError('Use explicit IPv4:host-port:container-port mail bindings')
-        ipaddress.IPv4Address(parts[0])
-        if int(parts[1]) not in {25,465,587,993} or parts[1] != parts[2]:
-            raise ValueError('Only matching standard mail protocol ports are supported')
+        check_mail_port(binding)
     # Production-only extra port bindings and host entries per service (P45):
     # legacy addresses such as the tailnet DNS listener, private admin ports
     # and fixed SMTP relay addresses that the pre-repository services used.
@@ -117,6 +135,8 @@ def prepare(source, output, profile):
                 container, _, protocol = container.partition('/')
                 if not host_port.isdigit() or not container.isdigit() or protocol not in ('', 'tcp', 'udp'):
                     raise ValueError('Use IPv4:host-port:container-port[/tcp|udp] bindings')
+                if int(container) in MAIL_CLIENT_PORTS or int(host_port) in MAIL_CLIENT_PORTS:
+                    raise ValueError('Mail app ports are not published: people use mail only in our own clients (P18)')
             for entry in extra.get('extra_hosts', []):
                 name, _, address = entry.partition(':')
                 if not re.fullmatch(r'[a-z0-9.-]+', name):

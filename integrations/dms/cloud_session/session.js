@@ -12,14 +12,19 @@ pngx-app-frame>nav.navbar{display:none!important}
 pngx-app-frame #sidebarMenu{padding-top:0!important}
 pngx-app-frame main{padding-top:14px!important}
 #sidebarMenu a[href*="docs.paperless-ngx.com"],#sidebarMenu li:has(>a[href*="docs.paperless-ngx.com"]){display:none!important}
-#uf-dms-menu{display:none;position:fixed;left:8px;bottom:8px;z-index:1040;width:40px;height:40px;padding:0;border:1px solid #c9d3cb;border-radius:20px;background:#fff;color:#17541f;box-shadow:0 2px 8px #0003;cursor:pointer}
+#uf-dms-menu{display:none;position:fixed;left:8px;bottom:8px;z-index:1040;width:40px;height:40px;padding:0;border:1px solid var(--bs-border-color,#c9d3cb);border-radius:20px;background:var(--bs-body-bg,#fff);color:var(--bs-emphasis-color,#17541f);box-shadow:0 2px 8px #0003;cursor:pointer}
 #uf-dms-menu svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
 @media(max-width:767.98px){#uf-dms-menu{display:grid;place-items:center}}
 `;document.head.append(css);
 const go=path=>{history.pushState({},'',path);dispatchEvent(new PopStateEvent('popstate',{state:{}}));};
 const reply=(type,extra)=>window.parent.postMessage(Object.assign({source:'cloud-session',type},extra),DESK);
 async function search(text,round){const items=[];try{const r=await fetch('/api/documents/?page_size=8&query='+encodeURIComponent(text),{credentials:'same-origin',headers:{Accept:'application/json; version=9'}});if(r.ok){for(const d of(await r.json()).results||[])items.push({title:String(d.title||'Document '+d.id),detail:String(d.created_date||d.created||'').slice(0,10),path:'/documents/'+encodeURIComponent(d.id)+'/details'});}}catch(_){}reply('search-results',{round,items});}
-addEventListener('message',e=>{if(e.origin!==DESK||e.source!==window.parent||e.data?.source!=='cloud-desk')return;const d=e.data;if(d.type==='search'&&typeof d.text==='string')void search(d.text,d.round);else if(d.type==='notifications?')reply('notifications',{items:[]});else if(d.type==='open'&&typeof d.path==='string'&&/^\/(?!\/)[^\s\\]*$/.test(d.path))go(d.path);else if(d.type==='look'){if([0.9,1,1.15].includes(d.font))document.documentElement.style.zoom=String(d.font);wanted=d.dark===true?'dark':'light';hold();}});
+/* P53: the Desk's search box runs the DMS's own search here: its documents list, filtered by the words. */
+const signedIn=()=>!location.pathname.startsWith('/accounts/')&&!!document.querySelector('pngx-app-frame');
+function find(text,round){if(!signedIn()){reply('found',{round,ok:false,reason:'signed-out'});return;}const words=String(text).trim().slice(0,200);if(!words){reply('found',{round,ok:false,reason:'empty'});return;}go('/documents?query='+encodeURIComponent(words));reply('found',{round,ok:true});}
+/* P53: the Desk holds a search until the app says it is ready, and asks again once it is signed in. */
+let told='';const ready=()=>{const now=signedIn();if(String(now)===told)return;told=String(now);reply('ready',{signedIn:now});};ready();const readyTimer=setInterval(()=>{ready();if(told==='true')clearInterval(readyTimer);},1000);setTimeout(()=>clearInterval(readyTimer),120000);
+addEventListener('message',e=>{if(e.origin!==DESK||e.source!==window.parent||e.data?.source!=='cloud-desk')return;const d=e.data;if(d.type==='find'&&typeof d.text==='string')find(d.text,d.round);else if(d.type==='search'&&typeof d.text==='string')void search(d.text,d.round);else if(d.type==='notifications?')reply('notifications',{items:[]});else if(d.type==='open'&&typeof d.path==='string'&&/^\/(?!\/)[^\s\\]*$/.test(d.path))go(d.path);else if(d.type==='look'){if([0.9,1,1.15].includes(d.font))document.documentElement.style.zoom=String(d.font);wanted=d.dark===true?'dark':'light';hold();}});
 /* The DMS writes its own mode into the page when its settings arrive; the Desk's choice is put back. */
 let wanted='';const hold=()=>{if(wanted&&document.documentElement.getAttribute('data-bs-theme')!==wanted)document.documentElement.setAttribute('data-bs-theme',wanted);};new MutationObserver(hold).observe(document.documentElement,{attributes:true,attributeFilter:['data-bs-theme']});
 /* On a phone the band held the button that opens the left menu; a small button of ours presses it. */
@@ -38,7 +43,7 @@ pngx-app-frame main.col-sidebar-expanded{flex:0 0 calc(100% - 204px)!important;m
 }
 #sidebarMenu .sidebar-slim-toggler{display:none!important}
 #sidebarMenu h6.uf-group{display:flex;align-items:center;justify-content:space-between;margin:0;padding:.45rem 1rem!important;cursor:pointer;text-transform:none;letter-spacing:0;font-size:.875rem;font-weight:500;color:inherit!important;border-radius:.375rem;user-select:none}
-#sidebarMenu h6.uf-group:hover{background:rgba(0,0,0,.05)}
+#sidebarMenu h6.uf-group:hover{background:rgba(128,128,128,.12)}
 #sidebarMenu h6.uf-group:focus-visible{outline:2px solid #4485da;outline-offset:-2px}
 #sidebarMenu h6.uf-group::after{content:"";width:7px;height:7px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s;margin-right:4px;opacity:.7}
 #sidebarMenu h6.uf-group[aria-expanded=true]::after{transform:rotate(45deg)}
@@ -48,6 +53,24 @@ pngx-app-frame main.col-sidebar-expanded{flex:0 0 calc(100% - 204px)!important;m
 #sidebarMenu .nav-group.mt-auto{margin-top:.75rem!important}
 #sidebarMenu .uf-plain-link{pointer-events:none!important;cursor:default!important;text-decoration:none!important;color:inherit!important}
 #sidebarMenu .uf-plain-hide{display:none!important}
+/* Owner, 29 November 2026: Manage, Attributes and Administration are one group of three drop-downs with the same
+   indent, spacing and arrow; no icons in Attributes; the name and version are the last line of the pane. */
+#sidebarMenu .nav-group:has(>h6.uf-group){margin-top:0!important;margin-bottom:0!important}
+#sidebarMenu .nav-group:has(>h6.uf-group):not(.nav-group:has(>h6.uf-group)~.nav-group){margin-top:.75rem!important}
+#sidebarMenu ul.uf-group-items{margin-bottom:0!important}
+#sidebarMenu .nav-group:not(:has(li)):not(:has(h6)){display:none!important}
+#sidebarMenu .attributes-row{display:flex;align-items:center;justify-content:space-between;margin:0;padding:.45rem 1rem;border-radius:.375rem;cursor:pointer;user-select:none;color:var(--uf-dms-head,inherit)}
+#sidebarMenu .attributes-row:hover{background:rgba(128,128,128,.12)}
+#sidebarMenu .attributes-row>a{padding:0!important;font-size:.875rem;font-weight:500;color:inherit!important;pointer-events:none}
+#sidebarMenu .attributes-row>a .nav-link-label{margin-left:0!important}
+#sidebarMenu .attributes-row pngx-bs-icon,#sidebarMenu .attributes-submenu pngx-bs-icon{display:none!important}
+#sidebarMenu .attributes-expand-btn{display:none!important}
+#sidebarMenu .attributes-row::after{content:"";flex:none;width:7px;height:7px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s;margin-right:4px;opacity:.7}
+#sidebarMenu .attributes-row.uf-open::after{transform:rotate(45deg)}
+#sidebarMenu .attributes-submenu{margin-left:.6rem!important}
+#sidebarMenu li.uf-version{display:none!important}
+#sidebarMenu .sidebar-sticky{display:flex!important;flex-direction:column;min-height:100%}
+#uf-dms-version{margin-top:auto;padding:1rem 1rem .75rem;font-size:.75rem;color:var(--bs-secondary-color,#6c757d);user-select:text}
 `;document.head.append(css);
 const KEY='cloud-dms-menu-open';let open={};try{open=JSON.parse(localStorage.getItem(KEY)||'{}')||{};}catch(_){}
 const arrange=()=>{const side=document.getElementById('sidebarMenu');if(!side)return;
@@ -57,12 +80,15 @@ for(const heading of side.querySelectorAll('h6.sidebar-heading')){const list=hea
 if(!heading.classList.contains('uf-group')){heading.classList.add('uf-group');heading.setAttribute('role','button');heading.tabIndex=0;const toggle=()=>{open[name]=!open[name];try{localStorage.setItem(KEY,JSON.stringify(open));}catch(_){}arrange();};heading.addEventListener('click',toggle);heading.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle();}});}
 list.classList.add('uf-group-items');
 /* "Attributes" keeps its own row and its own drop-down whatever "Manage" does */
-for(const li of list.children)li.classList.toggle('uf-keep',!!li.querySelector('.attributes-row')||/paperless-ngx v/i.test(li.textContent));
+for(const li of list.children){li.classList.toggle('uf-keep',!!li.querySelector('.attributes-row'));li.classList.toggle('uf-version',/paperless-ngx v/i.test(li.textContent)&&!li.querySelector('.attributes-row'));}
 /* a group holding the page that is open stays open */
 const current=!!list.querySelector('li:not(.uf-keep) a.active');const shown=open[name]===true||(open[name]===undefined&&current);
 list.classList.toggle('uf-closed',!shown);heading.setAttribute('aria-expanded',String(shown));}
-/* the last line: name and version stay, the links go */
-const last=side.querySelector('.sidebar-sticky')?.lastElementChild;const foot=last&&[...last.querySelectorAll('*')].reverse().find(e=>/paperless-ngx v/i.test(e.textContent)&&e.querySelectorAll('ul,li,h6').length===0);
-if(foot){if(foot.matches('a'))foot.classList.add('uf-plain-link');for(const a of foot.querySelectorAll('a,button'))a.classList.add(/paperless-ngx v/i.test(a.textContent)?'uf-plain-link':'uf-plain-hide');}};
+/* Attributes: the whole row opens and closes its list, like the two headings; the arrow shows which. */
+const row=side.querySelector('.attributes-row');if(row){const head=side.querySelector('h6.uf-group');if(head)side.style.setProperty('--uf-dms-head',getComputedStyle(head).color);const sub=row.parentElement?.querySelector('.attributes-submenu'),isOpen=!!sub&&sub.classList.contains('show');row.classList.toggle('uf-open',isOpen);row.setAttribute('aria-expanded',String(isOpen));
+if(!row.dataset.ufToggle){row.dataset.ufToggle='1';row.setAttribute('role','button');row.tabIndex=0;const flip=e=>{if(e.target.closest&&e.target.closest('.attributes-expand-btn'))return;e.preventDefault();e.stopPropagation();row.querySelector('.attributes-expand-btn')?.click();setTimeout(arrange,250);};row.addEventListener('click',flip,true);row.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' ')flip(e);});}}
+/* The last line: the name and version as plain text at the foot of the pane (no links, no update check). */
+const sticky=side.querySelector('.sidebar-sticky'),label=[...side.querySelectorAll('li.uf-version a,li.uf-version div')].map(e=>e.textContent.trim()).find(t=>/^paperless-ngx v[\w.\-]+$/i.test(t));
+if(sticky&&label){let foot=document.getElementById('uf-dms-version');if(!foot||foot.parentElement!==sticky){foot?.remove();foot=document.createElement('div');foot.id='uf-dms-version';sticky.append(foot);}else if(foot!==sticky.lastElementChild)sticky.append(foot);if(foot.textContent!==label)foot.textContent=label;}};
 let queued=false;new MutationObserver(()=>{if(!queued){queued=true;requestAnimationFrame(()=>{queued=false;arrange();});}}).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['class']});arrange();
 })();

@@ -94,7 +94,7 @@ class ApplicationSide(unittest.TestCase):
         self.assertEqual(DMS.count("if(window.self!==window.top)void leave(true);else location.assign('https://erp.example.com/');"), 2)
         self.assertIn("pngx-document-detail form.ng-dirty", DMS)
         middleware = (ROOT / "integrations/dms/cloud_session/middleware.py").read_text(encoding="utf-8")
-        self.assertIn("/cloud-session.js?v=20261129-mode", middleware)
+        self.assertIn("/cloud-session.js?v=20261129-pane2", middleware)
 
     def test_mail_hides_its_controls_inside_the_desk_and_keeps_the_timeout_button(self):
         self.assertIn("/^(sign out( of .+)?|log ?out)$/i", MAIL)

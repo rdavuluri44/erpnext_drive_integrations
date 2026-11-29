@@ -324,23 +324,64 @@ class InsideTheDesk(unittest.TestCase):
 
     def test_mails_five_entries_sit_in_a_row_beneath_the_account_name(self):   # P116 (ii)
         self.assertIn("""document.querySelector<HTMLElement>('[data-tour="nav-mail"]')""", MAIL_DESK)
-        self.assertIn("'.uf-rail-inner .uf-lane-settings{order:4}.uf-rail-inner .uf-lane-add{order:5}' +", MAIL_DESK)
+        self.assertIn("'.uf-rail-inner .uf-lane-settings{order:4}", MAIL_DESK)
         self.assertIn("'.uf-pane-row{margin-bottom:44px!important}' +", MAIL_DESK)
-        self.assertIn("document.documentElement.style.setProperty('--uf-lane-top', Math.round(row.getBoundingClientRect().bottom) + 'px');", MAIL_DESK)
+        self.assertIn("setVar('--uf-lane-top', Math.round(row.getBoundingClientRect().bottom) + 'px');", MAIL_DESK)
+
+    def test_mails_add_an_application_button_is_not_offered(self):   # P116, owner 29 November 2026 (ii)
+        self.assertIn(".uf-rail-inner .uf-lane-add{display:none!important}", MAIL_DESK)
+        self.assertIn("nav.querySelectorAll('button').forEach(b => mark(b, 'uf-lane-add'));", MAIL_DESK)
+
+    def test_mails_account_menu_opens_below_the_row_of_entries(self):   # P116, owner 29 November 2026 (i)
+        self.assertIn("""row?.querySelector<HTMLElement>('[data-testid="account-switcher"]')""", MAIL_DESK)
+        self.assertIn("const menuId = switcher?.getAttribute('aria-controls');", MAIL_DESK)
+        self.assertIn("if (menu && menu.style.marginTop !== '44px') menu.style.marginTop = '44px';", MAIL_DESK)
+
+    def test_mails_marks_follow_the_window_when_it_is_narrowed_and_widened(self):   # P116, owner 29 November (iii)
+        # every run decides the marks again and takes them off elements that no longer qualify
+        self.assertIn("MARKS.forEach(name => document.querySelectorAll('.' + name).forEach(el => { if (!want.get(el)?.has(name)) el.classList.remove(name); }));", MAIL_DESK)
+        self.assertIn("want.forEach((names, el) => names.forEach(name => { if (!el.classList.contains(name)) el.classList.add(name); }));", MAIL_DESK)
+        # below the wide layout no lane marks are kept, and a folded pane is opened again each time it is wide
+        self.assertIn("document.querySelectorAll<HTMLElement>('[data-uf-opened]').forEach(b => { delete b.dataset.ufOpened; });", MAIL_DESK)
+        # nothing is written when nothing changes, so the page does not observe its own changes forever
+        self.assertIn("if (document.documentElement.style.getPropertyValue(name) !== value)", MAIL_DESK)
+        self.assertNotIn("classList.toggle('uf-lane-top', !row)", MAIL_DESK)
+        # the pane opens after its fold button is clicked without a change the observer sees: its size is watched
+        self.assertIn("if (sized !== pane) { sizes.disconnect(); sizes.observe(pane); sized = pane; }", MAIL_DESK)
+        self.assertIn("const sizes = new ResizeObserver(later);", MAIL_DESK)
+
+    def test_mails_own_search_box_filter_and_slash_key_are_not_used_in_the_desk(self):   # P116, owner (iv)
+        self.assertIn("document.querySelectorAll('[data-search-input]').forEach(input => mark(input.closest('form')?.parentElement, 'uf-search-hide'));", MAIL_DESK)
+        self.assertIn("'.uf-search-hide,[data-mobile-mail-search]{visibility:hidden!important;pointer-events:none!important}'", MAIL_DESK)
+        self.assertIn("if (ev.key !== '/' || ev.ctrlKey || ev.metaKey || ev.altKey || !location.pathname.startsWith('/mail')) return;", MAIL_DESK)
+        self.assertIn("window.addEventListener('keydown', slash, true);", MAIL_DESK)
+
+    def test_mail_runs_its_own_search_for_the_desk(self):   # P53, P116
+        self.assertIn("} else if (e.data.type === 'find' && typeof e.data.text === 'string') {", MAIL)
+        self.assertIn("if (!(await waitFor(() => !!useAuthStore.getState().client, 8000))) { reply(false, 'signed-out'); return; }", MAIL)
+        self.assertIn("""document.querySelector<HTMLElement>('[data-tour="nav-mail"]')?.click();""", MAIL)
+        self.assertIn("store.clearSearchFilters(); store.setSearchMailboxId('');", MAIL)
+        self.assertIn("await store.searchEmails(client, text);", MAIL)
+        self.assertIn("window.parent.postMessage({ source: 'cloud-session', type: 'found', round, ok, ...(reason ? { reason } : {}) }, DESK);", MAIL)
+
+    def test_mail_tells_the_desk_when_it_is_ready(self):   # P53
+        self.assertIn("window.parent.postMessage({ source: 'cloud-session', type: 'ready', search: true, signedIn: !!useAuthStore.getState().client }, DESK);", MAIL)
+        self.assertIn("if (now !== signedIn) { signedIn = now; if (now) ready(); }", MAIL)
 
     def test_mails_notification_shortcut_and_account_buttons_go_with_the_first_pane(self):   # P116 (i)
-        self.assertIn("lower?.querySelectorAll('a,button').forEach(el => { if (el !== settings) el.classList.add('uf-lane-hide'); });", MAIL_DESK)
+        self.assertIn("lower?.querySelectorAll('a,button').forEach(el => { if (el !== settings) mark(el, 'uf-lane-hide'); });", MAIL_DESK)
         self.assertIn("'.uf-rail-inner .uf-lane-hide{display:none!important}' +", MAIL_DESK)
 
-    def test_mails_folder_pane_cannot_be_folded_and_a_folded_one_is_opened_once(self):   # P116 (iii)
+    def test_mails_folder_pane_cannot_be_folded_and_a_folded_one_is_opened(self):   # P116 (iii)
         self.assertIn("'.uf-collapse{display:none!important}' +", MAIL_DESK)
-        self.assertIn("if (fold && wide() && pane.getBoundingClientRect().width < 160 && !fold.dataset.ufOpened) { fold.dataset.ufOpened = '1'; fold.click(); }", MAIL_DESK)
-        self.assertIn("folds.forEach(b => b.classList.add('uf-collapse'));", MAIL_DESK)
+        self.assertIn("if (fold && pane.getBoundingClientRect().width < 160 && !fold.dataset.ufOpened) { fold.dataset.ufOpened = '1'; fold.click(); }", MAIL_DESK)
+        self.assertIn("folds.forEach(b => mark(b, 'uf-collapse'));", MAIL_DESK)
         # the webmail redraws its elements and drops our marks: class changes are watched too
         self.assertIn("attributes: true, attributeFilter: ['class']", MAIL_DESK)
 
     def test_mail_pages_without_a_folder_pane_get_the_row_across_the_top(self):
-        self.assertIn("document.body.classList.toggle('uf-lane-top', !row);", MAIL_DESK)
+        self.assertIn("laneTop = !row;", MAIL_DESK)
+        self.assertIn("if (document.body.classList.contains('uf-lane-top') !== laneTop) document.body.classList.toggle('uf-lane-top', laneTop);", MAIL_DESK)
         # the page's own panes keep their layout (a column layout pushed the settings page's content below the screen)
         self.assertIn("'body.uf-lane-top .uf-rail-parent{padding-top:44px!important;box-sizing:border-box}' +", MAIL_DESK)
         self.assertNotIn('flex-direction:column', MAIL_DESK)
@@ -358,7 +399,8 @@ class InsideTheDesk(unittest.TestCase):
         self.assertIn("if (!framed || e.origin !== DESK || e.source !== window.parent || e.data?.source !== 'cloud-desk') return;", MAIL)
 
     def test_drive_follows_the_desks_mode_without_reloading_an_open_file(self):
-        self.assertIn("if(document.body.classList.contains('uf-editor'))return;", DRIVE_DESK)
+        # an open file is never reloaded: the editor is told the new mode instead (P111, 29 November 2026)
+        self.assertIn("if(document.body.classList.contains('uf-editor')){window.__cloudEditorMode?.(", DRIVE_DESK)
         self.assertIn("want=theme==='auto'?null:(theme==='dark'?'Dark Theme':'Light Theme')", DRIVE_DESK)
         self.assertIn("if(sessionStorage.getItem('cloud-desk-mode')===theme)return;", DRIVE_DESK)
 
@@ -370,14 +412,49 @@ class InsideTheDesk(unittest.TestCase):
     def test_dms_manage_and_administration_are_drop_downs_and_attributes_keeps_its_own(self):
         self.assertIn("for(const heading of side.querySelectorAll('h6.sidebar-heading'))", DMS_DESK)
         self.assertIn('#sidebarMenu ul.uf-group-items.uf-closed>li:not(.uf-keep){display:none!important}', DMS_DESK)
-        self.assertIn("li.classList.toggle('uf-keep',!!li.querySelector('.attributes-row')||", DMS_DESK)
+        self.assertIn("li.classList.toggle('uf-keep',!!li.querySelector('.attributes-row'));", DMS_DESK)
         self.assertIn("heading.setAttribute('aria-expanded',String(shown))", DMS_DESK)
         # a group holding the page that is open stays open; Dashboard and Documents are not touched
         self.assertIn("const current=!!list.querySelector('li:not(.uf-keep) a.active')", DMS_DESK)
 
     def test_dms_last_line_names_paperless_without_a_link(self):
-        self.assertIn('#sidebarMenu .uf-plain-link{pointer-events:none!important;', DMS_DESK)
-        self.assertIn("/paperless-ngx v/i.test(a.textContent)?'uf-plain-link':'uf-plain-hide'", DMS_DESK)
+        # owner, 29 November 2026: plain text at the foot of the pane; no link, no update check
+        self.assertIn('#sidebarMenu li.uf-version{display:none!important}', DMS_DESK)
+        self.assertIn("#uf-dms-version{margin-top:auto;", DMS_DESK)
+        self.assertIn("foot=document.createElement('div');foot.id='uf-dms-version';sticky.append(foot);", DMS_DESK)
+        self.assertIn("if(foot.textContent!==label)foot.textContent=label;", DMS_DESK)
+
+    def test_dms_attributes_is_a_drop_down_like_manage_and_administration(self):
+        # owner, 29 November 2026: an arrow instead of the round button, no icons, the same indent
+        self.assertIn('#sidebarMenu .attributes-expand-btn{display:none!important}', DMS_DESK)
+        self.assertIn('#sidebarMenu .attributes-row pngx-bs-icon,#sidebarMenu .attributes-submenu pngx-bs-icon{display:none!important}', DMS_DESK)
+        self.assertIn('#sidebarMenu .attributes-row{display:flex;align-items:center;justify-content:space-between;margin:0;padding:.45rem 1rem;', DMS_DESK)
+        self.assertIn("#sidebarMenu .attributes-row.uf-open::after{transform:rotate(45deg)}", DMS_DESK)
+        # the whole row opens and closes the list; the hidden button is pressed, never looped back into
+        self.assertIn("const flip=e=>{if(e.target.closest&&e.target.closest('.attributes-expand-btn'))return;", DMS_DESK)
+        self.assertIn("row.querySelector('.attributes-expand-btn')?.click();", DMS_DESK)
+
+    def test_drive_and_dms_say_when_they_are_ready_and_run_their_own_search(self):
+        # P53: the Desk's drop-down search opens the app's own results page
+        self.assertIn("const target='/files/search/list?term='+encodeURIComponent(words)+'&provider=files.sdk';go(target);", DRIVE_DESK)
+        # Drive still starting up sent the page back to its first view: the search is made again until it stays
+        self.assertIn("for(const ms of[1200,3000,6000])setTimeout(()=>{if(!location.pathname.startsWith('/files/search/'))go(target);},ms);reply('found',{round,ok:true});", DRIVE_DESK)
+        self.assertIn("go('/documents?query='+encodeURIComponent(words));reply('found',{round,ok:true});", DMS_DESK)
+        for script in (DRIVE_DESK, DMS_DESK):
+            self.assertIn("reply('found',{round,ok:false,reason:'signed-out'})", script)
+            self.assertIn("reply('ready',{signedIn", script)
+            self.assertIn("if(d.type==='find'&&typeof d.text==='string')find(d.text,d.round);", script)
+
+    def test_drive_preferences_pane_folds_and_highlights_preferences(self):
+        # owner, 29 November 2026: the copy folds where Drive's own pane does; the open entry keeps its look on hover
+        self.assertIn('@media(max-width:639.98px){#uf-account-nav{display:none!important}', DRIVE_DESK)
+        self.assertIn("mine.classList.add('active','oc-button-primary','oc-button-primary-raw-inverse');", DRIVE_DESK)
+        self.assertIn("light.style.transform='translateY('+(row.offsetTop-first.offsetTop)+'px)';", DRIVE_DESK)
+
+    def test_drive_spaces_are_rows_on_a_narrow_screen(self):
+        self.assertIn("const narrow=innerWidth<640,tiles=/view-mode=resource-tiles/.test(location.search)", DRIVE_DESK)
+        self.assertIn("if(narrow&&tiles&&buttons.length){try{sessionStorage.setItem('uf-drive-narrow-table','1');}catch(_){}press('table');}", DRIVE_DESK)
+        self.assertIn("else if(!narrow&&switched&&buttons.length){try{sessionStorage.removeItem('uf-drive-narrow-table');}catch(_){}if(!tiles)press('tiles');}", DRIVE_DESK)
 
     def test_insights_has_no_collapse_button_inside_the_desk(self):
         self.assertIn("if (location.pathname.startsWith('/insights')) {", ERP)

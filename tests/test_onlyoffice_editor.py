@@ -60,11 +60,18 @@ class OnlyofficeStartPageTests(unittest.TestCase):
         # Tabs first: file name and logo shrink, wider scroll arrows.
         self.assertIn("'section.box-tabs>section.tabs{flex:1 1 auto!important;min-width:0}'", PATCHED)
         self.assertIn('section.tabs>a.scroll{min-width:28px!important', PATCHED)
-        self.assertIn("'canvas-dark-cell-title-text-filtered': '#1F5BC6'", PATCHED)
+        self.assertIn("'canvas-dark-cell-title-text-filtered': cloudDark ? '#7AA7F0' : '#1F5BC6'", PATCHED)
 
-    def test_always_light_theme(self):
-        self.assertIn('"uiTheme": "default-light"', PATCHED)
-        self.assertNotIn('"default-dark"', PATCHED)
+    def test_editor_follows_drives_mode(self):
+        # P111 (owner, 29 November 2026): light as agreed, dark when Drive is dark; light without an answer
+        self.assertIn('"uiTheme": cloudDark ? "default-dark" : "default-light"', PATCHED)
+        self.assertIn("window.parent.postMessage({ source: 'cloud-editor-ui', type: 'mode?' }, '*');", PATCHED)
+        self.assertIn("setTimeout(once, 800);", PATCHED)
+        self.assertIn('window.addEventListener("load", startEditor);', PATCHED)
+        self.assertIn("e.data.source !== 'cloud-drive' || e.data.type !== 'mode'", PATCHED)
+        # our fixed greys give way to the editor's own dark colours; the sheet headers get a dark set
+        self.assertIn("darkCss.disabled = !cloudDark;", PATCHED)
+        self.assertIn("var bg = cloudDark ? '#3A3A3A' : '#D9D9D9'", PATCHED)
 
     def test_licence_notices_kept_and_modification_stated(self):
         # Logo stays (unlinked); About keeps ONLYOFFICE's notices and gains the

@@ -41,12 +41,18 @@ screen); see "When it goes wrong".
    then sign in from the portal, not through the link again.
 7. Confirm with the person that they signed in. Then give the app access they need (ERP roles, site membership,
    mailbox, Drive): the joiner procedure (inventory A7).
+8. **Mail only in our own clients** (owner, 29 November 2026, P18). A person reads and sends mail only in
+   the Desk's webmail and in our phone app. Never give a person's mailbox a password, an app password or an API
+   key in the mail server's administration, and never set up another mail app (Outlook, Gmail, Apple Mail,
+   Thunderbird) for them. The server refuses such apps; anyone who asks is pointed to the Desk and the phone app.
+   Only the sender-only service accounts of the ERP and the sign-in service hold app passwords (`docs/mail-smtp.md`).
 
 ## Checks
 
 - The request came from the manager or HR, and names the person and the address.
 - The invitation shows as used (or removed after its last attempt) under **Invitations**.
 - The person signed in from the portal with their passkey.
+- The person's mailbox holds no password, app password or API key (the next mail set-up removes any it finds).
 
 ## Record
 

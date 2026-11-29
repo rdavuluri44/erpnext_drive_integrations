@@ -3,7 +3,8 @@
 
 Keep the recovery credential and this profile on the deployment host. Test mode
 retargets OIDC, removes copied local account credentials and disables protocol
-listeners; the workspace egress policy separately blocks external delivery.
+listeners; the workspace egress policy separately blocks external delivery. On both
+tiers people may use mail only through our own clients (P18, `restrict_people`).
 """
 import argparse
 import base64
@@ -44,12 +45,75 @@ class Client:
         return result
 
 
+# P18 (owner, 29 November 2026): people use mail only in the Desk's webmail and in our phone app, both signed in
+# through the sign-in service with a passkey. Other mail apps are refused by the server itself:
+# - no IMAP, POP3 or ManageSieve listener, and no SMTP listener except port 25 (mail from other servers) and
+#   465 (our sender-only service accounts, MAIL-2; their source networks are limited by their app passwords);
+# - the built-in User role, which people hold, is denied the IMAP, POP3 and ManageSieve permissions and may not make
+#   app passwords, API keys, Stalwart passkeys or a password of its own. The denials are added to the role's
+#   `disabledPermissions`, the same way mail retention (P69) denies permanent deletion, so the two keep each other;
+# - people hold no password, app password or API key, so nothing but a sign-in token from our clients works.
+# The service accounts have roles of their own (`Custom`) and are left alone, as are administrators.
+DENIED_PREFIXES=('imap','pop3','sieve')
+DENIED={'sysAppPasswordCreate','sysAppPasswordUpdate','sysApiKeyCreate','sysApiKeyUpdate',
+        'sysPasskeyCreate','sysPasskeyUpdate','sysAccountPasswordUpdate'}
+SMTP_PORTS={'25','465'}
+
+
+def listener_ports(row):
+    return {str(address).rsplit(':',1)[-1] for address in (row.get('bind') or {})}
+
+
+def unwanted_listener(row,tier):
+    protocol=str(row.get('protocol','')).lower()
+    if protocol in {'imap','pop3','managesieve'}:return True
+    # Test keeps no SMTP at all: the workspace egress policy and the absent port bindings stop delivery there.
+    return protocol=='smtp' and (tier=='test' or not listener_ports(row)<=SMTP_PORTS)
+
+
+def denied_permissions(user_role):
+    """The User role's denials after P18: what it has, plus every other-app and own-credential permission."""
+    names=set(user_role.get('enabledPermissions') or {})|DENIED
+    return {**(user_role.get('disabledPermissions') or {}),
+            **{name:True for name in names if name.startswith(DENIED_PREFIXES) or name in DENIED}}
+
+
+def restrict_people(client,tier):
+    listeners=client.call('x:NetworkListener/get',{})['list']
+    destroy=[row['id'] for row in listeners if unwanted_listener(row,tier)]
+    if destroy:client.call('x:NetworkListener/set',{'destroy':destroy})
+    users=[row for row in client.call('x:Role/get',{})['list']
+           if row.get('description')=='User' and not row.get('memberTenantId')]
+    if len(users)!=1:raise ValueError('The built-in User role could not be identified')
+    user_role=users[0]
+    denied=denied_permissions(user_role)
+    changed=bool(destroy)
+    if denied!=(user_role.get('disabledPermissions') or {}):
+        client.call('x:Role/set',{'update':{user_role['id']:{'disabledPermissions':denied}}});changed=True
+    people=[row for row in client.call('x:Account/get',{})['list']
+            if row.get('@type')=='User' and (row.get('roles') or {}).get('@type')=='User']
+    removed=0
+    for person in people:
+        for kind in ['x:AppPassword','x:ApiKey']:
+            found=client.call(kind+'/get',{'accountId':person['id']}).get('list',[])
+            if found:
+                client.call(kind+'/set',{'accountId':person['id'],'destroy':[row['id'] for row in found]});removed+=len(found)
+    with_credentials={row['id']:{'credentials':{}} for row in people if row.get('credentials')}
+    if with_credentials:client.call('x:Account/set',{'update':with_credentials})
+    # Listeners and role permissions are read by the running server at start only (seen on the test server: a closed
+    # listener still answered and a person could still make an app password until a restart).
+    return {'listeners_closed':len(destroy),'people':len(people),'credentials_removed':removed+len(with_credentials),
+            'restart_needed':changed}
+
+
 def configure(profile):
     if profile['tier'] not in {'test','production'}:raise ValueError('Unknown deployment tier')
     client=Client(profile['admin_url'],profile['recovery_credential'])
     directory={'@type':'Oidc','description':profile.get('directory_name','Workspace SSO'),
         'issuerUrl':profile['issuer'],'claimUsername':profile.get('claim_username','office_mailbox'),
-        'claimGroups':None,'claimName':None,'acceptedAudiences':{profile['client_id']:True},
+        'claimGroups':None,'claimName':None,
+        # P18: only our own clients' sign-ins are accepted: the webmail's, and the phone app's once it has one.
+        'acceptedAudiences':{name:True for name in [profile['client_id'],*profile.get('extra_client_ids',[])]},
         'opaqueTokenValidation':'none','unscopedTokens':'interoperable',
         'skipAudienceValidation':False,'allowIdTokenClaims':False,'allowInvalidCerts':False,
         'trustedProvider':False,'lenientIssuerMatch':False,'usernameDomain':None}
@@ -103,6 +167,14 @@ def configure(profile):
         membership={by_name[group]['id']:True for group in account['groups']}
         client.call('x:Account/set',{'update':{by_name[account['name']]['id']:{'memberGroupIds':membership}}})
     client.call('x:Authentication/set',{'update':{'singleton':{'directoryId':ident}}})
+    policy=restrict_people(client,profile['tier'])
+    if policy['restart_needed'] and profile['tier']=='production':
+        subprocess.run(['docker','restart',profile['container']],check=True,stdout=subprocess.DEVNULL)
+        for attempt in range(30):
+            try:client.call('x:Directory/get',{});break
+            except OSError:
+                if attempt==29:raise
+                time.sleep(1)
     if profile['tier']=='test':
         from urllib.parse import urlsplit
         hostname = urlsplit(profile['public_url']).hostname
@@ -115,7 +187,7 @@ def configure(profile):
         updates={row['id']:{'credentials':{}} for row in accounts if row.get('@type')=='User'}
         if updates:client.call('x:Account/set',{'update':updates})
         listeners=client.call('x:NetworkListener/get',{})['list']
-        destroy=[row['id'] for row in listeners if row.get('protocol') in {'smtp','imap','pop3','managesieve'}]
+        destroy=[row['id'] for row in listeners if unwanted_listener(row,'test')]
         if destroy:client.call('x:NetworkListener/set',{'destroy':destroy})
         # Native settings persist immediately but session advertisements are
         # cached by the running server. Activate them before opening webmail.
@@ -132,7 +204,7 @@ def configure(profile):
         for key in ['apiUrl','downloadUrl','uploadUrl','eventSourceUrl']:
             if urlsplit(session[key]).hostname != hostname:
                 raise RuntimeError('Test Mail still advertises a non-test endpoint')
-    return {'configured':True,'tier':profile['tier'],'account_names':sorted(by_name)}
+    return {'configured':True,'tier':profile['tier'],'account_names':sorted(by_name),'people_policy':policy}
 
 
 if __name__=='__main__':

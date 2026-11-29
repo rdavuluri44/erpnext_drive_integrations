@@ -12,8 +12,11 @@ Set each person's signed mailbox claim and native group membership deliberately.
 
 The runtime profile may contain `production_mail_ports`, a list of explicit
 IPv4 host bindings such as `192.0.2.10:25:25` and `100.64.0.10:465:465`. Supported
-matching ports are 25, 465, 587 and 993; select only the protocols required by the
-current policy. The renderer rejects this list on test. Private native recovery
+matching ports are 25 (mail from other servers) and 465 (our sender-only service
+accounts, on a private or tailnet address only). The ports of other mail apps (110,
+143, 587, 993, 995, 4190) are refused here and in `production_bindings`: people use
+mail only in our own clients (P18, register entry MAIL-6). The renderer rejects this
+list on test. Private native recovery
 HTTP remains on the separately configured loopback port. These Docker mappings
 do not replace firewall/source restrictions, native listeners or trusted TLS.
 

@@ -351,6 +351,21 @@ div {
                         'z-index:1000!important;display:block!important;visibility:visible!important;box-shadow:-2px 0 6px rgba(0,0,0,.15)}' +
                         '#cloud-modified-notice{margin:12px auto 0;max-width:420px;font-size:11px;line-height:1.5;text-align:center;color:var(--text-secondary,#666)}';
                     doc.head.appendChild(css); styled = true;
+                    /* P111: our fixed light greys are replaced by the editor's own dark colours in dark mode. */
+                    var darkCss = doc.createElement('style');
+                    darkCss.id = 'cloud-integrations-dark';
+                    darkCss.textContent = '#view-right-menu>.tool-menu-btns{background-color:var(--background-toolbar,#404040)!important}' +
+                        '#cloud-strip-toggle{background:var(--background-toolbar,#404040)}' +
+                        '#cloud-strip-toggle button:hover,body.cloud-strip-open #cloud-strip-toggle button{background:var(--highlight-button-hover,#555)}' +
+                        '#about-menu-panel{background:var(--background-normal,#333)!important;border-color:var(--border-toolbar,#555)!important}' +
+                        '#cloud-about-close{color:var(--text-normal,#e6e6e6)}#cloud-about-close:hover{background:var(--highlight-button-hover,#555)}';
+                    darkCss.disabled = !cloudDark;
+                    doc.head.appendChild(darkCss);
+                    cloudModeApply = function () {
+                        try { if (w.Common && w.Common.UI && w.Common.UI.Themes) w.Common.UI.Themes.setTheme(cloudDark ? 'theme-dark' : 'theme-light'); } catch (e) {}
+                        darkCss.disabled = !cloudDark;
+                        try { if (window.__cloudSkin) window.__cloudSkin(); } catch (e) {}
+                    };
                     /* ONLYOFFICE additional terms 2 and 3: a modified version must say
                        so and credit the original developer. The notice is added to the
                        About panel, next to the licence information, when it opens. */
@@ -619,7 +634,9 @@ div {
                    Same look in private views: no green "Sheet View mode" headers. */
                 var neutralHeaders = function () {
                     try {
-                        var bg = '#D9D9D9', hover = '#C6C6C6', selected = '#A6A6A6', text = '#262626';
+                        /* P111: the same idea in dark mode, in dark greys with light text. */
+                        var bg = cloudDark ? '#3A3A3A' : '#D9D9D9', hover = cloudDark ? '#4A4A4A' : '#C6C6C6',
+                            selected = cloudDark ? '#5E5E5E' : '#A6A6A6', text = cloudDark ? '#E6E6E6' : '#262626';
                         api.asc_setSkin({
                             'canvas-cell-title-background': bg,
                             'canvas-cell-title-background-hover': hover,
@@ -635,11 +652,12 @@ div {
                             'canvas-sheet-view-select-all-icon': text,
                             /* Owner: numbers of filtered rows in blue (default green was
                                hard to read on the grey headers). */
-                            'canvas-dark-cell-title-text-filtered': '#1F5BC6'
+                            'canvas-dark-cell-title-text-filtered': cloudDark ? '#7AA7F0' : '#1F5BC6'
                         });
                     } catch (e) {}
                 };
                 neutralHeaders();
+                window.__cloudSkin = neutralHeaders;
                 ensure();
                 api.asc_registerCallback && api.asc_registerCallback('asc_onActiveSheetChanged', keeper.schedule);
                 var notice = makeViewNotice(api, keeper, doc);
@@ -725,6 +743,28 @@ div {
             }
             return undefined;
         }
+
+        /* cloud-integrations (P111, owner 29 November 2026: "apps are not respecting dark mode"): the editor
+           follows Drive's mode, and Drive follows the Desk's. Before the editor starts it asks Drive (its parent
+           page) once; without an answer within 0.8 s it starts light, as before. A change while the file is open
+           is applied in place when the editor allows it, otherwise at the next opening. */
+        var cloudDark = false, cloudModeKnown = false, cloudModeWaiters = [], cloudModeApply = null;
+        window.addEventListener && window.addEventListener('message', function (e) {
+            if (e.source !== window.parent || !e.data || e.data.source !== 'cloud-drive' || e.data.type !== 'mode') return;
+            var dark = e.data.dark === true, changed = cloudModeKnown && dark !== cloudDark;
+            cloudDark = dark; cloudModeKnown = true;
+            var waiting = cloudModeWaiters; cloudModeWaiters = [];
+            for (var i = 0; i < waiting.length; i++) waiting[i]();
+            if (changed && cloudModeApply) cloudModeApply();
+        });
+        var whenModeKnown = function (go) {
+            if (cloudModeKnown) return go();
+            var done = false, once = function () { if (!done) { done = true; go(); } };
+            cloudModeWaiters.push(once);
+            setTimeout(once, 800);
+            try { window.parent.postMessage({ source: 'cloud-editor-ui', type: 'mode?' }, '*'); } catch (e) {}
+        };
+        var startEditor = function () { whenModeKnown(connectEditor); };
 
         var connectEditor = function () {
             var statusCode = "<%= typeof statusCode !== 'undefined' ? statusCode : '' %>";
@@ -830,9 +870,9 @@ div {
                             "www": fileInfo.BreadcrumbBrandUrl
                         },
                         "submitForm": customizationFormSubmit && customizationSaveAs,
-                        /* cloud-integrations (P42, owner): always the light theme, so the
-                           agreed greys, icons and headers look the same on every device. */
-                        "uiTheme": "default-light"
+                        /* cloud-integrations (P42, owner): the light theme with the agreed greys, icons and
+                           headers; the dark theme when Drive is dark (P111, owner 29 November 2026). */
+                        "uiTheme": cloudDark ? "default-dark" : "default-light"
 					},
                     "coEditing": {
                         "mode": userAuth.mode !== "view" ? "fast" : "strict"
@@ -1004,11 +1044,11 @@ div {
 		}
 
         if (window.addEventListener) {
-            window.addEventListener("load", connectEditor);
+            window.addEventListener("load", startEditor);
             window.addEventListener("resize", fixSize);
             window.addEventListener("orientationchange", fixSize);
         } else if (window.attachEvent) {
-            window.attachEvent("onload", connectEditor);
+            window.attachEvent("onload", startEditor);
             window.attachEvent("onresize", fixSize);
             window.attachEvent("orientationchange", fixSize);
         }

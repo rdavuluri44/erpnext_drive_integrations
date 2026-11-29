@@ -1,5 +1,6 @@
 import { CloudSessionGuard } from "@/components/cloud-session-guard";
 import { CloudTestMarker } from "@/components/cloud-test-marker";
+import { CloudMailPolicy } from "@/components/cloud-mail-policy";
 import type { Metadata, Viewport } from "next";
 import { getLocaleDirection } from "@/i18n/direction";
 import { Geist, Geist_Mono, Hanken_Grotesk } from "next/font/google";
@@ -373,6 +374,7 @@ export default async function RootLayout({
         <ServiceWorkerRegistration />
         <CloudSessionGuard />
         <CloudTestMarker />
+        <CloudMailPolicy />
         <WindowControlsHost />
         {!themeColorConfigured && <ThemeColorSync />}
         <FaviconBadge />

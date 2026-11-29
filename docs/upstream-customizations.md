@@ -1181,6 +1181,43 @@ it adds its entries when it merges.
 - **Upgrade:** **re-check** the restore drill.
 - **Tests:** `tests/backup/test_backup.py`.
 
+### MAIL-6 People use mail only through our own clients (P18; made against Stalwart 1.1.1)
+
+- **What:** `restrict_people` in `integrations/mail/stalwart_bootstrap.py` runs at every mail set-up, on both
+  tiers.
+  - **Listeners:** it destroys every IMAP, POP3 and ManageSieve listener (`x:NetworkListener`, protocol names
+    compared without case; Stalwart 1.1 writes `manageSieve`). It also destroys every SMTP listener except
+    ports 25 and 465. On test no SMTP listener is kept.
+  - **Role:** it adds denials to the `disabledPermissions` of upstream's built-in "User" role (`x:Role`), which
+    people hold: every `imap*`, `pop3*` and `sieve*` permission (ManageSieve; the JMAP filter calls `jmapSieve*`
+    stay), and `sysAppPasswordCreate`/`Update`, `sysApiKeyCreate`/`Update`, `sysPasskeyCreate`/`Update` and
+    `sysAccountPasswordUpdate`. Existing denials are kept, so mail retention's denial of permanent deletion
+    (P69, `integrations/mail/retention.py`) and this one keep each other. A first version used a role of its
+    own, which would have dropped those retention denials; it ran once on the test server and was undone there.
+    It stops when there is not exactly one built-in User role.
+  - **Credentials:** it removes every credential, app password and API key of people's accounts (`@type` User
+    with the `User` role). Service senders (`Custom` role, MAIL-2) and administrators are left alone.
+  - The running server reads listeners and role permissions only when it starts. On the test server a
+    closed listener still answered, and a person could still make an app password, until a restart. So the set-up
+    restarts Stalwart after any change; test restarts it anyway.
+  - The accepted token audiences are the webmail's client and `extra_client_ids` (the phone app's, once it
+    exists).
+  - The renderer refuses to publish ports 110, 143, 587, 993, 995 and 4190 (`production_mail_ports` and
+    `production_bindings`), and binds 465 to a private address only (`check_mail_port` in
+    `tools/prepare_runtime.py`).
+  - The webmail hides its "Security" settings page (app passwords, API keys, set-up of other mail apps):
+    `components/cloud-mail-policy.tsx`, mounted in our `app/(main)/layout.tsx`.
+- **Why:** owner, 29 November 2026: chat and mail only in the Desk and our phone app, behind passkeys.
+- **Upgrade:** **re-check.** **Silent** in three cases:
+  - upstream renames permissions or adds a protocol, so people would gain it. Compare the "User" role's
+    permission names after every upgrade;
+  - the `settings-tab-security` test id changes, so the page shows again (the server still refuses);
+  - credentials move out of `credentials`, `x:AppPassword` or `x:ApiKey`.
+
+  1.2.0 adds protocols (MAIL-1): review the role before adopting it.
+- **Tests:** `tests/test_mail_clients_only.py` (fake server; renderer); on the test server, the receipt of the
+  first run lists the closed listeners and the refused app password.
+
 ## Bulwark webmail
 
 Made against: commit `933bc18` (1.21.2), `integrations/mail/upstream.json`.
