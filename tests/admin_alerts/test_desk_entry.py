@@ -1,5 +1,5 @@
-"""P72, P53: the Desk (place_holder) shows the Alerts entry, with the unread count, only to admins, and never breaks
-because of it. Tiny fake Frappe; the real portal page and alert module are imported."""
+"""P72, P53: the alert page, and no Alerts entry in the Desk's bar (owner, 29 November 2026: alerts move into the
+Inbox, P121). Tiny fake Frappe; the real portal page and alert module are imported."""
 import json
 import sys
 import types
@@ -69,35 +69,13 @@ def entries():
 
 
 class DeskEntryTests(unittest.TestCase):
-    def test_admin_sees_alerts_with_unread_count(self):
+    def test_the_desk_lists_no_alerts_entry_even_for_an_admin(self):
         reset()
-        entry = entries()['alerts']
-        self.assertEqual(entry, {'id': 'alerts', 'name': 'Alerts (2)', 'url': '/admin-alerts',
-                                 'logo': '/assets/erpnext_drive_integrations/app-logos/alerts.svg'})
-        self.assertTrue((ROOT / 'erpnext_drive_integrations/public/app-logos/alerts.svg').is_file())
-
-    def test_no_count_when_all_seen(self):
-        reset(get_all=lambda doctype, **kw: [])
-        self.assertEqual(entries()['alerts']['name'], 'Alerts')
-
-    def test_others_do_not_see_it(self):
-        reset(user='staff@example.com')
-        self.assertNotIn('alerts', entries())
-        reset(conf={'cloud_features': {'admin_alerts': False}})
-        self.assertNotIn('alerts', entries())
-
-    def test_configured_role_decides(self):
-        reset(conf={'cloud_alerts': {'role': 'Employee'}}, user='staff@example.com')
-        self.assertIn('alerts', entries())
-
-    def test_an_error_never_breaks_the_desk(self):
-        def broken(doctype, **kw):
-            raise RuntimeError('database gone')
-        reset(get_all=broken)
         apps = entries()
         self.assertNotIn('alerts', apps)
         self.assertIn('erpnext', apps)
-        self.assertEqual(len(STATE['logged']), 1)
+        self.assertNotIn('admin_alerts', (ROOT / 'erpnext_drive_integrations/www/place_holder.py').read_text(encoding='utf-8'))
+        self.assertTrue((ROOT / 'erpnext_drive_integrations/public/app-logos/alerts.svg').is_file(), 'kept for the Inbox')
 
 
 class AlertPageTests(unittest.TestCase):

@@ -65,8 +65,8 @@ class BrandAssets(unittest.TestCase):
         self.assertIn("<title>Cloud</title>", page)
         self.assertIn("else (company or 'Applications')", code)
         # P111: the logo is the first item of the always-visible top bar.
-        self.assertIn('<button id="ph-fullscreen" type="button" aria-label="Enter fullscreen" title="Enter fullscreen">'
-                      '<img src="{{ entity_logo | e }}" alt=""></button>', page)
+        self.assertIn('<a href="/place_holder" id="ph-home" title="Home" aria-label="Home">'
+                      '<img src="{{ entity_logo | e }}" alt=""></a>', page)
         self.assertNotIn("Desk</title>", page)
         self.assertNotIn("entity_icon", page + code)
 

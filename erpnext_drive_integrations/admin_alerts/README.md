@@ -31,8 +31,9 @@ sign-in gateway, so a server cannot reach the method yet).
   `hooks.py` (the `/admin-alerts` route and the daily job), the **System Alert** DocType (read, report and
   delete for System Manager; nothing is created or edited in the UI).
 - `erpnext_drive_integrations/www/admin_alerts.py` and `.html`: the page (plain HTML, no outside assets).
-- `erpnext_drive_integrations/public/app-logos/alerts.svg`: the Desk entry's icon. The entry itself is added in
-  `www/place_holder.py` (portal module), guarded so an error here never breaks the Desk.
+- `erpnext_drive_integrations/public/app-logos/alerts.svg`: the alerts' icon. The Desk has no Alerts entry in its bar
+  (owner, 29 November 2026): alerts move into the Inbox, the Desk's home (P121); until then `/admin-alerts` is
+  opened directly.
 - `tools/send_alert.py`: the sender (standard library, Python 3.9 or newer).
 - Tests: `tests/admin_alerts/**`, `tests/test_send_alert.py`.
 
@@ -53,7 +54,7 @@ host-check mail sender, `tools/host_check.py`, used for the fallback). ERP outgo
 
 Copy this folder, the two `www/admin_alerts.*` files, the icon and `tools/send_alert.py` (with
 `tools/host_check.py`). Add `admin_alerts` to the feature list in `hooks.py` and `Admin Alerts` to `modules.txt`.
-Add the Desk entry block from `www/place_holder.py` to your own portal page, or open `/admin-alerts` directly. Run
+Open `/admin-alerts` directly (the Desk's Inbox will show the alerts, P121). Run
 `bench migrate`.
 
 ## Configuration
@@ -74,7 +75,7 @@ Private site config (never in Git), `cloud_alerts` (neutral example in `deployme
   `umask 077; python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > /etc/cloud-alerts/token`, then
   `sha256sum` of the token text (without the newline:
   `tr -d '\n' < /etc/cloud-alerts/token | sha256sum`) goes into `sources`. Never paste the token itself anywhere.
-- `role` (default System Manager): who receives the mail, sees the page and the Desk entry. ERP roles are not
+- `role` (default System Manager): who receives the mail and sees the page. ERP roles are not
   mapped from sign-in groups, so this is set here. The Desk list of System Alert records stays System Manager.
 - `links`: the admin tools panel; only http(s) addresses are shown. The page says they are reachable only from
   devices on the company tailnet and that each tool has its own administrator sign-in for now.
@@ -105,7 +106,7 @@ Sender config on each server, `/etc/cloud-alerts/config.json` (root-only; `--con
   code passed through), the fallback mail for critical alerts only, the token never in output, and the address
   connection verifying the URL's host name.
 - To prove on the test site: the migrate creates the DocType; a report from a server reaches it once stage 2's
-  route exists; mail delivery; the Desk entry and page in the portal frame.
+  route exists; mail delivery; the page in the portal frame.
 
 ## Licenses
 

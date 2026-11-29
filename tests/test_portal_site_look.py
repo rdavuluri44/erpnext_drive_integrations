@@ -34,9 +34,9 @@ class SiteLook(unittest.TestCase):
         view = production_view(PAGE)
         # P111: the logo sits in the top bar (its height and position settings no longer change anything);
         # the company name is on the Desk's home.
-        self.assertIn('<img src="{{ entity_logo | e }}" alt=""></button><nav id="ph-apps"', view)
+        self.assertIn('<img src="{{ entity_logo | e }}" alt=""></a><nav id="ph-apps"', view)
         self.assertIn('<section id="ph-homeview" aria-label="Home"><span>{{ entity_name | e }}</span></section>', view)
-        self.assertIn("#ph-fullscreen img{height:30px;width:auto;max-width:96px;object-fit:contain;display:block}", view)
+        self.assertIn("#ph-home img{height:30px;width:auto;max-width:96px;object-fit:contain;display:block}", view)
         self.assertNotIn("portal_logo_height", view)
         self.assertNotIn("history.replaceState(history.state,'','/'", view)
 

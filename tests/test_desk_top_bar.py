@@ -32,7 +32,7 @@ DMS_DESK = DMS[DMS.index('window.__cloudDmsDesk'):]
 class TheBar(unittest.TestCase):
     def test_order_from_left_to_right(self):
         order = [BAR.index('id="%s"' % name) for name in
-                 ('ph-fullscreen', 'ph-apps', 'ph-refresh-toggle', 'ph-search', 'ph-bell', 'ph-user')]
+                 ('ph-home', 'ph-apps', 'ph-refresh-toggle', 'ph-search', 'ph-user')]
         self.assertEqual(order, sorted(order))
 
     def test_it_is_always_visible_and_the_applications_start_below_it(self):
@@ -52,12 +52,15 @@ class TheBar(unittest.TestCase):
         self.assertIn('flex:1 1 auto;min-width:0', rule)
         self.assertIn('overflow-x:auto', rule)
         self.assertIn("strip.addEventListener('wheel'", SCRIPT)
-        self.assertIn('id="ph-home" title="Home" aria-label="Home"', BAR)
 
-    def test_the_brand_icon_toggles_full_screen(self):
-        self.assertIn('<button id="ph-fullscreen" type="button" aria-label="Enter fullscreen" title="Enter fullscreen">'
-                      '<img src="{{ entity_logo | e }}" alt=""></button>', BAR)
-        self.assertIn('root.requestFullscreen()', SCRIPT)
+    def test_the_brand_icon_is_the_home_button(self):
+        # Owner, 29 November 2026: the brand icon minimises every application and shows the Desk's home; there is
+        # no full-screen button any more, no bell and no second home icon.
+        self.assertIn('<a href="/place_holder" id="ph-home" title="Home" aria-label="Home">'
+                      '<img src="{{ entity_logo | e }}" alt=""></a><nav id="ph-apps"', BAR)
+        self.assertIn("$('ph-home').addEventListener('click',e=>{if(!plain(e))return;e.preventDefault();show('');});", SCRIPT)
+        for gone in ('ph-fullscreen', 'requestFullscreen', 'ph-bell', 'ph-notes', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7"/>'):
+            self.assertNotIn(gone, PAGE, gone)
 
     def test_the_refresh_button_exists_on_the_test_site_only(self):
         self.assertRegex(BAR, r'\{% if test_refresh_enabled %\}<button id="ph-refresh-toggle"[^>]*>.*?</button>\{% endif %\}')
