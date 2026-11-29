@@ -134,6 +134,7 @@ class Client(unittest.TestCase):
         self.assertEqual(bot.create_room('site-x', 'X', 'topic', rules.MEMBER_LEVELS, ['@a.b:' + SERVER]), '!new:' + SERVER)
         created = self.wire.sent[0][3]
         self.assertEqual((created['room_alias_name'], created['preset'], created['invite']), ('site-x', 'private_chat', ['@a.b:' + SERVER]))
+        self.assertEqual(created['creation_content'], {'m.federate': False}, 'company rooms never leave this server')
         self.assertNotIn('users', created['power_level_content_override'])
         self.assertEqual(bot.members('!new:' + SERVER), ['@a.b:' + SERVER, '@c.d:' + SERVER], 'joined and invited, not left')
         bot.post('!new:' + SERVER, 'approval/42 done', 'Decided.', notice=True)
@@ -154,6 +155,50 @@ class Client(unittest.TestCase):
         for url, server, token in (('', SERVER, 't'), ('http://x', '', 't'), ('http://x', SERVER, '')):
             with self.assertRaises(ChatError):
                 Bot(url, server, token)
+
+
+LAYOUT = [{'space': 'Head Office', 'rooms': ['Accounts', 'HR & Payroll']},
+          {'space': 'North Yard', 'rooms': ['Plan', 'Stores']}]
+
+
+class Spaces(unittest.TestCase):
+    def test_a_space_per_office_or_site_and_a_room_per_department(self):
+        spaces = rules.wanted_spaces(LAYOUT)
+        self.assertEqual([s['alias'] for s in spaces], ['space-head-office', 'space-north-yard'])
+        self.assertEqual([(r['alias'], r['name']) for r in spaces[0]['rooms']],
+                         [('room-head-office-accounts', 'Accounts'), ('room-head-office-hr-payroll', 'HR & Payroll')])
+        self.assertEqual(spaces[1]['rooms'][0]['alias'], 'room-north-yard-plan', 'the same room name in another space')
+        self.assertEqual(rules.department_topic('North Yard'), 'North Yard. Messages here are kept by the company.')
+
+    def test_a_wrong_layout_is_refused(self):
+        for layout in ({'space': 'x'}, [{'space': '', 'rooms': []}], [{'space': 'A', 'rooms': 'B'}],
+                       [{'space': 'A', 'rooms': []}, {'space': 'a', 'rooms': []}],
+                       [{'space': 'A', 'rooms': ['Plan', 'plan']}], [{'space': 'A', 'rooms': ['--']}]):
+            with self.assertRaises(rules.RuleError, msg=str(layout)):
+                rules.wanted_spaces(layout)
+
+    def test_the_bot_makes_a_space_and_a_room_only_its_members_may_join(self):
+        wire = Wire([(200, {'room_id': '!s:' + SERVER}), (200, {'room_id': '!r:' + SERVER}),
+                     (200, [{'type': 'm.space.child', 'state_key': '!r:' + SERVER, 'content': {'via': [SERVER]}},
+                            {'type': 'm.space.child', 'state_key': '!gone:' + SERVER, 'content': {}},
+                            {'type': 'm.room.name', 'state_key': '', 'content': {'name': 'x'}}]),
+                     (200, {})])
+        bot = Bot('http://chat-synapse:8008', SERVER, 'placeholder-token', send=wire)
+        self.assertEqual(bot.create_space('space-x', 'X', rules.SPACE_TOPIC, rules.MEMBER_LEVELS), '!s:' + SERVER)
+        space = wire.sent[0][3]
+        self.assertEqual(space['creation_content'], {'m.federate': False, 'type': 'm.space'})
+        self.assertNotIn('invite', space)
+        self.assertEqual(bot.create_child('room-x-a', 'A', 't', rules.MEMBER_LEVELS, '!s:' + SERVER), '!r:' + SERVER)
+        state = {e['type']: e for e in wire.sent[1][3]['initial_state']}
+        self.assertEqual(state['m.room.join_rules']['content'],
+                         {'join_rule': 'restricted', 'allow': [{'type': 'm.room_membership', 'room_id': '!s:' + SERVER}]})
+        self.assertEqual(state['m.space.parent']['state_key'], '!s:' + SERVER)
+        self.assertNotIn('m.room.encryption', state)
+        self.assertEqual(bot.children('!s:' + SERVER), {'!r:' + SERVER}, 'a removed link has no "via"')
+        bot.add_child('!s:' + SERVER, '!r:' + SERVER)
+        method, url, _, body = wire.sent[3]
+        self.assertEqual((method, body), ('PUT', {'via': [SERVER]}))
+        self.assertTrue(url.endswith('/state/m.space.child/%21r%3Achat.example.net'), url)
 
 
 class MemoryChat:
@@ -195,6 +240,24 @@ class MemoryChat:
 
     def rename(self, room_id, name):
         self.rooms[room_id[1:]]['name'] = name
+
+    def create_space(self, alias, name, topic, levels):
+        self.rooms[alias] = {'name': name, 'topic': topic, 'levels': dict(levels), 'members': {self.user_id},
+                             'space': True, 'children': set()}
+        return '!' + alias
+
+    def create_child(self, alias, name, topic, levels, space_id):
+        if alias in self.fail:
+            raise ChatError('The chat server answered 500 (no code).', 500)
+        self.rooms[alias] = {'name': name, 'topic': topic, 'levels': dict(levels), 'members': {self.user_id},
+                             'parent': space_id}
+        return '!' + alias
+
+    def children(self, space_id):
+        return set(self.rooms[space_id[1:]]['children'])
+
+    def add_child(self, space_id, room_id):
+        self.rooms[space_id[1:]]['children'].add(room_id)
 
 
 class Applying(unittest.TestCase):
@@ -277,6 +340,44 @@ class Applying(unittest.TestCase):
         self.assertEqual(self.logged[0][0], 'Chat room not updated')
         self.assertIn('site-north-yard-phase-2', self.logged[0][1])
 
+    def test_spaces_and_their_rooms_are_made_once_and_listed_in_their_space(self):
+        spaces = rules.wanted_spaces(LAYOUT)
+        first = sync.apply_spaces(self.chat, spaces)
+        self.assertEqual(first, {'spaces_created': 2, 'rooms_created': 4, 'linked': 4, 'renamed': 0, 'failed': 0})
+        self.assertEqual(self.chat.children('!space-head-office'),
+                         {'!room-head-office-accounts', '!room-head-office-hr-payroll'})
+        self.assertEqual(self.chat.rooms['room-north-yard-plan']['parent'], '!space-north-yard')
+        self.assertEqual(self.people('room-north-yard-plan'), [], 'nobody is put in by this step')
+        self.assertEqual(sync.apply_spaces(self.chat, spaces),
+                         {'spaces_created': 0, 'rooms_created': 0, 'linked': 0, 'renamed': 0, 'failed': 0})
+        self.chat.rooms['room-north-yard-plan']['name'] = 'old'
+        self.chat.rooms['space-north-yard']['children'].clear()
+        again = sync.apply_spaces(self.chat, spaces)
+        self.assertEqual((again['renamed'], again['linked']), (1, 2), 'a lost link or name is put back')
+
+    def test_one_failing_space_room_is_logged_without_stopping_the_rest(self):
+        self.chat.fail.add('room-head-office-accounts')
+        done = sync.apply_spaces(self.chat, rules.wanted_spaces(LAYOUT))
+        self.assertEqual((done['failed'], done['rooms_created']), (1, 3))
+        self.assertEqual(self.logged[0][0], 'Chat room not updated')
+        self.assertNotIn('token', self.logged[0][1])
+
+    def test_spaces_need_the_connection_and_the_layout(self):
+        saved = dict(FRAPPE.conf)
+        try:
+            FRAPPE.conf.clear()
+            FRAPPE.conf['chat_spaces'] = LAYOUT
+            self.assertIsNone(sync.sync_spaces(), 'no connection')
+            FRAPPE.conf['chat_rooms'] = {'url': 'http://chat-synapse:8008', 'server_name': SERVER, 'token': 't'}
+            FRAPPE.conf['chat_spaces'] = [{'space': 'A'}]
+            self.assertEqual(sync.sync_spaces(), {'failed': 1})
+            self.assertEqual(self.logged[-1][0], 'Chat spaces not updated')
+            FRAPPE.conf.pop('chat_spaces')
+            self.assertIsNone(sync.sync_spaces(), 'no layout')
+        finally:
+            FRAPPE.conf.clear()
+            FRAPPE.conf.update(saved)
+
     def test_nothing_runs_without_the_private_setting(self):
         saved = dict(FRAPPE.conf)
         try:
@@ -301,9 +402,12 @@ class Wiring(unittest.TestCase):
 
     def test_the_chat_server_lets_the_bot_own_these_addresses(self):
         configure = (ROOT / 'integrations/chat/configure.py').read_text(encoding='utf-8')
-        self.assertIn("'#(site|team|notices)-.*:'", configure)
-        for alias in (rules.site_alias('x'), rules.team_alias('x', 'a.b'), rules.notices_alias('a.b')):
-            self.assertRegex(alias, r'^(site|team|notices)-')
+        self.assertIn("'#(site|team|notices|space|room)-.*:'", configure)
+        for alias in (rules.site_alias('x'), rules.team_alias('x', 'a.b'), rules.notices_alias('a.b'),
+                      rules.space_alias('x'), rules.department_alias('x', 'y')):
+            self.assertRegex(alias, r'^(site|team|notices|space|room)-')
+        self.assertIn('chat_spaces', (ROOT / 'tools/prepare_test_profiles.py').read_text(encoding='utf-8'),
+                      'the test site keeps its spaces when it is rebuilt')
 
 
 if __name__ == '__main__':

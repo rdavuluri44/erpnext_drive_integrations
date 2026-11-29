@@ -105,6 +105,61 @@ def apply(chat, wanted):
     return done
 
 
+def apply_spaces(chat, spaces):
+    """Make each space and its rooms real, and list each room in its space. Returns counts; one failure does not
+    stop the others. Nobody is put into a space here (who belongs where is decided separately)."""
+    done = {'spaces_created': 0, 'rooms_created': 0, 'linked': 0, 'renamed': 0, 'failed': 0}
+
+    def named(room_id, name):
+        if chat.name(room_id) != name:
+            chat.rename(room_id, name)
+            done['renamed'] += 1
+
+    for space in spaces:
+        try:
+            space_id = chat.room_id(space['alias'])
+            if space_id:
+                named(space_id, space['name'])
+            else:
+                space_id = chat.create_space(space['alias'], space['name'], rules.SPACE_TOPIC, rules.MEMBER_LEVELS)
+                done['spaces_created'] += 1
+            listed = chat.children(space_id)
+        except (ChatError, rules.RuleError) as error:
+            done['failed'] += 1
+            frappe.log_error(title='Chat space not updated', message='%s: %s' % (space['alias'], error))
+            continue
+        for room in space['rooms']:
+            try:
+                room_id = chat.room_id(room['alias'])
+                if room_id:
+                    named(room_id, room['name'])
+                else:
+                    room_id = chat.create_child(room['alias'], room['name'], rules.department_topic(space['name']),
+                                                rules.MEMBER_LEVELS, space_id)
+                    done['rooms_created'] += 1
+                if room_id not in listed:
+                    chat.add_child(space_id, room_id)
+                    done['linked'] += 1
+            except (ChatError, rules.RuleError) as error:
+                done['failed'] += 1
+                frappe.log_error(title='Chat room not updated', message='%s: %s' % (room['alias'], error))
+    return done
+
+
+def sync_spaces():
+    """The spaces of the private site setting `chat_spaces` (owner, 29 November 2026)."""
+    chat = bot()
+    layout = frappe.conf.get('chat_spaces')
+    if not chat or not layout:
+        return None
+    try:
+        spaces = rules.wanted_spaces(layout)
+    except rules.RuleError as error:
+        frappe.log_error(title='Chat spaces not updated', message=str(error))
+        return {'failed': 1}
+    return apply_spaces(chat, spaces)
+
+
 def sync_all():
     chat = bot()
     if not chat:
@@ -112,6 +167,7 @@ def sync_all():
     sites, chat_names = collect()
     result = apply(chat, rules.wanted_rooms(sites, chat_names))
     result['without_chat_name'] = len(rules.missing_people(sites, chat_names))
+    result['spaces'] = sync_spaces()
     return result
 
 

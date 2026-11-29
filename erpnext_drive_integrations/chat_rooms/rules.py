@@ -10,6 +10,11 @@ The business system's bot keeps three kinds of room in step with the sites (owne
 Nothing about rooms is stored in the business system. A room is found by its fixed address (alias), made from the
 site's record name and, for a team, the supervisor's chat name, and the members are read from the chat server every
 time. A person takes part only when they have a chat name (`firstname.initial`, held by the sign-in service).
+
+Spaces (owner, 29 November 2026): the company's chat is laid out as a **space** per office or site, a **room** per
+department inside it, and conversations as threads inside a room. Incidents are posted in the department's room;
+there is no room of their own. Which spaces and rooms exist is the company's own list, held in the private site
+setting `chat_spaces`, never in this code. A space's rooms may be joined only by members of that space.
 """
 import re
 
@@ -21,6 +26,7 @@ NOTICES_TOPIC = 'Messages from the system that only inform. Nobody can reply her
 MEMBER_LEVELS = {'users_default': 0, 'events_default': 0, 'state_default': 100, 'invite': 100, 'kick': 100,
                  'ban': 100, 'redact': 100}
 READ_ONLY_LEVELS = dict(MEMBER_LEVELS, events_default=50)
+SPACE_TOPIC = 'Company space. Its rooms are open only to its members.'
 
 
 class RuleError(ValueError):
@@ -55,6 +61,46 @@ def team_alias(site, supervisor_chat_name):
 
 def notices_alias(chat_name):
     return 'notices-' + chat_name
+
+
+def space_alias(space):
+    return 'space-' + slug(space, 30)
+
+
+def department_alias(space, room):
+    return 'room-%s-%s' % (slug(space, 30), slug(room, 40))
+
+
+def department_topic(space):
+    return '%s. Messages here are kept by the company.' % space
+
+
+def wanted_spaces(layout):
+    """The spaces and their rooms that should exist, from the private site setting `chat_spaces`:
+    [{"space": "Name", "rooms": ["Room", ...]}, ...]. Returns [{'alias', 'name', 'rooms': [{'alias', 'name'}]}] in
+    the order given. A space or room left out of the setting later is not deleted; a person decides about it."""
+    if not isinstance(layout, list):
+        raise RuleError('chat_spaces must be a list of spaces.')
+    seen, spaces = set(), []
+    for entry in layout:
+        entry = entry if isinstance(entry, dict) else {}
+        name, rooms = str(entry.get('space') or '').strip(), entry.get('rooms')
+        if not name or not isinstance(rooms, list):
+            raise RuleError('Each space in chat_spaces needs a name and a list of rooms.')
+        alias = space_alias(name)
+        if alias in seen:
+            raise RuleError('Two spaces in chat_spaces have the same name: %s' % name)
+        seen.add(alias)
+        children = []
+        for room in rooms:
+            label = str(room or '').strip()
+            child = department_alias(name, label)
+            if child in seen:
+                raise RuleError('A room is named twice in the space %s: %s' % (name, label))
+            seen.add(child)
+            children.append({'alias': child, 'name': label})
+        spaces.append({'alias': alias, 'name': name, 'rooms': children})
+    return spaces
 
 
 def wanted_rooms(sites, chat_names):

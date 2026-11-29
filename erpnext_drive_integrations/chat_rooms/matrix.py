@@ -42,11 +42,13 @@ class Bot:
             answer = json.loads(content or b'{}')
         except ValueError:
             answer = {}
+        if not isinstance(answer, (dict, list)):
+            answer = {}
         if status == 404 and missing_ok:
             return None
         if status >= 400:
-            raise ChatError('The chat server answered %s (%s).' % (status, answer.get('errcode') or 'no code'),
-                            status, answer.get('errcode'))
+            code = answer.get('errcode') if isinstance(answer, dict) else None
+            raise ChatError('The chat server answered %s (%s).' % (status, code or 'no code'), status, code)
         return answer
 
     def full_alias(self, alias):
@@ -57,10 +59,42 @@ class Bot:
                            missing_ok=True)
         return answer and answer.get('room_id')
 
+    # Company rooms stay on this server even where the administrator lets people chat with other servers: the
+    # flag cannot be changed after a room is made.
+    LOCAL = {'m.federate': False}
+
     def create_room(self, alias, name, topic, levels, invite=()):
         return self.call('POST', '/_matrix/client/v3/createRoom', {
             'room_alias_name': alias, 'name': name, 'topic': topic, 'preset': 'private_chat',
+            'creation_content': dict(self.LOCAL),
             'power_level_content_override': dict(levels), 'invite': list(invite)})['room_id']
+
+    def create_space(self, alias, name, topic, levels):
+        return self.call('POST', '/_matrix/client/v3/createRoom', {
+            'room_alias_name': alias, 'name': name, 'topic': topic, 'preset': 'private_chat',
+            'creation_content': dict(self.LOCAL, type='m.space'),
+            'power_level_content_override': dict(levels)})['room_id']
+
+    def create_child(self, alias, name, topic, levels, space_id):
+        """A room inside a space, which only the space's members may join (Matrix's "restricted" rule)."""
+        return self.call('POST', '/_matrix/client/v3/createRoom', {
+            'room_alias_name': alias, 'name': name, 'topic': topic, 'preset': 'private_chat',
+            'creation_content': dict(self.LOCAL), 'power_level_content_override': dict(levels),
+            'initial_state': [
+                {'type': 'm.room.join_rules', 'state_key': '',
+                 'content': {'join_rule': 'restricted', 'allow': [{'type': 'm.room_membership', 'room_id': space_id}]}},
+                {'type': 'm.space.parent', 'state_key': space_id, 'content': {'via': [self.server], 'canonical': True}}],
+        })['room_id']
+
+    def children(self, space_id):
+        """The rooms a space lists."""
+        answer = self.call('GET', self._room(space_id, '/state'))
+        return {event['state_key'] for event in answer if isinstance(event, dict)
+                and event.get('type') == 'm.space.child' and (event.get('content') or {}).get('via')}
+
+    def add_child(self, space_id, room_id):
+        self.call('PUT', self._room(space_id, '/state/m.space.child/' + urllib.parse.quote(room_id, safe='')),
+                  {'via': [self.server]})
 
     def _room(self, room_id, rest):
         return '/_matrix/client/v3/rooms/%s%s' % (urllib.parse.quote(room_id), rest)

@@ -74,6 +74,8 @@ def prepare(source,runtime,receipts,profile,output):
     # The test site's own look for shared pages (owner rule: separate asset sets); allow list only.
     look=profile.get('erp_site_settings') or {}
     allowed={'cloud_portal_hide_entity_name','cloud_portal_logo_height','cloud_portal_logo_position','cloud_portal_clean_root_address'}
+    # The chat screen's address and the company's chat spaces (P73) are the test site's own settings too.
+    allowed|={'cloud_chat_web_url','chat_spaces'}
     if set(look)-allowed:raise ValueError('erp_site_settings may only set: '+', '.join(sorted(allowed)))
     erp['site_settings'].update(look)
     form_smtp=profile.get('test_form_smtp')

@@ -112,7 +112,10 @@ def prepare(source, profile):
         service('chat','http://chat-synapse:8008')
         service('chat-auth','http://chat-mas:8080')
         route('chat',hosts['chat'],'chat',
-              path='(PathPrefix(`/_matrix`) || PathPrefix(`/_synapse/client`) || PathPrefix(`/_synapse/mas`))')
+              # also the two discovery files: chat apps read there that rooms are never encrypted, and other
+              # servers find this one there once the administrator lets people chat with other servers
+              path='(PathPrefix(`/_matrix`) || PathPrefix(`/_synapse/client`) || PathPrefix(`/_synapse/mas`)'
+                   ' || PathPrefix(`/.well-known/matrix/`))')
         route('chat-delegated',hosts['chat'],'chat-auth',300,
               'PathRegexp(`^/_matrix/client/[^/]+/(login|logout|refresh)$`)')
         middlewares['chat-auth-frame']=in_desk
