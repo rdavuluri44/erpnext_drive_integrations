@@ -52,10 +52,11 @@ def collect():
     chat_names = {p['name']: p[CHAT_NAME_FIELD] for p in people}
     labels = {p['name']: p['full_name'] for p in people}
     sites = []
-    for site in frappe.get_all('Field Site', fields=['name', 'site_name', 'enabled']):
+    for site in frappe.get_all('Field Site', fields=['name', 'site_name', 'enabled', 'project']):
         rows = frappe.get_all('Field Site Member', filters={'parent': site['name'], 'parenttype': 'Field Site'},
                               fields=['user', 'team_role', 'enabled', 'verifier'])
         sites.append({'name': site['name'], 'label': site['site_name'], 'enabled': bool(site['enabled']),
+                      'project': site.get('project'),
                       'members': [dict(row, enabled=bool(row['enabled'])) for row in rows], 'labels': labels})
     return sites, chat_names
 
@@ -105,15 +106,39 @@ def apply(chat, wanted):
     return done
 
 
-def apply_spaces(chat, spaces):
-    """Make each space and its rooms real, and list each room in its space. Returns counts; one failure does not
-    stop the others. Nobody is put into a space here (who belongs where is decided separately)."""
-    done = {'spaces_created': 0, 'rooms_created': 0, 'linked': 0, 'renamed': 0, 'failed': 0}
+def apply_spaces(chat, spaces, members=None):
+    """Make each space and its rooms real, list each room in its space, and, given `members` ({alias: chat names},
+    from `rules.space_members`), put people in and take out those no longer wanted. Returns counts; one failure does
+    not stop the others."""
+    done = {'spaces_created': 0, 'rooms_created': 0, 'linked': 0, 'renamed': 0, 'invited': 0, 'removed': 0,
+            'failed': 0, 'not_signed_in_yet': 0}
+    known, waiting = {}, set()
+
+    def has_account(name):
+        if name not in known:
+            known[name] = chat.exists(rules.user_id(name, chat.server))
+        if not known[name]:
+            waiting.add(name)
+        return known[name]
 
     def named(room_id, name):
         if chat.name(room_id) != name:
             chat.rename(room_id, name)
             done['renamed'] += 1
+
+    def people(room_id, alias):
+        if members is None:
+            return
+        wanted = [name for name in members.get(alias, []) if has_account(name)]
+        states = chat.states(room_id)
+        invite, remove = rules.membership_changes(wanted, sorted(states), chat.user_id)
+        again = [person for person, state in sorted(states.items()) if state == 'invite' and person not in remove]
+        for person in remove + again:
+            chat.remove(room_id, person, REMOVED_REASON)
+        for person in invite + again:
+            chat.invite(room_id, person)
+        done['invited'] += len(invite) + len(again)
+        done['removed'] += len(remove)
 
     for space in spaces:
         try:
@@ -124,6 +149,8 @@ def apply_spaces(chat, spaces):
                 space_id = chat.create_space(space['alias'], space['name'], rules.SPACE_TOPIC, rules.MEMBER_LEVELS)
                 done['spaces_created'] += 1
             listed = chat.children(space_id)
+            # People join the space first: its rooms admit only its members.
+            people(space_id, space['alias'])
         except (ChatError, rules.RuleError) as error:
             done['failed'] += 1
             frappe.log_error(title='Chat space not updated', message='%s: %s' % (space['alias'], error))
@@ -140,14 +167,48 @@ def apply_spaces(chat, spaces):
                 if room_id not in listed:
                     chat.add_child(space_id, room_id)
                     done['linked'] += 1
+                people(room_id, room['alias'])
             except (ChatError, rules.RuleError) as error:
                 done['failed'] += 1
                 frappe.log_error(title='Chat room not updated', message='%s: %s' % (room['alias'], error))
+    done['not_signed_in_yet'] = len(waiting)
     return done
 
 
+def collect_people(chat_names):
+    """Each person with a chat name: their level (P121's designation levels, where that module is installed;
+    otherwise everyone is a team member), the projects and departments given to them, and their own department."""
+    level_of = {}
+    try:
+        from erpnext_drive_integrations.team_tasks import rules as levels
+        if frappe.db.exists('DocType', 'Team Task Level'):
+            level_of = {row['designation']: levels.level_of(row['level'])
+                        for row in frappe.get_all('Team Task Level', fields=['designation', 'level'])}
+        scopes = frappe.get_all('Team Task Scope Item', filters={'parenttype': 'Team Task Scope'},
+                                fields=['parent', 'project', 'department']) if level_of else []
+    except ImportError:
+        scopes = []
+    employees = {row['user_id']: row for row in frappe.get_all(
+        'Employee', filters={'status': 'Active', 'user_id': ['is', 'set']},
+        fields=['user_id', 'designation', 'department'])}
+    people = []
+    for user, chat_name in sorted(chat_names.items()):
+        employee = employees.get(user) or {}
+        level = level_of.get(employee.get('designation'), rules.MEMBER)
+        if user == 'Administrator':
+            level = rules.TOP
+        mine = [row for row in scopes if row['parent'] == user]
+        departments = {row['department'] for row in mine if row.get('department')}
+        if level == rules.HEAD and not departments and employee.get('department'):
+            departments = {employee['department']}
+        people.append({'user': user, 'chat_name': chat_name, 'level': level,
+                       'projects': {row['project'] for row in mine if row.get('project')},
+                       'departments': departments, 'department': employee.get('department')})
+    return people
+
+
 def sync_spaces():
-    """The spaces of the private site setting `chat_spaces` (owner, 29 November 2026)."""
+    """The spaces of the private site setting `chat_spaces`, and who belongs in them (owner, 29 November 2026)."""
     chat = bot()
     layout = frappe.conf.get('chat_spaces')
     if not chat or not layout:
@@ -157,7 +218,11 @@ def sync_spaces():
     except rules.RuleError as error:
         frappe.log_error(title='Chat spaces not updated', message=str(error))
         return {'failed': 1}
-    return apply_spaces(chat, spaces)
+    sites, chat_names = collect()
+    departments = [{'name': row['name'], 'label': row.get('department_name')}
+                   for row in frappe.get_all('Department', fields=['name', 'department_name'])]
+    members = rules.space_members(spaces, collect_people(chat_names), sites, departments)
+    return apply_spaces(chat, spaces, members)
 
 
 def sync_all():

@@ -201,6 +201,72 @@ class Spaces(unittest.TestCase):
         self.assertTrue(url.endswith('/state/m.space.child/%21r%3Achat.example.net'), url)
 
 
+class Membership(unittest.TestCase):
+    """Owner, 29 November 2026: a site's people from the field site, head office from the employee record, rooms by
+    department, widened by the level of the designation (P121)."""
+    LAYOUT = [{'space': 'HO', 'head_office': True, 'rooms': ['Accounts', {'name': 'HR-PR', 'departments': ['Human Resources']},
+                                                              {'name': 'Notices', 'everyone': True}]},
+              {'space': 'North', 'rooms': ['Plan', 'Stores', {'name': 'HR-PR', 'departments': ['Human Resources']}]},
+              {'space': 'South', 'sites': ['South Yard'], 'rooms': ['Plan', 'Stores']}]
+    SITES = [{'name': 'NORTH', 'label': 'North', 'enabled': True, 'project': 'PRJ-N',
+              'members': [{'user': 'sup', 'enabled': True}, {'user': 'old', 'enabled': False}]},
+             {'name': 'S-1', 'label': 'South Yard', 'enabled': True, 'project': 'PRJ-S',
+              'members': [{'user': 'store', 'enabled': True}]}]
+    DEPARTMENTS = [{'name': 'Accounts - XY', 'label': 'Accounts'}, {'name': 'Plan - XY', 'label': 'Plan'},
+                   {'name': 'Stores - XY', 'label': 'Stores'}, {'name': 'Human Resources - XY', 'label': 'Human Resources'}]
+
+    def members(self, *people):
+        rows = [dict({'projects': set(), 'departments': set(), 'department': None, 'level': 'member'}, **p) for p in people]
+        return rules.space_members(rules.wanted_spaces(self.LAYOUT), rows, self.SITES, self.DEPARTMENTS)
+
+    def where(self, result, name):
+        return sorted(alias for alias, names in result.items() if name in names)
+
+    def test_a_site_person_is_in_their_site_and_their_department_room(self):
+        got = self.members({'user': 'sup', 'chat_name': 'asha.k', 'department': 'Plan - XY'},
+                           {'user': 'store', 'chat_name': 'ravi.m', 'department': 'Stores - XY'})
+        self.assertEqual(self.where(got, 'asha.k'), ['room-ho-notices', 'room-north-plan', 'space-ho', 'space-north'],
+                         'the notices room holds everyone')
+        self.assertEqual(self.where(got, 'ravi.m'), ['room-ho-notices', 'room-south-stores', 'space-ho', 'space-south'],
+                         'a space names its site by the site name')
+
+    def test_head_office_people_are_those_on_no_site(self):
+        got = self.members({'user': 'acc', 'chat_name': 'meena.s', 'department': 'Accounts - XY'},
+                           {'user': 'hr', 'chat_name': 'john.d', 'department': 'Human Resources - XY'},
+                           {'user': 'old', 'chat_name': 'lata.p', 'department': 'Plan - XY'})
+        self.assertEqual(self.where(got, 'meena.s'), ['room-ho-accounts', 'room-ho-notices', 'space-ho'])
+        self.assertEqual(self.where(got, 'john.d'), ['room-ho-hr-pr', 'room-ho-notices', 'space-ho'],
+                         'a room may name its departments')
+        self.assertEqual(self.where(got, 'lata.p'), ['room-ho-notices', 'space-ho'],
+                         'a disabled site row does not count; no Plan room at HO')
+
+    def test_the_level_widens_it(self):
+        got = self.members({'user': 'boss', 'chat_name': 'raj.d', 'level': 'top'},
+                           {'user': 'hrhead', 'chat_name': 'uma.r', 'level': 'head', 'departments': {'Human Resources - XY'},
+                            'department': 'Human Resources - XY'},
+                           {'user': 'pm', 'chat_name': 'vik.s', 'level': 'pm', 'projects': {'PRJ-S'}, 'department': 'Accounts - XY'},
+                           {'user': 'member', 'chat_name': 'ann.k', 'level': 'member', 'projects': {'PRJ-N'}, 'department': 'Accounts - XY'},
+                           {'user': 'ghost', 'chat_name': 'no.l', 'level': 'none', 'department': 'Accounts - XY'})
+        rooms = sorted(a for a in got if a.startswith('room-'))
+        self.assertEqual([a for a in self.where(got, 'raj.d') if a.startswith('room-')], rooms, 'top management: everything')
+        self.assertEqual(self.where(got, 'uma.r'), ['room-ho-hr-pr', 'room-ho-notices', 'room-north-hr-pr', 'space-ho',
+                                                    'space-north'],
+                         'a department head: their department in every space')
+        self.assertEqual(self.where(got, 'vik.s'), ['room-ho-accounts', 'room-ho-notices', 'room-south-plan',
+                                                    'room-south-stores',
+                                                    'space-ho', 'space-south'], 'a project manager: every room of their projects')
+        self.assertEqual(self.where(got, 'ann.k'), ['room-ho-accounts', 'room-ho-notices', 'space-ho'],
+                         'projects count only for managers')
+        self.assertEqual(self.where(got, 'no.l'), [], 'no login: nothing')
+
+    def test_people_without_a_chat_name_and_wrong_layouts(self):
+        got = self.members({'user': 'x', 'chat_name': None, 'level': 'top'})
+        self.assertFalse(any(got.values()))
+        for layout in ([{'space': 'A', 'rooms': [], 'sites': 'S'}], [{'space': 'A', 'rooms': [{'name': 'B', 'departments': ['']}]}]):
+            with self.assertRaises(rules.RuleError):
+                rules.wanted_spaces(layout)
+
+
 class MemoryChat:
     """A chat server kept in memory, with the same calls as the bot's client."""
     def __init__(self):
@@ -343,17 +409,35 @@ class Applying(unittest.TestCase):
     def test_spaces_and_their_rooms_are_made_once_and_listed_in_their_space(self):
         spaces = rules.wanted_spaces(LAYOUT)
         first = sync.apply_spaces(self.chat, spaces)
-        self.assertEqual(first, {'spaces_created': 2, 'rooms_created': 4, 'linked': 4, 'renamed': 0, 'failed': 0})
+        self.assertEqual(first, {'spaces_created': 2, 'rooms_created': 4, 'linked': 4, 'renamed': 0, 'invited': 0,
+                                 'removed': 0, 'failed': 0, 'not_signed_in_yet': 0})
         self.assertEqual(self.chat.children('!space-head-office'),
                          {'!room-head-office-accounts', '!room-head-office-hr-payroll'})
         self.assertEqual(self.chat.rooms['room-north-yard-plan']['parent'], '!space-north-yard')
         self.assertEqual(self.people('room-north-yard-plan'), [], 'nobody is put in by this step')
         self.assertEqual(sync.apply_spaces(self.chat, spaces),
-                         {'spaces_created': 0, 'rooms_created': 0, 'linked': 0, 'renamed': 0, 'failed': 0})
+                         {'spaces_created': 0, 'rooms_created': 0, 'linked': 0, 'renamed': 0, 'invited': 0,
+                          'removed': 0, 'failed': 0, 'not_signed_in_yet': 0})
         self.chat.rooms['room-north-yard-plan']['name'] = 'old'
         self.chat.rooms['space-north-yard']['children'].clear()
         again = sync.apply_spaces(self.chat, spaces)
         self.assertEqual((again['renamed'], again['linked']), (1, 2), 'a lost link or name is put back')
+
+    def test_people_are_put_into_spaces_and_rooms_and_taken_out_again(self):
+        spaces = rules.wanted_spaces(LAYOUT)
+        members = {'space-north-yard': ['asha.k', 'ravi.m'], 'room-north-yard-plan': ['asha.k', 'ravi.m'],
+                   'room-north-yard-stores': ['asha.k']}
+        self.chat.no_account.add('ravi.m')
+        done = sync.apply_spaces(self.chat, spaces, members)
+        self.assertEqual((done['invited'], done['not_signed_in_yet']), (3, 1))
+        self.assertEqual(self.people('room-north-yard-stores'), ['asha.k'])
+        self.assertEqual(self.people('space-head-office'), [])
+        self.chat.no_account.clear()
+        members['room-north-yard-stores'] = []
+        again = sync.apply_spaces(self.chat, spaces, members)
+        self.assertEqual((again['invited'], again['removed']), (2, 1))
+        self.assertEqual(self.people('room-north-yard-plan'), ['asha.k', 'ravi.m'])
+        self.assertEqual(self.people('room-north-yard-stores'), [])
 
     def test_one_failing_space_room_is_logged_without_stopping_the_rest(self):
         self.chat.fail.add('room-head-office-accounts')

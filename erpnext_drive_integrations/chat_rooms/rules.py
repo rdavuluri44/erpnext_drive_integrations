@@ -76,11 +76,25 @@ def department_topic(space):
 
 
 def wanted_spaces(layout):
-    """The spaces and their rooms that should exist, from the private site setting `chat_spaces`:
-    [{"space": "Name", "rooms": ["Room", ...]}, ...]. Returns [{'alias', 'name', 'rooms': [{'alias', 'name'}]}] in
-    the order given. A space or room left out of the setting later is not deleted; a person decides about it."""
+    """The spaces and their rooms that should exist, from the private site setting `chat_spaces`.
+
+    Each space: {"space": "Name", "rooms": [...], "head_office": true|false, "sites": [...], "projects": [...]}.
+    A room is a name, or {"name": "Name", "departments": [...], "everyone": true|false} ("everyone": every person
+    with a login, from every space, as for notices). Without "departments" a room is the department of
+    the same name; without "sites" a space is the field site of the same name (its record name or its site name),
+    and its projects are those sites' projects. Returns [{'alias', 'name', 'head_office', 'sites', 'projects',
+    'rooms': [{'alias', 'name', 'departments'}]}] in the order given. A space or room left out of the setting later
+    is not deleted; a person decides about it."""
     if not isinstance(layout, list):
         raise RuleError('chat_spaces must be a list of spaces.')
+
+    def names(value, what):
+        if value is None:
+            return None
+        if not isinstance(value, list) or not all(isinstance(v, str) and v.strip() for v in value):
+            raise RuleError('%s must be a list of names.' % what)
+        return [v.strip() for v in value]
+
     seen, spaces = set(), []
     for entry in layout:
         entry = entry if isinstance(entry, dict) else {}
@@ -93,14 +107,86 @@ def wanted_spaces(layout):
         seen.add(alias)
         children = []
         for room in rooms:
-            label = str(room or '').strip()
+            room = room if isinstance(room, dict) else {'name': room}
+            label = str(room.get('name') or '').strip()
             child = department_alias(name, label)
             if child in seen:
                 raise RuleError('A room is named twice in the space %s: %s' % (name, label))
             seen.add(child)
-            children.append({'alias': child, 'name': label})
-        spaces.append({'alias': alias, 'name': name, 'rooms': children})
+            children.append({'alias': child, 'name': label, 'everyone': room.get('everyone') is True,
+                             'departments': names(room.get('departments'), 'A room\'s departments')})
+        spaces.append({'alias': alias, 'name': name, 'head_office': entry.get('head_office') is True,
+                       'sites': names(entry.get('sites'), 'A space\'s sites'),
+                       'projects': names(entry.get('projects'), 'A space\'s projects'), 'rooms': children})
     return spaces
+
+
+# The levels of the escalation matrix (P121: each designation is mapped to one), as the team tasks module names them.
+TOP, HEAD, PM, SUPERVISOR, MEMBER, NO_LOGIN = 'top', 'head', 'pm', 'supervisor', 'member', 'none'
+MANAGERS = (TOP, HEAD, PM)
+
+
+def _key(text):
+    return str(text or '').strip().lower()
+
+
+def _department_label(name):
+    """ERPNext adds the company's abbreviation to a department's record name ("Stores - XY")."""
+    return re.sub(r'\s+-\s+[^-]+$', '', str(name or '')).strip()
+
+
+def space_members(spaces, people, sites, departments):
+    """Who belongs in each space and room (owner, 29 November 2026), as {alias: sorted chat names}.
+
+    * A person's own place: the field sites they are an enabled member of (enabled sites only), and the head-office
+      space when they are on no site. There they are in the room of their own department (employee record).
+    * The level of their designation (P121) widens it: top management is in every room of every space; a department
+      head is in the rooms of their departments in every space; a project manager is in every room of the spaces of
+      their projects. A person whose designation has no login is in nothing.
+    * A person is in a space whenever they are in one of its rooms, and in the spaces of their own place.
+
+    `people`: [{'user', 'chat_name', 'level', 'projects', 'departments', 'department'}] (only people with a valid
+    chat name are used); `sites`: as for `wanted_rooms`, each with its 'project'; `departments`: [{'name', 'label'}].
+    """
+    by_key = {}
+    for dept in departments:
+        for text in (dept['name'], dept.get('label'), _department_label(dept['name'])):
+            if text:
+                by_key.setdefault(_key(text), set()).add(dept['name'])
+    places, projects_of = {}, {}
+    for space in spaces:
+        wanted = {_key(n) for n in (space['sites'] if space['sites'] is not None else [space['name']])}
+        mine = [s for s in sites if _key(s['name']) in wanted or _key(s.get('label')) in wanted]
+        places[space['alias']] = mine
+        projects_of[space['alias']] = set(space['projects'] or ()) | {s.get('project') for s in mine if s.get('project')}
+        for room in space['rooms']:
+            keys = room['departments'] if room['departments'] is not None else [room['name']]
+            room['_departments'] = set().union(*[by_key.get(_key(k), set()) for k in keys]) if keys else set()
+    members = {space['alias']: set() for space in spaces}
+    members.update({room['alias']: set() for space in spaces for room in space['rooms']})
+    head_offices = [space['alias'] for space in spaces if space['head_office']]
+    for p in people:
+        name, level = p.get('chat_name'), p.get('level') or MEMBER
+        if not valid_chat_name(name) or level == NO_LOGIN:
+            continue
+        on_sites = {space['alias'] for space in spaces for s in places[space['alias']]
+                    if s.get('enabled') and any(m.get('user') == p['user'] and m.get('enabled')
+                                                for m in s.get('members') or [])}
+        home = on_sites or set(head_offices)
+        wide = set(p.get('departments') or ()) if level in MANAGERS else set()
+        for space in spaces:
+            everything = level == TOP or (level == PM and projects_of[space['alias']] & set(p.get('projects') or ()))
+            for room in space['rooms']:
+                if (everything or room['everyone'] or room['_departments'] & wide
+                        or (space['alias'] in home and p.get('department') in room['_departments'])):
+                    members[room['alias']].add(name)
+                    members[space['alias']].add(name)
+            if space['alias'] in home:
+                members[space['alias']].add(name)
+    for space in spaces:
+        for room in space['rooms']:
+            room.pop('_departments', None)
+    return {alias: sorted(names) for alias, names in members.items()}
 
 
 def wanted_rooms(sites, chat_names):
