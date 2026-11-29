@@ -49,14 +49,15 @@ def _plain(status):
 @frappe.whitelist(methods=['GET'])
 def authorize_stream():
     """For the web server only (it is not reachable as a camera address: the browser's request goes to
-    /cameras/stream/..., and this check is an internal subrequest)."""
+    /cameras/stream/..., and this check is an internal subrequest). nginx passes 401 and 403 on to the browser and
+    turns any other refusal into 500, so "not set up here" is 403 too."""
     try:
         settings = config()
     except rules.SettingsError:
         frappe.log_error(title='Cameras: site settings are wrong')
-        return _plain(404)
+        return _plain(403)
     if not settings:
-        return _plain(404)
+        return _plain(403)
     if frappe.session.user == 'Guest':
         return _plain(401)
     if not rules.may_watch(frappe.get_roles(), settings):
