@@ -24,6 +24,7 @@
     "latitude",
     "longitude",
     "accuracy_m",
+    "location_missing",
     "captured_at",
     "entry_type",
     "captured_offline",
@@ -200,6 +201,15 @@
       "fieldname": "accuracy_m",
       "label": "GPS uncertainty (metres)",
       "fieldtype": "Float"
+    },
+    {
+      "fieldname": "location_missing",
+      "label": "Checked in without a location",
+      "fieldtype": "Check",
+      "default": "0",
+      "read_only": 1,
+      "no_copy": 1,
+      "description": "The phone had no location at all (for example deep in a tunnel). Such an entry is never approved without an approver."
     },
     {
       "fieldname": "captured_at",

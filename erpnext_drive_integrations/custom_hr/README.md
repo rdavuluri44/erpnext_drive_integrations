@@ -68,6 +68,12 @@ engineer assignment changes.
   Attendance Entry with **entry type "Self"**, submitted straight to the site's approvers. One check-in per person
   and shift; a retry with the same request ID returns the same entry.
 - **Self check-out** (`api.self_check_out`): inside the fence, no selfie, before the automatic 12-hour check-out.
+- **Changed on 29 November 2026 (P122):** the selfie is a site setting, **"Own check-in without a selfie"** (off by
+  default); the **server chooses the shift** from the time (from two hours before a shift starts, that shift;
+  `bootstrap` gives `shift_now`); a check-in **without any location** is accepted with the mark `location_missing`
+  and always goes to an approver; a location the phone marks as **made up** is refused and the approvers and
+  attendance managers get a note; a **returned** own check-in is corrected on the same entry with
+  `api.self_correct`; every refusal of the own check-in carries a **`code`**. Details in `API.md`.
 - **Offline** (self and team captures): the phone sends `offline`, its own clock reading `device_captured_at` and
   `clock_offset_s` (server minus phone, measured at its last connection, for example from `bootstrap`'s
   `server_now`). The server uses the corrected time, accepts it only within the last day and not in the future, and

@@ -36,8 +36,29 @@ Frappe's standard answers, by the kind of refusal:
 
 The sentence is in the answer's `_server_messages` (and `exception`). A client can tell the kinds apart by status.
 Within 417 one case has a name of its own: a decision on a record that changed since the person opened it answers
-with `exc_type` `TimestampMismatchError` (see "Request IDs and revisions"). The other cases within 417 can be told
-apart only by their sentence.
+with `exc_type` `TimestampMismatchError` (see "Request IDs and revisions").
+
+**Refusal codes (P122):** a refusal of the person's own check-in, correction or check-out also carries `code` at
+the top of the answer, beside the sentence:
+
+| Code | Why |
+|---|---|
+| `outside_fence` | the place is outside the site's fence |
+| `location_inaccurate` | the location is less accurate than the site allows |
+| `location_old` | the location is older than five minutes |
+| `location_needed`, `location_invalid` | no usable location was sent (and no `no_location`) |
+| `mock_location` | the phone reported a made-up location |
+| `photo_needed` | the site wants a selfie and none was sent |
+| `already_checked_in` | a check-in for this shift and day exists |
+| `not_a_site_shift`, `no_shift` | the shift sent is not one of the site's; the site has none |
+| `offline_too_old`, `time_future`, `time_needed`, `clock_invalid` | an offline time that cannot be accepted |
+| `checkout_before_check_in`, `closed_automatically`, `no_open_check_in` | check-out |
+| `not_yours`, `not_returned`, `reason_needed` | a correction |
+| `no_employee`, `supervisor_records`, `not_your_site`, `company_mismatch` | who may check in where |
+| `request_id_needed`, `request_id_used`, `remarks_too_long` | the request itself |
+| `refused` | any other rule; the supervisors' screens still answer only this |
+
+Inside `review_many` the code of each entry is in its own result, never at the top.
 
 ### Request IDs and revisions (P103)
 
@@ -107,7 +128,8 @@ Each of `sites[]`: `name`, `label`, `project`, `project_name`, `company`, `super
 `label`).
 
 Each of `check_in_sites[]`: `name`, `label`, `project`, `latitude`, `longitude`, `radius_m`, `maximum_accuracy_m`,
-`shifts[]`. The fence is there so the client can warn before sending; the server decides.
+`shifts[]`, `shift_now` (the shift the server would take for a check-in now) and `self_photo_required`. The fence
+is there so the client can warn before sending; the server decides.
 
 Each of `shifts[]`: `name`, `label` (`Day` or `Night`), `start`, `end` (`HH:MM`), `attendance_date` (the date an
 entry made now would belong to; a night shift belongs to the date it starts).
@@ -120,23 +142,38 @@ Takes `payload`:
 
 | Field | Needed | Meaning |
 |---|---|---|
-| `site`, `shift` | yes | One of `check_in_sites[]` and one of its shifts |
+| `site` | yes | One of `check_in_sites[]` |
+| `shift` | no | Leave it out: the server chooses the shift from the time (P122). An older app's shift is still taken |
 | `request_id` | yes | Made by the client; the same one on a retry |
-| `photo` | yes | The selfie |
-| `latitude`, `longitude`, `accuracy_m`, `gps_captured_at` | yes | The place and its time |
+| `photo` | when the site wants it | The selfie; `check_in_sites[].self_photo_required` says whether it is needed |
+| `latitude`, `longitude`, `accuracy_m`, `gps_captured_at` | yes, unless `no_location` | The place and its time |
+| `no_location` | no | `true` when the phone has no location at all; send no coordinates with it |
+| `mock_location` | no | `true` when the phone marks the location as made up; the check-in is then refused |
 | `remarks` | no | At most 2,000 characters |
 | `offline`, `device_captured_at`, `clock_offset_s` | offline only | See "A time" |
 
-Answers `name`, `state`, `check_in_time`, `captured_offline`. The state is `Submitted`, or `Approved` at once at a
-site that needs no approval or for the site's own approver (online only).
+Answers `name`, `state`, `check_in_time`, `captured_offline`, `shift` and `attendance_date` (the ones the server
+took) and `location_missing`. The state is `Submitted`, or `Approved` at once at a site that needs no approval or
+for the site's own approver (online only, and never without a location).
 
 A retry with the same `request_id` answers `name` and `state` only, and changes nothing. A second check-in for the
 same shift and day is refused.
 
+### `self_correct` (POST)
+
+Puts a **returned** own check-in right and sends it again (P122). Takes `payload`: `name` (the entry), `remarks`
+(what was corrected; needed), `revision` (the one the screen showed; optional, as for decisions), `request_id`
+(optional, as for `self_check_out`), the place as for `self_check_in` (or `no_location`), `mock_location`, and
+`photo` when the entry has none and the site wants one.
+
+Answers `name`, `state` (`Submitted`), `revision`, `location_missing`. The check-in time stays the first one; the
+entry goes to the site's approvers again and is never approved without one.
+
 ### `self_check_out` (POST)
 
-Takes `payload`: `name` (the check-in's entry), `latitude`, `longitude`, `accuracy_m`, `gps_captured_at`, and the
-offline fields when offline. No photograph.
+Takes `payload`: `name` (the check-in's entry), `latitude`, `longitude`, `accuracy_m`, `gps_captured_at` (or
+`no_location`), `mock_location`, and the offline fields when offline. No photograph. A check-out without a location
+says so in `checkout_method` (`Self check-out, no location`).
 
 Answers `name`, `check_out_time`, `checkout_method` (`Self check-out` or `Self check-out (offline)`), and
 `request_id` when `payload` had one. A repeat answers the check-out already recorded. It is refused before the check-in time and after the automatic check-out
@@ -146,7 +183,8 @@ Answers `name`, `check_out_time`, `checkout_method` (`Self check-out` or `Self c
 
 Takes nothing. Answers the person's own check-ins, newest first, at most 100; an empty list when no employee record
 is linked. Each: `name`, `site`, `shift`, `attendance_date`, `state`, `check_in_time`, `check_out_time`,
-`checkout_method`, `captured_offline`, `review_remarks`, `attendance` (the HR Attendance, once approved).
+`checkout_method`, `captured_offline`, `location_missing`, `revision` (send it to `self_correct`), `review_remarks`,
+`attendance` (the HR Attendance, once approved).
 
 ## Team attendance
 

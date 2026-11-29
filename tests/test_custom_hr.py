@@ -220,7 +220,8 @@ class SelfAttendanceSurface(unittest.TestCase):
     def test_self_check_in_rules_are_in_the_service(self):
         service = (HR / 'service.py').read_text(encoding='utf-8')
         body = service.split('def self_capture(')[1].split('\ndef ')[0]
-        for rule in ("Take a selfie to check in.", "Your supervisor records your attendance.", "domain.validate_location",
+        # The selfie and the fence are decided in domain.py (own_photo_needed, own_location; tests/test_own_check_in.py).
+        for rule in ("domain.own_photo_needed", "Your supervisor records your attendance.", "domain.own_location",
                      "moment(data,with_gps=True)", "state='Submitted'", "entry_type='Self'", "notify_approvers(",
                      "approve_without_review(doc,own_site_approver)", "has_membership(site.name,user,'Approver',APPROVER)"):
             self.assertIn(rule, body)

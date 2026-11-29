@@ -15,6 +15,7 @@
     "maximum_accuracy_m",
     "enabled",
     "approval_required",
+    "self_photo_optional",
     "members",
     "assets"
   ],
@@ -87,6 +88,13 @@
       "fieldtype": "Check",
       "default": "1",
       "description": "Ticked (project sites): the site's approvers approve every attendance. Unticked (for example head office): an online check-in inside the fence becomes HR attendance at once; offline check-ins still go to the approvers."
+    },
+    {
+      "fieldname": "self_photo_optional",
+      "label": "Own check-in without a selfie",
+      "fieldtype": "Check",
+      "default": "0",
+      "description": "Unticked: a person checking in themselves takes a selfie. Ticked: place and time are enough. Supervisors still photograph their workers."
     },
     {
       "fieldname": "members",

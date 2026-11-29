@@ -38,6 +38,16 @@ reports. Entries from earlier shifts stay in the list until decided.
 5. Use **Approve selected** only for entries whose evidence you have opened. Bulk approval is for speed, not for
    skipping the look.
 6. **Self check-ins** by staff with the app appear in the same list; check them the same way.
+   - At a site where the admin ticked **"Own check-in without a selfie"**, an own check-in has no photograph: check
+     the place and the time instead, and whether the person was expected at the site.
+   - An entry marked **"Checked in without a location"** came from a phone that had no location at all (for
+     example deep in a tunnel). It never approves itself. Approve it only when you know the person was at the site
+     (you saw them, the supervisor confirms, the work log shows it); otherwise return it and ask them to correct it
+     with a place from the site's edge.
+   - A **returned** own check-in comes back corrected on the same entry, with a word from the person on what was
+     corrected; the earlier place and your remark are in its comments.
+   - A note **"Check-in refused: the phone reported a made-up location"** means someone tried to check in with a
+     faked place. Nothing was recorded. Talk to the person; tell the admin if it happens again.
 7. When face attendance is in use (P95): first clear the **Face queue** tab. There, pick the worker in each
    photograph the system could not settle, or reject it with a reason; recorded captures then appear in Approvals.
    A rejected capture keeps its photograph for 30 days, then only the record and your reason remain.

@@ -165,6 +165,26 @@ def run():
         out=service.self_checkout(dict(name=sdoc.name,latitude=17,longitude=78,accuracy_m=10,gps_captured_at=str(now_datetime())))
         check('self check-out recorded',out['checkout_method']=='Self check-out')
         check('my attendance lists the check-in',[r.name for r in api.my_attendance()]==[sdoc.name])
+        # P122 (owner, 29 November 2026): the server chooses the shift; no location is accepted with a mark and goes
+        # to an approver; a made-up location is refused; a returned own check-in is corrected on the same entry.
+        check('the app is told which shift the server would take',
+              api.bootstrap()['check_in_sites'][0]['shift_now'] in (day.name,night.name))
+        denied('a made-up location is refused',lambda:service.self_capture(self_payload(shift=night.name,mock_location=1)))
+        nl=service.self_capture(self_payload(shift=night.name,no_location=1,latitude=None,longitude=None,accuracy_m=None,gps_captured_at=None))
+        ndoc=frappe.get_doc('Field Attendance Entry',nl['name']);files.append(ndoc.photo)
+        check('a check-in without a location is kept with its mark and waits for an approver',
+              nl['location_missing'] and ndoc.location_missing==1 and ndoc.latitude in (None,0) and ndoc.state=='Submitted')
+        frappe.set_user(boss)
+        check('the approver sees the mark',any(r.name==ndoc.name and r.location_missing for r in api.approvals(site.name)))
+        service.review_entry(ndoc.name,'Return','Send your place from the site gate')
+        frappe.set_user(staff)
+        denied('a correction needs a word on what was corrected',lambda:service.self_correct(dict(name=ndoc.name,latitude=17,longitude=78,accuracy_m=10,gps_captured_at=str(now_datetime()))))
+        fixed=service.self_correct(dict(name=ndoc.name,remarks='Sent from the gate',latitude=17,longitude=78,accuracy_m=10,gps_captured_at=str(now_datetime())))
+        ndoc.reload()
+        check('a corrected check-in is the same entry, with a place, back to the approvers',
+              fixed['state']=='Submitted' and ndoc.location_missing==0 and ndoc.latitude==17 and ndoc.revision==fixed['revision'])
+        denied('a check-in that is not returned cannot be corrected',lambda:service.self_correct(dict(name=ndoc.name,remarks='again',latitude=17,longitude=78,accuracy_m=10,gps_captured_at=str(now_datetime()))))
+        check('a refusal carries its code',frappe.local.response.get('code')=='not_returned')
         frappe.set_user(a)
         then=now_datetime()-timedelta(hours=3);q=payload(w3.name)
         q.update(offline=1,device_captured_at=str(then),clock_offset_s=60,gps_captured_at=str(then))

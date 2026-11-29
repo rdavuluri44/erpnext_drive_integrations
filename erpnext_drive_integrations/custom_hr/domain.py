@@ -4,16 +4,25 @@ from datetime import datetime, timedelta
 
 
 class RuleError(ValueError):
-    pass
+    """A rule refused something. `code` is a short name an app can tell apart without reading the sentence (P122)."""
+
+    def __init__(self, message, code='refused'):
+        super().__init__(message)
+        self.code = code
+
+
+def flag(value):
+    """A yes sent by an app: true, 1 or their text forms. Anything else, also a missing value, is a no."""
+    return value is True or value == 1 or str(value).strip().lower() in ('1', 'true', 'yes')
 
 
 def coordinates(latitude, longitude, accuracy):
     try:
         lat, lon, acc = float(latitude), float(longitude), float(accuracy)
     except (TypeError, ValueError):
-        raise RuleError('Capture a fresh device location before continuing.')
+        raise RuleError('Capture a fresh device location before continuing.', 'location_needed')
     if not all(math.isfinite(x) for x in (lat, lon, acc)) or not -90 <= lat <= 90 or not -180 <= lon <= 180 or acc <= 0:
-        raise RuleError('The device location is invalid.')
+        raise RuleError('The device location is invalid.', 'location_invalid')
     return lat, lon, acc
 
 
@@ -27,9 +36,9 @@ def distance_metres(lat1, lon1, lat2, lon2):
 def validate_location(latitude, longitude, accuracy, site_lat, site_lon, radius, maximum_accuracy):
     lat, lon, acc = coordinates(latitude, longitude, accuracy)
     if acc > maximum_accuracy:
-        raise RuleError('GPS is not accurate enough. Move outdoors and fetch the location again.')
+        raise RuleError('GPS is not accurate enough. Move outdoors and fetch the location again.', 'location_inaccurate')
     if radius > 0 and distance_metres(lat, lon, float(site_lat), float(site_lon)) > radius:
-        raise RuleError('You are outside this site’s permitted attendance area.')
+        raise RuleError('You are outside this site’s permitted attendance area.', 'outside_fence')
     return lat, lon, acc
 
 
@@ -87,14 +96,14 @@ def corrected_time(now, offline=False, device_time=None, clock_offset_s=0):
         return now
     if isinstance(clock_offset_s, bool) or not isinstance(clock_offset_s, (int, float)) or \
             not math.isfinite(clock_offset_s) or abs(clock_offset_s) > OFFLINE_LIMIT.total_seconds():
-        raise RuleError('The phone clock difference is invalid. Connect once and try again.')
+        raise RuleError('The phone clock difference is invalid. Connect once and try again.', 'clock_invalid')
     if not isinstance(device_time, datetime):
-        raise RuleError('An offline capture needs the time it was taken.')
+        raise RuleError('An offline capture needs the time it was taken.', 'time_needed')
     captured_at = device_time + timedelta(seconds=clock_offset_s)
     if captured_at > now + CLOCK_TOLERANCE:
-        raise RuleError('The capture time is in the future. Check the phone clock and try again.')
+        raise RuleError('The capture time is in the future. Check the phone clock and try again.', 'time_future')
     if captured_at < now - OFFLINE_LIMIT:
-        raise RuleError('Offline captures older than one day are no longer accepted.')
+        raise RuleError('Offline captures older than one day are no longer accepted.', 'offline_too_old')
     return captured_at
 
 
@@ -103,19 +112,19 @@ def capture_time(now, gps_time, offline=False, device_time=None, clock_offset_s=
     the capture (the phone's GPS time gets the same clock correction as its capture time)."""
     captured_at = corrected_time(now, offline, device_time, clock_offset_s)
     if not isinstance(gps_time, datetime):
-        raise RuleError('Capture a fresh GPS location.')
+        raise RuleError('Capture a fresh GPS location.', 'location_needed')
     gps_time = gps_time + (timedelta(seconds=clock_offset_s) if offline else timedelta(0))
     if abs(captured_at - gps_time) > GPS_FRESHNESS:
-        raise RuleError('The location is older than five minutes. Fetch it again.')
+        raise RuleError('The location is older than five minutes. Fetch it again.', 'location_old')
     return captured_at, gps_time
 
 
 def checkout_time(check_in, checked_out):
     """A check-out lies after the check-in and before the automatic check-out 12 hours later."""
     if checked_out < check_in:
-        raise RuleError('Check-out cannot be before check-in.')
+        raise RuleError('Check-out cannot be before check-in.', 'checkout_before_check_in')
     if checked_out > check_in + AUTO_CHECKOUT:
-        raise RuleError('This shift was already closed automatically after 12 hours.')
+        raise RuleError('This shift was already closed automatically after 12 hours.', 'closed_automatically')
     return checked_out
 
 
@@ -129,8 +138,74 @@ def checkin_allowed(blocked, allowed_roles, user_roles, user=None):
     return bool(allowed & set(user_roles or ()))
 
 
-def skips_approval(offline, site_needs_approval, clash, own_site_approver=False):
+def skips_approval(offline, site_needs_approval, clash, own_site_approver=False, location_missing=False):
     """HR attendance at once, without a second person: online only, never over HR attendance made elsewhere, and only
     at a site that needs no approval or for the site's own approver (project manager) checking in themselves
-    (owner, 25 November 2026). Offline entries and clashes always go to another approver or HR."""
-    return not offline and not clash and (not site_needs_approval or own_site_approver)
+    (owner, 25 November 2026). Offline entries and clashes always go to another approver or HR, and so does a
+    check-in without a location (owner, 29 November 2026): nobody approves that one for themselves."""
+    return not offline and not clash and not location_missing and (not site_needs_approval or own_site_approver)
+
+
+# The person's own check-in (P122; owner, 29 November 2026).
+SHIFT_LEAD = timedelta(hours=2)
+
+
+def _runs(at, start, end):
+    return start <= at < end if start < end else (at >= start or at < end)
+
+
+def choose_shift(now, shifts, lead=SHIFT_LEAD):
+    """The shift a check-in at `now` belongs to; the server chooses, the person does not. `shifts` are the site's
+    shifts as (name, start, end).
+
+    The shift that is running; but from two hours before another shift starts, that one: a person who arrives
+    early checks in for the shift they came for. Between two shifts, the one that starts next."""
+    shifts = list(shifts)
+    if not shifts:
+        raise RuleError('This site has no shifts. Ask the attendance manager.', 'no_shift')
+    coming = []
+    for name, start, end in shifts:
+        begins = datetime.combine(now.date(), start)
+        if begins <= now:
+            begins += timedelta(days=1)
+        coming.append((begins, name))
+    soonest, next_name = min(coming)
+    if soonest - now <= lead:
+        return next_name
+    for name, start, end in shifts:
+        if _runs(now.time(), start, end):
+            return name
+    return next_name
+
+
+def own_photo_needed(photo_optional, has_photo):
+    """A selfie is part of the person's own check-in unless the site's settings say otherwise."""
+    if not photo_optional and not has_photo:
+        raise RuleError('Take a selfie to check in.', 'photo_needed')
+
+
+def refuse_made_up(reported):
+    """A location the phone itself marks as made up is never accepted."""
+    if reported:
+        raise RuleError('This phone reports a made-up location. Switch mock locations off and try again.',
+                        'mock_location')
+
+
+def own_location(no_location, latitude, longitude, accuracy, site_lat, site_lon, radius, maximum_accuracy):
+    """(latitude, longitude, accuracy, missing) for the person's own check-in or check-out. With a location: inside
+    the fence and accurate enough, as always. Where the phone gets no location at all (deep in a tunnel) the app
+    says so, and the entry carries no place and the mark `missing`; coordinates sent with it are not kept."""
+    if no_location:
+        return None, None, None, True
+    return (*validate_location(latitude, longitude, accuracy, site_lat, site_lon, radius, maximum_accuracy), False)
+
+
+def may_correct(entry_type, captured_by, user, state, reason):
+    """A returned own check-in is put right by the person who made it, on the same entry, with a word on what was
+    corrected. Anything else is refused."""
+    if entry_type != 'Self' or captured_by != user:
+        raise RuleError('This is not your check-in.', 'not_yours')
+    if state != 'Returned':
+        raise RuleError('Only a returned check-in can be corrected.', 'not_returned')
+    if not str(reason or '').strip():
+        raise RuleError('Say what you corrected.', 'reason_needed')

@@ -37,6 +37,36 @@ discussion that led to a decision is not repeated here.
 - **Where:** `erpnext_drive_integrations/team_tasks/` (`rules.py`, `service.py`, `api.py`, `permissions.py`),
   `tests/test_team_tasks.py`, `docs/sop/team-tasks.md`, register entry ERPNEXT-4.
 
+### The person's own check-in: the server picks the shift; a selfie per site; no location and made-up locations; correcting a returned check-in; refusal codes (P122)
+
+- **Decision (owner, 29 November 2026, on the app developer's questions; the agent's recommendations, the owner's
+  "go"):**
+  1. **The selfie for one's own check-in is a setting per site** ("Own check-in without a selfie"), off by default,
+     so every site keeps the selfie until an administrator ticks it. Supervisors still photograph their workers.
+  2. **The server chooses the shift** from the time: the shift that is running, and from two hours before a shift
+     starts, that shift; between two shifts, the next one. The app shows it (`shift_now` in `bootstrap`) and sends
+     none. A shift sent by an older app is still taken.
+  3. **A returned own check-in is corrected on the same entry** (`self_correct`): a new place, a word on what was
+     corrected, a new selfie when the entry has none and the site wants one. The check-in time stays the first one;
+     what the entry said before is kept in a comment and in Frappe's versions. It goes back to the approvers.
+  4. **No location at all** (deep in a tunnel): the check-in is accepted with the mark "Checked in without a
+     location" and always goes to an approver, even at a site that needs no approval and for the site's own
+     approver. No coordinates are kept with it.
+  5. **A location the phone marks as made up is refused,** for check-in, correction and check-out, and the site's
+     approvers and the attendance managers get a note that someone tried.
+  6. **Every refusal of the own check-in carries a `code`** beside the sentence (`outside_fence`,
+     `location_inaccurate`, `location_old`, `already_checked_in`, `mock_location`, and the others in `API.md`).
+- **Why:** the owner decided twice (26 and 28 November) that place and fingerprint are enough for one's own
+  check-in, but not for every site at once; a shift chosen by the person could be the wrong one, and two clocks
+  could disagree; a returned check-in had no way back, since a second one for the same shift is refused; refusing a
+  check-in without a location punishes people for where they work, but it must not approve itself; an app that
+  drops a made-up location silently hides an attempt nobody learns of; an app should not read sentences.
+- **Two hours** before a shift is the agent's number, not the owner's; it is `domain.SHIFT_LEAD`.
+- **Not in this change:** the proof that a fingerprint was used (P82); codes for the supervisors' screens (team
+  capture, transfer, review), which still refuse with a sentence and the code `refused`.
+- **Where:** `custom_hr/domain.py`, `custom_hr/service.py`, `custom_hr/api.py`, `custom_hr/API.md`, the module
+  README, `docs/sop/attendance-approval.md`; P122.
+
 ## 2026-11-28
 
 ### Request IDs on every save, and decisions made on the revision the person saw (P103)

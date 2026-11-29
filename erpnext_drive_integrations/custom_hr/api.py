@@ -28,6 +28,7 @@ def bootstrap():
             doc=frappe.get_doc('Field Site',name)
             check_in_sites.append(dict(name=name,label=doc.site_name,project=doc.project,latitude=doc.latitude,longitude=doc.longitude,
                 radius_m=doc.radius_m,maximum_accuracy_m=doc.maximum_accuracy_m,
+                shift_now=service.shift_now(doc),self_photo_required=not doc.get('self_photo_optional'),
                 shifts=[dict(service.shift_details(doc,s),label=label) for s,label in [(doc.day_shift,'Day'),(doc.night_shift,'Night')]]))
     return dict(user=user,full_name=frappe.db.get_value('User',user,'full_name'),manager=is_manager(user),
         sites=sites,check_in_sites=check_in_sites,server_now=str(now_datetime()),employee=employee,version='0.2.0',
@@ -77,7 +78,7 @@ def entry(name):
     require_user();doc=frappe.get_doc('Field Attendance Entry',name)
     if not entry_access(doc):frappe.throw('You cannot view this record.',frappe.PermissionError)
     fields=['name','employee','employee_name','site','project','attendance_date','shift','attendance_status','state','work_mode','asset',
-            'remarks','review_remarks','photo','latitude','longitude','accuracy_m','check_in_time','auto_checkout_at','check_out_time','checkout_method','captured_at','captured_by','responsible_supervisor','verified_by','verified_at','verification_method','revision','request_id','attendance','machine_required']
+            'remarks','review_remarks','photo','latitude','longitude','accuracy_m','location_missing','check_in_time','auto_checkout_at','check_out_time','checkout_method','captured_at','captured_by','responsible_supervisor','verified_by','verified_at','verification_method','revision','request_id','attendance','machine_required']
     result={f:doc.get(f) for f in fields}
     result['can_review'] = service.ready_for_approval(doc) and can_review(doc, frappe.session.user)
     result['can_verify'] = doc.state == 'Pending Verification' and can_verify(doc, frappe.session.user)
@@ -118,7 +119,7 @@ def approvals(site,shift=None):
         details=service.shift_details(location,shift);filters.update(shift=shift,attendance_date=details['attendance_date'])
     query = frappe.qb.from_(entry_table).select(
         'name', 'site', 'employee', 'employee_name', 'attendance_date', 'shift', 'attendance_status', 'state',
-        'work_mode', 'asset', 'captured_by', 'submitted_at', 'entry_type', 'captured_offline',
+        'work_mode', 'asset', 'captured_by', 'submitted_at', 'entry_type', 'captured_offline', 'location_missing',
         'check_in_time', 'accuracy_m', 'verification_required', 'verified_by', 'verification_method', 'revision',
     ).where(eligible)
     for field, value in filters.items():
@@ -183,6 +184,14 @@ def self_check_in(payload):
 
 
 @frappe.whitelist(methods=['POST'])
+def self_correct(payload):
+    """Put a returned own check-in right and send it again (P122)."""
+    payload = data(payload)
+    return request_log.once('self_correct', payload.get('request_id'), lambda: service.self_correct(payload),
+                            payload.get('name'))
+
+
+@frappe.whitelist(methods=['POST'])
 def self_check_out(payload):
     payload = data(payload)
     return request_log.once('self_check_out', payload.get('request_id'), lambda: service.self_checkout(payload),
@@ -203,7 +212,7 @@ def my_attendance():
     employee=frappe.db.get_value('Employee',{'user_id':user,'status':'Active'},'name')
     if not employee:return []
     return frappe.get_all('Field Attendance Entry',filters={'employee':employee,'entry_type':'Self'},
-        fields=['name','site','shift','attendance_date','state','check_in_time','check_out_time','checkout_method','captured_offline',
+        fields=['name','site','shift','attendance_date','state','check_in_time','check_out_time','checkout_method','captured_offline','location_missing','revision',
                 'review_remarks','attendance'],order_by='attendance_date desc, check_in_time desc',limit=100)
 
 
@@ -240,6 +249,8 @@ def save_site(payload):
     doc=frappe.get_doc('Field Site',p['name']) if p.get('name') else frappe.new_doc('Field Site')
     for f in ('site_name','company','project','day_shift','night_shift','latitude','longitude','radius_m','maximum_accuracy_m'):
         doc.set(f,p.get(f))
+    # Only when sent: a client that does not know the setting must not switch it off by saving the site.
+    if 'self_photo_optional' in p:doc.self_photo_optional=cint(p.get('self_photo_optional'))
     doc.enabled=1;doc.set('members',[]);doc.set('assets',[])
     for row in p.get('members',[]):doc.append('members',dict(user=row['user'],team_role=row['team_role'],enabled=1,verifier=row.get('verifier')))
     for asset in p.get('assets',[]):doc.append('assets',dict(asset=asset))
