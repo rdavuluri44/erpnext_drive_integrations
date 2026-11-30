@@ -1212,20 +1212,11 @@ Made against: commit `933bc18` (1.21.2), `integrations/mail/upstream.json`.
   - The account menu, which upstream portals to `body` and places at the account button's bottom
     (`components/layout/account-switcher.tsx`, found through the button's `aria-controls`), gets a
     44 px top margin so that it opens below our row of entries.
-  - Mail's own search is hidden at every width on `/mail` pages: the search box with its filter
-    button (`[data-search-input]`'s `SearchBox` root) and the phone header's search
-    (`[data-mobile-mail-search]`). A capture listener stops the "/" shortcut
-    (`hooks/use-keyboard-shortcuts.ts`). Choosing a folder leaves a search, as upstream already
-    does.
-  - **Desk messages:** `ready` (on load and after sign-in) and `find`. `find` waits up to
-    8 seconds for the session, opens the mail list through the rail's mail link if needed, then
-    calls the email store's `clearSearchFilters()`, `setSearchMailboxId('')` and
-    `searchEmails(client, text)`. It answers `found` with `ok` and, on failure, `reason`
-    (`signed-out`, `not-ready`, `failed`, `empty`).
-  - **Upgrade: re-check** narrowing and widening, the account menu, the hidden search, and a Desk
-    search on the mail page. **Silent** if upstream renames the store calls (the Desk shows
-    "failed"), the `data-search-input` or `data-mobile-mail-search` marks (the box reappears), or
-    the switcher's `aria-controls` (the menu covers the row again). Test:
+  - Mail's own search, its filters and the "/" shortcut are left as upstream draws them (owner, 30 November 2026;
+    they were hidden from 29 November while the Desk had a search box).
+  - **Desk messages:** `ready` (on load and after sign-in).
+  - **Upgrade: re-check** narrowing and widening and the account menu. **Silent** if upstream renames the
+    switcher's `aria-controls` (the menu covers the row again). Test:
     `tests/test_desk_top_bar.py` (static).
 
 ### WEBMAIL-2 Admin policy and blocked admin routes

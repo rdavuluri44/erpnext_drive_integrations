@@ -58,37 +58,6 @@ export function CloudSessionGuard() {
           answer(found.filter(m => !!m.id).map(m => ({ title: m.subject || '(no subject)', detail: m.from?.[0]?.name || m.from?.[0]?.email || '',
             path: '/mail/message/' + encodeURIComponent(String(m.id)) })));
         }).catch(() => answer([]));
-      } else if (e.data.type === 'find' && typeof e.data.text === 'string') {
-        // P53 and P116 (owner, 29 November 2026): the Desk's search box with Mail chosen runs Mail's own search,
-        // and Mail shows its own results in its list. Mail's own box is hidden; choosing a folder leaves the
-        // search. The answer only says whether the search ran.
-        const round = e.data.round, text = e.data.text.trim().slice(0, 500);
-        const reply = (ok: boolean, reason?: string) =>
-          window.parent.postMessage({ source: 'cloud-session', type: 'found', round, ok, ...(reason ? { reason } : {}) }, DESK);
-        const waitFor = async (ok: () => boolean, ms: number) => {
-          const until = Date.now() + ms;
-          while (!ok() && Date.now() < until) await new Promise(resolve => window.setTimeout(resolve, 200));
-          return ok();
-        };
-        void (async () => {
-          if (!text) { reply(false, 'empty'); return; }
-          // Right after the page loads the session is still being restored: wait for it a few seconds.
-          if (!(await waitFor(() => !!useAuthStore.getState().client, 8000))) { reply(false, 'signed-out'); return; }
-          if (!location.pathname.startsWith('/mail')) document.querySelector<HTMLElement>('[data-tour="nav-mail"]')?.click();
-          if (!(await waitFor(() => location.pathname.startsWith('/mail') && !!document.querySelector('[data-search-input]'), 8000))) {
-            reply(false, 'not-ready'); return;
-          }
-          try {
-            const { useEmailStore } = await import('@/stores/email-store');
-            const client = useAuthStore.getState().client;
-            if (!client) { reply(false, 'signed-out'); return; }
-            const store = useEmailStore.getState();
-            // Every folder except Spam and Trash, whichever folder is open: the webmail's own default scope.
-            store.clearSearchFilters(); store.setSearchMailboxId('');
-            await store.searchEmails(client, text);
-            reply(true);
-          } catch { reply(false, 'failed'); }
-        })();
       } else if (e.data.type === 'notifications?') {
         // P111: the Desk's bell shows how many unread messages the inbox holds.
         void import('@/stores/email-store').then(m => {
@@ -104,7 +73,7 @@ export function CloudSessionGuard() {
     window.addEventListener('message', onMessage);
     // P53: the Desk holds a search for Mail until Mail says it is ready, and again once it has signed in.
     const ready = () => {
-      if (framed) window.parent.postMessage({ source: 'cloud-session', type: 'ready', search: true, signedIn: !!useAuthStore.getState().client }, DESK);
+      if (framed) window.parent.postMessage({ source: 'cloud-session', type: 'ready', signedIn: !!useAuthStore.getState().client }, DESK);
     };
     let signedIn = !!useAuthStore.getState().client;
     const unsubscribe = useAuthStore.subscribe(state => {
@@ -136,21 +105,11 @@ export function CloudSessionGuard() {
       'body.uf-lane-top .uf-rail-parent{padding-top:44px!important;box-sizing:border-box}' +
       '}';
     document.head.appendChild(css);
-    // P116 (owner, 29 November 2026): Mail's own search box, its filter button and the "/" shortcut are not used
-    // inside the Desk; the Desk's search with Mail chosen runs this search ('find' above). At every width.
-    const always = document.createElement('style'); always.id = 'cloud-mail-desk-search';
-    always.textContent = '.uf-search-hide,[data-mobile-mail-search]{visibility:hidden!important;pointer-events:none!important}';
-    document.head.appendChild(always);
-    const slash = (ev: KeyboardEvent) => {
-      if (ev.key !== '/' || ev.ctrlKey || ev.metaKey || ev.altKey || !location.pathname.startsWith('/mail')) return;
-      const target = ev.target as HTMLElement | null;
-      if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
-      ev.preventDefault(); ev.stopImmediatePropagation();
-    };
-    window.addEventListener('keydown', slash, true);
+    // Mail's own search box, its filters and the "/" shortcut stay as the webmail draws them (owner, 30 November 2026:
+    // "put back the apps's one search"; the Desk no longer has a search box).
     const wide = () => window.matchMedia('(min-width:1024px)').matches;
     const MARKS = ['uf-rail', 'uf-rail-inner', 'uf-rail-parent', 'uf-lane-settings', 'uf-lane-add', 'uf-lane-hide', 'uf-pane-row',
-      'uf-collapse', 'uf-search-hide'];
+      'uf-collapse'];
     const setVar = (name: string, value: string) => {
       if (document.documentElement.style.getPropertyValue(name) !== value) document.documentElement.style.setProperty(name, value);
     };
@@ -167,9 +126,6 @@ export function CloudSessionGuard() {
         if (!names) { names = new Set(); want.set(el, names); }
         names.add(name);
       };
-      if (location.pathname.startsWith('/mail')) {
-        document.querySelectorAll('[data-search-input]').forEach(input => mark(input.closest('form')?.parentElement, 'uf-search-hide'));
-      }
       const isWide = wide();
       let laneTop = false, row: HTMLElement | null = null, pane: HTMLElement | null = null, rail: HTMLElement | null = null;
       if (!isWide) {
@@ -237,8 +193,8 @@ export function CloudSessionGuard() {
     observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
     window.addEventListener('resize', arrange); arrange();
     return () => {
-      observer.disconnect(); sizes.disconnect(); window.removeEventListener('resize', arrange); window.removeEventListener('keydown', slash, true);
-      css.remove(); always.remove();
+      observer.disconnect(); sizes.disconnect(); window.removeEventListener('resize', arrange);
+      css.remove();
     };
   }, []);
   return null;

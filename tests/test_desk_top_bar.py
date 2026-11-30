@@ -324,22 +324,14 @@ class InsideTheDesk(unittest.TestCase):
         self.assertIn("if (sized !== pane) { sizes.disconnect(); sizes.observe(pane); sized = pane; }", MAIL_DESK)
         self.assertIn("const sizes = new ResizeObserver(later);", MAIL_DESK)
 
-    def test_mails_own_search_box_filter_and_slash_key_are_not_used_in_the_desk(self):   # P116, owner (iv)
-        self.assertIn("document.querySelectorAll('[data-search-input]').forEach(input => mark(input.closest('form')?.parentElement, 'uf-search-hide'));", MAIL_DESK)
-        self.assertIn("'.uf-search-hide,[data-mobile-mail-search]{visibility:hidden!important;pointer-events:none!important}'", MAIL_DESK)
-        self.assertIn("if (ev.key !== '/' || ev.ctrlKey || ev.metaKey || ev.altKey || !location.pathname.startsWith('/mail')) return;", MAIL_DESK)
-        self.assertIn("window.addEventListener('keydown', slash, true);", MAIL_DESK)
-
-    def test_mail_runs_its_own_search_for_the_desk(self):   # P53, P116
-        self.assertIn("} else if (e.data.type === 'find' && typeof e.data.text === 'string') {", MAIL)
-        self.assertIn("if (!(await waitFor(() => !!useAuthStore.getState().client, 8000))) { reply(false, 'signed-out'); return; }", MAIL)
-        self.assertIn("""document.querySelector<HTMLElement>('[data-tour="nav-mail"]')?.click();""", MAIL)
-        self.assertIn("store.clearSearchFilters(); store.setSearchMailboxId('');", MAIL)
-        self.assertIn("await store.searchEmails(client, text);", MAIL)
-        self.assertIn("window.parent.postMessage({ source: 'cloud-session', type: 'found', round, ok, ...(reason ? { reason } : {}) }, DESK);", MAIL)
+    def test_mails_own_search_box_filter_and_slash_key_are_back(self):   # owner, 30 November 2026
+        # "put back the apps's one search": nothing hides Mail's search, and the Desk asks Mail to search nothing
+        for gone in ('uf-search-hide', "[data-mobile-mail-search]{visibility:hidden", "window.addEventListener('keydown', slash, true);"):
+            self.assertNotIn(gone, MAIL_DESK, gone)
+        self.assertNotIn("e.data.type === 'find'", MAIL)
 
     def test_mail_tells_the_desk_when_it_is_ready(self):   # P53
-        self.assertIn("window.parent.postMessage({ source: 'cloud-session', type: 'ready', search: true, signedIn: !!useAuthStore.getState().client }, DESK);", MAIL)
+        self.assertIn("window.parent.postMessage({ source: 'cloud-session', type: 'ready', signedIn: !!useAuthStore.getState().client }, DESK);", MAIL)
         self.assertIn("if (now !== signedIn) { signedIn = now; if (now) ready(); }", MAIL)
 
     def test_mails_notification_shortcut_and_account_buttons_go_with_the_first_pane(self):   # P116 (i)

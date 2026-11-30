@@ -30,10 +30,8 @@ When the webmail is shown inside the Desk, our component `components/cloud-sessi
 
 - **Wide windows (1024 px and over):** one left pane. Mail, calendar, contacts and settings sit as a row beneath the account name, and the account menu opens below that row. Upstream's "add an application" button is hidden.
 - **Narrower windows:** the webmail keeps its own compact or phone layout. Widening the window again restores the single pane.
-- **Search:** Mail's own search box, its filter button and the "/" shortcut are hidden. People search from the Desk's search box with Mail chosen.
-  - The Desk sends `find` with the text. Mail runs its own search (every folder except Spam and Trash) and shows its own results in the list, then answers `found`.
+- **Search:** Mail's own search box, its filters and the "/" shortcut work as upstream draws them (owner, 30 November 2026: "put back the apps's one search"; the Desk has no search box any more).
   - Mail tells the Desk `ready` when it loads and again after it signs in.
-  - Choosing a folder leaves the search.
 
 The register entry WEBMAIL-1 in `docs/upstream-customizations.md` lists what upstream code this relies on.
 
