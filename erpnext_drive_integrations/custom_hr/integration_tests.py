@@ -92,6 +92,7 @@ def run():
         check('a rejected entry makes no HR attendance',not frappe.db.exists('Attendance',{'custom_field_entry':rejected['name']}))
         frappe.set_user(a)
         denied('a rejected entry cannot be captured again',lambda:service.capture(dict(payload(wr.name),name=rejected['name'],revision=frappe.db.get_value('Field Attendance Entry',rejected['name'],'revision'))))
+        frappe.set_user(boss)  # the repeated request below is the approver's own
         again=api.review(doc.name,'Approve',request_id=rid)
         check('the same request ID answers the first answer',again.get('repeated') and again['attendance']==approved['attendance'])
         check('what happened to my request',api.request_status(rid)['found'][0]['state_now']=='Approved')
