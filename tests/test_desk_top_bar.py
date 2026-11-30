@@ -246,7 +246,12 @@ class InsideTheDesk(unittest.TestCase):
         self.assertLess(ERP.index('if (window.self !== window.top) {'), ERP.index("bar.id = 'cloud-desk-bar'"))
 
     def test_drive_blue_band_is_hidden_but_not_in_the_editors(self):   # P115 (i)
-        self.assertIn('html.uf-in-desk body:not(.uf-editor) #web-content-header{display:none!important}', DRIVE_DESK)
+        # P138: flattened and invisible, not undrawn, so Drive's search inside it can still be shown over the pane
+        self.assertIn('html.uf-in-desk body:not(.uf-editor) #web-content-header{height:0!important;min-height:0!important;'
+                      'max-height:0!important;padding:0!important;margin:0!important;border:0!important;overflow:visible!important;'
+                      'visibility:hidden!important;flex:0 0 0!important}', DRIVE_DESK)
+        self.assertIn('html.uf-in-desk.uf-search-placed body:not(.uf-editor) #files-global-search{visibility:visible!important}', DRIVE_DESK)
+        self.assertNotIn('#web-content-header{display:none', DRIVE_DESK)
 
     def test_drive_preferences_sit_beneath_deleted_files(self):         # P115 (ii)
         self.assertIn("li.id='uf-nav-preferences'", DRIVE_DESK)

@@ -43,7 +43,8 @@ let openedRoute='',closeUntil=0;const update=()=>{if(!FRAMED){const out=document
 (()=>{'use strict';if(window.self===window.top||window.__cloudDriveDesk)return;window.__cloudDriveDesk=true;
 const DESK='https://erp.example.com';
 const css=document.createElement('style');css.id='cloud-drive-desk';css.textContent=`
-html.uf-in-desk body:not(.uf-editor) #web-content-header{display:none!important}
+html.uf-in-desk body:not(.uf-editor) #web-content-header{height:0!important;min-height:0!important;max-height:0!important;padding:0!important;margin:0!important;border:0!important;overflow:visible!important;visibility:hidden!important;flex:0 0 0!important}
+html.uf-in-desk.uf-search-placed body:not(.uf-editor) #files-global-search{visibility:visible!important}
 html.uf-in-desk .space-header{position:absolute!important;width:0!important;height:0!important;min-height:0!important;margin:0!important;padding:0!important;overflow:visible!important;visibility:hidden!important}
 html.uf-in-desk .space-header #space-context-btn{position:fixed!important;visibility:hidden!important;pointer-events:none!important}
 #uf-space-menu{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;margin-left:4px;padding:0;border:0;border-radius:5px;background:transparent;color:var(--oc-color-text-default,#041e42);cursor:pointer;vertical-align:middle}
@@ -111,7 +112,8 @@ let queued=false;new MutationObserver(()=>{if(!queued){queued=true;requestAnimat
    its filters. And the Preferences row keeps the look of an ordinary row unless Preferences is the open page.
    P138 (owner, 1 December 2026, "search ... disappears"): the search stays where Drive draws it and is only shown
    over an empty box at the top of the pane. Moved into the pane, it left with the pane on Preferences and Drive
-   never drew it again. Where no pane is shown, neither is the search. */
+   never drew it again. Where no pane is shown, neither is the search. The band that holds it is flattened and
+   invisible rather than not drawn, so the search alone can be shown. */
 (()=>{if(window.self===window.top)return;
 const css=document.createElement('style');css.id='uf-pane-search-style';
 css.textContent='#uf-pane-search{position:relative;padding:8px 10px 6px;box-sizing:border-box;height:46px}'+
