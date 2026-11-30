@@ -148,7 +148,7 @@ private companion) with why, the P item, the register entry and a log of every c
 3. A post stops being watched only when we no longer use that project: status `stopped` with the reason.
 
 <!-- owner-working-agreements:start -->
-<!-- Generated from the owner's working agreements (0ed21b8 2026-11-30); do not edit. -->
+<!-- Generated from the owner's working agreements (eae6b73 2026-11-30); do not edit. -->
 
 ## The owner's working agreements (public copy)
 
@@ -283,6 +283,11 @@ the owner's private operations. A project's own rules above add what is specific
     without a recorded acceptance.
   - **If it happens anyway,** treat it as an incident: tell the owner at once, record it, review what came in, and
     let the owner decide whether it stays or is taken out before the next release.
+- **A blocked pull request is reviewed and rectified, not held** (owner, 30 November 2026). When someone else's
+  pull request or one of its checks is blocked, I review it fully and fix what is ours to fix (for example a fault in
+  our own check, in our own pull request). I give the author concrete fixes for the rest, and bring the owner a clear
+  path to merge with the acceptance ready. I weigh the other agent's points on their merits; it may be right. Where
+  we still disagree, I put the choice to the owner, with both views, and the owner decides.
 
 ### Release rule
 - Code -> repository -> test environment -> production, always, so every deployment can be
