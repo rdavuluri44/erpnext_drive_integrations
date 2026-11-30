@@ -29,6 +29,7 @@ if [ -f "$ROOT/data/idm/ocis.boltdb" ]; then
 fi
 
 # 2. A fresh OpenCloud configuration, for its key names (its random values are replaced below).
+chown 1000:1000 "$ROOT/init"
 docker run --rm --user 1000:1000 -v "$ROOT/init:/etc/opencloud" -e OC_CONFIG_DIR=/etc/opencloud \
   --entrypoint opencloud "$IMAGE" init --insecure yes --force-overwrite >/dev/null
 
