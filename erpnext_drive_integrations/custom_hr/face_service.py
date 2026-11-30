@@ -14,6 +14,7 @@
 * Deletion: templates are deleted permanently (not kept in Deleted Documents) when consent is withdrawn, when the
   worker leaves, or when the employee record is deleted; the consent record stays as evidence, marked ended.
 """
+import os
 import json
 
 import frappe
@@ -33,6 +34,12 @@ MAXIMUM_PHOTOS = face.MAXIMUM_ANGLES
 
 def config():
     return frappe.conf.get('custom_hr_face') or {}
+
+
+def hr_may_capture():
+    """HR's identification trial: only on the test deployment, whatever the site config says (P95 follow-up,
+    30 November 2026). On production it would be a company-wide face search for HR."""
+    return os.environ.get('CLOUD_DEPLOYMENT_TIER') == 'test' and config().get('hr_may_capture') is True
 
 
 def enabled():
@@ -109,7 +116,7 @@ def require_face_taker(site, user):
     the capture rules and an approver could never record an HR capture."""
     if site_access(site, 'Supervisor', user) or supervised_users(site, user):
         return require_site(site)
-    if config().get('hr_may_capture') is True and is_hr(user) and frappe.db.get_value('Field Site', site, 'enabled'):
+    if hr_may_capture() and is_hr(user) and frappe.db.get_value('Field Site', site, 'enabled'):
         return frappe.get_doc('Field Site', site)
     frappe.throw('You cannot record attendance at this site.', frappe.PermissionError)
 
@@ -177,7 +184,8 @@ def enrol(employee, photos, consent):
         frappe.throw(f'Send between 1 and {MAXIMUM_PHOTOS} photographs.')
     model, limits = engine(), rules()
     readings = [read(model, p) for p in photos]
-    if any(live is not None and live < limits['live_floor'] for _, live in readings):
+    # `not (live >= floor)`: a failed reading (NaN) is never taken as live (P95 follow-up, 30 November 2026).
+    if any(live is not None and not (live >= limits['live_floor']) for _, live in readings):
         frappe.throw(face.PHOTO_OF_A_PHOTO)
     templates = checked(face.validate_enrolment, [template for template, _ in readings], limits)
     others = enrolled_templates(str(model.model_id), exclude=worker.name)
@@ -249,7 +257,7 @@ OTHER_TEAM = 'This face looks like a worker you do not record; send it as a team
 
 def trial_site():
     """A test site running the face trial: the answers then also show the live-face score."""
-    return face_crowd.enabled(config()) or config().get('hr_may_capture') is True
+    return face_crowd.enabled(config()) or hr_may_capture()
 
 
 def recordable(site, user, employees, shift=None):
@@ -279,9 +287,10 @@ def identify(site, photo, shift=None):
     except (frappe.ValidationError, frappe.PermissionError):
         raise
     except Exception:  # the engine itself failed (a model file, OpenCV): a clear answer, not a server error
-        frappe.log_error(title='Face identification failed')
+        # defer_insert: the row is written after the request, which the throw below rolls back.
+        frappe.log_error(title='Face identification failed', defer_insert=True)
         frappe.throw('The face engine could not read this photograph. Try again; if it repeats, tell HR.')
-    if not (is_hr(user) and config().get('hr_may_capture') is True):
+    if not (is_hr(user) and hr_may_capture()):
         # The search covers the project, but nobody learns about workers they do not record.
         mine = recordable(site, user, [e for e, _ in result['candidates']], shift)
         if result['employee'] and result['employee'] not in mine:
@@ -314,7 +323,7 @@ def sites_for_faces():
     rows = frappe.get_all('Field Site', filters={'name': ['in', names or ['']]}, fields=['name', 'site_name', 'project'],
                           order_by='site_name asc')
     return {'sites': rows, 'test_crowd': face_crowd.CREDIT if face_crowd.enabled(config()) else None,
-            'hr_may_capture': config().get('hr_may_capture') is True, 'match': rules()['match']}
+            'hr_may_capture': hr_may_capture(), 'match': rules()['match']}
 
 
 def people(site):

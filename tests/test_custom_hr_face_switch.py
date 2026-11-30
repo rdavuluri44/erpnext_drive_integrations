@@ -129,5 +129,13 @@ class WhereItApplies(unittest.TestCase):
             self.assertIn('_decide(', ast.get_source_segment(SOURCES['face_queue'], node), name)
 
 
+class TrialPage(unittest.TestCase):
+    def test_the_trial_page_exists_only_where_face_attendance_is_on(self):
+        # P95 follow-up, 30 November 2026: /face-trial was open to any signed-in person on every site
+        page = (Path(__file__).resolve().parents[1] / 'erpnext_drive_integrations/www/face_trial.py').read_text(encoding='utf-8')
+        self.assertIn("if not face_service.enabled():\n        raise frappe.PageDoesNotExistError", page)
+        service = (Path(__file__).resolve().parents[1] / 'erpnext_drive_integrations/custom_hr/face_service.py').read_text(encoding='utf-8')
+        self.assertIn("frappe.log_error(title='Face identification failed', defer_insert=True)", service)
+
 if __name__ == '__main__':
     unittest.main()

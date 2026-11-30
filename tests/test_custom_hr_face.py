@@ -204,12 +204,19 @@ class CrowdFile(unittest.TestCase):
     """The synthetic test crowd: only when switched on exactly, only for its own model, and the repository's file
     holds numbers of the pinned model (no pictures)."""
 
-    def test_off_unless_exactly_true(self):
+    def test_off_unless_exactly_true_and_only_on_the_test_deployment(self):
+        import os
+        from unittest import mock
         from erpnext_drive_integrations.custom_hr import face_crowd
-        for config in (None, {}, {'test_crowd': 'true'}, {'test_crowd': 1}):
-            self.assertFalse(face_crowd.enabled(config), config)
-            self.assertIsNone(face_crowd.closest([1.0, 0.0], 'm', config))
-        self.assertTrue(face_crowd.enabled({'test_crowd': True}))
+        with mock.patch.dict(os.environ, {'CLOUD_DEPLOYMENT_TIER': 'test'}):
+            for config in (None, {}, {'test_crowd': 'true'}, {'test_crowd': 1}):
+                self.assertFalse(face_crowd.enabled(config), config)
+                self.assertIsNone(face_crowd.closest([1.0, 0.0], 'm', config))
+            self.assertTrue(face_crowd.enabled({'test_crowd': True}))
+        # P95 follow-up: production never meets the strangers, whatever its site config says
+        for tier in ('production', ''):
+            with mock.patch.dict(os.environ, {'CLOUD_DEPLOYMENT_TIER': tier}):
+                self.assertFalse(face_crowd.enabled({'test_crowd': True}), tier)
 
     @unittest.skipUnless(_numpy(), 'needs numpy')
     def test_closest_stranger_and_another_model_ignored(self):
@@ -239,7 +246,9 @@ class Service(unittest.TestCase):
     source = (HR / 'face_service.py').read_text(encoding='utf-8')
 
     def test_enrolment_refuses_prints_and_a_face_already_enrolled_as_someone_else(self):
-        self.assertIn("live < limits['live_floor']", self.source)
+        # a failed reading (NaN) is never taken as live: `not (live >= floor)`, not `live < floor`
+        self.assertIn("live is not None and not (live >= limits['live_floor'])", self.source)
+        self.assertNotIn("live < limits['live_floor']", self.source)
         self.assertIn('face.same_face_elsewhere(templates, others, limits)', self.source)
         self.assertIn('enrolled_templates(str(model.model_id), exclude=worker.name)', self.source)
 

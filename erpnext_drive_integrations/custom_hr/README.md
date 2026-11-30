@@ -189,7 +189,11 @@ November 2026 (P95).
   engineers, because HR is not in the capture rules);
   `test_crowd: true` adds 3,336 synthetic strangers (ControlFace10K by HuMInGameLab, CC BY 4.0, numbers only,
   `custom_hr/test_crowd/`, made by `tools/make_face_test_crowd.py`) to every search and reports the closest one
-  (`crowd` in the answer). Never set either on production.
+  (`crowd` in the answer). Both work only on the test deployment (`CLOUD_DEPLOYMENT_TIER=test`, set by the
+  deployment from its profile): on production they are ignored, whatever the site config says.
+- **Since 30 November 2026** (follow-ups to #185): a failed live-face reading (no number) at enrolment is refused like
+  a print; the engine's failure in identification leaves its Error Log row (written after the rolled-back request);
+  `/face-trial` exists only where face attendance is switched on.
 - **Capture without choosing the worker, and the project manager's queue** (`custom_hr/face_queue.py`):
   - `api.face_capture(payload)` (POST; `site`, `shift`, `capture_id`, `photo`, `latitude`, `longitude`, `accuracy_m`,
     `gps_captured_at`, and for offline captures `offline`, `device_captured_at`, `clock_offset_s`): for a supervisor

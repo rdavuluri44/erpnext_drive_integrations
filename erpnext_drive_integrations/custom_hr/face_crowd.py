@@ -10,6 +10,7 @@ is also ignored when its templates were made with another model (`model_id`).
 The synthetic people resemble each other more than real people do (many near-copies for the same description), so
 the crowd measures the margin between real faces and a large crowd, not the accuracy among real staff.
 """
+import os
 from pathlib import Path
 
 FILE = Path(__file__).with_name('test_crowd') / 'controlface10k-auraface.npz'
@@ -18,7 +19,9 @@ _CACHE = {}
 
 
 def enabled(config):
-    return (config or {}).get('test_crowd') is True
+    """Only on the test deployment: production never meets the strangers, whatever its site config says (P95
+    follow-up, 30 November 2026; the deployment sets CLOUD_DEPLOYMENT_TIER from its profile)."""
+    return os.environ.get('CLOUD_DEPLOYMENT_TIER') == 'test' and (config or {}).get('test_crowd') is True
 
 
 def load(path=FILE):

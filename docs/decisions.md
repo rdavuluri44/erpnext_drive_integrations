@@ -4,6 +4,29 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+## 2026-11-30
+
+### AuraFace and MiniFASNet accepted with a recorded exception; four follow-ups (P95, P125)
+
+- **Owner (30 November 2026):** #185 merged after its review, a licence test and a run on the test site; an
+  exception to "Choosing a tool", point 5 (actively maintained), recorded for three components: AuraFace v1 (no
+  change since August 2024), the MiniFASNet ONNX files (one maintainer) and Silent-Face (inactive since October 2023).
+- **Why the exception:** no maintained alternative that may be used commercially was found. SFace (OpenCV Zoo) has an
+  open question on its weights' licence and recognised worse in the phone trial; LibreFaceRec carries AuraFace's
+  weights; InsightFace's models need a paid licence (price on request); the free liveness models found reuse
+  MiniFASNet or are no longer maintained.
+- **Licence test (30 November 2026):** InsightFace's own `glintr100.onnx` (antelopev2, release v0.7) and AuraFace's,
+  compared layer by layer in network order: the same architecture, unrelated learned filters (cosine median 0.000,
+  maximum 0.016 over the 103 filters of 4096 values or more). AuraFace is not derived from InsightFace's
+  non-commercial model.
+- **Conditions:** reviewed before face attendance is switched on for real on production, or by 28 February 2027,
+  whichever comes first; the pins stay fixed by checksum; P125 adds a live-person step in the app (a random blink or
+  head turn, checked on the phone) that does not rely on MiniFASNet.
+- **Follow-ups (this change):** a failed live reading at enrolment is never taken as live; `hr_may_capture` and
+  `test_crowd` work only on the test deployment (`CLOUD_DEPLOYMENT_TIER=test`); the engine's Error Log row is kept;
+  `/face-trial` exists only where face attendance is on. Later: a rate limit on identification and enrolment, an HR
+  override for genuine look-alikes, floors for the live thresholds.
+
 ## 2026-11-29
 
 ### Team tasks: our own record; a person's level comes from the designation, set at onboarding (P121)

@@ -5,7 +5,9 @@ project's people to a supervisor, say whose face a refused enrolment matched, or
 trial site. HR's trial path is identification only. These run against the real module with a stand-in for Frappe.
 """
 import ast
+import os
 import sys
+from unittest import mock
 import types
 import unittest
 from pathlib import Path
@@ -117,12 +119,24 @@ class Identify(Base):
         result = {'decision': 'match', 'employee': 'EMP-MINE', 'candidates': [('EMP-MINE', 0.8)]}
         self.assertNotIn('live', self.identify_with(result))
         self.conf = {'test_crowd': True}
-        self.assertEqual(self.identify_with(result)['live'], 0.97)
+        with mock.patch.dict(os.environ, {'CLOUD_DEPLOYMENT_TIER': 'test'}):
+            self.assertEqual(self.identify_with(result)['live'], 0.97)
+        with mock.patch.dict(os.environ, {'CLOUD_DEPLOYMENT_TIER': 'production'}):
+            self.assertNotIn('live', self.identify_with(result), 'production shows no live score, whatever its config')
 
     def test_hr_on_a_trial_site_sees_everyone_and_records_nothing(self):
         self.user, self.conf = 'hr', {'hr_may_capture': True}
-        answer = self.identify_with({'decision': 'match', 'employee': 'EMP-OTHER', 'candidates': [('EMP-OTHER', 0.8)]})
+        with mock.patch.dict(os.environ, {'CLOUD_DEPLOYMENT_TIER': 'test'}):
+            answer = self.identify_with({'decision': 'match', 'employee': 'EMP-OTHER', 'candidates': [('EMP-OTHER', 0.8)]})
         self.assertEqual(answer['employee'], 'EMP-OTHER')
+
+    def test_hr_may_capture_does_nothing_on_production(self):
+        # P95 follow-up: on production the setting would be a company-wide face search for HR
+        self.conf = {'hr_may_capture': True}
+        with mock.patch.dict(os.environ, {'CLOUD_DEPLOYMENT_TIER': 'production'}):
+            self.assertFalse(face_service.hr_may_capture())
+        with mock.patch.dict(os.environ, {'CLOUD_DEPLOYMENT_TIER': 'test'}):
+            self.assertTrue(face_service.hr_may_capture())
 
     def test_an_engine_failure_is_a_plain_message(self):
         FRAPPE.get_all = self.names
