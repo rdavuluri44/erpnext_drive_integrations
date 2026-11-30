@@ -13,7 +13,7 @@
         "retries": 12,
         "start_period": "30s"
       },
-      "image": "owncloud/ocis@sha256:8b2249fedba81e8e8ea69ba4baeb880c85978a13a0d73c9bc98ddb3d48dbd4e6",
+      "image": "owncloud/ocis@sha256:46ef786e58bfcea1bbe5c4884d0f67da3cbcc06c83036612f66b4b7c6b203fa8",
       "entrypoint": [
         "/bin/sh"
       ],
@@ -79,7 +79,7 @@
           "condition": "service_healthy"
         }
       },
-      "image": "owncloud/ocis@sha256:8b2249fedba81e8e8ea69ba4baeb880c85978a13a0d73c9bc98ddb3d48dbd4e6",
+      "image": "owncloud/ocis@sha256:46ef786e58bfcea1bbe5c4884d0f67da3cbcc06c83036612f66b4b7c6b203fa8",
       "command": [
         "collaboration",
         "server"

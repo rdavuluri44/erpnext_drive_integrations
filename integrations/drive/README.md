@@ -26,7 +26,8 @@ Serve `workspace.js` and `mail-picker.js` as oCIS Web external assets and mount 
 
 ## Configuration
 
-The config directory contains sanitized retained examples for oCIS 8.2.3 / Web 12.5.0. Initialize oCIS with its native `ocis init` to generate private service secrets; those generated secrets are deliberately absent here. Keep native storage, service configuration and proof keys persistent outside Git.
+The config directory contains sanitized retained examples for oCIS 8.2.3 / Web 12.5.0. They are being moved
+to 9.0 (P126); the stack pins 9.0.0-rc.3 on the test site until the final 9.0.0 is out. Initialize oCIS with its native `ocis init` to generate private service secrets; those generated secrets are deliberately absent here. Keep native storage, service configuration and proof keys persistent outside Git.
 
 Render the example domain and deploy these public files through the native oCIS configuration mounts:
 
