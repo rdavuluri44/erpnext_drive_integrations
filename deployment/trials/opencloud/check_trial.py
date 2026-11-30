@@ -32,7 +32,7 @@ from cripple_snapshot import split_id, unpack  # noqa: E402  (our oCIS metadata 
 PREFIX = 'user.ocis.'
 CONTAINER = 'opencloud-trial'
 PROPFIND = (b'<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">'
-            b'<d:prop><oc:fileid/><d:resourcetype/><oc:checksums/></d:prop></d:propfind>')
+            b'<d:prop><oc:fileid/><d:resourcetype/><oc:checksums/><oc:tags/></d:prop></d:propfind>')
 
 
 def label(text):
@@ -49,25 +49,36 @@ def disk_inventory(data_root):
     for space_dir in sorted((data_root / 'storage/users/spaces').glob('*/*')):
         space_id = space_dir.parent.name + space_dir.name
         nodes = space_dir / 'nodes'
-        files, folders, revisions, sha1 = 0, 0, {}, {}
-        root_meta = {}
+        files, folders, orphans, tagged, revisions, sha1 = 0, 0, 0, 0, {}, {}
+        metas = {}
         for mpk in [p for p in nodes.rglob('*.mpk') if not p.is_symlink()]:
             base = mpk.name[:-4]
             if '.T.' in base or '.REV.' in base:
                 continue
-            node_id = ''.join(mpk.relative_to(nodes).parts)[:-4]
-            meta = unpack(mpk.read_bytes())
-            if node_id == space_id:
-                root_meta = meta
+            metas[''.join(mpk.relative_to(nodes).parts)[:-4]] = unpack(mpk.read_bytes())
+        root_meta = metas.pop(space_id, {})
+
+        def reachable(node_id, seen=()):
+            # A node counts only if its parents lead to the space root (oCIS does not show orphans either).
+            parent = text(metas.get(node_id, {}).get(PREFIX + 'parentid'))
+            if parent == space_id:
+                return True
+            return parent in metas and parent not in seen and reachable(parent, seen + (node_id,))
+
+        for node_id, meta in metas.items():
+            if not reachable(node_id):
+                orphans += 1
                 continue
             kind = text(meta.get(PREFIX + 'type'))
             if kind == '1':
                 files += 1
+                tagged += bool(text(meta.get(PREFIX + 'md.tags')))
                 if PREFIX + 'cs.sha1' in meta:
                     sha1[node_id] = meta[PREFIX + 'cs.sha1'].hex() if isinstance(meta[PREFIX + 'cs.sha1'], bytes) else ''
             elif kind == '2':
                 folders += 1
-        for rev in [p for p in nodes.rglob('*.REV.*') if not p.is_symlink() and not p.name.endswith('.mpk')]:
+        # A version is its blob file; its .mpk metadata and .mlock lock file lie beside it.
+        for rev in [p for p in nodes.rglob('*.REV.*') if not p.is_symlink() and not p.name.endswith(('.mpk', '.mlock'))]:
             node_id = ''.join(rev.relative_to(nodes).parts).split('.REV.')[0]
             revisions[node_id] = revisions.get(node_id, 0) + 1
         trash_dir = space_dir / 'trash'
@@ -76,7 +87,7 @@ def disk_inventory(data_root):
         spaces[space_id] = {
             'type': text(root_meta.get(PREFIX + 'space.type')) or ('personal' if text(root_meta.get(PREFIX + 'space.alias')).startswith('personal/') else 'project'),
             'files': files, 'folders': folders, 'revisions': revisions, 'sha1': sha1,
-            'trashed': trashed, 'grants': grants,
+            'trashed': trashed, 'grants': grants, 'orphans': orphans, 'tagged': tagged,
         }
     return spaces
 
@@ -112,7 +123,8 @@ class Client:
             fileid = next((e.text for e in response.iter() if e.tag.endswith('}fileid')), '') or ''
             is_dir = any(e.tag == '{DAV:}collection' for e in response.iter())
             sums = ' '.join(e.text or '' for e in response.iter() if e.tag.endswith('}checksum'))
-            entries.append({'href': href, 'fileid': fileid, 'dir': is_dir, 'sums': sums})
+            tags = next((e.text for e in response.iter() if e.tag.endswith('}tags')), '') or ''
+            entries.append({'href': href, 'fileid': fileid, 'dir': is_dir, 'sums': sums, 'tags': tags})
         return status, entries
 
 
@@ -149,7 +161,8 @@ def check_space(client, drive, disk, report):
     space_id = drive['id'].split('$')[-1]
     row = {'space': label(space_id), 'type': drive.get('driveType')}
     files, folders, ids = walk(client, drive['id'])
-    row['files'] = f'{files} (disk {disk["files"]})'
+    row['files'] = f'{files} (disk {disk["files"]}; orphans on disk, not shown by oCIS either: {disk["orphans"]})'
+    row['tagged_files'] = f'{len([e for e in ids.values() if e["tags"]])} (disk {disk["tagged"]})'
     row['folders'] = f'{folders} (disk {disk["folders"]})'
     # The same node ids: a file's id on disk is the id OpenCloud gives it (links and records keep working).
     row['disk_files_not_found_by_id'] = len([n for n in disk['sha1'] if n not in ids])
