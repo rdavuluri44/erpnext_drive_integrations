@@ -119,8 +119,8 @@ class Client:
 def token_for(user):
     out = subprocess.run(['docker', 'exec', CONTAINER, 'opencloud', 'auth-app', 'create',
                           f'--user-name={user}', '--expiration=1h'], capture_output=True, text=True)
-    # The token is on its own line (" token: ..."); log lines may mention tokens too.
-    found = re.findall(r'^ token: (\S+)\s*$', out.stdout, re.MULTILINE)
+    # The token is the rest of its own line (" token: ..."); it may contain spaces.
+    found = re.findall(r'^ token: (.+?)\s*$', out.stdout, re.MULTILINE)
     if not found:
         raise RuntimeError(f'no app token for user {label(user)}: {out.stderr.strip()[:200]}')
     return found[-1]
