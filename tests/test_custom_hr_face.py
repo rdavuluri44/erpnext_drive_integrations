@@ -85,7 +85,7 @@ class LiveStepReport(unittest.TestCase):
 
     def test_face_calls_are_rate_limited_per_person_inside_the_whitelist(self):
         api = (HR / 'api.py').read_text(encoding='utf-8')
-        for name, limit in (('face_identify', 60), ('face_capture', 60), ('face_enrol', 20)):
+        for name, limit in (('face_identify', 120), ('face_capture', 120), ('face_enrol', 40)):  # the owner's "30"
             self.assertRegex(api, r"@frappe\.whitelist\(methods=\['POST'\]\)\n@rate_limit\(limit=" + str(limit)
                              + r", seconds=60 \* 60, methods=\['POST'\], ip_based=False, user_based=True\)\ndef "
                              + name + r'\(', name)

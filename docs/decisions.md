@@ -13,7 +13,7 @@ discussion that led to a decision is not repeated here.
     before it sends a face; the server takes the app's report as `live_step` on identification, team captures and
     enrolment, validates it strictly and records `live_step_passed`. A Field Site setting
     (`face_live_step_required`) makes it required; **off by default** so older apps keep working. No video is sent.
-  - **Rate limits** per person on identification and captures (60 an hour) and enrolment (20 an hour).
+  - **Rate limits** per person on identification and captures (120 an hour) and enrolment (40 an hour): the owner said up to 30 workers under one supervisor and up to 30 people enrolled in one go; the app waits and tries again on a 429.
   - **Look-alikes:** HR or the Field Attendance Manager may enrol a face that matches another employee with a
     reason (10 to 300 characters), recorded with who and when; everyone else keeps the nameless refusal.
 - **Why:** MiniFASNet is accepted with a recorded exception (entry below); a second, independent check on the phone
@@ -38,8 +38,9 @@ discussion that led to a decision is not repeated here.
   MiniFASNet or are no longer maintained.
 - **Licence test (30 November 2026):** InsightFace's own `glintr100.onnx` (antelopev2, release v0.7) and AuraFace's,
   compared layer by layer in network order: the same architecture, unrelated learned filters (cosine median 0.000,
-  maximum 0.016 over the 103 filters of 4096 values or more). AuraFace is not derived from InsightFace's
-  non-commercial model.
+  maximum 0.016 over the 103 filters of 4096 values or more). The comparison found no sign that AuraFace was
+  derived from InsightFace's non-commercial model; a comparison of weights cannot prove it, so the decision rests on
+  that evidence and on fal's statement of its training data.
 - **Conditions:** reviewed before face attendance is switched on for real on production, or by 28 February 2027,
   whichever comes first; the pins stay fixed by checksum; P125 adds a live-person step in the app (a random blink or
   head turn, checked on the phone) that does not rely on MiniFASNet.

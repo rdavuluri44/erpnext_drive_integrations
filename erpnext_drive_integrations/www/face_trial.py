@@ -7,13 +7,14 @@ no_cache = 1
 
 
 def get_context(context):
-    if frappe.session.user == 'Guest':
-        frappe.local.flags.redirect_location = '/login?redirect-to=%2Fface-trial'
-        raise frappe.Redirect
-    # Only where face attendance is switched on (P95 follow-up, 30 November 2026): elsewhere the page does not exist.
+    # Only where face attendance is switched on (P95 follow-up, 30 November 2026): elsewhere the page does not exist,
+    # also for a signed-out visitor, who is not sent to sign in first (review on #187).
     from erpnext_drive_integrations.custom_hr import face_service
     if not face_service.enabled():
         raise frappe.PageDoesNotExistError
+    if frappe.session.user == 'Guest':
+        frappe.local.flags.redirect_location = '/login?redirect-to=%2Fface-trial'
+        raise frappe.Redirect
     context.no_cache = 1
     context.csrf_token = frappe.sessions.get_csrf_token()
     context.title = 'Face trial'

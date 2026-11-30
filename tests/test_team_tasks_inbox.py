@@ -481,5 +481,17 @@ class ChatSource(unittest.TestCase):
         self.assertTrue(api.add('Plain task', responsible=MECH)['ok'])
 
 
+class HomeLayout(unittest.TestCase):
+    def test_two_columns_and_sizes_that_follow_the_desk(self):
+        # Owner, 30 November 2026: dashboards on the left, one below another; approvals, mail, chat and tasks on the
+        # right; the Desk's font size must change the home page too.
+        base = Path(__file__).resolve().parents[1] / 'erpnext_drive_integrations/public/team_tasks'
+        script = (base / 'inbox.js').read_text(encoding='utf-8')
+        css = (base / 'inbox.css').read_text(encoding='utf-8')
+        self.assertIn("left.append(section('dashboards', HEADINGS.dashboards, null));", script)
+        self.assertIn("for (const id of ['decide', 'work', 'inform'])", script)
+        self.assertIn('.ph-ib-left .ph-ib-tiles{grid-template-columns:1fr}', css)
+        self.assertNotRegex(css, r'font-size:\d+px')
+
 if __name__ == '__main__':
     unittest.main()

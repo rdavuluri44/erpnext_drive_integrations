@@ -289,14 +289,14 @@ def my_records():
 # Face attendance for field teams (P95). Templates never leave the server; see face_service.py.
 # Rate limits per person (P125): a face search is a lookup against the project, so nobody may run it without bound.
 @frappe.whitelist(methods=['POST'])
-@rate_limit(limit=20, seconds=60 * 60, methods=['POST'], ip_based=False, user_based=True)
+@rate_limit(limit=40, seconds=60 * 60, methods=['POST'], ip_based=False, user_based=True)
 def face_enrol(employee,photos,consent,live_step=None,override_reason=None):
     from erpnext_drive_integrations.custom_hr import face_service
     return face_service.enrol(employee,data(photos),data(consent),live_step,override_reason)
 
 
 @frappe.whitelist(methods=['POST'])
-@rate_limit(limit=60, seconds=60 * 60, methods=['POST'], ip_based=False, user_based=True)
+@rate_limit(limit=120, seconds=60 * 60, methods=['POST'], ip_based=False, user_based=True)
 def face_identify(site,photo,shift=None,live_step=None):
     from erpnext_drive_integrations.custom_hr import face_service
     return face_service.identify(site,photo,shift,live_step)
@@ -322,7 +322,7 @@ def face_withdraw(employee,reason):
 
 # Face capture queue (P95): team photographs sent without choosing the worker; see face_queue.py.
 @frappe.whitelist(methods=['POST'])
-@rate_limit(limit=60, seconds=60 * 60, methods=['POST'], ip_based=False, user_based=True)
+@rate_limit(limit=120, seconds=60 * 60, methods=['POST'], ip_based=False, user_based=True)
 def face_capture(payload):
     from erpnext_drive_integrations.custom_hr import face_queue
     return face_queue.add(data(payload))

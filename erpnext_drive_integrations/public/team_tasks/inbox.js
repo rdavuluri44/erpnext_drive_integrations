@@ -69,7 +69,12 @@
 
   function skeleton() {
     box.replaceChildren();
+    // Owner, 30 November 2026: two columns. Left: the dashboard cards, one below another. Right: approvals, mail,
+    // chat, then decisions, tasks and notices. On a narrow screen the right column comes first.
     const inner = el('div', 'ph-ib');
+    const left = el('div', 'ph-ib-left');
+    const right = el('div', 'ph-ib-right');
+    inner.append(left, right);
     const cards = el('div', 'ph-ib-cards');
     for (const [id, name] of [['approvals', 'Approvals'], ['mail', 'Mail'], ['chat', 'Chat']]) {
       const c = el('div', 'ph-ib-card');
@@ -77,7 +82,7 @@
       c.append(el('h3', '', name), el('p', 'ph-ib-quiet', '…'));
       cards.append(c);
     }
-    inner.append(cards);
+    right.append(cards);
     const switcher = el('div', 'ph-ib-switch');
     switcher.hidden = true;
     for (const [id, name] of [['mine', 'Mine'], ['team', 'Team']]) {
@@ -98,8 +103,9 @@
       markRead(keys);
       drawInform(last);
     });
-    for (const id of ['decide', 'work', 'inform', 'dashboards'])
-      inner.append(section(id, HEADINGS[id], id === 'work' ? switcher : (id === 'inform' ? allRead : null)));
+    for (const id of ['decide', 'work', 'inform'])
+      right.append(section(id, HEADINGS[id], id === 'work' ? switcher : (id === 'inform' ? allRead : null)));
+    left.append(section('dashboards', HEADINGS.dashboards, null));
     box.append(inner);
   }
 

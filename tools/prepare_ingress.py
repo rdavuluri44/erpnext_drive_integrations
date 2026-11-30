@@ -143,14 +143,17 @@ def prepare(source, profile):
     # pop-out windows, and the applications' own files.
     if profile.get('apps_only_inside_desk',True):
         visit='Method(`GET`) && Header(`Sec-Fetch-Dest`, `document`)'
-        def desk_only(name,host,label,pages):
+        def desk_only(name,host,label,pages,unless=None):
             middlewares['desk-only-'+name]={'redirectRegex':{'regex':'^https://'+re.escape(host)+'(/.*)?$',
                 'replacement':'https://'+hosts['erp']+'/place_holder#'+label+':${1}','permanent':False}}
-            route('desk-only-'+name,host,'noop@internal',350,'('+visit+' && ('+' || '.join(pages)+'))',
+            route('desk-only-'+name,host,'noop@internal',350,'('+visit+' && ('+' || '.join(pages)+')'+(' && !'+unless if unless else '')+')',
                   middleware=['desk-only-'+name])
         desk_only('drive',hosts['drive'],'drive',['Path(`/`)','PathPrefix(`/files/spaces`)','PathPrefix(`/files/shares`)',
             'PathPrefix(`/files/trash`)','PathPrefix(`/files/search`)','PathPrefix(`/files/favorites`)','PathPrefix(`/f/`)',
-            'Path(`/account`)','PathPrefix(`/external-onlyoffice/`)','PathPrefix(`/text-editor/`)'])
+            'Path(`/account`)','PathPrefix(`/external-onlyoffice/`)','PathPrefix(`/text-editor/`)'],
+            # Mail's "Files" button opens Drive in embed mode as a window of its own, to pick a file (DRIVE-2);
+            # that window must stay Drive (found by acts-d1, 30 November 2026).
+            unless='Query(`embed`, `true`)')
         desk_only('dms',hosts['dms'],'dms',['Path(`/`)','PathRegexp(`^/(dashboard|documents|view|tags|correspondents|'
             'documenttypes|storagepaths|customfields|savedviews|sharelinks|workflows|mail|trash|settings|config|'
             'usersgroups|tasks|logs)(/|$)`)'])

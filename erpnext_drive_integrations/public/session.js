@@ -91,22 +91,6 @@
         try { dirty = !!window.cur_frm?.is_dirty?.(); } catch (_) {}
         window.parent.postMessage({ source: 'cloud-session', type: 'unsaved', value: dirty }, DESK);
       } else if (e.data.type === 'signout') window.parent.postMessage({ source: 'cloud-session', type: 'logout' }, DESK);
-      else if (e.data.type === 'find' && typeof e.data.text === 'string') {
-        // Owner, 29 November 2026: the Desk's search, with the business system chosen, opens Frappe's own
-        // search screen here, so its own results (and its own permissions) show.
-        const round = e.data.round, text = e.data.text.slice(0, 200);
-        const answer = (ok, reason) => window.parent.postMessage({ source: 'cloud-session', type: 'found', round, ok, ...(reason ? { reason } : {}) }, DESK);
-        if (location.pathname.startsWith('/insights')) { answer(false, 'unsupported'); return; }
-        let tries = 0;
-        const run = () => {
-          const user = window.frappe?.session?.user;
-          if (user === 'Guest') { answer(false, 'signed-out'); return; }
-          const dialog = window.frappe?.searchdialog?.search;
-          if (user && dialog?.init_search) { try { dialog.init_search(text, 'global_search'); answer(true); } catch (_) { answer(false, 'unsupported'); } return; }
-          if (++tries < 25) setTimeout(run, 200); else answer(false, 'unsupported');
-        };
-        run();
-      }
       else if (e.data.type === 'look') {
         // P111: font size and mode chosen in the Desk's bar.
         if ([0.9, 1, 1.15].includes(e.data.font)) document.documentElement.style.zoom = String(e.data.font);

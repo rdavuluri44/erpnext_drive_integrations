@@ -37,7 +37,7 @@ Render the example domain and deploy these public files through the native oCIS 
 | config/app-registry.yaml | Office MIME registry (default app ONLYOFFICE); DOCX/XLSX/PPTX creation enabled, ODF creation disabled |
 | config/csp.yaml | Native Web CSP; only the retained portal origin is included in the example |
 | config/apps.yaml | Native external-app registry |
-| workspace.js | Serve as `/assets/apps/cloud-workspace/workspace-20261129-desk4.js` |
+| workspace.js | Serve as `/assets/apps/cloud-workspace/workspace-20261130-desk7.js` |
 | mail-picker.js | Serve as `/assets/apps/office-mail-picker/bridge.js` |
 
 The native oCIS Web config and app-registry environment variables must point to these mounted files. Preserve upstream CSP directives when adapting hosts; frame ancestors, WOPI hosts and cross-window message origins must match the intended installation.
@@ -74,3 +74,7 @@ Test-site marker: on hostnames starting with `test.` or `test-` (enforced by the
 ## Web theme
 
 `theme/` is a tenant-neutral theme for the web client: the sign-in and callback page ("Logging you in...") is white without the upstream logo. The renderer copies it to Drive's web assets (`web/assets/themes/cloud/`) and `config/web-with-picker.json` plus the stack's `WEB_UI_THEME_PATH` select it (oCIS overrides the file's theme with that setting). Switching themes needs an oCIS restart, then a collaboration restart (keep its networks). Derived from ownCloud web's theme (Apache-2.0); see `theme/README.md`.
+
+**Inside the Desk (owner, 30 November 2026):** Drive's own search sits at the top of the left pane (the top header
+is hidden in the Desk), as wide as the pane and wider while in use; the Preferences row always has an ordinary row's
+look unless Preferences is open.

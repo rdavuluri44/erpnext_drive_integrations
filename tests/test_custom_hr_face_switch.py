@@ -134,6 +134,8 @@ class TrialPage(unittest.TestCase):
         # P95 follow-up, 30 November 2026: /face-trial was open to any signed-in person on every site
         page = (Path(__file__).resolve().parents[1] / 'erpnext_drive_integrations/www/face_trial.py').read_text(encoding='utf-8')
         self.assertIn("if not face_service.enabled():\n        raise frappe.PageDoesNotExistError", page)
+        # the switch is checked first, so a signed-out visitor does not learn the page exists (review on #187)
+        self.assertLess(page.index('if not face_service.enabled():'), page.index("if frappe.session.user == 'Guest':"))
         service = (Path(__file__).resolve().parents[1] / 'erpnext_drive_integrations/custom_hr/face_service.py').read_text(encoding='utf-8')
         self.assertIn("frappe.log_error(title='Face identification failed', defer_insert=True)", service)
 

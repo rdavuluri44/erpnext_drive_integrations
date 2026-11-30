@@ -76,7 +76,7 @@ let savedNav='';try{savedNav=sessionStorage.getItem('cloud-drive-nav')||'';}catc
 const SIDE='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm12 2H4v12h11V6Zm2 0v12h3V6h-3Z"/></svg>';
 const arrange=()=>{
 /* Preferences: one more row in the left pane, beneath Deleted files. */
-const list=document.querySelector('#web-nav-sidebar nav ul');if(list&&!document.getElementById('uf-nav-preferences')){const last=[...list.children].find(li=>li.querySelector('a[href^="/files/trash"]'))||list.lastElementChild,link=last?.querySelector('a');if(link){const li=last.cloneNode(true),a=li.querySelector('a');li.id='uf-nav-preferences';a.setAttribute('href','/account');a.removeAttribute('data-nav-id');a.setAttribute('data-nav-name','account');a.classList.remove('active','router-link-active','router-link-exact-active');a.removeAttribute('aria-current');const text=a.querySelector('.text'),icon=a.querySelector('.oc-icon');if(text)text.textContent='Preferences';if(icon)icon.innerHTML=GEAR;a.addEventListener('click',ev=>{if(ev.button!==0||ev.ctrlKey||ev.metaKey||ev.shiftKey)return;ev.preventDefault();go('/account');});last.after(li);}}
+const list=document.querySelector('#web-nav-sidebar nav ul');if(list&&!document.getElementById('uf-nav-preferences')){const last=[...list.children].find(li=>li.querySelector('a[href^="/files/trash"]'))||list.lastElementChild,link=last?.querySelector('a');if(link){const li=last.cloneNode(true),a=li.querySelector('a');li.id='uf-nav-preferences';a.setAttribute('href','/account');a.removeAttribute('data-nav-id');a.setAttribute('data-nav-name','account');a.classList.remove('active','router-link-active','router-link-exact-active','oc-button-primary','oc-button-primary-raw-inverse');a.classList.add('oc-button-passive','oc-button-passive-raw');a.removeAttribute('aria-current');const text=a.querySelector('.text'),icon=a.querySelector('.oc-icon');if(text)text.textContent='Preferences';if(icon)icon.innerHTML=GEAR;a.addEventListener('click',ev=>{if(ev.button!==0||ev.ctrlKey||ev.metaKey||ev.shiftKey)return;ev.preventDefault();go('/account');});last.after(li);}}
 /* "Open side bar": a button of ours left of the view buttons presses Drive's own, which sits in the hidden band. */
 const views=document.querySelector('.viewmode-switch-buttons');if(views&&!document.getElementById('uf-toggle-sidebar')&&document.getElementById('files-toggle-sidebar')){const b=document.createElement('button');b.id='uf-toggle-sidebar';b.type='button';b.title='Open or close the side bar';b.setAttribute('aria-label','Open or close the side bar');b.innerHTML=SIDE;b.addEventListener('click',()=>document.getElementById('files-toggle-sidebar')?.click());views.parentElement.insertBefore(b,views.parentElement.firstChild);}
 /* A space's top level: the large tile is hidden. A three-dots button of ours sits in the path line beside the
@@ -100,4 +100,23 @@ if(account&&!pane&&savedNav&&!copy){const box=document.createElement('div');box.
 const light=box.querySelector('#nav-highlighter'),row=box.querySelector('#uf-nav-preferences'),first=row?.parentElement?.firstElementChild;if(light&&row&&first)light.style.transform='translateY('+(row.offsetTop-first.offsetTop)+'px)';}
 else if(!account&&copy){copy.remove();document.documentElement.classList.remove('uf-account');}};
 let queued=false;new MutationObserver(()=>{if(!queued){queued=true;requestAnimationFrame(()=>{queued=false;arrange();});}}).observe(document.documentElement,{childList:true,subtree:true});addEventListener('resize',arrange);arrange();
+})();
+/* Owner, 30 November 2026: Drive's own search sits in the left pane (the top stays empty inside the Desk), as wide
+   as the pane; while it is in use it widens over the page to the right. It stays Drive's own search: its results,
+   its filters. And the Preferences row keeps the look of an ordinary row unless Preferences is the open page. */
+(()=>{if(window.self===window.top)return;
+const css=document.createElement('style');css.id='uf-pane-search-style';
+css.textContent='#uf-pane-search{position:relative;z-index:30;padding:8px 10px 6px;box-sizing:border-box;min-height:46px}'+
+'#uf-pane-search #files-global-search,#uf-pane-search #files-global-search-bar{width:100%!important;max-width:none!important;display:flex!important;margin:0!important}'+
+'#uf-pane-search .oc-search-input{width:100%!important}'+
+'#uf-pane-search:focus-within #files-global-search{position:fixed;left:var(--uf-search-left,10px);top:var(--uf-search-top,8px);width:min(560px,calc(100vw - var(--uf-search-left,10px) - 12px))!important;z-index:40;border-radius:6px;box-shadow:0 8px 24px rgba(0,0,0,.18);background:var(--oc-role-surface,#fff)}'+
+'#uf-pane-search .oc-grid-collapse{display:flex!important}'+
+/* Drive's place filter ("All files") only while the search is in use: the pane is too narrow for it. */
+'#uf-pane-search:not(:focus-within) #files-global-search-filter{display:none!important}';
+(document.head||document.documentElement).append(css);
+const place=()=>{const pane=document.getElementById('web-nav-sidebar'),search=document.getElementById('files-global-search');
+if(pane&&search&&!pane.contains(search)){let box=document.getElementById('uf-pane-search');if(!box||!pane.contains(box)){box?.remove();box=document.createElement('div');box.id='uf-pane-search';/* widened, it is placed over the page where it stood: the pane would clip it */box.addEventListener('focusin',()=>{const r=box.getBoundingClientRect();box.style.setProperty('--uf-search-left',Math.round(r.left+10)+'px');box.style.setProperty('--uf-search-top',Math.round(r.top+8)+'px');});const at=pane.querySelector('nav');pane.insertBefore(box,at&&at.parentElement===pane?at:pane.firstChild);}box.append(search);}
+const mine=document.querySelector('#web-nav-sidebar #uf-nav-preferences a');
+if(mine&&!location.pathname.startsWith('/account')&&mine.classList.contains('oc-button-primary-raw-inverse')){mine.classList.remove('active','oc-button-primary','oc-button-primary-raw-inverse');mine.classList.add('oc-button-passive','oc-button-passive-raw');mine.removeAttribute('aria-current');}};
+let waiting=false;new MutationObserver(()=>{if(!waiting){waiting=true;requestAnimationFrame(()=>{waiting=false;place();});}}).observe(document.documentElement,{childList:true,subtree:true});place();
 })();
