@@ -51,7 +51,15 @@ class DeskSide(unittest.TestCase):
         self.assertIn("tell(f,'signout')", DESK)
         self.assertIn("leaving.delete(e.source);if(!leaving.size)finish();", DESK)
         self.assertIn("setTimeout(finish,2500)", DESK)
-        self.assertIn("const finish=()=>location.assign('" + FINISH + "')", DESK)
+        self.assertIn("location.assign('" + FINISH + "')", DESK)
+
+    def test_the_sign_in_service_s_sign_out_page_is_never_cut_off(self):
+        # P133 (owner, 30 November 2026: "signin again didn't chk for passkey"): the logout cookie changed while the
+        # Desk was still leaving, its own guard sent it to /signed-out, and the sign-in service's sign-out page,
+        # which ends the session, never ran. The Desk marks itself as leaving; the guard and a second finish wait.
+        self.assertIn("const finish=()=>{if(window.__cloudSigningOut)return;window.__cloudSigningOut=true;"
+                      "setTimeout(()=>{window.__cloudSigningOut=false;},20000);location.assign('" + FINISH + "');};", DESK)
+        self.assertIn("if (busy || window.__cloudSigningOut || location.pathname.includes('finish_logout')) return;", ERP)
 
     def test_it_only_talks_to_its_own_application_frames(self):
         self.assertIn("if((!trusted.has(o)&&o!==location.origin)||!f.contentWindow)return false;", DESK)

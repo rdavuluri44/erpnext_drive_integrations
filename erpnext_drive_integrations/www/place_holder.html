@@ -78,7 +78,7 @@ document.addEventListener('pointerdown',e=>{if(!e.target.closest('.ph-pop,.ph-te
 addEventListener('blur',()=>{if(Date.now()-poppedAt>400&&document.activeElement&&document.activeElement.tagName==='IFRAME')closePops();});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closePops();});
 /* Messages between the Desk and the applications it shows. Only the known addresses, and only our own frames. */
-let asking=null,leaving=null;const finish=()=>location.assign('/api/method/erpnext_drive_integrations.portal.sso.finish_logout');const trusted=new Set(['https://erp.example.com','https://drive.example.com','https://mail.example.com','https://dms.example.com']);for(const a of apps)if(a.id==='chat'){try{trusted.add(new URL(a.url).origin);}catch(_){}}
+let asking=null,leaving=null;const finish=()=>{if(window.__cloudSigningOut)return;window.__cloudSigningOut=true;setTimeout(()=>{window.__cloudSigningOut=false;},20000);location.assign('/api/method/erpnext_drive_integrations.portal.sso.finish_logout');};const trusted=new Set(['https://erp.example.com','https://drive.example.com','https://mail.example.com','https://dms.example.com']);for(const a of apps)if(a.id==='chat'){try{trusted.add(new URL(a.url).origin);}catch(_){}}
 const idOf=w=>{for(const[id,f]of frames)if(f.contentWindow===w)return id;return'';};const nameOf=w=>manifest.get(idOf(w))?.name||idOf(w);
 const tell=(f,type,extra)=>{const o=originOf(f);if((!trusted.has(o)&&o!==location.origin)||!f.contentWindow)return false;try{f.contentWindow.postMessage(Object.assign({source:'cloud-desk',type},extra||{}),o);return true;}catch(_){return false;}};
 const answers={search:new Map(),notes:new Map()};let searchRound=0;

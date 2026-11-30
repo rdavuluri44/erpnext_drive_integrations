@@ -134,7 +134,10 @@
   const changed = () => epoch() !== initialEpoch;
   const pending = () => document.cookie.split(';').some(v => v.trim() === 'cloud_logout_pending=1');
   const check = async () => {
-    if (busy || location.pathname.includes('finish_logout')) return;
+    // P133: while this page is itself leaving for the sign-out (the Desk sets the flag before it navigates), the
+    // new logout cookie must not send it to /signed-out: that would cancel the sign-in service's sign-out page
+    // before it ends the session, and the next sign-in would go straight in without a passkey.
+    if (busy || window.__cloudSigningOut || location.pathname.includes('finish_logout')) return;
     if (pending()) { busy = true; if (window.self !== window.top) { window.parent.postMessage({source:'cloud-session',type:'logout'},'https://erp.example.com'); } else location.replace(finish); return; }
     if (changed()) { busy = true; document.body?.replaceChildren(); sessionStorage.clear(); localStorage.clear(); location.replace('/signed-out'); return; }
     // A test data restore deliberately replaces ERP sessions. Keep its
