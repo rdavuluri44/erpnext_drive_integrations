@@ -900,7 +900,11 @@ function LoginPageContent() {
     // After signing out, show the login page rather than signing straight
     // back in through a provider session that outlived the sign-out (#905).
     if (signedOutOnPurpose.current === null) signedOutOnPurpose.current = consumeSignedOut();
-    if (signedOutOnPurpose.current) return;
+    // Ours (P139, owner, 1 December 2026: "mail stops here until i press that blue button"): inside the Desk, the
+    // Desk's sign-out also ends the sign-in service's session (P133), so the reason for this rule does not apply
+    // there, and after the next sign-in the webmail signs in by itself again. Opened on its own, it keeps the rule.
+    const inDesk = (() => { try { return window.self !== window.top; } catch { return true; } })();
+    if (signedOutOnPurpose.current && !inDesk) return;
     if (!autoSsoEnabled || !oauthOnly || !oauthDiscoveryDone || !oauthMetadata) return;
     if (passwordFallbackMode) return;
     if (ssoError || isAddAccountMode || isAuthenticated) return;
@@ -912,8 +916,10 @@ function LoginPageContent() {
 
     // Guard against redirect loops
     try {
-      if (sessionStorage.getItem("sso_attempted")) return;
-      sessionStorage.setItem("sso_attempted", "1");
+      // Ours (P139): the attempt's time, not a flag. The page leaves for the sign-in service before the 30 s
+      // timer below runs, so a flag stayed set for the rest of the tab and every later visit stopped at the button.
+      if (Date.now() - (Number(sessionStorage.getItem("sso_attempted")) || 0) < 30000) return;
+      sessionStorage.setItem("sso_attempted", String(Date.now()));
       // Clear the flag after 30 seconds so retries are possible
       setTimeout(() => { try { sessionStorage.removeItem("sso_attempted"); } catch { /* ignore */ } }, 30000);
     } catch { /* sessionStorage unavailable */ }
