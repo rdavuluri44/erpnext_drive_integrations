@@ -1,0 +1,129 @@
+# OpenCloud trial on the test VM (P126). Not a production stack and not rendered by
+# tools/prepare_runtime.py: it runs beside the test site, with its own name, network, ports and
+# a copy of the test Drive's data (prepare.sh), and is removed after the trial (README.md).
+#
+# Values come from <trial-root>/trial.env (root-only, on the server): TRIAL_ROOT, TRIAL_BIND_ADDR
+# (the VM's private-network address; the ports are not published anywhere else), TRIAL_URL,
+# TRIAL_OFFICE_URL, TRIAL_IDP_ORIGIN, TRIAL_OIDC_ISSUER, TRIAL_OIDC_CLIENT_ID, TRIAL_OFFICE_JWT_SECRET.
+name: opencloud-trial
+
+x-opencloud-image: &opencloud-image opencloudeu/opencloud:9.1.1@sha256:d7d5b547f9e41db24f030d6a6857c4184752b2c875c936952ee0601b6531cd51
+
+services:
+  opencloud:
+    image: *opencloud-image
+    container_name: opencloud-trial
+    user: "1000:1000"
+    entrypoint: ["/bin/sh", "-c"]
+    # The configuration is prepared by prepare.sh from our oCIS one; never run "opencloud init" here.
+    command: ["exec opencloud server"]
+    environment:
+      OC_URL: ${TRIAL_URL:?}
+      OC_LOG_LEVEL: info
+      OC_INSECURE: "true"
+      OC_BASE_DATA_PATH: /var/lib/opencloud
+      OC_CONFIG_DIR: /etc/opencloud
+      # Our oCIS data as it is on disk: decomposed storage with oCIS's attribute names.
+      STORAGE_USERS_DRIVER: decomposed
+      STORAGE_SYSTEM_DRIVER: decomposed
+      OC_METADATA_PREFIX: user.ocis.
+      PROXY_TLS: "false"
+      PROXY_HTTP_ADDR: 0.0.0.0:9200
+      GATEWAY_GRPC_ADDR: 0.0.0.0:9142
+      MICRO_REGISTRY_ADDRESS: 127.0.0.1:9233
+      NATS_NATS_HOST: 0.0.0.0
+      NATS_NATS_PORT: "9233"
+      # As on our Drive: authentik signs people in, so the built-in sign-in service is off;
+      # the server-to-server sharing service is off as well (not used; an SSRF advisory in November).
+      OC_EXCLUDE_RUN_SERVICES: idp,ocm
+      OC_OIDC_ISSUER: ${TRIAL_OIDC_ISSUER:?}
+      PROXY_OIDC_REWRITE_WELLKNOWN: "true"
+      WEB_OIDC_CLIENT_ID: ${TRIAL_OIDC_CLIENT_ID:?}
+      WEB_OIDC_SCOPE: openid profile email offline_access
+      PROXY_AUTOPROVISION_ACCOUNTS: "true"
+      PROXY_AUTOPROVISION_CLAIM_GROUPS: office_groups
+      PROXY_USER_OIDC_CLAIM: preferred_username
+      PROXY_USER_CS3_CLAIM: username
+      PROXY_ROLE_ASSIGNMENT_DRIVER: default
+      GRAPH_ASSIGN_DEFAULT_USER_ROLE: "true"
+      GRAPH_USERNAME_MATCH: none
+      PROXY_ENABLE_BASIC_AUTH: "false"
+      PROXY_ENABLE_APP_AUTH: "true"
+      IDM_CREATE_DEMO_USERS: "false"
+      THUMBNAILS_RESOLUTIONS: 16x16,32x32,64x64,128x128,256x256,1080x1920,1920x1080,2160x3840,3840x2160,4320x7680,7680x4320
+      PROXY_CSP_CONFIG_FILE_LOCATION: /etc/opencloud/csp.yaml
+      TRIAL_OFFICE_URL: ${TRIAL_OFFICE_URL:?}
+      TRIAL_IDP_ORIGIN: ${TRIAL_IDP_ORIGIN:?}
+      FRONTEND_APP_HANDLER_SECURE_VIEW_APP_ADDR: eu.opencloud.api.collaboration.OnlyOffice
+    volumes:
+      - ${TRIAL_ROOT:?}/config:/etc/opencloud
+      - ${TRIAL_ROOT:?}/data:/var/lib/opencloud
+    ports:
+      - "${TRIAL_BIND_ADDR:?}:19200:9200"
+    healthcheck:
+      test: ["CMD", "opencloud", "proxy", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    mem_limit: 1536m
+    restart: "no"
+
+  collaboration:
+    image: *opencloud-image
+    container_name: opencloud-trial-collaboration
+    user: "1000:1000"
+    command: ["collaboration", "server"]
+    depends_on:
+      opencloud:
+        condition: service_healthy
+    environment:
+      OC_URL: ${TRIAL_URL:?}
+      OC_CONFIG_DIR: /etc/opencloud
+      MICRO_REGISTRY: nats-js-kv
+      MICRO_REGISTRY_ADDRESS: opencloud-trial:9233
+      COLLABORATION_GRPC_ADDR: 0.0.0.0:9301
+      COLLABORATION_HTTP_ADDR: 0.0.0.0:9300
+      COLLABORATION_WOPI_SRC: http://opencloud-trial-collaboration:9300
+      COLLABORATION_APP_NAME: OnlyOffice
+      COLLABORATION_APP_PRODUCT: OnlyOffice
+      COLLABORATION_APP_ADDR: ${TRIAL_OFFICE_URL:?}
+      COLLABORATION_APP_ICON: ${TRIAL_OFFICE_URL:?}/web-apps/apps/documenteditor/main/resources/img/favicon.ico
+      COLLABORATION_APP_INSECURE: "true"
+      COLLABORATION_CS3API_DATAGATEWAY_INSECURE: "true"
+      # OpenCloud's fix for the registration bug (opencloud#1035): it registers again every 30 s.
+      COLLABORATION_CS3API_APP_REGISTRATION_INTERVAL: 30s
+    volumes:
+      - ${TRIAL_ROOT:?}/config:/etc/opencloud:ro
+    mem_limit: 256m
+    restart: "no"
+
+  office:
+    # The same ONLYOFFICE image as our editor stack (deployment/stacks/editor-onlyoffice.compose.json),
+    # with our patched WOPI start page (OFFICE-1) and settings (OFFICE-4) naming the trial's bridge.
+    image: onlyoffice/documentserver@sha256:ca17889f10b11141cc6441836aebdd2835cf3e1b49681b2fd6e155c94b7850b3
+    container_name: opencloud-trial-office
+    entrypoint: ["/bin/sh", "-c", "rm -f /var/run/supervisord.pid; exec /app/ds/run-document-server.sh"]
+    environment:
+      JWT_ENABLED: "true"
+      JWT_SECRET: ${TRIAL_OFFICE_JWT_SECRET:?}
+      JWT_HEADER: Authorization
+      WOPI_ENABLED: "true"
+    volumes:
+      - ${TRIAL_ROOT:?}/office/local-production-linux.json:/etc/onlyoffice/documentserver/local-production-linux.json:ro
+      - ${TRIAL_ROOT:?}/office/editor-wopi.ejs:/var/www/onlyoffice/documentserver/web-apps/apps/api/wopi/editor-wopi.ejs:ro
+      - office-data:/var/www/onlyoffice/Data
+      - office-lib:/var/lib/onlyoffice
+      - office-db:/var/lib/postgresql
+      - office-redis:/var/lib/redis
+    ports:
+      - "${TRIAL_BIND_ADDR:?}:19980:80"
+    mem_limit: 2g
+    stop_grace_period: 2m
+    restart: "no"
+
+volumes:
+  office-data:
+  office-lib:
+  office-db:
+  office-redis:

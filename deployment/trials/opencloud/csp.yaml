@@ -1,0 +1,42 @@
+# Content security policy of the OpenCloud trial (P126). Same directives as our Drive
+# (integrations/drive/config/csp.yaml), with the editor and sign-in origins taken from the
+# trial's environment (OpenCloud fills ${NAME|default}).
+directives:
+  child-src:
+  - '''self'''
+  connect-src:
+  - '''self'''
+  - 'blob:'
+  - ${TRIAL_IDP_ORIGIN|https://sso.example.com}/
+  default-src:
+  - '''none'''
+  font-src:
+  - '''self'''
+  - 'data:'
+  frame-ancestors:
+  - '''self'''
+  frame-src:
+  - '''self'''
+  - 'blob:'
+  - ${TRIAL_OFFICE_URL|https://office.example.com}/
+  img-src:
+  - '''self'''
+  - 'data:'
+  - 'blob:'
+  - ${TRIAL_OFFICE_URL|https://office.example.com}/
+  manifest-src:
+  - '''self'''
+  media-src:
+  - '''self'''
+  object-src:
+  - '''self'''
+  - 'blob:'
+  script-src:
+  - '''self'''
+  - '''unsafe-inline'''
+  style-src:
+  - '''self'''
+  - '''unsafe-inline'''
+  worker-src:
+  - '''self'''
+  - 'blob:'
