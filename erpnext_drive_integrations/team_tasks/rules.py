@@ -184,6 +184,14 @@ def check_new(who, task, assignable):
         raise RuleError('place_needed', 'An unassigned task needs a department or a project, so someone sees it.')
 
 
+def check_due_for_new(due, today):
+    """A task added through the calls always has a due date, today or later (owner, 30 November 2026)."""
+    if not isinstance(due, datetime.date):
+        raise RuleError('date_needed', 'Please give the due date.')
+    if due < today:
+        raise RuleError('date_needed', 'The due date cannot be in the past.')
+
+
 # --- dates ---------------------------------------------------------------------------------------------------------
 
 def days_late(task, today):

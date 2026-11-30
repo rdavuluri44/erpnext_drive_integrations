@@ -3,6 +3,11 @@
 `who(user)` works out a person's level and slice from their designation and what onboarding gave them;
 `add` and `act` are the only ways a task is made or changed; `rows` reads tasks for the rules to cut.
 """
+import base64
+import binascii
+import datetime
+import io
+
 import frappe
 from frappe.utils import cint, getdate, now_datetime, nowdate
 
@@ -89,6 +94,49 @@ def finished_since(day):
     return [_clean(row) for row in found]
 
 
+def finished(days=30):
+    """The tasks finished in the last `days` days (today counted), for the list of finished work. The caller cuts them
+    to a person with the rules."""
+    return finished_since(today() - datetime.timedelta(days=max(0, cint(days) - 1)))
+
+
+def names(users):
+    """The display name of each user id: the User's full name, else the id itself."""
+    wanted = sorted({u for u in users if u})
+    if not wanted:
+        return {}
+    found = {row['name']: row.get('full_name') for row in
+             frappe.get_all('User', filters={'name': ['in', wanted]}, fields=['name', 'full_name'])}
+    return {u: (found.get(u) or u) for u in wanted}
+
+
+# A photo given as proof when finishing, re-encoded like the attendance photographs (custom_hr.service.decode_photo):
+# at most about 3 MB sent, at most 20 megapixels, kept as a JPEG of at most 1280 pixels a side.
+PHOTO_PREFIXES = ('data:image/jpeg;base64', 'data:image/png;base64', 'data:image/webp;base64')
+
+
+def decode_photo(data):
+    if not isinstance(data, str) or len(data) > 4_000_000:
+        raise rules.RuleError('bad_value', 'Take a photo smaller than 3 MB.')
+    try:
+        prefix, encoded = data.split(',', 1)
+        if prefix not in PHOTO_PREFIXES:
+            raise ValueError()
+        raw = base64.b64decode(encoded, validate=True)
+        from PIL import Image, ImageOps
+        image = Image.open(io.BytesIO(raw))
+        if image.width * image.height > 20_000_000 or min(image.size) < 100:
+            raise ValueError()
+        image.load()
+        image = ImageOps.exif_transpose(image).convert('RGB')
+        image.thumbnail((1280, 1280))
+        out = io.BytesIO()
+        image.save(out, format='JPEG', quality=82)
+        return out.getvalue()
+    except (ValueError, binascii.Error, OSError):
+        raise rules.RuleError('bad_value', 'The photo cannot be read. Please take it again.')
+
+
 def today():
     return getdate(nowdate())
 
@@ -97,9 +145,10 @@ def _trail(doc, action, by, reason=None, old=None, new=None):
     doc.append('trail', rules.step(action, by, now_datetime(), reason, old, new))
 
 
-def add(values, user=None, source=None):
+def add(values, user=None, source=None, due_needed=False):
     """Add a task as this person. `source` (app, key and optionally doctype and name) makes it once per key: a second
-    call with the same key returns the first task. Returns the task's name."""
+    call with the same key returns the first task. `due_needed` (the `add` call) asks for a due date, today or later.
+    Returns the task's name."""
     user = user or frappe.session.user
     me = who(user)
     if source and source.get('key'):
@@ -110,13 +159,18 @@ def add(values, user=None, source=None):
     task['title'] = (task.get('title') or '').strip()
     task['needs_proof'] = task.get('needs_proof') or ''
     task['needs_check'] = bool(cint(task.get('needs_check')))
-    task['due_date'] = getdate(task['due_date']) if task.get('due_date') else None
+    try:
+        task['due_date'] = getdate(task['due_date']) if task.get('due_date') else None
+    except Exception:
+        raise rules.RuleError('bad_value', 'The due date cannot be read.')
     task['responsible'] = values.get('responsible') or None
     if task.get('kind') and task['kind'] not in rules.KINDS:
         raise rules.RuleError('bad_value', 'Unknown kind of task.')
     if task.get('priority') and task['priority'] not in rules.PRIORITIES:
         raise rules.RuleError('bad_value', 'Unknown priority.')
     rules.check_new(me, task, assignable())
+    if due_needed:
+        rules.check_due_for_new(task['due_date'], today())
     doc = frappe.new_doc(TASK)
     for key, value in task.items():
         if value not in (None, ''):
@@ -139,7 +193,7 @@ def add(values, user=None, source=None):
 
 
 def act(name, action, user=None, reason=None, note=None, proof_file=None, to_user=None, due_date=None,
-        revision=None):
+        revision=None, photo=None):
     """Take one action on a task as this person. Raises rules.RuleError when the rules refuse it. Returns the task
     as it is afterwards (for the rules: a plain dict)."""
     user = user or frappe.session.user
@@ -147,9 +201,10 @@ def act(name, action, user=None, reason=None, note=None, proof_file=None, to_use
     doc = frappe.get_doc(TASK, name, for_update=True)
     task = _clean({key: doc.get(key) for key in FIELDS})
     due = getdate(due_date) if due_date else None
-    state = rules.check_action(me, task, action, reason=reason, note=note, has_file=bool(proof_file), to_user=to_user,
+    state = rules.check_action(me, task, action, reason=reason, note=note, has_file=bool(proof_file or photo), to_user=to_user,
                                assignable=assignable() if action == 'assign' else (), due_date=due,
                                revision=revision)
+    image = decode_photo(photo) if photo and action == 'done' else None
     now = now_datetime()
     if action == 'assign':
         _trail(doc, 'assign', user, reason, task.get('responsible'), to_user)
@@ -168,6 +223,12 @@ def act(name, action, user=None, reason=None, note=None, proof_file=None, to_use
         doc.set('completed_on', now)
         doc.set('completion_note', note)
         doc.set('proof_file', proof_file)
+        if image:
+            # Private: Frappe serves a private file only to someone who may read the task it is attached to, and
+            # reading a task follows permissions.has_permission (the same slice as rules.can_see).
+            from frappe.utils.file_manager import save_file
+            stored = save_file(f"task-{doc.name}-{task['revision'] + 1}.jpg", image, TASK, doc.name, is_private=1)
+            doc.set('proof_file', stored.file_url)
     elif action == 'confirm':
         doc.set('checked_by', user)
         doc.set('checked_on', now)

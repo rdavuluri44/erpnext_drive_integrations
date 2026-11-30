@@ -24,6 +24,23 @@ def _me():
     return service.who(user)
 
 
+PEOPLE_FIELDS = ('responsible', 'assigned_by', 'completed_by', 'checked_by')
+
+
+def _named(tasks, trails=()):
+    """Put a display name next to every user id: `<field>_name` on each task, `by_name` on each trail step. Only for
+    tasks the caller already sees."""
+    found = service.names([t.get(f) for t in tasks for f in PEOPLE_FIELDS]
+                          + [row.get('by') for trail in trails for row in trail])
+    for t in tasks:
+        for f in PEOPLE_FIELDS:
+            t[f + '_name'] = found.get(t.get(f)) if t.get(f) else None
+    for trail in trails:
+        for row in trail:
+            row['by_name'] = found.get(row.get('by')) if row.get('by') else None
+    return tasks
+
+
 def _out(task, today, me=None, people=None):
     out = dict(task)
     out['due_date'] = task['due_date'].isoformat() if task.get('due_date') else None
@@ -55,8 +72,9 @@ def mine():
     people = service.assignable()
     result = rules.my_tasks(me, tasks, today)
     return {'ok': True, 'level': me['level'], 'today': today.isoformat(), 'counts': result['counts'],
-            'groups': {key: [_out(t, today, me, people) for t in found] for key, found in result['groups'].items()},
-            'given_by_me': [_out(t, today, me, people) for t in rules.given_by_me(me, tasks)]}
+            'groups': {key: _named([_out(t, today, me, people) for t in found])
+                       for key, found in result['groups'].items()},
+            'given_by_me': _named([_out(t, today, me, people) for t in rules.given_by_me(me, tasks)])}
 
 
 @frappe.whitelist(methods=['GET'])
@@ -66,7 +84,7 @@ def board(project=None, department=None, person=None):
     me, today = _me(), service.today()
     people = service.assignable()
     result = rules.board(me, service.rows(), today, project=project, department=department, user=person)
-    result['tasks'] = [_out(t, today, me, people) for t in result['tasks']]
+    result['tasks'] = _named([_out(t, today, me, people) for t in result['tasks']])
     for row in result['by_person']:
         row['label'] = (people.get(row['user']) or {}).get('label') or row['user'] or 'Unassigned'
     result.update(ok=True, today=today.isoformat(),
@@ -85,7 +103,26 @@ def task(name):
     trail = found.pop('trail')
     out = _out(found, today, me, service.assignable())
     out['trail'] = [dict(row, at=str(row['at']) if row.get('at') else None) for row in trail]
+    _named([out], [out['trail']])
     return {'ok': True, 'task': out}
+
+
+@frappe.whitelist(methods=['GET'])
+def finished(scope='mine', days=30, start=0, limit=50):
+    """Finished tasks of the last `days` days, newest finished first, `limit` of them from `start`. `mine`: the ones
+    I was responsible for or gave; `team`: every one my level lets me see, as on the board."""
+    me, today = _me(), service.today()
+    if scope not in ('mine', 'team'):
+        return {'ok': False, 'code': 'bad_value', 'message': 'Unknown list.'}
+    try:
+        days, start, limit = int(days), int(start), int(limit)
+    except (TypeError, ValueError):
+        return {'ok': False, 'code': 'bad_value', 'message': 'Unknown page.'}
+    days, start, limit = min(max(days, 1), 366), max(start, 0), min(max(limit, 1), 200)
+    found = [t for t in service.finished(days) if rules.can_see(me, t) and (scope == 'team' or rules.own(me, t))]
+    found.sort(key=lambda t: (str(t.get('completed_on') or ''), t.get('name') or ''), reverse=True)
+    return {'ok': True, 'today': today.isoformat(), 'scope': scope, 'days': days, 'start': start, 'limit': limit,
+            'total': len(found), 'tasks': _named([_out(t, today) for t in found[start:start + limit]])}
 
 
 @frappe.whitelist(methods=['GET'])
@@ -114,27 +151,30 @@ def chat_source(me, room, event):
 def add(title, description=None, kind=None, priority=None, due_date=None, project=None, department=None,
         responsible=None, needs_proof=None, needs_check=None, chat_room=None, chat_event=None):
     """Add a task: for myself, or for someone I may give tasks to. Managers may leave it unassigned. With
-    `chat_room` and `chat_event` a manager makes the task from that chat message; the task links back to it."""
+    `chat_room` and `chat_event` a manager makes the task from that chat message; the task links back to it. The
+    due date is required and may not be in the past (today is allowed)."""
     me = _me()
     try:
         source = chat_source(me, chat_room, chat_event) if (chat_room or chat_event) else None
         name = service.add({'title': title, 'description': description, 'kind': kind, 'priority': priority,
                             'due_date': due_date, 'project': project, 'department': department,
                             'responsible': responsible, 'needs_proof': needs_proof, 'needs_check': needs_check},
-                           source=source)
+                           source=source, due_needed=True)
     except rules.RuleError as error:
         return _refused(error)
     return {'ok': True, 'name': name}
 
 
 @frappe.whitelist(methods=['POST'])
-def act(name, action, reason=None, note=None, proof_file=None, to_user=None, due_date=None, revision=None):
+def act(name, action, reason=None, note=None, proof_file=None, to_user=None, due_date=None, revision=None,
+        photo=None):
     """Take one action on a task: start, wait, done, confirm, reopen, cancel, assign, move_due. Send the `revision`
-    the screen showed: a task that changed since is refused with `changed`."""
+    the screen showed: a task that changed since is refused with `changed`. With `done`, `photo` (a base64 data URL
+    of a JPEG, PNG or WebP picture) is the proof: re-encoded and kept as a private file on the task."""
     me = _me()
     try:
         after = service.act(name, action, reason=reason, note=note, proof_file=proof_file, to_user=to_user,
-                            due_date=due_date, revision=revision)
+                            due_date=due_date, revision=revision, photo=photo)
     except rules.RuleError as error:
         return _refused(error)
-    return {'ok': True, 'task': _out(after, service.today(), me, service.assignable())}
+    return {'ok': True, 'task': _named([_out(after, service.today(), me, service.assignable())])[0]}

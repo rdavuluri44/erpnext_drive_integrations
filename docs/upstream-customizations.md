@@ -568,6 +568,21 @@ Made against: v16.60.2 (`2df0425`).
   Inbox is read in Frappe's own list too.
 - **Tests:** `tests/test_team_tasks_inbox.py` (offline; Frappe's condition itself only on the test site).
 
+### FRAPPE-29 Team task photos are private Files read through the task's permission (P121)
+
+- **What:** a photo given as proof when finishing a team task is stored with
+  `frappe.utils.file_manager.save_file(..., 'Team Task', <name>, is_private=1)` (as the attendance photographs are)
+  and its `file_url` is kept in the task's `proof_file`. We rely on Frappe serving a private file only to the
+  uploader, a System Manager, or someone who may read the document it is attached to; reading a `Team Task`
+  follows our `has_permission` (`team_tasks/permissions.py`, the slice of `rules.can_see`). Display names come from
+  `User.full_name`.
+- **How:** `erpnext_drive_integrations/team_tasks/service.py` (`act`, `decode_photo`, `names`); no hook added.
+- **Upgrade:** **re-check** that `save_file` still exists with these arguments and that a private file's download
+  still checks the attached document's read permission. **Silent** if that check changes: a person with the link
+  but outside the slice could open the photo. Test on the test site: finish a task with a photo, then open the
+  file's link as a person who cannot see the task (refused) and as its manager (shown).
+- **Tests:** `tests/test_team_tasks.py` (offline; Frappe's file check itself only on the test site).
+
 ## ERPNext
 
 Made against: v16.60.0 (`886ab6a`). See also FRAPPE-5, -7, -8, -18.

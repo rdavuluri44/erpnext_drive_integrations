@@ -458,8 +458,8 @@ class ChatSource(unittest.TestCase):
 
     def test_a_manager_makes_one_task_from_a_message_and_it_links_back(self):
         SITE.user = HEAD
-        first = api.add('Fix the leak', responsible=MECH, chat_room=self.ROOM, chat_event=self.EVENT)
-        again = api.add('Fix the leak', responsible=MECH, chat_room=self.ROOM, chat_event=self.EVENT)
+        first = api.add('Fix the leak', responsible=MECH, chat_room=self.ROOM, chat_event=self.EVENT, due_date='2026-12-05')
+        again = api.add('Fix the leak', responsible=MECH, chat_room=self.ROOM, chat_event=self.EVENT, due_date='2026-12-05')
         self.assertTrue(first['ok'])
         self.assertEqual(first['name'], again['name'], 'the same message makes one task')
         made = SITE.store['Team Task'][first['name']]
@@ -470,15 +470,15 @@ class ChatSource(unittest.TestCase):
 
     def test_others_and_wrong_identifiers_are_refused(self):
         SITE.user = MECH
-        self.assertEqual(api.add('x', chat_room=self.ROOM, chat_event=self.EVENT)['code'], 'not_allowed')
+        self.assertEqual(api.add('x', chat_room=self.ROOM, chat_event=self.EVENT, due_date='2026-12-05')['code'], 'not_allowed')
         SITE.user = HEAD
         for room, event in [('not-a-room', self.EVENT), (self.ROOM, 'no-dollar'), (self.ROOM, None),
                             ('!a:b.c', '$x<script>')]:
-            self.assertEqual(api.add('x', chat_room=room, chat_event=event)['code'], 'bad_value', (room, event))
+            self.assertEqual(api.add('x', chat_room=room, chat_event=event, due_date='2026-12-05')['code'], 'bad_value', (room, event))
 
     def test_a_task_without_a_chat_message_is_added_as_before(self):
         SITE.user = HEAD
-        self.assertTrue(api.add('Plain task', responsible=MECH)['ok'])
+        self.assertTrue(api.add('Plain task', responsible=MECH, due_date='2026-12-05')['ok'])
 
 
 class HomeLayout(unittest.TestCase):

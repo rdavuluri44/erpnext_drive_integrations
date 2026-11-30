@@ -56,15 +56,17 @@ class Site:
         for key, want in (filters or {}).items():
             have = row.get(key)
             if isinstance(want, (list, tuple)):
-                assert want[0] == 'in', want
-                if have not in want[1]:
+                assert want[0] in ('in', '>='), want
+                if want[0] == 'in' and have not in want[1]:
+                    return False
+                if want[0] == '>=' and (have is None or str(have)[:19] < str(want[1])[:19]):
                     return False
             elif have != want and not (want == 1 and have is True):
                 return False
         return True
 
     def get_all(self, doctype, filters=None, fields=None, pluck=None):
-        found = [row for row in self.store[doctype].values() if self.match(row, filters)]
+        found = [row for row in self.store.get(doctype, {}).values() if self.match(row, filters)]
         if pluck:
             return [row.get(pluck) for row in found]
         return [{key: row.get(key) for key in fields} for row in found]
@@ -112,7 +114,19 @@ utils.getdate = lambda value: value if isinstance(value, datetime.date) else dat
 utils.nowdate = lambda: TODAY.isoformat()
 utils.now_datetime = lambda: datetime.datetime(2026, 11, 29, 9, 0, 0)
 frappe.utils = utils
-sys.modules.update({'frappe': frappe, 'frappe.utils': utils})
+file_manager = types.ModuleType('frappe.utils.file_manager')
+SAVED = []
+
+
+def _save_file(fname, content, dt, dn, is_private=0):
+    SAVED.append({'file_name': fname, 'content': content, 'attached_to_doctype': dt, 'attached_to_name': dn,
+                  'is_private': is_private})
+    return types.SimpleNamespace(file_url=('/private/files/' if is_private else '/files/') + fname)
+
+
+file_manager.save_file = _save_file
+utils.file_manager = file_manager
+sys.modules.update({'frappe': frappe, 'frappe.utils': utils, 'frappe.utils.file_manager': file_manager})
 
 from erpnext_drive_integrations.team_tasks import api, permissions, rules, service  # noqa: E402
 
@@ -435,10 +449,10 @@ class Service(unittest.TestCase):
 
     def test_each_level_gets_its_slice_through_the_calls_and_the_lists(self):
         self.as_user(CEO)
-        api.add('Assets, site 1', project='Site 1', department='Assets', responsible=MECH)
-        api.add('Assets, site 2', project='Site 2', department='Assets', responsible=CLERK)
-        api.add('Accounts, site 2', project='Site 2', department='Accounts', responsible=OTHER)
-        api.add('Assets, nobody yet', project='Site 2', department='Assets')
+        api.add('Assets, site 1', project='Site 1', department='Assets', responsible=MECH, due_date='2026-12-05')
+        api.add('Assets, site 2', project='Site 2', department='Assets', responsible=CLERK, due_date='2026-12-05')
+        api.add('Accounts, site 2', project='Site 2', department='Accounts', responsible=OTHER, due_date='2026-12-05')
+        api.add('Assets, nobody yet', project='Site 2', department='Assets', due_date='2026-12-05')
         expected = {CEO: 4, HEAD: 3, PM: 3, SUP: 1, MECH: 1, OTHER: 1, WORKER: 0}
         for user, count in expected.items():
             self.as_user(user)
@@ -462,7 +476,7 @@ class Service(unittest.TestCase):
 
     def test_the_screens_are_told_which_actions_will_work(self):
         self.as_user(HEAD)
-        name = api.add('Stock count', department='Assets', responsible=MECH)['name']
+        name = api.add('Stock count', department='Assets', responsible=MECH, due_date='2026-12-05')['name']
         self.assertEqual(api.task(name)['task']['can'], ['start', 'wait', 'done', 'cancel', 'assign', 'move_due'])
         self.as_user(MECH)
         self.assertEqual(api.task(name)['task']['can'], ['start', 'wait', 'done'])
@@ -480,12 +494,132 @@ class Service(unittest.TestCase):
 
     def test_refusals_are_answers_with_a_code_and_a_guest_is_sent_to_sign_in(self):
         self.as_user(MECH)
-        self.assertEqual(api.add('For the clerk', responsible=CLERK)['code'], 'not_allowed')
-        self.assertEqual(api.add('  ', responsible=MECH)['code'], 'title_needed')
-        self.assertEqual(api.add('Odd', responsible=MECH, kind='Party')['code'], 'bad_value')
+        self.assertEqual(api.add('For the clerk', responsible=CLERK, due_date='2026-12-05')['code'], 'not_allowed')
+        self.assertEqual(api.add('  ', responsible=MECH, due_date='2026-12-05')['code'], 'title_needed')
+        self.assertEqual(api.add('Odd', responsible=MECH, kind='Party', due_date='2026-12-05')['code'], 'bad_value')
         self.as_user('Guest')
         with self.assertRaises(frappe.AuthenticationError):
             api.mine()
+
+
+
+def photo_url(size=(400, 300)):
+    import base64
+    import io
+    from PIL import Image
+    out = io.BytesIO()
+    Image.new('RGB', size, (200, 120, 40)).save(out, format='PNG')
+    return 'data:image/png;base64,' + base64.b64encode(out.getvalue()).decode()
+
+
+try:
+    import PIL  # noqa: F401
+    HAVE_PIL = True
+except ImportError:
+    HAVE_PIL = False
+
+
+class AppAdditions(Service):
+    """P121, 30 November 2026: names next to ids, the list of finished tasks, a photo as proof, due dates on add."""
+
+    def setUp(self):
+        super().setUp()
+        SITE.store['User'] = {u: {'name': u, 'full_name': n} for u, n in
+                              [(HEAD, 'Hema Head'), (MECH, 'Manu Mechanic'), (CEO, '')]}
+        SAVED.clear()
+
+    def finish(self, title, by_user, given_by=HEAD, responsible=MECH, **kw):
+        self.as_user(given_by)
+        name = api.add(title, project='Site 1', department='Assets', responsible=responsible,
+                       due_date='2026-12-05', **kw)['name']
+        self.as_user(by_user)
+        api.act(name, 'done', note='done')
+        return name
+
+    def test_names_come_next_to_ids_falling_back_to_the_id(self):
+        name = self.finish('Grease the pins', MECH, given_by=CEO)
+        self.as_user(MECH)
+        out = api.task(name)['task']
+        self.assertEqual((out['responsible_name'], out['assigned_by_name'], out['completed_by_name'],
+                          out['checked_by_name']), ('Manu Mechanic', CEO, 'Manu Mechanic', None))
+        self.assertEqual([s['by_name'] for s in out['trail']], [CEO, CEO, 'Manu Mechanic'])
+        self.as_user(HEAD)
+        api.add('Open one', project='Site 1', department='Assets', responsible=MECH, due_date='2026-12-05')
+        self.assertEqual(api.board()['tasks'][0]['assigned_by_name'], 'Hema Head')
+        mine = api.mine()
+        self.assertEqual(mine['today'], TODAY.isoformat())
+        self.assertEqual(mine['given_by_me'][0]['responsible_name'], 'Manu Mechanic')
+
+    def test_finished_tasks_follow_the_same_slices_newest_first_and_page(self):
+        first = self.finish('First', MECH)
+        stamp = SITE.store['Team Task'][first]
+        stamp['completed_on'] = datetime.datetime(2026, 11, 28, 8, 0)
+        second = self.finish('Second', MECH, needs_check=1)
+        self.as_user(HEAD)
+        api.act(second, 'confirm')
+        self.finish('Clerk work', CLERK, responsible=CLERK)
+        old = self.finish('Long ago', MECH)
+        SITE.store['Team Task'][old]['completed_on'] = datetime.datetime(2026, 9, 1, 8, 0)
+        self.as_user(MECH)
+        got = api.finished()
+        self.assertEqual([t['name'] for t in got['tasks']], [second, first], 'newest first; old and others out')
+        self.assertEqual((got['tasks'][0]['checked_by'], got['tasks'][0]['checked_by_name']), (HEAD, 'Hema Head'))
+        self.assertTrue(got['tasks'][0]['completed_on'])
+        self.assertEqual(api.finished(scope='team')['total'], 2, 'a team member sees no more with team')
+        self.assertEqual(api.finished(days=120)['total'], 3)
+        self.as_user(HEAD)
+        self.assertEqual(api.finished(scope='team')['total'], 3)
+        self.assertEqual(api.finished(scope='mine')['total'], 3, 'the head gave all of them')
+        page = api.finished(scope='team', start=1, limit=1)
+        self.assertEqual((len(page['tasks']), page['total']), (1, 3))
+        self.as_user(OTHER)
+        self.assertEqual(api.finished(scope='team')['total'], 0)
+        self.assertEqual(api.finished(scope='all')['code'], 'bad_value')
+        self.as_user(WORKER)
+        self.assertEqual(api.finished(scope='team')['total'], 0)
+
+    def test_a_new_task_needs_a_due_date_today_or_later(self):
+        self.as_user(MECH)
+        self.assertEqual(api.add('No date', responsible=MECH)['code'], 'date_needed')
+        self.assertEqual(api.add('Past', responsible=MECH, due_date='2026-11-28')['code'], 'date_needed')
+        self.assertEqual(api.add('Odd', responsible=MECH, due_date='soon')['code'], 'bad_value')
+        self.assertTrue(api.add('Today', responsible=MECH, due_date=TODAY.isoformat())['ok'])
+        service.add({'title': 'From a rule', 'responsible': MECH})  # tasks made by the module itself keep their way
+
+    @unittest.skipUnless(HAVE_PIL, 'Pillow is not installed')
+    def test_a_photo_is_proof_and_is_kept_private_on_the_task(self):
+        self.as_user(HEAD)
+        name = api.add('Photo of the guard', project='Site 1', department='Assets', responsible=MECH,
+                       due_date='2026-12-05', needs_proof='File')['name']
+        self.as_user(MECH)
+        self.assertEqual(api.act(name, 'done')['code'], 'proof_needed')
+        self.assertEqual(api.act(name, 'done', photo='data:text/plain;base64,aGk=')['code'], 'bad_value')
+        self.assertEqual(api.act(name, 'done', photo=photo_url((50, 50)))['code'], 'bad_value')
+        self.assertEqual(api.act(name, 'done', photo='x' * 4_000_001)['code'], 'bad_value')
+        self.assertEqual(SAVED, [], 'nothing kept from a refused photo')
+        done = api.act(name, 'done', photo=photo_url((3000, 2000)))['task']
+        self.assertEqual(done['state'], rules.DONE)
+        self.assertEqual(len(SAVED), 1)
+        kept = SAVED[0]
+        self.assertEqual((kept['is_private'], kept['attached_to_doctype'], kept['attached_to_name']),
+                         (1, 'Team Task', name))
+        self.assertTrue(kept['content'].startswith(b'\xff\xd8'), 'kept as a JPEG')
+        import io
+        from PIL import Image
+        self.assertLessEqual(max(Image.open(io.BytesIO(kept['content'])).size), 1280)
+        self.assertTrue(done['proof_file'].startswith('/private/files/'))
+        doc = SITE.store['Team Task'][name]
+        self.assertFalse(permissions.has_permission(doc, 'read', OTHER), 'the file follows the task')
+        self.assertTrue(permissions.has_permission(doc, 'read', HEAD))
+
+    @unittest.skipUnless(HAVE_PIL, 'Pillow is not installed')
+    def test_a_photo_is_only_kept_when_finishing(self):
+        self.as_user(HEAD)
+        name = api.add('Start only', project='Site 1', department='Assets', responsible=MECH,
+                       due_date='2026-12-05')['name']
+        self.as_user(MECH)
+        self.assertTrue(api.act(name, 'start', photo=photo_url())['ok'])
+        self.assertEqual(SAVED, [])
 
 
 if __name__ == '__main__':
