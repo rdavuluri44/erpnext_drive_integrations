@@ -119,10 +119,11 @@ class Client:
 def token_for(user):
     out = subprocess.run(['docker', 'exec', CONTAINER, 'opencloud', 'auth-app', 'create',
                           f'--user-name={user}', '--expiration=1h'], capture_output=True, text=True)
-    match = re.search(r'token: (\S+)', out.stdout)
-    if not match:
+    # The token is on its own line (" token: ..."); log lines may mention tokens too.
+    found = re.findall(r'^ token: (\S+)\s*$', out.stdout, re.MULTILINE)
+    if not found:
         raise RuntimeError(f'no app token for user {label(user)}: {out.stderr.strip()[:200]}')
-    return match.group(1)
+    return found[-1]
 
 
 def walk(client, drive_id):
