@@ -3,7 +3,7 @@
   "components": [
     {
       "name": "ownCloud Infinite Scale",
-      "version": "8.2.3",
+      "version": "9.0.0-rc.3",
       "repository": "https://github.com/owncloud/ocis"
     },
     {
