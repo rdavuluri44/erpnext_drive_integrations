@@ -116,6 +116,13 @@ discussion that led to a decision is not repeated here.
 - **Where:** `erpnext_drive_integrations/team_tasks/` (`rules.py`, `service.py`, `api.py`, `permissions.py`),
   `tests/test_team_tasks.py`, `docs/sop/team-tasks.md`, register entry ERPNEXT-4.
 
+**Settings, not code (30 November 2026).** Under the owner's rule of the same day (operational choices are admin
+settings with a default and checked limits), the times of the notification service are now a page on the desk,
+**Notification Settings**: the day window (07:00 to 21:00), the reminder interval (4 hours), notice mail on or off,
+its delay (4 hours) and cut-off (2 days), and how long closed records are kept (90 days). The numbers above are the
+defaults. A stored value outside its limits is refused on save and, if it reaches the service anyway, is logged and
+replaced by its default, so the service never stops over a setting.
+
 ### The person's own check-in: the server picks the shift; a selfie per site; no location and made-up locations; correcting a returned check-in; refusal codes (P122)
 
 - **Decision (owner, 29 November 2026, on the app developer's questions; the agent's recommendations, the owner's

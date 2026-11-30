@@ -1,0 +1,125 @@
+{
+ "doctype": "DocType",
+ "name": "Notification Settings",
+ "module": "Notifications",
+ "issingle": 1,
+ "engine": "InnoDB",
+ "track_changes": 1,
+ "editable_grid": 0,
+ "description": "When the notification service reminds people and mails unread notices (P108). Operational choices for this site; the limits are checked on save.",
+ "field_order": [
+  "section_day",
+  "day_start",
+  "column_day",
+  "day_end",
+  "section_remind",
+  "reminder_hours",
+  "section_notices",
+  "notice_mail",
+  "notice_mail_after_hours",
+  "column_notices",
+  "notice_mail_within_days",
+  "section_keep",
+  "keep_days"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_day",
+   "fieldtype": "Section Break",
+   "label": "Day window",
+   "description": "Reminders and notice mail are sent only between these times (the site's time). At least 5 hours."
+  },
+  {
+   "fieldname": "day_start",
+   "fieldtype": "Time",
+   "label": "Day starts",
+   "default": "07:00:00",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_day",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "day_end",
+   "fieldtype": "Time",
+   "label": "Day ends",
+   "default": "21:00:00",
+   "reqd": 1
+  },
+  {
+   "fieldname": "section_remind",
+   "fieldtype": "Section Break",
+   "label": "Decisions that wait"
+  },
+  {
+   "fieldname": "reminder_hours",
+   "fieldtype": "Int",
+   "label": "Remind every (hours)",
+   "default": "4",
+   "reqd": 1,
+   "description": "1 to 24. One reminder per person for everything that waits for them."
+  },
+  {
+   "fieldname": "section_notices",
+   "fieldtype": "Section Break",
+   "label": "Notices not read in the Inbox"
+  },
+  {
+   "fieldname": "notice_mail",
+   "fieldtype": "Check",
+   "label": "Mail unread notices once",
+   "default": "1"
+  },
+  {
+   "fieldname": "notice_mail_after_hours",
+   "fieldtype": "Int",
+   "label": "Mail after (hours)",
+   "default": "4",
+   "reqd": 1,
+   "depends_on": "notice_mail",
+   "description": "1 to 48."
+  },
+  {
+   "fieldname": "column_notices",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "notice_mail_within_days",
+   "fieldtype": "Int",
+   "label": "Not when older than (days)",
+   "default": "2",
+   "reqd": 1,
+   "depends_on": "notice_mail",
+   "description": "1 to 14, so nobody gets a pile of old notices at once."
+  },
+  {
+   "fieldname": "section_keep",
+   "fieldtype": "Section Break",
+   "label": "Records"
+  },
+  {
+   "fieldname": "keep_days",
+   "fieldtype": "Int",
+   "label": "Keep closed records (days)",
+   "default": "90",
+   "reqd": 1,
+   "description": "30 to 3650. What still waits is never removed."
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  }
+ ],
+ "creation": "2026-11-30 17:00:00.000000",
+ "modified": "2026-11-30 17:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

@@ -4,8 +4,9 @@
 mail when the person has no phone; information stays on its record, which the Inbox reads (P121) until the person
 has read it. `resolve` closes the
 records of something that was decided and tells the phones to remove its alert. The hourly job reminds people of
-what still waits (07:00 to 21:00 only) and closes records the events missed; the daily job removes closed
-records after 90 days. The decisions themselves are in `rules.py`, without Frappe.
+what still waits (07:00 to 21:00 only, by default) and closes records the events missed; the daily job removes
+closed records after 90 days (by default). The times are an admin's settings (Notification Settings, `timing`).
+The decisions themselves are in `rules.py`, without Frappe.
 """
 import datetime
 
@@ -15,6 +16,9 @@ from frappe import _
 from erpnext_drive_integrations.notifications import rules
 
 RECORD = 'Notification Record'
+SETTINGS = 'Notification Settings'
+SETTING_FIELDS = ('day_start', 'day_end', 'reminder_hours', 'notice_mail', 'notice_mail_after_hours',
+                  'notice_mail_within_days', 'keep_days')
 JOB = 'erpnext_drive_integrations.notifications.service.'
 FIELDS = ['name', 'user', 'kind', 'reason', 'reference_doctype', 'reference_name', 'state', 'site', 'waiting_since',
           'deadline', 'channel', 'last_reminder', 'reminders', 'open_key']
@@ -22,6 +26,20 @@ FIELDS = ['name', 'user', 'kind', 'reason', 'reference_doctype', 'reference_name
 
 def _feature(name):
     return (frappe.conf.get('cloud_features') or {}).get(name, True) is not False
+
+
+def timing():
+    """The admin's settings, checked (rules.timing). Before the settings exist (no migrate yet), or if a stored
+    value is out of its limits, the defaults apply and the problem is logged: a setting never stops the service."""
+    try:
+        doc = frappe.get_cached_doc(SETTINGS)
+    except Exception:   # noqa: BLE001 - the record type may not exist before the migrate
+        return rules.DEFAULT
+    try:
+        return rules.timing({name: doc.get(name) for name in SETTING_FIELDS})
+    except rules.RuleError as error:
+        frappe.log_error(f'Notification Settings ignored: {error}', 'Notification Settings')
+        return rules.DEFAULT
 
 
 def _open(**more):
@@ -177,14 +195,15 @@ def heal():
 
 def remind():
     """Hourly: one reminder per person for the decisions that still wait for them, every 4 hours and only between
-    07:00 and 21:00 (the site's time). The phone gets a count and the oldest wait in hours, nothing else."""
+    07:00 and 21:00 by default (the site's time; Notification Settings). The phone gets a count and the oldest wait
+    in hours, nothing else."""
     heal()
     sender = _sender()
     if not sender:
         return 0
     now, reminded = frappe.utils.now_datetime(), 0
     rows = frappe.get_all(RECORD, filters=_open(kind=rules.DECIDE, channel=rules.PHONE), fields=FIELDS)
-    for user, summary in rules.due_reminders(now, rows).items():
+    for user, summary in rules.due_reminders(now, rows, timing()).items():
         if not sender.deliver([user], rules.REMINDER, extra=summary):
             continue
         reminded += 1
@@ -197,13 +216,16 @@ def remind():
 
 def mail_notices():
     """Hourly: the notices a person has not read in the Inbox 4 hours after they came, in one mail per person,
-    once, only between 07:00 and 21:00 (owner, 29 November 2026). Each notice keeps when it was mailed."""
-    now = frappe.utils.now_datetime()
-    rows = frappe.get_all(RECORD, filters={'kind': rules.INFORM, 'waiting_since': ['>=', now - rules.NOTICE_MAIL_WITHIN]},
+    once, only between 07:00 and 21:00 (owner, 29 November 2026; defaults, set in Notification Settings). Each
+    notice keeps when it was mailed."""
+    now, t = frappe.utils.now_datetime(), timing()
+    if not t.notice_mail:
+        return 0
+    rows = frappe.get_all(RECORD, filters={'kind': rules.INFORM, 'waiting_since': ['>=', now - t.notice_mail_within]},
                           fields=['name', 'user', 'waiting_since', 'read_at', 'mailed_at', 'subject',
                                   'reference_doctype', 'reference_name'])
     mailed = 0
-    for user, notices in rules.notices_to_mail(now, rows).items():
+    for user, notices in rules.notices_to_mail(now, rows, t).items():
         address = frappe.db.get_value('User', {'name': user, 'enabled': 1}, 'email')
         if not address:
             continue
@@ -220,8 +242,8 @@ def mail_notices():
 
 
 def purge():
-    """Daily: closed records older than 90 days are removed. What still waits is never removed."""
-    cutoff = frappe.utils.now_datetime() - datetime.timedelta(days=rules.KEEP_DAYS)
+    """Daily: closed records older than 90 days (by default) are removed. What still waits is never removed."""
+    cutoff = frappe.utils.now_datetime() - datetime.timedelta(days=timing().keep_days)
     frappe.db.delete(RECORD, {'resolved_at': ['<', cutoff]})
 
 

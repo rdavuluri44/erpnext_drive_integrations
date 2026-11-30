@@ -1,0 +1,14 @@
+"""Notification Settings (P108): the service's operational choices for this site, set by an admin."""
+import frappe
+from frappe.model.document import Document
+
+from erpnext_drive_integrations.notifications import rules
+from erpnext_drive_integrations.notifications.service import SETTING_FIELDS
+
+
+class NotificationSettings(Document):
+    def validate(self):
+        try:
+            rules.timing({name: self.get(name) for name in SETTING_FIELDS})
+        except rules.RuleError as error:
+            frappe.throw(str(error))

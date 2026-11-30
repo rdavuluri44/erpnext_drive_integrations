@@ -106,8 +106,22 @@ Any Frappe site can use it. The approval trigger is the standard `Workflow Actio
 
 ## Configuration
 
-`bench --site <site> migrate` creates `Notification Record`. Nothing else is needed: without the phone key
-decisions and work go by mail. Switch the service off with
+`bench --site <site> migrate` creates `Notification Record` and `Notification Settings`. Nothing else is needed:
+without the phone key decisions and work go by mail.
+
+**Notification Settings** (a page on the desk for System Managers): the service's operational choices for this
+site, with the defaults below. The limits are checked on save with a plain sentence, every change is kept in the
+page's version history, and a value that is missing or out of its limits falls back to its default (logged), so a
+setting never stops the service (`rules.Timing`, `rules.timing`, `service.timing`).
+
+| Setting | Default | Limits |
+| --- | --- | --- |
+| Day starts, Day ends (reminders and notice mail only in between) | 07:00, 21:00 | at least 5 hours; "Day ends" 00:00 means midnight |
+| Remind every (hours) | 4 | 1 to 24 |
+| Mail unread notices once | on | |
+| Mail after (hours) | 4 | 1 to 48 |
+| Not when older than (days) | 2 | 1 to 14, and longer than "Mail after" |
+| Keep closed records (days) | 90 | 30 to 3650 | Switch the service off with
 `cloud_features: {"notifications": false}`; then nothing triggers a phone alert either.
 
 On a test site, mail follows the test site's own rules for outgoing mail (see the work list, test-site items).

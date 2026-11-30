@@ -157,5 +157,52 @@ class Marks(unittest.TestCase):
         self.assertEqual(rules.waiting_items([], None), [])
 
 
+class Timings(unittest.TestCase):
+    """The service's operational choices are admin settings with defaults and limits (working agreements, 30 November
+    2026)."""
+
+    def test_empty_settings_are_the_defaults(self):
+        self.assertEqual(rules.timing({}), rules.DEFAULT)
+        self.assertEqual(rules.timing({'reminder_hours': None, 'day_start': ''}), rules.DEFAULT)
+        self.assertEqual((rules.DEFAULT.day_start, rules.DEFAULT.day_end, rules.DEFAULT.reminder_hours),
+                         (datetime.time(7), datetime.time(21), 4))
+        self.assertEqual((rules.DEFAULT.notice_mail_after_hours, rules.DEFAULT.notice_mail_within_days,
+                          rules.DEFAULT.keep_days, rules.DEFAULT.notice_mail), (4, 2, 90, True))
+
+    def test_values_outside_their_limits_are_refused_with_a_sentence(self):
+        for values in ({'reminder_hours': 0}, {'reminder_hours': 25}, {'notice_mail_after_hours': 49},
+                       {'notice_mail_within_days': 15}, {'keep_days': 29}, {'reminder_hours': 'often'},
+                       {'day_start': '25:00'}, {'day_start': '09:00', 'day_end': '13:00'},
+                       {'day_start': '21:00', 'day_end': '07:00'},
+                       {'notice_mail_after_hours': 48, 'notice_mail_within_days': 2}):
+            with self.assertRaises(rules.RuleError, msg=values) as caught:
+                rules.timing(values)
+            self.assertTrue(str(caught.exception).endswith('.'))
+
+    def test_frappe_time_fields_and_text_are_read(self):
+        t = rules.timing({'day_start': datetime.timedelta(hours=6, minutes=30), 'day_end': '22:00:00',
+                          'notice_mail': 0, 'keep_days': '120'})
+        self.assertEqual((t.day_start, t.day_end, t.notice_mail, t.keep_days),
+                         (datetime.time(6, 30), datetime.time(22), False, 120))
+        self.assertEqual(rules.timing({'day_end': '00:00'}).day_end, datetime.time(0, 0))   # until midnight
+
+    def test_the_settings_change_what_is_sent(self):
+        t = rules.timing({'day_start': '06:00', 'day_end': '23:00', 'reminder_hours': 2,
+                          'notice_mail_after_hours': 1, 'notice_mail_within_days': 1})
+        start = datetime.datetime(2026, 11, 27, 6, 0)
+        self.assertEqual(rules.next_reminder(start, t=t), datetime.datetime(2026, 11, 27, 8, 0))
+        self.assertTrue(rules.reminder_due(datetime.datetime(2026, 11, 27, 22, 30), start,
+                                           datetime.datetime(2026, 11, 27, 20, 30), t))
+        self.assertFalse(rules.reminder_due(datetime.datetime(2026, 11, 27, 22, 30), start,
+                                            datetime.datetime(2026, 11, 27, 20, 30)))     # the default day ends at 21:00
+        made = datetime.datetime(2026, 11, 27, 9, 0)
+        self.assertTrue(rules.notice_mail_due(datetime.datetime(2026, 11, 27, 10, 0), made, t=t))
+        self.assertFalse(rules.notice_mail_due(datetime.datetime(2026, 11, 28, 10, 0), made, t=t))   # older than 1 day
+        off = rules.timing({'notice_mail': False})
+        self.assertFalse(rules.notice_mail_due(datetime.datetime(2026, 11, 27, 14, 0), made, t=off))
+        self.assertTrue(rules.expired(datetime.datetime(2026, 12, 31), datetime.datetime(2026, 11, 27),
+                                      rules.timing({'keep_days': 30})))
+
+
 if __name__ == '__main__':
     unittest.main()

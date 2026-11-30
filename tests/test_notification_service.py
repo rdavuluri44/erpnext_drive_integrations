@@ -690,5 +690,57 @@ class Surface(unittest.TestCase):
         self.assertNotIn('site_label', source, 'a site\'s name never goes to a phone')
 
 
+class Settings(unittest.TestCase):
+    """Notification Settings: the admin's values are used; a missing or bad one never stops the service."""
+
+    def settings(self, **values):
+        logged = []
+        fake.get_cached_doc = lambda doctype: types.SimpleNamespace(get=values.get) if doctype == 'Notification Settings'             else (_ for _ in ()).throw(AssertionError(doctype))
+        fake.log_error = lambda *a: logged.append(a)
+        self.addCleanup(lambda: delattr(fake, 'get_cached_doc'))
+        return logged
+
+    def notice(self, site):
+        made = service.notify(['a@x'], rules.INFORM, 'Leave Application', 'LAP-9', state='Approved', text='Approved.')
+        site.commit()
+        return made[0]
+
+    def test_the_admin_chooses_when_notices_are_mailed(self):
+        site = Site(now=at(27, 9))
+        self.settings(notice_mail=1, notice_mail_after_hours=1)
+        self.notice(site)
+        site.now = at(27, 10)
+        self.assertEqual(service.mail_notices(), 1)
+
+    def test_notice_mail_switched_off_sends_nothing(self):
+        site = Site(now=at(27, 9))
+        self.settings(notice_mail=0)
+        self.notice(site)
+        site.now = at(27, 14)
+        self.assertEqual((service.mail_notices(), site.mails), (0, []))
+
+    def test_a_bad_stored_value_is_logged_and_the_defaults_apply(self):
+        Site()
+        logged = self.settings(reminder_hours=0)
+        self.assertEqual(service.timing(), rules.DEFAULT)
+        self.assertEqual(len(logged), 1)
+
+    def test_without_the_settings_record_the_defaults_apply(self):
+        Site()
+        fake.get_cached_doc = lambda doctype: (_ for _ in ()).throw(LookupError(doctype))
+        self.addCleanup(lambda: delattr(fake, 'get_cached_doc'))
+        self.assertEqual(service.timing(), rules.DEFAULT)
+
+    def test_the_settings_page_checks_the_limits_on_save(self):
+        import json
+        path = ROOT / 'erpnext_drive_integrations/notifications/doctype/notification_settings/notification_settings.json'
+        doctype = json.loads(path.read_text(encoding='utf-8'))
+        self.assertEqual((doctype['issingle'], doctype['track_changes']), (1, 1))
+        names = {f['fieldname'] for f in doctype['fields']}
+        self.assertTrue(set(service.SETTING_FIELDS) <= names)
+        defaults = {f['fieldname']: f.get('default') for f in doctype['fields']}
+        self.assertEqual(rules.timing({k: defaults[k] for k in service.SETTING_FIELDS}), rules.DEFAULT)
+
+
 if __name__ == '__main__':
     unittest.main()
