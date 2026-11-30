@@ -10,8 +10,9 @@ message has a **kind**:
 - **work**: work was given to this person, or their work is overdue (owner, 29 November 2026). It reaches the
   phone with the normal sound and does not ring. It stays open until the module that asked closes it (`resolve`);
   it gets no 4-hour reminders and is not counted in "what waits for me", which is about decisions.
-- **inform**: the person only needs to know. It is read in the Inbox, on the Desk and in the phone app, and
-  nowhere else (owner, 29 November 2026): no Notices room in chat, no mail, no phone message. It never rings.
+- **inform**: the person only needs to know. It is read in the Inbox, on the Desk and in the phone app (owner,
+  29 November 2026): no Notices room in chat, no phone message. It never rings. A notice still unread after 4 hours
+  is mailed once (owner, 29 November 2026, evening).
 
 **Only a decision rings** (owner, 29 November 2026). Every phone message carries two short fields so the phone
 need not guess: `needs` (`decide`, `work` or `inform`) and `sound` (`ring`, `normal` or `silent`).
@@ -27,6 +28,12 @@ need not guess: `needs` (`decide`, `work` or `inform`) and `sound` (`ring`, `nor
 last 30 days that have no `read_at`, and sets `read_at` when the person reads them, so a read notice leaves the
 Inbox. Each person's read-only Notices room in chat is no longer posted to; group rooms for announcements (chat
 spaces, P73) are a different thing and stay.
+
+**Unread notices by mail** (owner, 29 November 2026, evening: notices also by mail for people who do not open the
+Inbox). The hourly job `mail_notices` mails each person their notices that are still unread 4 hours after they
+came: one mail per person with each notice's sentence and link, between 07:00 and 21:00 only, and each notice once
+(`mailed_at`). A notice older than 2 days is not mailed, so nobody gets a pile at once (for example on the first
+run after a release). A notice read in the Inbox in time is never mailed.
 
 Mail is the fallback for a decision or work when the person has no phone. Each event is sent once per person. When
 something is decided, by anyone and anywhere, its alert is removed from the phones.
@@ -49,6 +56,7 @@ stays on this server, on its record, and is shown in the Inbox to the person it 
     made for, and sends the content-free "remove this alert" message (`kind: remove`, with each phone's own
     mark) to the phones that got one, the deciding person's included.
   - `remind` (hourly): closes what the events missed, then sends one reminder per person (`kind: reminder`).
+  - `mail_notices` (hourly): the mail of notices still unread after 4 hours (see above).
   - `purge` (daily): removes closed records after 90 days. What still waits is never removed.
 - `events.py`: what makes the service speak. `Workflow Action` after insert (any ERPNext approval: every enabled
   person who holds one of its roles and may read the document, never the person who moved it there);
@@ -62,8 +70,8 @@ stays on this server, on its record, and is shown in the Inbox to the person it 
   not in it: the app asks those servers.
 - `Notification Record` (DocType, System Manager, read only): who, kind, why, about what, the state it was in,
   since when, how it was sent (`phone`, `mail`, `workflow mail`; `inbox` for a notice), reminders, when it was
-  closed; for a notice only, its sentence (`subject`) and when it was read (`read_at`). A decision or work holds no
-  text.
+  closed; for a notice only, its sentence (`subject`), when it was read (`read_at`) and when it was mailed
+  (`mailed_at`). A decision or work holds no text.
 - `rules.py`: the decisions without Frappe (channels, one record per person and thing, reminder hours, 90 days,
   the numbers of "what waits for me", the `about` codes and the mark).
 
@@ -109,7 +117,8 @@ On a test site, mail follows the test site's own rules for outgoing mail (see th
 `python tests/test_notifications.py`: the rules. `python tests/test_notification_service.py`: the real service and
 triggers on a fake site. They fail if an event could be sent twice, if a decision's alert or mail could carry
 content, if a document, a site or its name could go to a phone, if a phone could ring for information, if a notice could go
-anywhere but its record for the Inbox, if a decision or work could keep a text, if a reminder could go out at night or more often than every
+anywhere but its record for the Inbox and, unread after 4 hours, one mail (never at night, never twice, never
+when read, never older than 2 days), if a decision or work could keep a text, if a reminder could go out at night or more often than every
 4 hours per person, if a decided thing could stay on a phone, or if a waiting record could be removed.
 
 ## Licenses

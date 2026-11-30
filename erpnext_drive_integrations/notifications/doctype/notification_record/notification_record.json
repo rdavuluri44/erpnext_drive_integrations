@@ -25,6 +25,7 @@
     "reminders",
     "resolved_at",
     "read_at",
+    "mailed_at",
     "record_key",
     "open_key"
   ],
@@ -152,6 +153,13 @@
       "fieldtype": "Datetime",
       "read_only": 1,
       "description": "For information: when the person read it in the Inbox. A read notice leaves the Inbox."
+    },
+    {
+      "fieldname": "mailed_at",
+      "label": "Mailed",
+      "fieldtype": "Datetime",
+      "read_only": 1,
+      "description": "For information: when it was mailed because it was still unread 4 hours after it came. Mailed once."
     },
     {
       "fieldname": "record_key",

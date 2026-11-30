@@ -7,4 +7,4 @@ doc_events = {
     "User": {"on_update": _events + "on_user_update"},
     "*": {"on_update": _events + "on_document_update", "on_trash": _events + "on_document_trash"},
 }
-scheduler_events = {"hourly": [_service + "remind"], "daily": [_service + "purge"]}
+scheduler_events = {"hourly": [_service + "remind", _service + "mail_notices"], "daily": [_service + "purge"]}

@@ -195,6 +195,30 @@ def remind():
     return reminded
 
 
+def mail_notices():
+    """Hourly: the notices a person has not read in the Inbox 4 hours after they came, in one mail per person,
+    once, only between 07:00 and 21:00 (owner, 29 November 2026). Each notice keeps when it was mailed."""
+    now = frappe.utils.now_datetime()
+    rows = frappe.get_all(RECORD, filters={'kind': rules.INFORM, 'waiting_since': ['>=', now - rules.NOTICE_MAIL_WITHIN]},
+                          fields=['name', 'user', 'waiting_since', 'read_at', 'mailed_at', 'subject',
+                                  'reference_doctype', 'reference_name'])
+    mailed = 0
+    for user, notices in rules.notices_to_mail(now, rows).items():
+        address = frappe.db.get_value('User', {'name': user, 'enabled': 1}, 'email')
+        if not address:
+            continue
+        lines = ''.join(
+            f'<li>{frappe.utils.escape_html(n.subject or _("There is a notice for you."))} '
+            f'<a href="{frappe.utils.get_url_to_form(n.reference_doctype, n.reference_name)}">{_("Open it")}</a></li>'
+            for n in notices)
+        frappe.sendmail(recipients=[address], subject=_('Notices you have not read yet'),
+                        message=f'<p>{_("These notices are waiting in your Inbox:")}</p><ul>{lines}</ul>')
+        for notice in notices:
+            frappe.db.set_value(RECORD, notice.name, {'mailed_at': now}, update_modified=False)
+        mailed += 1
+    return mailed
+
+
 def purge():
     """Daily: closed records older than 90 days are removed. What still waits is never removed."""
     cutoff = frappe.utils.now_datetime() - datetime.timedelta(days=rules.KEEP_DAYS)

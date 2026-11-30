@@ -136,7 +136,7 @@ def run():
         check('employee import creates assignment atomically',frappe.db.exists('Field Worker Assignment',{'employee':initial.name,'supervisor':b}) is not None)
         frappe.set_user(boss)
         roster=api.team(site.name,day.name)
-        check('approver roster returns all assigned active workers',roster['total']==5)
+        check('approver roster returns all assigned active workers',roster['total']==6)  # five, and the one whose entry was rejected
         check('approver pending queue empty after approval',api.approvals(site.name)==[])
         frappe.set_user(b)
         check('supervisor roster excludes peers',all(r.supervisor==b for r in api.team(site.name,day.name)['workers']))

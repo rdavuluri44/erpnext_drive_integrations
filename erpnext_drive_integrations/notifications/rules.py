@@ -8,8 +8,8 @@ Every message the system sends to a person has a **kind** (owner, 27 November 20
   Tasks and reaches the phone with the normal sound: it does not ring. It stays open until the module that asked
   closes it; the 4-hour reminders are for decisions only.
 * ``inform``: the person only needs to know. It is read in the Inbox and nowhere else (owner, 29 November 2026:
-  each person's Notices room in chat is dropped), and leaves the Inbox once read. It makes no sound and sends no
-  mail.
+  each person's Notices room in chat is dropped), and leaves the Inbox once read. It makes no sound. A notice still
+  unread after 4 hours is mailed once (owner, 29 November 2026), in one mail per person, between 07:00 and 21:00.
 
 Only a decision rings (owner, 29 November 2026): every phone message says which of the three it is (``needs``) and
 how loud (``sound``), so the phone need not guess. Alerts carry no content: a kind and a reference, never a name, an amount or a text.
@@ -35,8 +35,8 @@ class RuleError(ValueError):
 
 
 def channels(kind, has_phone):
-    """Where one message goes. Mail is the fallback for a decision or work when the person has no phone; information
-    is read in the Inbox only, so it needs no fallback."""
+    """Where one message goes first. Mail is the fallback for a decision or work when the person has no phone;
+    information goes to the Inbox, and by mail later only while it is still unread (`notice_mail_due`)."""
     if kind in (DECIDE, WORK):
         return ['phone'] if has_phone else ['mail']
     if kind == INFORM:
@@ -147,6 +147,28 @@ def moved_on(record_state, current_state):
     """Whether the thing a record waits on has been decided: it is gone (no current state), or it is no longer in
     the state it was in when the record was made."""
     return current_state is None or (record_state or '') != (current_state or '')
+
+
+# A notice not read in the Inbox is mailed once (owner, 29 November 2026): after 4 hours, between 07:00 and 21:00,
+# one mail per person for all of theirs. Notices older than 2 days are not mailed, so nobody gets a pile at once.
+NOTICE_MAIL_AFTER = datetime.timedelta(hours=4)
+NOTICE_MAIL_WITHIN = datetime.timedelta(days=2)
+
+
+def notice_mail_due(now, made_at, read_at=None, mailed_at=None):
+    """Whether a notice is mailed now: unread, never mailed, at least 4 hours and at most 2 days old, in day hours."""
+    return (_in_day(now) and read_at is None and mailed_at is None
+            and NOTICE_MAIL_AFTER <= now - made_at <= NOTICE_MAIL_WITHIN)
+
+
+def notices_to_mail(now, rows):
+    """The unread notices to mail now, per person, oldest first. `rows`: notice records (user, waiting_since,
+    read_at, mailed_at)."""
+    people = {}
+    for row in sorted(rows, key=lambda r: (r['waiting_since'], r.get('name') or '')):
+        if notice_mail_due(now, row['waiting_since'], row.get('read_at'), row.get('mailed_at')):
+            people.setdefault(row['user'], []).append(row)
+    return people
 
 
 def phone_fields(kind):

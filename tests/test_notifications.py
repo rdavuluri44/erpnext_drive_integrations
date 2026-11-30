@@ -44,6 +44,20 @@ class Channels(unittest.TestCase):
     def test_mail_is_the_fallback(self):
         self.assertEqual(rules.channels(rules.DECIDE, has_phone=False), ['mail'])
 
+    def test_a_notice_is_mailed_once_unread_after_four_hours_in_day_hours(self):
+        due = rules.notice_mail_due
+        self.assertFalse(due(at(27, 12, 59), at(27, 9)))
+        self.assertTrue(due(at(27, 13), at(27, 9)))
+        self.assertFalse(due(at(27, 13), at(27, 9), read_at=at(27, 10)), 'read in the Inbox')
+        self.assertFalse(due(at(27, 13), at(27, 9), mailed_at=at(27, 13)), 'mailed once')
+        self.assertFalse(due(at(27, 21), at(27, 9)), 'never from 21:00')
+        self.assertFalse(due(at(29, 9, 1), at(27, 9)), 'not when older than two days')
+        rows = [dict(user='a@x', waiting_since=at(27, 9, 30), name='2'), dict(user='a@x', waiting_since=at(27, 9),
+                                                                             name='1'),
+                dict(user='b@x', waiting_since=at(27, 12), name='3')]
+        self.assertEqual({u: [r['name'] for r in rs] for u, rs in rules.notices_to_mail(at(27, 14), rows).items()},
+                         {'a@x': ['1', '2']}, 'per person, oldest first; b@x has waited only 2 hours')
+
     def test_an_unknown_kind_is_refused(self):
         with self.assertRaises(rules.RuleError):
             rules.channels('urgent', True)
