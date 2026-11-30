@@ -103,7 +103,8 @@ class Bootstrap(unittest.TestCase):
     def test_every_site_carries_the_shift_now_and_the_face_switch(self):
         boot = body(API, 'bootstrap')
         sites = boot.split('sites.append(')[1].split('check_in_sites=[]')[0]
-        self.assertIn('shift_now=service.shift_now(doc) if (doc.day_shift or doc.night_shift) else None', sites)
+        # P134: None for a site without a usable shift, so one site never fails the whole bootstrap.
+        self.assertIn('shift_now=service.current_shift(doc)', sites)
         self.assertIn('face_on=face_on', sites)
         self.assertIn('face_on=face_service.enabled()', boot)
 

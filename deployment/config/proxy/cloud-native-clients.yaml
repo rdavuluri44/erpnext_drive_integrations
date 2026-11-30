@@ -10,6 +10,16 @@ http:
       middlewares:
       - cloud-native-clean-headers
       tls: {}
+    cloud-native-app-links:
+      rule: Host(`erp.example.com`) && Path(`/.well-known/assetlinks.json`) && Method(`GET`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-clean-headers
+      - cloud-native-app-links
+      tls: {}
     cloud-native-bearer:
       rule: Host(`erp.example.com`) && (PathPrefix(`/api/`) || PathPrefix(`/private/files/`)
         || PathPrefix(`/socket.io`)) && HeaderRegexp(`Authorization`, `(?i)^Bearer
@@ -32,6 +42,9 @@ http:
           X-authentik-uid: ''
           X-authentik-jwt: ''
           X-authentik-meta-jwks: ''
+    cloud-native-app-links:
+      replacePath:
+        path: /api/method/erpnext_drive_integrations.portal.native_app.assetlinks
     cloud-native-auth:
       forwardAuth:
         address: http://erp-frontend:8080/api/method/erpnext_drive_integrations.portal.mobile.check_access

@@ -184,6 +184,21 @@ def own_photo_needed(photo_optional, has_photo):
         raise RuleError('Take a selfie to check in.', 'photo_needed')
 
 
+def team_photo_needed(photo_required, status, has_photo):
+    """A worker marked present by a supervisor or engineer is photographed unless the site's setting
+    `team_photo_required` is off (P134; on by default). An absent worker is never photographed."""
+    if photo_required and status == 'Present' and not has_photo:
+        raise RuleError('Capture the worker’s photograph.', 'photo_needed')
+
+
+def may_use_app(manager, team_sites, check_in_sites, employee):
+    """May this account use the phone app at all (P134)? It needs a site of its own (as supervisor, engineer or
+    approver, or for its own check-in), the attendance manager's role, or an active employee record (own HR).
+    Otherwise `bootstrap` refuses with 403, so the app can say "signed in, but this account may not use the app"."""
+    if not (manager or team_sites or check_in_sites or employee):
+        raise RuleError('This account may not use the app. Ask your admin.', 'no_access')
+
+
 def refuse_made_up(reported):
     """A location the phone itself marks as made up is never accepted."""
     if reported:

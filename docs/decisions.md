@@ -2860,6 +2860,65 @@ check themselves in keep their existing workflows.
   `docs/sop/upstream-findings-decisions.md`. Nothing new is adopted: Python's standard library and TrueNAS's own
   API. AI-assisted by Claude Code.
 
+### Native app sign-in on the server: its OAuth client made by code, the app link file, GET reads, 403 without access (P134)
+
+- **Decision (owner's "go", 30 November 2026, on the app developer's list of server needs in PR #200):**
+  1. **The app's OAuth client is made by code** from the private profile (site config `cloud_native_app`:
+     `client_id`, `package`, `fingerprints`, `link_path` default `/app/signed-in`), after every migrate and every
+     test-copy bootstrap, and put back when changed by hand: public (no secret at the token endpoint), Authorization
+     Code, scopes `all openid`, no consent page, one redirect URI `https://<the site's host><link_path>`. Its ID
+     counts as one of `cloud_native_mobile_clients`, so `portal/mobile.py` binds its tokens to the browser's sign-in
+     session and requires PKCE S256 as for every native client. The return link's host is always the site's own.
+     **Usable only when its tokens are accepted** (review of #217, 1 December 2026): the working return link and no
+     consent page only while `cloud_native_mobile_enabled` is on and P38 does not block the app. Otherwise the migrate
+     puts it into P38's blocked state (an `urn:blocked:` return link, consent page on): with native sign-in off, with
+     `under_test` on production (P38; a marked test copy opens it after every refresh), or when someone blocked it by
+     hand (kept). A client this module made that the profile no longer names is blocked the same way. Why: the
+     earlier version undid P38's block of an app under test and could leave a live client whose tokens nobody binds.
+  2. **`/.well-known/assetlinks.json`** answers the app ID and its signing-key fingerprints to anyone, GET only, and
+     404 without them. Frappe 16 answers every `/.well-known/` path itself, so the proxy lets exactly that path and
+     method past the sign-in gate and rewrites it to our function; nothing broader is opened.
+  3. **The app's token reaches `/api/method/…` by GET and POST** through the existing Bearer route (a token and
+     nothing else, checked by `portal.mobile.check_access` before Frappe sees the request). It already did; the
+     reading calls (`bootstrap`, `team`, `entry`, `my_records`) now say GET and POST explicitly, saves stay POST.
+  4. **`bootstrap` refuses an account that may not use the app** (no site of its own, not the attendance manager,
+     no active employee record) with 403 and the code `no_access`.
+  5. **`team_photo_required`, a Field Site setting, on by default** (the careful default): off, a worker marked
+     present needs no photograph. `bootstrap` gives it per site and the capture and the submission follow it.
+  6. **A site with one shift no longer fails `bootstrap`**: it asked for the empty shift slot
+     (`shift_details(doc, None)` passed its check and `frappe.get_doc('Shift Type', None)` failed), and with it the
+     sign-in. Now only the site's shifts are listed and `shift_now` is null for a site without one; a shift that is
+     not the site's (also none) is refused with `not_a_site_shift`.
+  7. **The sign-in's length is not a Frappe setting:** access tokens last one hour (oauthlib's default, not
+     configurable in Frappe 16.60.2), refresh tokens until revoked. Documented, not patched. Ours end when the
+     browser sign-in is signed out or the account disabled, and (owner's "go", 1 December 2026) **at the latest at
+     the maximum age of a native sign-in**: counted from the sign-in in the browser, not from the last refresh; an
+     owner's setting (Native Sign-in Settings, System Manager only, changes kept in its versions), **30 days by
+     default, 1 to 90**, checked on save and read at every check, so a change applies to existing sign-ins. Past
+     it a refresh is refused with 401 and the code `sign_in_expired`, that token pair is revoked and committed
+     before the refusal, and the minutely cleanup revokes the sign-in's other tokens; the app signs in again
+     through the browser and authentik. Why 30 days: the app asks for the fingerprint at every opening and an unused
+     phone key is removed after 7 days, so the age is only a backstop (also for an authentik session that just runs
+     out, which the ERP never hears of); 30 days is a browser sign-in about once a month, which suits sites without
+     signal. It applies to every approved native client. Sign-ins made before this change count from their latest
+     token's time (never earlier than the real sign-in). **The age counts from the passkey** (review of #217): from
+     the browser session's own sign-in (`sessions.created`), not from the app's authorization, which "Skip
+     Authorization" makes silent and would otherwise give a fresh 30 days without a passkey. A browser session older
+     than the age gives no code: it is ended on this site and the person is sent to the passkey first. The refresh
+     check covers `/api/method/`, `/api/v1/method/` and `/api/v2/method/`. The app must not rely on the `id_token`:
+     Frappe signs it with HS256 using the client secret, which a public app does not have.
+- **Why:** without the client and the link file the app cannot finish signing in; without the 403 the app cannot
+  tell "not allowed" from "server unreachable"; the photo requirement is the admin's choice per site; the one-shift
+  fault would have stopped every sign-in at such a site. The client is code, not a hand-made record, so a refresh
+  of the test copy or a rebuild gives the same client.
+- **Where:** `portal/native_app.py`, `portal/mobile.py`, `portal/hooks.py`, `operations/bootstrap.py`,
+  `mobile_push/doctype/native_sign_in_settings` (the maximum age), `tests/portal/test_mobile.py`,
+  `deployment/config/proxy/cloud-native-clients.yaml`, `tools/prepare_test_profiles.py`,
+  `deployment/test-runtime.example.json`, `custom_hr/api.py`, `custom_hr/service.py`, `custom_hr/domain.py`, the
+  Field Site, `custom_hr/contract.py` (fingerprint renewed; additive), `tests/portal/test_native_app.py`,
+  `tests/test_native_bootstrap.py`, the portal and custom-hr READMEs, `custom_hr/API.md`, register FRAPPE-14 and
+  FRAPPE-32, `docs/sop/native-app-link.md`. No new library. AI-assisted by Claude Code.
+
 ### Native app: the five places, Tasks, HR and Chat screens, and settings instead of fixed values (P50, P121, P73)
 
 - **Decision (owner, 29 November 2026; built 30 November 2026):** the native app's bar is Cockpit, Tasks, Inbox,

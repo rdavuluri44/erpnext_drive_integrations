@@ -16,6 +16,7 @@
     "enabled",
     "approval_required",
     "self_photo_optional",
+    "team_photo_required",
     "face_live_step_required",
     "return_for_correction",
     "engineer_verification",
@@ -98,6 +99,13 @@
       "fieldtype": "Check",
       "default": "0",
       "description": "Unticked: a person checking in themselves takes a selfie. Ticked: place and time are enough. Supervisors still photograph their workers."
+    },
+    {
+      "fieldname": "team_photo_required",
+      "label": "A worker marked present needs a photograph",
+      "fieldtype": "Check",
+      "default": "1",
+      "description": "Ticked (the careful default): a supervisor or engineer marking a worker present photographs them. Unticked: the place and the time are enough. An absent worker is never photographed."
     },
     {
       "fieldname": "face_live_step_required",

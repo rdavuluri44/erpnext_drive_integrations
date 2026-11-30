@@ -62,9 +62,12 @@ def configure(profile_path):
     from erpnext_drive_integrations.portal.sso import init_state
     from erpnext_drive_integrations.bootstrap import configure as configure_navigation
     from erpnext_drive_integrations.portal.combined import configure as configure_home
+    from erpnext_drive_integrations.portal.native_app import ensure_client
     init_state()
     configure_home()
     configure_navigation()
+    # P134: the native app's OAuth client from the profile's cloud_native_app, also on a fresh production copy.
+    ensure_client()
     frappe.db.commit()
     frappe.clear_cache()
     return {'configured':True,'tier':tier}

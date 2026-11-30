@@ -24,6 +24,15 @@ def native_site_settings(clients):
     return {'cloud_native_mobile_enabled':True,'cloud_native_mobile_clients':[str(c['client_id']) for c in native]}
 
 
+def native_app_settings(app):
+    """P134: our native app on the test site (the profile's `native_app`: client_id, package, fingerprints,
+    link_path, app_name; see portal/native_app.py, which checks the values at the bootstrap). Its client is made by
+    the site and accepted by portal/mobile.py, so native sign-in is switched on for it."""
+    if not app:return {}
+    if not isinstance(app,dict) or not app.get('client_id'):raise ValueError('native_app needs at least a client_id')
+    return {'cloud_native_app':dict(app),'cloud_native_mobile_enabled':True}
+
+
 def prepare(source,runtime,receipts,profile,output):
     source,runtime,receipts,output=map(lambda p:Path(p).resolve(),[source,runtime,receipts,output])
     if profile.get('tier')!='test':raise ValueError('Only test profiles are supported')
@@ -71,6 +80,7 @@ def prepare(source,runtime,receipts,profile,output):
         # P38: app OAuth clients blocked on production, re-enabled on test.
         erp['test_oauth_clients']=profile['test_oauth_clients']
         erp['site_settings'].update(native_site_settings(profile['test_oauth_clients']))
+    erp['site_settings'].update(native_app_settings(profile.get('native_app')))
     # The test site's own look for shared pages (owner rule: separate asset sets); allow list only.
     look=profile.get('erp_site_settings') or {}
     allowed={'cloud_portal_hide_entity_name','cloud_portal_logo_height','cloud_portal_logo_position','cloud_portal_clean_root_address'}

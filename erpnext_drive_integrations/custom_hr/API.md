@@ -12,6 +12,15 @@ the same pull request.
 
 - **Address:** `/api/method/erpnext_drive_integrations.custom_hr.api.<name>`, as the signed-in person.
 - **Method:** given per call. "POST" means POST only; "GET" means GET only; "any" accepts both.
+- **From the native app** (P134): the same address with `Authorization: Bearer <access token>` and nothing else (no
+  cookie). Reading calls go as GET with their arguments in the address (`bootstrap`, `my_attendance`, `team`,
+  `my_records`, `entry`), saves as POST. The proxy lets such a request in only after `portal.mobile.check_access`
+  has checked the token (see the portal README). A sign-in older than the owner's maximum age (Native Sign-in
+  Settings, 30 days by default) ends: its refresh at `frappe.integrations.oauth2.get_token` answers **401 with the
+  code `sign_in_expired`**, its tokens are revoked, and the person signs in again in the browser. The age counts
+  from the passkey sign-in of the browser session, not from the app's authorization.
+- **Do not rely on the id_token.** Frappe signs it with HS256 using the client's secret, which a public app never
+  has, so the app cannot verify it. Who is signed in comes from `bootstrap`, read with the access token.
 - **Answer:** Frappe wraps every answer as `{"message": <answer>}`. The tables below show `<answer>`.
 - **Lists and objects as arguments** (`payload`, `names`, `photos`, `consent`) may be sent as JSON or as a JSON string.
 - **Times** are strings on the server's clock, `YYYY-MM-DD HH:MM:SS` (some with fractions of a second).
@@ -48,7 +57,8 @@ the top of the answer, beside the sentence:
 | `location_old` | the location is older than five minutes |
 | `location_needed`, `location_invalid` | no usable location was sent (and no `no_location`) |
 | `mock_location` | the phone reported a made-up location |
-| `photo_needed` | the site wants a selfie and none was sent |
+| `photo_needed` | the site wants a selfie and none was sent; for a team mark, a photograph of a present worker (P134) |
+| `no_access` | `bootstrap` (403): the account may not use the app (P134) |
 | `already_checked_in` | a check-in for this shift and day exists |
 | `not_a_site_shift`, `no_shift` | the shift sent is not one of the site's; the site has none |
 | `offline_too_old`, `time_future`, `time_needed`, `clock_invalid` | an offline time that cannot be accepted |
@@ -109,7 +119,9 @@ In `team`, a worker with no entry has the state `Not recorded`.
 
 ### `bootstrap` (any)
 
-Takes nothing. Answers who the person is and what they may do.
+Takes nothing. Answers who the person is and what they may do. An account that may not use the app at all (no site
+of its own, not the attendance manager, and no active employee record) is refused with **403** and the code
+`no_access` (P134), so the app can say "You are signed in, but this account may not use the app".
 
 | Field | Meaning |
 |---|---|
@@ -125,15 +137,18 @@ Takes nothing. Answers who the person is and what they may do.
 
 Each of `sites[]`: `name`, `label`, `project`, `project_name`, `company`, `supervisor`, `approver`, `verifier`
 (true or false, what the person is there), `shifts[]`, `shift_now` (the shift the server takes now, as in
-`check_in_sites[]`; null for a site without shifts), `face_on` (true where face attendance is switched on; today the
+`check_in_sites[]`; null for a site without shifts), `team_photo_required` (true unless the site's setting
+"A worker marked present needs a photograph" is off; P134), `face_on` (true where face attendance is switched on; today the
 same for every site of a deployment, from the site configuration), `supervisors[]` (`user`, `label`), `assets[]`
 (`name`, `label`).
 
 Each of `check_in_sites[]`: `name`, `label`, `project`, `latitude`, `longitude`, `radius_m`, `maximum_accuracy_m`,
-`shifts[]`, `shift_now` (the shift the server would take for a check-in now) and `self_photo_required`. The fence
+`shifts[]`, `shift_now` (the shift the server would take for a check-in now; null for a site without shifts) and
+`self_photo_required`. The fence
 is there so the client can warn before sending; the server decides.
 
-Each of `shifts[]`: `name`, `label` (`Day` or `Night`), `start`, `end` (`HH:MM`), `attendance_date` (the date an
+Each of `shifts[]` (only the shifts the site has: a site with only a day shift has one; P134): `name`, `label`
+(`Day` or `Night`), `start`, `end` (`HH:MM`), `attendance_date` (the date an
 entry made now would belong to; a night shift belongs to the date it starts).
 
 ## The person's own attendance
@@ -214,7 +229,7 @@ Records or corrects one worker's attendance as a draft. Takes `payload`:
 | `request_id` | yes | Names the entry; unique per entry |
 | `capture_id` | yes | Names this attempt; the same one, with the same payload, on a retry |
 | `attendance_status` | no | `Present` (default) or `Absent` |
-| `photo` | when Present | Not needed again when the entry already has one |
+| `photo` | when Present, unless the site's `team_photo_required` is off | Not needed again when the entry already has one; refused without one with the code `photo_needed` (P134) |
 | `latitude`, `longitude`, `accuracy_m`, `gps_captured_at` | for a new entry, and whenever a photo is sent | The place and its time |
 | `work_mode`, `asset` | when the worker needs a machine | `Operating` with an `asset` of the site, or `Standby`; otherwise `Not applicable` (default) and no asset |
 | `remarks` | when Absent | At most 2,000 characters |

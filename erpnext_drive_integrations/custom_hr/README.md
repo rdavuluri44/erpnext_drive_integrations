@@ -40,6 +40,26 @@ Site config `cloud_features` key `custom_hr` (the former key `field` is still ho
 created on install. Permissions are enforced on the server in `custom_hr/permissions.py`, `custom_hr/access.py` and
 `custom_hr/guards.py`.
 
+### Field Site settings (each site, in the Desk's Field Site form)
+
+The administrator sets these per site; none needs a release. Each is a tick box with the default given here, which
+an existing site also gets at the migrate that adds it.
+
+| Setting (field) | Default | What it does |
+|---|---|---|
+| Attendance needs approval (`approval_required`) | on | Off (for example head office): an online check-in inside the fence becomes HR attendance at once; offline check-ins, check-ins without a location and corrected ones still go to the approvers |
+| Own check-in without a selfie (`self_photo_optional`) | off | On: place and time are enough for a person's own check-in (P122) |
+| A worker marked present needs a photograph (`team_photo_required`) | **on** | Off: a supervisor or engineer marking a worker present needs no photograph; the place and time are still taken. `bootstrap` gives it per site (P134) |
+| Live-person step required for faces (`face_live_step_required`) | off | On: face identification, captures and enrolment need the app's live step (P95) |
+| Approvers may send attendance back to correct (`return_for_correction`) | off | On: Return beside Approve and Reject |
+| Engineer checks attendance before the project manager (`engineer_verification`) | off | On: Pending Verification before the approval |
+
+**P134, the native app (30 November 2026):** `bootstrap`, `team`, `entry` and `my_records` answer GET (and POST,
+for older apps; `my_attendance` stays GET only); saves stay POST. A site with only a day or only a night shift (or
+none) no longer fails `bootstrap` (it asked for the empty shift and failed the whole sign-in); `shifts[]` lists only
+the site's shifts and `shift_now` is null without one. An account with no site of its own, no manager role and no
+active employee record gets **403** from `bootstrap` (code `no_access`). Details in `API.md`.
+
 ### Approve or reject; the engineer's check and "send back" are site settings (owner, 30 November 2026)
 
 - **A rejection is final.** The project manager approves or **rejects** (`review` / `review_many` with
@@ -275,6 +295,8 @@ November 2026 (P95).
 - `tests/test_custom_hr_face_switch.py` (offline: the off switch, where it applies and where it never does)
 - `tests/test_custom_hr_face_enrolers.py` (offline: who may enrol or remove a face)
 - `tests/test_own_check_in.py` (offline: the person's own check-in)
+- `tests/test_native_bootstrap.py` (offline, `bootstrap` run for real on a fake Frappe: one-shift sites, 403 for an
+  account without access, `team_photo_required`, GET for the reading calls; P134)
 - `tests/test_app_screens.py` (offline: Reject, the two site settings, `chosen_by`, the second registration, the
   agreement, `bootstrap`'s per-site fields)
 - `tests/test_mobile_contract.py` (offline: the version handshake; fails when a mobile-facing function or field

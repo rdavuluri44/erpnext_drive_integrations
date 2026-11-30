@@ -51,7 +51,11 @@ def run():
         def payload(employee):return dict(employee=employee,site=site.name,shift=day.name,request_id=uuid.uuid4().hex,capture_id=uuid.uuid4().hex,
             revision=0,attendance_status='Present',work_mode='Standby',remarks='Synthetic integration check',photo=photo,
             latitude=17,longitude=78,accuracy_m=10,gps_captured_at=str(now_datetime()))
+        frappe.set_user(outsider)
+        denied('an account without a site or an employee may not use the app (P134)',api.bootstrap)
         frappe.set_user(b)
+        check('every site of the bootstrap says whether a present mark needs a photograph (P134)',
+              all(s['team_photo_required'] is True for s in api.bootstrap()['sites']))
         denied('other supervisor cannot capture',lambda:service.capture(payload(w.name)))
         frappe.set_user(a)
         p=payload(w.name);saved=service.capture(p)

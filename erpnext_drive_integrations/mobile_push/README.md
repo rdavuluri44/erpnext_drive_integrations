@@ -20,6 +20,9 @@ details only after the app lock, from ERPNext, as the signed-in person.
 
 ## Contents
 
+- `Native Sign-in Settings` (single DocType, System Manager only; P134): the maximum age of a phone app sign-in,
+  30 days by default, 1 to 90, checked on save, changes kept in its versions. It lives here because the portal is
+  not a Frappe module folder; the rule and its default are in `portal/mobile.py`, which enforces it (portal README).
 - `Mobile Device` (DocType, System Manager only): one row per phone: person, platform, push address (hidden),
   on/off, registered. **One phone per person**: registering a new phone removes the older one; the same push
   address signed in by someone else moves to them; a disabled user's phones are removed.

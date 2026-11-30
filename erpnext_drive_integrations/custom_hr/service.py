@@ -56,18 +56,43 @@ def as_time(value):
     return get_datetime(f'2000-01-01 {value}').time()
 
 
-def shift_now(site,at=None):
-    """The shift the server takes for a person's own check-in at this moment (P122, domain.choose_shift)."""
+def _site_shift_times(site):
     shifts=[]
     for name in dict.fromkeys(s for s in (site.day_shift,site.night_shift) if s):
         d=frappe.db.get_value('Shift Type',name,['start_time','end_time'],as_dict=True)
         if d:shifts.append((name,as_time(d.start_time),as_time(d.end_time)))
-    return fail_rule(domain.choose_shift,at or now_datetime(),shifts)
+    return shifts
+
+
+def shift_now(site,at=None):
+    """The shift the server takes for a person's own check-in at this moment (P122, domain.choose_shift)."""
+    return fail_rule(domain.choose_shift,at or now_datetime(),_site_shift_times(site))
+
+
+def current_shift(site):
+    """The shift running now for `bootstrap`, or None for a site without a (usable) shift: an answer about one site
+    never fails the whole sign-in (P134)."""
+    shifts=_site_shift_times(site)
+    return domain.choose_shift(now_datetime(),shifts) if shifts else None
+
+
+def site_shifts(site):
+    """The site's shifts for `bootstrap`, day first. A site with one shift has one (P134: an empty slot was asked
+    for and failed the whole bootstrap); a shift whose Shift Type is gone is left out."""
+    return [dict(shift_details(site,name),label=label) for name,label in ((site.day_shift,'Day'),(site.night_shift,'Night'))
+            if name and frappe.db.exists('Shift Type',name)]
+
+
+def team_photo_required(site):
+    """Field Site `team_photo_required` (P134): on (the default, also for a site saved before the setting), a worker
+    marked present needs a photograph; off, the place and the time are enough."""
+    value=site.get('team_photo_required') if hasattr(site,'get') else frappe.db.get_value('Field Site',site,'team_photo_required')
+    return value is None or bool(cint(value))
 
 
 def shift_details(site,shift,at=None):
     """The shift and its attendance date for a capture taken `at` (default now; offline captures pass their time)."""
-    if shift not in (site.day_shift,site.night_shift):stop('Choose one of this site’s shifts.','not_a_site_shift')
+    if not shift or shift not in (site.day_shift,site.night_shift):stop('Choose one of this site’s shifts.','not_a_site_shift')
     d=frappe.get_doc('Shift Type',shift)
     day=domain.shift_date(at or now_datetime(),as_time(d.start_time),as_time(d.end_time))
     return dict(name=d.name,start=as_time(d.start_time).strftime('%H:%M'),end=as_time(d.end_time).strftime('%H:%M'),attendance_date=str(day))
@@ -252,7 +277,7 @@ def capture(data,actor=None,evidence=None):
     chosen_by,score=fail_rule(domain.face_choice,data.get('chosen_by'),data.get('score'))
     if status=='Absent' and not remarks:frappe.throw('Add a reason when marking a worker absent.')
     photo=evidence['photo'] if evidence else decode_photo(data['photo']) if data.get('photo') else None
-    if status=='Present' and not (photo or doc.photo):frappe.throw('Capture the worker’s photograph.')
+    fail_rule(domain.team_photo_needed,team_photo_required(site),status,bool(photo or doc.photo))
     if evidence:
         for field in ('latitude','longitude','accuracy_m','gps_captured_at','captured_at','captured_offline','device_captured_at','clock_offset_s'):
             doc.set(field,evidence[field])
@@ -308,7 +333,8 @@ def submit_entry(name, actor=None):
             frappe.throw('This worker is no longer on your assigned team.', frappe.PermissionError)
     # A transfer does not erase a capture. The original supervisor can submit an existing draft;
     # creation/update still requires current assignment and original evidence is retained.
-    if doc.attendance_status=='Present' and not doc.photo:frappe.throw('A photograph is required.')
+    if doc.attendance_status=='Present' and not doc.photo and team_photo_required(doc.site):
+        stop('A photograph is required.','photo_needed')
     if doc.attendance_status == 'Present' and not doc.check_in_time:
         from datetime import timedelta
         doc.check_in_time = doc.captured_at

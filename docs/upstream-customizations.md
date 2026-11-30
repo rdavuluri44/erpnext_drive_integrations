@@ -430,13 +430,19 @@ Made against: v16.60.2 (`2df0425`).
 - **What:** routes that bypass or forward-authenticate
   `/api/method/frappe.integrations.oauth2.get_token`,
   `/api/method/frappe.push_notification.auth_webhook`, Bearer `/api/`,
-  `/private/files/` and `/socket.io`.
+  `/private/files/` and `/socket.io`; and (P134) `GET /.well-known/assetlinks.json` on the ERP host, passed without
+  the sign-in gate and rewritten (`replacePath`) to `portal.native_app.assetlinks`, because Frappe 16 answers every
+  GET `/.well-known/*` itself in `frappe/app.py` (`handle_wellknown`, NotFound for unknown paths) and has no hook
+  for another one.
 - **How:** `deployment/config/proxy/cloud-native-clients.yaml` (was `cloud-raven-native.yaml` until P108),
   `cloud-push-registration.yaml`.
 - **Upgrade:** **re-check:** **silent** if an endpoint is renamed (it falls behind the
   sign-in gate, which breaks mobile sign-in and push registration).
 - **Tests:** `tests/test_rebuild_templates.py::test_test_ingress_has_production_native_app_routes`
-  (structure only).
+  (structure only); `tests/portal/test_native_app.py::Gateway` (exactly that path and method, no broader
+  `/.well-known/` route on the ERP host, the Bearer route method-free behind `check_access`). **Re-check** on a
+  Frappe upgrade that `/.well-known/` is still answered by Frappe itself (if Frappe starts serving the file or
+  offers a hook, drop the rewrite).
 
 ### FRAPPE-15 Realtime server: Node preload that wraps Frappe's code (high priority)
 
@@ -622,6 +628,33 @@ Made against: v16.60.2 (`2df0425`).
   but outside the slice could open the photo. Test on the test site: finish a task with a photo, then open the
   file's link as a person who cannot see the task (refused) and as its manager (shown).
 - **Tests:** `tests/test_team_tasks.py` (offline; Frappe's file check itself only on the test site).
+
+### FRAPPE-32 The native app's OAuth client made at every migrate; Frappe's token lifetimes (P134)
+
+- **What:** `portal/native_app.py` makes or puts back one `OAuth Client` from the site config `cloud_native_app`:
+  named by its `client_id`, `token_endpoint_auth_method` "None" (public; Frappe's `OAuthClient.validate` still
+  writes a random client secret, which is never used), grant "Authorization Code", response "Code", scopes
+  `all openid`, `software_id` `erpnext_drive_integrations.native_app` (how we find the clients we made),
+  `skip_authorization` 1, one redirect URI `https://<host_name><link_path>`; or, when native sign-in is off or P38
+  blocks the app, P38's blocked state (`urn:blocked:` redirect URIs, `skip_authorization` 0). We rely on Frappe
+  16.60.2's provider: `authorize` skips the consent page when `skip_authorization` is ticked;
+  `validate_redirect_uri` compares the exact URI; `validate_code` checks PKCE S256; `validate_client_id` needs one
+  of the client's `allowed_roles` (Frappe adds "Desk User" when empty); `validate_bearer_token` checks expiry,
+  revocation and that the user is enabled. Lifetimes are not configurable: `get_oauth_server()` makes oauthlib's
+  `WebApplicationServer(validator)` without `token_expires_in`, so an access token lasts 3600 s, and a refresh
+  token lives until revoked (`validate_refresh_token` checks only its status). Our binding (FRAPPE-11) ends it
+  earlier, at the latest at the owner's maximum age (Native Sign-in Settings): a `before_request` hook on
+  `/api/method/frappe.integrations.oauth2.get_token` reads `grant_type` and `refresh_token` from
+  `frappe.form_dict`, and revokes an over-age pair by setting `OAuth Bearer Token.status` to Revoked (filtered by
+  `refresh_token`) before oauthlib runs.
+- **How:** `erpnext_drive_integrations/portal/native_app.py` (`ensure_client`, run by `portal/hooks.py`
+  `after_migrate` and by `operations/bootstrap.py`), `portal/mobile.py` (`clients`).
+- **Upgrade:** **re-check** the OAuth Client fields (`token_endpoint_auth_method` options, `skip_authorization`,
+  `redirect_uris`), the consent skip in `authorize`, PKCE in `validate_code`, and whether a token lifetime setting
+  appeared (then make the session length an admin setting). Loud if a field is renamed (the migrate fails);
+  **silent** if the consent page comes back or a lifetime changes: test a sign-in on the test site.
+- **Tests:** `tests/portal/test_native_app.py` (the values and the idempotent make; Frappe's provider itself only on
+  the test site).
 
 ## ERPNext
 
@@ -1702,8 +1735,8 @@ Made against: 3.4.2.
 
 ### PROXY-2 Routes that bypass the sign-in gate
 
-- **What:** push, native phone-app, onboarding response and invitation routes at higher
-  priority, each stripping identity headers (AUTHENTIK-12, FRAPPE-14).
+- **What:** push, native phone-app (also the app link file, P134), onboarding response and invitation routes at
+  higher priority, each stripping identity headers (AUTHENTIK-12, FRAPPE-14).
 - **Upgrade:** **re-check.**
 
 ### PROXY-3 HTTP/3 off and `Alt-Svc: clear` for the relayed test host (temporary)

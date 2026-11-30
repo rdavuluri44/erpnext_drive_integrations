@@ -142,7 +142,7 @@ class Service(unittest.TestCase):
 
     def test_the_server_chooses_the_shift_and_an_older_app_still_works(self):
         self.assertIn("data.get('shift') or shift_now(site,at)", self.body('self_capture'))
-        self.assertIn('shift_now=service.shift_now(doc)', self.API, 'the app can show the shift before sending')
+        self.assertIn('shift_now=service.current_shift(doc)', self.API, 'the app can show the shift before sending')
         self.assertIn("'shift':doc.shift", self.body('self_capture'), 'the answer says which shift was taken')
 
     def test_a_made_up_location_is_refused_everywhere_and_the_attempt_is_kept(self):

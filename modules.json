@@ -160,6 +160,7 @@
         "tests/test_desk_signout.py",
         "tests/test_portal_deep_link.py",
         "tests/portal/test_mobile.py",
+        "tests/portal/test_native_app.py",
         "tests/test_desk_top_bar.py",
         "tests/test_portal_site_look.py"
       ],
@@ -195,6 +196,7 @@
         "tests/test_mobile_contract.py",
         "tests/test_request_ids.py",
         "tests/test_own_check_in.py",
+        "tests/test_native_bootstrap.py",
         "tests/test_app_screens.py",
         "deployment/face-models.json",
         "tools/fetch_face_models.py",
@@ -216,6 +218,7 @@
         "tests/test_mobile_contract.py",
         "tests/test_request_ids.py",
         "tests/test_own_check_in.py",
+        "tests/test_native_bootstrap.py",
         "tests/test_app_screens.py",
         "tests/test_custom_hr_face_engine.py"
       ],
@@ -293,8 +296,8 @@
       "summary": "Alerts to the mobile app while it is closed: the Mobile Device list, register / unregister calls, and data-only messages to Google FCM when something waits for a person or was returned to them.",
       "readme": "erpnext_drive_integrations/mobile_push/README.md",
       "paths": ["erpnext_drive_integrations/mobile_push/**", "tests/test_mobile_push.py", "tests/test_mobile_push_behaviour.py"],
-      "depends_on": ["erp-addon-shell"],
-      "tests": ["tests/test_mobile_push.py", "tests/test_mobile_push_behaviour.py"],
+      "depends_on": ["erp-addon-shell", "portal-sso"],
+      "tests": ["tests/test_mobile_push.py", "tests/test_mobile_push_behaviour.py", "tests/portal/test_mobile.py"],
       "upstream": [
         {"name": "Frappe Framework", "license": "MIT", "url": "https://github.com/frappe/frappe"},
         {"name": "Firebase Cloud Messaging HTTP v1 (Google service, no code included)", "license": "Google APIs Terms of Service", "url": "https://firebase.google.com/docs/cloud-messaging"}

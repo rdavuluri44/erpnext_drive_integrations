@@ -2,46 +2,56 @@ import frappe
 from frappe.rate_limiter import rate_limit
 from frappe.utils import now_datetime, nowdate, cint
 from erpnext_drive_integrations.custom_hr.access import require_user, require_site, require_manager, site_ids, site_access, is_manager, entry_access, self_sites, supervised_users, can_verify, approval_access
-from erpnext_drive_integrations.custom_hr import contract, request_log, service
+from erpnext_drive_integrations.custom_hr import contract, domain, request_log, service
 
 
 def data(value):
     return frappe.parse_json(value) if isinstance(value,str) else value
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=['GET','POST'])
 def bootstrap():
+    """What the app needs after signing in. The app reads it with GET (P134); POST still works for older apps. An
+    account that may not use the app at all (no site, no manager role, no employee record) is refused with 403
+    (PermissionError, code `no_access`)."""
     user=require_user();sites=[]
+    team_site_names=site_ids(user)
+    employee=frappe.db.get_value('Employee',{'user_id':user,'status':'Active'},'name')
+    own_names=self_sites(user) if employee and not frappe.db.exists('Field Worker Assignment',{'employee':employee}) else []
+    manager=is_manager(user)
+    try:
+        domain.may_use_app(manager,team_site_names,own_names,employee)
+    except domain.RuleError as exc:
+        service.stop(str(exc),exc.code,frappe.PermissionError)
     from erpnext_drive_integrations.custom_hr import face_service
     face_on=face_service.enabled()  # the site config's face switch; the app no longer learns it from a refused call
-    for name in site_ids(user):
+    for name in team_site_names:
         doc=frappe.get_doc('Field Site',name)
         sites.append(dict(name=name,label=doc.site_name,project=doc.project,project_name=frappe.db.get_value('Project',doc.project,'project_name'),company=doc.company,
             supervisor=site_access(name,'Supervisor',user),approver=site_access(name,'Approver',user),
             verifier=bool(supervised_users(name, user)),
-            shift_now=service.shift_now(doc) if (doc.day_shift or doc.night_shift) else None,face_on=face_on,
-            shifts=[dict(service.shift_details(doc,s),label=label) for s,label in [(doc.day_shift,'Day'),(doc.night_shift,'Night')]],
+            shift_now=service.current_shift(doc),face_on=face_on,
+            team_photo_required=service.team_photo_required(doc),
+            shifts=service.site_shifts(doc),
             supervisors=[dict(user=m.user,label=frappe.db.get_value('User',m.user,'full_name') or m.user)
                 for m in doc.members if m.enabled and m.team_role=='Supervisor'],
             assets=[dict(name=r.asset,label=frappe.db.get_value('Asset',r.asset,'asset_name') or r.asset) for r in doc.assets]))
-    employee=frappe.db.get_value('Employee',{'user_id':user,'status':'Active'},'name')
     # Sites for the person's own check-in, with the fence so the app can warn before sending (the server decides).
     check_in_sites=[]
-    if employee and not frappe.db.exists('Field Worker Assignment',{'employee':employee}):
-        for name in self_sites(user):
-            doc=frappe.get_doc('Field Site',name)
-            check_in_sites.append(dict(name=name,label=doc.site_name,project=doc.project,latitude=doc.latitude,longitude=doc.longitude,
-                radius_m=doc.radius_m,maximum_accuracy_m=doc.maximum_accuracy_m,
-                shift_now=service.shift_now(doc),self_photo_required=not doc.get('self_photo_optional'),
-                shifts=[dict(service.shift_details(doc,s),label=label) for s,label in [(doc.day_shift,'Day'),(doc.night_shift,'Night')]]))
-    return dict(user=user,full_name=frappe.db.get_value('User',user,'full_name'),manager=is_manager(user),
+    for name in own_names:
+        doc=frappe.get_doc('Field Site',name)
+        check_in_sites.append(dict(name=name,label=doc.site_name,project=doc.project,latitude=doc.latitude,longitude=doc.longitude,
+            radius_m=doc.radius_m,maximum_accuracy_m=doc.maximum_accuracy_m,
+            shift_now=service.current_shift(doc),self_photo_required=not doc.get('self_photo_optional'),
+            shifts=service.site_shifts(doc)))
+    return dict(user=user,full_name=frappe.db.get_value('User',user,'full_name'),manager=manager,
         sites=sites,check_in_sites=check_in_sites,server_now=str(now_datetime()),employee=employee,version='0.2.0',
         # The version handshake (P104): what the apps depend on, and the oldest app this site still accepts.
         contract=contract.FINGERPRINT,
         minimum_app_version=contract.minimum(frappe.conf.get('mobile_minimum_app_version')))
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=['GET','POST'])
 def team(site,shift,search='',offset=0):
     user=require_user();location=require_site(site);details=service.shift_details(location,shift)
     can_approve=site_access(site,'Approver',user)
@@ -77,7 +87,7 @@ def team(site,shift,search='',offset=0):
     return dict(workers=rows,total=counts.total,truncated=counts.total>500,attendance_date=details['attendance_date'],missing=cint(counts.missing))
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=['GET','POST'])
 def entry(name):
     require_user();doc=frappe.get_doc('Field Attendance Entry',name)
     if not entry_access(doc):frappe.throw('You cannot view this record.',frappe.PermissionError)
@@ -262,6 +272,7 @@ def save_site(payload):
     if 'self_photo_optional' in p:doc.self_photo_optional=cint(p.get('self_photo_optional'))
     if 'return_for_correction' in p:doc.return_for_correction=cint(p.get('return_for_correction'))
     if 'engineer_verification' in p:doc.engineer_verification=cint(p.get('engineer_verification'))
+    if 'team_photo_required' in p:doc.team_photo_required=cint(p.get('team_photo_required'))
     doc.enabled=1;doc.set('members',[]);doc.set('assets',[])
     for row in p.get('members',[]):doc.append('members',dict(user=row['user'],team_role=row['team_role'],enabled=1,verifier=row.get('verifier')))
     for asset in p.get('assets',[]):doc.append('assets',dict(asset=asset))
@@ -288,7 +299,7 @@ def enroll(employees,site,supervisor,machine_required=0,locked=0):
     return [service.enroll_employee(e,site,supervisor,cint(machine_required),locked=cint(locked)) for e in employees]
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=['GET','POST'])
 def my_records():
     user=require_user()
     sites=sorted(set(site_ids(user,'Supervisor')) | set(site_ids(user,'Verifier')))
