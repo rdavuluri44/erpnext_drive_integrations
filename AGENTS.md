@@ -148,7 +148,7 @@ private companion) with why, the P item, the register entry and a log of every c
 3. A post stops being watched only when we no longer use that project: status `stopped` with the reason.
 
 <!-- owner-working-agreements:start -->
-<!-- Generated from the owner's working agreements (eae6b73 2026-11-30); do not edit. -->
+<!-- Generated from the owner's working agreements (e8e9583 2026-12-01); do not edit. -->
 
 ## The owner's working agreements (public copy)
 
@@ -261,6 +261,34 @@ the owner's private operations. A project's own rules above add what is specific
   and acceptance criteria. Reference the item in the PR using a public-safe identifier and
   summary. Explain the approach, key decisions and why they were made, and the test evidence.
   Keep private deliberations and operational details in the private project records.
+- **Important work gets an independent, blind review** (owner, 1 December 2026). The agent that built a change
+  cannot see its own blind spots, and a reviewer told what to look for mostly looks there. So:
+  - **What counts as important:** sign-in and permissions; approvals, money and payroll; personal data and faces;
+    deleting or migrating data; backups; security checks and pull request checks; deployment tools; and every new
+    feature or module. Wording, documentation and small screen changes do not need it. When unsure, it counts.
+  - **The reviewer** is a fresh agent that knows nothing of the work or the conversation, on a different model
+    from the one that built the change. When another company's agent is set up, the riskiest changes (sign-in and
+    permissions, money and payroll, deleting or migrating data, faces, security checks) get one as well. It works
+    in a separate copy of the code (its own worktree or a sandbox). It may read the code and run the tests; it
+    never pushes, posts, deploys, connects to servers or reads secrets.
+  - **The brief is blind:** the code at the reviewed commit, the change itself, and one neutral instruction: find
+    what is wrong with it (faults, security holes, data loss, cases it misses). It gets no work item, no pull
+    request text, no explanation from the builder, no list of concerns and no test results.
+  - **Then a second check, by another fresh agent:** whether the change does what the work item's acceptance
+    criteria ask, and misses nothing they ask for. Never the same agent, and never before the blind review, so the
+    blind reviewer never learns what was expected.
+  - **When:** once per pull request, when its change is finished and its own tests pass, before it goes to the
+    test environment and to the owner. Not at every step: unfinished code gives noise and costs a review each
+    time. Not only at the end: a whole feature is too big to review well, and late faults cost the most. A large
+    feature is split into pull requests that each make sense alone (for example the data, then the server logic,
+    then the screens), and each one is reviewed. After substantial fixes, a new blind reviewer checks the changed
+    part. A large or risky feature also gets a short blind review of its plan before building starts.
+  - **Every finding is answered:** the pull request has a section "Independent review" with each finding and
+    what was done about it: fixed (with the commit), not a fault (and why), or left for the owner. I do not drop a
+    finding I disagree with: it goes to the owner with both views, and the owner decides. The section names the
+    models used and says if a step was skipped and why.
+  - **Limits:** this is kept by agreement; no check enforces it yet. Two models from one company may share blind
+    spots, which is why another company's agent is wanted for the riskiest changes.
 - **Before asking the owner to clear a PR:** check for overlapping open PRs and changes on
   the target branch. For each material conflict, give the owner a short brief covering the
   affected behavior, what each change is trying to achieve, what the practical resolutions
