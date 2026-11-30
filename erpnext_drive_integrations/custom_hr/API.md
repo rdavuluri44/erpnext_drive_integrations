@@ -124,8 +124,10 @@ Takes nothing. Answers who the person is and what they may do.
 | `check_in_sites[]` | Sites where the person may check in themselves; empty when they have no employee record or a supervisor records them |
 
 Each of `sites[]`: `name`, `label`, `project`, `project_name`, `company`, `supervisor`, `approver`, `verifier`
-(true or false, what the person is there), `shifts[]`, `supervisors[]` (`user`, `label`), `assets[]` (`name`,
-`label`).
+(true or false, what the person is there), `shifts[]`, `shift_now` (the shift the server takes now, as in
+`check_in_sites[]`; null for a site without shifts), `face_on` (true where face attendance is switched on; today the
+same for every site of a deployment, from the site configuration), `supervisors[]` (`user`, `label`), `assets[]`
+(`name`, `label`).
 
 Each of `check_in_sites[]`: `name`, `label`, `project`, `latitude`, `longitude`, `radius_m`, `maximum_accuracy_m`,
 `shifts[]`, `shift_now` (the shift the server would take for a check-in now) and `self_photo_required`. The fence
@@ -161,7 +163,8 @@ same shift and day is refused.
 
 ### `self_correct` (POST)
 
-Puts a **returned** own check-in right and sends it again (P122). Takes `payload`: `name` (the entry), `remarks`
+Puts a **returned** own check-in right and sends it again (P122). A **rejected** one cannot be corrected: a
+rejection is final (code `rejected_final`; owner, 30 November 2026). Takes `payload`: `name` (the entry), `remarks`
 (what was corrected; needed), `revision` (the one the screen showed; optional, as for decisions), `request_id`
 (optional, as for `self_check_out`), the place as for `self_check_in` (or `no_location`), `mock_location`, and
 `photo` when the entry has none and the site wants one.
@@ -216,6 +219,8 @@ Records or corrects one worker's attendance as a draft. Takes `payload`:
 | `work_mode`, `asset` | when the worker needs a machine | `Operating` with an `asset` of the site, or `Standby`; otherwise `Not applicable` (default) and no asset |
 | `remarks` | when Absent | At most 2,000 characters |
 | `name`, `revision` | when correcting | The entry and the revision the client last saw |
+| `chosen_by` | no | How the worker was chosen: `matched` (the server's face match), `picked` (from the workers `face_identify` offered) or `by_hand`. Kept read-only on the entry as `face_chosen_by`; older apps send nothing |
+| `score` | no | The face score (a number from -1 to 1) of the chosen worker, or null; only with `chosen_by`. Kept as `face_score` |
 | `offline`, `device_captured_at`, `clock_offset_s` | offline only | See "A time" |
 
 Answers `name`, `state` (`Draft`), `revision`.
@@ -224,13 +229,18 @@ Answers `name`, `state` (`Draft`), `revision`.
 - When the entry is already submitted, the same `request_id` answers `name` and `state`; another one is refused.
 - A correction from an older `revision` is refused ("This record changed. Refresh before editing.").
 - One entry per worker, date and shift; an entry made by another supervisor is refused.
+- A rejected entry is final: a new capture over it is refused (code `rejected_final`).
+- While a second face registration of the worker waits for confirmation, the entry is marked
+  `face_registration_unconfirmed` and always goes to the project manager.
 
 ### `submit` (POST)
 
 Takes `name`, and optionally `request_id`. Only the person who captured the entry; not for self check-ins.
 
-Answers `name`, `state`: `Pending Verification` (the supervisor has an engineer), `Verified` (the engineer captured
-it), `Submitted`, or `Approved` (a site that needs no approval, online). A repeat answers the current state.
+Answers `name`, `state`: `Pending Verification` (only where the site's `engineer_verification` is on and the
+supervisor has an engineer), `Verified` (the engineer captured it), `Submitted`, or `Approved` (a site that needs no
+approval, online). With `engineer_verification` off (the default since 30 November 2026), a sent entry goes
+straight to the project manager. A repeat answers the current state.
 
 ### `my_records` (any)
 
@@ -248,8 +258,9 @@ Answers `name`, `employee`, `employee_name`, `site`, `project`, `attendance_date
 `state`, `work_mode`, `asset`, `machine_required`, `remarks`, `review_remarks`, `photo` (a private file address;
 use `entry_photo`), `latitude`, `longitude`, `accuracy_m`, `captured_at`, `captured_by`, `responsible_supervisor`,
 `check_in_time`, `auto_checkout_at`, `check_out_time`, `checkout_method`, `verified_by`, `verified_at`,
-`verification_method`, `revision`, `request_id`, `attendance`, and what the person may do now: `can_review`,
-`can_verify`.
+`verification_method`, `revision`, `request_id`, `attendance`, `face_chosen_by`, `face_score`,
+`face_registration_unconfirmed`, and what the person may do now: `can_review`, `can_verify`, `can_reject` (the
+same as `can_review`) and `can_return` (only where the site's `return_for_correction` is on).
 
 ### `entry_photo` (GET)
 
@@ -284,14 +295,22 @@ Takes `site`, and optionally `shift` (then only that shift's current attendance 
 Answers the entries ready for approval, oldest first, at most 200: `name`, `site`, `employee`, `employee_name`,
 `attendance_date`, `shift`, `attendance_status`, `state`, `work_mode`, `asset`, `captured_by`, `submitted_at`,
 `entry_type` (`Self` for a self check-in), `captured_offline`, `check_in_time`, `accuracy_m`,
-`verification_required`, `verified_by`, `verification_method`, `revision`, and `can_review` (false for the
+`verification_required`, `verified_by`, `verification_method`, `revision`, `face_chosen_by`, `face_score`,
+`face_registration_unconfirmed`, and `can_review` (false for the
 person's own submission, own attendance, or an entry they verified).
 
 ### `review` and `review_many` (POST)
 
-`review` takes `name`, `decision` (`Approve` or `Return`), `remarks` (needed for `Return`; at most 2,000
-characters), and optionally `revision` and `request_id`. It answers `name`, `state` (`Approved` or `Returned`),
-`attendance` (the HR Attendance made by the approval), `revision` (the new one).
+`review` takes `name`, `decision` (`Approve`, `Reject`, or `Return` where the site allows it), `remarks` (needed
+for `Reject` and `Return`; at most 2,000 characters), and optionally `revision` and `request_id`. It answers
+`name`, `state` (`Approved`, `Rejected` or `Returned`), `attendance` (the HR Attendance made by the approval),
+`revision` (the new one).
+
+- **`Reject` is final** (owner, 30 November 2026): no HR attendance is made, the entry cannot be captured or
+  corrected again, and the person who recorded it is told that the day is not counted. A repeat of `Reject` answers
+  the same.
+- **`Return`** (send back to correct) is refused with code `return_off` unless the site's Field Site setting
+  `return_for_correction` is on; **off by default**.
 
 `review_many` takes `names` (a list of 1 to 200) with the same `decision` and `remarks` for all, and optionally
 `request_id`. An entry in `names` is its name, or `{"name": …, "revision": …}`. Each entry is reviewed on its own;
@@ -302,7 +321,8 @@ one refusal does not stop the rest. It answers a list, one per entry:
   - `changed`: the entry is no longer what the person saw. Then also `state` and `revision` as they are now, and
     `decided_by` (a user) and `decided_at` when someone has reviewed it;
   - `not_allowed`: this person may not review it. Nothing about the entry is told;
-  - `refused`: a rule refused it (not ready for approval, HR attendance already exists, no remark for a return).
+  - `refused`: a rule refused it (not ready for approval, HR attendance already exists, no remark for a reject
+    or a return, a return where the site does not allow it).
 
 With `request_id` the answer is `{"results": [the list], "request_id": …}`, since a list has no place for the ID.
 
@@ -322,7 +342,12 @@ Takes `employee`, `photos` (a list of 1 to 10 photographs, several angles) and `
 
 Who: HR, a manager, an approver of the worker's site, or the worker's own supervisor or engineer.
 
-Answers `employee`, `angles`, `consent` (the consent record). Enrolling again replaces the earlier templates. The
+Answers `employee`, `angles`, `consent` (the consent record), `live_step_passed`, `look_alike_override`, and
+`awaiting_confirmation`. **A second registration** (the worker's face is already enrolled with the current model,
+or the look-alike override is used) waits for the project manager of the worker's site or an HR manager
+(`face_registration_decide`); until then its templates are not used for matching, the earlier ones (if any) stay in
+use, and the site's approvers are told. Otherwise enrolling again (for example after a model change) replaces the
+earlier templates at once. The
 photographs are not kept. Refused when a photograph looks like a photo of a photo or a screen, and when the face is
 already enrolled as another employee (only HR and the Field Attendance Manager are told which one).
 
@@ -349,7 +374,31 @@ person's own. Answers `sites[]` (`name`, `site_name`, `project`), `match` (the t
 
 Takes `site`. Who: HR and the Field Attendance Manager see every worker deployed on the site's project; a member of
 the site (supervisor, engineer, approver) sees only the workers they may enrol. Answers `workers[]` (`employee`,
-`employee_name`, `designation`, `site`, `face`: `enrolled`, `enrol again` or `not enrolled`, `may_enrol`).
+`employee_name`, `designation`, `site`, `face`: `enrolled`, `enrol again`, `awaiting confirmation` or `not
+enrolled`, `awaiting_confirmation`, `may_enrol`).
+
+### `face_registrations_pending` (GET)
+
+Takes `site` (optional). Who: an HR manager (every site) or the site's project manager (approver). Answers
+`registrations[]`: `employee`, `employee_name`, `site`, `registered_by`, `registered_at`, `look_alike` (true for
+the look-alike override), `replaces_a_face` (true when templates are in use today), `may_decide` (false for the
+person's own registration). No templates, no photographs.
+
+### `face_registration_decide` (POST)
+
+Takes `employee`, `decision` (`Confirm` or `Reject`) and `reason` (needed for `Reject`; at most 500 characters).
+Who: the project manager of the worker's site or an HR manager, never the person who registered the face again nor
+the worker. `Confirm` puts the new templates in use; `Reject` deletes them (a look-alike with no earlier face keeps
+no record, and its consent is ended). Answers `employee`, `decision`, `record_removed`. The person who registered
+it is told.
+
+### `face_agreement` (GET)
+
+Takes nothing; any signed-in person, whether face attendance is on or not. Answers the agreement the registration
+screen shows: `version` (the site configuration's `custom_hr_face.agreement.version`, else the draft version of
+`docs/sop/face-attendance-agreement.md`), `default_language` (`English`, which governs), `languages[]` and `texts`
+(language to text, from `custom_hr_face.agreement.texts`; empty until the deployment sets them). The app sends
+the `version` and the language shown back in `face_enrol`'s `consent`.
 
 ### `face_withdraw` (POST)
 

@@ -205,7 +205,57 @@ def may_correct(entry_type, captured_by, user, state, reason):
     corrected. Anything else is refused."""
     if entry_type != 'Self' or captured_by != user:
         raise RuleError('This is not your check-in.', 'not_yours')
+    if state == 'Rejected':
+        raise RuleError('This check-in was rejected. A rejection is final.', 'rejected_final')
     if state != 'Returned':
         raise RuleError('Only a returned check-in can be corrected.', 'not_returned')
     if not str(reason or '').strip():
         raise RuleError('Say what you corrected.', 'reason_needed')
+
+
+# The project manager's decision (owner, 30 November 2026, on the developer's request): a rejection is final and
+# carries a reason; sending back to correct (Return) is a site setting, off by default.
+REVIEW_DECISIONS = ('Approve', 'Reject', 'Return')
+
+
+def review_decision(decision, return_allowed):
+    """The approver's decision as given, or a refusal: Approve or Reject always; Return only where the site allows it."""
+    if decision not in REVIEW_DECISIONS:
+        raise RuleError('Choose Approve or Reject.', 'decision_unknown')
+    if decision == 'Return' and not return_allowed:
+        raise RuleError('This site does not send attendance back to correct. Approve or Reject it.', 'return_off')
+    return decision
+
+
+def verification_needed(site_setting, engineer_capture, assigned_engineer):
+    """Whether a sent entry stops for the engineer's check (Pending Verification) first. Only where the site switches
+    the check on (owner, 30 November 2026: off by default) and an engineer is assigned. An engineer's own capture is
+    marked verified by that capture, as before, at every site."""
+    if engineer_capture:
+        return True
+    return bool(site_setting and assigned_engineer)
+
+
+FACE_CHOICES = ('matched', 'picked', 'by_hand')
+
+
+def face_choice(chosen_by, score):
+    """How the worker of a team capture was chosen (`matched` by the server, `picked` from the workers face_identify
+    offered, or `by_hand`) and the face score, as (chosen_by, score); (None, None) from an app that sends neither."""
+    if chosen_by in (None, ''):
+        if score not in (None, ''):
+            raise RuleError('Say how the worker was chosen when sending a face score.', 'face_choice_invalid')
+        return None, None
+    if chosen_by not in FACE_CHOICES:
+        raise RuleError('How the worker was chosen must be matched, picked or by_hand.', 'face_choice_invalid')
+    if score in (None, ''):
+        return chosen_by, None
+    if isinstance(score, bool):
+        raise RuleError('The face score is invalid.', 'face_score_invalid')
+    try:
+        value = float(score)
+    except (TypeError, ValueError):
+        raise RuleError('The face score is invalid.', 'face_score_invalid')
+    if not math.isfinite(value) or not -1.0 <= value <= 1.0:
+        raise RuleError('The face score is invalid.', 'face_score_invalid')
+    return chosen_by, round(value, 4)

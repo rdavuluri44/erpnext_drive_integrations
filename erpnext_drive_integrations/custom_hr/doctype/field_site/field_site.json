@@ -17,6 +17,8 @@
     "approval_required",
     "self_photo_optional",
     "face_live_step_required",
+    "return_for_correction",
+    "engineer_verification",
     "members",
     "assets"
   ],
@@ -103,6 +105,20 @@
       "fieldtype": "Check",
       "default": "0",
       "description": "Face identification, face captures and enrolment at this site need the phone app's live-person step (a random blink or head turn). Off: older apps keep working."
+    },
+    {
+      "fieldname": "return_for_correction",
+      "label": "Approvers may send attendance back to correct (Return)",
+      "fieldtype": "Check",
+      "default": "0",
+      "description": "Off: the project manager approves or rejects; a rejection is final."
+    },
+    {
+      "fieldname": "engineer_verification",
+      "label": "Engineer checks attendance before the project manager (Pending Verification)",
+      "fieldtype": "Check",
+      "default": "0",
+      "description": "Off: a sent entry goes straight to the project manager for approval."
     },
     {
       "fieldname": "members",

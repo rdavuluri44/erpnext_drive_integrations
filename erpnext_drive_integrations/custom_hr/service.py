@@ -224,8 +224,9 @@ def capture(data,actor=None,evidence=None):
             if doc.last_capture_digest!=digest:frappe.throw('A retry cannot change the capture. Refresh and try again.')
             return {'name':doc.name,'state':doc.state,'revision':doc.revision}
         effective['machine_required']=bool(doc.machine_required)
-        if doc.state in ('Pending Verification','Submitted','Verified','Approved'):
+        if doc.state in ('Pending Verification','Submitted','Verified','Approved','Rejected'):
             if doc.request_id==request_id:return {'name':doc.name,'state':doc.state}
+            if doc.state=='Rejected':stop('Attendance for this worker and shift was rejected. A rejection is final.','rejected_final')
             frappe.throw('Attendance has already been submitted for this worker and shift.')
         if doc.captured_by != doc.responsible_supervisor and (
                 not can_capture_subteam or supervisor != doc.responsible_supervisor):
@@ -241,11 +242,14 @@ def capture(data,actor=None,evidence=None):
         doc=frappe.get_doc(dict(doctype='Field Attendance Entry',attendance_key=key(employee,day,details['name']),request_id=request_id,
             employee=employee,employee_name=worker.employee_name,site=site.name,project=site.project,company=worker.company,attendance_date=day,
             shift=details['name'],captured_by=user,responsible_supervisor=supervisor,captured_at=now_datetime(),revision=1,state='Draft',
-            verification_required=bool(can_capture_subteam or verifier_for(site.name, supervisor))))
+            verification_required=domain.verification_needed(site.get('engineer_verification'),can_capture_subteam,
+                                                             verifier_for(site.name, supervisor))))
     status=data.get('attendance_status') or 'Present';mode=data.get('work_mode') or 'Not applicable';asset=data.get('asset') or None
     fail_rule(domain.validate_work_mode,effective['machine_required'],status,mode,asset,{r.asset for r in site.assets})
     remarks=str(data.get('remarks') or '').strip()
     if len(remarks)>2000:frappe.throw('Keep remarks under 2,000 characters.')
+    # How the worker was chosen and the face score (optional; older apps send neither). The face queue sets its own.
+    chosen_by,score=fail_rule(domain.face_choice,data.get('chosen_by'),data.get('score'))
     if status=='Absent' and not remarks:frappe.throw('Add a reason when marking a worker absent.')
     photo=evidence['photo'] if evidence else decode_photo(data['photo']) if data.get('photo') else None
     if status=='Present' and not (photo or doc.photo):frappe.throw('Capture the worker’s photograph.')
@@ -259,6 +263,9 @@ def capture(data,actor=None,evidence=None):
         doc.latitude=lat;doc.longitude=lon;doc.accuracy_m=accuracy;doc.gps_captured_at=gps_time;doc.captured_at=captured_at
         mark_offline(doc,data)
     doc.attendance_status=status;doc.work_mode=mode;doc.asset=asset;doc.remarks=remarks
+    doc.face_chosen_by=chosen_by;doc.face_score=score
+    # A second face registration of this worker that nobody has confirmed yet: the entry goes to the project manager, marked.
+    doc.face_registration_unconfirmed=cint(face_registration_unconfirmed(employee))
     doc.machine_required=cint(effective['machine_required']);doc.state='Draft';doc.review_remarks=''
     doc.verified_by = doc.verified_at = doc.verification_method = None
     doc.last_capture_id=capture_id;doc.last_capture_digest=digest
@@ -269,6 +276,11 @@ def capture(data,actor=None,evidence=None):
         attachment=save_file(f'field-{doc.name}-{doc.revision}.jpg',photo,'Field Attendance Entry',doc.name,is_private=1)
         doc.photo=attachment.file_url;save(doc)
     return {'name':doc.name,'state':doc.state,'revision':doc.revision}
+
+
+def face_registration_unconfirmed(employee):
+    """True while a second face registration of this employee waits for the project manager or HR (face_service)."""
+    return bool(frappe.db.get_value('Field Face Enrolment',{'employee':employee,'awaiting_confirmation':1},'name'))
 
 
 def lock_entry_for_submission(name):
@@ -304,7 +316,11 @@ def submit_entry(name, actor=None):
     elif doc.attendance_status == 'Absent':
         doc.check_in_time = doc.auto_checkout_at = doc.check_out_time = doc.checkout_method = None
     verifier = verifier_for(doc.site, doc.responsible_supervisor)
-    doc.verification_required = bool(doc.verification_required or verifier or engineer_capture)
+    # The engineer's check is a site setting, off by default (owner, 30 November 2026): off, a sent entry goes
+    # straight to the project manager's approval.
+    check_on = frappe.db.get_value('Field Site', doc.site, 'engineer_verification')
+    doc.verification_required = domain.verification_needed(check_on, engineer_capture,
+                                                           bool(doc.verification_required or verifier))
     doc.submitted_at = now_datetime()
     doc.verified_by = doc.verified_at = doc.verification_method = None
     if engineer_capture:
@@ -393,6 +409,8 @@ def review_remarks(remarks, decision):
         frappe.throw('Keep review remarks under 2,000 characters.')
     if decision == 'Return' and not remarks:
         frappe.throw('Explain what needs correcting.')
+    if decision == 'Reject' and not remarks:
+        stop('Say why this attendance is rejected.', 'reason_needed')
     return remarks
 
 
@@ -521,7 +539,7 @@ def self_checkout(data):
 
 
 def review_many(names,decision,remarks=''):
-    """Approve or return several entries; each is reviewed on its own (all rules apply), one failure does not stop
+    """Approve, reject or (where the site allows it) return several entries; each is reviewed on its own (all rules apply), one failure does not stop
     the rest, and the result says per entry what happened. An entry is given by its name, or as `{name, revision}`
     with the revision the person saw: then an entry that changed since is not decided (P103)."""
     require_user()
@@ -563,6 +581,8 @@ def approve_without_review(doc, own_site_approver=False):
     Offline entries still go to the site's approvers, and so does a clash with HR attendance created elsewhere
     (domain.skips_approval). Returns True when approved here."""
     site_needs_approval=bool(frappe.db.get_value('Field Site',doc.site,'approval_required'))
+    if doc.get('face_registration_unconfirmed'):
+        return False  # an unconfirmed second face registration: the project manager decides
     if not domain.skips_approval(bool(doc.captured_offline),site_needs_approval,bool(existing_attendance(doc)),own_site_approver,
                                  bool(doc.get('location_missing'))):
         return False
@@ -573,6 +593,11 @@ def approve_without_review(doc, own_site_approver=False):
     return True
 
 
+def return_allowed(site):
+    """Field Site `return_for_correction`: may the approver send an entry back to correct (off by default)."""
+    return bool(frappe.db.get_value('Field Site',site,'return_for_correction'))
+
+
 def review_entry(name,decision,remarks='',revision=None):
     user = require_user()
     doc = lock_entry_for_submission(name)
@@ -581,15 +606,17 @@ def review_entry(name,decision,remarks='',revision=None):
         frappe.throw('A different approver must review this verified record.', frappe.PermissionError)
     check_revision(doc, revision)
     if doc.state=='Approved' and decision=='Approve':return {'name':doc.name,'state':'Approved','attendance':doc.attendance,'revision':doc.revision}
+    if doc.state=='Rejected' and decision=='Reject':return {'name':doc.name,'state':'Rejected','attendance':None,'revision':doc.revision}
     if not ready_for_approval(doc):
         frappe.throw('This record is not ready for final approval.')
-    if decision not in ('Approve','Return'):frappe.throw('Choose Approve or Return.')
+    # Approve or Reject (final, with a reason); Return only where the site allows it (owner, 30 November 2026).
+    fail_rule(domain.review_decision,decision,return_allowed(doc.site))
     remarks = review_remarks(remarks, decision)
     if decision=='Approve':
         lock_employee(doc.employee)
         if existing_attendance(doc):frappe.throw('HR attendance already exists for this worker and shift. Ask HR to resolve the conflict; nothing was overwritten.')
         hr_attendance(doc)
-    else:doc.state='Returned'
+    else:doc.state='Rejected' if decision=='Reject' else 'Returned'
     doc.review_remarks=remarks;doc.reviewed_by=user;doc.reviewed_at=now_datetime();doc.revision+=1;save(doc)
-    notify(doc.captured_by,f'Attendance {doc.state.lower()}',doc)
+    notify(doc.captured_by,'Attendance rejected: the day is not counted' if doc.state=='Rejected' else f'Attendance {doc.state.lower()}',doc)
     return {'name':doc.name,'state':doc.state,'attendance':doc.attendance,'revision':doc.revision}

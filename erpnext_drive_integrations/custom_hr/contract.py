@@ -25,7 +25,7 @@ MODULES = ('custom_hr/api.py', 'drive_store/api.py')
 RECORDS = ('custom_hr/doctype/field_attendance_entry/field_attendance_entry.json',
            'custom_hr/doctype/field_face_capture/field_face_capture.json',
            'drive_store/doctype/drive_photo/drive_photo.json')
-FINGERPRINT = 'f59b8a06c32f'  # renewed with P125 (limits 120 and 40 an hour, the owner's "30"; additive: optional live_step and override_reason, a rate limit, a read-only live_step_passed on Field Face Capture; older apps keep working while a site leaves face_live_step_required off)
+FINGERPRINT = 'f995b4c4351c'  # renewed with P122 (owner, 30 November 2026: Reject beside Return, Return and the engineer's check as site settings off by default, sites[] shift_now and face_on, optional chosen_by and score on save_capture, the second-registration confirmation, face_agreement; additive: new arguments are optional, and an older app's Return gets a clear refusal where a site leaves return_for_correction off)
 VERSION = re.compile(r'\d{1,4}\.\d{1,4}\.\d{1,4}')
 NO_MINIMUM = '0.0.0'
 

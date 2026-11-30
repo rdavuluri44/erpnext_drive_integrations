@@ -1,6 +1,6 @@
 # Approve field attendance
 
-**Status:** in use · **Owner of this SOP:** HR · **Last reviewed:** 26 November 2026
+**Status:** in use · **Owner of this SOP:** HR · **Last reviewed:** 30 November 2026
 
 ## Purpose
 
@@ -10,8 +10,9 @@ worker at the site. Approving without looking turns every other check into paper
 
 ## Who
 
-- **Project manager** (approver of the site): approves or returns.
-- **Supervisor or engineer:** corrects returned entries.
+- **Project manager** (approver of the site): approves or rejects; returns only where the site allows it.
+- **Supervisor or engineer:** corrects returned entries (only at sites that send entries back).
+- **Admin:** sets the two site settings below, as the owner decides for each site.
 - **HR:** follows up on patterns (repeated returns, offline captures).
 
 Nobody approves their own attendance or their own submission; the system refuses it, and another approver of the
@@ -33,8 +34,17 @@ reports. Entries from earlier shifts stay in the list until decided.
      and compare the time with what you know of the day;
    - an entry recorded by an engineer shows **Verified by** and the method.
 3. If it is right, **Approve**. This creates the HR attendance.
-4. If anything is wrong or unclear, write the reason in **Review remarks** and choose **Return for correction**.
-   The supervisor is told and corrects it. Do not approve "to fix later".
+4. If it is wrong, write the reason in **Review remarks** and choose **Reject**. **A rejection is final** (owner,
+   30 November 2026): no HR attendance is made, the entry cannot be recorded or corrected again, and the person who
+   recorded it is told that the day is not counted. Reject only when you are sure; when you are unsure, ask the
+   supervisor first and decide afterwards. Do not approve "to fix later".
+   - **Return for correction** appears only at a site where the admin ticked **"Approvers may send attendance back
+     to correct"** (off by default). There, for something the supervisor can put right, write what to correct and
+     choose Return; the supervisor is told and corrects it.
+   - An entry marked **"Second face registration not yet confirmed"** was recorded while a new face registration of
+     the worker waited for confirmation: check the photograph against the worker with extra care.
+   - **Worker chosen by** shows how the supervisor chose the worker: matched by the face check, picked from the
+     workers it offered, or by hand; with the face score. Look more carefully at "by hand" and low scores.
 5. Use **Approve selected** only for entries whose evidence you have opened. Bulk approval is for speed, not for
    skipping the look.
 6. **Self check-ins** by staff with the app appear in the same list; check them the same way.
@@ -55,15 +65,19 @@ reports. Entries from earlier shifts stay in the list until decided.
 ## Checks
 
 - No entry of the day is left waiting without a reason.
-- Every returned entry has a reason the supervisor can act on.
+- Every rejected entry has a reason; every returned entry has a reason the supervisor can act on.
+- Engineer's check: only at a site where the admin ticked **"Engineer checks attendance before the project
+  manager"** (off by default) does a sent entry wait for the engineer (Pending Verification) first.
 
 ## Record
 
-The system records who approved or returned each entry, when, and the remarks, and links the HR attendance to its
+The system records who approved, rejected or returned each entry, when, and the remarks, and links the HR attendance to its
 evidence. Nothing else needs to be written down.
 
 ## When it goes wrong
 
+- **An entry was rejected by mistake:** it cannot be reopened in the app. Tell HR; how a mistaken rejection is
+  put right is not agreed yet (inventory C6, P24).
 - **An approved entry turns out to be wrong:** do not delete or edit the HR attendance directly. Tell HR; the
   correction and cancellation rules are not agreed yet (inventory C6, P24).
 - **You are the only approver and the entry is your own submission:** another approver must be added to the site

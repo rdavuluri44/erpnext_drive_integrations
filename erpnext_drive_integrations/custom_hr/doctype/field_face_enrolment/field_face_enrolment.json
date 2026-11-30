@@ -15,7 +15,16 @@
     "consent",
     "enrolled_by",
     "enrolled_at",
-    "templates"
+    "templates",
+    "awaiting_confirmation",
+    "pending_model_id",
+    "pending_angle_count",
+    "pending_enrolled_by",
+    "pending_enrolled_at",
+    "confirmed_by",
+    "confirmed_at",
+    "confirmation_remarks",
+    "pending_templates"
   ],
   "fields": [
     {
@@ -77,6 +86,67 @@
     {
       "fieldname": "templates",
       "label": "Encrypted templates",
+      "fieldtype": "Long Text",
+      "permlevel": 1,
+      "hidden": 1,
+      "read_only": 1,
+      "print_hide": 1,
+      "report_hide": 1
+    },
+    {
+      "fieldname": "awaiting_confirmation",
+      "label": "Second registration awaiting confirmation",
+      "fieldtype": "Check",
+      "default": "0",
+      "read_only": 1
+    },
+    {
+      "fieldname": "pending_model_id",
+      "label": "Face model of the second registration",
+      "fieldtype": "Data",
+      "read_only": 1
+    },
+    {
+      "fieldname": "pending_angle_count",
+      "label": "Angles of the second registration",
+      "fieldtype": "Int",
+      "read_only": 1
+    },
+    {
+      "fieldname": "pending_enrolled_by",
+      "label": "Second registration by",
+      "fieldtype": "Link",
+      "options": "User",
+      "read_only": 1
+    },
+    {
+      "fieldname": "pending_enrolled_at",
+      "label": "Second registration at",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "confirmed_by",
+      "label": "Last second registration decided by",
+      "fieldtype": "Link",
+      "options": "User",
+      "read_only": 1
+    },
+    {
+      "fieldname": "confirmed_at",
+      "label": "Decided at",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "confirmation_remarks",
+      "label": "Reason given",
+      "fieldtype": "Small Text",
+      "read_only": 1
+    },
+    {
+      "fieldname": "pending_templates",
+      "label": "Encrypted templates awaiting confirmation",
       "fieldtype": "Long Text",
       "permlevel": 1,
       "hidden": 1,

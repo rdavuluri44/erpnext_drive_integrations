@@ -196,6 +196,7 @@
         "tests/test_request_ids.py",
         "tests/test_mobile_contract.py",
         "tests/test_own_check_in.py",
+        "tests/test_app_screens.py",
         "deployment/face-models.json",
         "tools/fetch_face_models.py",
         "tools/make_face_test_crowd.py",
@@ -217,6 +218,7 @@
         "tests/test_request_ids.py",
         "tests/test_mobile_contract.py",
         "tests/test_own_check_in.py",
+        "tests/test_app_screens.py",
         "tests/test_custom_hr_face_engine.py"
       ],
       "upstream": [

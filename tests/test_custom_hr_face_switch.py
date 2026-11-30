@@ -62,7 +62,8 @@ def calls_require_enabled(statement):
 
 GATED = [('face_service', 'enrol'), ('face_service', 'identify'), ('face_service', 'sites_for_faces'),
          ('face_service', 'people'), ('face_queue', 'add'), ('face_queue', 'pending'), ('face_queue', 'mine'),
-         ('face_queue', '_decide')]
+         ('face_queue', '_decide'), ('face_service', 'registrations_to_confirm'),
+         ('face_service', 'confirm_registration')]
 ALWAYS = [('face_service', 'withdraw'), ('face_service', 'delete_templates'), ('face_service', 'end_consent'),
           ('face_service', 'on_employee_update'), ('face_service', 'on_employee_trash'), ('face_queue', 'purge_rejected'),
           ('face_queue', '_drop_photo')]
@@ -117,10 +118,13 @@ class WhereItApplies(unittest.TestCase):
         targets = {'face_enrol': 'enrol', 'face_identify': 'identify', 'face_sites': 'sites_for_faces',
                    'face_people': 'people', 'face_capture': 'add',
                    'face_queue_pending': 'pending', 'face_queue_mine': 'mine', 'face_queue_resolve': 'resolve',
-                   'face_queue_reject': 'reject'}
+                   'face_queue_reject': 'reject', 'face_registrations_pending': 'registrations_to_confirm',
+                   'face_registration_decide': 'confirm_registration'}
         tree = ast.parse(SOURCES['api'])
         endpoints = {n.name for n in tree.body if isinstance(n, ast.FunctionDef) and n.name.startswith('face_')}
-        self.assertEqual(endpoints, set(targets) | {'face_withdraw'}, 'a new face endpoint needs a decision here')
+        # The agreement's text is no face and names nobody: it is read whether face attendance is on or not.
+        self.assertEqual(endpoints, set(targets) | {'face_withdraw', 'face_agreement'},
+                         'a new face endpoint needs a decision here')
         for endpoint, target in targets.items():
             node, _ = body('api', endpoint)
             self.assertIn(f'.{target}(', ast.get_source_segment(SOURCES['api'], node), endpoint)

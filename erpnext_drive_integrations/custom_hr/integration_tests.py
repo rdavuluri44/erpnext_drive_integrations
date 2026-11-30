@@ -41,6 +41,7 @@ def run():
         night=frappe.get_doc(dict(doctype='Shift Type',name=token+' Night',start_time='20:00:00',end_time='08:00:00',enable_auto_attendance=0)).insert(ignore_permissions=True)
         project=frappe.get_doc(dict(doctype='Project',project_name=token,company=company,status='Open')).insert(ignore_permissions=True)
         site=frappe.get_doc(dict(doctype='Field Site',site_name=token,company=company,project=project.name,day_shift=day.name,night_shift=night.name,enabled=1,maximum_accuracy_m=200,
+            return_for_correction=1,  # these runs send entries back to correct; the setting is off by default
             members=[{'user':u,'team_role':r,'enabled':1} for u,r in [(a,'Supervisor'),(b,'Supervisor'),(c,'Supervisor'),(boss,'Approver'),(a,'Approver')]])).insert(ignore_permissions=True)
         w=worker('one');w2=worker('two');w3=worker('three')
         details=service.shift_details(site,day.name)
@@ -69,6 +70,9 @@ def run():
         denied('other site cannot approve',lambda:service.review_entry(doc.name,'Approve'))
         check('other site cannot read evidence',not entry_access(frappe.get_doc('Field Attendance Entry',doc.name),outsider))
         frappe.set_user(boss)
+        frappe.db.set_value('Field Site',site.name,'return_for_correction',0)
+        denied('Return is refused where the site does not allow it',lambda:service.review_entry(doc.name,'Return','Check remarks'))
+        frappe.db.set_value('Field Site',site.name,'return_for_correction',1)
         denied('a decision on an older revision is refused',lambda:service.review_entry(doc.name,'Return','Check remarks',revision=0))
         check('the refused decision changed nothing',frappe.db.get_value('Field Attendance Entry',doc.name,'state')!='Returned')
         returned=service.review_entry(doc.name,'Return','Check remarks',revision=frappe.db.get_value('Field Attendance Entry',doc.name,'revision'))
@@ -80,6 +84,14 @@ def run():
         rid='rq'+uuid.uuid4().hex
         approved=api.review(doc.name,'Approve',request_id=rid)
         check('the answer carries the request ID',approved['request_id']==rid and not approved.get('repeated'))
+        # A rejection is final (owner, 30 November 2026): a reason, no HR attendance, and no new capture over it.
+        wr=worker('rejected');frappe.set_user(a);rp=payload(wr.name);rejected=service.capture(rp);service.submit_entry(rejected['name'])
+        frappe.set_user(boss)
+        denied('a rejection needs a reason',lambda:service.review_entry(rejected['name'],'Reject',''))
+        check('approver rejects',service.review_entry(rejected['name'],'Reject','Not on site')['state']=='Rejected')
+        check('a rejected entry makes no HR attendance',not frappe.db.exists('Attendance',{'custom_field_entry':rejected['name']}))
+        frappe.set_user(a)
+        denied('a rejected entry cannot be captured again',lambda:service.capture(dict(payload(wr.name),name=rejected['name'],revision=frappe.db.get_value('Field Attendance Entry',rejected['name'],'revision'))))
         again=api.review(doc.name,'Approve',request_id=rid)
         check('the same request ID answers the first answer',again.get('repeated') and again['attendance']==approved['attendance'])
         check('what happened to my request',api.request_status(rid)['found'][0]['state_now']=='Approved')
@@ -218,6 +230,7 @@ def run():
         peer = user('peer-engineer', ['Field Attendance Verifier'])
         site.reload()
         site.approval_required = 1
+        site.engineer_verification = 1  # the engineer's check is a site setting, off by default
         site.append('members', dict(user=engineer, team_role='Verifier', enabled=1))
         site.append('members', dict(user=engineer, team_role='Approver', enabled=1))
         site.append('members', dict(user=peer, team_role='Verifier', enabled=1))

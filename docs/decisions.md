@@ -6,6 +6,40 @@ discussion that led to a decision is not repeated here.
 
 ## 2026-11-30
 
+### What the app's attendance and face screens need from the server (P122)
+
+- **Owner (30 November 2026, "yes" to the developer's request on #193):**
+  - **A rejection is final.** `review` and `review_many` take `Reject` beside `Return`, a reason on every reject; a
+    rejected entry (state `Rejected`) makes no HR attendance, cannot be captured or corrected again (own check-ins
+    too: `self_correct` refuses it with `rejected_final`; a `Returned` one can still be corrected), and the person
+    who recorded it is told "the day is not counted" (the existing Notification Log path).
+  - **Send back to correct is a site setting, off by default:** Field Site `return_for_correction`. **This changes
+    behaviour:** after the migrate, `Return` is refused (`return_off`) at every site until the admin ticks it.
+  - **The engineer's check is a site setting, off by default:** Field Site `engineer_verification`. **This changes
+    behaviour:** after the migrate, a sent entry goes straight to the project manager at every site until the
+    admin ticks it; an engineer's own capture is still marked Verified, and entries already in Pending Verification
+    stay there.
+  - `bootstrap`'s `sites[]` carry `shift_now` and `face_on` (from the site config's face switch).
+  - `save_capture` takes optional `chosen_by` (`matched`, `picked`, `by_hand`) and `score`, kept read-only on the
+    entry (`face_chosen_by`, `face_score`) and shown in `entry` and `approvals`; the face queue fills them itself.
+  - **A second face registration** (the face is already enrolled with the current model, or the look-alike
+    override) is kept apart and not used for matching until the site's project manager or an HR manager, not the
+    person who registered it, confirms it; meanwhile the worker's team entries are marked
+    `face_registration_unconfirmed` and never approve themselves. Enrolling again after a model change is not a
+    second registration (its old templates cannot be matched anyway).
+  - **The agreement** from the server: `face_agreement` answers the version and the text per language from site
+    config `custom_hr_face.agreement` (the text names the company, so it stays in the deployment profile); without
+    it, the draft's version and no text.
+- **Why:** the project manager's authority is final and every rule is read from the server, so a change of mind is a
+  setting, not an app change. Older apps keep working: every new argument is optional; an older app that offers
+  Return gets a clear refusal where the site does not allow it.
+- **Where:** `custom_hr/domain.py` (`review_decision`, `verification_needed`, `face_choice`, `may_correct`),
+  `face.py` (`agreement`, `second_registration`, `validate_confirmation`), `service.py`, `face_service.py`,
+  `face_queue.py`, `api.py`, the Field Site, Field Attendance Entry and Field Face Enrolment definitions (a migrate
+  adds the fields), `public/custom_hr/field.js` (Reject; Return only where allowed), `contract.py` (fingerprint
+  renewed), `docs/sop/attendance-approval.md`, `docs/sop/field-face-enrolment-and-consent.md`, the module README and
+  API.md, `tests/test_app_screens.py`, `custom_hr/integration_tests.py`.
+
 ### A live-person step, rate limits and a look-alike override for face attendance (P125)
 
 - **Owner (30 November 2026, "go"):**

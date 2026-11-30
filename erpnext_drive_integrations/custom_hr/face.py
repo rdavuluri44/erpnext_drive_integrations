@@ -229,3 +229,48 @@ def validate_override_reason(reason):
     if not 10 <= len(text) <= 300:
         raise RuleError('Give the reason for enrolling a look-alike in 10 to 300 characters.')
     return text
+
+
+# The agreement the app shows at registration (owner, 30 November 2026, on the developer's request): its current
+# version and its text per language come from the server, so a phone never shows an old one. The text is the
+# deployment's (site config `custom_hr_face` -> `agreement`), because it names the company; the version below is the
+# draft in docs/sop/face-attendance-agreement.md, used until the site config names one.
+AGREEMENT_VERSION = '2026-11-draft-2'
+AGREEMENT_LANGUAGE = 'English'  # the English text governs where a translation differs (owner, 27 November 2026)
+
+
+def agreement(conf=None):
+    """{version, default_language, languages, texts} from the site config's `agreement`
+    (`{"version": "...", "texts": {"English": "...", ...}}`); anything malformed is left out, never guessed."""
+    conf = conf if isinstance(conf, dict) else {}
+    version = str(conf.get('version') or '').strip()
+    if not version or len(version) > 40:
+        version = AGREEMENT_VERSION
+    texts = {}
+    for language, text in (conf.get('texts') if isinstance(conf.get('texts'), dict) else {}).items():
+        if isinstance(language, str) and isinstance(text, str) and 0 < len(language.strip()) <= 40 and text.strip():
+            texts[language.strip()] = text
+    return {'version': version, 'default_language': AGREEMENT_LANGUAGE, 'languages': sorted(texts), 'texts': texts}
+
+
+# A second registration of an existing person (owner, 30 November 2026): confirmed by the site's project manager or
+# an HR manager before its templates are used.
+def second_registration(existing_model, current_model, look_alike):
+    """True for an enrolment of an employee whose face is already enrolled with the current model, or one that goes
+    through the look-alike override. An enrolment with an older model (to enrol again) is not a second one."""
+    return bool(look_alike) or (existing_model is not None and str(existing_model) == str(current_model))
+
+
+CONFIRM_DECISIONS = ('Confirm', 'Reject')
+
+
+def validate_confirmation(decision, reason):
+    """(decision, reason): Confirm, or Reject with a reason (at most 500 characters)."""
+    if decision not in CONFIRM_DECISIONS:
+        raise RuleError('Choose Confirm or Reject.')
+    text = str(reason or '').strip()
+    if len(text) > 500:
+        raise RuleError('Keep the reason under 500 characters.')
+    if decision == 'Reject' and not text:
+        raise RuleError('Say why this registration is rejected.')
+    return decision, text

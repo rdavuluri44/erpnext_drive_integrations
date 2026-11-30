@@ -44,12 +44,38 @@
     "auto_checkout_at",
     "check_out_time",
     "checkout_method",
+    "face_chosen_by",
+    "face_score",
+    "face_registration_unconfirmed",
     "verification_required",
     "verified_by",
     "verified_at",
     "verification_method"
   ],
   "fields": [
+  {
+   "fieldname": "face_chosen_by",
+   "label": "Worker chosen by",
+   "fieldtype": "Select",
+   "options": "\nmatched\npicked\nby_hand",
+   "read_only": 1,
+   "description": "How the supervisor chose the worker: matched by the face check, picked from the workers it offered, or by hand."
+  },
+  {
+   "fieldname": "face_score",
+   "label": "Face score",
+   "fieldtype": "Float",
+   "precision": "4",
+   "read_only": 1
+  },
+  {
+   "fieldname": "face_registration_unconfirmed",
+   "label": "Second face registration not yet confirmed",
+   "fieldtype": "Check",
+   "default": "0",
+   "read_only": 1,
+   "description": "Recorded while a second face registration of this worker waited for the project manager or HR; always reviewed by the project manager."
+  },
   {
    "fieldname": "verification_required",
    "label": "Verification required",
@@ -161,7 +187,7 @@
       "fieldtype": "Select",
       "default": "Draft",
       "reqd": 1,
-      "options": "Draft\nSubmitted\nReturned\nApproved\nPending Verification\nVerified"
+      "options": "Draft\nSubmitted\nReturned\nApproved\nPending Verification\nVerified\nRejected"
     },
     {
       "fieldname": "work_mode",

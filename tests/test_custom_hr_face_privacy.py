@@ -48,7 +48,7 @@ class Base(unittest.TestCase):
     patched = ('require_enabled', 'require_user', 'require_face_taker', 'engine', 'rules', 'recognise', 'recordable',
                'config', 'is_hr', 'is_manager', 'roster_for', 'site_access', 'supervised_users',
                'live_step_required', 'worker_site', 'enrolled_templates', 'require_enroller', 'end_consent', 'save_doc',
-               'read', 'now_datetime')
+               'read', 'now_datetime', 'notify_confirmers')
 
     def setUp(self):
         self.saved = {n: getattr(face_service, n) for n in self.patched}
@@ -276,7 +276,8 @@ class LookAlike(Base):
         class Doc(dict):
             name = 'CONSENT-1'
         FRAPPE.get_doc = lambda values: (self.records.append(values), Doc(values))[1]
-        FRAPPE.new_doc = lambda doctype: Doc()
+        self.enrolment = Doc()
+        FRAPPE.new_doc = lambda doctype: self.enrolment
         face_service.require_enroller = lambda employee, user: None
         face_service.worker_site = lambda employee: 'site-1'
         face_service.end_consent = lambda *a: None
@@ -284,6 +285,8 @@ class LookAlike(Base):
         face_service.read = lambda model, photo: ([1.0, 0.0], 0.99)
         face_service.rules = lambda: face.settings({'minimum_angles': 1})
         face_service.enrolled_templates = lambda model_id, exclude=None: {'EMP-TWIN': [[1.0, 0.0]]}
+        self.told = []
+        face_service.notify_confirmers = lambda employee, user: self.told.append((employee, user))
 
     def tearDown(self):
         for n, v in self.saved_doc.items():
@@ -314,6 +317,24 @@ class LookAlike(Base):
                               consent['look_alike_override_at'], consent['look_alike_reason']),
                              ('EMP-TWIN', user, 'NOW', TWIN_REASON))
             self.assertEqual(consent['live_step_passed'], 1)
+
+    def test_a_twin_waits_for_confirmation_and_nothing_of_it_is_matched(self):
+        # Owner, 30 November 2026: a second registration is confirmed before it is used.
+        answer = self.enrol('hr', TWIN_REASON, PASSED)
+        self.assertTrue(answer['awaiting_confirmation'])
+        self.assertEqual((self.enrolment['awaiting_confirmation'], self.enrolment['templates'],
+                          self.enrolment['angle_count'], self.enrolment['pending_angle_count']), (1, '', 0, 1))
+        self.assertTrue(self.enrolment['pending_templates'])
+        self.assertEqual(self.told, [('EMP-NEW', 'hr')], 'the project managers are told')
+
+    def test_a_first_enrolment_is_used_at_once(self):
+        face_service.enrolled_templates = lambda model_id, exclude=None: {}
+        answer = self.enrol('sup')
+        self.assertFalse(answer['awaiting_confirmation'])
+        self.assertEqual(self.enrolment['awaiting_confirmation'], 0)
+        self.assertTrue(self.enrolment['templates'])
+        self.assertEqual(self.enrolment['pending_templates'], '')
+        self.assertEqual(self.told, [])
 
     def test_anyone_else_gets_the_nameless_refusal_even_with_a_reason(self):
         with self.assertRaises(Exception) as refused:
