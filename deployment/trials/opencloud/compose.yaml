@@ -27,6 +27,12 @@ services:
       STORAGE_USERS_DRIVER: decomposed
       STORAGE_SYSTEM_DRIVER: decomposed
       OC_METADATA_PREFIX: user.ocis.
+      # Our built-in user directory as oCIS wrote it: OpenCloud renamed the attributes (openCloudUUID,
+      # openCloudUserType, openCloudUserEnabled); these keep reading the ownCloud names.
+      OC_LDAP_USER_SCHEMA_ID: ownCloudUUID
+      OC_LDAP_GROUP_SCHEMA_ID: ownCloudUUID
+      OC_LDAP_USER_SCHEMA_USER_TYPE: ownCloudUserType
+      OC_LDAP_USER_ENABLED_ATTRIBUTE: ownCloudUserEnabled
       PROXY_TLS: "false"
       PROXY_HTTP_ADDR: 0.0.0.0:9200
       GATEWAY_GRPC_ADDR: 0.0.0.0:9142
