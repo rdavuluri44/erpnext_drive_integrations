@@ -3,9 +3,14 @@
 * Enrolment: HR, a Field Attendance Manager, an approver of the worker's site, or the worker's own supervisor or
   assigned engineer enrols a field worker from several angles after checking their identity document and recording
   their consent. Only encrypted templates are kept (site
-  encryption key); the photographs are not stored. Re-enrolment replaces the templates.
-* Identification: a supervisor (or assigned engineer) sends one photograph for a site and shift; it is compared only
-  with the workers that person may record on that shift. The result is a match, a short list of candidates, or none.
+  encryption key); the photographs are not stored. Re-enrolment replaces the templates. A photograph that looks like
+  a photo of a photo or a screen is refused, and so is a face already enrolled as another employee (one person, one
+  employee; owner and MD, 29 November 2026).
+* Identification: a supervisor (or assigned engineer) sends one photograph for a site; it is compared with the
+  workers deployed on that site's project (owner and MD, 29 November 2026: there is no shift muster to keep the group
+  smaller). Whether the person may record the worker it finds is still decided by the capture rules. The result is a
+  match, a short list of candidates, or none. On a test site, HR may also try it (`hr_may_capture`), and the synthetic
+  test crowd can join every search (`test_crowd`, see face_crowd.py).
 * Deletion: templates are deleted permanently (not kept in Deleted Documents) when consent is withdrawn, when the
   worker leaves, or when the employee record is deleted; the consent record stays as evidence, marked ended.
 """
@@ -15,8 +20,9 @@ import frappe
 from frappe.utils import now_datetime
 from frappe.utils.password import decrypt, encrypt
 
-from erpnext_drive_integrations.custom_hr import domain, face
-from erpnext_drive_integrations.custom_hr.access import is_manager, require_site, require_user, site_access, supervised_users
+from erpnext_drive_integrations.custom_hr import domain, face, face_crowd
+from erpnext_drive_integrations.custom_hr.access import (is_manager, require_site, require_user, site_access,
+                                                         site_ids, supervised_users)
 from erpnext_drive_integrations.custom_hr.face_engine import EngineMissing, load
 
 ENROLMENT = 'Field Face Enrolment'
@@ -92,12 +98,40 @@ def require_enroller(employee, user):
                      'can enrol or remove a face.', frappe.PermissionError)
 
 
-def embed(model, photo):
+def is_hr(user):
+    return bool(HR_ROLES & set(frappe.get_roles(user)))
+
+
+def require_face_taker(site, user):
+    """Who may photograph a worker for identification at this site: its supervisors and their engineers, as for any
+    team capture. On a test site that sets `hr_may_capture`, HR may try identification too (MD, 29 November 2026).
+    It records nothing; team captures (`face_queue.add`) stay with supervisors and engineers, because HR is not in
+    the capture rules and an approver could never record an HR capture."""
+    if site_access(site, 'Supervisor', user) or supervised_users(site, user):
+        return require_site(site)
+    if config().get('hr_may_capture') is True and is_hr(user) and frappe.db.get_value('Field Site', site, 'enabled'):
+        return frappe.get_doc('Field Site', site)
+    frappe.throw('You cannot record attendance at this site.', frappe.PermissionError)
+
+
+def examine(model, jpeg):
+    """(template, chance of a live face or None). Engines without a live-face check give None."""
+    if callable(getattr(model, 'examine', None)):
+        template, live = model.examine(jpeg)
+        return template, live
+    return model.embed(jpeg), None
+
+
+def read(model, photo):
     from erpnext_drive_integrations.custom_hr.service import decode_photo
     try:
-        return model.embed(decode_photo(photo))
+        return examine(model, decode_photo(photo))
     except ValueError:
         frappe.throw('No single clear face was found in a photograph. Capture it again in good light.')
+
+
+def embed(model, photo):
+    return read(model, photo)[0]
 
 
 def save_doc(doc):
@@ -122,6 +156,15 @@ def end_consent(employee, status, reason):
         save_doc(doc)
 
 
+def duplicate_message(user, other):
+    """Only HR and the manager learn whom: anyone else could otherwise test any photograph against the company."""
+    if is_manager(user) or is_hr(user):
+        name = frappe.db.get_value('Employee', other, 'employee_name') or other
+        return f'This face is already enrolled as {name} ({other}). One person can be enrolled as one employee only.'
+    return ('This face is already enrolled as another employee. One person can be enrolled as one employee only; '
+            'HR can look into it.')
+
+
 def enrol(employee, photos, consent):
     require_enabled()
     user = require_user()
@@ -133,7 +176,14 @@ def enrol(employee, photos, consent):
     if not isinstance(photos, list) or not photos or len(photos) > MAXIMUM_PHOTOS:
         frappe.throw(f'Send between 1 and {MAXIMUM_PHOTOS} photographs.')
     model, limits = engine(), rules()
-    templates = checked(face.validate_enrolment, [embed(model, p) for p in photos], limits)
+    readings = [read(model, p) for p in photos]
+    if any(live is not None and live < limits['live_floor'] for _, live in readings):
+        frappe.throw(face.PHOTO_OF_A_PHOTO)
+    templates = checked(face.validate_enrolment, [template for template, _ in readings], limits)
+    others = enrolled_templates(str(model.model_id), exclude=worker.name)
+    twin = face.same_face_elsewhere(templates, others, limits)
+    if twin:
+        frappe.throw(duplicate_message(user, twin[0]))
     end_consent(worker.name, 'Replaced', 'Enrolled again')
     record = save_doc(frappe.get_doc(dict(doctype=CONSENT, employee=worker.name, employee_name=worker.employee_name,
                                           status='Active', accepted_at=now_datetime(), recorded_by=user,
@@ -146,10 +196,19 @@ def enrol(employee, photos, consent):
     return {'employee': worker.name, 'angles': len(templates), 'consent': record.name}
 
 
-def roster_for(site, shift, user):
-    """Workers this person may record on this site and shift, as the team screen shows them."""
-    from erpnext_drive_integrations.custom_hr.api import team
-    return [row.employee for row in team(site, shift)['workers'] if row.get('can_capture')]
+def project_sites(site):
+    """Every site of this site's project (the site alone when it names no project)."""
+    project = frappe.db.get_value('Field Site', site, 'project')
+    return frappe.get_all('Field Site', filters={'project': project}, pluck='name') if project else [site]
+
+
+def roster_for(site):
+    """The active employees deployed on this site's project: assigned to any of its sites (owner and MD, 29 November
+    2026). Who may then be recorded is the capture rules' decision, not this list's."""
+    assigned = frappe.get_all('Field Worker Assignment', filters={'site': ['in', project_sites(site)]}, pluck='employee')
+    if not assigned:
+        return []
+    return frappe.get_all('Employee', filters={'name': ['in', sorted(set(assigned))], 'status': 'Active'}, pluck='name')
 
 
 def templates_of(employees, model_id):
@@ -162,22 +221,129 @@ def templates_of(employees, model_id):
     return roster, stale
 
 
-def identify(site, shift, photo):
+def enrolled_templates(model_id, exclude=None):
+    """Every enrolled employee's templates of this model, for the one-person-one-employee check."""
+    found = {}
+    for row in frappe.get_all(ENROLMENT, filters={'model_id': model_id}, fields=['employee', 'templates']):
+        if row.employee != exclude:
+            found[row.employee] = json.loads(decrypt(row.templates))
+    return found
+
+
+def recognise(site, photo_bytes, model, limits):
+    """One photograph against the project's deployed workers (and the test crowd when switched on).
+    Returns face.identify's result with the counts of the deployed workers behind it."""
+    employees = roster_for(site)
+    probe, live = examine(model, photo_bytes)
+    roster, stale = templates_of(employees, str(model.model_id)) if employees else ({}, [])
+    crowd = face_crowd.closest(probe, str(model.model_id), config())
+    result = face.identify(probe, roster, limits, live=live, crowd=crowd)
+    result['deployed'] = len(employees)
+    result['not_enrolled'] = len(set(employees) - set(roster) - set(stale))
+    result['needs_re_enrolment'] = len(stale)
+    return result
+
+
+OTHER_TEAM = 'This face looks like a worker you do not record; send it as a team capture and the approvers decide.'
+
+
+def trial_site():
+    """A test site running the face trial: the answers then also show the live-face score."""
+    return face_crowd.enabled(config()) or config().get('hr_may_capture') is True
+
+
+def recordable(site, user, employees, shift=None):
+    """Of these employees, those this person may record at this site, exactly as the team screen marks them
+    (`api.team`: a shift's own allocation before the standing assignment, the person's own team or the team they
+    verify). Without a shift, both of the site's shifts count."""
+    if not employees:
+        return set()
+    from erpnext_drive_integrations.custom_hr.api import team
+    shifts = [shift] if shift else [s for s in frappe.db.get_value('Field Site', site, ['day_shift', 'night_shift']) if s]
+    wanted, found = set(employees), set()
+    for name in shifts:
+        found |= {row.employee for row in team(site, name)['workers'] if row.get('can_capture') and row.employee in wanted}
+    return found
+
+
+def identify(site, photo, shift=None):
     require_enabled()
     user = require_user()
-    require_site(site)
-    if not (site_access(site, 'Supervisor', user) or supervised_users(site, user)):
-        frappe.throw('You cannot record attendance at this site.', frappe.PermissionError)
-    employees = roster_for(site, shift, user)
+    require_face_taker(site, user)
     model, limits = engine(), rules()
-    probe = embed(model, photo)
-    roster, stale = templates_of(employees, str(model.model_id)) if employees else ({}, [])
-    result = checked(face.identify, probe, roster, limits)
+    from erpnext_drive_integrations.custom_hr.service import decode_photo
+    try:
+        result = checked(recognise, site, decode_photo(photo), model, limits)
+    except ValueError:
+        frappe.throw('No single clear face was found in a photograph. Capture it again in good light.')
+    except (frappe.ValidationError, frappe.PermissionError):
+        raise
+    except Exception:  # the engine itself failed (a model file, OpenCV): a clear answer, not a server error
+        frappe.log_error(title='Face identification failed')
+        frappe.throw('The face engine could not read this photograph. Try again; if it repeats, tell HR.')
+    if not (is_hr(user) and config().get('hr_may_capture') is True):
+        # The search covers the project, but nobody learns about workers they do not record.
+        mine = recordable(site, user, [e for e, _ in result['candidates']], shift)
+        if result['employee'] and result['employee'] not in mine:
+            # A clear match with another team's worker: offer nobody, or the caller might pick their own look-alike.
+            result.update(decision='uncertain', employee=None, note=OTHER_TEAM, candidates=[])
+        result['candidates'] = [(e, s) for e, s in result['candidates'] if e in mine]
+        if not result['candidates'] and result['decision'] == 'uncertain' and 'note' not in result:
+            result['decision'] = 'none'
+    if not trial_site():
+        result.pop('live', None)  # a score to aim at would help someone tune a photo of a screen
     names = dict(frappe.get_all('Employee', filters={'name': ['in', [e for e, _ in result['candidates']] or ['']]},
                                 fields=['name', 'employee_name'], as_list=True))
-    return {'decision': result['decision'], 'employee': result['employee'],
-            'candidates': [{'employee': e, 'employee_name': names.get(e, e), 'score': s} for e, s in result['candidates']],
-            'not_enrolled': len(set(employees) - set(roster) - set(stale)), 'needs_re_enrolment': len(stale)}
+    answer = {'decision': result['decision'], 'employee': result['employee'],
+              'candidates': [{'employee': e, 'employee_name': names.get(e, e), 'score': s} for e, s in result['candidates']],
+              'deployed': result['deployed'], 'not_enrolled': result['not_enrolled'],
+              'needs_re_enrolment': result['needs_re_enrolment']}
+    for key in ('live', 'note', 'crowd'):
+        if key in result:
+            answer[key] = result[key]
+    return answer
+
+
+def sites_for_faces():
+    """The sites this person may use for face enrolment or attendance by face: HR and the Field Attendance Manager
+    see every enabled site (they may enrol anyone); everyone else their own sites."""
+    require_enabled()
+    user = require_user()
+    names = (frappe.get_all('Field Site', filters={'enabled': 1}, pluck='name')
+             if is_manager(user) or is_hr(user) else site_ids(user))
+    rows = frappe.get_all('Field Site', filters={'name': ['in', names or ['']]}, fields=['name', 'site_name', 'project'],
+                          order_by='site_name asc')
+    return {'sites': rows, 'test_crowd': face_crowd.CREDIT if face_crowd.enabled(config()) else None,
+            'hr_may_capture': config().get('hr_may_capture') is True, 'match': rules()['match']}
+
+
+def people(site):
+    """The workers deployed on this site's project and where each one's face stands: enrolled, to enrol again (the
+    face model changed) or not enrolled; `may_enrol` says whether this person may enrol them."""
+    require_enabled()
+    user = require_user()
+    manager = is_manager(user) or is_hr(user)
+    if not (manager or site_access(site, None, user) or supervised_users(site, user)):
+        frappe.throw('You do not have access to this site.', frappe.PermissionError)
+    employees = roster_for(site)
+    if not employees:
+        return {'workers': []}
+    model_id = str(engine().model_id)
+    state = {row.employee: ('enrolled' if row.model_id == model_id else 'enrol again')
+             for row in frappe.get_all(ENROLMENT, filters={'employee': ['in', employees]}, fields=['employee', 'model_id'])}
+    assignments = {row.employee: row for row in frappe.get_all(
+        'Field Worker Assignment', filters={'employee': ['in', employees]}, fields=['employee', 'site', 'supervisor'])}
+    workers = []
+    for row in frappe.get_all('Employee', filters={'name': ['in', employees]}, fields=['name', 'employee_name', 'designation'],
+                              order_by='employee_name asc'):
+        where = assignments.get(row.name)
+        allowed = manager or bool(where and may_enrol(user, where.site, where.supervisor))
+        if not allowed:
+            continue  # only HR and the manager see the whole project; others see whom they may enrol
+        workers.append({'employee': row.name, 'employee_name': row.employee_name, 'designation': row.designation,
+                        'site': where.site if where else None, 'face': state.get(row.name, 'not enrolled'),
+                        'may_enrol': True})
+    return {'workers': workers}
 
 
 def withdraw(employee, reason):

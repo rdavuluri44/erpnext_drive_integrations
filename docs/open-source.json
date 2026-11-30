@@ -678,17 +678,53 @@
       "not_watched": "already in the ERP image through an upstream app, pinned at 5.0.0.93 in deployment/python-constraints.txt (no advisories, OSV, 26 November 2026); Python packages are not in the daily watch yet (gap)"
     },
     {
-      "name": "OpenCV Zoo: SFace and YuNet",
+      "name": "YuNet (OpenCV Zoo)",
       "repo": "https://github.com/opencv/opencv_zoo",
-      "licence": "Apache-2.0 (SFace), MIT (YuNet)",
+      "licence": "MIT",
       "used_in": [
         "custom-hr (P95)"
       ],
       "status": "adopted",
-      "note": "model files pinned by commit and SHA-256 (deployment/face-models.json); SFace training data unverified, asked upstream (opencv/opencv_zoo#313)",
+      "note": "face detector, pinned by commit and SHA-256 (deployment/face-models.json); its SFace recogniser was used from 26 to 29 November 2026 and replaced by AuraFace (training data unverified, asked upstream in opencv/opencv_zoo#313)",
       "watch": [
         "opencv_zoo"
       ]
+    },
+    {
+      "name": "AuraFace v1",
+      "repo": "https://huggingface.co/fal/AuraFace-v1",
+      "licence": "Apache-2.0",
+      "used_in": [
+        "custom-hr (P95)"
+      ],
+      "status": "adopted",
+      "note": "face recogniser glintr100.onnx only, pinned by commit af6d057 and SHA-256 (deployment/face-models.json); trained on a commercial dataset it does not name; not a copy of InsightFace's non-commercial file of the same name (checksums differ); the repository's other files are InsightFace's and are not used",
+      "not_watched": "Hugging Face model repository without releases or a feed the daily watch reads; pinned by commit, a new version only through a pull request"
+    },
+    {
+      "name": "MiniFASNet ONNX weights (face-anti-spoofing)",
+      "repo": "https://github.com/yakhyo/face-anti-spoofing",
+      "licence": "Apache-2.0",
+      "used_in": [
+        "custom-hr (P95)"
+      ],
+      "status": "adopted",
+      "note": "live-face check: Silent-Face's MiniFASNet V2 and V1SE weights (Minivision, Apache-2.0) as ONNX, release 'weights' of 20 December 2025, pinned by SHA-256; training data not published",
+      "watch": [
+        "face_anti_spoofing"
+      ]
+    },
+    {
+      "name": "ControlFace10K",
+      "repo": "https://huggingface.co/datasets/HuMInGameLab/ControlFace10K",
+      "licence": "CC BY 4.0",
+      "used_in": [
+        "custom-hr (P95)"
+      ],
+      "status": "adopted",
+      "note": "3,336 synthetic people, kept as AuraFace numbers only (no picture) in the test-site crowd (custom_hr/test_crowd/); credit: ControlFace10K by HuMInGameLab",
+      "not_watched": "a fixed dataset, used once to make the test crowd (tools/make_face_test_crowd.py)",
+      "credit": "ControlFace10K by HuMInGameLab (synthetic faces, CC BY 4.0)"
     },
     {
       "name": "Silent-Face-Anti-Spoofing",

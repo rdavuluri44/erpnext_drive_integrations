@@ -572,6 +572,8 @@ discussion that led to a decision is not repeated here.
 
 ### Face engine: OpenCV Zoo's YuNet and SFace in the ERP image, pinned by commit and checksum (P95)
 
+- **Superseded on 29 November 2026:** AuraFace replaces SFace; YuNet stays (see "Face engine: AuraFace replaces
+  SFace" above).
 - **Decision:** the face engine uses YuNet (detection) and SFace fp32 (128 numbers per face) from OpenCV Zoo at
   commit `48b10fa`, fetched into the ERP add-on image with a SHA-256 check per file, and run by the OpenCV already
   in the image (5.0.0.93, pinned). It is switched on per site in site config. A photograph must hold exactly one
@@ -729,6 +731,7 @@ discussion that led to a decision is not repeated here.
 
 ### Face model: build on SFace now; the legal opinion and the training-data question are settled before production (P95)
 
+- **Superseded on 29 November 2026:** AuraFace replaces SFace (see "Face engine: AuraFace replaces SFace" above).
 - **Decision:** the face engine uses OpenCV Zoo's SFace (fp32) with the YuNet detector, run by OpenCV on the server.
   The unanswered question of which dataset trained the published SFace weights was added to the existing upstream
   issue (opencv/opencv_zoo#313). The residual risk, and the lawyer's opinion, are settled before the app is
@@ -784,7 +787,8 @@ discussion that led to a decision is not repeated here.
 - **Decision:** HR enrols field workers with one good phone (several angles, checked against their ID); the server
   keeps encrypted face templates, never the supervisor's phone. The supervisor photographs each worker without
   selecting them first; the phone checks liveness offline (MediaPipe head turn and blink, a photo and screen
-  check), the server matches against that site's roster (SFace). Uncertain matches are picked by the supervisor
+  check), the server matches against that site's roster (SFace; since 29 November 2026 AuraFace against the
+  project's deployed workers, with a live-face check on the server too). Uncertain matches are picked by the supervisor
   when online; offline captures are queued and the project manager clears what the server cannot match. Consent
   is a separate agreement at onboarding, with a path without a face for those who refuse. A lawyer's opinion
   under India's DPDP Act is obtained before launch; development goes ahead meanwhile with synthetic or consenting

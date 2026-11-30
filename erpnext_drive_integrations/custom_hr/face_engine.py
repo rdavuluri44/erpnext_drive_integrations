@@ -26,7 +26,10 @@ def load(config):
         target = getattr(importlib.import_module(module), name)
     except (ImportError, AttributeError):
         raise EngineMissing('The configured face engine could not be loaded.')
-    engine = target() if isinstance(target, type) or (callable(target) and not hasattr(target, 'embed')) else target
+    try:
+        engine = target() if isinstance(target, type) or (callable(target) and not hasattr(target, 'embed')) else target
+    except Exception:  # a model file missing or unreadable: refuse plainly rather than fail every request
+        raise EngineMissing('The face engine could not start: its model files are missing or unreadable.')
     if not callable(getattr(engine, 'embed', None)) or not str(getattr(engine, 'model_id', '') or '').strip():
         raise EngineMissing('The configured face engine is incomplete.')
     return engine

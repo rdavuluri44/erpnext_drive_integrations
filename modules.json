@@ -185,16 +185,21 @@
         "erpnext_drive_integrations/custom_hr/**",
         "erpnext_drive_integrations/public/custom_hr/**",
         "erpnext_drive_integrations/www/field_team.*",
+        "erpnext_drive_integrations/www/face_trial.*",
         "tests/test_custom_hr.py",
         "tests/test_custom_hr_face.py",
         "tests/test_custom_hr_face_queue.py",
         "tests/test_custom_hr_face_switch.py",
         "tests/test_custom_hr_face_enrolers.py",
+        "tests/test_custom_hr_face_privacy.py",
+        "tests/test_mobile_contract.py",
         "tests/test_request_ids.py",
         "tests/test_mobile_contract.py",
         "tests/test_own_check_in.py",
         "deployment/face-models.json",
         "tools/fetch_face_models.py",
+        "tools/make_face_test_crowd.py",
+        "docs/face-trial.md",
         "tests/test_custom_hr_face_engine.py"
       ],
       "depends_on": [
@@ -207,6 +212,8 @@
         "tests/test_custom_hr_face_queue.py",
         "tests/test_custom_hr_face_switch.py",
         "tests/test_custom_hr_face_enrolers.py",
+        "tests/test_custom_hr_face_privacy.py",
+        "tests/test_mobile_contract.py",
         "tests/test_request_ids.py",
         "tests/test_mobile_contract.py",
         "tests/test_own_check_in.py",
@@ -229,9 +236,24 @@
           "url": "https://github.com/opencv/opencv"
         },
         {
-          "name": "OpenCV Zoo (SFace, YuNet)",
-          "license": "Apache-2.0 (SFace), MIT (YuNet)",
+          "name": "OpenCV Zoo (YuNet)",
+          "license": "MIT",
           "url": "https://github.com/opencv/opencv_zoo"
+        },
+        {
+          "name": "AuraFace v1",
+          "license": "Apache-2.0",
+          "url": "https://huggingface.co/fal/AuraFace-v1"
+        },
+        {
+          "name": "MiniFASNet ONNX weights",
+          "license": "Apache-2.0",
+          "url": "https://github.com/yakhyo/face-anti-spoofing"
+        },
+        {
+          "name": "ControlFace10K (synthetic faces, numbers only)",
+          "license": "CC BY 4.0",
+          "url": "https://huggingface.co/datasets/HuMInGameLab/ControlFace10K"
         }
       ]
     },

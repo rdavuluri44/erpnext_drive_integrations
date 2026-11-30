@@ -106,7 +106,7 @@ def run():
                   frappe.db.count('Biometric Consent'))
         frappe.set_user(b)
         denied('switched off: a capture is refused', lambda: face_queue.add(payload()))
-        denied('switched off: identification is refused', lambda: face_service.identify(site.name, day.name, photo))
+        denied('switched off: identification is refused', lambda: face_service.identify(site.name, photo))
         denied('switched off: the supervisor\'s own list is refused', lambda: face_queue.mine(site.name))
         frappe.set_user(boss)
         denied('switched off: the review queue is refused', lambda: face_queue.pending(site.name))
@@ -204,6 +204,11 @@ def run():
         frappe.db.set_value('Field Site Member', {'parent': site.name, 'user': b, 'team_role': 'Supervisor'},
                             'verifier', eng)
         three = [photo, photo, photo]
+        # One person, one employee (owner and MD, 29 November 2026): the stand-in engine gives every photograph the
+        # same numbers, so while the operator is enrolled, the same "face" cannot be enrolled as another worker.
+        denied('a face already enrolled as another employee is refused',
+               lambda: face_service.enrol(plain.name, three, consent))
+        face_service.withdraw(operator.name, 'Synthetic check')
         frappe.set_user(c)
         denied("another team's supervisor cannot enrol a worker", lambda: face_service.enrol(plain.name, three, consent))
         frappe.set_user(other_eng)

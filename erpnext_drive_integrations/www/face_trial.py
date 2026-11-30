@@ -1,0 +1,16 @@
+"""Face attendance trial page (P95; owner and MD, 29 November 2026): enrol a face and try attendance by face with the
+phone's camera in the browser, on a site whose config switches face attendance on. It records no attendance: the
+attendance check only shows whom the server recognises. Remove it once the mobile app has these screens."""
+import frappe
+
+no_cache = 1
+
+
+def get_context(context):
+    if frappe.session.user == 'Guest':
+        frappe.local.flags.redirect_location = '/login?redirect-to=%2Fface-trial'
+        raise frappe.Redirect
+    context.no_cache = 1
+    context.csrf_token = frappe.sessions.get_csrf_token()
+    context.title = 'Face trial'
+    context.show_sidebar = False

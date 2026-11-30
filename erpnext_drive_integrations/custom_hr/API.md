@@ -323,15 +323,33 @@ Takes `employee`, `photos` (a list of 1 to 10 photographs, several angles) and `
 Who: HR, a manager, an approver of the worker's site, or the worker's own supervisor or engineer.
 
 Answers `employee`, `angles`, `consent` (the consent record). Enrolling again replaces the earlier templates. The
-photographs are not kept.
+photographs are not kept. Refused when a photograph looks like a photo of a photo or a screen, and when the face is
+already enrolled as another employee (only HR and the Field Attendance Manager are told which one).
 
 ### `face_identify` (POST)
 
-Takes `site`, `shift`, `photo`. Who: a supervisor or engineer at the site. The photograph is compared only with the
-workers that person may record on that shift.
+Takes `site`, `photo` (`shift` is still accepted and no longer needed). Who: a supervisor or engineer at the site;
+on a test site with `hr_may_capture`, HR too (identification only; `face_capture` stays with supervisors and
+engineers). The photograph is compared with every active employee deployed on any site of the site's project; the
+answer names only workers the caller may record (HR on a trial site: all).
 
 Answers `decision` (`match`, `uncertain` or `none`), `employee` (on a match), `candidates[]` (`employee`,
-`employee_name`, `score`), `not_enrolled` and `needs_re_enrolment` (counts among those workers).
+`employee_name`, `score`), `note` (when the live-face check or another team changed the decision), `deployed`,
+`not_enrolled` and `needs_re_enrolment` (counts among those workers). On a trial site (`test_crowd` or
+`hr_may_capture`) also `live` (0 to 1, the chance of a live face), and with `test_crowd` a `crowd` object (`size`,
+`closest`, `index`, `wins`: a synthetic stranger came out on top).
+
+### `face_sites` (GET)
+
+The sites the person may use for faces: all enabled sites for HR and the Field Attendance Manager, otherwise the
+person's own. Answers `sites[]` (`name`, `site_name`, `project`), `match` (the threshold), `hr_may_capture`, and
+`test_crowd` (its credit line, or null when off).
+
+### `face_people` (GET)
+
+Takes `site`. Who: HR and the Field Attendance Manager see every worker deployed on the site's project; a member of
+the site (supervisor, engineer, approver) sees only the workers they may enrol. Answers `workers[]` (`employee`,
+`employee_name`, `designation`, `site`, `face`: `enrolled`, `enrol again` or `not enrolled`, `may_enrol`).
 
 ### `face_withdraw` (POST)
 

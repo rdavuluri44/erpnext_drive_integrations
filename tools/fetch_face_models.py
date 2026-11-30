@@ -3,9 +3,10 @@
 
     python3 tools/fetch_face_models.py --output /opt/face-models
 
-Reads `deployment/face-models.json` (repository, exact commit, files with their checksums and licences). Runs at
-ERP add-on image build (deployment/erp/Dockerfile.addon). A changed or replaced upstream file stops the build; the
-pin is changed only through a pull request that repeats the adoption check (register BUILD-11).
+Reads `deployment/face-models.json`: sources (YuNet from OpenCV Zoo, AuraFace from Hugging Face, MiniFASNet from a
+GitHub release), each file with an exact URL, its checksum and its licence. Runs at ERP add-on image build
+(deployment/erp/Dockerfile.addon). A changed or replaced upstream file stops the build; a pin is changed only through
+a pull request that repeats the adoption check (register BUILD-11).
 """
 import argparse
 import hashlib
@@ -17,15 +18,13 @@ from pathlib import Path
 PINS = Path(__file__).resolve().parents[1] / 'deployment' / 'face-models.json'
 
 
-def url_for(pins, item):
-    repo = pins['repository'].removeprefix('https://github.com/')
-    host = 'https://media.githubusercontent.com/media/' if item['lfs'] else 'https://raw.githubusercontent.com/'
-    return f"{host}{repo}/{pins['commit']}/{item['path']}"
+def files(pins):
+    return [item for source in pins['sources'] for item in source['files']]
 
 
 def download(url):
     request = urllib.request.Request(url, headers={'User-Agent': 'fetch-face-models'})
-    with urllib.request.urlopen(request, timeout=300) as response:
+    with urllib.request.urlopen(request, timeout=600) as response:
         return response.read()
 
 
@@ -33,16 +32,19 @@ def fetch(output, pins=None, get=download):
     pins = pins or json.loads(PINS.read_text(encoding='utf-8'))
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
-    for item in pins['files']:
-        data = get(url_for(pins, item))
+    for item in files(pins):
+        data = get(item['url'])
         digest = hashlib.sha256(data).hexdigest()
         if digest != item['sha256']:
-            raise RuntimeError(f"{item['path']}: checksum {digest} differs from the pin {item['sha256']}")
+            raise RuntimeError(f"{item['url']}: checksum {digest} differs from the pin {item['sha256']}")
         (output / item['target']).write_bytes(data)
     (output / 'model-id').write_text(pins['model_id'] + '\n', encoding='utf-8')
-    (output / 'SOURCE').write_text(
-        f"Face models from {pins['repository']} at commit {pins['commit']} (OpenCV Zoo). SFace is Apache-2.0\n"
-        f"(LICENSE.sface), YuNet is MIT (LICENSE.yunet). Checksums: deployment/face-models.json.\n", encoding='utf-8')
+    lines = ['Face models for P95. Checksums: deployment/face-models.json.']
+    for source in pins['sources']:
+        licences = sorted({f['licence'] for f in source['files']})
+        lines.append(f"{source['name']}: {source['repository']} at {source['commit']} ({', '.join(licences)}; "
+                     f"files: {', '.join(f['target'] for f in source['files'])}).")
+    (output / 'SOURCE').write_text('\n'.join(lines) + '\n', encoding='utf-8')
     return output
 
 

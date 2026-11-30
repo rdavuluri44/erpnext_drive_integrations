@@ -30,7 +30,8 @@ permission_query_conditions = {
 has_permission = {doctype: "erpnext_drive_integrations.custom_hr.permissions.has_permission" for doctype in [
     "Field Attendance Entry", "Field Worker Assignment", "Field Shift Allocation", "Field Assignment Event", "Field Site", "Field Face Capture"
 ]}
-website_route_rules = [{"from_route": "/field-team", "to_route": "field_team"}]
+website_route_rules = [{"from_route": "/field-team", "to_route": "field_team"},
+                       {"from_route": "/face-trial", "to_route": "face_trial"}]
 
 # Run on the server; no open browser or phone connection is required.
 scheduler_events = {"cron": {"* * * * *": ["erpnext_drive_integrations.custom_hr.checkout.close_due_entries"]},

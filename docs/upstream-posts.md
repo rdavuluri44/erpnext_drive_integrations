@@ -73,6 +73,6 @@ Register: editor registration (P80).
 
 ### opencv/opencv_zoo#313: SFace 2021dec: which dataset trained the published weights
 
-Next: The answer decides P95's residual risk before production.
+Next: SFace was replaced by AuraFace on 29 November 2026 (docs/decisions.md), so the answer no longer decides P95; still watched because OpenCV Zoo's YuNet stays in use.
 
 - 2026-11-26: nothing new (posted the same day)

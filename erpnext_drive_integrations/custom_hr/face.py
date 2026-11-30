@@ -1,20 +1,30 @@
 """Framework-independent face matching rules for field team attendance (P95).
 
 The server holds one encrypted set of face templates per enrolled worker (one template per enrolment angle). A
-supervisor's photograph is turned into one template by the face engine (`face_engine.py`) and compared only with the
-workers rostered for that site and shift. These rules decide between a confident match, a short list of candidates
+supervisor's photograph is turned into one template by the face engine (`face_engine.py`) and compared with the
+workers deployed on that site's project. These rules decide between a confident match, a short list of candidates
 for the supervisor (online) or the project manager (offline queue), and no match. No photograph is kept here.
 
-The default thresholds suit the SFace model's cosine similarity (OpenCV documents 0.363 as its same-person threshold)
-and are to be tuned in the P95 trial; a site can override them in site config `custom_hr_face` (see the README).
+The default thresholds suit AuraFace's cosine similarity, from the phone trial of 29 November 2026 (docs/face-trial.md):
+the right person scored mostly 0.42 to 0.86 with an uncovered face, other real people at most 0.19, the closest of 3,336
+synthetic strangers 0.39, so a match needs 0.40. `live_ok` and `live_floor` are MiniFASNet's chance of a live face:
+at or above `live_ok` a match may be decided automatically; between the two a person decides; below `live_floor` the
+photograph is taken for a print or a screen. A site can override them in site config `custom_hr_face` (README).
 """
 import math
 
 from erpnext_drive_integrations.custom_hr.domain import RuleError
 
-DEFAULTS = {'match': 0.363, 'margin': 0.05, 'floor': 0.25, 'candidates': 3, 'minimum_angles': 3, 'same_person': 0.30}
+# `same_face` is the line for "this face is already enrolled as another employee". It is stricter than `match`
+# because it is checked against everyone in the company, best angle against best angle: the trial's duplicate scored
+# 0.98, different real people at most 0.19 and synthetic strangers at most 0.39.
+DEFAULTS = {'match': 0.40, 'margin': 0.05, 'floor': 0.25, 'candidates': 3, 'minimum_angles': 3, 'same_person': 0.30,
+            'live_ok': 0.80, 'live_floor': 0.30, 'same_face': 0.55}
 LIMITS = {'match': (0.2, 0.95), 'margin': (0.0, 0.5), 'floor': (0.0, 0.9), 'candidates': (1, 5),
-          'minimum_angles': (1, 10), 'same_person': (0.0, 0.95)}
+          'minimum_angles': (1, 10), 'same_person': (0.0, 0.95), 'live_ok': (0.0, 1.0), 'live_floor': (0.0, 1.0),
+          'same_face': (0.3, 0.99)}
+PHOTO_OF_A_PHOTO = 'This looks like a photograph of a photo or a screen. Photograph the person directly.'
+NOT_SURE_LIVE = 'Not sure this is a live face; a person decides.'
 MAXIMUM_ANGLES = 10
 
 
@@ -31,6 +41,8 @@ def settings(overrides=None):
         values[key] = number
     if values['floor'] > values['match']:
         raise RuleError('The candidate floor must not be above the match threshold.')
+    if values['live_floor'] > values['live_ok']:
+        raise RuleError('The live-face floor must not be above the live-face threshold.')
     return values
 
 
@@ -76,17 +88,33 @@ def worker_score(probe, templates):
     return max(cosine(probe, t) for t in templates)
 
 
-def identify(probe, roster, rules=None):
-    """Compare one face with the rostered workers' templates.
+def identify(probe, roster, rules=None, live=None, crowd=None):
+    """Compare one face with the deployed workers' templates.
 
     `roster` maps employee -> list of unit templates. Returns a dict with `decision` ('match', 'uncertain' or 'none'),
     `employee` (only for a match) and `candidates` (best first, as (employee, score) pairs, at most
     `rules['candidates']`, never below the floor). A match needs the best score at or above the threshold and a clear
     margin over the second best, so two similar-looking workers are never decided automatically.
+
+    `live` is the engine's chance of a live face (None when the engine does not measure it): below `live_floor` nobody
+    is offered; below `live_ok` a match becomes 'uncertain'. `crowd` is (best score, index, size) against the test
+    site's synthetic strangers (test sites only): a stranger competes like another worker, and `crowd.wins` says when
+    one came out on top at or above the threshold, which in a real company would have been the wrong person.
     """
     rules = rules or settings()
+    extra = {}
+    if live is not None:
+        live = float(live) if math.isfinite(float(live)) else 0.0  # a failed reading never counts as live
+        extra['live'] = round(live, 4)
+    if crowd is not None:
+        extra['crowd'] = {'size': int(crowd[2]), 'closest': round(float(crowd[0]), 4), 'index': int(crowd[1]),
+                          'wins': False}
+    if live is not None and live < rules['live_floor']:
+        return {'decision': 'none', 'employee': None, 'candidates': [], 'note': PHOTO_OF_A_PHOTO, **extra}
     if not roster:
-        return {'decision': 'none', 'employee': None, 'candidates': []}
+        if crowd is not None:
+            extra['crowd']['wins'] = crowd[0] >= rules['match']
+        return {'decision': 'none', 'employee': None, 'candidates': [], **extra}
     first = next(iter(roster.values()))
     if not first:
         raise RuleError('A rostered worker has no face templates.')
@@ -96,9 +124,41 @@ def identify(probe, roster, rules=None):
     candidates = [(employee, round(score, 4)) for score, employee in scored if score >= rules['floor']][:rules['candidates']]
     best = scored[0][0] if scored else -1
     second = scored[1][0] if len(scored) > 1 else -1
+    if crowd is not None:
+        second = max(second, crowd[0])
+        extra['crowd']['wins'] = crowd[0] >= rules['match'] and crowd[0] > best
     if best >= rules['match'] and best - second >= rules['margin']:
-        return {'decision': 'match', 'employee': scored[0][1], 'candidates': candidates}
-    return {'decision': 'uncertain' if candidates else 'none', 'employee': None, 'candidates': candidates}
+        if live is not None and live < rules['live_ok']:
+            return {'decision': 'uncertain', 'employee': None, 'candidates': candidates, 'note': NOT_SURE_LIVE, **extra}
+        return {'decision': 'match', 'employee': scored[0][1], 'candidates': candidates, **extra}
+    return {'decision': 'uncertain' if candidates else 'none', 'employee': None, 'candidates': candidates, **extra}
+
+
+def same_face_elsewhere(templates, others, rules=None):
+    """The enrolled employee (other than the one being enrolled) whose face this is, as (employee, score), or None.
+
+    One person must not be enrolled as two employees (a "ghost" worker). `others` maps employee -> unit templates of
+    the same model; the best angle against the best angle counts, at the `same_face` line. With numpy (in the ERP
+    image) the whole company is compared in one matrix product; without it, the same rule in plain Python.
+    """
+    rules = rules or settings()
+    rows = [(employee, t) for employee, theirs in others.items() for t in theirs if len(t) == len(templates[0])]
+    if not rows:
+        return None
+    try:
+        import numpy
+    except ImportError:
+        numpy = None
+    if numpy is not None:
+        scores = (numpy.asarray([t for _, t in rows], dtype=numpy.float64)
+                  @ numpy.asarray(templates, dtype=numpy.float64).T).max(axis=1)
+        best = int(numpy.argmax(scores))
+        score = float(scores[best])
+    else:
+        per_row = [max(cosine(a, t) for a in templates) for _, t in rows]
+        best = max(range(len(rows)), key=per_row.__getitem__)
+        score = per_row[best]
+    return (rows[best][0], round(score, 4)) if score >= rules['same_face'] else None
 
 
 def validate_consent(consent):

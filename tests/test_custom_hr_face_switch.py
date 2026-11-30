@@ -60,8 +60,9 @@ def calls_require_enabled(statement):
         isinstance(func, ast.Attribute) and func.attr == 'require_enabled')
 
 
-GATED = [('face_service', 'enrol'), ('face_service', 'identify'), ('face_queue', 'add'), ('face_queue', 'pending'),
-         ('face_queue', 'mine'), ('face_queue', '_decide')]
+GATED = [('face_service', 'enrol'), ('face_service', 'identify'), ('face_service', 'sites_for_faces'),
+         ('face_service', 'people'), ('face_queue', 'add'), ('face_queue', 'pending'), ('face_queue', 'mine'),
+         ('face_queue', '_decide')]
 ALWAYS = [('face_service', 'withdraw'), ('face_service', 'delete_templates'), ('face_service', 'end_consent'),
           ('face_service', 'on_employee_update'), ('face_service', 'on_employee_trash'), ('face_queue', 'purge_rejected'),
           ('face_queue', '_drop_photo')]
@@ -113,7 +114,8 @@ class WhereItApplies(unittest.TestCase):
             self.assertNotIn('enabled', ast.get_source_segment(SOURCES[module], node), f'{module}.{name}')
 
     def test_every_face_endpoint_reaches_a_gated_function_except_withdrawal(self):
-        targets = {'face_enrol': 'enrol', 'face_identify': 'identify', 'face_capture': 'add',
+        targets = {'face_enrol': 'enrol', 'face_identify': 'identify', 'face_sites': 'sites_for_faces',
+                   'face_people': 'people', 'face_capture': 'add',
                    'face_queue_pending': 'pending', 'face_queue_mine': 'mine', 'face_queue_resolve': 'resolve',
                    'face_queue_reject': 'reject'}
         tree = ast.parse(SOURCES['api'])

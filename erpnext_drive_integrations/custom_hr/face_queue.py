@@ -2,8 +2,8 @@
 
 A supervisor (or assigned engineer) sends a team photograph **without choosing the worker**: typically a capture
 taken offline and uploaded later, or one the supervisor could not settle on the spot. The server validates the place
-and time once, keeps the photograph privately, and tries to recognise the worker among those the supervisor may
-record on that shift:
+and time once, keeps the photograph privately, and tries to recognise the worker among those deployed on the site's
+project (a print or a screen, or a face not surely live, is never matched automatically):
 
 * a confident match is recorded and submitted at once in the supervisor's name, through the same rules as a capture
   with a chosen worker (`service.capture`, `service.submit_entry`), and goes to the site's approvers as usual;
@@ -20,7 +20,7 @@ import re
 import frappe
 from frappe.utils import add_days, cint, now_datetime
 
-from erpnext_drive_integrations.custom_hr import domain, face, face_queue_rules as rules, face_service, service
+from erpnext_drive_integrations.custom_hr import domain, face_queue_rules as rules, face_service, service
 from erpnext_drive_integrations.custom_hr.access import require_site, require_user, site_access, supervised_users
 
 QUEUE = 'Field Face Capture'
@@ -76,20 +76,21 @@ def _recognise(doc, photo, user):
     except EngineMissing:
         return 'none', None, [], 'Face recognition is switched off on this site.'
     try:
-        probe = engine.embed(photo)
+        result = face_service.recognise(doc.site, photo, engine, face_service.rules())
     except ValueError as error:
         return 'none', None, [], f'No single clear face in the photograph ({error}).'
-    employees = face_service.roster_for(doc.site, doc.shift, user)
-    roster, stale = face_service.templates_of(employees, str(engine.model_id)) if employees else ({}, [])
-    try:
-        result = face.identify(probe, roster, face_service.rules())
     except domain.RuleError as error:
         return 'none', None, [], str(error)
+    except (frappe.ValidationError, frappe.PermissionError):
+        raise  # a site setting refused by the rules: its own message, as before
+    except Exception:  # the engine itself failed (a model file, OpenCV): the capture waits for a person
+        frappe.log_error(title='Face recognition failed for a capture')
+        return 'none', None, [], 'The face engine could not read this photograph.'
     names = dict(frappe.get_all('Employee', filters={'name': ['in', [e for e, _ in result['candidates']] or ['']]},
                                 fields=['name', 'employee_name'], as_list=True))
     candidates = [{'employee': e, 'employee_name': names.get(e, e), 'score': s} for e, s in result['candidates']]
-    missing = len(set(employees) - set(roster) - set(stale))
-    note = rules.roster_note(len(employees), missing, len(stale))
+    note = rules.join_notes(result.get('note', ''), rules.crowd_note(result.get('crowd')),
+                            rules.roster_note(result['deployed'], result['not_enrolled'], result['needs_re_enrolment']))
     return result['decision'], result['employee'], candidates, note
 
 
@@ -149,7 +150,8 @@ def add(payload):
         except (frappe.ValidationError, frappe.PermissionError) as error:
             frappe.db.rollback(save_point='face_queue_record')
             frappe.clear_messages()
-            doc.note = rules.join_notes(doc.note, f'Recognised as {matched}, but not recorded: {error}')
+            # No name here: the capturing person also reads this note (`mine`) and may not record that worker.
+            doc.note = rules.join_notes(doc.note, f'Recognised, but not recorded: {error}')
         _save(doc)
     if doc.state == 'Needs review':
         for approver in set(frappe.get_all('Field Site Member', filters={'parent': doc.site, 'team_role': 'Approver',
@@ -181,7 +183,10 @@ def mine(site):
     face_service.require_enabled()
     user = require_user()
     require_site(site)
-    return _rows({'site': site, 'captured_by': user, 'captured_at': ['>=', add_days(now_datetime(), -3)]}, 200)
+    rows = _rows({'site': site, 'captured_by': user, 'captured_at': ['>=', add_days(now_datetime(), -3)]}, 200)
+    for row in rows:
+        row.candidates = []  # the search covers the project: candidates are for the approvers' queue only
+    return rows
 
 
 def _decide(name, user):

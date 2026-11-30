@@ -129,7 +129,9 @@ tables are not touched. The scheduled checkout job moves to its new name during 
 ### Face attendance for field teams (P95, in progress)
 
 The supervisor photographs each worker without choosing them first; the server recognises the face among the
-workers that supervisor may record on that site and shift. Decided by the owner on 26 November 2026 (P95).
+workers deployed on the site's project (owner and MD, 29 November 2026; until then the workers that supervisor may
+record on that site and shift), and shows the supervisor only workers they may record. Decided by the owner on 26
+November 2026 (P95).
 
 - **Switched off unless the site says so** (owner, 27 November 2026): face attendance runs only where the site config
   has `custom_hr_face` -> `enabled: true`. Without it, enrolment, identification, the capture queue (sending a
@@ -144,24 +146,50 @@ workers that supervisor may record on that site and shift. Decided by the owner 
   refused; withdrawal (`api.face_withdraw`) follows the same rule. The consent (`accepted`, `agreement_version`,
   `language` the worker read: English by default, or the translation they chose; `identity_checked`) is stored as a
   **Biometric Consent** record, with who recorded it. Only encrypted templates are kept, in **Field Face Enrolment** (site encryption key; the templates field
-  is readable by no role and keeps no version history). The photographs are not stored.
-- **Identification** (`api.face_identify(site, shift, photo)`, POST): for a supervisor or assigned engineer of the
-  site. Returns `decision` (`match`, `uncertain` or `none`), the `employee` for a match, up to three `candidates`
-  with scores, and how many rostered workers are not enrolled or need re-enrolment (templates of another model).
-  A match needs the threshold and a clear margin over the next worker, so look-alikes are never decided alone.
+  is readable by no role and keeps no version history). The photographs are not stored. A photograph that looks
+  like a photo of a photo or a screen is refused, and so is a face already enrolled as another employee (one
+  person, one employee; owner and MD, 29 November 2026; `same_face` line 0.55). Only HR and the Field Attendance
+  Manager are told which employee; anyone else gets a message without a name, so nobody can test photographs
+  against the company.
+- **Identification** (`api.face_identify(site, photo)`, POST; `shift` is accepted and not needed): for a supervisor
+  or assigned engineer of the site. The photograph is compared with every active employee deployed on any site of
+  the site's project (owner and MD, 29 November 2026: no shift muster), but the answer names only workers the
+  caller may record (assigned to this site in their own team or the team they verify); a face that looks like
+  someone else's worker comes back `uncertain` with a note to send a team capture. Returns `decision` (`match`,
+  `uncertain` or `none`), the `employee` for a match, up to three `candidates` with scores, a `note` when the
+  live-face check or another team stopped the decision, `deployed`, and how many of those workers are not enrolled
+  or need re-enrolment (templates of another model); on a trial site (`test_crowd` or `hr_may_capture`) also `live`,
+  the chance of a live face, which is not shown elsewhere so nobody can tune a photograph of a screen against it. A
+  match needs the threshold and a clear margin over the next worker, so look-alikes are never decided alone; a face
+  not surely live is never matched alone.
+- **Trial helpers** (`api.face_sites()`, `api.face_people(site)`, GET): the sites a person may use for faces (HR
+  and the Field Attendance Manager: all), and the workers deployed on a site's project with where each face stands
+  (`enrolled`, `enrol again`, `not enrolled`). HR and the manager see everyone; others only the workers they may
+  enrol (their own team, or the site's workers for its approvers). The page **`/face-trial`**
+  uses them to enrol a face and to show whom the server recognises (it records no attendance), until the mobile
+  app has these screens; remove it then.
 - **Withdrawal and leavers** (`api.face_withdraw(employee, reason)`, POST; and automatically when an employee is no
   longer Active or is deleted): the templates are deleted permanently (not kept in Deleted Documents); the consent
   record stays as evidence, marked Withdrawn or Ended.
-- **Face model:** OpenCV Zoo's YuNet detector and SFace recogniser (`custom_hr/face_sface.py`), adopted on 26
-  November 2026. The ERP add-on image fetches them at a pinned commit with checksums into `/opt/face-models`
-  (`deployment/face-models.json`, `tools/fetch_face_models.py`, register BUILD-11); OpenCV is already in the image.
-  The engine stays **off** until a site names it in site config `custom_hr_face` -> `engine`:
-  `erpnext_drive_integrations.custom_hr.face_sface.SFaceEngine`. A photograph must hold exactly one clear face
+- **Face model** (since 29 November 2026; `custom_hr/face_auraface.py`): YuNet finds the face and its five points,
+  AuraFace v1 says who it is (512 numbers), MiniFASNet V2 and V1SE say whether it is a live face. It replaces
+  SFace, which the phone trial showed taking synthetic strangers for the testers (`docs/face-trial.md`). The ERP
+  add-on image fetches the models with checksums into `/opt/face-models` (`deployment/face-models.json`,
+  `tools/fetch_face_models.py`, register BUILD-11); OpenCV is already in the image. The engine stays **off** until a
+  site names it in site config `custom_hr_face` -> `engine`:
+  `erpnext_drive_integrations.custom_hr.face_auraface.AuraFaceEngine`. A photograph must hold exactly one clear face
   (detection confidence 0.8, at least 80 pixels); otherwise it is refused and retaken. Thresholds can be set in
-  `custom_hr_face` -> `thresholds` (`match`, `margin`, `floor`, `candidates`, `minimum_angles`, `same_person`),
-  within fixed bounds. Engine test (26 November 2026, OpenCV 5.0.0): the same face mirrored, smaller or darker
-  scored 0.93 to 0.97, a different person 0.18 (match threshold 0.363). Before production: the legal opinion and
-  the SFace training-data question (P95).
+  `custom_hr_face` -> `thresholds` (`match` 0.40, `margin` 0.05, `floor` 0.25, `candidates` 3, `minimum_angles` 3,
+  `same_person` 0.30, `live_ok` 0.80, `live_floor` 0.30, `same_face` 0.55), within fixed bounds. Engine check (29 November 2026,
+  OpenCV 5.0.0, synthetic photos only): the same photo smaller 0.95, the same synthetic person in another pose 0.66,
+  another synthetic person 0.16. SFace templates enrolled before no longer match: those workers enrol again.
+  Before production: the legal opinion (P95), including the unnamed training data of AuraFace and MiniFASNet.
+- **Test site only** (site config `custom_hr_face`): `hr_may_capture: true` lets HR try identification by face
+  (`face_identify`, the `/face-trial` page; it records nothing, and team captures stay with supervisors and
+  engineers, because HR is not in the capture rules);
+  `test_crowd: true` adds 3,336 synthetic strangers (ControlFace10K by HuMInGameLab, CC BY 4.0, numbers only,
+  `custom_hr/test_crowd/`, made by `tools/make_face_test_crowd.py`) to every search and reports the closest one
+  (`crowd` in the answer). Never set either on production.
 - **Capture without choosing the worker, and the project manager's queue** (`custom_hr/face_queue.py`):
   - `api.face_capture(payload)` (POST; `site`, `shift`, `capture_id`, `photo`, `latitude`, `longitude`, `accuracy_m`,
     `gps_captured_at`, and for offline captures `offline`, `device_captured_at`, `clock_offset_s`): for a supervisor
@@ -179,9 +207,10 @@ workers that supervisor may record on that site and shift. Decided by the owner 
   - **Photographs:** private; only the site's approvers and the capturing supervisor can read a queued capture.
     The queue's copy is deleted as soon as the capture is recorded (the attendance entry keeps its own). A rejected
     capture keeps its photograph for 30 days (owner, 26 November 2026), then only the record and the reason remain.
-  - The roster used for matching is the supervisor's team at the time of upload.
-- **Not yet built:** the capture screen in the mobile app (take the photograph, call `face_identify` when
-  online or `face_capture` when offline), liveness on the phone (needs a phone), and a trial on the test site.
+  - The workers used for matching are those deployed on the site's project at the time of upload; a match the
+    capturing person may not record waits as Needs review with the reason.
+- **Not yet built:** the capture and enrolment screens in the mobile app (take the photograph, call
+  `face_identify` when online or `face_capture` when offline), and liveness on the phone.
 
 ## Tests
 
@@ -206,8 +235,12 @@ Run all suites offline with `python tools/run_unit_tests.py` in the matching ERP
 - ERPNext — GPL-3.0 — https://github.com/frappe/erpnext
 - Frappe HR — GPL-3.0 — https://github.com/frappe/hrms
 - OpenCV — Apache-2.0 — https://github.com/opencv/opencv
-- OpenCV Zoo SFace (Apache-2.0) and YuNet (MIT) models — https://github.com/opencv/opencv_zoo (licence files
-  copied with the models into `/opt/face-models`)
+- OpenCV Zoo YuNet model (MIT) — https://github.com/opencv/opencv_zoo
+- AuraFace v1 recognition model (Apache-2.0) — https://huggingface.co/fal/AuraFace-v1
+- MiniFASNet V2 and V1SE (Silent-Face weights, Apache-2.0) as ONNX — https://github.com/yakhyo/face-anti-spoofing
+  (licence files copied with the models into `/opt/face-models`)
+- ControlFace10K synthetic faces (CC BY 4.0, by HuMInGameLab), as numbers in the test crowd —
+  https://huggingface.co/datasets/HuMInGameLab/ControlFace10K
 
 Upstream licenses are as published by each project; verify them at the pinned version before redistributing (LICENSES.md). This module's own code: open-source license not yet chosen by the owner (P35).
 

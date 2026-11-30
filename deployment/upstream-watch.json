@@ -203,6 +203,12 @@
       "branch": "main",
       "exposure": "internal"
     },
+    "face_anti_spoofing": {
+      "name": "MiniFASNet ONNX weights (live-face check, P95)",
+      "github": "yakhyo/face-anti-spoofing",
+      "branch": "main",
+      "exposure": "internal"
+    },
     "owncloud/ocis": {
       "name": "ownCloud Infinite Scale",
       "github": "owncloud/ocis",

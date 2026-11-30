@@ -38,13 +38,15 @@ ALICE_TWIN = unit(0.97, 0.24, 0, 0)  # very close to ALICE
 
 
 class Settings(unittest.TestCase):
-    def test_defaults_and_overrides(self):
-        self.assertEqual(face.settings()['match'], 0.363)
+    def test_defaults_are_auraface_s_from_the_trial_and_overrides(self):
+        rules = face.settings()
+        self.assertEqual((rules['match'], rules['live_ok'], rules['live_floor']), (0.40, 0.80, 0.30))
         self.assertEqual(face.settings({'match': 0.5, 'candidates': 2})['candidates'], 2)
 
     def test_refuses_unknown_and_out_of_bounds_values(self):
         for overrides in ({'unknown': 1}, {'match': 0.01}, {'match': 1.5}, {'margin': -1}, {'candidates': 9},
-                          {'match': 0.3, 'floor': 0.4}, {'match': float('nan')}):
+                          {'match': 0.3, 'floor': 0.4}, {'match': float('nan')}, {'live_ok': 1.5},
+                          {'live_ok': 0.2, 'live_floor': 0.5}):
             with self.assertRaises(RuleError, msg=overrides):
                 face.settings(overrides)
 
@@ -106,6 +108,145 @@ class Identify(unittest.TestCase):
     def test_templates_from_another_model_are_refused(self):
         with self.assertRaises(RuleError):
             face.identify([1, 0, 0], self.roster)
+
+
+class LiveFace(unittest.TestCase):
+    roster = Identify.roster
+    probe = near(ALICE, (0, .1, .1, 0))
+
+    def test_a_live_face_is_matched_and_the_score_reported(self):
+        result = face.identify(self.probe, self.roster, live=0.97)
+        self.assertEqual((result['decision'], result['employee'], result['live']), ('match', 'EMP-A', 0.97))
+
+    def test_not_surely_live_waits_for_a_person(self):
+        result = face.identify(self.probe, self.roster, live=0.5)
+        self.assertEqual(result['decision'], 'uncertain')
+        self.assertIsNone(result['employee'])
+        self.assertEqual(result['candidates'][0][0], 'EMP-A', 'the person still sees who it looks like')
+        self.assertEqual(result['note'], face.NOT_SURE_LIVE)
+
+    def test_a_print_or_a_screen_offers_nobody(self):
+        result = face.identify(self.probe, self.roster, live=0.05)
+        self.assertEqual((result['decision'], result['candidates']), ('none', []))
+        self.assertEqual(result['note'], face.PHOTO_OF_A_PHOTO)
+
+    def test_an_engine_without_the_check_behaves_as_before(self):
+        self.assertNotIn('live', face.identify(self.probe, self.roster))
+
+
+class Crowd(unittest.TestCase):
+    roster = Identify.roster
+    probe = near(ALICE, (0, .1, .1, 0))
+
+    def test_a_far_crowd_changes_nothing_but_is_reported(self):
+        result = face.identify(self.probe, self.roster, crowd=(0.2, 7, 3336))
+        self.assertEqual(result['decision'], 'match')
+        self.assertEqual(result['crowd'], {'size': 3336, 'closest': 0.2, 'index': 7, 'wins': False})
+
+    def test_a_stranger_close_to_the_worker_stops_the_automatic_match(self):
+        best = face.identify(self.probe, self.roster)['candidates'][0][1]
+        result = face.identify(self.probe, self.roster, crowd=(best - 0.01, 7, 3336))
+        self.assertEqual(result['decision'], 'uncertain', 'within the margin, like two similar workers')
+        self.assertFalse(result['crowd']['wins'])
+
+    def test_a_stranger_on_top_would_have_been_the_wrong_person(self):
+        result = face.identify(self.probe, self.roster, crowd=(0.999, 7, 3336))
+        self.assertNotEqual(result['decision'], 'match')
+        self.assertTrue(result['crowd']['wins'])
+        self.assertTrue(face.identify(self.probe, {}, crowd=(0.5, 1, 10))['crowd']['wins'])
+
+
+class OnePersonOneEmployee(unittest.TestCase):
+    def test_the_same_face_under_another_employee_is_found(self):
+        others = {'EMP-B': [BOB], 'EMP-A': [CAROL, ALICE]}
+        self.assertEqual(face.same_face_elsewhere([near(ALICE, (0, .1, 0, 0))], others)[0], 'EMP-A')
+
+    def test_different_people_and_other_models_pass(self):
+        self.assertIsNone(face.same_face_elsewhere([ALICE], {'EMP-B': [BOB], 'EMP-C': [CAROL]}))
+        self.assertIsNone(face.same_face_elsewhere([ALICE], {'EMP-X': [[1, 0, 0]], 'EMP-Y': []}))
+
+    def test_the_fast_path_and_plain_python_agree(self):
+        import builtins
+        others = {'EMP-T': [ALICE_TWIN], 'EMP-A': [CAROL, ALICE], 'EMP-B': [BOB]}
+        probe = [near(ALICE, (0, .1, 0, 0)), near(ALICE, (0, 0, .1, 0))]
+        fast = face.same_face_elsewhere(probe, others)
+        real_import = builtins.__import__
+
+        def no_numpy(name, *args, **kwargs):
+            if name == 'numpy':
+                raise ImportError(name)
+            return real_import(name, *args, **kwargs)
+        builtins.__import__ = no_numpy
+        try:
+            plain = face.same_face_elsewhere(probe, others)
+        finally:
+            builtins.__import__ = real_import
+        self.assertEqual(fast, plain)
+        self.assertEqual(fast[0], 'EMP-A')
+
+    def test_below_the_same_face_line_passes(self):
+        self.assertIsNone(face.same_face_elsewhere([ALICE], {'EMP-T': [unit(0.5, 0.86, 0, 0)]}))
+
+    def test_the_closest_of_several_is_named(self):
+        others = {'EMP-T': [ALICE_TWIN], 'EMP-A': [ALICE]}
+        self.assertEqual(face.same_face_elsewhere([ALICE], others), ('EMP-A', 1.0))
+
+
+def _numpy():
+    try:
+        import numpy
+        return numpy
+    except ImportError:
+        return None
+
+
+class CrowdFile(unittest.TestCase):
+    """The synthetic test crowd: only when switched on exactly, only for its own model, and the repository's file
+    holds numbers of the pinned model (no pictures)."""
+
+    def test_off_unless_exactly_true(self):
+        from erpnext_drive_integrations.custom_hr import face_crowd
+        for config in (None, {}, {'test_crowd': 'true'}, {'test_crowd': 1}):
+            self.assertFalse(face_crowd.enabled(config), config)
+            self.assertIsNone(face_crowd.closest([1.0, 0.0], 'm', config))
+        self.assertTrue(face_crowd.enabled({'test_crowd': True}))
+
+    @unittest.skipUnless(_numpy(), 'needs numpy')
+    def test_closest_stranger_and_another_model_ignored(self):
+        import tempfile
+        numpy = _numpy()
+        from erpnext_drive_integrations.custom_hr import face_crowd
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'crowd.npz'
+            numpy.savez(path, templates=numpy.array([[1, 0, 0], [0, 1, 0], [0, 0, 1]], numpy.float16),
+                        model_id=numpy.array('model-x'))
+            score, index, size = face_crowd.closest([0.1, 0.9, 0.1], 'model-x', {'test_crowd': True}, path)
+            self.assertEqual((index, size), (1, 3))
+            self.assertGreater(score, 0.9)
+            self.assertIsNone(face_crowd.closest([0.1, 0.9, 0.1], 'model-y', {'test_crowd': True}, path))
+
+    @unittest.skipUnless(_numpy(), 'needs numpy')
+    def test_the_repository_crowd_fits_the_pinned_model(self):
+        from erpnext_drive_integrations.custom_hr import face_crowd
+        pins = json.loads((ROOT / 'deployment' / 'face-models.json').read_text(encoding='utf-8'))
+        templates, model_id = face_crowd.load()
+        self.assertEqual(model_id, pins['model_id'])
+        self.assertEqual(templates.shape, (3336, 512))
+
+
+class Service(unittest.TestCase):
+    """What face_service must keep doing, read from its source (no live site here)."""
+    source = (HR / 'face_service.py').read_text(encoding='utf-8')
+
+    def test_enrolment_refuses_prints_and_a_face_already_enrolled_as_someone_else(self):
+        self.assertIn("live < limits['live_floor']", self.source)
+        self.assertIn('face.same_face_elsewhere(templates, others, limits)', self.source)
+        self.assertIn('enrolled_templates(str(model.model_id), exclude=worker.name)', self.source)
+
+    def test_the_search_covers_the_project_and_hr_only_where_the_test_site_says_so(self):
+        self.assertIn("filters={'site': ['in', project_sites(site)]}", self.source)
+        self.assertIn("config().get('hr_may_capture') is True", self.source)
+        self.assertNotIn('team(site, shift)', self.source, 'the shift muster is no longer the search')
 
 
 class Consent(unittest.TestCase):

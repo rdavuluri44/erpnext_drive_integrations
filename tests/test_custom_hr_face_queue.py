@@ -31,10 +31,15 @@ def function(source, name):
 
 class Notes(unittest.TestCase):
     def test_roster_note_tells_the_project_manager_why_nobody_matched(self):
-        self.assertEqual(rules.roster_note(0, 0, 0), 'No workers are rostered to this supervisor for the shift.')
+        self.assertEqual(rules.roster_note(0, 0, 0), 'No workers are deployed on this project.')
         self.assertEqual(rules.roster_note(8, 0, 0), '')
-        self.assertEqual(rules.roster_note(8, 3, 0), '3 of 8 rostered workers have no face enrolled.')
+        self.assertEqual(rules.roster_note(8, 3, 0), '3 of 8 workers deployed on the project have no face enrolled.')
         self.assertIn('enrol again', rules.roster_note(8, 3, 2))
+
+    def test_crowd_note_only_when_a_synthetic_stranger_wins(self):
+        self.assertEqual(rules.crowd_note(None), '')
+        self.assertEqual(rules.crowd_note({'wins': False, 'index': 3, 'closest': 0.31}), '')
+        self.assertIn('synthetic stranger #3', rules.crowd_note({'wins': True, 'index': 3, 'closest': 0.43}))
 
     def test_notes_are_joined_and_bounded(self):
         self.assertEqual(rules.join_notes('a ', '', None, 'b'), 'a b')

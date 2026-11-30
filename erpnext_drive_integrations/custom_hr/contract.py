@@ -25,7 +25,7 @@ MODULES = ('custom_hr/api.py', 'drive_store/api.py')
 RECORDS = ('custom_hr/doctype/field_attendance_entry/field_attendance_entry.json',
            'custom_hr/doctype/field_face_capture/field_face_capture.json',
            'drive_store/doctype/drive_photo/drive_photo.json')
-FINGERPRINT = 'fd6d98812d72'
+FINGERPRINT = 'c41365d957e6'  # renewed with P95's AuraFace face calls (additive: no app calls the face functions yet; face_identify still takes shift by name)
 VERSION = re.compile(r'\d{1,4}\.\d{1,4}\.\d{1,4}')
 NO_MINIMUM = '0.0.0'
 

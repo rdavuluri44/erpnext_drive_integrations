@@ -293,9 +293,21 @@ def face_enrol(employee,photos,consent):
 
 
 @frappe.whitelist(methods=['POST'])
-def face_identify(site,shift,photo):
+def face_identify(site,photo,shift=None):
     from erpnext_drive_integrations.custom_hr import face_service
-    return face_service.identify(site,shift,photo)
+    return face_service.identify(site,photo,shift)
+
+
+@frappe.whitelist(methods=['GET'])
+def face_sites():
+    from erpnext_drive_integrations.custom_hr import face_service
+    return face_service.sites_for_faces()
+
+
+@frappe.whitelist(methods=['GET'])
+def face_people(site):
+    from erpnext_drive_integrations.custom_hr import face_service
+    return face_service.people(site)
 
 
 @frappe.whitelist(methods=['POST'])
