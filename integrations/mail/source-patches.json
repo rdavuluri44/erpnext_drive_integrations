@@ -1,0 +1,30 @@
+{
+  "_comment": "P69, register WEBMAIL-4: exact replacements in upstream webmail source, applied by tools/prepare_mail.py after the overlay. Each 'from' must occur exactly once in the pinned upstream file, or the build fails, so an upgrade reviews the patch instead of losing it. Added code is ours, under the webmail's own licence (AGPL-3.0).",
+  "lib/jmap/client.ts": [
+    {
+      "why": "add the helpers that move a retired draft to Trash",
+      "from": "  async moveToTrash(emailId: string, trashMailboxId: string, accountId?: string, markAsRead?: boolean): Promise<void> {",
+      "to": "  /** P69 (register WEBMAIL-4): the call that retires a replaced or sent draft. The company's mail\n   * server keeps mail and refuses to destroy it, so the draft moves to Trash with its $draft keyword;\n   * the server's nightly job (integrations/mail/retention.py drafts) removes unsent drafts from Trash\n   * after a day. Without a Trash, or when the lookup fails, it is upstream's destroy. */\n  async retireDraftCall(accountId: string, draftId: string, callId: string): Promise<JMAPMethodCall> {\n    let trashId: string | undefined;\n    try {\n      const found = await this.request([[\"Mailbox/query\", { accountId, filter: { role: \"trash\" } }, \"0\"]]);\n      trashId = (found.methodResponses?.[0]?.[1] as { ids?: string[] } | undefined)?.ids?.[0];\n    } catch (err) {\n      console.warn('[P69] Trash lookup failed; the old draft is destroyed instead:', err);\n    }\n    return trashId\n      ? [\"Email/set\", { accountId, update: { [draftId]: { mailboxIds: { [trashId]: true } } } }, callId]\n      : [\"Email/set\", { accountId, destroy: [draftId] }, callId];\n  }\n\n  /** P69: a draft that could not be moved to Trash is reported as upstream reports one it could not destroy. */\n  asDraftDestroyResult<T>(result: T): T {\n    const r = result as { notDestroyed?: unknown; notUpdated?: unknown } | undefined;\n    if (!r || r.notDestroyed || !r.notUpdated) return result;\n    return { ...r, notDestroyed: r.notUpdated } as T;\n  }\n\n  async moveToTrash(emailId: string, trashMailboxId: string, accountId?: string, markAsRead?: boolean): Promise<void> {"
+    },
+    {
+      "why": "autosave: the replaced version of a draft moves to Trash (a version saved on the device keeps upstream's destroy)",
+      "from": "[\"Email/set\", { accountId: options?.previousDraftAccountId || this.accountId, destroy: [draftId], ...(onDevice ? { replacedBy: newDraftId } : {}) }, \"0\"],",
+      "to": "onDevice\n                ? [\"Email/set\", { accountId: options?.previousDraftAccountId || this.accountId, destroy: [draftId], replacedBy: newDraftId }, \"0\"]\n                : await this.retireDraftCall(options?.previousDraftAccountId || this.accountId, draftId, \"0\"),"
+    },
+    {
+      "why": "autosave: report a draft that could not be moved",
+      "from": "const destroyResult = destroyResponse.methodResponses?.[0]?.[1];",
+      "to": "const destroyResult = this.asDraftDestroyResult(destroyResponse.methodResponses?.[0]?.[1]);"
+    },
+    {
+      "why": "send: the last saved draft moves to Trash once the message is out",
+      "from": "[\"Email/set\", { accountId: options?.draftAccountId || this.accountId, destroy: [draftId] }, \"0\"],",
+      "to": "await this.retireDraftCall(options?.draftAccountId || this.accountId, draftId, \"0\"),"
+    },
+    {
+      "why": "send: report a draft that could not be moved",
+      "from": "const destroyResult = destroyResponse.methodResponses?.find(([, , callId]) => callId === \"0\")?.[1];",
+      "to": "const destroyResult = this.asDraftDestroyResult(destroyResponse.methodResponses?.find(([, , callId]) => callId === \"0\")?.[1]);"
+    }
+  ]
+}

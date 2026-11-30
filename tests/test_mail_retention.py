@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -62,14 +63,21 @@ class FakeStalwart:
             boxes = self.mailboxes[args["accountId"]]
             if verb == "get":
                 return {"list": copy.deepcopy(boxes)}
+            if verb == "query":
+                return {"ids": [b["id"] for b in boxes if b.get("role") == args["filter"]["role"]]}
             for ident, change in args["update"].items():
                 next(b for b in boxes if b["id"] == ident).update(change)
             return {"updated": {}}
         if obj == "Email":
             rows = self.emails.setdefault(args["accountId"], [])
             if verb == "query":
-                ids = [r["id"] for r in rows if r["receivedAt"] < args["filter"]["before"]]
+                f = args["filter"]
+                ids = [r["id"] for r in rows if r["receivedAt"] < f["before"]
+                       and ("inMailbox" not in f or f["inMailbox"] in r.get("mailboxIds", {}))
+                       and ("hasKeyword" not in f or f["hasKeyword"] in r.get("keywords", {}))]
                 return {"ids": ids[args.get("position", 0):][:args.get("limit", 100)], "total": len(ids)}
+            if verb == "get":
+                return {"list": [copy.deepcopy(r) for r in rows if r["id"] in args["ids"]]}
             if verb == "set":
                 self.emails[args["accountId"]] = [r for r in rows if r["id"] not in args["destroy"]]
                 return {"destroyed": args["destroy"]}
@@ -183,6 +191,50 @@ class RetentionTests(unittest.TestCase):
         self.assertEqual(report["removed"], 1)
         self.assertEqual([r["id"] for r in self.server.emails["alice"]], ["new"])
 
+    def test_drafts_removes_only_unsent_drafts_that_sat_in_trash_past_a_day(self):
+        now = 1_795_000_000
+        stamp = lambda hours_ago: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - hours_ago * 3600))
+        old, recent = stamp(25), stamp(23)
+        self.server.mailboxes["alice"] = [{"id": "in", "role": "inbox"}, {"id": "bin", "role": "trash"}]
+        self.server.mailboxes["reader"] = [{"id": "bin2", "role": "trash"}]
+        self.server.mailboxes["archive"] = [{"id": "bin3", "role": "trash"}]
+        self.server.accounts.append({"id": "archive", "@type": "User", "name": "archive",
+                                     "emailAddress": "archive@example.com",
+                                     "roles": retention.ARCHIVE_ROLES, "permissions": retention.ARCHIVE_PERMISSIONS})
+        draft = {"$draft": True}
+        self.server.emails["alice"] = [
+            {"id": "stale", "receivedAt": old, "mailboxIds": {"bin": True}, "keywords": draft},
+            {"id": "fresh", "receivedAt": recent, "mailboxIds": {"bin": True}, "keywords": draft},
+            {"id": "sent-mail", "receivedAt": old, "mailboxIds": {"bin": True}, "keywords": {"$seen": True}},
+            {"id": "also-filed", "receivedAt": old, "mailboxIds": {"bin": True, "in": True}, "keywords": draft},
+            {"id": "in-drafts", "receivedAt": old, "mailboxIds": {"in": True}, "keywords": draft},
+        ]
+        self.server.emails["archive"] = [
+            {"id": "kept", "receivedAt": old, "mailboxIds": {"bin3": True}, "keywords": draft}]
+        report = retention.drafts(PROFILE, now=now)
+        self.assertEqual((report["drafts"], report["removed"]), (1, 0))
+        self.assertEqual(len(self.server.emails["alice"]), 5)
+        report = retention.drafts(PROFILE, apply_changes=True, now=now)
+        self.assertEqual(report["removed"], 1)
+        self.assertEqual([r["id"] for r in self.server.emails["alice"]],
+                         ["fresh", "sent-mail", "also-filed", "in-drafts"])
+        self.assertEqual([r["id"] for r in self.server.emails["archive"]], ["kept"])
+
+    def test_drafts_pages_through_a_full_trash(self):
+        self.server.mailboxes["alice"] = [{"id": "bin", "role": "trash"}]
+        self.server.mailboxes["reader"] = []
+        self.server.emails["alice"] = [
+            {"id": f"d{n}", "receivedAt": "2026-01-01T00:00:00Z", "mailboxIds": {"bin": True},
+             "keywords": {"$draft": True}} for n in range(retention.PAGE * 2 + 5)]
+        report = retention.drafts(PROFILE, apply_changes=True, now=1_795_000_000)
+        self.assertEqual(report["removed"], retention.PAGE * 2 + 5)
+        self.assertEqual(self.server.emails["alice"], [])
+
+    def test_drafts_grace_period_is_checked(self):
+        for hours in (0, 1.5, "24"):
+            with self.assertRaises(ValueError):
+                retention.drafts(dict(PROFILE, draft_grace_hours=hours))
+
     def test_a_wrong_reader_is_refused(self):
         with self.assertRaises(ValueError):
             retention.apply(dict(PROFILE, reader_account="nobody"), self.receipt)
@@ -226,6 +278,33 @@ class WebmailTextTests(unittest.TestCase):
         for key, change in entries.items():
             self.assertTrue(change["from"] and change["to"] and change["from"] != change["to"], key)
             self.assertNotIn("forever?", change["to"])
+
+    def test_source_patch_replaces_each_snippet_once(self):
+        folder = Path(tempfile.mkdtemp())
+        (folder / "lib").mkdir()
+        (folder / "lib/a.ts").write_bytes(b"one();\r\ntwo(destroy);\r\n")
+        prepare_mail.apply_source_patches(folder, {"_comment": "x", "lib/a.ts": [
+            {"why": "w", "from": "two(destroy);", "to": "two(trash);"}]})
+        self.assertEqual((folder / "lib/a.ts").read_bytes(), b"one();\r\ntwo(trash);\r\n")
+
+    def test_a_changed_or_repeated_upstream_snippet_fails_the_build(self):
+        for upstream in ("two(other);", "two(destroy); two(destroy);"):
+            folder = Path(tempfile.mkdtemp())
+            (folder / "a.ts").write_text(upstream)
+            with self.assertRaises(ValueError):
+                prepare_mail.apply_source_patches(folder, {"a.ts": [
+                    {"why": "w", "from": "two(destroy);", "to": "two(trash);"}]})
+
+    def test_draft_patch_moves_retired_drafts_to_trash(self):
+        patches = json.loads((Path(__file__).resolve().parents[1] / "integrations/mail/source-patches.json")
+                             .read_text(encoding="utf-8"))["lib/jmap/client.ts"]
+        self.assertEqual(len(patches), 5)
+        for entry in patches:
+            self.assertTrue(entry["why"] and entry["from"] and entry["from"] != entry["to"])
+        added = "".join(entry["to"] for entry in patches)
+        self.assertIn('filter: { role: "trash" }', added)
+        self.assertIn("mailboxIds: { [trashId]: true }", added)
+        self.assertEqual(sum("retireDraftCall(" in entry["to"] for entry in patches[1:]), 2)
 
     def test_build_context_is_readable_under_a_private_umask(self):
         import os, stat

@@ -54,6 +54,24 @@ def apply_locale_overrides(output, overrides):
         path.write_bytes(raw.encode("utf-8"))
 
 
+def apply_source_patches(output, patches):
+    """Replace exact snippets of upstream source (P69, register WEBMAIL-4).
+
+    Used where replacing a whole file through the overlay would be out of proportion (the
+    webmail's JMAP client is thousands of lines). Each snippet must occur exactly once in the
+    pinned file, so an upstream change fails the build and the patch is reviewed again."""
+    for relative, entries in patches.items():
+        if relative.startswith("_"):
+            continue
+        path = output / relative
+        text = path.read_bytes().decode("utf-8")
+        for entry in entries:
+            if text.count(entry["from"]) != 1:
+                raise ValueError(f"Upstream changed {relative} ({entry['why']}); review the source patch")
+            text = text.replace(entry["from"], entry["to"])
+        path.write_bytes(text.encode("utf-8"))
+
+
 def make_readable(output):
     """The image runs as an unprivileged user. A private operator umask (077) would
     otherwise copy unreadable files into the image and webmail fails to start
@@ -96,6 +114,7 @@ def prepare(source, output):
     check_overlay_base(lock, source / "integrations/mail/overlay", output)
     shutil.copytree(source / "integrations/mail/overlay", output, dirs_exist_ok=True)
     apply_locale_overrides(output, json.loads((source / "integrations/mail/locale-overrides.json").read_text()))
+    apply_source_patches(output, json.loads((source / "integrations/mail/source-patches.json").read_text(encoding="utf-8")))
     make_readable(output)
     archive = output / "public/cloud-customization-source.zip"
     archive.parent.mkdir(exist_ok=True)

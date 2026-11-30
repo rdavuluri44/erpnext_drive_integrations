@@ -1,0 +1,16 @@
+[Unit]
+Description=Remove unsent drafts that sat in Trash for a day, in every mailbox but the archive (P69)
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+# Runs on the mail host. The profile is root-only (0600) and holds the Stalwart recovery
+# credential; it is never in Git. The checkout is the deployed public release.
+# Webmail moves replaced drafts to Trash (register WEBMAIL-4); "drafts" without --apply only counts them.
+ExecStart=/usr/bin/python3 /opt/mail-retention/repository/integrations/mail/retention.py drafts --apply --profile /etc/mail-retention/profile.json
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+TimeoutStartSec=1800

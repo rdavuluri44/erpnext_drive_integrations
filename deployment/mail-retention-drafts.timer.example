@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the mail retention drafts clean-up once a day (P69)
+
+[Timer]
+OnCalendar=*-*-* 03:15
+RandomizedDelaySec=15m
+Persistent=true
+Unit=mail-retention-drafts.service
+
+[Install]
+WantedBy=timers.target

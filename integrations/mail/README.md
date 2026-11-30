@@ -62,6 +62,12 @@ with a private profile and does the following:
 - **Purge:** `purge` counts mail older than `retention_days` (default seven years) in every account,
   the archive included. `purge --apply` removes it; see `deployment/mail-retention-purge.*.example`
   for a daily timer, to be enabled only after a counting run has been reviewed.
+- **Drafts:** `drafts` counts unsent drafts (keyword `$draft`, in Trash and no other folder,
+  saved more than `draft_grace_hours` ago, default 24) in every account but the archive.
+  `drafts --apply` removes them; `deployment/mail-retention-drafts.*.example` runs it daily.
+  Webmail saves each version of a draft as a new message and moves the replaced one to Trash
+  (below). These versions never passed SMTP, so the journal holds no copy and they are not
+  company mail. A person who moves an unfinished draft to Trash has a day to restore it.
 - **Status:** `status` lists any setting that is not in place and the stored sizes in bytes.
 - **Rollback:** `apply` writes the settings it replaces to a receipt first; `rollback` restores them
   and switches the journal off. It keeps the archive, its mail and the reader's access.
@@ -73,6 +79,10 @@ Webmail matches the policy:
 - `tools/prepare_mail.py` replaces the English texts that promise a permanent delete with
   `integrations/mail/locale-overrides.json`. It changes only those texts in place and fails the build
   if upstream changed one of them.
+- `tools/prepare_mail.py` also applies `integrations/mail/source-patches.json` to the JMAP client.
+  When a draft is saved again or sent, the replaced draft moves to Trash instead of being
+  destroyed: the server refuses the destroy, and without this every version stayed in Drafts. Each
+  replaced snippet must occur exactly once upstream, or the build fails (register WEBMAIL-4).
 
 ## Tests
 

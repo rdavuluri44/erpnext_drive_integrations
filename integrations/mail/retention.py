@@ -14,19 +14,25 @@ Keeps every company message and stops users from deleting mail for good:
   data volume so the log is kept and backed up;
 - ``backfill`` copies mail that existed before the journal started into the
   archive once; ``purge`` removes mail older than the retention period from
-  every account, the archive included (administrator only).
+  every account, the archive included (administrator only);
+- ``drafts`` removes unsent drafts from Trash after a day. Webmail saves every
+  version of a draft as a new message; with this policy it moves the replaced
+  version to Trash instead of destroying it (register WEBMAIL-4). Those versions
+  never passed SMTP, so the journal never copied them: they are not company mail.
 
 Run on the mail host with a private profile (never in Git)::
 
     {"tier": "test"|"production", "admin_url": "http://127.0.0.1:PORT",
      "recovery_credential": "admin:...", "container": "stalwart-...",
      "archive_address": "archive@example.com", "reader_account": "archive-reader",
-     "retention_days": 2557, "log_path": "/var/lib/stalwart/logs/"}
+     "retention_days": 2557, "log_path": "/var/lib/stalwart/logs/",
+     "draft_grace_hours": 24}
 
-Subcommands: apply, rollback, backfill, purge, status. ``apply`` records the
+Subcommands: apply, rollback, backfill, purge, drafts, status. ``apply`` records the
 settings it replaces in a receipt before changing anything; ``rollback`` puts
 them back from that receipt. The archive account and its mail are never
-removed by this tool, except by ``purge`` for mail past the retention period.
+removed by this tool, except by ``purge`` for mail past the retention period;
+``drafts`` never reads the archive account.
 Output never contains credentials or message contents.
 """
 
@@ -54,6 +60,7 @@ ARCHIVE_PERMISSIONS = {
 ARCHIVE_ROLES = {"@type": "Custom", "roleIds": {}}
 READ_ONLY = {"mayReadItems": True}
 DEFAULT_RETENTION_DAYS = 2557  # seven years, including leap days
+DEFAULT_DRAFT_GRACE_HOURS = 24  # a draft moved to Trash by mistake can be restored for a day
 DEFAULT_LOG_PATH = "/var/lib/stalwart/logs/"
 MAIL = ("urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail")
 SHARING = MAIL + ("urn:ietf:params:jmap:principals",)
@@ -358,6 +365,48 @@ def purge(profile, apply_changes=False, now=None):
     return report
 
 
+def trash_mailboxes(client, account_id):
+    return client.call("Mailbox/query", {"accountId": account_id, "filter": {"role": "trash"}}, MAIL)["ids"]
+
+
+def drafts(profile, apply_changes=False, now=None):
+    """Remove unsent drafts that have sat in Trash past the grace period, in every account but the archive.
+
+    Only a message that still carries the $draft keyword, is in Trash and in no other folder, and
+    was saved before the cut-off is removed. A person could mark a received message as a draft and
+    move it to Trash; its company copy is in the archive, which this never touches.
+    """
+    check_profile(profile)
+    client = client_for(profile)
+    hours = profile.get("draft_grace_hours", DEFAULT_DRAFT_GRACE_HOURS)
+    if not isinstance(hours, int) or hours < 1:
+        raise ValueError("draft_grace_hours must be a whole number of hours, at least 1")
+    cutoff = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime((now or time.time()) - hours * 3600))
+    archive = archive_account(client, profile["archive_address"])
+    report = {"cutoff": cutoff, "accounts": 0, "drafts": 0, "removed": 0}
+    for row in mail_accounts(client, archive["id"] if archive else None):
+        report["accounts"] += 1
+        for trash in trash_mailboxes(client, row["id"]):
+            position = 0
+            while True:
+                ids, _ = query_ids(client, row["id"], {"inMailbox": trash, "hasKeyword": "$draft",
+                                                       "before": cutoff}, position)
+                if not ids:
+                    break
+                found = client.call("Email/get", {"accountId": row["id"], "ids": ids,
+                                                  "properties": ["mailboxIds", "keywords", "receivedAt"]},
+                                    MAIL)["list"]
+                stale = [e["id"] for e in found
+                         if set(e.get("mailboxIds") or {}) == {trash}
+                         and (e.get("keywords") or {}).get("$draft") and e["receivedAt"] < cutoff]
+                report["drafts"] += len(stale)
+                if apply_changes and stale:
+                    client.call("Email/set", {"accountId": row["id"], "destroy": stale}, MAIL)
+                    report["removed"] += len(stale)
+                position += len(ids) - (len(stale) if apply_changes else 0)
+    return report
+
+
 def status(profile):
     check_profile(profile)
     client = client_for(profile)
@@ -371,11 +420,11 @@ def status(profile):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", choices=["apply", "rollback", "backfill", "purge", "status"])
+    parser.add_argument("command", choices=["apply", "rollback", "backfill", "purge", "drafts", "status"])
     parser.add_argument("--profile", type=Path, required=True)
     parser.add_argument("--receipt", type=Path, help="before-state receipt (apply, rollback, backfill)")
     parser.add_argument("--state", type=Path, help="backfill progress file")
-    parser.add_argument("--apply", action="store_true", help="purge: remove the messages (default: count only)")
+    parser.add_argument("--apply", action="store_true", help="purge, drafts: remove the messages (default: count only)")
     args = parser.parse_args(argv)
     os.umask(0o077)
     profile = json.loads(args.profile.read_text())
@@ -393,6 +442,8 @@ def main(argv=None):
         print(f"Copied {backfill(profile, args.receipt, args.state)} earlier messages into the archive")
     elif args.command == "purge":
         print(json.dumps(purge(profile, apply_changes=args.apply)))
+    elif args.command == "drafts":
+        print(json.dumps(drafts(profile, apply_changes=args.apply)))
     else:
         print(json.dumps(status(profile)))
 

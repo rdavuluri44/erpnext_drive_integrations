@@ -1113,8 +1113,7 @@ on the pinned image 26 November 2026).
 
 ## Stalwart mail
 
-Made against: 1.1.1. Mail retention (P69) is on draft PR #69 and is not on `main`;
-it adds its entries when it merges.
+Made against: 1.1.1.
 
 ### MAIL-1 Set-up through Stalwart's admin JMAP API
 
@@ -1149,7 +1148,7 @@ it adds its entries when it merges.
 
 - **What:** after a reboot, settings held in memory went stale (JMAP 500) until
   `ReloadSettings` (P57 item 7, not built); the image's log folder did not exist, so
-  Stalwart wrote no logs (fix on the P69 branch). `dnsZoneFile` regenerates itself;
+  Stalwart wrote no logs (fixed by P69, MAIL-6: the tracer writes to the data volume). `dnsZoneFile` regenerates itself;
   ignore it in settings comparisons.
 - **Upgrade:** **re-check** sign-in and logs after every restart or upgrade.
 
@@ -1158,6 +1157,24 @@ it adds its entries when it merges.
 - **What:** stopped and copied for backup and export; not scrambled on test.
 - **Upgrade:** **re-check** the restore drill.
 - **Tests:** `tests/backup/test_backup.py`.
+
+### MAIL-6 Mail retention settings (P69)
+
+- **What and why:** company mail is kept on the Community edition
+  (`integrations/mail/retention.py`, README "Retention"): a system Sieve script at the
+  SMTP DATA stage copies every message to an archive account; the built-in User and
+  Group roles lose `imapDelete`, `imapExpunge`, `jmapEmailDestroy`, `jmapMailboxDestroy`
+  and `pop3Dele`; `DataRetention.expungeTrashAfter` is switched off; the log tracer moves
+  to `/var/lib/stalwart/logs/`. Settings made through the admin JMAP API, recorded in a
+  receipt first. P18 adds its own denials to the same User role.
+- **Relies on:** the DATA stage seeing inbound, authenticated and JMAP submissions (proved
+  on 1.1.0 and 1.1.1); the permission names; `Email/query` with `inMailbox`,
+  `hasKeyword` and `before` for the `drafts` clean-up (WEBMAIL-4).
+- **Upgrade:** **re-check** on the test site with `retention.py status` and the
+  end-to-end checks in PR #69: a journal copy for each path, a refused permanent delete,
+  the reader's read-only access, the log on the data volume. **Silent** if a new
+  protocol or permission can destroy mail (1.2.0 adds protocols, see MAIL-1).
+- **Tests:** `tests/test_mail_retention.py` (fake server).
 
 ## Bulwark webmail
 
@@ -1233,6 +1250,30 @@ Made against: commit `933bc18` (1.21.2), `integrations/mail/upstream.json`.
 - **What:** frame ancestors and the parent origin are set in `environment`, not
   `env_file`; Mail framing was lost once when they were carried over the wrong way.
 - **Upgrade:** **re-check** webmail opens inside the portal.
+
+### WEBMAIL-4 Retention: texts replaced and drafts moved to Trash (P69)
+
+- **What and why:** with MAIL-6, people cannot delete mail for good.
+  - `integrations/mail/locale-overrides.json`: 16 English texts that promised a
+    permanent delete say that company mail is kept.
+  - `integrations/mail/source-patches.json`: five exact replacements in
+    `lib/jmap/client.ts`. Upstream saves each version of a draft as a new message and
+    destroys the old one, and destroys the last draft after sending. Both destroys are
+    refused under MAIL-6, so every version stayed in Drafts (3 copies for one email on
+    the test site, 30 November 2026). Our helper moves the retired draft to Trash with
+    its `$draft` keyword, and `retention.py drafts` (daily timer
+    `deployment/mail-retention-drafts.*.example`) removes unsent drafts that sat in Trash
+    for a day. A draft saved on the device while offline keeps upstream's destroy.
+- **How:** `tools/prepare_mail.py` applies both after the overlay (WEBMAIL-1). Each
+  replaced text and code snippet must occur exactly once in the pinned upstream file, or
+  the build fails. **Loud.**
+- **Upgrade:** **re-apply**: when the build stops, read upstream's change and rewrite the
+  entry. Then **re-check** on the test site: the Trash, "Delete forever" and "Empty
+  Trash" texts, and that composing and sending an email leaves no copy in Drafts.
+- **Retire when:** upstream offers a setting to move drafts to Trash instead of
+  destroying them, or Stalwart Community gains a per-folder destroy right (then Drafts
+  alone can allow it).
+- **Tests:** `tests/test_mail_retention.py`.
 
 ## Paperless-ngx (documents)
 
