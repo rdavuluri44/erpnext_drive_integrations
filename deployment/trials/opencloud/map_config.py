@@ -48,6 +48,16 @@ def main(ocis_file, fresh_file, out_file):
             mapped.append('.'.join(path))
         else:
             kept.append('.'.join(path))
+    # Services that oCIS did not have (sharing, auth_guest) get a fresh service account, but the auth
+    # service that checks it keeps ours: give them the one every other service uses.
+    ours, found = get(ocis, ('auth_service', 'service_account'))
+    if found:
+        for key, value in fresh.items():
+            if isinstance(value, dict) and 'service_account' in value and (key, 'service_account') not in {
+                    p[:2] for p in paths(ocis)}:
+                value['service_account'] = dict(ours)
+                kept = [k for k in kept if not k.startswith(f'{key}.service_account.')]
+                mapped.append(f'{key}.service_account (from auth_service)')
     fresh_paths = {'.'.join(p) for p in paths(fresh)}
     dropped = sorted('.'.join(p) for p in paths(ocis) if '.'.join(p) not in fresh_paths)
     fd = os.open(out_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
