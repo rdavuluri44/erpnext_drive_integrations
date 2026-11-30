@@ -220,6 +220,12 @@ class CrowdFile(unittest.TestCase):
 
     @unittest.skipUnless(_numpy(), 'needs numpy')
     def test_closest_stranger_and_another_model_ignored(self):
+        import os
+        from unittest import mock
+        with mock.patch.dict(os.environ, {'CLOUD_DEPLOYMENT_TIER': 'test'}):  # the crowd exists only on test
+            self._closest_stranger_and_another_model_ignored()
+
+    def _closest_stranger_and_another_model_ignored(self):
         import tempfile
         numpy = _numpy()
         from erpnext_drive_integrations.custom_hr import face_crowd
