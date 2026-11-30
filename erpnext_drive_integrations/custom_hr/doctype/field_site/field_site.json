@@ -16,6 +16,7 @@
     "enabled",
     "approval_required",
     "self_photo_optional",
+    "face_live_step_required",
     "members",
     "assets"
   ],
@@ -95,6 +96,13 @@
       "fieldtype": "Check",
       "default": "0",
       "description": "Unticked: a person checking in themselves takes a selfie. Ticked: place and time are enough. Supervisors still photograph their workers."
+    },
+    {
+      "fieldname": "face_live_step_required",
+      "label": "Live-person step required for faces",
+      "fieldtype": "Check",
+      "default": "0",
+      "description": "Face identification, face captures and enrolment at this site need the phone app's live-person step (a random blink or head turn). Off: older apps keep working."
     },
     {
       "fieldname": "members",

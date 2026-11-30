@@ -1,4 +1,5 @@
 import frappe
+from frappe.rate_limiter import rate_limit
 from frappe.utils import now_datetime, nowdate, cint
 from erpnext_drive_integrations.custom_hr.access import require_user, require_site, require_manager, site_ids, site_access, is_manager, entry_access, self_sites, supervised_users, can_verify, approval_access
 from erpnext_drive_integrations.custom_hr import contract, request_log, service
@@ -286,16 +287,19 @@ def my_records():
 
 
 # Face attendance for field teams (P95). Templates never leave the server; see face_service.py.
+# Rate limits per person (P125): a face search is a lookup against the project, so nobody may run it without bound.
 @frappe.whitelist(methods=['POST'])
-def face_enrol(employee,photos,consent):
+@rate_limit(limit=20, seconds=60 * 60, methods=['POST'], ip_based=False, user_based=True)
+def face_enrol(employee,photos,consent,live_step=None,override_reason=None):
     from erpnext_drive_integrations.custom_hr import face_service
-    return face_service.enrol(employee,data(photos),data(consent))
+    return face_service.enrol(employee,data(photos),data(consent),live_step,override_reason)
 
 
 @frappe.whitelist(methods=['POST'])
-def face_identify(site,photo,shift=None):
+@rate_limit(limit=60, seconds=60 * 60, methods=['POST'], ip_based=False, user_based=True)
+def face_identify(site,photo,shift=None,live_step=None):
     from erpnext_drive_integrations.custom_hr import face_service
-    return face_service.identify(site,photo,shift)
+    return face_service.identify(site,photo,shift,live_step)
 
 
 @frappe.whitelist(methods=['GET'])
@@ -318,6 +322,7 @@ def face_withdraw(employee,reason):
 
 # Face capture queue (P95): team photographs sent without choosing the worker; see face_queue.py.
 @frappe.whitelist(methods=['POST'])
+@rate_limit(limit=60, seconds=60 * 60, methods=['POST'], ip_based=False, user_based=True)
 def face_capture(payload):
     from erpnext_drive_integrations.custom_hr import face_queue
     return face_queue.add(data(payload))

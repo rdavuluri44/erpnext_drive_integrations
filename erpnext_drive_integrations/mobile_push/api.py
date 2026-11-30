@@ -11,6 +11,9 @@ def _user():
     user = frappe.session.user
     if user == 'Guest':
         frappe.throw(_('Please sign in again.'), frappe.AuthenticationError)
+    # The feature switch also closes the calls, not only the hooks (P123 review, 30 November 2026).
+    if (frappe.conf.get('cloud_features') or {}).get('mobile_push') is False:
+        frappe.throw(_('Phone alerts are switched off on this site.'))
     return user
 
 

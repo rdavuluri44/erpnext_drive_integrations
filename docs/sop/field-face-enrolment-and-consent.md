@@ -41,6 +41,17 @@ person, or without consent, makes attendance records wrong and breaks the worker
 5. If the worker accepts: record the agreement version and the language the worker read, confirm the identity check, and capture the
    face from every angle the app asks for (front, left, right, up, down). Repeat if the app reports that the angles do
    not look like the same person.
+5a. **The app says the face is already enrolled as another employee.** Stop. Only HR or the Field Attendance
+   Manager may go on, and only for a genuine look-alike, such as an identical twin (P125). They:
+   - see both people in person, or the enrolled one by a video call HR arranges, and check **both** original
+     identity documents (name, date of birth, photograph) against each person and their employee records;
+   - confirm the two are different people with different documents; if anything does not fit (the same document,
+     one person answering for both, an employee nobody has met), do not override: tell HR's lead, it may be a
+     ghost worker;
+   - enter the reason in the app in their own words (10 to 300 characters, for example "identical twin of the
+     enrolled employee; both identity documents seen in original"); the system records it with who and when on
+     the consent record. Never write document numbers in the reason.
+   Anyone else does not retry with other photographs: they send the worker to HR.
 6. Bulk onboarding: work through the team list one worker at a time; never enrol from photographs brought by someone
    else, from a screen, or from a group photo.
 7. **Withdrawal:** when a worker asks to withdraw, record the reason in their words and withdraw at once in the app.
@@ -56,6 +67,8 @@ person, or without consent, makes attendance records wrong and breaks the worker
 - A supervisor or engineer who enrolled their own team: the project manager looks over the new enrolments in the
   next approval round (the consent record names who recorded it).
 - The app confirmed the enrolment with the number of angles.
+- A look-alike override: HR looks over the overrides of the month (Biometric Consent records with a look-alike
+  reason) and confirms each one was checked as in step 5a.
 
 ## Record
 

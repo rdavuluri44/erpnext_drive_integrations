@@ -103,7 +103,7 @@ class WhoDecides(unittest.TestCase):
 
     def test_functions_exist_and_writes_are_post_only(self):
         by_name = {name: args for args, name in
-                   re.findall(r'@frappe\.whitelist\(([^\n]*)\)\ndef (face_capture|face_queue_\w+)\(', API)}
+                   re.findall(r'@frappe\.whitelist\(([^\n]*)\)\n(?:@rate_limit[^\n]*\n)?def (face_capture|face_queue_\w+)\(', API)}
         self.assertEqual(set(by_name), {'face_capture', 'face_queue_pending', 'face_queue_mine', 'face_queue_resolve',
                                         'face_queue_reject'})
         for name in ('face_capture', 'face_queue_resolve', 'face_queue_reject'):

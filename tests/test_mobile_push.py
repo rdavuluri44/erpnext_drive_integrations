@@ -106,5 +106,31 @@ class Surface(unittest.TestCase):
         self.assertIn('erpnext_drive_integrations.mobile_push.events.on_user_update', hooks.doc_events['User']['on_update'])
 
 
+class FollowUps(unittest.TestCase):
+    """P123 review, 30 November 2026: only listed extra fields, each short; old phones cleaned up."""
+
+    def test_only_the_services_listed_fields_and_short(self):
+        data = rules.message(TOKEN, 'approval', 'payment', MARK, extra={
+            'needs': 'decide', 'sound': 'ring', 'count': 3, 'oldest_hours': 5, 'amount': '12,000', 'name': 'Asha',
+            'google.c.a.e': '1', 'from': 'x'})['message']['data']
+        self.assertEqual(set(data) - {'v', 'kind', 'about', 'mark'}, {'needs', 'sound', 'count', 'oldest_hours'})
+        long = rules.message(TOKEN, 'approval', extra={'needs': 'x' * 500})['message']['data']['needs']
+        self.assertEqual(len(long), rules.EXTRA_LENGTH)
+
+    def test_switched_off_or_long_unseen_phones_are_cleaned_up(self):
+        import datetime
+        now = datetime.datetime(2026, 11, 30, 12)
+        rows = [{'name': 'on-recent', 'enabled': 1, 'last_seen': now - datetime.timedelta(days=3)},
+                {'name': 'off', 'enabled': 0, 'last_seen': now},
+                {'name': 'on-old', 'enabled': 1, 'last_seen': now - datetime.timedelta(days=120)},
+                {'name': 'on-never', 'enabled': 1, 'last_seen': None}]
+        self.assertEqual(rules.stale(rows, now), ['off', 'on-old'])
+
+    def test_the_clean_up_runs_daily_and_the_switch_closes_the_calls(self):
+        from erpnext_drive_integrations.mobile_push import hooks as push_hooks
+        self.assertIn('erpnext_drive_integrations.mobile_push.events.clean_up', push_hooks.scheduler_events['daily'])
+        api = (PUSH / 'api.py').read_text(encoding='utf-8')
+        self.assertIn("(frappe.conf.get('cloud_features') or {}).get('mobile_push') is False", api)
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -15,6 +15,11 @@
     "accepted_at",
     "recorded_by",
     "identity_checked_by",
+    "live_step_passed",
+    "look_alike_of",
+    "look_alike_reason",
+    "look_alike_override_by",
+    "look_alike_override_at",
     "ended_at",
     "end_reason"
   ],
@@ -73,6 +78,39 @@
       "fieldtype": "Link",
       "options": "User",
       "reqd": 1
+    },
+    {
+      "fieldname": "live_step_passed",
+      "label": "Live-person step passed",
+      "fieldtype": "Check",
+      "default": "0",
+      "read_only": 1
+    },
+    {
+      "fieldname": "look_alike_of",
+      "label": "Look-alike of",
+      "fieldtype": "Link",
+      "options": "Employee",
+      "read_only": 1
+    },
+    {
+      "fieldname": "look_alike_reason",
+      "label": "Look-alike override reason",
+      "fieldtype": "Small Text",
+      "read_only": 1
+    },
+    {
+      "fieldname": "look_alike_override_by",
+      "label": "Look-alike override by",
+      "fieldtype": "Link",
+      "options": "User",
+      "read_only": 1
+    },
+    {
+      "fieldname": "look_alike_override_at",
+      "label": "Look-alike override at",
+      "fieldtype": "Datetime",
+      "read_only": 1
     },
     {
       "fieldname": "ended_at",

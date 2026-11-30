@@ -194,6 +194,23 @@ November 2026 (P95).
 - **Since 30 November 2026** (follow-ups to #185): a failed live-face reading (no number) at enrolment is refused like
   a print; the engine's failure in identification leaves its Error Log row (written after the rolled-back request);
   `/face-trial` exists only where face attendance is switched on.
+- **Since 30 November 2026 (P125):**
+  - **Live-person step.** Before a face is sent, the phone app asks for a random blink or head turn (1 to 3 of
+    `blink`, `turn_left`, `turn_right`) and checks it on the phone (MediaPipe); no video is sent or kept. The app
+    reports it as the optional argument `live_step` = `{"challenge": [...], "passed": true|false}` to
+    `face_identify`, `face_enrol` and in the `face_capture` payload; anything else is refused as invalid. A Field
+    Site with **Live-person step required for faces** (`face_live_step_required`, off by default so older apps keep
+    working) refuses a face sent without a passed step, before the photograph is read. Field Face Capture and
+    Biometric Consent record `live_step_passed` (read-only). The server cannot see the step itself: it records what
+    the app reports, so the step adds to the live-face check, it does not replace it.
+  - **Rate limits per person** (`frappe.rate_limiter.rate_limit`, register FRAPPE-30): `face_identify` and
+    `face_capture` 60 calls an hour, `face_enrol` 20 an hour.
+  - **Genuine look-alikes (twins).** When enrolment finds the face already enrolled as another employee, HR or the
+    Field Attendance Manager (who are told whom) may enrol anyway with `override_reason` (10 to 300 characters),
+    after checking both identity documents ([SOP](../../docs/sop/field-face-enrolment-and-consent.md), step 5a). The
+    Biometric Consent records `look_alike_of`, `look_alike_reason`, `look_alike_override_by` and
+    `look_alike_override_at`. Anyone else still gets the refusal without a name, with or without a reason.
+    Identification still never decides between two look-alikes alone (the margin rule).
 - **Capture without choosing the worker, and the project manager's queue** (`custom_hr/face_queue.py`):
   - `api.face_capture(payload)` (POST; `site`, `shift`, `capture_id`, `photo`, `latitude`, `longitude`, `accuracy_m`,
     `gps_captured_at`, and for offline captures `offline`, `device_captured_at`, `clock_offset_s`): for a supervisor
@@ -214,7 +231,8 @@ November 2026 (P95).
   - The workers used for matching are those deployed on the site's project at the time of upload; a match the
     capturing person may not record waits as Needs review with the reason.
 - **Not yet built:** the capture and enrolment screens in the mobile app (take the photograph, call
-  `face_identify` when online or `face_capture` when offline), and liveness on the phone.
+  `face_identify` when online or `face_capture` when offline), and the live-person step on the phone (the server
+  part is built, P125).
 
 ## Tests
 

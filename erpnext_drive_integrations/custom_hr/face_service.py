@@ -163,6 +163,16 @@ def end_consent(employee, status, reason):
         save_doc(doc)
 
 
+def live_step_required(site):
+    """Field Site `face_live_step_required` (P125, off by default so older apps keep working)."""
+    return bool(site and frappe.db.get_value('Field Site', site, 'face_live_step_required'))
+
+
+def live_step_passed(site, live_step):
+    """1 when the app reports a passed live-person step, else 0; refuses where the site requires a passed step."""
+    return checked(face.live_step_outcome, live_step, live_step_required(site))
+
+
 def duplicate_message(user, other):
     """Only HR and the manager learn whom: anyone else could otherwise test any photograph against the company."""
     if is_manager(user) or is_hr(user):
@@ -172,7 +182,7 @@ def duplicate_message(user, other):
             'HR can look into it.')
 
 
-def enrol(employee, photos, consent):
+def enrol(employee, photos, consent, live_step=None, override_reason=None):
     require_enabled()
     user = require_user()
     worker = frappe.db.get_value('Employee', employee, ['name', 'employee_name', 'status'], as_dict=True)
@@ -180,6 +190,8 @@ def enrol(employee, photos, consent):
         frappe.throw('Choose an active employee.')
     require_enroller(worker.name, user)
     agreement = checked(face.validate_consent, consent)
+    passed = live_step_passed(worker_site(worker.name), live_step)
+    reason = checked(face.validate_override_reason, override_reason)
     if not isinstance(photos, list) or not photos or len(photos) > MAXIMUM_PHOTOS:
         frappe.throw(f'Send between 1 and {MAXIMUM_PHOTOS} photographs.')
     model, limits = engine(), rules()
@@ -190,18 +202,26 @@ def enrol(employee, photos, consent):
     templates = checked(face.validate_enrolment, [template for template, _ in readings], limits)
     others = enrolled_templates(str(model.model_id), exclude=worker.name)
     twin = face.same_face_elsewhere(templates, others, limits)
+    override = {}
     if twin:
-        frappe.throw(duplicate_message(user, twin[0]))
+        # A genuine look-alike (a twin): only HR or the manager, who are told whom, may enrol anyway with a reason
+        # (P125). Anyone else gets the nameless refusal, with or without a reason.
+        if not (reason and (is_manager(user) or is_hr(user))):
+            frappe.throw(duplicate_message(user, twin[0]))
+        override = dict(look_alike_of=twin[0], look_alike_reason=reason, look_alike_override_by=user,
+                        look_alike_override_at=now_datetime())
     end_consent(worker.name, 'Replaced', 'Enrolled again')
     record = save_doc(frappe.get_doc(dict(doctype=CONSENT, employee=worker.name, employee_name=worker.employee_name,
                                           status='Active', accepted_at=now_datetime(), recorded_by=user,
-                                          identity_checked_by=user, **agreement)))
+                                          identity_checked_by=user, live_step_passed=passed, **agreement,
+                                          **override)))
     doc = frappe.get_doc(ENROLMENT, worker.name) if frappe.db.exists(ENROLMENT, worker.name) else frappe.new_doc(ENROLMENT)
     doc.update(dict(employee=worker.name, employee_name=worker.employee_name, site=worker_site(worker.name),
                     model_id=str(model.model_id), angle_count=len(templates), consent=record.name,
                     enrolled_by=user, enrolled_at=now_datetime(), templates=encrypt(json.dumps(templates))))
     save_doc(doc)
-    return {'employee': worker.name, 'angles': len(templates), 'consent': record.name}
+    return {'employee': worker.name, 'angles': len(templates), 'consent': record.name, 'live_step_passed': passed,
+            'look_alike_override': bool(override)}
 
 
 def project_sites(site):
@@ -274,10 +294,11 @@ def recordable(site, user, employees, shift=None):
     return found
 
 
-def identify(site, photo, shift=None):
+def identify(site, photo, shift=None, live_step=None):
     require_enabled()
     user = require_user()
     require_face_taker(site, user)
+    live_step_passed(site, live_step)
     model, limits = engine(), rules()
     from erpnext_drive_integrations.custom_hr.service import decode_photo
     try:

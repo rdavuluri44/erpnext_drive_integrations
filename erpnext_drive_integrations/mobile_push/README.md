@@ -33,7 +33,11 @@ details only after the app lock, from ERPNext, as the signed-in person.
   and never stops the caller: `deliver` then returns 0, and the notification service mails instead. No retry: a
   missed alert still shows in the app.
 - `api.py`: a removed phone is deleted for good (no copy of its address in Deleted Document), and each person may
-  call each of the two calls 30 times an hour.
+  call each of the two calls 30 times an hour; with `cloud_features.mobile_push: false` the calls are refused too.
+- A message carries only the notification service's own extra fields (`needs`, `sound`, `count`, `oldest_hours`),
+  each at most 32 characters; anything else is dropped.
+- `events.clean_up` (daily): phone records switched off, or not seen for 90 days, are deleted for good; a phone in
+  use registers again at its next sign-in.
 - `rules.py`: the rules without Frappe.
 
 ## Requirements

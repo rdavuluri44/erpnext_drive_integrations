@@ -17,6 +17,10 @@ def token_hash(token):
 
 # What never goes into a message, whoever asks: Google would see it.
 NEVER = ('doctype', 'docname', 'site', 'site_label')
+# The only extra fields a message may carry (the notification service's), each short (P123 review, 30 November
+# 2026): a new field is added here on purpose, never passed through by accident.
+EXTRA = ('needs', 'sound', 'count', 'oldest_hours')
+EXTRA_LENGTH = 32
 
 
 def message(token, kind, about=None, mark=None, extra=None):
@@ -32,8 +36,8 @@ def message(token, kind, about=None, mark=None, extra=None):
         if value:
             data[field] = str(value)
     for field, value in (extra or {}).items():
-        if str(field) not in NEVER:
-            data.setdefault(str(field), str(value))
+        if str(field) in EXTRA and str(field) not in NEVER:
+            data.setdefault(str(field), str(value)[:EXTRA_LENGTH])
     return {'message': {'token': token, 'data': data,
                         'android': {'priority': 'HIGH', 'ttl': '3600s', 'collapse_key': f"{kind}:{about or ''}"}}}
 
@@ -45,6 +49,14 @@ def dead_token(status, body):
     switch off every phone."""
     error = (body or {}).get('error') or {}
     return any(d.get('errorCode') == 'UNREGISTERED' for d in error.get('details') or [] if isinstance(d, dict))
+
+
+def stale(rows, now, days=90):
+    """Phone records to delete for good: switched off (a dead address, a disabled person) or not seen for `days`.
+    `rows`: name, enabled, last_seen (a datetime or None)."""
+    import datetime
+    limit = now - datetime.timedelta(days=days)
+    return sorted(r['name'] for r in rows if not r.get('enabled') or (r.get('last_seen') and r['last_seen'] < limit))
 
 
 def recipients(users, actor):

@@ -123,6 +123,7 @@ def add(payload):
         if known.captured_by != user:
             frappe.throw('This capture identifier is already used.', frappe.PermissionError)
         return _summary(frappe.get_doc(QUEUE, known.name))
+    passed = face_service.live_step_passed(site.name, payload.get('live_step'))
     photo = service.decode_photo(payload.get('photo'))
     lat, lon, accuracy = service.fail_rule(
         domain.validate_location, payload.get('latitude'), payload.get('longitude'), payload.get('accuracy_m'),
@@ -132,7 +133,7 @@ def add(payload):
     doc = frappe.get_doc(dict(doctype=QUEUE, state='Needs review', site=site.name, shift=details['name'],
                               attendance_date=details['attendance_date'], captured_by=user, captured_at=captured_at,
                               capture_id=capture_id, latitude=lat, longitude=lon, accuracy_m=accuracy,
-                              gps_captured_at=gps_time))
+                              gps_captured_at=gps_time, live_step_passed=passed))
     service.mark_offline(doc, payload)
     _save(doc)
     from frappe.utils.file_manager import save_file

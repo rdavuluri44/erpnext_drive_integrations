@@ -2,3 +2,4 @@
 doc_events = {
     "User": {"on_update": "erpnext_drive_integrations.mobile_push.events.on_user_update"},
 }
+scheduler_events = {"daily": ["erpnext_drive_integrations.mobile_push.events.clean_up"]}

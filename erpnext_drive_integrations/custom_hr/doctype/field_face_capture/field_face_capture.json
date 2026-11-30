@@ -19,6 +19,7 @@
     "longitude",
     "accuracy_m",
     "gps_captured_at",
+    "live_step_passed",
     "captured_offline",
     "device_captured_at",
     "clock_offset_s",
@@ -120,6 +121,13 @@
       "fieldname": "gps_captured_at",
       "label": "GPS time",
       "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "live_step_passed",
+      "label": "Live-person step passed",
+      "fieldtype": "Check",
+      "default": "0",
       "read_only": 1
     },
     {

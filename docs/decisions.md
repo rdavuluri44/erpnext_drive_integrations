@@ -6,6 +6,27 @@ discussion that led to a decision is not repeated here.
 
 ## 2026-11-30
 
+### A live-person step, rate limits and a look-alike override for face attendance (P125)
+
+- **Owner (30 November 2026, "go"):**
+  - **Live-person step:** the phone app asks for a random blink or head turn and checks it on the phone (MediaPipe)
+    before it sends a face; the server takes the app's report as `live_step` on identification, team captures and
+    enrolment, validates it strictly and records `live_step_passed`. A Field Site setting
+    (`face_live_step_required`) makes it required; **off by default** so older apps keep working. No video is sent.
+  - **Rate limits** per person on identification and captures (60 an hour) and enrolment (20 an hour).
+  - **Look-alikes:** HR or the Field Attendance Manager may enrol a face that matches another employee with a
+    reason (10 to 300 characters), recorded with who and when; everyone else keeps the nameless refusal.
+- **Why:** MiniFASNet is accepted with a recorded exception (entry below); a second, independent check on the phone
+  makes a photo of a screen harder. The server cannot verify the phone's step, so it is a report, not proof: the
+  live-face check stays. Rate limits stop anyone from testing photographs against the project without bound. Twins
+  exist; refusing them for ever would leave a real worker without face attendance, and the identity documents, not
+  the face, tell them apart (SOP step 5a).
+- **Where:** `custom_hr/face.py` (`validate_live_step`, `live_step_outcome`, `validate_override_reason`),
+  `face_service.py`, `face_queue.py`, `api.py`, the Field Site, Field Face Capture and Biometric Consent
+  definitions (a migrate adds the fields), `contract.py` (fingerprint renewed, additive), register FRAPPE-30,
+  `docs/sop/field-face-enrolment-and-consent.md`, the module README, `tests/test_custom_hr_face.py`,
+  `tests/test_custom_hr_face_privacy.py`.
+
 ### AuraFace and MiniFASNet accepted with a recorded exception; four follow-ups (P95, P125)
 
 - **Owner (30 November 2026):** #185 merged after its review, a licence test and a run on the test site; an

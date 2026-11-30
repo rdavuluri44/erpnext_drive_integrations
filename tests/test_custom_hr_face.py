@@ -37,6 +37,60 @@ CAROL = unit(0, 0, 1, 0)
 ALICE_TWIN = unit(0.97, 0.24, 0, 0)  # very close to ALICE
 
 
+class LiveStepReport(unittest.TestCase):
+    """P125: the app's report of the live-person step, validated strictly."""
+
+    def test_valid_reports(self):
+        self.assertIsNone(face.validate_live_step(None))
+        self.assertEqual(face.validate_live_step({'challenge': ['blink'], 'passed': True}), (('blink',), True))
+        self.assertEqual(face.validate_live_step('{"challenge": ["turn_left", "turn_right", "blink"], "passed": false}'),
+                         (('turn_left', 'turn_right', 'blink'), False))
+
+    def test_invalid_reports_are_refused(self):
+        for bad in ({'challenge': [], 'passed': True}, {'challenge': ['blink'] * 4, 'passed': True},
+                    {'challenge': ['smile'], 'passed': True}, {'challenge': ['blink'], 'passed': 'true'},
+                    {'challenge': ['blink'], 'passed': 1}, {'challenge': 'blink', 'passed': True},
+                    {'challenge': ['blink'], 'passed': True, 'video': 'x'}, '{not json', ['blink'], {'passed': True}):
+            with self.assertRaises(RuleError, msg=repr(bad)):
+                face.validate_live_step(bad)
+
+    def test_required_only_where_the_site_says(self):
+        self.assertEqual(face.live_step_outcome(None, False), 0)
+        self.assertEqual(face.live_step_outcome({'challenge': ['blink'], 'passed': False}, False), 0)
+        self.assertEqual(face.live_step_outcome({'challenge': ['blink'], 'passed': True}, True), 1)
+        with self.assertRaisesRegex(RuleError, 'asks for the live-person step'):
+            face.live_step_outcome(None, True)
+        with self.assertRaisesRegex(RuleError, 'not passed'):
+            face.live_step_outcome({'challenge': ['blink'], 'passed': False}, True)
+
+    def test_override_reason(self):
+        self.assertIsNone(face.validate_override_reason(None))
+        self.assertIsNone(face.validate_override_reason('  '))
+        self.assertEqual(face.validate_override_reason('  Identical twin brother  '), 'Identical twin brother')
+        for bad in ('short', 'x' * 301):
+            with self.assertRaises(RuleError):
+                face.validate_override_reason(bad)
+
+    def test_new_fields_are_read_only_and_the_site_switch_is_off_by_default(self):
+        def fields(name):
+            return {f['fieldname']: f for f in json.loads((HR / 'doctype' / name / f'{name}.json').read_text(
+                encoding='utf-8'))['fields']}
+        switch = fields('field_site')['face_live_step_required']
+        self.assertEqual((switch['fieldtype'], switch['default']), ('Check', '0'))
+        self.assertEqual(fields('field_face_capture')['live_step_passed']['read_only'], 1)
+        consent = fields('biometric_consent')
+        for name in ('live_step_passed', 'look_alike_of', 'look_alike_reason', 'look_alike_override_by',
+                     'look_alike_override_at'):
+            self.assertEqual(consent[name]['read_only'], 1, name)
+
+    def test_face_calls_are_rate_limited_per_person_inside_the_whitelist(self):
+        api = (HR / 'api.py').read_text(encoding='utf-8')
+        for name, limit in (('face_identify', 60), ('face_capture', 60), ('face_enrol', 20)):
+            self.assertRegex(api, r"@frappe\.whitelist\(methods=\['POST'\]\)\n@rate_limit\(limit=" + str(limit)
+                             + r", seconds=60 \* 60, methods=\['POST'\], ip_based=False, user_based=True\)\ndef "
+                             + name + r'\(', name)
+
+
 class Settings(unittest.TestCase):
     def test_defaults_are_auraface_s_from_the_trial_and_overrides(self):
         rules = face.settings()
