@@ -1,6 +1,6 @@
 # General: P items
 
-> **Generated file: do not edit by hand.** Published from the maintainers' private list on 30 November 2026
+> **Generated file: do not edit by hand.** Published from the maintainers' private list on 1 December 2026
 > with every line kept; only identifying names, addresses, paths and links to private records are
 > replaced by placeholders (see the [P list index](../p-list.md) for the rules).
 
@@ -1069,7 +1069,6 @@ settings?"** and the rule for chat and mail: "we dont allow using chat and email
 - **Agent's addition, for the owner to keep or drop:** the message box says "Send a message…" instead of Element's
   "Send an unencrypted message…" (no room is encrypted, P73), and Chat follows the Desk's dark mode (P111).
 
-
 ### P85 — Unformat brand public as the default; client brands supplied privately
 
 **App:** general · **Also touches:** portal, mobile, erp, signin · **State:** in progress
@@ -1409,7 +1408,6 @@ checklist and the admin's daily line are recorded.
   - the backup door is tried at every quarterly recovery check (P41), with an SOP.
 - **Order:** after the admin alerts (P72 with P53); one tool at a time, test first.
 
-
 ### P107 — User support: "Report a problem" in the apps, and an admin support desk
 
 **App:** general · **Also touches:** erp, mobile, portal, signin · **State:** parked
@@ -1631,7 +1629,6 @@ approvals ring.** For the notification service (public draft #151), not built:
 
 **Related:** P73 (Matrix), P04 (WhatsApp), P109 (mail in the app), P22, P72, P107, P50.
 
-
 ### P113 — The public repository takes the application's internal name
 
 **App:** general · **Also touches:** erp, portal · **State:** in progress
@@ -1779,7 +1776,6 @@ findings.
 - The 40 findings without a decision need one by 7 December 2026 (the week started on 30 November).
 - restic's version is still not checked (it runs on the production and test hosts, not on the NAS).
 
-
 ### P131 — The NAS apps upgraded as one batch: RustFS 1.0.7, Tailscale v1.104.7; TrueNAS 27.0 when released
 
 **App:** general · **Also touches:** test-site · **State:** open
@@ -1794,23 +1790,3 @@ copy run (about 07:15 IST); ZFS snapshots of the apps' datasets first; RustFS th
 update; checks after: the RustFS console, `harden_storage.py verify` on both buckets, a restic `check` from the test
 VM, the upstream-copies sync, the NAS reachable over the tailnet. TrueNAS 27.0, when released: a separate step with a
 boot environment as the way back, decided by the owner.
-
-### P132 — The restore drill waits for the real database server, keeps its errors, retries once
-
-**App:** general · **Also touches:** test-site · **State:** in progress (public #209 open)
-
-**Why (owner's go, 30 November 2026):** the weekly drill failed on 29 November. The identity import lost its connection after 3 seconds. The backups are fine: the same dumps restore cleanly by hand. The cause is the official Postgres and MariaDB images' setup server, which answers the socket-only readiness probe and then stops.
-
-**What:** readiness is probed over TCP on the container's loopback; a cut-off import is retried once in a fresh container; up to 20 masked error lines are kept; a failed import is recorded instead of a traceback.
-
-**Tested:**
-- unit tests: 17 pass on the test VM;
-- a live readiness check with the drill's images: Postgres about 2 s, MariaDB about 10 s, ready only after setup;
-- the full drill from the branch (30 November, 14:53 to 15:50 UTC): passed, with every database on the first attempt and no errors (identity 230, ERP 1,092, DMS 75 tables; 82,098 files).
-
-**Next:**
-- remove a stray test file from the branch;
-- the owner merges;
-- copy `restore_drill.py` from main to the test VM's installed copy and remove the test files there.
-
-**Related:** P58, P124.

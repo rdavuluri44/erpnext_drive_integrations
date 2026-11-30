@@ -1,6 +1,6 @@
 # ERP: P items
 
-> **Generated file: do not edit by hand.** Published from the maintainers' private list on 30 November 2026
+> **Generated file: do not edit by hand.** Published from the maintainers' private list on 1 December 2026
 > with every line kept; only identifying names, addresses, paths and links to private records are
 > replaced by placeholders (see the [P list index](../p-list.md) for the rules).
 
@@ -1016,7 +1016,11 @@ be renewed in whichever merges second (done in the test combination: `fd6d98812d
 
 **Tested by:** unit tests per point (the attestation with synthetic chains), then the joint test with #212 on the test site.
 
-**Related:** P95, P125, P105, P134, P136; public #212, #213.
+**Built (1 December 2026):** public #218, the server, with the hardware check from `p135/attestation`; checks pass, not yet reviewed by the owner's agent.
+
+**Merged, not deployed (owner's "merge", 1 December 2026):** public #213 at `e9d9d3c`: the agreement version 3, the supervisor's guide and `AGREEMENT_VERSION` 2026-11-3. It waits for the joint batch with #212, #215, #217 and #218 (test site, then production in one release).
+
+**Related:** P95, P125, P105, P134, P136; public #212, #213, #218.
 
 ### P136 — The team capture refuses a made-up location
 
@@ -1027,5 +1031,7 @@ be renewed in whichever merges second (done in the test combination: `fd6d98812d
 **What:** the team capture refuses a made-up location with the same code and background note as the self paths, with tests.
 
 **Tested by:** unit tests; the joint test with #212 on the test site.
+
+**Built (1 December 2026):** public #215; checks pass, not yet reviewed by the owner's agent, not deployed.
 
 **Related:** P95, P122, P134; public #212.

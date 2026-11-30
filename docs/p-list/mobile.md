@@ -1,6 +1,6 @@
 # Mobile: P items
 
-> **Generated file: do not edit by hand.** Published from the maintainers' private list on 30 November 2026
+> **Generated file: do not edit by hand.** Published from the maintainers' private list on 1 December 2026
 > with every line kept; only identifying names, addresses, paths and links to private records are
 > replaced by placeholders (see the [P list index](../p-list.md) for the rules).
 
@@ -564,6 +564,8 @@ two phones: delegate one item and everything, decide as the receiver, end it ear
 **Tested by:** unit tests per point, then the joint test with #212 on the test site (sign-in on a test phone, own and team attendance).
 
 **Owner's input needed:** the app's signing certificate SHA-256 (from the MD, privately) for the app-link file.
+
+**Built (1 December 2026):** public #217; checks pass, not yet reviewed by the owner's agent, not deployed.
 
 **Related:** P105, P82, P50, P135, P136; public #212.
 

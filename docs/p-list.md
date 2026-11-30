@@ -2,7 +2,7 @@
 
 > **Generated file: do not edit by hand.** This is the project's work list (every "P" number used in
 > commits, pull requests, READMEs and `docs/decisions.md`) published from the maintainers' private
-> list on 30 November 2026, with every line kept. Only these categories are replaced, by placeholders: the
+> list on 1 December 2026, with every line kept. Only these categories are replaced, by placeholders: the
 > deploying organisation's name (`<tenant>`), host names (`example.com`), IP addresses
 > (documentation ranges), server file paths and rollback folders, mail addresses, names of people and
 > of third parties' internal products, business file names, and links to private records
@@ -156,7 +156,7 @@ its app's list (copy the `**App:**` line from a neighbour), then run `python3 to
 
 | App | List | Items | Not done |
 |---|---|---|---|
-| General | [pending/general.md](p-list/general.md) | 38 | 38 |
+| General | [pending/general.md](p-list/general.md) | 37 | 37 |
 | DMS | [pending/dms.md](p-list/dms.md) | 2 | 2 |
 | Drive | [pending/drive.md](p-list/drive.md) | 4 | 4 |
 | Editor | [pending/editor.md](p-list/editor.md) | 4 | 4 |
@@ -276,7 +276,6 @@ its app's list (copy the `**App:**` line from a neighbour), then run `python3 to
 | P129 | The chat's sign-in and sign-out page is plain, not Element's photo | [General](p-list/general.md) | erp · **State:** in progress | in progress |
 | P130 | Every upstream finding gets a decision; the watch reads what the NAS really runs | [General](p-list/general.md) | test-site · **State:** in progress | in progress |
 | P131 | The NAS apps upgraded as one batch: RustFS 1.0.7, Tailscale v1.104.7; TrueNAS 27.0 when released | [General](p-list/general.md) | test-site · **State:** open | open |
-| P132 | The restore drill waits for the real database server, keeps its errors, retries once | [General](p-list/general.md) | test-site · **State:** in progress (public #209 open) | in progress |
 | P134 | The native app's sign-in and attendance on the server | [Mobile](p-list/mobile.md) | erp, portal, test-site · **State:** in progress | in progress |
 | P135 | Offline face attendance: the server side, the settings and the agreement | [ERP](p-list/erp.md) | mobile, test-site · **State:** in progress | in progress |
 | P136 | The team capture refuses a made-up location | [ERP](p-list/erp.md) | mobile · **State:** in progress | in progress |
