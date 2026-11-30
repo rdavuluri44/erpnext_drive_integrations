@@ -18,9 +18,9 @@ plan does not reach it.
 - **Reads** the test Drive's data and configuration folders, to copy them.
 - **Does not stop, change or restart** the test Drive, the editor or any other test stack.
 - **Runs** three containers in its own Compose project, `opencloud-trial`:
-  - OpenCloud 9.1.1, the production line, pinned by digest, memory limit 1.5 GB;
+  - OpenCloud 9.1.1, the production line, pinned by digest, memory limit 1 GB;
   - its WOPI bridge, 256 MB;
-  - an ONLYOFFICE Docs instance from the same image as our editor stack, 2 GB.
+  - an ONLYOFFICE Docs instance from the same image as our editor stack, 1.5 GB. The bridge and ONLYOFFICE run only for the editor check (step 5), when enough memory is free, and are stopped right after it.
 - **Ports:** 19200 (OpenCloud) and 19980 (ONLYOFFICE), bound to the VM's private-network address only.
   Nothing is published on the internet, and no proxy route or certificate is added.
 - **Its data** lives under one trial folder on the VM, root-only, removed with the trial.
