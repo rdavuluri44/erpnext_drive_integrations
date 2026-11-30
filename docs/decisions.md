@@ -118,9 +118,11 @@ discussion that led to a decision is not repeated here.
 
 **Settings, not code (30 November 2026).** Under the owner's rule of the same day (operational choices are admin
 settings with a default and checked limits), the times of the notification service are now a page on the desk,
-**Notification Settings**: the day window (07:00 to 21:00), the reminder interval (4 hours), notice mail on or off,
-its delay (4 hours) and cut-off (2 days), and how long closed records are kept (90 days). The numbers above are the
-defaults. A stored value outside its limits is refused on save and, if it reaches the service anyway, is logged and
+**Notification Service Settings**: the day window (07:00 to 21:00), the reminder interval (4 hours), notice mail on
+or off, its delay (4 hours) and cut-off (2 days), and how long closed records are kept (90 days). The numbers above
+are the defaults. (It was first called "Notification Settings", which is Frappe's own page for each person's
+notification choices; on the test site the migrate replaced Frappe's and broke clearing the cache, so it was
+renamed before merge.) A stored value outside its limits is refused on save and, if it reaches the service anyway, is logged and
 replaced by its default, so the service never stops over a setting.
 
 ### The person's own check-in: the server picks the shift; a selfie per site; no location and made-up locations; correcting a returned check-in; refusal codes (P122)

@@ -106,10 +106,10 @@ Any Frappe site can use it. The approval trigger is the standard `Workflow Actio
 
 ## Configuration
 
-`bench --site <site> migrate` creates `Notification Record` and `Notification Settings`. Nothing else is needed:
+`bench --site <site> migrate` creates `Notification Record` and `Notification Service Settings`. Nothing else is needed:
 without the phone key decisions and work go by mail.
 
-**Notification Settings** (a page on the desk for System Managers): the service's operational choices for this
+**Notification Service Settings** (a page on the desk for System Managers): the service's operational choices for this
 site, with the defaults below. The limits are checked on save with a plain sentence, every change is kept in the
 page's version history, and a value that is missing or out of its limits falls back to its default (logged), so a
 setting never stops the service (`rules.Timing`, `rules.timing`, `service.timing`).

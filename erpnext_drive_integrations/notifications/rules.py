@@ -4,7 +4,7 @@ Every message the system sends to a person has a **kind** (owner, 27 November 20
 
 * ``decide``: something waits for this person's decision. It appears in the app's Inbox and alerts the phone,
   round the clock. While it still waits, the person is reminded every 4 hours, but only between 07:00 and 21:00
-  (defaults; an admin changes them in Notification Settings, see `Timing`).
+  (defaults; an admin changes them in Notification Service Settings, see `Timing`).
 * ``work``: work was given to this person, or their work is overdue (owner, 29 November 2026). It appears under
   Tasks and reaches the phone with the normal sound: it does not ring. It stays open until the module that asked
   closes it; the 4-hour reminders are for decisions only.
@@ -36,7 +36,7 @@ class RuleError(ValueError):
 @dataclasses.dataclass(frozen=True)
 class Timing:
     """The service's operational choices (working agreements, 30 November 2026: operational choices are admin
-    settings). An admin sets them on the desk in Notification Settings; these are the defaults, and `timing` checks
+    settings). An admin sets them on the desk in Notification Service Settings; these are the defaults, and `timing` checks
     the limits. Times are the site's local time."""
     day_start: datetime.time = datetime.time(7, 0)      # reminders and notice mail only from here ...
     day_end: datetime.time = datetime.time(21, 0)       # ... until here

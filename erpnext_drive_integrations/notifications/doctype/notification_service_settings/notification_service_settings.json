@@ -1,6 +1,6 @@
 {
  "doctype": "DocType",
- "name": "Notification Settings",
+ "name": "Notification Service Settings",
  "module": "Notifications",
  "issingle": 1,
  "engine": "InnoDB",

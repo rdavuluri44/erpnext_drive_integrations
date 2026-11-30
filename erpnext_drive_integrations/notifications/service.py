@@ -5,7 +5,7 @@ mail when the person has no phone; information stays on its record, which the In
 has read it. `resolve` closes the
 records of something that was decided and tells the phones to remove its alert. The hourly job reminds people of
 what still waits (07:00 to 21:00 only, by default) and closes records the events missed; the daily job removes
-closed records after 90 days (by default). The times are an admin's settings (Notification Settings, `timing`).
+closed records after 90 days (by default). The times are an admin's settings (Notification Service Settings, `timing`).
 The decisions themselves are in `rules.py`, without Frappe.
 """
 import datetime
@@ -16,7 +16,7 @@ from frappe import _
 from erpnext_drive_integrations.notifications import rules
 
 RECORD = 'Notification Record'
-SETTINGS = 'Notification Settings'
+SETTINGS = 'Notification Service Settings'
 SETTING_FIELDS = ('day_start', 'day_end', 'reminder_hours', 'notice_mail', 'notice_mail_after_hours',
                   'notice_mail_within_days', 'keep_days')
 JOB = 'erpnext_drive_integrations.notifications.service.'
@@ -38,7 +38,7 @@ def timing():
     try:
         return rules.timing({name: doc.get(name) for name in SETTING_FIELDS})
     except rules.RuleError as error:
-        frappe.log_error(f'Notification Settings ignored: {error}', 'Notification Settings')
+        frappe.log_error(f'Notification Service Settings ignored: {error}', 'Notification Service Settings')
         return rules.DEFAULT
 
 
@@ -195,7 +195,7 @@ def heal():
 
 def remind():
     """Hourly: one reminder per person for the decisions that still wait for them, every 4 hours and only between
-    07:00 and 21:00 by default (the site's time; Notification Settings). The phone gets a count and the oldest wait
+    07:00 and 21:00 by default (the site's time; Notification Service Settings). The phone gets a count and the oldest wait
     in hours, nothing else."""
     heal()
     sender = _sender()
@@ -216,7 +216,7 @@ def remind():
 
 def mail_notices():
     """Hourly: the notices a person has not read in the Inbox 4 hours after they came, in one mail per person,
-    once, only between 07:00 and 21:00 (owner, 29 November 2026; defaults, set in Notification Settings). Each
+    once, only between 07:00 and 21:00 (owner, 29 November 2026; defaults, set in Notification Service Settings). Each
     notice keeps when it was mailed."""
     now, t = frappe.utils.now_datetime(), timing()
     if not t.notice_mail:

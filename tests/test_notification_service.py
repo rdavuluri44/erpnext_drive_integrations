@@ -691,11 +691,11 @@ class Surface(unittest.TestCase):
 
 
 class Settings(unittest.TestCase):
-    """Notification Settings: the admin's values are used; a missing or bad one never stops the service."""
+    """Notification Service Settings: the admin's values are used; a missing or bad one never stops the service."""
 
     def settings(self, **values):
         logged = []
-        fake.get_cached_doc = lambda doctype: types.SimpleNamespace(get=values.get) if doctype == 'Notification Settings'             else (_ for _ in ()).throw(AssertionError(doctype))
+        fake.get_cached_doc = lambda doctype: types.SimpleNamespace(get=values.get) if doctype == 'Notification Service Settings'             else (_ for _ in ()).throw(AssertionError(doctype))
         fake.log_error = lambda *a: logged.append(a)
         self.addCleanup(lambda: delattr(fake, 'get_cached_doc'))
         return logged
@@ -733,13 +733,22 @@ class Settings(unittest.TestCase):
 
     def test_the_settings_page_checks_the_limits_on_save(self):
         import json
-        path = ROOT / 'erpnext_drive_integrations/notifications/doctype/notification_settings/notification_settings.json'
+        path = ROOT / 'erpnext_drive_integrations/notifications/doctype/notification_service_settings/notification_service_settings.json'
         doctype = json.loads(path.read_text(encoding='utf-8'))
         self.assertEqual((doctype['issingle'], doctype['track_changes']), (1, 1))
         names = {f['fieldname'] for f in doctype['fields']}
         self.assertTrue(set(service.SETTING_FIELDS) <= names)
         defaults = {f['fieldname']: f.get('default') for f in doctype['fields']}
         self.assertEqual(rules.timing({k: defaults[k] for k in service.SETTING_FIELDS}), rules.DEFAULT)
+
+    def test_the_settings_page_does_not_take_a_frappe_name(self):
+        # Frappe has its own "Notification Settings" (each person's notification choices). A DocType of ours with
+        # that name replaced Frappe's on migrate and broke clearing the cache (test site, 30 November 2026).
+        import json
+        path = ROOT / 'erpnext_drive_integrations/notifications/doctype/notification_service_settings/notification_service_settings.json'
+        doctype = json.loads(path.read_text(encoding='utf-8'))
+        self.assertEqual(doctype['name'], 'Notification Service Settings')
+        self.assertEqual(service.SETTINGS, doctype['name'])
 
 
 if __name__ == '__main__':
