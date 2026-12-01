@@ -294,11 +294,52 @@ class RepositoryInventoryTests(unittest.TestCase):
                     'prom/prometheus', 'grafana/grafana', 'grafana/loki', 'grafana/alloy', 'prom/node-exporter',
                     'ghcr.io/google/cadvisor']:
             self.assertIn(key, names)
+        # P95: the LiteRT conversion's build tools are watched at the versions requirements.txt pins.
+        pins = (ROOT / 'deployment/face-models/minifasnet-litert/requirements.txt').read_text()
+        for c in items:
+            if c.get('requirements'):
+                self.assertIn('\n' + c['key'] + '==' + c['version'] + ' ', pins)
+        self.assertEqual({c['key'] for c in items if c.get('requirements')},
+                         {'onnx2tf', 'tensorflow', 'ai-edge-litert', 'onnx', 'onnxruntime'})
         # P91: every app with a workaround in docs/upstream-customizations.md points to its entries there.
         for key in ['insights', 'bulwark-webmail', 'onlyoffice/documentserver', 'ghcr.io/goauthentik/server',
                     'owncloud/ocis', 'stalwartlabs/stalwart', 'ghcr.io/paperless-ngx/paperless-ngx', 'coolify',
                     'traefik', 'tailscale']:
             self.assertIn('docs/upstream-customizations.md', catalog['sources'][key].get('workaround', ''), key)
+
+    def test_a_tool_pinned_on_purpose_reports_advisories_not_releases(self):
+        class Fake(uw.Watch):
+            def github(self, path):
+                return {'/repos/onnx/onnx/releases?per_page=50': [{'tag_name': 'v1.23.2', 'body': ''}],
+                        '/repos/onnx/onnx/security-advisories?per_page=100&state=published': [
+                            {'ghsa_id': 'GHSA-open-1', 'severity': 'high', 'summary': 'Open at our pin',
+                             'vulnerabilities': [{'vulnerable_version_range': '<= 1.20.1', 'patched_versions': '1.21.0'}]}]}[path]
+        c = {'key': 'onnx', 'name': 'ONNX', 'github': 'onnx/onnx', 'version': '1.17.0', 'exposure': 'build'}
+        self.assertIn('release:onnx@1.17.0:v1.23.2', [f['id'] for f in uw.check(Fake(), c, TODAY, set(), {}, False)])
+        found = [f['id'] for f in uw.check(Fake(), {**c, 'advisories_only': True}, TODAY, set(), {}, False)]
+        self.assertEqual(found, ['advisory:onnx@1.17.0:GHSA-open-1'])
+
+    def test_a_tool_pinned_on_purpose_still_reports_licence_changes_and_end_of_life(self):
+        class Fake(uw.Watch):
+            def github(self, path):
+                if path == '/repos/onnx/onnx/license?ref=1.17.0':  # the tag is v1.17.0
+                    raise urllib.error.HTTPError(path, 404, 'Not Found', {}, None)
+                return {'/repos/onnx/onnx/releases?per_page=50': [{'tag_name': 'v1.23.2', 'body': ''}],
+                        '/repos/onnx/onnx/security-advisories?per_page=100&state=published': [],
+                        '/repos/onnx/onnx': {'license': {'spdx_id': 'AGPL-3.0'}},
+                        '/repos/onnx/onnx/license?ref=v1.17.0': {'license': {'spdx_id': 'Apache-2.0'}},
+                        '/repos/onnx/onnx/license?ref=v1.23.2': {'license': {'spdx_id': 'Apache-2.0'}}}[path]
+        policy = json.loads((ROOT / 'deployment/licence-policy.json').read_text())
+        real = uw.fetch
+        uw.fetch = lambda url, data=None, headers=None: [{'cycle': '1', 'latest': '1.23.2', 'eol': '2026-01-01'}]
+        try:
+            c = {'key': 'onnx', 'name': 'ONNX', 'github': 'onnx/onnx', 'endoflife': 'onnx', 'version': '1.17.0',
+                 'exposure': 'build', 'advisories_only': True}
+            found = {f['id']: f for f in uw.check(Fake(), c, TODAY, set(), {}, True, policy)}
+        finally:
+            uw.fetch = real
+        self.assertEqual(sorted(found), ['eol:onnx@1.17.0:1', 'licence:onnx@1.17.0:default-branch:AGPL-3.0'])
+        self.assertIn('our version is under Apache-2.0', found['licence:onnx@1.17.0:default-branch:AGPL-3.0']['title'])
 
     def test_service_runs_unprivileged_and_daily(self):
         service = (ROOT / 'deployment/upstream-watch.service.example').read_text()

@@ -1,5 +1,5 @@
 {
-  "_comment": "P62 upstream watch catalog (tools/upstream_watch.py). 'images' records the version behind every pinned image digest (images are pinned by digest only; a test fails when a digest changes without its version here). 'sources' says where each component's releases and advisories are published: github (releases, tags, repository advisories, licence), endoflife (endoflife.date release lines and end of life), osv (OSV.dev package), nvd (NVD product name, version appended), branch (for commit pins), exposure (public, tailnet, internal or build; the private profile may override it) and workaround (our own fix to retire once upstream no longer needs it). Components marked host are not in this repository; their versions come from the private profile.",
+  "_comment": "P62 upstream watch catalog (tools/upstream_watch.py). 'images' records the version behind every pinned image digest (images are pinned by digest only; a test fails when a digest changes without its version here). 'sources' says where each component's releases and advisories are published: github (releases, tags, repository advisories, licence), endoflife (endoflife.date release lines and end of life), osv (OSV.dev package), nvd (NVD product name, version appended), branch (for commit pins), exposure (public, tailnet, internal or build; the private profile may override it), workaround (our own fix to retire once upstream no longer needs it), requirements (the pip requirements file that pins the version, by the osv name) and advisories_only (pinned on purpose: newer releases are not reported, only advisories and licence changes). Components marked host are not in this repository; their versions come from the private profile.",
   "images": {
     "ghcr.io/goauthentik/server@sha256:1675a017c46ba7f4f15333aeafeeb64538c581673bcbcd36af872cdf7de4e7f7": "2026.8.7",
     "ghcr.io/paperless-ngx/paperless-ngx@sha256:d704e84f88300eb6ab001ab15720a2330ff99169cf9f94d6b8fcc44b63a84c84": "3.4.2",
@@ -221,6 +221,61 @@
       "github": "yakhyo/face-anti-spoofing",
       "branch": "main",
       "exposure": "internal"
+    },
+    "onnx2tf": {
+      "name": "onnx2tf (P95 build tool)",
+      "github": "PINTO0309/onnx2tf",
+      "osv": {
+        "ecosystem": "PyPI",
+        "name": "onnx2tf"
+      },
+      "exposure": "build",
+      "requirements": "deployment/face-models/minifasnet-litert/requirements.txt",
+      "advisories_only": true
+    },
+    "tensorflow": {
+      "name": "TensorFlow (P95 build tool)",
+      "github": "tensorflow/tensorflow",
+      "osv": {
+        "ecosystem": "PyPI",
+        "name": "tensorflow"
+      },
+      "exposure": "build",
+      "requirements": "deployment/face-models/minifasnet-litert/requirements.txt",
+      "advisories_only": true
+    },
+    "ai-edge-litert": {
+      "name": "LiteRT (P95 build tool)",
+      "github": "google-ai-edge/LiteRT",
+      "osv": {
+        "ecosystem": "PyPI",
+        "name": "ai-edge-litert"
+      },
+      "exposure": "build",
+      "requirements": "deployment/face-models/minifasnet-litert/requirements.txt",
+      "advisories_only": true
+    },
+    "onnx": {
+      "name": "ONNX (P95 build tool)",
+      "github": "onnx/onnx",
+      "osv": {
+        "ecosystem": "PyPI",
+        "name": "onnx"
+      },
+      "exposure": "build",
+      "requirements": "deployment/face-models/minifasnet-litert/requirements.txt",
+      "advisories_only": true
+    },
+    "onnxruntime": {
+      "name": "ONNX Runtime (P95 build tool)",
+      "github": "microsoft/onnxruntime",
+      "osv": {
+        "ecosystem": "PyPI",
+        "name": "onnxruntime"
+      },
+      "exposure": "build",
+      "requirements": "deployment/face-models/minifasnet-litert/requirements.txt",
+      "advisories_only": true
     },
     "owncloud/ocis": {
       "name": "ownCloud Infinite Scale",

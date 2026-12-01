@@ -719,9 +719,74 @@
         "custom-hr (P95)"
       ],
       "status": "adopted",
-      "note": "live-face check: Silent-Face's MiniFASNet V2 and V1SE weights (Minivision, Apache-2.0) as ONNX, release 'weights' of 20 December 2025, pinned by SHA-256; training data not published",
+      "note": "live-face check: Silent-Face's MiniFASNet V2 and V1SE weights (Minivision, Apache-2.0) as ONNX, release 'weights' of 20 December 2025, pinned by SHA-256; training data not published; the phone app's float32 LiteRT copies are converted from these ONNX files in deployment/face-models/minifasnet-litert/ (convert.py, SHA256SUMS, rebuild steps)",
       "watch": [
         "face_anti_spoofing"
+      ]
+    },
+    {
+      "name": "onnx2tf",
+      "repo": "https://github.com/PINTO0309/onnx2tf",
+      "licence": "MIT",
+      "used_in": [
+        "P95 (build): MiniFASNet ONNX to LiteRT for the phone app"
+      ],
+      "status": "adopted",
+      "note": "1.28.8, the ONNX to LiteRT converter, pinned with hashes in deployment/face-models/minifasnet-litert/requirements.txt; run with the network blocked (it would download sample images); includes onnx-tensorflow code (Apache-2.0, IBM and LeapMind); licences read from the installed package, 1 December 2026; GitHub detects NOASSERTION at tag 1.28.8, the LICENSE there read by hand is MIT",
+      "watch": [
+        "onnx2tf"
+      ]
+    },
+    {
+      "name": "TensorFlow",
+      "repo": "https://github.com/tensorflow/tensorflow",
+      "licence": "Apache-2.0",
+      "used_in": [
+        "P95 (build): MiniFASNet ONNX to LiteRT for the phone app"
+      ],
+      "status": "adopted",
+      "note": "2.19.0, the LiteRT converter onnx2tf calls, pinned with hashes in deployment/face-models/minifasnet-litert/requirements.txt; licence read from the installed package",
+      "watch": [
+        "tensorflow"
+      ]
+    },
+    {
+      "name": "LiteRT (ai-edge-litert)",
+      "repo": "https://github.com/google-ai-edge/LiteRT",
+      "licence": "Apache-2.0",
+      "used_in": [
+        "P95 (build): MiniFASNet ONNX to LiteRT for the phone app"
+      ],
+      "status": "adopted",
+      "note": "2.4.1, the Python interpreter onnx2tf imports and the runtime of the equivalence check, pinned with hashes in deployment/face-models/minifasnet-litert/requirements.txt; licence read from the installed package",
+      "watch": [
+        "ai-edge-litert"
+      ]
+    },
+    {
+      "name": "ONNX",
+      "repo": "https://github.com/onnx/onnx",
+      "licence": "Apache-2.0",
+      "used_in": [
+        "P95 (build): MiniFASNet ONNX to LiteRT for the phone app"
+      ],
+      "status": "adopted",
+      "note": "1.17.0, reads the model for onnx2tf, pinned with hashes in deployment/face-models/minifasnet-litert/requirements.txt; licence read from the installed package",
+      "watch": [
+        "onnx"
+      ]
+    },
+    {
+      "name": "ONNX Runtime",
+      "repo": "https://github.com/microsoft/onnxruntime",
+      "licence": "MIT",
+      "used_in": [
+        "P95 (build): MiniFASNet ONNX to LiteRT for the phone app"
+      ],
+      "status": "adopted",
+      "note": "1.18.1, the reference in onnx2tf's ONNX-against-TensorFlow check, pinned with hashes in deployment/face-models/minifasnet-litert/requirements.txt; licence read from the installed package; its GitHub repository answered 404 on 1 December 2026 (PyPI and onnxruntime.ai still link to it)",
+      "watch": [
+        "onnxruntime"
       ]
     },
     {

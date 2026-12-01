@@ -6,6 +6,96 @@ discussion that led to a decision is not repeated here.
 
 ## 2026-12-01
 
+### Build tools for the phone app's LiteRT face models: onnx2tf, TensorFlow, LiteRT, ONNX, ONNX Runtime (P95, #229)
+
+- **Decision (proposed in #229; the owner accepts with the pull request):** the two MiniFASNet .tflite files are made
+  once with onnx2tf 1.28.8, TensorFlow 2.19.0, LiteRT (`ai-edge-litert`) 2.4.1, ONNX 1.17.0 and ONNX Runtime 1.18.1,
+  pinned with hashes in `deployment/face-models/minifasnet-litert/requirements.txt`. They are build tools only: run
+  by hand, offline, with the network and other programs blocked, on two input files fixed by SHA-256. Nothing they
+  install runs on a server or a phone; only the two .tflite files ship, checked by checksum and by the numeric
+  comparison in the folder's README.
+- **Choosing a tool (checked 1 December 2026; sources: each project's GitHub repository, licence file, releases and
+  contributors; GitHub advisories `gh api /advisories?ecosystem=pip&affects=<package>@<version>` and OSV.dev
+  `/v1/query` for the pinned version; PyPI's JSON API):**
+  - **Must 1, already covered?** No. What we run reads ONNX (OpenCV DNN in the ERP image, on the server) but nothing
+    writes LiteRT; the phone app needs LiteRT files. No converter is in any image or lock file.
+  - **Must 3, what the licences ask:** Apache-2.0 (TensorFlow, LiteRT, ONNX, and the onnx-tensorflow code inside
+    onnx2tf) and MIT (onnx2tf, ONNX Runtime) ask for their licence and notices to be kept when the tool itself is
+    passed on, and Apache-2.0 for changes to be marked. We do not pass the tools on, change them or ship them; they
+    stay in a build folder outside the checkout. Their licences do not reach the .tflite files, which hold only the
+    graph and the weights (no tool code). The files are a conversion of the Apache-2.0 weights and ship with that
+    licence (`LICENSE` in the folder).
+  - **Must 6, language and runtime:** Python 3.11.3 (python.org Windows x86-64 build; the 3.11 line has security
+    fixes until 31 October 2027, per endoflife.date) with the pip it bundles, 22.3.1, which installs only hash-checked
+    files here. 3.11.3 is not the newest 3.11 patch (3.11.18 of 25 October 2026); it is kept because the shipped files
+    were made with it, and it runs only for this offline conversion. Nothing new runs on a server.
+  - **Point 11, upkeep:** nothing to run, patch or back up. The cost is a decision for each new advisory the watch
+    reports, and a pull request that rebuilds and compares the files for any version change. onnx2tf has one main
+    maintainer: if it stops, the shipped files stay valid and a later model needs another converter (LiteRT Torch,
+    below). The tools' wheels are not in our own upstream copies (those cover images and commit pins).
+
+  | Tool (pinned) | Licence | Latest release | Maintainers | Advisories, 12 months | Open at our pin | Result |
+  |---|---|---|---|---|---|---|
+  | [onnx2tf](https://github.com/PINTO0309/onnx2tf) 1.28.8 | MIT (`LICENSE` at tag 1.28.8 read by hand: MIT, Katsuya Hyodo; GitHub detects NOASSERTION there) | 2.6.9, 14 Sep 2026 | one main maintainer (PINTO0309, about 4,750 commits; the next has 58) | none | none | build tool; **fails "more than one active maintainer": for the owner to accept or reject** |
+  | [TensorFlow](https://github.com/tensorflow/tensorflow) 2.19.0 | Apache-2.0 | v2.22.0, 30 Nov 2026 | Google, many | none | none | adopt |
+  | [LiteRT](https://github.com/google-ai-edge/LiteRT) (`ai-edge-litert`) 2.4.1 | Apache-2.0 | v2.4.1, 28 Nov 2026 | Google, many | none | none | adopt |
+  | [ONNX](https://github.com/onnx/onnx) 1.17.0 | Apache-2.0 | v1.23.2, 6 Oct 2026 | LF AI project, many | 13 (4 high, 8 medium, 1 low) | 14 (all fixed by 1.23.0) | adopt for this use; not affected proposed (below); bump proposed |
+  | [ONNX Runtime](https://onnxruntime.ai) 1.18.1 | MIT (PyPI metadata and the installed package) | 1.32.0 on PyPI, 13 Nov 2026 | Microsoft | none | none | **for the owner to accept or reject:** its GitHub repository `microsoft/onnxruntime` answered 404 on 1 December 2026 (API and web, while onnxruntime.ai and PyPI still link to it), so its maintenance and licence could not be checked there |
+  | [onnx-tensorflow](https://github.com/onnx/onnx-tensorflow) (alternative to onnx2tf) | Apache-2.0 | v1.10.0, 17 Mar 2022 | | not checked | | out: no release in over three years |
+  | [LiteRT Torch](https://github.com/google-ai-edge/litert-torch) (alternative to onnx2tf) | Apache-2.0 | v0.10.0, 20 Oct 2026 | Google | not checked | | the alternative on record: converts from the PyTorch weights, not the ONNX files the server runs; not tried |
+
+  Single sign-on, image, backups, API and size do not apply to a build tool. Not checked: rebuilds on Linux, macOS
+  or ARM.
+- **Advisories checked (1 December 2026, every pin in `requirements.txt`, GitHub advisories and OSV):** none open for
+  53 of the 55 pinned packages (`backports-strenum` checked at 1.2.8 and 1.3.1). Open:
+  - **onnx 1.17.0:** [GHSA-xrch-8vh7-h656](https://github.com/onnx/onnx/security/advisories/GHSA-xrch-8vh7-h656),
+    [GHSA-48m4-24cq-37qf](https://github.com/advisories/GHSA-48m4-24cq-37qf),
+    [GHSA-6pwm-x34p-fvj2](https://github.com/advisories/GHSA-6pwm-x34p-fvj2),
+    [GHSA-m4pr-6v3c-6fgr](https://github.com/advisories/GHSA-m4pr-6v3c-6fgr),
+    [GHSA-q69g-f4f5-v8m7](https://github.com/advisories/GHSA-q69g-f4f5-v8m7),
+    [GHSA-hwpq-hmq9-wj77](https://github.com/advisories/GHSA-hwpq-hmq9-wj77),
+    [GHSA-p893-rvq9-2xf9](https://github.com/advisories/GHSA-p893-rvq9-2xf9),
+    [GHSA-538c-55jv-c5g9](https://github.com/advisories/GHSA-538c-55jv-c5g9) (crafted models: shape inference,
+    version converter, packed tensors); [GHSA-3r9x-f23j-gc73](https://github.com/advisories/GHSA-3r9x-f23j-gc73),
+    [GHSA-p433-9wv8-28xj](https://github.com/advisories/GHSA-p433-9wv8-28xj),
+    [GHSA-cmw6-hcpp-c6jp](https://github.com/advisories/GHSA-cmw6-hcpp-c6jp),
+    [GHSA-q56x-g2fj-4rj6](https://github.com/advisories/GHSA-q56x-g2fj-4rj6),
+    [PYSEC-2025-148](https://osv.dev/vulnerability/PYSEC-2025-148) (external data files);
+    [GHSA-hqmj-h5c6-369m](https://github.com/advisories/GHSA-hqmj-h5c6-369m) (`onnx.hub`). **Proposed: not affected
+    for this use, for the owner to accept or reject**, each recorded in `docs/upstream-findings.json` by its full
+    finding id for onnx 1.17.0, until 1 March 2027 (by which the bump below is due), and only for the two inputs with
+    the pinned SHA-256; to be checked again when a model is added or onnx changes: the only inputs are the two pinned files (no
+    external data, none of the affected operators), checked by SHA-256 before onnx is imported; onnx2tf calls neither
+    the version converter nor `onnx.hub`, and writes external data only for a model over 2 GB; the network is blocked. The watch shows
+    no finding for GHSA-p433-9wv8-28xj today: onnx's own repository advisory lists only 1.19.1 as affected, and the
+    watch takes that over GitHub's reviewed range (`< 1.21.0`).
+  - **protobuf 3.20.3:** [GHSA-8qvm-5x2c-j2w7](https://github.com/advisories/GHSA-8qvm-5x2c-j2w7) (high, denial of
+    service parsing nested messages, fixed in 4.25.8) and [GHSA-7gcm-g887-7qv7](https://github.com/advisories/GHSA-7gcm-g887-7qv7)
+    (high, JSON recursion depth, fixed in 5.29.6). **Proposed: not affected for this use, for the owner to
+    accept or reject:** both need untrusted protobuf or JSON input; ours is the two pinned files. protobuf is not
+    watched, so this is recorded here only.
+  - **Proposed, not done:** (a) onnx 1.22.0 with protobuf 5.29.6, which TensorFlow 2.19.0 allows (`<6`): closes
+    everything except GHSA-xrch-8vh7-h656; (b) onnx 1.23 or later, which needs protobuf 6.31.1 or later and so
+    TensorFlow 2.20 or later: closes everything, but changes the converter's main library. Either comes in a pull
+    request that rebuilds both files and compares the checksums; neither has been tried, so whether the bytes stay
+    the same is not known.
+- **Watched:** the five tools are in `deployment/upstream-watch.json` (exposure `build`, versions read from
+  `requirements.txt`) for advisories and licence changes only (`advisories_only`: newer releases are not reported,
+  since a new version comes only through a pull request that rebuilds and compares). protobuf and the other
+  dependencies are not watched (as for every other Python package, gap P35). Until `microsoft/onnxruntime` answers
+  again, the watch reports that error daily for ONNX Runtime; OSV still covers its advisories.
+- **Rebuild check (1 December 2026):** after the owner's review, `backports-strenum` is pinned at 1.2.8 (1.3.1 says
+  `Requires-Python <3.11`; the earlier environments were installed with `uv pip install`, which installed it anyway),
+  and `convert.py` blocks other programs right after importing `subprocess`, before numpy and onnx2tf. On the machine
+  that made the files (AMD Ryzen 7 5800H: AVX2, no AVX-512), a new Python 3.11.3 environment installed with
+  `pip install --require-hashes` gave the same SHA-256 for both files as `SHA256SUMS`. The owner's rebuild on another
+  machine (also AVX2 without AVX-512) gave other checksums (V2 `a249a01f…7952`, V1SE `b0ddde56…2ef3`): one weight
+  buffer per model differs by at most 3.7e-9 and the outputs by at most 4.8e-7, so no decision changes.
+  `SHA256SUMS` stays the record of the shipped files; the folder's README says how to compare a rebuild from
+  another machine.
+- **Where:** `deployment/face-models/minifasnet-litert/`, `deployment/upstream-watch.json`, `tools/upstream_watch.py`,
+  `docs/upstream-findings.json`, `docs/open-source.json`, `tests/test_upstream_watch.py`. AI-assisted by Claude Code.
+
 ### Production Drive moves to oCIS 9.0.0-rc.3 now, with the batch; the final 9.0.0 follows test first (P126, P127)
 
 - **Owner (1 December 2026):** "rc9 is running on test now. we move this to production. when 9 arrives, we install

@@ -75,6 +75,125 @@
       "until": "2026-12-31",
       "checked": "GHSA-w3c4-957q-2jw4 (>= 0.18.0-rc1, no fixed version yet)",
       "reason": "no fix exists; it needs a signed-in user registering a crafted push address; Frigate is a trial on the private network; re-check when a fix is published"
+    },
+    {
+      "finding": "advisory:onnx@1.17.0:GHSA-xrch-8vh7-h656",
+      "decided": "2026-12-01",
+      "disposition": "not affected",
+      "checked": "https://github.com/onnx/onnx/security/advisories/GHSA-xrch-8vh7-h656 (repository advisory only) (medium, integer overflow in shape inference data propagation (MathOpTwoIntegers + Concat), fixed in 1.23.0); GitHub advisories and OSV for onnx 1.17.0, 1 December 2026",
+      "reason": "Proposed, for the owner to accept or reject: the flaw needs a crafted model, and our only inputs are the two pinned MiniFASNet files (opset 17; operators Add, BatchNormalization, Conv, Flatten, GlobalAveragePool, MatMul, Mul, PRelu, Relu, Sigmoid; read 1 December 2026); no Concat. onnx 1.17.0 is a build tool only: convert.py runs it once, offline with the network blocked, on two ONNX files whose SHA-256 is checked before onnx is imported; nothing it makes runs on a server or a phone except the two .tflite files, which are checked by checksum and by the numeric comparison. Proposed: onnx 1.22.0 with protobuf 5.29.6 (closes all but GHSA-xrch-8vh7-h656), or onnx 1.23 with protobuf 6.31.1 or later and TensorFlow 2.20 or later (closes all), in a pull request that rebuilds and compares the checksums (docs/decisions.md, P95 build tools). This holds only for the two inputs with the pinned SHA-256 (MiniFASNetV2 b32929ad..., MiniFASNetV1SE ebab7f90...) and onnx 1.17.0: check it again when a model is added or onnx changes. Until 2027-03-01, by which the proposed onnx bump is due.",
+      "until": "2027-03-01"
+    },
+    {
+      "finding": "advisory:onnx@1.17.0:GHSA-48m4-24cq-37qf",
+      "decided": "2026-12-01",
+      "disposition": "not affected",
+      "checked": "https://github.com/advisories/GHSA-48m4-24cq-37qf (medium, out-of-bounds read in RNN/GRU/LSTM shape inference, fixed in 1.22.0); GitHub advisories and OSV for onnx 1.17.0, 1 December 2026",
+      "reason": "Proposed, for the owner to accept or reject: the flaw needs a crafted model, and our only inputs are the two pinned MiniFASNet files (opset 17; operators Add, BatchNormalization, Conv, Flatten, GlobalAveragePool, MatMul, Mul, PRelu, Relu, Sigmoid; read 1 December 2026); no RNN, GRU or LSTM. onnx 1.17.0 is a build tool only: convert.py runs it once, offline with the network blocked, on two ONNX files whose SHA-256 is checked before onnx is imported; nothing it makes runs on a server or a phone except the two .tflite files, which are checked by checksum and by the numeric comparison. Proposed: onnx 1.22.0 with protobuf 5.29.6 (closes all but GHSA-xrch-8vh7-h656), or onnx 1.23 with protobuf 6.31.1 or later and TensorFlow 2.20 or later (closes all), in a pull request that rebuilds and compares the checksums (docs/decisions.md, P95 build tools). This holds only for the two inputs with the pinned SHA-256 (MiniFASNetV2 b32929ad..., MiniFASNetV1SE ebab7f90...) and onnx 1.17.0: check it again when a model is added or onnx changes. Until 2027-03-01, by which the proposed onnx bump is due.",
+      "until": "2027-03-01"
+    },
+    {
+      "finding": "advisory:onnx@1.17.0:GHSA-6pwm-x34p-fvj2",
+      "decided": "2026-12-01",
+      "disposition": "not affected",
+      "checked": "https://github.com/advisories/GHSA-6pwm-x34p-fvj2 (medium, out-of-bounds read in ConvTranspose shape inference, fixed in 1.22.0); GitHub advisories and OSV for onnx 1.17.0, 1 December 2026",
+      "reason": "Proposed, for the owner to accept or reject: the flaw needs a crafted model, and our only inputs are the two pinned MiniFASNet files (opset 17; operators Add, BatchNormalization, Conv, Flatten, GlobalAveragePool, MatMul, Mul, PRelu, Relu, Sigmoid; read 1 December 2026); no ConvTranspose. onnx 1.17.0 is a build tool only: convert.py runs it once, offline with the network blocked, on two ONNX files whose SHA-256 is checked before onnx is imported; nothing it makes runs on a server or a phone except the two .tflite files, which are checked by checksum and by the numeric comparison. Proposed: onnx 1.22.0 with protobuf 5.29.6 (closes all but GHSA-xrch-8vh7-h656), or onnx 1.23 with protobuf 6.31.1 or later and TensorFlow 2.20 or later (closes all), in a pull request that rebuilds and compares the checksums (docs/decisions.md, P95 build tools). This holds only for the two inputs with the pinned SHA-256 (MiniFASNetV2 b32929ad..., MiniFASNetV1SE ebab7f90...) and onnx 1.17.0: check it again when a model is added or onnx changes. Until 2027-03-01, by which the proposed onnx bump is due.",
+      "until": "2027-03-01"
+    },
+    {
+      "finding": "advisory:onnx@1.17.0:GHSA-m4pr-6v3c-6fgr",
+      "decided": "2026-12-01",
+      "disposition": "not affected",
+      "checked": "https://github.com/advisories/GHSA-m4pr-6v3c-6fgr (medium, null pointer in Scan shape inference, fixed in 1.22.0); GitHub advisories and OSV for onnx 1.17.0, 1 December 2026",
+      "reason": "Proposed, for the owner to accept or reject: the flaw needs a crafted model, and our only inputs are the two pinned MiniFASNet files (opset 17; operators Add, BatchNormalization, Conv, Flatten, GlobalAveragePool, MatMul, Mul, PRelu, Relu, Sigmoid; read 1 December 2026); no Scan. onnx 1.17.0 is a build tool only: convert.py runs it once, offline with the network blocked, on two ONNX files whose SHA-256 is checked before onnx is imported; nothing it makes runs on a server or a phone except the two .tflite files, which are checked by checksum and by the numeric comparison. Proposed: onnx 1.22.0 with protobuf 5.29.6 (closes all but GHSA-xrch-8vh7-h656), or onnx 1.23 with protobuf 6.31.1 or later and TensorFlow 2.20 or later (closes all), in a pull request that rebuilds and compares the checksums (docs/decisions.md, P95 build tools). This holds only for the two inputs with the pinned SHA-256 (MiniFASNetV2 b32929ad..., MiniFASNetV1SE ebab7f90...) and onnx 1.17.0: check it again when a model is added or onnx changes. Until 2027-03-01, by which the proposed onnx bump is due.",
+      "until": "2027-03-01"
+    },
+    {
+      "finding": "advisory:onnx@1.17.0:GHSA-q69g-f4f5-v8m7",
+      "decided": "2026-12-01",
+      "disposition": "not affected",
+      "checked": "https://github.com/advisories/GHSA-q69g-f4f5-v8m7 (medium, denial of service expanding packed sub-byte tensors, fixed in 1.22.0); GitHub advisories and OSV for onnx 1.17.0, 1 December 2026",
+      "reason": "Proposed, for the owner to accept or reject: the flaw needs a crafted model, and our only inputs are the two pinned MiniFASNet files (opset 17; operators Add, BatchNormalization, Conv, Flatten, GlobalAveragePool, MatMul, Mul, PRelu, Relu, Sigmoid; read 1 December 2026); float32 weights only, no 4-bit or 2-bit tensors. onnx 1.17.0 is a build tool only: convert.py runs it once, offline with the network blocked, on two ONNX files whose SHA-256 is checked before onnx is imported; nothing it makes runs on a server or a phone except the two .tflite files, which are checked by checksum and by the numeric comparison. Proposed: onnx 1.22.0 with protobuf 5.29.6 (closes all but GHSA-xrch-8vh7-h656), or onnx 1.23 with protobuf 6.31.1 or later and TensorFlow 2.20 or later (closes all), in a pull request that rebuilds and compares the checksums (docs/decisions.md, P95 build tools). This holds only for the two inputs with the pinned SHA-256 (MiniFASNetV2 b32929ad..., MiniFASNetV1SE ebab7f90...) and onnx 1.17.0: check it again when a model is added or onnx changes. Until 2027-03-01, by which the proposed onnx bump is due.",
+      "until": "2027-03-01"
+    },
+    {
+      "finding": "advisory:onnx@1.17.0:GHSA-hwpq-hmq9-wj77",
+      "decided": "2026-12-01",
+      "disposition": "not affected",
+      "checked": "https://github.com/advisories/GHSA-hwpq-hmq9-wj77 (medium, null pointer in version converter adapters, fixed in 1.22.0); GitHub advisories and OSV for onnx 1.17.0, 1 December 2026",
+      "reason": "Proposed, for the owner to accept or reject: the flaw needs a crafted model, and our only inputs are the two pinned MiniFASNet files (opset 17; operators Add, BatchNormalization, Conv, Flatten, GlobalAveragePool, MatMul, Mul, PRelu, Relu, Sigmoid; read 1 December 2026); the version converter is not called (onnx2tf 1.28.8 source). onnx 1.17.0 is a build tool only: convert.py runs it once, offline with the network blocked, on two ONNX files whose SHA-256 is checked before onnx is imported; nothing it makes runs on a server or a phone except the two .tflite files, which are checked by checksum and by the numeric comparison. Proposed: onnx 1.22.0 with protobuf 5.29.6 (closes all but GHSA-xrch-8vh7-h656), or onnx 1.23 with protobuf 6.31.1 or later and TensorFlow 2.20 or later (closes all), in a pull request that rebuilds and compares the checksums (docs/decisions.md, P95 build tools). This holds only for the two inputs with the pinned SHA-256 (MiniFASNetV2 b32929ad..., MiniFASNetV1SE ebab7f90...) and onnx 1.17.0: check it again when a model is added or onnx changes. Until 2027-03-01, by which the proposed onnx bump is due.",
+      "until": "2027-03-01"
+    },
+    {
+      "finding": "advisory:onnx@1.17.0:GHSA-p893-rvq9-2xf9",
+      "decided": "2026-12-01",
+      "disposition": "not affected",
+      "checked": "https://github.com/advisories/GHSA-p893-rvq9-2xf9 (low, heap read in the Gemm version converter adapter, fixed in 1.22.0); GitHub advisories and OSV for onnx 1.17.0, 1 December 2026",
+      "reason": "Proposed, for the owner to accept or reject: the flaw needs a crafted model, and our only inputs are the two pinned MiniFASNet files (opset 17; operators Add, BatchNormalization, Conv, Flatten, GlobalAveragePool, MatMul, Mul, PRelu, Relu, Sigmoid; read 1 December 2026); the version converter is not called (onnx2tf 1.28.8 source). onnx 1.17.0 is a build tool only: convert.py runs it once, offline with the network blocked, on two ONNX files whose SHA-256 is checked before onnx is imported; nothing it makes runs on a server or a phone except the two .tflite files, which are checked by checksum and by the numeric comparison. Proposed: onnx 1.22.0 with protobuf 5.29.6 (closes all but GHSA-xrch-8vh7-h656), or onnx 1.23 with protobuf 6.31.1 or later and TensorFlow 2.20 or later (closes all), in a pull request that rebuilds and compares the checksums (docs/decisions.md, P95 build tools). This holds only for the two inputs with the pinned SHA-256 (MiniFASNetV2 b32929ad..., MiniFASNetV1SE ebab7f90...) and onnx 1.17.0: check it again when a model is added or onnx changes. Until 2027-03-01, by which the proposed onnx bump is due.",
+      "until": "2027-03-01"
+    },
+    {
+      "finding": "advisory:onnx@1.17.0:GHSA-538c-55jv-c5g9",
+      "decided": "2026-12-01",
+      "disposition": "not affected",
+      "checked": "https://github.com/advisories/GHSA-538c-55jv-c5g9 (high, malicious models crash servers via object settings, fixed in 1.21.0); GitHub advisories and OSV for onnx 1.17.0, 1 December 2026",
+      "reason": "Proposed, for the owner to accept or reject: the flaw needs a crafted model, and our only inputs are the two pinned MiniFASNet files (opset 17; operators Add, BatchNormalization, Conv, Flatten, GlobalAveragePool, MatMul, Mul, PRelu, Relu, Sigmoid; read 1 December 2026). onnx 1.17.0 is a build tool only: convert.py runs it once, offline with the network blocked, on two ONNX files whose SHA-256 is checked before onnx is imported; nothing it makes runs on a server or a phone except the two .tflite files, which are checked by checksum and by the numeric comparison. Proposed: onnx 1.22.0 with protobuf 5.29.6 (closes all but GHSA-xrch-8vh7-h656), or onnx 1.23 with protobuf 6.31.1 or later and TensorFlow 2.20 or later (closes all), in a pull request that rebuilds and compares the checksums (docs/decisions.md, P95 build tools). This holds only for the two inputs with the pinned SHA-256 (MiniFASNetV2 b32929ad..., MiniFASNetV1SE ebab7f90...) and onnx 1.17.0: check it again when a model is added or onnx changes. Until 2027-03-01, by which the proposed onnx bump is due.",
+      "until": "2027-03-01"
+    },
+    {
+      "finding": "advisory:onnx@1.17.0:GHSA-3r9x-f23j-gc73",
+      "decided": "2026-12-01",
+      "disposition": "not affected",
+      "checked": "https://github.com/advisories/GHSA-3r9x-f23j-gc73 (high, path traversal via symlink (external data), fixed in 1.21.0); GitHub advisories and OSV for onnx 1.17.0, 1 December 2026",
+      "reason": "Proposed, for the owner to accept or reject: neither input file uses external data (onnx.external_data_helper, 1 December 2026), so the external-data code is not reached. onnx 1.17.0 is a build tool only: convert.py runs it once, offline with the network blocked, on two ONNX files whose SHA-256 is checked before onnx is imported; nothing it makes runs on a server or a phone except the two .tflite files, which are checked by checksum and by the numeric comparison. Proposed: onnx 1.22.0 with protobuf 5.29.6 (closes all but GHSA-xrch-8vh7-h656), or onnx 1.23 with protobuf 6.31.1 or later and TensorFlow 2.20 or later (closes all), in a pull request that rebuilds and compares the checksums (docs/decisions.md, P95 build tools). This holds only for the two inputs with the pinned SHA-256 (MiniFASNetV2 b32929ad..., MiniFASNetV1SE ebab7f90...) and onnx 1.17.0: check it again when a model is added or onnx changes. Until 2027-03-01, by which the proposed onnx bump is due.",
+      "until": "2027-03-01"
+    },
+    {
+      "finding": "advisory:onnx@1.17.0:GHSA-p433-9wv8-28xj",
+      "decided": "2026-12-01",
+      "disposition": "not affected",
+      "checked": "https://github.com/advisories/GHSA-p433-9wv8-28xj (medium, external data symlink traversal, fixed in 1.21.0); GitHub advisories and OSV for onnx 1.17.0, 1 December 2026; the watch shows no finding for it today, because onnx's own repository advisory lists only 1.19.1 as affected",
+      "reason": "Proposed, for the owner to accept or reject: neither input file uses external data (onnx.external_data_helper, 1 December 2026), so the external-data code is not reached. onnx 1.17.0 is a build tool only: convert.py runs it once, offline with the network blocked, on two ONNX files whose SHA-256 is checked before onnx is imported; nothing it makes runs on a server or a phone except the two .tflite files, which are checked by checksum and by the numeric comparison. Proposed: onnx 1.22.0 with protobuf 5.29.6 (closes all but GHSA-xrch-8vh7-h656), or onnx 1.23 with protobuf 6.31.1 or later and TensorFlow 2.20 or later (closes all), in a pull request that rebuilds and compares the checksums (docs/decisions.md, P95 build tools). This holds only for the two inputs with the pinned SHA-256 (MiniFASNetV2 b32929ad..., MiniFASNetV1SE ebab7f90...) and onnx 1.17.0: check it again when a model is added or onnx changes. Until 2027-03-01, by which the proposed onnx bump is due.",
+      "until": "2027-03-01"
+    },
+    {
+      "finding": "advisory:onnx@1.17.0:GHSA-cmw6-hcpp-c6jp",
+      "decided": "2026-12-01",
+      "disposition": "not affected",
+      "checked": "https://github.com/advisories/GHSA-cmw6-hcpp-c6jp (medium, arbitrary file read via external data hardlink, fixed in 1.21.0); GitHub advisories and OSV for onnx 1.17.0, 1 December 2026",
+      "reason": "Proposed, for the owner to accept or reject: neither input file uses external data (onnx.external_data_helper, 1 December 2026), so the external-data code is not reached. onnx 1.17.0 is a build tool only: convert.py runs it once, offline with the network blocked, on two ONNX files whose SHA-256 is checked before onnx is imported; nothing it makes runs on a server or a phone except the two .tflite files, which are checked by checksum and by the numeric comparison. Proposed: onnx 1.22.0 with protobuf 5.29.6 (closes all but GHSA-xrch-8vh7-h656), or onnx 1.23 with protobuf 6.31.1 or later and TensorFlow 2.20 or later (closes all), in a pull request that rebuilds and compares the checksums (docs/decisions.md, P95 build tools). This holds only for the two inputs with the pinned SHA-256 (MiniFASNetV2 b32929ad..., MiniFASNetV1SE ebab7f90...) and onnx 1.17.0: check it again when a model is added or onnx changes. Until 2027-03-01, by which the proposed onnx bump is due.",
+      "until": "2027-03-01"
+    },
+    {
+      "finding": "advisory:onnx@1.17.0:GHSA-q56x-g2fj-4rj6",
+      "decided": "2026-12-01",
+      "disposition": "not affected",
+      "checked": "https://github.com/advisories/GHSA-q56x-g2fj-4rj6 (high, TOCTOU file read and write in save_external_data, fixed in 1.21.0); GitHub advisories and OSV for onnx 1.17.0, 1 December 2026",
+      "reason": "Proposed, for the owner to accept or reject: neither input file uses external data (onnx.external_data_helper, 1 December 2026), so the external-data code is not reached; onnx2tf writes external data only for a model that does not fit in 2 GB (ours are 1.7 MB), and then to a fixed file name. onnx 1.17.0 is a build tool only: convert.py runs it once, offline with the network blocked, on two ONNX files whose SHA-256 is checked before onnx is imported; nothing it makes runs on a server or a phone except the two .tflite files, which are checked by checksum and by the numeric comparison. Proposed: onnx 1.22.0 with protobuf 5.29.6 (closes all but GHSA-xrch-8vh7-h656), or onnx 1.23 with protobuf 6.31.1 or later and TensorFlow 2.20 or later (closes all), in a pull request that rebuilds and compares the checksums (docs/decisions.md, P95 build tools). This holds only for the two inputs with the pinned SHA-256 (MiniFASNetV2 b32929ad..., MiniFASNetV1SE ebab7f90...) and onnx 1.17.0: check it again when a model is added or onnx changes. Until 2027-03-01, by which the proposed onnx bump is due.",
+      "until": "2027-03-01"
+    },
+    {
+      "finding": "advisory:onnx@1.17.0:PYSEC-2025-148",
+      "decided": "2026-12-01",
+      "disposition": "not affected",
+      "checked": "https://osv.dev/vulnerability/PYSEC-2025-148 (no severity given, path traversal in save_external_data (CVE-2025-51480), last affected 1.17.0); GitHub advisories and OSV for onnx 1.17.0, 1 December 2026",
+      "reason": "Proposed, for the owner to accept or reject: neither input file uses external data (onnx.external_data_helper, 1 December 2026), so the external-data code is not reached; onnx2tf writes external data only for a model that does not fit in 2 GB (ours are 1.7 MB), and then to a fixed file name. onnx 1.17.0 is a build tool only: convert.py runs it once, offline with the network blocked, on two ONNX files whose SHA-256 is checked before onnx is imported; nothing it makes runs on a server or a phone except the two .tflite files, which are checked by checksum and by the numeric comparison. Proposed: onnx 1.22.0 with protobuf 5.29.6 (closes all but GHSA-xrch-8vh7-h656), or onnx 1.23 with protobuf 6.31.1 or later and TensorFlow 2.20 or later (closes all), in a pull request that rebuilds and compares the checksums (docs/decisions.md, P95 build tools). This holds only for the two inputs with the pinned SHA-256 (MiniFASNetV2 b32929ad..., MiniFASNetV1SE ebab7f90...) and onnx 1.17.0: check it again when a model is added or onnx changes. Until 2027-03-01, by which the proposed onnx bump is due.",
+      "until": "2027-03-01"
+    },
+    {
+      "finding": "advisory:onnx@1.17.0:GHSA-hqmj-h5c6-369m",
+      "decided": "2026-12-01",
+      "disposition": "not affected",
+      "checked": "https://github.com/advisories/GHSA-hqmj-h5c6-369m (high, warnings suppressed in onnx.hub.load(silent=True), fixed in 1.21.0rc1); GitHub advisories and OSV for onnx 1.17.0, 1 December 2026",
+      "reason": "Proposed, for the owner to accept or reject: onnx.hub is not used, and the network is blocked during the conversion. onnx 1.17.0 is a build tool only: convert.py runs it once, offline with the network blocked, on two ONNX files whose SHA-256 is checked before onnx is imported; nothing it makes runs on a server or a phone except the two .tflite files, which are checked by checksum and by the numeric comparison. Proposed: onnx 1.22.0 with protobuf 5.29.6 (closes all but GHSA-xrch-8vh7-h656), or onnx 1.23 with protobuf 6.31.1 or later and TensorFlow 2.20 or later (closes all), in a pull request that rebuilds and compares the checksums (docs/decisions.md, P95 build tools). This holds only for the two inputs with the pinned SHA-256 (MiniFASNetV2 b32929ad..., MiniFASNetV1SE ebab7f90...) and onnx 1.17.0: check it again when a model is added or onnx changes. Until 2027-03-01, by which the proposed onnx bump is due.",
+      "until": "2027-03-01"
+    },
+    {
+      "finding": "licence:onnx2tf@1.28.8:default-branch:MIT",
+      "decided": "2026-12-01",
+      "disposition": "false positive",
+      "checked": "github.com/PINTO0309/onnx2tf/blob/1.28.8/LICENSE, read by hand on 1 December 2026: the MIT License (Copyright (c) 2022 Katsuya Hyodo); the tag also has LICENSE_onnx-tensorflow (Apache-2.0)",
+      "reason": "GitHub detects NOASSERTION at tag 1.28.8, so the watch compares MIT on the default branch with NOASSERTION; our version is under MIT, the same as the default branch"
     }
   ]
 }
