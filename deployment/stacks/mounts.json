@@ -257,5 +257,12 @@
     "path": "chat_mas_0",
     "target": "/cloud-templates",
     "source_kind": "directory"
+  },
+  {
+    "stack": "chat",
+    "service": "links",
+    "path": "chat_links_0",
+    "target": "/etc/nginx/conf.d/default.conf",
+    "source_kind": "file"
   }
 ]

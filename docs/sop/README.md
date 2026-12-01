@@ -44,6 +44,7 @@ private companion.
 | A13 | Dual approval for super-administrator access (P28) | two approvers | before privileged sessions | designed | — | yes |
 | A15 | Handling alerts about sign-ins from unusual places or networks; marking office and site networks as usual (P82) | admin | on each alert | designed | [admin alerts](admin-alerts-and-daily-checks.md) | yes |
 | A14 | Leaver offboarding across every app; the Frappe HR exit procedure triggers key removal and purges the app data (owner, 26 Nov) | HR, admin | person leaves | designed | [leavers](leaver-offboarding.md) (draft) | yes |
+| A16 | Chat names for everyone before a release (`firstname.initial`, made by a script from the sign-in service); the old Notices rooms closed on test (P146) | admin | before a release that brings chat to more people | designed | [chat names](chat-names.md) (draft) | yes |
 
 ### B. Mobile app and devices
 

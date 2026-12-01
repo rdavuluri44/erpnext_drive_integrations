@@ -48,7 +48,17 @@ sign-in.
 - `erpnext_drive_integrations/chat_rooms/**`
 - `tests/test_chat_rooms.py`
 
-`rules.py` (which rooms, who belongs: no Frappe, no network), `matrix.py` (the bot's few calls to the chat server), `sync.py` (reads the sites and applies the rules), `hooks.py`.
+`rules.py` (which rooms, who belongs: no Frappe, no network), `matrix.py` (the bot's few calls to the chat server), `sync.py` (reads the sites and applies the rules), `names.py` (two one-off steps before a release, below), `hooks.py`.
+
+**Before a release** (P146; owner, 1 December 2026), both look only unless `apply=1`, and answer counts only:
+
+- `names.apply_chat_names(path)` puts the chat names the sign-in service holds (the list `integrations/chat/chat_names.py`
+  writes) onto the User records, found by mail address. A User that has a chat name keeps it; a different name, or
+  one already someone else's, is counted as a conflict and never written. The rooms follow in the next run.
+- `names.close_notices_rooms()` closes the per-person Notices rooms made before 29 November 2026: everyone is taken
+  out, the room's address removed, and the bot leaves. On the test site only, in the launch round (C8, P144).
+
+The steps are in the SOP [Chat names for everyone before a release](../../docs/sop/chat-names.md).
 
 ## Requirements
 
@@ -89,6 +99,7 @@ The chat name on a User cannot be changed once set, because a chat address canno
 ## Tests
 
 - `tests/test_chat_rooms.py` (offline: the rules, the bot's calls against recorded answers, the applying run against a chat server kept in memory)
+- `tests/test_chat_names.py` (offline: the naming rule, the two steps against a chat server kept in memory)
 
 Run all suites offline with `python tools/run_unit_tests.py` in the matching ERP Python environment.
 

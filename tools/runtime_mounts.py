@@ -34,10 +34,13 @@ copy_files = {
     '/configure.py': 'integrations/chat/configure.py',
     '/app/config.json': 'integrations/chat/element-config.json',
 }
-# Mount name -> repository file (the two identity proxies share the target /etc/nginx/nginx.conf).
+# Mount name -> repository file, where mounts of different stacks share one target (the two identity proxies
+# share /etc/nginx/nginx.conf; the chat stack's link files server shares the website's
+# /etc/nginx/conf.d/default.conf).
 identity_proxy_files = {
     'identity_support_gateway_0': 'integrations/authentik/identity-support/nginx.conf',
     'identity_support_invitations_1': 'integrations/authentik/invite-recovery/nginx.conf',
+    'chat_links_0': 'integrations/chat/links-nginx.conf',
 }
 # Mount target -> repository folder, copied (and branded) as a whole.
 copy_dirs = {'/opt/cloud-extension': 'integrations/dms',

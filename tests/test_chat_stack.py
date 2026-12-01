@@ -30,7 +30,11 @@ ENV = {
     'BRIDGE_AS_TOKEN': 'placeholder-h', 'BRIDGE_HS_TOKEN': 'placeholder-i',
     'NETWORK_SUBNET': '172.30.250.0/24', 'ALERTS_APP_ID': 'com.example.app', 'FEDERATION': 'off',
     'CHAT_WEB_URL': 'https://chat-web.example.net', 'APP_REDIRECT': 'com.example.app:/chat',
+    'APP_LINK_KEYS': 'none',
 }
+# Made-up certificate digests (32 bytes each), as Android shows them.
+TEST_KEY = ':'.join(['AB'] * 32)
+RELEASE_KEY = 'cd' * 32
 STACK = json.loads((ROOT / 'deployment/stacks/chat.compose.json').read_text(encoding='utf-8'))
 INPUTS = json.loads((ROOT / 'deployment/stacks/inputs.json').read_text(encoding='utf-8'))
 KEY_FILE = 'signing' + '.pem'
@@ -191,13 +195,14 @@ class Configuration(unittest.TestCase):
     def test_files_are_written_private_and_the_signing_key_is_kept(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(configure, 'signing_key', return_value=b'KEY-1'):
             root = Path(folder)
-            self.assertEqual(configure.main(ENV, root / 's', root / 'm', root / 'd'), 0)
+            self.assertEqual(configure.main(ENV, root / 's', root / 'm', root / 'd', links_dir=root / 'l'), 0)
             self.assertEqual(json.loads((root / 's/homeserver.yaml').read_text())['server_name'], 'chat.example.net')
             self.assertEqual(json.loads((root / 'm/config.yaml').read_text())['matrix']['homeserver'], 'chat.example.net')
             self.assertEqual((root / 'm' / KEY_FILE).read_bytes(), b'KEY-1')
             self.assertEqual((root / 's/company_rules.py').read_text(), configure.COMPANY_RULES)
             with mock.patch.object(configure, 'signing_key', return_value=b'KEY-2'):
-                self.assertEqual(configure.main({**ENV, 'UPSTREAM_NAME': 'Renamed'}, root / 's', root / 'm', root / 'd'), 0)
+                self.assertEqual(configure.main({**ENV, 'UPSTREAM_NAME': 'Renamed'}, root / 's', root / 'm', root / 'd',
+                                                links_dir=root / 'l'), 0)
             self.assertEqual((root / 'm' / KEY_FILE).read_bytes(), b'KEY-1', 'a second run keeps the key')
             renamed = json.loads((root / 'm/config.yaml').read_text())['upstream_oauth2']['providers'][0]['human_name']
             self.assertEqual(renamed, 'Renamed', 'the configuration itself is rewritten')
@@ -208,7 +213,9 @@ class Configuration(unittest.TestCase):
     def test_missing_settings_stop_before_anything_is_written(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            self.assertEqual(configure.main({**ENV, 'UPSTREAM_CLIENT_SECRET': ''}, root / 's', root / 'm', root / 'd'), 1)
+            self.assertEqual(configure.main({**ENV, 'UPSTREAM_CLIENT_SECRET': ''}, root / 's', root / 'm', root / 'd',
+                                            links_dir=root / 'l'), 1)
+            self.assertFalse((root / 'l').exists())
             self.assertFalse((root / 's').exists())
 
     def test_alerts_only_go_to_the_gateway_inside_this_stacks_own_network(self):
@@ -234,7 +241,7 @@ class Configuration(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(configure, 'signing_key', return_value=b'KEY-1'):
             root = Path(folder)
             (root / 'k').mkdir()
-            run = lambda: configure.main(ENV, root / 's', root / 'm', root / 'd', root / 'k', root / 'a')  # noqa: E731
+            run = lambda: configure.main(ENV, root / 's', root / 'm', root / 'd', root / 'k', root / 'a', root / 'l')  # noqa: E731
             self.assertEqual(run(), 0)
             self.assertFalse((root / 'a' / 'sygnal.yaml').exists(), 'no key, no gateway configuration')
             (root / 'k' / configure.ALERTS_KEY_NAME).write_text(json.dumps(made_up))
@@ -247,6 +254,81 @@ class Configuration(unittest.TestCase):
             self.assertFalse((root / 'a' / configure.ALERTS_KEY_NAME).exists())
             (root / 'k' / configure.ALERTS_KEY_NAME).write_text('not json')
             self.assertEqual(run(), 1, 'a wrong key file stops the run')
+
+
+class AppLink(unittest.TestCase):
+    """P147 (owner, 1 December 2026): the phone app's chat sign-in returns through a verified https link."""
+    LINK = 'https://chat.example.net/phone/chat'
+
+    def values(self, **change):
+        return configure.settings({**ENV, **change})
+
+    def test_the_link_is_one_fixed_path_of_the_chat_address_and_needs_the_app_s_keys(self):
+        both = self.values(APP_REDIRECT='com.example.app:/chat, ' + self.LINK, APP_LINK_KEYS=TEST_KEY)
+        clients = {c['client_id']: c for c in configure.mas(both)['clients']}
+        self.assertEqual(clients[configure.APP_CLIENT_ID]['redirect_uris'], ['com.example.app:/chat', self.LINK],
+                         'the private scheme stays until the app uses the link')
+        only = self.values(APP_REDIRECT=self.LINK, APP_LINK_KEYS=TEST_KEY)
+        self.assertEqual({c['client_id']: c for c in configure.mas(only)['clients']}[configure.APP_CLIENT_ID]
+                         ['redirect_uris'], [self.LINK], 'and goes once the profile drops it')
+        with self.assertRaises(ValueError) as refused:
+            self.values(APP_REDIRECT=self.LINK)
+        self.assertIn('APP_LINK_KEYS', str(refused.exception), 'no link nobody can verify')
+        for bad in ('https://chat.example.net/phone/other', 'https://chat-web.example.net/phone/chat',
+                    'https://chat.example.net/phone/chat?x=1', 'http://chat.example.net/phone/chat',
+                    'com.example.app:/chat, com.example.app:/chat', 'a:/b, c:/d, e:/f', 'com.example.app:/chat,'):
+            with self.assertRaises(ValueError, msg=bad):
+                self.values(APP_REDIRECT=bad, APP_LINK_KEYS=TEST_KEY)
+
+    def test_keys_are_checked_and_written_as_android_shows_them(self):
+        values = self.values(APP_LINK_KEYS=TEST_KEY + ', ' + RELEASE_KEY + ',' + TEST_KEY.lower())
+        self.assertEqual(values['APP_LINK_KEYS'], [TEST_KEY, ':'.join(['CD'] * 32)], 'upper case, colons, once each')
+        for bad in ('AB:CD', 'zz' * 32, TEST_KEY + ',', ''):
+            with self.assertRaises(ValueError, msg=bad):
+                self.values(APP_LINK_KEYS=bad)
+        self.assertEqual(INPUTS['CI_CHAT_CONFIGURE_APP_LINK_KEYS'], {'kind': 'setting', 'default': 'none'})
+
+    def test_assetlinks_names_the_app_and_its_keys(self):
+        files = configure.links(self.values(APP_LINK_KEYS=TEST_KEY))
+        self.assertEqual(json.loads(files['assetlinks.json']), [{
+            'relation': ['delegate_permission/common.handle_all_urls'],
+            'target': {'namespace': 'android_app', 'package_name': 'com.example.app',
+                       'sha256_cert_fingerprints': [TEST_KEY]}}])
+        self.assertIsNone(configure.links(self.values())['assetlinks.json'], 'no keys: nothing published')
+
+    def test_the_server_name_s_discovery_files(self):
+        files = configure.links(self.values(CHAT_SERVER_NAME='example.net'))
+        self.assertEqual(json.loads(files['matrix-client.json']), {
+            'm.homeserver': {'base_url': 'https://chat.example.net/'},
+            'io.element.e2ee': {'default': False, 'force_disable': True}})
+        self.assertEqual(json.loads(files['matrix-client.json'])['io.element.e2ee'],
+                         configure.homeserver(self.values())['extra_well_known_client_content']['io.element.e2ee'],
+                         'the same as Synapse says on the chat address')
+        self.assertIsNone(files['matrix-server.json'], 'other servers only when the administrator allows them')
+        on = configure.links(self.values(CHAT_SERVER_NAME='example.net', FEDERATION='on'))
+        self.assertEqual(json.loads(on['matrix-server.json']), {'m.server': 'chat.example.net:443'})
+
+    def test_the_return_page_reads_nothing_and_runs_nothing(self):
+        page = configure.links(self.values())['chat-return.html'].decode()
+        self.assertNotIn('<script', page)
+        self.assertNotIn('code', page.lower().replace('<!doctype', ''))
+        self.assertEqual(sorted(configure.links(self.values())), sorted(configure.LINK_FILES))
+
+    def test_files_are_written_and_what_no_longer_applies_is_removed(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(configure, 'signing_key', return_value=b'KEY-1'):
+            root = Path(folder)
+            run = lambda env: configure.main(env, root / 's', root / 'm', root / 'd', root / 'k', root / 'a', root / 'l')  # noqa: E731
+            self.assertEqual(run({**ENV, 'APP_LINK_KEYS': TEST_KEY, 'FEDERATION': 'on'}), 0)
+            self.assertEqual(sorted(p.name for p in (root / 'l').iterdir()), sorted(configure.LINK_FILES))
+            if sys.platform != 'win32':
+                self.assertEqual((root / 'l/assetlinks.json').stat().st_mode & 0o777, 0o644, 'nothing secret')
+            self.assertEqual(run(ENV), 0)
+            self.assertEqual(sorted(p.name for p in (root / 'l').iterdir()), ['chat-return.html', 'matrix-client.json'])
+
+    def test_alerts_never_carry_a_message_s_content(self):
+        # Owner, 1 December 2026 (C7): only room and event IDs may pass through Google.
+        self.assertEqual(configure.homeserver(self.values())['push'],
+                         {'include_content': False, 'group_unread_count_by_room': True})
 
 
 class Stack(unittest.TestCase):
@@ -311,6 +393,44 @@ class Stack(unittest.TestCase):
         self.assertEqual(len(key_mount), 1, 'the key folder is read-only, and only the one-time service sees it')
         self.assertFalse([v for name, s in STACK['services'].items() if name != 'configure'
                           for v in s.get('volumes', []) if 'alerts-key' in v])
+
+
+    def test_the_link_server_is_small_private_and_only_reads_what_configure_wrote(self):
+        links = STACK['services']['links']
+        self.assertRegex(links['image'], r'^nginx@sha256:[0-9a-f]{64}$')
+        self.assertTrue(links['read_only'])
+        self.assertEqual(links['cap_drop'], ['ALL'])
+        self.assertEqual(links['ports'], [])
+        self.assertEqual(links['volumes'], ['links:/srv/links:ro',
+                                            '${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/chat_links_0:/etc/nginx/conf.d/default.conf:ro'])
+        self.assertEqual(links['networks'], {'workspace': {'aliases': ['chat-links']}},
+                         'not on the stack\'s own network: it cannot reach the databases or Synapse')
+        self.assertEqual(links['depends_on'], {'configure': {'condition': 'service_completed_successfully'}})
+        self.assertNotIn('environment', links)
+        self.assertIn('links:/links', STACK['services']['configure']['volumes'])
+        self.assertFalse([name for name, s in STACK['services'].items() if name not in ('configure', 'links')
+                          and any(v.startswith('links:') for v in s.get('volumes', []))])
+        mounts = json.loads((ROOT / 'deployment/stacks/mounts.json').read_text(encoding='utf-8'))
+        self.assertIn({'stack': 'chat', 'service': 'links', 'path': 'chat_links_0',
+                       'target': '/etc/nginx/conf.d/default.conf', 'source_kind': 'file'}, mounts)
+        sys.path.insert(0, str(ROOT / 'tools'))
+        try:
+            import runtime_mounts
+        finally:
+            sys.path.pop(0)
+        self.assertEqual(runtime_mounts.source_of({'stack': 'chat', 'path': 'chat_links_0',
+                                                   'target': '/etc/nginx/conf.d/default.conf'}),
+                         'integrations/chat/links-nginx.conf', 'its own file, not the website\'s')
+
+    def test_the_link_server_serves_exactly_its_files(self):
+        conf = (ROOT / 'integrations/chat/links-nginx.conf').read_text(encoding='utf-8')
+        for expected in ('location = /.well-known/assetlinks.json', 'try_files /assetlinks.json =404;',
+                         'location = /' + configure.APP_LINK_PATH + ' {', 'try_files /chat-return.html =404;',
+                         r'location ~ ^/\.well-known/matrix/(client|server)$', 'try_files /matrix-$1.json =404;',
+                         'root /srv/links;', 'listen 8080 default_server;', 'autoindex off;'):
+            self.assertIn(expected, conf)
+        self.assertIn('location / {\n        return 404;', conf, 'nothing else')
+        self.assertNotIn('proxy_pass', conf)
 
 
 class Rendering(unittest.TestCase):
@@ -455,6 +575,33 @@ class Rendering(unittest.TestCase):
         self.assertEqual(http['middlewares'][closed['middlewares'][0]], {'ipAllowList': {'sourceRange': ['127.0.0.1/32']}},
                          'no other chat app may register itself (P18)')
 
+
+    def test_the_app_link_and_the_server_name_s_discovery_go_to_the_link_server(self):
+        try:
+            import yaml  # noqa: F401
+        except ImportError:
+            self.skipTest('needs PyYAML, as the ingress renderer does')
+        chat = {**self.HOSTS, 'chat': 'test-chat.example.net', 'chat-auth': 'test-chat-auth.example.net'}
+        http = self.routes(chat)
+        link = http['routers']['isolated-chat-app-link']
+        self.assertEqual(link['rule'], 'Host(`test-chat.example.net`) && (Path(`/.well-known/assetlinks.json`) || '
+                                       'Path(`/' + configure.APP_LINK_PATH + '`))')
+        self.assertGreater(link['priority'], http['routers']['isolated-chat']['priority'])
+        self.assertEqual(http['services']['isolated-chat-links']['loadBalancer']['servers'][0]['url'],
+                         'http://chat-links:8080')
+        self.assertNotIn('isolated-chat-server-name', http['routers'], 'the server name is the chat address here')
+        sys.path.insert(0, str(ROOT / 'tools'))
+        try:
+            from prepare_ingress import prepare as ingress
+        finally:
+            sys.path.pop(0)
+        named = ingress(ROOT, {'hosts': chat, 'ingress_prefix': 'isolated',
+                               'settings': {'CI_CHAT_CONFIGURE_CHAT_SERVER_NAME': 'example.net'}})['http']['routers']
+        self.assertEqual(named['isolated-chat-server-name']['rule'],
+                         'Host(`example.net`) && (Path(`/.well-known/matrix/client`) || Path(`/.well-known/matrix/server`))')
+        self.assertEqual(named['isolated-chat-server-name']['service'], 'isolated-chat-links')
+        self.assertGreater(named['isolated-chat-server-name']['priority'], 50000 + 5000,
+                           'above the company front page on the same address')
 
     def test_the_relay_and_the_host_block_carry_the_chat_names_only_when_the_profile_has_them(self):
         try:

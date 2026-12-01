@@ -118,6 +118,14 @@ class Bot:
     def remove(self, room_id, user_id, reason):
         self.call('POST', self._room(room_id, '/kick'), {'user_id': user_id, 'reason': reason})
 
+    def leave(self, room_id):
+        self.call('POST', self._room(room_id, '/leave'), {})
+
+    def delete_alias(self, alias):
+        """The bot owns the room addresses of its namespace, so it may remove one; a missing one is not an error."""
+        self.call('DELETE', '/_matrix/client/v3/directory/room/' + urllib.parse.quote(self.full_alias(alias)),
+                  missing_ok=True)
+
     def name(self, room_id):
         answer = self.call('GET', self._room(room_id, '/state/m.room.name'), missing_ok=True)
         return (answer or {}).get('name')

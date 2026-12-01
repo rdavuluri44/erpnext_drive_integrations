@@ -133,6 +133,18 @@ def prepare(source, profile):
         middlewares['chat-auth-closed']={'ipAllowList':{'sourceRange':['127.0.0.1/32']}}
         route('chat-auth-registration',hosts['chat-auth'],'chat-auth',300,'PathPrefix(`/oauth2/registration`)',
               middleware=['chat-auth-closed'])
+        # P147 (owner, 1 December 2026): the phone app's chat sign-in returns through an https link on the chat
+        # address that only our app may open; the stack's small `links` server publishes the proof for Android and
+        # the page shown where the app is not installed. Exactly these two paths, nothing else of it.
+        service('chat-links','http://chat-links:8080')
+        route('chat-app-link',hosts['chat'],'chat-links',300,
+              '(Path(`/.well-known/assetlinks.json`) || Path(`/phone/chat`))')
+        # P146: where the server name is the company's own domain rather than the chat address, chat apps find the
+        # chat service through the discovery files on that domain's address.
+        server_name=str((profile.get('settings') or {}).get('CI_CHAT_CONFIGURE_CHAT_SERVER_NAME') or hosts['chat'])
+        if server_name!=hosts['chat']:
+            route('chat-server-name',server_name,'chat-links',6000,
+                  '(Path(`/.well-known/matrix/client`) || Path(`/.well-known/matrix/server`))')
     # The browser's chat screen (Element Web) has a name of its own, never the chat server's: files people
     # upload are served from the server's name and must not share an origin with the screen. It may be shown
     # inside the Desk and inside no other page.

@@ -30,7 +30,8 @@
         "ALERTS_APP_ID": "${CI_CHAT_CONFIGURE_ALERTS_APP_ID:?Set CI_CHAT_CONFIGURE_ALERTS_APP_ID}",
         "FEDERATION": "${CI_CHAT_CONFIGURE_FEDERATION:?Set CI_CHAT_CONFIGURE_FEDERATION}",
         "CHAT_WEB_URL": "${CI_CHAT_CONFIGURE_CHAT_WEB_URL:?Set CI_CHAT_CONFIGURE_CHAT_WEB_URL}",
-        "APP_REDIRECT": "${CI_CHAT_CONFIGURE_APP_REDIRECT:?Set CI_CHAT_CONFIGURE_APP_REDIRECT}"
+        "APP_REDIRECT": "${CI_CHAT_CONFIGURE_APP_REDIRECT:?Set CI_CHAT_CONFIGURE_APP_REDIRECT}",
+        "APP_LINK_KEYS": "${CI_CHAT_CONFIGURE_APP_LINK_KEYS:?Set CI_CHAT_CONFIGURE_APP_LINK_KEYS}"
       },
       "volumes": [
         "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/chat_configure_0:/configure.py:ro",
@@ -38,7 +39,8 @@
         "mas-config:/mas-config",
         "synapse-data:/data",
         "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/chat_configure_1:/alerts-key:ro",
-        "alerts-config:/alerts-config"
+        "alerts-config:/alerts-config",
+        "links:/links"
       ],
       "mem_limit": "256m",
       "ports": [],
@@ -202,6 +204,42 @@
         }
       }
     },
+    "links": {
+      "image": "nginx@sha256:6437a63b5c529f0e06162b3f593c0154cff6fa2ea0f94fd7c27928cb399e022d",
+      "restart": "unless-stopped",
+      "read_only": true,
+      "tmpfs": [
+        "/var/cache/nginx",
+        "/var/run",
+        "/tmp"
+      ],
+      "cap_drop": [
+        "ALL"
+      ],
+      "cap_add": [
+        "CHOWN",
+        "SETGID",
+        "SETUID"
+      ],
+      "mem_limit": "32m",
+      "ports": [],
+      "volumes": [
+        "links:/srv/links:ro",
+        "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/chat_links_0:/etc/nginx/conf.d/default.conf:ro"
+      ],
+      "depends_on": {
+        "configure": {
+          "condition": "service_completed_successfully"
+        }
+      },
+      "networks": {
+        "workspace": {
+          "aliases": [
+            "chat-links"
+          ]
+        }
+      }
+    },
     "alerts": {
       "image": "matrixdotorg/sygnal@sha256:141f5e72fdf99a28e29ca87f3a46c19ed1cf21d5074aa3ef9df7c067e0c1c46a",
       "restart": "unless-stopped",
@@ -266,6 +304,7 @@
     "synapse-data": {},
     "synapse-db": {},
     "mas-db": {},
-    "alerts-config": {}
+    "alerts-config": {},
+    "links": {}
   }
 }

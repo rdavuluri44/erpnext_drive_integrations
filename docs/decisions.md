@@ -2974,3 +2974,38 @@ check themselves in keep their existing workflows.
 - **Where:** `docs/sop/face-attendance-agreement.md`, `docs/sop/how-we-use-the-system.md` (supervisor section). The
   face SOP itself (`field-face-enrolment-and-consent.md`) is rewritten in #212, with the owner's review points (the
   acceptance at registration, every limit an admin setting). The server side is P135. AI-assisted by Claude Code.
+
+### Chat for the phone app's first release: the https return link, chat names, alerts without content (P146, P147)
+
+- **Decision (owner, 1 December 2026, "go as recommended"; the developer's C1 to C12 on #212):** chat is in the app's
+  first release. What the server side builds for it:
+  - **The app's chat sign-in returns through a verified https link** (P147, C2): one fixed path of the chat address,
+    `/phone/chat`, which Android hands only to our app, signed with a key the chat address names in
+    `/.well-known/assetlinks.json` (`APP_LINK_KEYS`: the test key now, the release key once exchanged, P137). Any
+    app can claim a private address and catch a sign-in; nobody else can open a verified link. The private address
+    stays allowed beside it until the app uses the link, then the profile drops it. Any other https address is
+    refused, and the link cannot be turned on without keys.
+  - **A small web server in the chat stack** (`links`, nginx, already in our stack) serves exactly four files the
+    `configure` service writes: the link proof, the page shown where the app is not installed (it reads nothing from
+    the address and runs no script), and the server name's two discovery files. It is not on the stack's own network,
+    so it cannot reach Synapse or the databases.
+  - **The server name is the company's own domain** (C1), the chat service its own subdomain: the discovery file
+    `/.well-known/matrix/client` on the domain's address leads chat apps to the chat service.
+  - **Chat names for every person before the release** (C5): `firstname.initial`, a number on a clash, made by a
+    script inside the sign-in service from each person's name, never by hand. A name is never changed or reused (a
+    chat address cannot be renamed, and a deactivated person's account stays). People whose name gives no first
+    name and initial are counted and named by the admin. A second step copies the names onto the business system's
+    User records. Both look only unless told to write, and print counts only. SOP: `docs/sop/chat-names.md`.
+  - **Alerts carry no names and no text** (C7: the owner accepted that room and event IDs pass through Google):
+    Synapse leaves every message's content out of alerts whatever an app asks (`push.include_content: false`), and
+    the unread number counts rooms (stated, so it cannot change under us).
+  - **The old per-person Notices rooms** (C8) are closed on the test site in the launch round, by a step that takes
+    everyone out, removes the room's address and leaves; production never had them.
+  - **The room list** (C6) is already built: site and team rooms from the business system, spaces and department
+    rooms from the admin's `chat_spaces` list. The production layout goes privately.
+- **Why:** one passkey and one app for everything, with a sign-in no other app can catch; no person typing chat
+  names; nothing personal through Google.
+- **Where:** `integrations/chat/configure.py`, `integrations/chat/links-nginx.conf`, `integrations/chat/chat_names.py`,
+  `deployment/stacks/chat.compose.json`, `erpnext_drive_integrations/chat_rooms/names.py` and `matrix.py`,
+  `tools/prepare_ingress.py`, `tools/runtime_mounts.py`; register CHAT-11 and CHAT-12. Not yet: the production chat
+  stack itself, its route file and its monitoring and backups (P146, with the release batch). AI-assisted by Claude Code.

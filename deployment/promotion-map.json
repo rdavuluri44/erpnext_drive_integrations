@@ -61,8 +61,8 @@
       "name": "Chat (Matrix)",
       "paths": ["integrations/chat/**", "deployment/stacks/chat.compose.json"],
       "stacks": ["chat"],
-      "steps": ["render the chat stack and redeploy it (the configure service rewrites both configuration files; the signing key is kept)"],
-      "restart": ["Synapse", "Matrix Authentication Service"]
+      "steps": ["render the chat stack and redeploy it (the configure service rewrites both configuration files and the link files; the signing key is kept)", "check https://<chat address>/.well-known/assetlinks.json and, where the server name is the company's domain, https://<server name>/.well-known/matrix/client (production route file: P146)"],
+      "restart": ["Synapse", "Matrix Authentication Service", "the chat link server (links)"]
     },
     {
       "name": "Document worker",

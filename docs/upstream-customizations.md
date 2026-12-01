@@ -929,6 +929,35 @@ configuration we write (`integrations/chat/configure.py`).
 - **Upgrade:** **re-check:** **silent** if upstream adds a delegated path (sign-in from an app then fails).
 - **Tests:** `tests/test_chat_stack.py`.
 
+### CHAT-11 The phone app's https return link and the link server (P147)
+
+- **What and why (owner, 1 December 2026):** the app's chat sign-in returns to `https://<chat address>/phone/chat`,
+  which Android opens only in our app (App Links), instead of a private address any app can claim. MAS lists that
+  address for the app's client (`redirect_uris`); the stack's `links` server (nginx) serves
+  `/.well-known/assetlinks.json` with the app's ID and signing-key digests, and the page shown where the app is not
+  installed. Where the server name is the company's domain, the same server answers that domain's
+  `/.well-known/matrix/client` (and `/server` when other servers are allowed).
+- **How:** `integrations/chat/configure.py` (`settings`, `mas`, `links`, `write_links`), `integrations/chat/links-nginx.conf`,
+  `deployment/stacks/chat.compose.json` (`links`, volume `links`), `tools/prepare_ingress.py` (`chat-app-link`,
+  `chat-server-name`). Production route file: not written yet (P146).
+- **Made against:** Matrix Authentication Service 1.30.0, nginx 1.30.8, Android App Links as of 2026.
+- **Upgrade:** **re-check:** **loud for people** if MAS changes how it matches a redirect address (the sign-in answers
+  "redirect_uri is not allowed for this client"). **Silent** if Android changes what it reads in `assetlinks.json`
+  (the app would fall back to the page): check on a test phone at every app release.
+- **Tests:** `tests/test_chat_stack.py`; live: a test phone signs in to chat and lands back in the app; the file is
+  served as `application/json` without a redirect.
+
+### CHAT-12 Alerts without a message's content (P146)
+
+- **What and why (owner, 1 December 2026; C7):** only a room's and an event's IDs may pass through Google. Synapse's
+  `push.include_content: false` leaves the content out of every alert, whatever format the app asks for, and
+  `group_unread_count_by_room: true` keeps the unread number counting rooms (Synapse's default, stated).
+- **How:** `integrations/chat/configure.py` (`homeserver`, `push`).
+- **Made against:** Synapse 1.166.0.
+- **Upgrade:** **re-check:** **silent** if Synapse renames or drops these settings (alerts would carry text again): read
+  its upgrade notes for `push`, and check a test alert's body on the gateway's log.
+- **Tests:** `tests/test_chat_stack.py`; live: a test alert carries `event_id` and `room_id` only.
+
 ## Insights
 
 Made against: v3.50.3 (`d733108`).
