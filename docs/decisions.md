@@ -2974,3 +2974,24 @@ check themselves in keep their existing workflows.
 - **Where:** `docs/sop/face-attendance-agreement.md`, `docs/sop/how-we-use-the-system.md` (supervisor section). The
   face SOP itself (`field-face-enrolment-and-consent.md`) is rewritten in #212, with the owner's review points (the
   acceptance at registration, every limit an admin setting). The server side is P135. AI-assisted by Claude Code.
+
+### The upstream watch finishes with a warning, not a failure; the daily check reads it (P62, 2 December 2026)
+
+- **Found (1 December 2026):** the watch ran every morning from 29 November and listed the Frappe, ERPNext, HR,
+  Insights and India Compliance updates and Traefik 3.7's end of life. Every run ended with exit 1 because one
+  source (our upstream-posts search) failed, so systemd marked every run "failed". The reports stayed on the test VM,
+  and no one read them for five days.
+- **Decision:**
+  - exit 3 now means the run finished with warnings (a failed source, an overdue decision), 2 an urgent finding, and
+    1 is left to a run that broke;
+  - the unit counts 2 and 3 as a finished run (`SuccessExitStatus`), so "failed" in systemd means the watch did not
+    run, and the alert sender opens a warning for 3 and a critical alert for 1 and 2;
+  - `status.json` records `finished_at` and `exit`;
+  - the posts search asks again without the token when GitHub refuses it with 422 (a fine-grained token cannot use
+    `user:` qualifiers), which was the failing source.
+- **Why:** a watch that always "fails" teaches everyone to ignore the failure. The owner's rule (1 December 2026):
+  until mail from the servers is proven to arrive, an agent's daily check reads every alert source and gives the
+  owner a highlight. A missing or failed source is itself in the highlight. Where it runs and where the highlight
+  goes is in the private runbook.
+- **Where:** `tools/upstream_watch.py`, `tools/upstream_posts.py`, `deployment/upstream-watch.service.example`,
+  `deployment/README.md`, the alerts README, and tests. AI-assisted by Claude Code.

@@ -102,6 +102,18 @@ class Check(unittest.TestCase):
         self.assertIn('- **not in the list:** other/tool#5: unlisted', lines)
         self.assertFalse(any('example/app#7: listed' in l for l in lines))
 
+    def test_search_refused_with_the_token_is_asked_again_without_it(self):
+        import urllib.error
+        search = [{'repository_url': 'https://api.github.com/repos/other/tool', 'number': 5, 'title': 'unlisted'}]
+        inner = Fake(search=search)
+        def get(url, token=None):
+            if '/search/issues' in url and token:
+                raise urllib.error.HTTPError(url, 422, 'Unprocessable Entity', {}, None)
+            return inner(url, token)
+        lines, errors = up.check(copy.deepcopy(LEDGER), token='t', get=get)
+        self.assertIn('- **not in the list:** other/tool#5: unlisted', lines)
+        self.assertEqual(errors, [])
+
     def test_one_failing_thread_does_not_hide_the_others(self):
         answers = dict(ANSWERS)
         del answers['https://api.github.com/repos/example/lib/issues/3']

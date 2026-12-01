@@ -246,6 +246,18 @@ class UpstreamWatchTests(unittest.TestCase):
         self.assertIn('CVE-2026-0100', (self.out / '2026-11-23-baseline.md').read_text())
         self.assertIn('## Sources that failed', (self.out / '2026-11-23-baseline.md').read_text())
 
+    def test_failed_sources_finish_the_run_with_a_warning_not_a_failure(self):
+        profile = dict(self.profile, ignore=[{'id': 'CVE-2026-0001', 'reason': 'feature not enabled here'}])
+        code, printed = self.run_watch(FakeHTTP(answers(), fail=['endoflife.date']), profile=profile)
+        self.assertEqual(code, 3, 'a finished run with a failed source is a warning (3); 1 is left to a broken run')
+        status = json.loads((self.out / 'status.json').read_text())
+        self.assertEqual(status['exit'], 3)
+        self.assertTrue(status['finished_at'].endswith('+00:00'))
+        self.assertEqual(len(status['errors']), 1)
+        unit = (ROOT / 'deployment' / 'upstream-watch.service.example').read_text()
+        self.assertIn('SuccessExitStatus=2 3', unit)
+        self.assertIn('--warn-exit 3 --critical-exit 1 2', unit)
+
     def test_github_limit_stops_github_requests_for_the_run(self):
         http = FakeHTTP(answers())
 

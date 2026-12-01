@@ -166,10 +166,12 @@ test, merge and production change that the owner takes up.
 - **Output, only into the folder given as `--output` (refused inside the
   checkout):** a baseline on the first run, `YYYY-MM-DD.md` only when something
   is new, `YYYY-Www.md` as the weekly roll-up of everything still open,
-  `state.json`, `status.json`, and one summary line. Exit code 0 fine, 1 a
-  source failed, 2 an urgent finding is open. It sends no messages and never
+  `state.json`, `status.json` (with `finished_at` and `exit`), and one summary line. Exit code 0 fine,
+  3 finished with warnings (a source failed, a decision overdue: the report still lists every failed source), 2
+  an urgent finding is open, 1 the watch itself broke. The unit counts 2 and 3 as a finished run
+  (`SuccessExitStatus`), so systemd shows "failed" only when the watch did not run. It sends no messages and never
   commits or pushes. Its unit reports the result to the admin's alert inbox through the alert sender
-  (P72 stage 2: key `upstream-watch`, a failed source a warning, "upgrade now" critical). `--dry-run` writes nothing.
+  (P72 stage 2: key `upstream-watch`, a failed source a warning, "upgrade now" or a broken run critical). `--dry-run` writes nothing.
 - **False positives:** the profile's `ignore` list (finding id or advisory id
   plus the reason); ignored findings stay visible in the roll-up.
 - **Install** on a host without production credentials (for example the test
