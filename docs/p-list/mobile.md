@@ -569,11 +569,13 @@ two phones: delegate one item and everything, decide as the receiver, end it ear
 
 ### P137 — The native app's release signing key: held by the company, backed up, and named in production's app-link file
 
-**App:** mobile · **Also touches:** portal, signin · **State:** open (owner: "we'll clear this up later", 30 November 2026)
+**App:** mobile · **Also touches:** portal, signin · **State:** parked (owner, 1 December 2026: "my colleague signs the app and we exchange the keys after the development. dont worry about this now")
 
 **Why:** the test build is signed with the automatic developer test key on the colleague's PC. Whoever holds the signing key controls every future update of the app on every phone. A lost key means every phone must uninstall and reinstall. So the APK shared with all the roles needs a dedicated release key. The test build stays for the five test phones only, and is not shared on WhatsApp with all the roles until this is settled.
 
-**Owner's decision needed:**
+**Decided (owner, 1 December 2026):** the colleague signs the app; the keys (the fingerprints for the app-link files) are exchanged after development. The two options below were the earlier proposal, kept for the record; not to be asked again.
+
+**Earlier options (30 November 2026):**
 - **(recommended)** the company's key, held by the owner: made once on the owner's laptop, its file and passwords in the owner's password manager, a second offline copy; the colleague sends the unsigned release build and it is signed there;
 - or the colleague makes and keeps the key, with the same backups.
 
@@ -586,3 +588,78 @@ two phones: delegate one item and everything, decide as the receiver, end it ear
 **Test key on record (private):** the test build's app ID and fingerprint were given by the colleague on 30 November 2026 and are kept for the test site's settings (P134); read from the test build and the Samsung, both match.
 
 **Related:** P134, P82, P105.
+
+### P141 — The phone app's operational settings: one list from the server, set on an admin page, checked on save
+
+**App:** mobile · **Also touches:** erp · **State:** open
+
+**Why (owner, 1 December 2026):** the colleague's app reads every operational number and choice from the server and keeps a default only for when none comes (#212, the developer's list of 1 December, A3). Nothing on main or in a pull request sends them. The owner: the app's settings list in the shape the developer proposed, our recommendation (one flat list; the server checks the limits).
+
+**What:**
+- `bootstrap` answers `settings`: one flat object; a key the server has no value for is left out, so the app uses its own default;
+- an admin page in the Desk for these settings, per company and, where it makes sense, per role or site; each setting has its default in one place in the code and its range checked **on save, on the server**; changes logged (who, what, when); owner-only settings (the lock numbers, the photo size, the key's unused days, and the face numbers) can be changed only by the owner role;
+- the face numbers on the Field Face Settings page (the match line, the floor, the margin, the same-person line, liveness, re-registration) come in the same list, so there is one place, not two;
+- the keys and ranges are the developer's table on #212 (A3), minus the keys that only existed for two apps (`field_app_roles`): the app is **one app** (owner, 1 December 2026);
+- the custom-hr README lists every setting with its default and range.
+
+**Tested by:** offline tests for each range (refused out of range, logged on save, owner-only refused for an admin); on the test site, a change on the page reaches the phone at its next start.
+
+**Related:** P134, P135, P142; public #212, #218.
+
+### P142 — More in the app's start answer: the person's name, roles, and the newest app version
+
+**App:** mobile · **Also touches:** erp · **State:** open
+
+**Why (owner, 1 December 2026):** the app shows HR's and the admin's screens by role, and tells the person when a new version is ready (#212, A4). One app (owner, 1 December 2026), so no "which app you need".
+
+**What:** `bootstrap` adds `employee_name`; `roles` (as `frappe.get_roles`); `latest_app_version` and the address of the download page (P143), both admin settings in P141's list; later, whether the person has a mailbox. Additive: the contract fingerprint is renewed and an older app keeps working.
+
+**Tested by:** offline tests of the answer per role (supervisor, engineer, PM, HR, admin, an account with no role gets the existing refusal); the joint test with #212.
+
+**Related:** P134, P141, P143.
+
+### P143 — The app's download page, with a QR code, open before the person has a key
+
+**App:** mobile · **Also touches:** erp, portal · **State:** open
+
+**Why (owner, 1 December 2026):** the app is given out from our own server, not through chat apps. The owner: "show QR over there. note that the user wouldn't have generated key when he access this page." So a new person, who has no passkey yet, must be able to open the page and download the app.
+
+**What:**
+- one page on the ERP site, open without sign-in, showing the newest release: a QR code for its download address, the version, the SHA-256 checksum, and short install steps; the same QR can be shown from HR's onboarding screen and printed for a site;
+- the APK carries no secrets and the app itself needs a sign-in, so the file is safe to serve openly; the page shows only the release the admin marked current (P141), and nothing about people or sites;
+- the file is kept on the server in a private folder and served read-only through the gateway path, like the face add-on files (#218); it needs a size allowance at the proxy for a large file;
+- a SOP for publishing a new release on the page (upload, checksum compared with the signed build, mark current, old release kept as a rollback).
+
+**Open (ours to choose, recorded in the PR):** whether the QR address is the page itself or the file; the page by default.
+
+**Tested by:** on the test site from a phone with no account: scan the QR, download, compare the checksum, install, sign in for the first time.
+
+**Related:** P134, P137, P141, P142; `docs/sop/invite-a-user.md`.
+
+### P144 — The launch test round on the test site
+
+**App:** test-site · **Also touches:** mobile, erp · **State:** open
+
+**Why (owner, 1 December 2026):** before production, the developer and we test the app's first release together on the test site with realistic people and sites (#212, A10).
+
+**What:**
+- six made-up accounts (supervisor, engineer, PM, HR, admin, each with real roles, a linked Employee and the reporting line; one invited with no role); one site with a location fence and face on, a second site none of them belongs to; about ten made-up workers;
+- a leave workflow, so leave reaches the Inbox;
+- refreshes of the test site from production paused during the round, and resumed after it;
+- created by a script, so the round can be rebuilt; no real person's data.
+
+**Tested by:** the round itself; the account list and the script go in the test-site runbook.
+
+**Related:** P134, P135, P136, P141 to P143; public #212.
+
+### P145 — Applying for leave from the phone, through HR's own Leave Application
+
+**App:** mobile · **Also touches:** erp · **State:** open (Release 2)
+
+**Why (owner, 1 December 2026):** our recommendation, accepted: leave uses Frappe HR's own Leave Application, under the person's own permissions, instead of new calls of ours (it already exists; "Choosing a tool", point 1). The leave workflow brings it into the Inbox.
+
+**What:** confirm the person's permissions let them create, read and cancel their own Leave Application and nothing more; the app uses the standard document API; the leave workflow on the site sends it to the approver's Inbox (P108); anything we change in HR's behaviour goes into the register of our changes.
+
+**Tested by:** on the test site (P144): apply, cancel, approve from the Inbox; a person cannot see another's leave.
+
+**Related:** P108, P110, P118 to P120, P144.

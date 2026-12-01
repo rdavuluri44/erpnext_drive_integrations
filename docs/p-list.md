@@ -162,7 +162,7 @@ its app's list (copy the `**App:**` line from a neighbour), then run `python3 to
 | Editor | [pending/editor.md](p-list/editor.md) | 4 | 4 |
 | ERP | [pending/erp.md](p-list/erp.md) | 23 | 23 |
 | Mail | [pending/mail.md](p-list/mail.md) | 6 | 6 |
-| Mobile | [pending/mobile.md](p-list/mobile.md) | 12 | 12 |
+| Mobile | [pending/mobile.md](p-list/mobile.md) | 17 | 17 |
 | Portal (eZone) | [pending/portal.md](p-list/portal.md) | 5 | 5 |
 | Raven and Insights | [pending/raven.md](p-list/raven.md) | 1 | 1 |
 | Sign-in | [pending/signin.md](p-list/signin.md) | 8 | 8 |
@@ -281,7 +281,12 @@ its app's list (copy the `**App:**` line from a neighbour), then run `python3 to
 | P134 | The native app's sign-in and attendance on the server | [Mobile](p-list/mobile.md) | erp, portal, test-site · **State:** in progress | in progress |
 | P135 | Offline face attendance: the server side, the settings and the agreement | [ERP](p-list/erp.md) | mobile, test-site · **State:** in progress | in progress |
 | P136 | The team capture refuses a made-up location | [ERP](p-list/erp.md) | mobile · **State:** in progress | in progress |
-| P137 | The native app's release signing key: held by the company, backed up, and named in production's app-link file | [Mobile](p-list/mobile.md) | portal, signin · **State:** open (owner: "we'll clear this up later", 30 November 2026) | open |
+| P137 | The native app's release signing key: held by the company, backed up, and named in production's app-link file | [Mobile](p-list/mobile.md) | portal, signin · **State:** parked (owner, 1 December 2026: "my colleague signs the app and we exchange the keys after the development. dont worry about this now") | parked |
 | P138 | Search in every business application; Drive's search stays and its pages never fail | [General](p-list/general.md) | erp, drive, test-site · **State:** in progress | in progress |
 | P139 | After a sign-out, Mail and chat sign in again by themselves inside the Desk | [General](p-list/general.md) | mail, chat, test-site · **State:** in progress | in progress |
+| P141 | The phone app's operational settings: one list from the server, set on an admin page, checked on save | [Mobile](p-list/mobile.md) | erp · **State:** open | open |
+| P142 | More in the app's start answer: the person's name, roles, and the newest app version | [Mobile](p-list/mobile.md) | erp · **State:** open | open |
+| P143 | The app's download page, with a QR code, open before the person has a key | [Mobile](p-list/mobile.md) | erp, portal · **State:** open | open |
+| P144 | The launch test round on the test site | [Mobile](p-list/mobile.md) | mobile, erp · **State:** open | open |
+| P145 | Applying for leave from the phone, through HR's own Leave Application | [Mobile](p-list/mobile.md) | erp · **State:** open (Release 2) | open |
 <!-- APP-INDEX-END -->
