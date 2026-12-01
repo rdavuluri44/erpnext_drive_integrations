@@ -2974,3 +2974,36 @@ check themselves in keep their existing workflows.
 - **Where:** `docs/sop/face-attendance-agreement.md`, `docs/sop/how-we-use-the-system.md` (supervisor section). The
   face SOP itself (`field-face-enrolment-and-consent.md`) is rewritten in #212, with the owner's review points (the
   acceptance at registration, every limit an admin setting). The server side is P135. AI-assisted by Claude Code.
+
+### A keyword search field on every ERPNext and Frappe HR page (P31, first step)
+
+- **Decision (owner, 1 December 2026):** "build a search field so users can search with keywords and get into that
+  directly. these forms and fields are relevant to the modules and roles of the user logged in". Every ERPNext and
+  Frappe HR page gets a search field in its title row, before the page's own buttons; on a phone-width page it is
+  a search button that opens the field across the title row. **Changed (owner, 2 December 2026):** the field is
+  named **Command**; on a desktop it sits in the left pane just above Reload; at phone width it is along the bottom,
+  above the row of buttons, and its results open upwards ("name that field as Command / move it to left pane just
+  above reload / make it appear at the bottom while in mobile size"). Typed keywords (every one must match) list the
+  modules, lists, settings, new forms, reports and pages of the application on screen that the person may open.
+  Arrow keys and Enter, or a click, open one.
+- **How the lists are limited:** only Frappe's own permission-filtered data is used (what the person can read,
+  create, list and report on; the reports, pages and sidebars Frappe allows them), and only the modules of the
+  application on screen. A DocType's module is not in Frappe's boot data, so one small read-only question
+  (`portal.keyword_search.doctype_modules`) answers it for the DocTypes Frappe already lists as readable by the
+  person; without the answer the field offers the forms of the application's own sidebars. It never grants access
+  and shows nothing Frappe would refuse to open.
+- **What it may do:** open a page through Frappe's router or an unsaved new form. Nothing is saved, submitted or
+  changed, and nothing typed is run.
+- **Why a field of ours and not only Frappe's search:** Frappe's own search (Ctrl+K, and our Search row of P138)
+  covers every application at once and opens in a window. The owner asked for a field on the page, limited to the
+  application on screen. The field uses the same routes as Frappe's search, so it adds no way in.
+- **Owner's answers, 1 December 2026 ("1=yes, 2=yes"):** the GST screens of India Compliance belong to ERPNext's
+  search (the field also shows in the India Compliance app, with the same scope), and **/** goes to the field when
+  the person is not typing elsewhere (Frappe's own Ctrl+K and Ctrl+G stay as they are; "/" is the key many web apps
+  use for their search).
+- **Not in this step:** short codes such as "PO" (P31 keeps them for after a user trial) and the other Desk
+  applications. Which applications get the field, and what each one's search covers, are lists in the script
+  (`APPS`, `SCOPE`).
+- **Where:** `erpnext_drive_integrations/public/keyword-search-20261201.js`, `erpnext_drive_integrations/portal/
+  keyword_search.py`, the include line at the end of `portal/hooks.py`, `tests/test_keyword_search.py`, the portal
+  README, register FRAPPE-5. AI-assisted by Claude Code.

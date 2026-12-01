@@ -39,3 +39,6 @@ website_route_rules = (globals().get('website_route_rules') or []) + [{'from_rou
 app_include_js = (globals().get('app_include_js') or []) + ['/assets/erpnext_drive_integrations/module-header-20261115.js?v=7']
 
 website_route_rules += [{'from_route':'/signed-out','to_route':'signed_out'}]
+
+# P31, first step: the keyword search field at the top of every ERPNext and Frappe HR page.
+app_include_js = (globals().get('app_include_js') or []) + ['/assets/erpnext_drive_integrations/keyword-search-20261201.js?v=2']
