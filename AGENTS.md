@@ -148,7 +148,7 @@ private companion) with why, the P item, the register entry and a log of every c
 3. A post stops being watched only when we no longer use that project: status `stopped` with the reason.
 
 <!-- owner-working-agreements:start -->
-<!-- Generated from the owner's working agreements (0ed21b8 2026-11-30); do not edit. -->
+<!-- Generated from the owner's working agreements (0ae4c9a 2026-12-01); do not edit. -->
 
 ## The owner's working agreements (public copy)
 
@@ -211,6 +211,13 @@ the owner's private operations. A project's own rules above add what is specific
   asks for something, first answer with what I understood, what I would change, the
   options and trade-offs, then wait. A "go" covers only what was asked; ask again for
   anything new found along the way.
+  - **A rule the owner proposes is reviewed for the ways around it** (owner, 1 December
+    2026). When the owner gives a rule and its aim and asks for my review, I first list every
+    existing way to reach the same outcome without the rule: other choices in the screens,
+    fallbacks, limits that offer an alternative, older switches and settings, other calls
+    or apps that write the same record. I bring each one with my review and a
+    recommendation, so the rule closes what it is meant to close. Built into all our work,
+    not only the project where it was asked.
 - **The "go" is for the strategy, not for each command** (owner, 25 November 2026). The
   owner approves the approach, the decisions and the scope before work starts. After the
   "go", carry out the agreed work, including the commands, connections and pushes it needs,
