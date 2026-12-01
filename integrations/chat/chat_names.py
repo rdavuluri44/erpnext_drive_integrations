@@ -6,9 +6,12 @@ onboarding (P82), this script makes the missing ones before a release, so nobody
 
 The rule (owner, 27 November 2026): `firstname.initial`, lower case, with a number on a clash (`asha.d`,
 `asha.d2`). A name, once made, is never changed and never given to someone else, because a chat address cannot be
-renamed and the chat server keeps the old account: a deactivated person's name stays taken. A person whose name
-gives no first name and initial (one word, or no Latin letters) is counted and left for an administrator, never
-guessed.
+renamed and the chat server keeps the old account: a deactivated person's name stays taken, and so does every name
+any account of the sign-in service holds (service accounts and the first administrator included). People who leave
+are deactivated, never deleted, so their names stay taken (docs/sop/chat-names.md). A name that a deleted account
+once had cannot be seen here; the business system's step checks the chat server for an existing account before it
+writes. A person whose name gives no first name and initial (one word, or no Latin letters) is counted and left for
+an administrator, never guessed.
 
 Run inside the sign-in service (authentik 2026.8), from its own shell, with the script on standard input:
 
@@ -19,8 +22,10 @@ Run inside the sign-in service (authentik 2026.8), from its own shell, with the 
 It prints counts only, never a name. Run again, it changes nothing: people who have a name keep it. With
 `CHAT_NAMES_OUT` it also writes, readable by its owner only, every active person's mail address and chat name as
 the sign-in service now holds them, for the business system's User records
-(`erpnext_drive_integrations.chat_rooms.names.apply_chat_names`). That file is personal data: move it on the
-server only, and delete it after use (docs/sop/chat-names.md).
+(`erpnext_drive_integrations.chat_rooms.names.apply_chat_names`). A mail address held by more than one account is
+left out of that file (counted as `duplicate_mail`), so a name never reaches the wrong person. The file must not
+exist yet (it is never overwritten or followed through a link). It is personal data: move it on the server only,
+and delete it after use (docs/sop/chat-names.md).
 """
 import json
 import os
@@ -89,14 +94,49 @@ def propose(people):
     return made, counts
 
 
+def held_by_mail(accounts):
+    """accounts: [{'mail', 'chat_name', 'active', 'person'}]. Returns ({mail: chat name} for active people with a
+    valid name, the number of mail addresses left out because more than one account holds them)."""
+    holders = {}
+    for account in accounts:
+        mail = str(account.get('mail') or '').strip().lower()
+        if mail:
+            holders[mail] = holders.get(mail, 0) + 1
+    duplicates = {mail for mail, number in holders.items() if number > 1}
+    held = {}
+    for account in accounts:
+        mail = str(account.get('mail') or '').strip().lower()
+        if mail and mail not in duplicates and account.get('active') and account.get('person') \
+                and valid(account.get('chat_name')):
+            held[mail] = account['chat_name']
+    return held, len(duplicates)
+
+
+def write_private(path, data):
+    """A new file, readable by its owner only; never an existing file, never through a link."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0)
+    descriptor = os.open(path, flags, 0o600)
+    try:
+        if hasattr(os, 'fchmod'):
+            os.fchmod(descriptor, 0o600)
+        handle = os.fdopen(descriptor, 'w', encoding='utf-8')
+    except BaseException:
+        os.close(descriptor)
+        raise
+    with handle:
+        json.dump(data, handle, indent=1, sort_keys=True)
+
+
 def run(apply=False, out=None):
     """Inside the sign-in service only: reads its people, makes the missing names when `apply`, and returns counts."""
     from django.db import transaction
     from authentik.core.models import User, UserTypes
 
-    users = list(User.objects.filter(type=UserTypes.INTERNAL).exclude(username__in=LEFT_OUT).order_by('pk'))
-    people = [{'key': u.pk, 'name': u.name, 'active': u.is_active,
-               'chat_name': (u.attributes or {}).get(ATTRIBUTE)} for u in users]
+    everyone = list(User.objects.all().order_by('pk'))
+    # Every account's name is taken, whatever its kind; only active company people get a new one.
+    people = [{'key': u.pk, 'name': u.name,
+               'active': u.is_active and u.type == UserTypes.INTERNAL and u.username not in LEFT_OUT,
+               'chat_name': (u.attributes or {}).get(ATTRIBUTE)} for u in everyone]
     made, counts = propose(people)
     if apply and made:
         with transaction.atomic():
@@ -108,15 +148,12 @@ def run(apply=False, out=None):
                 user.attributes = attributes
                 user.save(update_fields=['attributes'])
     counts['applied'] = bool(apply)
+    accounts = [{'mail': u.email, 'chat_name': (u.attributes or {}).get(ATTRIBUTE), 'active': u.is_active,
+                 'person': u.type == UserTypes.INTERNAL and u.username not in LEFT_OUT}
+                for u in User.objects.all()]
+    held, counts['duplicate_mail'] = held_by_mail(accounts)
     if out:
-        held = {}
-        for user in User.objects.filter(type=UserTypes.INTERNAL, is_active=True).exclude(username__in=LEFT_OUT):
-            name = (user.attributes or {}).get(ATTRIBUTE)
-            if user.email and valid(name):
-                held[user.email.lower()] = name
-        descriptor = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(descriptor, 'w', encoding='utf-8') as handle:
-            json.dump(held, handle, indent=1, sort_keys=True)
+        write_private(out, held)
         counts['written'] = len(held)
     return counts
 

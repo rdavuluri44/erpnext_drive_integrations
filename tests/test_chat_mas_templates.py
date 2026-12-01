@@ -24,6 +24,7 @@ SETTINGS.update({
     'UPSTREAM_ISSUER': 'https://sso.example.net/application/o/chat/', 'BRIDGE_HS_TOKEN': 'other',
     'NETWORK_SUBNET': '172.30.250.0/24', 'ALERTS_APP_ID': 'com.example.app', 'FEDERATION': 'off',
     'CHAT_WEB_URL': 'https://chat-web.example.net/', 'APP_REDIRECT': 'com.example.app:/chat', 'APP_LINK_KEYS': 'none',
+    'APP_LINK_RELEASE_KEYS': 'none',
 })
 
 

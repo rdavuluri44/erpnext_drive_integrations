@@ -53,10 +53,14 @@ sign-in.
 **Before a release** (P146; owner, 1 December 2026), both look only unless `apply=1`, and answer counts only:
 
 - `names.apply_chat_names(path)` puts the chat names the sign-in service holds (the list `integrations/chat/chat_names.py`
-  writes) onto the User records, found by mail address. A User that has a chat name keeps it; a different name, or
-  one already someone else's, is counted as a conflict and never written. The rooms follow in the next run.
+  writes) onto the User records, found by mail address. A User that has a chat name keeps it. Never written, only
+  counted: a different name or one already someone else's (`conflict`), a name the list gives to two addresses
+  (`duplicate_name`), and a name the chat server already has an account for (`chat_account_exists`, checked with the
+  bot before writing, so writing needs the chat server). Each name written leaves a comment on the User record. The
+  rooms follow in the next run.
 - `names.close_notices_rooms()` closes the per-person Notices rooms made before 29 November 2026: everyone is taken
-  out, the room's address removed, and the bot leaves. On the test site only, in the launch round (C8, P144).
+  out, the bot leaves, and the room's address is removed last; someone already gone counts as done. It refuses to
+  run anywhere but the test site (`CLOUD_DEPLOYMENT_TIER`), in the launch round (C8, P144).
 
 The steps are in the SOP [Chat names for everyone before a release](../../docs/sop/chat-names.md).
 

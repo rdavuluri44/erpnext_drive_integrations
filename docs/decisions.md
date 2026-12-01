@@ -2981,24 +2981,39 @@ check themselves in keep their existing workflows.
   first release. What the server side builds for it:
   - **The app's chat sign-in returns through a verified https link** (P147, C2): one fixed path of the chat address,
     `/phone/chat`, which Android hands only to our app, signed with a key the chat address names in
-    `/.well-known/assetlinks.json` (`APP_LINK_KEYS`: the test key now, the release key once exchanged, P137). Any
-    app can claim a private address and catch a sign-in; nobody else can open a verified link. The private address
-    stays allowed beside it until the app uses the link, then the profile drops it. Any other https address is
-    refused, and the link cannot be turned on without keys.
+    `/.well-known/assetlinks.json` (`APP_LINK_KEYS` for test and debug keys, `APP_LINK_RELEASE_KEYS` for the release
+    key once exchanged, P137). Any app can claim a private address and catch a sign-in, and our clients' consent
+    page continues by itself (CHAT-10); nobody else can open a verified link. The private address stays allowed
+    beside it only while test builds use it: once the release key is named it is refused, and a production profile
+    refuses it outright, together with any test key (`tools/prepare_runtime.py`). Any other https address is refused,
+    the chat address must be a bare `https://<host>/`, and the link cannot be turned on without keys.
+  - **The chat sign-in service requires PKCE S256 at the proxy** (review of 2b243b4, checked on the test site on
+    1 December 2026): MAS 1.30 accepted the app client's sign-in request with no `code_challenge` and with `plain`,
+    so a caught code could have been used without the app's secret. The proxy refuses `/authorize` unless it says
+    `code_challenge_method=S256` (CHAT-13).
   - **A small web server in the chat stack** (`links`, nginx, already in our stack) serves exactly four files the
     `configure` service writes: the link proof, the page shown where the app is not installed (it reads nothing from
-    the address and runs no script), and the server name's two discovery files. It is not on the stack's own network,
-    so it cannot reach Synapse or the databases.
+    the address, runs no script, and its request is not logged, because the address carries the sign-in code), and
+    the server name's two discovery files. It is not on the stack's own network, so it cannot reach the databases;
+    it is on the shared workspace network, where Synapse and MAS also answer, but it has no proxy and calls nothing.
+    It runs read-only, without privileges, and an outside check watches the link proof.
   - **The server name is the company's own domain** (C1), the chat service its own subdomain: the discovery file
     `/.well-known/matrix/client` on the domain's address leads chat apps to the chat service.
   - **Chat names for every person before the release** (C5): `firstname.initial`, a number on a clash, made by a
     script inside the sign-in service from each person's name, never by hand. A name is never changed or reused (a
-    chat address cannot be renamed, and a deactivated person's account stays). People whose name gives no first
-    name and initial are counted and named by the admin. A second step copies the names onto the business system's
-    User records. Both look only unless told to write, and print counts only. SOP: `docs/sop/chat-names.md`.
+    chat address cannot be renamed, and a deactivated person's account stays): every account of the sign-in
+    service counts, whatever its kind, and people who leave are deactivated, never deleted. People whose name gives
+    no first name and initial are counted and named by the admin. A second step copies the names onto the business
+    system's User records; it never writes a name the chat server already has an account for, a name listed for two
+    addresses, or one for a mail address two accounts share, and it leaves a comment on every record it changes.
+    Both look only unless told to write, and print counts only. SOP: `docs/sop/chat-names.md`.
   - **Alerts carry no names and no text** (C7: the owner accepted that room and event IDs pass through Google):
-    Synapse leaves every message's content out of alerts whatever an app asks (`push.include_content: false`), and
-    the unread number counts rooms (stated, so it cannot change under us).
+    Synapse leaves a message's body out (`push.include_content: false`), but it still sends the sender, their
+    display name and the room's name to a pusher that did not ask for `event_id_only`, and the app chooses that. So
+    a small filter of ours (`alerts_filter.py`, in the Sygnal image we already pin) stands in front of the gateway
+    and passes on only IDs, counts and the phone's own push details; Sygnal moved to a network Synapse is not on,
+    so the filter cannot be bypassed. A filter rather than a scheduled check of the pushers, because it closes the
+    gap on every alert instead of finding it afterwards. The unread number counts rooms (stated).
   - **The old per-person Notices rooms** (C8) are closed on the test site in the launch round, by a step that takes
     everyone out, removes the room's address and leaves; production never had them.
   - **The room list** (C6) is already built: site and team rooms from the business system, spaces and department
@@ -3007,5 +3022,6 @@ check themselves in keep their existing workflows.
   names; nothing personal through Google.
 - **Where:** `integrations/chat/configure.py`, `integrations/chat/links-nginx.conf`, `integrations/chat/chat_names.py`,
   `deployment/stacks/chat.compose.json`, `erpnext_drive_integrations/chat_rooms/names.py` and `matrix.py`,
-  `tools/prepare_ingress.py`, `tools/runtime_mounts.py`; register CHAT-11 and CHAT-12. Not yet: the production chat
-  stack itself, its route file and its monitoring and backups (P146, with the release batch). AI-assisted by Claude Code.
+  `tools/prepare_ingress.py`, `tools/prepare_runtime.py`, `tools/runtime_mounts.py`, `integrations/chat/alerts_filter.py`;
+  register CHAT-11 to CHAT-13. Not yet: the production chat stack itself, its route file (with the PKCE rule) and
+  its monitoring and backups (P146, with the release batch). AI-assisted by Claude Code.

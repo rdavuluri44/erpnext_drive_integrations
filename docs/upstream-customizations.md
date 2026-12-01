@@ -934,8 +934,9 @@ configuration we write (`integrations/chat/configure.py`).
 - **What and why (owner, 1 December 2026):** the app's chat sign-in returns to `https://<chat address>/phone/chat`,
   which Android opens only in our app (App Links), instead of a private address any app can claim. MAS lists that
   address for the app's client (`redirect_uris`); the stack's `links` server (nginx) serves
-  `/.well-known/assetlinks.json` with the app's ID and signing-key digests, and the page shown where the app is not
-  installed. Where the server name is the company's domain, the same server answers that domain's
+  `/.well-known/assetlinks.json` with the app's ID and signing-key digests (`APP_LINK_RELEASE_KEYS` and, on test,
+  `APP_LINK_KEYS`), and the page shown where the app is not installed (its request is not logged). Once the release
+  key is named the private scheme is refused, and production refuses it outright. Where the server name is the company's domain, the same server answers that domain's
   `/.well-known/matrix/client` (and `/server` when other servers are allowed).
 - **How:** `integrations/chat/configure.py` (`settings`, `mas`, `links`, `write_links`), `integrations/chat/links-nginx.conf`,
   `deployment/stacks/chat.compose.json` (`links`, volume `links`), `tools/prepare_ingress.py` (`chat-app-link`,
@@ -947,16 +948,38 @@ configuration we write (`integrations/chat/configure.py`).
 - **Tests:** `tests/test_chat_stack.py`; live: a test phone signs in to chat and lands back in the app; the file is
   served as `application/json` without a redirect.
 
-### CHAT-12 Alerts without a message's content (P146)
+### CHAT-12 Alerts without a message's content: our filter in front of Sygnal (P146)
 
 - **What and why (owner, 1 December 2026; C7):** only a room's and an event's IDs may pass through Google. Synapse's
-  `push.include_content: false` leaves the content out of every alert, whatever format the app asks for, and
+  `push.include_content: false` leaves the message body out, but to a pusher that did not ask for `event_id_only`
+  Synapse still sends `sender`, `sender_display_name`, `room_name` and `room_alias` (review of 2b243b4). The app
+  picks the format, so our filter (`alerts-filter`, a short standard-library script run in the pinned Sygnal image)
+  receives every alert at the gateway's old address and passes on only `event_id`, `room_id`, `prio`, the counts and
+  the phone's own push details; Sygnal is on a network of its own (`alerts-inner`) that Synapse is not on.
   `group_unread_count_by_room: true` keeps the unread number counting rooms (Synapse's default, stated).
-- **How:** `integrations/chat/configure.py` (`homeserver`, `push`).
-- **Made against:** Synapse 1.166.0.
-- **Upgrade:** **re-check:** **silent** if Synapse renames or drops these settings (alerts would carry text again): read
-  its upgrade notes for `push`, and check a test alert's body on the gateway's log.
-- **Tests:** `tests/test_chat_stack.py`; live: a test alert carries `event_id` and `room_id` only.
+- **How:** `integrations/chat/configure.py` (`homeserver`, `push`), `integrations/chat/alerts_filter.py`,
+  `deployment/stacks/chat.compose.json` (`alerts-filter`, `alerts` networks).
+- **Made against:** Synapse 1.166.0, Sygnal v0.17.0 (the push gateway API r0.1).
+- **Upgrade:** **re-check:** **silent** if the push gateway API adds a field Sygnal needs (alerts stop: the filter
+  drops it; Sygnal's log says so) or Synapse renames `push` settings. **Loud** if the Sygnal image loses Python (the
+  filter does not start).
+- **Tests:** `tests/test_chat_stack.py` (the filter runs for real against a stand-in gateway); live: a test alert seen
+  at the gateway carries IDs and counts only.
+
+### CHAT-13 The proxy requires PKCE S256 for chat sign-in (workaround)
+
+- **What and why (review of 2b243b4; checked on the test site, 1 December 2026):** MAS 1.30 accepted an authorization
+  request for our public phone client with no `code_challenge` and with `code_challenge_method=plain` (it advertises
+  both). A sign-in code caught on the way back (a private scheme claimed by another app) could then be exchanged
+  without the app's secret. Both our clients use S256, so the proxy refuses `/authorize` on the chat sign-in host
+  unless the request says `code_challenge_method=S256`.
+- **How:** `tools/prepare_ingress.py` (`chat-auth-pkce`). Production route file: not written yet (P146): it must carry
+  the same rule.
+- **Made against:** Matrix Authentication Service 1.30.0, Traefik 3.7.
+- **Upgrade:** **re-check:** **silent** if MAS adds another authorization path (a pushed request or a new address).
+  **Retire** when MAS can require S256 for public clients itself.
+- **Tests:** `tests/test_chat_stack.py`; live: a request without PKCE or with `plain` gets 403 at the proxy, the Desk's
+  chat screen still signs in.
 
 ## Insights
 

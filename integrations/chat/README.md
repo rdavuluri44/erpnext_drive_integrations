@@ -23,14 +23,16 @@ Fixed choices, set in `configure.py`:
   renaming a server. Choose it before the first start. On production it is the company's own domain (owner,
   1 December 2026; P146), while the chat service runs on its own subdomain: the stack's `links` service then serves
   the discovery file on the domain's address (`/.well-known/matrix/client`), which tells chat apps where the chat
-  service is.
-- **Alerts carry no names and no text** (owner, 1 December 2026; C7). Synapse leaves every message's content out of
-  what goes to the alert gateway and on to Google (`push.include_content: false`), whatever an app asks for; only a
-  room's and an event's IDs pass. The app's number counts rooms with unread messages, not messages.
+  service is. That address usually belongs to another application (the company website), so its route is made only
+  where the profile says `"chat_server_name_route": true`.
+- **Alerts carry no names and no text** (owner, 1 December 2026; C7). Synapse leaves a message's body out
+  (`push.include_content: false`), and our filter in front of the alert gateway drops the sender, their display name
+  and the room's name, which Synapse would still send to an app that does not ask for `event_id_only`; only a
+  room's and an event's IDs and the counts pass to Google. The app's number counts rooms with unread messages.
 
 ## Contents
 
-- `integrations/chat/**` (`configure.py`, `links-nginx.conf`, `chat_names.py`, the chat screen's files)
+- `integrations/chat/**` (`configure.py`, `links-nginx.conf`, `alerts_filter.py`, `chat_names.py`, the chat screen's files)
 - `deployment/stacks/chat.compose.json`
 - `tests/test_chat_stack.py`, `tests/test_chat_names.py`
 
@@ -43,7 +45,8 @@ Services of the stack:
 | `mas` | the sign-in service for chat | `chat-mas:8080` on the workspace network |
 | `web` | the chat screen for browsers (Element Web): static pages and one configuration file | `chat-web:8080` on the workspace network |
 | `alerts` | optional: the alert gateway (Sygnal), which passes chat alerts to Google for the phone app | `alerts-gateway:5000` inside the stack only |
-| `links` | a small web server (nginx) for four files `configure` writes: the app's link proof, the sign-in return page, and the server name's discovery files | `chat-links:8080` on the workspace network |
+| `links` | a small web server (nginx, read-only, no privileges, no proxy) for four files `configure` writes: the app's link proof, the sign-in return page (its requests are not logged), and the server name's discovery files | `chat-links:8080` on the workspace network |
+| `alerts-filter` | optional, with `alerts`: our filter in front of the gateway; passes on only IDs, counts and the phone's push details (CHAT-12) | `alerts-gateway:5000` inside the stack only |
 | `database-synapse`, `database-mas` | one PostgreSQL each (Synapse needs the `C` locale) | inside the stack only |
 
 ## Requirements
@@ -72,10 +75,15 @@ Settings are in `deployment/stacks/inputs.json` as `CI_CHAT_CONFIGURE_*`:
   comma. The https link is the one to use (owner, 1 December 2026): any app on a phone can claim a private address
   and catch a sign-in, but Android hands the https link only to our app, signed with one of `APP_LINK_KEYS`. Drop
   the private address from the setting once the app uses the link. Any other https address is refused.
-- **`APP_LINK_KEYS`:** `none` (default), or the SHA-256 of the app's signing certificates, separated by commas (the
-  test key's, and the release key's once it is exchanged; P137). With keys, the chat address publishes
-  `/.well-known/assetlinks.json` naming the app (`ALERTS_APP_ID`, the one app) and those keys. The https return link
-  needs them. Only these two clients may sign people in (owner, 29 November 2026, P18): the Desk's
+- **`APP_LINK_KEYS`** (test and debug keys) and **`APP_LINK_RELEASE_KEYS`** (the release key, once exchanged;
+  P137): `none` (default), or SHA-256 digests of the app's signing certificates, separated by commas. With keys, the
+  chat address publishes `/.well-known/assetlinks.json` naming the app (`ALERTS_APP_ID`, the one app) and those
+  keys. The https return link needs them. **Once a release key is named, a private scheme in `APP_REDIRECT` is
+  refused**, because our clients' consent page continues by itself (CHAT-10) and another app could claim the scheme.
+  A production profile must name the https link only, no test key, and the release key (`tools/prepare_runtime.py`).
+- **`CHAT_PUBLIC_URL`** must be a bare `https://<host>/`, and the same as the profile's `chat` host.
+- **PKCE:** the proxy refuses a chat sign-in request that does not use PKCE with S256 (CHAT-13); MAS itself also
+  accepts none or `plain`. Only these two clients may sign people in (owner, 29 November 2026, P18): the Desk's
   chat screen (`01JDESKCHATWEB000000000000`) and the phone app (`01JAPPCHAT0000000000000000`). Other chat apps
   cannot register themselves (the proxy refuses the registration address) and the old-style login is not served.
 - **`FEDERATION`:** `off` (default) or `on`; see "Other Matrix servers" above. With `on`, Synapse also answers
@@ -93,7 +101,10 @@ After the `configure` service has rewritten the files, restart `synapse` and `ma
 **For the phone app** (P146, P147; the developer's C1 to C12 on #212). The exact addresses go privately.
 
 - Chat address (`CHAT_PUBLIC_URL`), its sign-in service (`CHAT_AUTH_URL`), and the app's client
-  `01JAPPCHAT0000000000000000` (public, PKCE with S256, no secret): the same on the test site and production.
+  `01JAPPCHAT0000000000000000` (public, no secret): the same on the test site and production. Send PKCE with
+  `code_challenge_method=S256` on every sign-in: the proxy refuses anything else.
+- On production the sign-in returns only through the https link (no private scheme); on test the scheme works until
+  the release key is named.
 - Sign-in returns to `https://<chat address>/phone/chat`. The app's link filter: scheme `https`, the chat address's
   host, path `/phone/chat`, `autoVerify="true"`. Android checks `https://<chat address>/.well-known/assetlinks.json`.
   The page at that path, shown only where the app is not installed, asks the person to open the app.
@@ -107,6 +118,9 @@ After the `configure` service has rewritten the files, restart `synapse` and `ma
   `#notices-`: they are left over from before 29 November 2026 and are closed on the test site.
 - A person without a chat name cannot sign in to chat ("No chat name assigned to this identity" from the sign-in
   service). The admin makes them before a release (`chat_names.py`, below).
+
+**Monitoring:** add `https://<chat address>/.well-known/assetlinks.json` (status 200) to the outside HTTPS probe's
+targets (`integrations/monitoring`), so a missing link proof is noticed before sign-ins fail.
 
 **Chat names before a release** (P146, C5; owner, 1 December 2026). `chat_names.py` runs inside the sign-in service
 (`ak shell`) and makes `firstname.initial` (a number on a clash) for every active person who has none, never

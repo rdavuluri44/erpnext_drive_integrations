@@ -30,7 +30,7 @@ ENV = {
     'BRIDGE_AS_TOKEN': 'placeholder-h', 'BRIDGE_HS_TOKEN': 'placeholder-i',
     'NETWORK_SUBNET': '172.30.250.0/24', 'ALERTS_APP_ID': 'com.example.app', 'FEDERATION': 'off',
     'CHAT_WEB_URL': 'https://chat-web.example.net', 'APP_REDIRECT': 'com.example.app:/chat',
-    'APP_LINK_KEYS': 'none',
+    'APP_LINK_KEYS': 'none', 'APP_LINK_RELEASE_KEYS': 'none',
 }
 # Made-up certificate digests (32 bytes each), as Android shows them.
 TEST_KEY = ':'.join(['AB'] * 32)
@@ -38,6 +38,9 @@ RELEASE_KEY = 'cd' * 32
 STACK = json.loads((ROOT / 'deployment/stacks/chat.compose.json').read_text(encoding='utf-8'))
 INPUTS = json.loads((ROOT / 'deployment/stacks/inputs.json').read_text(encoding='utf-8'))
 KEY_FILE = 'signing' + '.pem'
+filter_spec = importlib.util.spec_from_file_location('chat_alerts_filter', ROOT / 'integrations/chat/alerts_filter.py')
+alerts_filter = importlib.util.module_from_spec(filter_spec)
+filter_spec.loader.exec_module(alerts_filter)
 
 
 class Configuration(unittest.TestCase):
@@ -280,6 +283,49 @@ class AppLink(unittest.TestCase):
             with self.assertRaises(ValueError, msg=bad):
                 self.values(APP_REDIRECT=bad, APP_LINK_KEYS=TEST_KEY)
 
+    def test_once_the_release_key_is_named_the_private_scheme_is_refused(self):
+        # Review of 2b243b4: the consent page continues by itself for our client (CHAT-10), so an app that claims
+        # the scheme could take a sign-in.
+        with self.assertRaises(ValueError) as refused:
+            self.values(APP_REDIRECT='com.example.app:/chat, ' + self.LINK, APP_LINK_KEYS=TEST_KEY,
+                        APP_LINK_RELEASE_KEYS=RELEASE_KEY)
+        self.assertIn('private address', str(refused.exception))
+        with self.assertRaises(ValueError):
+            self.values(APP_REDIRECT='com.example.app:/chat', APP_LINK_RELEASE_KEYS=RELEASE_KEY)
+        values = self.values(APP_REDIRECT=self.LINK, APP_LINK_KEYS=TEST_KEY, APP_LINK_RELEASE_KEYS=RELEASE_KEY)
+        proof = json.loads(configure.links(values)['assetlinks.json'])
+        self.assertEqual(proof[0]['target']['sha256_cert_fingerprints'], [':'.join(['CD'] * 32), TEST_KEY])
+        release_only = self.values(APP_REDIRECT=self.LINK, APP_LINK_RELEASE_KEYS=RELEASE_KEY)
+        self.assertEqual(json.loads(configure.links(release_only)['assetlinks.json'])[0]['target']
+                         ['sha256_cert_fingerprints'], [':'.join(['CD'] * 32)])
+        with self.assertRaises(ValueError):
+            self.values(APP_REDIRECT=self.LINK, APP_LINK_KEYS=RELEASE_KEY, APP_LINK_RELEASE_KEYS=RELEASE_KEY)
+        self.assertEqual(INPUTS['CI_CHAT_CONFIGURE_APP_LINK_RELEASE_KEYS'], {'kind': 'setting', 'default': 'none'})
+
+    def test_production_refuses_the_scheme_and_test_keys_outright(self):
+        sys.path.insert(0, str(ROOT / 'tools'))
+        try:
+            import prepare_runtime
+        finally:
+            sys.path.pop(0)
+        good = {'CI_CHAT_CONFIGURE_APP_REDIRECT': self.LINK, 'CI_CHAT_CONFIGURE_APP_LINK_KEYS': 'none',
+                'CI_CHAT_CONFIGURE_APP_LINK_RELEASE_KEYS': RELEASE_KEY}
+        prepare_runtime.chat_production_check(good)
+        for change in ({'CI_CHAT_CONFIGURE_APP_REDIRECT': 'com.example.app:/chat, ' + self.LINK},
+                       {'CI_CHAT_CONFIGURE_APP_REDIRECT': 'in.unformat.erp:/chat'},
+                       {'CI_CHAT_CONFIGURE_APP_LINK_KEYS': TEST_KEY},
+                       {'CI_CHAT_CONFIGURE_APP_LINK_RELEASE_KEYS': 'none'}):
+            with self.assertRaises(ValueError, msg=str(change)):
+                prepare_runtime.chat_production_check({**good, **change})
+        source = (ROOT / 'tools/prepare_runtime.py').read_text(encoding='utf-8')
+        self.assertIn("if 'chat' in projects and identity['tier'] == 'production':\n        chat_production_check(values)",
+                      source)
+
+    def test_the_chat_address_is_a_bare_host(self):
+        for bad in ('https://chat.example.net/matrix/', 'https://chat.example.net:8448/', 'https://Chat.Example.net/'):
+            with self.assertRaises(ValueError, msg=bad):
+                self.values(CHAT_PUBLIC_URL=bad)
+
     def test_keys_are_checked_and_written_as_android_shows_them(self):
         values = self.values(APP_LINK_KEYS=TEST_KEY + ', ' + RELEASE_KEY + ',' + TEST_KEY.lower())
         self.assertEqual(values['APP_LINK_KEYS'], [TEST_KEY, ':'.join(['CD'] * 32)], 'upper case, colons, once each')
@@ -331,6 +377,79 @@ class AppLink(unittest.TestCase):
                          {'include_content': False, 'group_unread_count_by_room': True})
 
 
+class AlertsFilter(unittest.TestCase):
+    """Review of 2b243b4: Synapse still sends the sender and the room's name to a pusher that is not event_id_only."""
+    FULL = {'notification': {
+        'event_id': '$e1', 'room_id': '!r1:chat.example.net', 'type': 'm.room.message',
+        'sender': '@asha.d:chat.example.net', 'sender_display_name': 'Asha D', 'room_name': 'North Yard',
+        'room_alias': '#site-north:chat.example.net', 'user_is_target': False, 'prio': 'high',
+        'content': {'msgtype': 'm.text', 'body': 'secret plans'},
+        'counts': {'unread': 2, 'missed_calls': 0, 'extra': 'x'},
+        'devices': [{'app_id': 'com.example.app', 'pushkey': 'token-1', 'pushkey_ts': 1,
+                     'data': {'format': 'full', 'url': 'http://alerts-gateway:5000/_matrix/push/v1/notify',
+                              'default_payload': {'k': 1}},
+                     'tweaks': {'sound': 'default'}}]}}
+
+    def test_only_ids_counts_and_the_phone_s_own_details_pass(self):
+        kept = alerts_filter.strip(json.loads(json.dumps(self.FULL)))
+        self.assertEqual(kept, {'notification': {
+            'event_id': '$e1', 'room_id': '!r1:chat.example.net', 'prio': 'high',
+            'counts': {'unread': 2, 'missed_calls': 0},
+            'devices': [{'app_id': 'com.example.app', 'pushkey': 'token-1', 'pushkey_ts': 1,
+                         'data': {'format': 'full', 'default_payload': {'k': 1}}, 'tweaks': {'sound': 'default'}}]}})
+        text = json.dumps(kept)
+        for word in ('Asha', 'asha.d', 'North', 'secret', 'site-north', 'gateway'):
+            self.assertNotIn(word, text)
+
+    def test_a_badge_only_alert_passes_and_anything_else_is_refused(self):
+        badge = {'notification': {'counts': {'unread': 0}, 'devices': [{'app_id': 'a.b', 'pushkey': 'p'}]}}
+        self.assertEqual(alerts_filter.strip(badge), badge)
+        for bad in ([], {}, {'notification': {}}, {'notification': {'devices': 'x'}}):
+            with self.assertRaises(ValueError):
+                alerts_filter.strip(bad)
+
+    def test_it_forwards_the_stripped_alert_and_answers_only_rejected_keys(self):
+        import http.server
+        import threading
+        import urllib.request
+        received = []
+
+        class Upstream(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):  # noqa: N802
+                received.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
+                data = json.dumps({'rejected': ['token-1'], 'debug': 'internal'}).encode()
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *args):
+                pass
+        upstream = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Upstream)
+        front = http.server.ThreadingHTTPServer(('127.0.0.1', 0), alerts_filter.Handler)
+        for server in (upstream, front):
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            with mock.patch.object(alerts_filter, 'UPSTREAM', 'http://127.0.0.1:%d%s' % (upstream.server_port,
+                                                                                      alerts_filter.PATH)), \
+                    mock.patch.object(alerts_filter.Handler, 'log_message', lambda *a: None):
+                base = 'http://127.0.0.1:%d' % front.server_port
+                answer = urllib.request.urlopen(urllib.request.Request(
+                    base + alerts_filter.PATH, data=json.dumps(self.FULL).encode(), method='POST',
+                    headers={'Content-Type': 'application/json'}), timeout=5)
+                self.assertEqual(json.loads(answer.read()), {'rejected': ['token-1']})
+                self.assertEqual(received, [alerts_filter.strip(json.loads(json.dumps(self.FULL)))])
+                for path, body in (('/_matrix/push/v1/other', b'{}'), (alerts_filter.PATH, b'not json')):
+                    with self.assertRaises(urllib.error.HTTPError):
+                        urllib.request.urlopen(urllib.request.Request(base + path, data=body, method='POST'), timeout=5)
+                self.assertEqual(len(received), 1, 'nothing else reaches the gateway')
+                self.assertEqual(urllib.request.urlopen(base + '/health', timeout=5).status, 200)
+        finally:
+            for server in (upstream, front):
+                server.shutdown()
+                server.server_close()
+
+
 class Stack(unittest.TestCase):
     def test_every_setting_the_script_needs_is_passed_and_declared(self):
         passed = STACK['services']['configure']['environment']
@@ -380,9 +499,12 @@ class Stack(unittest.TestCase):
         self.assertIn('http://localhost:5000/health', check[3])
         self.assertNotIn('curl', ' '.join(check))
         self.assertEqual(gateway['depends_on'], {'configure': {'condition': 'service_completed_successfully'}})
-        self.assertEqual(gateway['networks'], {'default': {'aliases': ['alerts-gateway']}, 'outbound': {}},
-                         'its own way out to Google, and not on the shared network of the other applications')
+        self.assertEqual(gateway['networks'], {'alerts-inner': {'aliases': ['alerts-sygnal']}, 'outbound': {}},
+                         'its own way out to Google; not on Synapse\'s network, so only our filter reaches it')
         self.assertEqual(STACK['networks']['outbound'], {})
+        self.assertEqual(STACK['networks']['alerts-inner'], {'internal': True})
+        self.assertFalse([name for name, s in STACK['services'].items()
+                          if name not in ('alerts', 'alerts-filter') and 'alerts-inner' in s['networks']])
         self.assertFalse([name for name, s in STACK['services'].items() if name != 'alerts' and 'outbound' in s['networks']],
                          'nothing else in the stack gets a way out through it')
         subnet = '${CI_CHAT_CONFIGURE_NETWORK_SUBNET:?Set CI_CHAT_CONFIGURE_NETWORK_SUBNET}'
@@ -395,6 +517,26 @@ class Stack(unittest.TestCase):
                           for v in s.get('volumes', []) if 'alerts-key' in v])
 
 
+    def test_the_filter_stands_between_synapse_and_the_gateway(self):
+        filter_service = STACK['services']['alerts-filter']
+        self.assertEqual(filter_service['image'], STACK['services']['alerts']['image'], 'no image of its own')
+        self.assertEqual(filter_service['profiles'], ['alerts'])
+        self.assertEqual(filter_service['networks'], {'default': {'aliases': ['alerts-gateway']}, 'alerts-inner': {}},
+                         'Synapse calls it by the gateway\'s old name; it has no way out itself')
+        self.assertTrue(filter_service['read_only'])
+        self.assertEqual(filter_service['cap_drop'], ['ALL'])
+        self.assertEqual(filter_service['security_opt'], ['no-new-privileges:true'])
+        self.assertEqual(filter_service['user'], '65534:65534')
+        self.assertEqual(filter_service['ports'], [])
+        self.assertEqual(filter_service['entrypoint'], ['python', '/alerts_filter.py'])
+        self.assertEqual(filter_service['volumes'],
+                         ['${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/chat_alerts_filter_0:/alerts_filter.py:ro'])
+        mounts = json.loads((ROOT / 'deployment/stacks/mounts.json').read_text(encoding='utf-8'))
+        self.assertIn({'stack': 'chat', 'service': 'alerts-filter', 'path': 'chat_alerts_filter_0',
+                       'target': '/alerts_filter.py', 'source_kind': 'file'}, mounts)
+        self.assertEqual(alerts_filter.UPSTREAM, 'http://alerts-sygnal:5000/_matrix/push/v1/notify')
+        self.assertTrue(configure.ALERTS_URL.startswith('http://alerts-gateway:5000/'))
+
     def test_the_link_server_is_small_private_and_only_reads_what_configure_wrote(self):
         links = STACK['services']['links']
         self.assertRegex(links['image'], r'^nginx@sha256:[0-9a-f]{64}$')
@@ -404,8 +546,9 @@ class Stack(unittest.TestCase):
         self.assertEqual(links['volumes'], ['links:/srv/links:ro',
                                             '${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/chat_links_0:/etc/nginx/conf.d/default.conf:ro'])
         self.assertEqual(links['networks'], {'workspace': {'aliases': ['chat-links']}},
-                         'not on the stack\'s own network: it cannot reach the databases or Synapse')
+                         'not on the stack\'s own network: it cannot reach the databases (it has no proxy either)')
         self.assertEqual(links['depends_on'], {'configure': {'condition': 'service_completed_successfully'}})
+        self.assertEqual(links['security_opt'], ['no-new-privileges:true'])
         self.assertNotIn('environment', links)
         self.assertIn('links:/links', STACK['services']['configure']['volumes'])
         self.assertFalse([name for name, s in STACK['services'].items() if name not in ('configure', 'links')
@@ -430,6 +573,8 @@ class Stack(unittest.TestCase):
                          'root /srv/links;', 'listen 8080 default_server;', 'autoindex off;'):
             self.assertIn(expected, conf)
         self.assertIn('location / {\n        return 404;', conf, 'nothing else')
+        page = conf[conf.index('location = /' + configure.APP_LINK_PATH):]
+        self.assertIn('access_log off;', page[:page.index('}')], 'the sign-in code in the address is not logged')
         self.assertNotIn('proxy_pass', conf)
 
 
@@ -574,6 +719,12 @@ class Rendering(unittest.TestCase):
         self.assertGreater(closed['priority'], routers['isolated-chat-auth']['priority'])
         self.assertEqual(http['middlewares'][closed['middlewares'][0]], {'ipAllowList': {'sourceRange': ['127.0.0.1/32']}},
                          'no other chat app may register itself (P18)')
+        pkce = routers['isolated-chat-auth-pkce']
+        self.assertEqual(pkce['rule'], 'Host(`test-chat-auth.example.net`) && '
+                                       '(Path(`/authorize`) && !Query(`code_challenge_method`, `S256`))',
+                         'MAS accepts a sign-in without PKCE or with plain: the proxy refuses both (CHAT-13)')
+        self.assertGreater(pkce['priority'], routers['isolated-chat-auth']['priority'])
+        self.assertEqual(pkce['middlewares'], closed['middlewares'])
 
 
     def test_the_app_link_and_the_server_name_s_discovery_go_to_the_link_server(self):
@@ -595,13 +746,26 @@ class Rendering(unittest.TestCase):
             from prepare_ingress import prepare as ingress
         finally:
             sys.path.pop(0)
-        named = ingress(ROOT, {'hosts': chat, 'ingress_prefix': 'isolated',
-                               'settings': {'CI_CHAT_CONFIGURE_CHAT_SERVER_NAME': 'example.net'}})['http']['routers']
+        settings = {'CI_CHAT_CONFIGURE_CHAT_SERVER_NAME': 'example.net'}
+        off = ingress(ROOT, {'hosts': chat, 'ingress_prefix': 'isolated', 'settings': settings})['http']['routers']
+        self.assertNotIn('isolated-chat-server-name', off, 'that address is another application\'s: only on request')
+        named = ingress(ROOT, {'hosts': chat, 'ingress_prefix': 'isolated', 'settings': settings,
+                               'chat_server_name_route': True})['http']['routers']
         self.assertEqual(named['isolated-chat-server-name']['rule'],
                          'Host(`example.net`) && (Path(`/.well-known/matrix/client`) || Path(`/.well-known/matrix/server`))')
         self.assertEqual(named['isolated-chat-server-name']['service'], 'isolated-chat-links')
         self.assertGreater(named['isolated-chat-server-name']['priority'], 50000 + 5000,
                            'above the company front page on the same address')
+        for bad in ('example.net`) || Host(`evil.example', 'Example.net', 'example.net/x'):
+            with self.assertRaises(ValueError, msg=bad):
+                ingress(ROOT, {'hosts': chat, 'ingress_prefix': 'isolated', 'chat_server_name_route': True,
+                               'settings': {'CI_CHAT_CONFIGURE_CHAT_SERVER_NAME': bad}})
+        with self.assertRaises(ValueError):
+            ingress(ROOT, {'hosts': chat, 'ingress_prefix': 'isolated',
+                           'settings': {'CI_CHAT_CONFIGURE_CHAT_PUBLIC_URL': 'https://other.example.net/'}})
+        same = ingress(ROOT, {'hosts': chat, 'ingress_prefix': 'isolated',
+                              'settings': {'CI_CHAT_CONFIGURE_CHAT_PUBLIC_URL': 'https://test-chat.example.net'}})
+        self.assertIn('isolated-chat-app-link', same['http']['routers'])
 
     def test_the_relay_and_the_host_block_carry_the_chat_names_only_when_the_profile_has_them(self):
         try:

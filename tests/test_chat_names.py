@@ -7,6 +7,7 @@ address below is made up.
 """
 import importlib.util
 import json
+import os
 import sys
 import tempfile
 import types
@@ -78,26 +79,67 @@ class Naming(unittest.TestCase):
     def test_it_runs_only_when_asked_and_prints_counts_only(self):
         source = (ROOT / 'integrations/chat/chat_names.py').read_text(encoding='utf-8')
         self.assertIn("if os.environ.get('CHAT_NAMES_RUN') == '1':", source, 'importing it does nothing')
-        self.assertIn("os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600", source, 'the list is readable by its owner only')
-        self.assertIn("exclude(username__in=LEFT_OUT)", source)
+        self.assertIn("User.objects.all()", source, 'every account name is taken, whatever its kind')
         self.assertIn("select_for_update()", source)
         self.assertIn("if attributes.get(ATTRIBUTE):", source, 'a name set meanwhile is kept')
 
 
+STAND_IN = ('only_for', 'throw', 'get_all', 'db', 'enqueue', 'log_error', 'get_doc')
+
+
+class MailList(unittest.TestCase):
+    def test_an_address_held_by_two_accounts_is_left_out(self):
+        accounts = [{'mail': 'Asha@example.net', 'chat_name': 'asha.d', 'active': True, 'person': True},
+                    {'mail': 'asha@example.net', 'chat_name': None, 'active': False, 'person': False},
+                    {'mail': 'ravi@example.net', 'chat_name': 'ravi.k', 'active': True, 'person': True},
+                    {'mail': 'gone@example.net', 'chat_name': 'gone.p', 'active': False, 'person': True},
+                    {'mail': 'bot@example.net', 'chat_name': 'bot.x', 'active': True, 'person': False},
+                    {'mail': '', 'chat_name': 'no.m', 'active': True, 'person': True}]
+        held, duplicates = maker.held_by_mail(accounts)
+        self.assertEqual(held, {'ravi@example.net': 'ravi.k'})
+        self.assertEqual(duplicates, 1)
+
+    def test_the_list_is_a_new_private_file_never_an_existing_one(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'chat-names.json'
+            maker.write_private(str(path), {'ravi@example.net': 'ravi.k'})
+            self.assertEqual(json.loads(path.read_text()), {'ravi@example.net': 'ravi.k'})
+            if sys.platform != 'win32':
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            with self.assertRaises(FileExistsError):
+                maker.write_private(str(path), {})
+            if hasattr(os, 'symlink') and sys.platform != 'win32':
+                link = Path(folder) / 'link.json'
+                os.symlink(str(Path(folder) / 'target.json'), str(link))
+                with self.assertRaises(OSError):
+                    maker.write_private(str(link), {})
+                self.assertFalse((Path(folder) / 'target.json').exists(), 'never written through a link')
+
+
 class FakeFrappe:
-    """The few Frappe calls of names.py."""
+    """The few Frappe calls of names.py, put on the shared stand-in and taken off again after each test."""
 
     def __init__(self, users):
         self.users = users
-        self.errors, self.enqueued, self.committed = [], [], 0
+        self.errors, self.enqueued, self.committed, self.comments = [], [], 0, []
+        self.saved = {}
 
     def install(self):
+        self.saved = {name: getattr(FRAPPE, name) for name in STAND_IN if hasattr(FRAPPE, name)}
         FRAPPE.only_for = lambda role: None
         FRAPPE.throw = self.throw
         FRAPPE.get_all = self.get_all
         FRAPPE.db = types.SimpleNamespace(set_value=self.set_value, commit=self.commit)
         FRAPPE.enqueue = lambda method, **kw: self.enqueued.append(method)
         FRAPPE.log_error = lambda title=None, message=None: self.errors.append((title, message))
+        FRAPPE.get_doc = lambda doc: types.SimpleNamespace(insert=lambda **kw: self.comments.append(doc))
+
+    def remove(self):
+        for name in STAND_IN:
+            if name in self.saved:
+                setattr(FRAPPE, name, self.saved[name])
+            elif hasattr(FRAPPE, name):
+                delattr(FRAPPE, name)
 
     @staticmethod
     def throw(message):
@@ -117,8 +159,9 @@ class FakeFrappe:
 
 
 class MemoryChat:
-    def __init__(self, rooms, fail=None):
-        self.rooms, self.fail = rooms, fail
+    def __init__(self, rooms, fail=None, accounts=(), gone=()):
+        self.rooms, self.fail, self.accounts, self.gone = rooms, fail, set(accounts), set(gone)
+        self.server = 'chat.example.net'
         self.user_id = '@erp:chat.example.net'
         self.calls = []
 
@@ -128,10 +171,17 @@ class MemoryChat:
         return alias in self.rooms and '!' + alias
 
     def members(self, room):
+        if room in self.gone:
+            raise ChatError('The chat server answered 403 (M_FORBIDDEN).', 403, 'M_FORBIDDEN')
         return [self.user_id] + list(self.rooms[room[1:]])
+
+    def exists(self, user_id):
+        return user_id in self.accounts
 
     def remove(self, room, user, reason):
         self.calls.append(('remove', room, user, reason))
+        if user in self.gone:
+            raise ChatError('The chat server answered 403 (M_FORBIDDEN).', 403, 'M_FORBIDDEN')
 
     def delete_alias(self, alias):
         self.calls.append(('delete_alias', alias))
@@ -145,7 +195,13 @@ USERS = [
     {'name': 'ravi@example.net', 'email': 'Ravi@Example.net', names.CHAT_NAME_FIELD: 'ravi.k'},
     {'name': 'lata@example.net', 'email': 'lata@example.net', names.CHAT_NAME_FIELD: 'lata.p'},
     {'name': 'john@example.net', 'email': 'john@example.net', names.CHAT_NAME_FIELD: None},
+    {'name': 'meena@example.net', 'email': 'meena@example.net', names.CHAT_NAME_FIELD: None},
+    {'name': 'mohan@example.net', 'email': 'mohan@example.net', names.CHAT_NAME_FIELD: None},
+    {'name': 'old@example.net', 'email': 'old@example.net', names.CHAT_NAME_FIELD: None},
 ]
+LIST = {'ASHA@example.net': 'asha.d', 'ravi@example.net': 'ravi.k', 'lata@example.net': 'lata.q',
+        'john@example.net': 'lata.p', 'nobody@example.net': 'no.b', 'bad@example.net': 'Bad Name',
+        'meena@example.net': 'm.s', 'mohan@example.net': 'm.s', 'old@example.net': 'old.p'}
 
 
 class BusinessSystem(unittest.TestCase):
@@ -154,52 +210,87 @@ class BusinessSystem(unittest.TestCase):
         self.frappe.install()
         self.folder = tempfile.TemporaryDirectory()
         self.path = Path(self.folder.name) / 'chat-names.json'
-        self.path.write_text(json.dumps({'ASHA@example.net': 'asha.d', 'ravi@example.net': 'ravi.k',
-                                         'lata@example.net': 'lata.q', 'john@example.net': 'ravi.k',
-                                         'nobody@example.net': 'no.b', 'bad@example.net': 'Bad Name'}))
+        self.path.write_text(json.dumps(LIST))
         self.original_bot = names.bot
+        self.tier = os.environ.get('CLOUD_DEPLOYMENT_TIER')
+        os.environ['CLOUD_DEPLOYMENT_TIER'] = 'test'
+        self.chat = MemoryChat({}, accounts={'@old.p:chat.example.net'})
+        names.bot = lambda: self.chat
 
     def tearDown(self):
         names.bot = self.original_bot
+        self.frappe.remove()
+        if self.tier is None:
+            os.environ.pop('CLOUD_DEPLOYMENT_TIER', None)
+        else:
+            os.environ['CLOUD_DEPLOYMENT_TIER'] = self.tier
         self.folder.cleanup()
 
     def test_names_go_only_onto_users_without_one_and_never_change(self):
-        names.bot = lambda: None
         looked = names.apply_chat_names(str(self.path))
-        self.assertEqual(looked, {'names': 6, 'set': 1, 'unchanged': 1, 'conflict': 2, 'no_user': 1, 'invalid': 1,
-                                  'applied': False})
+        self.assertEqual(looked, {'names': 9, 'set': 1, 'unchanged': 1, 'conflict': 2, 'duplicate_name': 2,
+                                  'chat_account_exists': 1, 'no_user': 1, 'invalid': 1, 'applied': False})
         self.assertIsNone(self.frappe.users[0][names.CHAT_NAME_FIELD], 'looking changes nothing')
         done = names.apply_chat_names(str(self.path), apply=1)
         self.assertEqual(done['set'], 1)
         self.assertEqual(self.frappe.users[0][names.CHAT_NAME_FIELD], 'asha.d', 'found by mail, in any case')
         self.assertEqual(self.frappe.users[2][names.CHAT_NAME_FIELD], 'lata.p', 'a different name is not changed')
         self.assertIsNone(self.frappe.users[3][names.CHAT_NAME_FIELD], 'someone else\'s name is not given')
+        self.assertIsNone(self.frappe.users[4][names.CHAT_NAME_FIELD], 'a name listed for two people is not given')
+        self.assertIsNone(self.frappe.users[6][names.CHAT_NAME_FIELD],
+                          'a name the chat server already has an account for is not given')
         again = names.apply_chat_names(str(self.path), apply=1)
         self.assertEqual((again['set'], again['unchanged']), (0, 2), 'a second run changes nothing')
 
-    def test_the_rooms_follow_once_names_were_written(self):
-        names.bot = lambda: object()
+    def test_every_name_written_is_kept_on_the_record_and_the_rooms_follow(self):
         names.apply_chat_names(str(self.path), apply=1)
+        self.assertEqual(len(self.frappe.comments), 1)
+        comment = self.frappe.comments[0]
+        self.assertEqual((comment['doctype'], comment['reference_doctype'], comment['reference_name']),
+                         ('Comment', 'User', 'asha@example.net'))
+        self.assertIn('asha.d', comment['content'])
         self.assertEqual(self.frappe.enqueued, ['erpnext_drive_integrations.chat_rooms.sync.sync_all'])
+
+    def test_writing_needs_the_chat_server_to_check_existing_accounts(self):
+        names.bot = lambda: None
+        self.assertEqual(names.apply_chat_names(str(self.path))['chat_account_exists'], 0, 'looking still works')
+        with self.assertRaises(ValueError):
+            names.apply_chat_names(str(self.path), apply=1)
+        self.assertIsNone(self.frappe.users[0][names.CHAT_NAME_FIELD])
 
     def test_a_file_that_is_not_a_list_of_names_is_refused(self):
         self.path.write_text('[1, 2]')
         with self.assertRaises(ValueError):
             names.apply_chat_names(str(self.path))
 
-    def test_notices_rooms_are_counted_then_closed(self):
-        chat = MemoryChat({rules.notices_alias('ravi.k'): ['@ravi.k:chat.example.net']})
-        names.bot = lambda: chat
+    def test_notices_rooms_are_counted_then_closed_address_last(self):
+        self.chat.rooms = {rules.notices_alias('ravi.k'): ['@ravi.k:chat.example.net']}
         self.assertEqual(names.close_notices_rooms(), {'people': 2, 'rooms': 1, 'members': 1, 'closed': 0,
                                                         'failed': 0, 'applied': False})
-        self.assertEqual(chat.calls, [], 'looking changes nothing')
+        self.assertEqual(self.chat.calls, [], 'looking changes nothing')
         names.close_notices_rooms(apply=1)
-        self.assertEqual(chat.calls, [('remove', '!notices-ravi.k', '@ravi.k:chat.example.net', names.CLOSED_REASON),
-                                      ('delete_alias', 'notices-ravi.k'), ('leave', '!notices-ravi.k')])
+        self.assertEqual(self.chat.calls, [
+            ('remove', '!notices-ravi.k', '@ravi.k:chat.example.net', names.CLOSED_REASON),
+            ('leave', '!notices-ravi.k'), ('delete_alias', 'notices-ravi.k')])
+
+    def test_someone_who_already_left_counts_as_done(self):
+        self.chat.rooms = {rules.notices_alias('ravi.k'): ['@ravi.k:chat.example.net']}
+        self.chat.gone = {'@ravi.k:chat.example.net'}
+        self.assertEqual(names.close_notices_rooms(apply=1)['closed'], 1)
+        self.chat.calls.clear()
+        self.chat.gone = {'!notices-ravi.k'}
+        self.assertEqual(names.close_notices_rooms(apply=1)['closed'], 1, 'the bot left on an earlier run')
+        self.assertEqual(self.chat.calls, [('delete_alias', 'notices-ravi.k')])
+
+    def test_closing_rooms_is_refused_off_the_test_site(self):
+        for tier in ('production', ''):
+            os.environ['CLOUD_DEPLOYMENT_TIER'] = tier
+            with self.assertRaises(ValueError):
+                names.close_notices_rooms()
+        self.assertEqual(self.chat.calls, [])
 
     def test_a_chat_server_problem_is_logged_and_counted(self):
-        chat = MemoryChat({}, fail=rules.notices_alias('lata.p'))
-        names.bot = lambda: chat
+        self.chat.fail = rules.notices_alias('lata.p')
         result = names.close_notices_rooms(apply=1)
         self.assertEqual(result['failed'], 1)
         self.assertEqual(self.frappe.errors[0][0], 'Chat Notices room not closed')
@@ -207,6 +298,15 @@ class BusinessSystem(unittest.TestCase):
     def test_without_a_chat_server_nothing_happens(self):
         names.bot = lambda: None
         self.assertEqual(names.close_notices_rooms(apply=1), {'chat': 'not set up'})
+
+    def test_the_shared_stand_in_is_left_as_it_was(self):
+        self.frappe.remove()
+        before = {name: getattr(FRAPPE, name, None) for name in STAND_IN}
+        other = FakeFrappe([])
+        other.install()
+        other.remove()
+        self.assertEqual({name: getattr(FRAPPE, name, None) for name in STAND_IN}, before)
+        self.frappe.install()
 
 
 class BotCalls(unittest.TestCase):

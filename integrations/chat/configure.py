@@ -21,9 +21,11 @@ app can register itself (the proxy refuses MAS's registration address; `tools/pr
 Owner, 1 December 2026 (P146, P147): the phone app's chat sign-in may come back through a verified https link on
 one fixed path of the chat address (`APP_LINK_PATH`), which only our app can catch, instead of a private scheme any
 app can claim. The `links` service of the stack serves the file that proves the link is the app's
-(`/.well-known/assetlinks.json`, from `APP_LINK_KEYS`), the page shown when the app is not installed, and the
-discovery file for the server name when that name is the company's own domain rather than the chat address.
-Alerts never carry a message's content to Google, whatever an app asks (`push.include_content`).
+(`/.well-known/assetlinks.json`, from `APP_LINK_KEYS` and `APP_LINK_RELEASE_KEYS`), the page shown when the app
+is not installed, and the discovery file for the server name when that name is the company's own domain rather than
+the chat address. Once a release key is named, the private scheme is refused: our two clients' consent page
+continues by itself (CHAT-10), so another app claiming the scheme could otherwise take a sign-in.
+Alerts go to Google through our filter (`alerts_filter.py`), which keeps only IDs and counts (CHAT-12).
 """
 import hashlib
 import ipaddress
@@ -38,7 +40,7 @@ REQUIRED = ('CHAT_SERVER_NAME', 'CHAT_PUBLIC_URL', 'CHAT_AUTH_URL', 'SYNAPSE_DB_
             'SHARED_SECRET', 'MACAROON_SECRET', 'FORM_SECRET', 'MAS_ENCRYPTION_SECRET', 'UPSTREAM_ID',
             'UPSTREAM_ISSUER', 'UPSTREAM_CLIENT_ID', 'UPSTREAM_CLIENT_SECRET', 'UPSTREAM_NAME', 'LOCALPART_TEMPLATE',
             'BRIDGE_AS_TOKEN', 'BRIDGE_HS_TOKEN', 'NETWORK_SUBNET', 'ALERTS_APP_ID', 'FEDERATION',
-            'CHAT_WEB_URL', 'APP_REDIRECT', 'APP_LINK_KEYS')
+            'CHAT_WEB_URL', 'APP_REDIRECT', 'APP_LINK_KEYS', 'APP_LINK_RELEASE_KEYS')
 FEDERATION_VALUES = ('off', 'on')
 # The only two clients that may sign people in to chat (P18, P73). Both are public clients (a browser page and a
 # phone app cannot keep a secret), so their identifiers are not secret. The Desk's chat screen names its own in
@@ -49,12 +51,13 @@ APP_CLIENT_ID = '01JAPPCHAT0000000000000000'
 TEMPLATES = '/cloud-templates/'
 # A phone app's sign-in returns to an address of the app's own (a custom scheme such as com.example.app:/chat), or,
 # from 1 December 2026 (P147), to the verified https link below. `APP_REDIRECT` lists one or both, separated by a
-# comma, so the private scheme can be dropped once the app uses the link.
+# comma, while test builds still use the scheme. Once the release key is named (`APP_LINK_RELEASE_KEYS`) the scheme
+# is refused, and a production profile refuses it outright (tools/prepare_runtime.py).
 APP_REDIRECT = re.compile(r'[a-z][a-z0-9+.-]*:/[A-Za-z0-9/._~-]*')
 # The one path of the chat address the app's sign-in may return to (P147). Android opens our app for it only when
-# the chat address publishes `/.well-known/assetlinks.json` naming the app and its signing keys (`APP_LINK_KEYS`:
-# the SHA-256 of each signing certificate, the test key's and, once exchanged, the release key's; P137). It is
-# fixed, not a setting, so the app and the server cannot disagree about it.
+# the chat address publishes `/.well-known/assetlinks.json` naming the app and its signing keys (the SHA-256 of
+# each signing certificate: `APP_LINK_KEYS` for test and debug keys, `APP_LINK_RELEASE_KEYS` for the release key
+# once exchanged, P137). It is fixed, not a setting, so the app and the server cannot disagree about it.
 APP_LINK_PATH = 'phone/chat'
 # A signing certificate's SHA-256, as Android shows it (32 bytes in hex, with or without colons).
 CERT_SHA256 = re.compile(r'[0-9A-Fa-f]{2}(:?[0-9A-Fa-f]{2}){31}')
@@ -98,9 +101,11 @@ class CompanyRules:
         return event.type != ENCRYPTION, None
 '''
 # Phone alerts (optional): where an operator has placed Google's service-account key in the key folder, the alert
-# gateway (Sygnal) is configured for one app. The app registers the gateway's address below as its push address.
-# The name exists only on the stack's own network, so it always resolves to an address in NETWORK_SUBNET (the
-# service name would also resolve on any other network the deployment tool attaches, which Synapse may not call).
+# gateway (Sygnal) is configured for one app. The app registers the address below as its push address: it is our
+# filter (`alerts-filter`, alerts_filter.py), which passes only IDs and counts on to Sygnal; Sygnal itself is on a
+# network of its own that Synapse is not on. The name exists only on the stack's own network, so it always resolves
+# to an address in NETWORK_SUBNET (it would also resolve on any other network the deployment tool attaches, which
+# Synapse may not call).
 ALERTS_URL = 'http://alerts-gateway:5000/_matrix/push/v1/notify'
 ALERTS_KEY_NAME = 'fcm-key.json'
 APP_ID = re.compile(r'[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+')
@@ -124,6 +129,9 @@ def settings(env):
             raise ValueError(name + ' must be an https address')
         if not values[name].endswith('/'):
             values[name] += '/'
+    # The return link and the link proof hang on the chat address, so it is a bare host and nothing else.
+    if not (values['CHAT_PUBLIC_URL'].count('/') == 3 and HOST.fullmatch(values['CHAT_PUBLIC_URL'][8:-1])):
+        raise ValueError('CHAT_PUBLIC_URL must be https://<host>/, with no port and no path')
     if not ULID.fullmatch(values['UPSTREAM_ID']):
         raise ValueError('UPSTREAM_ID must be a ULID (26 characters)')
     if values['BRIDGE_AS_TOKEN'] == values['BRIDGE_HS_TOKEN']:
@@ -152,19 +160,30 @@ def settings(env):
             raise ValueError('APP_REDIRECT must be an address of the app\'s own, such as com.example.app:/chat, '
                              'or the chat address followed by ' + APP_LINK_PATH)
     values['APP_REDIRECTS'] = redirects
-    keys = values['APP_LINK_KEYS']
-    if keys.lower() == 'none':
-        values['APP_LINK_KEYS'] = []
-    else:
-        found = [key.strip() for key in keys.split(',')]
-        if not all(CERT_SHA256.fullmatch(key) for key in found):
-            raise ValueError('APP_LINK_KEYS must be none, or the SHA-256 of the app\'s signing certificates '
-                             '(64 hex digits each, separated by commas)')
-        normal = [':'.join(key.replace(':', '').upper()[i:i + 2] for i in range(0, 64, 2)) for key in found]
-        values['APP_LINK_KEYS'] = sorted(set(normal), key=normal.index)
-    if values['APP_LINK'] in redirects and not values['APP_LINK_KEYS']:
-        raise ValueError('The https return address needs APP_LINK_KEYS: without them no phone opens the app for it')
+    for name in ('APP_LINK_KEYS', 'APP_LINK_RELEASE_KEYS'):
+        values[name] = certificate_digests(name, values[name])
+    if set(values['APP_LINK_KEYS']) & set(values['APP_LINK_RELEASE_KEYS']):
+        raise ValueError('A key is either a test key (APP_LINK_KEYS) or the release key (APP_LINK_RELEASE_KEYS)')
+    values['APP_LINK_ALL_KEYS'] = values['APP_LINK_RELEASE_KEYS'] + values['APP_LINK_KEYS']
+    if values['APP_LINK'] in redirects and not values['APP_LINK_ALL_KEYS']:
+        raise ValueError('The https return address needs APP_LINK_KEYS or APP_LINK_RELEASE_KEYS: without them no phone '
+                         'opens the app for it')
+    if values['APP_LINK_RELEASE_KEYS'] and any(not r.startswith('https:') for r in redirects):
+        raise ValueError('With the release key named, the phone app\'s chat sign-in returns only through the https '
+                         'link: take the private address out of APP_REDIRECT')
     return values
+
+
+def certificate_digests(name, text):
+    """`none`, or SHA-256 digests of signing certificates separated by commas; written as Android shows them."""
+    if text.lower() == 'none':
+        return []
+    found = [key.strip() for key in text.split(',')]
+    if not all(CERT_SHA256.fullmatch(key) for key in found):
+        raise ValueError(name + ' must be none, or the SHA-256 of the app\'s signing certificates '
+                         '(64 hex digits each, separated by commas)')
+    normal = [':'.join(key.replace(':', '').upper()[i:i + 2] for i in range(0, 64, 2)) for key in found]
+    return sorted(set(normal), key=normal.index)
 
 
 def homeserver(values):
@@ -210,9 +229,11 @@ def homeserver(values):
         # Synapse refuses to send alerts to private addresses unless they are named. Only this stack's own network
         # is named, so the one private place an alert can go is the gateway next to it.
         'ip_range_whitelist': [values['NETWORK_SUBNET']],
-        # Owner, 1 December 2026 (P146, C7): only a room's and an event's IDs may pass through Google, never a
-        # name or a message's text, even if an app asks for the content. The app's number counts rooms with unread
-        # messages (Synapse's default, stated so it cannot change under us).
+        # Owner, 1 December 2026 (P146, C7): only a room's and an event's IDs may pass through Google. This leaves
+        # the message body out, but Synapse still sends the sender, their display name and the room's name to a
+        # pusher that did not ask for `event_id_only`: our filter in front of the gateway (alerts_filter.py) drops
+        # them whatever the pusher asked (CHAT-12). The app's number counts rooms with unread messages (Synapse's
+        # default, stated so it cannot change under us).
         'push': {'include_content': False, 'group_unread_count_by_room': True},
     }
     if outside:
@@ -274,7 +295,7 @@ def asset_links(values):
     return link (Android's App Links; P147). The package is the app's ID (`ALERTS_APP_ID`: one app)."""
     return [{'relation': ['delegate_permission/common.handle_all_urls'],
              'target': {'namespace': 'android_app', 'package_name': values['ALERTS_APP_ID'],
-                        'sha256_cert_fingerprints': list(values['APP_LINK_KEYS'])}}]
+                        'sha256_cert_fingerprints': list(values['APP_LINK_ALL_KEYS'])}}]
 
 
 def links(values):
@@ -283,7 +304,7 @@ def links(values):
     def dump(data):
         return (json.dumps(data, indent=1) + '\n').encode()
     return {
-        'assetlinks.json': dump(asset_links(values)) if values['APP_LINK_KEYS'] else None,
+        'assetlinks.json': dump(asset_links(values)) if values['APP_LINK_ALL_KEYS'] else None,
         'matrix-client.json': dump(discovery(values)),
         'matrix-server.json': dump(federation_discovery(values)) if values['FEDERATION'] == 'on' else None,
         'chat-return.html': RETURN_PAGE.encode(),
@@ -421,7 +442,7 @@ def main(env=os.environ, synapse_dir=Path('/synapse-config'), mas_dir=Path('/mas
             if folder.is_dir():
                 os.chown(folder, uid, uid)
     print('chat configuration written; signing key kept; phone alerts ' + ('configured' if with_alerts else 'not set up')
-          + '; app link ' + ('published' if values['APP_LINK_KEYS'] else 'not published'))
+          + '; app link ' + ('published' if values['APP_LINK_ALL_KEYS'] else 'not published'))
     return 0
 
 

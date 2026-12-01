@@ -31,7 +31,8 @@
         "FEDERATION": "${CI_CHAT_CONFIGURE_FEDERATION:?Set CI_CHAT_CONFIGURE_FEDERATION}",
         "CHAT_WEB_URL": "${CI_CHAT_CONFIGURE_CHAT_WEB_URL:?Set CI_CHAT_CONFIGURE_CHAT_WEB_URL}",
         "APP_REDIRECT": "${CI_CHAT_CONFIGURE_APP_REDIRECT:?Set CI_CHAT_CONFIGURE_APP_REDIRECT}",
-        "APP_LINK_KEYS": "${CI_CHAT_CONFIGURE_APP_LINK_KEYS:?Set CI_CHAT_CONFIGURE_APP_LINK_KEYS}"
+        "APP_LINK_KEYS": "${CI_CHAT_CONFIGURE_APP_LINK_KEYS:?Set CI_CHAT_CONFIGURE_APP_LINK_KEYS}",
+        "APP_LINK_RELEASE_KEYS": "${CI_CHAT_CONFIGURE_APP_LINK_RELEASE_KEYS:?Set CI_CHAT_CONFIGURE_APP_LINK_RELEASE_KEYS}"
       },
       "volumes": [
         "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/chat_configure_0:/configure.py:ro",
@@ -238,7 +239,10 @@
             "chat-links"
           ]
         }
-      }
+      },
+      "security_opt": [
+        "no-new-privileges:true"
+      ]
     },
     "alerts": {
       "image": "matrixdotorg/sygnal@sha256:141f5e72fdf99a28e29ca87f3a46c19ed1cf21d5074aa3ef9df7c067e0c1c46a",
@@ -272,12 +276,61 @@
       "mem_limit": "256m",
       "ports": [],
       "networks": {
+        "alerts-inner": {
+          "aliases": [
+            "alerts-sygnal"
+          ]
+        },
+        "outbound": {}
+      }
+    },
+    "alerts-filter": {
+      "image": "matrixdotorg/sygnal@sha256:141f5e72fdf99a28e29ca87f3a46c19ed1cf21d5074aa3ef9df7c067e0c1c46a",
+      "restart": "unless-stopped",
+      "profiles": [
+        "alerts"
+      ],
+      "user": "65534:65534",
+      "read_only": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "entrypoint": [
+        "python",
+        "/alerts_filter.py"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:5000/health', timeout=4)"
+        ],
+        "interval": "15s",
+        "timeout": "5s",
+        "retries": 3,
+        "start_period": "10s"
+      },
+      "depends_on": {
+        "alerts": {
+          "condition": "service_started"
+        }
+      },
+      "volumes": [
+        "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/chat_alerts_filter_0:/alerts_filter.py:ro"
+      ],
+      "mem_limit": "64m",
+      "ports": [],
+      "networks": {
         "default": {
           "aliases": [
             "alerts-gateway"
           ]
         },
-        "outbound": {}
+        "alerts-inner": {}
       }
     }
   },
@@ -296,7 +349,10 @@
         ]
       }
     },
-    "outbound": {}
+    "outbound": {},
+    "alerts-inner": {
+      "internal": true
+    }
   },
   "volumes": {
     "synapse-config": {},

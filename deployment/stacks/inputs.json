@@ -714,5 +714,9 @@
   "CI_CHAT_CONFIGURE_APP_LINK_KEYS": {
     "kind": "setting",
     "default": "none"
+  },
+  "CI_CHAT_CONFIGURE_APP_LINK_RELEASE_KEYS": {
+    "kind": "setting",
+    "default": "none"
   }
 }
