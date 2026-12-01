@@ -148,7 +148,7 @@ private companion) with why, the P item, the register entry and a log of every c
 3. A post stops being watched only when we no longer use that project: status `stopped` with the reason.
 
 <!-- owner-working-agreements:start -->
-<!-- Generated from the owner's working agreements (0ed21b8 2026-11-30); do not edit. -->
+<!-- Generated from the owner's working agreements (9316c4e 2026-12-01); do not edit. -->
 
 ## The owner's working agreements (public copy)
 
@@ -401,6 +401,17 @@ them in its decision log and its runbooks.
      expiry), and a daily summary for the rest.
    - When the app that holds the inbox is down, the servers mail the admin directly.
    - Who receives alerts is a role set in the deployment settings, not a name in code. Alert texts carry no secrets.
+   - **Until alert mail is proven to arrive, an agent's daily check delivers the alerts** (owner, 1 December 2026).
+     A new deployment seldom has a working mail sender on its servers, so "the alert reached no one" is the normal
+     state there, not an exception. Until a test mail from each server has reached the admin, and that is recorded,
+     an agent runs a scheduled check every day. It reads every alert source itself: the upstream watch, the drift
+     report, backups and restore drills, monitoring alerts, and scheduled jobs that failed or did not run. It then
+     gives the owner a short highlight: what is new, what is serious, and what it recommends. A source that is
+     missing, failing or out of date is itself in the highlight. The project records where the check runs and where
+     the highlight is delivered. Once mail works, the check stays on as the check-in for the mail itself, unless the
+     owner stops it.
+   - "No alert reached anyone" is never the explanation for a missed finding: it means the daily check was missing
+     or was not read, and that is fixed first.
 5. **Backups and a permanent test system.** Backups are:
    - encrypted, kept off the server, and protected so production cannot delete them;
    - checked for missed, failed and partial runs;
