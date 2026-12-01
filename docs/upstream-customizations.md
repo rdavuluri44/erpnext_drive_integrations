@@ -980,19 +980,26 @@ configuration we write (`integrations/chat/configure.py`).
   Both our clients use S256. MAS answers only `GET` and `HEAD` on exactly `/authorize` (other spellings 404, `POST`
   405, two methods 400). The proxy refuses, on any spelling of the path (case, extra or encoded characters, trailing
   slash): anything but `GET`; no method `S256`; any method value that is not `S256`; no challenge of 43 to 128
-  URL-safe characters; any challenge value that is not one. Traefik turns `;` in a query into `&` before it
-  forwards, so MAS sees exactly what the rule checked.
+  URL-safe characters; any challenge value that is not one. A `;` in the query: Traefik matches what it forwards
+  (with `encodeQuerySemicolons` off, `;` becomes `&` in both; with it on, as the test proxy runs, neither splits and
+  the rule refuses the request), so MAS sees exactly what the rule checked.
 - **How:** `tools/prepare_ingress.py` (`PKCE_REFUSED`, route `chat-auth-pkce`, `check_chat_guards`: every file it writes
   with the chat sign-in host has the guard; `--chat-only` writes production's chat route file from the production
   profile).
-- **Made against:** Matrix Authentication Service 1.30.0, Traefik 3.7.20.
+- **Made against:** Matrix Authentication Service 1.30.0, Traefik 3.7.20 and 3.8.0.
 - **Upgrade:** **re-check:** **silent** if MAS adds another authorization path (a pushed request or a new address), or
-  if Traefik changes how it matches query values or stops turning `;` into `&` (the entry point option
-  `encodeQuerySemicolons` must stay off). **Retire** when MAS can require S256 for public clients itself.
+  if Traefik changes how it matches query values or starts matching a query differently from what it forwards. On
+  every Traefik upgrade, repeat the live proof below with the new image. **Retire** when MAS can require S256 for
+  public clients itself.
 - **Tests:** `tests/test_chat_stack.py`; live (1 December 2026, a throwaway Traefik 3.7.20 with the generated rule):
   only the good S256 GET passed; no PKCE, plain, S256 without a challenge, a challenge without a method, short or
   bad challenges, two methods either way, two challenges, an encoded key, lower-case s256, POST, HEAD,
-  `/authorize/`, `/Authorize`, `/%61uthorize` and `//authorize` were refused.
+  `/authorize/`, `/Authorize`, `/%61uthorize` and `//authorize` were refused. Repeated on 2 December 2026 with
+  Traefik 3.8.0, the test proxy's image (`traefik@sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17`),
+  in a throwaway container (the running proxy was not touched): the same result for every case, with two challenges
+  tried in both orders. The two `;` cases (`x=1;code_challenge_method=S256` and `code_challenge_method=S256;x=1`)
+  were tried with `encodeQuerySemicolons` off (forwarded with `&`, so MAS sees S256; passed) and on, as the test
+  proxy runs on both entry points (not split by either side; refused).
 
 ## Insights
 

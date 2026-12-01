@@ -2992,7 +2992,7 @@ check themselves in keep their existing workflows.
     `plain`, with a challenge but no method, and with a challenge of any length, so a caught code could have been
     used without the app's secret; its policy cannot see PKCE. The proxy lets the sign-in address through only as a
     GET whose every method is S256 and every challenge 43 to 128 URL-safe characters, under any spelling of the
-    path (CHAT-13); tried with every variant through the same Traefik version. Every route file the renderer writes
+    path (CHAT-13); tried with every variant through Traefik 3.7.20 and 3.8.0, with the semicolon option off and on. Every route file the renderer writes
     with the chat sign-in host must carry this rule, and production's chat route file is written by the same code
     (`tools/prepare_ingress.py --chat-only`).
   - **A taken chat name is never linked to another person:** MAS is told `on_conflict: fail` for the chat name, so
