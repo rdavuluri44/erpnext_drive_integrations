@@ -161,6 +161,7 @@ class FakeFrappe:
 class MemoryChat:
     def __init__(self, rooms, fail=None, accounts=(), gone=()):
         self.rooms, self.fail, self.accounts, self.gone = rooms, fail, set(accounts), set(gone)
+        self.stuck, self.leave_refused, self.left = set(), False, set()
         self.server = 'chat.example.net'
         self.user_id = '@erp:chat.example.net'
         self.calls = []
@@ -171,16 +172,19 @@ class MemoryChat:
         return alias in self.rooms and '!' + alias
 
     def members(self, room):
-        if room in self.gone:
+        if room in self.gone or room in self.left:
             raise ChatError('The chat server answered 403 (M_FORBIDDEN).', 403, 'M_FORBIDDEN')
         return [self.user_id] + list(self.rooms[room[1:]])
+
+    def states(self, room):
+        return {m: 'join' for m in self.members(room) if m not in self.gone}
 
     def exists(self, user_id):
         return user_id in self.accounts
 
     def remove(self, room, user, reason):
         self.calls.append(('remove', room, user, reason))
-        if user in self.gone:
+        if user in self.gone or user in self.stuck:
             raise ChatError('The chat server answered 403 (M_FORBIDDEN).', 403, 'M_FORBIDDEN')
 
     def delete_alias(self, alias):
@@ -188,6 +192,10 @@ class MemoryChat:
 
     def leave(self, room):
         self.calls.append(('leave', room))
+        if self.leave_refused == 'already left':
+            self.left.add(room)
+        if self.leave_refused:
+            raise ChatError('The chat server answered 403 (M_FORBIDDEN).', 403, 'M_FORBIDDEN')
 
 
 USERS = [
@@ -280,6 +288,25 @@ class BusinessSystem(unittest.TestCase):
         self.chat.calls.clear()
         self.chat.gone = {'!notices-ravi.k'}
         self.assertEqual(names.close_notices_rooms(apply=1)['closed'], 1, 'the bot left on an earlier run')
+        self.assertEqual(self.chat.calls, [('delete_alias', 'notices-ravi.k')])
+
+    def test_a_refusal_counts_as_done_only_when_the_room_confirms_it(self):
+        self.chat.rooms = {rules.notices_alias('ravi.k'): ['@ravi.k:chat.example.net']}
+        self.chat.stuck = {'@ravi.k:chat.example.net'}
+        result = names.close_notices_rooms(apply=1)
+        self.assertEqual((result['closed'], result['failed']), (0, 1), 'refused, and still in the room')
+        self.assertNotIn(('delete_alias', 'notices-ravi.k'), self.chat.calls, 'the address stays for the next run')
+        self.chat.stuck, self.chat.calls = set(), []
+        self.chat.leave_refused = True
+        self.assertEqual(names.close_notices_rooms(apply=1)['failed'], 1, 'the bot could still read the room')
+        self.chat.leave_refused = 'already left'
+        self.assertEqual(names.close_notices_rooms(apply=1)['closed'], 1, 'refused, and the room confirms it')
+        self.chat.leave_refused = False
+        self.chat.calls = []
+        self.chat.left = {'!notices-ravi.k'}
+        self.chat.gone = set()
+        # the bot is no longer in the room: reading its members is refused, so only the address is left
+        self.assertEqual(names.close_notices_rooms(apply=1)['closed'], 1)
         self.assertEqual(self.chat.calls, [('delete_alias', 'notices-ravi.k')])
 
     def test_closing_rooms_is_refused_off_the_test_site(self):

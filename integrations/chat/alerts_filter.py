@@ -21,7 +21,7 @@ PATH = '/_matrix/push/v1/notify'
 UPSTREAM = 'http://alerts-sygnal:5000' + PATH
 PORT = 5000
 LIMIT = 64 * 1024
-TIMEOUT = 15
+TIMEOUT = 10
 NOTIFICATION_KEEP = ('event_id', 'room_id', 'counts', 'prio', 'devices')
 COUNTS_KEEP = ('unread', 'missed_calls')
 DEVICE_KEEP = ('app_id', 'pushkey', 'pushkey_ts', 'data', 'tweaks')
@@ -86,7 +86,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             alert = strip(json.loads(self.rfile.read(length)))
-        except ValueError:
+        except (ValueError, RecursionError):
             self.answer(400, {'errcode': 'M_BAD_JSON'})
             return
         request = urllib.request.Request(UPSTREAM, data=json.dumps(alert).encode(), method='POST',
@@ -115,9 +115,18 @@ class Handler(BaseHTTPRequestHandler):
             sys.stdout.flush()
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        # The library would print the caller's address and a traceback; say only that a request failed.
+        failure = sys.exc_info()[0]
+        sys.stdout.write('request failed: %s\n' % (failure.__name__ if failure else 'unknown'))
+        sys.stdout.flush()
+
+
 def main():
-    server = ThreadingHTTPServer(('0.0.0.0', PORT), Handler)
-    server.daemon_threads = True
+    server = Server(('0.0.0.0', PORT), Handler)
     server.serve_forever()
 
 

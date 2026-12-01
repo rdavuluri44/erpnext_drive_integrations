@@ -30,7 +30,7 @@ ENV = {
     'BRIDGE_AS_TOKEN': 'placeholder-h', 'BRIDGE_HS_TOKEN': 'placeholder-i',
     'NETWORK_SUBNET': '172.30.250.0/24', 'ALERTS_APP_ID': 'com.example.app', 'FEDERATION': 'off',
     'CHAT_WEB_URL': 'https://chat-web.example.net', 'APP_REDIRECT': 'com.example.app:/chat',
-    'APP_LINK_KEYS': 'none', 'APP_LINK_RELEASE_KEYS': 'none',
+    'APP_LINK_KEYS': 'none', 'APP_LINK_RELEASE_KEYS': 'none', 'TIER': 'test',
 }
 # Made-up certificate digests (32 bytes each), as Android shows them.
 TEST_KEY = ':'.join(['AB'] * 32)
@@ -321,6 +321,24 @@ class AppLink(unittest.TestCase):
         self.assertIn("if 'chat' in projects and identity['tier'] == 'production':\n        chat_production_check(values)",
                       source)
 
+    def test_the_configure_service_repeats_the_production_check(self):
+        good = dict(APP_REDIRECT=self.LINK, APP_LINK_RELEASE_KEYS=RELEASE_KEY, TIER='production')
+        self.values(**good)
+        for change in ({'APP_REDIRECT': 'com.example.app:/chat'}, {'APP_LINK_KEYS': TEST_KEY},
+                       {'APP_LINK_RELEASE_KEYS': 'none'}, {'TIER': 'staging'}):
+            with self.assertRaises(ValueError, msg=str(change)):
+                self.values(**{**good, **change})
+
+    def test_a_taken_chat_name_is_never_linked_to_another_person(self):
+        localpart = configure.mas(self.values())['upstream_oauth2']['providers'][0]['claims_imports']['localpart']
+        self.assertEqual(localpart['on_conflict'], 'fail')
+
+    def test_synapse_calls_nothing_outside_its_own_network_while_other_servers_are_off(self):
+        off = configure.homeserver(self.values())
+        self.assertEqual(off['ip_range_blacklist'], ['0.0.0.0/0', '::/0'])
+        self.assertEqual(off['ip_range_whitelist'], ['172.30.250.0/24'], 'alerts still reach our filter')
+        self.assertNotIn('ip_range_blacklist', configure.homeserver(self.values(FEDERATION='on')))
+
     def test_the_chat_address_is_a_bare_host(self):
         for bad in ('https://chat.example.net/matrix/', 'https://chat.example.net:8448/', 'https://Chat.Example.net/'):
             with self.assertRaises(ValueError, msg=bad):
@@ -401,6 +419,22 @@ class AlertsFilter(unittest.TestCase):
         for word in ('Asha', 'asha.d', 'North', 'secret', 'site-north', 'gateway'):
             self.assertNotIn(word, text)
 
+    def test_the_filter_s_limits_and_its_quiet_errors(self):
+        self.assertEqual(alerts_filter.TIMEOUT, 10)
+        deep = ('{"notification":' + '[' * 100000 + ']' * 100000 + '}')
+        with self.assertRaises((ValueError, RecursionError)):
+            alerts_filter.strip(json.loads(deep))
+        source = (ROOT / 'integrations/chat/alerts_filter.py').read_text(encoding='utf-8')
+        self.assertIn('except (ValueError, RecursionError):', source)
+        self.assertIn('def handle_error(self, request, client_address):', source)
+        import io
+        with mock.patch.object(sys, 'stdout', io.StringIO()) as out:
+            try:
+                raise RuntimeError('x')
+            except RuntimeError:
+                alerts_filter.Server.handle_error(None, None, ('192.0.2.7', 4242))
+        self.assertEqual(out.getvalue(), 'request failed: RuntimeError\n')
+
     def test_a_badge_only_alert_passes_and_anything_else_is_refused(self):
         badge = {'notification': {'counts': {'unread': 0}, 'devices': [{'app_id': 'a.b', 'pushkey': 'p'}]}}
         self.assertEqual(alerts_filter.strip(badge), badge)
@@ -458,7 +492,13 @@ class Stack(unittest.TestCase):
             declared = re.fullmatch(r'\$\{(CI_CHAT_CONFIGURE_[A-Z_]+):\?[^}]*\}', value)
             self.assertTrue(declared, name)
             self.assertEqual(declared.group(1), 'CI_CHAT_CONFIGURE_' + name)
-            self.assertIn(declared.group(1), INPUTS)
+            if name == 'TIER':
+                # From the profile's tier, set by the renderer; no setting can change it.
+                self.assertNotIn(declared.group(1), INPUTS)
+                self.assertIn("values['CI_CHAT_CONFIGURE_TIER'] = identity['tier']",
+                              (ROOT / 'tools/prepare_runtime.py').read_text(encoding='utf-8'))
+            else:
+                self.assertIn(declared.group(1), INPUTS)
 
     def test_the_client_value_is_never_generated_and_the_others_are(self):
         self.assertEqual(INPUTS['CI_CHAT_CONFIGURE_UPSTREAM_CLIENT_SECRET'], {'kind': 'secret', 'generate': False})
@@ -720,11 +760,62 @@ class Rendering(unittest.TestCase):
         self.assertEqual(http['middlewares'][closed['middlewares'][0]], {'ipAllowList': {'sourceRange': ['127.0.0.1/32']}},
                          'no other chat app may register itself (P18)')
         pkce = routers['isolated-chat-auth-pkce']
-        self.assertEqual(pkce['rule'], 'Host(`test-chat-auth.example.net`) && '
-                                       '(Path(`/authorize`) && !Query(`code_challenge_method`, `S256`))',
-                         'MAS accepts a sign-in without PKCE or with plain: the proxy refuses both (CHAT-13)')
+        sys.path.insert(0, str(ROOT / 'tools'))
+        try:
+            import prepare_ingress
+        finally:
+            sys.path.pop(0)
+        self.assertEqual(pkce['rule'], 'Host(`test-chat-auth.example.net`) && (' + prepare_ingress.PKCE_REFUSED + ')',
+                         'MAS accepts a sign-in without PKCE or with plain: the proxy refuses it (CHAT-13)')
         self.assertGreater(pkce['priority'], routers['isolated-chat-auth']['priority'])
+        self.assertGreater(pkce['priority'], closed['priority'])
         self.assertEqual(pkce['middlewares'], closed['middlewares'])
+        for part in ('!Method(`GET`)', '!QueryRegexp(`code_challenge_method`, `^S256$`)',
+                     '!QueryRegexp(`code_challenge`, `^[A-Za-z0-9_-]{43,128}$`)', '(?i)^/+(authorize|%61uthorize)'):
+            self.assertIn(part, pkce['rule'])
+
+    def test_the_pkce_rule_s_patterns_refuse_every_bad_value(self):
+        sys.path.insert(0, str(ROOT / 'tools'))
+        try:
+            import prepare_ingress
+        finally:
+            sys.path.pop(0)
+        not_s256 = re.compile(prepare_ingress.PKCE_NOT_S256)
+        self.assertIsNone(not_s256.match('S256'))
+        for bad in ('', 'plain', 's256', 'S25', 'S2566', 'S256 ', ' S256', 'X256', 'S356', 'S266', 'S257', 'S256\n'):
+            self.assertTrue(not_s256.match(bad), repr(bad))
+        bad_challenge = re.compile(prepare_ingress.PKCE_BAD_CHALLENGE)
+        for good in ('a' * 43, 'A-z_9' * 25 + 'abc'):
+            self.assertIsNone(bad_challenge.match(good), good)
+        for bad in ('', 'a' * 42, 'a' * 129, 'a' * 42 + '+', 'a' * 43 + '=', 'a' * 43 + '\n'):
+            self.assertTrue(bad_challenge.match(bad), repr(bad))
+
+    def test_every_route_file_with_the_chat_sign_in_carries_its_guards(self):
+        # Review of 3233775 (N2): production's chat route file is made by the same code (--chat-only).
+        sys.path.insert(0, str(ROOT / 'tools'))
+        try:
+            import prepare_ingress
+        finally:
+            sys.path.pop(0)
+        chat = {**self.HOSTS, 'chat': 'chat.example.net', 'chat-auth': 'chat-auth.example.net'}
+        full = prepare_ingress.prepare(ROOT, {'hosts': chat, 'ingress_prefix': 'workspace', 'tier': 'production'})
+        only = prepare_ingress.chat_only(full, 'workspace')
+        self.assertEqual(set(only['http']['routers']), {name for name in full['http']['routers']
+                                                       if name.startswith('workspace-chat')})
+        self.assertIn('workspace-chat-auth-pkce', only['http']['routers'])
+        self.assertIn('workspace-chat-auth-registration', only['http']['routers'])
+        for router in only['http']['routers'].values():
+            for middleware in router.get('middlewares', []):
+                self.assertIn(middleware, only['http']['middlewares'])
+            self.assertIn(router['service'], only['http']['services'])
+        broken = json.loads(json.dumps(full))
+        del broken['http']['routers']['workspace-chat-auth-pkce']
+        with self.assertRaises(ValueError):
+            prepare_ingress.check_chat_guards(broken, 'workspace')
+        with self.assertRaises(ValueError):
+            prepare_ingress.chat_only(broken, 'workspace')
+        source = (ROOT / 'tools/prepare_ingress.py').read_text(encoding='utf-8')
+        self.assertIn('return check_chat_guards(result,prefix)', source, 'every file the renderer writes is checked')
 
 
     def test_the_app_link_and_the_server_name_s_discovery_go_to_the_link_server(self):

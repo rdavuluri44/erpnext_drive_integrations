@@ -205,6 +205,9 @@ def prepare(source, output, profile):
     values['CI_ERP_BACKEND_NETBIRD_AUTH_SITE'] = profile.get('site', 'erp.internal')
     values['CI_ERP_FRONTEND_FRAPPE_SITE_NAME_HEADER'] = profile.get('site', 'erp.internal')
     values['CI_ERP_FRONTEND_BACKEND'] = 'erp-backend:8000'
+    # The chat stack's configure service repeats the production checks itself (review of 3233775): it is told the
+    # tier from the profile, which no setting can override.
+    values['CI_CHAT_CONFIGURE_TIER'] = identity['tier']
     values['CI_ERP_FRONTEND_SOCKETIO'] = 'erp-websocket:9000'
     values['CI_ERP_WEBSOCKET_NETBIRD_AUTH_REALTIME_BACKEND_ORIGIN'] = 'http://erp-frontend:8080'
     values['CI_ERP_BACKEND_NETBIRD_AUTH_FRONTEND_NETWORK'] = profile['network_subnet']

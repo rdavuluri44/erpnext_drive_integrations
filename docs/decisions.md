@@ -2987,10 +2987,22 @@ check themselves in keep their existing workflows.
     beside it only while test builds use it: once the release key is named it is refused, and a production profile
     refuses it outright, together with any test key (`tools/prepare_runtime.py`). Any other https address is refused,
     the chat address must be a bare `https://<host>/`, and the link cannot be turned on without keys.
-  - **The chat sign-in service requires PKCE S256 at the proxy** (review of 2b243b4, checked on the test site on
-    1 December 2026): MAS 1.30 accepted the app client's sign-in request with no `code_challenge` and with `plain`,
-    so a caught code could have been used without the app's secret. The proxy refuses `/authorize` unless it says
-    `code_challenge_method=S256` (CHAT-13).
+  - **The chat sign-in service requires PKCE S256 at the proxy** (reviews of 2b243b4 and 3233775, checked on the
+    test site on 1 December 2026): MAS 1.30 accepted the app client's sign-in request with no `code_challenge`, with
+    `plain`, with a challenge but no method, and with a challenge of any length, so a caught code could have been
+    used without the app's secret; its policy cannot see PKCE. The proxy lets the sign-in address through only as a
+    GET whose every method is S256 and every challenge 43 to 128 URL-safe characters, under any spelling of the
+    path (CHAT-13); tried with every variant through the same Traefik version. Every route file the renderer writes
+    with the chat sign-in host must carry this rule, and production's chat route file is written by the same code
+    (`tools/prepare_ingress.py --chat-only`).
+  - **A taken chat name is never linked to another person:** MAS is told `on_conflict: fail` for the chat name, so
+    a name already used, also by a deactivated account, makes that sign-in fail. The business system's check before
+    writing a name asks the chat server as the bot (a deactivated account still answers there, tried on test); it
+    is not given an administrator's key to the chat server or its sign-in service, which would give it power over
+    every account, because the setting above already rules out the harm.
+  - **Synapse calls nothing outside its own network while other servers are off** (`ip_range_blacklist` everything,
+    with the stack's own network allowed, where our alert filter is). The configure service is told the tier and
+    repeats the production checks itself.
   - **A small web server in the chat stack** (`links`, nginx, already in our stack) serves exactly four files the
     `configure` service writes: the link proof, the page shown where the app is not installed (it reads nothing from
     the address, runs no script, and its request is not logged, because the address carries the sign-in code), and

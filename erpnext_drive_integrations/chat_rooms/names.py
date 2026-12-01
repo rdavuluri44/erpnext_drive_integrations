@@ -15,8 +15,9 @@
 
 * `close_notices_rooms()`: the per-person Notices rooms made before 29 November 2026, when notices moved to the
   Inbox (C8: closed on the test site in the launch round, P144; refused anywhere else). Everyone is taken out, the
-  bot leaves, and the room's address is removed last, so a run that stops half-way finds the room again. Someone who
-  already left counts as done. Its messages stay on the chat server.
+  bot leaves, and the room's address is removed last, so a run that stops half-way finds the room again. A refusal
+  counts as done only when the room confirms the person (or the bot) is no longer in it. Its messages stay on the
+  chat server.
 
       bench --site <site> execute erpnext_drive_integrations.chat_rooms.names.close_notices_rooms
       bench --site <site> execute erpnext_drive_integrations.chat_rooms.names.close_notices_rooms --kwargs '{"apply": 1}'
@@ -144,9 +145,9 @@ def close_notices_rooms(apply=0):
             if not apply:
                 continue
             for member in members or []:
-                gone_is_done(lambda: chat.remove(room, member, CLOSED_REASON))
+                remove_member(chat, room, member)
             if members is not None:
-                gone_is_done(lambda: chat.leave(room))
+                leave_room(chat, room)
             chat.delete_alias(alias)
             counts['closed'] += 1
         except ChatError as error:
@@ -156,9 +157,26 @@ def close_notices_rooms(apply=0):
     return counts
 
 
-def gone_is_done(step):
+def remove_member(chat, room, member):
+    """Take a person out; a refusal counts as done only when the room confirms they are no longer in it."""
     try:
-        step()
+        chat.remove(room, member, CLOSED_REASON)
+    except ChatError as error:
+        if error.status not in GONE or member in chat.states(room):
+            raise
+
+
+def leave_room(chat, room):
+    """The bot leaves; a refusal counts as done only when the room no longer lets the bot read its members."""
+    try:
+        chat.leave(room)
     except ChatError as error:
         if error.status not in GONE:
             raise
+        try:
+            chat.members(room)
+        except ChatError as check:
+            if check.status in GONE:
+                return
+            raise
+        raise error

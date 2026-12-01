@@ -40,8 +40,10 @@ REQUIRED = ('CHAT_SERVER_NAME', 'CHAT_PUBLIC_URL', 'CHAT_AUTH_URL', 'SYNAPSE_DB_
             'SHARED_SECRET', 'MACAROON_SECRET', 'FORM_SECRET', 'MAS_ENCRYPTION_SECRET', 'UPSTREAM_ID',
             'UPSTREAM_ISSUER', 'UPSTREAM_CLIENT_ID', 'UPSTREAM_CLIENT_SECRET', 'UPSTREAM_NAME', 'LOCALPART_TEMPLATE',
             'BRIDGE_AS_TOKEN', 'BRIDGE_HS_TOKEN', 'NETWORK_SUBNET', 'ALERTS_APP_ID', 'FEDERATION',
-            'CHAT_WEB_URL', 'APP_REDIRECT', 'APP_LINK_KEYS', 'APP_LINK_RELEASE_KEYS')
+            'CHAT_WEB_URL', 'APP_REDIRECT', 'APP_LINK_KEYS', 'APP_LINK_RELEASE_KEYS', 'TIER')
 FEDERATION_VALUES = ('off', 'on')
+# The deployment's tier, from its profile (set by tools/prepare_runtime.py, never by hand).
+TIERS = ('test', 'production')
 # The only two clients that may sign people in to chat (P18, P73). Both are public clients (a browser page and a
 # phone app cannot keep a secret), so their identifiers are not secret. The Desk's chat screen names its own in
 # integrations/chat/element-config.json (`oidc_static_clients`); the phone app uses the second.
@@ -171,6 +173,14 @@ def settings(env):
     if values['APP_LINK_RELEASE_KEYS'] and any(not r.startswith('https:') for r in redirects):
         raise ValueError('With the release key named, the phone app\'s chat sign-in returns only through the https '
                          'link: take the private address out of APP_REDIRECT')
+    if values['TIER'] not in TIERS:
+        raise ValueError('TIER must be test or production')
+    if values['TIER'] == 'production':
+        # The same rule as tools/prepare_runtime.py's chat_production_check, repeated where the files are written.
+        if any(not r.startswith('https:') for r in redirects):
+            raise ValueError('Production chat: APP_REDIRECT must be the https return link only')
+        if values['APP_LINK_KEYS'] or not values['APP_LINK_RELEASE_KEYS']:
+            raise ValueError('Production chat: no test keys, and the release key in APP_LINK_RELEASE_KEYS')
     return values
 
 
@@ -229,6 +239,8 @@ def homeserver(values):
         # Synapse refuses to send alerts to private addresses unless they are named. Only this stack's own network
         # is named, so the one private place an alert can go is the gateway next to it.
         'ip_range_whitelist': [values['NETWORK_SUBNET']],
+        # Review of 3233775: with other servers switched off, Synapse calls nothing outside this stack's own network
+        # (alerts go to our filter there; nothing else of Synapse's goes out).
         # Owner, 1 December 2026 (P146, C7): only a room's and an event's IDs may pass through Google. This leaves
         # the message body out, but Synapse still sends the sender, their display name and the room's name to a
         # pusher that did not ask for `event_id_only`: our filter in front of the gateway (alerts_filter.py) drops
@@ -241,6 +253,7 @@ def homeserver(values):
         config['serve_server_wellknown'] = True
     else:
         config['federation_domain_whitelist'] = []
+        config['ip_range_blacklist'] = ['0.0.0.0/0', '::/0']
     return config
 
 
@@ -373,7 +386,9 @@ def mas(values):
                 # A person's first sign-in makes their chat account at once, without an "import your data" page
                 # (every value comes from the sign-in service and cannot be changed).
                 'skip_confirmation': True,
-                'localpart': {'action': 'require', 'template': values['LOCALPART_TEMPLATE']},
+                # A chat name already used (also by a deactivated account) is never linked to another person: the
+                # sign-in fails instead (review of 3233775; checked against MAS 1.30's configuration check).
+                'localpart': {'action': 'require', 'template': values['LOCALPART_TEMPLATE'], 'on_conflict': 'fail'},
                 'displayname': {'action': 'force', 'template': '{{ user.name }}'},
                 'email': {'action': 'force', 'template': '{{ user.email }}'}},
         }]},

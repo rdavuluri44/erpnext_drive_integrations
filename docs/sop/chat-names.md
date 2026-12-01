@@ -52,9 +52,10 @@ Admin (operator on the server). The owner gives the "go" for production, as for 
    then the same with `"apply": 1` (writing needs the chat server to be set up: it checks that nobody has the name
    yet). `set` people get their name, each with a comment on their User record. Checked by hand, never written:
    `conflict` (a different name already on the record, or the name is another person's), `duplicate_name` (the list
-   gives one name to two addresses), `chat_account_exists` (the chat server already has that name: perhaps a person
-   whose sign-in account was deleted; ask the operator to look in the chat sign-in service's admin before anything
-   else), `no_user`.
+   gives one name to two addresses), `chat_account_exists` (the chat server already has that name, also when that
+   account was deactivated: perhaps a person whose sign-in account was deleted; ask the operator to look in the chat
+   sign-in service's admin before anything else), `no_user`. A name the chat server already has can never be linked
+   to the new person (the chat sign-in fails instead), so give that person another name in the sign-in service.
 6. **Delete the list** from both containers and from the host.
 7. **Test site, once: close the old Notices rooms.** `bench --site <site> execute
    erpnext_drive_integrations.chat_rooms.names.close_notices_rooms` (counts), then with `--kwargs '{"apply": 1}'`.

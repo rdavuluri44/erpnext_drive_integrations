@@ -109,7 +109,11 @@ class Bot:
         return sorted(self.states(room_id))
 
     def exists(self, user_id):
-        """Whether this person has a chat account yet (it is made at their first sign-in)."""
+        """Whether this person has a chat account yet (it is made at their first sign-in). Checked on the test site
+        (Synapse 1.166, 1 December 2026): a deactivated account still answers here, so it counts as taken. An account
+        whose profile was erased would not; MAS refuses to link a taken name to anyone else in any case
+        (`on_conflict: fail`, integrations/chat/configure.py), so a wrong "free" only means that person's chat
+        sign-in fails, never that they reach someone else's account."""
         return self.call('GET', '/_matrix/client/v3/profile/' + urllib.parse.quote(user_id), missing_ok=True) is not None
 
     def invite(self, room_id, user_id):

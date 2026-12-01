@@ -947,6 +947,10 @@ configuration we write (`integrations/chat/configure.py`).
   (the app would fall back to the page): check on a test phone at every app release.
 - **Tests:** `tests/test_chat_stack.py`; live: a test phone signs in to chat and lands back in the app; the file is
   served as `application/json` without a redirect.
+- **Also (review of 3233775):** MAS is told `on_conflict: fail` for the chat name (checked against MAS 1.30's own
+  configuration check: `fail`, `add`, `replace` and `set` exist), so a taken name, also a deactivated account's, is
+  never linked to another person; Synapse's `ip_range_blacklist` is everything while other servers are off. Upgrade:
+  **re-check** that MAS keeps `on_conflict` and its meaning.
 
 ### CHAT-12 Alerts without a message's content: our filter in front of Sygnal (P146)
 
@@ -968,18 +972,27 @@ configuration we write (`integrations/chat/configure.py`).
 
 ### CHAT-13 The proxy requires PKCE S256 for chat sign-in (workaround)
 
-- **What and why (review of 2b243b4; checked on the test site, 1 December 2026):** MAS 1.30 accepted an authorization
-  request for our public phone client with no `code_challenge` and with `code_challenge_method=plain` (it advertises
-  both). A sign-in code caught on the way back (a private scheme claimed by another app) could then be exchanged
-  without the app's secret. Both our clients use S256, so the proxy refuses `/authorize` on the chat sign-in host
-  unless the request says `code_challenge_method=S256`.
-- **How:** `tools/prepare_ingress.py` (`chat-auth-pkce`). Production route file: not written yet (P146): it must carry
-  the same rule.
-- **Made against:** Matrix Authentication Service 1.30.0, Traefik 3.7.
-- **Upgrade:** **re-check:** **silent** if MAS adds another authorization path (a pushed request or a new address).
-  **Retire** when MAS can require S256 for public clients itself.
-- **Tests:** `tests/test_chat_stack.py`; live: a request without PKCE or with `plain` gets 403 at the proxy, the Desk's
-  chat screen still signs in.
+- **What and why (reviews of 2b243b4 and 3233775; checked on the test site, 1 December 2026):** MAS 1.30 accepted an
+  authorization request for our public phone client with no `code_challenge`, with `code_challenge_method=plain`
+  (it advertises both), with a challenge but no method (taken as plain), and with a challenge of any length. A
+  sign-in code caught on the way back (a private scheme claimed by another app) could then be exchanged without the
+  app's secret. MAS's policy has no PKCE input (its compiled policy names none), so it cannot be enforced there.
+  Both our clients use S256. MAS answers only `GET` and `HEAD` on exactly `/authorize` (other spellings 404, `POST`
+  405, two methods 400). The proxy refuses, on any spelling of the path (case, extra or encoded characters, trailing
+  slash): anything but `GET`; no method `S256`; any method value that is not `S256`; no challenge of 43 to 128
+  URL-safe characters; any challenge value that is not one. Traefik turns `;` in a query into `&` before it
+  forwards, so MAS sees exactly what the rule checked.
+- **How:** `tools/prepare_ingress.py` (`PKCE_REFUSED`, route `chat-auth-pkce`, `check_chat_guards`: every file it writes
+  with the chat sign-in host has the guard; `--chat-only` writes production's chat route file from the production
+  profile).
+- **Made against:** Matrix Authentication Service 1.30.0, Traefik 3.7.20.
+- **Upgrade:** **re-check:** **silent** if MAS adds another authorization path (a pushed request or a new address), or
+  if Traefik changes how it matches query values or stops turning `;` into `&` (the entry point option
+  `encodeQuerySemicolons` must stay off). **Retire** when MAS can require S256 for public clients itself.
+- **Tests:** `tests/test_chat_stack.py`; live (1 December 2026, a throwaway Traefik 3.7.20 with the generated rule):
+  only the good S256 GET passed; no PKCE, plain, S256 without a challenge, a challenge without a method, short or
+  bad challenges, two methods either way, two challenges, an encoded key, lower-case s256, POST, HEAD,
+  `/authorize/`, `/Authorize`, `/%61uthorize` and `//authorize` were refused.
 
 ## Insights
 
