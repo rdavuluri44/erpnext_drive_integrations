@@ -56,10 +56,12 @@ const STYLE = `
 .mx_RoomHeader>div:has(>.mx_FacePile),.mx_RoomHeader>.mx_FacePile{display:none!important}
 .mx_MatrixChat>[data-group]>[data-panel]:not(#left-panel){flex:1 1 auto!important;min-width:0}
 .mx_MatrixChat>[data-group]>#left-panel{display:none!important}
-html.uf-chat-open .mx_MatrixChat>[data-group]>#left-panel,html.uf-chat-home .mx_MatrixChat>[data-group]>#left-panel{display:flex!important;position:fixed!important;top:0;left:0;bottom:0;width:min(300px,85vw)!important;max-width:none!important;flex:none!important;z-index:60;background:var(--cpd-color-bg-canvas-default);box-shadow:0 0 24px rgba(0,0,0,.18)}
-html.uf-chat-home .mx_MatrixChat>[data-group]>#left-panel{width:100vw!important;box-shadow:none}
+html.uf-chat-home .mx_MatrixChat>[data-group]>#left-panel{display:flex!important;position:fixed!important;top:0;left:0;bottom:0;width:100vw!important;max-width:none!important;flex:none!important;z-index:60;background:var(--cpd-color-bg-canvas-default)}
+html.uf-chat-open:not(.uf-chat-home) .mx_MatrixChat>[data-group]>#left-panel{display:flex!important;position:fixed!important;top:var(--uf-chat-top,60px);left:8px;bottom:auto;height:auto!important;max-height:calc(100dvh - var(--uf-chat-top,60px) - 8px);width:max-content!important;min-width:240px!important;max-width:min(340px,calc(100vw - 16px))!important;flex:none!important;z-index:60;overflow:hidden;background:var(--cpd-color-bg-canvas-default);border:1px solid var(--cpd-color-border-interactive-secondary);border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.18)}
+html.uf-chat-open:not(.uf-chat-home) #left-panel .mx_LeftPanel_panel,html.uf-chat-open:not(.uf-chat-home) #left-panel .mx_LeftPanel_outerWrapper,html.uf-chat-open:not(.uf-chat-home) #left-panel .mx_LeftPanel_wrapper,html.uf-chat-open:not(.uf-chat-home) #left-panel .mx_LeftPanel,html.uf-chat-open:not(.uf-chat-home) #left-panel .mx_LeftPanel_roomListContainer{height:auto!important;max-height:inherit;min-height:0!important}
+html.uf-chat-open:not(.uf-chat-home) #left-panel #uf-chat-pane{max-height:calc(100dvh - var(--uf-chat-top,60px) - 10px)}
 .mx_MatrixChat>[data-group]>#left-panel .mx_LeftPanel_panel,.mx_MatrixChat>[data-group]>#left-panel .mx_LeftPanel_outerWrapper,.mx_MatrixChat>[data-group]>#left-panel .mx_LeftPanel_wrapper,.mx_MatrixChat>[data-group]>#left-panel .mx_LeftPanel{width:100%!important;min-width:0!important;max-width:none!important}
-html.uf-chat-open:not(.uf-chat-home) #uf-chat-backdrop{display:block;position:fixed;inset:0;z-index:59;background:rgba(0,0,0,.32)}
+html.uf-chat-open:not(.uf-chat-home) #uf-chat-backdrop{display:block;position:fixed;inset:0;z-index:59;background:rgba(0,0,0,.18)}
 }
 `;
 
@@ -302,8 +304,9 @@ function onMessage(event) {
 
 // P153 (owner, 1 December 2026): at phone width the chat looks like Mail. The narrow strip on the left ("Click or
 // drag to expand") is gone and a conversation keeps the whole width (with the room list dragged open it was squeezed to
-// a column one letter wide). A menu button at the start of the room's header opens the room list as a drawer from the
-// left, which closes when a room is picked, the backdrop is tapped or Escape is pressed. On the chat's home page the
+// a column one letter wide). A menu button at the start of the room's header opens the room list as a panel under the
+// header, only as big as the list (owner, 2 December 2026: "limit hamburger menu's length and width only to the menu
+// items"), which closes when a room is picked, the page outside it is tapped or Escape is pressed. On the chat's home page the
 // room list fills the screen, as phone chat apps do. Element's panels: #left-panel, its .mx_Separator, the room's panel.
 const MENU_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
 function narrow() {
@@ -321,6 +324,9 @@ function narrow() {
         button.innerHTML = MENU_ICON;
         button.addEventListener('click', (event) => {
             event.stopPropagation();
+            // the panel opens under the room's header, only as big as the list in it (owner, 2 December 2026)
+            const head = button.closest('.mx_RoomHeader');
+            if (head) root.style.setProperty('--uf-chat-top', Math.round(head.getBoundingClientRect().bottom + 4) + 'px');
             root.classList.toggle('uf-chat-open');
         });
         header.prepend(button);
@@ -344,6 +350,8 @@ function start() {
     window.addEventListener('hashchange', schedule);
     window.addEventListener('hashchange', () => { document.documentElement.classList.remove('uf-chat-open'); narrow(); });
     document.addEventListener('keydown', (event) => { if (event.key === 'Escape') document.documentElement.classList.remove('uf-chat-open'); });
+    // a room picked in the panel closes it, also the room already open (its address does not change)
+    document.addEventListener('click', (event) => { if (event.target.closest && event.target.closest('#uf-chat-pane .uf-room')) setTimeout(() => document.documentElement.classList.remove('uf-chat-open'), 0); });
     tell({ type: 'ready', signedIn: false });
     let watched = null;
     let ready = false;
