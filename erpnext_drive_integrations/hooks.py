@@ -28,10 +28,12 @@ def _feature_enabled(name, configured):
     """cloud_features switch for one feature; `custom_hr` was called `field` before, and that key still counts."""
     return configured.get(name, configured.get("field", True) if name == "custom_hr" else True) is not False
 
-for _feature in ("portal", "custom_hr", "onboarding", "drive_store", "chat_rooms", "mobile_push", "notifications", "team_tasks", "admin_alerts"):
-    if not _feature_enabled(_feature, _configured):
+# The pay privacy hooks (owner, decisions 13 and 26) load always, whatever features are switched off.
+for _feature in ("portal", "custom_hr", "onboarding", "drive_store", "chat_rooms", "mobile_push", "notifications", "team_tasks", "admin_alerts", "phone_app", "pay"):
+    if _feature != "pay" and not _feature_enabled(_feature, _configured):
         continue
-    _fragment = import_module(f"erpnext_drive_integrations.{_feature}.hooks")
+    _fragment = import_module("erpnext_drive_integrations.custom_hr.pay_hooks" if _feature == "pay"
+                              else f"erpnext_drive_integrations.{_feature}.hooks")
     for _key in _list_hooks:
         if hasattr(_fragment, _key):
             globals()[_key].extend(_values(getattr(_fragment, _key)))
@@ -48,6 +50,9 @@ for _feature in ("portal", "custom_hr", "onboarding", "drive_store", "chat_rooms
             scheduler_events.setdefault(_frequency, []).extend(_values(_handlers))
     website_route_rules.extend(getattr(_fragment, "website_route_rules", []))
     fixtures.extend(getattr(_fragment, "fixtures", []))
+
+# P150: old crash reports are deleted on time even while the phone_app feature is switched off.
+scheduler_events.setdefault("daily", []).append("erpnext_drive_integrations.phone_app.crash.clean_up")
 
 boot_session = "erpnext_drive_integrations.bootstrap.boot_session"
 # Optional one-time compatibility aliases are supplied privately by the operator.

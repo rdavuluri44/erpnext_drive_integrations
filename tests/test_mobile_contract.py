@@ -32,13 +32,26 @@ class Fingerprint(unittest.TestCase):
                          'custom_hr/api.py:face_enrol', 'custom_hr/api.py:face_queue_resolve',
                          'drive_store/api.py:upload_photo', 'drive_store/api.py:photos'):
             self.assertIn(expected, names)
+        # P158: the app's other calls are in it too (team tasks, the Inbox, notifications, phone alerts).
+        for module in ('team_tasks/api.py', 'team_tasks/inbox.py', 'notifications/api.py', 'mobile_push/api.py'):
+            self.assertTrue(any(name.startswith(module + ':') for name in names), module)
+        self.assertIn('mobile_push/api.py:register_device', names)
         self.assertEqual(names[-len(contract.RECORDS):], list(contract.RECORDS))
         self.assertEqual(len(names), len(set(names)))
+
+    def test_a_changed_phone_alert_changes_it(self):
+        # P158: what a phone alert carries is no call, but the app reads it: rules.message and rules.priority count.
+        folder = self.copy()
+        before = contract.compute(folder)
+        self.change(folder, 'mobile_push/rules.py', "return 'NORMAL' if kind in QUIET_KINDS else 'HIGH'",
+                    "return 'HIGH'")
+        self.assertNotEqual(contract.compute(folder), before)
+        self.assertIn('mobile_push/rules.py:message', [what for what, _ in contract.parts()])
 
     def copy(self):
         folder = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, folder, True)
-        for path in contract.MODULES + contract.RECORDS:
+        for path in contract.MODULES + contract.RECORDS + tuple(module for module, _ in contract.SHAPES):
             (folder / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(APP / path, folder / path)
         return folder
@@ -59,7 +72,7 @@ class Fingerprint(unittest.TestCase):
                     'def my_records(limit=None):')
         argument = contract.compute(folder)
         self.assertNotEqual(argument, before, 'a new argument')
-        self.change(folder, 'custom_hr/api.py', "version='0.2.0'", "version='0.3.0'")
+        self.change(folder, 'custom_hr/api.py', 'data_epoch=handshake.data_epoch()', 'data_epoch=0')
         answer = contract.compute(folder)
         self.assertNotEqual(answer, argument, 'a changed answer')
         self.change(folder, contract.RECORDS[0], '"fieldname": "revision"', '"fieldname": "revision_number"')
@@ -84,7 +97,9 @@ class Bootstrap(unittest.TestCase):
 
     def test_bootstrap_tells_the_version_the_contract_and_the_minimum(self):
         body = self.SOURCE.split('def bootstrap():')[1].split('\n@frappe.whitelist')[0]
-        self.assertIn("version='0.2.0'", body)
+        self.assertIn('version=handshake.release()', body)
+        self.assertIn('**handshake.clock()', body)
+        self.assertIn('data_epoch=handshake.data_epoch()', body)
         self.assertIn('contract=contract.FINGERPRINT', body)
         self.assertIn("minimum_app_version=contract.minimum(frappe.conf.get('mobile_minimum_app_version'))", body)
 

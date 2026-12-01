@@ -45,17 +45,30 @@ def project_space(project):
 @frappe.whitelist(methods=['POST'])
 def upload_photo(payload):
     """Add one photo to its project's Drive folder (site / date). A retry with the same `client_id` returns the
-    same record; nothing is written twice."""
+    same record; nothing is written twice. P157: kept once per `client_id` (request_log), so two identical uploads
+    at the same moment write one photo (the second waits for the first and answers its answer, `repeated: true`),
+    and the same `client_id` with another photo is refused (`request_id_mismatch`)."""
+    from erpnext_drive_integrations.custom_hr import request_log
+    p = request_log.payload(payload)
+    client_id = p.get('client_id')
+    valid = isinstance(client_id, str) and request_log.ID.fullmatch(client_id)
+    out = request_log.once('upload_photo', client_id if valid else None, lambda: _upload(p), content=p,
+                           required=False, header=False)
+    out.pop('request_id', None)
+    return out
+
+
+def _upload(p):
     user = require_user()
-    p = frappe.parse_json(payload) if isinstance(payload, str) else payload
     client_id = str(p.get('client_id') or '')
     if not re.fullmatch(r'[A-Za-z0-9_-]{16,80}', client_id):
         frappe.throw('Missing photo identifier. Take the photo again.')
     done = frappe.db.get_value('Drive Photo', {'client_id': client_id}, ['name', 'taken_by', 'site', 'path'], as_dict=True)
     if done:
         if done.taken_by != user or done.site != p.get('site'):
+            frappe.local.response['code'] = 'request_id_used'
             frappe.throw('This photo identifier was already used.', frappe.PermissionError)
-        return {'name': done.name, 'path': done.path}
+        return {'name': done.name, 'path': done.path, 'repeated': True}
     kind = p.get('kind') if p.get('kind') in KINDS else 'Other'
     site = require_photo_site(p.get('site'), user)
     if not site.project:

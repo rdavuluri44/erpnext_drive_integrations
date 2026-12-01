@@ -1,0 +1,244 @@
+{
+  "doctype": "DocType",
+  "name": "Field Face Phone",
+  "module": "Custom HR",
+  "engine": "InnoDB",
+  "autoname": "hash",
+  "track_changes": 1,
+  "description": "A field attendance phone (P135): its hardware key attestation, its attested public key, and whether it holds the face part. Written only by custom_hr.face_phone.",
+  "field_order": [
+    "user",
+    "device_id",
+    "state",
+    "face_granted",
+    "attestation_code",
+    "security_level",
+    "verified_boot_state",
+    "device_locked",
+    "os_patch_level",
+    "package",
+    "attested_at",
+    "key_kind",
+    "key_sha256",
+    "public_key",
+    "last_contact",
+    "last_sync",
+    "face_version",
+    "face_scope",
+    "revoked_at",
+    "revoked_by",
+    "revoked_reason",
+    "synced_up_to",
+    "chain_serials",
+    "revoked_kind",
+    "revocation_lifted",
+    "lifted_by",
+    "lifted_at",
+    "lift_reason"
+  ],
+  "fields": [
+    {
+      "fieldname": "user",
+      "label": "User",
+      "fieldtype": "Link",
+      "read_only": 1,
+      "options": "User",
+      "reqd": 1,
+      "in_list_view": 1,
+      "search_index": 1
+    },
+    {
+      "fieldname": "device_id",
+      "label": "Device ID (the app’s install ID)",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "reqd": 1
+    },
+    {
+      "fieldname": "state",
+      "label": "State",
+      "fieldtype": "Select",
+      "read_only": 1,
+      "options": "Active\nRefused\nRevoked",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "face_granted",
+      "label": "Face part granted",
+      "fieldtype": "Check",
+      "read_only": 1,
+      "in_list_view": 1,
+      "default": "0"
+    },
+    {
+      "fieldname": "attestation_code",
+      "label": "Attestation result",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "security_level",
+      "label": "Security level",
+      "fieldtype": "Data",
+      "read_only": 1
+    },
+    {
+      "fieldname": "verified_boot_state",
+      "label": "Verified boot state",
+      "fieldtype": "Data",
+      "read_only": 1
+    },
+    {
+      "fieldname": "device_locked",
+      "label": "Bootloader locked",
+      "fieldtype": "Check",
+      "read_only": 1,
+      "default": "0"
+    },
+    {
+      "fieldname": "os_patch_level",
+      "label": "Security patch level",
+      "fieldtype": "Int",
+      "read_only": 1
+    },
+    {
+      "fieldname": "package",
+      "label": "App package",
+      "fieldtype": "Data",
+      "read_only": 1
+    },
+    {
+      "fieldname": "attested_at",
+      "label": "Attested at",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "key_kind",
+      "label": "Key type",
+      "fieldtype": "Data",
+      "read_only": 1
+    },
+    {
+      "fieldname": "key_sha256",
+      "label": "Key fingerprint (SHA-256)",
+      "fieldtype": "Data",
+      "read_only": 1
+    },
+    {
+      "fieldname": "public_key",
+      "label": "Attested public key (DER, Base64)",
+      "fieldtype": "Long Text",
+      "read_only": 1,
+      "hidden": 1,
+      "print_hide": 1,
+      "report_hide": 1
+    },
+    {
+      "fieldname": "last_contact",
+      "label": "Last contact",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "last_sync",
+      "label": "Last sync",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "face_version",
+      "label": "Face data version delivered",
+      "fieldtype": "Int",
+      "read_only": 1
+    },
+    {
+      "fieldname": "face_scope",
+      "label": "Face scope delivered",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "description": "A mark of the workers whose faces the phone holds (its person's sites; P159). When it changes, the next download is full."
+    },
+    {
+      "fieldname": "revoked_at",
+      "label": "Face part removed at",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "revoked_by",
+      "label": "Removed by",
+      "fieldtype": "Link",
+      "read_only": 1,
+      "options": "User"
+    },
+    {
+      "fieldname": "revoked_reason",
+      "label": "Why it was removed",
+      "fieldtype": "Small Text",
+      "read_only": 1
+    },
+    {
+      "fieldname": "synced_up_to",
+      "label": "Everything before this was synced",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "chain_serials",
+      "label": "Attestation chain serial numbers",
+      "fieldtype": "Small Text",
+      "read_only": 1,
+      "hidden": 1
+    },
+    {
+      "fieldname": "revoked_kind",
+      "label": "Removed how",
+      "fieldtype": "Select",
+      "read_only": 1,
+      "options": "\nmanual\nattestation"
+    },
+    {
+      "fieldname": "revocation_lifted",
+      "label": "Removal lifted",
+      "fieldtype": "Check",
+      "read_only": 1,
+      "default": "0"
+    },
+    {
+      "fieldname": "lifted_by",
+      "label": "Lifted by",
+      "fieldtype": "Link",
+      "read_only": 1,
+      "options": "User"
+    },
+    {
+      "fieldname": "lifted_at",
+      "label": "Lifted at",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "lift_reason",
+      "label": "Why it was lifted",
+      "fieldtype": "Small Text",
+      "read_only": 1
+    }
+  ],
+  "permissions": [
+    {
+      "role": "HR Manager",
+      "read": 1,
+      "report": 1
+    },
+    {
+      "role": "System Manager",
+      "read": 1,
+      "report": 1
+    }
+  ],
+  "sort_field": "modified",
+  "sort_order": "DESC"
+}

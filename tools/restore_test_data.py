@@ -174,6 +174,8 @@ def restore(config,archive):
             # Marked test configuration was preserved on disk; quarantine
             # copied authentication state BEFORE re-applying fresh test secrets.
             bench('erpnext_drive_integrations.operations.quarantine.apply')
+            # P158: the restore marker changes, so the phones ask again what became of the saves they still hold.
+            bench('erpnext_drive_integrations.custom_hr.handshake.raise_data_epoch')
             bench('erpnext_drive_integrations.operations.bootstrap.configure',{'profile_path':'/run/secrets/erp-bootstrap.json'})
             # Mail starts privately first. Its copied directory/audiences and
             # local credentials must be quarantined before its browser UI starts.

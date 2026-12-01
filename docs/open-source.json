@@ -670,10 +670,13 @@
       "repo": "https://github.com/google-ai-edge/mediapipe",
       "licence": "Apache-2.0 (code and model)",
       "used_in": [
-        "P95"
+        "P95",
+        "custom-hr (P135)",
+        "mobile-app"
       ],
-      "status": "evaluating",
-      "note": "chosen for liveness on the phone; adoption check 26 November 2026"
+      "status": "adopted",
+      "note": "the phone finds the face and its points with face_landmarker.task (model float16/1, SHA-256 64184e22), pinned by commit and SHA-256 in deployment/face-models.json (phone_sources) and served read-only to field attendance phones (tools/fetch_face_addon.py, P135); licence file from the repository at release v1.2.3 (1b9800ed)",
+      "not_watched": "the model is fetched from Google's versioned model URL and pinned by SHA-256; a new version only through a pull request"
     },
     {
       "name": "OpenCV (opencv-python-headless)",
@@ -719,9 +722,74 @@
         "custom-hr (P95)"
       ],
       "status": "adopted",
-      "note": "live-face check: Silent-Face's MiniFASNet V2 and V1SE weights (Minivision, Apache-2.0) as ONNX, release 'weights' of 20 December 2025, pinned by SHA-256; training data not published",
+      "note": "live-face check: Silent-Face's MiniFASNet V2 and V1SE weights (Minivision, Apache-2.0) as ONNX, release 'weights' of 20 December 2025, pinned by SHA-256; training data not published; the phone app's float32 LiteRT copies are built by us from these ONNX files in deployment/face-models/minifasnet-litert/ (convert.py, SHA256SUMS, rebuild steps)",
       "watch": [
         "face_anti_spoofing"
+      ]
+    },
+    {
+      "name": "onnx2tf",
+      "repo": "https://github.com/PINTO0309/onnx2tf",
+      "licence": "MIT",
+      "used_in": [
+        "P95 (build): MiniFASNet ONNX to LiteRT for the phone app"
+      ],
+      "status": "adopted",
+      "note": "1.28.8, the ONNX to LiteRT converter, pinned with hashes in deployment/face-models/minifasnet-litert/requirements.txt (build exposure: advisories and licence watched); run with the network blocked (it would download sample images); includes onnx-tensorflow code (Apache-2.0, IBM and LeapMind); licences read from the installed package, 1 December 2026",
+      "watch": [
+        "onnx2tf"
+      ]
+    },
+    {
+      "name": "TensorFlow",
+      "repo": "https://github.com/tensorflow/tensorflow",
+      "licence": "Apache-2.0",
+      "used_in": [
+        "P95 (build): MiniFASNet ONNX to LiteRT for the phone app"
+      ],
+      "status": "adopted",
+      "note": "2.19.0, the LiteRT converter onnx2tf calls, pinned with hashes in deployment/face-models/minifasnet-litert/requirements.txt (build exposure: advisories and licence watched); licence read from the installed package",
+      "watch": [
+        "tensorflow"
+      ]
+    },
+    {
+      "name": "LiteRT (ai-edge-litert)",
+      "repo": "https://github.com/google-ai-edge/LiteRT",
+      "licence": "Apache-2.0",
+      "used_in": [
+        "P95 (build): MiniFASNet ONNX to LiteRT for the phone app"
+      ],
+      "status": "adopted",
+      "note": "2.4.1, the Python interpreter onnx2tf imports and the runtime of the equivalence check, pinned with hashes in deployment/face-models/minifasnet-litert/requirements.txt (build exposure: advisories and licence watched); licence read from the installed package",
+      "watch": [
+        "ai-edge-litert"
+      ]
+    },
+    {
+      "name": "ONNX",
+      "repo": "https://github.com/onnx/onnx",
+      "licence": "Apache-2.0",
+      "used_in": [
+        "P95 (build): MiniFASNet ONNX to LiteRT for the phone app"
+      ],
+      "status": "adopted",
+      "note": "1.17.0, reads the model for onnx2tf, pinned with hashes in deployment/face-models/minifasnet-litert/requirements.txt (build exposure: advisories and licence watched); licence read from the installed package; 13 GitHub advisories at 1.17.0 (4 high) about loading untrusted models, external data, symlinks and the model hub, accepted for this offline build on trusted pinned input (docs/decisions.md, 1 December 2026)",
+      "watch": [
+        "onnx"
+      ]
+    },
+    {
+      "name": "ONNX Runtime",
+      "repo": "https://github.com/microsoft/onnxruntime",
+      "licence": "MIT",
+      "used_in": [
+        "P95 (build): MiniFASNet ONNX to LiteRT for the phone app"
+      ],
+      "status": "adopted",
+      "note": "1.18.1, the reference in onnx2tf's ONNX-against-TensorFlow check, pinned with hashes in deployment/face-models/minifasnet-litert/requirements.txt (build exposure: advisories and licence watched); licence read from the installed package; its GitHub repository did not answer on 1 December 2026, releases continue on PyPI and it is watched through OSV",
+      "watch": [
+        "onnxruntime"
       ]
     },
     {
@@ -732,9 +800,21 @@
         "custom-hr (P95)"
       ],
       "status": "adopted",
-      "note": "3,336 synthetic people, kept as AuraFace numbers only (no picture) in the test-site crowd (custom_hr/test_crowd/); credit: ControlFace10K by HuMInGameLab",
+      "note": "3,336 synthetic people, kept as AuraFace numbers only (no picture) in the test-site crowd (custom_hr/test_crowd/); credit: ControlFace10K by HuMInGameLab; also on the phone as strangers.bin (the same 3,336 people with the phone's alignment, built by the developer, pinned by SHA-256, P135), and on every site for the margin over strangers",
       "not_watched": "a fixed dataset, used once to make the test crowd (tools/make_face_test_crowd.py)",
       "credit": "ControlFace10K by HuMInGameLab (synthetic faces, CC BY 4.0)"
+    },
+    {
+      "name": "Android key attestation sample library",
+      "repo": "https://github.com/google/android-key-attestation",
+      "licence": "Apache-2.0",
+      "used_in": [
+        "custom-hr (P135)"
+      ],
+      "status": "borrowed",
+      "note": "one real attestation certificate chain from its test resources (commit f9846cd, algorithm_EC_SecurityLevel_TEE), copied unchanged with its licence note into tests/attestation/ as a test fixture; no code copied",
+      "not_watched": "archived by Google; a fixed test sample, used only by tests/test_attestation.py",
+      "credit": "Android key attestation sample library by The Android Open Source Project (Apache-2.0)"
     },
     {
       "name": "Silent-Face-Anti-Spoofing",
@@ -1040,6 +1120,48 @@
       ],
       "status": "evaluating",
       "note": "considered for team tasks and set aside for now (owner, 28 November 2026): young (v0.1.38), mostly one developer, built around discussions. Not installed"
+    },
+    {
+      "name": "Kokoro-82M (ONNX, onnx-community)",
+      "repo": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX",
+      "licence": "Apache-2.0",
+      "used_in": [
+        "custom-hr (P135)",
+        "mobile-app"
+      ],
+      "status": "adopted",
+      "note": "the phone's optional guidance voice: model_quantized.onnx (int8, as kokoro_q8.onnx), the voices af_heart and af_bella and tokenizer.json, pinned by commit and SHA-256 in deployment/face-models.json (phone_sources) and served read-only to field attendance phones (tools/fetch_face_addon.py, P135) at 1939ad2a; the licence is stated in the model cards (this one and hexgrad/Kokoro-82M at f3ff357: \"Apache-licensed weights\"), which are served as its notice; neither repository has a separate licence file",
+      "not_watched": "Hugging Face model repository without releases or a feed the daily watch reads; pinned by commit",
+      "also": [
+        "https://huggingface.co/hexgrad/Kokoro-82M"
+      ],
+      "credit": "Kokoro-82M by hexgrad (Apache-2.0), ONNX by onnx-community"
+    },
+    {
+      "name": "misaki",
+      "repo": "https://github.com/hexgrad/misaki",
+      "licence": "Apache-2.0",
+      "used_in": [
+        "custom-hr (P135)",
+        "mobile-app"
+      ],
+      "status": "adopted",
+      "note": "the voice's word sounds us_gold.json and us_silver.json, pinned by commit and SHA-256 in deployment/face-models.json (phone_sources) and served read-only to field attendance phones (tools/fetch_face_addon.py, P135) at fba12365, with its LICENSE",
+      "not_watched": "data files pinned by commit and SHA-256; a new version only through a pull request",
+      "credit": "misaki by hexgrad (Apache-2.0)"
+    },
+    {
+      "name": "ICT FaceKit",
+      "repo": "https://github.com/USC-ICT/ICT-FaceKit",
+      "licence": "MIT",
+      "used_in": [
+        "custom-hr (P135)",
+        "mobile-app"
+      ],
+      "status": "borrowed",
+      "note": "the source of ict468.bin, a face shape model on MediaPipe's 468 points made by the developer from the light model (no file of the repository is it); guidance only, it decides nothing; built by us, pinned by SHA-256, with ICT FaceKit's LICENSE (da5f95a) served as its notice",
+      "not_watched": "last change 2020; used once to derive one file",
+      "credit": "ICT FaceKit by the USC Institute for Creative Technologies (MIT)"
     }
   ]
 }

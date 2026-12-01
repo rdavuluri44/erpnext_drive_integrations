@@ -16,8 +16,9 @@
     "enabled",
     "approval_required",
     "self_photo_optional",
+    "team_photo_required",
     "face_live_step_required",
-    "return_for_correction",
+    "own_checkin_face",
     "engineer_verification",
     "members",
     "assets"
@@ -100,6 +101,13 @@
       "description": "Unticked: a person checking in themselves takes a selfie. Ticked: place and time are enough. Supervisors still photograph their workers."
     },
     {
+      "fieldname": "team_photo_required",
+      "label": "A worker marked present needs a photograph",
+      "fieldtype": "Check",
+      "default": "1",
+      "description": "Ticked (the careful default): a supervisor or engineer marking a worker present photographs them. Unticked: the place and the time are enough. An absent worker is never photographed."
+    },
+    {
       "fieldname": "face_live_step_required",
       "label": "Live-person step required for faces",
       "fieldtype": "Check",
@@ -107,11 +115,12 @@
       "description": "Face identification, face captures and enrolment at this site need the phone app's live-person step (a random blink or head turn). Off: older apps keep working."
     },
     {
-      "fieldname": "return_for_correction",
-      "label": "Approvers may send attendance back to correct (Return)",
-      "fieldtype": "Check",
-      "default": "0",
-      "description": "Off: the project manager approves or rejects; a rejection is final."
+      "fieldname": "own_checkin_face",
+      "label": "Face check at own check-in",
+      "fieldtype": "Select",
+      "options": "Not required\nRequired",
+      "default": "Not required",
+      "description": "Required: a person's own check-in selfie must match their own registered face on the server; a selfie is then always needed. Not required: as before."
     },
     {
       "fieldname": "engineer_verification",
@@ -141,19 +150,12 @@
       "read": 1
     },
     {
-      "role": "Field Attendance Manager",
+      "role": "System Manager",
       "read": 1,
       "write": 1,
       "create": 1,
       "report": 1,
       "export": 1
-    },
-    {
-      "role": "System Manager",
-      "read": 1,
-      "write": 1,
-      "create": 1,
-      "report": 1
     },
     {
       "role": "Field Supervisor",

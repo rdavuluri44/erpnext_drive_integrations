@@ -43,6 +43,17 @@ class Rules(unittest.TestCase):
         self.assertEqual(rules.message(TOKEN, 'approval')['message']['data'], {'v': '2', 'kind': 'approval'},
                          'a sort of thing the server has no code for: the phone says only that an approval waits')
 
+    def test_a_message_that_shows_nothing_goes_at_normal_priority_and_is_never_collapsed(self):
+        # P158: Android lowers an app that wakes the phone with high priority and shows nothing.
+        removal = rules.message(TOKEN, 'remove', mark=MARK)['message']['android']
+        self.assertEqual(removal['priority'], 'NORMAL')
+        self.assertNotIn('collapse_key', removal, 'each removal names its own alert; none may replace another')
+        for kind in ('approval', 'verify', 'returned', 'reminder', 'given'):
+            android = rules.message(TOKEN, kind, mark=MARK)['message']['android']
+            self.assertEqual(android['priority'], 'HIGH', kind)
+            self.assertIn('collapse_key', android, kind)
+        self.assertEqual(rules.QUIET_KINDS, ('remove',), 'a reminder rings again on the phone: it stays high')
+
     def test_no_document_and_no_site_can_reach_google(self):
         sent = json.dumps(rules.message(TOKEN, 'verify', 'attendance', MARK, extra={
             'needs': 'decide', 'doctype': 'Field Attendance Entry', 'docname': 'FAE-1', 'site': 'S1',
@@ -80,8 +91,11 @@ class Surface(unittest.TestCase):
 
     def test_calls_are_post_only_and_for_the_signed_in_person(self):
         for name in ('register_device', 'unregister_device'):
-            self.assertRegex(self.API, r"@frappe\.whitelist\(methods=\['POST'\]\)\s*@rate_limit\([^)]*user_based=True\)\s*def "
+            # P157 review: the rate limit counts new calls only (request_log.repeats_unlimited).
+            self.assertRegex(self.API, r"@frappe\.whitelist\(methods=\['POST'\]\)\s*@_limit\('" + name + r"'\)\s*def "
                              + name + r'\(', name)
+        self.assertRegex(self.API, r"rate_limit\(limit=30, seconds=60 \* 60, methods=\['POST'\], ip_based=False,\s*"
+                                   r"user_based=True\)")
         self.assertNotIn('user=None', self.API, 'nobody registers a phone for someone else')
         self.assertIn("filters={'user': user, 'token_hash'", self.API, 'sign-out removes only the own record')
         self.assertIn("platform != 'android' or not rules.valid_token(token)", self.API)

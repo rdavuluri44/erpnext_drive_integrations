@@ -97,7 +97,7 @@ class MountedFileTests(unittest.TestCase):
             'commit': commit, 'sha256': rm.digest(path)}}, lambda p, text: p.write_text(text))
 
     def check(self, **extra):
-        config = {'source': str(self.repo), 'branch': 'main', 'fetch': False,
+        config = {'source': str(self.repo), 'branch': 'main', 'fetch': False, 'tier': 'test',  # the stand-in check (P144) is tested in test_custom_hr_load_and_payslips
                   'stacks': {'erp': {'commit_from': {'profile': str(self.profile)}}}, **extra}
         return dc.check(config)
 
@@ -145,7 +145,7 @@ class MountedFileTests(unittest.TestCase):
         self.assertEqual(len(status['drift']), 1)
         self.assertIn('erp: mounted erp_frontend_2 (' + TEMPLATE + ') differs from what was deployed', status['drift'][0])
         config = Path(self.tmp.name) / 'config.json'
-        config.write_text(json.dumps({'source': str(self.repo), 'branch': 'main', 'fetch': False,
+        config.write_text(json.dumps({'source': str(self.repo), 'branch': 'main', 'fetch': False, 'tier': 'test',
                                       'state_dir': self.tmp.name + '/state',
                                       'stacks': {'erp': {'commit_from': {'profile': str(self.profile)}}}}))
         with contextlib.redirect_stdout(io.StringIO()) as out:

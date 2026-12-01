@@ -1,0 +1,179 @@
+{
+ "doctype": "DocType",
+ "name": "App Crash Report",
+ "module": "Phone App",
+ "engine": "InnoDB",
+ "creation": "2026-12-01 18:00:00.000000",
+ "modified": "2026-12-01 18:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "autoname": "field:report_id",
+ "naming_rule": "By fieldname",
+ "track_changes": 0,
+ "in_create": 1,
+ "description": "A crash report from the phone app (P150). It names code and versions only: no person, no message text, no data. Kept for the days set in App Crash Settings, then deleted. Who may read: System Manager; give another role read in ERPNext's Role Permissions Manager.",
+ "field_order": [
+  "report_id",
+  "received_at",
+  "kind",
+  "new_group",
+  "group_key",
+  "exception_class",
+  "top_frame",
+  "column_app",
+  "app_version",
+  "app_build",
+  "android_sdk",
+  "device",
+  "screen",
+  "occurred_at",
+  "section_stack",
+  "stack",
+  "lines_removed",
+  "content_hash"
+ ],
+ "fields": [
+  {
+   "fieldname": "report_id",
+   "fieldtype": "Data",
+   "label": "Report ID",
+   "unique": 1,
+   "reqd": 1,
+   "read_only": 1,
+   "length": 36
+  },
+  {
+   "fieldname": "received_at",
+   "fieldtype": "Datetime",
+   "label": "Received",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Kind",
+   "options": "crash\nanr\nnative",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "new_group",
+   "fieldtype": "Check",
+   "label": "First of its group",
+   "read_only": 1
+  },
+  {
+   "fieldname": "group_key",
+   "fieldtype": "Data",
+   "label": "Crash group",
+   "read_only": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "length": 16
+  },
+  {
+   "fieldname": "exception_class",
+   "fieldtype": "Data",
+   "label": "Exception",
+   "read_only": 1,
+   "in_list_view": 1,
+   "length": 140
+  },
+  {
+   "fieldname": "top_frame",
+   "fieldtype": "Data",
+   "label": "Where",
+   "read_only": 1,
+   "length": 200
+  },
+  {
+   "fieldname": "column_app",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "app_version",
+   "fieldtype": "Data",
+   "label": "App version",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "length": 40
+  },
+  {
+   "fieldname": "app_build",
+   "fieldtype": "Int",
+   "label": "App build",
+   "read_only": 1
+  },
+  {
+   "fieldname": "android_sdk",
+   "fieldtype": "Int",
+   "label": "Android API level",
+   "read_only": 1
+  },
+  {
+   "fieldname": "device",
+   "fieldtype": "Data",
+   "label": "Phone model",
+   "read_only": 1,
+   "length": 60
+  },
+  {
+   "fieldname": "screen",
+   "fieldtype": "Data",
+   "label": "Screen",
+   "read_only": 1,
+   "length": 60
+  },
+  {
+   "fieldname": "occurred_at",
+   "fieldtype": "Data",
+   "label": "Occurred at (UTC)",
+   "read_only": 1,
+   "length": 20
+  },
+  {
+   "fieldname": "section_stack",
+   "fieldtype": "Section Break",
+   "label": "Stack trace (code lines only)"
+  },
+  {
+   "fieldname": "stack",
+   "fieldtype": "Long Text",
+   "label": "Stack",
+   "read_only": 1
+  },
+  {
+   "fieldname": "lines_removed",
+   "fieldtype": "Int",
+   "label": "Lines removed (not code)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "content_hash",
+   "fieldtype": "Data",
+   "label": "Content fingerprint",
+   "read_only": 1,
+   "hidden": 1,
+   "length": 64
+  }
+ ],
+ "title_field": "exception_class",
+ "search_fields": "exception_class,app_version",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1
+  }
+ ]
+}

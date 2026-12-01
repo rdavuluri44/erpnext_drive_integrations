@@ -76,6 +76,10 @@ def render(source, destination, config):
         if version and p.name == "index.html" and p.parent.parts[-2:] == ("invite-recovery", "public"):
             text = text.replace('href="./style.css"', f'href="./style.css?v={version}"')
         p.write_text(text)
+    if version:
+        # The tested commit the image is built from, for bootstrap's `version` (P158; custom_hr/handshake.py). It
+        # is written after the replacements above, so nothing in it is rewritten.
+        (destination / "erpnext_drive_integrations/release.json").write_text(json.dumps({"commit": version}) + "\n")
     logo = config.get("company_logo")
     if logo:
         shutil.copy2(logo, destination / "erpnext_drive_integrations/public/company-logo-approved-v6.svg")

@@ -7,6 +7,7 @@
     "user",
     "team_role",
     "enabled",
+    "department",
     "verifier"
   ],
   "fields": [
@@ -29,8 +30,16 @@
       "label": "Team role",
       "fieldtype": "Select",
       "reqd": 1,
-      "options": "Supervisor\nApprover\nStaff\nVerifier",
-      "description": "Supervisor: records their team. Approver: approves the site's attendance (the project manager). Staff: an employee with a login who checks in themselves at this site."
+      "options": "Supervisor\nApprover\nStaff\nVerifier\nHR Exec",
+      "description": "Supervisor: records their team. Verifier: the attendance engineer. Approver: approves the site's attendance (the project manager). HR Exec: the project's HR executive (role HR User), who asks for team setups and changes and registers faces. Staff: an employee with a login who checks in themselves at this site. The project manager cannot also be a supervisor, engineer or HR Exec here."
+    },
+    {
+      "fieldname": "department",
+      "label": "Department",
+      "fieldtype": "Link",
+      "options": "Department",
+      "depends_on": "eval:doc.team_role=='Supervisor'||doc.team_role=='Verifier'",
+      "description": "The department this supervisor or engineer marks for (P159). Someone who marks for two departments has one row per department. They mark their own team and, flagged for the project manager, other teams' workers of their departments; never another department."
     },
     {
       "fieldname": "enabled",

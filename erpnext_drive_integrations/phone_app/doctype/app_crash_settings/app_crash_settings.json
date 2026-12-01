@@ -1,0 +1,73 @@
+{
+ "doctype": "DocType",
+ "name": "App Crash Settings",
+ "module": "Phone App",
+ "engine": "InnoDB",
+ "creation": "2026-12-01 18:00:00.000000",
+ "modified": "2026-12-01 18:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "issingle": 1,
+ "track_changes": 1,
+ "description": "How the phone app crash reports are kept and limited (P150). Admin only; every change is kept in the versions (who, what, when).",
+ "field_order": [
+  "retention_days",
+  "max_report_kb",
+  "reports_per_person_hour",
+  "rising_per_hour",
+  "new_kind_alerts_per_hour"
+ ],
+ "fields": [
+  {
+   "fieldname": "retention_days",
+   "fieldtype": "Int",
+   "label": "Days a crash report is kept",
+   "default": "30",
+   "reqd": 1,
+   "description": "7 to 180. Older reports are deleted every day, for good."
+  },
+  {
+   "fieldname": "max_report_kb",
+   "fieldtype": "Int",
+   "label": "Largest crash report (KB)",
+   "default": "64",
+   "reqd": 1,
+   "description": "8 to 256. A larger report is refused with crash_too_large."
+  },
+  {
+   "fieldname": "reports_per_person_hour",
+   "fieldtype": "Int",
+   "label": "Crash reports one person may send in an hour",
+   "default": "20",
+   "reqd": 1,
+   "description": "1 to 120. Further reports that hour are refused with crash_rate_limited; the app sends them later."
+  },
+  {
+   "fieldname": "rising_per_hour",
+   "fieldtype": "Int",
+   "label": "Crash reports in an hour that raise the \"rising\" alert",
+   "default": "20",
+   "reqd": 1,
+   "description": "5 to 1000, from all phones together. The alert goes to the admin inbox and is resolved when an hour stays below the line."
+  },
+  {
+   "fieldname": "new_kind_alerts_per_hour",
+   "fieldtype": "Int",
+   "label": "New kinds of crash with an alert each, in an hour",
+   "default": "5",
+   "reqd": 1,
+   "description": "1 to 50. Above it, one alert says how many more new kinds came that hour."
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  }
+ ]
+}

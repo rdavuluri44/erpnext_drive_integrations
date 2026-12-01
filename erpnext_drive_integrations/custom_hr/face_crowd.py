@@ -36,6 +36,22 @@ def load(path=FILE):
     return _CACHE[path]
 
 
+def strangers(probe, model_id, path=FILE):
+    """The best score of the probe against the strangers, on every site (P135, owner, 1 December 2026: the margin is
+    measured over the next person and over the strangers, as the phone does with strangers.bin, the same 3,336 people).
+    Only a number for the margin: no stranger is offered or named. None without numpy or when the model differs."""
+    try:
+        import numpy
+        templates, crowd_model = load(path)
+    except Exception:
+        return None
+    if crowd_model != str(model_id) or templates.shape[1] != len(probe):
+        return None
+    vector = numpy.asarray(probe, dtype=numpy.float32)
+    vector /= numpy.linalg.norm(vector)
+    return float((templates @ vector).max())
+
+
 def closest(probe, model_id, config, path=FILE):
     """(best score, index, crowd size) of the probe against the crowd, or None when the crowd is off or does not fit."""
     if not enabled(config):

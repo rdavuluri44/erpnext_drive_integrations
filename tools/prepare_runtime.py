@@ -193,6 +193,9 @@ def prepare(source, output, profile):
     values['CI_ERP_FRONTEND_SOCKETIO'] = 'erp-websocket:9000'
     values['CI_ERP_WEBSOCKET_NETBIRD_AUTH_REALTIME_BACKEND_ORIGIN'] = 'http://erp-frontend:8080'
     values['CI_ERP_BACKEND_NETBIRD_AUTH_FRONTEND_NETWORK'] = profile['network_subnet']
+    # P143 review: the ERP's web server takes a request's address from the proxy's X-Forwarded-For, trusting only
+    # the workspace network the proxy is on (one hop, not recursive), so per-address limits count phones, not the proxy.
+    values['CI_ERP_FRONTEND_UPSTREAM_REAL_IP_ADDRESS'] = profile['network_subnet']
     # These public client identifiers also appear in browser-side issuer and
     # postMessage guards, not just container environment variables.
     replacements.update(public_mappings({

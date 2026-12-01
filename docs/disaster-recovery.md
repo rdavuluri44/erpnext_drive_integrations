@@ -89,6 +89,9 @@ encrypts or deletes data, including backups.
 - **Next rehearsal host:** the old VPS used for P39/P44 is retired; rent a
   temporary server (or use a TrueNAS VM) for the next full rehearsal and wipe
   it afterwards the same way (no leftover forwards, keys or data).
+- **After loading the ERP data** (P158): the phone app's restore marker must change, so phones ask again what
+  became of the saves they still hold. `tools/restore_test_data.py` does it; after any other restore of the ERP
+  database run `bench --site <site> execute erpnext_drive_integrations.custom_hr.handshake.raise_data_epoch`.
 - **If hit today:** restore yesterday's backup to a clean server (P39 is the
   rehearsal). If the backup store itself was tampered with, first roll it back
   to the last good ZFS snapshot on TrueNAS.

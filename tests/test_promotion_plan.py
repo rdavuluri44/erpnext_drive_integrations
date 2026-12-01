@@ -166,6 +166,7 @@ class DriftCheckTests(unittest.TestCase):
 
     def config(self, **extra):
         return {'source': str(self.repo), 'branch': 'main', 'fetch': False, 'state_dir': self.tmp.name + '/state',
+                'tier': 'test',  # the stand-in check (P144) is tested in test_custom_hr_load_and_payslips
                 'stacks': {'erp': {'commit_from': {'profile': str(self.profile)}},
                            'website': {'commit_from': {'coolify_service': 'website'}},
                            'drive': {'commit_from': {'container': 'drive-'}},

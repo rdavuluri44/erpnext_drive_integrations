@@ -1,0 +1,74 @@
+{
+  "doctype": "DocType",
+  "name": "Field Approval Settings",
+  "module": "Custom HR",
+  "issingle": 1,
+  "track_changes": 1,
+  "description": "Who approves what in field attendance (P159; owner, 1 December 2026): for each item, the project's project manager, the HR Head, or either. Approving attendance and confirming a face registration are the project manager's alone and are not set here. Nobody approves their own request, every item always has an approver, and every change is kept in the version history.",
+  "field_order": [
+    "team_setup_approver",
+    "team_change_approver",
+    "away_check_in_approver",
+    "supervisor_review_approver",
+    "fixed_rules"
+  ],
+  "fields": [
+    {
+      "fieldname": "team_setup_approver",
+      "label": "Setting up a worker's first team (the HR Exec asks)",
+      "fieldtype": "Select",
+      "options": "Project manager\nHR Head\nEither",
+      "default": "Either",
+      "reqd": 1,
+      "description": "Default Either: the project manager or the HR Head."
+    },
+    {
+      "fieldname": "team_change_approver",
+      "label": "Changing a worker's team (the HR Exec asks)",
+      "fieldtype": "Select",
+      "options": "Project manager\nHR Head\nEither",
+      "default": "Either",
+      "reqd": 1,
+      "description": "Default Either. Until it is approved the worker stays in the old team; other teams' supervisors of the department may mark them meanwhile, flagged for the project manager."
+    },
+    {
+      "fieldname": "away_check_in_approver",
+      "label": "A project manager's own check-in or check-out away from the site",
+      "fieldtype": "Select",
+      "options": "Project manager\nHR Head\nEither",
+      "default": "HR Head",
+      "reqd": 1,
+      "description": "Default HR Head. A project manager never confirms their own."
+    },
+    {
+      "fieldname": "supervisor_review_approver",
+      "label": "A supervisor review (many hand marks)",
+      "fieldtype": "Select",
+      "options": "Project manager\nHR Head\nEither",
+      "default": "Either",
+      "reqd": 1,
+      "description": "Default Either. The supervisor under review never reviews it."
+    },
+    {
+      "fieldname": "fixed_rules",
+      "label": "Fixed in the code",
+      "fieldtype": "HTML",
+      "options": "<p>Approving or rejecting attendance, and reviewing the exception a rejection opens: the project manager only.</p><p>Confirming a face registration or re-registration: the project manager only.</p><p>Nobody approves their own request; every item has an approver.</p>"
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 1
+    },
+    {
+      "role": "HR Manager",
+      "read": 1
+    },
+    {
+      "role": "Field Attendance Approver",
+      "read": 1
+    }
+  ]
+}

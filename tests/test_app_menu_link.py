@@ -38,5 +38,27 @@ class AppMenuLinkTests(unittest.TestCase):
         self.assertIn("module-header-20261115.js?v=7", HOOKS)
 
 
+
+PLACE_HOLDER = (ROOT / 'erpnext_drive_integrations/www/place_holder.py').read_text(encoding='utf-8')
+
+
+class EnteringAnAppTests(unittest.TestCase):
+    """Opening Frappe HR from the portal lands on HR's own start page (/desk/hr-setup, the HR Setup workspace), not on
+    another module's list: on 1 December 2026 it opened Field Attendance's Blocked Face list
+    (/desk/custom-hr/blocked-face), because the entry code opened the alphabetically first module."""
+
+    def test_the_portal_sends_hr_to_its_start_page_and_names_the_app(self):
+        self.assertIn("'hrms': '/desk/hr-setup'", PLACE_HOLDER)
+        self.assertIn("'uf_entry=' + name", PLACE_HOLDER)
+        self.assertNotIn("'uf_entry=1'", PLACE_HOLDER)
+
+    def test_the_entry_uses_the_apps_own_landing_not_the_first_module_by_name(self):
+        self.assertNotIn('open_module(modules[0])', HEADER)
+        self.assertIn("searchParams.get('uf_entry')", HEADER)
+        self.assertIn('sidebar.app_landing_route(target)', HEADER)
+        self.assertIn("(frappe.boot.app_data||[]).find(a=>a.app_name===entered)", HEADER)
+        # Already on the landing page (HR's /desk/hr-setup): stay, so HR's own start page is what shows.
+        self.assertIn("landing.split('?')[0]!==u.pathname", HEADER)
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

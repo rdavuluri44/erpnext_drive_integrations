@@ -60,7 +60,7 @@ TROUBLE = (OSError, ValueError, KeyError, TypeError, requests.RequestException, 
 
 
 def deliver(users, kind, about=None, marks=None, extra=None):
-    """Background job: one data message per phone of these people. A dead address is switched off; other failures
+    """Background job: one data message per phone of these people. A dead address is deleted (P158); other failures
     are logged without the address or the message. Returns how many phones Google accepted the message for, and
     never raises for Google's or the key's trouble: 0 then means "not on any phone", so the caller can mail."""
     devices = frappe.get_all('Mobile Device', filters={'user': ['in', users], 'enabled': 1}, fields=['name', 'user', 'token'])
@@ -90,7 +90,11 @@ def deliver(users, kind, about=None, marks=None, extra=None):
         except ValueError:
             body = None
         if rules.dead_token(response.status_code, body):
-            frappe.db.set_value('Mobile Device', device.name, 'enabled', 0, update_modified=False)
+            # P158: Google says the address is gone (the app was removed, or the address replaced): the row is deleted
+            # for good, as at sign-out, so no dead push address is kept. The phone registers again at its next
+            # sign-in if it is still in use.
+            frappe.delete_doc('Mobile Device', device.name, ignore_permissions=True, force=True,
+                              delete_permanently=True)
         else:
             # ponytail: no retry; a missed alert still shows in the app's Inbox and bell. Add a retry queue if needed.
             frappe.log_error('Mobile push not delivered', f'FCM answered {response.status_code} ({kind}).')

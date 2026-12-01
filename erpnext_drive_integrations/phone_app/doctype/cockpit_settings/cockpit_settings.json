@@ -1,0 +1,60 @@
+{
+ "doctype": "DocType",
+ "name": "Cockpit Settings",
+ "module": "Phone App",
+ "engine": "InnoDB",
+ "creation": "2026-12-01 18:00:00.000000",
+ "modified": "2026-12-01 18:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "issingle": 1,
+ "track_changes": 1,
+ "description": "Which of ERPNext's Number Cards each role sees on the phone app's Cockpit. Admin only; every change is kept in the versions (who, what, when).",
+ "field_order": [
+  "use_own_cards",
+  "cards",
+  "allowed_custom_methods",
+  "defaults_made"
+ ],
+ "fields": [
+  {
+   "fieldname": "use_own_cards",
+   "fieldtype": "Check",
+   "label": "Use my own table instead of the default cards",
+   "default": "0",
+   "description": "Unticked: each role sees the default cards listed in the module README. Ticked: each role sees only the cards in the table below. The figures are always read as the person, under their own permissions."
+  },
+  {
+   "fieldname": "cards",
+   "fieldtype": "Table",
+   "label": "Cards per role",
+   "options": "Cockpit Card",
+   "depends_on": "use_own_cards"
+  },
+  {
+   "fieldname": "allowed_custom_methods",
+   "fieldtype": "Small Text",
+   "label": "Methods a Custom card may name",
+   "description": "One per line, at most 20. A Custom Number Card is shown on the phone only when its method is listed here; the phone then calls that method as the person. Empty (the default): no Custom cards. Only the admin can change this list."
+  },
+  {
+   "fieldname": "defaults_made",
+   "fieldtype": "Small Text",
+   "label": "Default cards already made",
+   "hidden": 1,
+   "read_only": 1,
+   "description": "Kept by the system: a default card is made once, so one the admin deletes stays deleted."
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  }
+ ]
+}

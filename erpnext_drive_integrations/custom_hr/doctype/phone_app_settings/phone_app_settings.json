@@ -1,0 +1,370 @@
+{
+ "doctype": "DocType",
+ "name": "Phone App Settings",
+ "module": "Custom HR",
+ "issingle": 1,
+ "track_changes": 1,
+ "description": "The phone app's operational settings (P141): each with a default and an allowed range checked on save. Security settings can be changed only by the owner (a user listed in the private site config custom_hr_owners on the server). Every change is kept in the version history and as a numbered settings version. The face numbers are on Field Face Settings.",
+ "field_order": [
+  "section_1",
+  "modules",
+  "module_rules",
+  "section_2",
+  "lock_away_minutes",
+  "lock_misses",
+  "offline_lock_hours",
+  "key_unused_days",
+  "photo_max_side_px",
+  "section_3",
+  "language",
+  "date_format",
+  "time_format",
+  "attendance_unapproved_shown_as",
+  "trace_visible_to",
+  "remind_hours",
+  "section_4",
+  "own_request_fingerprint",
+  "leave_apply",
+  "payslips",
+  "section_5",
+  "tasks_small_step_fingerprint",
+  "tasks_count",
+  "section_6",
+  "chat_one_to_one",
+  "chat_announcement_posters",
+  "chat_pin_announcements",
+  "chat_pinned_rooms",
+  "chat_own_site_first",
+  "chat_archive_hours",
+  "chat_keep_days",
+  "chat_make_task",
+  "section_7",
+  "mail_save_attachments",
+  "mail_company_domains",
+  "section_8",
+  "auto_check_out_hours",
+  "location_max_age_minutes",
+  "section_9",
+  "latest_app_version",
+  "latest_app_sha256",
+  "app_download_per_hour"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_1",
+   "label": "Modules",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "modules",
+   "label": "Modules shown in the app",
+   "fieldtype": "Small Text",
+   "default": "cockpit\ntasks\ninbox\nchat\nmail\nhr",
+   "description": "Default cockpit, tasks, inbox, chat, mail, hr; allowed cockpit, tasks, inbox, chat, mail, hr, drive. For everyone; a role in the table below may get its own list."
+  },
+  {
+   "fieldname": "module_rules",
+   "label": "Modules by role",
+   "fieldtype": "Table",
+   "options": "Phone App Module Rule",
+   "description": "Optional. A person holding a role listed here sees the modules of that row (all their rows together) instead of the list above."
+  },
+  {
+   "fieldname": "section_2",
+   "label": "Lock and keys (security settings: the owner only)",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "lock_away_minutes",
+   "label": "Minutes away before the app locks",
+   "fieldtype": "Int",
+   "default": "3",
+   "description": "Default 3; allowed 1 to 30. The app asks for the screen lock again.",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "lock_misses",
+   "label": "Wrong unlocks before the app signs out",
+   "fieldtype": "Int",
+   "default": "5",
+   "description": "Default 5; allowed 3 to 10. On the phone.",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "offline_lock_hours",
+   "label": "Hours offline before the app locks",
+   "fieldtype": "Int",
+   "default": "12",
+   "description": "Default 12; allowed 1 to 24. Until the phone reaches the server again.",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "key_unused_days",
+   "label": "Days a phone key may stay unused",
+   "fieldtype": "Int",
+   "default": "7",
+   "description": "Default 7; allowed 1 to 90. Then the phone signs in again; the app applies it, and the server too when its device keys (P82) are built.",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "photo_max_side_px",
+   "label": "Longest side of a photo, in pixels",
+   "fieldtype": "Int",
+   "default": "1280",
+   "description": "Default 1280; allowed 640 to 1920. Sent from the phone.",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "section_3",
+   "label": "Display",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "language",
+   "label": "Language",
+   "fieldtype": "Select",
+   "options": "en",
+   "default": "en",
+   "description": "Default en; allowed en. More later."
+  },
+  {
+   "fieldname": "date_format",
+   "label": "How the app writes dates",
+   "fieldtype": "Select",
+   "options": "d MMM yyyy\ndd-MM-yyyy\ndd/MM/yyyy\nyyyy-MM-dd",
+   "default": "d MMM yyyy",
+   "description": "Default d MMM yyyy; allowed d MMM yyyy, dd-MM-yyyy, dd/MM/yyyy, yyyy-MM-dd. \"26 Nov 2026\" by default."
+  },
+  {
+   "fieldname": "time_format",
+   "label": "How the app writes times",
+   "fieldtype": "Select",
+   "options": "24h\n12h",
+   "default": "24h",
+   "description": "Default 24h; allowed 24h, 12h. 24h: 18:04; 12h: 6:04 pm."
+  },
+  {
+   "fieldname": "attendance_unapproved_shown_as",
+   "label": "An unapproved attendance is shown as",
+   "fieldtype": "Select",
+   "options": "waiting\npresent",
+   "default": "waiting",
+   "description": "Default waiting; allowed waiting, present. To the person."
+  },
+  {
+   "fieldname": "trace_visible_to",
+   "label": "Who sees an item's trail in the app",
+   "fieldtype": "Select",
+   "options": "admin\nall",
+   "default": "admin",
+   "description": "Default admin; allowed admin, all. The server answers a task's trail only to these people."
+  },
+  {
+   "fieldname": "remind_hours",
+   "label": "Hours between reminders of waiting items",
+   "fieldtype": "Int",
+   "default": "2",
+   "description": "Default 2; allowed 1 to 24. In the app."
+  },
+  {
+   "fieldname": "section_4",
+   "label": "Requests, leave and payslips",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "own_request_fingerprint",
+   "label": "Fingerprint before sending one's own requests",
+   "fieldtype": "Select",
+   "options": "yes\nno",
+   "default": "no",
+   "description": "Default no; allowed yes or no."
+  },
+  {
+   "fieldname": "leave_apply",
+   "label": "Leave applications in the app",
+   "fieldtype": "Select",
+   "options": "yes\nno",
+   "default": "yes",
+   "description": "Default yes; allowed yes or no."
+  },
+  {
+   "fieldname": "payslips",
+   "label": "Payslips in the app",
+   "fieldtype": "Select",
+   "options": "yes\nno",
+   "default": "yes",
+   "description": "Default yes; allowed yes or no."
+  },
+  {
+   "fieldname": "section_5",
+   "label": "Tasks",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "tasks_small_step_fingerprint",
+   "label": "Fingerprint for a small task step",
+   "fieldtype": "Select",
+   "options": "yes\nno",
+   "default": "no",
+   "description": "Default no; allowed yes or no."
+  },
+  {
+   "fieldname": "tasks_count",
+   "label": "What the Tasks number counts",
+   "fieldtype": "Small Text",
+   "default": "overdue\ntoday\nto_confirm",
+   "description": "Default overdue, today, to_confirm; allowed overdue, today, to_confirm."
+  },
+  {
+   "fieldname": "section_6",
+   "label": "Chat",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "chat_one_to_one",
+   "label": "One-to-one chats",
+   "fieldtype": "Select",
+   "options": "yes\nno",
+   "default": "no",
+   "description": "Default no; allowed yes or no. A display choice the app applies; no server of ours enforces it."
+  },
+  {
+   "fieldname": "chat_announcement_posters",
+   "label": "Roles that post announcements",
+   "fieldtype": "Small Text",
+   "default": "HR User",
+   "description": "Default HR User; allowed roles that exist. A role that does not exist on the site is left out."
+  },
+  {
+   "fieldname": "chat_pin_announcements",
+   "label": "Pin announcements",
+   "fieldtype": "Select",
+   "options": "yes\nno",
+   "default": "yes",
+   "description": "Default yes; allowed yes or no."
+  },
+  {
+   "fieldname": "chat_pinned_rooms",
+   "label": "Pinned rooms",
+   "fieldtype": "Small Text",
+   "description": "Default empty; allowed room addresses. Room addresses, one per line."
+  },
+  {
+   "fieldname": "chat_own_site_first",
+   "label": "The person's own site's room first",
+   "fieldtype": "Select",
+   "options": "yes\nno",
+   "default": "yes",
+   "description": "Default yes; allowed yes or no."
+  },
+  {
+   "fieldname": "chat_archive_hours",
+   "label": "Hours before a quiet room is archived in the app",
+   "fieldtype": "Int",
+   "default": "72",
+   "description": "Default 72; allowed 1 to 720."
+  },
+  {
+   "fieldname": "chat_keep_days",
+   "label": "Days of chat kept on the phone",
+   "fieldtype": "Int",
+   "default": "7",
+   "description": "Default 7; allowed 1 to 30."
+  },
+  {
+   "fieldname": "chat_make_task",
+   "label": "Who may make a task from a message",
+   "fieldtype": "Select",
+   "options": "nobody\nmanagers",
+   "default": "managers",
+   "description": "Default managers; allowed nobody, managers."
+  },
+  {
+   "fieldname": "section_7",
+   "label": "Mail",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "mail_save_attachments",
+   "label": "Attachments may be saved to the phone",
+   "fieldtype": "Select",
+   "options": "yes\nno",
+   "default": "no",
+   "description": "Default no; allowed yes or no. A display choice the app applies; no server of ours enforces it."
+  },
+  {
+   "fieldname": "mail_company_domains",
+   "label": "The company's mail domains",
+   "fieldtype": "Small Text",
+   "description": "Default empty; allowed domain names. One per line; left out when empty, so the app uses its own default."
+  },
+  {
+   "fieldname": "section_8",
+   "label": "Attendance (the server applies these too)",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "auto_check_out_hours",
+   "label": "Hours after a check-in before the automatic check-out",
+   "fieldtype": "Int",
+   "default": "12",
+   "description": "Default 12; allowed 1 to 24. The server checks out at this time; fixed for each entry at its check-in."
+  },
+  {
+   "fieldname": "location_max_age_minutes",
+   "label": "Minutes a location may be old at a capture",
+   "fieldtype": "Int",
+   "default": "5",
+   "description": "Default 5; allowed 1 to 30. The server refuses an older one."
+  },
+  {
+   "fieldname": "section_9",
+   "label": "The app release (download page)",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "latest_app_version",
+   "label": "The current app release",
+   "fieldtype": "Data",
+   "description": "Default empty; allowed up to 40 letters, digits, . + -. Shown on the download page, and to the app (bootstrap's latest_app_version) only while its file is there and matches; empty: no release offered yet."
+  },
+  {
+   "fieldname": "latest_app_sha256",
+   "label": "SHA-256 of the current release file",
+   "fieldtype": "Data",
+   "description": "Default empty; allowed 64 hexadecimal characters. The download page serves the file only when it matches; empty: no release offered.",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "app_download_per_hour",
+   "label": "Downloads of the release an hour from one address",
+   "fieldtype": "Int",
+   "default": "300",
+   "description": "Default 300; allowed 30 to 3000. A whole site behind one connection downloads at once on its first day."
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1
+  },
+  {
+   "role": "System Manager",
+   "permlevel": 1,
+   "read": 1,
+   "write": 1
+  },
+  {
+   "role": "HR Manager",
+   "read": 1
+  },
+  {
+   "role": "HR Manager",
+   "permlevel": 1,
+   "read": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC"
+}

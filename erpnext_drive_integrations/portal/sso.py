@@ -79,6 +79,19 @@ def init_state():
         CREATE TABLE IF NOT EXISTS revoked_oidc (sid TEXT PRIMARY KEY, created INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS logout_events (jti TEXT PRIMARY KEY, created INTEGER NOT NULL);
         ''')
+        # P141 review: the sign-in service's subject (`sub`) of each session, so a right bound to a person's sign-in
+        # identity (the owner, custom_hr access.is_owner) cannot be taken by renaming or recreating an ERP account.
+        for attempt in range(5):  # once, at migrate and deploy; a busy registry is retried, not fatal
+            try:
+                db.execute('ALTER TABLE sessions ADD COLUMN sub TEXT')
+                break
+            except sqlite3.OperationalError as error:
+                text = str(error).lower()
+                if 'duplicate column name' in text:
+                    break
+                if 'database is locked' not in text or attempt == 4:
+                    raise
+                time.sleep(0.2 * (attempt + 1))
 
 
 def cookie(name, value, *, httponly=True, max_age=None):
@@ -216,7 +229,16 @@ def on_session_creation(login_manager):
         old = db.execute("SELECT user,revoked FROM browsers WHERE id=?", (bid,)).fetchone()
         if old["revoked"] or old["user"] != login_manager.user:
             raise frappe.AuthenticationError("Start a new SSO session")
-        db.execute("INSERT OR REPLACE INTO sessions VALUES(?,?,?,?,?,?)", (frappe.local.site, digest(frappe.session.sid), bid, claims["sid"], login_manager.user, int(time.time()),))
+        row = (frappe.local.site, digest(frappe.session.sid), bid, claims["sid"], login_manager.user, int(time.time()))
+        try:
+            db.execute("INSERT OR REPLACE INTO sessions(site,hash,browser,oidc_sid,user,created,sub) VALUES(?,?,?,?,?,?,?)",
+                       row + (str(claims.get("sub") or "") or None,))
+        except sqlite3.OperationalError as error:
+            # Before the migrate that adds the `sub` column (init_state): the session without it, as before; such a
+            # session proves no sign-in subject (session_subject answers None), so it is never the owner.
+            if "no column named sub" not in str(error).lower():
+                raise
+            db.execute("INSERT OR REPLACE INTO sessions(site,hash,browser,oidc_sid,user,created) VALUES(?,?,?,?,?,?)", row)
     cookie(BROWSER_COOKIE, raw)
     cookie(PENDING_COOKIE, "", httponly=False, max_age=0)
 
@@ -226,6 +248,20 @@ def current_record():
         return None
     with registry() as db:
         return db.execute("SELECT s.*, b.revoked FROM sessions s JOIN browsers b ON b.id=s.browser WHERE s.site=? AND s.hash=?", (frappe.local.site, digest(frappe.session.sid))).fetchone()
+
+
+def session_subject():
+    """The sign-in service's subject of this request's session: only for a live session made by a verified sign-in
+    (a password session has none), else None."""
+    if not enabled():
+        return None
+    try:
+        record = current_record()
+    except Exception:  # noqa: BLE001 - no registry: no proof of who signed in
+        return None
+    if not record or revoked(record) or record["user"] != frappe.session.user or "sub" not in record.keys():
+        return None
+    return record["sub"] or None
 
 
 def revoked(record):

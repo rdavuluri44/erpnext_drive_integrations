@@ -52,24 +52,31 @@ private companion.
 | B1 | Build, sign and distribute the app (and signing-key custody) | maintainer, owner go | each release | designed; key custody a gap | — | yes |
 | B2 | Photo-store Drive account and its token renewal | operator | set-up, renewal failure | in use | — | yes |
 | B3 | Per-person storage quota and camera viewers | admin | joiner, request | designed | — | yes |
-| B4 | Lost or stolen phone (remote wipe, key removal, sessions ended) | employee, admin | loss or theft | **gap** | — | no |
+| B4 | Field attendance phones: registering one (hardware attestation), a lost or stolen phone (removal, wipe), a phone that has not synced, the role ending, "update needed" (P135, P155, P159) | employee, HR Head, admin | new phone, loss or theft | in use on test | [field phones](field-phones.md) | no |
 | B5 | Camera access on the Desk (admins only for now) and the ERP's account on the recorder, its password and token (P87) | owner decides; admin, operator | access change, set-up, rotation | designed | [cameras](cameras.md) | yes |
+| B6 | Register the native app with a site: its OAuth client ID, app ID and signing-key fingerprint into the private profile (P134) | owner (fingerprint), operator | first sign-in on a site, new signing key | designed | [native app link](native-app-link.md) | yes |
+| B7 | Publish an app release on the download page: the signed file, its version and SHA-256, the page checked from a phone that is not signed in; going back to an earlier release (P143) | admin, owner (SHA-256) | each release | designed | [app release](app-release.md) | yes |
+| B8 | Change the phone app's settings (modules by role, lock times, formats, chat and mail, automatic check-out, location age), checked by the numbered settings version (P141) | admin, owner (security settings) | when the organisation changes how it works | designed | [phone app settings](phone-app-settings.md) | no |
 
 ### C. Attendance and HR
 
 | # | Procedure | Who | When | Status | SOP | Private |
 |---|---|---|---|---|---|---|
-| C1 | Set up a Field Site (fence, accuracy, members, engineer, approval box, check-in block) | admin, HR | new or changed site | in use | — | yes |
-| C2 | Worker assignments and shift allocation | HR, supervisor | worker joins or moves | in use, not described | — | yes |
-| C3 | Team capture and engineer verification | supervisor, engineer | every shift | in use | — | no |
+| C1 | Set up a project for field attendance from scratch: the Field Site (one per project, its fence), shifts, members and their roles with departments, the site settings, the approval screen, the hand-marking and exception settings, then teams and faces (P159) | admin, HR Head, HR Exec, project manager | new or changed project | designed | [project setup](field-project-setup.md) | yes |
+| C2 | Teams by department: the HR Exec asks for a worker's first team and team changes, the approver the screen names decides; marking another team's worker of the department, flagged for the project manager (P159) | HR Exec, HR Head, project manager, supervisor | worker joins or moves | designed | [teams](field-teams.md) | yes |
+| C13 | Who does what in field attendance, by role: admin, HR Head, HR Exec, project manager, engineer, supervisor, worker (P159) | everyone | taking a role | designed | [roles](field-roles.md) | yes |
+| C3 | Mark the team's attendance by face: capture sessions, marking by hand after the failed checks, another team's worker of the department, the sync limit (P155, P159) | supervisor, engineer, HR Exec | every shift | in use on test | [team capture](team-capture.md) | no |
 | C4 | Attendance approval (single and bulk, offline-marked entries) | project manager | daily | in use | [attendance approval](attendance-approval.md) | no |
-| C5 | Self check-in and check-out (selfie today; biometric when P82 is built) | employee | every shift | in use; change designed | — | no |
+| C5 | Self check-in and check-out: the server's shift, the selfie and face check per site, no location, made-up locations, a project manager away from the site (P122, P155) | employee, project manager, HR Head | every shift | in use on test; biometric when P82 is built | [own check-in](own-check-in.md) | no |
 | C6 | Corrections, returns, void and cancel (P24) | supervisor, project manager, HR | errors | **gap**: rules not agreed | — | no |
-| C7 | Face enrolment of field workers with one good phone (P95) | HR, project manager, or the worker's supervisor or engineer | onboarding, model change | designed | [face enrolment](field-face-enrolment-and-consent.md) | yes |
-| C8 | Face consent, withdrawal, and attendance without a face (P95); [agreement draft](face-attendance-agreement.md) | HR, project manager, supervisor or engineer, worker | onboarding, any time | designed | [face enrolment](field-face-enrolment-and-consent.md) | yes |
-| C9 | Uncertain matches and the offline queue (P95) | supervisor, project manager | after capture or sync | designed | — | no |
+| C7 | Face enrolment of field workers with one good phone (P95); since P159 the HR Exec of the project (or the HR Head or the admin) registers, the project manager alone confirms | HR Exec, HR Head, project manager | onboarding, model change | designed | [face enrolment](field-face-enrolment-and-consent.md) (being rewritten, #212) | yes |
+| C8 | Face consent and attendance without a registered face (P95); no withdrawal by the worker, and since P159 no removal by hand: the face goes when the employee is set to Left; [agreement draft](face-attendance-agreement.md) | HR Exec, HR Head, project manager, worker | onboarding, leaving | designed | [face enrolment](field-face-enrolment-and-consent.md) (being rewritten, #212) | yes |
+| C9 | Uncertain matches and the offline queue: the project manager approves only the server's suggestion or rejects (P95, P135) | supervisor, project manager | after capture or sync | in use on test | [attendance approval](attendance-approval.md) step 7, [team capture](team-capture.md) step 7 | no |
 | C10 | Legal opinion on face attendance (P95) | owner | see P95 | designed | — | yes |
 | C11 | Team tasks: the level of each designation, a person's projects and departments at onboarding, giving and following tasks, leavers' open tasks (P121) | HR manager, managers, everyone | new designation, onboarding, move, daily work, person leaves | partly | [team tasks](team-tasks.md) (draft) | no |
+| C12 | Review an attendance exception (a rejection, or a supervisor review after many marks by hand): find the cause (supervisor, process, technical, other), record the action taken, link the attendance HR recorded when the worker did work, close it (P156; since P159 a rejection's by the project manager, a supervisor review's by whom the approval screen names) | project manager, HR Head, HR Exec | each rejection; reminder after the set days | designed | [attendance exception review](attendance-exception-review.md) | no |
+| C16 | The phone's live-check model files built by us: rebuild, compare answers, replace only by pull request (P135) | operator, owner | source or tool change, a failed check | in use | [model files built by us](face-model-files-built-by-us.md) | no |
+| C17 | Set up ERPNext workflow approvals: tick "Sends for approval" and "Withdraws the request" on the right transitions, submit and cancel only through the workflow, nobody approves their own request (P118) | admin | every new or changed workflow; after the first P118 migrate | designed | [workflow approvals](workflow-approvals.md) | no |
 
 ### D. Mail
 
@@ -119,6 +126,7 @@ private companion.
 | G11 | An upstream changes its licence: hold at the last suitable version and part ways (P124) | operator, owner | watch finding | partly | [licence change](upstream-licence-change.md) | no |
 | G13 | Decide every upstream-watch finding within the week; record it in `docs/upstream-findings.json` (P130) | operator, owner | each digest, an overdue alert | in use | [decide every finding](upstream-findings-decisions.md) | no |
 | G12 | Rebuild from our own copies of the upstream components; quarterly drill (P124) | operator | upstream gone, every quarter | partly | [restore from copies](upstream-copies-restore.md) | yes |
+| G14 | The launch load test on the test site, with the test-only stand-in for the phone hardware check (P144) | operator | before the first app release; after a face-sync or server change | designed | [load test](load-test.md) (draft) | yes |
 
 ### H. Security and secrets
 

@@ -140,6 +140,7 @@
         "erpnext_drive_integrations/public/push-worker.js",
         "erpnext_drive_integrations/public/module-header-*.js",
         "erpnext_drive_integrations/www/signed_out.*",
+        "erpnext_drive_integrations/www/signed_in.*",
         "erpnext_drive_integrations/www/place_holder.*",
         "erpnext_drive_integrations/www/__init__.py",
         "tests/portal/**",
@@ -160,6 +161,7 @@
         "tests/test_desk_signout.py",
         "tests/test_portal_deep_link.py",
         "tests/portal/test_mobile.py",
+        "tests/portal/test_native_app.py",
         "tests/test_desk_top_bar.py",
         "tests/test_portal_site_look.py"
       ],
@@ -194,13 +196,33 @@
         "tests/test_custom_hr_face_privacy.py",
         "tests/test_mobile_contract.py",
         "tests/test_request_ids.py",
+        "tests/request_log_site.py",
+        "tests/test_face_enrol_once.py",
         "tests/test_own_check_in.py",
+        "tests/test_native_bootstrap.py",
         "tests/test_app_screens.py",
         "deployment/face-models.json",
         "tools/fetch_face_models.py",
         "tools/make_face_test_crowd.py",
         "docs/face-trial.md",
-        "tests/test_custom_hr_face_engine.py"
+        "tests/test_custom_hr_face_engine.py",
+        "tests/test_attestation.py",
+        "tests/test_custom_hr_face_offline.py",
+        "tests/test_custom_hr_face_sync_mock.py",
+        "tests/test_custom_hr_face_review.py",
+        "tests/test_custom_hr_face_addon.py",
+        "tests/test_custom_hr_face_rules.py",
+        "tests/test_custom_hr_exception.py",
+        "tests/test_custom_hr_roles_and_moves.py",
+        "tests/test_custom_hr_pm_everywhere.py",
+        "tests/test_custom_hr_teams.py",
+        "tests/test_custom_hr_app_settings.py",
+        "tests/test_custom_hr_app_settings_site.py",
+        "tests/test_custom_hr_face_recheck.py",
+        "tests/test_custom_hr_load_and_payslips.py",
+        "tools/load_test_field.py",
+        "tools/fetch_face_addon.py",
+        "tests/attestation/**"
       ],
       "depends_on": [
         "erp-addon-shell"
@@ -215,9 +237,25 @@
         "tests/test_custom_hr_face_privacy.py",
         "tests/test_mobile_contract.py",
         "tests/test_request_ids.py",
+        "tests/test_face_enrol_once.py",
         "tests/test_own_check_in.py",
+        "tests/test_native_bootstrap.py",
         "tests/test_app_screens.py",
-        "tests/test_custom_hr_face_engine.py"
+        "tests/test_custom_hr_face_engine.py",
+        "tests/test_attestation.py",
+        "tests/test_custom_hr_face_offline.py",
+        "tests/test_custom_hr_face_sync_mock.py",
+        "tests/test_custom_hr_face_review.py",
+        "tests/test_custom_hr_face_addon.py",
+        "tests/test_custom_hr_face_rules.py",
+        "tests/test_custom_hr_exception.py",
+        "tests/test_custom_hr_roles_and_moves.py",
+        "tests/test_custom_hr_pm_everywhere.py",
+        "tests/test_custom_hr_teams.py",
+        "tests/test_custom_hr_app_settings.py",
+        "tests/test_custom_hr_app_settings_site.py",
+        "tests/test_custom_hr_face_recheck.py",
+        "tests/test_custom_hr_load_and_payslips.py"
       ],
       "upstream": [
         {
@@ -254,6 +292,11 @@
           "name": "ControlFace10K (synthetic faces, numbers only)",
           "license": "CC BY 4.0",
           "url": "https://huggingface.co/datasets/HuMInGameLab/ControlFace10K"
+        },
+        {
+          "name": "Android key attestation sample library (test chain only)",
+          "license": "Apache-2.0",
+          "url": "https://github.com/google/android-key-attestation"
         }
       ]
     },
@@ -293,11 +336,23 @@
       "summary": "Alerts to the mobile app while it is closed: the Mobile Device list, register / unregister calls, and data-only messages to Google FCM when something waits for a person or was returned to them.",
       "readme": "erpnext_drive_integrations/mobile_push/README.md",
       "paths": ["erpnext_drive_integrations/mobile_push/**", "tests/test_mobile_push.py", "tests/test_mobile_push_behaviour.py"],
-      "depends_on": ["erp-addon-shell"],
-      "tests": ["tests/test_mobile_push.py", "tests/test_mobile_push_behaviour.py"],
+      "depends_on": ["erp-addon-shell", "portal-sso"],
+      "tests": ["tests/test_mobile_push.py", "tests/test_mobile_push_behaviour.py", "tests/portal/test_mobile.py"],
       "upstream": [
         {"name": "Frappe Framework", "license": "MIT", "url": "https://github.com/frappe/frappe"},
         {"name": "Firebase Cloud Messaging HTTP v1 (Google service, no code included)", "license": "Google APIs Terms of Service", "url": "https://firebase.google.com/docs/cloud-messaging"}
+      ]
+    },
+    {
+      "id": "phone-app-server",
+      "title": "Phone app server parts",
+      "summary": "What the phone app needs from the server that is not attendance: crash reports with no personal data, kept only on our own server (P150), and which of ERPNext's own Number Cards each role sees on Cockpit (read by the phone through ERPNext's own call, as the person).",
+      "readme": "erpnext_drive_integrations/phone_app/README.md",
+      "paths": ["erpnext_drive_integrations/phone_app/**", "tests/test_phone_app_crash.py", "tests/test_phone_app_cockpit.py"],
+      "depends_on": ["erp-addon-shell", "admin-alerts"],
+      "tests": ["tests/test_phone_app_crash.py", "tests/test_phone_app_cockpit.py"],
+      "upstream": [
+        {"name": "Frappe Framework", "license": "MIT", "url": "https://github.com/frappe/frappe"}
       ]
     },
     {
@@ -305,9 +360,9 @@
       "title": "Notification service",
       "summary": "One function through which the business system tells a person something: a decision alerts the phone and is reminded every 4 hours by day, information goes to the Notices room in chat, mail is the fallback; each event once, a record of what was sent, and the numbers of what waits for a person.",
       "readme": "erpnext_drive_integrations/notifications/README.md",
-      "paths": ["erpnext_drive_integrations/notifications/**", "tests/test_notifications.py", "tests/test_notification_service.py"],
+      "paths": ["erpnext_drive_integrations/notifications/**", "tests/test_notifications.py", "tests/test_notification_service.py", "tests/test_app_approvals.py"],
       "depends_on": ["erp-addon-shell", "mobile-push", "chat-rooms", "custom-hr"],
-      "tests": ["tests/test_notifications.py", "tests/test_notification_service.py"],
+      "tests": ["tests/test_notifications.py", "tests/test_notification_service.py", "tests/test_app_approvals.py"],
       "upstream": [
         {"name": "Frappe Framework", "license": "MIT", "url": "https://github.com/frappe/frappe"}
       ]

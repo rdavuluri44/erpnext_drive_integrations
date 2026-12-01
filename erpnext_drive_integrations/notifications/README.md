@@ -40,7 +40,8 @@ something is decided, by anyone and anywhere, its alert is removed from the phon
 
 **What leaves the server** (owner, 28 November 2026): to the phone, a reason (`approval`, `verify`, `returned`),
 `needs` and `sound` (see the table above), a short code for the sort of thing (`about`: `attendance`, `payment`, `purchase`,
-`leave`, `petty_cash`, `store`, `task`; none for other document types) and a **mark**. The mark stands for the thing
+`leave`, `petty_cash`, `store`, `task`; none for other document types; a rejected attendance's exception, P156, is
+`attendance`) and a **mark**. The mark stands for the thing
 without saying what it is: only this server can compute it, and it is different for every person. A reminder
 carries a count and the oldest wait in hours. A removal carries the mark alone. Never a document type, a document
 ID, a site, a person's name, an amount or a text. The phone learns what a mark stands for from "what waits for me",
@@ -68,6 +69,37 @@ stays on this server, on its record, and is shown in the Inbox to the person it 
   `deadline`. With them the app opens the thing an alert's mark stands for, and sets its own list right when a
   removal was lost: an alert whose mark is not in `items` is no longer waiting. Chat and mail unread counts are
   not in it: the app asks those servers.
+- `api.waiting` items also carry `path`, the Desk link (`/desk/<document-type>/<ID>`; P118).
+- `api.approvals`, `api.approval` (GET) and `api.approval_decide` (POST), in `approvals.py` (P118): the other
+  approvals in the phone app (ERPNext and Frappe HR documents under a workflow; not our own modules' documents). The
+  list comes from the same waiting records as `waiting`. Each item: title, who made it, since when, the amount from
+  the document as it is now (field permissions respected), the state, the version (`modified`), the actions this
+  person may take, and who else it waits for. A decision takes one of those actions through ERPNext's own
+  `apply_workflow`, on the version (required) and state the person saw, under a row lock, once per request ID
+  (required). Answer codes: `done`, `queued`, `decided`, `changed`, `busy`, `own_document`, `not_allowed`,
+  `refused`, `request_id_mismatch`. `approvals` pages with `after` and answers `next`. Shapes in `custom_hr/API.md`.
+- `entry_points` (through `override_whitelisted_methods` on Frappe's client, form, bulk and `run_doc_method` calls,
+  and an auth hook on the REST, v2 `run_doc_method` and MCP routes, after the caller is signed in): where a person's
+  own request names a document under an active workflow,
+  a submission is refused when the workflow has a submitted state and a cancellation when it has a cancel step
+  (`not_through_workflow`); saves inside the request are left alone. The Bank Reconciliation Tool's calls that make
+  an entry run ERPNext's own code with the submit held back (`hold_submit`) for a document type under such a
+  workflow, so the entry is a draft for its approval (`waits_for_approval`); the same for ERPNext's other calls that
+  make and submit one document (`entry_points.WRAPPED`; positional arguments bound to ERPNext's names, ERPNext's
+  own HTTP methods kept). Only the outermost document is held. A Subcontracting Order asked to be submitted is saved
+  as a draft instead; a split batch's Repack entry is held and the batch still answered; Production Plan's and Job
+  Card's methods (`SUBMIT_SWITCHES`) run with their own submit switch off for a gated type. Data Import's "Submit
+  after import" is refused for such a type (`check_data_import`, and again at start), and so is a "Document Status"
+  column of 1 (`refuse_import_submit`).
+- `approvals.guard_own_approval` (validate, before submit, before update after submit, before cancel): the people a
+  document belongs to (who made it or an amended earlier version, the employee it is for or pays) may
+  move its state only through a transition ticked "Sends for approval" or "Withdraws the request", into a cancelled
+  state, or back into the first state (`own_document` otherwise), whichever way it is moved. `events` leaves such
+  people out of a document's waiting records. `setup.install` (after every migrate) makes the two marks on Workflow
+  Transition (ticking the existing sending steps the first time) and switches on Frappe HR's own "prevent self
+  approval" settings for leave and expense claims; `setup.keep_self_approval_blocks` refuses unticking them;
+  `setup.check_marks` refuses a mark on a deciding step when a workflow is saved, and change tracking is on for
+  Workflow. See `docs/sop/workflow-approvals.md`.
 - `Notification Record` (DocType, System Manager, read only): who, kind, why, about what, the state it was in,
   since when, how it was sent (`phone`, `mail`, `workflow mail`; `inbox` for a notice), reminders, when it was
   closed; for a notice only, its sentence (`subject`), when it was read (`read_at`) and when it was mailed

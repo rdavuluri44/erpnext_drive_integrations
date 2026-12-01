@@ -47,7 +47,7 @@ def get_context(context):
         if isinstance(logo, list):
             logo = logo[0] if logo else ''
         if route.startswith('/desk/'):
-            route += ('&' if '?' in route else '?') + 'uf_entry=1'
+            route += ('&' if '?' in route else '?') + 'uf_entry=' + name  # which app was entered (module-header)
         apps.append({'id': name, 'name': app.get('app_title') or name, 'url': route, 'logo': logo})
     apps.extend([
         {'id': 'drive', 'name': 'Drive', 'url': 'https://drive.example.com/files/spaces/projects', 'logo': '/assets/erpnext_drive_integrations/app-logos/external-office.svg'},

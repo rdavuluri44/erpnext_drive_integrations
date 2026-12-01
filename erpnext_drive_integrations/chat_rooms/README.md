@@ -9,7 +9,8 @@ People should find themselves in the right chat rooms without anyone managing ro
 | Room | Address | Who is in it | Who may write |
 |---|---|---|---|
 | Site | `#site-<site record>` | every enabled member of an enabled Field Site | members |
-| Team | `#team-<site record>-<supervisor's chat name>` | the supervisor, the engineer assigned to them (while an active engineer of the site) and the site's approvers | members |
+| Team | `#team-<site record>-<lead's chat name>` | the team's lead (a supervisor, or since P159 an engineer who leads a team), the engineer assigned to a supervisor (while an active engineer of the site), the site's approvers and, since P159, the team's workers who have a login | members |
+| Department (P159) | `#dept-<site record>-<department>` | the site's supervisors and engineers of that department and its workers there who have a login | members |
 
 Rules that follow from this:
 
@@ -18,6 +19,9 @@ Rules that follow from this:
 - A person is put into rooms only once they have **signed in to chat once**: their chat account is made at the first sign-in, and an invitation is accepted automatically only at the moment it is made. The hourly run adds them afterwards (within the hour), and makes any invitation that is still pending again.
 - A disabled site keeps its rooms, with nobody in them. A disabled person leaves their site and team rooms.
 - An empty room is not created.
+- The rooms follow the approved teams (owner, 1 December 2026, P159): a new, changed or ended team (Field Worker
+  Assignment) starts the site's room sync, as a change of the site does. Department names come from the business
+  system's records, never from this code.
 
 **Spaces (owner, 29 November 2026).** The company's chat is laid out as a **space** per office or site, a
 **room** per department inside it, and each conversation as a **thread** inside a room. Incidents are posted in

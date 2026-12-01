@@ -19,11 +19,26 @@ def _user():
 
 # A phone registers at sign-in and leaves at sign-out; 30 an hour per person is far more than that, and a looping
 # app cannot grow the device list without bound (P123 review).
+def _limit(method):
+    """30 an hour per person; a resend that only gets its kept first answer is not counted (P157 review)."""
+    from erpnext_drive_integrations.custom_hr import request_log
+    return request_log.repeats_unlimited(method, lambda kwargs: kwargs.get('request_id'),
+                                         rate_limit(limit=30, seconds=60 * 60, methods=['POST'], ip_based=False,
+                                                    user_based=True))
+
+
 @frappe.whitelist(methods=['POST'])
-@rate_limit(limit=30, seconds=60 * 60, methods=['POST'], ip_based=False, user_based=True)
-def register_device(token, platform='android'):
+@_limit('register_device')
+def register_device(token, platform='android', request_id=None):
     """This phone's push address for the signed-in person. One phone per person: registering a new phone removes
-    the older one. An address signed in by someone else moves to the new person."""
+    the older one. An address signed in by someone else moves to the new person. Optional `request_id` (P157): a
+    resend answers the first answer; only a fingerprint of the address is kept with it."""
+    from erpnext_drive_integrations.custom_hr import request_log
+    return request_log.once('register_device', request_id, lambda: _register(token, platform),
+                            content=dict(token=token, platform=platform))
+
+
+def _register(token, platform):
     user = _user()
     if platform != 'android' or not rules.valid_token(token):
         frappe.throw(_('This phone could not be registered for alerts.'))
@@ -39,9 +54,14 @@ def register_device(token, platform='android'):
 
 
 @frappe.whitelist(methods=['POST'])
-@rate_limit(limit=30, seconds=60 * 60, methods=['POST'], ip_based=False, user_based=True)
-def unregister_device(token):
+@_limit('unregister_device')
+def unregister_device(token, request_id=None):
     """Sign-out: this phone gets no more alerts for this person. Only the person's own record is removed."""
+    from erpnext_drive_integrations.custom_hr import request_log
+    return request_log.once('unregister_device', request_id, lambda: _unregister(token), content=dict(token=token))
+
+
+def _unregister(token):
     user = _user()
     if rules.valid_token(token):
         for name in frappe.get_all('Mobile Device', filters={'user': user, 'token_hash': rules.token_hash(token)},

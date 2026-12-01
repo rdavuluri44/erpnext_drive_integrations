@@ -5,6 +5,7 @@ Every call answers for the signed-in person only. A refusal by the rules is an a
 (`not_allowed`, `changed`, `wrong_state`, `reason_needed`, `proof_needed`, `unassigned`, `date_needed`,
 `title_needed`, `place_needed`, `bad_value`, `unknown_action`).
 """
+import hashlib
 import re
 
 import frappe
@@ -102,9 +103,22 @@ def task(name):
         return _refused(error)
     trail = found.pop('trail')
     out = _out(found, today, me, service.assignable())
-    out['trail'] = [dict(row, at=str(row['at']) if row.get('at') else None) for row in trail]
+    visible = _trail_visible(frappe.session.user)
+    out['trail'] = [dict(row, at=str(row['at']) if row.get('at') else None) for row in trail] if visible else []
+    out['trail_hidden'] = not visible
     _named([out], [out['trail']])
     return {'ok': True, 'task': out}
+
+
+def _trail_visible(user):
+    """Who sees a task's trail (P141, the admin setting `trace_visible_to`): `admin` (the default) only the admin,
+    `all` everyone who sees the task. Applied here, so the app's hiding of it is not the only protection."""
+    try:
+        from erpnext_drive_integrations.custom_hr import app_settings
+        from erpnext_drive_integrations.custom_hr.access import is_manager
+    except ImportError:  # the field-attendance module is not installed: the trail stays as before
+        return True
+    return app_settings.value('trace_visible_to') == 'all' or is_manager(user)
 
 
 @frappe.whitelist(methods=['GET'])
@@ -156,19 +170,23 @@ class _Refused(Exception):
 def _once(method, request_id, values, run):
     """The app's request ID (P103, as for attendance): the same ID sent again answers the first answer and changes
     nothing, so a retry after a lost answer never makes a second task; the same ID with other content is refused.
-    A refused call keeps nothing, so the ID can be sent again once the person corrected what was wrong."""
+    A refused call keeps nothing, so the ID can be sent again once the person corrected what was wrong.
+
+    P157: the content's fingerprint is kept beside the ID (request_log), and the same ID with other content is
+    refused with `request_id_mismatch`; without the argument the `X-Request-ID` header is the ID. Rows kept before
+    carry the shortened fingerprint in the call's name and are still compared."""
+    from erpnext_drive_integrations.custom_hr import request_log
+    request_id = request_log.given(request_id)
     if not request_id:
+        if request_log.native():  # the phone app always sends one (owner, 1 December 2026)
+            request_log.refuse(request_log.NEEDED, 'request_id_needed')
         try:
             return run()
         except _Refused as refused:
             return _refused(refused.error)
-    import hashlib
-    import json
-    from erpnext_drive_integrations.custom_hr import request_log
-    content = hashlib.sha256(json.dumps(values, sort_keys=True, default=str).encode()).hexdigest()[:20]
     frappe.db.savepoint('team_task_request')
     try:
-        return request_log.once(method + ':' + content, request_id, run)
+        return request_log.once(method, request_id, run, content=values)
     except _Refused as refused:
         frappe.db.rollback(save_point='team_task_request')
         return _refused(refused.error)
@@ -210,5 +228,7 @@ def act(name, action, reason=None, note=None, proof_file=None, to_user=None, due
             raise _Refused(error)
         return {'ok': True, 'task': _named([_out(after, service.today(), me, service.assignable())])[0]}
     content = {'name': name, 'action': action, 'reason': reason, 'note': note, 'proof_file': proof_file,
-               'to_user': to_user, 'due_date': due_date, 'revision': revision, 'photo': bool(photo)}
+               'to_user': to_user, 'due_date': due_date, 'revision': revision,
+               # the photo's own fingerprint (P157 review): a resend with another proof photo is another request
+               'photo': hashlib.sha256(str(photo).encode()).hexdigest() if photo else None}
     return _once('team_tasks.act', request_id, content, run)

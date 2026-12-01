@@ -1,0 +1,31 @@
+{
+ "doctype": "DocType",
+ "name": "Phone App Module Rule",
+ "module": "Custom HR",
+ "engine": "InnoDB",
+ "istable": 1,
+ "track_changes": 0,
+ "field_order": [
+  "role",
+  "modules"
+ ],
+ "fields": [
+  {
+   "fieldname": "role",
+   "label": "Role",
+   "fieldtype": "Link",
+   "options": "Role",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "modules",
+   "label": "Modules",
+   "fieldtype": "Small Text",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "One per line, from cockpit, tasks, inbox, chat, mail, hr, drive."
+  }
+ ],
+ "permissions": []
+}

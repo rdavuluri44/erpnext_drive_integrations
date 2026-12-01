@@ -1,0 +1,31 @@
+{
+  "doctype": "DocType",
+  "name": "Field Attendance Exception Settings",
+  "module": "Custom HR",
+  "issingle": 1,
+  "track_changes": 1,
+  "description": "Attendance exceptions (P156): when an open exception is reminded of. Who reviews is no setting (P159): the project manager reviews a rejection's exception; Field Approval Settings names who reviews a supervisor review. Each setting has a default and an allowed range checked on save; every change is kept in the version history.",
+  "field_order": [
+    "reminder_days"
+  ],
+  "fields": [
+    {
+      "fieldname": "reminder_days",
+      "label": "Days an exception may stay open before a reminder",
+      "fieldtype": "Int",
+      "default": "3",
+      "description": "Default 3; allowed 1 to 14. An exception still open (Open or Under review) this many days after the rejection, and again every so many days, is reminded of to its reviewers (checked daily)."
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 1
+    },
+    {
+      "role": "HR Manager",
+      "read": 1
+    }
+  ]
+}

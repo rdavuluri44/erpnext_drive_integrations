@@ -151,8 +151,11 @@ class Site:
         rows = self.rows(doctype, filters)
         return [r[pluck] for r in rows] if pluck else rows
 
-    def get_doc(self, values):
+    def get_doc(self, values, name=None):
         site = self
+        if name is not None:  # a document itself (P118: whose it is)
+            document = self.documents.get(values, {}).get(name) or {}
+            return Row(dict({'owner': 'maker@x'}, **document), doctype=values, name=name)
 
         class Doc:
             def insert(self, ignore_permissions=False):
@@ -555,13 +558,14 @@ class WhatWaitsForMe(unittest.TestCase):
         self.assertEqual(answer['items'], [
             {'mark': mark('pm@x', 'Purchase Order', 'PO-1'), 'reason': 'approval', 'about': 'purchase',
              'doctype': 'Purchase Order', 'docname': 'PO-1', 'site': None, 'waiting_since': '2026-11-27 08:00:00',
-             'deadline': None},
+             'deadline': None, 'path': '/desk/purchase-order/PO-1'},
             {'mark': mark('pm@x', rules.ATTENDANCE, 'FAE-1'), 'reason': 'verify', 'about': 'attendance',
              'doctype': rules.ATTENDANCE, 'docname': 'FAE-1', 'site': 'S1', 'waiting_since': '2026-11-27 10:00:00',
-             'deadline': None},
+             'deadline': None, 'path': '/desk/field-attendance-entry/FAE-1'},
             {'mark': mark('pm@x', 'Purchase Order', 'PO-2'), 'reason': 'approval', 'about': 'purchase',
              'doctype': 'Purchase Order', 'docname': 'PO-2', 'site': None, 'waiting_since': '2026-11-27 10:00:00',
-             'deadline': '2026-11-29 18:00:00'}], 'the things, oldest first, each with the mark its alert carried')
+             'deadline': '2026-11-29 18:00:00', 'path': '/desk/purchase-order/PO-2'}],
+            'the things, oldest first, each with the mark its alert carried and the Desk link (P118)')
         self.assertEqual(answer['items'][0]['mark'], site.pushes[0][3]['pm@x'])
         self.assertNotIn('other@x', json.dumps(answer), 'nobody else who waits')
         fake.session.user = 'nobody@x'
@@ -601,6 +605,28 @@ class Triggers(unittest.TestCase):
         events.on_workflow_action(action(reference_name=None))
         events.on_workflow_action(action(user='hr@x'))  # named, but may not read it
         self.assertEqual(len(site.records), 2)
+
+    def test_an_approval_never_waits_for_those_the_document_belongs_to(self):
+        """P118: nobody approves their own document, so it does not wait for them either."""
+        site = Site(roles={'pm@x': ['Purchase Manager'], 'clerk@x': ['Purchase Manager']},
+                    readable={('pm@x', 'PO-1'), ('clerk@x', 'PO-1')},
+                    documents={'Purchase Order': {'PO-1': {'owner': 'clerk@x'}}})
+        events.on_workflow_action(action())
+        site.commit()
+        self.assertEqual([r.user for r in site.records.values()], ['pm@x'])
+
+    def test_a_document_that_cannot_be_read_leaves_nobody_out(self):
+        site = Site(roles={'pm@x': ['Purchase Manager']}, readable={('pm@x', 'PO-1')})
+        plain = site.get_doc
+
+        def failing(values, name=None):
+            if name is not None:
+                raise RuntimeError('cannot be read here')
+            return plain(values)
+        fake.get_doc = failing
+        events.on_workflow_action(action())
+        site.commit()
+        self.assertEqual([r.user for r in site.records.values()], ['pm@x'])
 
     def notice(self, state):
         site = Site(phones={'pm@x'}, documents={rules.ATTENDANCE: {'FAE-1': {'state': state, 'site': 'S1'}}})
@@ -675,8 +701,31 @@ class Surface(unittest.TestCase):
         self.assertNotIn('mobile_push.events.on_workflow_action', composed, 'one trigger, or phones ring twice')
         self.assertNotIn('mobile_push.events.on_notification', composed)
         self.assertIn(base + 'events.on_user_update', hooks.doc_events['User']['on_update'])
-        self.assertEqual(hooks.doc_events['*'], {'on_update': [base + 'events.on_document_update'],
-                                                 'on_trash': [base + 'events.on_document_trash']})
+        guard = [base + 'approvals.guard_own_approval']
+        self.assertEqual(hooks.doc_events['*'], dict(
+            {'on_update': [base + 'events.on_document_update'], 'on_trash': [base + 'events.on_document_trash']},
+            **{event: guard for event in ('validate', 'before_update_after_submit', 'before_cancel')},
+            before_submit=guard + [base + 'entry_points.hold_submit', base + 'entry_points.refuse_import_submit']))
+        self.assertEqual(hooks.doc_events['Data Import']['validate'], [base + 'entry_points.check_data_import'])
+        bank = 'erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool.'
+        for name in ('create_journal_entry_bts', 'create_payment_entry_bts', 'create_internal_transfer',
+                     'create_bulk_internal_transfer'):
+            self.assertTrue(hooks.override_whitelisted_methods[bank + name].startswith(base + 'entry_points.'), name)
+        from erpnext_drive_integrations.notifications import entry_points
+        for path, name, *_ in entry_points.WRAPPED:
+            self.assertEqual(hooks.override_whitelisted_methods[path], base + 'entry_points.' + name, path)
+            self.assertTrue(callable(getattr(entry_points, name)), name)
+        self.assertEqual(hooks.doc_events['HR Settings']['validate'], [base + 'setup.keep_self_approval_blocks'])
+        self.assertEqual(hooks.doc_events['Workflow']['validate'], [base + 'setup.check_marks'])
+        self.assertIn(base + 'entry_points.check_rest', hooks.auth_hooks, 'after the caller is signed in')
+        self.assertNotIn(base + 'entry_points.check_rest', hooks.before_request)
+        for method in ('frappe.client.submit', 'frappe.client.cancel', 'frappe.desk.form.save.savedocs',
+                       'frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs', 'run_doc_method'):
+            target = hooks.override_whitelisted_methods[method]
+            self.assertTrue(target.startswith(base + 'entry_points.'), method)
+            from erpnext_drive_integrations.notifications import entry_points
+            self.assertTrue(callable(getattr(entry_points, target.rsplit('.', 1)[1])), target)
+        self.assertIn(base + 'setup.install', hooks.after_migrate)
         self.assertIn(base + 'service.remind', hooks.scheduler_events['hourly'])
         self.assertIn(base + 'service.mail_notices', hooks.scheduler_events['hourly'])
         self.assertIn(base + 'service.purge', hooks.scheduler_events['daily'])

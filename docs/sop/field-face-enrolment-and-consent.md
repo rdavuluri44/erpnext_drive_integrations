@@ -20,6 +20,8 @@ person, or without consent, makes attendance records wrong and breaks the worker
 ## When
 
 - A new field worker joins, or a whole team is enrolled at once (bulk onboarding).
+- **Before the admin ticks "Face attendance at this site"** (P155): every worker of the site is registered first. At
+  such a site a worker without a registered face cannot be marked at all, not even by hand.
 - The face model changes (the system reports workers who "need re-enrolment").
 - A worker withdraws consent, or leaves.
 
