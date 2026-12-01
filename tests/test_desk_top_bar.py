@@ -132,7 +132,7 @@ class UniversalSearchAndNotifications(unittest.TestCase):
         for gone in ('ph-search', 'ph-results', 'runFind', "tell(f,'find'"):
             self.assertNotIn(gone, PAGE, gone)
         # a page still says when it is ready, and the chosen mode is sent to it then
-        self.assertIn("if(e.data?.source==='cloud-session'&&e.data.type==='ready'){const id=idOf(e.source);if(id)sendLook(frames.get(id));return;}", SCRIPT)
+        self.assertIn("if(e.data?.source==='cloud-session'&&e.data.type==='ready'){const id=idOf(e.source);if(id){sendLook(frames.get(id));if(e.data.signedIn!==false)uncover(id);}return;}", SCRIPT)
         self.assertIn("call('erpnext_drive_integrations.portal.desk.notifications')", SCRIPT)
 
     def test_answers_are_taken_only_from_our_own_frames(self):
