@@ -307,6 +307,31 @@
           "result": "nothing new (posted the same day)"
         }
       ]
+    },
+    {
+      "id": "authentik-policy-pipe-large-expression",
+      "url": "https://github.com/goauthentik/authentik/issues/20120#issuecomment-7343497975",
+      "kind": "comment",
+      "posted": "2026-12-02",
+      "summary": "authentik 2026.8.7: an expression policy over about 64 KiB deadlocks the policy engine's pipe and hangs /application/o/authorize/ (same cause as #20120's large user attributes); workaround: keep policies under 48 KiB",
+      "p_items": [
+        "P173",
+        "P82"
+      ],
+      "register": [
+        "AUTHENTIK-18"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "next": "When #14092 (or a later fix) ships in a release we run, lift the 48 KiB render limit and say so on the issue.",
+      "last_seen": "2026-12-02T11:30:00Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2026-12-02",
+          "result": "posted; existing maintainer note points to PR #14092"
+        }
+      ]
     }
   ]
 }
