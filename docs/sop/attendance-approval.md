@@ -58,6 +58,9 @@ reports. Entries from earlier shifts stay in the list until decided.
      corrected; the earlier place and your remark are in its comments.
    - A note **"Check-in refused: the phone reported a made-up location"** means someone tried to check in with a
      faked place. Nothing was recorded. Talk to the person; tell the admin if it happens again.
+   - A note **"Team attendance refused: the phone of ... reported a made-up location"** (P136) means a supervisor or
+     engineer tried to mark a worker with a faked place. Nothing was recorded for that worker. Talk to the person
+     whose phone it was, check that the worker was really there, and tell the admin if it happens again.
 7. When face attendance is in use (P95): first clear the **Face queue** tab. There, pick the worker in each
    photograph the system could not settle, or reject it with a reason; recorded captures then appear in Approvals.
    A rejected capture keeps its photograph for 30 days, then only the record and your reason remain.

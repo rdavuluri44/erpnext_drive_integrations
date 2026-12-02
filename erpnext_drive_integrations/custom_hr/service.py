@@ -205,6 +205,9 @@ def capture(data,actor=None,evidence=None):
         frappe.throw('You cannot record attendance at this site.', frappe.PermissionError)
     employee=data.get('employee');worker=lock_employee(employee)
     if worker.user_id==user:frappe.throw('Use your own check-in to record your attendance.')
+    # A team mark taken where the supervisor's phone reports a made-up location is refused as the own check-in is
+    # (P136): the same code and the same note to the approvers. The face queue validated its place on arrival.
+    if not evidence and domain.flag(data.get('mock_location')):made_up_location(site,worker,user,team=True)
     details=shift_details(site,data.get('shift'),evidence['captured_at'] if evidence else moment(data));day=details['attendance_date']
     base,extra,effective=assignment(employee,site.name,day,details['name'],lock=True)
     supervisor = effective['supervisor']
@@ -414,30 +417,40 @@ def review_remarks(remarks, decision):
     return remarks
 
 
-def made_up_location(site, worker, user):
-    """Refuse an own check-in, correction or check-out whose phone reports a made-up location, and have the site's
-    approvers and the attendance managers told that someone tried. The refusal undoes the call as any refusal does
-    (its request ID too); the note is written by a background job, queued at once and not after a commit, so it is
+def made_up_location(site, worker, user, team=False):
+    """Refuse a call whose phone reports a made-up location, and have the site's approvers and the attendance
+    managers told that someone tried: an own check-in, correction or check-out, and (`team`, P136) a supervisor's or
+    engineer's team mark, where the phone is the capturing person's and `worker` the worker marked (None when the
+    worker was not chosen, as in the face capture queue). The refusal undoes the call as any refusal does (its
+    request ID too); the note is written by a background job, queued at once and not after a commit, so it is
     written although the call is refused, and this call never commits half of its work."""
     frappe.enqueue('erpnext_drive_integrations.custom_hr.service.note_made_up_location', queue='short',
-                   enqueue_after_commit=False, site=site.name, employee=worker.name, user=user)
+                   enqueue_after_commit=False, site=site.name, employee=worker.name if worker else None, user=user,
+                   team=bool(team))
     fail_rule(domain.refuse_made_up, True)
 
 
-def note_made_up_location(site, employee, user):
+def note_made_up_location(site, employee, user, team=False):
     """Background job: the note for a refused made-up location (see made_up_location)."""
-    name = frappe.db.get_value('Employee', employee, 'employee_name')
-    if not name:
+    name = frappe.db.get_value('Employee', employee, 'employee_name') if employee else None
+    if team:
+        who = frappe.db.get_value('User', user, 'full_name') or user
+        subject = (f'Team attendance refused: the phone of {who} reported a made-up location'
+                   + (f' while marking {name}' if name else ''))
+        link = ('Employee', employee) if name else ('Field Site', site)
+    elif not name:
         return 0
+    else:
+        subject = f'Check-in refused: the phone of {name} reported a made-up location'
+        link = ('Employee', employee)
     people = set(frappe.get_all('Field Site Member', filters={'parent': site, 'team_role': 'Approver', 'enabled': 1},
                                 pluck='user'))
     people |= set(frappe.get_all('Has Role', filters={'role': 'Field Attendance Manager', 'parenttype': 'User'},
                                  pluck='parent'))
     people = [p for p in sorted(people - {user, 'Administrator', 'Guest'}) if frappe.db.exists('User', p)]
     for person in people:
-        frappe.get_doc(dict(doctype='Notification Log', for_user=person, type='Alert',
-                            subject=f'Check-in refused: the phone of {name} reported a made-up location',
-                            document_type='Employee', document_name=employee)).insert(ignore_permissions=True)
+        frappe.get_doc(dict(doctype='Notification Log', for_user=person, type='Alert', subject=subject,
+                            document_type=link[0], document_name=link[1])).insert(ignore_permissions=True)
     return len(people)
 
 

@@ -39,7 +39,8 @@ Within 417 one case has a name of its own: a decision on a record that changed s
 with `exc_type` `TimestampMismatchError` (see "Request IDs and revisions").
 
 **Refusal codes (P122):** a refusal of the person's own check-in, correction or check-out also carries `code` at
-the top of the answer, beside the sentence:
+the top of the answer, beside the sentence. A team mark (`save_capture`, `face_capture`) taken with a made-up
+location answers `mock_location` too (P136):
 
 | Code | Why |
 |---|---|
@@ -56,7 +57,7 @@ the top of the answer, beside the sentence:
 | `not_yours`, `not_returned`, `reason_needed` | a correction |
 | `no_employee`, `supervisor_records`, `not_your_site`, `company_mismatch` | who may check in where |
 | `request_id_needed`, `request_id_used`, `remarks_too_long` | the request itself |
-| `refused` | any other rule; the supervisors' screens still answer only this |
+| `refused` | any other rule; the supervisors' screens still answer only this, except `mock_location` (P136) |
 
 Inside `review_many` the code of each entry is in its own result, never at the top.
 
@@ -222,6 +223,7 @@ Records or corrects one worker's attendance as a draft. Takes `payload`:
 | `chosen_by` | no | How the worker was chosen: `matched` (the server's face match), `picked` (from the workers `face_identify` offered) or `by_hand`. Kept read-only on the entry as `face_chosen_by`; older apps send nothing |
 | `score` | no | The face score (a number from -1 to 1) of the chosen worker, or null; only with `chosen_by`. Kept as `face_score` |
 | `offline`, `device_captured_at`, `clock_offset_s` | offline only | See "A time" |
+| `mock_location` | no | `true` when the phone marks the location as made up: the mark is refused with the code `mock_location`, nothing is kept, and the site's approvers and the attendance managers get a note naming the person whose phone it was and the worker (P136) |
 
 Answers `name`, `state` (`Draft`), `revision`.
 
@@ -408,7 +410,8 @@ Answers `employee`, `templates_deleted` (true or false).
 ### `face_capture` (POST)
 
 A team photograph sent without choosing the worker. Takes `payload`: `site`, `shift`, `capture_id`, `photo`,
-`latitude`, `longitude`, `accuracy_m`, `gps_captured_at`, and the offline fields when offline.
+`latitude`, `longitude`, `accuracy_m`, `gps_captured_at`, the offline fields when offline, and `mock_location`
+(as for `save_capture`: a made-up location is refused with the code `mock_location` and the note, P136).
 
 Answers the capture: `name`, `state`, `decision`, `employee`, `entry`, `note`.
 

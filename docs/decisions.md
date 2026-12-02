@@ -3497,3 +3497,20 @@ check themselves in keep their existing workflows.
 - **Where:** `docs/sop/face-attendance-agreement.md`, `docs/sop/how-we-use-the-system.md` (supervisor section). The
   face SOP itself (`field-face-enrolment-and-consent.md`) is rewritten in #212, with the owner's review points (the
   acceptance at registration, every limit an admin setting). The server side is P135. AI-assisted by Claude Code.
+
+### A team mark with a made-up location is refused like the own check-in (P136)
+
+- **Decision (owner, 30 November 2026; security fix):** a supervisor's or engineer's team mark (`save_capture`, and
+  a team photograph sent to the face capture queue, `face_capture`) whose phone marks the location as made up
+  (`mock_location`) is refused with the same sentence and code (`mock_location`) as the own check-in, correction
+  and check-out, and the site's approvers and the attendance managers get the note "Team attendance refused: the
+  phone of <the capturing person> reported a made-up location while marking <the worker>". The note is written by
+  the same background job, queued at once, so it survives the refusal; the call itself is undone like any refusal.
+  The person whose phone it was never gets the note. The face queue's own recording of a stored capture is not
+  checked again: its place was validated when the capture arrived.
+- **Why:** only `self_capture`, `self_correct` and `self_checkout` read the flag. The native app sends it on a team
+  mark too and tells the supervisor that the server refuses it, so a faked place on a team mark was kept as if it
+  were real and nobody learnt of the attempt.
+- **Where:** `custom_hr/service.py` (`capture`, `made_up_location`, `note_made_up_location`), `custom_hr/face_queue.py`
+  (`add`), `custom_hr/integration_tests.py`, `tests/test_own_check_in.py`, `custom_hr/API.md`, the module README,
+  `docs/sop/attendance-approval.md`. No new library. AI-assisted by Claude Code.

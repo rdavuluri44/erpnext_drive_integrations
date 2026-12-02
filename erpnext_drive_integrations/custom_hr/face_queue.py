@@ -126,6 +126,8 @@ def add(payload):
     capture_id = str(payload.get('capture_id') or '')
     if not re.fullmatch(r'[A-Za-z0-9_-]{16,80}', capture_id):
         frappe.throw('Missing capture identifier. Reopen the capture screen.')
+    if domain.flag(payload.get('mock_location')):  # P136: refused as every mark is, with the note to the approvers
+        service.made_up_location(site, None, user, team=True)
     known = frappe.db.get_value(QUEUE, {'capture_id': capture_id}, ['name', 'captured_by'], as_dict=True)
     if known:  # a retry of the same upload
         if known.captured_by != user:

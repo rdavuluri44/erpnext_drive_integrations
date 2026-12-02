@@ -155,6 +155,18 @@ class Service(unittest.TestCase):
             self.assertNotIn(never, made_up, 'the call never commits or undoes part of its own work')
         self.assertIn('Field Attendance Manager', self.body('note_made_up_location'))
 
+    def test_a_team_mark_with_a_made_up_location_is_refused_too(self):
+        # P136: the app sends `mock_location` on a team mark too and tells the supervisor the server refuses it.
+        capture = self.body('capture')
+        self.assertIn("if not evidence and domain.flag(data.get('mock_location')):made_up_location(site,worker,user,team=True)",
+                      capture)
+        self.assertLess(capture.index("data.get('mock_location')"), capture.index('decode_photo('),
+                        'refused before anything of the mark is kept')
+        queue = (HR / 'face_queue.py').read_text(encoding='utf-8').split('def add(')[1].split('\ndef ')[0]
+        self.assertIn("if domain.flag(payload.get('mock_location')):", queue)
+        self.assertIn('service.made_up_location(site, None, user, team=True)', queue)
+        self.assertLess(queue.index("payload.get('mock_location')"), queue.index('save_file('))
+
     def test_a_correction_is_the_same_entry_back_to_the_approvers(self):
         body = self.body('self_correct')
         for rule in ('domain.may_correct', 'check_revision(doc,', "doc.state='Submitted'", 'doc.revision+=1',
@@ -178,6 +190,127 @@ class Service(unittest.TestCase):
 
     def test_saving_a_site_without_the_setting_leaves_it_alone(self):
         self.assertIn("if 'self_photo_optional' in p:", self.API)
+
+
+class Refused(Exception):
+    pass
+
+
+class Row(dict):
+    __getattr__ = dict.get
+
+
+def fake_frappe():
+    """Just enough frappe to run the made-up-location refusal of a team mark for real (P136)."""
+    import types
+    frappe = types.ModuleType('frappe')
+    frappe.conf, frappe._ = {}, (lambda text: text)
+    frappe.local = types.SimpleNamespace(response={})
+    frappe.session = types.SimpleNamespace(user='supervisor@x')
+    frappe.PermissionError, frappe.ValidationError = PermissionError, Refused
+    frappe.queued, frappe.notes = [], []
+
+    def throw(message, exc=None):
+        raise (exc or Refused)(message)
+
+    frappe.throw = throw
+    frappe.enqueue = lambda method, **kw: frappe.queued.append((method, kw))
+    utils = types.ModuleType('frappe.utils')
+    for name in ('get_datetime', 'getdate', 'now_datetime', 'nowdate'):
+        setattr(utils, name, lambda *a: datetime(2026, 11, 30, 9))
+    utils.cint = lambda v: int(v or 0)
+    frappe.utils = utils
+    sys.modules['frappe'], sys.modules['frappe.utils'] = frappe, utils
+    return frappe
+
+
+class TeamMarkRefusal(unittest.TestCase):
+    """P136: the service runs for real here; only Frappe and the records are faked."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.saved = {k: sys.modules.get(k) for k in ('frappe', 'frappe.utils')}
+        cls.frappe = fake_frappe()
+        for name in [m for m in sys.modules if m.startswith('erpnext_drive_integrations.custom_hr.')
+                     and not m.endswith('.domain')]:
+            del sys.modules[name]
+        from erpnext_drive_integrations.custom_hr import service
+        cls.service = service
+
+    @classmethod
+    def tearDownClass(cls):
+        for key, module in cls.saved.items():
+            if module is None:
+                sys.modules.pop(key, None)
+            else:
+                sys.modules[key] = module
+
+    def setUp(self):
+        import types
+        f, s = self.frappe, self.service
+        f.queued.clear()
+        f.notes.clear()
+        f.local.response.clear()
+        site = Row(name='SITE-1', day_shift='Day Shift', night_shift=None)
+        s.require_user = lambda: 'supervisor@x'
+        s.require_site = lambda name: site
+        s.site_access = lambda site_name, role, user: role == 'Supervisor'
+        s.lock_employee = lambda employee: Row(name=employee, user_id=None, employee_name='Worker One')
+
+        def must_not_run(*args, **kwargs):
+            raise AssertionError('the mark went on after the refusal')
+        s.shift_details = s.assignment = s.decode_photo = s.save = must_not_run
+        values = {('Employee', 'EMP-1', 'employee_name'): 'Worker One',
+                  ('User', 'supervisor@x', 'full_name'): 'Sam Super'}
+        f.db = types.SimpleNamespace(get_value=lambda dt, name, field, **kw: values.get((dt, name, field)),
+                                     exists=lambda dt, name=None: True, sql=lambda *a, **k: [])
+        f.get_all = lambda dt, filters=None, pluck=None, **kw: (['pm@x', 'supervisor@x'] if dt == 'Field Site Member'
+                                                                 else ['hr@x'])
+        f.get_doc = lambda values: types.SimpleNamespace(insert=lambda **kw: f.notes.append(values))
+
+    def mark(self, **extra):
+        return self.service.capture(dict(site='SITE-1', employee='EMP-1', shift='Day Shift', request_id='r' * 20,
+                                         capture_id='c' * 20, photo='data:image/jpeg;base64,AAAA', latitude=1,
+                                         longitude=2, accuracy_m=5, **extra))
+
+    def test_refused_with_the_code_of_the_own_check_in(self):
+        for reported in (True, 1, 'true'):
+            self.frappe.local.response.clear()
+            with self.assertRaises(Refused) as refused:
+                self.mark(mock_location=reported)
+            self.assertIn('made-up location', str(refused.exception))
+            self.assertEqual(self.frappe.local.response.get('code'), 'mock_location')
+
+    def test_the_note_is_queued_before_the_refusal_and_names_the_phone(self):
+        with self.assertRaises(Refused):
+            self.mark(mock_location=True)
+        (method, kw), = self.frappe.queued
+        self.assertEqual(method, 'erpnext_drive_integrations.custom_hr.service.note_made_up_location')
+        self.assertFalse(kw['enqueue_after_commit'], 'the note survives the refusal')
+        self.assertEqual((kw['site'], kw['employee'], kw['user'], kw['team']),
+                         ('SITE-1', 'EMP-1', 'supervisor@x', True))
+        self.assertEqual(self.service.note_made_up_location('SITE-1', 'EMP-1', 'supervisor@x', team=True), 2)
+        self.assertEqual([n['for_user'] for n in self.frappe.notes], ['hr@x', 'pm@x'], 'never the supervisor')
+        self.assertEqual(self.frappe.notes[0]['subject'], 'Team attendance refused: the phone of Sam Super reported '
+                                                          'a made-up location while marking Worker One')
+
+    def test_a_capture_without_a_worker_names_the_site(self):
+        self.assertEqual(self.service.note_made_up_location('SITE-1', None, 'supervisor@x', team=True), 2)
+        self.assertEqual((self.frappe.notes[0]['document_type'], self.frappe.notes[0]['document_name']),
+                         ('Field Site', 'SITE-1'))
+        self.assertNotIn('while marking', self.frappe.notes[0]['subject'])
+
+    def test_the_own_check_in_note_is_unchanged(self):
+        self.assertEqual(self.service.note_made_up_location('SITE-1', 'EMP-1', 'emp@x'), 3)
+        self.assertEqual(self.frappe.notes[0]['subject'],
+                         'Check-in refused: the phone of Worker One reported a made-up location')
+        self.assertEqual(self.service.note_made_up_location('SITE-1', None, 'emp@x'), 0, 'an own check-in names a person')
+
+    def test_a_mark_without_the_flag_goes_on(self):
+        for reported in (None, False, 0, 'false'):
+            with self.assertRaises(AssertionError):
+                self.mark(mock_location=reported)
+        self.assertEqual(self.frappe.queued, [])
 
 
 if __name__ == '__main__':

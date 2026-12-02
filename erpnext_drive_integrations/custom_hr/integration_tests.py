@@ -54,6 +54,7 @@ def run():
         frappe.set_user(b)
         denied('other supervisor cannot capture',lambda:service.capture(payload(w.name)))
         frappe.set_user(a)
+        denied('a team mark with a made-up location is refused (P136)',lambda:service.capture(dict(payload(w.name),mock_location=1)))
         p=payload(w.name);saved=service.capture(p)
         doc=frappe.get_doc('Field Attendance Entry',saved['name']);files.append(doc.photo)
         check('new evidence stays draft',doc.state=='Draft' and not doc.attendance)

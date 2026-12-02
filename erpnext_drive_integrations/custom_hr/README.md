@@ -92,6 +92,10 @@ engineer assignment changes.
   and always goes to an approver; a location the phone marks as **made up** is refused and the approvers and
   attendance managers get a note; a **returned** own check-in is corrected on the same entry with
   `api.self_correct`; every refusal of the own check-in carries a **`code`**. Details in `API.md`.
+- **Changed on 30 November 2026 (P136):** a **team mark** (`api.save_capture`, `api.face_capture`) whose phone
+  marks the location as made up (`mock_location`) is refused the same way, with the code `mock_location`, and the
+  site's approvers and the attendance managers get the note "Team attendance refused: the phone of ... reported a
+  made-up location while marking ...". Before, only the own check-in, correction and check-out read the flag.
 - **Offline** (self and team captures): the phone sends `offline`, its own clock reading `device_captured_at` and
   `clock_offset_s` (server minus phone, measured at its last connection, for example from `bootstrap`'s
   `server_now`). The server uses the corrected time, accepts it only within the last day and not in the future, and
