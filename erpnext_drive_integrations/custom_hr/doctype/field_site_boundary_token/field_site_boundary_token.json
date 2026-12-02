@@ -1,0 +1,80 @@
+{
+  "doctype": "DocType",
+  "name": "Field Site Boundary Token",
+  "module": "Custom HR",
+  "engine": "InnoDB",
+  "field_order": [
+    "site",
+    "issued_to",
+    "issued_by",
+    "expires_at",
+    "status",
+    "used_session",
+    "cancelled_by",
+    "token_hash"
+  ],
+  "fields": [
+    {
+      "fieldname": "site",
+      "label": "Site",
+      "fieldtype": "Link",
+      "options": "Field Site",
+      "reqd": 1
+    },
+    {
+      "fieldname": "issued_to",
+      "label": "Invited",
+      "fieldtype": "Link",
+      "options": "User",
+      "reqd": 1
+    },
+    {
+      "fieldname": "issued_by",
+      "label": "Issued by",
+      "fieldtype": "Link",
+      "options": "User",
+      "reqd": 1
+    },
+    {
+      "fieldname": "expires_at",
+      "label": "Expires",
+      "fieldtype": "Datetime",
+      "reqd": 1
+    },
+    {
+      "fieldname": "status",
+      "label": "Status",
+      "fieldtype": "Select",
+      "options": "Issued\nUsed\nCancelled\nExpired",
+      "reqd": 1
+    },
+    {
+      "fieldname": "used_session",
+      "label": "Recording",
+      "fieldtype": "Link",
+      "options": "Field Site Boundary Session"
+    },
+    {
+      "fieldname": "cancelled_by",
+      "label": "Cancelled by",
+      "fieldtype": "Link",
+      "options": "User"
+    },
+    {
+      "fieldname": "token_hash",
+      "label": "Token hash",
+      "fieldtype": "Data",
+      "hidden": 1,
+      "unique": 1
+    }
+  ],
+  "track_changes": 1,
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "report": 1
+    }
+  ],
+  "autoname": "hash"
+}

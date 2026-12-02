@@ -33,11 +33,19 @@ def distance_metres(lat1, lon1, lat2, lon2):
     return 6371000 * 2 * math.asin(min(1, math.sqrt(h)))
 
 
-def validate_location(latitude, longitude, accuracy, site_lat, site_lon, radius, maximum_accuracy):
+def validate_location(latitude, longitude, accuracy, site_lat, site_lon, radius, maximum_accuracy,
+                      boundary=None, margin_m=0.0):
+    """Inside the site's fence and accurate enough. P177: when the site has a walked boundary (three or more
+    points), the fence is that polygon plus margin_m; otherwise the point and radius as before. Callers that pass no
+    boundary keep today's rule unchanged (site_boundary_service.fence_args gives both values for a site)."""
     lat, lon, acc = coordinates(latitude, longitude, accuracy)
     if acc > maximum_accuracy:
         raise RuleError('GPS is not accurate enough. Move outdoors and fetch the location again.', 'location_inaccurate')
-    if radius > 0 and distance_metres(lat, lon, float(site_lat), float(site_lon)) > radius:
+    if boundary and len(boundary) >= 3:
+        from erpnext_drive_integrations.custom_hr.site_boundary import contains
+        if not contains(boundary, lat, lon, margin_m)[0]:
+            raise RuleError('You are outside this site’s permitted attendance area.', 'outside_fence')
+    elif radius > 0 and distance_metres(lat, lon, float(site_lat), float(site_lon)) > radius:
         raise RuleError('You are outside this site’s permitted attendance area.', 'outside_fence')
     return lat, lon, acc
 
@@ -191,13 +199,15 @@ def refuse_made_up(reported):
                         'mock_location')
 
 
-def own_location(no_location, latitude, longitude, accuracy, site_lat, site_lon, radius, maximum_accuracy):
+def own_location(no_location, latitude, longitude, accuracy, site_lat, site_lon, radius, maximum_accuracy,
+                 boundary=None, margin_m=0.0):
     """(latitude, longitude, accuracy, missing) for the person's own check-in or check-out. With a location: inside
     the fence and accurate enough, as always. Where the phone gets no location at all (deep in a tunnel) the app
     says so, and the entry carries no place and the mark `missing`; coordinates sent with it are not kept."""
     if no_location:
         return None, None, None, True
-    return (*validate_location(latitude, longitude, accuracy, site_lat, site_lon, radius, maximum_accuracy), False)
+    return (*validate_location(latitude, longitude, accuracy, site_lat, site_lon, radius, maximum_accuracy,
+                               boundary, margin_m), False)
 
 
 def may_correct(entry_type, captured_by, user, state, reason):

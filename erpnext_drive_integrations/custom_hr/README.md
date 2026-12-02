@@ -267,6 +267,21 @@ November 2026 (P95).
   `face_identify` when online or `face_capture` when offline), and the live-person step on the phone (the server
   part is built, P125).
 
+### Site boundary (P177)
+
+A site may carry a walked boundary (see `site_boundary.py`, the guide `docs/guides/site-boundary.md`). Settings in
+the site config `custom_hr_boundary`, each with its default and allowed range (a value outside it is refused):
+
+| Setting | Default | Range | Meaning |
+|---|---|---|---|
+| `point_accuracy_m` | 20 | 3–50 | a walked point less accurate than this is refused |
+| `margin_m` | 25 | 0–200 | metres outside the edge still counted as inside |
+| `min_area_m2` | 100 | 10–1,000,000 | smaller is refused |
+| `max_area_m2` | 50,000,000 | 10,000–500,000,000 | larger is refused |
+| `max_points` | 500 | 3–2000 | points per boundary |
+| `token_hours` | 24 | 1–72 | how long an invitation lasts |
+| `lock_hours` | 24 | 0–168 | after a change, only the admin may change it again within this time |
+
 ## Tests
 
 - `tests/test_custom_hr.py` (offline)

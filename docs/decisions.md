@@ -6,6 +6,35 @@ discussion that led to a decision is not repeated here.
 
 ## 2026-12-02
 
+### A site's boundary is walked as a polygon, by the admin or someone the admin invites (P177)
+
+- **Owner (2 December 2026):** "Set this site's place here" for the admin, with delegation "to someone by a token",
+  and: "geofence is not just a point. its peripheral coordinates of very large area. the person has to travel and
+  record multiple points".
+- **What:** a site may carry a **boundary**: the points of its edge, recorded in the order they were walked (the
+  closing side implied). A check-in is inside when it falls in the polygon or within a GPS-error margin of its edge.
+  A site without a boundary keeps the point and radius rule. Recording is a session: start, add points, close. The
+  server validates (at least three points, each accurate enough, no side crossing another, an area within limits),
+  saves the boundary, keeps the previous one in the session, and tells the site's project managers.
+- **Who records:** the admin, or the holder of an **invitation token** the admin issues to one named person for one
+  site: single use (one recording session), it expires (24 h by default, 1–72 h) and can be cancelled. The holder
+  records with their own app and key. Only the token's hash is kept. A boundary set less than 24 h ago (a setting)
+  can be changed only by the admin.
+- **Why:** construction sites are large and irregular; a centre point and a radius either lets in the road outside or
+  shuts out a far corner. Walking the edge on site is more accurate than typing coordinates, and the person who knows
+  the site (the site engineer) can do it without admin rights.
+- **Rejected:** a radius per site only (too coarse for large sites); drawing the polygon on a map in the website
+  only (map imagery is often out of date for new sites; kept as a possible later addition for review); a standing
+  "boundary editor" role (an invitation per site keeps the right narrow and recorded).
+- **Signed once, at close (N16, agreed with the developer):** the phone signs the whole recording with its key
+  (one fingerprint, not one per point); the server verifies it against the person's enrolled phone key and that the
+  signed points are exactly the ones it received. Without P173's key lookup on the server, closing fails closed
+  (`signature_unavailable`). The app's screen is the developer's (API.md "Site boundary").
+- **Where:** `custom_hr/site_boundary.py` (rules), `custom_hr/site_boundary_service.py` (calls),
+  `custom_hr/domain.py` (`validate_location`, `own_location`), the four Field Site Boundary DocTypes,
+  `custom_hr/API.md` ("Site boundary"), `custom_hr/README.md` (settings), [guide](guides/site-boundary.md),
+  [SOP](sop/site-boundary.md). AI-assisted by Claude Code.
+
 ### Thin clients run Debian 13, cut down and built by us, with one full-screen Chromium (P166)
 
 - **Owner (2 December 2026):** "debian as recommended".

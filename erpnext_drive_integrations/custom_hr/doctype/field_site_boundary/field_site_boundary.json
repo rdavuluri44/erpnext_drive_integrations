@@ -1,0 +1,79 @@
+{
+  "doctype": "DocType",
+  "name": "Field Site Boundary",
+  "module": "Custom HR",
+  "engine": "InnoDB",
+  "field_order": [
+    "site",
+    "area_m2",
+    "point_count",
+    "set_by",
+    "set_on",
+    "session",
+    "points"
+  ],
+  "fields": [
+    {
+      "fieldname": "site",
+      "label": "Site",
+      "fieldtype": "Link",
+      "options": "Field Site",
+      "reqd": 1,
+      "unique": 1
+    },
+    {
+      "fieldname": "area_m2",
+      "label": "Area (m²)",
+      "fieldtype": "Float",
+      "read_only": 1
+    },
+    {
+      "fieldname": "point_count",
+      "label": "Points",
+      "fieldtype": "Int",
+      "read_only": 1
+    },
+    {
+      "fieldname": "set_by",
+      "label": "Set by",
+      "fieldtype": "Link",
+      "options": "User",
+      "read_only": 1
+    },
+    {
+      "fieldname": "set_on",
+      "label": "Set on",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "session",
+      "label": "Recording",
+      "fieldtype": "Link",
+      "options": "Field Site Boundary Session",
+      "read_only": 1
+    },
+    {
+      "fieldname": "points",
+      "label": "Boundary points",
+      "fieldtype": "Table",
+      "options": "Field Site Boundary Point"
+    }
+  ],
+  "track_changes": 1,
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 0,
+      "create": 0,
+      "report": 1,
+      "export": 1
+    },
+    {
+      "role": "Field Attendance Approver",
+      "read": 1
+    }
+  ],
+  "autoname": "field:site"
+}
