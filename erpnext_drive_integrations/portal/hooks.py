@@ -39,3 +39,5 @@ website_route_rules = (globals().get('website_route_rules') or []) + [{'from_rou
 app_include_js = (globals().get('app_include_js') or []) + ['/assets/erpnext_drive_integrations/module-header-20261115.js?v=7']
 
 website_route_rules += [{'from_route':'/signed-out','to_route':'signed_out'}]
+# P148: the phone app's mail sign-in return address, when it opens in a browser (www/mail_signed_in).
+website_route_rules += [{'from_route':'/mail-signed-in','to_route':'mail_signed_in'}]

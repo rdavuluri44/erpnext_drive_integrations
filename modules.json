@@ -140,6 +140,7 @@
         "erpnext_drive_integrations/public/push-worker.js",
         "erpnext_drive_integrations/public/module-header-*.js",
         "erpnext_drive_integrations/www/signed_out.*",
+        "erpnext_drive_integrations/www/mail_signed_in.*",
         "erpnext_drive_integrations/www/place_holder.*",
         "erpnext_drive_integrations/www/__init__.py",
         "tests/portal/**",
@@ -305,9 +306,9 @@
       "title": "Notification service",
       "summary": "One function through which the business system tells a person something: a decision alerts the phone and is reminded every 4 hours by day, information goes to the Notices room in chat, mail is the fallback; each event once, a record of what was sent, and the numbers of what waits for a person.",
       "readme": "erpnext_drive_integrations/notifications/README.md",
-      "paths": ["erpnext_drive_integrations/notifications/**", "tests/test_notifications.py", "tests/test_notification_service.py"],
+      "paths": ["erpnext_drive_integrations/notifications/**", "tests/test_notifications.py", "tests/test_notification_service.py", "tests/test_mail_alerts.py"],
       "depends_on": ["erp-addon-shell", "mobile-push", "chat-rooms", "custom-hr"],
-      "tests": ["tests/test_notifications.py", "tests/test_notification_service.py"],
+      "tests": ["tests/test_notifications.py", "tests/test_notification_service.py", "tests/test_mail_alerts.py"],
       "upstream": [
         {"name": "Frappe Framework", "license": "MIT", "url": "https://github.com/frappe/frappe"}
       ]
@@ -645,6 +646,7 @@
         "deployment/scope-mappings.example.json",
         "tools/authentik_blueprint.py",
         "tests/test_invitation_configuration.py",
+        "tests/test_signin_clients.py",
         "tests/test_first_admin.py",
         "tests/test_passkey_providers.py",
         "tests/test_invitation_page.py",
@@ -656,6 +658,7 @@
       "depends_on": [],
       "tests": [
         "tests/test_invitation_configuration.py",
+        "tests/test_signin_clients.py",
         "tests/test_first_admin.py",
         "tests/test_passkey_providers.py",
         "tests/test_invitation_page.py",
@@ -711,6 +714,7 @@
         "tools/runtime_mounts.py",
         "tools/render_runtime.py",
         "tools/prepare_ingress.py",
+        "tools/signin_pkce.py",
         "tools/prepare_auth_bridge.py",
         "tools/coolify_proxy_hosts.py",
         "tools/prepare_test_relay.py",

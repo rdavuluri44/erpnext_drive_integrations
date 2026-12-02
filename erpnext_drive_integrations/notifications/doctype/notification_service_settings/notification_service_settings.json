@@ -20,7 +20,18 @@
   "column_notices",
   "notice_mail_within_days",
   "section_keep",
-  "keep_days"
+  "keep_days",
+  "section_mail",
+  "mail_alerts",
+  "column_mail",
+  "mail_quiet_at_night",
+  "section_mail_numbers",
+  "mail_read_every_seconds",
+  "mail_sound_every_seconds",
+  "column_mail_numbers",
+  "mail_max_age_seconds",
+  "mail_owners_seconds",
+  "mail_group_max_members"
  ],
  "fields": [
   {
@@ -105,6 +116,79 @@
    "default": "90",
    "reqd": 1,
    "description": "30 to 3650. What still waits is never removed."
+  },
+  {
+   "fieldname": "section_mail",
+   "fieldtype": "Section Break",
+   "label": "Mail alerts on phones"
+  },
+  {
+   "fieldname": "mail_alerts",
+   "fieldtype": "Check",
+   "label": "Alert phones about new mail",
+   "default": "1",
+   "description": "Everyone who reaches a mailbox (also a shared one) gets a \"New mail\" alert on their phone, without sender, subject or text (P149)."
+  },
+  {
+   "fieldname": "column_mail",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "mail_quiet_at_night",
+   "fieldtype": "Check",
+   "label": "Silent outside the day window",
+   "default": "1",
+   "description": "Outside the day window above, new mail arrives without a sound; the count still changes."
+  },
+  {
+   "fieldname": "section_mail_numbers",
+   "fieldtype": "Section Break",
+   "label": "Mail alerts: timing",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "mail_read_every_seconds",
+   "fieldtype": "Int",
+   "label": "Refresh counts at most every (seconds)",
+   "default": "30",
+   "non_negative": 1,
+   "description": "10 to 600. Mail read or moved in the webmail quietly refreshes the phones' counts, at most this often per mailbox."
+  },
+  {
+   "fieldname": "mail_sound_every_seconds",
+   "fieldtype": "Int",
+   "label": "Sound for new mail at most every (seconds)",
+   "default": "60",
+   "non_negative": 1,
+   "description": "0 to 900. After a sounding alert, further new mail in the same mailbox arrives silently for this long. 0: every alert may sound."
+  },
+  {
+   "fieldname": "column_mail_numbers",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "mail_max_age_seconds",
+   "fieldtype": "Int",
+   "label": "Ignore mail-server events older than (seconds)",
+   "default": "360",
+   "non_negative": 1,
+   "description": "60 to 3600. Events older than this are dropped, so a recorded call cannot be replayed later. Keep it above the mail server's 300-second retry."
+  },
+  {
+   "fieldname": "mail_owners_seconds",
+   "fieldtype": "Int",
+   "label": "Keep the list of who reaches which mailbox (seconds)",
+   "default": "600",
+   "non_negative": 1,
+   "description": "60 to 3600. A mailbox not yet in the list refreshes it at once, at most once a minute."
+  },
+  {
+   "fieldname": "mail_group_max_members",
+   "fieldtype": "Int",
+   "label": "Refresh shared mailboxes with at most (members)",
+   "default": "50",
+   "non_negative": 1,
+   "description": "2 to 500. Mail read in a shared mailbox refreshes its members' phones; a larger group (a department list) is left out, so one click does not wake hundreds of phones."
   }
  ],
  "permissions": [
@@ -116,7 +200,7 @@
   }
  ],
  "creation": "2026-11-30 17:00:00.000000",
- "modified": "2026-11-30 17:00:00.000000",
+ "modified": "2026-12-01 18:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "sort_field": "modified",

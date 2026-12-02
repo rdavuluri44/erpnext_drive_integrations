@@ -17,7 +17,27 @@ http:
       middlewares:
       - cloud-alert-report-clean
       tls: {}
+    # P149: the mail server's signed webhook for the phones' mail alerts, on the same private entry point and with
+    # the same header cleaning. The method checks the mail server's HMAC signature itself.
+    mail-alert-webhook:
+      rule: Host(`erp.example.com`) && Path(`/api/method/erpnext_drive_integrations.notifications.mail.stalwart_events`)
+        && Method(`POST`)
+      entryPoints:
+      - mailprivate
+      priority: 340
+      service: public-erp@file
+      middlewares:
+      - mail-alert-source
+      - cloud-alert-report-clean
+      tls: {}
   middlewares:
+    # Only the mail server may call it. 192.0.2.10 is a placeholder (documentation range, reaches nothing): replace it
+    # with the mail server's source address on the private entry point when installing (private companion); left as
+    # it is, the route refuses everyone.
+    mail-alert-source:
+      ipAllowList:
+        sourceRange:
+        - 192.0.2.10/32
     cloud-alert-report-clean:
       headers:
         customRequestHeaders:

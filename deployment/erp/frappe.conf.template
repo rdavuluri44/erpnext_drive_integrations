@@ -124,6 +124,24 @@ server {
 		proxy_pass http://backend-server/api/method/erpnext_drive_integrations.cameras.api.authorize_stream;
 	}
 
+	# P148: the phone app's mail sign-in return page. Its address can carry a sign-in code when it opens in a browser;
+	# the code is useless without the app's PKCE secret (the sign-in proxy requires S256), and it is still not written
+	# to this access log. The same proxying as @webserver, here so the log setting applies (nginx logs where it ends).
+	location = /mail-signed-in {
+		access_log off;
+		proxy_http_version 1.1;
+		proxy_set_header X-Forwarded-For $remote_addr;
+		proxy_set_header X-Forwarded-Proto $proxy_x_forwarded_proto;
+		proxy_set_header X-Forwarded-SSL "";
+		proxy_set_header X-Forwarded-Protocol "";
+		proxy_set_header X-Frappe-Site-Name ${FRAPPE_SITE_NAME_HEADER};
+		proxy_set_header Host $host;
+		proxy_set_header X-Use-X-Accel-Redirect True;
+		proxy_read_timeout ${PROXY_READ_TIMEOUT};
+		proxy_redirect off;
+		proxy_pass  http://backend-server;
+	}
+
 	location / {
 		rewrite ^(.+)/$ $1 permanent;
 		rewrite ^(.+)/index\.html$ $1 permanent;

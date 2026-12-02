@@ -81,6 +81,7 @@ private companion.
 | D4 | Mail archive access and its access-log review | archive reader, admin | business or legal request | in use; log review a gap | — | yes |
 | D5 | Seven-year purge and the staff notice | owner, admin | before enabling the purge | designed | — | yes |
 | D6 | Mail domain cutover, MX and reverse-DNS changes | owner, operator | cutover | designed | — | yes |
+| D7 | Mail in the phone app: the production return link, the alert key and its change, the alert check (P148, P149) | operator, owner go | release batch, key change, restore | designed | [mail in the phone app](mail-in-the-phone-app.md) (draft) | yes |
 
 ### E. Documents, Drive and editor
 

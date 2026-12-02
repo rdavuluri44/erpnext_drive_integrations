@@ -21,6 +21,14 @@ NEVER = ('doctype', 'docname', 'site', 'site_label')
 # 2026): a new field is added here on purpose, never passed through by accident.
 EXTRA = ('needs', 'sound', 'count', 'oldest_hours')
 EXTRA_LENGTH = 32
+# Kinds the phone shows nothing for go at normal priority: Android lets an app wake the phone with high priority only
+# for messages that show something. `read` (P149) quietly refreshes the mail count. #218 (P158) adds `remove` here.
+QUIET_KINDS = ('read',)
+
+
+def priority(kind):
+    """`NORMAL` for a message that shows nothing on the phone, `HIGH` for every other."""
+    return 'NORMAL' if kind in QUIET_KINDS else 'HIGH'
 
 
 def message(token, kind, about=None, mark=None, extra=None):
@@ -39,7 +47,7 @@ def message(token, kind, about=None, mark=None, extra=None):
         if str(field) in EXTRA and str(field) not in NEVER:
             data.setdefault(str(field), str(value)[:EXTRA_LENGTH])
     return {'message': {'token': token, 'data': data,
-                        'android': {'priority': 'HIGH', 'ttl': '3600s', 'collapse_key': f"{kind}:{about or ''}"}}}
+                        'android': {'priority': priority(kind), 'ttl': '3600s', 'collapse_key': f"{kind}:{about or ''}"}}}
 
 
 def dead_token(status, body):

@@ -136,7 +136,7 @@
     },
     {
       "name": "Test site and refresh",
-      "paths": ["tools/prepare_test_profiles.py", "tools/prepare_test_relay.py", "tools/prepare_ingress.py", "tools/test_*.py", "tools/activate_test_refresh.py", "tools/verify_test_*.py", "tools/restore_test_data.py", "tools/rehearse_*.py", "tools/cripple_snapshot.py", "tools/enroll_worker.py", "tools/retarget_worker.py", "deployment/test-refresh-worker.*", "deployment/test-runtime.example.json"],
+      "paths": ["tools/prepare_test_profiles.py", "tools/prepare_test_relay.py", "tools/prepare_ingress.py", "tools/signin_pkce.py", "tools/test_*.py", "tools/activate_test_refresh.py", "tools/verify_test_*.py", "tools/restore_test_data.py", "tools/rehearse_*.py", "tools/cripple_snapshot.py", "tools/enroll_worker.py", "tools/retarget_worker.py", "deployment/test-refresh-worker.*", "deployment/test-runtime.example.json"],
       "stacks": ["test"],
       "steps": ["deploy to the test site (its deploy step re-renders it)"]
     },
