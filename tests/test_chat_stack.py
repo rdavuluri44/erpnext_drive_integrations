@@ -985,6 +985,12 @@ class Calls(unittest.TestCase):
             self.assertNotIn('placeholder', str(refused.exception), 'values are never printed')
         self.assertEqual(STACK['services']['configure']['environment']['CALL_SIGNAL_ADDRESS'],
                          '${CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS:?Set CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS}')
+        # The health check asks the call server where it listens: with signalling on the bridge address alone, the
+        # host's loopback answers nothing and the call server would show as unhealthy (found joining 0937988).
+        check = ' '.join(STACK['services']['call']['healthcheck']['test'])
+        self.assertIn('http://${CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS:?Set CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS}:7880/',
+                      check)
+        self.assertNotIn('127.0.0.1', check)
 
     def test_the_call_server_s_file_is_written_only_with_calls_on(self):
         with tempfile.TemporaryDirectory() as folder:
