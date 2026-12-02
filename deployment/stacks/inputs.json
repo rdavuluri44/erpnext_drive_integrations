@@ -738,5 +738,13 @@
   "CI_CHAT_CALL_AUTH_LIVEKIT_URL": {
     "kind": "setting",
     "default": "wss://chat-call.example.com/livekit/sfu"
+  },
+  "CI_CHAT_CONFIGURE_APP_LINK_KEYS": {
+    "kind": "setting",
+    "default": "none"
+  },
+  "CI_CHAT_CONFIGURE_APP_LINK_RELEASE_KEYS": {
+    "kind": "setting",
+    "default": "none"
   }
 }

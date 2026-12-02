@@ -19,6 +19,15 @@ clients (`DESK_CLIENT_ID`, `APP_CLIENT_ID`), the old-style login other chat apps
 app can register itself (the proxy refuses MAS's registration address; `tools/prepare_ingress.py`). Owner, 1 December
 2026 (P140): calls through our own call server, a switch for the administrator (`CALLS`); with it on, this script
 also writes `/call-config/livekit.yaml` for the call server.
+
+Owner, 1 December 2026 (P146, P147): the phone app's chat sign-in may come back through a verified https link on
+one fixed path of the chat address (`APP_LINK_PATH`), which only our app can catch, instead of a private scheme any
+app can claim. The `links` service of the stack serves the file that proves the link is the app's
+(`/.well-known/assetlinks.json`, from `APP_LINK_KEYS` and `APP_LINK_RELEASE_KEYS`), the page shown when the app
+is not installed, and the discovery file for the server name when that name is the company's own domain rather than
+the chat address. Once a release key is named, the private scheme is refused: our two clients' consent page
+continues by itself (CHAT-10), so another app claiming the scheme could otherwise take a sign-in.
+Alerts go to Google through our filter (`alerts_filter.py`), which keeps only IDs and counts (CHAT-12).
 """
 import hashlib
 import ipaddress
@@ -33,9 +42,11 @@ REQUIRED = ('CHAT_SERVER_NAME', 'CHAT_PUBLIC_URL', 'CHAT_AUTH_URL', 'SYNAPSE_DB_
             'SHARED_SECRET', 'MACAROON_SECRET', 'FORM_SECRET', 'MAS_ENCRYPTION_SECRET', 'UPSTREAM_ID',
             'UPSTREAM_ISSUER', 'UPSTREAM_CLIENT_ID', 'UPSTREAM_CLIENT_SECRET', 'UPSTREAM_NAME', 'LOCALPART_TEMPLATE',
             'BRIDGE_AS_TOKEN', 'BRIDGE_HS_TOKEN', 'NETWORK_SUBNET', 'ALERTS_APP_ID', 'FEDERATION',
-            'CHAT_WEB_URL', 'APP_REDIRECT', 'CALLS', 'CALL_URL', 'CALL_TURN_HOST', 'CALL_KEY', 'CALL_SECRET',
-            'CALL_INTERFACES')
+            'CHAT_WEB_URL', 'APP_REDIRECT', 'APP_LINK_KEYS', 'APP_LINK_RELEASE_KEYS', 'TIER', 'CALLS', 'CALL_URL',
+            'CALL_TURN_HOST', 'CALL_KEY', 'CALL_SECRET', 'CALL_INTERFACES')
 FEDERATION_VALUES = ('off', 'on')
+# The deployment's tier, from its profile (set by tools/prepare_runtime.py, never by hand).
+TIERS = ('test', 'production')
 # Calls (P140, owner 1 December 2026): voice and video calls with screen sharing, through Element Call and our own
 # call server (LiveKit) with Element's token service (lk-jwt-service), both services of this stack (compose profile
 # `calls`). A switch for the administrator in the profile: `on` where the profile names the call hosts.
@@ -54,8 +65,31 @@ DESK_CLIENT_ID = '01JDESKCHATWEB000000000000'
 APP_CLIENT_ID = '01JAPPCHAT0000000000000000'
 # Where the stack mounts our copy of MAS's page templates (integrations/chat/mas-templates, CHAT-10).
 TEMPLATES = '/cloud-templates/'
-# A phone app's sign-in returns to an address of the app's own (a custom scheme such as com.example.app:/chat).
+# A phone app's sign-in returns to an address of the app's own (a custom scheme such as com.example.app:/chat), or,
+# from 1 December 2026 (P147), to the verified https link below. `APP_REDIRECT` lists one or both, separated by a
+# comma, while test builds still use the scheme. Once the release key is named (`APP_LINK_RELEASE_KEYS`) the scheme
+# is refused, and a production profile refuses it outright (tools/prepare_runtime.py).
 APP_REDIRECT = re.compile(r'[a-z][a-z0-9+.-]*:/[A-Za-z0-9/._~-]*')
+# The one path of the chat address the app's sign-in may return to (P147). Android opens our app for it only when
+# the chat address publishes `/.well-known/assetlinks.json` naming the app and its signing keys (the SHA-256 of
+# each signing certificate: `APP_LINK_KEYS` for test and debug keys, `APP_LINK_RELEASE_KEYS` for the release key
+# once exchanged, P137). It is fixed, not a setting, so the app and the server cannot disagree about it.
+APP_LINK_PATH = 'phone/chat'
+# A signing certificate's SHA-256, as Android shows it (32 bytes in hex, with or without colons).
+CERT_SHA256 = re.compile(r'[0-9A-Fa-f]{2}(:?[0-9A-Fa-f]{2}){31}')
+# What the `links` service serves (written into the `links` volume; see `links()` below).
+LINK_FILES = ('assetlinks.json', 'matrix-client.json', 'matrix-server.json', 'chat-return.html')
+RETURN_PAGE = '''<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex"><title>Chat sign-in</title></head>
+<body>
+<h1>Chat sign-in</h1>
+<p>This page finishes the chat sign-in inside the company's phone app.</p>
+<p>If the app did not open, open the app on this phone and sign in to chat again from there.</p>
+</body>
+</html>
+'''
 # No room is encrypted (owner, 29 November 2026), so the company can keep, search and export every message. The
 # server enforces it whatever a chat app asks: an encryption setting in a new room's request is dropped (the room is
 # made without it), and a later attempt to switch a room to encryption is refused. Rooms made before this rule are
@@ -83,9 +117,11 @@ class CompanyRules:
         return event.type != ENCRYPTION, None
 '''
 # Phone alerts (optional): where an operator has placed Google's service-account key in the key folder, the alert
-# gateway (Sygnal) is configured for one app. The app registers the gateway's address below as its push address.
-# The name exists only on the stack's own network, so it always resolves to an address in NETWORK_SUBNET (the
-# service name would also resolve on any other network the deployment tool attaches, which Synapse may not call).
+# gateway (Sygnal) is configured for one app. The app registers the address below as its push address: it is our
+# filter (`alerts-filter`, alerts_filter.py), which passes only IDs and counts on to Sygnal; Sygnal itself is on a
+# network of its own that Synapse is not on. The name exists only on the stack's own network, so it always resolves
+# to an address in NETWORK_SUBNET (it would also resolve on any other network the deployment tool attaches, which
+# Synapse may not call).
 ALERTS_URL = 'http://alerts-gateway:5000/_matrix/push/v1/notify'
 ALERTS_KEY_NAME = 'fcm-key.json'
 APP_ID = re.compile(r'[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+')
@@ -109,6 +145,9 @@ def settings(env):
             raise ValueError(name + ' must be an https address')
         if not values[name].endswith('/'):
             values[name] += '/'
+    # The return link and the link proof hang on the chat address, so it is a bare host and nothing else.
+    if not (values['CHAT_PUBLIC_URL'].count('/') == 3 and HOST.fullmatch(values['CHAT_PUBLIC_URL'][8:-1])):
+        raise ValueError('CHAT_PUBLIC_URL must be https://<host>/, with no port and no path')
     if not ULID.fullmatch(values['UPSTREAM_ID']):
         raise ValueError('UPSTREAM_ID must be a ULID (26 characters)')
     if values['BRIDGE_AS_TOKEN'] == values['BRIDGE_HS_TOKEN']:
@@ -124,8 +163,38 @@ def settings(env):
     values['FEDERATION'] = values['FEDERATION'].lower()
     if values['FEDERATION'] not in FEDERATION_VALUES:
         raise ValueError('FEDERATION must be off or on')
-    if not APP_REDIRECT.fullmatch(values['APP_REDIRECT']) or values['APP_REDIRECT'].startswith(('http:', 'https:')):
-        raise ValueError('APP_REDIRECT must be an address of the app\'s own, such as com.example.app:/chat')
+    values['APP_LINK'] = values['CHAT_PUBLIC_URL'] + APP_LINK_PATH
+    redirects = [part.strip() for part in values['APP_REDIRECT'].split(',')]
+    if len(redirects) > 2 or len(set(redirects)) != len(redirects) or not all(redirects):
+        raise ValueError('APP_REDIRECT must list one or two return addresses of the phone app')
+    for redirect in redirects:
+        if redirect.startswith(('http:', 'https:')):
+            if redirect != values['APP_LINK']:
+                raise ValueError('APP_REDIRECT may name only one https address: the chat address followed by '
+                                 + APP_LINK_PATH)
+        elif not APP_REDIRECT.fullmatch(redirect):
+            raise ValueError('APP_REDIRECT must be an address of the app\'s own, such as com.example.app:/chat, '
+                             'or the chat address followed by ' + APP_LINK_PATH)
+    values['APP_REDIRECTS'] = redirects
+    for name in ('APP_LINK_KEYS', 'APP_LINK_RELEASE_KEYS'):
+        values[name] = certificate_digests(name, values[name])
+    if set(values['APP_LINK_KEYS']) & set(values['APP_LINK_RELEASE_KEYS']):
+        raise ValueError('A key is either a test key (APP_LINK_KEYS) or the release key (APP_LINK_RELEASE_KEYS)')
+    values['APP_LINK_ALL_KEYS'] = values['APP_LINK_RELEASE_KEYS'] + values['APP_LINK_KEYS']
+    if values['APP_LINK'] in redirects and not values['APP_LINK_ALL_KEYS']:
+        raise ValueError('The https return address needs APP_LINK_KEYS or APP_LINK_RELEASE_KEYS: without them no phone '
+                         'opens the app for it')
+    if values['APP_LINK_RELEASE_KEYS'] and any(not r.startswith('https:') for r in redirects):
+        raise ValueError('With the release key named, the phone app\'s chat sign-in returns only through the https '
+                         'link: take the private address out of APP_REDIRECT')
+    if values['TIER'] not in TIERS:
+        raise ValueError('TIER must be test or production')
+    if values['TIER'] == 'production':
+        # The same rule as tools/prepare_runtime.py's chat_production_check, repeated where the files are written.
+        if any(not r.startswith('https:') for r in redirects):
+            raise ValueError('Production chat: APP_REDIRECT must be the https return link only')
+        if values['APP_LINK_KEYS'] or not values['APP_LINK_RELEASE_KEYS']:
+            raise ValueError('Production chat: no test keys, and the release key in APP_LINK_RELEASE_KEYS')
     values['CALLS'] = values['CALLS'].lower()
     if values['CALLS'] not in CALL_VALUES:
         raise ValueError('CALLS must be off or on')
@@ -144,6 +213,18 @@ def settings(env):
         raise ValueError('CALL_INTERFACES must name network interfaces, such as eth0,tailscale0')
     values['CALL_INTERFACES'] = interfaces
     return values
+
+
+def certificate_digests(name, text):
+    """`none`, or SHA-256 digests of signing certificates separated by commas; written as Android shows them."""
+    if text.lower() == 'none':
+        return []
+    found = [key.strip() for key in text.split(',')]
+    if not all(CERT_SHA256.fullmatch(key) for key in found):
+        raise ValueError(name + ' must be none, or the SHA-256 of the app\'s signing certificates '
+                         '(64 hex digits each, separated by commas)')
+    normal = [':'.join(key.replace(':', '').upper()[i:i + 2] for i in range(0, 64, 2)) for key in found]
+    return sorted(set(normal), key=normal.index)
 
 
 def call_addresses(values):
@@ -195,12 +276,21 @@ def homeserver(values):
         # Synapse refuses to send alerts to private addresses unless they are named. Only this stack's own network
         # is named, so the one private place an alert can go is the gateway next to it.
         'ip_range_whitelist': [values['NETWORK_SUBNET']],
+        # Review of 3233775: with other servers switched off, Synapse calls nothing outside this stack's own network
+        # (alerts go to our filter there; nothing else of Synapse's goes out).
+        # Owner, 1 December 2026 (P146, C7): only a room's and an event's IDs may pass through Google. This leaves
+        # the message body out, but Synapse still sends the sender, their display name and the room's name to a
+        # pusher that did not ask for `event_id_only`: our filter in front of the gateway (alerts_filter.py) drops
+        # them whatever the pusher asked (CHAT-12). The app's number counts rooms with unread messages (Synapse's
+        # default, stated so it cannot change under us).
+        'push': {'include_content': False, 'group_unread_count_by_room': True},
     }
     if outside:
         # Other servers find this one through the discovery file on its own name (port 443, through the proxy).
         config['serve_server_wellknown'] = True
     else:
         config['federation_domain_whitelist'] = []
+        config['ip_range_blacklist'] = ['0.0.0.0/0', '::/0']
     if values['CALLS'] == 'on':
         signal, service = call_addresses(values)
         # Element Call (P140): apps find the call server through Synapse (`/_matrix/client/v1/rtc/transports`)
@@ -274,6 +364,61 @@ def bridge(values):
     }
 
 
+def discovery(values):
+    """The client discovery file (`/.well-known/matrix/client`), the same as Synapse serves on the chat address. The
+    `links` service serves it on the server name's own address when that is not the chat address (P146: the server
+    name is the company's domain, the chat service its own subdomain), so a chat address `@name:<domain>` leads
+    apps to the chat service. Everything else in it is what Synapse adds to its own (with calls on, the call server
+    for older apps; P140), so the two never differ."""
+    return {'m.homeserver': {'base_url': values['CHAT_PUBLIC_URL']},
+            **homeserver(values)['extra_well_known_client_content']}
+
+
+def federation_discovery(values):
+    """`/.well-known/matrix/server` on the server name's address, only where the administrator lets people chat with
+    other servers or turns calls on: they reach this one on the chat address, port 443. With calls on (P140), the call
+    token service finds Synapse's OpenID check through it, also where the server name is the company's own domain."""
+    return {'m.server': values['CHAT_PUBLIC_URL'].split('/')[2] + ':443'}
+
+
+def asset_links(values):
+    """`/.well-known/assetlinks.json` on the chat address: our app, signed with these keys, may open the https
+    return link (Android's App Links; P147). The package is the app's ID (`ALERTS_APP_ID`: one app)."""
+    return [{'relation': ['delegate_permission/common.handle_all_urls'],
+             'target': {'namespace': 'android_app', 'package_name': values['ALERTS_APP_ID'],
+                        'sha256_cert_fingerprints': list(values['APP_LINK_ALL_KEYS'])}}]
+
+
+def links(values):
+    """The files of the `links` service, by name; a file that does not apply is None, so nothing stale stays
+    behind (no keys: no assetlinks.json; no federation and no calls: no server discovery)."""
+    def dump(data):
+        return (json.dumps(data, indent=1) + '\n').encode()
+    return {
+        'assetlinks.json': dump(asset_links(values)) if values['APP_LINK_ALL_KEYS'] else None,
+        'matrix-client.json': dump(discovery(values)),
+        'matrix-server.json': (dump(federation_discovery(values))
+                               if values['FEDERATION'] == 'on' or values['CALLS'] == 'on' else None),
+        'chat-return.html': RETURN_PAGE.encode(),
+    }
+
+
+def write_links(values, links_dir):
+    """Readable by the web server (it runs as another user) and mounted read-only there. Nothing secret is in
+    these files."""
+    for name, data in links(values).items():
+        path = links_dir / name
+        if data is None:
+            if path.exists():
+                path.unlink()
+            continue
+        links_dir.mkdir(parents=True, exist_ok=True)
+        staged = path.with_name(name + '.new')
+        staged.write_bytes(data)
+        staged.chmod(0o644)
+        staged.replace(path)
+
+
 def encryption_key(secret):
     """MAS wants 32 bytes in hex; the renderer makes URL-safe text. The same secret always gives the same key."""
     return hashlib.sha256(('mas-encryption:' + secret).encode()).hexdigest()
@@ -302,7 +447,7 @@ def mas(values):
             {'client_id': DESK_CLIENT_ID, 'client_name': 'Chat in the Desk', 'client_auth_method': 'none',
              'redirect_uris': [values['CHAT_WEB_URL'], values['CHAT_WEB_URL'] + '?no_universal_links=true']},
             {'client_id': APP_CLIENT_ID, 'client_name': 'Phone app', 'client_auth_method': 'none',
-             'redirect_uris': [values['APP_REDIRECT']]},
+             'redirect_uris': list(values['APP_REDIRECTS'])},
         ],
         # No signing in on one device by typing a code shown on another.
         'oauth': {'device_code_grant_enabled': False},
@@ -320,7 +465,9 @@ def mas(values):
                 # A person's first sign-in makes their chat account at once, without an "import your data" page
                 # (every value comes from the sign-in service and cannot be changed).
                 'skip_confirmation': True,
-                'localpart': {'action': 'require', 'template': values['LOCALPART_TEMPLATE']},
+                # A chat name already used (also by a deactivated account) is never linked to another person: the
+                # sign-in fails instead (review of 3233775; checked against MAS 1.30's configuration check).
+                'localpart': {'action': 'require', 'template': values['LOCALPART_TEMPLATE'], 'on_conflict': 'fail'},
                 'displayname': {'action': 'force', 'template': '{{ user.name }}'},
                 'email': {'action': 'force', 'template': '{{ user.email }}'}},
         }]},
@@ -380,7 +527,8 @@ def write_calls(values, call_dir):
 
 
 def main(env=os.environ, synapse_dir=Path('/synapse-config'), mas_dir=Path('/mas-config'), data_dir=Path('/data'),
-         key_dir=Path('/alerts-key'), alerts_dir=Path('/alerts-config'), call_dir=Path('/call-config')):
+         key_dir=Path('/alerts-key'), alerts_dir=Path('/alerts-config'), links_dir=Path('/links'),
+         call_dir=Path('/call-config')):
     try:
         values = settings(env)
         with_alerts = write_alerts(values, key_dir, alerts_dir)
@@ -391,6 +539,7 @@ def main(env=os.environ, synapse_dir=Path('/synapse-config'), mas_dir=Path('/mas
     write(synapse_dir / 'bridge.yaml', (json.dumps(bridge(values), indent=1) + '\n').encode(), SYNAPSE_UID)
     write(synapse_dir / 'company_rules.py', COMPANY_RULES.encode(), SYNAPSE_UID)
     write(mas_dir / 'config.yaml', (json.dumps(mas(values), indent=1) + '\n').encode(), MAS_UID)
+    write_links(values, links_dir)
     key = mas_dir / 'signing.pem'
     if not key.exists():
         write(key, signing_key(), MAS_UID)
@@ -400,7 +549,8 @@ def main(env=os.environ, synapse_dir=Path('/synapse-config'), mas_dir=Path('/mas
             if folder.is_dir():
                 os.chown(folder, uid, uid)
     print('chat configuration written; signing key kept; phone alerts ' + ('configured' if with_alerts else 'not set up')
-          + '; calls ' + ('on' if with_calls else 'off'))
+          + '; calls ' + ('on' if with_calls else 'off')
+          + '; app link ' + ('published' if values['APP_LINK_ALL_KEYS'] else 'not published'))
     return 0
 
 
