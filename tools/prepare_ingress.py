@@ -9,7 +9,12 @@ import ipaddress
 import json
 from pathlib import Path
 import re
+import sys
 import yaml
+
+# Our own helper next to this file, also when a test loads this module with tools/ on the path only for the import.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from signin_pkce import rule as pkce_rule  # noqa: E402
 
 
 def test_identity_origin(profile):
@@ -225,7 +230,6 @@ def prepare(source, profile):
     middlewares.update(report.get('middlewares',{}))
     # P148 (register AUTHENTIK-15): the test sign-in service gets the production rule for its mail client, on the same
     # proxy as its own route file. The refusal is an allow-list of nobody.
-    from signin_pkce import rule as pkce_rule
     middlewares['signin-refused']={'ipAllowList':{'sourceRange':['127.0.0.1/32']}}
     routers['signin-mail-pkce']={'rule':pkce_rule(hosts['sso'],profile.get('mail_client_id','test-office-mail')),
         'entryPoints':['https'],'priority':51000,'service':'sso',
