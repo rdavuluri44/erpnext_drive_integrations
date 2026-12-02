@@ -31,13 +31,13 @@
   "integrations_rest_url": "",
   "integrations_widgets_urls": [],
   "element_call": {
-    "disable": true,
-    "use_exclusively": false
+    "disable": false,
+    "use_exclusively": true
   },
   "setting_defaults": {
     "breadcrumbs": true,
-    "UIFeature.voip": false,
-    "UIFeature.widgets": false,
+    "UIFeature.voip": true,
+    "UIFeature.widgets": true,
     "UIFeature.feedback": false,
     "UIFeature.identityServer": false,
     "UIFeature.thirdPartyId": false,

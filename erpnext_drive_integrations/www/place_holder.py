@@ -58,7 +58,9 @@ def get_context(context):
     # show there. Listed only where the site names its address.
     chat = frappe.conf.get('cloud_chat_web_url')
     if isinstance(chat, str) and re.fullmatch(r'https://[a-z0-9.-]+/', chat):
-        apps.append({'id': 'chat', 'name': 'Chat', 'url': chat,
+        # P140: chat has calls, so its frame may use the camera, the microphone and screen sharing (the browser
+        # still asks the person first); no other application's frame may.
+        apps.append({'id': 'chat', 'name': 'Chat', 'url': chat, 'calls': True,
                      'logo': '/assets/erpnext_drive_integrations/app-logos/external-chat.svg'})
 
     # Cameras (P87): only on sites with camera settings, only for people who may watch.

@@ -1,5 +1,9 @@
 name: Offline checks
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+    # `edited`: a changed description is checked again (P161 reads "No doc change: <reason>" from it)
+    types: [opened, synchronize, reopened, edited]
 permissions:
   contents: read
   pull-requests: read
@@ -27,6 +31,19 @@ jobs:
             python tools/check_client_identity.py --text "$PR_TITLE" --text "$PR_BODY" --commits "origin/$BASE_REF..HEAD"
           else
             python tools/check_client_identity.py
+          fi
+      - name: Every decision written down (P161)
+        # In a pull request: every decision entry it adds or changes names its SOP or guide, the SOPs and guides it
+        # changes hold no open point without a P item, and a change of behaviour changes its SOP or guide (or the
+        # description says "No doc change: <reason>"). On a push: the entries from the check's start date.
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          if [ -n "$BASE_REF" ]; then
+            python tools/check_decisions_documented.py --base "origin/$BASE_REF" --pr-body "$PR_BODY"
+          else
+            python tools/check_decisions_documented.py
           fi
       - run: python tools/check_repository.py
       - run: python tools/run_unit_tests.py

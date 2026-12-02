@@ -25,9 +25,12 @@ COMPANY_TOPIC = 'Company room. Messages here are kept by the company.'
 NOTICES_TOPIC = 'Messages from the system that only inform. Nobody can reply here.'
 # Members may write; only the room's creator (the bot) may invite, remove, rename or change the rules. In a
 # Notices room writing needs more than a member has. The creator is not listed: the room rules give it every right.
+# P140 (owner, 1 December 2026): members may also join a call. Taking part is a room entry of its own
+# (CALL_MEMBER, Element Call's "I am in this call"), which would otherwise need the rule-changing level.
+CALL_MEMBER = 'org.matrix.msc3401.call.member'
 MEMBER_LEVELS = {'users_default': 0, 'events_default': 0, 'state_default': 100, 'invite': 100, 'kick': 100,
-                 'ban': 100, 'redact': 100}
-READ_ONLY_LEVELS = dict(MEMBER_LEVELS, events_default=50)
+                 'ban': 100, 'redact': 100, 'events': {CALL_MEMBER: 0}}
+READ_ONLY_LEVELS = dict(MEMBER_LEVELS, events_default=50, events={})
 SPACE_TOPIC = 'Company space. Its rooms are open only to its members.'
 
 

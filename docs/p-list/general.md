@@ -1,6 +1,6 @@
 # General: P items
 
-> **Generated file: do not edit by hand.** Published from the maintainers' private list on 1 December 2026
+> **Generated file: do not edit by hand.** Published from the maintainers' private list on 2 December 2026
 > with every line kept; only identifying names, addresses, paths and links to private records are
 > replaced by placeholders (see the [P list index](../p-list.md) for the rules).
 
@@ -523,6 +523,31 @@ that policy with the owner before enabling it.
   licence, maintenance and security review per the adoption rule.
 - **Owner decision:** trial the box on hosted Tailscale now and move it to Headscale later, or wait for P29.
 - The box also carries the project's cameras that can be wired back to it (P88).
+
+**A boot server at every branch, on this box (owner, 2 December 2026):** "we'll go with the option of having a tftp
+server at branch level … include this in that item". It replaces the earlier proposal of a separate always-on helper
+box per site (P166). The router box serves, on the branch network only:
+- **DHCP boot answers:** OPNsense's own DHCP (dnsmasq) tells a booting thin client where its boot loader is; the
+  answer differs by device type (PC firmware, UEFI HTTP boot, desk phones).
+- **TFTP for small files only:** the iPXE boot loader for thin clients (about 1 MB), and firmware for devices that
+  can fetch nothing else. TFTP has no password and no encryption, so it is never reachable from the internet or the
+  tailnet, and never carries a file with a password in it.
+- **HTTP for the thin-client system image** (P166), kept as a local copy on the box's SSD, so a morning of boots never
+  crosses the branch's internet line. New versions arrive over the tailnet from the master copy, signed, and the box
+  keeps the previous version for rollback.
+- **To check on the trial box before buying in bulk:** OPNsense's dnsmasq boot fields; TFTP through the community
+  `os-tftp` plugin or dnsmasq's own TFTP (and that it starts at boot); a small web server on the LAN interface only
+  (the `os-nginx` plugin); the third-party `os-netboot` plugin does all three but is a one-person project with no
+  release history (fails "actively maintained" today). Each one goes through "Choosing a tool" and our changes to
+  OPNsense go in the register.
+- **Desk phones (the office phone system, P167):** the same DHCP answers point IP desk phones to their provisioning
+  address, on a separate voice network. Phones that can fetch their settings over HTTPS take them from the phone
+  system itself, with a password; their settings hold the line's passwords, so they never go over TFTP. TFTP serves
+  phones only for firmware, or for a model that can do nothing else, with an encrypted settings file.
+- **Master copy and test:** the images are built from the public repository (P166) and kept on TrueNAS, with the test
+  copy. A TrueNAS app (a container) serves a test thin client on the home network, so a new image is tried there
+  before branches get it. TrueNAS's own TFTP service was removed in SCALE 23.10, so any TFTP there is an app. Nothing
+  boot-related runs on the VPS: a network boot starts with a local broadcast that cannot cross the internet.
 
 ### P57 — The platform survives restarts and reboots without an outage
 
@@ -1916,3 +1941,130 @@ boot environment as the way back, decided by the owner.
 - copy `restore_drill.py` from main to the test VM's installed copy and remove the test files there.
 
 **Related:** P58, P124.
+
+### P160 — A leaver's personal files: kept 90 days, then deleted; the checklist on the separation record
+
+**App:** general · **Also touches:** drive, erp, mail · **State:** open
+
+**Why (owner, 1 December 2026, "both as recommended"):** the leaver SOP had two open points: how long a leaver's personal files are kept, and where the checklist lives. Until it is built, the admin does both by hand from the SOP.
+
+**What:**
+- **Retention:** a leaver's personal files are kept 90 days after they leave, then deleted. The number is an admin setting (default 90, a range checked on save, changes logged).
+  - Before deletion, the manager is reminded to move any work file they want kept into the team's space.
+  - A legal hold (a flag on the employee's separation record) keeps everything until the hold is lifted.
+- **After leaving, who may open what:** only the manager opens work files, only HR opens HR records, only the owner opens mail. Each access is recorded (who, when, what).
+- **The checklist** sits on ERPNext's own Employee Separation record, from a separation template with these activities:
+  - sign-in account deactivated (never deleted);
+  - phone;
+  - shared mailboxes and send-as rights;
+  - face (removed automatically on Left);
+  - files.
+
+  Each activity is ticked with who and when.
+
+**Tested by:** offline tests of the setting and the job; on the test site, a made-up leaver: the template, the reminder, the hold, and deletion on day N.
+
+**Related:** P159 (face removed on Left), the leaver SOP and guide (`docs/sop/leaver-offboarding.md`, `docs/guides/leavers.md`); public #230.
+
+### P161 — A check that fails when a decision is not written down
+
+**App:** general · **State:** in progress
+
+**Why (owner, 1 December 2026, "build the check"):** decisions reached the SOPs only when someone remembered. The owner: "i don't need to ask you repeatedly … make sure you're doing it for all of our work." The working-agreements rule "Every decision written down" (working-agreements #23) needs a control that does not rely on memory.
+
+**What:** a repository check, run on every pull request (and on forks), that fails when:
+- a decision-log entry has no "Where:" line naming the SOP or guide that carries it (or "no manual step: <reason>");
+- a named SOP or guide file does not exist;
+- an SOP or guide still holds an "Open:" point without a P item;
+- a pull request changes a module's behaviour (code, doctypes, settings, hooks) without changing that module's guide or SOP and without a "no doc change: <reason>" line in its description.
+
+Older entries are brought in by P162, so the check starts strict for new entries and is switched to all entries when P162 is done.
+
+**Tested by:** offline tests of each rule; a deliberate failing pull request.
+
+**Related:** P162; public #230; working-agreements #23.
+
+### P162 — Every decision since day one reflected in its SOP
+
+**App:** general · **Also touches:** every app · **State:** in progress
+
+**Why (owner, 1 December 2026):** "not from today … you need to go back and do it for all the work we're doing for this entire project. We need to reflect all decisions in the SOP. Make it a P item if required and work on it. I'll not remind you on this."
+
+**What:**
+- Go through every decision since the project began: the public decision log, the private work items (open and closed), handovers, deliberations, and pull request and issue discussions.
+- For each decision, the SOP that a person follows says it, and the workflow guide's rules part lists it with who decided, when and why. A replaced decision stays visible as replaced.
+- Each decision-log entry gets its "Where:" line (P161).
+- A decision with no manual step says so ("no manual step: <reason>").
+- Decisions that were never written into a work item or the log get an entry.
+- Conflicts between records go to the owner as one list.
+- Done by area:
+  - people and access;
+  - the workspace apps;
+  - operations;
+  - field attendance and the phone app, after P159 settles on #218.
+
+**Tested by:** P161's check passing on all entries; a person setting up from the SOPs alone without needing to ask.
+
+**Related:** P161; public #230, #218; working-agreements #23.
+
+### P166 — Diskless thin clients that boot from the branch network into a browser
+
+**App:** general · **Also touches:** signin, portal · **State:** open (system chosen: Debian 13)
+
+**Why (owner, 2 December 2026):** "the browser based erpnext along with mail, drive and chat we're using. does it work
+on a light weight linux based thinstation without hard disk probably booting off a tftp server?" … "make it a P item
+… compare all choices and lets decide on a light weight build". Office and branch desks need only a browser; a
+machine with no disk holds no company data, cannot be infected for longer than one boot, and is replaced in minutes.
+
+**What:**
+- **Boot:** the firmware's network boot (or UEFI HTTP boot) → the branch router's boot answers and TFTP for iPXE only
+  (P48) → iPXE fetches the signed system image over HTTP from the router's local copy → the whole system runs in
+  memory. Each boot is a clean machine.
+- **The system:** a minimal Linux built by a script in the public repository, pinned and tracked like every
+  upstream; a kiosk compositor (`cage`) that opens one full-screen Chromium on the Desk; printing; nothing else to
+  touch. Chromium, not Firefox: Firefox on Linux still cannot use a phone as the passkey (Mozilla bug 1543674 open).
+- **Sign-in:** passkeys through our single sign-on as on any computer. The thin client keeps nothing, so the passkey
+  is on a **USB security key (FIDO2) per person**, or on the person's phone over Bluetooth (works in Chrome on Linux,
+  with mixed reports, to be measured on the trial hardware). The browser starts empty at every boot.
+- **Updates:** a new image when Chromium or the system has a security fix; built, tried on the test thin client
+  (TrueNAS), then pushed to the branch routers, which keep the previous image for rollback.
+- **Hardware:** 8 GB memory (4 GB minimum); network boot or UEFI HTTP boot in the firmware; Bluetooth if phones are
+  used for sign-in. When buying a fleet, prefer a model with coreboot or Dasharo, which can carry our own iPXE in
+  the firmware and remove the TFTP step.
+- **System chosen: Debian 13, minimal, our own build (owner, 2 December 2026: "debian as recommended"); Alpine stays the
+  alternative on record. The comparison, with the checks of that day:**
+
+  | Option | Licence | Maintained | Size in memory | Browser updates | Verdict |
+  |:--|:--|:--|:--|:--|:--|
+  | **Debian 13, minimal, our own build** (`mkosi` or `live-build`) | free software | Debian releases, security team; stable until 2028, then LTS | about 400 MB image | Chromium in Debian's security updates | **Recommended:** long support, Chromium security fixes from the security team, one well-known system |
+  | **Alpine Linux, diskless mode, our own build** | free software | releases every 6 months; signed netboot | about 200 MB image | Chromium in the "community" repository: fixes only for about 6 months per release | **Alternative:** lightest, but a move to the next Alpine release twice a year, and Chromium on Alpine's C library carries extra patches |
+  | LTSP | GPL | last release 23.02 (February 2023), packaged in Debian and Ubuntu 26.04 | a full desktop image over NFS | from the base system | Out: no release in the last 3 months; needs a Linux server at each branch for the root file system |
+  | ThinStation | GPL | last tagged release 6.3.0 (kernel 6.6.56, late 2024), one maintainer | small | lags behind | Out: one maintainer, no recent release, old browser |
+  | Porteus Kiosk | free to use; automatic updates and custom builds are paid services | one company | small | through the paid update service | Out: security updates behind a paid service (licence file not fully read) |
+
+  Not checked yet: the image sizes above are estimates, to be measured on the trial build; memory use with the Desk,
+  mail, Drive with a document in the editor, and chat open together; Bluetooth phone sign-in on the trial hardware.
+
+**The trial (owner, 2 December 2026, "all is go"):**
+- **Boot at the office:** "freeswitch tftp will serve debian thin os also": the phone system's server (P167, a VM on
+  TrueNAS on the office network) serves the iPXE file from the same TFTP folder as the phones' firmware; a
+  proxy-DHCP service there answers only the PCs' boot request, so the ISP's router stays untouched; the image comes
+  over HTTP from the same server. Branches keep the router's boot server (P48).
+- **The trial machine:** an x86 PC about 10 years old, 64-bit, 4 GB memory (the minimum: measured on the trial),
+  legacy network boot (iPXE `undionly.kpxe`) or UEFI.
+- **Kiosk only:** "it should run browser in kiosk mode, nothing else".
+- **Passkey by QR:** Chromium's own phone sign-in (QR code, then Bluetooth nearness); the machine needs a Bluetooth
+  adapter (a USB dongle on an old PC). A USB security key stays the fallback.
+- **Printing:** CUPS with the office's two printers, an HP Laser MFP 136w and an HP LaserJet Pro M126nw, set up by
+  fixed address (a DHCP reservation each), not by discovery, since a sleeping printer may not answer it. Driverless
+  IPP first; HP's own drivers only if needed, after a licence check. The addresses come from the private deployment
+  profile, never the public repository.
+
+**Tested by:** one trial thin client booting from the test copy on TrueNAS, then from the trial branch router (P48):
+boot time, memory with every app open, sign-in by USB key and by phone, printing, a reboot leaving nothing behind, a
+rollback to the previous image.
+
+**Depends on:** P48 (the branch router and its boot server).
+
+**Related:** P48, P82 (computer sign-in), P29 (Headscale).
+

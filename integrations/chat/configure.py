@@ -16,7 +16,9 @@ module, `company_rules.py`, written next to the configuration, refuses it), and 
 is a switch for the administrator (`FEDERATION`), off unless the profile turns it on. Owner, 29 November 2026
 (P18, P73): chat is used only in the Desk's chat screen and in our phone app, so MAS knows exactly those two
 clients (`DESK_CLIENT_ID`, `APP_CLIENT_ID`), the old-style login other chat apps use is not served, and no other
-app can register itself (the proxy refuses MAS's registration address; `tools/prepare_ingress.py`).
+app can register itself (the proxy refuses MAS's registration address; `tools/prepare_ingress.py`). Owner, 1 December
+2026 (P140): calls through our own call server, a switch for the administrator (`CALLS`); with it on, this script
+also writes `/call-config/livekit.yaml` for the call server.
 
 Owner, 1 December 2026 (P146, P147): the phone app's chat sign-in may come back through a verified https link on
 one fixed path of the chat address (`APP_LINK_PATH`), which only our app can catch, instead of a private scheme any
@@ -40,10 +42,22 @@ REQUIRED = ('CHAT_SERVER_NAME', 'CHAT_PUBLIC_URL', 'CHAT_AUTH_URL', 'SYNAPSE_DB_
             'SHARED_SECRET', 'MACAROON_SECRET', 'FORM_SECRET', 'MAS_ENCRYPTION_SECRET', 'UPSTREAM_ID',
             'UPSTREAM_ISSUER', 'UPSTREAM_CLIENT_ID', 'UPSTREAM_CLIENT_SECRET', 'UPSTREAM_NAME', 'LOCALPART_TEMPLATE',
             'BRIDGE_AS_TOKEN', 'BRIDGE_HS_TOKEN', 'NETWORK_SUBNET', 'ALERTS_APP_ID', 'FEDERATION',
-            'CHAT_WEB_URL', 'APP_REDIRECT', 'APP_LINK_KEYS', 'APP_LINK_RELEASE_KEYS', 'TIER')
+            'CHAT_WEB_URL', 'APP_REDIRECT', 'APP_LINK_KEYS', 'APP_LINK_RELEASE_KEYS', 'TIER', 'CALLS', 'CALL_URL',
+            'CALL_TURN_HOST', 'CALL_KEY', 'CALL_SECRET', 'CALL_INTERFACES', 'CALL_SIGNAL_ADDRESS')
 FEDERATION_VALUES = ('off', 'on')
 # The deployment's tier, from its profile (set by tools/prepare_runtime.py, never by hand).
 TIERS = ('test', 'production')
+# Calls (P140, owner 1 December 2026): voice and video calls with screen sharing, through Element Call and our own
+# call server (LiveKit) with Element's token service (lk-jwt-service), both services of this stack (compose profile
+# `calls`). A switch for the administrator in the profile: `on` where the profile names the call hosts.
+CALL_VALUES = ('off', 'on')
+# The call server's fixed ports on the host: signalling (behind the proxy), media over UDP (one port for every
+# call) and over TCP for people on the same network or the tailnet, and the relay (TURN) for people elsewhere,
+# without its encryption: the proxy in front ends that and always tells apps port 443.
+CALL_SIGNAL_PORT, CALL_TCP_PORT, CALL_UDP_PORT, CALL_TURN_PORT = 7880, 7881, 7882, 5349
+INTERFACE = re.compile(r'[a-z][a-z0-9_.@-]{0,14}')
+# The two paths of the call host: the token service and the call server's signalling.
+CALL_SERVICE_PATH, CALL_SIGNAL_PATH = 'livekit/jwt', 'livekit/sfu'
 # The only two clients that may sign people in to chat (P18, P73). Both are public clients (a browser page and a
 # phone app cannot keep a secret), so their identifiers are not secret. The Desk's chat screen names its own in
 # integrations/chat/element-config.json (`oidc_static_clients`); the phone app uses the second.
@@ -181,6 +195,34 @@ def settings(env):
             raise ValueError('Production chat: APP_REDIRECT must be the https return link only')
         if values['APP_LINK_KEYS'] or not values['APP_LINK_RELEASE_KEYS']:
             raise ValueError('Production chat: no test keys, and the release key in APP_LINK_RELEASE_KEYS')
+    values['CALLS'] = values['CALLS'].lower()
+    if values['CALLS'] not in CALL_VALUES:
+        raise ValueError('CALLS must be off or on')
+    if not values['CALL_URL'].startswith('https://'):
+        raise ValueError('CALL_URL must be an https address')
+    if not values['CALL_URL'].endswith('/'):
+        values['CALL_URL'] += '/'
+    if not HOST.fullmatch(values['CALL_URL'][len('https://'):-1]):
+        raise ValueError('CALL_URL must be https:// and a host name only')
+    if not HOST.fullmatch(values['CALL_TURN_HOST']):
+        raise ValueError('CALL_TURN_HOST must be a host name')
+    if len(values['CALL_SECRET']) < 32 or values['CALL_KEY'] == values['CALL_SECRET']:
+        raise ValueError('CALL_SECRET must have at least 32 characters and differ from CALL_KEY')
+    interfaces = [name.strip() for name in values['CALL_INTERFACES'].split(',') if name.strip()]
+    if not interfaces or not all(INTERFACE.fullmatch(name) for name in interfaces):
+        raise ValueError('CALL_INTERFACES must name network interfaces, such as eth0,tailscale0')
+    values['CALL_INTERFACES'] = interfaces
+    # The call server's signalling listens only on the host's address on Docker's default bridge, where the proxy
+    # reaches it (`host.docker.internal`), never on the office network or the tailnet, where it would skip the
+    # proxy and its TLS (P140, 2 December 2026).
+    try:
+        signal = ipaddress.ip_address(values['CALL_SIGNAL_ADDRESS'])
+    except ValueError:
+        raise ValueError("CALL_SIGNAL_ADDRESS must be the host's address on Docker's default bridge, such as 172.17.0.1")
+    if not signal.is_private or signal.is_loopback or signal.is_unspecified:
+        raise ValueError("CALL_SIGNAL_ADDRESS must be the host's private address on Docker's default bridge, not "
+                         'a loopback, unspecified or public address')
+    values['CALL_SIGNAL_ADDRESS'] = str(signal)
     return values
 
 
@@ -194,6 +236,12 @@ def certificate_digests(name, text):
                          '(64 hex digits each, separated by commas)')
     normal = [':'.join(key.replace(':', '').upper()[i:i + 2] for i in range(0, 64, 2)) for key in found]
     return sorted(set(normal), key=normal.index)
+
+
+def call_addresses(values):
+    """The address apps open for a call's signalling and the token service's address."""
+    host = values['CALL_URL'][len('https://'):-1]
+    return 'wss://%s/%s' % (host, CALL_SIGNAL_PATH), 'https://%s/%s' % (host, CALL_SERVICE_PATH)
 
 
 def homeserver(values):
@@ -254,7 +302,49 @@ def homeserver(values):
     else:
         config['federation_domain_whitelist'] = []
         config['ip_range_blacklist'] = ['0.0.0.0/0', '::/0']
+    if values['CALLS'] == 'on':
+        signal, service = call_addresses(values)
+        # Element Call (P140): apps find the call server through Synapse (`/_matrix/client/v1/rtc/transports`)
+        # and, for older apps, the client discovery file. Only the `livekit` kind with its token service: the
+        # Element Call inside Element Web 1.12.36 and Element X (0.28.x) cannot use the newer `m.livekit` kind in
+        # a chat app, and an app that could would pick it and find no token service behind Synapse.
+        config['matrix_rtc'] = {'transports': [{'type': 'livekit', 'url': signal, 'livekit_service_url': service}]}
+        config['extra_well_known_client_content']['org.matrix.msc4143.rtc_foci'] = [
+            {'type': 'livekit', 'livekit_service_url': service}]
+        config['experimental_features'] = {'msc4143_enabled': True}
+        # A call keeps a "has left" message waiting on the server, sent when an app vanishes (MSC4140).
+        config['max_event_delay_duration'] = '24h'
+        config['rc_message'] = {'per_second': 0.5, 'burst_count': 30}
+        config['rc_delayed_event_mgmt'] = {'per_second': 1, 'burst_count': 20}
+        # The token service checks a person's OpenID token at this server's `openid` interface, found through the
+        # server discovery file (port 443). Without other servers that is all the federation side answers.
+        if not outside:
+            config['listeners'][0]['resources'][0]['names'].append('openid')
+            config['serve_server_wellknown'] = True
     return config
+
+
+def call_server(values):
+    """The call server's configuration (LiveKit). It runs on the host's own network so it can offer people each
+    address they can reach it on: the office network and the tailnet (named by CALL_INTERFACES). People elsewhere
+    reach it through its relay (TURN over TLS), whose name is CALL_TURN_HOST and whose encryption the proxy ends."""
+    signal, service = call_addresses(values)
+    return {
+        'port': CALL_SIGNAL_PORT,
+        # Signalling (plain HTTP and WebSocket) only where the proxy reaches the host; the media ports and the relay
+        # have their own listeners and keep the interfaces above.
+        'bind_addresses': [values['CALL_SIGNAL_ADDRESS']],
+        'rtc': {'tcp_port': CALL_TCP_PORT, 'udp_port': CALL_UDP_PORT, 'use_external_ip': False,
+                'interfaces': {'includes': values['CALL_INTERFACES']}},
+        'keys': {values['CALL_KEY']: values['CALL_SECRET']},
+        # Only the token service makes call rooms, and only for people of this server.
+        'room': {'auto_create': False},
+        'turn': {'enabled': True, 'domain': values['CALL_TURN_HOST'], 'tls_port': CALL_TURN_PORT,
+                 'external_tls': True, 'udp_port': 0},
+        # The token service hears when someone leaves, so their place in the call is cleared.
+        'webhook': {'api_key': values['CALL_KEY'], 'urls': [service + '/sfu_webhook']},
+        'logging': {'level': 'info'},
+    }
 
 
 def alerts(values, key):
@@ -292,14 +382,16 @@ def discovery(values):
     """The client discovery file (`/.well-known/matrix/client`), the same as Synapse serves on the chat address. The
     `links` service serves it on the server name's own address when that is not the chat address (P146: the server
     name is the company's domain, the chat service its own subdomain), so a chat address `@name:<domain>` leads
-    apps to the chat service."""
+    apps to the chat service. Everything else in it is what Synapse adds to its own (with calls on, the call server
+    for older apps; P140), so the two never differ."""
     return {'m.homeserver': {'base_url': values['CHAT_PUBLIC_URL']},
-            'io.element.e2ee': {'default': False, 'force_disable': True}}
+            **homeserver(values)['extra_well_known_client_content']}
 
 
 def federation_discovery(values):
     """`/.well-known/matrix/server` on the server name's address, only where the administrator lets people chat with
-    other servers: they reach this one on the chat address, port 443."""
+    other servers or turns calls on: they reach this one on the chat address, port 443. With calls on (P140), the call
+    token service finds Synapse's OpenID check through it, also where the server name is the company's own domain."""
     return {'m.server': values['CHAT_PUBLIC_URL'].split('/')[2] + ':443'}
 
 
@@ -313,13 +405,14 @@ def asset_links(values):
 
 def links(values):
     """The files of the `links` service, by name; a file that does not apply is None, so nothing stale stays
-    behind (no keys: no assetlinks.json; no federation: no server discovery)."""
+    behind (no keys: no assetlinks.json; no federation and no calls: no server discovery)."""
     def dump(data):
         return (json.dumps(data, indent=1) + '\n').encode()
     return {
         'assetlinks.json': dump(asset_links(values)) if values['APP_LINK_ALL_KEYS'] else None,
         'matrix-client.json': dump(discovery(values)),
-        'matrix-server.json': dump(federation_discovery(values)) if values['FEDERATION'] == 'on' else None,
+        'matrix-server.json': (dump(federation_discovery(values))
+                               if values['FEDERATION'] == 'on' or values['CALLS'] == 'on' else None),
         'chat-return.html': RETURN_PAGE.encode(),
     }
 
@@ -436,8 +529,20 @@ def write_alerts(values, key_dir, alerts_dir):
     return True
 
 
+def write_calls(values, call_dir):
+    """With calls on: the call server's file. With calls off: none, so the call server has nothing to start with."""
+    target = call_dir / 'livekit.yaml'
+    if values['CALLS'] != 'on':
+        if target.exists():
+            target.unlink()
+        return False
+    write(target, (json.dumps(call_server(values), indent=1) + '\n').encode(), 0)
+    return True
+
+
 def main(env=os.environ, synapse_dir=Path('/synapse-config'), mas_dir=Path('/mas-config'), data_dir=Path('/data'),
-         key_dir=Path('/alerts-key'), alerts_dir=Path('/alerts-config'), links_dir=Path('/links')):
+         key_dir=Path('/alerts-key'), alerts_dir=Path('/alerts-config'), links_dir=Path('/links'),
+         call_dir=Path('/call-config')):
     try:
         values = settings(env)
         with_alerts = write_alerts(values, key_dir, alerts_dir)
@@ -452,11 +557,13 @@ def main(env=os.environ, synapse_dir=Path('/synapse-config'), mas_dir=Path('/mas
     key = mas_dir / 'signing.pem'
     if not key.exists():
         write(key, signing_key(), MAS_UID)
+    with_calls = write_calls(values, call_dir)
     if is_root():
         for folder, uid in ((synapse_dir, SYNAPSE_UID), (mas_dir, MAS_UID), (data_dir, SYNAPSE_UID)):
             if folder.is_dir():
                 os.chown(folder, uid, uid)
     print('chat configuration written; signing key kept; phone alerts ' + ('configured' if with_alerts else 'not set up')
+          + '; calls ' + ('on' if with_calls else 'off')
           + '; app link ' + ('published' if values['APP_LINK_ALL_KEYS'] else 'not published'))
     return 0
 

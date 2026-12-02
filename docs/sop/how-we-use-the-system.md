@@ -137,6 +137,14 @@ phones. ([procedure](field-face-enrolment-and-consent.md))
   computers, backups and monitoring. ([procedure](admin-alerts-and-daily-checks.md))
 - **Sign-in locations** of staff are personal data: only you see them, and the history is kept 90 days.
 
+## Calls in chat (decided 1 December 2026; on the test site first, P140)
+
+Anyone in a chat room or a one-to-one chat can start a voice or video call and share a screen, in the Desk's chat.
+The call goes straight to our call server when the device is on the office network or the tailnet (best quality),
+and through a relay from anywhere else (works everywhere, lags more on a weak line). When quality matters,
+people switch on the tailnet before joining: [calls in chat](chat-calls.md). Calls are not recorded. Calls from
+the phone app come later.
+
 ## What is temporary or still to come
 
 - **Older phones (below Android 14)** use the app's own QR route for computers. It is retired when no such phone

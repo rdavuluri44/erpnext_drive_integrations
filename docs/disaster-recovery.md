@@ -57,7 +57,8 @@ encrypts or deletes data, including backups.
      production can still add backups and prune (which only hides objects),
      but cannot delete old versions or switch versioning off; hidden versions
      stay 30 days (`integrations/backup/harden_storage.py`).
-  3. **Offline copy**: periodically to a USB disk kept away from the servers.
+  3. **Offline copy**: monthly, on two disks used in turn, one always away from the office (owner, 1 December
+     2026; [offline copy](sop/offline-usb-copy.md)).
   4. TrueNAS administration stays with the owner only; the tailnet lets
      production reach only the backup storage port.
 - **Measured (P39 part 1, 18 November 2026):** downloading the full

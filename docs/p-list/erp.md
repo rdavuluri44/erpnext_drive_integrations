@@ -1,6 +1,6 @@
 # ERP: P items
 
-> **Generated file: do not edit by hand.** Published from the maintainers' private list on 1 December 2026
+> **Generated file: do not edit by hand.** Published from the maintainers' private list on 2 December 2026
 > with every line kept; only identifying names, addresses, paths and links to private records are
 > replaced by placeholders (see the [P list index](../p-list.md) for the rules).
 
@@ -1029,3 +1029,109 @@ be renewed in whichever merges second (done in the test combination: `fd6d98812d
 **Tested by:** unit tests; the joint test with #212 on the test site.
 
 **Related:** P95, P122, P134; public #212.
+
+### P155 — Field attendance fully by face; marking by hand only as a small, watched allowance
+
+**App:** erp · **Also touches:** mobile · **State:** open
+
+**Why (owner, 1 December 2026):** "my objective is to fully automate field attendance so manual errors or lapses can be minimized. at the same time a small allowance is given to supervisor to avoid workers suffering from a genuine issues." The MD's points 1 to 3 on #225 (comments 7307632157 and 7307724598) were answered by the owner with these rules.
+
+**What (business rules in code; numbers as admin settings in P141's list, each checked on save):**
+- **Team marking is always by face, at every site, from day one** (owner, 1 December 2026: "go with what my colleague wanted"; the MD). There is no per-site switch and no photo-only rollout. **The server-wide face switch is removed too** (owner, 1 December 2026, the legal opinion done: "remove it. Face is always on, and a company-wide failure is handled by a code fix and a new release"; built in `c27242c`). The only admin switch left is `own_checkin_face` per project. There is no attendance system today, so the first registration day is day one: one release, no rollout plan (owner, 1 December 2026).
+- **A project manager anywhere counts as one everywhere** (owner, 1 December 2026, "yes"; `c27242c`): no face registration of them, no team marking and no face files at any site.
+- **Marks by a supervisor removed from a site while offline** are accepted, labelled with who made them, and go to the project manager (owner, 1 December 2026, "yes"; `c27242c`).
+- **Superseded by P159 (owner, 1 December 2026):** the face is never removed by hand; it is removed automatically when the employee is set to Left (resignation or termination), and the "wrong face" reason is dropped. Team moves are requests by the HR Exec, approved per the approval screen.
+- ~~**A face is removed only on set conditions (employment ended, wrong face), and only by HR and Admin** (owner, 1 December 2026).~~ Re-registration removes nothing by hand: the confirmed new face replaces the earlier one automatically. **A project manager, as the approving authority, never enrols or removes**; this applies across the whole organisation and every module.
+- **No "Field Attendance Manager" role** (owner, 1 December 2026: the organisation has no such designation; "all as recommended"): the role is retired from the code, and its rights go to the admin (System Manager). At release we check which production users hold it, and the owner decides their roles.
+- **A site's project manager cannot also be its supervisor or engineer** (owner, 1 December 2026), so the person who approves never marks. Checked when a site is saved; existing sites that break it are listed before release.
+- **Approvers never transact, applied** (owner, 1 December 2026):
+  - (a) only HR and the admin move workers between sites or teams;
+  - (b) in the face queue, the project manager only approves the server's suggestion or rejects the capture (no choosing a worker by name). A capture with no suggestion is rejected, and the supervisor marks the worker again under the hand-marking rules;
+  - (c) a project manager's own check-in is still self-approved inside the fence. Outside the fence it is accepted, because they go out on official work, and is marked as needing HR's confirmation; HR or the admin confirm or reject it. **The check-out is treated the same way** (owner, 1 December 2026, "yes"; `c27242c`). Who confirms is the HR Head by default, on P159's approval screen.
+  - (a) is superseded by P159: team setup and changes are requests by the HR Exec, approved per the approval screen; nobody moves workers directly.
+- **Second registrations and look-alikes are confirmed by the project manager only** (owner, 1 December 2026), never by the person who registered them.
+- **No mark at all for a worker whose face is not registered.** Hand marking is only for registered workers (new workers start after onboarding).
+- **A phone that has not synced for `sync_limit_days` marks nobody**, by face or by hand. Default **2** (owner, 1 December 2026: a site without signal needs a day of slack), range **1 to 3**. This replaces `face_stop_days` (3, 1 to 14); `face_wipe_days` must stay above it.
+- **Hand marking only after `hand_mark_after_failures` failed face checks in a row** for that worker, with a photo sent to the project manager. Default **5**, range **1 to 5**. This replaces "5 failed checks within 10 minutes".
+- **`hand_marks_before_reregistration` hand marks of one worker within a week open re-registration of the face.** Default **3**, range **3 to 5**. This is added to the existing re-registration triggers.
+- **`hand_mark_review_percent` of a supervisor's marks done by hand in a week puts the supervisor on review.** Default **10 %**, range **5 to 15**. The alert goes to HR and the project manager, through the existing supervisor watch, which so far counts picks only.
+- **(a) Each hand-mark photo is compared afterwards** with the worker's registered face on the server. If it is not the same person, the project manager is told (owner, 1 December 2026: "yes").
+- **Picking a name is part of the same allowance** (owner, 1 December 2026, "all as recommended"): it is allowed only after the failed checks in a row. It is then treated as a hand mark: the photo is checked, the entry waits for the project manager, and it counts towards the weekly limits.
+- **At the hourly limit of face checks there is no hand marking**; the supervisor waits.
+- **How the counts work** (settled by the owner's agent, 1 December 2026): "in a row" means per capture session, one supervisor capturing one person, ended by a recognition or by moving to the next person; the hand mark or pick carries the session's failed checks by their attempt IDs. "A week" means a rolling 7 days.
+- **Owner, 1 December 2026 ("all as recommended", with one change):**
+  - One supervisor review replaces the older picks watch, and it opens a "Supervisor review" exception (P156).
+  - A recognition clears only the run of failed checks; the pick block and the weekly counts stay.
+  - **A first face registration also needs the project manager's approval** before the worker starts work (the owner's change).
+  - A rejected day is not counted; HR records corrected attendance in HR's own screen, with the reason, linked to the exception.
+  - The engineer's check has no send-back either: the engineer confirms or flags, and the project manager decides.
+- **(b) A hand-marked entry always waits for the project manager's approval**, even at a site that approves automatically (owner, 1 December 2026: "yes").
+- **Own check-in:** the admin setting per project, `own_checkin_face`: `not_required` (the owner's default) or `required`. Where it is required, the server refuses a check-in without the face.
+- **No return for correction anywhere:** the `return_for_correction` site switch and the Return decision are removed. The project manager approves or rejects, and **a rejection needs no reason** (owner, 1 December 2026; this replaces the rule of 30 November 2026 that it needed one). A rejection opens an exception (P156).
+
+**Tested by:** offline tests per rule and per range (refused out of range, owner-only); on the test site: an unregistered worker refused; a phone past its sync limit refused; hand marking offered only after the failures; the re-registration and the supervisor review alert triggered with made-up data; an own check-in with and without the face under both settings.
+
+**Related:** P95, P122, P135, P141, P156; public #218, #225.
+
+### P156 — A rejected attendance opens an exception, investigated and corrected by HR and the admin
+
+**App:** erp · **Also touches:** mobile · **State:** open
+
+**Why (owner, 1 December 2026, "yes, a new work item for investigation and correction"; the MD's point 4 on #225):** a rejection is a lapse somewhere (the supervisor, the process, or a technical fault). It is reviewed so it does not repeat. The project manager makes no exception themself.
+
+**What:**
+- A record of its own for each rejection: the entry, who marked it, who rejected it and when, any remark, then the review: the cause (supervisor, process, technical, other), what was done, who reviewed it and when, and its state (open, under review, closed).
+- An alert to HR and the admin (the alert roles from the deployment settings), with no names in the alert text; open exceptions in their Inbox (P108) and in the app's Inbox.
+- A review page in the Desk for HR and the admin, with filters by site, supervisor and cause, and a weekly count per cause.
+- Who may review, and how long an exception may stay open before a reminder, are admin settings.
+- The app shows "Rejected. HR and the admin will review it."
+
+**Tested by:** offline tests of the record and its states; on the test site: reject a made-up entry, see the alert and the Inbox item, review and close it.
+
+**Related:** P108, P122, P155; public #225. Only rejected attendance entries open an exception (owner, 1 December 2026); a rejected face registration already goes to HR or the project manager.
+
+### P157 — Every save happens once
+
+**App:** erp · **Also touches:** mobile · **State:** in progress (first part)
+
+**Why (owner, 1 December 2026, "all as recommended"; the developer's point I on #225, the MD: "like how Razorpay works"):** a phone on a weak signal resends. A resend must never save twice, and must get the first answer back.
+
+**What:**
+- **First, for the first release:**
+  - `face_enrol` takes a `request_id`. Today a resend after a lost answer makes a second registration and replaces the consent.
+  - `request_log.once` is safe when two identical calls arrive at the same moment. After the unique-index error it re-reads with a plain read, which under MariaDB's REPEATABLE READ may not see the first row, so a save that worked can come back as "already used". The fix: a locking read, or `in_progress` (409) while the first call still runs.
+- **Then (S-I1 to S-I9 on #225):**
+  - every write takes the number (`request_id`, and the `X-Request-ID` header);
+  - the content fingerprint and the full first answer are kept for at least 90 days;
+  - a repeat gets the full first answer with `repeated: true`, `self_check_in` and `save_capture` included;
+  - the same number with different content is refused (`request_id_mismatch`);
+  - "already used" carries a code;
+  - `request_status` covers every write;
+  - the writes without a number today get one: `face_registration_decide` (done in `392c120`), the face queue, `upload_photo`, workflow approvals (P119), leave (P145), delegation (P110), crash reports (P150) and the exception review (P156);
+  - a test on the test site with two identical calls at once, for `submit` and `self_check_in`.
+
+**Tested by:** offline tests per call; on the test site, two simultaneous identical calls.
+
+**Related:** P103, P110, P119, P135, P145, P150, P156; public #218, #225.
+
+### P159 — Teams by department, the HR Exec, and an approval screen
+
+**App:** erp · **Also touches:** mobile · **State:** in progress
+
+**Why (owner, 1 December 2026, answering questions 6, 7 and A to E):** the field organisation works by departments (mechanical, civil, support, survey, crusher and others), each with its own supervisors and engineers; HR has two levels; and who approves what must be set by the admin, not fixed in code, except where it is the project manager's authority. Owner: "unless we've all of this in record, setting up will become a hit & try", so every rule here has an SOP.
+
+**What:**
+- **One geofence per project** for this deployment (one Field Site per project; a project's several work sites are not used now).
+- **Roles:** HR Head = HR Manager, all projects. HR Exec = HR User, named on the project's member list, that project only; executes registrations and team work at site level, and may also mark attendance for a few support employees (it goes to the project manager like any mark). A project's project manager is never its HR Exec. Admin as before.
+- **Teams per department:** a supervisor or engineer marks for the team in their department. The team and supervisor binding is set up once by the HR Exec and approved by the project manager or the HR Head. When a worker changes teams, the HR Exec changes it and the project manager or the HR Head approves. While it waits, the worker stays in the old team.
+- **Marking another supervisor's worker in the same department** is allowed and stays a face mark: it is not a hand mark and does not count towards the hand-mark limits. It reaches the project manager flagged, presented like a hand mark for attention, until the team is re-matched. Another department is refused. The supervisor's own "move for this shift" is removed.
+- **Attendance is the project manager's only** (owner: "PM is the only authority because he resides in the project and runs the project"): approving, rejecting and attendance exceptions, fixed in code and not on the screen. Only the delegation matrix (P110) can change it later.
+- **Face registration and re-registration:** done by the HR Exec, approved by the project manager only (fixed in code). Nobody registers their own face.
+- **No removal of a face by hand:** it is removed automatically when the employee is set to Left (resignation or termination). The "wrong face" reason is dropped; a wrong face is fixed by re-registration.
+- **Engineer verification** stays an admin setting per project (`engineer_verification`, default off; small projects leave it off). An engineer never checks their own marks: their own team's marks go to the project manager's bulk report.
+- **The approval screen** (admin only), choosing per item between the project manager, the HR Head, or either: team setup (default either), team change (default either), a project manager's check-in or check-out away from the site (default HR Head), supervisor review under the 10% rule (default either). Fixed in code: every item has an approver, nobody approves their own request, every change to the screen is logged (owner: "PERFECT").
+- **SOPs, in the same change:** project setup from scratch, teams, the roles table, and updates to attendance approval, exception review, leavers and onboarding. The face-registration SOP and "how we use the system" are the developer's (#212) and get the new rules from us.
+
+**Tested by:** offline tests per rule; on the test site: a team set up and changed through approval, a mark of another supervisor's worker flagged, another department refused, a leaver's face removed, the approval screen's choices and its fixed rules.
+
+**Related:** P110 (the delegation matrix, which the owner will write), P141, P155, P156; public #212, #218, #225.

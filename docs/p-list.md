@@ -2,7 +2,7 @@
 
 > **Generated file: do not edit by hand.** This is the project's work list (every "P" number used in
 > commits, pull requests, READMEs and `docs/decisions.md`) published from the maintainers' private
-> list on 1 December 2026, with every line kept. Only these categories are replaced, by placeholders: the
+> list on 2 December 2026, with every line kept. Only these categories are replaced, by placeholders: the
 > deploying organisation's name (`<tenant>`), host names (`example.com`), IP addresses
 > (documentation ranges), server file paths and rollback folders, mail addresses, names of people and
 > of third parties' internal products, business file names, and links to private records
@@ -156,13 +156,13 @@ its app's list (copy the `**App:**` line from a neighbour), then run `python3 to
 
 | App | List | Items | Not done |
 |---|---|---|---|
-| General | [pending/general.md](p-list/general.md) | 41 | 41 |
+| General | [pending/general.md](p-list/general.md) | 45 | 45 |
 | DMS | [pending/dms.md](p-list/dms.md) | 2 | 2 |
 | Drive | [pending/drive.md](p-list/drive.md) | 4 | 4 |
 | Editor | [pending/editor.md](p-list/editor.md) | 4 | 4 |
-| ERP | [pending/erp.md](p-list/erp.md) | 23 | 23 |
+| ERP | [pending/erp.md](p-list/erp.md) | 27 | 27 |
 | Mail | [pending/mail.md](p-list/mail.md) | 6 | 6 |
-| Mobile | [pending/mobile.md](p-list/mobile.md) | 12 | 12 |
+| Mobile | [pending/mobile.md](p-list/mobile.md) | 25 | 25 |
 | Portal (eZone) | [pending/portal.md](p-list/portal.md) | 5 | 5 |
 | Raven and Insights | [pending/raven.md](p-list/raven.md) | 1 | 1 |
 | Sign-in | [pending/signin.md](p-list/signin.md) | 8 | 8 |
@@ -281,7 +281,28 @@ its app's list (copy the `**App:**` line from a neighbour), then run `python3 to
 | P134 | The native app's sign-in and attendance on the server | [Mobile](p-list/mobile.md) | erp, portal, test-site · **State:** in progress | in progress |
 | P135 | Offline face attendance: the server side, the settings and the agreement | [ERP](p-list/erp.md) | mobile, test-site · **State:** in progress | in progress |
 | P136 | The team capture refuses a made-up location | [ERP](p-list/erp.md) | mobile · **State:** in progress | in progress |
-| P137 | The native app's release signing key: held by the company, backed up, and named in production's app-link file | [Mobile](p-list/mobile.md) | portal, signin · **State:** open (owner: "we'll clear this up later", 30 November 2026) | open |
+| P137 | The native app's release signing key: held by the company, backed up, and named in production's app-link file | [Mobile](p-list/mobile.md) | portal, signin · **State:** parked (owner, 1 December 2026: "my colleague signs the app and we exchange the keys after the development. dont worry about this now") | parked |
 | P138 | Search in every business application; Drive's search stays and its pages never fail | [General](p-list/general.md) | erp, drive, test-site · **State:** in progress | in progress |
 | P139 | After a sign-out, Mail and chat sign in again by themselves inside the Desk | [General](p-list/general.md) | mail, chat, test-site · **State:** in progress | in progress |
+| P141 | The phone app's operational settings: one list from the server, set on an admin page, checked on save | [Mobile](p-list/mobile.md) | erp · **State:** open | open |
+| P142 | More in the app's start answer: the person's name, roles, and the newest app version | [Mobile](p-list/mobile.md) | erp · **State:** open | open |
+| P143 | The app's download page, with a QR code, open before the person has a key | [Mobile](p-list/mobile.md) | erp, portal · **State:** open | open |
+| P144 | The launch test round on the test site | [Mobile](p-list/mobile.md) | mobile, erp · **State:** open | open |
+| P145 | Applying for leave from the phone, through HR's own Leave Application | [Mobile](p-list/mobile.md) | erp · **State:** open (Release 2) | open |
+| P146 | Chat on production, under its permanent server name | [Mobile](p-list/mobile.md) | general, signin · **State:** open | open |
+| P147 | Chat sign-in returns to the app through a verified https link | [Mobile](p-list/mobile.md) | signin · **State:** open | open |
+| P148 | Mail sign-in for the app on the existing mail client, and the client cleaned up | [Mobile](p-list/mobile.md) | signin, mobile · **State:** in progress | in progress |
+| P149 | Mail alerts in the background, without content | [Mobile](p-list/mobile.md) | mobile · **State:** open | open |
+| P150 | Crash reports, received only on our own server | [Mobile](p-list/mobile.md) | erp · **State:** open | open |
+| P151 | The server's own live check on three photos from staff phones | [Mobile](p-list/mobile.md) | mobile · **State:** open (after #218) | open |
+| P152 | Colour flashes from the phone's screen as a further live check (later) | [Mobile](p-list/mobile.md) | erp · **State:** open (later) | open |
+| P155 | Field attendance fully by face; marking by hand only as a small, watched allowance | [ERP](p-list/erp.md) | mobile · **State:** open | open |
+| P156 | A rejected attendance opens an exception, investigated and corrected by HR and the admin | [ERP](p-list/erp.md) | mobile · **State:** open | open |
+| P157 | Every save happens once | [ERP](p-list/erp.md) | mobile · **State:** in progress (first part) | in progress |
+| P158 | Server points for the phone app's first release | [Mobile](p-list/mobile.md) | erp · **State:** in progress | in progress |
+| P159 | Teams by department, the HR Exec, and an approval screen | [ERP](p-list/erp.md) | mobile · **State:** in progress | in progress |
+| P160 | A leaver's personal files: kept 90 days, then deleted; the checklist on the separation record | [General](p-list/general.md) | drive, erp, mail · **State:** open | open |
+| P161 | A check that fails when a decision is not written down | [General](p-list/general.md) | none | in progress |
+| P162 | Every decision since day one reflected in its SOP | [General](p-list/general.md) | every app · **State:** in progress | in progress |
+| P166 | Diskless thin clients that boot from the branch network into a browser | [General](p-list/general.md) | signin, portal · **State:** open (system chosen: Debian 13) | open |
 <!-- APP-INDEX-END -->

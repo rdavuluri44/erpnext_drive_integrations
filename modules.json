@@ -511,6 +511,16 @@
           "name": "Element Web",
           "license": "AGPL-3.0",
           "url": "https://github.com/element-hq/element-web"
+        },
+        {
+          "name": "LiveKit server",
+          "license": "Apache-2.0",
+          "url": "https://github.com/livekit/livekit"
+        },
+        {
+          "name": "lk-jwt-service",
+          "license": "AGPL-3.0",
+          "url": "https://github.com/element-hq/lk-jwt-service"
         }
       ]
     },
@@ -736,6 +746,8 @@
         "tests/test_client_identity.py",
         "tools/check_foreign_commits.py",
         "tests/test_foreign_commits.py",
+        "tools/check_decisions_documented.py",
+        "tests/test_decisions_documented.py",
         ".client-identity-fingerprints",
         "tests/test_check_imports.py",
         "tools/run_unit_tests.py",
@@ -802,7 +814,8 @@
         "tests/test_licence_policy.py",
         "tests/test_findings_decisions.py",
         "tests/test_open_source.py",
-        "tests/test_upstream_posts.py"
+        "tests/test_upstream_posts.py",
+        "tests/test_decisions_documented.py"
       ],
       "upstream": [
         {

@@ -34,7 +34,8 @@ Every working day, first thing. Also after any release, restart or power or netw
 ## Steps
 
 1. **Monitoring page:** every site and service up; no disk, memory or certificate warning. A certificate with
-   fewer than 14 days left is to renew now (there is no reminder yet).
+   fewer than 21 days left is to renew now (the probe warns at 21 days; owner, 1 December 2026; see
+   [certificates](certificate-expiry.md)).
 2. **Backups:** last night's backup finished for every part (ERP, documents, sign-in, mail, files), and the
    weekly restore drill passed. A missing result is a failure, not "probably fine".
 3. **Upstream watch digest** (new each day only when something changed): anything marked **upgrade now** goes to

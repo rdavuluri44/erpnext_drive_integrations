@@ -1,0 +1,134 @@
+# Releasing a change: branch, test, merge, main, production
+
+How a change travels from a branch to production: tested on the test site first, merged by the owner, promoted
+in batches with a rollback point, and finished only when the drift check is clean.
+
+## 1. What it is for, and who uses it
+
+Every deployment must be reproducible from the repository, and production must run only what is on `main` and was
+tested.
+
+- **Developer or operator:** builds the change on a branch, deploys it to the test site and records the test.
+- **Owner:** merges (or tells the operator to), gives the go for production and picks the moment.
+- **Operator:** promotes, checks and records.
+
+## 2. Setting it up from scratch
+
+1. **Branch protection on `main`** on GitHub; only the owner merges. Outside contributors work by fork and pull
+   request (`CONTRIBUTING.md`).
+2. **The pull request template** (`.github/pull_request_template.md`) with its "tested commit and result" line and the
+   "Promotion plan" section.
+3. **"Offline checks"** (`.github/workflows/check.yml`) on every push and pull request: the client-identity check, the
+   outside-work check, the repository checks and the unit tests.
+4. **`deployment/promotion-map.json`** covering every tracked file (a test fails when a file matches no rule).
+5. **The drift check on production:** a read-only clone of `main`, its settings from
+   `deployment/drift-check.example.json`, the nightly timer, reporting to the alert inbox (`docs/production-moves.md`).
+6. **The private release log, event receipts and handovers** in the operations repository.
+7. **Check at the end:** `tools/promotion_plan.py` prints a plan for a recent range; `tools/drift_check.py` reports
+   every stack clean.
+
+## 3. The workflow
+
+1. **Work item first:** a P item records the objective, scope and acceptance (see
+   [work items and records](operations-work-list-and-records.md)).
+2. **Branch** (a fork for outside contributors). Unit tests and repository checks pass; they are a gate before the
+   test site, not a replacement for it.
+3. **Test site:** deploy the branch itself and validate it, including the affected integrations. Record the tested
+   commit, the results and what could not be tested in the pull request.
+4. **Before asking the owner to merge:** check overlapping open pull requests and changes on `main`; brief the owner
+   on each material conflict; name every commit by another author ("Accepted outside work" line). Retest after a
+   conflict is resolved.
+5. **Merge** by the owner. A merge is not a release: the change is "merged, not deployed" until step 7.
+6. **Batch:** changes asked for together are tested together and released together; one item waits for its batch.
+7. **Promote** with the [production release SOP](../sop/production-release.md):
+   - advisories checked for everything the release ships;
+   - `tools/promotion_plan.py <commit production runs> origin/main`;
+   - the register walked for an upgrade;
+   - the owner's go and a quiet moment;
+   - a rollback point per stack;
+   - container logs archived;
+   - every stack in the plan promoted;
+   - browser and protocol checks of what test could not cover;
+   - the drift check clean;
+   - the release record, receipt and handover written.
+
+**Exceptions:**
+- **A step fails:** stop, roll back the stacks already changed, record it, and fix the cause through the same order.
+- **The test site is down or failing:** that blocks the release.
+- **The drift check reports a stack behind:** the release missed it; promote it and check again.
+- **A hand change was unavoidable:** record it at once as a manual live change and bring it into the repository.
+- **Urgent fix:** the same order, faster.
+- **Releasing one item ahead of its batch:** only the owner decides; the operator says once what waiting costs.
+
+## 4. The rules (logic)
+
+- **Branch → test → merge → `main` → production; production-only files get a recorded browser and protocol check
+  after promotion.** Decision log, 20 November 2026, "The order of work: branch, test, merge, main, production":
+  merging first put untested code on the branch production is built from, and production-only settings once broke
+  Mail inside the portal.
+- **Code → repository → test → production, always.** Owner, 17 November 2026 (project principles).
+- **Skipping the test site is only ever the owner's exception, for one change.** Owner, 26 November 2026 (public
+  #88, P91): a change where nothing that runs changed was accepted on a byte-identical proof of the generated build
+  files instead of a test-site deploy. The pull request records the owner's decision; an agent never skips the test
+  site on its own.
+- **Another author's work reaches `main` only with its own acceptance; no branch is built on an unaccepted pull
+  request.** Decision log, 29 November 2026, "Another author's work reaches main only with its own acceptance (P123)",
+  after a colleague's pull request reached `main` inside one of ours without its own review.
+- **The outside-work check reads the pull request's own commits, and only a maintainer's "Accepted outside work"
+  line counts.** Decision log, 30 November 2026, "The outside-work check reads only a maintainer's acceptance, on the
+  pull request's own commits (P123)" (owner: "review and rectify"): a contributor can edit their own pull request's
+  text, and GitHub's merge commit changes on every run. How a reviewer does it: the
+  [pull request review SOP](../sop/pull-request-review.md).
+- **Every pull request carries its promotion plan; a release is finished only when the drift check is clean.**
+  Decision log, "Every release lists the stacks it reaches and ends with a clean drift check (P59)" (owner,
+  21 November 2026): a release missed the website stack.
+- **Deployments move to GitHub Actions (decided, built in part):** a pull request deploys its branch to test and
+  records it; closing without merging resets test (built); a merge promotes the same tested build to production after
+  the owner's approval in a protected environment; public job logs stay neutral, secrets stay on the servers, forks
+  never run on our runners, and a break-glass procedure covers GitHub being down. Decision log, 21 November 2026,
+  "Deployments move to GitHub Actions … (P71)" (owner: "lets go with this github ci/cd"). Until it is built, the
+  [production release SOP](../sop/production-release.md) is done by hand.
+- **The drift check also compares mounted runtime files, and runs its own code from `main`.** Decision log,
+  26 November 2026, "The drift check compares mounted runtime files, and runs its own code from main (P99)".
+- **Security before features:** advisories checked before every promotion; a known high or critical flaw blocks
+  the release unless the owner accepts it in writing. Decision log, "Security before features and deployments":
+  Frappe was promoted on 21 November 2026 with a published high advisory.
+- **Build, test and release in batches.** Owner, 28 November 2026 (working agreements): one quiet moment, one
+  rollback point per stack, one drift check and one round of the owner's attention.
+- **Main is the single source of truth for what runs; every production deployment has a record.** Owner,
+  26 November 2026 (working agreements).
+- **Another author's work reaches `main` only with its own acceptance.** Decision log, 29 November 2026 (owner,
+  P123), after a colleague's pull request reached `main` inside one of ours.
+- **Contributors cannot change production:** an app under test is blocked on production, contributors work by fork,
+  only the owner merges. Decision log, 18 November 2026, "Test-only app access and safe contributions (P38)".
+- **An emergency production change (break glass) is approved by the owner only; the operator acts on the owner's
+  word; it is recorded as an incident the same day.** Owner, 1 December 2026 (decision "The owner's answers to the open points of the SOPs" (1 December 2026)); the same holds for the
+  GitHub approval once P71 is built.
+
+## 5. In the code
+
+| Part | Where |
+|:--|:--|
+| Promotion plan | `deployment/promotion-map.json`, `tools/promotion_plan.py FROM TO` or `--files ...` (exit 1 when a file is unclassified) |
+| Drift check | `tools/drift_check.py --config CONFIG` (exit 0 clean, 1 a check could not run, 2 drift), `tools/runtime_mounts.py record --runtime RUNTIME --mount NAME --commit SHA` after a one-file promotion |
+| Drift states | each stack: clean, **behind**, **not on main**, **unknown**; each mount: equal, **behind**, **changed by hand**, not compared |
+| Outside work | `tools/check_foreign_commits.py`, `.github/our-authors.txt` |
+| Logs | `tools/archive_container_logs.py` |
+| Tests | `tests/test_promotion_plan.py`, `tests/test_drift_mounts.py`, `tests/test_foreign_commits.py` |
+
+**Settings:**
+
+| Setting | Default | Who changes it |
+|:--|:--|:--|
+| Drift check `stacks` (where each stack's commit is recorded: Coolify service, profile or container) | per deployment | operator |
+| Drift check `served` (public addresses whose content must equal a file) | per deployment | operator |
+| Drift check schedule | nightly at 03:30 (random delay up to 10 minutes), and by hand after every promotion | via pull request |
+| Alert severity | drift: warning; a check that could not run: critical | via pull request |
+
+## 6. SOPs and related guides
+
+- SOPs: [production release](../sop/production-release.md). [Production approval
+  and break glass](../sop/production-approval-and-break-glass.md) (G10, draft until P71).
+- Guides: [building and deploying](operations-build-and-deploy.md), [the test site](operations-test-site.md),
+  [upstream changes and posts](operations-upstream-changes-and-posts.md).
+- Work items: P38, P59, P62, P71, P99, P123.

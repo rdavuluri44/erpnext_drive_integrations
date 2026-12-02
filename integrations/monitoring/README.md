@@ -40,12 +40,16 @@ need the network for the sender, so they no longer use `PrivateNetwork`.
 
 ```json
 [
-  {"name": "Website", "url": "https://example.com/", "statuses": [200], "minimum_certificate_days": 14},
+  {"name": "Website", "url": "https://example.com/", "statuses": [200], "minimum_certificate_days": 21},
   {"name": "Document manager", "url": "https://dms.example.com/", "statuses": [302]},
   {"name": "Chat app link", "url": "https://chat.example.com/.well-known/assetlinks.json", "statuses": [200]},
   {"name": "Storage host", "kind": "tcp", "host": "storage.example.com", "port": 443}
 ]
 ```
+
+Every HTTPS target's certificate is checked: it is reported down when it expires within `minimum_certificate_days`
+(default **21**, `CERTIFICATE_DAYS` in `https_probe.py`; range 1 to 90). Owner, 1 December 2026: no separate
+reminder, three weeks to fix a failed renewal. Before, a target without the setting was not checked.
 
 Install and enable `cloud-backup-monitor.timer` only where the production
 backup reports are written. Enable `cloud-restore-drill-monitor.timer` on

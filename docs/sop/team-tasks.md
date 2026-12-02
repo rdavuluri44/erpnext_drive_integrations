@@ -1,7 +1,10 @@
 # Team tasks: levels, giving tasks and following them
 
-*Draft, applies when built.* The record and its rules exist (P121, step 1); the Desk board, the phone screen, the
-automatic pick-up and the reminders are not built yet. Steps that need them are marked *later*.
+*In use, partly.* Built: the record and its rules (P121, step 1); the Inbox on the Desk's home with "My work" and,
+for supervisors and above, "Team" (step 2); the phone calls (`mine`, `board`, `task`, `people`, `finished`, `add`,
+`act`), finished tasks, and a photo as proof (30 November 2026). Not built yet (P121 steps 3 to 6): picking tasks up
+from other records, reminders, escalation and follow-ups. Steps that need them are marked *later*. The workflow
+and its rules are in the [team tasks guide](../guides/team-tasks-and-inbox.md).
 
 ## Purpose
 
@@ -55,7 +58,7 @@ Part of onboarding, after the employee record exists ([Invite a user](invite-a-u
 ### 4. Working a task (the responsible person)
 
 1. Start it. If it cannot move, set it to waiting **with the reason**.
-2. Finish it with the note or the file it asks for.
+2. Finish it with the note or the file it asks for. On the phone, a photo can be the proof.
 3. You cannot move your own due date: ask the person who gave the task.
 
 ### 5. Following up (managers)

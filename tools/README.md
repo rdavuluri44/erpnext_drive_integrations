@@ -48,6 +48,13 @@ refresh worker) do not change; this index groups them by module.
 
 - `build_erp_core.py` — Build the prepared public ERP core with the pinned official apps_json input.
 - `check_repository.py` — Offline syntax, schema, import (P68: imports of our own modules and names must exist) and publication checks. Never reads a live site.
+- `check_decisions_documented.py` — Every decision written down (P161; the owner's working agreements, 1 December 2026). In CI on every push and pull request, forks included. A pull request fails when:
+  - a decision-log entry it adds or changes has no Where line naming an SOP (`docs/sop/`) or a guide (`docs/guides/`), and does not say "no manual step: <reason>";
+  - a named SOP or guide does not exist;
+  - an SOP or guide it changes holds an open point ("Open:", "Still open") without a P item;
+  - it changes behaviour (code, doctypes, hooks, settings or deployment files under `erpnext_drive_integrations/`, `integrations/`, `deployment/`; not Markdown or tests) and no SOP or guide, unless its description has a line "No doc change: <reason>".
+
+  On a push it checks the entries dated from `START_DATE` on. `--all` lists every entry that still names no SOP or guide, and every open point without a P item: P162's work list. It never fails. When P162 is done, `START_DATE` moves to the project's first day, and from then on the whole log is checked.
 - `coolify_native.py` — Register a prepared Compose service through local Coolify's native models.
 - `initialize_erp.py` — Initialize one empty ERP site using the pinned native installer.
 - `migrate_asset_references.py` — Rewrite retired addon asset prefixes in system settings, never business text.

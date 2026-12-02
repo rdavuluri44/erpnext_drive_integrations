@@ -1,0 +1,140 @@
+# Chat
+
+## 1. What it is for, and who uses it
+
+The company's own chat is a **Matrix** server: Synapse, with the Matrix Authentication Service (MAS) signing in
+through the sign-in service. People use it in the phone app and in the Desk's chat screen (Element Web with our
+module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites and departments.
+
+| Role | Sees |
+|:--|:--|
+| Everyone with a login and a chat name | their own place: the field sites they are an enabled member of, or the head-office space; their department's room; every room marked "everyone" |
+| Top management | every room of every space |
+| Department head | their departments' rooms in every space |
+| Project manager | every room of their projects' spaces |
+| Supervisor, engineer, team member | their own place only |
+| A designation without a login | nothing |
+| Admin | the chat stack, the bot, the space list, the federation switch |
+
+## 2. Setting it up from scratch
+
+1. **Choose the server name before the first start:** `chat.<domain>`. It is part of every address and can never be
+   changed.
+2. In the sign-in service, create an OAuth2/OpenID provider for MAS: a confidential client, redirect
+   `https://<chat-auth host>/upstream/callback/<UPSTREAM_ID>`, scopes `openid profile email chat`. The `chat` scope
+   returns the person's `chat_name`.
+3. Add `chat` to the profile's `projects` and name the hosts `chat` and `chat-auth` (and `chat-web` for the Desk's
+   screen; never the server's own name). Supply the provider's client secret. Render with
+   `tools/prepare_runtime.py` and register the stack.
+4. The proxy sends the chat host's `/_matrix`, `/_synapse/client` and `/_synapse/mas` to Synapse, and the login,
+   logout and refresh paths and the whole `chat-auth` host to MAS. `/_synapse/admin` is not routed, and client
+   registration is refused.
+5. **Chat names:** every person needs a chat name (`firstname.initial`, a number on a clash), made once at
+   onboarding and held by the sign-in service. In the ERP, the User field **Chat name** carries the same value and
+   can't be changed once set.
+6. **ERP side** (site config, private): `chat_rooms` with `url` (Synapse inside the private network),
+   `server_name` and `token` (the stack's bot token). Optionally `chat_spaces`, the company's list of spaces and
+   rooms. Run `bench migrate`.
+7. **Desk menu:** set `cloud_chat_web_url` to the chat screen's address, so a "Chat" entry opens it.
+8. **Phone alerts (optional):** place Google's service-account key as `fcm-key.json` in the stack's root-only key
+   folder and start with `COMPOSE_PROFILES=alerts`.
+9. **Backups:** both PostgreSQL databases and the volumes `synapse-data` and `mas-config`.
+10. **Check at the end:**
+    - a person with a chat name signs in from the Desk's screen with no consent page;
+    - within the hour they are in their space and rooms;
+    - an attempt to encrypt a room is refused;
+    - another Matrix app cannot sign in.
+
+## 3. The workflow
+
+1. **First sign-in** makes the person's chat account; there are no passwords and no registration.
+2. **Rooms follow the business:** after every saved change of a Field Site or of a chat name, and once an hour for
+   everything, the bot:
+   - makes the spaces and rooms;
+   - invites the right people, and invitations from this server are accepted automatically;
+   - removes those whose place ended.
+3. People talk in their department's room. **Each conversation is a thread.** A thread is archived 72 hours after
+   its last message and comes back on a new reply (the phone app does this).
+4. **Incidents** are posted in the department's room concerned; there is no incidents room or button.
+5. **A manager can make a task from a message** (see [team-tasks-and-inbox.md](team-tasks-and-inbox.md)).
+6. **Notices are not in chat:** they are in the Inbox.
+
+**Exceptions:**
+- **No chat name:** the person can't sign in to chat and is left out of rooms, counted, never guessed.
+- **Never signed in to chat yet:** added by the hourly run after their first sign-in.
+- **A disabled site** keeps its rooms with nobody in them; **a disabled person** leaves their rooms.
+- **A space or room taken out of the list** is not deleted. **A wrong list** is refused as a whole and logged
+  ("Chat spaces not updated").
+- **The chat server is down:** saves in the ERP never stop. The failure is logged ("Chat room not updated") and
+  retried at the next run.
+
+## 4. The rules
+
+- **Matrix is the internal chat, built into the phone app; Raven leaves ERPNext** (owner, 27 November 2026;
+  decision "Raven leaves ERPNext", P108, P73). Why: an open standard, independent of the ERP's uptime, with a
+  maintained Android library. Tuwunel and continuwuity are on record as lighter servers.
+- **The server name is `chat.<domain>`, permanent** (owner, 27 November 2026; decision "The chat stack", P73).
+- **Sign-in only through the sign-in service.** People cannot change the name or mail address from it.
+- **Only our two clients may sign in:** the Desk's chat screen and the phone app (owner, 29 November 2026, P18;
+  register CHAT-9).
+- **No consent page for our two clients** (29 November 2026; register CHAT-10).
+- **No room is ever encrypted**, enforced by the server, so the company can keep, search and export every message
+  (owner, 29 November 2026; decision "Chat: spaces and department rooms, no encryption", register CHAT-2).
+- **Staff are told that company chat is not private:** one line when chat first opens (owner, 29 November 2026;
+  decision "The phone app has five places").
+- **Other Matrix servers: an admin switch, off** (owner, 29 November 2026; `CI_CHAT_CONFIGURE_FEDERATION`).
+  Company rooms stay on our server either way.
+- **The ERP acts through a bot that invites and holds no admin token** (27 November 2026; decision "Chat: the
+  business system acts through a bot", register CHAT-4).
+- **Spaces per office or site, rooms per department, conversations as threads** (owner, 29 November 2026; decision
+  "Chat: spaces and department rooms"). Rooms follow the sites, and the ERP stores nothing about them.
+  The earlier rooms are still made in the code next to the spaces (decision "Chat rooms follow the sites", 27
+  November 2026): **a site room** `#site-<site>` (every enabled member) and **a team room**
+  `#team-<site>-<supervisor's chat name>` (the supervisor, their engineer and the site's approvers).
+  **Decided on 1 December 2026 (owner, P159):** each site keeps its site room and one room per team (a
+  supervisor's, or an engineer's who leads a team), and gets **one room per department**; all follow the approved
+  teams. ~~The team room's rule will need a decision~~ (open until 1 December 2026).
+- **No personal Notices room; notices are in the Inbox** (owner, 29 November 2026; decision "No personal Notices
+  room in chat", P73, P108, P121). ~~A read-only Notices room per person~~ (27 November 2026). Rooms made earlier
+  were left as they are.
+- **Cameras stay separate from chat** (owner, 29 November 2026, P87).
+- **A chat screen for browsers: Element Web, under its own name, from the Desk menu** (owner, 28 November 2026;
+  CHAT-7). The layout is one left pane with a drop-down per space (owner, 29 November 2026; CHAT-8). The sign-in
+  page is plain (owner, 30 November 2026, P129). After a sign-out, chat signs in again by itself (owner,
+  1 December 2026, P139).
+- **Chat alerts: the gateway runs inside the chat stack, optional and private; alerts carry only an event ID**
+  (owner, 27 and 28 November 2026; CHAT-5).
+
+## 5. In the code
+
+| Part | Where |
+|:--|:--|
+| The stack and its one-time `configure` service | `deployment/stacks/chat.compose.json`, `integrations/chat/configure.py` |
+| Desk chat screen config and module | `integrations/chat/element-config.json`, `integrations/chat/web-module/` |
+| MAS page templates (consent) | `integrations/chat/mas-templates/` |
+| Rooms and spaces | `erpnext_drive_integrations/chat_rooms/` (`rules.py`, `matrix.py`, `sync.py`, hourly `sync_all`) |
+| Tests | `tests/test_chat_stack.py`, `test_chat_web_module.py`, `test_chat_mas_templates.py`, `test_chat_rooms.py` |
+| Upstream register | CHAT-1 to CHAT-10 |
+
+**Settings:**
+
+| Setting | Default | Who |
+|:--|:--|:--|
+| `CI_CHAT_CONFIGURE_FEDERATION` | `off` | admin (deployment setting) |
+| `LOCALPART_TEMPLATE` | the `chat_name` claim | deployment |
+| `APP_REDIRECT` | the app's own return address | deployment (P147 changes it to a verified https link) |
+| `CI_CHAT_CONFIGURE_NETWORK_SUBNET` | `172.30.250.0/24` | deployment, where that range is taken |
+| `chat_rooms` (`url`, `server_name`, `token`) | none: the module does nothing without them | admin, site config |
+| `chat_spaces` | none | admin, site config (private list) |
+| `cloud_chat_web_url` | none: no Desk entry | admin, site config |
+| `cloud_features.chat_rooms` | on | admin |
+| Thread archive | 72 hours after the last message | the phone app |
+
+## 6. SOPs and related guides
+
+- SOPs: [chat-spaces-and-rooms.md](../sop/chat-spaces-and-rooms.md) (the list of spaces and rooms; what the bot
+  keeps), [phone-alert-key.md](../sop/phone-alert-key.md) (the alert gateway's key), the chat names SOP
+  (`chat-names.md`, with P146), [invite-a-user.md](../sop/invite-a-user.md) (chat name at onboarding),
+  [leaver-offboarding.md](../sop/leaver-offboarding.md) (deactivate the sign-in account, never delete it).
+- Guides: [team-tasks-and-inbox.md](team-tasks-and-inbox.md), [notifications-and-phone-alerts.md](notifications-and-phone-alerts.md).
+- Work items: P18, P73, P108, P129, P139, P146, P147.

@@ -67,6 +67,9 @@
 | [Sygnal](https://github.com/element-hq/sygnal) | AGPL-3.0 | chat | daily watch: `matrixdotorg/sygnal` |  |
 | [Firebase Cloud Messaging (Google service)](https://firebase.google.com/docs/cloud-messaging) | Google APIs Terms of Service (a service, not open source) | mobile-push, chat | an outside service with no version we pin; the server only calls its HTTP v1 interface with the project's service-account key | carries phone alerts to the app (approvals through mobile-push, chat through the chat stack's gateway); no Google code is included in this repository |
 | [Element Web](https://github.com/element-hq/element-web) | AGPL-3.0 | chat | daily watch: `ghcr.io/element-hq/element-web` |  |
+| [LiveKit server](https://github.com/livekit/livekit) | Apache-2.0 | chat | daily watch: `livekit/livekit-server` | the call server for chat calls (P140) |
+| [lk-jwt-service](https://github.com/element-hq/lk-jwt-service) | AGPL-3.0 | chat | daily watch: `ghcr.io/element-hq/lk-jwt-service` | gives people of our chat server a ticket into a call (P140); Element also offers it under a commercial licence |
+| [Element Call](https://github.com/element-hq/element-call) | AGPL-3.0 | chat | shipped inside Element Web (0.28.2 in 1.12.36), so it changes only with the pinned Element Web image, whose watch covers it | the call screen, as Element Web 1.12.36 ships it (0.28.2); not pinned on its own |
 
 ## Being evaluated or chosen, not in the code yet
 
@@ -101,6 +104,14 @@
 | [Ltt.rs](https://codeberg.org/iNPUTmice/lttrs-android) | Apache-2.0 | P109 | — | Android JMAP client; its JMAP library code may be borrowed for the light mail client. Little upkeep (library last changed April 2025), so we maintain our copy |
 | [Vikunja](https://github.com/go-vikunja/vikunja) | AGPL-3.0 | P121 | — | considered for team tasks and set aside for now (owner, 28 November 2026): tasks are built inside ERPNext. The alternative on record: sign-in through authentik in the free edition, v2.8.0 of 5 November 2026; one main developer and 131 advisories in 12 months. Not installed |
 | [Frappe Gameplan](https://github.com/frappe/gameplan) | AGPL-3.0 | P121 | — | considered for team tasks and set aside for now (owner, 28 November 2026): young (v0.1.38), mostly one developer, built around discussions. Not installed |
+| [Debian](https://www.debian.org) | free software (Debian Free Software Guidelines), per package | P166 | — | thin clients (P166): chosen by the owner, 2 December 2026, as the thin-client system: Debian 13, minimal, built by a script in this repository, run in memory. Not built yet |
+| [Chromium](https://chromium.googlesource.com/chromium/src) | BSD-3-Clause (and bundled third-party licences) | P166 | — | thin clients (P166): the kiosk browser, from Debian's packages; chosen over Firefox, which cannot use a phone as the passkey on Linux (Mozilla bug 1543674) |
+| [cage](https://github.com/cage-kiosk/cage) | MIT (to verify from the licence file at the pinned version) | P166 | — | thin clients (P166): the Wayland kiosk compositor that shows one full-screen browser |
+| [iPXE](https://github.com/ipxe/ipxe) | GPL-2.0-or-later, parts UBDL (to verify) | P166, P48 | — | thin clients (P166): the network boot loader served over TFTP by the branch router; also a candidate to carry in coreboot firmware |
+| [Alpine Linux](https://alpinelinux.org) | free software, per package | P166 | — | thin clients (P166): the alternative on record (lighter, about 200 MB), set aside 2 December 2026: Chromium sits in its community repository with fixes for about six months per release |
+| [LTSP](https://github.com/ltsp/ltsp) | GPL-3.0-or-later (to verify) | P166 | — | thin clients (P166): considered and set aside 2 December 2026: last release 23.02, and it needs a Linux server at each branch |
+| [ThinStation](https://github.com/Thinstation/thinstation) | to verify | P166 | — | thin clients (P166): considered and set aside 2 December 2026: one maintainer, last tagged release 6.3.0 (late 2024), old browser |
+| [Porteus Kiosk](https://porteus-kiosk.org) | to verify (licence file not fully read) | P166 | — | thin clients (P166): considered and set aside 2 December 2026: security updates are a paid service |
 
 ## Used before
 

@@ -114,6 +114,16 @@
       "name": "cAdvisor",
       "version": "0.61.1",
       "repository": "https://github.com/google/cadvisor"
+    },
+    {
+      "name": "LiveKit server",
+      "version": "1.13.11",
+      "repository": "https://github.com/livekit/livekit"
+    },
+    {
+      "name": "lk-jwt-service",
+      "version": "0.10.0",
+      "repository": "https://github.com/element-hq/lk-jwt-service"
     }
   ]
 }

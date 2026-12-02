@@ -23,9 +23,12 @@ are skipped, a family member, a colleague or an impostor can sign in as the empl
 
 ## Steps
 
-1. The employee installs UNformat ERP, opens **Request access** and enters their work mail address, mobile number and a
-   face photo. The app refuses phones without a strong fingerprint sensor or strong face unlock; such a phone cannot
-   be used.
+1. The employee installs UNformat ERP, opens **Request access** and enters their full name (first name required,
+   surname optional), work mail address, mobile number and a face photo. Their user name is the full mail address.
+   They confirm the mail address with a 6-digit code from our own mail server and the mobile number with a 6-digit
+   code over WhatsApp; each code lasts 10 minutes and allows 5 tries, and a new one can be asked after 60 seconds
+   (owner, 27 November 2026). The app refuses phones without a strong (Class 3) fingerprint sensor or strong face
+   unlock; such a phone cannot be used.
 2. The project manager meets the employee **in person** and compares them with an original identity document and
    the face photo in the request.
 3. On the employee's phone, together, open the phone's own security settings and list the enrolled fingerprints and
@@ -51,7 +54,7 @@ are skipped, a family member, a colleague or an impostor can sign in as the empl
 ## Record
 
 - The project manager's approval and the admin's approval are recorded by the system with their names and times.
-- The written confirmation (step 4), **proposal (owner to confirm):** given in the app, not on paper. The employee
+- The written confirmation (step 4), **decided (owner, 1 December 2026, "as recommended"):** given in the app, not on paper. The employee
   reads the text below and confirms it with their own fingerprint; the project manager then ticks that they saw the
   phone's list. The sign-up service stores it with the access request, linked to the employee in the ERP: the text
   version, both names and the time. Kept while the person is employed and for 3 years after they leave (to answer a

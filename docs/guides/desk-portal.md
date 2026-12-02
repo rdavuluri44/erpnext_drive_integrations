@@ -1,0 +1,137 @@
+# The Desk: the way in, the top bar, and signing out
+
+**State:** live. The Desk is the business system's page `/place_holder`. Its home becomes the Inbox (P121, P108),
+which is described in the Inbox's own guide. Last checked against the code: 1 December 2026 (main `00630bb`).
+
+## 1. What it is for, and who uses it
+
+The Desk is the one place where staff open every application: the business system, HR, Drive, the DMS, mail, chat
+and the reports. They sign in once, open each application inside the Desk, and sign out once.
+
+- **Everyone with access** uses it daily.
+- **The operator** sets its look and its applications through the profile.
+- **The owner** decides what the bar holds.
+
+## 2. Setting it up from scratch
+
+1. **Sign-in is set up** (see [sign-in](sign-in.md)), and `cloud_combined_site` is on for the Desk's site. On that
+   site the website's home page is the Desk and sign-up is off.
+2. **The company website** (`integrations/website`, its own pinned nginx container):
+   - it serves the public front page on `www`, with a link to the staff sign-in ("Employee Zone", or "Apps" on the
+     demo site);
+   - the bare domain redirects to `www`;
+   - names, logo, favicons and the link come from the private profile.
+3. **The brand:**
+   - the logo and favicon set come from the private profile (`company_logo`, `company_favicon_dir`), never from the
+     repository;
+   - Unformat is the public default (`branding/`).
+4. **The applications on the bar** come from the rendered runtime. After a pinned image changes, run
+   `tools/about_components.py` (a test fails otherwise), so About lists the right versions.
+5. **The proxy rule** that keeps applications inside the Desk is on by default (`apps_only_inside_desk`). Leave it
+   on unless a deployment has a reason to switch it off.
+6. **On the test site,** the TEST SITE marker shows automatically: hosts starting with `test.` or `test-`, enforced
+   by the renderer. The refresh button shows in the bar.
+7. **Check:**
+   - sign in from the website and reach the Desk;
+   - open each application from the bar;
+   - paste an application's own address into a new tab and see it open inside the Desk;
+   - sign out and land on the website.
+
+## 3. The workflow
+
+**Coming in:** the website, then "Employee Zone", the sign-in service (passkey) and the Desk.
+- A pasted address of the business system or an application opens inside the Desk at the same place:
+  - `/place_holder#drive:/files/...` for a place in an application;
+  - `/place_holder#open:/desk/...` for a page of the business system.
+- On a host that is both website and Desk (the demo test site), `/` shows the website to visitors without a session
+  and the Desk to people who are signed in.
+
+**The bar,** always visible, from the left:
+- the **brand icon**, which is the Home button: it minimises every application and shows the Desk's home;
+- the **applications**, in a strip that scrolls in its own space;
+- on the test site, the **refresh** button;
+- the **person's button**: About, font size, mode (light, dark, automatic) and **Sign out**.
+
+There is no full-screen button, no bell and no search box. Each application keeps its own search (owner,
+30 November 2026); in the business applications it is a Search row above My Settings (P138).
+
+**Inside the Desk,** applications give up their own header band and their own sign-out item.
+- Opened on its own, an application shows "Back to home" instead (only when the redirect is switched off).
+
+**Signing out:**
+1. Sign out from the person's button.
+2. The Desk asks every open application for unsaved work, and warns the person if there is any: "Stay signed in"
+   or "Sign out anyway".
+3. It tells each application to end its own session, waits at most 2.5 seconds for their answers, then ends the
+   single sign-on session.
+4. The browser lands on the company website.
+
+**Exceptions:**
+- **A framed application finds the session ended:** it shows the business system's own sign-out page, whose Sign in
+  button opens in the whole tab (the website refuses to be framed).
+- **Mail or chat after a sign-out:** they sign in again by themselves inside the Desk (P139).
+- **The page is stale after sleep:** the idle recovery message offers a reload after copying unsaved text (P01).
+- **An application that is older than the Desk's sign-out** does not answer and is not waited for.
+
+## 4. The rules
+
+| Rule | Who decided, when, why | Decision log |
+|:--|:--|:--|
+| One always-visible top bar; applications only inside the Desk (a page visit to an application's own address goes to the Desk). | Owner, 28 November 2026 (P111, P112). | "One always-visible top bar on the Desk; applications only inside the Desk…" |
+| The brand icon is the Home button; no full screen, no bell. | Owner, 29 November 2026 (P111, P121): "will act as Home button"; full screen "not required anymore". | "The brand icon is the Home button; no full screen, no bell" |
+| Each application keeps its own search; the Desk has no search box. | Owner, 30 November 2026 (P53, P111): "its bad to generalize the search". Replaces ~~the Desk's universal search~~ (28 and 29 November 2026). | "Each application's own search again; the Desk keeps no search box (P53, P111)" |
+| A Search row above My Settings in every business application. | Owner, 1 December 2026 (P138). | "Search in every business application…" |
+| Sign-out is in one place, the Desk: unsaved work first, then every application's session, then single sign-on; at most 2.5 seconds' wait. | Owner, 27 November 2026 (P53): one place is clearer than five, and asking first avoids losing work. | "Sign-out moves from the applications to the Desk (P53, 27 November 2026)" |
+| Every sign-out ends on the company website. | Owner, 20 November 2026 (P56); the test site too, 1 December 2026 (P133). | "Logout ends on the website…", "Sign-out ends on the landing page on the test site too (P133)" |
+| The company front page on `www`, always reachable; the bare domain redirects to it; an original drawing, no photo. | Owner, 20 November 2026. | "Company front page on www; the bare domain redirects to it" |
+| The portal page keeps its name; only the logo is new. | Owner, 20 November 2026; replaces ~~the page named "Desk"~~ of the previous release. | "The portal page keeps its name; only the logo changed" |
+| Tenant branding is private; Unformat is the public, replaceable default. | Owner, 20 and 26 November 2026 (P85). | "Tenant branding is private", "Unformat is the default brand, public and replaceable (P85)" |
+| No "All apps" item in the application sidebars. | Owner, 20 November 2026: a removal made on the server was lost at the next build, so it is in the source. | "No "All apps" item in the app sidebars" |
+| A TEST SITE marker in every application on the test site. | Owner, 18 November 2026. | "TEST SITE marker in every app" |
+| On the demo test site, `/` is the Desk once signed in. | Owner, 21 November 2026 (P63). | "Demo test site: the portal at `/` once signed in…" |
+| ~~App menu in two columns above five apps (P58)~~, replaced by the top bar on 28 November 2026 (P111). | — | "App menu in two columns above five apps" |
+| ~~Sign-out bar on the Desk home only, hidden while an application is open (P53 step 1)~~, replaced by the always-visible bar (P111). | — | "One always-visible top bar…" |
+
+## 5. In the code
+
+**Where:**
+- `erpnext_drive_integrations/www/place_holder.html` and `.py`: the bar, the frames, sign-out and About;
+- `portal/desk.py`: About and notifications;
+- `portal/components.json`, written by `tools/about_components.py`;
+- `public/session.js`: inside each business application: the sign-out answer, the deep-link check, idle recovery;
+- the applications' own scripts: `integrations/drive/workspace.js`, `integrations/dms/cloud_session/`,
+  `integrations/mail/overlay/components/cloud-session-guard.tsx`;
+- `tools/prepare_ingress.py`: the redirect into the Desk;
+- `integrations/website/`.
+
+**Settings:**
+
+| Setting | Default | Allowed | Who changes it |
+|:--|:--|:--|:--|
+| `cloud_combined_site` | off | on for the Desk's site | operator |
+| `cloud_default_app`, `cloud_dashboard_host` | none | an address on the Desk's host | operator |
+| `apps_only_inside_desk` (profile) | on | on or off | operator |
+| `cloud_portal_hide_entity_name` | off | on or off | operator |
+| `cloud_portal_clean_root_address` | off | on where the host serves the Desk at `/` | operator |
+| `cloud_portal_logo_height`, `cloud_portal_logo_position` | unset | 40 to 100 px; 0 to 80 px | no effect since the top bar (P111) |
+| `landing_url`, `company_logo`, `company_favicon_dir` (profile) | `https://www.<domain>/`; neutral placeholders | — | operator |
+
+**Messages between the Desk and the applications** (accepted only between the Desk's address and its own frames):
+- from the Desk: `{source:'cloud-desk', type: 'unsaved?' | 'signout' | 'look' | 'open' | 'notifications?'}`;
+- from an application: `{source:'cloud-session', type: 'logout' | 'notifications' | …}`.
+
+**Tests:**
+- `tests/test_desk_top_bar.py`;
+- `tests/test_desk_signout.py`;
+- `tests/test_portal_deep_link.py`;
+- `tests/test_logout_and_signin.py`;
+- `tests/test_app_menu_link.py`;
+- `tests/test_brand_assets.py`.
+
+## 6. SOPs and related guides
+
+- **SOPs:** [how we use the system](../sop/how-we-use-the-system.md) (the Inbox and the Desk by role); [the sign-in
+  and sign-out check after a deploy](../sop/sign-in-check-after-deploy.md) (A8).
+- **Guides:** [sign-in](sign-in.md), [roles and access](roles-and-access.md).
+- **Work items:** P01, P53, P56, P58, P63, P85, P111, P112, P121, P133, P138, P139.
+- **Register entries:** FRAPPE-4, FRAPPE-5, FRAPPE-7, DRIVE-1, DMS-1, WEBMAIL-1, PROXY-7.

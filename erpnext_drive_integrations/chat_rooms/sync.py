@@ -63,7 +63,8 @@ def collect():
 
 def apply(chat, wanted):
     """Make each wanted room real. Returns counts; one room's failure does not stop the others."""
-    done = {'created': 0, 'invited': 0, 'removed': 0, 'renamed': 0, 'failed': 0, 'not_signed_in_yet': 0}
+    done = {'created': 0, 'invited': 0, 'removed': 0, 'renamed': 0, 'calls_allowed': 0, 'failed': 0,
+            'not_signed_in_yet': 0}
     known, waiting = {}, set()
 
     def has_account(name):
@@ -99,6 +100,8 @@ def apply(chat, wanted):
             if chat.name(room_id) != room['name']:
                 chat.rename(room_id, room['name'])
                 done['renamed'] += 1
+            if (room['levels'].get('events') or {}).get(rules.CALL_MEMBER) == 0 and chat.allow_calls(room_id, rules.CALL_MEMBER):
+                done['calls_allowed'] += 1
         except (ChatError, rules.RuleError) as error:
             done['failed'] += 1
             frappe.log_error(title='Chat room not updated', message='%s: %s' % (alias, error))
@@ -111,7 +114,7 @@ def apply_spaces(chat, spaces, members=None):
     from `rules.space_members`), put people in and take out those no longer wanted. Returns counts; one failure does
     not stop the others."""
     done = {'spaces_created': 0, 'rooms_created': 0, 'linked': 0, 'renamed': 0, 'invited': 0, 'removed': 0,
-            'failed': 0, 'not_signed_in_yet': 0}
+            'calls_allowed': 0, 'failed': 0, 'not_signed_in_yet': 0}
     known, waiting = {}, set()
 
     def has_account(name):
@@ -160,6 +163,9 @@ def apply_spaces(chat, spaces, members=None):
                 room_id = chat.room_id(room['alias'])
                 if room_id:
                     named(room_id, room['name'])
+                    # P140: a room made before calls existed lets its members take part in calls.
+                    if chat.allow_calls(room_id, rules.CALL_MEMBER):
+                        done['calls_allowed'] += 1
                 else:
                     room_id = chat.create_child(room['alias'], room['name'], rules.department_topic(space['name']),
                                                 rules.MEMBER_LEVELS, space_id)

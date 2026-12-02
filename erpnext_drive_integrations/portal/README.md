@@ -45,7 +45,7 @@ Run all suites offline with `python tools/run_unit_tests.py` in the matching ERP
 - Frappe Framework — MIT — https://github.com/frappe/frappe
 - authentik — MIT (core) — https://github.com/goauthentik/authentik
 
-Upstream licenses are as published by each project; verify them at the pinned version before redistributing (LICENSES.md). This module's own code: open-source license not yet chosen by the owner (P35).
+Upstream licenses are as published by each project; verify them at the pinned version before redistributing (LICENSES.md). This module's own code: AGPL-3.0-or-later (`LICENSE`; owner, 19 November 2026).
 
 ## AI-assisted development
 
@@ -67,15 +67,18 @@ Signed-out hand-over (P56 follow-up): `/login?logged_out=1` and `/signed-out` fo
 ### The Desk's top bar (P111, P112)
 
 The Desk has one always-visible bar. From the left: the brand icon (full screen), the applications (a strip that
-scrolls inside its own space; Home first), on the test site the refresh button, search, notifications, and the
-person's button with About, font size, mode and Sign out.
+scrolls inside its own space; Home first), on the test site the refresh button, and the person's button with
+About, font size, mode and Sign out. There is no search box and no bell.
 
-- **Search and notifications are universal.** The Desk asks the business system itself
-  (`frappe.utils.global_search.search`, `portal.desk.notifications`) and sends every other application a
-  message (`{source:'cloud-desk', type:'search', text, round}` or `type:'notifications?'`); the application
-  answers from its own page with `{source:'cloud-session', type:'search-results'|'notifications', items}`,
-  where an item is a title, a detail and a path. The Desk opens a path only inside the application that named
-  it (`type:'open'`). Other messages: `look` (font size and mode), and the sign-out ones below.
+- **Search is each application's own** (owner, 30 November 2026: "its bad to generalize the search"; this replaced
+  the Desk's universal search of 28 and 29 November). In the business applications it is a Search row above My
+  Settings (P138).
+- **Notifications are collected for the Inbox** (the bell is gone, owner, 29 November 2026; the Inbox becomes the
+  Desk's home, P121). The Desk asks the business system itself (`portal.desk.notifications`) and sends every other
+  application `type:'notifications?'`; the application answers from its own page with
+  `{source:'cloud-session', type:'notifications', items}`, where an item is a title, a detail and a path. The Desk
+  opens a path only inside the application that named it (`type:'open'`). Other messages: `look` (font size and
+  mode), and the sign-out ones below.
 - **About** (`portal.desk.about`): our application's name, version and repository; the installed Frappe
   applications; the other applications from `portal/components.json`, written by `tools/about_components.py`.
   Run that tool after a pinned image changes; a test fails otherwise.
@@ -85,8 +88,8 @@ person's button with About, font size, mode and Sign out.
 
 ### Sign-out on the Desk (P53)
 
-Sign out is the last item of the menu of the person's button in the top bar. The bar shows on the Desk
-home only and is hidden while an application is open. It asks every open
+Sign out is the last item of the menu of the person's button in the top bar. The bar is always visible (P111;
+this replaced the first step of P53, where it showed on the Desk home only). Sign out asks every open
 application for unsaved work (`{source:'cloud-desk', type:'unsaved?'}`), warns the person, tells each application to
 end its own session (`type:'signout'`), waits at most 2.5 seconds for their `{source:'cloud-session', type:'logout'}`
 answers, then calls `finish_logout`. Inside the Desk each application's own sign-out item is hidden by that

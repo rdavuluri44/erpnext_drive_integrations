@@ -1,0 +1,133 @@
+# Mail
+
+## 1. What it is for, and who uses it
+
+Company mail runs on **Stalwart Mail Server**. People read and send it only in **Bulwark Webmail** inside the Desk
+and in our phone app; both sign in through the sign-in service with a passkey. The ERP and the sign-in service send
+through sender-only service accounts. Every message is kept in an archive.
+
+| Role | Uses it for |
+|:--|:--|
+| Everyone with a mailbox | mail, calendar and contacts in the Desk's webmail (and in the phone app when its mail client ships, P109) |
+| The archive reader (one dedicated account) | reading the mail archive, read-only, with a passkey |
+| Admin | mailboxes and group membership, the sender accounts, retention, the server |
+
+## 2. Setting it up from scratch
+
+1. **Server.** Deploy `deployment/stacks/mail.compose.json` with Stalwart pinned by digest. Initialise it with
+   `integrations/mail/stalwart_bootstrap.py --profile <private profile>`. The recovery credential, the account
+   mapping and the sign-in inputs stay outside Git.
+2. **Only our clients.** The bootstrap's `restrict_people` step runs at every set-up:
+   - no IMAP, POP3 or ManageSieve service;
+   - no SMTP except port 25, plus 465 for the sender-only service accounts on a private address;
+   - people's role denied those protocols and denied making app passwords, API keys or a password.
+   Set `extra_client_ids` in the private profile to accept the phone app's sign-in.
+3. **Production transport:** list only ports 25 and 465 in `production_mail_ports`; the renderer refuses the
+   others. Set the SMTP host name, the certificate, MX, SPF, DKIM, DMARC and PTR, and verify a real delivery
+   separately.
+4. **Webmail.** Build it with `tools/prepare_mail.py`. This applies our overlay to the pinned Bulwark commit, the
+   locale texts and the source patches, and ships the modified source as the AGPL asks. The webmail's sign-in
+   settings are rendered into the stack.
+5. **Mailboxes.** For each person, set the signed mailbox claim and the native group membership deliberately. Being
+   in the application group in the sign-in service does not by itself give a mailbox or send-as rights.
+6. **Senders.** Run `integrations/mail/smtp_senders.py --profile <private> --output <private>`. It makes one
+   service account each for the ERP and for the sign-in service: authenticate and send only, a member of the shared
+   `noreply` mailbox, its app password limited to the listed source networks. In the ERP's Email Account use the
+   `noreply` address, the service identity, port 465 and SSL, with no incoming mail.
+7. **Retention.** Run `integrations/mail/retention.py apply` with its private profile (it restarts the server and
+   verifies every setting). Run `backfill` once. Install the daily `drafts` timer. Install the `purge` timer only
+   after a counting run has been reviewed.
+8. **Archive reader.** Put the `archive-reader` account in the group Mail Archive Readers. It signs in with a
+   passkey, to mail only.
+9. **Check at the end:** sign in to webmail in the Desk; send and receive; confirm that a delete moves to Trash;
+   confirm that no IMAP or submission port answers; `retention.py status` lists nothing out of place.
+
+## 3. The workflow
+
+1. A person opens Mail in the Desk. On a wide window it shows one left pane, with mail, calendar, contacts and
+   settings in a row under the account name.
+2. They attach a file from Drive with the Files picker. The picker never hands a sign-in token to Mail.
+3. Every message that passes the server's SMTP stage (inbound, submitted, or sent from webmail) is copied to the
+   archive.
+4. **Delete** moves to Trash, and Trash never empties itself. Nobody but the admin's purge removes company mail.
+5. **Drafts:** saving a draft again, or sending it, moves the replaced draft to Trash. The daily job removes unsent
+   drafts that have been in Trash, and nowhere else, for a day.
+6. **Notices from the ERP:** a notice still unread in the Inbox after 4 hours is mailed once from `noreply` (see
+   [notifications-and-phone-alerts.md](notifications-and-phone-alerts.md)).
+
+**Exceptions:**
+- **After a sign-out,** Mail inside the Desk signs in again by itself; there is no "press the blue button" step
+  (P139).
+- **A person asks for a mail app on another device:** refused. Only our two clients can sign in (P18).
+- **Purge:** mail older than `retention_days` is removed from every account, the archive included, and only after a
+  reviewed counting run.
+
+## 4. The rules
+
+- **Mail only in our own clients; the server refuses other mail apps** (owner, 29 November 2026: "we dont allow
+  using chat and email on other devices. its only our mobile app and desktop portal both access is controlled by
+  passkeys"; decision "Mail only in our own clients", P18; register MAIL-6). Drive's own apps are not covered.
+- **Company mail is kept: a journal copy, and no permanent deletion, with Stalwart Community** (24 November 2026;
+  decision "Keep company mail with Stalwart Community", P69). Why: company mail must survive a user deleting it,
+  and the owner chose the free edition.
+- **Kept for at most seven years,** then purged everywhere (P69, `retention_days`).
+- **Drafts: option A** (owner, 30 November 2026). The permanent-delete ban stays; replaced drafts move to Trash and
+  are removed after a day. ~~Giving people back permanent delete (B)~~ and ~~leaving the pile-up (C)~~ were set
+  aside.
+- **The archive reader signs in with a passkey, to mail only** (decision "The mail archive reader signs in with a
+  passkey", P69).
+- **Stalwart 1.1.1 before retention** (P75): it fixes Sieve redirects that were dropped without a trace, which the
+  journal relies on.
+- **One sender account each for the ERP and for the sign-in service,** limited to their networks ("Sole integration
+  sender", `docs/mail-smtp.md`).
+- **The boot check's alert mail may connect to the mail server's private address while still checking the
+  certificate** (owner, 27 November 2026; P57).
+- **After a sign-out, Mail signs in again by itself inside the Desk** (owner, 1 December 2026: "mail stops here
+  until i press that blue button"; P139).
+- **Mail's own search stays;** the Desk has no search box (owner, 30 November 2026: "put back the apps's one
+  search"; P53, P111).
+- **A light JMAP mail client in the phone app** (owner, 27 November 2026; decision "Raven leaves ERPNext", P109).
+  Being built.
+- **Mailboxes are shared** for roles and offices (owner, 26 November 2026), and **the existing mailboxes moved from
+  the old provider are personal mailboxes** (owner, 27 November 2026; decision "Moving the existing mailboxes",
+  P19, paused). Being allowed into Mail does not by itself give a mailbox; membership is set by hand
+  ([mailboxes-and-membership.md](../sop/mailboxes-and-membership.md)).
+- **The domain move: mail only, DNS with its current provider during the move, paused until sign-up and
+  enrolment are ready** (owner, 27 November 2026; P19).
+- **After a person leaves, only the owner opens their mail** (owner, 1 December 2026; the leaver SOP).
+
+## 5. In the code
+
+| Part | Where |
+|:--|:--|
+| Server set-up and the people's restrictions | `integrations/mail/stalwart_bootstrap.py` (`restrict_people`) |
+| Sender accounts | `integrations/mail/smtp_senders.py` |
+| Retention | `integrations/mail/retention.py` (`apply`, `status`, `backfill`, `purge [--apply]`, `drafts [--apply]`, `rollback`) |
+| Webmail build | `tools/prepare_mail.py`, `integrations/mail/overlay/`, `locale-overrides.json`, `source-patches.json`, `upstream.json` |
+| Port guard | `tools/prepare_runtime.py` (`check_mail_port`) |
+| ERP mailbox administration | `erpnext_drive_integrations/cloud_integrations/` |
+| Tests | `tests/test_mail_retention.py`, `tests/test_mail_clients_only.py`, `tests/test_rebuild_templates.py` |
+| Upstream register | MAIL-1 to MAIL-7, WEBMAIL-1 to WEBMAIL-4 |
+
+**Settings** (private profile unless noted):
+
+| Setting | Default | Notes |
+|:--|:--|:--|
+| `retention_days` | 7 years | the purge cut-off |
+| `draft_grace_hours` | 24 | how long an unsent draft stays in Trash |
+| `extra_client_ids` | none | the phone app's sign-in client |
+| `production_mail_ports` | none | only 25 and 465 are accepted |
+| Sender `allowed_networks` | required, not empty | per sender account |
+
+## 6. SOPs and related guides
+
+- SOPs: [mailboxes-and-membership.md](../sop/mailboxes-and-membership.md) (who uses which mailbox, send-as),
+  [mail-sender-accounts.md](../sop/mail-sender-accounts.md), [mail-server-restart.md](../sop/mail-server-restart.md),
+  [mail-archive-access.md](../sop/mail-archive-access.md), [mail-retention-and-purge.md](../sop/mail-retention-and-purge.md),
+  [mail-domain-cutover.md](../sop/mail-domain-cutover.md), [invite-a-user.md](../sop/invite-a-user.md) (no password,
+  app password or API key on a mailbox), [leaver-offboarding.md](../sop/leaver-offboarding.md) (step 5, mail; only
+  the owner opens a leaver's mail).
+- Notes: `docs/mail-smtp.md`.
+- Guides: [notifications-and-phone-alerts.md](notifications-and-phone-alerts.md),
+  [drive-and-work-photos.md](drive-and-work-photos.md).
+- Work items: P18, P57, P69, P75, P109, P139.

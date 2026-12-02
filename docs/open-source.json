@@ -1023,6 +1023,43 @@
       ]
     },
     {
+      "name": "LiveKit server",
+      "repo": "https://github.com/livekit/livekit",
+      "licence": "Apache-2.0",
+      "used_in": [
+        "chat"
+      ],
+      "status": "adopted",
+      "watch": [
+        "livekit/livekit-server"
+      ],
+      "note": "the call server for chat calls (P140)"
+    },
+    {
+      "name": "lk-jwt-service",
+      "repo": "https://github.com/element-hq/lk-jwt-service",
+      "licence": "AGPL-3.0",
+      "used_in": [
+        "chat"
+      ],
+      "status": "adopted",
+      "watch": [
+        "ghcr.io/element-hq/lk-jwt-service"
+      ],
+      "note": "gives people of our chat server a ticket into a call (P140); Element also offers it under a commercial licence"
+    },
+    {
+      "name": "Element Call",
+      "repo": "https://github.com/element-hq/element-call",
+      "licence": "AGPL-3.0",
+      "used_in": [
+        "chat"
+      ],
+      "status": "adopted",
+      "note": "the call screen, as Element Web 1.12.36 ships it (0.28.2); not pinned on its own",
+      "not_watched": "shipped inside Element Web (0.28.2 in 1.12.36), so it changes only with the pinned Element Web image, whose watch covers it"
+    },
+    {
       "name": "Vikunja",
       "repo": "https://github.com/go-vikunja/vikunja",
       "licence": "AGPL-3.0",
@@ -1041,6 +1078,87 @@
       ],
       "status": "evaluating",
       "note": "considered for team tasks and set aside for now (owner, 28 November 2026): young (v0.1.38), mostly one developer, built around discussions. Not installed"
+    },
+    {
+      "name": "Debian",
+      "repo": "https://www.debian.org",
+      "licence": "free software (Debian Free Software Guidelines), per package",
+      "used_in": [
+        "P166"
+      ],
+      "status": "evaluating",
+      "note": "thin clients (P166): chosen by the owner, 2 December 2026, as the thin-client system: Debian 13, minimal, built by a script in this repository, run in memory. Not built yet"
+    },
+    {
+      "name": "Chromium",
+      "repo": "https://chromium.googlesource.com/chromium/src",
+      "licence": "BSD-3-Clause (and bundled third-party licences)",
+      "used_in": [
+        "P166"
+      ],
+      "status": "evaluating",
+      "note": "thin clients (P166): the kiosk browser, from Debian's packages; chosen over Firefox, which cannot use a phone as the passkey on Linux (Mozilla bug 1543674)"
+    },
+    {
+      "name": "cage",
+      "repo": "https://github.com/cage-kiosk/cage",
+      "licence": "MIT (to verify from the licence file at the pinned version)",
+      "used_in": [
+        "P166"
+      ],
+      "status": "evaluating",
+      "note": "thin clients (P166): the Wayland kiosk compositor that shows one full-screen browser"
+    },
+    {
+      "name": "iPXE",
+      "repo": "https://github.com/ipxe/ipxe",
+      "licence": "GPL-2.0-or-later, parts UBDL (to verify)",
+      "used_in": [
+        "P166",
+        "P48"
+      ],
+      "status": "evaluating",
+      "note": "thin clients (P166): the network boot loader served over TFTP by the branch router; also a candidate to carry in coreboot firmware"
+    },
+    {
+      "name": "Alpine Linux",
+      "repo": "https://alpinelinux.org",
+      "licence": "free software, per package",
+      "used_in": [
+        "P166"
+      ],
+      "status": "evaluating",
+      "note": "thin clients (P166): the alternative on record (lighter, about 200 MB), set aside 2 December 2026: Chromium sits in its community repository with fixes for about six months per release"
+    },
+    {
+      "name": "LTSP",
+      "repo": "https://github.com/ltsp/ltsp",
+      "licence": "GPL-3.0-or-later (to verify)",
+      "used_in": [
+        "P166"
+      ],
+      "status": "evaluating",
+      "note": "thin clients (P166): considered and set aside 2 December 2026: last release 23.02, and it needs a Linux server at each branch"
+    },
+    {
+      "name": "ThinStation",
+      "repo": "https://github.com/Thinstation/thinstation",
+      "licence": "to verify",
+      "used_in": [
+        "P166"
+      ],
+      "status": "evaluating",
+      "note": "thin clients (P166): considered and set aside 2 December 2026: one maintainer, last tagged release 6.3.0 (late 2024), old browser"
+    },
+    {
+      "name": "Porteus Kiosk",
+      "repo": "https://porteus-kiosk.org",
+      "licence": "to verify (licence file not fully read)",
+      "used_in": [
+        "P166"
+      ],
+      "status": "evaluating",
+      "note": "thin clients (P166): considered and set aside 2 December 2026: security updates are a paid service"
     }
   ]
 }

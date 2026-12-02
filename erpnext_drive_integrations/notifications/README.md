@@ -121,8 +121,9 @@ setting never stops the service (`rules.Timing`, `rules.timing`, `service.timing
 | Mail unread notices once | on | |
 | Mail after (hours) | 4 | 1 to 48 |
 | Not when older than (days) | 2 | 1 to 14, and longer than "Mail after" |
-| Keep closed records (days) | 90 | 30 to 3650 | Switch the service off with
-`cloud_features: {"notifications": false}`; then nothing triggers a phone alert either.
+| Keep closed records (days) | 90 | 30 to 3650 |
+
+Switch the service off with `cloud_features: {"notifications": false}`; then nothing triggers a phone alert either.
 
 On a test site, mail follows the test site's own rules for outgoing mail (see the work list, test-site items).
 

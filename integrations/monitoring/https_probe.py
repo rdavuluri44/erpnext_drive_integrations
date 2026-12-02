@@ -14,6 +14,13 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, build_opener
 
 
+# Warn this many days before an HTTPS target's certificate expires, unless the target sets its own
+# `minimum_certificate_days` (1 to 90). Owner, 1 December 2026: no separate reminder; 21 days for the public names,
+# so a failed renewal leaves three weeks to fix it (was 14, and a target without the setting was not checked).
+CERTIFICATE_DAYS = 21
+CERTIFICATE_DAYS_RANGE = (1, 90)
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -44,8 +51,8 @@ def check(target):
             status = error.code
     except (OSError, URLError):
         return name, False, "connection failed"
-    minimum_days = target.get("minimum_certificate_days")
-    if status in target["statuses"] and minimum_days is not None:
+    minimum_days = target.get("minimum_certificate_days", CERTIFICATE_DAYS)
+    if status in target["statuses"]:
         try:
             days = certificate_days(url)
         except (OSError, ValueError, KeyError):
@@ -70,10 +77,11 @@ def targets(path):
         else:
             url = urlsplit(item["url"])
             statuses = item["statuses"]
-            minimum_days = item.get("minimum_certificate_days", 14)
+            minimum_days = item.get("minimum_certificate_days", CERTIFICATE_DAYS)
             if (item.get("kind", "https") != "https" or url.scheme != "https" or not url.hostname
                     or url.username is not None or url.password is not None or url.fragment
-                    or type(minimum_days) is not int or not 1 <= minimum_days <= 90
+                    or type(minimum_days) is not int
+                    or not CERTIFICATE_DAYS_RANGE[0] <= minimum_days <= CERTIFICATE_DAYS_RANGE[1]
                     or not statuses or any(type(code) is not int or not 200 <= code < 400 for code in statuses)):
                 raise ValueError("Invalid HTTPS monitor target")
         names.add(name)

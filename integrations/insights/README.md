@@ -35,7 +35,7 @@ Run all suites offline with `python tools/run_unit_tests.py` in the matching ERP
 
 - Frappe Insights — AGPL-3.0 — https://github.com/frappe/insights
 
-Upstream licenses are as published by each project; verify them at the pinned version before redistributing (LICENSES.md). This module's own code: open-source license not yet chosen by the owner (P35).
+Upstream licenses are as published by each project; verify them at the pinned version before redistributing (LICENSES.md). This module's own code: AGPL-3.0-or-later (`LICENSE`; owner, 19 November 2026).
 
 ## AI-assisted development
 

@@ -26,9 +26,10 @@ Serve `workspace.js` and `mail-picker.js` as oCIS Web external assets and mount 
 
 ## Configuration
 
-The config directory contains sanitized retained examples for oCIS 8.2.3 / Web 12.5.0. They are being moved
-to 9.0 (P126); the stack pins 9.0.0-rc.3 on the test site and in production (owner, 1 December 2026) until the
-final 9.0.0 is out, which goes to the test site first and then to production. Initialize oCIS with its native `ocis init` to generate private service secrets; those generated secrets are deliberately absent here. Keep native storage, service configuration and proof keys persistent outside Git.
+The stack pins oCIS **9.0.0-rc.3** on the test site and in production (owner, 1 December 2026; P126) until the
+final 9.0.0 is out, which goes to the test site first and then to production. The config directory's sanitized
+retained examples were written for oCIS 8.2.3 / Web 12.5.0 and have not been redone for 9.0: compare them with
+the running 9.0 configuration before reusing one. Initialize oCIS with its native `ocis init` to generate private service secrets; those generated secrets are deliberately absent here. Keep native storage, service configuration and proof keys persistent outside Git.
 
 Render the example domain and deploy these public files through the native oCIS configuration mounts:
 
@@ -64,7 +65,7 @@ Run all suites offline with `python tools/run_unit_tests.py` in the matching ERP
 - ownCloud Infinite Scale — Apache-2.0 — https://github.com/owncloud/ocis
 - ownCloud Web — AGPL-3.0 — https://github.com/owncloud/web
 
-Upstream licenses are as published by each project; verify them at the pinned version before redistributing (LICENSES.md). This module's own code: open-source license not yet chosen by the owner (P35).
+Upstream licenses are as published by each project; verify them at the pinned version before redistributing (LICENSES.md). This module's own code: AGPL-3.0-or-later (`LICENSE`; owner, 19 November 2026).
 
 ## AI-assisted development
 

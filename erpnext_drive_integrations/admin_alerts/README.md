@@ -6,7 +6,7 @@ One place in ERP where every check on every server reports, and where the admin 
 
 The servers check themselves (sites reachable, backups made, restore drills, stacks in step with `main`, editor
 saves, upstream advisories), but a result nobody reads protects nothing. The owner decided on 26 November 2026
-that the admin receives the alerts and sees them on the Desk. This module is that inbox:
+that the admin receives the alerts and sees them (today on `/admin-alerts`, later in the Inbox). This module is that inbox:
 
 - **One record per problem.** Each check reports with a key (`source:key`, one source per server). A repeat
   updates the same record and counts it; the check passing again resolves it; failing again later reopens it
@@ -16,8 +16,9 @@ that the admin receives the alerts and sees them on the Desk. This module is tha
   failing and passing mails at most once an hour per alert (turning critical is always mailed), and a "resolved"
   mail goes out only when the admin was told about the opening.
 - **The page `/admin-alerts`**: open alerts newest first (unread ones marked "New"), those resolved in the last
-  seven days, and a panel of admin tool links. The Desk shows an **Alerts** entry with the unread count to the
-  admins only.
+  seven days, and a panel of admin tool links. There is no Alerts entry on the Desk (owner, 29 November 2026,
+  replacing the Alerts entry with its unread count of 26 November): alerts move into the Inbox, the Desk's home
+  (P121); until then `/admin-alerts` is opened directly.
 - **The sender `tools/send_alert.py`**, which every check uses. When ERP cannot be reached it mails critical
   alerts directly through the host-check mail sender, so "ERP is down" still reaches the admin.
 

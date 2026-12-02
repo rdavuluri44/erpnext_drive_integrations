@@ -78,11 +78,11 @@ hls.js, OpenVINO Open Model Zoo (SSDLite MobileNet v2), restic, RustFS, Grafana,
 node_exporter, cAdvisor, Expo and Expo Router, React Native, React, OpenCV (opencv-python-headless), YuNet
 (OpenCV Zoo), AuraFace v1, MiniFASNet ONNX weights (face-anti-spoofing), ControlFace10K by HuMInGameLab
 (synthetic faces, CC BY 4.0), Synapse, Matrix Authentication Service, Sygnal, Firebase Cloud Messaging (Google
-service) and Element Web. Used before: Raven (removed from the ERP image in P108 (owner, 27 November 2026);
-Matrix replaces it as the internal chat (P73)), Collabora Online (used until November 2026, replaced by
-ONLYOFFICE Docs, P42). Thank you to their communities. Each remains under its own licence; the full list with
-licences, where each is used, how we track it and what we are evaluating is in
-[docs/open-source.md](docs/open-source.md) (see also LICENSES.md).
+service), Element Web, LiveKit server, lk-jwt-service and Element Call. Used before: Raven (removed from the
+ERP image in P108 (owner, 27 November 2026); Matrix replaces it as the internal chat (P73)), Collabora Online
+(used until November 2026, replaced by ONLYOFFICE Docs, P42). Thank you to their communities. Each remains
+under its own licence; the full list with licences, where each is used, how we track it and what we are
+evaluating is in [docs/open-source.md](docs/open-source.md) (see also LICENSES.md).
 <!-- OPEN-SOURCE:END -->
 
 ## AI-assisted development

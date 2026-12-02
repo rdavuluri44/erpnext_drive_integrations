@@ -1,0 +1,197 @@
+# Sign-in: single sign-on with passkeys
+
+**State:** live for the Desk and every web application; the phone app's sign-in is live on the native-client
+route, and the phone-held keys (P82) are decided, not built. Last checked against the code: 1 December 2026
+(main `00630bb`).
+
+## 1. What it is for, and who uses it
+
+Everyone signs in once, through the sign-in service (authentik), with a passkey, and that one sign-in opens the
+Desk and every application behind it (the business system, Drive, the DMS, mail, chat). Nobody has a password.
+
+- **Staff and approved collaborators** sign in.
+- **The admin** (sign-in administrator) manages accounts, groups and invitations.
+- **The operator** (whoever deploys) keeps the sign-in service's configuration in step with the repository.
+- **The owner** decides the approved passkey providers and the exception groups.
+
+## 2. Setting it up from scratch
+
+1. **Deploy the identity stack** from the repository (`deployment/stacks/identity.compose.json`). Keep upstream's
+   bootstrap password set until step 2 has run. After a loss, rebuild it with production's own secret key and
+   database password (see [disaster recovery](../disaster-recovery.md)), or every application treats every user as new.
+2. **Choose the first administrator** with `integrations/authentik/first-admin/first-admin.sh <server container>`:
+   their mail address and name, no password, and a one-time 24-hour link that registers their passkey. It switches
+   off the built-in `akadmin`. Then remove the bootstrap password from the environment.
+3. **Apply the blueprint** (`integrations/authentik/configuration.json`) with `tools/authentik_blueprint.py`. This
+   creates:
+   - the **approved-user group** (portable name `Workspace Users`; map it to the deployment's name with
+     `public_replacements`);
+   - the passkey sign-in flow and its gate;
+   - the providers and applications of the business system, Drive, the DMS and mail;
+   - the scope mapping that sends the **approval claim**.
+4. **Check the approved passkey providers** in `integrations/authentik/passkey-providers.json`. If you change it, run
+   `tools/sync_passkey_providers.py`, which rewrites every copy the sign-in service needs.
+5. **Install the invitation companion** (`integrations/authentik/invite-recovery/`, `install_native.py` in `ak shell`,
+   after an inventory and backup of the native flows). Both **Invite users** and **Invitations** must show under
+   Flows and Stages afterwards.
+6. **Set the business system's site config** (section 5): turn on `cloud_sso_enforced`, set `cloud_oidc_issuer` to
+   the ERP provider's issuer, and keep `cloud_approved_claim` unset, or matching the claim the mapping sends.
+7. **Render the runtime** with the private profile: `landing_url` (the company website), the brand, the template
+   prefix and the logo.
+8. **Check it in a browser:** sign in once with a passkey in a fresh session, sign out, and see that you land on
+   the company website. Do this after **every** business-system or sign-in deployment, because the unit tests
+   cannot see the live mapping (SOP A8).
+
+## 3. The workflow
+
+**Signing in on a computer (today):**
+1. The person opens the company website, then "Employee Zone" (or any application address, which leads to the Desk).
+2. The business system sends them to the sign-in service, which asks for the passkey once.
+3. The sign-in service checks four things: the account is active, it is in the approved-user group, the passkey
+   comes from an approved provider, and the passkey was really used (not only present).
+4. The business system accepts the sign-in only when:
+   - the ID token carries the approval claim as a literal `true`;
+   - the mail address is set and matches the person's identity;
+   - the account exists and is enabled;
+   - the passkey sign-in is less than 10 minutes old.
+5. The browser is bound to that person: a browser that signed out, or belongs to someone else, must start a new
+   single sign-on session.
+6. The Desk opens. Every application inside it uses the same sign-in session.
+
+**Signing in on the phone app (today):**
+- The app opens the sign-in in the phone's own browser (Custom Tabs) and gets a code with PKCE S256, which it
+  exchanges for a token.
+- The token is bound to the browser session it came from. When that session ends, or the account is disabled, the
+  token stops working.
+
+**Signing out:**
+- Sign out from the Desk's person button, which ends every application's session and the sign-in service's session
+  (see [the Desk](desk-portal.md)).
+- Every sign-out ends on the company website.
+- A back-channel sign-out from the sign-in service also ends the business system's session.
+
+**Decided, not built (P82):** see the "replaced" and "decided" rules below. The phone becomes the key; a computer
+signs in by scanning a QR code with the phone; the phone app and the Desk allow one phone and one computer session
+per person; sessions end after 30 minutes without activity.
+
+**Exceptions:**
+- **The passkey prompt appears twice:** it should not. The business system accepts a sign-in from the last
+  10 minutes.
+- **"This identity is not approved":** the account is not in the approved-user group, or the mapping sends another
+  claim name. Check the account first, then the mapping (section 5).
+- **"Start a new SSO session":** the browser was signed out or belongs to another person. Sign in again from the
+  website.
+- **A page goes stale after the computer slept:** the page offers to reload after you copy any unsaved text (the
+  idle recovery in `public/session.js`).
+
+## 4. The rules
+
+| Rule | Who decided, when, why | Decision log |
+|:--|:--|:--|
+| Sign-in goes only through the sign-in service, with a passkey; a password sign-in on the business system is refused. | The owner, from the first move to single sign-on; enforced by `cloud_sso_enforced`. | "Sign-in settings the ERP depends on are one setting each" |
+| The business system admits only an identity whose approval claim is a literal `true` (active, and in the approved-user group). | Owner and agent, 20 November 2026 (P49): production's mapping sent an older name and new sign-ins failed for days, so the name is one setting and a test compares the two sides. | "Sign-in settings the ERP depends on are one setting each, and tested against authentik (P49)" |
+| Only approved passkey providers: Apple Passwords, Bitwarden (also with Vaultwarden), Google Password Manager, Chrome on Mac. Anything else is refused, including providers that report no identity. | Owner, 25 November 2026 (P79): phones on Android 13 or older need Google Password Manager; Chrome on Mac keeps the key on that Mac only, so a lost Mac needs a recovery invitation. | "Approved passkey providers are one setting (P79)" |
+| One passkey prompt per sign-in: the business system accepts an authentication from the last 10 minutes. | Owner, 20 November 2026 (P56): with "0 seconds" a one-second-old sign-in counted as too old and the person was asked twice. | "Logout ends on the website; one passkey prompt per sign-in (P56)" |
+| Every sign-out ends on the company website. | Owner, 20 November 2026 (P56); on the test site too from 1 December 2026 (P133). | "Logout ends on the website…", "Sign-out ends on the landing page on the test site too (P133)" |
+| Mail and chat are used only in the Desk and our phone app; the servers refuse other apps. | Owner, 29 November 2026 (P18, P73): "both access is controlled by passkeys". | "Mail only in our own clients: the server refuses other mail apps (P18)" |
+| Mail and chat sign in again by themselves inside the Desk after a sign-out. | Owner, 1 December 2026 (P139). | "After a sign-out, Mail and chat sign in again by themselves inside the Desk (P139)" |
+| A phone app's token works only while the browser sign-in it came from is alive; PKCE S256 is required; only listed apps get this route. | Agent design, accepted with the native app (P50); the switch was renamed when Raven left (P108, 27 November 2026). | "Removing Raven: the phone sign-in keeps working under a neutral name…" |
+| Frappe's old `?cmd=` call is refused on every address. | Security audit, 11 November 2026: it reached guest methods without passing the sign-in service. | — (code note in `portal/guard.py`) |
+| The sign-in service runs a patched version (2026.8.7): a failing policy closes the door instead of being skipped. | Agent, accepted by the owner, 26 November 2026 (P83): a critical flaw let someone skip the passkey gate. | "Upgrade authentik to 2026.8.7 for its security fixes (P83)" |
+| Sign-ins from unusual places alert the admin (not blocked at first); locations kept 90 days, seen only by the admin. | Owner, 26 November 2026 (P82). **Decided, not built.** | "Sign-ins from unusual places alert the admin (P82)" |
+| The phone holds the key: made in the phone's secure hardware, unlocked only by strong biometrics, never copied; computers sign in by QR from the phone. | Owner, 25 and 26 November 2026 (P82). **Decided, not built.** | "Onboarding through the project manager and the admin…", "Computer sign-in by QR runs through our own app…" |
+| One phone and one computer session per person; the newest of a kind ends the older. A tablet only on request, approved by the admin. | Owner, 25 and 30 November 2026 (P82). **Decided, not built.** | "Apple users: Apple Passwords until the Apple app…" |
+| Sessions end when the browser closes, on sign-out, or after 30 minutes without activity. | Owner, 25 November 2026 (P82). **Decided, not built** (see the gap below). | P82 in the work list |
+| A phone key not used for 7 days is removed by the sign-in server; the admin can set other periods per group. | Owner, 26 November 2026 (P82). **Decided, not built.** | "ERP Mobile keys not used for 7 days…", "Unused-key grace days are set per group…" |
+| Apple users keep Apple Passwords, in an exception group, until the Apple app exists. | Owner, 30 November 2026 (P82, P50). In use by group membership. | "Apple users: Apple Passwords until the Apple app, then one key per device (P82, P50)" |
+| Computer sign-in by QR runs through our own app on every Android version, keeping the Bluetooth nearness check; it is retired when no active phone below Android 14 is left. Before any real sign-in, its encryption code is reviewed by a second AI agent (Codex), with the owner accepting the report. **The review is scheduled before the QR sign-in is built** (owner, 1 December 2026, "as recommended"): it is the first step of building it (P82). | Owner, 26 November 2026 (P82): staff on older phones must sign in on a computer too; temporary, about a year. **Decided, not built.** SOP: [device and session review](../sop/device-and-session-review.md) step 7. | "Computer sign-in by QR runs through our own app on every phone…" |
+| Office computers are bound by company certificates from our own certificate authority, checked against the admin's allow-list; phones need none. | Owner, 26 November 2026 (P82): only free tools; the paid stage was refused. **Decided, not built.** SOP: [office computer certificates](../sop/office-computer-certificates.md) (A17). | "Office computers are bound by company certificates…" |
+| Sign-up in the phone app: full name, the full mail address as the user name, a 6-digit code by our own mail and one over WhatsApp (10 minutes, 5 tries, a new code after 60 seconds). | Owner, 27 November 2026 (P82, P04). **Decided, not built.** SOP: [onboarding](../sop/onboarding-identity-and-biometrics.md) step 1. | "Native app Phase 1 and sign-up…" |
+| After a rebuild or upgrade of the sign-in service, both **Invite users** and **Invitations** must be present. | 24 November 2026 (P49): without them nobody can be invited. SOP: [sign-in check after a deploy](../sop/sign-in-check-after-deploy.md) step 7. | "Invitation controls are part of the Authentik build" |
+| Top-level admin rights for one short session (about an hour), approved by a second person the owner names, never self-approved; signing in as another user follows the same rule; it covers the server, deployment-tool and database administrators too. Until built, the owner is told every time. | Owner, 1 December 2026 (P28). **Decided, to be built.** | "The owner's answers to the open points of the SOPs" |
+| ~~The business system's sign-in sends `prompt=login` with `max_age=0`.~~ Replaced on 20 November 2026 by the 10-minute window. | — | "Logout ends on the website…" |
+
+## 5. In the code
+
+**Where:**
+- `erpnext_drive_integrations/portal/sso.py`: the sign-in callback, browser binding, global sign-out and landing page;
+- `portal/mobile.py`: the phone app route;
+- `portal/guard.py`: the `cmd=` refusal;
+- `portal/combined.py`: user creation on a combined site;
+- `integrations/authentik/`: the blueprint, providers list, first administrator and invitations;
+- `deployment/stacks/identity.compose.json`.
+
+**Settings (site config of the business system):**
+
+| Setting | Default | Allowed | Who changes it |
+|:--|:--|:--|:--|
+| `cloud_sso_enforced` | off | on or off; on in every real deployment | operator, through the profile |
+| `cloud_oidc_issuer` | none (sign-in refused without it) | must start with the sign-in service's origin + `/application/o/` | operator |
+| `cloud_approved_claim` | `cloud_approved` | letters, digits and `_`, starting with a letter | operator; must match the mapping (tested) |
+| `cloud_sso_auto_provision` | off | on or off | operator |
+| `cloud_combined_site` | off | on or off | operator |
+| `cloud_cookie_host_only` | off | on for a test or separately hosted Desk | operator |
+| `cloud_test_identity_origin` | none | one `https://host` origin, test copies only | operator, test site |
+| `cloud_native_mobile_enabled` | off (the old name `cloud_raven_mobile_enabled` is still read) | on or off | operator |
+| `cloud_native_mobile_clients` | empty | the phone apps' OAuth client IDs | operator |
+| `landing_url` (profile) | `https://www.<domain>/` | any https address | operator |
+| `identity_brand`, `identity_template_prefix` (profile) | `Cloud`, `cloud-` | names the sign-in service's templates use | operator |
+
+**Fixed in code:**
+- the fresh-sign-in window, 600 s (`FRESH_WINDOW`);
+- a phone code expires after 600 s;
+- a back-channel sign-out event must be less than 300 s old.
+
+**Identity stack tuning:**
+- `CI_IDENTITY_SERVER_AUTHENTIK_WEB__MAX_REQUESTS`: 1000;
+- policy caching off (`AUTHENTIK_CACHE__TIMEOUT_POLICIES=0`, origin unknown; changing it is a separate, measured
+  decision);
+- PostgreSQL `jit = off`;
+- 3 GB for the server.
+
+**Refusals the person or the app can see:**
+- `sso.py`:
+  - "Only Authentik sign-in is permitted";
+  - "Your sign-in attempt is invalid or expired";
+  - "Fresh passkey authentication is required. Start sign-in again.";
+  - "This identity is not approved";
+  - "This account is disabled on this app";
+  - "This account is not enabled on this app";
+  - "Sign in through Authentik with your personal passkey";
+  - "Start a new SSO session";
+  - configuration errors: "Invalid approval claim setting", "SSO issuer configuration is missing", "Invalid test SSO
+    origin".
+- `mobile.py`:
+  - "Authorize the mobile app through a fresh Authentik passkey session";
+  - "Mobile sign-in requires PKCE S256";
+  - "Mobile authorization has expired or was signed out; start again";
+  - "Native mobile access is not enabled";
+  - "A native mobile token is required";
+  - "Invalid native token";
+  - "Invalid native mobile token";
+  - "Native mobile token expired";
+  - "The originating SSO session has ended".
+- `guard.py`: "Not found" for any `cmd=` call.
+
+**Tests:**
+- `tests/test_signin_settings.py` (the claim on both sides; branding; tuning);
+- `tests/test_logout_and_signin.py`;
+- `tests/test_passkey_providers.py`;
+- `tests/portal/test_mobile.py`;
+- `tests/test_first_admin.py`.
+
+## 6. SOPs and related guides
+
+- **SOPs:**
+  - [invite a user](../sop/invite-a-user.md) (A1, A2);
+  - [onboarding to UNformat ERP](../sop/onboarding-identity-and-biometrics.md) (A9 to A11, when built);
+  - [how we use the system](../sop/how-we-use-the-system.md);
+  - [admin alerts](../sop/admin-alerts-and-daily-checks.md) (A15).
+  - [first administrator and emergency sign-in](../sop/first-administrator-and-emergency-sign-in.md) (A3),
+    [changing the providers](../sop/passkey-providers-change.md) (A5), [the sign-in check after a
+    deploy](../sop/sign-in-check-after-deploy.md) (A8), [device and session review](../sop/device-and-session-review.md)
+    (A12, draft), [dual approval](../sop/super-admin-dual-approval.md) (A13, draft), [office computer
+    certificates](../sop/office-computer-certificates.md) (A17, draft).
+- **Guides:** [invite and onboard](invite-and-onboard.md), [roles and access](roles-and-access.md),
+  [leavers](leavers.md), [the backup door](backup-door.md), [the Desk](desk-portal.md).
+- **Work items:** P08, P25, P49, P56, P77, P78, P79, P82, P83, P133, P139.

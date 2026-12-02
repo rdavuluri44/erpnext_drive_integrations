@@ -31,30 +31,32 @@ private companion.
 |---|---|---|---|---|---|---|
 | A1 | Invite a new user (approved group, 1–5 attempts, approved passkey provider) | admin | new person | in use | [invite a user](invite-a-user.md) | yes |
 | A2 | Lost-passkey recovery: the project manager checks the phone in person and confirms, then the admin invites | project manager, admin | lost device or passkey | in use | [invite a user](invite-a-user.md) (recovery part) | yes |
-| A3 | Administrator bootstrap and the owner's emergency sign-in link | owner, operator | fresh instance, lockout | in use | — | yes |
-| A4 | Group membership, including the Apple exception group | admin; owner decides the exception group | joiner, role change, review | in use | — | yes |
-| A5 | Change the approved passkey providers | operator via PR, owner go | policy change | in use | — | yes |
-| A6 | Admin impersonation (reason, logging) | admin | service account set-up | in use, not described | — | yes |
-| A7 | Joiner access app by app (ERP roles, site membership, mailbox, Drive and DMS first sign-in) | admin | joiner | partly | — | yes |
-| A8 | Sign-in and logout acceptance after a sign-in or ERP deploy | owner | every such deploy | in use | — | yes |
+| A3 | Administrator bootstrap and the owner's emergency sign-in link | owner, operator | fresh instance, lockout | in use | [first administrator](first-administrator-and-emergency-sign-in.md) | yes |
+| A4 | Group membership, including the Apple exception group | admin; owner decides the exception group | joiner, role change, review | in use | [sign-in groups](sign-in-groups.md) | yes |
+| A5 | Change the approved passkey providers | operator via PR, owner go | policy change | in use | [passkey providers](passkey-providers-change.md) | yes |
+| A6 | Admin impersonation (reason, logging) | admin | service account set-up | in use, not described | [impersonation](admin-impersonation.md) | yes |
+| A7 | Joiner access app by app (ERP roles, site membership, mailbox, Drive and DMS first sign-in) | admin | joiner | partly | [joiner access](joiner-access.md) | yes |
+| A8 | Sign-in and logout acceptance after a sign-in or ERP deploy | owner | every such deploy | in use | [sign-in check](sign-in-check-after-deploy.md) | yes |
 | A9 | Onboarding in UNformat ERP: identity check, then admin approval (P82) | project manager, admin | "Request access" | designed | [onboarding](onboarding-identity-and-biometrics.md) | no |
 | A10 | Only the person's own fingerprints and face on the phone; confirmation in the app (proposal) (P82) | project manager, employee | onboarding | designed | [onboarding](onboarding-identity-and-biometrics.md) | no |
 | A11 | Re-onboarding after a 5-miss erase, or a new, lost or replacement phone (P82) | employee, project manager, admin | lockout, phone change | designed | [onboarding](onboarding-identity-and-biometrics.md) | no |
-| A12 | Device and session review (phones and computers); unused-key grace days per group (P82) | admin | periodic, leavers | designed | — | no |
-| A13 | Dual approval for super-administrator access (P28) | two approvers | before privileged sessions | designed | — | yes |
+| A12 | Device and session review (phones and computers); unused-key grace days per group (P82) | admin | periodic, leavers | designed | [device review (draft)](device-and-session-review.md) | no |
+| A13 | Dual approval for super-administrator access (P28) | two approvers | before privileged sessions | designed | [dual approval (decided, P28)](super-admin-dual-approval.md) | yes |
 | A15 | Handling alerts about sign-ins from unusual places or networks; marking office and site networks as usual (P82) | admin | on each alert | designed | [admin alerts](admin-alerts-and-daily-checks.md) | yes |
 | A14 | Leaver offboarding across every app; the Frappe HR exit procedure triggers key removal and purges the app data (owner, 26 Nov) | HR, admin | person leaves | designed | [leavers](leaver-offboarding.md) (draft) | yes |
 | A16 | Chat names for everyone before a release (`firstname.initial`, made by a script from the sign-in service); the old Notices rooms closed on test (P146) | admin | before a release that brings chat to more people | designed | [chat names](chat-names.md) (draft) | yes |
+| A17 | Office computers: issue and remove company certificates, keep the allow-list (P82) | admin | new, replaced or departing computer; monthly | designed | [office computer certificates](office-computer-certificates.md) | yes |
 
 ### B. Mobile app and devices
 
 | # | Procedure | Who | When | Status | SOP | Private |
 |---|---|---|---|---|---|---|
 | B1 | Build, sign and distribute the app (and signing-key custody) | maintainer, owner go | each release | designed; key custody a gap | — | yes |
-| B2 | Photo-store Drive account and its token renewal | operator | set-up, renewal failure | in use | — | yes |
-| B3 | Per-person storage quota and camera viewers | admin | joiner, request | designed | — | yes |
+| B2 | Photo-store Drive account and its token renewal | operator | set-up, renewal failure | in use | [photo store account](photo-store-drive-account.md) | yes |
+| B3 | Drive spaces and their members; the Admin role in Drive; per-person storage quota (not decided) and camera viewers ([cameras](cameras.md)) | owner decides; admin | new space, joiner, request, quarterly | in use (spaces); quota not decided | [Drive spaces](drive-spaces-and-access.md) | yes |
 | B4 | Lost or stolen phone (remote wipe, key removal, sessions ended) | employee, admin | loss or theft | **gap** | — | no |
 | B5 | Camera access on the Desk (admins only for now) and the ERP's account on the recorder, its password and token (P87) | owner decides; admin, operator | access change, set-up, rotation | designed | [cameras](cameras.md) | yes |
+| B6 | The phone alert key (Firebase): placed per site, restricted to the app, rotated | owner, operator | set-up, exposure, yearly | in use | [phone alert key](phone-alert-key.md) | yes |
 
 ### C. Attendance and HR
 
@@ -76,47 +78,47 @@ private companion.
 
 | # | Procedure | Who | When | Status | SOP | Private |
 |---|---|---|---|---|---|---|
-| D1 | Sender accounts and their source-address restriction | operator | network change, recreate | in use | — | yes |
-| D2 | Shared mailbox membership and send-as | admin | joiner, role change | in use, not described | — | yes |
-| D3 | Mail server after a restart (settings reload) | operator | reboot, upgrade | in use; missing from the reboot list | — | yes |
-| D4 | Mail archive access and its access-log review | archive reader, admin | business or legal request | in use; log review a gap | — | yes |
-| D5 | Seven-year purge and the staff notice | owner, admin | before enabling the purge | designed | — | yes |
-| D6 | Mail domain cutover, MX and reverse-DNS changes | owner, operator | cutover | designed | — | yes |
+| D1 | Sender accounts and their source-address restriction | operator | network change, recreate | in use | [sender accounts](mail-sender-accounts.md) | yes |
+| D2 | Mailbox membership and send-as (shared, and the personal ones moved from the old provider) | owner decides; admin | joiner, role change, leaver, quarterly | in use | [mailboxes](mailboxes-and-membership.md) | yes |
+| D3 | Mail server after a restart (settings reload) | operator | reboot, upgrade | in use | [mail server restart](mail-server-restart.md) | yes |
+| D4 | Mail archive access and its access-log review | owner approves; archive reader | business or legal request; quarterly review | in use | [mail archive](mail-archive-access.md) | yes |
+| D5 | Keeping company mail, drafts clean-up, the seven-year purge (staff notice not decided) | owner, operator | set-up; before enabling the purge | in use (keeping); purge after review | [mail retention](mail-retention-and-purge.md) | yes |
+| D6 | Mail domain cutover, MX and reverse-DNS changes | owner, operator | cutover | designed (paused) | [domain cutover](mail-domain-cutover.md) | yes |
 
 ### E. Documents, Drive and editor
 
 | # | Procedure | Who | When | Status | SOP | Private |
 |---|---|---|---|---|---|---|
-| E1 | A file will not open (do not delete; rescue, restore a version) | user, admin | incident | in use | — | no |
-| E2 | Editor bridge after a Drive restart | operator | restart, release | in use by hand | — | yes |
-| E3 | Document-worker enrolment per owner | operator | new owner, test refresh | in use | — | yes |
+| E1 | A file will not open (do not delete; rescue, restore a version) | user, admin | incident | in use | [file will not open](file-will-not-open.md) | no |
+| E2 | Editor bridge after a Drive restart | operator | restart, release, repair alert | in use (automatic, checked by hand) | [editor after a Drive restart](editor-bridge-after-drive-restart.md) | yes |
+| E3 | Document-worker enrolment per owner | operator | new owner, leaver, test refresh | in use | [document worker](document-worker-enrolment.md) | yes |
 | E4 | Vendor KYC and amendment review | ERP staff, approver | vendor onboarding | in use, no checklist | — | no |
 
 ### F. Backups and recovery
 
 | # | Procedure | Who | When | Status | SOP | Private |
 |---|---|---|---|---|---|---|
-| F1 | Quarterly recovery-essentials check | owner | every 3 months | in use | — | yes |
-| F2 | Offline USB copy (steps, frequency, encryption, storage place) | owner | periodic | **gap** | — | yes |
-| F3 | Backup-store protection and snapshot rollback | owner | storage change, ransomware | partly | — | yes |
-| F4 | Full restore or rehearsal on a clean server | operator | disaster, rehearsal | in use | — | yes |
+| F1 | Quarterly recovery-essentials check | owner | every 3 months | in use | [quarterly check](quarterly-recovery-check.md) | yes |
+| F2 | Offline USB copy (steps, frequency, encryption, storage place) | owner | periodic | **gap** | [offline copy](offline-usb-copy.md) | yes |
+| F3 | Backup-store protection and snapshot rollback | owner | storage change, ransomware | partly | [store rollback](backup-store-rollback.md) | yes |
+| F4 | Full restore or rehearsal on a clean server | operator | disaster, rehearsal | in use | [full restore](full-restore.md) | yes |
 | F5 | Watching backup, restore-drill and monitoring results: the admin receives the alerts, plus a Desk widget for the sign-in admin (P72, P53) | admin | daily | partly | [admin alerts](admin-alerts-and-daily-checks.md) | yes |
-| F6 | Restore one file, record or mailbox | operator | user request | **gap** | — | yes |
+| F6 | Restore one file, record or mailbox | operator | user request | **gap** | [restore one item](restore-one-item.md) | yes |
 
 ### G. Releases and deployments
 
 | # | Procedure | Who | When | Status | SOP | Private |
 |---|---|---|---|---|---|---|
 | G1 | Production promotion (plan, rollback point, logs, checks, drift, release record) | operator, owner go | each release | in use | [production release](production-release.md) | yes |
-| G2 | Advisory and adoption checks; upstream-watch digest | agent, owner | promotion, upgrade, new dependency | in use | — | no |
-| G3 | Upgrade checklist: walk the register | operator | version change | in use | — | yes |
-| G4 | Re-check manual live settings | operator | upgrade, recreate, reboot | in use | — | yes |
-| G5 | Move a hand-made service onto the repository build | operator, owner | migration | in use | — | yes |
-| G6 | Planned reboot and after-restart checks | operator | kernel update, restart | in use | — | yes |
-| G7 | Install host timers by hand | operator | new host, rebuild | in use | — | yes |
-| G8 | Test-site deployment | operator, developer group | each test deploy | partly | — | yes |
-| G9 | Test data refresh | owner, System Manager | on demand | in use | — | yes |
-| G10 | Production approval on GitHub and a break-glass deploy or rollback | owner | P71 | designed; break-glass a gap | — | yes |
+| G2 | Advisory and adoption checks; upstream-watch digest | agent, owner | promotion, upgrade, new dependency | in use | [advisories and adoption](security-advisories-and-adoption.md) | no |
+| G3 | Upgrade checklist: walk the register | operator | version change | in use | [upgrade checklist](upgrade-checklist.md) | yes |
+| G4 | Re-check manual live settings | operator | upgrade, recreate, reboot | in use | [live settings](live-settings-recheck.md) | yes |
+| G5 | Move a hand-made service onto the repository build | operator, owner | migration | in use | [moving a service](move-hand-made-service.md) | yes |
+| G6 | Planned reboot and after-restart checks | operator | kernel update, restart | in use | [planned reboot](planned-reboot.md) | yes |
+| G7 | Install host timers by hand | operator | new host, rebuild | in use | [host checks](host-checks-install.md) | yes |
+| G8 | Test-site deployment | operator, developer group | each test deploy | partly | [test deployment](test-site-deployment.md) | yes |
+| G9 | Test data refresh | owner, System Manager | on demand | in use | [test data refresh](test-data-refresh.md) | yes |
+| G10 | Production approval on GitHub and a break-glass deploy or rollback | owner | P71 | designed; break-glass a gap | [approval and break glass (draft)](production-approval-and-break-glass.md) | yes |
 | G11 | An upstream changes its licence: hold at the last suitable version and part ways (P124) | operator, owner | watch finding | partly | [licence change](upstream-licence-change.md) | no |
 | G13 | Decide every upstream-watch finding within the week; record it in `docs/upstream-findings.json` (P130) | operator, owner | each digest, an overdue alert | in use | [decide every finding](upstream-findings-decisions.md) | no |
 | G12 | Rebuild from our own copies of the upstream components; quarterly drill (P124) | operator | upstream gone, every quarter | partly | [restore from copies](upstream-copies-restore.md) | yes |
@@ -125,39 +127,50 @@ private companion.
 
 | # | Procedure | Who | When | Status | SOP | Private |
 |---|---|---|---|---|---|---|
-| H1 | Secret exposure and rotation (one step per secret) | agent reports, operator rotates | exposure, schedule | **gap** | — | yes |
-| H2 | Certificate renewal and its reminder | operator | before expiry | **gap**: no reminder | — | yes |
-| H3 | DNS changes at the registrar | owner | cutover | ad hoc | — | yes |
-| H4 | Retire a host (keys, tailnet device, old sign-in providers) | operator, owner | retirement | used once | — | yes |
+| H1 | Secret exposure and rotation (one step per secret) | agent reports, operator rotates | exposure, schedule | in use | [secret exposure](secret-exposure-and-rotation.md) | yes |
+| H2 | Certificate renewal and its reminder | operator | before expiry | **gap**: no reminder | [certificates](certificate-expiry.md) | yes |
+| H3 | DNS changes at the registrar | owner | cutover | ad hoc | [DNS changes](dns-changes.md) | yes |
+| H4 | Retire a host (keys, tailnet device, old sign-in providers) | operator, owner | retirement | used once | [retire a host](retire-a-host.md) | yes |
 | H5 | VPN devices and branch routers | admin, owner | P29, P48 | designed | — | yes |
-| H6 | Clean up throwaway servers and temporary login files after tests | operator | after a test | **gap** | — | yes |
+| H6 | Clean up throwaway servers and temporary login files after tests | operator | after a test | in use | [cleaning up after a test](cleanup-after-tests.md) | yes |
+| H7 | Calls in chat: switch to the tailnet when quality matters; tailnet access for a device (P140) | employee, admin | a call that matters; joiner, new device, leaver | designed | [calls in chat](chat-calls.md) | yes |
 
 ### I. Records and publication
 
 | # | Procedure | Who | When | Status | SOP | Private |
 |---|---|---|---|---|---|---|
-| I1 | Event receipts for manual changes, incidents, deploys and rollbacks | operator, agent | each event | in use | — | yes |
-| I2 | Handover, release log, decision log, PR test record and overlap review | agent, owner | session close, each PR | in use | — | yes |
-| I3 | Publish the public P list (leak scan, report read) | agent, owner | each P list change | in use | — | yes |
-| I4 | Upstream posts | agent, owner | needs and workarounds | in use | — | no |
+| I1 | Event receipts for manual changes, incidents, deploys and rollbacks | operator, agent | each event | in use | [event receipts](event-receipts.md) | yes |
+| I2 | Handover, release log, decision log, PR test record and overlap review | agent, owner | session close, each PR | in use | [session records](session-records.md) | yes |
+| I3 | Publish the public P list (leak scan, report read) | agent, owner | each P list change | in use | [publish the P list](publish-p-list.md) | yes |
+| I4 | Upstream posts | agent, owner | needs and workarounds | in use | [upstream posts](upstream-posts.md) | no |
+| I5 | Review a pull request before the owner merges: work item, tested commit, overlap, another author's work accepted by name | owner's agent, maintainer, owner | each pull request | in use | [pull request review](pull-request-review.md) | yes |
+| I6 | Open, close and publish work items (P public, PP private, numbers never reused) | whoever works, owner | each new or finished item | in use | [work items](work-items.md) | yes |
 
 ### J. Clients and branding
 
 | # | Procedure | Who | When | Status | SOP | Private |
 |---|---|---|---|---|---|---|
-| J1 | Client-identity guard (diff search, fingerprints, leak response) | agent, owner | each push, new client, leak | in use | — | yes |
-| J2 | Replace the branding per deployment | operator | new deployment or client | partly | — | yes |
+| J1 | Client-identity guard (diff search, fingerprints, leak response) | agent, owner | each push, new client, leak | in use | [identity guard](client-identity-guard.md) | yes |
+| J2 | Replace the branding per deployment | operator | new deployment or client | partly | [replace the branding](replace-branding.md) | yes |
 | J3 | Demo site per prospect | admin | new prospect | designed | — | yes |
 | J4 | Test outbound allow list and test recipients' consent | admin | test flows | designed | — | yes |
-| J5 | Licence and contract review before the first client | owner | before the first client | open | — | yes |
+| J5 | Licence and contract review before the first client | owner | before the first client | in use | [licence-and-contract-review](licence-and-contract-review.md) | yes |
+| J6 | The company front page: profile texts and look, the production route | owner, operator | set-up, change of look or domain | in use | [front page](website-front-page.md) | yes |
+
+### K. Chat
+
+| # | Procedure | Who | When | Status | SOP | Private |
+|---|---|---|---|---|---|---|
+| K1 | The company's list of chat spaces and rooms; what the bot keeps by itself | owner decides; admin | new office or site, quarterly | in use | [chat spaces and rooms](chat-spaces-and-rooms.md) | yes |
 
 ### Gaps to settle (no procedure yet, or only a draft)
 
 Lost or stolen phone (B4); attendance corrections and
-cancel rules (C6); offline USB copy
-(F2); restoring a single file, record or mailbox (F6); break-glass deploy and rollback (G10); secret rotation (H1);
-certificate reminders (H2); app signing-key custody (B1); impersonation and archive access-log review (A6, D4);
-the mail server reload missing from the reboot list (D3); test clean-up (H6); vendor KYC checklist (E4).
+cancel rules (C6); app signing-key custody (B1); secret rotation (H1); test clean-up (H6); vendor KYC checklist (E4).
+
+Written on 1 December 2026, with the owner's decisions of the same day: the offline USB copy (F2), restoring a single file, record or mailbox (F6), the break-glass deploy (G10), certificate warnings (H2), impersonation (A6) and dual approval (A13, to be built under P28). The workflow guides (`docs/guides/`) link each SOP from their part 6.
+
+Written on 1 December 2026 for P162 (every decision in its SOP), workspace apps: Drive spaces (B3), the photo store account (B2), the phone alert key (B6), the mail sender accounts (D1), mailboxes (D2), the mail server after a restart (D3), the mail archive (D4), mail retention and the purge (D5), the domain cutover (D6), a file that will not open (E1), the editor after a Drive restart (E2), the document worker (E3), the front page (J6) and the chat list (K1). Still to decide by the owner: a per-person Drive quota (B3), the staff notice before the mail purge (D5) and how often the archive reader's sign-ins are reviewed (D4; quarterly until decided).
 
 ## Template
 

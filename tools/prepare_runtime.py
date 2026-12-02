@@ -259,6 +259,10 @@ def prepare(source, output, profile):
     # the bare domain, which on a test site is not a test name.
     if 'chat' in projects and not {'chat','chat-auth'} <= hosts.keys():
         raise ValueError('The chat stack needs the host names chat and chat-auth')
+    # Calls (P140) need the call host and the call relay's name; without them the defaults would be bare-domain names.
+    if 'chat' in projects and str(profile.get('settings', {}).get('CI_CHAT_CONFIGURE_CALLS', 'off')).lower() == 'on' \
+            and not {'chat-call','chat-turn'} <= hosts.keys():
+        raise ValueError('Calls need the host names chat-call and chat-turn')
     if 'chat' in projects and identity['tier'] == 'production':
         chat_production_check(values)
     mounts = json.loads((source/'deployment/stacks/mounts.json').read_text())

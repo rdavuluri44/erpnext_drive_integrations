@@ -2,7 +2,7 @@
 
 **Status:** draft for the owner's review. The manual checklist below is what has to be done **today**; the
 automatic part decided on 26 November 2026 (P82, P95) is not built yet · **Owner of this SOP:** HR · **Last
-reviewed:** 26 November 2026
+reviewed:** 1 December 2026 (the owner's decisions on files, retention and the checklist, P160)
 
 ## Purpose
 
@@ -26,21 +26,31 @@ told where that is possible; steps 2 and 3 first.
 
 ## Steps
 
-1. **HR:** record the separation in Frappe HR and set the employee's status to Left with the relieving date. Tell
-   the admin and the project manager.
-2. **Sign-in service (admin):** deactivate the person's account; remove their passkeys and any recovery
-   invitation; end all their sessions; remove them from every group (approved users, exception group, testers,
-   archive readers).
+1. **HR:** record the separation in Frappe HR (an **Employee Separation** record, made from the separation
+   template, which lists every step below as an activity) and set the employee's status to Left with the relieving
+   date. Tell the admin and the project manager.
+2. **Sign-in service (admin):** **deactivate** the person's account, **never delete it** (owner, 1 December 2026:
+   a deleted account's names could later be given to someone else, for example their chat name). Remove their
+   passkeys and any recovery invitation; end all their sessions; remove them from every group (approved users,
+   exception group, testers, archive readers).
 3. **ERP (admin):** disable the person's ERP user; check that no API key or token is left on it.
 4. **Attendance (project manager, then admin):** if the person was a supervisor, engineer or approver, reassign
    their workers and approvals first (the system refuses to remove a supervisor who still has active workers), then
    remove them from every Field Site. Decide their own waiting attendance entries before the account closes.
 5. **Mail (admin):** remove the person from every shared mailbox and send-as right. Mailboxes are shared in the
-   present setup, so there is no personal mailbox to close or redirect (owner, 26 November 2026). Company mail is
+   present setup (owner, 26 November 2026). **A personal mailbox** (the few moved from the old provider, owner,
+   27 November 2026) is not deleted or redirected: its sign-in is closed, it is kept under the retention rule, and only
+   the owner opens it (owner, 1 December 2026). Company mail is
    kept under the retention rule; do not delete it.
-6. **Drive, documents and chat (admin):** end their sessions and app tokens. **Their personal business files stay
-   where they are; nothing is deleted** (owner, 26 November 2026). Hand over shared spaces they managed to their
-   manager.
+6. **Drive, documents and chat (admin):** end their sessions and app tokens. Hand over shared spaces they managed to
+   their manager. **Their personal files are kept for 90 days after the relieving date, then deleted** (owner,
+   1 December 2026; this replaces "nothing is deleted" of 26 November 2026):
+   - **day 1:** tell the manager the date of deletion; the manager moves any work file they want kept into the
+     team's space before then;
+   - **legal hold:** if HR or the owner has put the person under a legal hold (ticked on the separation record),
+     nothing is deleted until the hold is lifted;
+   - **day 90:** the admin deletes the personal files and ticks the activity. Until P160 is built this is done by
+     hand; afterwards the system does it, and the 90 days become an admin setting.
 7. **Phone and computers:** ask the person to remove UNformat ERP; when P82 is built, removing the key in the sign-in
    service makes the app purge itself. Remove their computers from the allowed list when computer binding exists.
 8. **Face data (P95, when in use):** it is deleted automatically when the employee is no longer Active. Check that
@@ -48,16 +58,43 @@ told where that is possible; steps 2 and 3 first.
 9. **Check from outside:** try the person's sign-in the next day (it must be refused), and look at the sign-in
    service's device and session list for anything left.
 
+## After the person has left: who may open what
+
+Owner, 1 December 2026. Nobody else opens a leaver's things, and every opening is recorded (who, when, what) on the
+separation record:
+
+| What | Who may open it |
+|:--|:--|
+| Work files | The person's manager |
+| HR records | HR |
+| Mail | The owner |
+
+The same rule applies when a single item is restored for someone other than its owner (`restore-one-item.md`).
+
 ## Checks
 
-- Sign-in refused; no session, passkey or group left on the account.
+- Sign-in refused; no session, passkey or group left on the account; the account is deactivated, not deleted.
 - ERP user disabled; no site membership; no workers or approvals still pointing at them.
-- No shared mailbox or send-as right; the person's files are still in place and nobody deleted them.
+- No shared mailbox or send-as right.
+- The manager knows the deletion date of the personal files; the legal hold is ticked if there is one.
+- On day 90: the personal files are deleted (unless held).
 
 ## Record
 
-HR's separation record in Frappe HR. The admin notes the date each step was done; where, is in the private
-companion (proposal: a checklist on the employee's separation record).
+**The Employee Separation record in Frappe HR** (owner, 1 December 2026). Its activities, from the separation
+template, are the steps of this SOP:
+
+1. sign-in account deactivated (never deleted);
+2. ERP user disabled;
+3. team and site memberships ended;
+4. shared mailboxes and send-as rights removed;
+5. Drive, documents and chat sessions ended, and shared spaces handed over;
+6. phone and computers;
+7. face data removed (automatic on Left; checked);
+8. personal files: manager told, then deleted on day 90, or held.
+
+Each activity is ticked with who did it and when. Every later opening of the person's files, HR records or mail is
+added there too.
 
 ## When it goes wrong
 
@@ -67,11 +104,17 @@ companion (proposal: a checklist on the employee's separation record).
   fix the assignment first; do not leave the account open "for a few days".
 - **The person returns:** a new invitation or onboarding, with fresh checks; do not re-enable old keys.
 
-## Open points for the owner
+## Decisions behind this SOP
 
-- Decided on 26 November 2026: personal files stay; mailboxes are shared, so nothing is redirected.
-- Still open: who may open a leaver's personal files afterwards, and for how long they are kept.
-- Still open: whether the admin's checklist lives on the Frappe HR separation record (proposal above).
+- 26 November 2026: mailboxes are shared, so nothing is redirected. ~~Personal files stay; nothing is deleted.~~
+  Replaced on 1 December 2026 by the 90-day rule above.
+- 1 December 2026 (owner, "as recommended"):
+  - who may open a leaver's work files, HR records and mail (the table above), each opening recorded;
+  - personal files kept 90 days, then deleted; the manager moves work files first; a legal hold keeps everything;
+  - the checklist lives on the Employee Separation record;
+  - sign-in accounts are deactivated, never deleted.
+
+No open points.
 
 ## Private companion
 

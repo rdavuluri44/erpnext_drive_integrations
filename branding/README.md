@@ -11,7 +11,7 @@ set and the name shown on the front page. Every deployment can replace it withou
 |---|---|
 | `unformat/logo.svg` | Logo in the ERP and the portal, and on the front page |
 | `unformat/favicon.svg`, `unformat/favicon-16/32/48/180/192/512.png` | Browser and home-screen icons |
-| `unformat/brand.json` | Name and colours (navy `#1F3A5F`, orange `#E8731A`); the mobile app's name and app ID for later |
+| `unformat/brand.json` | Name and colours (navy `#1F3A5F`, orange `#E8731A`); the phone app's name (**UNformat ERP**) and app ID (`in.unformat.erp`) |
 
 The build uses copies of these files in `erpnext_drive_integrations/public/` (`company-logo-approved-v6.svg`,
 `company-favicon*.{svg,png}`); the front page takes its default title and name from `brand.json`.
@@ -40,7 +40,7 @@ them in the private runtime profile:
 A client's own name, logo, domains and people never go into this repository (see `AGENTS.md`, "Branding and
 client identity"); they belong in the private profile.
 
-The mobile app (`mobile/`) does not read `brand.json` yet; its name, app ID and icons follow in a later step.
+The phone app's name is **UNformat ERP** and its app ID `in.unformat.erp` (owner, 28 November 2026, decision "The phone app is named "UNformat ERP""); both are in `brand.json`, and a deployment shipping the app as its own product replaces them through its brand settings. The native app (`mobile-native/`) does not read `brand.json` yet: its build takes the app ID from the `erpAppId` build property, and its icons follow in a later step of P85.
 
 ## Tests
 
