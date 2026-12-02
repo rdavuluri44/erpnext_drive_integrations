@@ -322,6 +322,14 @@ def report_devices():
         out("device claim on", repr(name), "present" if has else "absent", "| other mappings writing it:",
             claim_conflicts(provider) or "none", "| in the ID token", provider.include_claims_in_id_token,
             "| back-channel logout", bool(provider.logout_uri) and provider.logout_method == "backchannel")
+    # Sign-in route 3a (CONTRACT.md): the app follows the redirects itself, so an app's provider must use an
+    # authorization flow without steps (implicit consent); a step there needs the flow executor.
+    for provider in OAuth2Provider.objects.all().order_by("name"):
+        flow = provider.authorization_flow
+        steps = FlowStageBinding.objects.filter(target=flow).count() if flow else None
+        if steps:
+            out("provider", repr(provider.name), "authorization flow", flow.slug, "has", steps,
+                "step(s): its sign-in shows the flow instead of redirecting straight back")
     from authentik.core.models import Application
     app = Application.objects.filter(slug=COMMAND_APP).first()
     bindings = list(PolicyBinding.objects.filter(policy__name=f"{NS}-command"))

@@ -205,7 +205,10 @@ Only this tool adds the "Unknown devices" type to a passkey step, and only where
 - `test_native.py` (`configure_app_keys.sh ... native-test`): the rendered policies inside authentik, rolled back.
 - `smoke.sh`: a self-made key through the real enrollment flow, an invitation through the API, and sign-ins with
   an unenrolled app-AAGUID key and a Google key, all refused; from P173 the ERP's calls through the command application's access check
-  as an issuing account (status, suspend, lift, end second devices, refusals).
+  as an issuing account (status, suspend, lift, end second devices, refusals); a lost answer after the key step
+  (the same session resumes at the attestation step, a new session finds the invitation spent), an enrolment given up
+  after the key step (its key is removed when the next invitation is opened), and sign-ins with a null and a made-up
+  `userHandle` (neither is checked).
 - P173 in `tests/test_app_keys.py` (Devices): the counter's route, the four classes, a tablet never for QR, the claim
   only from the login record, suspension failing closed, the 4-hour end, the calls, the invitation purposes; in
   `test_native.py`: tablet and re-key enrolment, the classes through the real gate, one second device, the 4 hours,

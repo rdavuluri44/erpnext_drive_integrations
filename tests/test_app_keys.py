@@ -653,7 +653,9 @@ class Devices(unittest.TestCase):
                        "/api/v3/core/applications/app-keys-commands/check_access/", "person=", "action=suspend",
                        "lift_suspension", "end_second_device_sessions", "public_key_spki", '"rekey": true',
                        "erp_tablet_request", "tablet_reason", "erp-tablet-enrollment", "odd", "even",
-                       "APP_KEYS_OK", "APP_KEYS_REFUSED", '"passing": true'):
+                       "APP_KEYS_OK", "APP_KEYS_REFUSED", '"passing": true', "If the connection is lost during enrolment",
+                       "The invitation is spent when step 1 opens it", "implicit consent",
+                       "a null or made-up handle is accepted"):
             self.assertIn(needle, text, needle)
 
 

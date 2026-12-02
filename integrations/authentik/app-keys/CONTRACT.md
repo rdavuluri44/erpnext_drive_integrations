@@ -78,9 +78,35 @@ header on every POST.
    and the person's previous phone key is removed (one phone per person). The flow does not sign the app in: the
    app now signs in with the new key in the usual way (OpenID Connect with the passkey).
 
+**If the connection is lost during enrolment** (checked on authentik 2026.8.7's source and on the test service,
+2 December 2026):
+
+- **The invitation is spent when step 1 opens it** (authentik deletes a single-use invitation in its invitation
+  step). The flow's progress lives in the flow session, that is, the app's cookie jar.
+- **Same cookie jar, after a lost answer:** first `GET` the executor URL again (same query). It answers the step the
+  flow is at, and the app acts on that answer, never on what it expected:
+  - `ak-stage-prompt`: step 2 reached the service and the key is stored. Resend step 3 with **the same**
+    `attestationObject` and `clientDataJSON`; the flow's challenge is still the one that key was made for. Tested.
+  - `ak-stage-authenticator-webauthn`: step 2 never arrived. The answer carries a **new** challenge, so the app
+    makes a new key for it (the attestation challenge is fixed when the key is generated), deletes the unsent one,
+    and sends step 2 again.
+  - `xak-flow-redirect`: step 3 was accepted and only its answer was lost; the key is enrolled. A sign-in with it
+    (section 3) confirms it.
+- **A new cookie jar (the app was closed, the session lost):** opening the same invitation answers
+  `ak-stage-access-denied` "Invalid invite/invite not found". Tested. The person needs a new invitation from the ERP:
+  - a first enrolment if they have no enrolled phone key;
+  - a re-key (section 9) if they had one, which then still works, since nothing was replaced.
+- **The half-enrolled key** (stored in step 2, never confirmed in step 3) has no record, so it can never sign in. The
+  service deletes it when the person's next invitation is opened (tested), or at once if step 3 is refused. The app
+  deletes its local copy whenever it starts over.
+
 ## 3. Signing in
 
-Every assertion: flags UP and UV 1, BE and BS 0; `userHandle` is the `user.id` from enrollment; a **signature counter
+Every assertion: flags UP and UV 1, BE and BS 0; `userHandle`: send the `user.id` received at enrollment, as WebAuthn
+says. Neither authentik 2026.8.7 (it finds the key by its credential ID, and py_webauthn does not compare the handle)
+nor our gate checks it, and a null or made-up handle is accepted (both tested on 2 December 2026). So the handle
+proves nothing and must not be relied on; send `user.id` so a later version that does check it keeps working. A
+**signature counter
 that grows at every sign-in and tells the route** (P173): **odd** when the app signs itself in on that device (3a),
 **even** when it signs in a computer through the phone (3b). The app keeps the counter per key and sends the next odd
 or even number above the last one it sent (authentik refuses a counter that does not grow). The counter is inside the
@@ -124,6 +150,14 @@ the browser's passkey provider). The app runs the sign-in in its own HTTP sessio
 4. Accepted: `{"component": "xak-flow-redirect", "to": "/application/o/authorize/?..."}`. GET that address in the
    same session without following redirects: the answer redirects to the app's return address with `code`;
    exchange it at `/application/o/token/` with the PKCE verifier, as today.
+
+   This direct redirect needs **implicit consent**: the provider's authorization flow has no steps. On test every
+   OpenID provider, the ERP's (`test-erpnext`) included, uses `default-provider-authorization-implicit-consent` with
+   no steps (checked 2 December 2026). The device rules' authorization check is a policy on that flow itself, not a
+   step, so the redirect stays direct (tested: authorize answers the ERP's return address with a code at once).
+   `configure_app_keys.sh check` names any provider whose authorization flow has steps. The app never sends
+   `prompt=consent` (it would add a consent step). If the answer is instead a redirect to `/if/flow/<flow>/`, run
+   that flow through the executor API as in step 2 until `xak-flow-redirect`.
 
 **3b. A computer signs in through the phone.** The computer's browser runs WebAuthn with the phone (the app's own QR
 route on every Android version, or Android 14's passkey provider); the browser builds `clientDataJSON` with its own

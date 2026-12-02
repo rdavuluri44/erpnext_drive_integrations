@@ -101,11 +101,63 @@ def enroll(args):
         return result("authentik refused the key at its own step", True, detail)
     result("authentik stored the self-made key (expected: its own check accepts packed)",
            component == "ak-stage-prompt", component)
+    # A lost answer after step 2: the app asks the same flow session where it is, and resends step 3 (CONTRACT 2).
+    again = flow.get()
+    result("after a lost answer the same flow session resumes at the attestation step",
+           again.get("component") == "ak-stage-prompt", summary(again)[0])
+    fresh = Flow(args.base, args.flow, urlencode({"itoken": token})).get()
+    result("in a new session the invitation is spent (it was spent when it was opened)",
+           fresh.get("component") == "ak-stage-access-denied", "%s: %s" % summary(fresh))
     third = flow.post({"component": "ak-stage-prompt", "app_key_attestation_object": tv.b64url(obj),
                        "app_key_client_data": tv.b64url(client_data)})
     component, detail = summary(third)
     return result("the enrolled gate refuses it", component == "ak-stage-access-denied"
                   and "APP_KEY_REFUSED" in detail, f"{component}: {detail}")
+
+
+def abandon(args):
+    """Open an invitation and store a key (step 2), then stop, as an app whose connection is lost for good."""
+    token = Path(args.itoken_file).read_text().strip()
+    host = urlparse(args.base).hostname
+    api = args.base.rstrip("/") + "/api/v3"
+    headers = {"Authorization": "Bearer " + Path(args.token_file).read_text().strip(), "Accept": "application/json"}
+    person = requests.get(f"{api}/core/users/", params={"username": args.username}, headers=headers,
+                          timeout=30).json()["results"][0]["pk"]
+
+    def webauthn_keys():
+        keys = requests.get(f"{api}/authenticators/admin/all/", params={"user": person}, headers=headers,
+                            timeout=30).json()
+        return {int(k["pk"]) for k in keys if "webauthn" in str(k.get("type", "")).lower()}
+
+    before = webauthn_keys()
+    flow = Flow(args.base, args.flow, urlencode({"itoken": token}))
+    first = flow.get()
+    if first.get("component") != "ak-stage-authenticator-webauthn":
+        return result("the invitation opens the key step", False, summary(first)[0])
+    obj, client_data, facts = tv.Chain().attest(b64d(first["registration"]["challenge"]), fmt="packed",
+                                                origin=f"https://{host}", rp_id=host)
+    credential = {"id": tv.b64url(facts["credential_id"]), "rawId": tv.b64url(facts["credential_id"]),
+                  "type": "public-key", "response": {"clientDataJSON": tv.b64url(client_data),
+                                                      "attestationObject": tv.b64url(obj)}}
+    second = flow.post({"component": "ak-stage-authenticator-webauthn", "response": credential})
+    if not result("a key is stored and the app stops before step 3", second.get("component") == "ak-stage-prompt",
+                  summary(second)[0]):
+        return False
+    pks = sorted(webauthn_keys() - before)
+    Path(args.leftover_file).write_text(json.dumps(pks))
+    return result("the half-enrolled key is on the person", bool(pks), f"{len(pks)} key(s)")
+
+
+def gone(args):
+    """The half-enrolled keys left by `abandon` were removed when the next invitation was opened."""
+    api = args.base.rstrip("/") + "/api/v3"
+    headers = {"Authorization": "Bearer " + Path(args.token_file).read_text().strip(), "Accept": "application/json"}
+    person = requests.get(f"{api}/core/users/", params={"username": args.username}, headers=headers,
+                          timeout=30).json()["results"][0]["pk"]
+    keys = requests.get(f"{api}/authenticators/admin/all/", params={"user": person}, headers=headers, timeout=30).json()
+    left = set(json.loads(Path(args.leftover_file).read_text())) & {int(k["pk"]) for k in keys}
+    return result("the half-enrolled key was removed when the next invitation was opened", not left,
+                  f"{len(left)} left")
 
 
 def invite(args):
@@ -189,16 +241,19 @@ def signin(args):
     credential_id = args.credential_id or (allowed[0] if allowed else "")
     client_data = json.dumps({"type": "webauthn.get", "challenge": options["challenge"],
                               "origin": f"https://{host}", "crossOrigin": False}).encode()
-    auth_data = hashlib.sha256(host.encode()).digest() + bytes([0x05]) + struct.pack(">I", 1)
+    auth_data = hashlib.sha256(host.encode()).digest() + bytes([0x05]) + struct.pack(">I", args.counter)
     signature = key.sign(auth_data + hashlib.sha256(client_data).digest(), ec.ECDSA(hashes.SHA256()))
     third = flow.post({"component": "ak-stage-authenticator-validate", "webauthn": {
         "id": credential_id, "rawId": credential_id, "type": "public-key",
         "response": {"clientDataJSON": tv.b64url(client_data), "authenticatorData": tv.b64url(auth_data),
-                     "signature": tv.b64url(signature), "userHandle": None}}})
+                     "signature": tv.b64url(signature),
+                     "userHandle": tv.b64url(args.user_handle.encode()) if args.user_handle else None}}})
     component, detail = summary(third)
     refused = (component == "ak-stage-access-denied" and "APP_KEY_SIGNIN_REFUSED" in detail) or (
         component == "ak-stage-authenticator-validate" and "Invalid device type" in detail)
-    return result("the sign-in is refused", refused, f"{component}: {detail}")
+    handle = "a made-up userHandle" if args.user_handle else "a null userHandle"
+    return result(f"the sign-in is refused (the assertion, with {handle}, passed authentik and reached our gate)"
+                  if "APP_KEY_SIGNIN_REFUSED" in detail else "the sign-in is refused", refused, f"{component}: {detail}")
 
 
 def command(args):
@@ -261,13 +316,27 @@ def main(argv=None):
     three.add_argument("--username", required=True)
     three.add_argument("--key-file", required=True)
     three.add_argument("--credential-id", default="")
+    three.add_argument("--user-handle", default="", help="send this userHandle instead of null (it is not checked)")
+    three.add_argument("--counter", type=int, default=1, help="the signature counter (it must grow between sign-ins)")
+    six = sub.add_parser("abandon")
+    six.add_argument("--base", required=True)
+    six.add_argument("--flow", default="erp-mobile-enrollment")
+    six.add_argument("--itoken-file", required=True)
+    six.add_argument("--token-file", required=True)
+    six.add_argument("--username", required=True)
+    six.add_argument("--leftover-file", required=True)
+    seven = sub.add_parser("gone")
+    seven.add_argument("--base", required=True)
+    seven.add_argument("--token-file", required=True)
+    seven.add_argument("--username", required=True)
+    seven.add_argument("--leftover-file", required=True)
     five = sub.add_parser("command")
     five.add_argument("--base", required=True)
     five.add_argument("--token-file", required=True)
     five.add_argument("--username", required=True)
     args = parser.parse_args(argv)
     ok = {"invite": invite, "enroll": enroll, "key": make_key, "signin": signin, "devices": devices,
-          "command": command}[args.command](args)
+          "command": command, "abandon": abandon, "gone": gone}[args.command](args)
     return 0 if ok else 1
 
 
