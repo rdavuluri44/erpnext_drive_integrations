@@ -9,6 +9,7 @@ Framework-independent: no Frappe here, so the rules are tested without a site. P
 projection around the polygon (equirectangular), which is accurate to well under a metre across a site-sized area;
 nothing new to install.
 """
+import json
 import math
 
 from erpnext_drive_integrations.custom_hr.domain import RuleError
@@ -148,6 +149,62 @@ def validate(raw_points, values):
     if area > values['max_area_m2']:
         raise RuleError('The boundary is larger than one site may be.', 'area_too_large')
     return kept, area
+
+
+SIGNATURE_CONTEXT = b'unformat-boundary-v1'
+
+
+def _b64url(text):
+    import base64
+    value = str(text or '').strip()
+    return base64.urlsafe_b64decode(value + '=' * (-len(value) % 4))
+
+
+def verify_recording(spki_b64, signed, signature):
+    """N16: ONE signature per recording, made at close by the key phone's key (a fingerprint at every point would be
+    unusable). `signed` is base64url of UTF-8 JSON {user, site, session, points: [[seq, latitude, longitude,
+    accuracy_m, device_captured_at], ...], closed_at}; `signature` is ECDSA P-256/SHA-256, DER or r||s, base64url,
+    over b'unformat-boundary-v1\\n' + the exact bytes of `signed`. Answers the decoded payload, or a refusal."""
+    if not signed or not signature:
+        raise RuleError('Sign the recording with your phone key to close it.', 'signature_needed')
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+    import base64
+    try:
+        raw_signed, raw_sig = _b64url(signed), _b64url(signature)
+        key = serialization.load_der_public_key(base64.b64decode(spki_b64, validate=True))
+        if not isinstance(key, ec.EllipticCurvePublicKey) or key.curve.name != 'secp256r1':
+            raise ValueError('not a P-256 key')
+        if len(raw_sig) == 64 and raw_sig[0] != 0x30:  # r||s
+            raw_sig = encode_dss_signature(int.from_bytes(raw_sig[:32], 'big'), int.from_bytes(raw_sig[32:], 'big'))
+        key.verify(raw_sig, SIGNATURE_CONTEXT + b'\n' + raw_signed, ec.ECDSA(hashes.SHA256()))
+        payload = json.loads(raw_signed.decode('utf-8'))
+    except (InvalidSignature, ValueError, TypeError, UnicodeDecodeError):
+        raise RuleError('The recording’s signature does not verify with your phone key.', 'signature_invalid')
+    if not isinstance(payload, dict) or not isinstance(payload.get('points'), list):
+        raise RuleError('The signed recording is not in the expected form.', 'signature_invalid')
+    return payload
+
+
+def matches_signed(payload, user, site, session, stored):
+    """The signed list is exactly the stored points, in order (seq 1..n), for this person, site and session.
+    `stored`: [(latitude, longitude, accuracy_m, device_captured_at), ...]."""
+    ok = payload.get('user') == user and payload.get('site') == site and payload.get('session') == session
+    rows = payload.get('points') or []
+    ok = ok and len(rows) == len(stored)
+    for i, (row, mine) in enumerate(zip(rows, stored), start=1):
+        if not ok:
+            break
+        try:
+            seq, lat, lon, acc, at = row
+            ok = int(seq) == i and abs(float(lat) - mine[0]) < 1e-7 and abs(float(lon) - mine[1]) < 1e-7 \
+                and abs(float(acc) - mine[2]) < 1e-3 and str(at) == str(mine[3])
+        except (TypeError, ValueError):
+            ok = False
+    if not ok:
+        raise RuleError('The signed recording does not match the points the server received.', 'signature_mismatch')
 
 
 def _distance_to_segment(p, a, b):

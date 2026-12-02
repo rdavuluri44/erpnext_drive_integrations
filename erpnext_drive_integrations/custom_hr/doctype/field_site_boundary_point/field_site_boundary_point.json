@@ -7,8 +7,7 @@
     "latitude",
     "longitude",
     "accuracy_m",
-    "recorded_at",
-    "signature"
+    "device_captured_at"
   ],
   "fields": [
     {
@@ -31,14 +30,10 @@
       "fieldtype": "Float"
     },
     {
-      "fieldname": "recorded_at",
-      "label": "Recorded at",
-      "fieldtype": "Datetime"
-    },
-    {
-      "fieldname": "signature",
-      "label": "Key signature",
-      "fieldtype": "Small Text"
+      "fieldname": "device_captured_at",
+      "label": "Captured on the phone",
+      "fieldtype": "Data",
+      "description": "Exactly as the phone sent it; part of the signed recording (N16)."
     }
   ],
   "track_changes": 0,

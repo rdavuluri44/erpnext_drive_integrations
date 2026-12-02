@@ -13,6 +13,7 @@
     "refusal_code",
     "area_m2",
     "previous_boundary",
+    "signature_verified",
     "points"
   ],
   "fields": [
@@ -67,6 +68,12 @@
       "fieldname": "previous_boundary",
       "label": "Previous boundary",
       "fieldtype": "Long Text"
+    },
+    {
+      "fieldname": "signature_verified",
+      "label": "Signed by the phone key",
+      "fieldtype": "Check",
+      "read_only": 1
     },
     {
       "fieldname": "points",

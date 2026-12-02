@@ -26,8 +26,10 @@ discussion that led to a decision is not repeated here.
 - **Rejected:** a radius per site only (too coarse for large sites); drawing the polygon on a map in the website
   only (map imagery is often out of date for new sites; kept as a possible later addition for review); a standing
   "boundary editor" role (an invitation per site keeps the right narrow and recorded).
-- **Not yet:** the walked points carry the app's key signature, stored with each point; checking that signature
-  waits for the phone-key check of P173. The app's screen is the developer's (API.md "Site boundary").
+- **Signed once, at close (N16, agreed with the developer):** the phone signs the whole recording with its key
+  (one fingerprint, not one per point); the server verifies it against the person's enrolled phone key and that the
+  signed points are exactly the ones it received. Without P173's key lookup on the server, closing fails closed
+  (`signature_unavailable`). The app's screen is the developer's (API.md "Site boundary").
 - **Where:** `custom_hr/site_boundary.py` (rules), `custom_hr/site_boundary_service.py` (calls),
   `custom_hr/domain.py` (`validate_location`, `own_location`), the four Field Site Boundary DocTypes,
   `custom_hr/API.md` ("Site boundary"), `custom_hr/README.md` (settings), [guide](guides/site-boundary.md),

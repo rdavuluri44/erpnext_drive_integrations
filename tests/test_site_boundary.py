@@ -93,6 +93,64 @@ class Fence(unittest.TestCase):
                                              boundary=L_SITE, margin_m=0)[3])
 
 
+class Signature(unittest.TestCase):
+    """N16: one ECDSA P-256 signature per recording, at close, by the phone key."""
+
+    def setUp(self):
+        import base64
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        self.ec, self.b64 = ec, base64
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        self.spki = base64.b64encode(self.key.public_key().public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)).decode()
+        self.stored = [(a, b, 5.0, f'2026-12-02T10:0{i}:00+05:30') for i, (a, b) in enumerate(L_SITE)]
+        self.payload = {'user': 'eng@test', 'site': 'S1', 'session': 'abc',
+                        'points': [[i, a, b, c, t] for i, (a, b, c, t) in enumerate(self.stored, start=1)],
+                        'closed_at': '2026-12-02T10:10:00+05:30'}
+
+    def sign(self, payload, raw=False):
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+        body = json.dumps(payload).encode()
+        der = self.key.sign(site_boundary.SIGNATURE_CONTEXT + b'\n' + body, self.ec.ECDSA(hashes.SHA256()))
+        if raw:
+            r, s = decode_dss_signature(der)
+            der = r.to_bytes(32, 'big') + s.to_bytes(32, 'big')
+        enc = lambda x: self.b64.urlsafe_b64encode(x).decode().rstrip('=')
+        return enc(body), enc(der)
+
+    def test_a_good_signature_der_or_raw_verifies_and_matches(self):
+        for raw in (False, True):
+            signed, sig = self.sign(self.payload, raw=raw)
+            got = site_boundary.verify_recording(self.spki, signed, sig)
+            site_boundary.matches_signed(got, 'eng@test', 'S1', 'abc', self.stored)
+
+    def test_missing_wrong_key_and_tampered_are_refused(self):
+        signed, sig = self.sign(self.payload)
+        with self.assertRaises(RuleError) as caught:
+            site_boundary.verify_recording(self.spki, signed, '')
+        self.assertEqual(caught.exception.code, 'signature_needed')
+        other = self.ec.generate_private_key(self.ec.SECP256R1())
+        from cryptography.hazmat.primitives import serialization
+        other_spki = self.b64.b64encode(other.public_key().public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)).decode()
+        for key, body in ((other_spki, signed), (self.spki, signed[:-4] + 'AAAA')):
+            with self.subTest(key=key[:8]), self.assertRaises(RuleError) as caught:
+                site_boundary.verify_recording(key, body, sig)
+            self.assertEqual(caught.exception.code, 'signature_invalid')
+
+    def test_a_signed_list_that_differs_from_the_stored_points_is_refused(self):
+        got = site_boundary.verify_recording(self.spki, *self.sign(self.payload))
+        moved = list(self.stored)
+        moved[2] = (moved[2][0] + 0.001, moved[2][1], 5.0, moved[2][3])
+        for args in (('eng@test', 'S1', 'abc', moved), ('someone@else', 'S1', 'abc', self.stored),
+                     ('eng@test', 'S2', 'abc', self.stored), ('eng@test', 'S1', 'abc', self.stored[:-1])):
+            with self.subTest(args=args[:3]), self.assertRaises(RuleError) as caught:
+                site_boundary.matches_signed(got, *args)
+            self.assertEqual(caught.exception.code, 'signature_mismatch')
+
+
 class DocTypes(unittest.TestCase):
     def test_the_four_doctypes_are_custom_hr_and_controlled(self):
         for slug in ('field_site_boundary', 'field_site_boundary_point', 'field_site_boundary_session',

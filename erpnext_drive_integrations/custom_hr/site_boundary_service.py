@@ -54,6 +54,19 @@ def _saved(doc):
     return doc
 
 
+def phone_key_spki(user):
+    """The person's enrolled phone key (SPKI DER, standard base64) from P173's sign-in service. Until P173 is on
+    the same branch the import fails and a recording cannot be closed (`signature_unavailable`): fail closed."""
+    try:
+        from erpnext_drive_integrations.custom_hr.signin_service import phone_public_key
+    except ImportError:
+        raise RuleError('Recordings cannot be signed yet on this server.', 'signature_unavailable')
+    try:
+        return phone_public_key(user)['spki']
+    except Exception:  # noqa: BLE001  signin_service.Unavailable and lookups
+        raise RuleError('No phone key is enrolled for you; sign in on your key phone first.', 'signature_unavailable')
+
+
 def points_for(site):
     """The site's boundary as [(lat, lon), ...], or None when it has none (the point and radius rule applies)."""
     name = frappe.db.get_value(BOUNDARY, {'site': site}, 'name')
@@ -165,8 +178,9 @@ def _own_open(session):
 
 @frappe.whitelist(methods=['POST'])
 def add_points(session, points):
-    """Add walked points in order: [{latitude, longitude, accuracy_m, recorded_at, signature}]. A point that is
-    not accurate enough refuses the whole batch, so nothing half-recorded is kept; the app records it again."""
+    """Add walked points in order: [{latitude, longitude, accuracy_m, device_captured_at}]. A point that is not
+    accurate enough refuses the whole batch, so nothing half-recorded is kept; the app records it again. The points
+    are signed once, at close (N16); a per-point `signature` is ignored."""
     require_signed_in()
     try:
         doc = _own_open(session)
@@ -180,21 +194,29 @@ def add_points(session, points):
     except RuleError as error:
         return refuse(error)
     for raw, (lat, lon, acc) in zip(batch, checked):
+        captured = raw.get('device_captured_at') or raw.get('recorded_at')
         doc.append('points', dict(latitude=lat, longitude=lon, accuracy_m=acc,
-                                  recorded_at=raw.get('recorded_at') or now_datetime(),
-                                  signature=str(raw.get('signature') or '')[:2000]))
+                                  device_captured_at=str(captured)[:40] if captured else None))
     _saved(doc).save(ignore_permissions=True)
     return {'ok': True, 'count': len(doc.points)}
 
 
 @frappe.whitelist(methods=['POST'])
-def close(session):
-    """Validate the walked points and save them as the site's boundary, keeping the previous one in the session."""
+def close(session, signed=None, signature=None):
+    """Verify the recording's one signature by the person's phone key (N16), validate the walked points and save
+    them as the site's boundary, keeping the previous one in the session."""
     require_signed_in()
     try:
         doc = _own_open(session)
+        if not signed or not signature:
+            raise RuleError('Sign the recording with your phone key to close it.', 'signature_needed')
+        payload = site_boundary.verify_recording(phone_key_spki(frappe.session.user), signed, signature)
+        site_boundary.matches_signed(payload, frappe.session.user, doc.site, doc.name,
+                                     [(p.latitude, p.longitude, p.accuracy_m, p.device_captured_at or '')
+                                      for p in doc.points])
     except RuleError as error:
         return refuse(error)
+    doc.signature_verified = 1
     raw = [dict(latitude=p.latitude, longitude=p.longitude, accuracy_m=p.accuracy_m) for p in doc.points]
     try:
         kept, area = site_boundary.validate(raw, values())

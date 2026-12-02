@@ -460,14 +460,22 @@ Method path `erpnext_drive_integrations.custom_hr.site_boundary_service.<call>`.
 | `issue_token` (POST) | admin | `site`, `user` | `{ok, token, name, expires_at}`; the token is shown once, give it to the person in the app |
 | `cancel_token` (POST) | admin | `token` (its `name`) | `{ok}` |
 | `start` (POST) | admin, or the invited person | `site`, `token` (the invited person) | `{ok, session, settings: {point_accuracy_m, max_points, min_area_m2, max_area_m2}}` |
-| `add_points` (POST) | who started it | `session`, `points`: `[{latitude, longitude, accuracy_m, recorded_at, signature}]` in walking order | `{ok, count}`; one point too inaccurate refuses the batch (`point_inaccurate`) |
-| `close` (POST) | who started it | `session` | `{ok, site, points, area_m2}` or a refusal (the session is then closed as refused) |
+| `add_points` (POST) | who started it | `session`, `points`: `[{latitude, longitude, accuracy_m, device_captured_at}]` in walking order | `{ok, count}`; one point too inaccurate refuses the batch (`point_inaccurate`) |
+| `close` (POST) | who started it | `session`, `signed`, `signature` | `{ok, site, points, area_m2}`; a signature refusal leaves the session open to retry, a shape refusal closes it as refused |
 | `cancel` (POST) | who started it | `session` | `{ok}` |
 | `boundary` (GET) | admin, the site's people | `site` | `{ok, points: [[lat, lon], ...], current, history, margin_m}` |
 
 - The app may record points by tap at corners or automatically as the person walks; send them in the order walked,
   in batches. The closing side is implied; sending the first point again at the end is fine.
-- `signature`: the app's key signature over the point (P82). It is stored now; checking it comes with P173.
+- **One signature per recording, at close (N16)**, by the key phone's key (one fingerprint, not one per point):
+  - `signed` = base64url of UTF-8 JSON `{user, site, session, points: [[seq, latitude, longitude, accuracy_m,
+    device_captured_at], ...], closed_at}`, `seq` 1..n in walking order, values exactly as sent to `add_points`;
+  - `signature` = ECDSA P-256 / SHA-256, base64url, DER or r‖s, over `unformat-boundary-v1` + "
+" + the exact
+    bytes of `signed`;
+  - the server verifies it against the person's `public_key_spki` (CONTRACT 9) and compares every stored point with
+    the signed list: `signature_needed`, `signature_invalid`, `signature_mismatch`, or `signature_unavailable` (no
+    enrolled phone key, or the server's key check is not installed yet).
 - An invitation is single use: `start` with it uses it up, whether the recording is then accepted or not.
 
 ## Not on this page
