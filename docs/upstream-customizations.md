@@ -1211,8 +1211,10 @@ every authentik upgrade.**
   `intercept_header_auth` off (also in `configuration.json`); people's app passwords and API tokens deleted; the
   groups for Apple users and for invitation issuers; and, per person, the attribute `app_keys` (signed records of
   enrolled app keys, with their chain's serials). **P173 adds:** the policies `app-keys-suspended`, `-session` and
-  `-command`; the deny stages `app-keys-deny-suspended` (after every sign-in gate, and first in every
-  authorization-designation flow) and `app-keys-deny-session` (after every sign-in step of a gated flow); the flow
+  `-command`; the deny stages `app-keys-deny-suspended` (after every sign-in gate, after the setup gate of a
+  setup-and-sign-in flow, and first in every authorization-designation flow) and `app-keys-deny-session` (after every
+  sign-in step of a gated flow, and second in every authorization flow); in the session the mark
+  `app_keys_second_device_limited`; the flow
   `erp-tablet-enrollment` (the phone flow's stages, shared); the scope mapping `app-keys-device-claim` (scope `openid`)
   on the providers the profile names; the role `app-keys-command-callers` (global `authentik_policies.view_policy`) on
   the invitation issuers' group; the group `Tablet Key Invitation Issuers`; per person the attribute

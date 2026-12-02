@@ -104,9 +104,11 @@ What it applies (`apply`):
 5. **Three groups**, made empty if missing: the Apple exception group, the invitation issuers and the tablet issuers.
 6. **Devices (P173):** after every sign-in gate the suspension gate, and after every sign-in step of a gated flow the
    session gate; the suspension gate first in every authorization flow (every app's sign-in through the service); the
-   tablet's enrollment flow (`erp-tablet-enrollment`, the phone flow's steps and gates, shared); the command policy
+   tablet's enrollment flow (`erp-tablet-enrollment`, the phone flow's steps and gates, shared); the session gate
+   also right after the suspension gate in every authorization flow (an authorization flow is never exempt); the
+   suspension gate after the setup gate of a flow in `setup_login_flows`; in the full phase only, the command policy
    (bound nowhere) and the role `<namespace>-command-callers` (`authentik_policies.view_policy`) on the invitation
-   issuers' group; the device claim on the providers in `device_claim_providers` (and on no other). `apply` refuses a
+   issuers' group, and the device claim on the providers in `device_claim_providers` (and on no other). `apply` refuses a
    named provider that is missing or that another mapping already gives the claim to.
 
 What it never touches: the administrators' recovery link (`ak create_recovery_key`,
@@ -165,6 +167,7 @@ The profile's `settings` (defaults in `app_keys.py`, checked when the policies r
 | `protected_groups` | `["authentik Admins"]` | group names | people in these groups (and every administrator) get an app key only through an administrator's invitation |
 | `tablet_flow` | `erp-tablet-enrollment` | a slug, not the phone's flow | the tablet keys' enrollment flow (P173) |
 | `tablet_issuer_group` | `Tablet Key Invitation Issuers` | a group name, or empty for administrators only | who besides administrators may issue tablet invitations (empty by default; the ERP's account only if the owner adds it) |
+| `counter_route` | `off` | `off` or `parity` | `parity` once the app's developer confirms the counter rule (CONTRACT.md section 3); until then every app-key sign-in is `qr` and a tablet key cannot sign in |
 
 Fixed in code (owner, P172, 2 December 2026): a second device's sign-in lasts at most 4 hours
 (`SECOND_DEVICE_HOURS`); the counter's parity is the route (odd: the app's own sign-in; even, or 0: a computer); the

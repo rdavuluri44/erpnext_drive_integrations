@@ -498,6 +498,19 @@ class Devices(unittest.TestCase):
         self.assertEqual(ak.device_class([("app", "tablet", 9)]), "tablet")
         self.assertEqual(ak.device_class([("apple", None, 0)]), "apple")
 
+    def test_without_the_counter_rule_nothing_is_a_phone(self):
+        # Until the app's developer confirms the counter rule (counter_route "parity"), an app that simply counts
+        # 1, 2, 3 must not get half of its QR sign-ins taken for the phone.
+        self.assertEqual(settings()["counter_route"], "off")
+        for count in (1, 2, 3):
+            self.assertEqual(ak.device_class([("app", "phone", count)], parity=False), "qr")
+        with self.assertRaises(ak.Refused) as caught:
+            ak.device_class([("app", "tablet", 3)], parity=False)
+        self.assertEqual(caught.exception.code, "counter-route-off")
+        self.assertEqual(ak.device_class([("apple", None, 0)], parity=False), "apple")
+        with self.assertRaises(ValueError):
+            settings(counter_route="on")
+
     def test_a_tablet_key_never_signs_in_a_computer(self):
         for count in (0, 2, 10):
             with self.assertRaises(ak.Refused) as caught:
@@ -521,6 +534,16 @@ class Devices(unittest.TestCase):
         self.assertEqual(ak.DEVICE_CLASSES, ("phone", "tablet", "qr", "apple"))
         self.assertEqual(ak.SECOND_DEVICES, ("qr", "tablet"))
 
+    def test_no_claim_for_an_unlimited_second_device_or_a_suspended_person(self):
+        qr = {"auth_method_args": {"unformat_device": "qr", "unformat_device_pks": [4, "5", "x"]}}
+        self.assertEqual(ak.claim_value(qr, limited=False), {})
+        self.assertEqual(ak.claim_value(qr, limited=True), {"unformat_device": "qr"})
+        self.assertEqual(ak.claim_value(qr, limited=True, suspended=True), {})
+        phone = {"auth_method_args": {"unformat_device": "phone"}}
+        self.assertEqual(ak.claim_value(phone, limited=False), {"unformat_device": "phone"})
+        self.assertEqual(ak.pks_of_login(qr), {4, 5})
+        self.assertEqual(ak.pks_of_login(phone), set())
+
     def test_suspension_fails_closed(self):
         self.assertFalse(ak.is_suspended({}))
         self.assertFalse(ak.is_suspended(None))
@@ -537,6 +560,9 @@ class Devices(unittest.TestCase):
         ok = {"caller_ok": True, "target_internal": True}
         self.assertEqual(ak.check_command({"action": "suspend", "reason": "absent"}, **ok), ("suspend", "absent"))
         self.assertEqual(ak.check_command({"action": "status"}, **ok), ("status", None))
+        self.assertEqual(ak.check_command({"action": "status"}, **dict(ok, target_protected=True)), ("status", None))
+        self.assertEqual(ak.check_command({"action": "suspend", "reason": "x"},
+                                          **dict(ok, target_protected=True, caller_superuser=True)), ("suspend", "x"))
         self.assertEqual(ak.check_command({"action": "lift_suspension", "reason": "HR decided"}, **ok)[0],
                          "lift_suspension")
         self.assertEqual(ak.check_command({"action": "end_second_device_sessions", "reason": "idle"}, **ok)[0],
@@ -547,7 +573,10 @@ class Devices(unittest.TestCase):
                 ({"action": "suspend"}, ok, "reason"), ({"action": "suspend", "reason": " x"}, ok, "reason"),
                 ({"action": "suspend", "reason": "x" * 281}, ok, "reason"),
                 ({"action": "suspend", "reason": "x"}, {"caller_ok": True, "target_internal": False},
-                 "user-not-allowed")):
+                 "user-not-allowed"),
+                ({"action": "suspend", "reason": "x"}, dict(ok, target_protected=True), "user-protected"),
+                ({"action": "end_second_device_sessions", "reason": "x"}, dict(ok, target_protected=True),
+                 "user-protected")):
             with self.assertRaises(ak.Refused) as caught:
                 ak.check_command(context, **kwargs)
             self.assertEqual(caught.exception.code, code, context)
@@ -564,7 +593,7 @@ class Devices(unittest.TestCase):
         person = {"username": "p@example.test", "email": "p@example.test"}
         enrol = self.details("erp-mobile-enrollment", dict(person, erp_signup_request="S-1"))
         self.assertEqual((enrol["kind"], enrol["purpose"], enrol["request"]), ("phone", "enrol", "S-1"))
-        rekey = self.details("erp-mobile-enrollment", dict(person, erp_rekey_request="K-1"))
+        rekey = self.details("erp-mobile-enrollment", dict(person, erp_signup_request="K-1", rekey=True))
         self.assertEqual((rekey["kind"], rekey["purpose"], rekey["request"]), ("phone", "rekey", "K-1"))
         tablet = self.details("erp-tablet-enrollment", dict(person, erp_tablet_request="T-1", tablet_reason="CEO"))
         self.assertEqual((tablet["kind"], tablet["purpose"], tablet["reason"]), ("tablet", "tablet", "CEO"))
@@ -573,8 +602,11 @@ class Devices(unittest.TestCase):
                  "invitation-fields"),
                 ("erp-tablet-enrollment", dict(person, erp_signup_request="S"), None, "invitation-fields"),
                 ("erp-tablet-enrollment", dict(person, erp_tablet_request="T"), None, "invitation-fields"),
-                ("erp-mobile-enrollment", dict(person, erp_signup_request="S", erp_rekey_request="K"), None,
+                ("erp-mobile-enrollment", dict(person, erp_signup_request="S", rekey="true"), None,
                  "invitation-fields"),
+                ("erp-mobile-enrollment", dict(person, erp_signup_request="S", rekey=False), None,
+                 "invitation-fields"),
+                ("erp-mobile-enrollment", dict(person, erp_rekey_request="K"), None, "invitation-fields"),
                 ("erp-mobile-enrollment", dict(person, erp_signup_request="S"), "erp-tablet-enrollment",
                  "invitation-flow"),
                 ("erp-tablet-enrollment", dict(person, erp_tablet_request="T", tablet_reason="r"),
@@ -604,7 +636,7 @@ class Devices(unittest.TestCase):
         text = " ".join((MODULE / "CONTRACT.md").read_text().split())
         for needle in ("unformat_device", "APP_KEY_SUSPENDED", "APP_KEY_SESSION_REFUSED", "/api/v3/policies/all/",
                        "/test/", '"action": "suspend"', "lift_suspension", "end_second_device_sessions",
-                       "authentik_policies.view_policy", "public_key_spki", "erp_rekey_request",
+                       "authentik_policies.view_policy", "public_key_spki", '"rekey": true',
                        "erp_tablet_request", "tablet_reason", "erp-tablet-enrollment", "odd", "even",
                        "APP_KEYS_OK", "APP_KEYS_REFUSED"):
             self.assertIn(needle, text, needle)

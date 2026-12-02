@@ -179,8 +179,9 @@ test, release key on production), the Apple group, the revocation check (on, fai
 issuers' group, and the flows outside the rule with their reason; P173: the tablet's enrollment flow
 (`erp-tablet-enrollment`), the tablet issuers' group (`Tablet Key Invitation Issuers`, empty by default), and the
 providers that get the device claim (`device_claim_providers`). Changed by the operator through the profile, with
-the owner's word for any security number. Fixed in code (owner, P172): a second device's sign-in lasts at most 4 hours;
-odd counter = the app's own sign-in, even = a computer.
+the owner's word for any security number; `counter_route` (`off` until the app's developer confirms the counter rule:
+until then no sign-in counts as the phone). Fixed in code (owner, P172): a second device's sign-in lasts at most 4
+hours; odd counter = the app's own sign-in, even = a computer.
 
 **Fixed in code:**
 - the fresh-sign-in window, 600 s (`FRESH_WINDOW`);

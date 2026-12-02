@@ -53,7 +53,9 @@ chain = TV["Chain"]()
 RAW = {"signing_digests": [TV["DEBUG_DIGEST"]], "attestation_roots": [chain.root_pem], "revocation": "off",
        "apple_group": PREFIX + "-apple", "invitation_issuer_group": PREFIX + "-issuers",
        "enrollment_flow": PREFIX + "-flow", "user_groups": [PREFIX + "-staff"],
-       "tablet_flow": PREFIX + "-tablet", "tablet_issuer_group": PREFIX + "-tablet-issuers"}
+       "tablet_flow": PREFIX + "-tablet", "tablet_issuer_group": PREFIX + "-tablet-issuers", "counter_route": "parity"}
+OFF = dict(RAW, counter_route="off")
+SIGNIN_OFF = ExpressionPolicy(name=f"{PREFIX}-signin-off", expression=LIB["render_policy"](SOURCE, OFF, "signin"))
 POLICIES = {gate: ExpressionPolicy(name=f"{PREFIX}-{gate}", expression=LIB["render_policy"](SOURCE, RAW, gate))
             for gate in ("signin", "setup", "invitation", "enrolled", "suspended", "session", "command")}
 CLAIM = ScopeMapping(name=f"{PREFIX}-claim", scope_name="openid", expression=LIB["render_policy"](SOURCE, RAW, "claim"))
@@ -99,18 +101,26 @@ def signin(user, devices):
     return run("signin", user, {"pending_user": user, "auth_method_args": {"mfa_devices": devices}})[0]
 
 
-def signin_class(user, device, count):
-    """A sign-in with `device` whose last signed counter was `count`: (passed, the device class it recorded)."""
-    WebAuthnDevice.objects.filter(pk=device.pk).update(sign_count=count)
-    ok, ctx = run("signin", user, {"pending_user": user, "auth_method_args": {"mfa_devices": [device]}})
+def signin_class(user, device, count, stored=None, policy=None):
+    """A sign-in whose assertion signed `count` (the device object the passkey step keeps in the plan), while the
+    database may already hold `stored` (a later sign-in of the same key): (passed, the device class it recorded)."""
+    WebAuthnDevice.objects.filter(pk=device.pk).update(sign_count=count if stored is None else stored)
+    verified = WebAuthnDevice.objects.get(pk=device.pk)
+    verified.sign_count = count
+    if policy is not None:
+        POLICIES["signin-off"] = policy
+    ok, ctx = run("signin-off" if policy is not None else "signin", user,
+                  {"pending_user": user, "auth_method_args": {"mfa_devices": [verified]}})
     return ok, (ctx.get("auth_method_args") or {}).get(LIB["DEVICE_CLAIM"])
 
 
-def make_session(user, device_class):
+def make_session(user, device_class, limited=True, pks=()):
     """A signed-in session as authentik makes it, with the login event that the claim and the slot read."""
     store = SessionStore(last_ip="192.0.2.1", last_user_agent="native-test")
-    store[SESSION_LOGIN_EVENT] = Event.new("login", auth_method_args={LIB["DEVICE_CLAIM"]: device_class}
-                                           if device_class else {})
+    args = {LIB["DEVICE_CLAIM"]: device_class, LIB["DEVICE_PKS"]: list(pks)} if device_class else {}
+    store[SESSION_LOGIN_EVENT] = Event.new("login", auth_method_args=args)
+    if limited:
+        store[LIB["SECOND_DEVICE_MARK"]] = True
     store.save()
     return AuthenticatedSession.objects.create(session=Session.objects.get(session_key=store.session_key), user=user)
 
@@ -238,6 +248,8 @@ try:
         tablet_data = dict(pdata, erp_tablet_request="TAB-NATIVE", tablet_reason="executive, case by case")
         ok, _ = invite("tablet", flow=tablet_flow, fixed_data=tablet_data)
         check("tablet invitation: refused before the person has a phone key", not ok, "no-phone-key")
+        ok, _ = invite("phone", fixed_data=dict(pdata, erp_signup_request="REKEY-0", rekey=True))
+        check("re-key invitation: refused for a person with no earlier enrolled key", not ok, "no-earlier-key")
         ok, phone = enroll(person)
         person.refresh_from_db()
         check("enrolled: a phone key is recorded as kind phone",
@@ -258,11 +270,11 @@ try:
         tablet_issuer.groups.add(Group.objects.create(name=PREFIX + "-tablet-issuers"))
         check("tablet invitation: the tablet issuers' group may",
               invite("tablet", flow=tablet_flow, fixed_data=tablet_data, created_by=tablet_issuer)[0])
-        ok, ctx = invite("phone", fixed_data=dict(pdata, erp_rekey_request="REKEY-NATIVE"))
-        check("re-key invitation: accepted in the phone flow with its own field",
+        ok, ctx = invite("phone", fixed_data=dict(pdata, erp_signup_request="REKEY-NATIVE", rekey=True))
+        check("re-key invitation: accepted in the phone flow with rekey true",
               ok and ctx.get("app_keys_purpose") == "rekey" and ctx.get("app_keys_request") == "REKEY-NATIVE")
-        check("re-key invitation: both purposes at once are refused",
-              not invite("phone", fixed_data=dict(pdata, erp_rekey_request="K", erp_signup_request="S"))[0],
+        check("re-key invitation: rekey must be the value true",
+              not invite("phone", fixed_data=dict(pdata, erp_signup_request="K", rekey="true"))[0],
               "invitation-fields")
 
         ok, tablet = enroll(person, kind="tablet", purpose="tablet")
@@ -275,7 +287,15 @@ try:
         check("enrolled: a second tablet replaces the first (one tablet slot)",
               ok and not WebAuthnDevice.objects.filter(pk=tablet.pk).exists()
               and WebAuthnDevice.objects.filter(pk=phone.pk).exists())
+        old_phone_session = make_session(person, "phone", pks=[phone.pk])
+        old_phone_qr = make_session(person, "qr", pks=[phone.pk])
+        tablet_session = make_session(person, "tablet", pks=[tablet2.pk])
         ok, phone2 = enroll(person, purpose="rekey")
+        left = set(AuthenticatedSession.objects.filter(user=person).values_list("session_id", flat=True))
+        check("enrolled: a re-key signs out every session the old phone key made, and leaves the tablet's",
+              ok and old_phone_session.session_id not in left and old_phone_qr.session_id not in left
+              and tablet_session.session_id in left)
+        tablet_session.delete()
         person.refresh_from_db()
         check("enrolled: a re-key replaces the phone key and keeps the tablet",
               ok and not WebAuthnDevice.objects.filter(pk=phone.pk).exists()
@@ -288,6 +308,15 @@ try:
         check("sign-in: the tablet key on its tablet (odd) is class tablet", signin_class(person, tablet2, 3) == (True, "tablet"))
         ok, _ = signin_class(person, tablet2, 4)
         check("sign-in: the tablet key never signs in a computer by QR", not ok, "tablet-not-for-qr")
+        check("sign-in: the class is this assertion's counter, not a later one the database already holds",
+              signin_class(person, phone2, 10, stored=11) == (True, "qr"))
+        check("sign-in: until the app's counter rule is confirmed (counter_route off) the phone key is qr",
+              signin_class(person, phone2, 13, policy=SIGNIN_OFF) == (True, "qr"))
+        ok, _ = signin_class(person, tablet2, 15, policy=SIGNIN_OFF)
+        check("sign-in: until then a tablet key is refused", not ok, "counter-route-off")
+        ok, _ = invite("phone", fixed_data=dict(pdata, erp_signup_request="AGAIN"))
+        check("invitation: a first enrolment for a person with a phone key is refused (re-key only)", not ok,
+              "already-enrolled")
 
         phone_session = make_session(person, "phone")
         qr_old = make_session(person, "qr")
@@ -319,13 +348,32 @@ try:
                     http=stranger_http)
         check("session: a second-device sign-in that is not this person's session is refused", not ok, "no-session")
 
-        token = type("Grant", (), {"session": phone_session})()
+        token = type("Grant", (), {"session": phone_session, "user_id": person.pk})()
         check("claim: the phone session's tokens carry unformat_device phone",
               CLAIM.evaluate(user=person, request=None, token=token) == {"unformat_device": "phone"})
         token.session = outside
         check("claim: a session outside the rule carries no claim", CLAIM.evaluate(user=person, request=None, token=token) == {})
         token.session = None
         check("claim: a grant without a session carries no claim", CLAIM.evaluate(user=person, request=None, token=token) == {})
+        unlimited = make_session(person, "qr", limited=False)
+        token.session = unlimited
+        check("claim: a second device whose sign-in was never limited carries no claim",
+              CLAIM.evaluate(user=person, request=None, token=token) == {})
+        store2 = SessionStore(session_key=unlimited.session_id)
+        store2.load()
+        store2.set_expiry(timedelta(days=14))
+        store2.save()
+        http2 = RequestFactory().get("/", secure=True, HTTP_HOST=TV["RP_ID"])
+        http2.session, http2.user = store2, person
+        ok, _ = run("session", person, {"pending_user": person}, http=http2)
+        store2 = SessionStore(session_key=unlimited.session_id)
+        check("session: at an app's sign-in an unlimited second device is limited (4 hours, marked)",
+              ok and store2.get(LIB["SECOND_DEVICE_MARK"]) is True
+              and store2.get_expiry_date() <= now() + timedelta(hours=LIB["SECOND_DEVICE_HOURS"], minutes=1)
+              and not AuthenticatedSession.objects.filter(pk=current.pk).exists())
+        check("claim: once limited it carries its class", CLAIM.evaluate(user=person, request=None, token=token)
+              == {"unformat_device": "qr"})
+        current = unlimited
 
         provider = OAuth2Provider.objects.create(
             name=PREFIX + "-provider", client_id=PREFIX, client_type="confidential", include_claims_in_id_token=True,
@@ -369,8 +417,12 @@ try:
         check("suspended: a suspended person's sign-in is refused", not ok, "suspended")
         check("suspended: the key itself still passes the key rule (the suspension gate refuses)",
               signin_class(person, phone2, 7)[0])
-        ok, _ = invite("phone", fixed_data=dict(pdata, erp_rekey_request="REKEY-2"))
+        ok, _ = invite("phone", fixed_data=dict(pdata, erp_signup_request="REKEY-2", rekey=True))
         check("suspended: no invitation for a suspended person", not ok, "user-suspended")
+        ok, messages = command(boss, erp, action="suspend", reason="x")
+        check("command: the ERP cannot suspend an administrator", not ok, "user-protected")
+        ok, messages = command(boss, admin, action="status")
+        check("command: an administrator may ask an administrator's status", ok)
         ok, messages = command(person, erp, action="lift_suspension", reason="HR decided")
         person.refresh_from_db()
         check("command: lift_suspension restores the keys", ok and not LIB["is_suspended"](person.attributes)

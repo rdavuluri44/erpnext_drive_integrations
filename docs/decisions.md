@@ -34,8 +34,8 @@ discussion that led to a decision is not repeated here.
   - **the ERP's calls** go through authentik's policy test API to one unbound policy (`app-keys-command`) that checks
     the caller itself (the invitation issuers' group or an administrator); the issuing account gains one right,
     `authentik_policies.view_policy` (a role `app-keys-command-callers` on the issuers' group);
-  - **re-key:** the phone's enrollment flow with a re-key invitation (`erp_rekey_request`); the new key replaces the
-    old phone key and keeps a tablet key;
+  - **re-key:** the phone's enrollment flow with a re-key invitation (`rekey: true`); the new key replaces the old
+    phone key, signs out its sessions and keeps a tablet key;
   - the enrolled key's record now carries its public key (SPKI and COSE) for the ERP, outside the signed fields, so
     P82's records stay valid; a session's refresh tokens are deleted with it (authentik keeps them otherwise).
 - **Why this way:** authentik never tells a QR sign-in from the app's own (no `authenticatorAttachment` reaches it)
@@ -44,6 +44,16 @@ discussion that led to a decision is not repeated here.
   with a narrow right; the alternative (rights to delete any session and change any person) is broader. The object
   permission on that one policy is refused by authentik 2026.8.7, hence the global read right, which the configuration
   check reports.
+- **After the independent review (same day):** the class is taken from the counter of the assertion itself (a later
+  sign-in of the same key could otherwise relabel a QR sign-in as the phone); the session gate runs again at every
+  app's sign-in, so a browser that skips the request after the sign-in step is still limited, and an unlimited second
+  device or a suspended person gets no claim; a replaced key's sessions are signed out; an administrator is suspended
+  or lifted only by an administrator; the command policy exists only in the full phase; an authorization flow can
+  never be exempt; a first-enrolment invitation for a person who has a phone key is refused (a re-key is needed);
+  until the app's developer confirms the counter rule (setting `counter_route`, default `off`) no sign-in counts as
+  the phone. The ERP side asked for the re-key form `{username, email, erp_signup_request, rekey: true}`; accepted,
+  refused for a person with no earlier key. Left to the owner: refresh tokens that apps on a computer were given
+  outlive its 4 hours when the session ends by itself (CONTRACT.md 8.4).
 - **Hardening of P82 found on the way:** the setup gate deleted a person's unused refused keys when run through the
   policy test API with a context of the caller's own; every flow gate now acts only inside a flow. The rollback now
   writes back the parent rows of authentik's multi-table objects, so a rollback over an earlier apply restores it

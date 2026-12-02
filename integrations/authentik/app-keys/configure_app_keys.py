@@ -159,7 +159,10 @@ def flows_plan():
         setups = [b for b in stages if b.stage_id in setup_pks]
         validates = [b for b in stages if b.stage_id in validate_pks]
         logins = [b for b in stages if b.stage_id in login_pks]
-        if flow.slug in (FLOW, TABLET_FLOW):
+        if flow.designation == "authorization":
+            # Never exempt: every app's sign-in through the service passes the suspension and session gates.
+            plan[flow.slug] = ("authorize", "every app's sign-in: the suspension and session gates first")
+        elif flow.slug in (FLOW, TABLET_FLOW):
             plan[flow.slug] = ("enrollment", "the app's own enrollment flow (" + ("tablet" if flow.slug == TABLET_FLOW
                                                                                    else "phone") + ")")
         elif flow.slug in SETTINGS["exempt_flows"]:
@@ -173,8 +176,6 @@ def flows_plan():
             else:
                 plan[flow.slug] = ("gate", [("setup", b) for b in setups] + [("signin", b) for b in validates]
                                    + [("session", b) for b in logins])
-        elif flow.designation == "authorization":
-            plan[flow.slug] = ("authorize", "every app's sign-in: the suspension gate first")
         else:
             plan[flow.slug] = ("none", "")
     return plan
@@ -190,12 +191,13 @@ def gated_stage_pks(plan):
 
 
 def first_order(flow):
-    """A free order before every other step of an authorization flow, for its suspension gate."""
-    others = FlowStageBinding.objects.filter(target=flow).exclude(stage__name=f"{NS}-deny-suspended")
+    """A free order before every other step of an authorization flow, for its suspension gate, with the next order
+    free too, for the session gate."""
+    others = FlowStageBinding.objects.filter(target=flow).exclude(stage__name__startswith=f"{NS}-deny-")
     first = others.order_by("order").first()
-    top = first.order if first is not None else 1
-    for order in range(top - 1, top - 10, -1):
-        if not FlowStageBinding.objects.filter(target=flow, order=order).exists():
+    top = first.order if first is not None else 2
+    for order in range(top - 2, top - 12, -1):
+        if not FlowStageBinding.objects.filter(target=flow, order__in=(order, order + 1)).exists():
             return order
     fail(f"no free order before the first step of {flow.slug}")
 
@@ -204,6 +206,12 @@ def existing_first_gate(flow):
     deny = DenyStage.objects.filter(name=f"{NS}-deny-suspended").first()
     first = FlowStageBinding.objects.filter(target=flow).order_by("order").first()
     return first if deny is not None and first is not None and first.stage_id == deny.pk else None
+
+
+def authorize_gates_ok(flow):
+    """The suspension gate first and the session gate right after it, in an authorization flow."""
+    first = existing_first_gate(flow)
+    return first is not None and existing_gate(first, "session") is not None
 
 
 def gate_order(binding):
@@ -237,11 +245,11 @@ def report():
             for kind, binding in detail:
                 gate = existing_gate(binding, kind)
                 out("flow", slug, kind, "after", binding.stage.name, "| gated" if gate else "| NOT GATED")
-                if kind == "signin":
+                if kind == "signin" or (kind == "setup" and slug in SETTINGS["setup_login_flows"]):
                     after = existing_gate(gate, "suspended") if gate else None
-                    out("flow", slug, "suspended after", f"{NS}-deny-signin", "| gated" if after else "| NOT GATED")
+                    out("flow", slug, "suspended after", f"{NS}-deny-{kind}", "| gated" if after else "| NOT GATED")
         elif state == "authorize":
-            out("flow", slug, "authorize | suspension gate", "first" if existing_first_gate(
+            out("flow", slug, "authorize | suspension and session gates", "first" if authorize_gates_ok(
                 Flow.objects.get(slug=slug)) else "MISSING")
         elif state != "none":
             out("flow", slug, state, "|", detail)
@@ -306,8 +314,8 @@ def report_devices():
             continue
         has = provider.property_mappings.filter(name=f"{NS}-device-claim").exists()
         out("device claim on", repr(name), "present" if has else "absent", "| other mappings writing it:",
-            claim_conflicts(provider) or "none", "| back-channel logout",
-            bool(provider.logout_uri) and provider.logout_method == "backchannel")
+            claim_conflicts(provider) or "none", "| in the ID token", provider.include_claims_in_id_token,
+            "| back-channel logout", bool(provider.logout_uri) and provider.logout_method == "backchannel")
     command = ExpressionPolicy.objects.filter(name=f"{NS}-command").first()
     out("command policy", command.pk if command else "missing", "| bound anywhere:",
         PolicyBinding.objects.filter(policy__name=f"{NS}-command").exists())
@@ -316,8 +324,13 @@ def report_devices():
         sorted(role.groups.values_list("name", flat=True)) if role else [])
     # A caller of the policy test API can run any expression policy with a context of its own; ours act only inside a
     # flow (or, the command policy, only for an allowed caller). These are the others, for a reviewer to read.
-    out("other expression policies a caller could test:",
-        sorted(ExpressionPolicy.objects.exclude(name__startswith=NS + "-").values_list("name", flat=True)) or "none")
+    from authentik.policies.models import Policy
+    out("other policies a caller could test:",
+        sorted(f"{type(p).__name__}:{p.name}" for p in Policy.objects.select_subclasses().exclude(
+            name__startswith=NS + "-")) or "none")
+    issuers = Group.objects.filter(name=SETTINGS["invitation_issuer_group"]).first()
+    out("invitation issuers who are not service accounts (they hold the same rights):",
+        sorted(issuers.users.exclude(type="service_account").values_list("username", flat=True)) if issuers else [])
 
 
 def dump():
@@ -567,21 +580,26 @@ def apply():
                 if state == "authorize":
                     flow = Flow.objects.get(slug=slug)
                     gate = existing_first_gate(flow)
-                    bind_gate(flow, gate.order if gate else first_order(flow), "suspended")
+                    gate = bind_gate(flow, gate.order if gate else first_order(flow), "suspended")
+                    after = existing_gate(gate, "session")
+                    bind_gate(flow, after.order if after else gate_order(gate), "session")
                     continue
                 if state != "gate":
                     continue
                 for kind, binding in detail:
                     gate = existing_gate(binding, kind)
                     gate = bind_gate(binding.target, gate.order if gate else gate_order(binding), kind)
-                    if kind == "signin":
-                        # The suspension gate right after the sign-in gate, so a suspended person is told so.
+                    if kind == "signin" or (kind == "setup" and slug in SETTINGS["setup_login_flows"]):
+                        # The suspension gate right after the sign-in gate (and after the setup gate of a flow that
+                        # signs in after a new key), so a suspended person is told so before the sign-in step.
                         after = existing_gate(gate, "suspended")
                         bind_gate(gate.target, after.order if after else gate_order(gate), "suspended")
             device_claim()
+            # Only where the gates enforce it: in the enrollment phase people still sign in the old way, so a
+            # suspension would answer OK and stop nothing.
+            command_policy()
         enrollment_flow(app_only)
         enrollment_flow(app_only, TABLET_FLOW, "ERP Mobile tablet enrollment", "Set up your tablet's ERP Mobile key")
-        command_policy()
     print("BEFORE" + json.dumps(before))
     report()
 
@@ -605,6 +623,8 @@ def rollback():
                 provider.property_mappings.add(claim)
         role = Role.objects.filter(name=CALLER_ROLE).first()
         if role is not None:
+            # A role's permissions live in their own table, which the serialized role does not carry.
+            role.assign_perms(CALLER_PERMS)
             role.groups.set(Group.objects.filter(pk__in=before.get("caller_groups", [])))
         for name, state in before["setup"].items():
             stage = AuthenticatorWebAuthnStage.objects.filter(name=name).first()
