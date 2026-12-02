@@ -60,6 +60,10 @@ pngx-app-frame main.col-sidebar-expanded{flex:0 0 calc(100% - 204px)!important;m
 #sidebarMenu h6.uf-group:focus-visible{outline:2px solid #4485da;outline-offset:-2px}
 #sidebarMenu h6.uf-group::after{content:"";width:7px;height:7px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s;margin-right:4px;opacity:.7}
 #sidebarMenu h6.uf-group[aria-expanded=true]::after{transform:rotate(45deg)}
+/* Owner, 2 December 2026: "remove those up/down arrows on menu headers in full browser mode." Paperless draws a
+   native caret/sort glyph on the heading; it is redundant with our own expand chevron (the ::after above). Hide any
+   icon element inside our group headers; our chevron is a CSS pseudo-element and the label is a text node, so both stay. */
+#sidebarMenu h6.uf-group i,#sidebarMenu h6.uf-group svg,#sidebarMenu h6.uf-group [class^="bi-"],#sidebarMenu h6.uf-group [class*=" bi-"],#sidebarMenu h6.uf-group i-bs,#sidebarMenu h6.uf-group .material-icons{display:none!important}
 #sidebarMenu ul.uf-group-items>li{padding-left:.6rem}
 #sidebarMenu ul.uf-group-items.uf-closed>li:not(.uf-keep){display:none!important}
 #sidebarMenu ul.uf-group-items>li.uf-keep{padding-left:0}
@@ -93,7 +97,7 @@ const arrange=()=>{const side=document.getElementById('sidebarMenu');if(!side)re
 /* a pane folded earlier is opened once; its fold button is hidden */
 const fold=side.querySelector('.sidebar-slim-toggler');if(fold&&side.classList.contains('slim')&&!fold.dataset.ufOpened){fold.dataset.ufOpened='1';fold.click();}
 for(const heading of side.querySelectorAll('h6.sidebar-heading')){const list=heading.nextElementSibling;if(!list||list.tagName!=='UL')continue;const name=heading.textContent.trim().toLowerCase();
-if(!heading.classList.contains('uf-group')){heading.classList.add('uf-group');heading.setAttribute('role','button');heading.tabIndex=0;const toggle=()=>{open[name]=!open[name];try{localStorage.setItem(KEY,JSON.stringify(open));}catch(_){}arrange();};heading.addEventListener('click',toggle);heading.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle();}});}
+if(!heading.classList.contains('uf-group')){heading.classList.add('uf-group');heading.setAttribute('role','button');heading.tabIndex=0;const toggle=()=>{const opening=!open[name];if(opening){/* accordion (owner, 2 December 2026): one group open at a time */for(const k in open)open[k]=false;const r=side.querySelector('.attributes-row'),sub=r&&r.parentElement&&r.parentElement.querySelector('.attributes-submenu');if(sub&&sub.classList.contains('show'))r.querySelector('.attributes-expand-btn')?.click();}open[name]=opening;try{localStorage.setItem(KEY,JSON.stringify(open));}catch(_){}arrange();};heading.addEventListener('click',toggle);heading.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle();}});}
 list.classList.add('uf-group-items');
 /* "Attributes" keeps its own row and its own drop-down whatever "Manage" does */
 for(const li of list.children){li.classList.toggle('uf-keep',!!li.querySelector('.attributes-row'));li.classList.toggle('uf-version',/paperless-ngx v/i.test(li.textContent)&&!li.querySelector('.attributes-row'));}
@@ -102,7 +106,7 @@ const current=!!list.querySelector('li:not(.uf-keep) a.active');const shown=open
 list.classList.toggle('uf-closed',!shown);heading.setAttribute('aria-expanded',String(shown));}
 /* Attributes: the whole row opens and closes its list, like the two headings; the arrow shows which. */
 const row=side.querySelector('.attributes-row');if(row){const head=side.querySelector('h6.uf-group');if(head)side.style.setProperty('--uf-dms-head',getComputedStyle(head).color);const sub=row.parentElement?.querySelector('.attributes-submenu'),isOpen=!!sub&&sub.classList.contains('show');row.classList.toggle('uf-open',isOpen);row.setAttribute('aria-expanded',String(isOpen));
-if(!row.dataset.ufToggle){row.dataset.ufToggle='1';row.setAttribute('role','button');row.tabIndex=0;const flip=e=>{if(e.target.closest&&e.target.closest('.attributes-expand-btn'))return;e.preventDefault();e.stopPropagation();row.querySelector('.attributes-expand-btn')?.click();setTimeout(arrange,250);};row.addEventListener('click',flip,true);row.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' ')flip(e);});}}
+if(!row.dataset.ufToggle){row.dataset.ufToggle='1';row.setAttribute('role','button');row.tabIndex=0;const flip=e=>{if(e.target.closest&&e.target.closest('.attributes-expand-btn'))return;e.preventDefault();e.stopPropagation();const sub=row.parentElement&&row.parentElement.querySelector('.attributes-submenu'),willOpen=!(sub&&sub.classList.contains('show'));if(willOpen){/* accordion: opening Attributes closes Manage/Administration */for(const k in open)open[k]=false;try{localStorage.setItem(KEY,JSON.stringify(open));}catch(_){}}row.querySelector('.attributes-expand-btn')?.click();setTimeout(arrange,250);};row.addEventListener('click',flip,true);row.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' ')flip(e);});}}
 };
 let queued=false;new MutationObserver(()=>{if(!queued){queued=true;requestAnimationFrame(()=>{queued=false;arrange();});}}).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['class']});arrange();
 })();
