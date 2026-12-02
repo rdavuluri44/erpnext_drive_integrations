@@ -96,6 +96,19 @@ class Bot:
         self.call('PUT', self._room(space_id, '/state/m.space.child/' + urllib.parse.quote(room_id, safe='')),
                   {'via': [self.server]})
 
+    def allow_calls(self, room_id, event_type, level=0):
+        """Let members take part in calls in a room made before calls existed (P140): the one entry type a call
+        needs, at the members' level, in the room's rules. Nothing else in the rules changes. Returns whether it
+        had to be changed."""
+        path = self._room(room_id, '/state/m.room.power_levels/')
+        levels = self.call('GET', path)
+        events = dict(levels.get('events') or {})
+        if events.get(event_type) == level:
+            return False
+        events[event_type] = level
+        self.call('PUT', path, dict(levels, events=events))
+        return True
+
     def _room(self, room_id, rest):
         return '/_matrix/client/v3/rooms/%s%s' % (urllib.parse.quote(room_id), rest)
 

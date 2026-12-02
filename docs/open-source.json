@@ -1043,6 +1043,43 @@
       ]
     },
     {
+      "name": "LiveKit server",
+      "repo": "https://github.com/livekit/livekit",
+      "licence": "Apache-2.0",
+      "used_in": [
+        "chat"
+      ],
+      "status": "adopted",
+      "watch": [
+        "livekit/livekit-server"
+      ],
+      "note": "the call server for chat calls (P140)"
+    },
+    {
+      "name": "lk-jwt-service",
+      "repo": "https://github.com/element-hq/lk-jwt-service",
+      "licence": "AGPL-3.0",
+      "used_in": [
+        "chat"
+      ],
+      "status": "adopted",
+      "watch": [
+        "ghcr.io/element-hq/lk-jwt-service"
+      ],
+      "note": "gives people of our chat server a ticket into a call (P140); Element also offers it under a commercial licence"
+    },
+    {
+      "name": "Element Call",
+      "repo": "https://github.com/element-hq/element-call",
+      "licence": "AGPL-3.0",
+      "used_in": [
+        "chat"
+      ],
+      "status": "adopted",
+      "note": "the call screen, as Element Web 1.12.36 ships it (0.28.2); not pinned on its own",
+      "not_watched": "shipped inside Element Web (0.28.2 in 1.12.36), so it changes only with the pinned Element Web image, whose watch covers it"
+    },
+    {
       "name": "Vikunja",
       "repo": "https://github.com/go-vikunja/vikunja",
       "licence": "AGPL-3.0",

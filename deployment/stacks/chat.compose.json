@@ -30,7 +30,14 @@
         "ALERTS_APP_ID": "${CI_CHAT_CONFIGURE_ALERTS_APP_ID:?Set CI_CHAT_CONFIGURE_ALERTS_APP_ID}",
         "FEDERATION": "${CI_CHAT_CONFIGURE_FEDERATION:?Set CI_CHAT_CONFIGURE_FEDERATION}",
         "CHAT_WEB_URL": "${CI_CHAT_CONFIGURE_CHAT_WEB_URL:?Set CI_CHAT_CONFIGURE_CHAT_WEB_URL}",
-        "APP_REDIRECT": "${CI_CHAT_CONFIGURE_APP_REDIRECT:?Set CI_CHAT_CONFIGURE_APP_REDIRECT}"
+        "APP_REDIRECT": "${CI_CHAT_CONFIGURE_APP_REDIRECT:?Set CI_CHAT_CONFIGURE_APP_REDIRECT}",
+        "CALLS": "${CI_CHAT_CONFIGURE_CALLS:?Set CI_CHAT_CONFIGURE_CALLS}",
+        "CALL_URL": "${CI_CHAT_CONFIGURE_CALL_URL:?Set CI_CHAT_CONFIGURE_CALL_URL}",
+        "CALL_TURN_HOST": "${CI_CHAT_CONFIGURE_CALL_TURN_HOST:?Set CI_CHAT_CONFIGURE_CALL_TURN_HOST}",
+        "CALL_KEY": "${CI_CHAT_CONFIGURE_CALL_KEY:?Set CI_CHAT_CONFIGURE_CALL_KEY}",
+        "CALL_SECRET": "${CI_CHAT_CONFIGURE_CALL_SECRET:?Set CI_CHAT_CONFIGURE_CALL_SECRET}",
+        "CALL_INTERFACES": "${CI_CHAT_CONFIGURE_CALL_INTERFACES:?Set CI_CHAT_CONFIGURE_CALL_INTERFACES}",
+        "CALL_SIGNAL_ADDRESS": "${CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS:?Set CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS}"
       },
       "volumes": [
         "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/chat_configure_0:/configure.py:ro",
@@ -38,7 +45,8 @@
         "mas-config:/mas-config",
         "synapse-data:/data",
         "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/chat_configure_1:/alerts-key:ro",
-        "alerts-config:/alerts-config"
+        "alerts-config:/alerts-config",
+        "call-config:/call-config"
       ],
       "mem_limit": "256m",
       "ports": [],
@@ -202,6 +210,67 @@
         }
       }
     },
+    "call": {
+      "image": "livekit/livekit-server@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20",
+      "restart": "unless-stopped",
+      "profiles": [
+        "calls"
+      ],
+      "network_mode": "host",
+      "command": [
+        "--config",
+        "/config/livekit.yaml"
+      ],
+      "depends_on": {
+        "configure": {
+          "condition": "service_completed_successfully"
+        }
+      },
+      "volumes": [
+        "call-config:/config:ro"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD-SHELL",
+          "wget -q -O /dev/null http://${CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS:?Set CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS}:7880/ || exit 1"
+        ],
+        "interval": "15s",
+        "timeout": "5s",
+        "retries": 5,
+        "start_period": "15s"
+      },
+      "mem_limit": "768m",
+      "stop_grace_period": "30s"
+    },
+    "call-auth": {
+      "image": "ghcr.io/element-hq/lk-jwt-service@sha256:b821befeb148929825f1a9059253d9faa0764991f45c07a91db5ad21a81c2dde",
+      "restart": "unless-stopped",
+      "profiles": [
+        "calls"
+      ],
+      "environment": {
+        "LIVEKIT_URL": "${CI_CHAT_CALL_AUTH_LIVEKIT_URL:?Set CI_CHAT_CALL_AUTH_LIVEKIT_URL}",
+        "LIVEKIT_KEY": "${CI_CHAT_CONFIGURE_CALL_KEY:?Set CI_CHAT_CONFIGURE_CALL_KEY}",
+        "LIVEKIT_SECRET": "${CI_CHAT_CONFIGURE_CALL_SECRET:?Set CI_CHAT_CONFIGURE_CALL_SECRET}",
+        "LIVEKIT_FULL_ACCESS_HOMESERVERS": "${CI_CHAT_CONFIGURE_CHAT_SERVER_NAME:?Set CI_CHAT_CONFIGURE_CHAT_SERVER_NAME}",
+        "LIVEKIT_JWT_BIND": ":8080",
+        "LIVEKIT_SANITY_CHECK_INTERVAL_SECONDS": "30"
+      },
+      "depends_on": {
+        "call": {
+          "condition": "service_started"
+        }
+      },
+      "mem_limit": "128m",
+      "ports": [],
+      "networks": {
+        "workspace": {
+          "aliases": [
+            "chat-call-auth"
+          ]
+        }
+      }
+    },
     "alerts": {
       "image": "matrixdotorg/sygnal@sha256:141f5e72fdf99a28e29ca87f3a46c19ed1cf21d5074aa3ef9df7c067e0c1c46a",
       "restart": "unless-stopped",
@@ -266,6 +335,7 @@
     "synapse-data": {},
     "synapse-db": {},
     "mas-db": {},
-    "alerts-config": {}
+    "alerts-config": {},
+    "call-config": {}
   }
 }

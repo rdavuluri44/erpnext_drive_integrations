@@ -69,6 +69,9 @@
 | [Sygnal](https://github.com/element-hq/sygnal) | AGPL-3.0 | chat | daily watch: `matrixdotorg/sygnal` |  |
 | [Firebase Cloud Messaging (Google service)](https://firebase.google.com/docs/cloud-messaging) | Google APIs Terms of Service (a service, not open source) | mobile-push, chat | an outside service with no version we pin; the server only calls its HTTP v1 interface with the project's service-account key | carries phone alerts to the app (approvals through mobile-push, chat through the chat stack's gateway); no Google code is included in this repository |
 | [Element Web](https://github.com/element-hq/element-web) | AGPL-3.0 | chat | daily watch: `ghcr.io/element-hq/element-web` |  |
+| [LiveKit server](https://github.com/livekit/livekit) | Apache-2.0 | chat | daily watch: `livekit/livekit-server` | the call server for chat calls (P140) |
+| [lk-jwt-service](https://github.com/element-hq/lk-jwt-service) | AGPL-3.0 | chat | daily watch: `ghcr.io/element-hq/lk-jwt-service` | gives people of our chat server a ticket into a call (P140); Element also offers it under a commercial licence |
+| [Element Call](https://github.com/element-hq/element-call) | AGPL-3.0 | chat | shipped inside Element Web (0.28.2 in 1.12.36), so it changes only with the pinned Element Web image, whose watch covers it | the call screen, as Element Web 1.12.36 ships it (0.28.2); not pinned on its own |
 
 ## Being evaluated or chosen, not in the code yet
 

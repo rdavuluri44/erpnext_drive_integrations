@@ -133,6 +133,7 @@ private companion.
 | H4 | Retire a host (keys, tailnet device, old sign-in providers) | operator, owner | retirement | used once | [retire a host](retire-a-host.md) | yes |
 | H5 | VPN devices and branch routers | admin, owner | P29, P48 | designed | — | yes |
 | H6 | Clean up throwaway servers and temporary login files after tests | operator | after a test | in use | [cleaning up after a test](cleanup-after-tests.md) | yes |
+| H7 | Calls in chat: switch to the tailnet when quality matters; tailnet access for a device (P140) | employee, admin | a call that matters; joiner, new device, leaver | designed | [calls in chat](chat-calls.md) | yes |
 
 ### I. Records and publication
 

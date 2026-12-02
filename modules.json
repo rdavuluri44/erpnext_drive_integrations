@@ -511,6 +511,16 @@
           "name": "Element Web",
           "license": "AGPL-3.0",
           "url": "https://github.com/element-hq/element-web"
+        },
+        {
+          "name": "LiveKit server",
+          "license": "Apache-2.0",
+          "url": "https://github.com/livekit/livekit"
+        },
+        {
+          "name": "lk-jwt-service",
+          "license": "AGPL-3.0",
+          "url": "https://github.com/element-hq/lk-jwt-service"
         }
       ]
     },

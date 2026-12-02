@@ -710,5 +710,37 @@
   "CI_CHAT_CONFIGURE_APP_REDIRECT": {
     "kind": "setting",
     "default": "in.unformat.erp:/chat"
+  },
+  "CI_CHAT_CONFIGURE_CALLS": {
+    "kind": "setting",
+    "default": "off"
+  },
+  "CI_CHAT_CONFIGURE_CALL_URL": {
+    "kind": "setting",
+    "default": "https://chat-call.example.com/"
+  },
+  "CI_CHAT_CONFIGURE_CALL_TURN_HOST": {
+    "kind": "setting",
+    "default": "chat-turn.example.com"
+  },
+  "CI_CHAT_CONFIGURE_CALL_KEY": {
+    "kind": "secret",
+    "generate": true
+  },
+  "CI_CHAT_CONFIGURE_CALL_SECRET": {
+    "kind": "secret",
+    "generate": true
+  },
+  "CI_CHAT_CONFIGURE_CALL_INTERFACES": {
+    "kind": "setting",
+    "default": "eth0,tailscale0"
+  },
+  "CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS": {
+    "kind": "setting",
+    "default": "172.17.0.1"
+  },
+  "CI_CHAT_CALL_AUTH_LIVEKIT_URL": {
+    "kind": "setting",
+    "default": "wss://chat-call.example.com/livekit/sfu"
   }
 }

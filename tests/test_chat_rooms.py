@@ -121,6 +121,17 @@ class Client(unittest.TestCase):
         self.assertEqual((refused.exception.status, refused.exception.code), (403, 'M_FORBIDDEN'))
         self.assertNotIn('placeholder-token', str(refused.exception))
 
+    def test_an_older_room_gets_the_call_entry_and_keeps_every_other_rule(self):
+        levels = {'users': {'@erp:' + SERVER: 100}, 'state_default': 100, 'events': {'m.room.name': 100}}
+        bot = self.bot((200, levels), (200, {}), (200, dict(levels, events={'m.room.name': 100, rules.CALL_MEMBER: 0})))
+        self.assertTrue(bot.allow_calls('!r:' + SERVER, rules.CALL_MEMBER))
+        method, url, _, body = self.wire.sent[1]
+        self.assertEqual(method, 'PUT')
+        self.assertTrue(url.endswith('/state/m.room.power_levels/'))
+        self.assertEqual(body, dict(levels, events={'m.room.name': 100, rules.CALL_MEMBER: 0}))
+        self.assertFalse(bot.allow_calls('!r:' + SERVER, rules.CALL_MEMBER), 'already there: nothing is sent')
+        self.assertEqual(len(self.wire.sent), 3)
+
     def test_create_members_and_post(self):
         bot = self.bot((200, {'room_id': '!new:' + SERVER}),
                        (200, {'chunk': [{'state_key': '@a.b:' + SERVER, 'content': {'membership': 'join'}},
@@ -303,6 +314,14 @@ class MemoryChat:
     def rename(self, room_id, name):
         self.rooms[room_id[1:]]['name'] = name
 
+    def allow_calls(self, room_id, event_type, level=0):
+        levels = self.rooms[room_id[1:]].setdefault('levels', {})
+        events = dict(levels.get('events') or {})
+        if events.get(event_type) == level:
+            return False
+        levels['events'] = dict(events, **{event_type: level})
+        return True
+
     def create_space(self, alias, name, topic, levels):
         self.rooms[alias] = {'name': name, 'topic': topic, 'levels': dict(levels), 'members': {self.user_id},
                              'space': True, 'children': set()}
@@ -344,7 +363,20 @@ class Applying(unittest.TestCase):
         self.assertEqual((first['created'], first['failed']), (len(wanted), 0))
         self.assertEqual(self.people('site-north-yard-phase-2'), ['asha.k', 'lata.p', 'meena.s', 'ravi.m'])
         self.assertEqual(sync.apply(self.chat, wanted), {'created': 0, 'invited': 0, 'removed': 0, 'renamed': 0,
-                                                         'failed': 0, 'not_signed_in_yet': 0})
+                                                         'calls_allowed': 0, 'failed': 0, 'not_signed_in_yet': 0})
+        self.assertEqual(self.chat.rooms['site-north-yard-phase-2']['levels']['events'],
+                         {rules.CALL_MEMBER: 0}, 'members may take part in calls (P140)')
+
+    def test_a_room_made_before_calls_existed_lets_its_members_take_part_in_calls(self):
+        wanted = rules.wanted_rooms([SITE], NAMES)
+        sync.apply(self.chat, wanted)
+        old = self.chat.rooms['site-north-yard-phase-2']['levels']
+        old.pop('events')
+        result = sync.apply(self.chat, wanted)
+        self.assertEqual(result['calls_allowed'], 1, 'only the room that lacked it')
+        self.assertEqual(old['events'], {rules.CALL_MEMBER: 0})
+        self.assertEqual((old['state_default'], old['invite']), (100, 100), 'nothing else in the rules changes')
+        self.assertNotIn(rules.CALL_MEMBER, rules.READ_ONLY_LEVELS['events'], 'no calls in a read-only room')
 
     def test_someone_who_never_signed_in_to_chat_waits_and_is_added_after_their_first_sign_in(self):
         self.chat.no_account = {'ravi.m'}
@@ -403,14 +435,14 @@ class Applying(unittest.TestCase):
         spaces = rules.wanted_spaces(LAYOUT)
         first = sync.apply_spaces(self.chat, spaces)
         self.assertEqual(first, {'spaces_created': 2, 'rooms_created': 4, 'linked': 4, 'renamed': 0, 'invited': 0,
-                                 'removed': 0, 'failed': 0, 'not_signed_in_yet': 0})
+                                 'removed': 0, 'calls_allowed': 0, 'failed': 0, 'not_signed_in_yet': 0})
         self.assertEqual(self.chat.children('!space-head-office'),
                          {'!room-head-office-accounts', '!room-head-office-hr-payroll'})
         self.assertEqual(self.chat.rooms['room-north-yard-plan']['parent'], '!space-north-yard')
         self.assertEqual(self.people('room-north-yard-plan'), [], 'nobody is put in by this step')
         self.assertEqual(sync.apply_spaces(self.chat, spaces),
                          {'spaces_created': 0, 'rooms_created': 0, 'linked': 0, 'renamed': 0, 'invited': 0,
-                          'removed': 0, 'failed': 0, 'not_signed_in_yet': 0})
+                          'removed': 0, 'calls_allowed': 0, 'failed': 0, 'not_signed_in_yet': 0})
         self.chat.rooms['room-north-yard-plan']['name'] = 'old'
         self.chat.rooms['space-north-yard']['children'].clear()
         again = sync.apply_spaces(self.chat, spaces)

@@ -36,6 +36,8 @@ Services of the stack:
 | `mas` | the sign-in service for chat | `chat-mas:8080` on the workspace network |
 | `web` | the chat screen for browsers (Element Web): static pages and one configuration file | `chat-web:8080` on the workspace network |
 | `alerts` | optional: the alert gateway (Sygnal), which passes chat alerts to Google for the phone app | `alerts-gateway:5000` inside the stack only |
+| `call` | optional (calls, P140): the call server (LiveKit), on the host's own network | signalling `7880` on the host, behind the proxy; media UDP `7882` and TCP `7881` on the office network and the tailnet; relay `5349` (plain, behind the proxy's TLS) |
+| `call-auth` | optional (calls): Element's token service (lk-jwt-service), which lets people of this server into a call | `chat-call-auth:8080` on the workspace network |
 | `database-synapse`, `database-mas` | one PostgreSQL each (Synapse needs the `C` locale) | inside the stack only |
 
 ## Requirements
@@ -44,7 +46,7 @@ Modules: `authentik-identity`.
 
 Two host names (`chat` and `chat-auth` in the profile's `hosts`), and an OAuth2/OpenID provider in the sign-in service for MAS: confidential client, redirect address `https://<chat-auth host>/upstream/callback/<UPSTREAM_ID>`, scopes `openid profile email chat`. The `chat` scope is a scope mapping that returns the person's `chat_name` attribute (`deployment/scope-mappings.example.json`).
 
-**The chat screen for browsers (optional name).** Give the profile a third host, `chat-web`, and the proxy serves Element Web there. It must be a name of its own, never the chat server's: files people upload are served from the server's name and must not share an origin with the screen. Its configuration (`element-config.json`) names only our chat server: no other server can be picked, no guests, no identity server, no integration manager, no calls, no link previews, no location sharing, nothing sent to its makers. It signs in through the sign-in service for chat as one of the two clients the authentication service knows (CHAT-9) and goes there at once. It may not be shown inside another page. For the Desk menu, set the site setting `cloud_chat_web_url` to `https://<chat-web host>/`: a "Chat" entry then opens it in its own tab. Signing out of the Desk does not sign out of the chat screen; it has its own sign-out.
+**The chat screen for browsers (optional name).** Give the profile a third host, `chat-web`, and the proxy serves Element Web there. It must be a name of its own, never the chat server's: files people upload are served from the server's name and must not share an origin with the screen. Its configuration (`element-config.json`) names only our chat server: no other server can be picked, no guests, no identity server, no integration manager, calls only through our own call server (below), no link previews, no location sharing, nothing sent to its makers. It signs in through the sign-in service for chat as one of the two clients the authentication service knows (CHAT-9) and goes there at once. It may not be shown inside another page. For the Desk menu, set the site setting `cloud_chat_web_url` to `https://<chat-web host>/`: a "Chat" entry then opens it in its own tab. Signing out of the Desk does not sign out of the chat screen; it has its own sign-out.
 
 ## Reuse
 
@@ -75,6 +77,36 @@ After the `configure` service has rewritten the files, restart `synapse` and `ma
 
 **Phone alerts (optional).** Put Google's service-account key for the app's Firebase project into the stack's key folder as `fcm-key.json` (`<runtime>/mounts/chat_configure_1/`, readable by root only), deploy, and start the stack with the `alerts` profile (`COMPOSE_PROFILES=alerts`). The `configure` service then writes the gateway's configuration for the app `CI_CHAT_CONFIGURE_ALERTS_APP_ID` and copies the key next to it; without a key it writes nothing and removes what was there. The app registers `http://alerts-gateway:5000/_matrix/push/v1/notify` as its push address with the format `event_id_only`, so an alert carries no name and no text. Synapse may call only this stack's own network (`CI_CHAT_CONFIGURE_NETWORK_SUBNET`, default `172.30.250.0/24`; change it where that range is taken). The stack gives the gateway its own health check, because the one built into the image calls a program the image does not contain. The gateway has no port on the host and no public route. It is the only service on the stack's `outbound` network, its way to Google; it is not on the workspace network, so a site that blocks outbound connections from that network (a test site) keeps doing so.
 
+**Calls (P140; owner, 1 December 2026; register CHAT-11).** Voice and video calls with screen sharing, in
+one-to-one chats and in rooms, through Element Call (inside Element Web) and our own call server. Off unless
+the administrator turns it on:
+
+1. Give the profile two more hosts, `chat-call` (the call server and its token service) and `chat-turn` (the
+   call relay for people elsewhere, TURN over TLS on port 443).
+2. In the profile's `settings`: `CI_CHAT_CONFIGURE_CALLS` = `on`; `CI_CHAT_CONFIGURE_CALL_INTERFACES` = the host's
+   network interfaces people may reach the call server on, comma-separated (default `eth0,tailscale0`; the test
+   VM's is `ens3,tailscale0`); `CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS` = the host's address on Docker's default
+   bridge (`docker0`), where the proxy reaches the call server's signalling as `host.docker.internal` (default
+   `172.17.0.1`; the test VM's is `10.0.0.1`). The signalling port `7880` listens only there, so it can't be
+   reached from the office network or the tailnet without the proxy. The call server's key and secret are made
+   by the renderer.
+3. Render, deploy and start the stack with the `calls` profile (`COMPOSE_PROFILES=calls`, with `alerts` where
+   alerts are on), then restart `synapse` so it reads its file.
+
+How people reach it: on the office network or the tailnet, media goes straight to the call server (UDP `7882`,
+or TCP `7881`), the best quality. From anywhere else, through the relay name on port 443 (TCP), which works
+behind any firewall but adds delay and is choppier on a weak line. The call server must be reachable on those
+two ports from the office network and the tailnet; nothing else of it is published except through the proxy. A
+test site behind the relay host gets the relay name there (`tools/prepare_test_relay.py`): the relay host ends its
+TLS and passes the stream over the tailnet to port `5349`. People switch to the tailnet when quality matters
+(SOP [calls in chat](../../docs/sop/chat-calls.md)).
+
+What changes with calls on: Synapse names the call server to apps, keeps a "has left" message waiting for an
+app that vanishes, serves its OpenID check and `/.well-known/matrix/server` (the token service finds it there;
+other servers stay refused). Element's widgets are on (Element shows call buttons in rooms of more than two
+people only then); there is still no integration manager. Only people of this server may start a call. The
+company's rooms let members take part in calls; the bot adds that to older rooms at its next sync.
+
 Backups: both databases (`pg_dumpall` in each database container) and the volumes `synapse-data` (media and Synapse's signing key) and `mas-config` (MAS's signing key).
 
 **Our module inside the chat screen** (owner, 29 November 2026; register CHAT-8): `web-module/` is mounted into
@@ -104,7 +136,9 @@ Run all suites offline with `python tools/run_unit_tests.py` in the matching ERP
 ## Licenses
 
 - Synapse — AGPL-3.0 — https://github.com/element-hq/synapse
-- Element Web — AGPL-3.0 — https://github.com/element-hq/element-web
+- Element Web — AGPL-3.0 — https://github.com/element-hq/element-web (with Element Call inside, AGPL-3.0)
+- LiveKit server — Apache-2.0 — https://github.com/livekit/livekit
+- lk-jwt-service — AGPL-3.0 — https://github.com/element-hq/lk-jwt-service
 - Matrix Authentication Service — AGPL-3.0 — https://github.com/element-hq/matrix-authentication-service
   (its page templates are copied into `mas-templates/` with their headers; one page changed, see CHAT-10)
 

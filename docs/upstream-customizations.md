@@ -825,8 +825,8 @@ configuration we write (`integrations/chat/configure.py`).
 ### CHAT-7 The chat screen for browsers: Element Web with our configuration
 
 - **What and why:** the unchanged Element Web image with one configuration file that names only our chat
-  server and switches off everything that calls an outside service (integration manager, calls, identity
-  server, link previews, location sharing, feedback). No file of theirs is replaced; our module is mounted next to
+  server and switches off everything that calls an outside service (integration manager, identity server, link
+  previews, location sharing, feedback). Calls go only to our own call server (CHAT-11, P140). No file of theirs is replaced; our module is mounted next to
   them (CHAT-8).
 - **How:** `integrations/chat/element-config.json` (mounted as `/app/config.json`),
   `deployment/stacks/chat.compose.json` (`web`), `tools/prepare_ingress.py` (its own host, not frameable).
@@ -919,6 +919,49 @@ configuration we write (`integrations/chat/configure.py`).
   client's field in the template. **Retire** when MAS lets trusted clients skip consent (#6199): remove the copy,
   the mount and `templates.path`.
 - **Tests:** `tests/test_chat_mas_templates.py`; live: a fresh sign-in inside the Desk frame shows neither page.
+
+### CHAT-11 Calls: Element Call with our own call server (LiveKit) and its token service (P140)
+
+- **What and why (owner, 1 December 2026):** voice and video calls with screen sharing in chat, on our own call
+  server, reachable both over the tailnet or the office network (direct, best quality) and from anywhere through a
+  relay on port 443 (slower). A switch for the administrator (`CI_CHAT_CONFIGURE_CALLS`, off by default).
+- **How:**
+  - `integrations/chat/configure.py`: Synapse names the call server (`matrix_rtc`, type `livekit` with
+    `livekit_service_url`; the same in the client discovery file as `org.matrix.msc4143.rtc_foci`), turns on
+    `msc4143_enabled`, delayed events (`max_event_delay_duration`) and their rate limits, serves the `openid`
+    resource and `/.well-known/matrix/server` (lk-jwt-service checks a person's OpenID token there; other servers
+    stay refused). It also writes the call server's file (`livekit.yaml`).
+  - `deployment/stacks/chat.compose.json`: `call` (LiveKit, **host network**, so it offers the addresses of the
+    interfaces in `CI_CHAT_CONFIGURE_CALL_INTERFACES`) and `call-auth` (lk-jwt-service, only our server's people
+    may start a call), compose profile `calls`. Its plain signalling port (7880) listens only on the host's address on
+    Docker's default bridge (`bind_addresses`, `CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS`), where the proxy reaches it,
+    not on the office network or the tailnet (2 December 2026).
+  - `integrations/chat/element-config.json`: `UIFeature.voip` and `UIFeature.widgets` on (Element hides the call
+    buttons in rooms of more than two people without widgets), `element_call.use_exclusively`.
+  - `tools/prepare_ingress.py`: the call host's `/livekit/jwt/` and `/livekit/sfu/`, and the relay name as a TCP
+    route whose TLS the proxy ends; `tools/prepare_test_relay.py`: behind the test relay, the relay host ends it and
+    sends the plain stream over the tailnet to port 5349.
+  - The bot's room rules allow `org.matrix.msc3401.call.member` at the members' level (new rooms, and older rooms
+    at the next sync); the Desk's chat frame may use camera, microphone and screen sharing.
+- **Against:** Synapse 1.166.0, Element Web 1.12.36 (Element Call 0.28.2 inside), LiveKit 1.13.11,
+  lk-jwt-service 0.10.0.
+- **Upgrade:** **re-check** at every Element Web, Element X or Synapse upgrade:
+  - the transport kind: Element Call 0.29 understands `m.livekit` through Synapse (lk-jwt-service as an
+    application service, MSC4502/MSC4512). Once the Element Call inside Element Web and Element X can use it in
+    a chat app, move to it and drop the deprecated `livekit` kind and the `openid`/server discovery file;
+  - **silent** if `UIFeature.widgets` stops being needed or `feature_*` names change (calls button gone);
+  - the `rtc_foci` key may stop being read (Element Call 0.24 already did); keep it while any app reads it.
+  - at every LiveKit upgrade: `bind_addresses` still covers only the signalling port (and not the media ports or the
+    relay, which have their own listeners); **silent** if it changes, so check with `ss -lntup` on the test host
+    that 7880 listens only on the bridge address.
+- **Tests:** `tests/test_chat_stack.py` (class `Calls`), `tests/test_chat_rooms.py`, `tests/test_desk_top_bar.py`;
+  live: a call of two and of three people in the Desk's chat, over the tailnet and through the relay, with a screen
+  shared (SOP [calls in chat](sop/chat-calls.md)).
+- **Upstream links:** https://github.com/element-hq/element-call/blob/main/docs/self_hosting.md,
+  https://github.com/element-hq/lk-jwt-service, https://github.com/livekit/livekit/blob/v1.13.11/config-sample.yaml.
+- **Known limit:** lk-jwt-service in this mode lets any Matrix server's people ask for a ticket to a call that
+  already exists (it checks their own server's OpenID answer); only our people can start one. Our server talks to
+  no other server, and call rooms have names nobody outside sees. The application-service mode above closes it.
 
 ### CHAT-3 Proxy paths that name Matrix endpoints
 

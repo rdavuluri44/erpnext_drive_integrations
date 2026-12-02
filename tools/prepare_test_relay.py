@@ -10,8 +10,8 @@ challenges and redirects work; the relay host proves the same names on port
 443 instead (TLS-ALPN resolver, P11), so both hosts renew their own
 certificates.
 
-Only the six test hostnames from a test profile are relayed, plus the chat stack's two when the profile names
-them; nothing else.
+Only the six test hostnames from a test profile are relayed, plus the chat stack's names (and its call relay,
+P140) when the profile names them; nothing else.
 """
 import argparse
 import ipaddress
@@ -21,8 +21,11 @@ import re
 import yaml
 
 NAMES = ['erp', 'drive', 'office', 'mail', 'dms', 'respond']
-# Relayed only when the test profile names them (the chat stack, P73).
-OPTIONAL = ['chat', 'chat-auth', 'chat-web']
+# Relayed only when the test profile names them (the chat stack, P73; its call host, P140).
+OPTIONAL = ['chat', 'chat-auth', 'chat-web', 'chat-call']
+# The call server's relay (TURN over TLS, P140) is not a web name: the relay host ends its encryption with its own
+# certificate and passes the plain stream over the tailnet to the call server's relay port on the test host.
+CALL_TURN_PORT = 5349
 
 
 def prepare(profile):
@@ -58,7 +61,16 @@ def prepare(profile):
     routers[prefix + '-relay-http'] = {'rule': ' || '.join('Host(`' + h + '`)' for h in hosts), 'entryPoints': ['http'],
                                        'priority': 52000, 'service': prefix + '-relay-http'}
     services[prefix + '-relay-http'] = {'loadBalancer': {'servers': [{'url': 'http://' + target}], 'passHostHeader': True}}
-    return {'http': {'routers': routers, 'services': services, 'serversTransports': transports}}
+    result = {'http': {'routers': routers, 'services': services, 'serversTransports': transports}}
+    turn = profile['hosts'].get('chat-turn')
+    if turn and 'chat-call' in profile['hosts']:
+        if not re.fullmatch(r'test[a-z0-9-]*\.[a-z0-9.-]+', turn):
+            raise ValueError('Only test hostnames may be relayed: ' + turn)
+        key = prefix + '-relay-' + turn.split('.')[0]
+        result['tcp'] = {'routers': {key: {'rule': 'HostSNI(`' + turn + '`)', 'entryPoints': ['https'], 'service': key,
+                                           'tls': {'certResolver': resolver}}},
+                         'services': {key: {'loadBalancer': {'servers': [{'address': target + ':' + str(CALL_TURN_PORT)}]}}}}
+    return result
 
 
 if __name__ == '__main__':

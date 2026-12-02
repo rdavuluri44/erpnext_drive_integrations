@@ -106,6 +106,59 @@ written with P48 and P166.
 
 ## 2026-12-01
 
+### Calls in chat: Element Call with our own call server, over the tailnet or through a relay (P140)
+
+- **Owner (1 December 2026):** "add voice to our existing setup"; voice comes with video and screen sharing in
+  Element (one switch). For people outside: "let people have both options. tailnet and relayed internet / record
+  this in SOP so users can switch to vpn when quality matters".
+- **What:** Element Call (inside Element Web 1.12.36, 0.28.2) for every call, one-to-one included, on our own call
+  server (LiveKit 1.13.11) with Element's token service (lk-jwt-service 0.10.0), two optional services of the chat
+  stack. Synapse names the call server to apps. A switch for the administrator, off by default (register CHAT-11;
+  `integrations/chat/README.md`).
+- **How people reach it:** directly over the office network or the tailnet (UDP, best quality), or from anywhere
+  through the call server's relay (TURN over TLS on port 443, slower). The test VM has no public address; its
+  relay name goes through the production relay host, which ends its TLS and passes the stream over the tailnet.
+  People switch to the tailnet when quality matters (SOP [calls in chat](sop/chat-calls.md)). Staff devices on
+  the tailnet wait for P29 (our own VPN server) or a Tailscale plan with more seats; until then that part of the
+  SOP is a draft.
+- **Choices made here:**
+  - the call server on the host's own network (LiveKit's own advice), so it can offer both the office network's
+    and the tailnet's address;
+  - only the `livekit` kind with its token service: the Element Call inside our apps cannot yet use Synapse's
+    newer `m.livekit` way in a chat app (element-call#4331); move when it can (register CHAT-11);
+  - Synapse answers the token service's OpenID check and serves `/.well-known/matrix/server`; other servers stay
+    refused;
+  - Element's widgets switched on, because Element hides the call buttons in rooms of more than two people
+    without them; still no integration manager;
+  - the company's rooms let members take part in calls (`org.matrix.msc3401.call.member` at the members' level);
+    the bot adds it to older rooms; read-only rooms have no calls;
+  - the Desk's chat frame, and only it, may use the camera, the microphone and screen sharing.
+- **Where:** the calls SOP [calls in chat](sop/chat-calls.md); the administrator switch and settings in the chat README (register CHAT-11).
+- **Choosing a tool (1 December 2026):**
+
+  | | LiveKit server + lk-jwt-service (chosen) | Jitsi Meet | Element's older one-to-one calls (with coturn) |
+  |---|---|---|---|
+  | Already covered | no call server today | no | no |
+  | Licence | Apache-2.0; AGPL-3.0 (lk-jwt-service, as Synapse and Element Web) | Apache-2.0 | AGPL-3.0 (Element), BSD (coturn) |
+  | Single sign-on | people sign in to chat (MAS, authentik); the token service checks them | own sign-in (JWT or none) | as chat |
+  | Maintained | LiveKit: six releases August to October 2026, many maintainers; lk-jwt-service: six releases June to November 2026, mostly one maintainer | active | being phased out by Element |
+  | Inside our chat rooms | yes, and in Element X and the phone app's Matrix library | a separate meeting app | one-to-one only, not in Element X |
+  | Group calls, screen sharing | yes | yes | no group calls |
+  | Image pinned by digest | yes | yes | yes |
+
+  Sources: https://github.com/livekit/livekit/releases/tag/v1.13.11,
+  https://github.com/element-hq/lk-jwt-service/releases/tag/0.10.0,
+  https://github.com/element-hq/element-call/blob/main/docs/self_hosting.md. Not checked: Jitsi's and coturn's
+  security history (set aside on fit). Room on the test VM to be measured in the trial.
+- **Advisories checked 1 December 2026:** LiveKit server: none (GitHub advisories, OSV Go
+  `github.com/livekit/livekit-server`). lk-jwt-service: GHSA-rq24-fh66-rq7x (medium, fixed in 0.8.0) and
+  GHSA-hgg4-fhqx-cj2p (medium, fixed in 0.5.0); none open at 0.10.0. Element Web 1.12.36 and Synapse 1.166.0
+  unchanged.
+- **Known limit:** in this mode lk-jwt-service gives a ticket to an existing call to people of any Matrix server
+  whose own server vouches for them; only our people can start a call, our server talks to no other server, and
+  call rooms have names nobody outside sees. Closed by the application-service mode above.
+- **Not yet:** the phone app's calls (its Matrix library is ready for Element Call; building it is separate work);
+  production (no chat stack there yet, P70).
 ### A check that fails when a decision is not written down (P161)
 
 - **Owner (1 December 2026):** "build the check". Decisions reached the SOPs only when someone remembered; the
