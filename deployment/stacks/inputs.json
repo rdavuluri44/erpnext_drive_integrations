@@ -735,6 +735,10 @@
     "kind": "setting",
     "default": "eth0,tailscale0"
   },
+  "CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS": {
+    "kind": "setting",
+    "default": "172.17.0.1"
+  },
   "CI_CHAT_CALL_AUTH_LIVEKIT_URL": {
     "kind": "setting",
     "default": "wss://chat-call.example.com/livekit/sfu"

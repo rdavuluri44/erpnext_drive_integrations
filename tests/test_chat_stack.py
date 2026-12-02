@@ -33,6 +33,7 @@ ENV = {
     'APP_LINK_KEYS': 'none', 'APP_LINK_RELEASE_KEYS': 'none', 'TIER': 'test',
     'CALLS': 'off', 'CALL_URL': 'https://chat-call.example.net', 'CALL_TURN_HOST': 'chat-turn.example.net',
     'CALL_KEY': 'placeholder-j', 'CALL_SECRET': 'placeholder-k-' + 'x' * 32, 'CALL_INTERFACES': 'eth0, tailscale0',
+    'CALL_SIGNAL_ADDRESS': '172.17.0.1',
 }
 CALLS = {**ENV, 'CALLS': 'On'}
 # Made-up certificate digests (32 bytes each), as Android shows them.
@@ -965,6 +966,25 @@ class Calls(unittest.TestCase):
             with self.assertRaises(ValueError) as refused:
                 configure.settings({**CALLS, **bad})
             self.assertNotIn('placeholder', str(refused.exception), 'values are never printed')
+
+    def test_the_call_server_s_signalling_listens_only_where_the_proxy_reaches_it(self):
+        # P140, 2 December 2026: on the host's own network, LiveKit's default listens on every address, so its plain
+        # signalling port 7880 was open on the office network and the tailnet, skipping the proxy and its TLS.
+        values = configure.settings(dict(CALLS))
+        server = configure.call_server(values)
+        self.assertEqual(server['bind_addresses'], ['172.17.0.1'], "only on Docker's default bridge")
+        self.assertEqual(server['port'], 7880)
+        self.assertEqual(server['rtc']['interfaces'], {'includes': ['eth0', 'tailscale0']},
+                         'the media ports keep the office network and the tailnet')
+        self.assertNotIn('bind_addresses', server['turn'], 'the relay port keeps its own listener')
+        self.assertEqual(configure.call_server(configure.settings({**CALLS, 'CALL_SIGNAL_ADDRESS': '10.0.0.1'}))
+                         ['bind_addresses'], ['10.0.0.1'], 'a host whose bridge has another address')
+        for bad in ('0.0.0.0', '::', '127.0.0.1', '8.8.8.8', 'docker0', ''):
+            with self.assertRaises(ValueError) as refused:
+                configure.settings({**CALLS, 'CALL_SIGNAL_ADDRESS': bad})
+            self.assertNotIn('placeholder', str(refused.exception), 'values are never printed')
+        self.assertEqual(STACK['services']['configure']['environment']['CALL_SIGNAL_ADDRESS'],
+                         '${CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS:?Set CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS}')
 
     def test_the_call_server_s_file_is_written_only_with_calls_on(self):
         with tempfile.TemporaryDirectory() as folder:

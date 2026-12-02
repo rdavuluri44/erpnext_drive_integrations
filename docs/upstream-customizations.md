@@ -933,7 +933,9 @@ configuration we write (`integrations/chat/configure.py`).
     stay refused). It also writes the call server's file (`livekit.yaml`).
   - `deployment/stacks/chat.compose.json`: `call` (LiveKit, **host network**, so it offers the addresses of the
     interfaces in `CI_CHAT_CONFIGURE_CALL_INTERFACES`) and `call-auth` (lk-jwt-service, only our server's people
-    may start a call), compose profile `calls`.
+    may start a call), compose profile `calls`. Its plain signalling port (7880) listens only on the host's address on
+    Docker's default bridge (`bind_addresses`, `CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS`), where the proxy reaches it,
+    not on the office network or the tailnet (2 December 2026).
   - `integrations/chat/element-config.json`: `UIFeature.voip` and `UIFeature.widgets` on (Element hides the call
     buttons in rooms of more than two people without widgets), `element_call.use_exclusively`.
   - `tools/prepare_ingress.py`: the call host's `/livekit/jwt/` and `/livekit/sfu/`, and the relay name as a TCP
@@ -949,6 +951,9 @@ configuration we write (`integrations/chat/configure.py`).
     a chat app, move to it and drop the deprecated `livekit` kind and the `openid`/server discovery file;
   - **silent** if `UIFeature.widgets` stops being needed or `feature_*` names change (calls button gone);
   - the `rtc_foci` key may stop being read (Element Call 0.24 already did); keep it while any app reads it.
+  - at every LiveKit upgrade: `bind_addresses` still covers only the signalling port (and not the media ports or the
+    relay, which have their own listeners); **silent** if it changes, so check with `ss -lntup` on the test host
+    that 7880 listens only on the bridge address.
 - **Tests:** `tests/test_chat_stack.py` (class `Calls`), `tests/test_chat_rooms.py`, `tests/test_desk_top_bar.py`;
   live: a call of two and of three people in the Desk's chat, over the tailnet and through the relay, with a screen
   shared (SOP [calls in chat](sop/chat-calls.md)).

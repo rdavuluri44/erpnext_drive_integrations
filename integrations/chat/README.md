@@ -113,7 +113,11 @@ the administrator turns it on:
    call relay for people elsewhere, TURN over TLS on port 443).
 2. In the profile's `settings`: `CI_CHAT_CONFIGURE_CALLS` = `on`; `CI_CHAT_CONFIGURE_CALL_INTERFACES` = the host's
    network interfaces people may reach the call server on, comma-separated (default `eth0,tailscale0`; the test
-   VM's is `ens3,tailscale0`). The call server's key and secret are made by the renderer.
+   VM's is `ens3,tailscale0`); `CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS` = the host's address on Docker's default
+   bridge (`docker0`), where the proxy reaches the call server's signalling as `host.docker.internal` (default
+   `172.17.0.1`; the test VM's is `10.0.0.1`). The signalling port `7880` listens only there, so it can't be
+   reached from the office network or the tailnet without the proxy. The call server's key and secret are made
+   by the renderer.
 3. Render, deploy and start the stack with the `calls` profile (`COMPOSE_PROFILES=calls`, with `alerts` where
    alerts are on), then restart `synapse` so it reads its file.
 

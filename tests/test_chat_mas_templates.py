@@ -26,7 +26,7 @@ SETTINGS.update({
     'CHAT_WEB_URL': 'https://chat-web.example.net/', 'APP_REDIRECT': 'com.example.app:/chat', 'APP_LINK_KEYS': 'none',
     'APP_LINK_RELEASE_KEYS': 'none', 'TIER': 'test',
     'CALLS': 'off', 'CALL_URL': 'https://chat-call.example.net/', 'CALL_TURN_HOST': 'chat-turn.example.net',
-    'CALL_SECRET': 'placeholder-' + 'x' * 32, 'CALL_INTERFACES': 'eth0',
+    'CALL_SECRET': 'placeholder-' + 'x' * 32, 'CALL_INTERFACES': 'eth0', 'CALL_SIGNAL_ADDRESS': '172.17.0.1',
 })
 
 

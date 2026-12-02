@@ -43,7 +43,7 @@ REQUIRED = ('CHAT_SERVER_NAME', 'CHAT_PUBLIC_URL', 'CHAT_AUTH_URL', 'SYNAPSE_DB_
             'UPSTREAM_ISSUER', 'UPSTREAM_CLIENT_ID', 'UPSTREAM_CLIENT_SECRET', 'UPSTREAM_NAME', 'LOCALPART_TEMPLATE',
             'BRIDGE_AS_TOKEN', 'BRIDGE_HS_TOKEN', 'NETWORK_SUBNET', 'ALERTS_APP_ID', 'FEDERATION',
             'CHAT_WEB_URL', 'APP_REDIRECT', 'APP_LINK_KEYS', 'APP_LINK_RELEASE_KEYS', 'TIER', 'CALLS', 'CALL_URL',
-            'CALL_TURN_HOST', 'CALL_KEY', 'CALL_SECRET', 'CALL_INTERFACES')
+            'CALL_TURN_HOST', 'CALL_KEY', 'CALL_SECRET', 'CALL_INTERFACES', 'CALL_SIGNAL_ADDRESS')
 FEDERATION_VALUES = ('off', 'on')
 # The deployment's tier, from its profile (set by tools/prepare_runtime.py, never by hand).
 TIERS = ('test', 'production')
@@ -212,6 +212,17 @@ def settings(env):
     if not interfaces or not all(INTERFACE.fullmatch(name) for name in interfaces):
         raise ValueError('CALL_INTERFACES must name network interfaces, such as eth0,tailscale0')
     values['CALL_INTERFACES'] = interfaces
+    # The call server's signalling listens only on the host's address on Docker's default bridge, where the proxy
+    # reaches it (`host.docker.internal`), never on the office network or the tailnet, where it would skip the
+    # proxy and its TLS (P140, 2 December 2026).
+    try:
+        signal = ipaddress.ip_address(values['CALL_SIGNAL_ADDRESS'])
+    except ValueError:
+        raise ValueError("CALL_SIGNAL_ADDRESS must be the host's address on Docker's default bridge, such as 172.17.0.1")
+    if not signal.is_private or signal.is_loopback or signal.is_unspecified:
+        raise ValueError("CALL_SIGNAL_ADDRESS must be the host's private address on Docker's default bridge, not "
+                         'a loopback, unspecified or public address')
+    values['CALL_SIGNAL_ADDRESS'] = str(signal)
     return values
 
 
@@ -320,6 +331,9 @@ def call_server(values):
     signal, service = call_addresses(values)
     return {
         'port': CALL_SIGNAL_PORT,
+        # Signalling (plain HTTP and WebSocket) only where the proxy reaches the host; the media ports and the relay
+        # have their own listeners and keep the interfaces above.
+        'bind_addresses': [values['CALL_SIGNAL_ADDRESS']],
         'rtc': {'tcp_port': CALL_TCP_PORT, 'udp_port': CALL_UDP_PORT, 'use_external_ip': False,
                 'interfaces': {'includes': values['CALL_INTERFACES']}},
         'keys': {values['CALL_KEY']: values['CALL_SECRET']},
