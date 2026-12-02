@@ -31,7 +31,7 @@
 | [Gotenberg](https://github.com/gotenberg/gotenberg) | MIT | document-worker | daily watch: `gotenberg/gotenberg` |  |
 | [Coolify](https://github.com/coollabsio/coolify) | Apache-2.0 | deployment | daily watch: `coolify` |  |
 | [Traefik](https://github.com/traefik/traefik) | MIT | deployment | daily watch: `traefik` |  |
-| [nginx](https://nginx.org) | BSD-2-Clause | deployment, website | daily watch: `nginx` |  |
+| [nginx](https://nginx.org) | BSD-2-Clause | deployment, website, thinclient | daily watch: `nginx` |  |
 | [Docker Engine (Moby)](https://github.com/moby/moby) | Apache-2.0 | hosts | daily watch: `docker` |  |
 | [MariaDB](https://github.com/MariaDB/server) | GPL-2.0 | erp | daily watch: `mariadb` |  |
 | [PostgreSQL](https://www.postgresql.org) | PostgreSQL License | dms, identity | daily watch: `postgres` |  |
@@ -104,14 +104,22 @@
 | [Ltt.rs](https://codeberg.org/iNPUTmice/lttrs-android) | Apache-2.0 | P109 | — | Android JMAP client; its JMAP library code may be borrowed for the light mail client. Little upkeep (library last changed April 2025), so we maintain our copy |
 | [Vikunja](https://github.com/go-vikunja/vikunja) | AGPL-3.0 | P121 | — | considered for team tasks and set aside for now (owner, 28 November 2026): tasks are built inside ERPNext. The alternative on record: sign-in through authentik in the free edition, v2.8.0 of 5 November 2026; one main developer and 131 advisories in 12 months. Not installed |
 | [Frappe Gameplan](https://github.com/frappe/gameplan) | AGPL-3.0 | P121 | — | considered for team tasks and set aside for now (owner, 28 November 2026): young (v0.1.38), mostly one developer, built around discussions. Not installed |
-| [Debian](https://www.debian.org) | free software (Debian Free Software Guidelines), per package | P166 | — | thin clients (P166): chosen by the owner, 2 December 2026, as the thin-client system: Debian 13, minimal, built by a script in this repository, run in memory. Not built yet |
-| [Chromium](https://chromium.googlesource.com/chromium/src) | BSD-3-Clause (and bundled third-party licences) | P166 | — | thin clients (P166): the kiosk browser, from Debian's packages; chosen over Firefox, which cannot use a phone as the passkey on Linux (Mozilla bug 1543674) |
-| [cage](https://github.com/cage-kiosk/cage) | MIT (to verify from the licence file at the pinned version) | P166 | — | thin clients (P166): the Wayland kiosk compositor that shows one full-screen browser |
-| [iPXE](https://github.com/ipxe/ipxe) | GPL-2.0-or-later, parts UBDL (to verify) | P166, P48 | — | thin clients (P166): the network boot loader served over TFTP by the branch router; also a candidate to carry in coreboot firmware |
+| [Debian](https://www.debian.org) | free software (Debian Free Software Guidelines), per package | P166, thinclient | — | thin clients (P166): chosen by the owner, 2 December 2026, as the thin-client system: Debian 13, minimal, built by a script in this repository, run in memory. Not built yet |
+| [Chromium](https://chromium.googlesource.com/chromium/src) | BSD-3-Clause (and bundled third-party licences; Debian copyright file of 156.0.8078.114-1~deb13u1, read 2 December 2026) | P166, thinclient | — | thin clients (P166): the kiosk browser, from Debian's packages; chosen over Firefox, which cannot use a phone as the passkey on Linux (Mozilla bug 1543674) |
+| [cage](https://github.com/cage-kiosk/cage) | MIT (Expat; Debian copyright file of 0.2.0-2, read 2 December 2026) | P166, thinclient | — | thin clients (P166): the Wayland kiosk compositor that shows one full-screen browser |
+| [iPXE](https://github.com/ipxe/ipxe) | GPL-2.0-or-later, parts UBDL (to verify) | P166, P48, thinclient | — | thin clients (P166): the network boot loader served over TFTP by the branch router; also a candidate to carry in coreboot firmware |
 | [Alpine Linux](https://alpinelinux.org) | free software, per package | P166 | — | thin clients (P166): the alternative on record (lighter, about 200 MB), set aside 2 December 2026: Chromium sits in its community repository with fixes for about six months per release |
 | [LTSP](https://github.com/ltsp/ltsp) | GPL-3.0-or-later (to verify) | P166 | — | thin clients (P166): considered and set aside 2 December 2026: last release 23.02, and it needs a Linux server at each branch |
 | [ThinStation](https://github.com/Thinstation/thinstation) | to verify | P166 | — | thin clients (P166): considered and set aside 2 December 2026: one maintainer, last tagged release 6.3.0 (late 2024), old browser |
 | [Porteus Kiosk](https://porteus-kiosk.org) | to verify (licence file not fully read) | P166 | — | thin clients (P166): considered and set aside 2 December 2026: security updates are a paid service |
+| [live-boot](https://salsa.debian.org/live-team/live-boot) | GPL-3.0-or-later (Debian copyright file of 1:20250815~deb13u1, read 2 December 2026) | thinclient, P166 | — | thin clients (P166): Debian's in-memory boot; its start-up image fetches the system image over HTTP (fetch=) and keeps it compressed in memory. Built into the trial image, from the pinned Debian snapshot |
+| [mmdebstrap](https://gitlab.mister-muffin.de/josch/mmdebstrap) | MIT (to verify) | thinclient, P166 | — | thin clients (P166): builds the Debian system for the image from the pinned snapshot (build tool, not shipped) |
+| [squashfs-tools](https://github.com/plougher/squashfs-tools) | GPL-2.0-or-later (to verify) | thinclient, P166 | — | thin clients (P166): packs the system into the compressed image (build tool, not shipped) |
+| [dnsmasq](https://thekelleys.org.uk/dnsmasq) | GPL-2.0-only OR GPL-3.0-only (to verify) | thinclient, P166 | — | thin clients (P166): proxy-DHCP and TFTP on the boot server for the network boot; never a normal DHCP server. Tried in the virtual office network on the test VM; not yet on the boot server |
+| [CUPS](https://github.com/OpenPrinting/cups) | Apache-2.0 with an exception for GPL-2.0 and LGPL-2.0 software (Debian copyright file of 2.4.10-3+deb13u2, read 2 December 2026) | thinclient, P166 | — | thin clients (P166): printing on the thin client, two office printers by fixed address, driverless IPP Everywhere |
+| [cups-filters](https://github.com/OpenPrinting/cups-filters) | GPL-2.0-or-later, some files GPL-2.0-only and others (Debian copyright file of 1.28.17-6+deb13u1, read 2 December 2026) | thinclient, P166 | — | thin clients (P166): turns the browser's PDF into what a driverless printer accepts |
+| [BlueZ](https://github.com/bluez/bluez) | GPL-2.0-or-later, some parts LGPL-2.1-or-later (Debian copyright file of 5.82-1.1, read 2 December 2026) | thinclient, P166 | — | thin clients (P166): Bluetooth for Chromium's phone sign-in (QR code and nearness); to be measured on the trial PC |
+| [QEMU](https://gitlab.com/qemu-project/qemu) | GPL-2.0-only (to verify) | thinclient, P166 | — | thin clients (P166): the virtual machine that tries each image on the test VM before a PC gets it (testing only, not shipped) |
 
 ## Used before
 

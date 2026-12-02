@@ -1,0 +1,29 @@
+# The kiosk (P166): cage shows one full-screen browser, signed in automatically as the unprivileged user "kiosk".
+# cage does not allow switching to another virtual console, there is no login prompt anywhere, and when the
+# browser ends, cage ends and this service starts a fresh one.
+[Unit]
+Description=Thin client kiosk (one full-screen browser)
+After=systemd-user-sessions.service systemd-logind.service dbus.socket network-online.target time-sync.target cups.service
+Wants=network-online.target time-sync.target dbus.socket systemd-logind.service
+Conflicts=getty@tty1.service
+
+[Service]
+User=kiosk
+PAMName=thinclient-kiosk
+WorkingDirectory=~
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+EnvironmentFile=/etc/thinclient/kiosk.env
+ExecStart=/usr/bin/cage -d -- /usr/local/bin/thinclient-browser
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=graphical.target

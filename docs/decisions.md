@@ -6,6 +6,131 @@ discussion that led to a decision is not repeated here.
 
 ## 2026-12-02
 
+### Thin clients: graphics firmware in the image and a "show messages" boot entry, after the first office PC (P166)
+
+- **What happened:** the first office PC (a 9th-generation Intel desktop with UHD Graphics 630, UEFI) loaded the whole
+  image and then showed nothing more. **Cause:** the default `drop_module_dirs` removed `kernel/drivers/media`, which
+  holds `cec.ko`; every real graphics driver (i915, xe, amdgpu, radeon, nouveau) needs it through
+  `drm_display_helper`, and depmod drops a missing dependency without an error, so the driver could not load. Debian's
+  kernel has no `simpledrm`, only the firmware frame buffer (`efifb`), which the kiosk compositor cannot use; so no
+  screen. The virtual machines never showed it: their display drivers do not need `cec`. The `resolvconf` and
+  `network/interfaces` lines on the PC's screen appear in every working virtual-machine boot too: live-boot writes
+  the start-up network settings into those folders, assuming resolvconf because `/etc/resolv.conf` is a link to
+  systemd-resolved. Harmless; the image now has the folders, so the lines are gone.
+- **What changes:**
+  - `drop_module_dirs` now drops only the TV, radio and camera parts of `kernel/drivers/media` and refuses `cec`,
+    `rc` and `mc`, and the graphics, ACPI, platform, I2C and video folders; before dropping, the build reads Debian's own
+    module dependency list and stops when a driver the thin client needs depends on a dropped module;
+  - the default `firmware_packages` add Debian's `firmware-intel-graphics` (the display and power firmware of Intel
+    graphics, such as the DMC files of this PC's generation) and `firmware-amd-graphics` (AMD cards show nothing
+    without it);
+  - the boot menu gets a second entry, **"Thin client (show messages)"**: no quiet start-up, systemd's status lines
+    and every log line, the kiosk's own errors too, on the screen; still no login. The normal entry starts by
+    itself after `boot.menu_seconds` (3);
+  - `intel-microcode` and `amd64-microcode` may be added through `firmware_packages`; not in the default (owner).
+- **Why:** a PC that stops at a blank screen must say why without a cable or a keyboard shortcut; and graphics that
+  need firmware must not depend on which PC the office plugs in.
+- **Tried** (`4dd57c2`, QEMU on the test VM): BIOS with standard VGA and UEFI with virtio graphics reach the kiosk
+  (46 to 47 s); the "show messages" entry boots with its messages; a PC with only the firmware frame buffer (QEMU
+  `ramfb`) gets no kiosk ("Found 0 GPUs"): Debian's kernel has no `simpledrm`, so the kiosk needs a working graphics
+  driver, and the "show messages" entry says so on the screen. The image grows to 390 MB (graphics firmware and the
+  media modules kept). No real Intel graphics in a virtual machine: the office PC is the test.
+
+*Where:* SOP [thin-client image](sop/thin-client-image.md) ("When it goes wrong: a PC will not start": choose "show
+messages" and photograph the screen); guide [thin clients](guides/thin-clients.md).
+
+### Thin clients: every office PC, the test Desk, sign-in by phone only, Bluetooth firmware for every common chip (P166)
+
+- **Owner (2 December 2026):** "dont limit to 1 trial pc"; the thin clients open the **test** site for now
+  (production runs on the VPS); a USB security key "is not an option. it can be exchanged more easily than a
+  personal phone"; "add firmware for all common chips, intel mediatek broadcom".
+- **Every office PC:** the office's boot server answers any PC on the office network that starts from the network
+  (`boot.allowed_macs` stays empty). A PC that should keep its own system puts its disk first in the boot order.
+- **The boot server shares the phone system's server (P167)** without touching the phone system: Debian's
+  `dnsmasq-base` runs as its own service (proxy-DHCP and TFTP only, never addresses), and the images are served by
+  an nginx instance of its own, bound to the server's office address on a port of its own (`boot.http_port`),
+  allowing only the office network. Where the host's firewall drops by default, each of the two services opens
+  only its own ports in a chain of its own while it runs (`boot.firewall` `iptables`) and removes it when it
+  stops; one command stops everything (SOP). TFTP transfers answer from a small port range (`boot.tftp_ports`).
+- **Sign-in by the person's phone only:** a passkey on a USB key can be handed over or swapped unnoticed; a
+  personal phone is not. The thin client offers Chromium's phone sign-in (QR code, then Bluetooth nearness) and
+  nothing is built or advertised for USB keys. Allowing only phone passkeys is the sign-in service's rule, not the
+  thin client's (it cannot tell a key from a phone): a separate item for the owner, for example authentik's
+  WebAuthn settings for allowed authenticator types. Not changed here.
+- **Bluetooth firmware:** the default `firmware_packages` are Debian's `firmware-realtek` (`rtl_bt`),
+  `firmware-iwlwifi` (Intel `ibt-*`), `firmware-mediatek` (`BT_RAM_CODE_*`), `firmware-atheros` (Qualcomm `qca/`,
+  Atheros `ar3k/`), `firmware-misc-nonfree` and `bluez-firmware`, all from the pinned snapshot (286 Bluetooth files
+  in the image). **Broadcom:** Debian ships only the old BCM203x, the BCM43430 and BCM4345 (`bluez-firmware`) and one
+  USB chip, 0a5c:6410 (`firmware-misc-nonfree`); it has no firmware for the common USB dongles (BCM20702, BCM20703),
+  which run on their built-in firmware or not at all. Nothing is taken from outside Debian. **Licences:**
+  non-free-firmware, each file under its maker's binary-redistribution licence as listed in Debian's copyright file
+  (Intel, MediaTek, Qualcomm-Atheros, Cypress and Broadcom: redistribution allowed; Realtek's Bluetooth files under
+  a "restrictive" licence that allows redistribution with Linux, as Debian does). The image is only served on our
+  own office network; publishing an image anywhere else needs a licence review first. Wi-Fi firmware from the same
+  packages is removed again, because the image has no Wi-Fi drivers (the network comes over the cable).
+- **Size:** the system image grows from 332 MB to 355 MB (1.07 to 1.13 GB unpacked); the start-up image from 32 to
+  34 MB.
+- **Printers found on the office network:** the multifunction printer reports itself over IPP as an HP LaserJet
+  MFP M437-M443 and offers PostScript and PCL but no driverless format (no PWG or Apple raster, no PDF), so its
+  queue refuses jobs with "does not offer driverless printing"; the M126nw did not answer on the network and is a
+  placeholder. Both are for the owner (P166); no HP driver is added.
+
+*Where:* guide [thin clients](guides/thin-clients.md); SOP [thin-client image](sop/thin-client-image.md) ("The
+office boot server": what runs there, how to stop it in one command, how a PC opts out).
+
+### Thin clients: the first image, Debian live-boot with cage and Chromium, tried in a virtual machine (P166)
+
+- **Owner (2 December 2026):** "all is go" for the trial: the office PCs start from the phone system's server, kiosk
+  only, passkey by the phone's QR code, the two office printers by fixed address.
+- **What:** `integrations/thinclient/` builds the image with `mmdebstrap` from a pinned Debian 13 snapshot
+  (`snapshot.debian.org`, `20261201T000000Z`), so one profile and one commit give the same package versions. A PC's
+  network boot gets iPXE (Debian's `undionly.kpxe` or `ipxe.efi`, same snapshot) over TFTP from a **proxy-DHCP**
+  dnsmasq (the office router keeps handing out addresses and is not touched); iPXE loads the kernel and start-up
+  image over HTTP, and Debian's **live-boot** (`fetch=`) loads the whole system into memory. `cage` shows one
+  full-screen Chromium for an unprivileged user without a password or shell; no console, no login prompt, no
+  debug shell; the browser profile is wiped at every start; a managed policy allows only the Desk's domain (and
+  hosts the profile adds). CUPS sets up each printer by address as driverless IPP Everywhere; a printer that does
+  not answer gets a placeholder queue that refuses jobs with a reason, and is tried again. BlueZ for phone sign-in (sign-in by phone
+  only: next entry). Every operational choice (allowed hosts, printers, retry and
+  clock waits, firmware, compression, boot paths, the PCs allowed to boot) is a profile setting with a default
+  and a checked range (module README); the Desk address, the boot server and the printers' addresses are only in
+  the private profile.
+- **No extra font pack (owner, 2 December 2026: "no"):** only DejaVu and Liberation; Indian, Chinese and Japanese
+  scripts show as boxes. `extra_packages` adds a font later if needed.
+- **Why live-boot, not mkosi:** live-boot downloads the squashfs and keeps it **compressed** in memory (332 MB);
+  mkosi's in-memory form is one initrd that the kernel unpacks **uncompressed** (about 1.1 GB for this system),
+  which matters on a 4 GB PC; live-boot is part of Debian and comes from the same snapshot.
+- **Packages:** `linux-image-amd64`, `live-boot`, `initramfs-tools`, `busybox`, `wget`, `zstd`, `systemd`
+  (networkd, resolved, timesyncd), `dbus`, `cage`, `chromium`, Mesa's EGL and DRI drivers, `xkb-data`,
+  `fonts-dejavu-core`, `fonts-liberation`, `tzdata`, `ca-certificates`, `cups`, `cups-client`, `cups-filters`,
+  `bluez`, `firmware-realtek`; no "recommends", so no Avahi, cups-browsed or sound. Manuals, documentation and
+  translations are left out (copyright files kept); unused kernel-module folders (sound, media, wireless,
+  InfiniBand, ISDN, staging) are dropped.
+- **Measured** on 2 December 2026 (commit `9744c9b`; test VM, QEMU with KVM, 4 GB, 2 processors, Intel e1000
+  card, a virtual office network with its own router and the rendered dnsmasq and nginx):
+  - sizes: system image 332 MB (xz), start-up image 32 MB, kernel 12 MB, 376 MB to download per start; 1.07 GB
+    unpacked; boot loaders 0.1 MB (BIOS) and 1 MB (UEFI). Chromium 156.0.8078.114 from Debian's security updates.
+  - start: legacy BIOS, image loaded 22 s and kiosk started 38 s after power-on; UEFI (firmware PXE, then
+    `ipxe.efi` over TFTP, then iPXE over HTTP: the whole chain), 31 s and 47 s. Both include the 15 s clock wait,
+    which ran out because the test VM cannot reach outside time servers. The virtual network is faster than a real
+    one: on a 1 Gbit/s office network the download adds about 4 s, on 100 Mbit/s about 35 s.
+  - memory two minutes after start, Chromium on one page: 2.9 to 3.0 GB of 3.9 GB available; the system image takes
+    317 MB of it. Memory with the Desk, mail, Drive and chat open is still to be measured on the trial PC.
+  - both printer queues listed (as placeholders: the test addresses do not exist), the screen shows only the
+    browser; building takes about 7 to 9 minutes.
+  - the branch's final commit (`22c4b5a`, after merging main) was built and booted again the same way: the same
+    sizes, kiosk 50 s after power-on in both modes while the test VM was busier, 2.9 GB available; the boot
+    server's files answered the office network (200) and refused anything else (403).
+- **Not tried in the virtual machine:** a legacy BIOS PC's own PXE loading `undionly.kpxe` (QEMU's network card
+  already carries iPXE, so it went straight to the HTTP step; the file itself was fetched over TFTP and checked),
+  and the browser refusing a host outside the allow list (the policy is checked by the unit tests).
+- **Not done yet:** the boot server on the phone system's server (P167), the trial PC, Bluetooth phone sign-in on
+  real hardware, the two real printers, image signing, and our own copy of the Debian snapshot.
+
+*Where:* guide [thin clients](guides/thin-clients.md); SOP [thin-client image](sop/thin-client-image.md) (build,
+try, roll out, roll back, a PC that will not start); `integrations/thinclient/README.md`; register THINCLIENT-1 and
+THINCLIENT-2.
+
 ### Thin clients run Debian 13, cut down and built by us, with one full-screen Chromium (P166)
 
 - **Owner (2 December 2026):** "debian as recommended".

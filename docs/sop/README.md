@@ -54,6 +54,7 @@ private companion.
 | B2 | Photo-store Drive account and its token renewal | operator | set-up, renewal failure | in use | [photo store account](photo-store-drive-account.md) | yes |
 | B3 | Drive spaces and their members; the Admin role in Drive; per-person storage quota (not decided) and camera viewers ([cameras](cameras.md)) | owner decides; admin | new space, joiner, request, quarterly | in use (spaces); quota not decided | [Drive spaces](drive-spaces-and-access.md) | yes |
 | B4 | Lost or stolen phone (remote wipe, key removal, sessions ended) | employee, admin | loss or theft | **gap** | — | no |
+| B6 | Diskless thin clients: build, try and roll out an image; roll back; a PC that will not start (P166) | operator, owner go | security fix, profile change, monthly | designed | [thin-client image](thin-client-image.md) (draft) | yes |
 | B5 | Camera access on the Desk (admins only for now) and the ERP's account on the recorder, its password and token (P87) | owner decides; admin, operator | access change, set-up, rotation | designed | [cameras](cameras.md) | yes |
 | B6 | The phone alert key (Firebase): placed per site, restricted to the app, rotated | owner, operator | set-up, exposure, yearly | in use | [phone alert key](phone-alert-key.md) | yes |
 

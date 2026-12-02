@@ -153,6 +153,13 @@
       "steps": ["copy integrations/frigate/config.yml unchanged into the Frigate app's config folder on TrueNAS; camera addresses and logins are app environment variables (FRIGATE_CAM*_*)", "restart the Frigate app and check that it reports version 0.18.3 or newer and asks for a login"]
     },
     {
+      "name": "Thin-client image and boot server (P166)",
+      "paths": ["integrations/thinclient/**"],
+      "stacks": ["host"],
+      "steps": ["build the image from the private thin-client profile (integrations/thinclient/build_in_container.sh) and try it in the virtual machine (qemu_netboot_test.sh with the test profile)", "copy the new version folder, the boot loaders and the server files to the boot server, then switch the boot.ipxe link to the new version (docs/sop/thin-client-image.md); every thin client gets it at its next start"],
+      "not_covered": "The test VM boots the image in a virtual machine only; the office boot server, the real thin clients, Bluetooth phone sign-in and the real printers need a check on the office network after the switch."
+    },
+    {
       "name": "No running stack (documents, tests, checks, operator tools)",
       "paths": ["*.md", "**/*.md", "LICENSE", ".github/**", ".gitignore", ".gitattributes", ".dockerignore", "modules.json", "docs/**", "tests/**", "tools/check_repository.py", "tools/check_client_identity.py", "tools/check_foreign_commits.py", "tools/check_decisions_documented.py", ".client-identity-fingerprints", "tools/open_source.py", "tools/run_unit_tests.py", "tools/refresh_editor_original.py", "tools/refresh_webmail_overlay_base.py", "tools/make_face_test_crowd.py", "integrations/onlyoffice/upstream.json", "tools/promotion_plan.py", "tools/archive_container_logs.py", "tools/initialize_erp.py", "tools/migrate_asset_references.py", "tools/verify_erp_assets.py", "deployment/runtime.example.json", "deployment/promotion-map.json", "integrations/onlyoffice/sheetview_sanitize.py", "integrations/onlyoffice/editor-wopi.original.ejs", "integrations/authentik/invite-recovery/test_*", "integrations/authentik/invite-recovery/smoke_*", "branding/**"],
       "stacks": []

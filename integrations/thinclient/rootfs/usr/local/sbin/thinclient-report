@@ -1,0 +1,14 @@
+#!/bin/sh
+# One line in the (in-memory) journal about how the thin client is doing (P166 trial: memory with the apps open).
+# Run by thinclient-report.timer two minutes after boot and every ten minutes after that.
+total=$(awk '/^MemTotal:/{print int($2/1024)}' /proc/meminfo)
+available=$(awk '/^MemAvailable:/{print int($2/1024)}' /proc/meminfo)
+image=''
+for f in /sys/block/loop*/loop/backing_file; do
+  [ -r "$f" ] || continue
+  file=$(cat "$f")
+  case "$file" in *.squashfs) image=$(du -m "$file" 2>/dev/null | awk '{print $1}'); break ;; esac
+done
+browser=$(grep -lx chromium /proc/[0-9]*/comm 2>/dev/null | wc -l)
+up=$(awk '{print int($1)}' /proc/uptime)
+echo "thinclient report: up ${up}s, memory ${total} MB, available ${available} MB, system image in memory ${image:-?} MB, browser processes ${browser}"

@@ -1,0 +1,12 @@
+#!/bin/sh
+# The kiosk's only program (P166): one full-screen Chromium on the Desk. Rendered from the deployment profile by
+# integrations/thinclient. The browser profile lives in memory and is wiped at every start, so a browser restart
+# or a reboot leaves nothing behind.
+set -eu
+profile_dir="$HOME/.browser"
+rm -rf "$profile_dir"
+mkdir -m 700 "$profile_dir"
+exec /usr/bin/chromium \
+  {{flags}} \
+  --user-data-dir="$profile_dir" \
+  {{desk_url}}

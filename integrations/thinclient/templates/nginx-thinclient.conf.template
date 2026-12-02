@@ -1,0 +1,14 @@
+# nginx: the thin-client images over HTTP, for the office network only (P166). Rendered from the deployment
+# profile by integrations/thinclient; do not edit by hand. Include it inside the server block that listens on
+# port 80 of the boot server's office address. boot.ipxe at the top is a link to the version in use; switching the
+# link is how a version is rolled out or rolled back (docs/sop/thin-client-image.md).
+location ^~ {{http_path}}/ {
+    alias {{http_root}}/;
+    allow {{subnet}};
+    deny all;
+    autoindex off;
+    default_type application/octet-stream;
+    sendfile on;
+    tcp_nopush on;
+    add_header Cache-Control "no-cache" always;
+}

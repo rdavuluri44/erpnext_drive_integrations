@@ -1,0 +1,13 @@
+# Printers by fixed address (P166); see /usr/local/sbin/thinclient-printers.
+[Unit]
+Description=Thin client printers by fixed address
+After=cups.service network-online.target
+Wants=cups.service network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/thinclient-printers
+StandardOutput=journal
+
+[Install]
+WantedBy=multi-user.target

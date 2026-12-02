@@ -1,0 +1,27 @@
+#!ipxe
+# Thin client boot script (P166), image version {{version}}.
+# Rendered from the deployment profile by integrations/thinclient; do not edit by hand.
+# iPXE loads the kernel and the start-up image; the start-up image fetches the whole system over HTTP into
+# memory (Debian live-boot, fetch=). Nothing is written to the machine.
+# Two entries: the normal one, chosen by itself after boot.menu_seconds, and "show messages" for when a PC does
+# not start (no quiet start-up, systemd's status lines and every log line on the screen; still no login).
+:start
+set base {{base}}
+menu Thin client {{version}}
+item normal Thin client
+item messages Thin client (show messages)
+{{choose}}
+:normal
+set args {{kernel_args}}
+goto load
+:messages
+set args {{kernel_args_messages}}
+:load
+echo Thin client {{version}}: loading the system
+kernel ${base}/vmlinuz initrd=initrd.img ${args} || goto retry
+initrd ${base}/initrd.img || goto retry
+boot || goto retry
+:retry
+echo The system could not be loaded; trying again in {{retry_seconds}} seconds.
+sleep {{retry_seconds}}
+goto start

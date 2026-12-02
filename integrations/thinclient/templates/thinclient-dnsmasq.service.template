@@ -1,0 +1,15 @@
+# The thin clients' boot answers (P166): a dnsmasq instance of its own, proxy-DHCP and TFTP only.
+# Rendered from the deployment profile by integrations/thinclient. Stop everything: see the SOP thin-client-image.
+[Unit]
+Description=Thin client network boot (proxy-DHCP and TFTP)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStartPre=/usr/sbin/dnsmasq --test --conf-file=/etc/thinclient/dnsmasq-thinclient.conf
+{{firewall}}
+ExecStart=/usr/sbin/dnsmasq --keep-in-foreground --conf-file=/etc/thinclient/dnsmasq-thinclient.conf --pid-file=
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,35 @@
+#!/bin/sh
+# Opens the thin-client boot ports in iptables while the boot services run, and closes them when they stop (P166).
+# Rendered from the deployment profile by integrations/thinclient. Each service has its own chain, added at the end
+# of INPUT, so the host's own rules are not changed and stopping the service removes every trace.
+#   thinclient-firewall open|close dnsmasq|http
+set -eu
+action=$1 service=$2
+chain="THINCLIENT-$(echo "$service" | tr a-z A-Z)"
+case "$action" in
+  open)
+    iptables -N "$chain" 2>/dev/null || iptables -F "$chain"
+    if [ "$service" = dnsmasq ]; then
+      # Boot requests come from machines without an address yet (source 0.0.0.0), so DHCP is matched on the port.
+      iptables -A "$chain" {{iface}}-p udp --dport 67 -j ACCEPT
+      iptables -A "$chain" {{iface}}-s {{subnet}} -p udp --dport 4011 -j ACCEPT
+      if [ {{tftp}} = 1 ]; then
+        iptables -A "$chain" {{iface}}-s {{subnet}} -p udp --dport 69 -j ACCEPT
+        # The transfer itself: the PC answers dnsmasq's port from this range.
+        iptables -A "$chain" {{iface}}-s {{subnet}} -p udp --dport {{tftp_ports}} -j ACCEPT
+      fi
+    else
+      iptables -A "$chain" {{iface}}-s {{subnet}} -p tcp --dport {{http_port}} -j ACCEPT
+    fi
+    iptables -C INPUT -j "$chain" 2>/dev/null || iptables -A INPUT -j "$chain"
+    ;;
+  close)
+    while iptables -D INPUT -j "$chain" 2>/dev/null; do :; done
+    iptables -F "$chain" 2>/dev/null || true
+    iptables -X "$chain" 2>/dev/null || true
+    ;;
+  *)
+    echo "usage: thinclient-firewall open|close dnsmasq|http" >&2
+    exit 2
+    ;;
+esac

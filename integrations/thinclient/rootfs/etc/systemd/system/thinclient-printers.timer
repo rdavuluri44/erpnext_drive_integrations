@@ -1,0 +1,11 @@
+# Try the printers again until each one has answered once (P166). The interval is printer_retry_seconds in the
+# profile (the rendered drop-in thinclient-printers.timer.d/retry.conf).
+[Unit]
+Description=Retry the thin client printers
+
+[Timer]
+OnBootSec=90s
+OnUnitInactiveSec=60s
+
+[Install]
+WantedBy=timers.target

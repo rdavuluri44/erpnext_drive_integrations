@@ -339,7 +339,8 @@
       "licence": "BSD-2-Clause",
       "used_in": [
         "deployment",
-        "website"
+        "website",
+        "thinclient"
       ],
       "status": "adopted",
       "watch": [
@@ -1083,7 +1084,8 @@
       "repo": "https://www.debian.org",
       "licence": "free software (Debian Free Software Guidelines), per package",
       "used_in": [
-        "P166"
+        "P166",
+        "thinclient"
       ],
       "status": "evaluating",
       "note": "thin clients (P166): chosen by the owner, 2 December 2026, as the thin-client system: Debian 13, minimal, built by a script in this repository, run in memory. Not built yet"
@@ -1091,9 +1093,10 @@
     {
       "name": "Chromium",
       "repo": "https://chromium.googlesource.com/chromium/src",
-      "licence": "BSD-3-Clause (and bundled third-party licences)",
+      "licence": "BSD-3-Clause (and bundled third-party licences; Debian copyright file of 156.0.8078.114-1~deb13u1, read 2 December 2026)",
       "used_in": [
-        "P166"
+        "P166",
+        "thinclient"
       ],
       "status": "evaluating",
       "note": "thin clients (P166): the kiosk browser, from Debian's packages; chosen over Firefox, which cannot use a phone as the passkey on Linux (Mozilla bug 1543674)"
@@ -1101,9 +1104,10 @@
     {
       "name": "cage",
       "repo": "https://github.com/cage-kiosk/cage",
-      "licence": "MIT (to verify from the licence file at the pinned version)",
+      "licence": "MIT (Expat; Debian copyright file of 0.2.0-2, read 2 December 2026)",
       "used_in": [
-        "P166"
+        "P166",
+        "thinclient"
       ],
       "status": "evaluating",
       "note": "thin clients (P166): the Wayland kiosk compositor that shows one full-screen browser"
@@ -1114,7 +1118,8 @@
       "licence": "GPL-2.0-or-later, parts UBDL (to verify)",
       "used_in": [
         "P166",
-        "P48"
+        "P48",
+        "thinclient"
       ],
       "status": "evaluating",
       "note": "thin clients (P166): the network boot loader served over TFTP by the branch router; also a candidate to carry in coreboot firmware"
@@ -1158,6 +1163,94 @@
       ],
       "status": "evaluating",
       "note": "thin clients (P166): considered and set aside 2 December 2026: security updates are a paid service"
+    },
+    {
+      "name": "live-boot",
+      "repo": "https://salsa.debian.org/live-team/live-boot",
+      "licence": "GPL-3.0-or-later (Debian copyright file of 1:20250815~deb13u1, read 2 December 2026)",
+      "used_in": [
+        "thinclient",
+        "P166"
+      ],
+      "status": "evaluating",
+      "note": "thin clients (P166): Debian's in-memory boot; its start-up image fetches the system image over HTTP (fetch=) and keeps it compressed in memory. Built into the trial image, from the pinned Debian snapshot"
+    },
+    {
+      "name": "mmdebstrap",
+      "repo": "https://gitlab.mister-muffin.de/josch/mmdebstrap",
+      "licence": "MIT (to verify)",
+      "used_in": [
+        "thinclient",
+        "P166"
+      ],
+      "status": "evaluating",
+      "note": "thin clients (P166): builds the Debian system for the image from the pinned snapshot (build tool, not shipped)"
+    },
+    {
+      "name": "squashfs-tools",
+      "repo": "https://github.com/plougher/squashfs-tools",
+      "licence": "GPL-2.0-or-later (to verify)",
+      "used_in": [
+        "thinclient",
+        "P166"
+      ],
+      "status": "evaluating",
+      "note": "thin clients (P166): packs the system into the compressed image (build tool, not shipped)"
+    },
+    {
+      "name": "dnsmasq",
+      "repo": "https://thekelleys.org.uk/dnsmasq",
+      "licence": "GPL-2.0-only OR GPL-3.0-only (to verify)",
+      "used_in": [
+        "thinclient",
+        "P166"
+      ],
+      "status": "evaluating",
+      "note": "thin clients (P166): proxy-DHCP and TFTP on the boot server for the network boot; never a normal DHCP server. Tried in the virtual office network on the test VM; not yet on the boot server"
+    },
+    {
+      "name": "CUPS",
+      "repo": "https://github.com/OpenPrinting/cups",
+      "licence": "Apache-2.0 with an exception for GPL-2.0 and LGPL-2.0 software (Debian copyright file of 2.4.10-3+deb13u2, read 2 December 2026)",
+      "used_in": [
+        "thinclient",
+        "P166"
+      ],
+      "status": "evaluating",
+      "note": "thin clients (P166): printing on the thin client, two office printers by fixed address, driverless IPP Everywhere"
+    },
+    {
+      "name": "cups-filters",
+      "repo": "https://github.com/OpenPrinting/cups-filters",
+      "licence": "GPL-2.0-or-later, some files GPL-2.0-only and others (Debian copyright file of 1.28.17-6+deb13u1, read 2 December 2026)",
+      "used_in": [
+        "thinclient",
+        "P166"
+      ],
+      "status": "evaluating",
+      "note": "thin clients (P166): turns the browser's PDF into what a driverless printer accepts"
+    },
+    {
+      "name": "BlueZ",
+      "repo": "https://github.com/bluez/bluez",
+      "licence": "GPL-2.0-or-later, some parts LGPL-2.1-or-later (Debian copyright file of 5.82-1.1, read 2 December 2026)",
+      "used_in": [
+        "thinclient",
+        "P166"
+      ],
+      "status": "evaluating",
+      "note": "thin clients (P166): Bluetooth for Chromium's phone sign-in (QR code and nearness); to be measured on the trial PC"
+    },
+    {
+      "name": "QEMU",
+      "repo": "https://gitlab.com/qemu-project/qemu",
+      "licence": "GPL-2.0-only (to verify)",
+      "used_in": [
+        "thinclient",
+        "P166"
+      ],
+      "status": "evaluating",
+      "note": "thin clients (P166): the virtual machine that tries each image on the test VM before a PC gets it (testing only, not shipped)"
     }
   ]
 }

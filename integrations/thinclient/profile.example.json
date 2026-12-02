@@ -1,0 +1,16 @@
+{
+  "_comment": "Example thin-client profile (P166) with reserved names only. The real profile, with the Desk address, the boot server and the printers' addresses, is private and stays out of this repository.",
+  "desk_url": "https://desk.example.com/",
+  "allowed_hosts": ["example.com"],
+  "language": "en-US",
+  "timezone": "UTC",
+  "keyboard_layout": "us",
+  "bluetooth": true,
+  "printers": [
+    {"name": "Office-MFP", "address": "printer-mfp.example", "description": "HP Laser MFP 136w", "location": "Office"},
+    {"name": "Office-Laser", "address": "192.0.2.21", "description": "HP LaserJet Pro M126nw", "location": "Office"}
+  ],
+  "default_printer": "Office-MFP",
+  "debian": {"suite": "trixie", "snapshot": "20261201T000000Z"},
+  "boot": {"server": "192.0.2.10", "subnet": "192.0.2.0/24"}
+}

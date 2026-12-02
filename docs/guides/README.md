@@ -53,6 +53,7 @@ companion. A pull request that changes a workflow's behaviour updates its guide 
 | [The admin's alert inbox](admin-alerts.md) | Alerts from every check, and who gets them |
 | [Cameras](cameras.md) | Recording and watching through the business system |
 | [Insights and the front page](insights-and-website.md) | Reports and the company front page |
+| [Thin clients](thin-clients.md) | Diskless office PCs that start from the network into one full-screen browser |
 
 **Operations**
 

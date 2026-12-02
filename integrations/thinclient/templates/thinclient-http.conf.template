@@ -1,0 +1,26 @@
+# nginx of its own for the thin-client images (P166). Rendered from the deployment profile by
+# integrations/thinclient; do not edit by hand. It listens only on the boot server's office address and port, and
+# answers only the office network. It shares nothing with another nginx on the host but the program.
+worker_processes 1;
+pid /run/thinclient-http.pid;
+error_log /var/log/thinclient/http-error.log;
+
+events {
+    worker_connections 256;
+}
+
+http {
+    access_log /var/log/thinclient/http-access.log;
+    server_tokens off;
+    types {
+        text/plain ipxe;
+    }
+    server {
+        listen {{server}}:{{port}};
+        server_name _;
+        location = / {
+            return 404;
+        }
+{{location}}
+    }
+}

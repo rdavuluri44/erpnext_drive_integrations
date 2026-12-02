@@ -1,0 +1,8 @@
+# A line about memory and the browser in the in-memory journal (P166 trial); see /usr/local/sbin/thinclient-report.
+[Unit]
+Description=Thin client status line
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/thinclient-report
+StandardOutput=journal
