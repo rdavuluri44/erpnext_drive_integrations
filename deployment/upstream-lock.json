@@ -24,6 +24,11 @@
     "ref": "v3.50.3",
     "commit": "d733108da600c42a01c174837c9694f956adea6c"
   },
+  "builder": {
+    "url": "https://github.com/frappe/builder.git",
+    "ref": "v1.40.1",
+    "commit": "1ecc0a51c50efa68fd5d5c8a2cba5d903f927d30"
+  },
   "payment_integration_utils": {
     "url": "https://github.com/resilient-tech/payment_integration_utils.git",
     "ref": "develop",

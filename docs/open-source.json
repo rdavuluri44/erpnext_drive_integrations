@@ -79,6 +79,18 @@
       ]
     },
     {
+      "name": "Frappe Builder",
+      "repo": "https://github.com/frappe/builder",
+      "licence": "MIT",
+      "used_in": [
+        "P171 (ERP core image; visual page builder)"
+      ],
+      "status": "adopted",
+      "watch": [
+        "builder"
+      ]
+    },
+    {
       "name": "Raven",
       "repo": "https://github.com/frappe/raven",
       "licence": "AGPL-3.0",
