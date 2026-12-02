@@ -68,9 +68,10 @@ discussion that led to a decision is not repeated here.
 - **Considered and set aside:** a separate small service with an administrator's token (a new component holding a
   strong credential); marking the route in an extension of the authenticator data (authentik does not keep it); a
   second key on the phone for QR sign-ins (more work for the app than the counter).
-- **Not yet:** applied to the test sign-in service (ready, waiting for the coordinator's sequencing with the shared
-  test site); the app's counter rule (the app's developer); the ERP half (claim checks, idle, heartbeat, calls);
-  production with P82's production step.
+- **On test since 2 December 2026, 11:04 UTC** (at `16f0edd`): recovery link, every client's sign-in page, the ERP's
+  authorization and login link, and the end-to-end smoke (with the ERP's calls) passed.
+- **Not yet:** the app's counter rule (the app's developer; until then `counter_route` stays `off`); the ERP half
+  (claim checks, idle, heartbeat, calls); production with P82's production step.
 
 *Where:* SOPs [second devices](sop/second-devices.md), [enrolment and re-keying](sop/app-key-enrolment-and-rekey.md)
 (both from P172, pull request #252) and [device and session review](sop/device-and-session-review.md); the guide
