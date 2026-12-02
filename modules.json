@@ -237,7 +237,7 @@
         "tools/fetch_face_addon.py",
         "tests/attestation/**",
         "tests/test_presence_rules.py",
-        "tests/test_presence_gates.py"
+        "tests/test_presence_gates.py", "tests/test_check_in_photo_digest.py"
       ],
       "depends_on": [
         "erp-addon-shell"

@@ -243,6 +243,14 @@ def transfer(employees,site,destination,scope,shift,remarks=''):
             'pending':True}
 
 
+def sent_photo_bytes(data):
+    """The photo's bytes exactly as the phone sent them: base64-decoded, before our re-encoding. This is what the key
+    phone signs as `photo_sha256` (P172); `decode_photo` re-encodes, so its bytes can never match what was signed."""
+    if not isinstance(data,str) or ',' not in data:return None
+    try:return base64.b64decode(data.split(',',1)[1],validate=True)
+    except (ValueError,binascii.Error):return None
+
+
 def decode_photo(data):
     if not isinstance(data,str) or len(data)>4_000_000:frappe.throw('Capture a photograph smaller than 3 MB.')
     try:
@@ -693,7 +701,7 @@ def self_capture(data):
     fail_rule(domain.own_photo_needed,False,bool(data.get('photo')))
     photo=decode_photo(data['photo']) if data.get('photo') else None
     from erpnext_drive_integrations.custom_hr import presence
-    proof=presence.check_in_proof(data,photo)
+    proof=presence.check_in_proof(data,sent_photo_bytes(data.get('photo')))
     if proof.get('cue_offline'):
         # Owner, 2 December 2026: a check-in taken without signal is kept and matched by the server when it arrives,
         # counted by its capture time; one the server cannot match goes to an approver, with the reason.
