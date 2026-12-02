@@ -25,7 +25,10 @@ function update(){const sidebar=window.frappe?.app?.sidebar,side=document.queryS
  const module=sidebar.current_module,app=sidebar.get_sidebar_app(),appName=app?.app_name||all[module]?.app,modules=Object.keys(all).filter(k=>all[k].app===appName);if(!modules.length)return;
  document.body.classList.add('uf-module-header');document.body.classList.toggle('uf-erp-utilities',appName==='erpnext');side.querySelectorAll('.uf-all-apps').forEach(item=>item.remove());
  let heading=side.querySelector('.uf-app-heading');if(!heading){heading=document.createElement('div');heading.className='uf-app-heading';side.prepend(heading);const home=document.createElement('span');home.className='uf-app-home';const image=document.createElement('img');image.alt='';home.append(image);const button=document.createElement('button');button.type='button';button.className='uf-module-picker';button.setAttribute('aria-label','Choose module');button.innerHTML='<span></span>'+icon('chevron-down');heading.append(home,button);
-  new frappe.ui.Dropdown({trigger:window.jQuery(button),options:()=>{const current=sidebar.get_sidebar_app();const name=current?.app_name||frappe.boot.module_sidebars[sidebar.current_module]?.app;return Object.entries(frappe.boot.module_sidebars).filter(([k,v])=>v.app===name).map(([key,v])=>({name:'module-'+key,label:v.label||key,icon:frappe.get_module_icon(key),onclick:()=>{sidebar.open_module(key);refresh();}}));}});
+  /* P170 (owner, 2 December 2026): one proper 2-level dropdown (module, with its screens indented), not Frappe's
+     cascading pop-up. The shared helper (two-level-menu) draws it; it loads before this file. */
+  if(window.ufTwoLevelMenu)window.ufTwoLevelMenu(button,()=>moduleGroups(sidebar),{minWidth:260});
+  else new frappe.ui.Dropdown({trigger:window.jQuery(button),options:()=>moduleGroups(sidebar).map(g=>({name:'module-'+g.key,label:g.label,onclick:g.onActivate}))});
  }
  let logo=app?.app_logo_url;if(Array.isArray(logo))logo=logo[0];const image=heading.querySelector('img');if(logo&&image.getAttribute('src')!==logo)image.src=logo;image.hidden=!logo;heading.title=app?.app_title||appName;
  const label=all[module]?.label||module,span=heading.querySelector('button span');if(span.textContent!==label)span.textContent=label;
@@ -38,6 +41,19 @@ function update(){const sidebar=window.frappe?.app?.sidebar,side=document.queryS
    framework's own search (its row stays hidden inside the Desk), and shows only where that search exists and its
    own row is not already shown. The rows moved out of the user menu: the framework's name of the entry, the label,
    the icon. */
+/* P170: the module switcher as one 2-level list. Level 1 is each module (workspace) of the current Frappe app;
+   level 2 is that module's own screens (its sidebar Links, already permission-filtered by the framework), indented.
+   One scrollable panel, no cascade. Non-Frappe apps (Drive, Mail, Documents, Chat) are separate and never reach here. */
+function navItem(it){try{
+  if(it.link_type==='DocType'&&it.link_to){const tree=(frappe.boot.treeviews||[]);const isTree=tree.includes?tree.includes(it.link_to):false;return [isTree?'Tree':'List',it.link_to];}
+  if(it.link_type==='Report'&&it.link_to){const r=(frappe.boot.allowed_reports||{})[it.link_to];if(r&&r.report_type==='Report Builder'&&r.ref_doctype)return ['List',r.ref_doctype,'Report',it.link_to];return ['query-report',it.link_to];}
+  if(it.link_type==='Page'&&it.link_to)return [it.link_to];
+ }catch(_){}return null;}
+function moduleGroups(sidebar){const all=frappe.boot?.module_sidebars||{};const current=sidebar.get_sidebar_app?.();const app=current?.app_name||all[sidebar.current_module]?.app;
+ return Object.entries(all).filter(([k,v])=>v.app===app).map(([key,v])=>{const items=[];
+  for(const it of v.items||[]){if(!it||it.type!=='Link'||!it.link_to||it.filters)continue;const route=navItem(it);const label=(it.label&&it.label!==it.link_to)?it.label:it.link_to;
+   items.push({label,onActivate:()=>{try{sidebar.open_module(key);}catch(_){}if(route){try{frappe.set_route(route);}catch(_){}}refresh();}});}
+  return {key,label:v.label||key,expanded:key===sidebar.current_module,onActivate:()=>{sidebar.open_module(key);refresh();},items};});}
 const USER_ROWS=[['settings','My Settings','settings'],['workspace-selector','Manage Dock','monitor'],['reload','Reload','rotate-ccw']];
 function userOptions(sidebar){try{return(sidebar.user_menu_options?.()||[]).flatMap(g=>g.options||[]).filter(o=>{try{return!o.condition||o.condition();}catch(_){return false;}});}catch(_){return[];}}
 function refresh(){if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;update();});}

@@ -36,7 +36,9 @@ class AppMenuLinkTests(unittest.TestCase):
         self.assertIn("'uf-hide-home'", HEADER)
 
     def test_browsers_get_the_new_script_version(self):
-        self.assertIn("module-header-20261115.js?v=8", HOOKS)
+        # P170 (owner, 2 December 2026): the 2-level menu helper loads before the header, which is bumped to v=9.
+        self.assertIn("module-header-20261115.js?v=9", HOOKS)
+        self.assertIn("two-level-menu-20261202.js", HOOKS)
 
 
 

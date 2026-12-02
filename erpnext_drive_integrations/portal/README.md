@@ -12,8 +12,9 @@ Turns ERPNext into the office portal behind authentik SSO: sign-in and global lo
 - `erpnext_drive_integrations/public/session.js`
 - `erpnext_drive_integrations/public/push-client.js`
 - `erpnext_drive_integrations/public/push-worker.js`
+- `erpnext_drive_integrations/public/two-level-menu-*.js`
 - `erpnext_drive_integrations/public/module-header-*.js`
-- `erpnext_drive_integrations/public/keyword-search-*.js`
+- `erpnext_drive_integrations/public/slash-search-*.js`
 - `erpnext_drive_integrations/www/signed_out.*`
 - `erpnext_drive_integrations/www/place_holder.*`
 - `erpnext_drive_integrations/www/__init__.py`
@@ -110,7 +111,8 @@ record is first saved and logs and ignores a stored value outside the range.
 ## Tests
 
 - `tests/portal/test_mobile.py`
-- `tests/test_keyword_search.py`
+- `tests/test_slash_search.py`
+- `tests/test_two_level_menu.py`
 - `tests/portal/test_native_app.py` (P134: the client, the link file, the token list, the proxy route)
 
 Run all suites offline with `python tools/run_unit_tests.py` in the matching ERP Python environment.
@@ -158,25 +160,26 @@ person's button with About, font size, mode and Sign out.
   `/place_holder#open:/desk/...` a page of the business system. The proxy sends a person's page visit to an
   application's own address there (P112, register PROXY-7).
 
-### Keyword search on every ERPNext and Frappe HR page (P31, first step)
+### The Desk's own search, focused with "/" (P31)
 
-A keyword field named **Command** on every ERPNext, Frappe HR and India Compliance page
-(`public/keyword-search-*.js`): on a desktop in the left pane's fixed rows, just above Reload (an icon in the folded
-rail, which opens the field beside it); on a phone-width page (under 768 px) along the bottom, above the row of
-buttons, with its results opening upwards (owner, 2 December 2026). Typing keywords lists, best match first, the modules, lists, settings, new forms, reports and pages of
-the application on screen that the person may open; every keyword must match. Arrow keys and Enter, or a click,
-open one; Escape clears the field, a second Escape leaves it. **/** goes to the field when the person is not typing
-elsewhere. ERPNext's search also covers the India Compliance (GST) screens, and the field shows in that app too.
+The earlier custom "Command" field was removed (owner, 2 December 2026: "lets live with default search as it was
+already"). ERPNext's own search bar (the awesomebar) is unchanged. `public/slash-search-*.js` only lets **/** focus
+that bar, as in many web apps: it does nothing while the person is typing in a field, with a modifier held, or with a
+dialog or menu open, and it does nothing if a newer Frappe already handles "/" itself. It never changes what the
+search does.
 
-- **What it may show:** only what Frappe already allows this person: `frappe.boot.user.can_read`, `can_create`,
-  `can_search` and `can_get_report`, `frappe.boot.allowed_reports`, `page_info` and `module_sidebars`. Only the
-  modules of the application on screen: its sidebars and the modules Frappe files under it (`module_app`).
-- **One question to the server:** `portal.keyword_search.doctype_modules` (GET) gives the module of each DocType
-  the person can read, from Frappe's own list (`frappe.get_user().get_can_read()`). It writes nothing. Without
-  an answer the field still offers the forms of the application's own sidebars.
-- **What it does:** a choice only opens a page through Frappe's router, or a new form that is not saved. Nothing is
-  saved, submitted or changed, and nothing typed is run. Short codes (such as PO) are not part of this step.
-- **Which applications** get the field is a list in the script (`APPS`: `erpnext`, `hrms`).
+### The module switcher as one 2-level dropdown (P170)
+
+The "choose module" button at the top of every Frappe app (ERPNext, Frappe HR, India Compliance) opens one proper
+dropdown instead of Frappe's cascading pop-up (owner, 2 December 2026: "make it a single proper dropdown, not a
+popup ... 2-level drop down with a little indent for 2nd level"). `public/two-level-menu-*.js` is a shared helper
+(`window.ufTwoLevelMenu`) that draws a single scrollable panel: level 1 is each module of the current app; level 2
+is that module's own screens, indented. It is an **accordion** — one module's screens are open at a time, and
+opening a module collapses the previously open one (owner, 2 December 2026: "when one dropdown is clicked, close
+earlier. it saves space & clutter"). The current module opens by default. Keyboard: Up/Down move, Enter opens,
+Escape closes; it closes on an outside click. Everything shown is already permission-filtered by Frappe
+(`module_sidebars`). The helper is reusable, so Insights and, later, Builder (P171) use the same dropdown. Non-Frappe
+apps (Drive, Mail, Documents, Chat) are separate and keep their own menus.
 
 ### Sign-out on the Desk (P53)
 

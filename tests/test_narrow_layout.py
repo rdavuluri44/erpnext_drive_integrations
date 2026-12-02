@@ -16,7 +16,8 @@ HOOKS = (ROOT / 'erpnext_drive_integrations/portal/hooks.py').read_text(encoding
 
 class NarrowLayoutTests(unittest.TestCase):
     def test_loaded_after_the_module_header_in_every_desk_app(self):
-        self.assertIn("'/assets/erpnext_drive_integrations/module-header-20261115.js?v=8', "
+        self.assertIn("'/assets/erpnext_drive_integrations/two-level-menu-20261202.js?v=1', "
+                      "'/assets/erpnext_drive_integrations/module-header-20261115.js?v=9', "
                       "'/assets/erpnext_drive_integrations/narrow-layout-20261201.js?v=2'", HOOKS)
 
     def test_same_phone_line_as_frappe(self):
