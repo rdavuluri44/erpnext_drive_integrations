@@ -1034,6 +1034,9 @@
         "mobile-native/**",
         "tests/test_mobile_native.py"
       ],
+      "exclude": [
+        "mobile-native/reference/appkey/**"
+      ],
       "depends_on": [],
       "tests": [
         "tests/test_mobile_native.py"
@@ -1048,6 +1051,37 @@
           "name": "Kotlin",
           "license": "Apache-2.0",
           "url": "https://github.com/JetBrains/kotlin"
+        }
+      ]
+    },
+    {
+      "id": "mobile-native-appkey-reference",
+      "title": "ERP Mobile's own passkey: reference implementation (P82)",
+      "summary": "A reference in Kotlin for the app's developer to adapt, not wired into the app: the Keystore key and BiometricPrompt signing, the WebAuthn registration and assertion objects (CBOR, authenticator data, android-key attestation), the odd/even signature-counter rule, the sign-in service's enrolment and sign-in flow calls and the ERP's sign-up calls, with JVM tests and a cross-check against the sign-in service's own checker.",
+      "readme": "mobile-native/reference/appkey/README.md",
+      "paths": [
+        "mobile-native/reference/appkey/**",
+        "tests/test_mobile_native_appkey_reference.py"
+      ],
+      "depends_on": [],
+      "tests": [
+        "tests/test_mobile_native_appkey_reference.py"
+      ],
+      "upstream": [
+        {
+          "name": "Jetpack Compose and AndroidX",
+          "license": "Apache-2.0",
+          "url": "https://github.com/androidx/androidx"
+        },
+        {
+          "name": "Kotlin",
+          "license": "Apache-2.0",
+          "url": "https://github.com/JetBrains/kotlin"
+        },
+        {
+          "name": "py_webauthn (optional, in the cross-check)",
+          "license": "BSD-3-Clause",
+          "url": "https://github.com/duo-labs/py_webauthn"
         }
       ]
     }

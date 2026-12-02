@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The library needs no permission of its own (USE_BIOMETRIC comes with androidx.biometric, INTERNET with the app).
+     The invitation App Link's intent filter belongs in the app's own manifest: see the README, "Wiring it in". -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" />

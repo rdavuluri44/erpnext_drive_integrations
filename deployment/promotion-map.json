@@ -142,9 +142,14 @@
     },
     {
       "name": "Mobile app",
-      "paths": ["mobile/**", "mobile-native/**"],
+      "paths": ["mobile/**", "mobile-native/*", "mobile-native/app/**", "mobile-native/core/**", "mobile-native/gradle/**"],
       "stacks": ["mobile"],
       "steps": ["build and distribute the app (no server stack)"]
+    },
+    {
+      "name": "App-key reference for the app's developer (P82; not built into the app, reaches no stack)",
+      "paths": ["mobile-native/reference/**"],
+      "stacks": []
     },
     {
       "name": "Camera recorder (Frigate TrueNAS app, P46)",

@@ -870,6 +870,16 @@
       "note": "P82 trial app (mobile/trials/passkey-android), never shipped; 4.13.2, tests only"
     },
     {
+      "name": "py_webauthn",
+      "repo": "https://github.com/duo-labs/py_webauthn",
+      "licence": "BSD-3-Clause",
+      "used_in": [
+        "P82"
+      ],
+      "status": "evaluating",
+      "note": "P82 app-key reference (mobile-native/reference/appkey): optional, in its cross-check only, to run authentik's own first-step WebAuthn checks on what the Kotlin reference builds; 3.0.0, the version authentik 2026.8.7 ships; never shipped by us; no open advisories (OSV, 2 December 2026)"
+    },
+    {
       "name": "Google code scanner (play-services-code-scanner)",
       "repo": "https://developers.google.com/ml-kit/vision/barcode-scanning/code-scanner",
       "licence": "Android Software Development Kit licence (not open source)",
