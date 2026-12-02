@@ -82,7 +82,10 @@ fun HrPreviewScreen(
 private const val ME = "EMP-A"
 
 /** Test builds only: the stand-in's draft, outside every screen, so it outlives leaving HR. */
-private val StandInDraft = HrDraft()
+internal val StandInDraft = HrDraft()
+
+/** Sign-out, and a different person signing in: the unsent leave form and its IDs go. */
+internal fun forgetHrDraft() = StandInDraft.clear()
 
 /** The pretend server: answers what it was sent, with a record name; refuses a long Sick Leave like a server rule would. */
 private fun standInServer(signal: BooleanArray) = Transport { method, args, _ ->

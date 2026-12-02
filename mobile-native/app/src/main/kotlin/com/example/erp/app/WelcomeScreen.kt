@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import com.example.erp.core.AccessRequest
 import com.example.erp.core.Approval
 import com.example.erp.core.Format
+import com.example.erp.core.SignInFailure
 import com.example.erp.core.Welcome
 import com.example.erp.core.hideMiddle
 import java.time.LocalDateTime
@@ -44,6 +45,9 @@ class WelcomeActions(
     val requestAgain: () -> Unit,
     val makeKey: () -> Unit,
     val unlock: () -> Unit,
+    val signIn: () -> Unit,
+    val tryAgain: () -> Unit,
+    val signOut: () -> Unit,
 )
 
 /** What the Welcome screens show besides the situation itself. */
@@ -63,6 +67,12 @@ data class WelcomeFacts(
     val keyProblem: String? = null,
     /** Make your key and Unlock: why the last touch did not work, when the key is kept and it can be tried again. */
     val trouble: String? = null,
+    /** Sign in: false for a build that has no server to sign in to. */
+    val canSignIn: Boolean = true,
+    /** Sign in: the server's name, shown so the person knows where the browser will take them. */
+    val server: String = "",
+    /** Make your key: a test build without a server, where nobody signs in and everything inside is made up. */
+    val standIn: Boolean = false,
 )
 
 /**
@@ -86,7 +96,95 @@ fun WelcomeScreen(welcome: Welcome, facts: WelcomeFacts, actions: WelcomeActions
         Welcome.MakeKey -> MakeKey(facts, actions, openHelp)
         Welcome.Unlock -> Unlock(facts, actions, openHelp)
         is Welcome.KeyGone -> KeyGone(welcome, actions, openHelp)
+        // The sign-in's own screens carry no "How it works": that page describes the access request, which the
+        // server does not have yet.
+        is Welcome.NeedsSignIn -> NeedsSignIn(welcome, facts, actions)
+        Welcome.Working -> Working()
+        is Welcome.Stuck -> Stuck(welcome, actions)
+        is Welcome.UpdateApp -> UpdateApp(welcome)
     }
+}
+
+@Composable
+private fun KeyMark(modifier: Modifier = Modifier) {
+    Box(modifier.size(72.dp).background(Look.Accent, RoundedCornerShape(20.dp)), contentAlignment = Alignment.Center) {
+        Icon(painterResource(R.drawable.ic_key), contentDescription = null, modifier = Modifier.size(38.dp), tint = Look.Ground)
+    }
+}
+
+@Composable
+private fun NeedsSignIn(welcome: Welcome.NeedsSignIn, facts: WelcomeFacts, actions: WelcomeActions) {
+    Page(
+        content = {
+            TopBar()
+            KeyMark(Modifier.align(Alignment.CenterHorizontally))
+            Title("ERP Mobile", centre = true)
+            Lead("Sign in once. After that the app opens with your fingerprint.", centre = true)
+            RowCard(R.drawable.ic_shield, "Your passkey, in the browser", "The phone's browser opens. Sign in there as you do on the computer.")
+            RowCard(R.drawable.ic_key, "Then this phone's key", "One touch of the fingerprint sensor makes it.")
+            when {
+                !facts.canSignIn -> Notice(StatusKind.BAD, SignInFailure.NOT_SET_UP.sentence)
+                welcome.why != null -> Notice(StatusKind.WARN, welcome.why.orEmpty())
+                welcome.started -> Notice(StatusKind.INFO, "A sign-in was started. Finish it in the browser, or start again here.")
+            }
+            if (facts.account.isNotBlank()) Small("This phone holds the work of ${facts.account}. If someone else signs in, it is erased first.")
+        },
+        buttons = {
+            if (facts.canSignIn) MainButton(if (welcome.started) "Sign in again" else "Sign in", actions.signIn, forward = true)
+            if (facts.canSignIn && facts.server.isNotBlank()) Small("You sign in to ${facts.server}.", centre = true)
+        },
+    )
+}
+
+@Composable
+private fun Working() {
+    Page(
+        content = {
+            TopBar()
+            KeyMark(Modifier.align(Alignment.CenterHorizontally))
+            Title("Signing you in", centre = true)
+            Lead("The server is asked who you are and what you may do. This takes a few seconds.", centre = true)
+        },
+        buttons = {},
+    )
+}
+
+@Composable
+private fun Stuck(stuck: Welcome.Stuck, actions: WelcomeActions) {
+    var confirm by rememberSaveable { mutableStateOf(false) }
+    Page(
+        content = {
+            TopBar()
+            Eyebrow("Sign-in")
+            Title("Not finished")
+            Notice(StatusKind.BAD, stuck.sentence)
+        },
+        buttons = {
+            if (confirm) {
+                Notice(StatusKind.WARN, "Sign out? Everything of yours on this phone is erased, and you sign in again from the start.")
+                OutlineButton("Yes, sign out", { confirm = false; actions.signOut() }, danger = true)
+                MainButton("Stay", { confirm = false })
+            } else {
+                if (stuck.retry) MainButton("Try again", actions.tryAgain)
+                OutlineButton("Sign out", { confirm = true }, danger = true)
+            }
+        },
+    )
+}
+
+/** The server accepts only a newer app. Nothing else is offered here: no way into the app, and no way around. */
+@Composable
+private fun UpdateApp(update: Welcome.UpdateApp) {
+    Page(
+        content = {
+            TopBar()
+            Eyebrow("This app")
+            Title("Update the app")
+            Notice(StatusKind.BAD, "This copy of the app (version ${update.have}) is too old for the server, which accepts version ${update.need} or newer.")
+            Lead("Get the new version from whoever gave you the app. What you already sent is safe on the server.")
+        },
+        buttons = {},
+    )
 }
 
 /**
@@ -127,9 +225,7 @@ private fun RequestAccess(actions: WelcomeActions, onHelp: () -> Unit) {
     Page(
         content = {
             TopBar(onHelp = onHelp)
-            Box(Modifier.align(Alignment.CenterHorizontally).size(72.dp).background(Look.Accent, RoundedCornerShape(20.dp)), contentAlignment = Alignment.Center) {
-                Icon(painterResource(R.drawable.ic_key), contentDescription = null, modifier = Modifier.size(38.dp), tint = Look.Ground)
-            }
+            KeyMark(Modifier.align(Alignment.CenterHorizontally))
             Title("ERP Mobile", centre = true)
             Lead("Your phone becomes your key.", centre = true)
             RowCard(R.drawable.ic_fingerprint, "Opens with your fingerprint", "No password to remember or share.")
@@ -241,6 +337,8 @@ private fun MakeKey(facts: WelcomeFacts, actions: WelcomeActions, onHelp: () -> 
             Lead("Touch the fingerprint sensor once. The key is made in this phone's secure chip and never leaves it.")
             FingerprintMark(Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp))
             RowCard(R.drawable.ic_lock, "Stays in this phone", "It cannot be copied, backed up or moved.")
+            if (facts.standIn) Notice(StatusKind.INFO, "Test build without a server: nobody signs in, and everything inside is made up.")
+            else if (facts.account.isNotBlank()) Small("Signed in as ${facts.account}.")
             if (facts.keyProblem != null) Notice(StatusKind.BAD, "This phone cannot protect a key: ${facts.keyProblem} No key was made.")
             else if (facts.trouble != null) Notice(StatusKind.WARN, facts.trouble)
         },

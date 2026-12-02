@@ -1,6 +1,7 @@
 package com.example.erp.app
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color as AndroidColor
@@ -31,26 +32,24 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.fragment.app.FragmentActivity
-import com.example.erp.core.AccessRequest
 import com.example.erp.core.AlertAction
-import com.example.erp.core.AppSettings
-import com.example.erp.core.Approval
+import com.example.erp.core.Door
 import com.example.erp.core.Format
 import com.example.erp.core.KeyLoss
 import com.example.erp.core.KeyState
 import com.example.erp.core.Lead
 import com.example.erp.core.LockRules
 import com.example.erp.core.OutdoorSwitch
-import com.example.erp.core.ParsedSettings
 import com.example.erp.core.Palettes
 import com.example.erp.core.Point
 import com.example.erp.core.Reply
 import com.example.erp.core.Saver
+import com.example.erp.core.SignIn
 import com.example.erp.core.Slot
 import com.example.erp.core.Trace
 import com.example.erp.core.Tracer
 import com.example.erp.core.Transport
-import com.example.erp.core.welcomeFor
+import com.example.erp.core.Welcome
 import java.time.LocalDateTime
 import java.util.UUID
 import kotlin.concurrent.thread
@@ -60,17 +59,78 @@ private class LockView(val key: KeyState, val loss: KeyLoss?, val misses: Int, v
 
 // FragmentActivity: the fingerprint question of the AndroidX library needs it.
 class MainActivity : FragmentActivity() {
-    private val tracer = Tracer()
+    /** Who is signed in, for the whole app: a sign-in in the browser outlives this screen. */
+    private val account by lazy { Account.of(this) }
+
+    /** Attendance through the signed-in connection; offered only while someone is signed in. */
+    private val serverAttendance by lazy { ServerAttendance(account.reader, account.transport, account.tracer) }
+    private val tracer by lazy { account.tracer }
+    private var door by mutableStateOf<Door>(Door.Out())
+
+    /**
+     * The one stand-in left at the door: a test build without a server has nobody to sign in, so a phone without
+     * a key goes to "Make your key" as if someone had (cleanup list). Never in a real build, which signs in or
+     * says that it cannot. The access request of the Welcome screens has no server part yet and is in the preview only.
+     */
+    private val standIn by lazy { BuildConfig.DEBUG && !account.config.ready }
     private val outdoorSwitch = OutdoorSwitch()
     private val lock by lazy { PhoneLock(this) }
     private var lockView by mutableStateOf<LockView?>(null)
     private var asking = false
     private var traces by mutableStateOf(emptyList<Trace>())
 
-    /** Every call of the app goes through this one saving layer and this one connection. */
+    /**
+     * Every call of the app goes through this one saving layer and this one connection, with the sign-in token
+     * ([Account.transport]). Only the stand-in build, where nobody can sign in, calls without one.
+     */
     private val saver by lazy {
         val server = BuildConfig.SERVER
-        Saver(tracer, if (server.isEmpty()) Transport { _, _, _ -> Reply.NoConnection("no server address is set in this build") } else HttpTransport(server))
+        Saver(
+            tracer,
+            when {
+                account.config.ready -> account.transport
+                server.isEmpty() -> Transport { _, _, _ -> Reply.NoConnection("no server address is set in this build") }
+                else -> HttpTransport(server)
+            },
+        )
+    }
+
+    /** The sign-in moved on, on whichever thread: the screen follows. */
+    private val onAccount: () -> Unit = {
+        runOnUiThread {
+            door = account.door
+            traces = tracer.all()
+            if (!asking) readLock()
+        }
+    }
+
+    override fun onDestroy() {
+        // The account outlives this screen; it must not hold on to it. (A newer screen may have taken over already.)
+        if (account.onChange === onAccount) account.onChange = {}
+        super.onDestroy()
+    }
+
+    /** Sign-in work talks to the server, so it runs off the main thread; the screen follows through [Account.onChange]. */
+    private fun work(block: () -> Unit) {
+        thread { block() }
+    }
+
+    /** The phone's own browser opens the server's sign-in page. Never a page inside the app. */
+    private fun signIn() {
+        val address = account.begin() ?: return
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, address.toUri()).addCategory(Intent.CATEGORY_BROWSABLE))
+        } catch (e: ActivityNotFoundException) {
+            account.notStarted()
+        }
+    }
+
+    /** The phone is wiped at once; the server is told afterwards, when it can be reached. */
+    private fun signOut() {
+        val tellServer = account.signOut(alerts.address)
+        traces = tracer.all()
+        readLock()
+        work(tellServer)
     }
 
     /** Test builds: one real call to the server's "are you there" function, so the path can be seen in Data trace. */
@@ -110,8 +170,8 @@ class MainActivity : FragmentActivity() {
             // The phone shows its own question once or twice; after that only its settings can switch alerts on.
             fix == Fix.ALLOW && Build.VERSION.SDK_INT >= 33 && !askedForAlerts -> {
                 askedForAlerts = true
-                // The phone's own question. Asked the older way on purpose: the newer way needs a newer part than
-                // the fingerprint library brings, and one more library is not worth it for one question.
+                // The phone's own question, asked the older way. Since fragment 1.8.9 (1 Dec 2026) the newer way
+                // would work too; this one is kept because it works and is tested.
                 ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), ASK_ALERTS)
             }
             fix == Fix.ON_TOP -> openSetting(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:$packageName".toUri()))
@@ -127,6 +187,12 @@ class MainActivity : FragmentActivity() {
     private fun opened(intent: Intent?) {
         // Reopened from the list of recent apps: the old alert's wish was followed once already.
         if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        if (intent.action == Intent.ACTION_VIEW) {
+            // A link opened the app: the return from the sign-in in the browser, or something posing as it. The
+            // rules decide whether it is believed; nothing in it is used before that.
+            intent.dataString?.let { link -> work { account.returned(link) } }
+            return
+        }
         when (intent?.getStringExtra(AlertCenter.OPEN_PLACE)) {
             Lead.INBOX.name -> { goTo = Place.INBOX; goTool = null }
             Lead.CHAT.name -> { goTo = Place.CHAT; goTool = null }
@@ -169,7 +235,11 @@ class MainActivity : FragmentActivity() {
         Session.askOnArrival = false
         ask(this) { result ->
             asking = false
-            if (result is LockResult.Opened) Session.open(result.dataKey)
+            if (result is LockResult.Opened) {
+                Session.open(result.dataKey)
+                // What a sign-in left in memory goes into the safe now; then the server is asked again who this is.
+                if (account.opened()) work { account.start() }
+            }
             readSafeNote()
             readLock((result as? LockResult.Trouble)?.sentence)
         }
@@ -201,7 +271,7 @@ class MainActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         // The daily path: arrive, touch the sensor. After the person closed the question it waits for a tap.
-        if (!Session.isOpen && Session.askOnArrival && lockView?.key == KeyState.PRESENT) touch(lock::open)
+        if (!Session.isOpen && Session.askOnArrival && lockView?.key == KeyState.PRESENT && door !is Door.Update) touch(lock::open)
     }
 
     override fun onStop() {
@@ -219,10 +289,12 @@ class MainActivity : FragmentActivity() {
         // decision of 28 November 2026). A build for people always blocks them.
         if (!BuildConfig.DEBUG) window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         val testBuild = BuildConfig.DEBUG
-        // The server's settings arrive with the bootstrap (not built yet): a real build uses the defaults until then, a
-        // test build a stand-in server's (cleanup list).
-        val serverSettings = if (testBuild) STAND_IN_SETTINGS else ParsedSettings(AppSettings.DEFAULTS, emptyList())
-        SettingsInUse.start(serverSettings.settings)
+        // The server's settings arrive with its start answer after sign-in. Until then: the defaults (a test build:
+        // a stand-in server's, cleanup list), with the lock numbers this phone kept from the last answer wherever
+        // those are stricter, so the door is never looser than the server asked.
+        SettingsInUse.start(account.doorSettings())
+        account.onChange = onAccount
+        door = account.door
         val settings = getSharedPreferences("display", Context.MODE_PRIVATE)
         val sensors = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         val lightSensor: Sensor? = sensors.getDefaultSensor(Sensor.TYPE_LIGHT)
@@ -259,8 +331,14 @@ class MainActivity : FragmentActivity() {
 
             ErpTheme(palette) {
                 val view = lockView
+                val now = door
+                // One rule decides what is in front of the app's own screens: the door, the sign-in, "update the app".
+                val front = view?.let { SignIn.screen(it.key, it.loss, Session.isOpen, now, account.waiting, standIn) }
                 if (!Session.isOpen) {
-                    if (view != null) Box(Modifier.fillMaxSize().background(Look.Ground).safeDrawingPadding()) { LockScreen(view) }
+                    if (view != null && front != null) Box(Modifier.fillMaxSize().background(Look.Ground).safeDrawingPadding()) { LockScreen(view, front) }
+                } else if (view != null && front != null) {
+                    // Open, but nobody is signed in (or the app is too old): no screen of the app is shown.
+                    Box(Modifier.fillMaxSize().background(Look.Ground).safeDrawingPadding()) { LockScreen(view, front) }
                 } else if (view != null) AppFrame(
                     FrameState(
                         palette, testBuild, traces, view.phone, "${Build.MANUFACTURER} ${Build.MODEL}", BuildConfig.VERSION_NAME,
@@ -268,7 +346,10 @@ class MainActivity : FragmentActivity() {
                         safeNote = safeNote,
                         alerts = alerts,
                         settings = SettingsInUse.now,
-                        settingProblems = serverSettings.problems,
+                        settingProblems = (now as? Door.In)?.problems.orEmpty(),
+                        signedIn = (now as? Door.In)?.let { "${it.person.fullName} (${it.person.user}), on ${account.config.host}" },
+                        attendance = if (now is Door.In) serverAttendance else null,
+                        newerServer = (now as? Door.In)?.newerServer == true,
                     ),
                     sign = ::sign,
                     alertActions = AlertActions(
@@ -302,41 +383,42 @@ class MainActivity : FragmentActivity() {
                     onTryConnection = ::tryConnection,
                     onSafeNote = { safe.put(TEST_NOTE, LocalDateTime.now().toString()); readSafeNote() },
                     onSettings = { SettingsInUse.now = it },
+                    onSignOut = if (now is Door.In) ::signOut else null,
                 )
             }
         }
     }
 
     /**
-     * The locked app. Which screen is shown is decided by the rule [welcomeFor], from this phone's key.
-     * Until sign-in exists (Phase 1 part 4) nothing can say "approved", so a phone without a key is treated as
-     * approved and goes straight to "Make your key" (cleanup list). A key made this way opens nothing but the
-     * app's own screens: there is no sign-in to protect yet.
+     * What is in front of the app's own screens. Which screen that is was decided by the rule [SignIn.screen], from
+     * this phone's key and from where the sign-in stands; this only draws it and wires its buttons.
      */
     @androidx.compose.runtime.Composable
-    private fun LockScreen(view: LockView) {
-        // The stand-in below must never reach people: a real build waits for sign-in.
-        check(BuildConfig.DEBUG || view.key != KeyState.NONE) { "sign-in is not built yet" }
-        val now = LocalDateTime.now()
-        val approved = AccessRequest(now, Approval.CONFIRMED, now, Approval.CONFIRMED, now)
+    private fun LockScreen(view: LockView, front: Welcome) {
         WelcomeScreen(
-            welcomeFor(view.key, view.loss, if (view.key == KeyState.NONE) approved else null),
+            front,
             WelcomeFacts(
-                account = "",
+                account = account.user.orEmpty(),
                 mobile = "",
-                now = now,
+                now = LocalDateTime.now(),
                 triesLeft = if (view.misses > 0) LockRules.triesLeft(view.misses, SettingsInUse.now.lockMisses) else null,
                 keyProblem = if (view.phone.usable) null else "its fingerprint sensor is not ready. Save your fingerprint in the phone's Settings, then come back.",
                 trouble = view.trouble,
+                canSignIn = account.config.ready,
+                server = account.config.host,
+                standIn = standIn,
             ),
             WelcomeActions(
-                // The three request buttons belong to screens this rule cannot reach before the server part exists.
+                // The three request buttons belong to screens the rule cannot choose before the server has access requests.
                 requestAccess = {},
                 checkAgain = {},
                 cancelRequest = {},
                 requestAgain = { lock.forgetLoss(); readLock() },
                 makeKey = { touch(lock::make) },
                 unlock = { touch(lock::open) },
+                signIn = ::signIn,
+                tryAgain = { work { account.retry() } },
+                signOut = ::signOut,
             ),
         )
     }

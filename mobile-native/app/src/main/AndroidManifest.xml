@@ -15,6 +15,11 @@
          that the phone restarted and sets the reminder again. Nothing else happens then. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- Attendance: where the phone is when the person checks in or marks the team, asked for when first needed and
+         only while the app is in use. The photo is taken by the phone's camera app, so the app needs no camera
+         permission of its own. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
     <application
         android:name=".ErpApp"
@@ -32,10 +37,24 @@
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density|fontScale|locale|layoutDirection|fontWeightAdjustment|colorMode|grammaticalGender"
             android:exported="true"
+            android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- The return from the sign-in in the phone's browser: an https App Link for one host and one path
+                 (set privately for the build). The phone hands such a link only to the app that the host's own
+                 app-link file names (autoVerify); an unverified link stays in the browser. No private scheme: any
+                 app could claim one. The link is believed only as the answer to the sign-in this phone started
+                 (`core` SignIn.checkReturn). One screen (singleTask), so the return reaches the screen that asked. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="${appLinkHost}" />
+                <data android:path="${appLinkPath}" />
             </intent-filter>
         </activity>
         <!-- The full page when an approval rings: its own task, not in the list of recent apps, shown over the
@@ -62,6 +81,15 @@
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
         </service>
+        <!-- Lets the phone's camera app write the one attendance photo being taken into this app's private cache
+             (res/xml/photo_paths.xml), for that photo only. Not open to other apps. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.photos"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/photo_paths" />
+        </provider>
         <!-- The phone asks Google for a delivery address only when the app asks for one, never by itself. -->
         <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
     </application>

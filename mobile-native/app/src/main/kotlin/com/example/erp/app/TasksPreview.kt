@@ -46,7 +46,10 @@ private val NAMES = mapOf(
 private const val CHANGES = "TASK-00003"
 
 /** The stand-in's one unsent new task, kept while the person is in another place (as HR's `StandInDraft`). */
-private val StandInTaskDraft = TaskDraft()
+internal val StandInTaskDraft = TaskDraft()
+
+/** Sign-out, and a different person signing in: the unsent new task and its ID go. */
+internal fun forgetTaskDraft() = StandInTaskDraft.done()
 
 /**
  * Test builds only: Tasks against a stand-in, because there is no sign-in and no server answer yet. The tasks and

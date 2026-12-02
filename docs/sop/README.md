@@ -68,7 +68,7 @@ private companion.
 | C5 | Self check-in and check-out (selfie today; biometric when P82 is built) | employee | every shift | in use; change designed | — | no |
 | C6 | Corrections, returns, void and cancel (P24) | supervisor, project manager, HR | errors | **gap**: rules not agreed | — | no |
 | C7 | Face enrolment of field workers with one good phone (P95) | HR, project manager, or the worker's supervisor or engineer | onboarding, model change | designed | [face enrolment](field-face-enrolment-and-consent.md) | yes |
-| C8 | Face consent, withdrawal, and attendance without a face (P95); [agreement draft](face-attendance-agreement.md) | HR, project manager, supervisor or engineer, worker | onboarding, any time | designed | [face enrolment](field-face-enrolment-and-consent.md) | yes |
+| C8 | Face attendance (also offline), re-registration and deleting a face (P95); [agreement draft](face-attendance-agreement.md) | HR, project manager, supervisor or engineer, worker | onboarding, any time | designed | [face enrolment](field-face-enrolment-and-consent.md) | yes |
 | C9 | Uncertain matches and the offline queue (P95) | supervisor, project manager | after capture or sync | designed | — | no |
 | C10 | Legal opinion on face attendance (P95) | owner | see P95 | designed | — | yes |
 | C11 | Team tasks: the level of each designation, a person's projects and departments at onboarding, giving and following tasks, leavers' open tasks (P121) | HR manager, managers, everyone | new designation, onboarding, move, daily work, person leaves | partly | [team tasks](team-tasks.md) (draft) | no |

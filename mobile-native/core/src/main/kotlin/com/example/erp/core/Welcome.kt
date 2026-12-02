@@ -38,6 +38,21 @@ sealed interface Welcome {
     /** New here: no key and no request. */
     data object RequestAccess : Welcome
 
+    /**
+     * Nobody is signed in: the person signs in with their passkey in the phone's browser. [why] the last sign-in
+     * ended or failed; [started] one is under way in the browser.
+     */
+    data class NeedsSignIn(val why: String? = null, val started: Boolean = false) : Welcome
+
+    /** The return from the browser is being checked with the server. */
+    data object Working : Welcome
+
+    /** Signed in, but the app cannot go on; [retry] when asking the server again may help. */
+    data class Stuck(val sentence: String, val retry: Boolean) : Welcome
+
+    /** The server accepts only a newer app. This screen offers nothing else. */
+    data class UpdateApp(val have: String, val need: String) : Welcome
+
     /** A request is with the approvers. */
     data class Pending(val request: AccessRequest) : Welcome
 

@@ -431,6 +431,7 @@ object AlertCenter {
 class ErpApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        forgetPhotos(this)
         AlertCenter.prepare(this)
         AlertCenter.connect(this)
     }

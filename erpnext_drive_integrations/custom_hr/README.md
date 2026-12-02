@@ -240,7 +240,7 @@ November 2026 (P95).
     `face_capture` 120 calls an hour, `face_enrol` 40 an hour (owner: up to 30 workers per supervisor, 30 people per enrolment session).
   - **Genuine look-alikes (twins).** When enrolment finds the face already enrolled as another employee, HR or the
     Field Attendance Manager (who are told whom) may enrol anyway with `override_reason` (10 to 300 characters),
-    after checking both identity documents ([SOP](../../docs/sop/field-face-enrolment-and-consent.md), step 5a). The
+    after checking both identity documents ([SOP](../../docs/sop/field-face-enrolment-and-consent.md), step 6). The
     Biometric Consent records `look_alike_of`, `look_alike_reason`, `look_alike_override_by` and
     `look_alike_override_at`. Anyone else still gets the refusal without a name, with or without a reason.
     Identification still never decides between two look-alikes alone (the margin rule).

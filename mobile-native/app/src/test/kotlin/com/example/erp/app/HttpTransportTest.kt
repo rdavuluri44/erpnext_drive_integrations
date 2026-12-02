@@ -120,6 +120,23 @@ class HttpTransportTest {
         }
     }
 
+    /** The refusal's code stands at the top of the answer; the attendance screens read it (RefusalCodes). */
+    @Test
+    fun aRefusalsCodeReachesTheScreens() {
+        val body = """{"exc_type": "ValidationError", "code": "outside_fence", "_server_messages": "[\"{\\\"message\\\": \\\"You are 180 m outside the site.\\\"}\"]"}"""
+        Pretend(417, body).use { server ->
+            val codes = com.example.erp.core.RefusalCodes(HttpTransport(server.base))
+            val result = Saver(Tracer(), codes).save(id, "Check-in", "custom_hr.api.self_check_in", mapOf("site" to "SITE-0001"))
+            assertEquals(Outcome.REFUSED, result.outcome)
+            assertEquals("outside_fence", codes.take(id))
+        }
+        // A successful answer with a field named code is not a refusal's code.
+        Pretend(200, """{"message": {"name": "FAE-1"}, "code": "x"}""").use { server ->
+            val reply = HttpTransport(server.base).call("custom_hr.api.self_check_in", emptyMap(), id) as com.example.erp.core.Reply.Answer
+            assertEquals(null, reply.fields["code"])
+        }
+    }
+
     @Test
     fun signedOutAndNotAllowedAreToldApart() {
         Pretend(401, """{"message": "Not signed in"}""").use { server ->
@@ -220,5 +237,104 @@ class HttpTransportTest {
         // Without the conversion the same JSON would be read wrongly: the list as the wrong type.
         val raw = json.keys().asSequence().associateWith { json.opt(it) }
         assertEquals(com.example.erp.core.AppSettings.MODULES.default, com.example.erp.core.AppSettings.parse(raw).settings.modules)
+    }
+
+    /** A reading call goes as GET: its arguments in the address, the token in the header, no body. */
+    @Test
+    fun aReadingCallIsAGetWithItsArgumentsInTheAddress() {
+        Pretend(200, """{"message": {"total": 1}}""").use { server ->
+            val reply = HttpTransport(server.base).callAs("token-1", "custom_hr.api.team", mapOf("site" to "Site A", "shift" to "Day & Night", "search" to null), id, read = true)
+            assertEquals(200, (reply as Reply.Answer).status)
+            val first = server.request.lineSequence().first()
+            assertEquals("GET /api/method/custom_hr.api.team?site=Site+A&shift=Day+%26+Night HTTP/1.1", first)
+            assertTrue(server.request.contains("Authorization: Bearer token-1"))
+            assertFalse("the token is never in the address", first.contains("token-1"))
+            assertFalse("a GET has no body", server.request.contains("Content-Length:"))
+        }
+    }
+
+    /** Each reading call answered by its own pretend server, through the real connection (GET), as the server answers. */
+    private fun served(bodies: Map<String, String>, asked: MutableList<String> = mutableListOf()) = com.example.erp.core.Transport { method, args, trackingId ->
+        asked += method.substringAfterLast('.') + args.entries.filter { it.value != null }.joinToString("") { " ${it.key}=${it.value}" }
+        val body = bodies[method.substringAfterLast('.')] ?: return@Transport Reply.NoConnection("not served")
+        Pretend(200, body).use { HttpTransport(it.base).callAs(null, method, args, trackingId, read = true) }
+    }
+
+    private val shifts = """[{"name": "Day Shift", "label": "Day", "start": "08:00", "end": "18:00", "attendance_date": "2026-11-30"}]"""
+    private val boot = """{"message": {"user": "a@example.com", "full_name": "Person A", "manager": false, "employee": "EMP-1", "server_now": "2026-11-30 09:00:30.123456",
+        "check_in_sites": [{"name": "SITE-A", "label": "Site A", "project": "P-1", "latitude": 17.385, "longitude": 78.4867, "radius_m": 150, "maximum_accuracy_m": 50,
+            "shift_now": "Day Shift", "self_photo_required": true, "shifts": $shifts}],
+        "sites": [{"name": "SITE-A", "label": "Site A", "supervisor": true, "approver": false, "verifier": false, "shift_now": "Day Shift", "face_on": false,
+            "shifts": $shifts, "supervisors": [], "assets": [{"name": "AST-1", "label": "Excavator 1"}]}]}}"""
+
+    /** Real answers, as the server sends them, reach the screens' facts through the readers of core (data path). */
+    @Test
+    fun theServersAnswersBecomeTheAttendanceFacts() {
+        val days = """{"message": [{"name": "FAE-1", "site": "SITE-A", "shift": "Day Shift", "attendance_date": "2026-11-29", "state": "Approved",
+            "check_in_time": "2026-11-29 08:52:00", "check_out_time": null, "checkout_method": null, "captured_offline": 0, "location_missing": 0, "revision": 2, "review_remarks": null}]}"""
+        val team = """{"message": {"workers": [{"employee": "EMP-W1", "machine_required": 1, "employee_name": "Worker A", "designation": "Operator", "supervisor": "a@example.com",
+            "entry": null, "state": "Not recorded", "revision": null, "locked": false, "assignment_source": "Supervisor", "can_capture": true, "can_edit": false, "can_transfer": true}],
+            "total": 1, "truncated": false, "attendance_date": "2026-11-30", "missing": 1}}"""
+        val asked = mutableListOf<String>()
+        val phoneNow = java.time.LocalDateTime.of(2026, 11, 30, 9, 0, 0)
+        val server = ServerAttendance(served(mapOf("bootstrap" to boot, "my_attendance" to days, "team" to team, "my_records" to """{"message": []}"""), asked), com.example.erp.core.Transport { _, _, _ -> Reply.NoConnection("no saving here") }, Tracer()) { phoneNow }
+
+        val own = server.own()
+        assertTrue(own.online)
+        assertEquals("EMP-1", own.employee)
+        val site = own.sites!!.single()
+        assertEquals("Site A", site.label)
+        assertEquals(17.385, site.fence.latitude!!, 0.0)
+        assertEquals(150.0, site.fence.radiusM!!, 0.0)
+        assertEquals("Day Shift", site.shiftNow)
+        assertEquals("FAE-1", own.days!!.single().name)
+        assertEquals(30L, own.clockOffsetS)
+
+        val mine = server.team()
+        assertTrue(mine.online)
+        assertEquals("Excavator 1", mine.sites!!.single().assets.single().label)
+        val sheet = mine.teams["SITE-A"]!!
+        assertEquals("Worker A", sheet.workers.single().employeeName)
+        assertTrue(sheet.workers.single().canCapture)
+        assertEquals(1, sheet.missing)
+        assertEquals(emptyList<Any>(), mine.records)
+        assertEquals(listOf("bootstrap", "my_attendance", "bootstrap", "team site=SITE-A shift=Day Shift", "my_records"), asked)
+    }
+
+    /** No answer is never "no entries" or "nobody on the team": the facts say so, and the screen says there is no connection. */
+    @Test
+    fun noAnswerIsNeverAnEmptyList() {
+        val asked = mutableListOf<String>()
+        val nothing = ServerAttendance(served(emptyMap(), asked), com.example.erp.core.Transport { _, _, _ -> Reply.NoConnection("x") }, Tracer())
+        val own = nothing.own()
+        assertFalse(own.online)
+        assertNull(own.sites)
+        assertNull(own.days)
+        assertEquals("nothing more is asked without a start answer", listOf("bootstrap"), asked)
+        // The start answer came, the days did not: the days are unknown, not none.
+        val half = ServerAttendance(served(mapOf("bootstrap" to boot)), com.example.erp.core.Transport { _, _, _ -> Reply.NoConnection("x") }, Tracer())
+        assertNull(half.own().days)
+        assertNull(half.team().teams["SITE-A"])
+        // A remark that starts like a list stays text; only the known lists are read as lists.
+        val entry = ServerAttendance(served(mapOf("entry" to """{"message": {"name": "FAE-1", "remarks": "[Late] traffic", "employee_name": "{Worker} A"}}""")), com.example.erp.core.Transport { _, _, _ -> Reply.NoConnection("x") }, Tracer())
+        val fields = entry.read(ServerAttendance.ENTRY, mapOf("name" to "FAE-1"))!!
+        assertEquals("[Late] traffic", fields["remarks"])
+        assertEquals("{Worker} A", fields["employee_name"])
+        // A damaged list is unreadable, not empty.
+        assertNull(ServerAttendance.nested("[{\"name\": ").let { it as? List<*> })
+    }
+
+    /** A save goes through the one Saver and hands on the refusal's code. */
+    @Test
+    fun aSaveHandsOnTheRefusalsCode() {
+        val body = """{"exc_type": "ValidationError", "code": "outside_fence", "_server_messages": "[\"{\\\"message\\\": \\\"You are 180 m outside the site.\\\"}\"]"}"""
+        Pretend(417, body).use { pretend ->
+            val tracer = Tracer()
+            val server = ServerAttendance(com.example.erp.core.Transport { _, _, _ -> Reply.NoConnection("x") }, HttpTransport(pretend.base), tracer)
+            val (result, code) = server.save(id, "Check-in", "custom_hr.api.self_check_in", mapOf("payload" to "{}"))
+            assertEquals(Outcome.REFUSED, result.outcome)
+            assertEquals("outside_fence", code)
+            assertEquals(1, tracer.all().size)
+        }
     }
 }

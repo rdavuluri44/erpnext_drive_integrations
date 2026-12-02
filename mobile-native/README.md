@@ -4,8 +4,21 @@ The Android app rebuilt in Kotlin with Jetpack Compose (owner and developer deci
 replace the Expo app in `mobile/` when it does everything that app does and passes the same checks; until then
 the Expo app stays the app in use and this one is installed beside it for testing.
 
-**State: Phase 0 (foundation) and the first three parts of Phase 1 (the fingerprint lock, the safe, the
-connection).** It signs in nowhere and reads no business data yet.
+**State: Phase 0 (foundation), the first four parts of Phase 1 (the fingerprint lock, the safe, the connection,
+sign-in) and attendance.** Sign-in waits for the server's sign-in client on the test site (P105 part 4); until then
+a test build without a server address runs against stand-ins.
+
+- **Attendance** (`core` `Attendance`, `app` `AttendanceScreen.kt`, `TeamScreen.kt`, `ServerAttendance.kt`,
+  `PhoneSenses.kt`), under More, Work: "My attendance" (check in and out at the site with the place and, where the
+  site asks, a selfie; correct a returned day) and "My team" (mark the workers by hand, present with a photo or
+  absent with a reason, and send the sheet for approval with one fingerprint). A real build shows them only while
+  someone is signed in and reads `custom_hr` on the server: reading calls as GET (`bootstrap`, `my_attendance`,
+  `team`, `my_records`, `entry`), saves as POST with their request IDs, refusals by their `code`. The place is one
+  fresh fix with the phone's "made up" mark (permission "precise location while in use", asked when first needed);
+  the photo is taken by the phone's camera app into the app's private cache (a FileProvider for that one folder),
+  turned upright, made at most 1600 px and the file deleted (also at start and at sign-out). **Not yet:** an entry's
+  photo on the team's entry page (`entry_photo` is an image download the connection does not read), face
+  attendance, working without a connection.
 
 ## Purpose
 
@@ -54,7 +67,8 @@ tap leads to a finished screen. This folder currently holds the foundation every
   access request: request access, pending approval (two approvers, with cancel that asks once more), refused with
   the reason, ran out, approved and make your key, unlock, and "your key is gone" with the reason. A key on the
   phone always wins; "approved" needs both approvers in any order. "How it works" opens from every situation and
-  leads back. **Not live:** the server part for access requests and the fingerprint lock do not exist yet, so the
+  leads back. The sign-in's own screens ("Sign in", "Signing you in", "Not finished" with try again or sign out,
+  and "Update the app", which offers nothing else) are real. **Not live:** the server part for access requests and the fingerprint lock do not exist yet, so the
   screens run against a stand-in (`WelcomePreview.kt`) that only test builds can reach; no key is made and
   nothing is sent.
 
@@ -66,15 +80,16 @@ tap leads to a finished screen. This folder currently holds the foundation every
   locked with it. Rules (the numbers are settings with these defaults, see Settings): 5 misses in a row erase the key (each miss is written at once, so closing the app does
   not give tries back; the miss that makes the phone lock its own sensor counts too); a fingerprint added to the phone destroys it (the chip does this); away from the app for
   3 minutes, or the app's process ended, and the fingerprint is asked again. The real "Welcome back", "Make your
-  key" and "Your key is gone" screens are in use. **Stand-in until sign-in exists:** a phone without a key goes
-  straight to "Make your key" as if approved; the key protects nothing but the app's own screens yet.
+  key" and "Your key is gone" screens are in use. A key is made only after a sign-in. **Stand-in:** a test build
+  without a server or client ID has nobody to sign in, so a phone without a key goes straight to "Make your key"
+  (a real build never does).
 
 - **The safe** (`core` `Seal`, `app` `Safe.kt`): the one place for anything secret on the phone (the sign-in tokens
   from the sign-in part on). Each value is sealed with AES-256-GCM under the data key, with its own random starting
   number and its name bound in, so a stored value cannot be read without a fingerprint match, passed off under
   another name, or changed unnoticed. A locked app writes nothing, and the data key cannot be wiped in the middle of a use. The safe is emptied when the key is erased and
-  when a new key is made; nothing is in a backup. **Today it holds only a test note** that test builds can save
-  from "This phone", so the behaviour can be checked on a phone before sign-in exists.
+  when a new key is made; nothing is in a backup. It holds the sign-in tokens and the server's last start answer
+  (see Sign-in), and in test builds a test note saved from "This phone".
 
 - **The connection** (`app` `HttpTransport.kt`): the one real `Transport` behind `Saver`, built on the platform's own
   HTTP client (no added library). It talks to the one configured server and to nothing else (a redirect is handed
@@ -83,8 +98,36 @@ tap leads to a finished screen. This folder currently holds the foundation every
   every call (`X-Request-ID`) and the sign-in token only as a header. It reads ERPNext's answers: the record's
   fields, the server's own refusal sentence, 401 as signed out, 403 as not allowed; a page where an answer should
   be (a hotspot's or a sign-in page) is never taken for "saved". Numbers are written out in full (never "1.25E7"),
-  so an amount of a crore or more stays an amount. **No sign-in yet**, so no token is sent; test
-  builds have "Try the connection" on Data trace, which makes one real call and shows where it stopped.
+  so an amount of a crore or more stays an amount. Every call carries the signed-in person's token (see Sign-in);
+  test builds have "Try the connection" on Data trace, which makes one real call and shows where it stopped.
+
+- **Sign-in** (`core` `SignIn`, `app` `Account.kt`): the person signs in with their passkey in the **phone's own
+  browser** (never a page inside the app), through the server's OAuth with PKCE S256 (a public client, no secret,
+  scopes `all openid`). The browser hands back a one-time code through an **https App Link** (one host, one path,
+  `autoVerify`; no private scheme). The link is believed only as the answer to the attempt this phone started: its
+  `state` is compared first, it is used once, within 10 minutes (the server's code lives that long), and for one
+  host and path; anything else is refused and nothing is sent. The code is exchanged for tokens, which wait in
+  memory until the key is made and then live **only in the safe**. Then `bootstrap`: who the person is, their sites,
+  `settings` (through `settingsMap` and `AppSettings.parse`), `contract` and `minimum_app_version`. An app older
+  than the minimum shows "Update the app" and nothing else; an unknown `contract` lets the person in with one line
+  that the server is newer. The three lock numbers are kept unsealed (the door needs them before the fingerprint),
+  each the **stricter** of the kept and the sent value. Without a connection the app opens from the last start
+  answer, kept in the safe.
+  - Every call carries the token; a token about to run out is renewed first; a 401 gets **one** renewal and the
+    call once more; a refused renewal (or a second 401) means signed out: the tokens go, the person's other data
+    stays for them. No answer to a renewal keeps the sign-in. One renewal at a time.
+  - **Sign-out** (More → This phone, asked once more) wipes, before anything is sent: the attempt in the browser,
+    the fingerprint key with its locked data key and misses, the safe whole (tokens, start answer, test note), the
+    open app, every alert and the reminder, who was signed in and the kept lock numbers, Data trace, the unsent
+    leave form and new task with their request IDs, and the settings in use. Then the server is told (the alert
+    address removed, the token revoked); without a connection it says so. Not wiped: the two Outdoor switches.
+  - **A different person** signing in on a phone that holds another's data: the same wipe, first. The same person
+    again keeps their data.
+  - The path table (30 rows, one test each) is at the top of `core` `SignIn.kt`; `SignInTest` checks the rules,
+    `AccountTest` plays every row against a pretend server.
+  - **Not tested until the server's sign-in client exists on the test site (P105 part 4):** a real passkey sign-in,
+    the App Link's verification on a phone (Chrome and Samsung Internet), the gateway with the app's own token,
+    revoke, and how long the server's tokens and the browser session last.
 
 - **Chat screens** (`core` `Chat`, `app` `ChatScreen.kt`), to the owner's layout (P73, draft #171): spaces, then
   the department rooms of a space, then conversations (open first; archived after 72 hours without a message, by
@@ -271,6 +314,12 @@ this repository). Without it the build reaches no server. The same holds for ale
 `erpAlertsKey`, `erpAlertsProject` and `erpAlertsSender` (the app's values in the deployment's Google project).
 Without them the build shows test alerts and receives none.
 
+Sign-in needs three more, also private: `erpClientId` (the public ID of the server's OAuth client for this app;
+not a secret, but the deployment's own), `erpAppLinkHost` (the host of the return link; the server's own host
+when not set) and `erpAppLinkPath` (default `/app/signed-in`). The server registers `https://<host><path>` as
+the client's return address and serves `/.well-known/assetlinks.json` on that host, publicly, with the app ID and
+the signing key's SHA-256. Without a client ID the build signs in nowhere and says so.
+
 The app ID defaults to the neutral `com.example.erp.next`. A deployment sets its own in a private
 `gradle.properties` (`erpAppId=...`), never in this repository. Signing keys and service files stay outside the
 repository (`.gitignore`).
@@ -282,7 +331,7 @@ cd mobile-native
 gradle checkAll
 ```
 
-runs the rules module's unit tests (266), Android lint with warnings as errors, the app's screen and connection tests (152) and a
+runs the rules module's unit tests (287), Android lint with warnings as errors, the app's screen, connection and sign-in tests (181) and a
 debug build. CI runs the same command on every push and pull request (job `native-app` in
 `.github/workflows/check.yml`, Gradle 9.9.2 checked against its published checksum).
 

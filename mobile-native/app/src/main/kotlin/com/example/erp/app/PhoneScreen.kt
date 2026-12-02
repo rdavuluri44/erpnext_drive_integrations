@@ -15,6 +15,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
@@ -42,12 +46,19 @@ fun checkPhone(context: Context): PhoneCheck {
 }
 
 @Composable
-fun PhoneScreen(check: PhoneCheck, model: String, version: String, safeNote: String? = null, onSafeNote: (() -> Unit)? = null) {
+fun PhoneScreen(
+    check: PhoneCheck, model: String, version: String, safeNote: String? = null, onSafeNote: (() -> Unit)? = null,
+    signedIn: String? = null, newerServer: Boolean = false, onSignOut: (() -> Unit)? = null,
+) {
+    var confirm by rememberSaveable { mutableStateOf(false) }
     // One centred column, so text lines stay readable on a tablet.
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Look.Gap), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.widthIn(max = 640.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("This phone", style = MaterialTheme.typography.headlineMedium, color = Look.Ink)
             Text(model, style = MaterialTheme.typography.bodyLarge, color = Look.Ink)
+            // Who this phone works for, and with which server (its name only).
+            RowCard(R.drawable.ic_person, "Signed in", signedIn ?: "Nobody: this test build has no server to sign in to, and what it shows is made up.")
+            if (newerServer) Notice(StatusKind.INFO, "The server is newer than this app. If something looks wrong, ask for the new version of the app.")
             for (line in check.lines) RowCard(line.icon, line.title, line.text, pill = line.kind to line.kind.word)
             Notice(
                 if (check.usable) StatusKind.OK else StatusKind.WARN,
@@ -58,6 +69,13 @@ fun PhoneScreen(check: PhoneCheck, model: String, version: String, safeNote: Str
                 OutlineButton("Save a test note in the safe", onSafeNote)
             }
             Text("App version $version", style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
+            if (onSignOut != null && confirm) {
+                Notice(StatusKind.WARN, "Sign out? Everything of yours on this phone is erased: the sign-in, this phone's key, alerts and anything not sent yet. To come back you sign in and make a new key.")
+                OutlineButton("Yes, sign out", { confirm = false; onSignOut() }, danger = true)
+                MainButton("Stay signed in", { confirm = false })
+            } else if (onSignOut != null) {
+                OutlineButton("Sign out", { confirm = true }, danger = true)
+            }
         }
     }
 }

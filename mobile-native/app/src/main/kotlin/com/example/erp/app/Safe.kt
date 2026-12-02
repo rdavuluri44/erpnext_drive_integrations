@@ -29,6 +29,9 @@ class Safe(context: Context) {
         return Session.withKey { Seal.open(it, name, sealed) }?.toString(Charsets.UTF_8)
     }
 
+    /** One value goes (the tokens when the server ended the sign-in). Works while locked: removing needs no key. */
+    fun remove(name: String) = prefs.edit(commit = true) { remove(name) }
+
     companion object {
         const val FILE = "safe"
 

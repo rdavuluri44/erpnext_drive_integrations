@@ -18,6 +18,8 @@ import com.example.erp.core.AccessRequest
 import com.example.erp.core.Approval
 import com.example.erp.core.KeyLoss
 import com.example.erp.core.KeyState
+import com.example.erp.core.SignInFailure
+import com.example.erp.core.Welcome
 import com.example.erp.core.welcomeFor
 import java.time.LocalDateTime
 
@@ -28,6 +30,12 @@ import java.time.LocalDateTime
  */
 enum class Situation(val label: String) {
     NEW("new here"),
+    SIGN_IN("sign in"),
+    SIGN_IN_STARTED("sign-in started"),
+    SIGN_IN_ENDED("sign-in ended"),
+    WORKING("signing in"),
+    STUCK("sign-in stuck"),
+    UPDATE("update needed"),
     WAITING("waiting, manager"),
     HALF("waiting, admin"),
     OFFLINE("waiting, offline"),
@@ -70,6 +78,7 @@ fun WelcomePreviewScreen(now: LocalDateTime = LocalDateTime.now()) {
         triesLeft = if (situation == Situation.MISS) 3 else null,
         offlineHours = if (situation == Situation.UNLOCK_OFFLINE) 8 else null,
         keyProblem = if (situation == Situation.WEAK_PHONE) "it has no fingerprint sensor of the strong kind." else null,
+        server = "erp.example.com",
     )
     val actions = WelcomeActions(
         requestAccess = { situation = Situation.WAITING },
@@ -84,7 +93,19 @@ fun WelcomePreviewScreen(now: LocalDateTime = LocalDateTime.now()) {
         requestAgain = { situation = Situation.NEW },
         makeKey = { situation = Situation.UNLOCK },
         unlock = { situation = if (situation == Situation.MISS) Situation.GONE else Situation.MISS },
+        signIn = { situation = Situation.WORKING },
+        tryAgain = { situation = Situation.WORKING },
+        signOut = { situation = Situation.SIGN_IN },
     )
+    val welcome = when (situation) {
+        Situation.SIGN_IN -> Welcome.NeedsSignIn()
+        Situation.SIGN_IN_STARTED -> Welcome.NeedsSignIn(started = true)
+        Situation.SIGN_IN_ENDED -> Welcome.NeedsSignIn(SignInFailure.ENDED.sentence)
+        Situation.WORKING -> Welcome.Working
+        Situation.STUCK -> Welcome.Stuck(SignInFailure.NO_CONNECTION.sentence, retry = true)
+        Situation.UPDATE -> Welcome.UpdateApp("0.1.0", "0.2.0")
+        else -> welcomeFor(key, KeyLoss.MISSES, request)
+    }
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = Look.Gap, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Welcome preview", style = MaterialTheme.typography.bodyMedium, color = Look.Ink)
@@ -93,6 +114,6 @@ fun WelcomePreviewScreen(now: LocalDateTime = LocalDateTime.now()) {
                 { situation = Situation.entries[(situation.ordinal + 1) % Situation.entries.size] },
             )
         }
-        Box(Modifier.weight(1f)) { WelcomeScreen(welcomeFor(key, KeyLoss.MISSES, request), facts, actions) }
+        Box(Modifier.weight(1f)) { WelcomeScreen(welcome, facts, actions) }
     }
 }

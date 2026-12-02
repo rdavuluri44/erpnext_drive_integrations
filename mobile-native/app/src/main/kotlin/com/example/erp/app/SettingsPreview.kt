@@ -32,7 +32,8 @@ import com.example.erp.core.YesNo
  * company's made-up mail domain, so the mail stand-in has mail from inside and from outside; everything else is the
  * default. Remove with the real bootstrap (cleanup list).
  */
-val STAND_IN_SETTINGS: ParsedSettings = AppSettings.parse(mapOf("mail_company_domains" to listOf("example.com")))
+val STAND_IN_SERVER: Map<String, Any?> = mapOf("mail_company_domains" to listOf("example.com"))
+val STAND_IN_SETTINGS: ParsedSettings = AppSettings.parse(STAND_IN_SERVER)
 
 /**
  * Test builds only (More → Test builds only): every setting the app reads, its value, where it came from, and a way

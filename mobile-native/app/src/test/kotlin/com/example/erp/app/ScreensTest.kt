@@ -64,7 +64,9 @@ class ScreensTest {
     private var lineAnswers = mutableListOf<Boolean>()
 
     // A test build starts from the stand-in server's settings, as on the phone.
-    private fun show(palette: Palette, testBuild: Boolean = true, withTraces: Boolean = true, alerts: AlertsView = AlertsView(connected = true, address = "delivery-address-for-tests"), goTo: Place? = null, goTool: Tool? = null, goItem: InboxJump? = null, line: String? = null, settings: AppSettings = STAND_IN_SETTINGS.settings) {
+    private var signOuts = 0
+
+    private fun show(palette: Palette, testBuild: Boolean = true, withTraces: Boolean = true, alerts: AlertsView = AlertsView(connected = true, address = "delivery-address-for-tests"), goTo: Place? = null, goTool: Tool? = null, goItem: InboxJump? = null, line: String? = null, settings: AppSettings = STAND_IN_SETTINGS.settings, signedIn: String? = null, newerServer: Boolean = false) {
         val tracer = Tracer()
         if (withTraces) sampleTraces(tracer)
         compose.setContent {
@@ -74,7 +76,7 @@ class ScreensTest {
             var note by androidx.compose.runtime.remember { mutableStateOf<String?>(null) }
             ErpTheme(if (forced) Palettes.OUTDOOR else palette) {
                 AppFrame(
-                    FrameState(if (forced) Palettes.OUTDOOR else palette, testBuild, traces, phone, "Test Phone", "0.1.0", hasLightSensor = true, automaticOutdoor = automatic, forcedOutdoor = forced, lux = 24f, safeNote = note, alerts = alerts, settings = settings),
+                    FrameState(if (forced) Palettes.OUTDOOR else palette, testBuild, traces, phone, "Test Phone", "0.1.0", hasLightSensor = true, automaticOutdoor = automatic, forcedOutdoor = forced, lux = 24f, safeNote = note, alerts = alerts, settings = settings, signedIn = signedIn, newerServer = newerServer),
                     alertActions = AlertActions(
                         fix = { alertCalls += "fix ${it.name}" },
                         openKind = { alertCalls += "kind ${it.id}" },
@@ -94,6 +96,7 @@ class ScreensTest {
                     onForcedOutdoor = { forced = it },
                     onTryConnection = { tracer.start("req_0123456789abcdef", "Connection test"); tracer.mark("req_0123456789abcdef", com.example.erp.core.Point.NETWORK, false, "no answer"); traces = tracer.all() },
                     onSafeNote = { note = "A note saved Today, 10:42 was read back from the safe." },
+                    onSignOut = if (signedIn != null) ({ signOuts++ }) else null,
                 )
             }
         }
@@ -188,10 +191,15 @@ class ScreensTest {
         for (situation in Situation.entries) {
             compose.onNodeWithText("Situation: ${situation.label}").assertIsDisplayed()
             checkLayout("$name / welcome, ${situation.label}")
-            compose.onNodeWithContentDescription("Help").performClick()
-            shown("How it works")
-            checkLayout("$name / how it works")
-            compose.onNodeWithText("Back").performScrollTo().performClick()
+            // The sign-in's own screens carry no help: "How it works" describes the access request, which is not live.
+            val signInScreen = situation in setOf(Situation.SIGN_IN, Situation.SIGN_IN_STARTED, Situation.SIGN_IN_ENDED, Situation.WORKING, Situation.STUCK, Situation.UPDATE)
+            assertEquals("help on ${situation.label}", if (signInScreen) 0 else 1, compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Help")).fetchSemanticsNodes().size)
+            if (!signInScreen) {
+                compose.onNodeWithContentDescription("Help").performClick()
+                shown("How it works")
+                checkLayout("$name / how it works")
+                compose.onNodeWithText("Back").performScrollTo().performClick()
+            }
             compose.onNodeWithText("Situation: ${situation.label}").performClick()
         }
         compose.onNodeWithText("Situation: ${Situation.NEW.label}").assertIsDisplayed()
@@ -360,6 +368,78 @@ class ScreensTest {
         tap("Cancel my request")
         tap("Yes, cancel my request")
         shown("Your phone becomes your key.")
+    }
+
+    /** The sign-in's screens: every button leads on, "update the app" offers nothing, and sign-out asks once more. */
+    @Test
+    fun everySignInButtonLeadsSomewhereAndUpdateOffersNothing() {
+        show(Palettes.LIGHT)
+        tool(Tool.WELCOME)
+        fun go(to: Situation) {
+            while (compose.onAllNodesWithText("Situation: ${to.label}").fetchSemanticsNodes().isEmpty()) compose.onNodeWithText("Situation:", substring = true).performClick()
+        }
+        fun buttons() = compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().size
+        go(Situation.SIGN_IN)
+        shown("Sign in once. After that the app opens with your fingerprint.")
+        shown("You sign in to erp.example.com.")
+        shown("If someone else signs in, it is erased first.")
+        // Everything else that can be tapped (the bar, the preview's own switch) is the same on every situation.
+        val around = buttons() - 1
+        tap("Sign in")
+        shown("Signing you in")
+        assertEquals("nothing to tap while the server is asked", around, buttons())
+        go(Situation.SIGN_IN_STARTED)
+        shown("A sign-in was started.")
+        tap("Sign in again")
+        shown("Signing you in")
+        go(Situation.SIGN_IN_ENDED)
+        shown("The server ended your sign-in on this phone.")
+        tap("Sign in")
+        shown("Signing you in")
+        go(Situation.STUCK)
+        shown("No connection, so the sign-in could not be finished.")
+        tap("Try again")
+        shown("Signing you in")
+        // Sign-out asks once more, and "stay" really stays.
+        go(Situation.STUCK)
+        tap("Sign out")
+        shown("Sign out? Everything of yours on this phone is erased")
+        tap("Stay")
+        shown("Not finished")
+        tap("Sign out")
+        tap("Yes, sign out")
+        shown("Sign in once.")
+        go(Situation.UPDATE)
+        shown("Update the app")
+        shown("version 0.1.0")
+        shown("version 0.2.0 or newer")
+        assertEquals("update offers nothing", around, buttons())
+    }
+
+    /** More, This phone: who is signed in and to which server; sign-out asks once more. */
+    @Test
+    fun thisPhoneSaysWhoIsSignedInAndSignOutAsksOnceMore() {
+        show(Palettes.LIGHT, signedIn = "Person A (a@example.com), on erp.example.com", newerServer = true)
+        tool(Tool.PHONE)
+        shown("Signed in")
+        shown("Person A (a@example.com), on erp.example.com")
+        shown("The server is newer than this app.")
+        tap("Sign out")
+        shown("Sign out? Everything of yours on this phone is erased")
+        tap("Stay signed in")
+        assertEquals(0, signOuts)
+        tap("Sign out")
+        tap("Yes, sign out")
+        assertEquals(1, signOuts)
+    }
+
+    @Test
+    fun aTestBuildWithoutAServerSaysThatNobodyIsSignedInAndOffersNoSignOut() {
+        show(Palettes.LIGHT)
+        tool(Tool.PHONE)
+        shown("Nobody: this test build has no server to sign in to")
+        absent("Sign out")
+        absent("The server is newer")
     }
 
     @Test
@@ -1183,6 +1263,30 @@ class ScreensTest {
             }
         }
         assertEquals(0, compose.onAllNodesWithText(Tool.SETTINGS.title).fetchSemanticsNodes().size)
+    }
+
+    /** A real build offers attendance only while someone is signed in, and then the server's screens, never the stand-in's. */
+    @Test
+    fun aRealBuildShowsAttendanceOnlyWhenSignedIn() {
+        val asked = mutableListOf<String>()
+        val server = ServerAttendance(com.example.erp.core.Transport { method, _, _ -> asked += method.substringAfterLast('.'); com.example.erp.core.Reply.NoConnection("test") }, com.example.erp.core.Transport { _, _, _ -> com.example.erp.core.Reply.NoConnection("test") }, Tracer())
+        var signedIn by mutableStateOf<ServerAttendance?>(null)
+        compose.setContent {
+            ErpTheme(Palettes.LIGHT) {
+                AppFrame(FrameState(Palettes.LIGHT, testBuild = false, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f, attendance = signedIn), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {})
+            }
+        }
+        assertEquals(0, compose.onAllNodesWithText(Tool.ATTENDANCE.title).fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithText(Tool.TEAM.title).fetchSemanticsNodes().size)
+        signedIn = server
+        compose.waitForIdle()
+        tap(Tool.ATTENDANCE.title)
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { asked.isNotEmpty() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("No connection", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        // The server was asked; the stand-in's play buttons are not there.
+        assertEquals("bootstrap", asked.first())
+        absent("(stand-in)")
     }
 
     @Test
