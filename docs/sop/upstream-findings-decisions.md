@@ -34,6 +34,8 @@ at. Every finding that asks for action (hold, upgrade now, schedule) now gets a 
    - `not affected` or `false positive`: say why;
    - `upgrade`: name the P item that carries it (security fixes first; NAS apps in one batch with a snapshot first);
    - `wait`: a P item and an `until` date, for a fix that does not exist yet or a release that is not out;
+   - `mitigated`: a workaround is in place but the fix is not (for example a network limit while the fixed version
+     breaks another app): a P item and an `until` date to look again at whether the fix can replace it;
    - `accepted`: only the owner, in writing (`by: owner`), with an `until` date.
    Every entry says what was `checked` (the source and the version reviewed) and the `reason`, so the record meets the
    working agreements' "check date, source link, exact version reviewed and disposition".

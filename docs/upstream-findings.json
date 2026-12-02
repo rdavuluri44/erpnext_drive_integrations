@@ -1,5 +1,5 @@
 {
-  "_comment": "P130: the decision on every upstream-watch finding that asks for action (hold, upgrade now, schedule), so none waits unseen. One entry per finding id, as the digest prints it (or an advisory id). disposition: not affected, false positive, upgrade (with the P item), wait (with the P item and an until date), accepted (a risk the owner accepts in writing, with an until date and by: owner). checked: what was read, the source and the version reviewed. The watch shows the decision beside the finding; one still without a decision after decide_within_days (profile setting, 7 by default) is an alert. A finding id names our version, so an upgrade starts a new finding and an old decision lapses by itself.",
+  "_comment": "P130: the decision on every upstream-watch finding that asks for action (hold, upgrade now, schedule), so none waits unseen. One entry per finding id, as the digest prints it (or an advisory id). disposition: not affected, false positive, upgrade (with the P item), wait (with the P item and an until date), mitigated (a workaround is in place, with the P item and a re-check date), accepted (a risk the owner accepts in writing, with an until date and by: owner). checked: what was read, the source and the version reviewed. The watch shows the decision beside the finding; one still without a decision after decide_within_days (profile setting, 7 by default) is an alert. A finding id names our version, so an upgrade starts a new finding and an old decision lapses by itself.",
   "decisions": [
     {
       "finding": "release:rustfs@1.0.4:1.0.7",
@@ -75,6 +75,332 @@
       "until": "2026-12-31",
       "checked": "GHSA-w3c4-957q-2jw4 (>= 0.18.0-rc1, no fixed version yet)",
       "reason": "no fix exists; it needs a signed-in user registering a crafted push address; Frigate is a trial on the private network; re-check when a fix is published"
+    },
+    {
+      "finding": "eol:traefik@3.7.20:3.7",
+      "decided": "2026-12-02",
+      "disposition": "upgrade",
+      "item": "P163",
+      "checked": "endoflife.date/traefik (3.7 end of life 2026-11-23); traefik/traefik advisories: none open for v3.8.0; migration notes docs/content/migrate/v3.md at v3.8.0",
+      "reason": "every public address goes through the proxy, and 3.7 gets no fixes after end of life. Pin 3.8.0 (#233), test VM first"
+    },
+    {
+      "finding": "release:traefik@3.7.20:v3.8.0",
+      "decided": "2026-12-02",
+      "disposition": "upgrade",
+      "item": "P163",
+      "checked": "release notes v3.8.0 (2026-11-23): fixes GHSA-3rh5-223h-cpwr, GHSA-42x2-976f-ph52 and GHSA-9657-c2gv-wjpj, which are also fixed in 3.7.20",
+      "reason": "the supported line; the same change as the end of life above (#233)"
+    },
+    {
+      "finding": "eol:redis@8.6.7:8.6",
+      "decided": "2026-12-02",
+      "disposition": "upgrade",
+      "item": "P163",
+      "checked": "endoflife.date/redis: 8.6 end of life 2026-11-25; 8.10 supported (latest 8.10.3); deployment/stacks/erp.compose.json uses 8.6.7 for the ERP cache and queue",
+      "reason": "move the ERP cache and queue to the 8.10.3 image already pinned for the other stacks; tested on the test ERP"
+    },
+    {
+      "finding": "release:redis@8.6.7:8.6.8",
+      "decided": "2026-12-02",
+      "disposition": "upgrade",
+      "item": "P163",
+      "checked": "redis 8.6.8 release; superseded by the move to 8.10.3",
+      "reason": "covered by the move to 8.10 (the line reached end of life)"
+    },
+    {
+      "finding": "eol:nginx@1.28.3:1.28",
+      "decided": "2026-12-02",
+      "disposition": "upgrade",
+      "item": "P163",
+      "checked": "endoflife.date/nginx: 1.28 end of life 2026-04-14; 1.30 supported (latest 1.30.8); deployment/stacks/website.compose.json uses 1.28.3",
+      "reason": "the public website: move to the 1.30.8 image already pinned elsewhere"
+    },
+    {
+      "finding": "GHSA-94mh-qq29-qwrf",
+      "decided": "2026-12-02",
+      "disposition": "not affected",
+      "checked": "advisory (fixed in frappe_docker v4.3.0; our commit 0ad1a1152f93 is 18 commits behind it); our own deployment/erp/frappe.conf.template (line 133) forces download with a case-insensitive rule (?i:svg|svgz|html|htm|xhtml|xht|shtml|shtm|mhtml|mht|xml|xsl|xslt|swf)",
+      "reason": "we do not use the frappe_docker nginx template; ours already has the case-insensitive rule and a longer list"
+    },
+    {
+      "finding": "branch:frappe_docker@0ad1a1152f93:0ad1a1152f93",
+      "decided": "2026-12-02",
+      "disposition": "wait",
+      "item": "P165",
+      "until": "2026-12-31",
+      "checked": "frappe_docker main: 64 newer commits (2 December 2026)",
+      "reason": "review the new commits with the Frappe apps upgrade, which waits for the Desk layout changes (owner, 1 December 2026)"
+    },
+    {
+      "finding": "GHSA-8xmm-x63g-f6xv",
+      "decided": "2026-12-02",
+      "disposition": "false positive",
+      "checked": "GHSA-8xmm-x63g-f6xv (CVE-2022-23552, published 2023-01-26): Grafana 8.1 to 9.3, fixed in 8.5.16, 9.2.10 and 9.3.4; we run 13.3.1",
+      "reason": "a 2023 advisory; its GitHub range \">=8.1\" has no upper bound, so the watch read 13.3.1 as affected"
+    },
+    {
+      "finding": "GHSA-7rqg-hjwc-6mjf",
+      "decided": "2026-12-02",
+      "disposition": "false positive",
+      "checked": "GHSA-7rqg-hjwc-6mjf (CVE-2023-22462): >=9.2.0 <9.2.10 and >=9.3.0 <9.3.4; we run 13.3.1",
+      "reason": "not our version"
+    },
+    {
+      "finding": "GHSA-8wjh-59cw-9xh4",
+      "decided": "2026-12-02",
+      "disposition": "false positive",
+      "checked": "GHSA-8wjh-59cw-9xh4 (CVE-2022-21673, January 2022): fixed in 7.5.13 and 8.3.4; we run 13.3.1",
+      "reason": "a 2022 advisory; the range \"> 7.2.0\" has no upper bound"
+    },
+    {
+      "finding": "release:grafana/grafana@13.3.1:v13.3.2",
+      "decided": "2026-12-02",
+      "disposition": "upgrade",
+      "item": "P163",
+      "checked": "release notes v13.3.2: fixes CVE-2026-107561 and CVE-2026-88960",
+      "reason": "security fixes; monitoring is reachable on the tailnet only, so a planned upgrade in the batch"
+    },
+    {
+      "finding": "release:grafana/loki@3.7.10:v3.7.11",
+      "decided": "2026-12-02",
+      "disposition": "upgrade",
+      "item": "P163",
+      "checked": "release notes v3.7.11: containerd update (high) in its build",
+      "reason": "a security fix in its build; internal only"
+    },
+    {
+      "finding": "GHSA-2m5g-g83x-jqp7",
+      "decided": "2026-12-02",
+      "disposition": "mitigated",
+      "item": "P164",
+      "checked": "gotenberg/gotenberg advisories published 2026-11-10 and 2026-11-22: v8 \">= 8.x, <= 8.40.0\" with no patch, v9 fixed in 9.4.0 to 9.9.3; we run 8.40.0, reachable only on the workspace network (Paperless and the processing stack)",
+      "reason": "high: a denial of service on the Markdown routes, with no fix in 8.x. The fix is only in 9.x, and Gotenberg 9.11.1 breaks Paperless 3.4.2 and 3.5.1 (tested on the test VM, 2 December 2026, throwaway container: /forms/pdfengines/merge answers 404 and the pdfa field 400; Paperless issue #14839 closed without support, gotenberg-client 1.2.0 still calls the 8.x routes). Mitigated by P164 (public #236): Gotenberg is reachable only by Paperless, on an internal network of its own, with no way out and no access to the mail server, the ERP or the other apps (the advisory's workaround). Live on the test site with P164; in production with the next batch. Re-check at the date: whether Paperless supports Gotenberg 9 (Paperless #14839), so the fix can replace the workaround",
+      "until": "2026-12-16"
+    },
+    {
+      "finding": "GHSA-2hmf-8jxv-q3p7",
+      "decided": "2026-12-02",
+      "disposition": "mitigated",
+      "item": "P164",
+      "checked": "gotenberg/gotenberg advisories published 2026-11-10 and 2026-11-22: v8 \">= 8.x, <= 8.40.0\" with no patch, v9 fixed in 9.4.0 to 9.9.3; we run 8.40.0, reachable only on the workspace network (Paperless and the processing stack)",
+      "reason": "a response sent to the wrong request after a hard timeout, with no fix in 8.x. The fix is only in 9.x, and Gotenberg 9.11.1 breaks Paperless 3.4.2 and 3.5.1 (tested on the test VM, 2 December 2026, throwaway container: /forms/pdfengines/merge answers 404 and the pdfa field 400; Paperless issue #14839 closed without support, gotenberg-client 1.2.0 still calls the 8.x routes). Mitigated by P164 (public #236): Gotenberg is reachable only by Paperless, on an internal network of its own, with no way out and no access to the mail server, the ERP or the other apps (the advisory's workaround). Live on the test site with P164; in production with the next batch. Re-check at the date: whether Paperless supports Gotenberg 9 (Paperless #14839), so the fix can replace the workaround",
+      "until": "2026-12-16"
+    },
+    {
+      "finding": "GHSA-7wvh-7j69-w56q",
+      "decided": "2026-12-02",
+      "disposition": "mitigated",
+      "item": "P164",
+      "checked": "gotenberg/gotenberg advisories published 2026-11-10 and 2026-11-22: v8 \">= 8.x, <= 8.40.0\" with no patch, v9 fixed in 9.4.0 to 9.9.3; we run 8.40.0, reachable only on the workspace network (Paperless and the processing stack)",
+      "reason": "the DevTools endpoint is reachable from conversion content; JavaScript is off here, but there is no fix in 8.x. The fix is only in 9.x, and Gotenberg 9.11.1 breaks Paperless 3.4.2 and 3.5.1 (tested on the test VM, 2 December 2026, throwaway container: /forms/pdfengines/merge answers 404 and the pdfa field 400; Paperless issue #14839 closed without support, gotenberg-client 1.2.0 still calls the 8.x routes). Mitigated by P164 (public #236): Gotenberg is reachable only by Paperless, on an internal network of its own, with no way out and no access to the mail server, the ERP or the other apps (the advisory's workaround). Live on the test site with P164; in production with the next batch. Re-check at the date: whether Paperless supports Gotenberg 9 (Paperless #14839), so the fix can replace the workaround",
+      "until": "2026-12-16"
+    },
+    {
+      "finding": "GHSA-vx35-gjgc-xcch",
+      "decided": "2026-12-02",
+      "disposition": "mitigated",
+      "item": "P164",
+      "checked": "gotenberg/gotenberg advisories published 2026-11-10 and 2026-11-22: v8 \">= 8.x, <= 8.40.0\" with no patch, v9 fixed in 9.4.0 to 9.9.3; we run 8.40.0, reachable only on the workspace network (Paperless and the processing stack)",
+      "reason": "Windows file names in ZIP answers, with no fix in 8.x. The fix is only in 9.x, and Gotenberg 9.11.1 breaks Paperless 3.4.2 and 3.5.1 (tested on the test VM, 2 December 2026, throwaway container: /forms/pdfengines/merge answers 404 and the pdfa field 400; Paperless issue #14839 closed without support, gotenberg-client 1.2.0 still calls the 8.x routes). Mitigated by P164 (public #236): Gotenberg is reachable only by Paperless, on an internal network of its own, with no way out and no access to the mail server, the ERP or the other apps (the advisory's workaround). Live on the test site with P164; in production with the next batch. Re-check at the date: whether Paperless supports Gotenberg 9 (Paperless #14839), so the fix can replace the workaround",
+      "until": "2026-12-16"
+    },
+    {
+      "finding": "GHSA-f47w-2mr6-4rwm",
+      "decided": "2026-12-02",
+      "disposition": "mitigated",
+      "item": "P164",
+      "checked": "gotenberg/gotenberg advisories published 2026-11-10 and 2026-11-22: v8 \">= 8.x, <= 8.40.0\" with no patch, v9 fixed in 9.4.0 to 9.9.3; we run 8.40.0, reachable only on the workspace network (Paperless and the processing stack)",
+      "reason": "low: the LibreOffice HTTPS deny list, with no fix in 8.x. The fix is only in 9.x, and Gotenberg 9.11.1 breaks Paperless 3.4.2 and 3.5.1 (tested on the test VM, 2 December 2026, throwaway container: /forms/pdfengines/merge answers 404 and the pdfa field 400; Paperless issue #14839 closed without support, gotenberg-client 1.2.0 still calls the 8.x routes). Mitigated by P164 (public #236): Gotenberg is reachable only by Paperless, on an internal network of its own, with no way out and no access to the mail server, the ERP or the other apps (the advisory's workaround). Live on the test site with P164; in production with the next batch. Re-check at the date: whether Paperless supports Gotenberg 9 (Paperless #14839), so the fix can replace the workaround",
+      "until": "2026-12-16"
+    },
+    {
+      "finding": "GHSA-g85v-3gpx-4gw5",
+      "decided": "2026-12-02",
+      "disposition": "mitigated",
+      "item": "P164",
+      "checked": "gotenberg/gotenberg advisories published 2026-11-10 and 2026-11-22: v8 \">= 8.x, <= 8.40.0\" with no patch, v9 fixed in 9.4.0 to 9.9.3; we run 8.40.0, reachable only on the workspace network (Paperless and the processing stack)",
+      "reason": "low: cookie values in error logs, with no fix in 8.x. The fix is only in 9.x, and Gotenberg 9.11.1 breaks Paperless 3.4.2 and 3.5.1 (tested on the test VM, 2 December 2026, throwaway container: /forms/pdfengines/merge answers 404 and the pdfa field 400; Paperless issue #14839 closed without support, gotenberg-client 1.2.0 still calls the 8.x routes). Mitigated by P164 (public #236): Gotenberg is reachable only by Paperless, on an internal network of its own, with no way out and no access to the mail server, the ERP or the other apps (the advisory's workaround). Live on the test site with P164; in production with the next batch. Re-check at the date: whether Paperless supports Gotenberg 9 (Paperless #14839), so the fix can replace the workaround",
+      "until": "2026-12-16"
+    },
+    {
+      "finding": "GHSA-w3mr-8whx-jc49",
+      "decided": "2026-12-02",
+      "disposition": "not affected",
+      "checked": "gotenberg/gotenberg advisories published 2026-11-10 and 2026-11-22: v8 \">= 8.x, <= 8.40.0\" with no patch, v9 fixed in 9.4.0 to 9.9.3; we run 8.40.0, reachable only on the workspace network (Paperless and the processing stack); it needs --chromium-allow-file-access-from-files, and our command (deployment/stacks/processing.compose.json) sets only --chromium-disable-javascript=true and an allow list",
+      "reason": "the option it needs is not set here; the move to 9.x (P164) removes it anyway"
+    },
+    {
+      "finding": "GHSA-2c6h-wv85-fxvj",
+      "decided": "2026-12-02",
+      "disposition": "not affected",
+      "checked": "frappe/frappe advisory, published 5 to 10 August 2026: \"the issue has been patched, updating to the latest versions of Frappe Framework should resolve this\"; its GitHub range says \"tbd\"; we run v16.60.2 (released 2026-11-18)",
+      "reason": "fixed in the releases of August 2026, three months before our version; the watch cannot read \"tbd\""
+    },
+    {
+      "finding": "GHSA-rx6h-4p83-m76x",
+      "decided": "2026-12-02",
+      "disposition": "not affected",
+      "checked": "frappe/frappe advisory, published 5 to 10 August 2026: \"the issue has been patched, updating to the latest versions of Frappe Framework should resolve this\"; its GitHub range says \"tbd\"; we run v16.60.2 (released 2026-11-18)",
+      "reason": "fixed in the releases of August 2026, three months before our version; the watch cannot read \"tbd\""
+    },
+    {
+      "finding": "GHSA-cgwf-xgph-hxgm",
+      "decided": "2026-12-02",
+      "disposition": "not affected",
+      "checked": "frappe/frappe advisory, published 5 to 10 August 2026: \"the issue has been patched, updating to the latest versions of Frappe Framework should resolve this\"; its GitHub range says \"tbd\"; we run v16.60.2 (released 2026-11-18)",
+      "reason": "fixed in the releases of August 2026, three months before our version; the watch cannot read \"tbd\""
+    },
+    {
+      "finding": "release:apache/tika@3.2.3:3.3.3",
+      "decided": "2026-12-02",
+      "disposition": "upgrade",
+      "item": "P163",
+      "checked": "apache/tika 3.3.3; internal (Paperless text extraction)",
+      "reason": "within our line; tested with Paperless on the test site together with P164"
+    },
+    {
+      "finding": "release:bulwark-webmail@1.21.2:1.22.1",
+      "decided": "2026-12-02",
+      "disposition": "upgrade",
+      "item": "P163",
+      "checked": "release notes 1.22.0 (Next.js 16.4.6, which fixes seven moderate advisories, GHSA-pc58-hwjq-p385 among them) and 1.22.1 (with OAUTH_ONLY every password sign-in is refused; link checks in Safari; plugin frames)",
+      "reason": "security fixes on a public app; re-apply WEBMAIL-1 to -3 (tools/refresh_webmail_overlay_base.py) and test"
+    },
+    {
+      "finding": "release:coolify@4.7.5:v4.7.10",
+      "decided": "2026-12-02",
+      "disposition": "upgrade",
+      "item": "P163",
+      "checked": "release notes v4.7.10 (Laravel 12.74.0: GHSA-8h64-cpq2-9h2g and others; serversideup/php 5.2.2: GHSA-3634-2fr7-xpw4); the test VM already runs 4.7.10 (docker inspect, 2 December 2026); production runs 4.7.5 by the records",
+      "reason": "security fixes; tailnet only. Production moves to 4.7.10 in the batch, with COOLIFY-1 to -4 re-checked (the test deploys of 1 December ran on 4.7.10)"
+    },
+    {
+      "finding": "release:docker@29.10.0:29.10.1",
+      "decided": "2026-12-02",
+      "disposition": "upgrade",
+      "item": "P163",
+      "checked": "Docker Engine 29.10.1; the test VM runs 29.10.0",
+      "reason": "a host package, in the batch at a quiet moment"
+    },
+    {
+      "finding": "release:linux@6.8.0:6.8.12",
+      "decided": "2026-12-02",
+      "disposition": "false positive",
+      "checked": "the test VM runs the Ubuntu kernel 6.8.0-151-generic (uname, 2 December 2026); Ubuntu numbers its kernels itself and ships fixes in its own packages",
+      "reason": "6.8.12 is the upstream numbering, not a version Ubuntu ships; kernel fixes come through unattended upgrades"
+    },
+    {
+      "finding": "release:ubuntu@24.04:24.04.5",
+      "decided": "2026-12-02",
+      "disposition": "false positive",
+      "checked": "the test VM runs Ubuntu 24.04.5 LTS (lsb_release, 2 December 2026); the watch profile says 24.04, typed by hand",
+      "reason": "the point release comes through apt; the profile should read the real version (P130)"
+    },
+    {
+      "finding": "release:mariadb@11.8.9:11.8.10",
+      "decided": "2026-12-02",
+      "disposition": "upgrade",
+      "item": "P163",
+      "checked": "MariaDB 11.8.10; internal",
+      "reason": "within our line; a database restart in the batch, backup first"
+    },
+    {
+      "finding": "release:node@24.22.3:24.23.0",
+      "decided": "2026-12-02",
+      "disposition": "upgrade",
+      "item": "P163",
+      "checked": "Node.js 24.23.0",
+      "reason": "within our line; with the next build of the image that uses it"
+    },
+    {
+      "finding": "release:node-build@24.22.1:24.23.0",
+      "decided": "2026-12-02",
+      "disposition": "upgrade",
+      "item": "P165",
+      "checked": "Node.js 24.23.0 (the ERP image build)",
+      "reason": "with the next ERP image build, in the Frappe apps upgrade"
+    },
+    {
+      "finding": "release:ghcr.io/paperless-ngx/paperless-ngx@3.4.2:v3.5.1",
+      "decided": "2026-12-02",
+      "disposition": "upgrade",
+      "item": "P163",
+      "checked": "paperless-ngx v3.5.1",
+      "reason": "within our line on a public app; the DMS register entries re-checked; tested with Gotenberg 9 and Tika 3.3 on the test site"
+    },
+    {
+      "finding": "release:python@3.14.9:3.14.10",
+      "decided": "2026-12-02",
+      "disposition": "upgrade",
+      "item": "P163",
+      "checked": "Python 3.14.10",
+      "reason": "within our line; with the next build of the image that uses it"
+    },
+    {
+      "finding": "release:stalwartlabs/stalwart@1.1.1:v1.2.2",
+      "decided": "2026-12-02",
+      "disposition": "upgrade",
+      "item": "P163",
+      "checked": "release notes v1.2.0 (the FoundationDB build removed; spam filter training on APPEND) and v1.2.2 (control characters refused in mailbox names and secrets; push subscription checks); Bulwark 1.22.0 supports Stalwart 1.2; stalwartlabs/stalwart advisories: none open for 1.1.1 (GitHub, 2 December 2026); 1.2.1 also hardens app passwords (x:AppPassword/set can no longer change the account password or remove TOTP), which concerns our sender accounts (MAIL-2); image sha256:7e81ee9912eb… provenance verified against ci.yml at tag v1.2.2 and licence files unchanged (2 December 2026); deployed and checked on the test site in #244 (permission step, Exchange off, retention, MAIL-1 to -7)",
+      "reason": "owner, 2 December 2026: \"stalwart go\". 1.2.2 with Exchange turned off (x:Exchange enable=false, kept off by the mail set-up), the one-time role-permission step (STALWART_UPDATE_ROLE_PERMISSIONS for one start; disabledPermissions keep the P18 and P69 denials) and the spam-rule update task; production goes with the next release batch (#244)"
+    },
+    {
+      "finding": "release:erpnext@v16.60.0:v16.61.0",
+      "decided": "2026-12-02",
+      "disposition": "upgrade",
+      "item": "P165",
+      "checked": "the release on GitHub (2 December 2026); no high or critical advisory open at our versions (the newest high one, frappe GHSA-vwqr-4mjv-ffrm, is fixed in 16.60.1, and we run 16.60.2)",
+      "reason": "the Frappe apps upgrade, after the Desk layout changes (P153, P31) are merged (owner, 1 December 2026), so the new image carries them"
+    },
+    {
+      "finding": "release:frappe@v16.60.2:v16.62.0",
+      "decided": "2026-12-02",
+      "disposition": "upgrade",
+      "item": "P165",
+      "checked": "the release on GitHub (2 December 2026); no high or critical advisory open at our versions (the newest high one, frappe GHSA-vwqr-4mjv-ffrm, is fixed in 16.60.1, and we run 16.60.2)",
+      "reason": "the Frappe apps upgrade, after the Desk layout changes (P153, P31) are merged (owner, 1 December 2026), so the new image carries them"
+    },
+    {
+      "finding": "release:hrms@v16.60.0:v16.60.1",
+      "decided": "2026-12-02",
+      "disposition": "upgrade",
+      "item": "P165",
+      "checked": "the release on GitHub (2 December 2026); no high or critical advisory open at our versions (the newest high one, frappe GHSA-vwqr-4mjv-ffrm, is fixed in 16.60.1, and we run 16.60.2)",
+      "reason": "the Frappe apps upgrade, after the Desk layout changes (P153, P31) are merged (owner, 1 December 2026), so the new image carries them"
+    },
+    {
+      "finding": "release:india_compliance@v16.11.1:v16.11.3",
+      "decided": "2026-12-02",
+      "disposition": "upgrade",
+      "item": "P165",
+      "checked": "the release on GitHub (2 December 2026); no high or critical advisory open at our versions (the newest high one, frappe GHSA-vwqr-4mjv-ffrm, is fixed in 16.60.1, and we run 16.60.2)",
+      "reason": "the Frappe apps upgrade, after the Desk layout changes (P153, P31) are merged (owner, 1 December 2026), so the new image carries them"
+    },
+    {
+      "finding": "release:india_payroll@v16.1.0:v16.2.0",
+      "decided": "2026-12-02",
+      "disposition": "upgrade",
+      "item": "P165",
+      "checked": "the release on GitHub (2 December 2026); no high or critical advisory open at our versions (the newest high one, frappe GHSA-vwqr-4mjv-ffrm, is fixed in 16.60.1, and we run 16.60.2)",
+      "reason": "the Frappe apps upgrade, after the Desk layout changes (P153, P31) are merged (owner, 1 December 2026), so the new image carries them"
+    },
+    {
+      "finding": "release:insights@v3.50.3:v3.51.0",
+      "decided": "2026-12-02",
+      "disposition": "upgrade",
+      "item": "P165",
+      "checked": "the release on GitHub (2 December 2026); no high or critical advisory open at our versions (the newest high one, frappe GHSA-vwqr-4mjv-ffrm, is fixed in 16.60.1, and we run 16.60.2)",
+      "reason": "the Frappe apps upgrade, after the Desk layout changes (P153, P31) are merged (owner, 1 December 2026), so the new image carries them"
+    },
+    {
+      "finding": "GHSA-3v3v-7mvv-p8cw",
+      "decided": "2026-12-02",
+      "disposition": "mitigated",
+      "item": "P164",
+      "until": "2026-12-16",
+      "checked": "GHSA-3v3v-7mvv-p8cw (critical, published 2026-12-01 18:33 UTC): a signed document makes LibreOffice fetch its certificate issuer URL outside the deny lists, with line injection; v8 <= 8.40.0 no fix, v9 fixed in 9.11.1. On the test VM Gotenberg shares the workspace network with 21 containers, including the mail server (SMTP) and internal HTTP services; no Redis or database (docker network inspect, 2 December 2026)",
+      "reason": "critical, and documents reach Gotenberg through Paperless uploads. Gotenberg 9.11.1 breaks Paperless 3.4.2 and 3.5.1 (tested on the test VM, 2 December 2026, throwaway container: /forms/pdfengines/merge answers 404 and the pdfa field 400; Paperless issue #14839 closed without support, gotenberg-client 1.2.0 still calls the 8.x routes), so the upgrade cannot go first. Mitigated by P164 (public #236): Gotenberg is reachable only by Paperless, on an internal network of its own, with no way out and no access to the mail server, the ERP or the other apps (the advisory's workaround). Live on the test site with P164; in production with the next batch. Re-check at the date: whether Paperless supports Gotenberg 9 (Paperless #14839), so the fix can replace the workaround"
     }
   ]
 }

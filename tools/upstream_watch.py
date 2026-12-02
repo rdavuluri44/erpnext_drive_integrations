@@ -512,7 +512,8 @@ def render(title, today, findings, ignored=(), notices=(), errors=()):
     return '\n'.join(lines) + '\n'
 
 
-DISPOSITIONS = ('not affected', 'false positive', 'upgrade', 'wait', 'accepted')
+DISPOSITIONS = ('not affected', 'false positive', 'upgrade', 'wait', 'mitigated', 'accepted')  # mitigated: a workaround
+# in place (P item and a re-check date), the fix itself still to come
 NEEDS_DECISION = ('hold', 'upgrade now', 'schedule')
 DECIDE_WITHIN = (7, 1, 30)  # default, fewest and most days a finding may stay without a decision (profile setting)
 

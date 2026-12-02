@@ -253,9 +253,9 @@ class RecordedDecisionsTests(unittest.TestCase):
             datetime.date.fromisoformat(d['decided'])
             self.assertTrue(d.get('reason', '').strip(), d['finding'] + ': a decision says why')
             self.assertTrue(d.get('checked', '').strip(), d['finding'] + ': what was checked (source, version)')
-            if d['disposition'] in ('upgrade', 'wait'):
-                self.assertRegex(d.get('item', ''), r'^P\d+$', d['finding'] + ': an upgrade or a wait names its P item')
-            if d['disposition'] in ('wait', 'accepted'):
+            if d['disposition'] in ('upgrade', 'wait', 'mitigated'):
+                self.assertRegex(d.get('item', ''), r'^P\d+$', d['finding'] + ': an upgrade, a wait or a mitigation names its P item')
+            if d['disposition'] in ('wait', 'mitigated', 'accepted'):
                 datetime.date.fromisoformat(d['until'])
             if d['disposition'] == 'accepted':
                 self.assertEqual(d.get('by'), 'owner', d['finding'] + ': only the owner accepts a risk')
