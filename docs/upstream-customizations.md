@@ -945,6 +945,11 @@ configuration we write (`integrations/chat/configure.py`).
     at the next sync); the Desk's chat frame may use camera, microphone and screen sharing.
 - **Against:** Synapse 1.166.0, Element Web 1.12.36 (Element Call 0.28.2 inside), LiveKit 1.13.11,
   lk-jwt-service 0.10.0.
+- **The token service reaches the call host through the host** (2 December 2026): lk-jwt-service creates call rooms
+  through LiveKit's server API at the call host's public address. `tools/prepare_runtime.py` (`call_auth_hosts`)
+  gives the `call-auth` service the host entry `<call host>:host-gateway`, so the name reaches the host's proxy, which
+  holds the certificate. Without it a test host's own-name alias (127.0.0.1) pointed the container at its own
+  loopback, creating a room failed (`CreateRoom: connection refused`) and no call could start.
 - **Upgrade:** **re-check** at every Element Web, Element X or Synapse upgrade:
   - the transport kind: Element Call 0.29 understands `m.livekit` through Synapse (lk-jwt-service as an
     application service, MSC4502/MSC4512). Once the Element Call inside Element Web and Element X can use it in

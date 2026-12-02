@@ -552,6 +552,20 @@ class Calls(unittest.TestCase):
                 configure.settings({**CALLS, **bad})
             self.assertNotIn('placeholder', str(refused.exception), 'values are never printed')
 
+    def test_the_token_service_reaches_the_call_host_through_the_host(self):
+        # P140, 2 December 2026: on the test host the call host's name meant 127.0.0.1 inside the token service's
+        # container, so creating a call room failed and no call could start.
+        import importlib.util, sys
+        sys.path.insert(0, str(ROOT / 'tools'))
+        spec = importlib.util.spec_from_file_location('prepare_runtime_calls', ROOT / 'tools/prepare_runtime.py')
+        tool = importlib.util.module_from_spec(spec); spec.loader.exec_module(tool)
+        self.assertEqual(tool.call_auth_hosts({'chat-call': 'chat-call.example.net'}), ['chat-call.example.net:host-gateway'])
+        self.assertEqual(tool.call_auth_hosts({}), [], 'no call host, no entry')
+        with self.assertRaises(ValueError):
+            tool.call_auth_hosts({'chat-call': 'bad host;rm'})
+        source = (ROOT / 'tools/prepare_runtime.py').read_text(encoding='utf-8')
+        self.assertIn("if project=='chat' and name=='call-auth':", source, 'the rendered call-auth service gets it')
+
     def test_the_call_server_s_signalling_listens_only_where_the_proxy_reaches_it(self):
         # P140, 2 December 2026: on the host's own network, LiveKit's default listens on every address, so its plain
         # signalling port 7880 was open on the office network and the tailnet, skipping the proxy and its TLS.

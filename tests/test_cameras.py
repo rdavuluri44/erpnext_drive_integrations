@@ -199,6 +199,19 @@ class TestSiteTests(unittest.TestCase):
         source = (ROOT / 'tools/test_egress.py').read_text()
         self.assertLess(source.index("address,port=camera_recorder(profile)"), source.index("call('-A',staging,'-j','REJECT')"))
 
+    def test_the_workspace_reaches_only_this_host_s_own_proxy(self):
+        # P140, 2 December 2026: the call token service creates call rooms through the call host's name, which on the
+        # test host means this host's own proxy; the egress firewall refused it, so no call could start.
+        import test_egress
+        self.assertEqual(test_egress.local_proxy_rule('10.0.0.1'),
+                         ['-p', 'tcp', '-m', 'conntrack', '--ctstate', 'DNAT', '--ctorigdst', '10.0.0.1/32',
+                          '--ctorigdstport', '443', '-j', 'ACCEPT'])
+        with self.assertRaises(ValueError):
+            test_egress.local_proxy_rule('example.com')
+        source = (ROOT / 'tools/test_egress.py').read_text()
+        self.assertLess(source.index("call('-A',staging,*local_proxy_rule(bridge_gateway()))"),
+                        source.index("call('-A',staging,'-j','REJECT')"), 'before the final refusal')
+
     def test_example_profile_feeds_valid_settings(self):
         example = json.loads((ROOT / 'deployment/test-runtime.example.json').read_text())['test_cameras']
         raw = dict(example, recorder_password='y' * 20)
