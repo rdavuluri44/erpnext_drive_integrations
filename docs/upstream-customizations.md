@@ -1210,13 +1210,22 @@ every authentik upgrade.**
   required, `last_auth_threshold` 0 (steps that no gate follows: Apple types only); every proxy provider's
   `intercept_header_auth` off (also in `configuration.json`); people's app passwords and API tokens deleted; the
   groups for Apple users and for invitation issuers; and, per person, the attribute `app_keys` (signed records of
-  enrolled app keys, with their chain's serials).
+  enrolled app keys, with their chain's serials). **P173 adds:** the policies `app-keys-suspended`, `-session` and
+  `-command`; the deny stages `app-keys-deny-suspended` (after every sign-in gate, and first in every
+  authorization-designation flow) and `app-keys-deny-session` (after every sign-in step of a gated flow); the flow
+  `erp-tablet-enrollment` (the phone flow's stages, shared); the scope mapping `app-keys-device-claim` (scope `openid`)
+  on the providers the profile names; the role `app-keys-command-callers` (global `authentik_policies.view_policy`) on
+  the invitation issuers' group; the group `Tablet Key Invitation Issuers`; per person the attribute
+  `app_keys_suspension`; per record the kind `tablet` and the unsigned fields `purpose`, `reason`, `public_key_cose`,
+  `public_key_spki`.
 - **How:** objects and settings made by a script in `ak shell` (`configure_app_keys.sh check | apply | rollback`),
   with a full dump and the before-state saved root-only before each apply. A rebuilt sign-in service gets them by
   running it again; the private companion names the profile and where the files are kept.
 - **Upgrade:** **re-check**: `configure_app_keys.sh ... check` (every gate "gated", no ungated sign-in path, no
-  proxy reading the Authorization header, no people's tokens), also after any new flow or provider,
-  `native-test` and `smoke.sh` on the test service. **Silent** if a new flow or stage type signs people in (the check
+  proxy reading the Authorization header, no people's tokens, the suspension gate first in every authorization flow,
+  the device claim present on the named providers), also after any new flow or provider, and after any tool that
+  sets a provider's property mappings (it can drop the device claim: run `apply` again), `native-test` and
+  `smoke.sh` on the test service. **Silent** if a new flow or stage type signs people in (the check
   lists it as ungated) or if authentik starts honouring device-type restrictions differently.
 - **Tests:** `tests/test_app_keys.py`, `integrations/authentik/app-keys/test_native.py`, `smoke.sh`.
 - **Workaround to retire:** partly. If authentik lets us add our AAGUID to its device-type list and keeps the whole
@@ -1245,6 +1254,38 @@ every authentik upgrade.**
   if the stored certificate became the root) or Google's roots are renamed: the gates would refuse everyone, which
   is visible but not an error in the logs.
 - **Tests:** as AUTHENTIK-16.
+
+### AUTHENTIK-18 authentik internals the device rules rely on (P173)
+
+- **What:** at 2026.8.7, the device rules (`integrations/authentik/app-keys`, P173) rely on:
+  - the validate stage saving the assertion's signature counter on the device (`set_sign_count`) before the next
+    stage, and refusing a counter that does not grow (py_webauthn); the route is read from it;
+  - `auth_method_args` of the flow plan being copied into the login event (`on_user_logged_in`), which is kept inside
+    the session (`SESSION_LOGIN_EVENT`) and read back by `get_login_event(token.session)`; event context keys with
+    "key", "token", "pass" or "secret" are masked, so ours avoid them;
+  - scope mappings evaluated with `token` (whose `session` is the sign-in session) for the ID token and userinfo,
+    merged in scope-name order;
+  - stage policies run in the same process (not a subprocess) when the worker is not a daemon, so a gate can change
+    the plan context and the session; `ReevaluateMarker` without the policy cache;
+  - the session's `expires` from `set_expiry` checked on every load and expired sessions removed every 5 minutes
+    (`clean_expired_models`), with back-channel logout through `AuthenticatedSession` deletion;
+  - deleting an `AuthenticatedSession` sending back-channel logout and deleting its access tokens, while refresh and
+    device tokens only lose their session (`SET_DEFAULT`), so the module deletes them itself;
+  - the policy test API (`POST /api/v3/policies/all/<pk>/test/`): global `authentik_policies.view_policy` (an object
+    permission on an expression policy raises `WrongAppError`), the target user visible to the caller, the context
+    replaced by the caller's JSON, run in the process with `debug` set, `ak_message` texts in `messages`;
+  - guardian roles attached to groups (`Role.groups`).
+- **How:** no patch; objects made by `configure_app_keys.sh apply`, as AUTHENTIK-16.
+- **Upgrade:** **re-check**: read the validate stage, the login signal, `IDToken.new` and `UserInfoView.get_claims`,
+  the session store, the OAuth token models' `session` links and the policy test API on the new version, then
+  `native-test` (it builds the ERP's ID token through `IDToken.new`) and `smoke.sh` (it calls the policy test API with
+  an issuing account's token). **Silent** if the counter stopped being saved (every sign-in would become `qr`: no
+  approvals on the phone, visible to people) or if the test API began running policies in a subprocess or with a
+  context of its own (the calls would fail: visible to the ERP).
+- **Workaround to retire:** partly. If authentik exposes the authenticator's attachment or transports to policies,
+  or offers per-user session limits and an idle timeout (discussions #10104, #14304; not posted by us), the counter
+  rule and parts of the session gate can go.
+- **Tests:** `tests/test_app_keys.py` (Devices), `test_native.py` (P173 block), `smoke.sh` (command).
 
 ## ownCloud oCIS and ownCloud Web (Drive)
 

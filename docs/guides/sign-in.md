@@ -3,7 +3,8 @@
 **State:** live for the Desk and every web application; the phone app's sign-in is live on the native-client
 route. The phone-held keys (P82): the sign-in rule and the app's enrollment flow run on the test sign-in service
 since 2 December 2026 (`integrations/authentik/app-keys`); the app's own key provider is being built; production
-follows with P82's production step. Last checked against the code: 2 December 2026 (branch `p82/signin-app-keys`).
+follows with P82's production step. The device rules of P172 on the sign-in side (P173) are on branch `p173/signin-devices`. Last checked against the
+code: 2 December 2026 (branch `p173/signin-devices`).
 
 ## 1. What it is for, and who uses it
 
@@ -124,8 +125,13 @@ allow one phone and one computer session per person; sessions end after 30 minut
 | The sign-in service runs a patched version (2026.8.7): a failing policy closes the door instead of being skipped. | Agent, accepted by the owner, 26 November 2026 (P83): a critical flaw let someone skip the passkey gate. | "Upgrade authentik to 2026.8.7 for its security fixes (P83)" |
 | Sign-ins from unusual places alert the admin (not blocked at first); locations kept 90 days, seen only by the admin. | Owner, 26 November 2026 (P82). **Decided, not built.** | "Sign-ins from unusual places alert the admin (P82)" |
 | The phone holds the key: made in the phone's secure hardware, unlocked only by strong biometrics, never copied; computers sign in by QR from the phone. | Owner, 25 and 26 November 2026 (P82). **The sign-in service's check is built and on test (2 December 2026); the app's key and the QR sign-in are being built.** | "Onboarding through the project manager and the admin…", "Computer sign-in by QR runs through our own app…", "Only our app's keys sign in…" |
-| One phone and one computer session per person; the newest of a kind ends the older. A tablet only on request, approved by the admin. | Owner, 25 and 30 November 2026 (P82). **Decided, not built.** | "Apple users: Apple Passwords until the Apple app…" |
-| Sessions end when the browser closes, on sign-out, or after 30 minutes without activity. | Owner, 25 November 2026 (P82). **Decided, not built** (see the gap below). | P82 in the work list |
+| ~~One phone and one computer session per person; the newest of a kind ends the older. A tablet only on request, approved by the admin.~~ Replaced on 2 December 2026 by the second-device rule below (P172). | Owner, 25 and 30 November 2026 (P82). | "Apple users: Apple Passwords until the Apple app…" |
+| ~~Sessions end when the browser closes, on sign-out, or after 30 minutes without activity.~~ Replaced for second devices on 2 December 2026 by the idle and 4-hour rule below (P172). | Owner, 25 November 2026 (P82). | P82 in the work list |
+| Every sign-in carries its device: `phone` (the phone key in the app), `tablet` (an admin-approved tablet key on its tablet), `qr` (a computer signed in through the phone), `apple` (the Apple group); the ERP reads it as the claim `unformat_device`. The app tells its own sign-in from a QR sign-in in the signed counter (odd, even), so a computer cannot pass for the phone. | Owner, 2 December 2026 (P172): verify, approve and pay only on the phone. **Sign-in side built (P173), on test once applied; the ERP side is P173's ERP half; the app's counter rule is for the app's developer.** SOP: [second devices](../sop/second-devices.md). | "Device and presence security… (P172)", "The sign-in service's device rules (P173)" |
+| One second device at a time (a QR computer or a tablet): a new one ends the old one; the phone's sign-in is never pushed out. A tablet key only for an executive, issued by an administrator (or the tablet issuers' group), never for a QR sign-in. | Owner, 2 December 2026 (P172). **Sign-in side built (P173).** SOP: [second devices](../sop/second-devices.md). | "The sign-in service's device rules (P173)" |
+| A second device is signed out after 15 to 60 minutes without use (default 30, the ERP's owner-only setting) and after 4 hours in any case: the ERP enforces both on its sessions; the sign-in service ends a second device's sign-in 4 hours after it was made. | Owner, 2 December 2026 (P172); authentik has no idle timeout, so idle is the ERP's. **Sign-in side built (P173).** | "The sign-in service's device rules (P173)" |
+| A person absent or on leave who acts that day: the ERP suspends their keys (sign-in refused with `APP_KEY_SUSPENDED`, sessions and tokens ended, no invitations), and lifts the suspension on the decision of the project manager and HR. | Owner, 2 December 2026 (P172). **Sign-in side built (P173).** | "The sign-in service's device rules (P173)" |
+| A re-key (after the face match and the project manager's confirmation, decided by the ERP) is an invitation with the re-key mark; the new key replaces the old phone key, always online. | Owner, 2 December 2026 (P172). **Sign-in side built (P173).** SOP: [enrolment and re-keying](../sop/app-key-enrolment-and-rekey.md). | "The sign-in service's device rules (P173)" |
 | A phone key not used for 7 days is removed by the sign-in server; the admin can set other periods per group. | Owner, 26 November 2026 (P82). **Decided, not built.** | "ERP Mobile keys not used for 7 days…", "Unused-key grace days are set per group…" |
 | Apple users keep Apple Passwords, in an exception group, until the Apple app exists. | Owner, 30 November 2026 (P82, P50). In use by group membership. | "Apple users: Apple Passwords until the Apple app, then one key per device (P82, P50)" |
 | Computer sign-in by QR runs through our own app on every Android version, keeping the Bluetooth nearness check; it is retired when no active phone below Android 14 is left. Before any real sign-in, its encryption code is reviewed by a second AI agent (Codex), with the owner accepting the report. **The review is scheduled before the QR sign-in is built** (owner, 1 December 2026, "as recommended"): it is the first step of building it (P82). | Owner, 26 November 2026 (P82): staff on older phones must sign in on a computer too; temporary, about a year. **Decided, not built.** SOP: [device and session review](../sop/device-and-session-review.md) step 7. | "Computer sign-in by QR runs through our own app on every phone…" |
@@ -143,8 +149,11 @@ allow one phone and one computer session per person; sessions end after 30 minut
 - `portal/guard.py`: the `cmd=` refusal;
 - `portal/combined.py`: user creation on a combined site;
 - `integrations/authentik/`: the blueprint, providers list, first administrator and invitations;
-- `integrations/authentik/app-keys/`: the phone-key rule (four gates, the app's enrollment flow) and its contract
-  with the app (`CONTRACT.md`);
+- `integrations/authentik/app-keys/`: the phone-key rule (the gates, the phone's and the tablet's enrollment flows)
+  and its contract with the app and the ERP (`CONTRACT.md`). P173 adds: the device class at every sign-in gate, the
+  suspension gate (after the sign-in gate and first in every authorization flow), the session gate after the sign-in
+  step (4 hours, one second device), the device claim on the ERP's provider, and the command policy the ERP calls
+  (`suspend`, `lift_suspension`, `end_second_device_sessions`, `status`; CONTRACT.md section 8);
 - `deployment/stacks/identity.compose.json`.
 
 **Settings (site config of the business system):**
@@ -167,8 +176,11 @@ allow one phone and one computer session per person; sessions end after 30 minut
 `integrations/authentik/app-keys/README.md`): the app's AAGUID and package, the allowed signing digests (debug key on
 test, release key on production), the Apple group, the revocation check (on, fail closed), the security floor
 (TEE), boot states (verified only), biometric at every use (on), the invitation's longest life (24 hours), the
-issuers' group, and the flows outside the rule with their reason. Changed by the operator through the profile, with
-the owner's word for any security number.
+issuers' group, and the flows outside the rule with their reason; P173: the tablet's enrollment flow
+(`erp-tablet-enrollment`), the tablet issuers' group (`Tablet Key Invitation Issuers`, empty by default), and the
+providers that get the device claim (`device_claim_providers`). Changed by the operator through the profile, with
+the owner's word for any security number. Fixed in code (owner, P172): a second device's sign-in lasts at most 4 hours;
+odd counter = the app's own sign-in, even = a computer.
 
 **Fixed in code:**
 - the fresh-sign-in window, 600 s (`FRESH_WINDOW`);
@@ -206,7 +218,8 @@ the owner's word for any security number.
   - "The originating SSO session has ended".
 - `guard.py`: "Not found" for any `cmd=` call.
 - the app-keys gates (sign-in service): "APP_KEY_SIGNIN_REFUSED", "APP_KEY_REFUSED", "APP_KEY_INVITATION_REFUSED",
-  "APP_KEY_PROVIDER_REFUSED", each with a plain sentence; the reason code is only in the service's events.
+  "APP_KEY_PROVIDER_REFUSED", "APP_KEY_SUSPENDED", "APP_KEY_SESSION_REFUSED", each with a plain sentence; the reason
+  code is only in the service's events. The ERP's calls answer "APP_KEYS_OK" or "APP_KEYS_REFUSED <code>".
 
 **Tests:**
 - `tests/test_signin_settings.py` (the claim on both sides; branding; tuning);

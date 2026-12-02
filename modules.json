@@ -687,7 +687,7 @@
     {
       "id": "authentik-app-keys",
       "title": "App keys: only our phone app's passkeys sign in (P82)",
-      "summary": "authentik expression policies and an invitation-only enrollment flow that accept a passkey only when our phone app made it (Android key attestation to Google's roots, our package and signing key, secure hardware, a strong biometric at every use, never backed up), or Apple Passwords for the Apple exception group; check, apply and rollback through ak shell, with native and end-to-end tests.",
+      "summary": "authentik expression policies and an invitation-only enrollment flow that accept a passkey only when our phone app made it (Android key attestation to Google's roots, our package and signing key, secure hardware, a strong biometric at every use, never backed up), or Apple Passwords for the Apple exception group; from P173 the device class of every sign-in (phone, tablet, QR, Apple) as the ERP's ID-token claim, one second device at a time with a 4-hour end, the tablet's enrollment flow, re-key invitations, and the ERP's calls to suspend a person's keys, lift it and end their second devices; check, apply and rollback through ak shell, with native and end-to-end tests.",
       "readme": "integrations/authentik/app-keys/README.md",
       "paths": ["integrations/authentik/app-keys/**", "tests/test_app_keys.py"],
       "depends_on": ["authentik-identity"],

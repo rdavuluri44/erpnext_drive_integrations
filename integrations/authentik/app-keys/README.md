@@ -31,6 +31,27 @@ A sign-in passes only if **every** passkey verified in it passes, and there is a
   signing digest stops that key) and the recorded chain against Google's revocation list as it is that day.
 - **(b) an Apple key:** its AAGUID is Apple Passwords and the person is in the Apple exception group.
 
+### Devices (P173: the server rules of P172)
+
+Every sign-in through the rule gets one device class, which the ERP reads as the ID-token claim `unformat_device`:
+`phone` (the phone key, the app signing itself in), `tablet` (an admin-approved tablet key on its tablet), `qr` (a
+computer signed in through the phone) or `apple` (the Apple group). The app marks its own sign-in with an odd
+signature counter and a computer's with an even one; the counter is signed by the key, so a computer cannot pass for
+the phone. Then:
+
+- **one second device:** a new `qr` or `tablet` sign-in ends the person's other second-device sign-ins; the phone's
+  sign-in is never ended by one;
+- **4 hours:** a second device's sign-in session ends 4 hours after the sign-in (authentik has no idle timeout: the
+  ERP enforces idle, 15 to 60 minutes, and its own 4 hours);
+- **tablet:** its own enrollment flow `erp-tablet-enrollment`, an invitation from an administrator or the tablet
+  issuers' group, only for a person with a phone key, one tablet per person, never for a QR sign-in;
+- **suspension:** the ERP suspends a person's keys (sign-in refused with `APP_KEY_SUSPENDED`, every session and token
+  ended, no invitations) and lifts it, and ends a person's second devices, through the command policy;
+- **re-key:** the phone's enrollment flow with a re-key invitation replaces the old phone key.
+
+The interface for the ERP (the claim, the calls, the rights, the public key) is `CONTRACT.md` section 8; re-key and
+tablet invitations section 9.
+
 ### Why the attestation is sent twice
 
 authentik keeps only the first attestation certificate and not the attestation format, and its own check of a
@@ -42,8 +63,9 @@ against the key authentik just stored (same credential, same public key, same ce
 
 ## Contents
 
-- `app_keys.py`: the rule. Rendered into four authentik expression policies (`<namespace>-signin`, `-setup`,
-  `-invitation`, `-enrolled`): pure checks first (tested offline), the authentik part last.
+- `app_keys.py`: the rule. Rendered into seven authentik expression policies (`<namespace>-signin`, `-setup`,
+  `-invitation`, `-enrolled`, and from P173 `-suspended`, `-session`, `-command`) and one scope mapping
+  (`<namespace>-device-claim`): pure checks first (tested offline), the authentik part last.
 - `configure_app_keys.py` and `configure_app_keys.sh`: check, dump, apply, rollback and inspect (one person's keys,
   what was stored and verified, their last decisions) through `ak shell`.
 - `app-keys.example.json`: a profile with every setting.
@@ -79,7 +101,13 @@ What it applies (`apply`):
    attestation step (30, two text fields the app fills), enrolled gate (40). No sign-in at the end: the app signs in
    with the new key right after. The previous phone key of the person is removed when the new one is recorded (one
    phone per person).
-5. **Two groups**, made empty if missing: the Apple exception group and the invitation issuers.
+5. **Three groups**, made empty if missing: the Apple exception group, the invitation issuers and the tablet issuers.
+6. **Devices (P173):** after every sign-in gate the suspension gate, and after every sign-in step of a gated flow the
+   session gate; the suspension gate first in every authorization flow (every app's sign-in through the service); the
+   tablet's enrollment flow (`erp-tablet-enrollment`, the phone flow's steps and gates, shared); the command policy
+   (bound nowhere) and the role `<namespace>-command-callers` (`authentik_policies.view_policy`) on the invitation
+   issuers' group; the device claim on the providers in `device_claim_providers` (and on no other). `apply` refuses a
+   named provider that is missing or that another mapping already gives the claim to.
 
 What it never touches: the administrators' recovery link (`ak create_recovery_key`,
 then `/recovery/use-token/...`), which logs in directly without any flow and stays the backup door; flows listed as
@@ -135,10 +163,18 @@ The profile's `settings` (defaults in `app_keys.py`, checked when the policies r
 | `exempt_flows` | none | slug: reason | flows outside the rule (federated sign-in whose upstream applies its own rule, a closed first-run page) |
 | `setup_login_flows` | none | slug: reason | flows that sign in right after a new key, which their setup gate checks (an administrator's bootstrap link) |
 | `protected_groups` | `["authentik Admins"]` | group names | people in these groups (and every administrator) get an app key only through an administrator's invitation |
+| `tablet_flow` | `erp-tablet-enrollment` | a slug, not the phone's flow | the tablet keys' enrollment flow (P173) |
+| `tablet_issuer_group` | `Tablet Key Invitation Issuers` | a group name, or empty for administrators only | who besides administrators may issue tablet invitations (empty by default; the ERP's account only if the owner adds it) |
+
+Fixed in code (owner, P172, 2 December 2026): a second device's sign-in lasts at most 4 hours
+(`SECOND_DEVICE_HOURS`); the counter's parity is the route (odd: the app's own sign-in; even, or 0: a computer); the
+classes are `phone`, `tablet`, `qr` and `apple`, and `qr` and `tablet` are second devices.
 
 Outside `settings`:
 
 - `expect_base_url` (optional): the tool refuses to run on any other instance.
+- `device_claim_providers` (P173, default none): the names of the OAuth2 providers (the ERP's) whose tokens carry the
+  claim `unformat_device`.
 - `end_existing_sign_ins` (default true): at a full apply, end every sign-in people made before the rule (their
   sessions, OAuth refresh and access tokens, flow tokens). Service accounts' sessions and tokens stay.
 - A profile must keep `attestation_roots` authentik-bundled and `revocation` required; other values exist for the
@@ -150,7 +186,9 @@ Outside `settings`:
 - A profile still missing a required value (for example production's release key) can be checked, never applied.
 
 Events: every gate decision is an authentik event `custom_app_keys` with the gate, the result and the reason code
-(for example `provider-refused`, `not-enrolled`, `format`, `untrusted-root`, `wrong-signing-key`). Admins read the
+(for example `provider-refused`, `not-enrolled`, `format`, `untrusted-root`, `wrong-signing-key`; from P173
+`tablet-not-for-qr`, `suspended`, `user-suspended`, `no-phone-key`, `no-session`, and for the ERP's calls `caller`,
+`command`, `reason`; an accepted sign-in records its `device_class`). Admins read the
 reason there; the app sees only the deny message (see `CONTRACT.md`).
 
 Only this tool adds the "Unknown devices" type to a passkey step, and only where it also puts a gate: the copies of
@@ -163,10 +201,16 @@ Only this tool adds the "Unknown devices" type to a passkey step, and only where
   refused providers, code-only sign-in), invitations, settings and rendering.
 - `test_native.py` (`configure_app_keys.sh ... native-test`): the rendered policies inside authentik, rolled back.
 - `smoke.sh`: a self-made key through the real enrollment flow, an invitation through the API, and sign-ins with
-  an unenrolled app-AAGUID key and a Google key, all refused.
+  an unenrolled app-AAGUID key and a Google key, all refused; from P173 the ERP's calls through the policy test API
+  as an issuing account (status, suspend, lift, end second devices, refusals).
+- P173 in `tests/test_app_keys.py` (Devices): the counter's route, the four classes, a tablet never for QR, the claim
+  only from the login record, suspension failing closed, the 4-hour end, the calls, the invitation purposes; in
+  `test_native.py`: tablet and re-key enrolment, the classes through the real gate, one second device, the 4 hours,
+  the claim in the ERP's ID token built by authentik, the calls, suspension at sign-in and at invitations, and that
+  a policy test with a context of its own changes nothing.
 
 On an authentik upgrade: run `native-test` and `smoke.sh` on the test service, and re-read the stage and model code
-named in AUTHENTIK-16 and AUTHENTIK-17.
+named in AUTHENTIK-16, AUTHENTIK-17 and AUTHENTIK-18.
 
 ## Licenses
 

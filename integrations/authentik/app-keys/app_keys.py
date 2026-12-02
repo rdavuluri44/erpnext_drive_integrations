@@ -17,13 +17,24 @@ authentik keeps only the first attestation certificate and not the attestation f
 from what authentik stores alone (a self-made "packed" attestation can carry a copy of an Android certificate).
 The app therefore hands the same attestation to the enrollment flow a second time (a prompt step); the enrolled gate
 checks it in full and writes a signed record on the person. A sign-in then needs that record.
+
+Devices (P173, the server rules of P172, owner 2 December 2026): every sign-in through the rule is given one device
+class, kept with the sign-in session and given to the ERP as the ID-token claim `unformat_device`:
+  phone   the person's phone key, the app signing itself in on that phone;
+  tablet  the admin-approved tablet key, the app signing itself in on that tablet (never for another device);
+  qr      a computer signed in through the phone (the QR route);
+  apple   an Apple Passwords key of the Apple exception group.
+The app tells its own sign-in from a QR sign-in in the signature counter it signs (odd: its own sign-in; even: a
+computer), so a computer cannot claim to be the phone. Tablet and QR are second devices: one at a time, at most
+SECOND_DEVICE_HOURS long. The ERP may suspend a person's keys, lift the suspension and end their second-device
+sessions through the command policy (CONTRACT.md, section 8).
 """
 import base64
 import hashlib
 import hmac
 import json
 import struct
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 SETTINGS = {}  # app-keys: settings are rendered here
 
@@ -51,6 +62,8 @@ DEFAULTS = {
     "setup_login_flows": {},
     "protected_groups": ["authentik Admins"],
     "signin_revocation": "check",
+    "tablet_flow": "erp-tablet-enrollment",
+    "tablet_issuer_group": "Tablet Key Invitation Issuers",
 }
 SECURITY_LEVELS = {"Software": 0, "TrustedEnvironment": 1, "StrongBox": 2}
 BOOT_STATES = {"Verified": 0, "SelfSigned": 1, "Unverified": 2, "Failed": 3}
@@ -62,6 +75,23 @@ PROMPT_ATTESTATION = "app_key_attestation_object"
 PROMPT_CLIENT_DATA = "app_key_client_data"
 CHALLENGE_KEY = "goauthentik.io/stages/authenticator_webauthn/challenge"
 RECORDS = "app_keys"
+DEVICE_CLAIM = "unformat_device"
+DEVICE_CLASSES = ("phone", "tablet", "qr", "apple")
+SECOND_DEVICES = ("qr", "tablet")
+# The hard cap of a second device's sign-in (P172, owner 2 December 2026: "a hard cap of 4 hours"). Fixed, not a
+# setting; the ERP caps its own second-device sessions at the same 4 hours and enforces the idle timeout.
+SECOND_DEVICE_HOURS = 4
+SUSPENSION = "app_keys_suspension"
+COMMANDS = ("suspend", "lift_suspension", "end_second_device_sessions", "status")
+REASON_MAX = 280
+# The invitation fields, by flow kind and purpose (CONTRACT.md sections 5 and 9): exactly these, no others.
+INVITATION_FIELDS = {
+    ("phone", "enrol"): ("username", "email", "erp_signup_request"),
+    ("phone", "rekey"): ("username", "email", "erp_rekey_request"),
+    ("tablet", "tablet"): ("username", "email", "erp_tablet_request", "tablet_reason"),
+}
+FIELD_LIMITS = {"username": 150, "email": 254, "erp_signup_request": 140, "erp_rekey_request": 140,
+                "erp_tablet_request": 140, "tablet_reason": REASON_MAX}
 
 
 class Refused(Exception):
@@ -134,19 +164,32 @@ def settings_from(raw):
     if not isinstance(out["exempt_flows"], dict) or not all(isinstance(v, str) and v.strip()
                                                            for v in out["exempt_flows"].values()):
         raise ValueError("exempt_flows maps a flow slug to the reason it is outside the rule")
+    for name in ("enrollment_flow", "tablet_flow"):
+        if not isinstance(out[name], str) or not out[name].strip():
+            raise ValueError(name + " is a flow slug")
+    if out["tablet_flow"] == out["enrollment_flow"]:
+        raise ValueError("tablet_flow must be its own flow, not the phone's enrollment flow")
+    if not isinstance(out["tablet_issuer_group"], str):
+        raise ValueError("tablet_issuer_group is a group name, or empty for administrators only")
     return out
 
 
+GATE_NAMES = ("signin", "setup", "invitation", "enrolled", "suspended", "session", "command", "claim")
+
+
 def render_policy(source, raw_settings, gate):
-    """The text of one authentik expression policy: this file with the deployment's settings, then the gate call.
-    An error inside the gate returns False, so its deny step stays and the flow stops (fail closed)."""
+    """The text of one authentik expression policy (or, for "claim", the scope mapping of the device claim): this file
+    with the deployment's settings, then the gate call. An error inside a gate returns False, so its deny step stays
+    and the flow stops (fail closed); an error in the claim gives no claim, which the ERP refuses."""
     marker = "SETTINGS = {}  # app-keys: " + "settings are rendered here"
-    if source.count(marker) != 1 or gate not in ("signin", "setup", "invitation", "enrolled"):
+    if source.count(marker) != 1 or gate not in GATE_NAMES:
         raise ValueError("app_keys.py has no settings marker, or the gate is unknown")
     settings_from(raw_settings)
     body = source.replace(marker, "SETTINGS = json.loads(" + repr(json.dumps(raw_settings, sort_keys=True)) + ")")
-    call = "GATES[" + repr(gate) + "](request)"
     fallback = "ak_logger.warning('app-keys gate failed', gate=" + repr(gate) + ", error=type(exc).__name__)"
+    if gate == "claim":
+        return body + "\ntry:\n    return claim_mapping(token)\nexcept Exception as exc:\n    " + fallback + "\n    return {}\n"
+    call = "GATES['command'](request, ak_message)" if gate == "command" else "GATES[" + repr(gate) + "](request)"
     return body + "\ntry:\n    return bool(" + call + ")\nexcept Exception as exc:\n    " + fallback + "\n    return False\n"
 
 
@@ -680,13 +723,19 @@ def check_target(*, target_protected, issuer_superuser):
         raise Refused("user-protected")
 
 
-def check_invitation(invite, *, settings, flow_slug, now, issuer_ok):
-    """The invitation the app consumed: our flow, single use, expiring soon enough, made by an allowed issuer, and
-    naming exactly the fields of the contract. Returns (username, email, request)."""
+def invitation_details(invite, *, settings, flow_slug, now, issuer_ok):
+    """The invitation the app consumed, in the flow it was consumed in (`flow_slug`): one of our two enrollment flows,
+    its own flow, single use, expiring soon enough, made by an issuer allowed for that flow (`issuer_ok`), and naming
+    exactly the fields of one purpose. Returns {kind, purpose, username, email, request, reason}:
+      phone flow, first enrolment: username, email, erp_signup_request;
+      phone flow, re-key (P172):  username, email, erp_rekey_request;
+      tablet flow (P172):         username, email, erp_tablet_request, tablet_reason."""
     if invite is None:
         raise Refused("invitation-missing")
-    if invite["flow_slug"] != flow_slug:
+    kinds = {settings["enrollment_flow"]: "phone", settings["tablet_flow"]: "tablet"}
+    if flow_slug not in kinds or invite["flow_slug"] != flow_slug:
         raise Refused("invitation-flow")
+    kind = kinds[flow_slug]
     if not invite["single_use"] or not invite["expiring"] or not invite["expires"]:
         raise Refused("invitation-not-single-use")
     if invite["expires"] <= now:
@@ -696,13 +745,100 @@ def check_invitation(invite, *, settings, flow_slug, now, issuer_ok):
     if not issuer_ok:
         raise Refused("invitation-issuer")
     data = invite["fixed_data"] or {}
-    username, email, signup = data.get("username"), data.get("email"), data.get("erp_signup_request")
-    for value, limit in ((username, 150), (email, 254), (signup, 140)):
-        if not isinstance(value, str) or not value.strip() or value != value.strip() or len(value) > limit:
-            raise Refused("invitation-fields")
-    if set(data) - {"username", "email", "erp_signup_request"}:
+    if not isinstance(data, dict):
         raise Refused("invitation-fields")
-    return username, email, signup
+    purposes = [p for (k, p), fields in INVITATION_FIELDS.items() if k == kind and set(data) == set(fields)]
+    if len(purposes) != 1:
+        raise Refused("invitation-fields")
+    for name in data:
+        value = data[name]
+        if not isinstance(value, str) or not value.strip() or value != value.strip() or len(value) > FIELD_LIMITS[name]:
+            raise Refused("invitation-fields")
+    purpose = purposes[0]
+    request = data.get("erp_signup_request") or data.get("erp_rekey_request") or data.get("erp_tablet_request")
+    return {"kind": kind, "purpose": purpose, "username": data["username"], "email": data["email"],
+            "request": request, "reason": data.get("tablet_reason")}
+
+
+def check_invitation(invite, *, settings, flow_slug, now, issuer_ok):
+    """The phone flow's invitation (P82 interface). Returns (username, email, request)."""
+    details = invitation_details(invite, settings=settings, flow_slug=flow_slug, now=now, issuer_ok=issuer_ok)
+    return details["username"], details["email"], details["request"]
+
+
+# --- devices (P173: the server rules of P172) --------------------------------------------------------------------
+
+def route_of(sign_count):
+    """Which route a passkey sign-in took, from the signature counter the app signed into the assertion
+    (CONTRACT.md, section 3): odd when the app signed itself in on that device, even (0 included) when it signed in
+    a computer by QR. The counter is inside the signed authenticator data, so the computer cannot change it."""
+    if isinstance(sign_count, bool) or not isinstance(sign_count, int) or sign_count < 0:
+        raise Refused("counter")
+    return "app" if sign_count % 2 == 1 else "qr"
+
+
+def device_class(used):
+    """The device class of one sign-in. `used`: (verdict, record kind, signature counter) of every passkey verified
+    in it, where the verdict is judge_device's ("app" or "apple") and the record kind the enrolled key's ("phone" or
+    "tablet"). A tablet key signs in only its own tablet, never a computer by QR."""
+    classes = set()
+    for verdict, kind, count in used:
+        if verdict == "apple":
+            classes.add("apple")
+            continue
+        route = route_of(count)
+        if kind == "tablet":
+            if route != "app":
+                raise Refused("tablet-not-for-qr")
+            classes.add("tablet")
+        elif kind == "phone":
+            classes.add("phone" if route == "app" else "qr")
+        else:
+            raise Refused("record-mismatch")
+    if len(classes) != 1:
+        raise Refused("mixed-devices")
+    return classes.pop()
+
+
+def class_of_login(context):
+    """The device class a sign-in recorded, from its login event's context (auth_method_args), or None for a
+    sign-in outside the rule (an exempt flow, the administrators' recovery link, a sign-in made before P173)."""
+    args = context.get("auth_method_args") if isinstance(context, dict) else None
+    value = args.get(DEVICE_CLAIM) if isinstance(args, dict) else None
+    return value if value in DEVICE_CLASSES else None
+
+
+def claim_value(context):
+    """The ID-token claim of a sign-in session: {"unformat_device": <class>}, or nothing (the ERP refuses)."""
+    value = class_of_login(context)
+    return {DEVICE_CLAIM: value} if value else {}
+
+
+def is_suspended(attributes):
+    """Any value under app_keys_suspension suspends (fail closed); only lift_suspension removes it."""
+    return bool(isinstance(attributes, dict) and attributes.get(SUSPENSION))
+
+
+def capped_expiry(current, now):
+    """A second device's sign-in ends SECOND_DEVICE_HOURS after it was made, or earlier if the login step says so."""
+    cap = now + timedelta(hours=SECOND_DEVICE_HOURS)
+    return cap if current is None or current > cap else current
+
+
+def check_command(context, *, caller_ok, target_internal):
+    """A call through the command policy (CONTRACT.md, section 8): an allowed caller, a known action, a reason for
+    every action that changes something, and a person (not a service account). Returns (action, reason)."""
+    if not caller_ok:
+        raise Refused("caller")
+    if not isinstance(context, dict) or context.get("action") not in COMMANDS:
+        raise Refused("command")
+    action, reason = context["action"], context.get("reason")
+    if action != "status" and (not isinstance(reason, str) or not reason.strip() or reason != reason.strip()
+                               or len(reason) > REASON_MAX):
+        raise Refused("reason")
+    if not target_internal:
+        raise Refused("user-not-allowed")
+    return action, (reason if action != "status" else None)
 
 
 # --- authentik ----------------------------------------------------------------------------------------------------
@@ -714,6 +850,13 @@ def _settings():
 def _plan_context(policy_request):
     plan = policy_request.context.get("flow_plan")
     return plan.context if plan is not None else policy_request.context
+
+
+def _in_flow(policy_request):
+    """The flow gates act only inside a flow. A policy test through the API (which any holder of view_policy can run,
+    with a context of their own) carries no FlowPlan and is refused."""
+    from authentik.flows.planner import FlowPlan
+    return isinstance(policy_request.context.get("flow_plan"), FlowPlan)
 
 
 def _mac(payload):
@@ -767,7 +910,8 @@ def _apple_member(user, settings):
 
 def _device_view(device):
     return {"pk": device.pk, "user": device.user_id, "aaguid": str(device.aaguid), "credential_id": device.credential_id,
-            "public_key": device.public_key, "leaf_pem": device.attestation_certificate_pem}
+            "public_key": device.public_key, "leaf_pem": device.attestation_certificate_pem,
+            "sign_count": device.sign_count}
 
 
 def _signin_revocation(settings, devices):
@@ -804,39 +948,242 @@ def _remove_unready_keys(user, settings):
     return removed
 
 
+
+
+def _person(pk, active_only=True):
+    from authentik.core.models import User
+    found = User.objects.filter(pk=pk)
+    return (found.filter(is_active=True) if active_only else found).first() if pk else None
+
+
+def _end_sessions(user, classes, keep=None):
+    """End the person's sign-in sessions whose device class is in `classes` (all of them when None), except `keep`
+    (a session key). Deleting a session is authentik's own logout: back-channel logout to the apps that take it, and
+    its access tokens go with it. authentik keeps a session's refresh and device tokens when the session goes (it
+    only clears their link), so they are deleted here first."""
+    from authentik.core.models import AuthenticatedSession
+    from authentik.events.signals import get_login_event
+    from authentik.providers.oauth2.models import DeviceToken, RefreshToken
+    ended = 0
+    for auth in AuthenticatedSession.objects.filter(user=user).select_related("session"):
+        if keep is not None and auth.session_id == keep:
+            continue
+        if classes is not None:
+            event = get_login_event(auth)
+            if class_of_login(getattr(event, "context", None)) not in classes:
+                continue
+        RefreshToken.objects.filter(session=auth).delete()
+        DeviceToken.objects.filter(session=auth).delete()
+        auth.delete()
+        ended += 1
+    return ended
+
+
+def _end_everything(user):
+    """A suspension: every session, every OAuth grant, flow link, app password and API token of the person ends
+    (administrators' API tokens stay, as in P82's apply)."""
+    from authentik.core.models import Token
+    from authentik.flows.models import FlowToken
+    from authentik.providers.oauth2.models import AccessToken, DeviceToken, RefreshToken
+    out = {"sessions_ended": _end_sessions(user, None), "grants_ended": 0}
+    for model in (AccessToken, RefreshToken, DeviceToken):
+        out["grants_ended"] += model.objects.filter(user=user).delete()[0]
+    out["flow_links_ended"] = FlowToken.objects.filter(user=user).delete()[0]
+    out["personal_logins_ended"] = 0 if user.is_superuser else Token.objects.including_expired().filter(
+        user=user, intent__in=("app_password", "api")).delete()[0]
+    return out
+
+
 def signin_gate(policy_request):
-    """After a passkey sign-in step: every passkey verified in this flow follows the rule, and there is one."""
+    """After a passkey sign-in step: every passkey verified in this flow follows the rule, and there is one. The
+    sign-in's device class (phone, tablet, qr, apple) is decided here and kept in the flow's auth_method_args, from
+    which authentik writes it into the login event of the new session; the ID-token claim reads it from there."""
     from authentik.stages.authenticator_webauthn.models import WebAuthnDevice
     settings = _settings()
     ctx = _plan_context(policy_request)
     user = ctx.get("pending_user")
     try:
+        if not _in_flow(policy_request):
+            raise Refused("not-in-flow")
         if user is None or not user.pk or not user.is_active:
+            raise Refused("no-user")
+        person = _person(user.pk)
+        if person is None:
             raise Refused("no-user")
         args = ctx.get("auth_method_args") or {}
         used = [d for d in list(args.get("mfa_devices") or []) + [args.get("device")] if isinstance(d, WebAuthnDevice)]
         seen, devices = set(), []
         for device in used:
-            current = WebAuthnDevice.objects.filter(pk=device.pk, user=user, confirmed=True).first()
+            current = WebAuthnDevice.objects.filter(pk=device.pk, user=person, confirmed=True).first()
             if current is None:
                 raise Refused("unknown-key")
             if current.pk not in seen:
                 seen.add(current.pk)
                 devices.append(_device_view(current))
         revoked, revocation = _signin_revocation(settings, devices)
-        kinds = judge_signin(devices, settings=settings, apple_member=_apple_member(user, settings),
-                             records=(user.attributes or {}).get(RECORDS, {}), mac=_mac, revoked=revoked)
+        records = (person.attributes or {}).get(RECORDS, {})
+        kinds = judge_signin(devices, settings=settings, apple_member=_apple_member(person, settings),
+                             records=records, mac=_mac, revoked=revoked)
+        device = device_class([(verdict, (records.get(str(d["pk"])) or {}).get("kind"), d["sign_count"])
+                               for verdict, d in zip(kinds, devices)])
     except Refused as refused:
         _event(policy_request, "signin", "refused", person=user, code=refused.code)
         return False
-    _event(policy_request, "signin", "accepted", person=user, kinds=kinds, revocation=revocation)
+    method_args = ctx.get("auth_method_args")
+    if not isinstance(method_args, dict):
+        method_args = ctx["auth_method_args"] = {}
+    method_args[DEVICE_CLAIM] = device
+    _event(policy_request, "signin", "accepted", person=user, kinds=kinds, revocation=revocation, device_class=device)
     return True
+
+
+def suspended_gate(policy_request):
+    """After the sign-in gate, and at the start of every authorization flow (every app's sign-in through this service,
+    whatever flow made the session): a person whose keys are suspended is refused (APP_KEY_SUSPENDED)."""
+    ctx = _plan_context(policy_request)
+    user = ctx.get("pending_user") or policy_request.user
+    try:
+        if not _in_flow(policy_request):
+            raise Refused("not-in-flow")
+        person = _person(getattr(user, "pk", None), active_only=False)
+        if person is None:
+            raise Refused("no-user")
+        if is_suspended(person.attributes):
+            raise Refused("suspended")
+    except Refused as refused:
+        _event(policy_request, "suspended", "refused", person=user if getattr(user, "pk", None) else None,
+               code=refused.code)
+        return False
+    return True
+
+
+def session_gate(policy_request):
+    """Right after the sign-in step, in the new session: a second device's sign-in (tablet or QR) gets an absolute end
+    SECOND_DEVICE_HOURS from now and ends the person's other second-device sign-ins (one second device at a time); a
+    phone or Apple sign-in is left as it is, and the phone's sign-in is never ended by a second device. When this
+    cannot be done, the new sign-in is ended and refused (fail closed)."""
+    from django.contrib.auth import logout
+    from django.utils.timezone import now
+    ctx = _plan_context(policy_request)
+    user = ctx.get("pending_user")
+    http = policy_request.http_request
+    if not _in_flow(policy_request):
+        _event(policy_request, "session", "refused", code="not-in-flow")
+        return False
+    device = class_of_login({"auth_method_args": ctx.get("auth_method_args")})
+    if device not in SECOND_DEVICES:
+        return True
+    try:
+        session = getattr(http, "session", None)
+        key = getattr(session, "session_key", None)
+        signed_in = getattr(http, "user", None)
+        if not key or user is None or not getattr(signed_in, "is_authenticated", False) or signed_in.pk != user.pk:
+            raise Refused("no-session")
+        session.set_expiry(capped_expiry(session.get_expiry_date(), now()))
+        session.save()
+        ended = _end_sessions(user, SECOND_DEVICES, keep=key)
+    except Exception as exc:
+        code = exc.code if isinstance(exc, Refused) else "error"
+        try:
+            logout(http)
+        except Exception:
+            pass
+        _event(policy_request, "session", "refused", person=user, code=code, device_class=device)
+        return False
+    _event(policy_request, "session", "accepted", person=user, device_class=device, ended_previous=ended,
+           hours=SECOND_DEVICE_HOURS)
+    return True
+
+
+def _caller_ok(caller, settings):
+    """The ERP's issuing account (a member of the invitation issuers' group) or an administrator."""
+    if caller is None or not getattr(caller, "is_authenticated", False) or not getattr(caller, "is_active", False):
+        return False
+    if caller.is_superuser:
+        return True
+    group = settings["invitation_issuer_group"]
+    return bool(group) and caller.all_groups().filter(name=group).exists()
+
+
+def command_gate(policy_request, message):
+    """The ERP's calls (CONTRACT.md, section 8), through authentik's policy test API: POST
+    /api/v3/policies/all/<this policy>/test/ with {"user": <person pk>, "context": {"action": ..., "reason": ...}}.
+    The caller is the API request's own account; the person is the request's user. Answers one message,
+    "APP_KEYS_OK <json>" or "APP_KEYS_REFUSED <code>", and passing true or false."""
+    from django.db import transaction
+    from django.utils.timezone import now
+    from authentik.core.models import User
+    settings = _settings()
+    http = policy_request.http_request
+    caller = getattr(http, "user", None) if http is not None else None
+    target, action, reason = None, None, None
+    try:
+        if http is None or _in_flow(policy_request):
+            raise Refused("not-a-call")
+        target = _person(getattr(policy_request.user, "pk", None), active_only=False)
+        action, reason = check_command(policy_request.context, caller_ok=_caller_ok(caller, settings),
+                                       target_internal=target is not None and target.type == "internal")
+        result = {"action": action}
+        if action == "status":
+            classes = {}
+            from authentik.core.models import AuthenticatedSession
+            from authentik.events.signals import get_login_event
+            for auth in AuthenticatedSession.objects.filter(user=target).select_related("session"):
+                name = class_of_login(getattr(get_login_event(auth), "context", None)) or "outside-the-rule"
+                classes[name] = classes.get(name, 0) + 1
+            suspension = (target.attributes or {}).get(SUSPENSION)
+            result.update(suspended=is_suspended(target.attributes), sessions=classes,
+                          suspended_since=suspension.get("since") if isinstance(suspension, dict) else None)
+        elif action == "suspend":
+            with transaction.atomic():
+                person = User.objects.select_for_update().get(pk=target.pk)
+                attributes = dict(person.attributes or {})
+                result["already"] = is_suspended(attributes)
+                if not result["already"]:
+                    attributes[SUSPENSION] = {"since": now().isoformat(), "reason": reason, "by": caller.username}
+                    person.attributes = attributes
+                    person.save(update_fields=["attributes"])
+            result.update(_end_everything(person))
+        elif action == "lift_suspension":
+            with transaction.atomic():
+                person = User.objects.select_for_update().get(pk=target.pk)
+                attributes = dict(person.attributes or {})
+                result["was_suspended"] = is_suspended(attributes)
+                if SUSPENSION in attributes:
+                    attributes.pop(SUSPENSION)
+                    person.attributes = attributes
+                    person.save(update_fields=["attributes"])
+        else:
+            result["sessions_ended"] = _end_sessions(target, SECOND_DEVICES)
+    except Refused as refused:
+        message("APP_KEYS_REFUSED " + refused.code)
+        _event(policy_request, "command", "refused", person=target, code=refused.code,
+               caller=getattr(caller, "username", None), command=str(action)[:40])
+        return False
+    message("APP_KEYS_OK " + json.dumps(result, sort_keys=True))
+    # Event.new takes "action" itself: the command goes in as "command".
+    _event(policy_request, "command", "accepted", person=target, caller=caller.username, reason=reason,
+           command=result.pop("action"), **result)
+    return True
+
+
+def claim_mapping(token):
+    """The scope mapping of the ERP's provider: {"unformat_device": <class>} from the login event authentik keeps in
+    the token's sign-in session, which only the sign-in gate writes. Nothing a client sends reaches it."""
+    from authentik.events.signals import get_login_event
+    session = getattr(token, "session", None)
+    if session is None:
+        return {}
+    return claim_value(getattr(get_login_event(session), "context", None))
 
 
 def setup_gate(policy_request):
     """After a passkey setup step in any other flow: only an Apple key of a group member (or an already enrolled app
     key) may stay; a key the rule refuses is deleted at once and the flow stops."""
     settings = _settings()
+    if not _in_flow(policy_request):
+        _event(policy_request, "setup", "refused", code="not-in-flow")
+        return False
     ctx = _plan_context(policy_request)
     user = ctx.get("pending_user") or policy_request.user
     if user is None or not user.pk:
@@ -850,25 +1197,34 @@ def setup_gate(policy_request):
 
 
 def invitation_gate(policy_request):
-    """After the invitation step of the app's enrollment flow: the invitation is ours and names an existing person."""
+    """After the invitation step of one of the app's two enrollment flows (the phone's, the tablet's): the invitation
+    is for this flow, from an issuer allowed for it, for one purpose (first enrolment, re-key, tablet), and names an
+    existing person who is not suspended; a tablet needs the person's phone key first."""
     from django.utils.timezone import now
     from authentik.core.models import User
+    from authentik.flows.models import Flow
+    from authentik.stages.authenticator_webauthn.models import WebAuthnDevice
     settings = _settings()
     ctx = _plan_context(policy_request)
-    user = None
+    user, details = None, None
     try:
+        if not _in_flow(policy_request):
+            raise Refused("not-in-flow")
+        flow_slug = Flow.objects.filter(pk=policy_request.context["flow_plan"].flow_pk).values_list(
+            "slug", flat=True).first()
         invite = ctx.get("invitation") if ctx.get("invitation_in_effect") else None
         view = None
         if invite is not None:
             view = {"flow_slug": invite.flow.slug if invite.flow_id else None, "single_use": invite.single_use,
                     "expiring": invite.expiring, "expires": invite.expires, "fixed_data": invite.fixed_data}
         issuer = User.objects.filter(pk=getattr(invite, "created_by_id", None), is_active=True).first()
-        issuer_ok = bool(issuer) and (issuer.is_superuser or (bool(settings["invitation_issuer_group"]) and issuer
-                                      .all_groups().filter(name=settings["invitation_issuer_group"]).exists()))
-        username, email, signup = check_invitation(view, settings=settings, flow_slug=settings["enrollment_flow"],
-                                                    now=now(), issuer_ok=issuer_ok)
-        user = User.objects.filter(username=username, is_active=True).first()
-        if user is None or (user.email or "").lower() != email.lower():
+        group = settings["tablet_issuer_group"] if flow_slug == settings["tablet_flow"] else settings[
+            "invitation_issuer_group"]
+        issuer_ok = bool(issuer) and (issuer.is_superuser or (bool(group) and issuer.all_groups().filter(
+            name=group).exists()))
+        details = invitation_details(view, settings=settings, flow_slug=flow_slug, now=now(), issuer_ok=issuer_ok)
+        user = User.objects.filter(username=details["username"], is_active=True).first()
+        if user is None or (user.email or "").lower() != details["email"].lower():
             raise Refused("user-unknown")
         if user.type != "internal":
             raise Refused("user-not-allowed")
@@ -877,28 +1233,44 @@ def invitation_gate(policy_request):
         protected = user.is_superuser or user.all_groups().filter(
             name__in=settings["protected_groups"]).exists() or user.all_groups().filter(is_superuser=True).exists()
         check_target(target_protected=protected, issuer_superuser=bool(issuer) and issuer.is_superuser)
+        if is_suspended(user.attributes):
+            raise Refused("user-suspended")
+        if details["kind"] == "tablet":
+            records = (user.attributes or {}).get(RECORDS, {})
+            phones = [int(pk) for pk, r in records.items() if str(pk).isdigit() and isinstance(r, dict)
+                      and r.get("kind") == "phone"]
+            if not WebAuthnDevice.objects.filter(user=user, pk__in=phones, confirmed=True).exists():
+                raise Refused("no-phone-key")
     except Refused as refused:
-        _event(policy_request, "invitation", "refused", person=user, code=refused.code)
+        _event(policy_request, "invitation", "refused", person=user, code=refused.code,
+               purpose=details["purpose"] if details else None)
         return False
     # A key left over from an enrollment the app did not finish (never used, never recorded) goes now.
     _remove_unready_keys(user, settings)
     ctx["pending_user"] = user
     ctx["app_keys_user"] = user.pk
-    ctx["app_keys_request"] = signup
+    ctx["app_keys_request"] = details["request"]
+    ctx["app_keys_kind"] = details["kind"]
+    ctx["app_keys_purpose"] = details["purpose"]
+    ctx["app_keys_reason"] = details["reason"]
     return True
 
 
 def enrolled_gate(policy_request):
     """After the app's key and its attestation reached the flow: check the attestation in full, record the key on the
-    person (signed), and remove the person's previous phone key."""
+    person (signed) with its kind (phone or tablet), and remove the person's previous key of the same kind: one phone
+    and at most one tablet per person. A re-key is a phone enrolment that replaces the old phone key."""
     from django.db import transaction
+    from django.db.models import Q
     from django.utils.timezone import now
     from authentik.core.models import User
     from authentik.stages.authenticator_webauthn.models import WebAuthnDevice
     settings = _settings()
     ctx = _plan_context(policy_request)
     user = ctx.get("pending_user")
-    if user is None or not user.pk or ctx.get("app_keys_user") != user.pk:
+    kind = ctx.get("app_keys_kind", "phone")
+    if (not _in_flow(policy_request) or user is None or not user.pk or ctx.get("app_keys_user") != user.pk
+            or kind not in ("phone", "tablet")):
         _event(policy_request, "enrolled", "refused", person=user, code="no-user")
         return False
     revocation = None
@@ -915,6 +1287,8 @@ def enrolled_gate(policy_request):
             now=datetime.now(timezone.utc))
         with transaction.atomic():
             user = User.objects.select_for_update().get(pk=user.pk)
+            if is_suspended(user.attributes):
+                raise Refused("user-suspended")
             device = WebAuthnDevice.objects.select_for_update().filter(
                 credential_id=facts["credential_id"], user=user, confirmed=True).first()
             if device is None or device.last_used is not None:
@@ -927,34 +1301,44 @@ def enrolled_gate(policy_request):
             records = dict((user.attributes or {}).get(RECORDS, {}))
             record = {"user": user.pk, "device": device.pk, "credential_id": device.credential_id,
                       "cose_sha256": facts["cose_sha256"], "leaf_sha256": facts["leaf_sha256"],
-                      "aaguid": facts["aaguid"], "kind": "phone", "verified_at": now().isoformat(),
+                      "aaguid": facts["aaguid"], "kind": kind, "verified_at": now().isoformat(),
                       "request": ctx.get("app_keys_request"), "security_level": facts["security_level"],
                       "boot_state": facts["boot_state"], "chain_serials": facts["chain_serials"]}
             record["mac"] = _mac(record_payload(record))
-            # One phone per person (owner, 26 November 2026): the previous phone key goes when the new one is in.
-            previous = [pk for pk, r in records.items() if isinstance(r, dict) and r.get("kind") == "phone"]
+            # Outside the signed part (they do not decide a sign-in): the purpose, a tablet's reason, and the public
+            # key for the ERP to check what the app signs (COSE as authentik stores it, and SubjectPublicKeyInfo).
+            public = cose_public_key(cbor_whole(b64url_decode(stored["public_key"])))
+            record.update(purpose=ctx.get("app_keys_purpose"), reason=ctx.get("app_keys_reason"),
+                          public_key_cose=stored["public_key"],
+                          public_key_spki=base64.b64encode(spki(public)).decode("ascii"))
+            # One phone per person (owner, 26 November 2026) and one tablet (P172): the previous key of the same kind
+            # goes when the new one is in, with any key of our AAGUID that has no record (an unfinished enrolment).
+            same = [pk for pk, r in records.items() if isinstance(r, dict) and r.get("kind") == kind]
+            recorded = [int(pk) for pk in records if str(pk).isdigit()]
             old = WebAuthnDevice.objects.filter(user=user).exclude(pk=device.pk).filter(
-                pk__in=[int(pk) for pk in previous if str(pk).isdigit()]) | WebAuthnDevice.objects.filter(
-                user=user, aaguid=settings["app_aaguid"]).exclude(pk=device.pk)
-            removed = old.distinct().count()
+                Q(pk__in=[int(pk) for pk in same if str(pk).isdigit()])
+                | (Q(aaguid=settings["app_aaguid"]) & ~Q(pk__in=recorded)))
+            removed = old.count()
             old.delete()
-            records = {pk: r for pk, r in records.items() if pk not in previous}
+            records = {pk: r for pk, r in records.items() if pk not in same}
             records[str(device.pk)] = record
             user.attributes = {**(user.attributes or {}), RECORDS: records}
             user.save(update_fields=["attributes"])
-            device.name = "ERP Mobile phone key"
+            device.name = "ERP Mobile " + kind + " key"
             device.save(update_fields=["name"])
     except Refused as refused:
         removed_now = _remove_unready_keys(user, settings)
         _event(policy_request, "enrolled", "refused", person=user, code=refused.code, removed=removed_now,
-               revocation=revocation)
+               revocation=revocation, kind=kind)
         return False
     # What was verified, for the administrator and for a joint check with the app's developers (K12).
-    _event(policy_request, "enrolled", "accepted", person=user, removed_previous=removed,
-           request=ctx.get("app_keys_request"), format=facts["format"], security_level=facts["security_level"],
-           boot_state=facts["boot_state"], signing_digests=facts["signing_digests"], chain=facts["chain"],
-           anchor_sha256=facts["anchor_sha256"], revocation=revocation, backup_eligible=False)
+    _event(policy_request, "enrolled", "accepted", person=user, removed_previous=removed, kind=kind,
+           purpose=ctx.get("app_keys_purpose"), request=ctx.get("app_keys_request"), format=facts["format"],
+           security_level=facts["security_level"], boot_state=facts["boot_state"],
+           signing_digests=facts["signing_digests"], chain=facts["chain"], anchor_sha256=facts["anchor_sha256"],
+           revocation=revocation, backup_eligible=False)
     return True
 
 
-GATES = {"signin": signin_gate, "setup": setup_gate, "invitation": invitation_gate, "enrolled": enrolled_gate}
+GATES = {"signin": signin_gate, "setup": setup_gate, "invitation": invitation_gate, "enrolled": enrolled_gate,
+         "suspended": suspended_gate, "session": session_gate, "command": command_gate}

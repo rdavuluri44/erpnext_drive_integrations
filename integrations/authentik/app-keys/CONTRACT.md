@@ -6,7 +6,9 @@ app can enrol. The sign-in service checks every point below; anything else is re
 
 In short: the **AAGUID** is `3afe8bda-553a-4a9d-bf07-f7a98be90bd6` (section 1); the **sign-up calls** are sections 2
 and 5; the **sign-in calls** are section 3 (the app as its own client, and a computer through the phone); every
-**refusal code** is in section 4; how to **see what was verified** is section 6.
+**refusal code** is in section 4; how to **see what was verified** is section 6. The devices of P172 (the server rules,
+P173): the **ID-token claim** `unformat_device`, the **ERP's calls** (suspend, lift, end second devices) and the
+**public key** for the ERP are section 8; **re-key and tablet invitations** are section 9.
 
 Values that differ per tier:
 
@@ -78,8 +80,13 @@ header on every POST.
 
 ## 3. Signing in
 
-Every assertion: flags UP and UV 1, BE and BS 0; `userHandle` is the `user.id` from enrollment; a signature counter
-that is 0 or grows. The service checks that the key is the one recorded at enrollment, that its certificate still
+Every assertion: flags UP and UV 1, BE and BS 0; `userHandle` is the `user.id` from enrollment; a **signature counter
+that grows at every sign-in and tells the route** (P173): **odd** when the app signs itself in on that device (3a),
+**even** when it signs in a computer through the phone (3b). The app keeps the counter per key and sends the next odd
+or even number above the last one it sent (authentik refuses a counter that does not grow). The counter is inside the
+signed authenticator data, so the computer cannot change it; a sign-in with an even counter (or 0) is never a phone
+sign-in. A **tablet key** (section 9) signs in only its own tablet: always odd; an even counter with a tablet key is
+refused (`tablet-not-for-qr`). The service checks that the key is the one recorded at enrollment, that its certificate still
 meets today's settings (a removed signing digest stops it), and that no certificate of the chain recorded at
 enrollment has been revoked by Google since. If Google's list cannot be read at sign-in, the key (fully checked at
 enrollment) is let through and the decision records "revocation-unchecked"; a deployment can make that strict.
@@ -115,7 +122,9 @@ the browser's passkey provider). The app runs the sign-in in its own HTTP sessio
 
 **3b. A computer signs in through the phone.** The computer's browser runs WebAuthn with the phone (the app's own QR
 route on every Android version, or Android 14's passkey provider); the browser builds `clientDataJSON` with its own
-origin, which is the sign-in host. The app only signs, with the same key and flags.
+origin, which is the sign-in host. The app only signs, with the same key and flags, and an **even** counter. Whenever
+the app answers a request that did not come from its own sign-in (the QR route, or Android's passkey-provider route,
+also for a browser on the same phone), the counter is even: that sign-in is a second device.
 
 ## 4. What errors look like
 
@@ -128,6 +137,8 @@ shows the text and acts on the code:
 | `APP_KEY_REFUSED` | the key or its attestation did not pass (any point of section 1, a challenge or origin mismatch, a certificate not from Google's roots or on its revocation list) | delete the local key; the service has deleted its copy. The invitation is spent: a new approval is needed |
 | `APP_KEY_SIGNIN_REFUSED` | a sign-in with a key the rule does not accept (not enrolled, its chain revoked by Google since, its signing digest no longer allowed), or without a passkey | offer enrollment again |
 | `APP_KEY_PROVIDER_REFUSED` | a passkey made in another flow (for example the account settings) by a provider that is not accepted; it was deleted | none (not reached by the app) |
+| `APP_KEY_SUSPENDED` | the person's keys are suspended (section 8), at sign-in or when an app asks the sign-in service for a sign-in | tell the person to ask HR or the administrator; keep the key |
+| `APP_KEY_SESSION_REFUSED` | a second device's sign-in could not be limited (its 4 hours, or the end of the previous second device); it was ended | sign in again |
 
 An unknown or already used invitation answers `ak-stage-access-denied` with authentik's own text ("Invalid
 invite/invite not found"). If authentik itself refuses the key in step 2 (a bad signature, a chain that does not
@@ -167,8 +178,9 @@ can read it.
    fragment, which browsers and link previews never send to a server, and nothing spends it until the app runs the
    flow. ERP Mobile reads `itoken` from the fragment and runs section 2 with its own HTTP client at its own configured
    sign-in address, never one taken from the link. Never by chat or mail.
-7. **A replacement phone:** when the new key is accepted, the flow removes the person's other ERP Mobile keys (every
-   key with our AAGUID, and every key recorded as a phone key) in the same step. A key from an attempt that never
+7. **A replacement phone:** when the new key is accepted, the flow removes the person's previous phone key (every key
+   recorded as a phone key, and every key with our AAGUID that has no record) in the same step. A recorded tablet key
+   (section 9) stays. A key from an attempt that never
    finished (made but not accepted) is removed when the person's next invitation is opened. The ERP removes any key
    that is still left and alerts the admin if it cannot.
 8. **Seeing that the key is enrolled:** an accepted key has our AAGUID **and** a signed record on the person:
@@ -200,3 +212,141 @@ For a joint check on the test sign-in service (the developers and us):
   stays the backup door and is not used by the app.
 - Federated sign-ins whose upstream sign-in service applies its own rule (listed in the deployment's profile).
 - Apple Passwords, for members of the Apple exception group only, until the Apple version of the app exists.
+
+## 8. Devices: the ERP's interface (P173, the server rules of P172)
+
+The rules are the owner's decision of 2 December 2026 (decision log, "Device and presence security", P172; SOPs
+[second devices](../../../docs/sop/second-devices.md) and
+[enrolment and re-keying](../../../docs/sop/app-key-enrolment-and-rekey.md)). This section is what the sign-in service
+gives the ERP and what the ERP may ask of it.
+
+### 8.1 The claim `unformat_device`
+
+Every sign-in through the rule is given one device class, and the ERP's tokens carry it:
+
+| Value | When |
+|---|---|
+| `phone` | the person's phone key, the app signing itself in on that phone (odd counter, section 3) |
+| `tablet` | the person's admin-approved tablet key, the app signing itself in on that tablet (section 9) |
+| `qr` | the phone key signing in another device: a computer by QR, or a browser through Android's passkey route (even counter) |
+| `apple` | an Apple Passwords key of a member of the Apple exception group |
+
+- **Where:** in the ID token and in the userinfo answer of the ERP's OpenID provider (the providers the profile names
+  in `device_claim_providers`), under the scope `openid`, which every ERP sign-in asks for. A plain JSON string.
+- **Absent** when the sign-in did not pass the rule: an exempt flow (on test: the federated staff sign-in), the
+  administrators' recovery link, a refresh token whose sign-in session has ended, a sign-in made before P173. The ERP
+  treats an absent or unknown value as "not the phone" (recommended: a second device, no verify, approve or pay).
+- **How it is set, and why a client cannot forge it:** the sign-in gate decides the class on the server, from the
+  enrolled key's signed record (phone or tablet) and the signature counter inside the assertion the key signed; it
+  writes the class into the flow's `auth_method_args`, which authentik copies into the login event it keeps inside
+  the new sign-in session. The claim is read from that login event through the token's own session
+  (`token.session`). Nothing a browser, the app or a computer sends is copied into the claim; the configuration check
+  refuses another scope mapping of the provider that writes the same claim; the token is signed by the sign-in
+  service, and the ERP verifies that signature as it does today.
+- **Its sign-in time:** the standard `auth_time` claim is the time of that sign-in (the 4-hour cap runs from it).
+
+### 8.2 The ERP's calls
+
+The ERP's issuing service account (in the invitation issuers' group, portable name `App Key Invitation Issuers`)
+calls one policy of the sign-in service, `app-keys-command`, through authentik's policy test API. The policy is bound
+nowhere: this API is its only way in. It checks the caller itself: only a member of the invitation issuers' group or
+an administrator; anyone else gets `APP_KEYS_REFUSED caller`.
+
+1. **Find it once:** `GET /api/v3/policies/all/?search=app-keys-command`; take the result whose `name` is exactly
+   `app-keys-command`, and keep its `pk`.
+2. **Find the person:** `GET /api/v3/core/users/?username=<user name>`: its `pk` (the account can view people).
+3. **Call:** `POST /api/v3/policies/all/<policy pk>/test/` with
+   `{"user": <person pk>, "context": {"action": "<action>", "reason": "<why, 1 to 280 characters>"}}`, the API token in
+   `Authorization: Bearer <token>`.
+
+| Action (the call in the ERP) | What it does |
+|---|---|
+| `suspend` (`suspend_key(user, reason)`) | records the suspension on the person (`attributes.app_keys_suspension`: since, reason, by), then ends every sign-in session of the person (back-channel logout to the ERP), every OAuth access, refresh and device token, every flow link and every app password and API token (an administrator's API tokens stay). From then on every sign-in with any of the person's keys is refused with `APP_KEY_SUSPENDED`, every app's sign-in through the service is refused the same way, and no invitation (enrolment, re-key, tablet) is accepted for the person. Calling it again keeps the first record and ends any session again. |
+| `lift_suspension` (`lift_suspension(user, reason)`) | removes the suspension: the keys work again. Sessions do not come back; the person signs in again. |
+| `end_second_device_sessions` (`end_second_device_sessions(user)`, with a reason such as `network-mismatch` or `idle`) | ends the person's second-device sessions (`qr` and `tablet`) with their tokens; the phone's session and sessions outside the rule stay. |
+| `status` (no reason) | the suspension (`suspended`, `suspended_since`) and the number of the person's sessions by class. |
+
+**The answer** (HTTP 200): `{"passing": true, "messages": ["APP_KEYS_OK {...}"], "log_messages": [...]}` with a JSON
+object of what was done, for example `{"action": "suspend", "already": false, "sessions_ended": 2, "grants_ended":
+5, "flow_links_ended": 0, "personal_logins_ended": 0}`, `{"action": "lift_suspension", "was_suspended": true}`,
+`{"action": "end_second_device_sessions", "sessions_ended": 1}` or `{"action": "status", "suspended": false,
+"suspended_since": null, "sessions": {"phone": 1, "qr": 1}}`. A refusal is `{"passing": false, "messages":
+["APP_KEYS_REFUSED <code>"]}`: `caller` (not an allowed account), `command` (unknown action), `reason` (missing, padded
+or longer than 280 characters), `user-not-allowed` (the person is a service account, not a person). HTTP 400 means the
+person is unknown or not visible to the account, 403 that the account lacks the permission below, 404 that the policy
+pk is wrong. Every call is an event `custom_app_keys` (gate `command`) with the caller, the person, the reason and the
+result.
+
+**The rights, and why these:** besides the four of section 5 (add and view invitations, view flows, view people, view
+WebAuthn devices), the account needs **`authentik_policies.view_policy`**, given by the role `app-keys-command-callers`
+that `configure_app_keys.sh apply` attaches to the invitation issuers' group. It is the policy test API's own
+permission. authentik 2026.8.7 cannot give it on one policy only (an object permission on an expression policy is
+refused, "WrongAppError", checked on test 2 December 2026), so it lets the account read every policy's text and test
+any policy as any person it can view. Our gates act only inside a flow and refuse a test call; the other policies on
+the instance are listed by `configure_app_keys.sh check` ("other expression policies a caller could test") for review.
+The alternative, the rights to delete any session and change any person, is broader. No other right is needed: the
+account cannot change people, groups or sessions directly.
+
+### 8.3 The phone key's public key, for the ERP
+
+The ERP reads the public key of a person's enrolled phone key from the signed record on the person:
+`GET /api/v3/core/users/<person pk>/`, `attributes.app_keys["<key pk>"]` where `kind` is `phone`:
+
+- `public_key_spki`: SubjectPublicKeyInfo, DER, standard base64 (EC P-256), ready for `load_der_public_key`;
+- `public_key_cose`: the same key as authentik stores it (COSE EC2, base64url);
+- `credential_id`, `verified_at`, `purpose` (`enrol` or `rekey`).
+
+The record's signed fields prove the key was enrolled through the app's flow (section 5.8); the two key fields sit
+beside them (they do not decide a sign-in). The WebAuthn device API does not give the public key. A record written
+before P173 has no key fields; it gains them at the next enrolment or re-key (none exist on test).
+
+**Every signature by this key needs the person's strong biometric** (section 1: no time window). The app can therefore
+sign what the person does (a check-in, an approval) but not a background heartbeat every 15 to 30 minutes. See 8.5.
+
+### 8.4 Who does what
+
+| Rule (P172) | Sign-in service | ERP |
+|---|---|---|
+| verify, approve and pay only on the phone | gives the class (8.1) | allows them only when `unformat_device` is `phone` |
+| one second device at a time; the phone is never pushed out | a new `qr` or `tablet` sign-in ends the person's other `qr` and `tablet` sign-ins, at once | — |
+| a tablet key signs in only its own tablet | refuses a tablet key with an even counter | — |
+| idle 15 to 60 minutes (default 30), owner-only setting | none: authentik 2026.8.7 has no idle timeout (only a session length per sign-in step) | enforces it on its second-device sessions, and on a timeout calls `end_second_device_sessions` so a silent sign-in cannot revive the session without the phone |
+| hard cap 4 hours | a second device's sign-in session gets an absolute end 4 hours after the sign-in (also when the sign-in step's length is longer); authentik then refuses the session, and removes it, with back-channel logout, within 5 minutes; the session's cookie no longer ends with the browser | caps its own second-device sessions at `auth_time` plus 4 hours |
+| network rule (off by default, 15 to 30 minutes, default 15) | ends the second device on the ERP's call | the heartbeat, the comparison and the call (8.5) |
+| absent or on leave but active: key suspended | refuses, ends sessions and tokens, lifts on call | decides, calls `suspend` and `lift_suspension` |
+| re-key after the face match and the PM's confirmation | takes the re-key invitation, replaces the old phone key (section 9) | decides, creates the invitation |
+
+### 8.5 The network rule: the split
+
+The heartbeat endpoint, its interval and the comparison live in the ERP. When the setting is on and a second device's
+address does not match the phone's last heartbeat, the ERP calls `end_second_device_sessions` with the reason
+`network-mismatch`, and ends its own second-device session. Two points for the ERP's design:
+
+- **Compare addresses the ERP sees** (the source address of the heartbeat and of the second device's requests, as the
+  ERP's proxy passes it), not an address the phone writes into the heartbeat: a reported address can be anything.
+- **The heartbeat cannot be signed by the phone key every 15 minutes** (8.3: a fingerprint at every signature). It can
+  be authenticated by the phone's own sign-in (a token whose `unformat_device` is `phone`), or by a second app key
+  without the biometric, which the app would make and the sign-in service would have to enrol and check. Which one is
+  the owner's choice; this module has no heartbeat key today.
+
+## 9. Re-key and tablet invitations (P173)
+
+Both use the invitation API of section 5 with the same issuing account, link form and checks (single use, at most
+24 hours, the person exists, is active and internal, is not suspended).
+
+- **Re-key** (after the ERP's decision: the live face match with a random cue and the project manager's confirmation).
+  Flow `erp-mobile-enrollment`, `fixed_data` `{"username": ..., "email": ..., "erp_rekey_request": "<the ERP's re-key
+  request ID, at most 140 characters>"}`. The app enrols exactly as in section 2; the new key replaces the person's
+  phone key (the old one is removed in the same step) and its record says `purpose` `rekey`. A re-key is always
+  online: the sign-in service checks the new key in full in the flow.
+- **Tablet** (an executive's tablet, case by case, the admin's decision). Flow `erp-tablet-enrollment` (the same steps
+  as the phone's), `fixed_data` `{"username": ..., "email": ..., "erp_tablet_request": "<the ERP's record of the admin's
+  decision, at most 140 characters>", "tablet_reason": "<why, at most 280 characters>"}`; link
+  `https://<ERP host>/erp-mobile-invite#itoken=<token>&flow=erp-tablet-enrollment`. Only an administrator or a member
+  of the tablet issuers' group (portable name `Tablet Key Invitation Issuers`, empty by default: the ERP's account is
+  not in it unless the owner puts it there) may issue one. The person must already have an enrolled phone key. ERP
+  Mobile on the tablet makes the key as on a phone (section 1); it is recorded as kind `tablet`, a new tablet key
+  replaces the previous one (one tablet per person), and the phone key stays.
+- Any other mix of fields, or a phone invitation used in the tablet flow (or the reverse), is refused
+  (`APP_KEY_INVITATION_REFUSED`; reasons `invitation-fields`, `invitation-flow`, `invitation-issuer`, `no-phone-key`,
+  `user-suspended`).

@@ -436,14 +436,16 @@ class Settings(unittest.TestCase):
 class Rendering(unittest.TestCase):
     def test_every_gate_renders_into_a_policy_that_fails_closed(self):
         source = (MODULE / "app_keys.py").read_text()
-        for gate in ("signin", "setup", "invitation", "enrolled"):
+        for gate in ak.GATE_NAMES:
             text = ak.render_policy(source, {"signing_digests": [tv.DEBUG_DIGEST]}, gate)
             # authentik indents the policy into a function with the context as arguments, then calls it.
-            wrapped = "def handler(request, ak_logger):\n" + textwrap.indent(text, "    ")
-            wrapped += "\nresult = handler(request, ak_logger)"
-            namespace = {"request": object(), "ak_logger": _Logger()}
+            wrapped = "def handler(request, ak_logger, ak_message, token):\n" + textwrap.indent(text, "    ")
+            wrapped += "\nresult = handler(request, ak_logger, ak_message, token)"
+            namespace = {"request": object(), "ak_logger": _Logger(), "ak_message": lambda m: None,
+                         "token": object()}
             exec(compile(wrapped, "policy", "exec"), namespace)
-            self.assertIs(namespace["result"], False, gate)  # no authentik here: the gate errors and refuses
+            # No authentik here: a gate errors and refuses; the claim gives nothing (the ERP refuses).
+            self.assertEqual(namespace["result"], {} if gate == "claim" else False, gate)
 
     def test_render_refuses_bad_settings_and_unknown_gates(self):
         source = (MODULE / "app_keys.py").read_text()
@@ -477,6 +479,135 @@ class Contract(unittest.TestCase):
                   "fixed_data": {"username": "u", "email": "u@example.test", "erp_signup_request": "R-1"}}
         self.assertEqual(ak.check_invitation(invite, settings=settings(), flow_slug="erp-mobile-enrollment", now=NOW,
                                              issuer_ok=True), ("u", "u@example.test", "R-1"))
+
+
+class Devices(unittest.TestCase):
+    """P173: the device classes, second devices, suspension and the ERP's calls (owner, 2 December 2026, P172)."""
+
+    def test_the_route_is_the_signed_counters_parity(self):
+        self.assertEqual([ak.route_of(n) for n in (1, 3, 1001)], ["app"] * 3)
+        self.assertEqual([ak.route_of(n) for n in (0, 2, 1000)], ["qr"] * 3)
+        for bad in (-1, True, "1", None, 1.0):
+            with self.assertRaises(ak.Refused):
+                ak.route_of(bad)
+
+    def test_the_four_classes(self):
+        self.assertEqual(ak.device_class([("app", "phone", 7)]), "phone")
+        self.assertEqual(ak.device_class([("app", "phone", 8)]), "qr")
+        self.assertEqual(ak.device_class([("app", "phone", 0)]), "qr")  # an app that never counts is never "phone"
+        self.assertEqual(ak.device_class([("app", "tablet", 9)]), "tablet")
+        self.assertEqual(ak.device_class([("apple", None, 0)]), "apple")
+
+    def test_a_tablet_key_never_signs_in_a_computer(self):
+        for count in (0, 2, 10):
+            with self.assertRaises(ak.Refused) as caught:
+                ak.device_class([("app", "tablet", count)])
+            self.assertEqual(caught.exception.code, "tablet-not-for-qr")
+
+    def test_mixed_or_unknown_records_are_refused(self):
+        for used, code in (([("app", "phone", 1), ("app", "phone", 2)], "mixed-devices"),
+                           ([("app", "phone", 1), ("apple", None, 0)], "mixed-devices"),
+                           ([("app", None, 1)], "record-mismatch"), ([("app", "laptop", 1)], "record-mismatch"),
+                           ([], "mixed-devices")):
+            with self.assertRaises(ak.Refused) as caught:
+                ak.device_class(used)
+            self.assertEqual(caught.exception.code, code, used)
+
+    def test_the_claim_comes_only_from_the_login_record(self):
+        self.assertEqual(ak.claim_value({"auth_method_args": {"unformat_device": "qr"}}), {"unformat_device": "qr"})
+        for context in (None, {}, {"auth_method_args": {}}, {"auth_method_args": {"unformat_device": "laptop"}},
+                        {"auth_method_args": "phone"}, {"unformat_device": "phone"}):
+            self.assertEqual(ak.claim_value(context), {}, context)
+        self.assertEqual(ak.DEVICE_CLASSES, ("phone", "tablet", "qr", "apple"))
+        self.assertEqual(ak.SECOND_DEVICES, ("qr", "tablet"))
+
+    def test_suspension_fails_closed(self):
+        self.assertFalse(ak.is_suspended({}))
+        self.assertFalse(ak.is_suspended(None))
+        for value in ({"since": "x"}, "yes", 1, ["x"]):
+            self.assertTrue(ak.is_suspended({ak.SUSPENSION: value}), value)
+
+    def test_a_second_device_ends_within_four_hours(self):
+        self.assertEqual(ak.SECOND_DEVICE_HOURS, 4)
+        self.assertEqual(ak.capped_expiry(NOW + timedelta(days=14), NOW), NOW + timedelta(hours=4))
+        self.assertEqual(ak.capped_expiry(NOW + timedelta(hours=1), NOW), NOW + timedelta(hours=1))
+        self.assertEqual(ak.capped_expiry(None, NOW), NOW + timedelta(hours=4))
+
+    def test_commands(self):
+        ok = {"caller_ok": True, "target_internal": True}
+        self.assertEqual(ak.check_command({"action": "suspend", "reason": "absent"}, **ok), ("suspend", "absent"))
+        self.assertEqual(ak.check_command({"action": "status"}, **ok), ("status", None))
+        self.assertEqual(ak.check_command({"action": "lift_suspension", "reason": "HR decided"}, **ok)[0],
+                         "lift_suspension")
+        self.assertEqual(ak.check_command({"action": "end_second_device_sessions", "reason": "idle"}, **ok)[0],
+                         "end_second_device_sessions")
+        for context, kwargs, code in (
+                ({"action": "suspend", "reason": "x"}, {"caller_ok": False, "target_internal": True}, "caller"),
+                ({"action": "delete_user", "reason": "x"}, ok, "command"), ("suspend", ok, "command"),
+                ({"action": "suspend"}, ok, "reason"), ({"action": "suspend", "reason": " x"}, ok, "reason"),
+                ({"action": "suspend", "reason": "x" * 281}, ok, "reason"),
+                ({"action": "suspend", "reason": "x"}, {"caller_ok": True, "target_internal": False},
+                 "user-not-allowed")):
+            with self.assertRaises(ak.Refused) as caught:
+                ak.check_command(context, **kwargs)
+            self.assertEqual(caught.exception.code, code, context)
+
+    def invite(self, flow, data, hours=2):
+        return {"flow_slug": flow, "single_use": True, "expiring": True, "expires": NOW + timedelta(hours=hours),
+                "fixed_data": data}
+
+    def details(self, flow, data, current=None):
+        return ak.invitation_details(self.invite(flow, data), settings=settings(), flow_slug=current or flow, now=NOW,
+                                     issuer_ok=True)
+
+    def test_invitation_purposes(self):
+        person = {"username": "p@example.test", "email": "p@example.test"}
+        enrol = self.details("erp-mobile-enrollment", dict(person, erp_signup_request="S-1"))
+        self.assertEqual((enrol["kind"], enrol["purpose"], enrol["request"]), ("phone", "enrol", "S-1"))
+        rekey = self.details("erp-mobile-enrollment", dict(person, erp_rekey_request="K-1"))
+        self.assertEqual((rekey["kind"], rekey["purpose"], rekey["request"]), ("phone", "rekey", "K-1"))
+        tablet = self.details("erp-tablet-enrollment", dict(person, erp_tablet_request="T-1", tablet_reason="CEO"))
+        self.assertEqual((tablet["kind"], tablet["purpose"], tablet["reason"]), ("tablet", "tablet", "CEO"))
+        for flow, data, current, code in (
+                ("erp-mobile-enrollment", dict(person, erp_tablet_request="T", tablet_reason="r"), None,
+                 "invitation-fields"),
+                ("erp-tablet-enrollment", dict(person, erp_signup_request="S"), None, "invitation-fields"),
+                ("erp-tablet-enrollment", dict(person, erp_tablet_request="T"), None, "invitation-fields"),
+                ("erp-mobile-enrollment", dict(person, erp_signup_request="S", erp_rekey_request="K"), None,
+                 "invitation-fields"),
+                ("erp-mobile-enrollment", dict(person, erp_signup_request="S"), "erp-tablet-enrollment",
+                 "invitation-flow"),
+                ("erp-tablet-enrollment", dict(person, erp_tablet_request="T", tablet_reason="r"),
+                 "erp-mobile-enrollment", "invitation-flow"),
+                ("erp-tablet-enrollment", dict(person, erp_tablet_request="T", tablet_reason="r" * 281), None,
+                 "invitation-fields"),
+                ("other", dict(person, erp_signup_request="S"), None, "invitation-flow")):
+            with self.assertRaises(ak.Refused) as caught:
+                self.details(flow, data, current)
+            self.assertEqual(caught.exception.code, code, (flow, data, current))
+
+    def test_tablet_settings(self):
+        self.assertEqual(settings()["tablet_flow"], "erp-tablet-enrollment")
+        self.assertEqual(settings()["tablet_issuer_group"], "Tablet Key Invitation Issuers")
+        for bad in ({"tablet_flow": "erp-mobile-enrollment"}, {"tablet_flow": ""}, {"tablet_issuer_group": None}):
+            with self.assertRaises(ValueError, msg=bad):
+                settings(**bad)
+        self.assertEqual(settings(tablet_issuer_group="")["tablet_issuer_group"], "")
+
+    def test_the_record_signature_is_unchanged(self):
+        # Records written by P82 stay valid: the signed fields are the same; the new ones are outside the signature.
+        self.assertEqual(ak.RECORD_FIELDS, ("user", "device", "credential_id", "cose_sha256", "leaf_sha256", "aaguid",
+                                            "kind", "verified_at", "request", "security_level", "boot_state",
+                                            "chain_serials"))
+
+    def test_the_contract_names_the_erp_interface(self):
+        text = " ".join((MODULE / "CONTRACT.md").read_text().split())
+        for needle in ("unformat_device", "APP_KEY_SUSPENDED", "APP_KEY_SESSION_REFUSED", "/api/v3/policies/all/",
+                       "/test/", '"action": "suspend"', "lift_suspension", "end_second_device_sessions",
+                       "authentik_policies.view_policy", "public_key_spki", "erp_rekey_request",
+                       "erp_tablet_request", "tablet_reason", "erp-tablet-enrollment", "odd", "even",
+                       "APP_KEYS_OK", "APP_KEYS_REFUSED"):
+            self.assertIn(needle, text, needle)
 
 
 class _Logger:

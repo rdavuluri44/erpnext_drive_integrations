@@ -33,6 +33,7 @@ for aaguid in 3afe8bda-553a-4a9d-bf07-f7a98be90bd6 ea9b8d66-4d01-1d21-3ce4-b6b48
             --username app-keys-smoke@example.invalid || status=1
         py enroll --base "$base" --itoken-file "$work/itoken" || status=1
         py devices --base "$base" --token-file /tmp/app-keys-smoke-token --username app-keys-smoke@example.invalid             || status=1
+        py command --base "$base" --token-file /tmp/app-keys-smoke-token --username app-keys-smoke@example.invalid || status=1
         echo "SMOKE INFO sign-in with an app-AAGUID key made outside the app's flow:"
     else
         echo "SMOKE INFO sign-in with a Google Password Manager key:"

@@ -14,6 +14,9 @@ They play a client that tries to get round the rule, and pass when the service r
            for smoke_device.py, and writes the private key to --key-file (root-only, delete it afterwards)
   signin   sign in to an authentication flow with that key: the sign-in gate (or the passkey step) must refuse.
            python3 smoke_flows.py signin --base ... --flow <slug> --username <name> --key-file key.pem
+  command  the ERP's calls (P173, CONTRACT.md section 8) through the policy test API, as the issuing account: status,
+           suspend, status again, lift_suspension, end_second_device_sessions, and an unknown action refused
+           python3 smoke_flows.py command --base ... --token-file token --username <name>
 
 Needs `requests` and `cryptography`; testvectors.py next to this file. Prints results only, never the invitation.
 """
@@ -198,6 +201,42 @@ def signin(args):
     return result("the sign-in is refused", refused, f"{component}: {detail}")
 
 
+def command(args):
+    base = args.base.rstrip("/")
+    api = requests.Session()
+    api.headers.update({"Authorization": "Bearer " + Path(args.token_file).read_text().strip(),
+                        "Accept": "application/json"})
+    found = api.get(f"{base}/api/v3/policies/all/", params={"search": "app-keys-command"}, timeout=30)
+    policies = [p for p in found.json().get("results", []) if p.get("name") == "app-keys-command"]         if found.status_code == 200 else []
+    if not result("the issuer finds the command policy by name", len(policies) == 1, f"HTTP {found.status_code}"):
+        return False
+    people = api.get(f"{base}/api/v3/core/users/", params={"username": args.username}, timeout=30).json()["results"]
+    person = people[0]["pk"]
+    url = f"{base}/api/v3/policies/all/{policies[0]['pk']}/test/"
+
+    def call(**context):
+        answer = api.post(url, json={"user": person, "context": context}, timeout=30)
+        body = answer.json() if answer.status_code == 200 else {}
+        return answer.status_code, body.get("passing"), (body.get("messages") or [""])[0]
+
+    ok = True
+    for name, context, want in (
+            ("status of a person", {"action": "status"}, (True, '"suspended": false')),
+            ("suspend with a reason", {"action": "suspend", "reason": "smoke test"}, (True, '"action": "suspend"')),
+            ("status shows the suspension", {"action": "status"}, (True, '"suspended": true')),
+            ("lift the suspension", {"action": "lift_suspension", "reason": "smoke test"},
+             (True, '"was_suspended": true')),
+            ("end second-device sessions", {"action": "end_second_device_sessions", "reason": "smoke test"},
+             (True, '"sessions_ended": 0')),
+            ("an unknown action is refused", {"action": "delete_user", "reason": "x"},
+             (False, "APP_KEYS_REFUSED command")),
+            ("a suspension without a reason is refused", {"action": "suspend"}, (False, "APP_KEYS_REFUSED reason"))):
+        status, passing, message = call(**context)
+        ok = result("command: " + name, status == 200 and passing is want[0] and want[1] in message,
+                    f"HTTP {status}, passing {passing}, {message[:120]}") and ok
+    return ok
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -225,8 +264,13 @@ def main(argv=None):
     three.add_argument("--username", required=True)
     three.add_argument("--key-file", required=True)
     three.add_argument("--credential-id", default="")
+    five = sub.add_parser("command")
+    five.add_argument("--base", required=True)
+    five.add_argument("--token-file", required=True)
+    five.add_argument("--username", required=True)
     args = parser.parse_args(argv)
-    ok = {"invite": invite, "enroll": enroll, "key": make_key, "signin": signin, "devices": devices}[args.command](args)
+    ok = {"invite": invite, "enroll": enroll, "key": make_key, "signin": signin, "devices": devices,
+          "command": command}[args.command](args)
     return 0 if ok else 1
 
 

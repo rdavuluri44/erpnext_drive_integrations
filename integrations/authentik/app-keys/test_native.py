@@ -12,12 +12,16 @@ from django.db import transaction
 from django.test import RequestFactory
 from django.utils.timezone import now
 
-from authentik.core.models import Group, User
+from authentik.core.models import AuthenticatedSession, Group, Session, User
+from authentik.core.sessions import SessionStore
+from authentik.events.signals import SESSION_LOGIN_EVENT
 from authentik.events.models import Event
 from authentik.flows.models import Flow
 from authentik.flows.planner import FlowPlan
 from authentik.policies.expression.models import ExpressionPolicy
 from authentik.policies.types import PolicyRequest
+from authentik.providers.oauth2.id_token import IDToken
+from authentik.providers.oauth2.models import AccessToken, OAuth2Provider, RefreshToken, ScopeMapping
 from authentik.stages.authenticator_static.models import StaticDevice
 from authentik.stages.authenticator_webauthn.models import WebAuthnDevice
 from authentik.stages.invitation.models import Invitation
@@ -48,17 +52,20 @@ def check(name, condition, code=None):
 chain = TV["Chain"]()
 RAW = {"signing_digests": [TV["DEBUG_DIGEST"]], "attestation_roots": [chain.root_pem], "revocation": "off",
        "apple_group": PREFIX + "-apple", "invitation_issuer_group": PREFIX + "-issuers",
-       "enrollment_flow": PREFIX + "-flow", "user_groups": [PREFIX + "-staff"]}
+       "enrollment_flow": PREFIX + "-flow", "user_groups": [PREFIX + "-staff"],
+       "tablet_flow": PREFIX + "-tablet", "tablet_issuer_group": PREFIX + "-tablet-issuers"}
 POLICIES = {gate: ExpressionPolicy(name=f"{PREFIX}-{gate}", expression=LIB["render_policy"](SOURCE, RAW, gate))
-            for gate in ("signin", "setup", "invitation", "enrolled")}
+            for gate in ("signin", "setup", "invitation", "enrolled", "suspended", "session", "command")}
+CLAIM = ScopeMapping(name=f"{PREFIX}-claim", scope_name="openid", expression=LIB["render_policy"](SOURCE, RAW, "claim"))
 HTTP = RequestFactory().get("/", secure=True, HTTP_HOST=TV["RP_ID"])
+FLOWS = {}
 
 
-def run(gate, user, context):
-    plan = FlowPlan(flow_pk="0" * 32)
+def run(gate, user, context, flow=None, http=None):
+    plan = FlowPlan(flow_pk=(FLOWS.get(flow) or FLOWS.get("phone")).pk.hex if FLOWS else "0" * 32)
     plan.context.update(context)
     request = PolicyRequest(user)
-    request.set_http_request(HTTP)
+    request.set_http_request(http or HTTP)
     request.context["flow_plan"] = plan
     request.context.update(plan.context)
     return POLICIES[gate].passes(request).passing, plan.context
@@ -75,19 +82,47 @@ def app_device(user, facts, **extra):
         attestation_certificate_pem=facts["leaf_pem"], attestation_certificate_fingerprint="test", **extra)
 
 
-def enroll(user, *, fmt="android-key", chain_to_use=None):
+def enroll(user, *, fmt="android-key", chain_to_use=None, kind="phone", purpose="enrol"):
     challenge = os.urandom(32)
     obj, client_data, facts = (chain_to_use or chain).attest(challenge, fmt=fmt)
     device = app_device(user, facts)
     ok, _ = run("enrolled", user, {
         "pending_user": user, "app_keys_user": user.pk, "app_keys_request": "REQ-NATIVE",
+        "app_keys_kind": kind, "app_keys_purpose": purpose, "app_keys_reason": "native test" if kind == "tablet" else None,
         LIB["CHALLENGE_KEY"]: challenge,
-        "prompt_data": {LIB["PROMPT_ATTESTATION"]: b64(obj), LIB["PROMPT_CLIENT_DATA"]: b64(client_data)}})
+        "prompt_data": {LIB["PROMPT_ATTESTATION"]: b64(obj), LIB["PROMPT_CLIENT_DATA"]: b64(client_data)}},
+        flow=kind)
     return ok, device
 
 
 def signin(user, devices):
     return run("signin", user, {"pending_user": user, "auth_method_args": {"mfa_devices": devices}})[0]
+
+
+def signin_class(user, device, count):
+    """A sign-in with `device` whose last signed counter was `count`: (passed, the device class it recorded)."""
+    WebAuthnDevice.objects.filter(pk=device.pk).update(sign_count=count)
+    ok, ctx = run("signin", user, {"pending_user": user, "auth_method_args": {"mfa_devices": [device]}})
+    return ok, (ctx.get("auth_method_args") or {}).get(LIB["DEVICE_CLAIM"])
+
+
+def make_session(user, device_class):
+    """A signed-in session as authentik makes it, with the login event that the claim and the slot read."""
+    store = SessionStore(last_ip="192.0.2.1", last_user_agent="native-test")
+    store[SESSION_LOGIN_EVENT] = Event.new("login", auth_method_args={LIB["DEVICE_CLAIM"]: device_class}
+                                           if device_class else {})
+    store.save()
+    return AuthenticatedSession.objects.create(session=Session.objects.get(session_key=store.session_key), user=user)
+
+
+def command(target, caller, **context):
+    request = PolicyRequest(target)
+    http = RequestFactory().post("/api/v3/policies/all/x/test/", secure=True, HTTP_HOST=TV["RP_ID"])
+    http.user = caller
+    request.set_http_request(http)
+    request.context = dict(context)
+    result = POLICIES["command"].passes(request)
+    return result.passing, list(result.messages)
 
 
 try:
@@ -99,14 +134,17 @@ try:
                                    name="App keys native test", path="qa/" + PREFIX, type="internal")
         user.groups.add(staff)
         flow = Flow.objects.create(slug=PREFIX + "-flow", name=PREFIX, title=PREFIX, designation="enrollment")
+        tablet_flow = Flow.objects.create(slug=PREFIX + "-tablet", name=PREFIX + "-tablet", title=PREFIX,
+                                          designation="enrollment")
+        FLOWS.update(phone=flow, tablet=tablet_flow)
         data = {"username": user.username, "email": user.email, "erp_signup_request": "REQ-NATIVE"}
 
-        def invite(**changes):
+        def invite(in_flow="phone", **changes):
             fields = {"name": PREFIX, "flow": flow, "single_use": True, "expiring": True,
                       "expires": now() + timedelta(hours=1), "fixed_data": dict(data), "created_by": admin}
             fields.update(changes)
             item = Invitation.objects.create(**fields)
-            ok, ctx = run("invitation", None, {"invitation": item, "invitation_in_effect": True})
+            ok, ctx = run("invitation", None, {"invitation": item, "invitation_in_effect": True}, flow=in_flow)
             item.delete()
             return ok, ctx
 
@@ -191,6 +229,162 @@ try:
         user.attributes = dict(user.attributes, app_keys=records)
         user.save(update_fields=["attributes"])
         check("sign-in: a changed record is refused", not signin(user, [second]), "record-tampered")
+
+        # --- P173: device classes, the tablet slot, one second device, suspension, the ERP's calls, the claim ---
+        person = User.objects.create(username=PREFIX + "-p@example.test", email=PREFIX + "-p@example.test",
+                                     name="App keys native person", path="qa/" + PREFIX, type="internal")
+        person.groups.add(staff)
+        pdata = {"username": person.username, "email": person.email}
+        tablet_data = dict(pdata, erp_tablet_request="TAB-NATIVE", tablet_reason="executive, case by case")
+        ok, _ = invite("tablet", flow=tablet_flow, fixed_data=tablet_data)
+        check("tablet invitation: refused before the person has a phone key", not ok, "no-phone-key")
+        ok, phone = enroll(person)
+        person.refresh_from_db()
+        check("enrolled: a phone key is recorded as kind phone",
+              ok and person.attributes["app_keys"][str(phone.pk)]["kind"] == "phone")
+        record = person.attributes["app_keys"][str(phone.pk)]
+        check("enrolled: the record carries the public key for the ERP (COSE and SPKI)",
+              record.get("public_key_cose") == phone.public_key and bool(record.get("public_key_spki")))
+        ok, ctx = invite("tablet", flow=tablet_flow, fixed_data=tablet_data)
+        check("tablet invitation: an administrator's tablet invitation binds the person",
+              ok and ctx.get("app_keys_kind") == "tablet" and ctx.get("app_keys_reason") == "executive, case by case")
+        check("tablet invitation: a phone-flow invitation is not taken in the tablet flow",
+              not invite("tablet", fixed_data=dict(pdata, erp_signup_request="R"))[0], "invitation-flow")
+        check("tablet invitation: tablet fields in the phone flow are refused",
+              not invite("phone", fixed_data=tablet_data)[0], "invitation-fields")
+        check("tablet invitation: the phone issuers' group may not issue tablet keys",
+              not invite("tablet", flow=tablet_flow, fixed_data=tablet_data, created_by=nobody)[0], "invitation-issuer")
+        tablet_issuer = User.objects.create(username=PREFIX + "-tissuer", email="tissuer@example.test", type="internal")
+        tablet_issuer.groups.add(Group.objects.create(name=PREFIX + "-tablet-issuers"))
+        check("tablet invitation: the tablet issuers' group may",
+              invite("tablet", flow=tablet_flow, fixed_data=tablet_data, created_by=tablet_issuer)[0])
+        ok, ctx = invite("phone", fixed_data=dict(pdata, erp_rekey_request="REKEY-NATIVE"))
+        check("re-key invitation: accepted in the phone flow with its own field",
+              ok and ctx.get("app_keys_purpose") == "rekey" and ctx.get("app_keys_request") == "REKEY-NATIVE")
+        check("re-key invitation: both purposes at once are refused",
+              not invite("phone", fixed_data=dict(pdata, erp_rekey_request="K", erp_signup_request="S"))[0],
+              "invitation-fields")
+
+        ok, tablet = enroll(person, kind="tablet", purpose="tablet")
+        person.refresh_from_db()
+        records = person.attributes["app_keys"]
+        check("enrolled: a tablet key is recorded as kind tablet and the phone key stays",
+              ok and records[str(tablet.pk)]["kind"] == "tablet" and str(phone.pk) in records
+              and WebAuthnDevice.objects.filter(pk=phone.pk).exists())
+        ok, tablet2 = enroll(person, kind="tablet", purpose="tablet")
+        check("enrolled: a second tablet replaces the first (one tablet slot)",
+              ok and not WebAuthnDevice.objects.filter(pk=tablet.pk).exists()
+              and WebAuthnDevice.objects.filter(pk=phone.pk).exists())
+        ok, phone2 = enroll(person, purpose="rekey")
+        person.refresh_from_db()
+        check("enrolled: a re-key replaces the phone key and keeps the tablet",
+              ok and not WebAuthnDevice.objects.filter(pk=phone.pk).exists()
+              and WebAuthnDevice.objects.filter(pk=tablet2.pk).exists()
+              and person.attributes["app_keys"][str(phone2.pk)].get("purpose") == "rekey")
+
+        check("sign-in: the phone key in the app (odd counter) is class phone", signin_class(person, phone2, 1) == (True, "phone"))
+        check("sign-in: the phone key for a computer (even counter) is class qr", signin_class(person, phone2, 2) == (True, "qr"))
+        check("sign-in: a counter still at 0 counts as qr, never phone", signin_class(person, phone2, 0) == (True, "qr"))
+        check("sign-in: the tablet key on its tablet (odd) is class tablet", signin_class(person, tablet2, 3) == (True, "tablet"))
+        ok, _ = signin_class(person, tablet2, 4)
+        check("sign-in: the tablet key never signs in a computer by QR", not ok, "tablet-not-for-qr")
+
+        phone_session = make_session(person, "phone")
+        qr_old = make_session(person, "qr")
+        tablet_old = make_session(person, "tablet")
+        outside = make_session(person, None)
+        store = SessionStore(last_ip="192.0.2.2", last_user_agent="native-test")
+        store.set_expiry(timedelta(days=14))
+        store[SESSION_LOGIN_EVENT] = Event.new("login", auth_method_args={LIB["DEVICE_CLAIM"]: "qr"})
+        store.save()
+        current = AuthenticatedSession.objects.create(session=Session.objects.get(session_key=store.session_key),
+                                                      user=person)
+        http = RequestFactory().get("/", secure=True, HTTP_HOST=TV["RP_ID"])
+        http.session, http.user = store, person
+        ok, _ = run("session", person, {"pending_user": person, "auth_method_args": {LIB["DEVICE_CLAIM"]: "qr"}},
+                    http=http)
+        left = set(AuthenticatedSession.objects.filter(user=person).values_list("session_id", flat=True))
+        check("session: a new QR sign-in ends the previous QR and tablet sign-ins",
+              ok and qr_old.session_id not in left and tablet_old.session_id not in left)
+        check("session: the phone's sign-in and a sign-in outside the rule stay",
+              phone_session.session_id in left and outside.session_id in left and current.session_id in left)
+        check("session: the new second device ends within 4 hours",
+              store.get_expiry_date() <= now() + timedelta(hours=LIB["SECOND_DEVICE_HOURS"], minutes=1))
+        ok, _ = run("session", person, {"pending_user": person, "auth_method_args": {LIB["DEVICE_CLAIM"]: "phone"}},
+                    http=http)
+        check("session: a phone sign-in ends nothing", ok and AuthenticatedSession.objects.filter(user=person).count() == 3)
+        stranger_http = RequestFactory().get("/", secure=True, HTTP_HOST=TV["RP_ID"])
+        stranger_http.session, stranger_http.user = SessionStore(), admin
+        ok, _ = run("session", person, {"pending_user": person, "auth_method_args": {LIB["DEVICE_CLAIM"]: "qr"}},
+                    http=stranger_http)
+        check("session: a second-device sign-in that is not this person's session is refused", not ok, "no-session")
+
+        token = type("Grant", (), {"session": phone_session})()
+        check("claim: the phone session's tokens carry unformat_device phone",
+              CLAIM.evaluate(user=person, request=None, token=token) == {"unformat_device": "phone"})
+        token.session = outside
+        check("claim: a session outside the rule carries no claim", CLAIM.evaluate(user=person, request=None, token=token) == {})
+        token.session = None
+        check("claim: a grant without a session carries no claim", CLAIM.evaluate(user=person, request=None, token=token) == {})
+
+        provider = OAuth2Provider.objects.create(
+            name=PREFIX + "-provider", client_id=PREFIX, client_type="confidential", include_claims_in_id_token=True,
+            authorization_flow=Flow.objects.filter(designation="authorization").first(),
+            invalidation_flow=Flow.objects.filter(designation="invalidation").first())
+        saved_claim = ScopeMapping.objects.create(name=PREFIX + "-claim", scope_name="openid", expression=CLAIM.expression)
+        provider.property_mappings.add(saved_claim)
+        grant = AccessToken.objects.create(provider=provider, user=person, auth_time=now(), _scope="openid",
+                                           session=phone_session, expires=now() + timedelta(minutes=5), _id_token="{}")
+        check("claim: the ID token authentik builds for the ERP carries unformat_device",
+              IDToken.new(provider, grant, HTTP).to_dict().get("unformat_device") == "phone")
+        qr_grant_session = make_session(person, "qr")
+        kept = RefreshToken.objects.create(provider=provider, user=person, auth_time=now(), _scope="openid",
+                                           session=qr_grant_session, expires=now() + timedelta(days=30), _id_token="{}")
+        orphan = RefreshToken.objects.create(provider=provider, user=person, auth_time=now(), _scope="openid",
+                                             session=None, expires=now() + timedelta(days=30), _id_token="{}")
+        check("claim: a refresh token whose session has gone carries no claim",
+              IDToken.new(provider, orphan, HTTP).to_dict().get("unformat_device") is None)
+
+        erp = User.objects.create(username=PREFIX + "-erp", type="service_account")
+        erp.groups.add(Group.objects.get(name=PREFIX + "-issuers"))
+        outsider = User.objects.create(username=PREFIX + "-outsider", type="service_account")
+        ok, messages = command(person, outsider, action="suspend", reason="absent")
+        check("command: a caller outside the issuers' group is refused", not ok and messages == ["APP_KEYS_REFUSED caller"])
+        ok, messages = command(person, erp, action="suspend")
+        check("command: a suspension without a reason is refused", not ok and messages == ["APP_KEYS_REFUSED reason"])
+        ok, messages = command(erp, erp, action="suspend", reason="x")
+        check("command: a service account cannot be suspended", not ok, "user-not-allowed")
+        ok, messages = command(person, erp, action="status")
+        check("command: status shows the sessions by class", ok and '"phone": 1' in messages[0])
+        ok, messages = command(person, erp, action="end_second_device_sessions", reason="network-mismatch")
+        check("command: end_second_device_sessions ends the second devices, their refresh tokens, and keeps the phone",
+              ok and '"sessions_ended": 2' in messages[0] and not RefreshToken.objects.filter(pk=kept.pk).exists()
+              and AuthenticatedSession.objects.filter(pk=phone_session.pk).exists()
+              and not AuthenticatedSession.objects.filter(pk=current.pk).exists())
+        ok, messages = command(person, erp, action="suspend", reason="on leave and active")
+        person.refresh_from_db()
+        check("command: suspend records the suspension and ends every session",
+              ok and LIB["is_suspended"](person.attributes) and not AuthenticatedSession.objects.filter(user=person).exists())
+        ok, _ = run("suspended", person, {"pending_user": person})
+        check("suspended: a suspended person's sign-in is refused", not ok, "suspended")
+        check("suspended: the key itself still passes the key rule (the suspension gate refuses)",
+              signin_class(person, phone2, 7)[0])
+        ok, _ = invite("phone", fixed_data=dict(pdata, erp_rekey_request="REKEY-2"))
+        check("suspended: no invitation for a suspended person", not ok, "user-suspended")
+        ok, messages = command(person, erp, action="lift_suspension", reason="HR decided")
+        person.refresh_from_db()
+        check("command: lift_suspension restores the keys", ok and not LIB["is_suspended"](person.attributes)
+              and run("suspended", person, {"pending_user": person})[0])
+        plan = FlowPlan(flow_pk=flow.pk.hex)
+        ok, messages = command(person, erp, action="suspend", reason="x", flow_plan=plan)
+        check("command: never inside a flow", not ok and messages == ["APP_KEYS_REFUSED not-a-call"])
+        test_request = PolicyRequest(person)
+        test_request.set_http_request(HTTP)
+        test_request.context = {"pending_user": person.pk}
+        check("flow gates: a policy test with a context of its own changes nothing",
+              not POLICIES["setup"].passes(test_request).passing
+              and not POLICIES["session"].passes(test_request).passing
+              and not POLICIES["suspended"].passes(test_request).passing)
         raise Rollback
 except Rollback:
     pass

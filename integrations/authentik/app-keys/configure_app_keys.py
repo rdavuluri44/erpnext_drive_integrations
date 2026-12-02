@@ -19,6 +19,12 @@ enrollment flow, its two gates and the groups, and leaves every other flow and p
 people enrol their app keys on an instance where they still sign in the old way, before the full rule is switched on
 (a cut-over without any interim route for the old providers on the new rule).
 
+Devices (P173): apply also binds, in every gated flow, the suspension gate after the sign-in gate and the session
+gate after the sign-in step, the suspension gate at the start of every authorization flow, makes the tablet's
+enrollment flow (the same steps and gates as the phone's), the command policy the ERP calls (with a role that lets the
+invitation issuers' group call it) and the device claim on the providers the profile names in
+"device_claim_providers".
+
 What it never touches: recovery-designation flows and the admin recovery link (`ak create_recovery_key`), which stay
 the administrators' backup door; flows the profile lists as exempt (each with its reason); people's passkeys
 (the gates delete a refused key only at the moment it is made).
@@ -29,11 +35,14 @@ import os
 
 from django.core import serializers
 from django.db import transaction
+from django.db.models import QuerySet
 
 from authentik.core.models import Group
 from authentik.flows.models import Flow, FlowStageBinding
 from authentik.policies.expression.models import ExpressionPolicy
 from authentik.policies.models import PolicyBinding
+from authentik.providers.oauth2.models import OAuth2Provider, ScopeMapping
+from authentik.rbac.models import Role
 from authentik.stages.authenticator_validate.models import AuthenticatorValidateStage
 from authentik.stages.authenticator_webauthn.models import (
     UNKNOWN_DEVICE_TYPE_AAGUID,
@@ -68,6 +77,12 @@ PHASE = PROFILE.get("phase", "full")
 if PHASE not in ("full", "enrollment"):
     raise SystemExit("APP_KEYS_ERROR phase is full or enrollment")
 FLOW = SETTINGS["enrollment_flow"]
+TABLET_FLOW = SETTINGS["tablet_flow"]
+CLAIM_PROVIDERS = PROFILE.get("device_claim_providers", [])
+if not isinstance(CLAIM_PROVIDERS, list) or not all(isinstance(n, str) and n for n in CLAIM_PROVIDERS):
+    raise SystemExit("APP_KEYS_ERROR device_claim_providers is a list of OAuth2 provider names")
+CALLER_ROLE = f"{NS}-command-callers"
+CALLER_PERMS = ["authentik_policies.view_policy"]
 MESSAGES = {
     "signin": "APP_KEY_SIGNIN_REFUSED: Sign in with your key from the ERP Mobile app. "
               "Other passkeys, security keys and codes are not accepted.",
@@ -76,7 +91,11 @@ MESSAGES = {
     "invitation": "APP_KEY_INVITATION_REFUSED: This invitation cannot be used. Ask your administrator for a new one.",
     "enrolled": "APP_KEY_REFUSED: The key from this phone was not accepted and nothing was saved. "
                 "Ask your administrator.",
+    "suspended": "APP_KEY_SUSPENDED: Your key is suspended. Ask your HR or your administrator.",
+    "session": "APP_KEY_SESSION_REFUSED: This second device could not be signed in. Sign in again with your phone.",
 }
+DENY_GATES = ("signin", "setup", "invitation", "enrolled", "suspended", "session")
+POLICY_GATES = DENY_GATES + ("command",)
 
 
 def out(*parts):
@@ -140,8 +159,9 @@ def flows_plan():
         setups = [b for b in stages if b.stage_id in setup_pks]
         validates = [b for b in stages if b.stage_id in validate_pks]
         logins = [b for b in stages if b.stage_id in login_pks]
-        if flow.slug == FLOW:
-            plan[flow.slug] = ("enrollment", "the app's own enrollment flow")
+        if flow.slug in (FLOW, TABLET_FLOW):
+            plan[flow.slug] = ("enrollment", "the app's own enrollment flow (" + ("tablet" if flow.slug == TABLET_FLOW
+                                                                                   else "phone") + ")")
         elif flow.slug in SETTINGS["exempt_flows"]:
             plan[flow.slug] = ("exempt", SETTINGS["exempt_flows"][flow.slug])
         elif flow.designation == "recovery" and not logins and not setups and not validates:
@@ -151,7 +171,10 @@ def flows_plan():
             if problem:
                 plan[flow.slug] = ("ungated", problem)
             else:
-                plan[flow.slug] = ("gate", [("setup", b) for b in setups] + [("signin", b) for b in validates])
+                plan[flow.slug] = ("gate", [("setup", b) for b in setups] + [("signin", b) for b in validates]
+                                   + [("session", b) for b in logins])
+        elif flow.designation == "authorization":
+            plan[flow.slug] = ("authorize", "every app's sign-in: the suspension gate first")
         else:
             plan[flow.slug] = ("none", "")
     return plan
@@ -164,6 +187,23 @@ def gated_stage_pks(plan):
             out_pks |= {binding.stage_id for _, binding in detail}
     out_pks |= set(AuthenticatorWebAuthnStage.objects.filter(name=f"{NS}-create-key").values_list("pk", flat=True))
     return out_pks
+
+
+def first_order(flow):
+    """A free order before every other step of an authorization flow, for its suspension gate."""
+    others = FlowStageBinding.objects.filter(target=flow).exclude(stage__name=f"{NS}-deny-suspended")
+    first = others.order_by("order").first()
+    top = first.order if first is not None else 1
+    for order in range(top - 1, top - 10, -1):
+        if not FlowStageBinding.objects.filter(target=flow, order=order).exists():
+            return order
+    fail(f"no free order before the first step of {flow.slug}")
+
+
+def existing_first_gate(flow):
+    deny = DenyStage.objects.filter(name=f"{NS}-deny-suspended").first()
+    first = FlowStageBinding.objects.filter(target=flow).order_by("order").first()
+    return first if deny is not None and first is not None and first.stage_id == deny.pk else None
 
 
 def gate_order(binding):
@@ -195,8 +235,14 @@ def report():
     for slug, (state, detail) in plan.items():
         if state == "gate":
             for kind, binding in detail:
-                gated = existing_gate(binding, kind) is not None
-                out("flow", slug, kind, "after", binding.stage.name, "| gated" if gated else "| NOT GATED")
+                gate = existing_gate(binding, kind)
+                out("flow", slug, kind, "after", binding.stage.name, "| gated" if gate else "| NOT GATED")
+                if kind == "signin":
+                    after = existing_gate(gate, "suspended") if gate else None
+                    out("flow", slug, "suspended after", f"{NS}-deny-signin", "| gated" if after else "| NOT GATED")
+        elif state == "authorize":
+            out("flow", slug, "authorize | suspension gate", "first" if existing_first_gate(
+                Flow.objects.get(slug=slug)) else "MISSING")
         elif state != "none":
             out("flow", slug, state, "|", detail)
     ungated = [slug for slug, (state, _) in plan.items() if state == "ungated"]
@@ -214,9 +260,12 @@ def report():
         out("sign-in", stage.name, "classes", stage.device_classes, "uv", stage.webauthn_user_verification,
             "threshold", stage.last_auth_threshold, "types",
             sorted(t.description for t in stage.webauthn_allowed_device_types.all()))
-    flow = Flow.objects.filter(slug=FLOW).first()
-    out("enrollment flow", FLOW, "present" if flow else "missing")
-    for name in (SETTINGS["apple_group"], SETTINGS["invitation_issuer_group"]):
+    for slug in (FLOW, TABLET_FLOW):
+        out("enrollment flow", slug, "present" if Flow.objects.filter(slug=slug).exists() else "missing")
+    report_devices()
+    for name in (SETTINGS["apple_group"], SETTINGS["invitation_issuer_group"], SETTINGS["tablet_issuer_group"]):
+        if not name:
+            continue
         group = Group.objects.filter(name=name).first()
         out("group", repr(name), "members", group.users.count() if group else "missing")
     kinds = {"app (recorded)": 0, "app (not recorded)": 0, "apple": 0, "refused provider": 0}
@@ -232,18 +281,50 @@ def report():
     out("passkeys:", kinds)
     policies = sorted(ExpressionPolicy.objects.filter(name__startswith=NS + "-").values_list("name", flat=True))
     out("policies:", policies or "none")
-    for kind in ("signin", "setup", "invitation", "enrolled"):
+    for kind in POLICY_GATES:
         policy = ExpressionPolicy.objects.filter(name=f"{NS}-{kind}").first()
         if policy is not None and not NOT_READY:
             out("policy", policy.name, "current" if policy.expression == render(kind) else "DIFFERS from this profile")
+    claim = ScopeMapping.objects.filter(name=f"{NS}-device-claim").first()
+    if claim is not None and not NOT_READY:
+        out("claim mapping", claim.name, "current" if claim.expression == render("claim") else "DIFFERS from this profile")
     return plan
+
+
+def claim_conflicts(provider):
+    """Other scope mappings of a provider that also write the device claim (they would be merged over ours)."""
+    return [m.name for m in ScopeMapping.objects.filter(provider=provider).exclude(name=f"{NS}-device-claim")
+            if LIB["DEVICE_CLAIM"] in (m.expression or "")]
+
+
+def report_devices():
+    """P173: the device claim on the named providers, the command policy and who may call it."""
+    for name in CLAIM_PROVIDERS:
+        provider = OAuth2Provider.objects.filter(name=name).first()
+        if provider is None:
+            out("device claim provider", repr(name), "MISSING")
+            continue
+        has = provider.property_mappings.filter(name=f"{NS}-device-claim").exists()
+        out("device claim on", repr(name), "present" if has else "absent", "| other mappings writing it:",
+            claim_conflicts(provider) or "none", "| back-channel logout",
+            bool(provider.logout_uri) and provider.logout_method == "backchannel")
+    command = ExpressionPolicy.objects.filter(name=f"{NS}-command").first()
+    out("command policy", command.pk if command else "missing", "| bound anywhere:",
+        PolicyBinding.objects.filter(policy__name=f"{NS}-command").exists())
+    role = Role.objects.filter(name=CALLER_ROLE).first()
+    out("command callers role", "present" if role else "missing", "| groups",
+        sorted(role.groups.values_list("name", flat=True)) if role else [])
+    # A caller of the policy test API can run any expression policy with a context of its own; ours act only inside a
+    # flow (or, the command policy, only for an allowed caller). These are the others, for a reviewer to read.
+    out("other expression policies a caller could test:",
+        sorted(ExpressionPolicy.objects.exclude(name__startswith=NS + "-").values_list("name", flat=True)) or "none")
 
 
 def dump():
     objects = [*Flow.objects.all(), *FlowStageBinding.objects.all(), *PolicyBinding.objects.all(),
                *ExpressionPolicy.objects.all(), *AuthenticatorWebAuthnStage.objects.all(),
                *AuthenticatorValidateStage.objects.all(), *DenyStage.objects.all(), *InvitationStage.objects.all(),
-               *PromptStage.objects.all(), *Prompt.objects.all()]
+               *PromptStage.objects.all(), *Prompt.objects.all(), *ScopeMapping.objects.all(), *Role.objects.all()]
     restrictions = {
         "setup": {s.name: [str(t.aaguid) for t in s.device_type_restrictions.all()]
                   for s in AuthenticatorWebAuthnStage.objects.all()},
@@ -256,9 +337,8 @@ def dump():
 
 def ours():
     """Every object this tool owns, by name, so rollback can remove exactly them."""
-    flow = Flow.objects.filter(slug=FLOW).first()
     return {
-        "flow": [flow] if flow else [],
+        "flow": list(Flow.objects.filter(slug__in=(FLOW, TABLET_FLOW))),
         "bindings": list(FlowStageBinding.objects.filter(stage__name__startswith=NS + "-")),
         "policies": list(ExpressionPolicy.objects.filter(name__startswith=NS + "-")),
         "deny": list(DenyStage.objects.filter(name__startswith=NS + "-")),
@@ -266,12 +346,34 @@ def ours():
         "setup": list(AuthenticatorWebAuthnStage.objects.filter(name__startswith=NS + "-")),
         "prompt_stages": list(PromptStage.objects.filter(name__startswith=NS + "-")),
         "prompts": list(Prompt.objects.filter(name__startswith=NS + "-")),
+        "mappings": list(ScopeMapping.objects.filter(name__startswith=NS + "-")),
+        "roles": list(Role.objects.filter(name__startswith=NS + "-")),
     }
+
+
+def with_parents(objects):
+    """The objects with the rows of their parent models first (flows, bindings, stages, policies and mappings are
+    multi-table children: Django serializes only a child's own table, and a rollback that deleted the object must
+    write its parent rows back too)."""
+    seen, out = set(), []
+    for obj in objects:
+        chain = []
+        for model in reversed(type(obj)._meta.get_parent_list()):
+            link = type(obj)._meta.get_ancestor_link(model)
+            # A plain QuerySet: authentik's own managers may hand back the child instead of the parent row.
+            chain.append(QuerySet(model=model).get(pk=getattr(obj, link.attname)) if link else None)
+        chain = [item for item in chain if item is not None]
+        for item in chain + [obj]:
+            key = (item._meta.label, item.pk)
+            if key not in seen:
+                seen.add(key)
+                out.append(item)
+    return out
 
 
 def before_state():
     owned = ours()
-    flat = [obj for group in owned.values() for obj in group]
+    flat = with_parents([obj for group in owned.values() for obj in group])
     policy_bindings = list(PolicyBinding.objects.filter(policy__name__startswith=NS + "-"))
     return {
         "setup": {s.name: {"types": [str(t.aaguid) for t in s.device_type_restrictions.all()],
@@ -281,8 +383,11 @@ def before_state():
                              "uv": s.webauthn_user_verification, "threshold": s.last_auth_threshold}
                     for s in AuthenticatorValidateStage.objects.all()},
         "owned": json.loads(serializers.serialize("json", flat + policy_bindings)),
-        "groups": [name for name in (SETTINGS["apple_group"], SETTINGS["invitation_issuer_group"])
-                   if Group.objects.filter(name=name).exists()],
+        "groups": [name for name in (SETTINGS["apple_group"], SETTINGS["invitation_issuer_group"],
+                                     SETTINGS["tablet_issuer_group"]) if name and Group.objects.filter(name=name).exists()],
+        # P173: which providers carried the device claim, and which groups had the callers' role.
+        "claim_providers": [p.pk for p in OAuth2Provider.objects.filter(property_mappings__name=f"{NS}-device-claim")],
+        "caller_groups": [str(g.pk) for g in Group.objects.filter(roles__name=CALLER_ROLE)],
     }
 
 
@@ -291,6 +396,41 @@ def gate_policy(kind):
         "expression": render(kind), "execution_logging": False})
     deny, _ = DenyStage.objects.update_or_create(name=f"{NS}-deny-{kind}", defaults={"deny_message": MESSAGES[kind]})
     return policy, deny
+
+
+def command_policy():
+    """The policy the ERP calls through the policy test API (CONTRACT.md, section 8). Never bound to anything: its
+    only way in is that API, for callers in the invitation issuers' group (the role below) and administrators."""
+    policy, _ = ExpressionPolicy.objects.update_or_create(name=f"{NS}-command", defaults={
+        "expression": render("command"), "execution_logging": False})
+    PolicyBinding.objects.filter(policy=policy).delete()
+    role, _ = Role.objects.get_or_create(name=CALLER_ROLE)
+    role.assign_perms(CALLER_PERMS)
+    issuers = Group.objects.get(name=SETTINGS["invitation_issuer_group"])
+    if issuers.is_superuser:
+        fail("the invitation issuers' group must not be an administrator group")
+    role.groups.set([issuers])
+    return policy
+
+
+def device_claim():
+    """The scope mapping of the claim unformat_device (scope "openid", which every sign-in of the ERP asks for) on the
+    providers the profile names, and on no other."""
+    mapping, _ = ScopeMapping.objects.update_or_create(name=f"{NS}-device-claim", defaults={
+        "scope_name": "openid", "description": "", "expression": render("claim")})
+    named = []
+    for name in CLAIM_PROVIDERS:
+        provider = OAuth2Provider.objects.filter(name=name).first()
+        if provider is None:
+            fail(f"device_claim_providers names a provider that does not exist: {name!r}")
+        conflicts = claim_conflicts(provider)
+        if conflicts:
+            fail(f"other scope mappings of {name!r} write {LIB['DEVICE_CLAIM']}: " + ", ".join(conflicts))
+        named.append(provider.pk)
+        provider.property_mappings.add(mapping)
+    for provider in OAuth2Provider.objects.filter(property_mappings=mapping).exclude(pk__in=named):
+        provider.property_mappings.remove(mapping)
+    return mapping
 
 
 def bind_gate(flow, order, kind):
@@ -304,9 +444,10 @@ def bind_gate(flow, order, kind):
     return binding
 
 
-def enrollment_flow(app_types):
-    flow, _ = Flow.objects.update_or_create(slug=FLOW, defaults={
-        "name": "ERP Mobile enrollment", "title": "Set up your ERP Mobile key", "designation": "enrollment",
+def enrollment_flow(app_types, slug=None, name="ERP Mobile enrollment", title="Set up your ERP Mobile key"):
+    """The app's enrollment flow; the tablet's flow (P173) has the same steps and gates, shared."""
+    flow, _ = Flow.objects.update_or_create(slug=slug or FLOW, defaults={
+        "name": name, "title": title, "designation": "enrollment",
         "authentication": "require_unauthenticated", "denied_action": "message"})
     invitation, _ = InvitationStage.objects.update_or_create(name=f"{NS}-invitation", defaults={
         "continue_flow_without_invitation": False})
@@ -413,7 +554,9 @@ def apply():
     apple_only = [t for t in with_apple if str(t.aaguid) != UNKNOWN_DEVICE_TYPE_AAGUID]
     before = before_state()
     with transaction.atomic():
-        for name in (SETTINGS["apple_group"], SETTINGS["invitation_issuer_group"]):
+        for name in (SETTINGS["apple_group"], SETTINGS["invitation_issuer_group"], SETTINGS["tablet_issuer_group"]):
+            if not name:
+                continue
             group, _ = Group.objects.get_or_create(name=name)
             if group.is_superuser:
                 fail(f"group {name!r} must not be an administrator group")
@@ -421,12 +564,24 @@ def apply():
             restrict_stages(with_apple, apple_only, gated_stage_pks(plan))
             close_static_credentials(before)
             for slug, (state, detail) in plan.items():
+                if state == "authorize":
+                    flow = Flow.objects.get(slug=slug)
+                    gate = existing_first_gate(flow)
+                    bind_gate(flow, gate.order if gate else first_order(flow), "suspended")
+                    continue
                 if state != "gate":
                     continue
                 for kind, binding in detail:
                     gate = existing_gate(binding, kind)
-                    bind_gate(binding.target, gate.order if gate else gate_order(binding), kind)
+                    gate = bind_gate(binding.target, gate.order if gate else gate_order(binding), kind)
+                    if kind == "signin":
+                        # The suspension gate right after the sign-in gate, so a suspended person is told so.
+                        after = existing_gate(gate, "suspended")
+                        bind_gate(gate.target, after.order if after else gate_order(gate), "suspended")
+            device_claim()
         enrollment_flow(app_only)
+        enrollment_flow(app_only, TABLET_FLOW, "ERP Mobile tablet enrollment", "Set up your tablet's ERP Mobile key")
+        command_policy()
     print("BEFORE" + json.dumps(before))
     report()
 
@@ -436,11 +591,21 @@ def rollback():
     with transaction.atomic():
         owned = ours()
         PolicyBinding.objects.filter(policy__name__startswith=NS + "-").delete()
-        for key in ("bindings", "flow", "prompt_stages", "prompts", "invitation", "setup", "deny", "policies"):
+        for provider in OAuth2Provider.objects.filter(property_mappings__name__startswith=NS + "-"):
+            provider.property_mappings.remove(*provider.property_mappings.filter(name__startswith=NS + "-"))
+        for key in ("bindings", "flow", "prompt_stages", "prompts", "invitation", "setup", "deny", "policies",
+                    "mappings", "roles"):
             for obj in owned[key]:
                 obj.delete()
         for item in serializers.deserialize("json", json.dumps(before["owned"])):
             item.save()
+        claim = ScopeMapping.objects.filter(name=f"{NS}-device-claim").first()
+        if claim is not None:
+            for provider in OAuth2Provider.objects.filter(pk__in=before.get("claim_providers", [])):
+                provider.property_mappings.add(claim)
+        role = Role.objects.filter(name=CALLER_ROLE).first()
+        if role is not None:
+            role.groups.set(Group.objects.filter(pk__in=before.get("caller_groups", [])))
         for name, state in before["setup"].items():
             stage = AuthenticatorWebAuthnStage.objects.filter(name=name).first()
             if stage is None:
@@ -455,8 +620,8 @@ def rollback():
             stage.webauthn_allowed_device_types.set(WebAuthnDeviceType.objects.filter(aaguid__in=state["types"]))
             stage.webauthn_user_verification, stage.last_auth_threshold = state["uv"], state["threshold"]
             stage.save(update_fields=["webauthn_user_verification", "last_auth_threshold"])
-        for name in (SETTINGS["apple_group"], SETTINGS["invitation_issuer_group"]):
-            group = Group.objects.filter(name=name).first()
+        for name in (SETTINGS["apple_group"], SETTINGS["invitation_issuer_group"], SETTINGS["tablet_issuer_group"]):
+            group = Group.objects.filter(name=name).first() if name else None
             if group is not None and name not in before["groups"] and not group.users.exists():
                 group.delete()
         from authentik.providers.proxy.models import ProxyProvider

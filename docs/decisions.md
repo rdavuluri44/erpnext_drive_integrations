@@ -6,6 +6,61 @@ discussion that led to a decision is not repeated here.
 
 ## 2026-12-02
 
+### The sign-in service's device rules: device class, one second device, 4 hours, suspension, re-key (P173)
+
+- **Owner (2 December 2026, the go for P172's server build on the test site):** build the sign-in service's half of
+  the P172 rules ("Device and presence security"): verify, approve and pay only on the phone; laptops and thin clients
+  by QR, one second device at a time; a tablet key for executives only; idle 15 to 60 minutes and a 4-hour cap for a
+  second device; the optional network rule; a person absent or on leave who acts is suspended; a re-key only online,
+  after the face match and the project manager's confirmation.
+- **What (in `integrations/authentik/app-keys`, on the P82 module):**
+  - **device class:** the sign-in gate gives every sign-in one class, `phone`, `tablet`, `qr` or `apple`, and the
+    ERP's provider puts it in the ID token as `unformat_device`. The app tells its own sign-in from a QR sign-in in
+    the signature counter of the assertion (odd: its own; even: a computer), which the key signs, so a computer cannot
+    pass for the phone. The class is kept in the login event authentik stores in the sign-in session and the claim is
+    read from the token's session: nothing a client sends reaches it;
+  - **tablet:** a second enrollment flow `erp-tablet-enrollment` with the same steps and gates; an invitation from an
+    administrator or the tablet issuers' group (empty by default), with the reason; only for a person with a phone
+    key; the key is recorded as kind `tablet`, one per person, and never signs in a computer by QR;
+  - **one second device:** a new `qr` or `tablet` sign-in ends the person's other second-device sign-ins at once (a
+    session gate after the sign-in step); the phone's sign-in is never ended by one;
+  - **4 hours:** the same gate gives a second device's sign-in session an absolute end 4 hours after the sign-in.
+    authentik 2026.8.7 has no idle timeout (only a session length per sign-in step), so **the ERP enforces the idle
+    timeout** (its owner-only setting, 15 to 60 minutes, default 30) and its own 4-hour cap, and calls
+    `end_second_device_sessions` when it times a second device out;
+  - **suspension:** the ERP calls `suspend` (keys refused at sign-in with `APP_KEY_SUSPENDED`, every session, token,
+    flow link and app password ended, no invitation accepted) and `lift_suspension`; a suspension gate after every
+    sign-in gate and first in every authorization flow also stops a session made in an exempt flow;
+  - **the ERP's calls** go through authentik's policy test API to one unbound policy (`app-keys-command`) that checks
+    the caller itself (the invitation issuers' group or an administrator); the issuing account gains one right,
+    `authentik_policies.view_policy` (a role `app-keys-command-callers` on the issuers' group);
+  - **re-key:** the phone's enrollment flow with a re-key invitation (`erp_rekey_request`); the new key replaces the
+    old phone key and keeps a tablet key;
+  - the enrolled key's record now carries its public key (SPKI and COSE) for the ERP, outside the signed fields, so
+    P82's records stay valid; a session's refresh tokens are deleted with it (authentik keeps them otherwise).
+- **Why this way:** authentik never tells a QR sign-in from the app's own (no `authenticatorAttachment` reaches it)
+  and keeps only the signature counter of an assertion, so the counter is the one signed value the app can mark the
+  route with. The policy test API is the only synchronous way for the ERP to reach code inside the sign-in service
+  with a narrow right; the alternative (rights to delete any session and change any person) is broader. The object
+  permission on that one policy is refused by authentik 2026.8.7, hence the global read right, which the configuration
+  check reports.
+- **Hardening of P82 found on the way:** the setup gate deleted a person's unused refused keys when run through the
+  policy test API with a context of the caller's own; every flow gate now acts only inside a flow. The rollback now
+  writes back the parent rows of authentik's multi-table objects, so a rollback over an earlier apply restores it
+  exactly (rehearsed in a rolled-back transaction on test: the dump after rollback equals the dump before apply).
+- **Considered and set aside:** a separate small service with an administrator's token (a new component holding a
+  strong credential); marking the route in an extension of the authenticator data (authentik does not keep it); a
+  second key on the phone for QR sign-ins (more work for the app than the counter).
+- **Not yet:** applied to the test sign-in service (ready, waiting for the coordinator's sequencing with the shared
+  test site); the app's counter rule (the app's developer); the ERP half (claim checks, idle, heartbeat, calls);
+  production with P82's production step.
+
+*Where:* SOPs [second devices](sop/second-devices.md), [enrolment and re-keying](sop/app-key-enrolment-and-rekey.md)
+(both from P172, pull request #252) and [device and session review](sop/device-and-session-review.md); the guide
+[sign-in](guides/sign-in.md); `integrations/authentik/app-keys/` (README, CONTRACT.md sections 3, 8 and 9),
+`tests/test_app_keys.py`, `integrations/authentik/app-keys/test_native.py`; register AUTHENTIK-16, AUTHENTIK-17 and
+AUTHENTIK-18. AI-assisted by Claude Code.
+
 ### Only our app's keys sign in: the app-keys rule on the sign-in service (P82)
 
 - **Owner (2 December 2026):** Android keys are made only by our app ERP Mobile (`in.unformat.erp`), in the phone's
