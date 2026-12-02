@@ -62,6 +62,8 @@ can never be accepted.
    - `invitation-expired`, `invitation-too-long`, `invitation-not-single-use`: ask the ERP's sign-up service for a new
      invitation; the person does nothing.
    - `user-unknown`, `user-not-allowed`: fix the account (step 1) first.
+   - `user-protected`: the person is an administrator; only an administrator may invite them (make the invitation
+     yourself, after the same in-person check).
    - `revocation-list-unavailable`: Google's list could not be read; try again later, and tell the operator if it
      lasts more than an hour.
 

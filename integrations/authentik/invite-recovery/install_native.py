@@ -20,7 +20,7 @@ from authentik.stages.user_login.models import UserLoginStage
 
 ROOT = Path("/data/cloud-invitations")
 source = (ROOT / "native_recovery.py").read_text()
-allowed = ["fbfc3007-154e-4ecc-8c0b-6e020557d7bd", "dd4ec289-e01d-41c9-bb89-70fa845d4bf2", "00000000-0000-0000-0000-000000000000"]
+allowed = ["fbfc3007-154e-4ecc-8c0b-6e020557d7bd", "dd4ec289-e01d-41c9-bb89-70fa845d4bf2"]
 types = list(WebAuthnDeviceType.objects.filter(aaguid__in=allowed))
 assert {str(t.aaguid) for t in types} == set(allowed), "Required approved-provider metadata is missing"
 admin = User.objects.get(username="alex@example.com", is_active=True)

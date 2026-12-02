@@ -73,6 +73,10 @@ class Attestation(unittest.TestCase):
         self.assertEqual(result["boot_state"], "Verified")
         self.assertFalse(result["backup_eligible"])
         self.assertEqual(result["signing_digests"], [tv.DEBUG_DIGEST])
+        self.assertEqual(result["format"], "android-key")
+        self.assertEqual(len(result["chain"]), 3)
+        self.assertEqual(result["anchor_sha256"],
+                         hashlib.sha256(self.chain.root.public_bytes(tv.serialization.Encoding.DER)).hexdigest())
 
     def test_strongbox_and_the_app_id_in_hardware_pass(self):
         obj, client_data, _ = self.chain.attest(CHALLENGE, kd={"security_level": 2, "app_id_in_hardware": True})
@@ -207,6 +211,53 @@ class Attestation(unittest.TestCase):
                 self.check(obj, bad)
 
 
+class Revocation(unittest.TestCase):
+    """Google's revocation list is checked and never fails open (K5)."""
+
+    def run_with(self, store, fetch, now=NOW, **cfg):
+        def cache_set(key, value, seconds):
+            store[key] = value
+        return ak.revocation_serials(settings(revocation="required", **cfg), cache_get=store.get, cache_set=cache_set,
+                                     fetch=fetch, now=now)
+
+    def test_fetched_and_kept_twice(self):
+        store = {}
+        serials, source = self.run_with(store, lambda: {"ABC1": {"status": "REVOKED"}, "d2": {"status": "SUSPENDED"},
+                                                        "e3": {"status": "OK"}})
+        self.assertEqual(serials, {"abc1", "d2"})
+        self.assertTrue(source.startswith("fetched"))
+        self.assertIn("fresh", store)
+        self.assertIn("last-good", store)
+        again, source = self.run_with(store, lambda: self.fail("fetched again while fresh"))
+        self.assertEqual(again, {"abc1", "d2"})
+        self.assertTrue(source.startswith("cached"))
+
+    def broken(self):
+        raise OSError("unreachable")
+
+    def test_google_unreachable_uses_the_last_good_copy_and_says_so(self):
+        store = {"last-good": {"serials": ["abc1"], "fetched_at": (NOW - timedelta(hours=3)).isoformat()}}
+        serials, source = self.run_with(store, self.broken)
+        self.assertEqual(serials, {"abc1"})
+        self.assertTrue(source.startswith("stale since"))
+
+    def test_no_usable_copy_refuses(self):
+        old = {"last-good": {"serials": [], "fetched_at": (NOW - timedelta(hours=30)).isoformat()}}
+        for store in ({}, old, {"last-good": {"serials": [], "fetched_at": "garbage"}}):
+            with self.assertRaises(ak.Refused) as caught:
+                self.run_with(dict(store), self.broken)
+            self.assertEqual(caught.exception.code, "revocation-list-unavailable")
+
+    def test_an_empty_list_counts_as_a_failure(self):
+        with self.assertRaises(ak.Refused):
+            self.run_with({}, lambda: {})
+
+    def test_off_only_where_set(self):
+        self.assertEqual(ak.revocation_serials(settings(), cache_get={}.get, cache_set=None, fetch=None, now=NOW),
+                         (set(), "off"))
+        self.assertEqual(ak.settings_from({"signing_digests": [tv.DEBUG_DIGEST]})["revocation"], "required")
+
+
 class SignIn(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -230,14 +281,15 @@ class SignIn(unittest.TestCase):
         out = {"user": 7, "device": 41, "credential_id": self.enrolled["credential_id"],
                "cose_sha256": self.enrolled["cose_sha256"], "leaf_sha256": self.enrolled["leaf_sha256"],
                "aaguid": tv.APP_AAGUID, "kind": "phone", "verified_at": NOW.isoformat(), "request": "REQ-1",
-               "security_level": "TrustedEnvironment", "boot_state": "Verified"}
+               "security_level": "TrustedEnvironment", "boot_state": "Verified",
+               "chain_serials": self.enrolled["chain_serials"]}
         out.update(changes)
         out["mac"] = self.mac(ak.record_payload(out))
         return out
 
-    def judge(self, devices, records, apple_member=False, cfg=None):
+    def judge(self, devices, records, apple_member=False, cfg=None, revoked=None):
         return ak.judge_signin(devices, settings=cfg or settings(), apple_member=apple_member, records=records,
-                               mac=self.mac)
+                               mac=self.mac, revoked=revoked)
 
     def refused(self, code, devices, records, **kwargs):
         with self.assertRaises(ak.Refused) as caught:
@@ -269,6 +321,17 @@ class SignIn(unittest.TestCase):
     def test_a_signing_key_removed_from_the_settings_stops_its_keys(self):
         self.refused("wrong-signing-key", [self.device()], {"41": self.record()},
                      cfg=settings(signing_digests=["cd" * 32]))
+
+    def test_a_chain_revoked_after_enrolment_stops_the_key(self):
+        # A leaked attestation key that Google revokes later stops every key it certified, at the next sign-in.
+        serial = self.enrolled["chain_serials"][1]
+        self.refused("revoked", [self.device()], {"41": self.record()}, revoked={serial})
+        self.assertEqual(self.judge([self.device()], {"41": self.record()}, revoked={"abc"}), ["app"])
+        # The list could not be read (revoked=None): the gate decides with its signin_revocation setting.
+        self.assertEqual(self.judge([self.device()], {"41": self.record()}, revoked=None), ["app"])
+
+    def test_a_record_without_its_chain_is_refused(self):
+        self.refused("record-mismatch", [self.device()], {"41": self.record(chain_serials=[])})
 
     def test_apple_only_for_the_group(self):
         apple = self.device(aaguid=APPLE, leaf_pem=None)
@@ -305,6 +368,13 @@ class Invitation(unittest.TestCase):
         with self.assertRaises(ak.Refused) as caught:
             self.check(invite, issuer_ok)
         self.assertEqual(caught.exception.code, code)
+
+    def test_administrators_only_through_an_administrators_invitation(self):
+        ak.check_target(target_protected=False, issuer_superuser=False)
+        ak.check_target(target_protected=True, issuer_superuser=True)
+        with self.assertRaises(ak.Refused) as caught:
+            ak.check_target(target_protected=True, issuer_superuser=False)
+        self.assertEqual(caught.exception.code, "user-protected")
 
     def test_the_contract_fields(self):
         self.assertEqual(self.check(self.invite()), ("person@example.test", "person@example.test", "SIGNUP-0001"))
@@ -381,6 +451,32 @@ class Rendering(unittest.TestCase):
             ak.render_policy(source, {}, "signin")
         with self.assertRaises(ValueError):
             ak.render_policy(source, {"signing_digests": [tv.DEBUG_DIGEST]}, "recovery")
+
+
+class Contract(unittest.TestCase):
+    """The interface agreed with the ERP side's sign-up (2 December 2026) is written down where both sides read it."""
+
+    def test_the_four_interface_points(self):
+        text = (MODULE / "CONTRACT.md").read_text()
+        for needle in ("3afe8bda-553a-4a9d-bf07-f7a98be90bd6",
+                       "first sign-up `status` call after both approvals",
+                       "/api/v3/stages/invitation/invitations/?name=",
+                       "https://<ERP host>/erp-mobile-invite#itoken=<token>&flow=erp-mobile-enrollment",
+                       "key with our AAGUID",
+                       "/api/v3/authenticators/admin/webauthn/<pk>/", "attributes.app_keys",
+                       '"username"', '"email"', '"erp_signup_request"', "erp-mobile-enrollment",
+                       "APP_KEY_INVITATION_REFUSED", "APP_KEY_REFUSED", "APP_KEY_SIGNIN_REFUSED"):
+            self.assertIn(needle, " ".join(text.split()) if " " in needle else text, needle)
+
+    def test_the_flow_and_fields_match_the_code(self):
+        self.assertEqual(ak.DEFAULTS["enrollment_flow"], "erp-mobile-enrollment")
+        self.assertEqual((ak.PROMPT_ATTESTATION, ak.PROMPT_CLIENT_DATA),
+                         ("app_key_attestation_object", "app_key_client_data"))
+        invite = {"flow_slug": "erp-mobile-enrollment", "single_use": True, "expiring": True,
+                  "expires": NOW + timedelta(hours=1),
+                  "fixed_data": {"username": "u", "email": "u@example.test", "erp_signup_request": "R-1"}}
+        self.assertEqual(ak.check_invitation(invite, settings=settings(), flow_slug="erp-mobile-enrollment", now=NOW,
+                                             issuer_ok=True), ("u", "u@example.test", "R-1"))
 
 
 class _Logger:

@@ -1207,12 +1207,15 @@ every authentik upgrade.**
   except recovery and exempt flows; the flow `erp-mobile-enrollment` (invitation, invitation gate, a WebAuthn setup
   stage, a prompt stage with the fields `app_key_attestation_object` and `app_key_client_data`, enrolled gate); every
   WebAuthn setup and validate stage set to "authentik: Unknown devices" plus the two Apple types, user verification
-  required, `last_auth_threshold` 0; the groups for Apple users and for invitation issuers; and, per person, the
-  attribute `app_keys` (signed records of enrolled app keys).
+  required, `last_auth_threshold` 0 (steps that no gate follows: Apple types only); every proxy provider's
+  `intercept_header_auth` off (also in `configuration.json`); people's app passwords and API tokens deleted; the
+  groups for Apple users and for invitation issuers; and, per person, the attribute `app_keys` (signed records of
+  enrolled app keys, with their chain's serials).
 - **How:** objects and settings made by a script in `ak shell` (`configure_app_keys.sh check | apply | rollback`),
   with a full dump and the before-state saved root-only before each apply. A rebuilt sign-in service gets them by
   running it again; the private companion names the profile and where the files are kept.
-- **Upgrade:** **re-check**: `configure_app_keys.sh ... check` (every gate "gated", no ungated sign-in path),
+- **Upgrade:** **re-check**: `configure_app_keys.sh ... check` (every gate "gated", no ungated sign-in path, no
+  proxy reading the Authorization header, no people's tokens), also after any new flow or provider,
   `native-test` and `smoke.sh` on the test service. **Silent** if a new flow or stage type signs people in (the check
   lists it as ungated) or if authentik starts honouring device-type restrictions differently.
 - **Tests:** `tests/test_app_keys.py`, `integrations/authentik/app-keys/test_native.py`, `smoke.sh`.

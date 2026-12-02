@@ -38,8 +38,16 @@ discussion that led to a decision is not repeated here.
   the developer's debug key on test, the owner's release key on production (W2).
 - **Provider list:** `passkey-providers.json` now lists the accepted providers with their kind (ERP Mobile `app`,
   the two Apple Passwords `apple-group`) and keeps Google, Bitwarden, Chrome on Mac and Samsung Pass under `refused`;
-  the copies follow (`tools/sync_passkey_providers.py`), and the passkey steps admit "Unknown devices". That is safe
-  only with the gates, so the list is never applied without them.
+  the copies follow (`tools/sync_passkey_providers.py`) and name Apple Passwords' device types only. Only the app-keys
+  rule adds "Unknown devices" to a passkey step, and only where it puts a gate.
+- **After the independent review (same day):** a person's app passwords and API tokens are deleted and no proxy
+  reads the Authorization header any more (they signed in without any flow); an administrator gets an app key only
+  through an administrator's invitation; every sign-in step must have a passkey sign-in step before it (a recovery
+  flow is no longer outside the rule by its designation); passkey steps no gate follows admit Apple only; the
+  recorded chain is checked against Google's revocation list at every sign-in; the revocation list falls back to
+  the last good copy for 24 hours and says so, then refuses; a profile cannot switch the revocation check off or name
+  its own roots. Sign-ins made before the rule end at a full apply (on test only once the coordinator agrees, because
+  the test site is shared).
 - **On test (2 December 2026):** applied to the test sign-in service with a full dump and a before-state kept
   root-only; rollback rehearsed and re-applied; the gates tested inside authentik (27 checks, rolled back) and end to
   end through the flow API (an invitation through the API by an issuing account, a self-made key refused and deleted,

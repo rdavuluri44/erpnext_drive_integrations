@@ -4,7 +4,8 @@ SMOKE_MODE=setup     makes, all named app-keys-smoke-*: a person (in the first o
                      password) holding one passkey with SMOKE_AAGUID, SMOKE_CREDENTIAL_ID and SMOKE_PUBLIC_KEY (from
                      `smoke_flows.py key`); an issuing service account in the issuer group with a role that may only
                      create and view invitations and view flows; and its API token, valid one hour, written to
-                     /tmp/app-keys-smoke-token (mode 600) and never printed
+                     /tmp/app-keys-smoke-token (mode 600) and never printed; the role may also read people and
+                     their passkeys, as the ERP's sign-up service does to see that a key was enrolled
 SMOKE_MODE=teardown  deletes all of them, and the token file
 Needs APP_KEYS_PROFILE (the deployment's profile) to know the groups.
 """
@@ -56,7 +57,8 @@ elif os.environ["SMOKE_MODE"] == "setup":
     issuer.groups.add(Group.objects.get(name=PROFILE.get("invitation_issuer_group", "App Key Invitation Issuers")))
     role = Role.objects.create(name=PREFIX + "-issuer")
     role.assign_perms(["authentik_stages_invitation.add_invitation", "authentik_stages_invitation.view_invitation",
-                       "authentik_flows.view_flow"])
+                       "authentik_flows.view_flow", "authentik_stages_authenticator_webauthn.view_webauthndevice",
+                       "authentik_core.view_user"])
     issuer.roles.add(role)
     token = Token.objects.create(identifier=PREFIX + "-issuer", user=issuer, intent=TokenIntents.INTENT_API,
                                  expiring=True, expires=now() + timedelta(hours=1),

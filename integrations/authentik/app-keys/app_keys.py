@@ -37,6 +37,7 @@ DEFAULTS = {
     "revocation": "required",
     "revocation_url": "https://android.googleapis.com/attestation/status",
     "revocation_cache_minutes": 60,
+    "revocation_stale_hours": 24,
     "min_security_level": "TrustedEnvironment",
     "boot_states": ["Verified"],
     "require_locked_bootloader": True,
@@ -47,6 +48,9 @@ DEFAULTS = {
     "enrollment_flow": "erp-mobile-enrollment",
     "namespace": "app-keys",
     "exempt_flows": {},
+    "setup_login_flows": {},
+    "protected_groups": ["authentik Admins"],
+    "signin_revocation": "check",
 }
 SECURITY_LEVELS = {"Software": 0, "TrustedEnvironment": 1, "StrongBox": 2}
 BOOT_STATES = {"Verified": 0, "SelfSigned": 1, "Unverified": 2, "Failed": 3}
@@ -109,6 +113,8 @@ def settings_from(raw):
         raise ValueError("revocation is required or off")
     if not 5 <= int(out["revocation_cache_minutes"]) <= 1440:
         raise ValueError("revocation_cache_minutes is 5 to 1440")
+    if not 1 <= int(out["revocation_stale_hours"]) <= 168:
+        raise ValueError("revocation_stale_hours is 1 to 168")
     if not 1 <= int(out["invitation_max_hours"]) <= 72:
         raise ValueError("invitation_max_hours is 1 to 72")
     roots = out["attestation_roots"]
@@ -118,6 +124,13 @@ def settings_from(raw):
     for flag in ("require_locked_bootloader", "biometric_every_use"):
         if not isinstance(out[flag], bool):
             raise ValueError(flag + " is true or false")
+    for name in ("exempt_flows", "setup_login_flows"):
+        if not isinstance(out[name], dict) or not all(isinstance(v, str) and v.strip() for v in out[name].values()):
+            raise ValueError(name + " maps a flow slug to the reason")
+    if out["signin_revocation"] not in ("check", "strict"):
+        raise ValueError("signin_revocation is check or strict")
+    if not isinstance(out["protected_groups"], list):
+        raise ValueError("protected_groups is a list of group names")
     if not isinstance(out["exempt_flows"], dict) or not all(isinstance(v, str) and v.strip()
                                                            for v in out["exempt_flows"].values()):
         raise ValueError("exempt_flows maps a flow slug to the reason it is outside the rule")
@@ -481,6 +494,55 @@ def verify_chain(x5c, roots_pem, now, revoked):
     return certs
 
 
+def _anchor(certs, roots_pem):
+    """The trusted root the chain ends in (the last certificate itself, or the root that signed it)."""
+    from cryptography import x509
+    roots = [x509.load_pem_x509_certificate(r.encode() if isinstance(r, str) else r) for r in roots_pem]
+    top = certs[-1]
+    for root in roots:
+        if root.public_bytes(_der()) == top.public_bytes(_der()):
+            return root
+    for root in roots:
+        try:
+            top.verify_directly_issued_by(root)
+            return root
+        except Exception:
+            continue
+    raise Refused("untrusted-root")
+
+
+def revocation_serials(settings, *, cache_get, cache_set, fetch, now):
+    """Google's attestation revocation list, never failing open. A copy is fetched at most every
+    revocation_cache_minutes; when Google cannot be reached, the last good copy is used if it is at most
+    revocation_stale_hours old, and the decision says so ("stale since ..."); with no usable copy the key is refused.
+    Returns (serials, source)."""
+    if settings["revocation"] == "off":
+        return set(), "off"
+    fresh = cache_get("fresh")
+    if isinstance(fresh, dict) and isinstance(fresh.get("serials"), list):
+        return set(fresh["serials"]), "cached " + str(fresh.get("fetched_at"))
+    try:
+        entries = fetch()
+        if not isinstance(entries, dict) or not entries:
+            raise ValueError("an empty or malformed list")
+        serials = sorted(str(k).lower() for k, v in entries.items()
+                         if isinstance(v, dict) and v.get("status") in ("REVOKED", "SUSPENDED"))
+        record = {"serials": serials, "fetched_at": now.isoformat(), "entries": len(entries)}
+        cache_set("fresh", record, int(settings["revocation_cache_minutes"]) * 60)
+        cache_set("last-good", record, int(settings["revocation_stale_hours"]) * 3600)
+        return set(serials), "fetched " + record["fetched_at"]
+    except Exception:
+        last = cache_get("last-good")
+        if isinstance(last, dict) and isinstance(last.get("serials"), list):
+            try:
+                age = (now - datetime.fromisoformat(last["fetched_at"])).total_seconds()
+            except (KeyError, TypeError, ValueError):
+                age = None
+            if age is not None and 0 <= age <= int(settings["revocation_stale_hours"]) * 3600:
+                return set(last["serials"]), "stale since " + last["fetched_at"]
+        raise Refused("revocation-list-unavailable")
+
+
 def _der():
     from cryptography.hazmat.primitives.serialization import Encoding
     return Encoding.DER
@@ -538,7 +600,11 @@ def check_attestation(attestation_object, client_data, *, settings, challenge, o
     if not hmac.compare_digest(kd["challenge"], client_hash):
         raise Refused("challenge")
     facts = check_key_description(kd, settings)
-    facts.update({"credential_id": b64url_encode(auth["credential_id"]),
+    facts.update({"format": "android-key",
+                  "chain": [c.subject.rfc4514_string()[:120] for c in certs],
+                  "chain_serials": [format(c.serial_number, "x") for c in certs],
+                  "anchor_sha256": hashlib.sha256(_anchor(certs, roots).public_bytes(_der())).hexdigest(),
+                  "credential_id": b64url_encode(auth["credential_id"]),
                   "cose_sha256": hashlib.sha256(auth["cose_bytes"]).hexdigest(),
                   "leaf_sha256": hashlib.sha256(leaf.public_bytes(_der())).hexdigest(),
                   "aaguid": auth["aaguid"], "backup_eligible": False})
@@ -556,16 +622,17 @@ def leaf_from_pem(pem):
 
 
 RECORD_FIELDS = ("user", "device", "credential_id", "cose_sha256", "leaf_sha256", "aaguid", "kind", "verified_at",
-                 "request", "security_level", "boot_state")
+                 "request", "security_level", "boot_state", "chain_serials")
 
 
 def record_payload(record):
     return json.dumps({k: record.get(k) for k in RECORD_FIELDS}, sort_keys=True, separators=(",", ":"))
 
 
-def judge_device(device, *, settings, apple_member, record, mac):
+def judge_device(device, *, settings, apple_member, record, mac, revoked=None):
     """One passkey used to sign in. `device` holds what authentik stores: pk, user, aaguid, credential_id,
-    public_key (base64url COSE) and leaf_pem. Returns "app" or "apple", or raises Refused."""
+    public_key (base64url COSE) and leaf_pem. `revoked`: Google's revoked serials, or None when the list could not be
+    read. Returns "app" or "apple", or raises Refused."""
     aaguid = normal_aaguid(device["aaguid"])
     if aaguid in settings["apple_aaguids"]:
         if apple_member:
@@ -584,20 +651,33 @@ def judge_device(device, *, settings, apple_member, record, mac):
     for key, value in expected.items():
         if record.get(key) != value:
             raise Refused("record-mismatch")
-    # The certificate is checked again against today's settings: removing a signing digest stops its keys.
+    # The certificate's contents are checked again against today's settings (removing a signing digest stops its
+    # keys), and the chain recorded at enrolment against Google's revocation list as it is today.
     check_key_description(key_description(leaf), settings)
+    serials = record.get("chain_serials")
+    if not isinstance(serials, list) or not serials:
+        raise Refused("record-mismatch")
+    if revoked is not None and set(serials) & set(revoked):
+        raise Refused("revoked")
     return "app"
 
 
-def judge_signin(devices, *, settings, apple_member, records, mac):
+def judge_signin(devices, *, settings, apple_member, records, mac, revoked=None):
     """Every passkey verified in this sign-in must pass; a sign-in without a passkey is refused."""
     if not devices:
         raise Refused("no-passkey")
     kinds = []
     for device in devices:
         kinds.append(judge_device(device, settings=settings, apple_member=apple_member,
-                                  record=records.get(str(device["pk"])), mac=mac))
+                                  record=records.get(str(device["pk"])), mac=mac, revoked=revoked))
     return kinds
+
+
+def check_target(*, target_protected, issuer_superuser):
+    """An administrator (or a member of a protected group) gets a phone key only through an invitation an
+    administrator made: an issuing service must not be able to take over an administrator's account."""
+    if target_protected and not issuer_superuser:
+        raise Refused("user-protected")
 
 
 def check_invitation(invite, *, settings, flow_slug, now, issuer_ok):
@@ -641,11 +721,17 @@ def _mac(payload):
     return salted_hmac("app-keys-record", payload, algorithm="sha256").hexdigest()
 
 
-def _event(policy_request, gate, result, **context):
+def _event(policy_request, gate, result, person=None, **context):
+    """Every decision: an authentik event `custom_app_keys` (Events in the admin interface, with the person) and a
+    line in the server log ("app-keys decision"), with the gate, the result and the reason code."""
+    from structlog.stdlib import get_logger
     from authentik.events.models import Event
+    get_logger("app-keys").info("app-keys decision", gate=gate, result=result, code=context.get("code"),
+                                person=getattr(person, "username", None))
     event = Event.new("app_keys", app="app-keys", gate=gate, result=result, **context)
+    user = person if person is not None and getattr(person, "pk", None) else policy_request.user
     if policy_request.http_request is not None:
-        event.from_http(policy_request.http_request, user=policy_request.user)
+        event.from_http(policy_request.http_request, user=user)
     else:
         event.save()
 
@@ -659,32 +745,43 @@ def _roots(settings):
 
 
 def _revoked(settings):
-    if settings["revocation"] == "off":
-        return set()
+    """The revocation list through authentik's shared cache (the server and worker see the same copy)."""
     from django.core.cache import cache
     from authentik.lib.utils.http import get_http_session
-    key = "app-keys-revocation-" + hashlib.sha256(settings["revocation_url"].encode()).hexdigest()[:16]
-    serials = cache.get(key)
-    if serials is None:
-        try:
-            response = get_http_session().get(settings["revocation_url"], timeout=10)
-            response.raise_for_status()
-            entries = response.json()["entries"]
-        except Exception:
-            raise Refused("revocation-list-unavailable")
-        serials = sorted(str(k).lower() for k, v in entries.items()
-                         if isinstance(v, dict) and v.get("status") in ("REVOKED", "SUSPENDED"))
-        cache.set(key, serials, int(settings["revocation_cache_minutes"]) * 60)
-    return set(serials)
+    prefix = "app-keys-revocation-" + hashlib.sha256(settings["revocation_url"].encode()).hexdigest()[:16] + "-"
+
+    def fetch():
+        response = get_http_session().get(settings["revocation_url"], timeout=10)
+        response.raise_for_status()
+        return response.json()["entries"]
+
+    return revocation_serials(settings, cache_get=lambda k: cache.get(prefix + k),
+                              cache_set=lambda k, v, t: cache.set(prefix + k, v, t), fetch=fetch,
+                              now=datetime.now(timezone.utc))
 
 
 def _apple_member(user, settings):
-    return bool(settings["apple_group"]) and user.all_groups().filter(name=settings["apple_group"]).exists()
+    # Direct membership only: a child group of the Apple group does not carry the exception.
+    return bool(settings["apple_group"]) and user.groups.filter(name=settings["apple_group"]).exists()
 
 
 def _device_view(device):
     return {"pk": device.pk, "user": device.user_id, "aaguid": str(device.aaguid), "credential_id": device.credential_id,
             "public_key": device.public_key, "leaf_pem": device.attestation_certificate_pem}
+
+
+def _signin_revocation(settings, devices):
+    """At sign-in the recorded chain is checked against the revocation list too. If Google's list cannot be read
+    (and no copy of the last revocation_stale_hours is left), "check" lets the key through and records
+    "revocation-unchecked" in the decision, because the key was fully checked at enrolment; "strict" refuses."""
+    if settings["revocation"] == "off" or not any(normal_aaguid(d["aaguid"]) == settings["app_aaguid"] for d in devices):
+        return set(), "not needed"
+    try:
+        return _revoked(settings)
+    except Refused:
+        if settings["signin_revocation"] == "strict":
+            raise
+        return None, "revocation-unchecked"
 
 
 def _compliant(device, user, settings):
@@ -726,12 +823,13 @@ def signin_gate(policy_request):
             if current.pk not in seen:
                 seen.add(current.pk)
                 devices.append(_device_view(current))
+        revoked, revocation = _signin_revocation(settings, devices)
         kinds = judge_signin(devices, settings=settings, apple_member=_apple_member(user, settings),
-                             records=(user.attributes or {}).get(RECORDS, {}), mac=_mac)
+                             records=(user.attributes or {}).get(RECORDS, {}), mac=_mac, revoked=revoked)
     except Refused as refused:
-        _event(policy_request, "signin", "refused", code=refused.code)
+        _event(policy_request, "signin", "refused", person=user, code=refused.code)
         return False
-    _event(policy_request, "signin", "accepted", kinds=kinds)
+    _event(policy_request, "signin", "accepted", person=user, kinds=kinds, revocation=revocation)
     return True
 
 
@@ -746,7 +844,7 @@ def setup_gate(policy_request):
         return False
     removed = _remove_unready_keys(user, settings)
     if removed:
-        _event(policy_request, "setup", "refused", code="provider-refused", removed=removed)
+        _event(policy_request, "setup", "refused", person=user, code="provider-refused", removed=removed)
         return False
     return True
 
@@ -757,6 +855,7 @@ def invitation_gate(policy_request):
     from authentik.core.models import User
     settings = _settings()
     ctx = _plan_context(policy_request)
+    user = None
     try:
         invite = ctx.get("invitation") if ctx.get("invitation_in_effect") else None
         view = None
@@ -775,9 +874,14 @@ def invitation_gate(policy_request):
             raise Refused("user-not-allowed")
         if settings["user_groups"] and not user.all_groups().filter(name__in=settings["user_groups"]).exists():
             raise Refused("user-not-allowed")
+        protected = user.is_superuser or user.all_groups().filter(
+            name__in=settings["protected_groups"]).exists() or user.all_groups().filter(is_superuser=True).exists()
+        check_target(target_protected=protected, issuer_superuser=bool(issuer) and issuer.is_superuser)
     except Refused as refused:
-        _event(policy_request, "invitation", "refused", code=refused.code)
+        _event(policy_request, "invitation", "refused", person=user, code=refused.code)
         return False
+    # A key left over from an enrollment the app did not finish (never used, never recorded) goes now.
+    _remove_unready_keys(user, settings)
     ctx["pending_user"] = user
     ctx["app_keys_user"] = user.pk
     ctx["app_keys_request"] = signup
@@ -795,17 +899,19 @@ def enrolled_gate(policy_request):
     ctx = _plan_context(policy_request)
     user = ctx.get("pending_user")
     if user is None or not user.pk or ctx.get("app_keys_user") != user.pk:
-        _event(policy_request, "enrolled", "refused", code="no-user")
+        _event(policy_request, "enrolled", "refused", person=user, code="no-user")
         return False
+    revocation = None
     try:
         prompt = ctx.get("prompt_data") or {}
         http = policy_request.http_request
         if http is None:
             raise Refused("no-request")
+        revoked, revocation = _revoked(settings)
         facts = check_attestation(
             b64url_decode(prompt.get(PROMPT_ATTESTATION)), b64url_decode(prompt.get(PROMPT_CLIENT_DATA)),
             settings=settings, challenge=ctx.get(CHALLENGE_KEY), origin=http.build_absolute_uri("/")[:-1],
-            rp_id=http.get_host().split(":")[0], roots=_roots(settings), revoked=_revoked(settings),
+            rp_id=http.get_host().split(":")[0], roots=_roots(settings), revoked=revoked,
             now=datetime.now(timezone.utc))
         with transaction.atomic():
             user = User.objects.select_for_update().get(pk=user.pk)
@@ -823,7 +929,7 @@ def enrolled_gate(policy_request):
                       "cose_sha256": facts["cose_sha256"], "leaf_sha256": facts["leaf_sha256"],
                       "aaguid": facts["aaguid"], "kind": "phone", "verified_at": now().isoformat(),
                       "request": ctx.get("app_keys_request"), "security_level": facts["security_level"],
-                      "boot_state": facts["boot_state"]}
+                      "boot_state": facts["boot_state"], "chain_serials": facts["chain_serials"]}
             record["mac"] = _mac(record_payload(record))
             # One phone per person (owner, 26 November 2026): the previous phone key goes when the new one is in.
             previous = [pk for pk, r in records.items() if isinstance(r, dict) and r.get("kind") == "phone"]
@@ -840,10 +946,14 @@ def enrolled_gate(policy_request):
             device.save(update_fields=["name"])
     except Refused as refused:
         removed_now = _remove_unready_keys(user, settings)
-        _event(policy_request, "enrolled", "refused", code=refused.code, removed=removed_now)
+        _event(policy_request, "enrolled", "refused", person=user, code=refused.code, removed=removed_now,
+               revocation=revocation)
         return False
-    _event(policy_request, "enrolled", "accepted", removed_previous=removed, request=ctx.get("app_keys_request"),
-           security_level=facts["security_level"])
+    # What was verified, for the administrator and for a joint check with the app's developers (K12).
+    _event(policy_request, "enrolled", "accepted", person=user, removed_previous=removed,
+           request=ctx.get("app_keys_request"), format=facts["format"], security_level=facts["security_level"],
+           boot_state=facts["boot_state"], signing_digests=facts["signing_digests"], chain=facts["chain"],
+           anchor_sha256=facts["anchor_sha256"], revocation=revocation, backup_eligible=False)
     return True
 
 

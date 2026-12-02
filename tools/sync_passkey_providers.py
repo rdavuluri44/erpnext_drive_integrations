@@ -11,10 +11,11 @@ text and the blueprint stores literal lists, so this tool rewrites those copies:
                                         embedded copies of native_recovery.py
 
 Device types: authentik restricts its passkey steps by its own read-only list of
-providers. Our app (kind "app") is not in it, so where an app provider is accepted
-the steps admit authentik's "Unknown devices" type, and the app-keys gates
-(integrations/authentik/app-keys) decide which unknown keys pass. The refused list
-is kept for the record and never copied.
+providers. Our app (kind "app") is not in it. The copies here list only the providers
+authentik knows (Apple Passwords); the app-keys rule (integrations/authentik/app-keys)
+adds "Unknown devices" to the steps it gates, at the same time as its gates, so no
+copy here can open the steps to unknown keys on an instance without the gates. The
+refused list is kept for the record and never copied.
 
     python3 tools/sync_passkey_providers.py          # rewrite the copies
     python3 tools/sync_passkey_providers.py --check  # exit 1 if any copy differs
@@ -53,8 +54,7 @@ def providers():
 
 
 def device_types(items):
-    listed = [a for a, _, kind in items if kind != "app"]
-    return listed + ([UNKNOWN_DEVICES] if len(listed) != len(items) else [])
+    return [a for a, _, kind in items if kind != "app"]
 
 
 def replace_block(text, pattern, block, label):

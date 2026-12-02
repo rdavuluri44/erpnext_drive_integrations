@@ -5,6 +5,7 @@
 #   configure_app_keys.sh <server container> <profile.json> apply <backup dir>
 #   configure_app_keys.sh <server container> <profile.json> rollback <before file>
 #   configure_app_keys.sh <server container> <profile.json> native-test
+#   configure_app_keys.sh <server container> <profile.json> inspect <username>
 #
 # apply first saves a full dump of flows, bindings, policies and passkey stages, then the before-state of what it
 # changes, both root-only in <backup dir> (app-keys-dump-<time>.json, app-keys-before-<time>.json). Nothing is
@@ -43,6 +44,8 @@ rollback)
     out=$(run rollback configure_app_keys.py -e APP_KEYS_BEFORE=/tmp/app-keys-before.json) || true
     $docker exec -u 0 "$container" rm -f /tmp/app-keys-before.json
     printf '%s\n' "$out" | grep -E '^(R |APP_KEYS_ERROR)' ;;
+inspect)
+    run inspect configure_app_keys.py -e APP_KEYS_USER="${4:?username}" | grep -E '^(R |APP_KEYS_ERROR)' ;;
 native-test)
     run native-test test_native.py -e APP_KEYS_TESTVECTORS_B64="$(base64 -w0 "$here/testvectors.py")" | grep -E '^T ' ;;
 *) echo "unknown mode $mode" >&2; exit 2 ;;

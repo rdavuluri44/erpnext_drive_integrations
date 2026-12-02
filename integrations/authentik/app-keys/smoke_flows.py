@@ -122,7 +122,35 @@ def invite(args):
     path = Path(args.itoken_file)
     path.write_text(made.json()["pk"])
     os.chmod(path, 0o600)
-    return True
+    listed = requests.get(f"{api}/stages/invitation/invitations/", params={"name": body["name"]}, headers=headers,
+                          timeout=30)
+    found = listed.json().get("results", []) if listed.status_code == 200 else []
+    return result("the issuer finds it again by its name", len(found) == 1 and found[0]["pk"] == made.json()["pk"],
+                  f"HTTP {listed.status_code}, {len(found)} found")
+
+
+def devices(args):
+    """What the ERP's sign-up service reads to see whether a person's app key is enrolled."""
+    api = args.base.rstrip("/") + "/api/v3"
+    headers = {"Authorization": "Bearer " + Path(args.token_file).read_text().strip(), "Accept": "application/json"}
+    users = requests.get(f"{api}/core/users/", params={"username": args.username}, headers=headers, timeout=30)
+    people = users.json().get("results", []) if users.status_code == 200 else []
+    if not result("the issuer reads the person", len(people) == 1, f"HTTP {users.status_code}"):
+        return False
+    person = people[0]
+    keys = requests.get(f"{api}/authenticators/admin/all/", params={"user": person["pk"]}, headers=headers, timeout=30)
+    webauthn = [d for d in keys.json() if str(d.get("type")).lower()
+                == "authentik_stages_authenticator_webauthn.webauthndevice"] if keys.status_code == 200 else []
+    detail = []
+    for device in webauthn:
+        one = requests.get(f"{api}/authenticators/admin/webauthn/{device['pk']}/", headers=headers, timeout=30)
+        detail.append((device["pk"], one.json().get("aaguid") if one.status_code == 200 else f"HTTP {one.status_code}"))
+    recorded = sorted((person.get("attributes") or {}).get("app_keys", {}))
+    enrolled = [pk for pk, aaguid in detail if aaguid == tv.APP_AAGUID and str(pk) in recorded]
+    result("the issuer lists the person's passkeys with their AAGUID", keys.status_code == 200 and detail
+           and all(isinstance(a, str) and len(a) == 36 for _, a in detail), f"{detail}")
+    return result("no enrolled app key after the refused attempts", enrolled == [] and args.expect_enrolled == 0,
+                  f"recorded {recorded}, enrolled {enrolled}")
 
 
 def make_key(args):
@@ -184,6 +212,11 @@ def main(argv=None):
     zero.add_argument("--itoken-file", required=True)
     zero.add_argument("--username", required=True)
     zero.add_argument("--email", default="")
+    four = sub.add_parser("devices")
+    four.add_argument("--base", required=True)
+    four.add_argument("--token-file", required=True)
+    four.add_argument("--username", required=True)
+    four.add_argument("--expect-enrolled", type=int, default=0)
     two = sub.add_parser("key")
     two.add_argument("--key-file", required=True)
     three = sub.add_parser("signin")
@@ -193,7 +226,7 @@ def main(argv=None):
     three.add_argument("--key-file", required=True)
     three.add_argument("--credential-id", default="")
     args = parser.parse_args(argv)
-    ok = {"invite": invite, "enroll": enroll, "key": make_key, "signin": signin}[args.command](args)
+    ok = {"invite": invite, "enroll": enroll, "key": make_key, "signin": signin, "devices": devices}[args.command](args)
     return 0 if ok else 1
 
 

@@ -123,6 +123,14 @@ try:
         check("invitation: an issuer outside the group is refused", not invite(created_by=nobody)[0], "invitation-issuer")
         nobody.groups.add(Group.objects.create(name=PREFIX + "-issuers"))
         check("invitation: an issuer in the issuer group is accepted", invite(created_by=nobody)[0])
+        boss_group = Group.objects.create(name=PREFIX + "-admins", is_superuser=True)
+        boss = User.objects.create(username=PREFIX + "-boss@example.test", email=PREFIX + "-boss@example.test",
+                                   name="App keys native admin", path="qa/" + PREFIX, type="internal")
+        boss.groups.add(boss_group, staff)
+        boss_data = {"username": boss.username, "email": boss.email, "erp_signup_request": "REQ-NATIVE"}
+        check("invitation: an issuer cannot invite an administrator",
+              not invite(created_by=nobody, fixed_data=boss_data)[0], "user-protected")
+        check("invitation: an administrator can invite an administrator", invite(fixed_data=boss_data)[0])
         check("invitation: a person outside the user groups is refused",
               (user.groups.remove(staff) or True) and not invite()[0], "user-not-allowed")
         user.groups.add(staff)
@@ -132,8 +140,11 @@ try:
         check("enrolled: a genuine app attestation is accepted and recorded",
               ok and str(first.pk) in user.attributes.get("app_keys", {}))
         check("sign-in: the enrolled app key signs in", signin(user, [first]))
+        stray = app_device(user, TV["Chain"]().attest(os.urandom(32))[2], last_used=now())
         ok, second = enroll(user)
         check("enrolled: a replacement phone's key is accepted", ok)
+        check("enrolled: every other key with the app's AAGUID is removed too",
+              not WebAuthnDevice.objects.filter(pk=stray.pk).exists())
         check("enrolled: the previous phone key is removed", not WebAuthnDevice.objects.filter(pk=first.pk).exists())
         user.refresh_from_db()
         check("enrolled: only the new key's record remains", list(user.attributes["app_keys"]) == [str(second.pk)])

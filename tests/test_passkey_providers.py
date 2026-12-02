@@ -43,15 +43,17 @@ class PasskeyProviders(unittest.TestCase):
             for aaguid in REFUSED:
                 self.assertNotIn(aaguid, text, name)
 
-    def test_passkey_steps_admit_apple_and_unknown_devices_only(self):
-        # Our app is not in authentik's device-type list: its keys enter as "Unknown devices" and the app-keys gates
-        # decide (P82). The steps never list a refused provider.
+    def test_passkey_steps_in_the_copies_admit_apple_only(self):
+        # Our app is not in authentik's device-type list. Only the app-keys rule adds "Unknown devices", together with
+        # its gates (P82), so no copy here can open a passkey step to unknown keys on an instance without them.
         graph = json.loads((ROOT / "integrations/authentik/configuration.json").read_text())
         lists = [e["attrs"]["webauthn_allowed_device_types"] for e in graph["entries"]
                  if "webauthn_allowed_device_types" in e.get("attrs", {})]
         self.assertTrue(lists)
         for found in lists:
-            self.assertEqual(set(found), APPLE | {UNKNOWN_DEVICES})
+            self.assertEqual(set(found), APPLE)
+        install = (ROOT / "integrations/authentik/invite-recovery/install_native.py").read_text()
+        self.assertNotIn(UNKNOWN_DEVICES, install)
 
     def test_the_app_keys_rule_uses_the_same_providers(self):
         spec = importlib.util.spec_from_file_location("app_keys", ROOT / "integrations/authentik/app-keys/app_keys.py")

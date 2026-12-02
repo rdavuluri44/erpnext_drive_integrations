@@ -7,9 +7,17 @@ Modes (APP_KEYS_MODE):
   apply     render the policies, gate every passkey setup and sign-in step, set the stage restrictions, make the
             app's enrollment flow and the two groups; prints the before-state as one BEFORE line
   rollback  restore the before-state in the file named by APP_KEYS_BEFORE (inside the container)
+  inspect   one person (APP_KEYS_USER): their passkeys, what the sign-in service stored for each (AAGUID, the stored
+            attestation certificate, the signed record) and the rule's verdict on it now, and their last decisions
+            (events); certificates and digests are public, nothing secret is printed
 
 Inputs: APP_KEYS_PROFILE (the deployment's JSON profile, see app-keys.example.json) and APP_KEYS_SOURCE_B64 (the
 text of app_keys.py, base64). Names, counts and results only are printed; no secret is read or printed.
+
+The profile's "phase" (outside "settings"): "full" (default) applies everything; "enrollment" makes only the app's
+enrollment flow, its two gates and the groups, and leaves every other flow and passkey step as it is. That lets
+people enrol their app keys on an instance where they still sign in the old way, before the full rule is switched on
+(a cut-over without any interim route for the old providers on the new rule).
 
 What it never touches: recovery-designation flows and the admin recovery link (`ak create_recovery_key`), which stay
 the administrators' backup door; flows the profile lists as exempt (each with its reason); people's passkeys
@@ -43,8 +51,22 @@ PROFILE = json.loads(os.environ["APP_KEYS_PROFILE"])
 SOURCE = base64.b64decode(os.environ["APP_KEYS_SOURCE_B64"]).decode("utf-8")
 LIB = {}
 exec(compile(SOURCE, "app_keys.py", "exec"), LIB)
-SETTINGS = LIB["settings_from"](PROFILE.get("settings", {}))
+try:
+    SETTINGS = LIB["settings_from"](PROFILE.get("settings", {}))
+    NOT_READY = None
+except ValueError as problem:
+    # A profile still waiting for a value (for example production's release key) can be checked, never applied.
+    if MODE not in ("check", "dump"):
+        raise SystemExit("APP_KEYS_ERROR the profile is not ready: " + str(problem))
+    SETTINGS = LIB["settings_from"](dict(PROFILE.get("settings", {}), signing_digests=["0" * 64]))
+    NOT_READY = str(problem)
+if SETTINGS["attestation_roots"] != "authentik-bundled" or SETTINGS["revocation"] != "required":
+    # A profile is for a real instance: own roots and switching the revocation check off exist for the tests only.
+    raise SystemExit("APP_KEYS_ERROR a profile keeps attestation_roots authentik-bundled and revocation required")
 NS = SETTINGS["namespace"]
+PHASE = PROFILE.get("phase", "full")
+if PHASE not in ("full", "enrollment"):
+    raise SystemExit("APP_KEYS_ERROR phase is full or enrollment")
 FLOW = SETTINGS["enrollment_flow"]
 MESSAGES = {
     "signin": "APP_KEY_SIGNIN_REFUSED: Sign in with your key from the ERP Mobile app. "
@@ -92,8 +114,23 @@ def pks(model):
     return set(model.objects.values_list("pk", flat=True))
 
 
+def login_problem(flow, stages, setups, validates, logins):
+    """Why a flow's sign-in step is not covered by a passkey sign-in step before it, or None."""
+    orders = [b.order for b in stages]
+    for login in logins:
+        if orders.count(login.order) > 1:
+            return "its sign-in step shares its order with another step"
+        if any(v.order < login.order for v in validates):
+            continue
+        if flow.slug in SETTINGS["setup_login_flows"] and any(s.order < login.order for s in setups):
+            continue
+        return "signs a person in without a passkey sign-in step before it"
+    return None
+
+
 def flows_plan():
-    """For every flow: ('gate', [(kind, binding)...]) or ('exempt'|'recovery'|'none'|'ungated', reason)."""
+    """For every flow: ('gate', [(kind, binding)...]) or ('exempt'|'recovery'|'none'|'ungated', reason).
+    A recovery-designation flow is outside the rule only when it has no sign-in step or is listed in exempt_flows."""
     plan = {}
     setup_pks, validate_pks, login_pks = (pks(AuthenticatorWebAuthnStage), pks(AuthenticatorValidateStage),
                                           pks(UserLoginStage))
@@ -105,17 +142,28 @@ def flows_plan():
         logins = [b for b in stages if b.stage_id in login_pks]
         if flow.slug == FLOW:
             plan[flow.slug] = ("enrollment", "the app's own enrollment flow")
-        elif flow.designation == "recovery":
-            plan[flow.slug] = ("recovery", "recovery flows stay outside the rule (administrators' backup door)")
         elif flow.slug in SETTINGS["exempt_flows"]:
             plan[flow.slug] = ("exempt", SETTINGS["exempt_flows"][flow.slug])
-        elif setups or validates:
-            plan[flow.slug] = ("gate", [("setup", b) for b in setups] + [("signin", b) for b in validates])
-        elif logins:
-            plan[flow.slug] = ("ungated", "signs a person in without a passkey step")
+        elif flow.designation == "recovery" and not logins and not setups and not validates:
+            plan[flow.slug] = ("recovery", "a recovery flow without a sign-in or passkey step")
+        elif setups or validates or logins:
+            problem = login_problem(flow, stages, setups, validates, logins)
+            if problem:
+                plan[flow.slug] = ("ungated", problem)
+            else:
+                plan[flow.slug] = ("gate", [("setup", b) for b in setups] + [("signin", b) for b in validates])
         else:
             plan[flow.slug] = ("none", "")
     return plan
+
+
+def gated_stage_pks(plan):
+    out_pks = set()
+    for state, detail in plan.values():
+        if state == "gate":
+            out_pks |= {binding.stage_id for _, binding in detail}
+    out_pks |= set(AuthenticatorWebAuthnStage.objects.filter(name=f"{NS}-create-key").values_list("pk", flat=True))
+    return out_pks
 
 
 def gate_order(binding):
@@ -140,6 +188,9 @@ def existing_gate(binding, kind):
 
 
 def report():
+    out("phase", PHASE)
+    if NOT_READY:
+        out("profile NOT READY (check only):", NOT_READY)
     plan = flows_plan()
     for slug, (state, detail) in plan.items():
         if state == "gate":
@@ -150,6 +201,12 @@ def report():
             out("flow", slug, state, "|", detail)
     ungated = [slug for slug, (state, _) in plan.items() if state == "ungated"]
     out("ungated sign-in paths:", ungated or "none")
+    missing = [slug for slug in list(SETTINGS["exempt_flows"]) + list(SETTINGS["setup_login_flows"])
+               if not Flow.objects.filter(slug=slug).exists()]
+    out("exempt or setup-login flows that do not exist:", missing or "none")
+    for slug in SETTINGS["setup_login_flows"]:
+        out("flow", slug, "signs in after a new key, which its setup gate checks |", SETTINGS["setup_login_flows"][slug])
+    report_credentials()
     for stage in AuthenticatorWebAuthnStage.objects.all().order_by("name"):
         out("setup", stage.name, "uv", stage.user_verification, "types",
             sorted(t.description for t in stage.device_type_restrictions.all()))
@@ -177,7 +234,7 @@ def report():
     out("policies:", policies or "none")
     for kind in ("signin", "setup", "invitation", "enrolled"):
         policy = ExpressionPolicy.objects.filter(name=f"{NS}-{kind}").first()
-        if policy is not None:
+        if policy is not None and not NOT_READY:
             out("policy", policy.name, "current" if policy.expression == render(kind) else "DIFFERS from this profile")
     return plan
 
@@ -278,36 +335,96 @@ def enrollment_flow(app_types):
     return flow
 
 
+def credentials():
+    """Ways to sign in that never meet a flow: app passwords and API tokens of people, the proxy outposts reading an
+    Authorization header, OAuth grants that take a user name and a token, and what is signed in already."""
+    from authentik.core.models import AuthenticatedSession, Token
+    from authentik.flows.models import FlowToken
+    from authentik.providers.oauth2.models import AccessToken, OAuth2Provider, RefreshToken
+    from authentik.providers.proxy.models import ProxyProvider
+    people = Token.objects.including_expired().filter(user__type="internal", intent__in=("app_password", "api"))
+    return {
+        "people_tokens": [t for t in people.select_related("user") if not t.user.is_superuser],
+        "admin_tokens": [t for t in people.select_related("user") if t.user.is_superuser],
+        "header_proxies": list(ProxyProvider.objects.filter(intercept_header_auth=True)),
+        "user_grants": [p for p in OAuth2Provider.objects.all()
+                        if {"client_credentials", "password"} & set(p.grant_types or [])],
+        "sessions": AuthenticatedSession.objects.all(),
+        "refresh": RefreshToken.objects.filter(user__type="internal"),
+        "access": AccessToken.objects.filter(user__type="internal"),
+        "flow_tokens": FlowToken.objects.all(),
+    }
+
+
+def report_credentials():
+    found = credentials()
+    out("people's app passwords and API tokens:", len(found["people_tokens"]),
+        "| administrators':", len(found["admin_tokens"]))
+    out("proxy providers reading an Authorization header:", [p.name for p in found["header_proxies"]] or "none")
+    out("providers whose grants take a user name and token (client_credentials or password):",
+        [p.name for p in found["user_grants"]] or "none",
+        "(they reach people only through a proxy that reads the header)")
+    out("signed in already: sessions", found["sessions"].count(), "| refresh tokens", found["refresh"].count(),
+        "| access tokens", found["access"].count(), "| flow tokens", found["flow_tokens"].count())
+
+
+def close_static_credentials(before):
+    """Full phase: no proxy takes a password or token from the Authorization header; people's app passwords and API
+    tokens are deleted; and, unless the profile says end_existing_sign_ins false, every sign-in made before the rule
+    ends (sessions, people's OAuth tokens, flow tokens). Administrators' tokens and service accounts stay."""
+    found = credentials()
+    before["header_proxies"] = [p.pk for p in found["header_proxies"]]
+    for provider in found["header_proxies"]:
+        provider.intercept_header_auth = False
+        provider.save(update_fields=["intercept_header_auth"])
+    before["people_tokens_deleted"] = len(found["people_tokens"])
+    for token in found["people_tokens"]:
+        token.delete()
+    if PROFILE.get("end_existing_sign_ins", True):
+        before["sign_ins_ended"] = {k: found[k].count() for k in ("sessions", "refresh", "access", "flow_tokens")}
+        for key in ("sessions", "refresh", "access", "flow_tokens"):
+            found[key].delete()
+
+
+def restrict_stages(with_apple, apple_only, gated):
+    """Gated passkey steps admit "Unknown devices" (our app) and Apple; a step that no gate follows (in an exempt or
+    recovery flow, or bound nowhere) admits Apple only, so an unknown key never enters where no gate decides."""
+    for stage in AuthenticatorWebAuthnStage.objects.exclude(name=f"{NS}-create-key"):
+        stage.device_type_restrictions.set(with_apple if stage.pk in gated else apple_only)
+        stage.user_verification = "required"
+        stage.resident_key_requirement = "required"
+        stage.save(update_fields=["user_verification", "resident_key_requirement"])
+    for stage in AuthenticatorValidateStage.objects.all():
+        if "webauthn" in stage.device_classes:
+            stage.webauthn_allowed_device_types.set(with_apple if stage.pk in gated else apple_only)
+            stage.webauthn_user_verification = "required"
+        stage.last_auth_threshold = "seconds=0"
+        stage.save(update_fields=["webauthn_user_verification", "last_auth_threshold"])
+
+
 def apply():
     plan = flows_plan()
     ungated = [slug for slug, (state, _) in plan.items() if state == "ungated"]
-    if ungated:
+    if ungated and PHASE == "full":
         fail("these flows sign people in without a passkey step; gate them or list them in exempt_flows with the "
              "reason: " + ", ".join(ungated))
     with_apple, app_only = device_types(True), device_types(False)
+    apple_only = [t for t in with_apple if str(t.aaguid) != UNKNOWN_DEVICE_TYPE_AAGUID]
     before = before_state()
     with transaction.atomic():
         for name in (SETTINGS["apple_group"], SETTINGS["invitation_issuer_group"]):
             group, _ = Group.objects.get_or_create(name=name)
             if group.is_superuser:
                 fail(f"group {name!r} must not be an administrator group")
-        for stage in AuthenticatorWebAuthnStage.objects.exclude(name=f"{NS}-create-key"):
-            stage.device_type_restrictions.set(with_apple)
-            stage.user_verification = "required"
-            stage.resident_key_requirement = "required"
-            stage.save(update_fields=["user_verification", "resident_key_requirement"])
-        for stage in AuthenticatorValidateStage.objects.all():
-            if "webauthn" in stage.device_classes:
-                stage.webauthn_allowed_device_types.set(with_apple)
-                stage.webauthn_user_verification = "required"
-            stage.last_auth_threshold = "seconds=0"
-            stage.save(update_fields=["webauthn_user_verification", "last_auth_threshold"])
-        for slug, (state, detail) in plan.items():
-            if state != "gate":
-                continue
-            for kind, binding in detail:
-                gate = existing_gate(binding, kind)
-                bind_gate(binding.target, gate.order if gate else gate_order(binding), kind)
+        if PHASE == "full":
+            restrict_stages(with_apple, apple_only, gated_stage_pks(plan))
+            close_static_credentials(before)
+            for slug, (state, detail) in plan.items():
+                if state != "gate":
+                    continue
+                for kind, binding in detail:
+                    gate = existing_gate(binding, kind)
+                    bind_gate(binding.target, gate.order if gate else gate_order(binding), kind)
         enrollment_flow(app_only)
     print("BEFORE" + json.dumps(before))
     report()
@@ -341,12 +458,61 @@ def rollback():
             group = Group.objects.filter(name=name).first()
             if group is not None and name not in before["groups"] and not group.users.exists():
                 group.delete()
+        from authentik.providers.proxy.models import ProxyProvider
+        ProxyProvider.objects.filter(pk__in=before.get("header_proxies", [])).update(intercept_header_auth=True)
     out("rolled back")
     report()
 
 
+def inspect():
+    from authentik.core.models import User
+    from authentik.events.models import Event
+    name = os.environ.get("APP_KEYS_USER", "")
+    user = User.objects.filter(username=name).first()
+    if user is None:
+        fail("no such person")
+    out("person", user.username, "active", user.is_active, "Apple group", LIB["_apple_member"](user, SETTINGS))
+    records = (user.attributes or {}).get(LIB["RECORDS"], {})
+    for device in WebAuthnDevice.objects.filter(user=user).order_by("pk"):
+        out("key", device.pk, repr(device.name), "aaguid", device.aaguid, "type",
+            device.device_type.description if device.device_type else None, "made", device.created_on.isoformat(),
+            "last used", device.last_used.isoformat() if device.last_used else None)
+        record = records.get(str(device.pk))
+        if record:
+            out("  record", {k: record.get(k) for k in ("verified_at", "request", "security_level", "boot_state",
+                                                        "kind")})
+        if device.attestation_certificate_pem:
+            leaf = LIB["leaf_from_pem"](device.attestation_certificate_pem)
+            out("  stored certificate", leaf.subject.rfc4514_string(), "| issuer", leaf.issuer.rfc4514_string(),
+                "| serial", format(leaf.serial_number, "x"))
+            try:
+                kd = LIB["key_description"](leaf)
+                out("  attestation extension", {"security": kd["attestation_security_level"],
+                                                "packages": kd["packages"], "digests": kd["digests"],
+                                                "boot_state": kd.get("boot_state"),
+                                                "locked": kd.get("device_locked")})
+            except LIB["Refused"] as refused:
+                out("  attestation extension:", refused.code)
+        else:
+            out("  stored certificate: none (attestation 'none' or not kept)")
+        try:
+            verdict = LIB["judge_device"](LIB["_device_view"](device), settings=SETTINGS,
+                                          apple_member=LIB["_apple_member"](user, SETTINGS), record=record,
+                                          mac=LIB["_mac"])
+            out("  verdict now: accepted as", verdict)
+        except LIB["Refused"] as refused:
+            out("  verdict now: refused,", refused.code)
+    for event in Event.objects.filter(action="custom_app_keys", user__pk=user.pk).order_by("-created")[:10]:
+        context = {k: v for k, v in (event.context or {}).items() if k not in ("http_request", "geo", "asn")}
+        out("decision", event.created.isoformat(), context.get("gate"), context.get("result"),
+            {k: context.get(k) for k in ("code", "format", "security_level", "boot_state", "signing_digests",
+                                         "chain", "anchor_sha256", "revocation", "kinds") if k in context})
+
+
 check_instance()
-if MODE == "check":
+if MODE == "inspect":
+    inspect()
+elif MODE == "check":
     report()
 elif MODE == "dump":
     dump()

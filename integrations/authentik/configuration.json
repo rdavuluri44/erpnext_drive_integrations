@@ -833,7 +833,7 @@
         "basic_auth_password_attribute": "",
         "basic_auth_user_attribute": "",
         "mode": "forward_single",
-        "intercept_header_auth": true,
+        "intercept_header_auth": false,
         "cookie_domain": "",
         "jwt_federation_sources": [],
         "jwt_federation_providers": [],
@@ -998,8 +998,7 @@
         "webauthn_hints": [],
         "webauthn_allowed_device_types": [
           "fbfc3007-154e-4ecc-8c0b-6e020557d7bd",
-          "dd4ec289-e01d-41c9-bb89-70fa845d4bf2",
-          "00000000-0000-0000-0000-000000000000"
+          "dd4ec289-e01d-41c9-bb89-70fa845d4bf2"
         ],
         "email_otp_throttling_factor": 1,
         "sms_otp_throttling_factor": 1,

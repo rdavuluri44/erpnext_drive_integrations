@@ -10,9 +10,9 @@ Only passkeys from accepted providers sign in: the key our phone app makes (ERP 
 the Apple exception group (owner, 2 December 2026, P82). Google Password Manager, Samsung Pass, Bitwarden, Chrome on
 Mac and security keys are refused; they are kept in the file's `refused` list for the record (P79 accepted the first
 four until then). The list exists in several places the sign-in service needs, so a change made by hand in one place
-leaves the others behind. Our app is not in the sign-in service's own provider list, so the passkey steps admit
-"Unknown devices" and the app-keys gates (`integrations/authentik/app-keys`) decide; **the list is never applied to
-an instance without those gates.**
+leaves the others behind. Our app is not in the sign-in service's own provider list: the copies name Apple
+Passwords only, and only the app-keys rule (`integrations/authentik/app-keys`) lets the app's keys in, together with
+its gates.
 
 ## Who
 

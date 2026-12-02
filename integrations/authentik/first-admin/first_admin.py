@@ -135,11 +135,11 @@ def run():
     if not base.startswith("https://"):
         raise SystemExit("FIRST_ADMIN_ERROR the base URL must be https")
     allowed = sorted({p["aaguid"].lower() for p in providers})
-    # P82: our app is not in authentik's device-type list; its keys enter as "Unknown devices", and the app-keys
-    # gates (integrations/authentik/app-keys) decide which of them, and which Apple keys, may stay.
+    # P82: our app is not in authentik's device-type list and its keys need the attestation check of the app-keys
+    # gates, so the administrator's first key comes from a listed provider (Apple Passwords) only; an app key is
+    # enrolled afterwards through the app's own flow.
     listed = sorted({p["aaguid"].lower() for p in providers if p.get("kind") != "app"})
-    if len(listed) != len(allowed):
-        listed.append("00000000-0000-0000-0000-000000000000")
+    allowed = listed
     types = list(WebAuthnDeviceType.objects.filter(aaguid__in=listed))
     if {str(t.aaguid).lower() for t in types} != set(listed):
         raise SystemExit("FIRST_ADMIN_ERROR passkey provider metadata is missing in this authentik")

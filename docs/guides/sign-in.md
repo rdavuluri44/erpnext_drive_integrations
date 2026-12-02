@@ -86,8 +86,11 @@ Desk and every application behind it (the business system, Drive, the DMS, mail,
 4. The sign-in service checks the attestation in full: Google's roots and revocation list, our package and signing
    key, secure hardware, a locked phone with a verified system, a biometric at every use, never backed up, made for
    this flow's challenge. It records the key on the person, signed, and removes their previous phone key.
-5. The app signs in with the new key. Every sign-in checks that the key is the recorded one and that its
-   certificate still meets today's settings. Exact steps for the app: `integrations/authentik/app-keys/CONTRACT.md`.
+5. The app signs in with the new key, by itself on every Android version (the only way on Android 9 to 13), or a
+   computer signs in through the phone. Every sign-in checks that the key is the recorded one, that its certificate
+   still meets today's settings and that Google has not revoked its chain since. App passwords and API tokens of
+   people do not exist under the rule, and no proxy takes a password from a request header. Exact steps for the app
+   and the ERP's sign-up: `integrations/authentik/app-keys/CONTRACT.md`.
 
 **Decided, not built (P82):** a computer signs in by scanning a QR code with the phone; the phone app and the Desk
 allow one phone and one computer session per person; sessions end after 30 minutes without activity.
