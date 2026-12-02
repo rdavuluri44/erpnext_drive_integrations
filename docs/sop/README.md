@@ -133,6 +133,7 @@ private companion.
 | H5 | VPN devices and branch routers | admin, owner | P29, P48 | designed | — | yes |
 | H6 | Clean up throwaway servers and temporary login files after tests | operator | after a test | in use | [cleaning up after a test](cleanup-after-tests.md) | yes |
 | H7 | Calls in chat: switch to the tailnet when quality matters; tailnet access for a device (P140) | employee, admin | a call that matters; joiner, new device, leaver | designed | [calls in chat](chat-calls.md) | yes |
+| H12 | Recording a site's boundary by walking its edge; inviting someone to do it (P177) | admin, site engineer, project manager | new site, changed site, wrong boundary | designed | [site boundary](site-boundary.md) | yes |
 
 ### I. Records and publication
 

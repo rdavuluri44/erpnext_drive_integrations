@@ -1,0 +1,47 @@
+{
+  "doctype": "DocType",
+  "name": "Field Site Boundary Point",
+  "module": "Custom HR",
+  "engine": "InnoDB",
+  "field_order": [
+    "latitude",
+    "longitude",
+    "accuracy_m",
+    "recorded_at",
+    "signature"
+  ],
+  "fields": [
+    {
+      "fieldname": "latitude",
+      "label": "Latitude",
+      "fieldtype": "Float",
+      "reqd": 1,
+      "precision": "8"
+    },
+    {
+      "fieldname": "longitude",
+      "label": "Longitude",
+      "fieldtype": "Float",
+      "reqd": 1,
+      "precision": "8"
+    },
+    {
+      "fieldname": "accuracy_m",
+      "label": "Accuracy (m)",
+      "fieldtype": "Float"
+    },
+    {
+      "fieldname": "recorded_at",
+      "label": "Recorded at",
+      "fieldtype": "Datetime"
+    },
+    {
+      "fieldname": "signature",
+      "label": "Key signature",
+      "fieldtype": "Small Text"
+    }
+  ],
+  "track_changes": 0,
+  "permissions": [],
+  "istable": 1
+}

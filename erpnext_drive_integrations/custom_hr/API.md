@@ -450,6 +450,26 @@ Takes `request_id`. For the signed-in person's own IDs only. Answers `request_id
 
 An ID that belongs to someone else and an ID that never arrived both answer an empty `found`.
 
+## Site boundary (P177)
+
+Method path `erpnext_drive_integrations.custom_hr.site_boundary_service.<call>`. A refusal answers HTTP 409 with
+`{"ok": false, "code": ..., "message": ...}`; the codes are in `docs/guides/site-boundary.md`.
+
+| Call | Who | Takes | Answers |
+|---|---|---|---|
+| `issue_token` (POST) | admin | `site`, `user` | `{ok, token, name, expires_at}`; the token is shown once, give it to the person in the app |
+| `cancel_token` (POST) | admin | `token` (its `name`) | `{ok}` |
+| `start` (POST) | admin, or the invited person | `site`, `token` (the invited person) | `{ok, session, settings: {point_accuracy_m, max_points, min_area_m2, max_area_m2}}` |
+| `add_points` (POST) | who started it | `session`, `points`: `[{latitude, longitude, accuracy_m, recorded_at, signature}]` in walking order | `{ok, count}`; one point too inaccurate refuses the batch (`point_inaccurate`) |
+| `close` (POST) | who started it | `session` | `{ok, site, points, area_m2}` or a refusal (the session is then closed as refused) |
+| `cancel` (POST) | who started it | `session` | `{ok}` |
+| `boundary` (GET) | admin, the site's people | `site` | `{ok, points: [[lat, lon], ...], current, history, margin_m}` |
+
+- The app may record points by tap at corners or automatically as the person walks; send them in the order walked,
+  in batches. The closing side is implied; sending the first point again at the end is fine.
+- `signature`: the app's key signature over the point (P82). It is stored now; checking it comes with P173.
+- An invitation is single use: `start` with it uses it up, whether the recording is then accepted or not.
+
 ## Not on this page
 
 Moving workers between supervisors (`move`) and the manager's setup calls (`setup_options`, `create_shifts`,

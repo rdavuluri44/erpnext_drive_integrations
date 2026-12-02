@@ -67,3 +67,4 @@ companion. A pull request that changes a workflow's behaviour updates its guide 
 | [Our changes upstream and our posts](operations-upstream-changes-and-posts.md) | The register, upstream posts, the open-source list |
 | [Branding and client identity](operations-branding-and-client-identity.md) | Our branding, replacing it, keeping client identity out |
 | [Work items and records](operations-work-list-and-records.md) | P items, the public work list, decisions, SOPs, guides |
+- [Site boundaries](site-boundary.md) (P177)

@@ -1,0 +1,94 @@
+{
+  "doctype": "DocType",
+  "name": "Field Site Boundary Session",
+  "module": "Custom HR",
+  "engine": "InnoDB",
+  "field_order": [
+    "site",
+    "recorded_by",
+    "token",
+    "status",
+    "started_at",
+    "closed_at",
+    "refusal_code",
+    "area_m2",
+    "previous_boundary",
+    "points"
+  ],
+  "fields": [
+    {
+      "fieldname": "site",
+      "label": "Site",
+      "fieldtype": "Link",
+      "options": "Field Site",
+      "reqd": 1
+    },
+    {
+      "fieldname": "recorded_by",
+      "label": "Recorded by",
+      "fieldtype": "Link",
+      "options": "User",
+      "reqd": 1
+    },
+    {
+      "fieldname": "token",
+      "label": "Invitation",
+      "fieldtype": "Link",
+      "options": "Field Site Boundary Token"
+    },
+    {
+      "fieldname": "status",
+      "label": "Status",
+      "fieldtype": "Select",
+      "options": "Open\nAccepted\nRefused\nCancelled",
+      "reqd": 1
+    },
+    {
+      "fieldname": "started_at",
+      "label": "Started",
+      "fieldtype": "Datetime"
+    },
+    {
+      "fieldname": "closed_at",
+      "label": "Closed",
+      "fieldtype": "Datetime"
+    },
+    {
+      "fieldname": "refusal_code",
+      "label": "Refusal",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "area_m2",
+      "label": "Area (m²)",
+      "fieldtype": "Float"
+    },
+    {
+      "fieldname": "previous_boundary",
+      "label": "Previous boundary",
+      "fieldtype": "Long Text"
+    },
+    {
+      "fieldname": "points",
+      "label": "Walked points",
+      "fieldtype": "Table",
+      "options": "Field Site Boundary Point"
+    }
+  ],
+  "track_changes": 1,
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 0,
+      "create": 0,
+      "report": 1,
+      "export": 1
+    },
+    {
+      "role": "Field Attendance Approver",
+      "read": 1
+    }
+  ],
+  "autoname": "hash"
+}
