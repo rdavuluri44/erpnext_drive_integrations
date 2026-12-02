@@ -95,7 +95,7 @@ MESSAGES = {
     "session": "APP_KEY_SESSION_REFUSED: This second device could not be signed in. Sign in again with your phone.",
 }
 DENY_GATES = ("signin", "setup", "invitation", "enrolled", "suspended", "session")
-POLICY_GATES = DENY_GATES + ("command",)
+POLICY_GATES = DENY_GATES + ("authorize", "command")
 
 
 def out(*parts):
@@ -161,7 +161,7 @@ def flows_plan():
         logins = [b for b in stages if b.stage_id in login_pks]
         if flow.designation == "authorization":
             # Never exempt: every app's sign-in through the service passes the suspension and session gates.
-            plan[flow.slug] = ("authorize", "every app's sign-in: the suspension and session gates first")
+            plan[flow.slug] = ("authorize", "every app's sign-in: the authorize policy on the flow itself")
         elif flow.slug in (FLOW, TABLET_FLOW):
             plan[flow.slug] = ("enrollment", "the app's own enrollment flow (" + ("tablet" if flow.slug == TABLET_FLOW
                                                                                    else "phone") + ")")
@@ -190,28 +190,32 @@ def gated_stage_pks(plan):
     return out_pks
 
 
-def first_order(flow):
-    """A free order before every other step of an authorization flow, for its suspension gate, with the next order
-    free too, for the session gate."""
-    others = FlowStageBinding.objects.filter(target=flow).exclude(stage__name__startswith=f"{NS}-deny-")
-    first = others.order_by("order").first()
-    top = first.order if first is not None else 2
-    for order in range(top - 2, top - 12, -1):
-        if not FlowStageBinding.objects.filter(target=flow, order__in=(order, order + 1)).exists():
-            return order
-    fail(f"no free order before the first step of {flow.slug}")
-
-
-def existing_first_gate(flow):
-    deny = DenyStage.objects.filter(name=f"{NS}-deny-suspended").first()
-    first = FlowStageBinding.objects.filter(target=flow).order_by("order").first()
-    return first if deny is not None and first is not None and first.stage_id == deny.pk else None
-
-
 def authorize_gates_ok(flow):
-    """The suspension gate first and the session gate right after it, in an authorization flow."""
-    first = existing_first_gate(flow)
-    return first is not None and existing_gate(first, "session") is not None
+    """The authorize policy bound to the authorization flow itself, and no gate step in it (a step there would make
+    authentik show the flow instead of redirecting back to the app at once)."""
+    bound = PolicyBinding.objects.filter(target=flow, policy__name=f"{NS}-authorize", enabled=True, negate=False)
+    steps = FlowStageBinding.objects.filter(target=flow, stage__name__startswith=f"{NS}-deny-")
+    return bound.exists() and not steps.exists() and (flow.policy_engine_mode == "all" or PolicyBinding.objects.filter(
+        target=flow).count() == 1)
+
+
+def bind_authorize(flow):
+    """The authorize policy on an authorization flow itself (checked when an app's sign-in is planned; an error
+    refuses), and our gate steps taken out of it."""
+    others = PolicyBinding.objects.filter(target=flow).exclude(policy__name=f"{NS}-authorize")
+    if others.exists() and flow.policy_engine_mode != "all":
+        fail(f"{flow.slug} has other policies in mode {flow.policy_engine_mode!r}: ours must hold on its own (mode all)")
+    policy, _ = ExpressionPolicy.objects.update_or_create(name=f"{NS}-authorize", defaults={
+        "expression": render("authorize"), "execution_logging": False})
+    FlowStageBinding.objects.filter(target=flow, stage__name__startswith=f"{NS}-deny-").delete()
+    order = (others.order_by("-order").first().order + 1) if others.exists() else 0
+    binding = PolicyBinding.objects.filter(target=flow, policy=policy).first()
+    if binding is None:
+        PolicyBinding.objects.create(target=flow, policy=policy, order=order, enabled=True, negate=False,
+                                     failure_result=False, timeout=30)
+    else:
+        PolicyBinding.objects.filter(pk=binding.pk).update(enabled=True, negate=False, failure_result=False,
+                                                            timeout=30)
 
 
 def gate_order(binding):
@@ -249,7 +253,7 @@ def report():
                     after = existing_gate(gate, "suspended") if gate else None
                     out("flow", slug, "suspended after", f"{NS}-deny-{kind}", "| gated" if after else "| NOT GATED")
         elif state == "authorize":
-            out("flow", slug, "authorize | suspension and session gates", "first" if authorize_gates_ok(
+            out("flow", slug, "authorize | the authorize policy on the flow", "present" if authorize_gates_ok(
                 Flow.objects.get(slug=slug)) else "MISSING")
         elif state != "none":
             out("flow", slug, state, "|", detail)
@@ -578,11 +582,7 @@ def apply():
             close_static_credentials(before)
             for slug, (state, detail) in plan.items():
                 if state == "authorize":
-                    flow = Flow.objects.get(slug=slug)
-                    gate = existing_first_gate(flow)
-                    gate = bind_gate(flow, gate.order if gate else first_order(flow), "suspended")
-                    after = existing_gate(gate, "session")
-                    bind_gate(flow, after.order if after else gate_order(gate), "session")
+                    bind_authorize(Flow.objects.get(slug=slug))
                     continue
                 if state != "gate":
                     continue

@@ -447,6 +447,21 @@ class Rendering(unittest.TestCase):
             # No authentik here: a gate errors and refuses; the claim gives nothing (the ERP refuses).
             self.assertEqual(namespace["result"], {} if gate == "claim" else False, gate)
 
+    def test_every_policy_stays_small_enough_for_authentiks_pipe(self):
+        # authentik sends a policy's result, with the whole policy text, through a pipe before reading it: over the
+        # pipe's 64 KiB buffer the request hangs for ever (AUTHENTIK-18; found on test, 2 December 2026).
+        source = (MODULE / "app_keys.py").read_text()
+        for gate in ak.GATE_NAMES:
+            text = ak.render_policy(source, {"signing_digests": [tv.DEBUG_DIGEST]}, gate)
+            self.assertLess(len(text.encode()), ak.RENDER_LIMIT, gate)
+            self.assertNotIn('"""', text, gate)
+            self.assertIn(ak.GATE_FUNCTIONS[gate], text, gate)
+        self.assertLessEqual(ak.RENDER_LIMIT, 48 * 1024)
+        padded = source.replace("def signin_gate(policy_request):",
+                                "def signin_gate(policy_request):\n    _ = " + repr("x" * 60000), 1)
+        with self.assertRaises(ValueError):
+            ak.render_policy(padded, {"signing_digests": [tv.DEBUG_DIGEST]}, "signin")
+
     def test_render_refuses_bad_settings_and_unknown_gates(self):
         source = (MODULE / "app_keys.py").read_text()
         with self.assertRaises(ValueError):

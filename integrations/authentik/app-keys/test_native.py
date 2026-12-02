@@ -57,7 +57,7 @@ RAW = {"signing_digests": [TV["DEBUG_DIGEST"]], "attestation_roots": [chain.root
 OFF = dict(RAW, counter_route="off")
 SIGNIN_OFF = ExpressionPolicy(name=f"{PREFIX}-signin-off", expression=LIB["render_policy"](SOURCE, OFF, "signin"))
 POLICIES = {gate: ExpressionPolicy(name=f"{PREFIX}-{gate}", expression=LIB["render_policy"](SOURCE, RAW, gate))
-            for gate in ("signin", "setup", "invitation", "enrolled", "suspended", "session", "command")}
+            for gate in ("signin", "setup", "invitation", "enrolled", "suspended", "session", "authorize", "command")}
 CLAIM = ScopeMapping(name=f"{PREFIX}-claim", scope_name="openid", expression=LIB["render_policy"](SOURCE, RAW, "claim"))
 HTTP = RequestFactory().get("/", secure=True, HTTP_HOST=TV["RP_ID"])
 FLOWS = {}
@@ -125,6 +125,16 @@ def make_session(user, device_class, limited=True, pks=()):
     return AuthenticatedSession.objects.create(session=Session.objects.get(session_key=store.session_key), user=user)
 
 
+def authorize(user, http, flow=True):
+    """The authorize policy as the planner of an authorization flow runs it (the flow as the request's object)."""
+    request = PolicyRequest(user)
+    request.set_http_request(http)
+    if flow:
+        request.obj = Flow.objects.filter(designation="authorization").first()
+    result = POLICIES["authorize"].passes(request)
+    return result.passing, list(result.messages)
+
+
 def command(target, caller, **context):
     request = PolicyRequest(target)
     http = RequestFactory().post("/api/v3/policies/all/x/test/", secure=True, HTTP_HOST=TV["RP_ID"])
@@ -133,6 +143,27 @@ def command(target, caller, **context):
     request.context = dict(context)
     result = POLICIES["command"].passes(request)
     return result.passing, list(result.messages)
+
+
+def through_the_pipe(policy):
+    """Run a policy the way a flow does (PolicyProcess.run in this process, its result sent through a pipe before it
+    is read): True if it finishes; a result over the pipe's buffer would block for ever (AUTHENTIK-18)."""
+    import threading
+    from multiprocessing import Pipe
+    from authentik.policies.models import PolicyBinding
+    from authentik.policies.process import PolicyProcess
+    ours, theirs = Pipe(False)
+    request = PolicyRequest(User.objects.filter(is_active=True).first())
+    request.set_http_request(HTTP)
+    worker = threading.Thread(target=PolicyProcess(PolicyBinding(policy=policy, timeout=30), request, theirs).run,
+                              daemon=True)
+    worker.start()
+    worker.join(15)
+    return not worker.is_alive() and ours.poll(1) and ours.recv() is not None
+
+
+for name, policy in POLICIES.items():
+    check(f"pipe: the {name} policy's result passes authentik's pipe (no hang)", through_the_pipe(policy))
 
 
 try:
@@ -365,9 +396,11 @@ try:
         store2.save()
         http2 = RequestFactory().get("/", secure=True, HTTP_HOST=TV["RP_ID"])
         http2.session, http2.user = store2, person
-        ok, _ = run("session", person, {"pending_user": person}, http=http2)
+        ok, _ = authorize(person, http2, flow=False)
+        check("authorize: a policy test without the flow as its object is refused", not ok, "not-a-flow")
+        ok, _ = authorize(person, http2)
         store2 = SessionStore(session_key=unlimited.session_id)
-        check("session: at an app's sign-in an unlimited second device is limited (4 hours, marked)",
+        check("authorize: at an app's sign-in an unlimited second device is limited (4 hours, marked)",
               ok and store2.get(LIB["SECOND_DEVICE_MARK"]) is True
               and store2.get_expiry_date() <= now() + timedelta(hours=LIB["SECOND_DEVICE_HOURS"], minutes=1)
               and not AuthenticatedSession.objects.filter(pk=current.pk).exists())
@@ -415,6 +448,15 @@ try:
               ok and LIB["is_suspended"](person.attributes) and not AuthenticatedSession.objects.filter(user=person).exists())
         ok, _ = run("suspended", person, {"pending_user": person})
         check("suspended: a suspended person's sign-in is refused", not ok, "suspended")
+        phone_store = SessionStore(last_ip="192.0.2.3", last_user_agent="native-test")
+        phone_store.save()
+        AuthenticatedSession.objects.create(session=Session.objects.get(session_key=phone_store.session_key),
+                                            user=person)
+        http3 = RequestFactory().get("/", secure=True, HTTP_HOST=TV["RP_ID"])
+        http3.session, http3.user = phone_store, person
+        ok, messages = authorize(person, http3)
+        check("authorize: every app's sign-in is refused for a suspended person, with APP_KEY_SUSPENDED",
+              not ok and messages and messages[0].startswith("APP_KEY_SUSPENDED"), "suspended")
         check("suspended: the key itself still passes the key rule (the suspension gate refuses)",
               signin_class(person, phone2, 7)[0])
         ok, _ = invite("phone", fixed_data=dict(pdata, erp_signup_request="REKEY-2", rekey=True))

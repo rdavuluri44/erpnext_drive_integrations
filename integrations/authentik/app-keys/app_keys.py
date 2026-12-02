@@ -185,23 +185,65 @@ def settings_from(raw):
     return out
 
 
-GATE_NAMES = ("signin", "setup", "invitation", "enrolled", "suspended", "session", "command", "claim")
+GATE_NAMES = ("signin", "setup", "invitation", "enrolled", "suspended", "session", "authorize", "command", "claim")
+GATE_FUNCTIONS = {"signin": "signin_gate", "setup": "setup_gate", "invitation": "invitation_gate",
+                  "enrolled": "enrolled_gate", "suspended": "suspended_gate", "session": "session_gate",
+                  "authorize": "authorize_gate", "command": "command_gate", "claim": "claim_mapping"}
+# authentik 2026.8.7 runs a stage policy in the same process and sends its result through a pipe before it reads it
+# (PolicyProcess.run, then recv); the result carries the binding with the whole policy text, so a result larger than
+# the pipe's buffer (64 KiB on Linux) blocks that request for ever (register AUTHENTIK-18). Each policy therefore
+# holds only what its gate uses, without docstrings and comments, and must stay under this size.
+RENDER_LIMIT = 48 * 1024
+
+
+def _gate_text(body, entry):
+    """`body` with only the functions `entry` reaches, no docstrings and no comments (the call is added after)."""
+    import ast
+    tree = ast.parse(body)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.ClassDef)):
+            first = node.body[0] if node.body else None
+            if (isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant)
+                    and isinstance(first.value.value, str)):
+                node.body = node.body[1:] or [ast.Pass()]
+    defs = {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
+    uses = {name: {x.id for x in ast.walk(node) if isinstance(x, ast.Name)} for name, node in defs.items()}
+    keep, todo = set(), [entry]
+    while todo:
+        name = todo.pop()
+        if name in defs and name not in keep:
+            keep.add(name)
+            todo.extend(uses[name])
+    tree.body = [n for n in tree.body
+                 if not (isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name not in keep)
+                 and not (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "GATES"
+                                                            for t in n.targets))]
+    return ast.unparse(tree)
 
 
 def render_policy(source, raw_settings, gate):
     """The text of one authentik expression policy (or, for "claim", the scope mapping of the device claim): this file
-    with the deployment's settings, then the gate call. An error inside a gate returns False, so its deny step stays
-    and the flow stops (fail closed); an error in the claim gives no claim, which the ERP refuses."""
+    with the deployment's settings, cut to what the gate uses, then the gate call. An error inside a gate returns
+    False, so its deny step stays and the flow stops (fail closed); an error in the claim gives no claim, which the ERP
+    refuses."""
     marker = "SETTINGS = {}  # app-keys: " + "settings are rendered here"
     if source.count(marker) != 1 or gate not in GATE_NAMES:
         raise ValueError("app_keys.py has no settings marker, or the gate is unknown")
     settings_from(raw_settings)
-    body = source.replace(marker, "SETTINGS = json.loads(" + repr(json.dumps(raw_settings, sort_keys=True)) + ")")
+    settings_line = "SETTINGS = json.loads(" + repr(json.dumps(raw_settings, sort_keys=True)) + ")"
+    body = _gate_text(source.replace(marker, settings_line), GATE_FUNCTIONS[gate])
     fallback = "ak_logger.warning('app-keys gate failed', gate=" + repr(gate) + ", error=type(exc).__name__)"
     if gate == "claim":
-        return body + "\ntry:\n    return claim_mapping(token)\nexcept Exception as exc:\n    " + fallback + "\n    return {}\n"
-    call = "GATES['command'](request, ak_message)" if gate == "command" else "GATES[" + repr(gate) + "](request)"
-    return body + "\ntry:\n    return bool(" + call + ")\nexcept Exception as exc:\n    " + fallback + "\n    return False\n"
+        text = body + "\ntry:\n    return claim_mapping(token)\nexcept Exception as exc:\n    " + fallback + "\n    return {}\n"
+    else:
+        call = (GATE_FUNCTIONS[gate] + "(request, ak_message)" if gate in ("command", "authorize")
+                else GATE_FUNCTIONS[gate] + "(request)")
+        text = body + "\ntry:\n    return bool(" + call + ")\nexcept Exception as exc:\n    " + fallback + "\n    return False\n"
+    size = len(text.encode("utf-8"))
+    if size > RENDER_LIMIT:
+        raise ValueError(f"the {gate} policy is {size} bytes, over {RENDER_LIMIT}: authentik would hang on it "
+                         "(AUTHENTIK-18)")
+    return text
 
 
 def b64url_decode(text):
@@ -1115,59 +1157,89 @@ def suspended_gate(policy_request):
     return True
 
 
-def session_gate(policy_request):
-    """Right after the sign-in step, and again at every app's sign-in (the authorization flows), in the signed-in
-    session: a suspended person is signed out; a second device's sign-in (tablet or QR) that has not been limited yet
-    gets an absolute end SECOND_DEVICE_HOURS after the sign-in and ends the person's other second-device sign-ins (one
-    at a time), then is marked limited. A phone or Apple sign-in is left as it is, and the phone's sign-in is never
-    ended by a second device. Checking again at the authorization flows closes the gap of a browser that never makes
-    the request after the sign-in step. When the limit cannot be set, the session is ended (fail closed)."""
-    from django.contrib.auth import logout
+def _limit_session(http, user, method_args):
+    """The signed-in session of `http`: refuse a suspended person; give a second device's sign-in (tablet or QR) that
+    has not been limited yet an absolute end SECOND_DEVICE_HOURS after the sign-in, end the person's other
+    second-device sign-ins (one at a time), and mark it limited. A phone or Apple sign-in is left as it is; the phone's
+    sign-in is never ended by a second device. Returns (device class, sessions ended) or raises Refused."""
     from django.utils.timezone import now
     from authentik.events.signals import SESSION_LOGIN_EVENT
+    session = getattr(http, "session", None)
+    signed_in = getattr(http, "user", None)
+    key = getattr(session, "session_key", None)
+    if not key or user is None or not getattr(signed_in, "is_authenticated", False) or signed_in.pk != user.pk:
+        raise Refused("no-session")
+    person = _person(user.pk, active_only=False)
+    if person is None or is_suspended(person.attributes):
+        raise Refused("suspended")
+    login = session.get(SESSION_LOGIN_EVENT)
+    device = class_of_login({"auth_method_args": method_args}) or class_of_login(getattr(login, "context", None))
+    if device not in SECOND_DEVICES or session.get(SECOND_DEVICE_MARK):
+        return device, 0
+    made = getattr(login, "created", None) or now()
+    session.set_expiry(capped_expiry(session.get_expiry_date(), min(made, now())))
+    session[SECOND_DEVICE_MARK] = True
+    session.save()
+    if session.get_expiry_date() <= now():
+        raise Refused("past-4-hours")
+    return device, _end_sessions(person, SECOND_DEVICES, keep=key)
+
+
+def session_gate(policy_request):
+    """Right after the sign-in step, in the new session: _limit_session. When it refuses, the new session is ended
+    (fail closed)."""
+    from django.contrib.auth import logout
     ctx = _plan_context(policy_request)
     http = policy_request.http_request
     if not _in_flow(policy_request):
         _event(policy_request, "session", "refused", code="not-in-flow")
         return False
-    session = getattr(http, "session", None)
-    signed_in = getattr(http, "user", None)
-    user = ctx.get("pending_user") or signed_in
-    device = None
+    user = ctx.get("pending_user") or getattr(http, "user", None)
     try:
-        key = getattr(session, "session_key", None)
-        if not key or user is None or not getattr(signed_in, "is_authenticated", False) or signed_in.pk != user.pk:
-            raise Refused("no-session")
-        person = _person(user.pk, active_only=False)
-        if person is None or is_suspended(person.attributes):
-            raise Refused("suspended")
-        device = class_of_login({"auth_method_args": ctx.get("auth_method_args")}) or class_of_login(
-            getattr(session.get(SESSION_LOGIN_EVENT), "context", None))
-        if device not in SECOND_DEVICES or session.get(SECOND_DEVICE_MARK):
-            return True
-        login = session.get(SESSION_LOGIN_EVENT)
-        made = getattr(login, "created", None) or now()
-        current = session.get_expiry_date()
-        session.set_expiry(capped_expiry(current, made if made <= now() else now()))
-        session[SECOND_DEVICE_MARK] = True
-        session.save()
-        if session.get_expiry_date() <= now():
-            raise Refused("past-4-hours")
-        ended = _end_sessions(person, SECOND_DEVICES, keep=key)
+        device, ended = _limit_session(http, user, ctx.get("auth_method_args"))
     except Exception as exc:
         code = exc.code if isinstance(exc, Refused) else "error"
-        if code == "no-session" and not getattr(signed_in, "is_authenticated", False):
-            _event(policy_request, "session", "refused", person=user, code=code)
-            return False
-        try:
-            logout(http)
-        except Exception:
-            pass
-        _event(policy_request, "session", "refused", person=user, code=code, device_class=device)
+        if getattr(getattr(http, "user", None), "is_authenticated", False):
+            try:
+                logout(http)
+            except Exception:
+                pass
+        _event(policy_request, "session", "refused", person=user, code=code)
         return False
-    _event(policy_request, "session", "accepted", person=user, device_class=device, ended_previous=ended,
-           hours=SECOND_DEVICE_HOURS)
+    if device in SECOND_DEVICES:
+        _event(policy_request, "session", "accepted", person=user, device_class=device, ended_previous=ended,
+               hours=SECOND_DEVICE_HOURS)
     return True
+
+
+def authorize_gate(policy_request, message):
+    """Bound to every authorization flow itself (a flow policy, checked when an app's sign-in is planned, so the
+    silent redirect back to the app stays): a suspended person is refused, and a second device whose sign-in was never
+    limited (a browser that skipped the request after the sign-in step) is limited here. A policy test through the
+    API has no flow as its object and is refused."""
+    from django.contrib.auth import logout
+    from authentik.flows.models import Flow
+    http = policy_request.http_request
+    user = policy_request.user
+    try:
+        if not isinstance(policy_request.obj, Flow) or policy_request.obj.designation != "authorization":
+            raise Refused("not-a-flow")
+        device, ended = _limit_session(http, user, None)
+    except Exception as exc:
+        code = exc.code if isinstance(exc, Refused) else "error"
+        message("APP_KEY_SUSPENDED: Your key is suspended. Ask your HR or your administrator." if code == "suspended"
+                else "APP_KEY_SESSION_REFUSED: Sign in again with your phone.")
+        if code not in ("not-a-flow", "no-session"):
+            try:
+                logout(http)
+            except Exception:
+                pass
+        _event(policy_request, "authorize", "refused", person=user if getattr(user, "pk", None) else None, code=code)
+        return False
+    if ended:
+        _event(policy_request, "authorize", "accepted", person=user, device_class=device, ended_previous=ended)
+    return True
+
 
 
 def _caller_ok(caller, settings):
@@ -1448,4 +1520,4 @@ def enrolled_gate(policy_request):
 
 
 GATES = {"signin": signin_gate, "setup": setup_gate, "invitation": invitation_gate, "enrolled": enrolled_gate,
-         "suspended": suspended_gate, "session": session_gate, "command": command_gate}
+         "suspended": suspended_gate, "session": session_gate, "authorize": authorize_gate, "command": command_gate}
