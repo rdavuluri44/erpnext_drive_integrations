@@ -45,6 +45,7 @@ private companion.
 | A15 | Handling alerts about sign-ins from unusual places or networks; marking office and site networks as usual (P82) | admin | on each alert | designed | [admin alerts](admin-alerts-and-daily-checks.md) | yes |
 | A14 | Leaver offboarding across every app; the Frappe HR exit procedure triggers key removal and purges the app data (owner, 26 Nov) | HR, admin | person leaves | designed | [leavers](leaver-offboarding.md) (draft) | yes |
 | A17 | Office computers: issue and remove company certificates, keep the allow-list (P82) | admin | new, replaced or departing computer; monthly | designed | [office computer certificates](office-computer-certificates.md) | yes |
+| A18 | The phone's key: enrolment through the app's invitation, replacement, removal, and reading a refusal (P82) | admin, project manager, employee | new person or phone, loss, leaver, refusal | partly (test) | [the phone's key](phone-key.md) | yes |
 
 ### B. Mobile app and devices
 
@@ -53,7 +54,7 @@ private companion.
 | B1 | Build, sign and distribute the app (and signing-key custody) | maintainer, owner go | each release | designed; key custody a gap | — | yes |
 | B2 | Photo-store Drive account and its token renewal | operator | set-up, renewal failure | in use | [photo store account](photo-store-drive-account.md) | yes |
 | B3 | Drive spaces and their members; the Admin role in Drive; per-person storage quota (not decided) and camera viewers ([cameras](cameras.md)) | owner decides; admin | new space, joiner, request, quarterly | in use (spaces); quota not decided | [Drive spaces](drive-spaces-and-access.md) | yes |
-| B4 | Lost or stolen phone (remote wipe, key removal, sessions ended) | employee, admin | loss or theft | **gap** | — | no |
+| B4 | Lost or stolen phone (remote wipe, key removal, sessions ended) | employee, admin | loss or theft | **gap** (key removal and sessions: [the phone's key](phone-key.md), steps 6 and 7; remote wipe not designed) | — | no |
 | B5 | Camera access on the Desk (admins only for now) and the ERP's account on the recorder, its password and token (P87) | owner decides; admin, operator | access change, set-up, rotation | designed | [cameras](cameras.md) | yes |
 | B6 | The phone alert key (Firebase): placed per site, restricted to the app, rotated | owner, operator | set-up, exposure, yearly | in use | [phone alert key](phone-alert-key.md) | yes |
 

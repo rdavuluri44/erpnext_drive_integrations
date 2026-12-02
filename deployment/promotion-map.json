@@ -116,6 +116,13 @@
       "not_covered": "Test Authentik covers the tool; production has not run it. Check production's akadmin and that its sign-in flow admits the administrator's passkey before running it there."
     },
     {
+      "name": "App keys sign-in rule (operator tool, P82)",
+      "paths": ["integrations/authentik/app-keys/**"],
+      "stacks": [],
+      "live": ["run app-keys/configure_app_keys.sh check, then apply <backup dir> with the instance's private profile, on the sign-in service whose passkey steps it gates (test first; production only with the owner's go for P82's production step, together with the provider list in the invitation install scripts and the blueprint)"],
+      "not_covered": "The test sign-in service has no real ERP Mobile key yet: an accepted app key is proven by the unit and native tests (made-up chain) until the developer's phone enrols there. Production: run the check mode first (its own flows, exempt list and release key, W2), then a passkey sign-in in a browser right after apply."
+    },
+    {
       "name": "Production proxy routes",
       "paths": ["deployment/config/proxy/**", "deployment/config/proxy-inputs.json", "deployment/production/**", "tools/prepare_auth_bridge.py", "tools/sso_proxy_trust.py", "tools/coolify_proxy_hosts.py", "tools/coolify_proxy_http3.py", "tools/coolify_proxy_image.py", "tools/coolify_proxy_tls_resolver.py", "deployment/coolify-proxy.json"],
       "stacks": ["proxy"],

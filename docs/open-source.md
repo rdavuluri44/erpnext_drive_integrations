@@ -19,7 +19,9 @@
 | [Frappe Bench](https://github.com/frappe/bench) | GPL-3.0 | deployment (build) | daily watch: `frappe-bench` |  |
 | [frappe_docker (official build recipe)](https://github.com/frappe/frappe_docker) | MIT | deployment | daily watch: `frappe_docker` |  |
 | [Frappe Suite app logos](https://github.com/frappe/suite) | AGPL-3.0 | erp-addon-shell | artwork copied once (LICENSES.md); no code runs |  |
-| [authentik](https://github.com/goauthentik/authentik) | MIT (core; enterprise features under their own licence) | authentik-identity, portal-sso | daily watch: `ghcr.io/goauthentik/server` |  |
+| [authentik](https://github.com/goauthentik/authentik) | MIT (core; enterprise features under their own licence) | authentik-app-keys, authentik-identity, portal-sso | daily watch: `ghcr.io/goauthentik/server` |  |
+| [cryptography (inside authentik)](https://github.com/pyca/cryptography) | Apache-2.0 OR BSD-3-Clause | authentik-app-keys | ships inside the authentik image and moves with it (tracked by authentik's watch); the app-keys gates use it to check certificate chains and signatures |  |
+| [py_webauthn (inside authentik; its bundled Google roots are read)](https://github.com/duo-labs/py_webauthn) | BSD-3-Clause | authentik-app-keys | ships inside the authentik image and moves with it (tracked by authentik's watch); the app-keys gates read its Google root certificates, nothing is copied |  |
 | [ownCloud Infinite Scale](https://github.com/owncloud/ocis) | Apache-2.0 | drive, drive-store | daily watch: `owncloud/ocis` |  |
 | [ownCloud Web](https://github.com/owncloud/web) | AGPL-3.0 | drive | shipped inside ownCloud Infinite Scale releases, which are watched | upstream repository archived on 23 November 2026; the web client lives on in ocis (services/web); to verify where development continues |
 | [ocis-konnectd](https://github.com/owncloud/ocis-konnectd) | Apache-2.0 | deployment (native clients) | daily watch: `ocis-konnectd` | upstream repository archived since 2020; we pin it for the native sign-in clients |

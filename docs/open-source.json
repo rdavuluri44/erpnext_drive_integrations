@@ -182,6 +182,7 @@
       "repo": "https://github.com/goauthentik/authentik",
       "licence": "MIT (core; enterprise features under their own licence)",
       "used_in": [
+        "authentik-app-keys",
         "authentik-identity",
         "portal-sso"
       ],
@@ -189,6 +190,26 @@
       "watch": [
         "ghcr.io/goauthentik/server"
       ]
+    },
+    {
+      "name": "cryptography (inside authentik)",
+      "repo": "https://github.com/pyca/cryptography",
+      "licence": "Apache-2.0 OR BSD-3-Clause",
+      "used_in": [
+        "authentik-app-keys"
+      ],
+      "status": "adopted",
+      "not_watched": "ships inside the authentik image and moves with it (tracked by authentik's watch); the app-keys gates use it to check certificate chains and signatures"
+    },
+    {
+      "name": "py_webauthn (inside authentik; its bundled Google roots are read)",
+      "repo": "https://github.com/duo-labs/py_webauthn",
+      "licence": "BSD-3-Clause",
+      "used_in": [
+        "authentik-app-keys"
+      ],
+      "status": "adopted",
+      "not_watched": "ships inside the authentik image and moves with it (tracked by authentik's watch); the app-keys gates read its Google root certificates, nothing is copied"
     },
     {
       "name": "ownCloud Infinite Scale",

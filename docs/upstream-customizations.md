@@ -1156,6 +1156,50 @@ every authentik upgrade.**
 - Production logs `property_mapping_exception` once or twice a day; not investigated.
 - **Upgrade:** **re-check.**
 
+### AUTHENTIK-16 App-keys gates and the app's enrollment flow (P82)
+
+- **What:** objects made in authentik by `integrations/authentik/app-keys/configure_app_keys.py` (made against
+  2026.8.7): four expression policies (`app-keys-signin`, `-setup`, `-invitation`, `-enrolled`), each bound negated
+  with failure result true to a deny stage placed right after every passkey setup and sign-in stage of every flow
+  except recovery and exempt flows; the flow `erp-mobile-enrollment` (invitation, invitation gate, a WebAuthn setup
+  stage, a prompt stage with the fields `app_key_attestation_object` and `app_key_client_data`, enrolled gate); every
+  WebAuthn setup and validate stage set to "authentik: Unknown devices" plus the two Apple types, user verification
+  required, `last_auth_threshold` 0; the groups for Apple users and for invitation issuers; and, per person, the
+  attribute `app_keys` (signed records of enrolled app keys).
+- **How:** objects and settings made by a script in `ak shell` (`configure_app_keys.sh check | apply | rollback`),
+  with a full dump and the before-state saved root-only before each apply. A rebuilt sign-in service gets them by
+  running it again; the private companion names the profile and where the files are kept.
+- **Upgrade:** **re-check**: `configure_app_keys.sh ... check` (every gate "gated", no ungated sign-in path),
+  `native-test` and `smoke.sh` on the test service. **Silent** if a new flow or stage type signs people in (the check
+  lists it as ungated) or if authentik starts honouring device-type restrictions differently.
+- **Tests:** `tests/test_app_keys.py`, `integrations/authentik/app-keys/test_native.py`, `smoke.sh`.
+- **Workaround to retire:** partly. If authentik lets us add our AAGUID to its device-type list and keeps the whole
+  attestation (format and chain), the prompt step and the "Unknown devices" restriction can go (authentik #16049 asks
+  for AAGUID management; not yet posted by us).
+
+### AUTHENTIK-17 authentik internals the app-keys gates read (P82)
+
+- **What:** the gates rely on, at 2026.8.7:
+  - `WebAuthnDevice` fields `aaguid`, `credential_id`, `public_key` (base64url COSE), `attestation_certificate_pem`
+    (the first `x5c` certificate only), `last_used` (empty until the first sign-in), `user`, `confirmed`; no format,
+    chain or backup flags are stored;
+  - the setup stage stores a key of any unknown AAGUID when "Unknown devices" is allowed, and its "packed" check
+    passes any chain (py_webauthn without roots);
+  - the validate stage checks device types only for keys that have one, and puts verified keys in
+    `auth_method_args` (`mfa_devices`, or `device` for a sign-in without a user first);
+  - the flow plan context keys `pending_user`, `prompt_data`, `invitation`, `invitation_in_effect` and
+    `goauthentik.io/stages/authenticator_webauthn/challenge` (still present after the setup stage);
+  - stage policies re-evaluated before the next stage with `flow_plan` in the request context, and a negated
+    binding's failure result not negated (an error keeps the deny step); the invitation stage leaves out expired
+    invitations through its model's manager, and the gate checks the expiry again;
+  - py_webauthn's `known_root_certs` names `google_hardware_attestation_root_*` (2 to 5 at 3.0.0), and
+    `salted_hmac` with authentik's secret key.
+- **Upgrade:** **re-check.** Read the WebAuthn setup and validate stage code, the device model and the invitation
+  stage on the new version, then run `native-test` and `smoke.sh`. **Silent** if a field changes meaning (for example
+  if the stored certificate became the root) or Google's roots are renamed: the gates would refuse everyone, which
+  is visible but not an error in the logs.
+- **Tests:** as AUTHENTIK-16.
+
 ## ownCloud oCIS and ownCloud Web (Drive)
 
 Made against: oCIS 8.2.3, ownCloud Web 12.5.0. Being moved to 9.0 (P126): checked from the source of

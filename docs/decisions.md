@@ -6,6 +6,52 @@ discussion that led to a decision is not repeated here.
 
 ## 2026-12-02
 
+### Only our app's keys sign in: the app-keys rule on the sign-in service (P82)
+
+- **Owner (2 December 2026):** Android keys are made only by our app ERP Mobile (`in.unformat.erp`), in the phone's
+  secure hardware, never synced; Google Password Manager, Samsung Pass, Bitwarden, Chrome on Mac, security keys and
+  codes (TOTP, static, mail, SMS) are refused; Apple Passwords only for the Apple exception group until the Apple app
+  exists; "no short cuts, let's take the full app to the trials". ERP Mobile's AAGUID is
+  `3afe8bda-553a-4a9d-bf07-f7a98be90bd6`.
+- **What:** a module of four authentik expression policies, each bound negated to a deny step (an error refuses),
+  and an invitation-only enrollment flow `erp-mobile-enrollment` (`integrations/authentik/app-keys`):
+  - after every passkey **sign-in** step: every passkey used must be (a) an app key enrolled through the app's flow,
+    with its signed record and a certificate that still meets the settings, or (b) Apple Passwords of a member of the
+    Apple group; a sign-in without a passkey is refused;
+  - after every other passkey **setup** step: a new key the rule does not accept is deleted at once;
+  - in the app's flow: the **invitation** must be ours, single use, at most 24 hours, from an administrator or the
+    issuers' group, with exactly `username`, `email` and `erp_signup_request`, for an existing active person in an
+    approved group; then the **enrolled** gate checks the key's Android attestation in full (format `android-key`,
+    chain to Google's hardware roots that authentik ships, Google's revocation list, our package, an allowed signing
+    digest, TEE or StrongBox, generated not imported, a locked bootloader and verified boot, a strong biometric at every
+    use, BE and BS off, UV on, this flow's challenge and host), writes a signed record on the person and removes their
+    previous phone key;
+  - every passkey step admits only "Unknown devices" and the two Apple types, with user verification required.
+  Recovery flows and the administrators' recovery link stay outside the rule (the backup door), and so do flows a
+  profile lists as exempt with a reason (on test: the federated staff sign-in, whose upstream applies its own rule).
+- **Why this way:** authentik 2026.8.7 cannot add our AAGUID to its read-only device-type list, keeps only the first
+  attestation certificate and not the format, and its own check of a "packed" attestation accepts any chain. So the
+  stored key cannot prove its origin: a self-made "packed" attestation can carry a copy of an Android certificate,
+  and our AAGUID alone proves nothing. The app sends the same attestation once more to a prompt step, the gate checks
+  all of it against the key authentik just stored, and sign-ins rely on the record that check wrote (signed with a key
+  derived from authentik's secret key). No change to authentik's code. The signing digests are a setting per tier:
+  the developer's debug key on test, the owner's release key on production (W2).
+- **Provider list:** `passkey-providers.json` now lists the accepted providers with their kind (ERP Mobile `app`,
+  the two Apple Passwords `apple-group`) and keeps Google, Bitwarden, Chrome on Mac and Samsung Pass under `refused`;
+  the copies follow (`tools/sync_passkey_providers.py`), and the passkey steps admit "Unknown devices". That is safe
+  only with the gates, so the list is never applied without them.
+- **On test (2 December 2026):** applied to the test sign-in service with a full dump and a before-state kept
+  root-only; rollback rehearsed and re-applied; the gates tested inside authentik (27 checks, rolled back) and end to
+  end through the flow API (an invitation through the API by an issuing account, a self-made key refused and deleted,
+  sign-ins with an unenrolled app-AAGUID key and with a Google key refused); every test client's sign-in page loads.
+- **Not yet:** production (prepared in the private records, not run: it needs the owner's go, the release key and
+  the moving of existing users, whose invitation mails still name the old providers); a real ERP Mobile key, which
+  the developer's build makes next.
+
+*Where:* `docs/sop/phone-key.md`, `docs/sop/passkey-providers-change.md`, `docs/sop/onboarding-identity-and-biometrics.md`,
+`docs/guides/sign-in.md`; `integrations/authentik/app-keys/` (README, CONTRACT.md), `tests/test_app_keys.py`;
+register AUTHENTIK-16 and AUTHENTIK-17. AI-assisted by Claude Code.
+
 ### Thin clients run Debian 13, cut down and built by us, with one full-screen Chromium (P166)
 
 - **Owner (2 December 2026):** "debian as recommended".

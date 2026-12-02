@@ -1,0 +1,392 @@
+"""P82: the app-keys rule. Only keys our phone app made (Android key attestation to Google's roots, our package and
+signing key, secure hardware, a strong biometric at every use, never backed up) or Apple Passwords for the Apple
+group sign in; everything else is refused.
+
+The attestations are made up at run time with a fake root (testvectors.py); the real profiles never name it.
+"""
+import copy
+import hashlib
+import importlib.util
+import json
+import sys
+import textwrap
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MODULE = ROOT / "integrations/authentik/app-keys"
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location("app_keys_" + name, MODULE / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+ak = load("app_keys")
+tv = load("testvectors")
+
+APPLE = "fbfc3007-154e-4ecc-8c0b-6e020557d7bd"
+REFUSED = {
+    "ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4": "Google Password Manager",
+    "d548826e-79b4-db40-a3d8-11116f7e8349": "Bitwarden",
+    "adce0002-35bc-c60a-648b-0b25f1f05503": "Chrome on Mac",
+    "53414d53-554e-4700-0000-000000000000": "Samsung Pass",
+    "cb69481e-8ff7-4039-93ec-0a2729a154a8": "a YubiKey 5",
+}
+CHALLENGE = b"\x07" * 32
+NOW = datetime.now(timezone.utc)
+
+
+def settings(**changes):
+    raw = {"signing_digests": [tv.DEBUG_DIGEST], "revocation": "off"}
+    raw.update(changes)
+    return ak.settings_from(raw)
+
+
+class Attestation(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.chain = tv.Chain()
+
+    def check(self, obj, client_data, *, challenge=CHALLENGE, cfg=None, revoked=(), roots=None, now=None):
+        return ak.check_attestation(obj, client_data, settings=cfg or settings(), challenge=challenge,
+                                    origin=tv.ORIGIN, rp_id=tv.RP_ID,
+                                    roots=roots if roots is not None else [self.chain.root_pem],
+                                    revoked=set(revoked), now=now or NOW)
+
+    def refused(self, code, **attest):
+        check = attest.pop("check", {})
+        obj, client_data, _ = self.chain.attest(attest.pop("challenge", CHALLENGE), **attest)
+        with self.assertRaises(ak.Refused) as caught:
+            self.check(obj, client_data, **check)
+        self.assertEqual(caught.exception.code, code)
+
+    def test_a_genuine_app_key_passes(self):
+        obj, client_data, facts = self.chain.attest(CHALLENGE)
+        result = self.check(obj, client_data)
+        self.assertEqual(result["credential_id"], ak.b64url_encode(facts["credential_id"]))
+        self.assertEqual(result["cose_sha256"], hashlib.sha256(facts["public_key_cose"]).hexdigest())
+        self.assertEqual(result["security_level"], "TrustedEnvironment")
+        self.assertEqual(result["boot_state"], "Verified")
+        self.assertFalse(result["backup_eligible"])
+        self.assertEqual(result["signing_digests"], [tv.DEBUG_DIGEST])
+
+    def test_strongbox_and_the_app_id_in_hardware_pass(self):
+        obj, client_data, _ = self.chain.attest(CHALLENGE, kd={"security_level": 2, "app_id_in_hardware": True})
+        self.assertEqual(self.check(obj, client_data)["security_level"], "StrongBox")
+
+    def test_other_formats_are_refused(self):
+        for fmt in ("packed", "none", "fido-u2f", "tpm", "apple", "android-safetynet"):
+            self.refused("format", fmt=fmt)
+
+    def test_a_self_made_chain_is_refused(self):
+        other = tv.Chain()  # a "Google root" nobody trusts
+        obj, client_data, _ = other.attest(CHALLENGE)
+        with self.assertRaises(ak.Refused) as caught:
+            self.check(obj, client_data)
+        self.assertEqual(caught.exception.code, "untrusted-root")
+
+    def test_a_leaf_alone_or_a_broken_chain_is_refused(self):
+        stranger = tv.Chain().intermediate
+        for chain in (lambda leaf: [leaf], lambda leaf: [leaf, self.chain.root],
+                      lambda leaf: [leaf, stranger, self.chain.root], lambda leaf: [self.chain.intermediate, leaf]):
+            self.refused("chain", chain=chain)
+
+    def test_an_issuer_that_is_not_a_ca_is_refused(self):
+        key = tv.ec.generate_private_key(tv.ec.SECP256R1())
+        not_ca = tv.make_leaf(key, self.chain.root, self.chain.root_key, tv.key_description(b"x" * 32))
+        self.refused("chain", chain=lambda leaf: [leaf, not_ca, self.chain.root])
+
+    def test_the_root_may_be_left_out_when_the_top_is_signed_by_it(self):
+        obj, client_data, _ = self.chain.attest(CHALLENGE, chain=lambda leaf: [leaf, self.chain.intermediate])
+        self.check(obj, client_data)
+
+    def test_an_expired_intermediate_is_refused(self):
+        self.refused("chain-expired", check={"now": NOW + timedelta(days=4000)})
+
+    def test_a_revoked_certificate_is_refused(self):
+        obj, client_data, _ = self.chain.attest(CHALLENGE)
+        serial = format(self.chain.intermediate.serial_number, "x")
+        with self.assertRaises(ak.Refused) as caught:
+            self.check(obj, client_data, revoked={serial})
+        self.assertEqual(caught.exception.code, "revoked")
+
+    def test_no_trusted_roots_refuses(self):
+        obj, client_data, _ = self.chain.attest(CHALLENGE)
+        with self.assertRaises(ak.Refused) as caught:
+            self.check(obj, client_data, roots=[])
+        self.assertEqual(caught.exception.code, "no-roots")
+
+    def test_backup_flags_are_refused(self):
+        self.refused("backup-eligible", flags={"be": True})
+        self.refused("backup-eligible", flags={"be": True, "bs": True})
+        self.refused("backup-eligible", flags={"bs": True})
+
+    def test_user_verification_is_required(self):
+        self.refused("user-verification", flags={"uv": False})
+        self.refused("user-verification", flags={"up": False})
+
+    def test_only_the_apps_aaguid(self):
+        for aaguid in list(REFUSED) + [APPLE, "00000000-0000-0000-0000-000000000000"]:
+            self.refused("aaguid", aaguid=aaguid)
+
+    def test_package_and_signing_key(self):
+        self.refused("wrong-app", kd={"packages": ("com.example.copy",)})
+        self.refused("wrong-app", kd={"packages": (tv.PACKAGE, "com.example.shared")})
+        self.refused("wrong-signing-key", kd={"digests": ("ab" * 32,)})
+        self.refused("wrong-signing-key", kd={"digests": (tv.DEBUG_DIGEST, "ab" * 32)})
+        self.refused("wrong-signing-key", kd={"digests": ()})
+        # The release key passes only where the profile lists it (production), the debug key only on test.
+        release = "cd" * 32
+        obj, client_data, _ = self.chain.attest(CHALLENGE, kd={"digests": (release,)})
+        self.check(obj, client_data, cfg=settings(signing_digests=[release]))
+        with self.assertRaises(ak.Refused):
+            self.check(obj, client_data)
+
+    def test_secure_hardware_and_a_generated_key(self):
+        self.refused("not-secure-hardware", kd={"security_level": 0})
+        obj, client_data, _ = self.chain.attest(CHALLENGE, kd={"security_level": 1})
+        with self.assertRaises(ak.Refused) as caught:
+            self.check(obj, client_data, cfg=settings(min_security_level="StrongBox"))
+        self.assertEqual(caught.exception.code, "not-secure-hardware")
+        self.refused("key-imported", kd={"origin": 2})
+        self.refused("key-purpose", kd={"purposes": (2, 3)})
+        self.refused("attestation-extension", kd={"all_applications": True})
+
+    def test_boot_state_and_bootloader(self):
+        self.refused("bootloader-unlocked", kd={"locked": False})
+        self.refused("boot-state", kd={"boot_state": 2})
+        self.refused("boot-state", kd={"boot_state": 1})
+        self.refused("no-root-of-trust", kd={"root_of_trust": False})
+        obj, client_data, _ = self.chain.attest(CHALLENGE, kd={"boot_state": 1})
+        self.check(obj, client_data, cfg=settings(boot_states=["Verified", "SelfSigned"]))
+
+    def test_a_strong_biometric_at_every_use(self):
+        self.refused("biometric-not-required", kd={"auth_type": None})
+        self.refused("biometric-not-required", kd={"auth_type": 1})  # device PIN or password only
+        self.refused("biometric-not-required", kd={"auth_type": 3})  # PIN fallback allowed
+        self.refused("biometric-not-required", kd={"no_auth_required": True})
+        self.refused("biometric-not-required", kd={"auth_timeout": 300})
+
+    def test_the_challenge_binds_the_attestation_to_this_flow(self):
+        # A genuine attestation made for another sign-up (a replay) is refused.
+        self.refused("challenge", challenge=b"\x01" * 32)
+        obj, client_data, _ = self.chain.attest(CHALLENGE)
+        with self.assertRaises(ak.Refused) as caught:
+            self.check(obj, client_data, challenge=b"\x02" * 32)
+        self.assertEqual(caught.exception.code, "challenge")
+        # The certificate's own challenge must be this client data's hash.
+        self.refused("challenge", extension_challenge=b"\x00" * 32)
+        with self.assertRaises(ak.Refused):
+            self.check(obj, client_data, challenge=None)
+
+    def test_origin_rp_and_type(self):
+        self.refused("origin", origin="https://evil.example.test")
+        self.refused("rp-id", rp_id="evil.example.test")
+        self.refused("client-data", client_type="webauthn.get")
+
+    def test_the_certificate_key_must_be_the_credential_key(self):
+        stranger = tv.ec.generate_private_key(tv.ec.SECP256R1())
+        self.refused("key-mismatch", leaf_key=stranger)
+
+    def test_the_signature_must_cover_this_registration(self):
+        self.refused("signature", signed_data=b"something else")
+        stranger = tv.ec.generate_private_key(tv.ec.SECP256R1())
+        self.refused("signature", sign_with=stranger)
+
+    def test_malformed_input_is_refused_not_crashed(self):
+        obj, client_data, _ = self.chain.attest(CHALLENGE)
+        for bad in (b"", b"\xff", obj[:-5], obj + b"\x00", tv.cbor({"fmt": "android-key"}), tv.cbor([1, 2])):
+            with self.assertRaises(ak.Refused):
+                self.check(bad, client_data)
+        for bad in (b"", b"{", b"[]", client_data[:-3]):
+            with self.assertRaises(ak.Refused):
+                self.check(obj, bad)
+
+
+class SignIn(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.chain = tv.Chain()
+        obj, client_data, cls.facts = cls.chain.attest(CHALLENGE)
+        cls.enrolled = ak.check_attestation(obj, client_data, settings=settings(), challenge=CHALLENGE,
+                                            origin=tv.ORIGIN, rp_id=tv.RP_ID, roots=[cls.chain.root_pem],
+                                            revoked=set(), now=NOW)
+
+    @staticmethod
+    def mac(payload):
+        return hashlib.sha256(b"test-secret" + payload.encode()).hexdigest()
+
+    def device(self, **changes):
+        out = {"pk": 41, "user": 7, "aaguid": tv.APP_AAGUID, "credential_id": self.enrolled["credential_id"],
+               "public_key": ak.b64url_encode(self.facts["public_key_cose"]), "leaf_pem": self.facts["leaf_pem"]}
+        out.update(changes)
+        return out
+
+    def record(self, **changes):
+        out = {"user": 7, "device": 41, "credential_id": self.enrolled["credential_id"],
+               "cose_sha256": self.enrolled["cose_sha256"], "leaf_sha256": self.enrolled["leaf_sha256"],
+               "aaguid": tv.APP_AAGUID, "kind": "phone", "verified_at": NOW.isoformat(), "request": "REQ-1",
+               "security_level": "TrustedEnvironment", "boot_state": "Verified"}
+        out.update(changes)
+        out["mac"] = self.mac(ak.record_payload(out))
+        return out
+
+    def judge(self, devices, records, apple_member=False, cfg=None):
+        return ak.judge_signin(devices, settings=cfg or settings(), apple_member=apple_member, records=records,
+                               mac=self.mac)
+
+    def refused(self, code, devices, records, **kwargs):
+        with self.assertRaises(ak.Refused) as caught:
+            self.judge(devices, records, **kwargs)
+        self.assertEqual(caught.exception.code, code)
+
+    def test_an_enrolled_app_key_signs_in(self):
+        self.assertEqual(self.judge([self.device()], {"41": self.record()}), ["app"])
+
+    def test_an_app_key_without_its_record_is_refused(self):
+        # The AAGUID alone proves nothing: a key made in any other flow, or by another app claiming our AAGUID.
+        self.refused("not-enrolled", [self.device()], {})
+
+    def test_a_changed_record_is_refused(self):
+        tampered = self.record()
+        tampered["user"] = 8
+        self.refused("record-tampered", [self.device()], {"41": tampered})
+        forged = dict(self.record(), mac="0" * 64)
+        self.refused("record-tampered", [self.device()], {"41": forged})
+
+    def test_a_record_of_another_key_is_refused(self):
+        self.refused("record-mismatch", [self.device(pk=42)], {"42": self.record()})
+        self.refused("record-mismatch", [self.device(user=8)], {"41": self.record()})
+        other = self.chain.attest(CHALLENGE)[2]
+        self.refused("record-mismatch", [self.device(leaf_pem=other["leaf_pem"])], {"41": self.record()})
+        self.refused("record-mismatch", [self.device(public_key=ak.b64url_encode(other["public_key_cose"]))],
+                     {"41": self.record()})
+
+    def test_a_signing_key_removed_from_the_settings_stops_its_keys(self):
+        self.refused("wrong-signing-key", [self.device()], {"41": self.record()},
+                     cfg=settings(signing_digests=["cd" * 32]))
+
+    def test_apple_only_for_the_group(self):
+        apple = self.device(aaguid=APPLE, leaf_pem=None)
+        self.assertEqual(self.judge([apple], {}, apple_member=True), ["apple"])
+        self.refused("apple-not-in-group", [apple], {})
+
+    def test_refused_providers(self):
+        for aaguid in REFUSED:
+            self.refused("provider-refused", [self.device(aaguid=aaguid)], {"41": self.record()}, apple_member=True)
+
+    def test_no_passkey_is_refused(self):
+        # A sign-in with a code (TOTP, static, mail, SMS) or a password only has no passkey in it.
+        self.refused("no-passkey", [], {"41": self.record()}, apple_member=True)
+
+    def test_every_passkey_used_must_pass(self):
+        google = self.device(pk=50, aaguid="ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4")
+        self.refused("provider-refused", [self.device(), google], {"41": self.record()})
+
+
+class Invitation(unittest.TestCase):
+    def invite(self, **changes):
+        out = {"flow_slug": "erp-mobile-enrollment", "single_use": True, "expiring": True,
+               "expires": NOW + timedelta(hours=2),
+               "fixed_data": {"username": "person@example.test", "email": "person@example.test",
+                              "erp_signup_request": "SIGNUP-0001"}}
+        out.update(changes)
+        return out
+
+    def check(self, invite, issuer_ok=True):
+        return ak.check_invitation(invite, settings=settings(), flow_slug="erp-mobile-enrollment", now=NOW,
+                                   issuer_ok=issuer_ok)
+
+    def refused(self, code, invite, issuer_ok=True):
+        with self.assertRaises(ak.Refused) as caught:
+            self.check(invite, issuer_ok)
+        self.assertEqual(caught.exception.code, code)
+
+    def test_the_contract_fields(self):
+        self.assertEqual(self.check(self.invite()), ("person@example.test", "person@example.test", "SIGNUP-0001"))
+
+    def test_refusals(self):
+        self.refused("invitation-missing", None)
+        self.refused("invitation-flow", self.invite(flow_slug=None))
+        self.refused("invitation-flow", self.invite(flow_slug="another-enrollment"))
+        self.refused("invitation-not-single-use", self.invite(single_use=False))
+        self.refused("invitation-not-single-use", self.invite(expiring=False))
+        self.refused("invitation-expired", self.invite(expires=NOW - timedelta(seconds=1)))
+        self.refused("invitation-too-long", self.invite(expires=NOW + timedelta(hours=25)))
+        self.refused("invitation-issuer", self.invite(), issuer_ok=False)
+        for data in ({}, {"username": "a", "email": "a@b"}, {"username": " a", "email": "a@b",
+                     "erp_signup_request": "R"}, {"username": "a", "email": "a@b", "erp_signup_request": "R",
+                                                 "groups": ["admins"]}):
+            self.refused("invitation-fields", self.invite(fixed_data=data))
+
+
+class Settings(unittest.TestCase):
+    def test_defaults_and_limits(self):
+        cfg = settings()
+        self.assertEqual(cfg["app_aaguid"], tv.APP_AAGUID)
+        self.assertEqual(cfg["attestation_roots"], "authentik-bundled")
+        self.assertEqual(cfg["min_security_level"], "TrustedEnvironment")
+        for bad in ({"signing_digests": []}, {"signing_digests": ["12"]}, {"min_security_level": "Software"},
+                    {"boot_states": ["Unverified"]}, {"boot_states": []}, {"revocation": "maybe"},
+                    {"revocation_cache_minutes": 1}, {"invitation_max_hours": 100}, {"unknown_setting": 1},
+                    {"app_aaguid": APPLE}, {"attestation_roots": ["not a certificate"]},
+                    {"biometric_every_use": "yes"}, {"exempt_flows": {"slug": ""}}):
+            raw = {"signing_digests": [tv.DEBUG_DIGEST]}
+            raw.update(bad)
+            with self.assertRaises(ValueError, msg=bad):
+                ak.settings_from(raw)
+
+    def test_the_debug_digest_in_keytool_form(self):
+        cfg = settings(signing_digests=["04:5D:37:92:56:5B:6E:46:84:40:07:C7:67:43:BC:58:CF:3B:B2:F9:6E:7D:37:CF:8F:"
+                                        "A3:07:51:AD:E2:E9:ED"])
+        self.assertEqual(cfg["signing_digests"], [tv.DEBUG_DIGEST])
+
+    def test_the_example_profile_is_valid_and_uses_only_authentiks_roots(self):
+        profile = json.loads((MODULE / "app-keys.example.json").read_text())
+        cfg = ak.settings_from(profile["settings"])
+        self.assertEqual(cfg["attestation_roots"], "authentik-bundled")
+        self.assertEqual(cfg["revocation"], "required")
+        self.assertEqual(cfg["app_aaguid"], "3afe8bda-553a-4a9d-bf07-f7a98be90bd6")
+
+    def test_no_profile_in_the_repository_names_a_root_of_its_own(self):
+        # The fake root lives only in memory during these tests; a real profile uses authentik's bundled roots.
+        for path in ROOT.rglob("*.json"):
+            if ".git" in path.parts or "node_modules" in path.parts:
+                continue
+            text = path.read_text(errors="ignore")
+            if '"attestation_roots"' in text:
+                self.assertIn('"attestation_roots": "authentik-bundled"', text, path)
+            self.assertNotIn("Fake Google Hardware Attestation Root", text, path)
+
+
+class Rendering(unittest.TestCase):
+    def test_every_gate_renders_into_a_policy_that_fails_closed(self):
+        source = (MODULE / "app_keys.py").read_text()
+        for gate in ("signin", "setup", "invitation", "enrolled"):
+            text = ak.render_policy(source, {"signing_digests": [tv.DEBUG_DIGEST]}, gate)
+            # authentik indents the policy into a function with the context as arguments, then calls it.
+            wrapped = "def handler(request, ak_logger):\n" + textwrap.indent(text, "    ")
+            wrapped += "\nresult = handler(request, ak_logger)"
+            namespace = {"request": object(), "ak_logger": _Logger()}
+            exec(compile(wrapped, "policy", "exec"), namespace)
+            self.assertIs(namespace["result"], False, gate)  # no authentik here: the gate errors and refuses
+
+    def test_render_refuses_bad_settings_and_unknown_gates(self):
+        source = (MODULE / "app_keys.py").read_text()
+        with self.assertRaises(ValueError):
+            ak.render_policy(source, {}, "signin")
+        with self.assertRaises(ValueError):
+            ak.render_policy(source, {"signing_digests": [tv.DEBUG_DIGEST]}, "recovery")
+
+
+class _Logger:
+    def warning(self, *args, **kwargs):
+        pass
+
+
+if __name__ == "__main__":
+    unittest.main()

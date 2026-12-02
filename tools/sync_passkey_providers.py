@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
-"""Keep every approved-passkey list equal to integrations/authentik/passkey-providers.json (P79).
+"""Keep every approved-passkey list equal to integrations/authentik/passkey-providers.json (P79, P82).
 
 The JSON file is the one setting. Authentik runs some checks as standalone policy
 text and the blueprint stores literal lists, so this tool rewrites those copies:
 
-  * invite-recovery/native_recovery.py  ALLOWED_AAGUIDS
-  * invite-recovery/provider_policy.py  ALLOWED_PROVIDERS
-  * invite-recovery/install_native.py   allowed
-  * configuration.json                  webauthn_allowed_device_types, and the
+  * invite-recovery/native_recovery.py  ALLOWED_AAGUIDS            the accepted providers
+  * invite-recovery/provider_policy.py  ALLOWED_PROVIDERS          the accepted providers, with names
+  * invite-recovery/install_native.py   allowed                    authentik device types (see below)
+  * configuration.json                  webauthn_allowed_device_types (device types), and the
                                         embedded copies of native_recovery.py
+
+Device types: authentik restricts its passkey steps by its own read-only list of
+providers. Our app (kind "app") is not in it, so where an app provider is accepted
+the steps admit authentik's "Unknown devices" type, and the app-keys gates
+(integrations/authentik/app-keys) decide which unknown keys pass. The refused list
+is kept for the record and never copied.
 
     python3 tools/sync_passkey_providers.py          # rewrite the copies
     python3 tools/sync_passkey_providers.py --check  # exit 1 if any copy differs
@@ -29,12 +35,26 @@ BLUEPRINT = AUTH / "configuration.json"
 EMBED_SPLIT = "\ntry:\n"
 
 
+UNKNOWN_DEVICES = "00000000-0000-0000-0000-000000000000"
+KINDS = {"app", "apple-group", "synced"}
+
+
 def providers():
-    items = json.loads(SETTING.read_text())["providers"]
+    data = json.loads(SETTING.read_text())
+    items, refused = data["providers"], data.get("refused", [])
     seen = [p["aaguid"].lower() for p in items]
     if len(seen) != len(set(seen)) or not seen:
         raise SystemExit("passkey-providers.json must list each provider once")
-    return [(p["aaguid"].lower(), p["name"]) for p in items]
+    if set(seen) & {p["aaguid"].lower() for p in refused} or UNKNOWN_DEVICES in seen:
+        raise SystemExit("passkey-providers.json lists a provider as both accepted and refused, or the unknown type")
+    if any(p.get("kind") not in KINDS for p in items):
+        raise SystemExit("every accepted provider needs a kind: " + ", ".join(sorted(KINDS)))
+    return [(p["aaguid"].lower(), p["name"], p["kind"]) for p in items]
+
+
+def device_types(items):
+    listed = [a for a, _, kind in items if kind != "app"]
+    return listed + ([UNKNOWN_DEVICES] if len(listed) != len(items) else [])
 
 
 def replace_block(text, pattern, block, label):
@@ -46,21 +66,22 @@ def replace_block(text, pattern, block, label):
 
 def rendered():
     items = providers()
-    aaguids = [a for a, _ in items]
+    aaguids = [a for a, _, _ in items]
+    types = device_types(items)
     native = replace_block(NATIVE.read_text(), r"ALLOWED_AAGUIDS = \{\n.*?\n\}",
                            "ALLOWED_AAGUIDS = {\n" + "".join(f'    "{a}",\n' for a in aaguids) + "}",
                            NATIVE.name)
     policy = replace_block(POLICY.read_text(), r"ALLOWED_PROVIDERS = \{\n.*?\n\}",
-                           "ALLOWED_PROVIDERS = {\n" + "".join(f'    "{a}": {json.dumps(n)},\n' for a, n in items) + "}",
+                           "ALLOWED_PROVIDERS = {\n" + "".join(f'    "{a}": {json.dumps(n)},\n' for a, n, _ in items) + "}",
                            POLICY.name)
     install = replace_block(INSTALL.read_text(), r"allowed = \[[^\]]*\]",
-                            "allowed = " + json.dumps(aaguids), INSTALL.name)
+                            "allowed = " + json.dumps(types), INSTALL.name)
     graph = json.loads(BLUEPRINT.read_text())
     old_native = NATIVE.read_text().strip()
     for entry in graph["entries"]:
         attrs = entry.get("attrs", {})
         if "webauthn_allowed_device_types" in attrs:
-            attrs["webauthn_allowed_device_types"] = list(aaguids)
+            attrs["webauthn_allowed_device_types"] = list(types)
         expression = attrs.get("expression")
         if isinstance(expression, str) and EMBED_SPLIT in expression:
             head, tail = expression.split(EMBED_SPLIT, 1)

@@ -1,0 +1,27 @@
+{
+  "_note": "App keys (P82): the settings of the sign-in rule for one sign-in service. Copy it into the deployment's private profile and fill in its values; every setting, its default and its range is in README.md. Signing digests are public certificate fingerprints, not secrets: the test tier lists the developer's debug key, production the owner's release key. Never put an attestation root of your own here: attestation_roots stays authentik-bundled.",
+  "expect_base_url": "https://sign-in.example.com",
+  "settings": {
+    "app_aaguid": "3afe8bda-553a-4a9d-bf07-f7a98be90bd6",
+    "app_package": "in.unformat.erp",
+    "signing_digests": ["04:5D:37:92:56:5B:6E:46:84:40:07:C7:67:43:BC:58:CF:3B:B2:F9:6E:7D:37:CF:8F:A3:07:51:AD:E2:E9:ED"],
+    "apple_aaguids": ["fbfc3007-154e-4ecc-8c0b-6e020557d7bd", "dd4ec289-e01d-41c9-bb89-70fa845d4bf2"],
+    "apple_group": "Apple Passwords Exception",
+    "attestation_roots": "authentik-bundled",
+    "revocation": "required",
+    "revocation_cache_minutes": 60,
+    "min_security_level": "TrustedEnvironment",
+    "boot_states": ["Verified"],
+    "require_locked_bootloader": true,
+    "biometric_every_use": true,
+    "invitation_max_hours": 24,
+    "invitation_issuer_group": "App Key Invitation Issuers",
+    "user_groups": ["Workspace Users"],
+    "enrollment_flow": "erp-mobile-enrollment",
+    "namespace": "app-keys",
+    "exempt_flows": {
+      "default-source-authentication": "federated sign-in: the upstream sign-in service applies its own rule",
+      "default-source-enrollment": "federated sign-up: the upstream sign-in service applies its own rule"
+    }
+  }
+}

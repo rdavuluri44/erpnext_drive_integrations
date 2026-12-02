@@ -1,0 +1,850 @@
+"""App keys (P82): the sign-in service accepts a passkey only from our phone app, or Apple Passwords for the Apple group.
+
+configure_app_keys.py renders this file into authentik expression policies: the SETTINGS line is replaced by the
+deployment's settings, and a call to one gate is appended. authentik indents the whole text into a function, so this
+file keeps to plain functions, and every value it compares is on one line. The pure checks come first and are tested offline
+(test_app_keys.py); the authentik part is at the end and imports authentik only when a gate runs.
+
+The rule, as the owner decided it (2 December 2026):
+  (a) the key was made by our app: its AAGUID is the app's, its attestation is "android-key" with a certificate chain
+      to Google's hardware attestation roots, the attestation names the app's package and an allowed signing
+      certificate, the key lives in the phone's secure hardware, needs a strong biometric at every use, and is not
+      backup-eligible; or
+  (b) the key is Apple Passwords and the person is in the Apple exception group.
+Everything else is refused: other passkey providers, security keys, and sign-ins without a passkey (codes, passwords).
+
+authentik keeps only the first attestation certificate and not the attestation format, so a key cannot be judged
+from what authentik stores alone (a self-made "packed" attestation can carry a copy of an Android certificate).
+The app therefore hands the same attestation to the enrollment flow a second time (a prompt step); the enrolled gate
+checks it in full and writes a signed record on the person. A sign-in then needs that record.
+"""
+import base64
+import hashlib
+import hmac
+import json
+import struct
+from datetime import datetime, timezone
+
+SETTINGS = {}  # app-keys: settings are rendered here
+
+DEFAULTS = {
+    "app_aaguid": "3afe8bda-553a-4a9d-bf07-f7a98be90bd6",
+    "app_package": "in.unformat.erp",
+    "signing_digests": [],
+    "apple_aaguids": ["fbfc3007-154e-4ecc-8c0b-6e020557d7bd", "dd4ec289-e01d-41c9-bb89-70fa845d4bf2"],
+    "apple_group": "Apple Passwords Exception",
+    "attestation_roots": "authentik-bundled",
+    "revocation": "required",
+    "revocation_url": "https://android.googleapis.com/attestation/status",
+    "revocation_cache_minutes": 60,
+    "min_security_level": "TrustedEnvironment",
+    "boot_states": ["Verified"],
+    "require_locked_bootloader": True,
+    "biometric_every_use": True,
+    "invitation_max_hours": 24,
+    "invitation_issuer_group": "App Key Invitation Issuers",
+    "user_groups": [],
+    "enrollment_flow": "erp-mobile-enrollment",
+    "namespace": "app-keys",
+    "exempt_flows": {},
+}
+SECURITY_LEVELS = {"Software": 0, "TrustedEnvironment": 1, "StrongBox": 2}
+BOOT_STATES = {"Verified": 0, "SelfSigned": 1, "Unverified": 2, "Failed": 3}
+KEY_DESCRIPTION_OID = "1.3.6.1.4.1.11129.2.1.17"
+ORIGIN_GENERATED = 0
+PURPOSE_SIGN = 2
+AUTH_TYPE_BIOMETRIC = 2
+PROMPT_ATTESTATION = "app_key_attestation_object"
+PROMPT_CLIENT_DATA = "app_key_client_data"
+CHALLENGE_KEY = "goauthentik.io/stages/authenticator_webauthn/challenge"
+RECORDS = "app_keys"
+
+
+class Refused(Exception):
+    """A key or sign-in the rule does not accept; `code` is the reason shown in events and to the app."""
+
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+def normal_aaguid(value):
+    text = str(value).strip().lower()
+    if len(text) == 32:
+        text = "-".join((text[:8], text[8:12], text[12:16], text[16:20], text[20:]))
+    return text
+
+
+def normal_digest(value):
+    text = str(value).replace(":", "").strip().lower()
+    if len(text) != 64 or any(c not in "0123456789abcdef" for c in text):
+        raise ValueError("a signing digest is the SHA-256 of the signing certificate: 64 hex digits")
+    return text
+
+
+def settings_from(raw):
+    """Defaults plus the deployment's values, each checked against its allowed range (a bad value stops the setup)."""
+    unknown = set(raw) - set(DEFAULTS)
+    if unknown:
+        raise ValueError("unknown app-keys settings: " + ", ".join(sorted(unknown)))
+    out = dict(DEFAULTS)
+    out.update(raw)
+    out["app_aaguid"] = normal_aaguid(out["app_aaguid"])
+    if len(out["app_aaguid"]) != 36 or out["app_aaguid"] == "00000000-0000-0000-0000-000000000000":
+        raise ValueError("app_aaguid must be a real AAGUID")
+    out["apple_aaguids"] = [normal_aaguid(a) for a in out["apple_aaguids"]]
+    if out["app_aaguid"] in out["apple_aaguids"]:
+        raise ValueError("the app's AAGUID cannot also be an Apple one")
+    digests = [normal_digest(d) for d in out["signing_digests"]]
+    if not 1 <= len(digests) <= 5:
+        raise ValueError("signing_digests needs 1 to 5 signing-certificate digests")
+    out["signing_digests"] = digests
+    if not out["app_package"] or not isinstance(out["app_package"], str):
+        raise ValueError("app_package is required")
+    if out["min_security_level"] not in ("TrustedEnvironment", "StrongBox"):
+        raise ValueError("min_security_level is TrustedEnvironment or StrongBox (never Software)")
+    if not out["boot_states"] or not set(out["boot_states"]) <= {"Verified", "SelfSigned"}:
+        raise ValueError("boot_states is a non-empty subset of Verified and SelfSigned")
+    if out["revocation"] not in ("required", "off"):
+        raise ValueError("revocation is required or off")
+    if not 5 <= int(out["revocation_cache_minutes"]) <= 1440:
+        raise ValueError("revocation_cache_minutes is 5 to 1440")
+    if not 1 <= int(out["invitation_max_hours"]) <= 72:
+        raise ValueError("invitation_max_hours is 1 to 72")
+    roots = out["attestation_roots"]
+    if roots != "authentik-bundled" and not (isinstance(roots, list) and roots
+                                            and all("BEGIN CERTIFICATE" in r for r in roots)):
+        raise ValueError("attestation_roots is authentik-bundled or a list of PEM certificates")
+    for flag in ("require_locked_bootloader", "biometric_every_use"):
+        if not isinstance(out[flag], bool):
+            raise ValueError(flag + " is true or false")
+    if not isinstance(out["exempt_flows"], dict) or not all(isinstance(v, str) and v.strip()
+                                                           for v in out["exempt_flows"].values()):
+        raise ValueError("exempt_flows maps a flow slug to the reason it is outside the rule")
+    return out
+
+
+def render_policy(source, raw_settings, gate):
+    """The text of one authentik expression policy: this file with the deployment's settings, then the gate call.
+    An error inside the gate returns False, so its deny step stays and the flow stops (fail closed)."""
+    marker = "SETTINGS = {}  # app-keys: " + "settings are rendered here"
+    if source.count(marker) != 1 or gate not in ("signin", "setup", "invitation", "enrolled"):
+        raise ValueError("app_keys.py has no settings marker, or the gate is unknown")
+    settings_from(raw_settings)
+    body = source.replace(marker, "SETTINGS = json.loads(" + repr(json.dumps(raw_settings, sort_keys=True)) + ")")
+    call = "GATES[" + repr(gate) + "](request)"
+    fallback = "ak_logger.warning('app-keys gate failed', gate=" + repr(gate) + ", error=type(exc).__name__)"
+    return body + "\ntry:\n    return bool(" + call + ")\nexcept Exception as exc:\n    " + fallback + "\n    return False\n"
+
+
+def b64url_decode(text):
+    if not isinstance(text, str) or not text or len(text) > 65536:
+        raise Refused("encoding")
+    text = text.strip()
+    try:
+        return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+    except (ValueError, TypeError):
+        raise Refused("encoding")
+
+
+def b64url_encode(data):
+    return base64.urlsafe_b64encode(bytes(data)).rstrip(b"=").decode("ascii")
+
+
+# --- CBOR (the subset WebAuthn uses: definite lengths only) ---------------------------------------------------
+
+def cbor_item(data, i, depth=0):
+    """Decode one CBOR item at `i`; returns (value, next index)."""
+    if depth > 16 or i >= len(data):
+        raise Refused("cbor")
+    first = data[i]
+    major, info = first >> 5, first & 31
+    i += 1
+    if info < 24:
+        value = info
+    elif info in (24, 25, 26, 27):
+        size = {24: 1, 25: 2, 26: 4, 27: 8}[info]
+        if i + size > len(data):
+            raise Refused("cbor")
+        value = int.from_bytes(data[i:i + size], "big")
+        i += size
+    else:
+        raise Refused("cbor")
+    if major == 0:
+        return value, i
+    if major == 1:
+        return -1 - value, i
+    if major in (2, 3):
+        end = i + value
+        if end > len(data):
+            raise Refused("cbor")
+        raw = bytes(data[i:end])
+        if major == 2:
+            return raw, end
+        try:
+            return raw.decode("utf-8"), end
+        except UnicodeDecodeError:
+            raise Refused("cbor")
+    if major == 4:
+        items = []
+        for _ in range(value):
+            item, i = cbor_item(data, i, depth + 1)
+            items.append(item)
+        return items, i
+    if major == 5:
+        mapping = {}
+        for _ in range(value):
+            key, i = cbor_item(data, i, depth + 1)
+            if isinstance(key, (list, dict)) or key in mapping:
+                raise Refused("cbor")
+            mapping[key], i = cbor_item(data, i, depth + 1)
+        return mapping, i
+    if major == 7 and info in (20, 21, 22):
+        return {20: False, 21: True, 22: None}[info], i
+    raise Refused("cbor")
+
+
+def cbor_whole(data):
+    value, end = cbor_item(data, 0)
+    if end != len(data):
+        raise Refused("cbor")
+    return value
+
+
+def parse_auth_data(data):
+    """authenticatorData with attested credential data, as WebAuthn defines it."""
+    data = bytes(data)
+    if len(data) < 55:
+        raise Refused("auth-data")
+    flags = data[32]
+    out = {
+        "rp_id_hash": data[:32],
+        "up": bool(flags & 0x01), "uv": bool(flags & 0x04), "be": bool(flags & 0x08), "bs": bool(flags & 0x10),
+        "at": bool(flags & 0x40), "ed": bool(flags & 0x80),
+        "sign_count": struct.unpack(">I", data[33:37])[0],
+    }
+    if not out["at"]:
+        raise Refused("auth-data")
+    out["aaguid"] = normal_aaguid(data[37:53].hex())
+    length = struct.unpack(">H", data[53:55])[0]
+    start = 55 + length
+    if not 16 <= length <= 1023 or start > len(data):
+        raise Refused("auth-data")
+    out["credential_id"] = data[55:start]
+    out["cose_key"], end = cbor_item(data, start)
+    out["cose_bytes"] = data[start:end]
+    if end != len(data):
+        if not out["ed"]:
+            raise Refused("auth-data")
+        cbor_whole(data[end:])
+    return out
+
+
+def cose_public_key(cose):
+    """The credential's public key (COSE) as a cryptography key; ES256 (P-256) and RS256 only."""
+    from cryptography.hazmat.primitives.asymmetric import ec, rsa
+    if not isinstance(cose, dict):
+        raise Refused("key-type")
+    if cose.get(1) == 2 and cose.get(3) == -7 and cose.get(-1) == 1:
+        x, y = cose.get(-2), cose.get(-3)
+        if not (isinstance(x, bytes) and isinstance(y, bytes) and len(x) == 32 and len(y) == 32):
+            raise Refused("key-type")
+        return ec.EllipticCurvePublicNumbers(int.from_bytes(x, "big"), int.from_bytes(y, "big"),
+                                             ec.SECP256R1()).public_key()
+    if cose.get(1) == 3 and cose.get(3) == -257:
+        n, e = cose.get(-1), cose.get(-2)
+        if not (isinstance(n, bytes) and isinstance(e, bytes) and len(n) >= 256):
+            raise Refused("key-type")
+        return rsa.RSAPublicNumbers(int.from_bytes(e, "big"), int.from_bytes(n, "big")).public_key()
+    raise Refused("key-type")
+
+
+def spki(key):
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    return key.public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
+
+
+# --- DER (just enough to read Android's KeyDescription) ----------------------------------------------------------
+
+def der_read(data, i):
+    """One DER element at `i`: (class, constructed, tag, content, next index)."""
+    if i + 2 > len(data):
+        raise Refused("attestation-extension")
+    first = data[i]
+    cls, constructed, tag = first >> 6, bool(first & 0x20), first & 0x1F
+    i += 1
+    if tag == 0x1F:
+        tag = 0
+        for count in range(4):
+            if i >= len(data):
+                raise Refused("attestation-extension")
+            octet = data[i]
+            i += 1
+            tag = (tag << 7) | (octet & 0x7F)
+            if not octet & 0x80:
+                break
+        else:
+            raise Refused("attestation-extension")
+    if i >= len(data):
+        raise Refused("attestation-extension")
+    length = data[i]
+    i += 1
+    if length & 0x80:
+        size = length & 0x7F
+        if not 1 <= size <= 4 or i + size > len(data):
+            raise Refused("attestation-extension")
+        length = int.from_bytes(data[i:i + size], "big")
+        i += size
+    end = i + length
+    if end > len(data):
+        raise Refused("attestation-extension")
+    return cls, constructed, tag, bytes(data[i:end]), end
+
+
+def der_children(content):
+    items, i = [], 0
+    while i < len(content):
+        cls, constructed, tag, value, i = der_read(content, i)
+        items.append((cls, constructed, tag, value))
+    return items
+
+
+def der_single(data, cls, tag):
+    found_cls, _, found_tag, value, end = der_read(data, 0)
+    if (found_cls, found_tag) != (cls, tag) or end != len(data):
+        raise Refused("attestation-extension")
+    return value
+
+
+def der_int(value):
+    if not value:
+        raise Refused("attestation-extension")
+    return int.from_bytes(value, "big", signed=True)
+
+
+def authorization_list(content):
+    """AuthorizationList: [tag] EXPLICIT values, keyed by tag number."""
+    out = {}
+    for cls, constructed, tag, value in der_children(content):
+        if cls != 2 or not constructed or tag in out:
+            raise Refused("attestation-extension")
+        inner = der_children(value)
+        if len(inner) != 1:
+            raise Refused("attestation-extension")
+        out[tag] = inner[0]
+    return out
+
+
+def application_id(item):
+    """attestationApplicationId: the package names and the signing-certificate digests."""
+    cls, _, tag, value = item
+    if (cls, tag) != (0, 4):
+        raise Refused("attestation-extension")
+    seq = der_children(der_single(value, 0, 16))
+    if len(seq) != 2 or (seq[0][0], seq[0][2]) != (0, 17) or (seq[1][0], seq[1][2]) != (0, 17):
+        raise Refused("attestation-extension")
+    packages = []
+    for p_cls, _, p_tag, p_value in der_children(seq[0][3]):
+        info = der_children(p_value) if (p_cls, p_tag) == (0, 16) else []
+        if len(info) != 2 or (info[0][0], info[0][2]) != (0, 4):
+            raise Refused("attestation-extension")
+        packages.append(info[0][3].decode("utf-8", "replace"))
+    digests = []
+    for d_cls, _, d_tag, d_value in der_children(seq[1][3]):
+        if (d_cls, d_tag) != (0, 4):
+            raise Refused("attestation-extension")
+        digests.append(d_value.hex())
+    return packages, digests
+
+
+def key_description(cert):
+    """Android's KeyDescription extension of the attestation certificate, read into plain values."""
+    from cryptography import x509
+    try:
+        ext = cert.extensions.get_extension_for_oid(x509.ObjectIdentifier(KEY_DESCRIPTION_OID))
+    except x509.ExtensionNotFound:
+        raise Refused("not-android-key")
+    fields = der_children(der_single(ext.value.value, 0, 16))
+    if len(fields) < 8:
+        raise Refused("attestation-extension")
+    kinds = [(0, 2), (0, 10), (0, 2), (0, 10), (0, 4), (0, 4), (0, 16), (0, 16)]
+    for (cls, _, tag, _), want in zip(fields, kinds):
+        if (cls, tag) != want:
+            raise Refused("attestation-extension")
+    software = authorization_list(fields[6][3])
+    hardware = authorization_list(fields[7][3])
+    out = {
+        "attestation_security_level": der_int(fields[1][3]),
+        "keymint_security_level": der_int(fields[3][3]),
+        "challenge": fields[4][3],
+        "software": software,
+        "hardware": hardware,
+    }
+    app_item = hardware.get(709) or software.get(709)
+    if hardware.get(709) and software.get(709) and hardware[709] != software[709]:
+        raise Refused("attestation-extension")
+    out["packages"], out["digests"] = application_id(app_item) if app_item else ([], [])
+    root = hardware.get(704)
+    if root:
+        if (root[0], root[2]) != (0, 16):
+            raise Refused("attestation-extension")
+        parts = der_children(root[3])
+        if len(parts) < 3 or (parts[1][0], parts[1][2]) != (0, 1) or (parts[2][0], parts[2][2]) != (0, 10):
+            raise Refused("attestation-extension")
+        out["device_locked"] = parts[1][3] != b"\x00"
+        out["boot_state"] = der_int(parts[2][3])
+    return out
+
+
+def check_key_description(kd, settings):
+    """The parts of the rule the attestation certificate itself proves. Returns the facts kept in the record."""
+    floor = SECURITY_LEVELS[settings["min_security_level"]]
+    if kd["attestation_security_level"] < floor or kd["keymint_security_level"] < floor:
+        raise Refused("not-secure-hardware")
+    hardware, software = kd["hardware"], kd["software"]
+    if 600 in hardware or 600 in software:
+        raise Refused("attestation-extension")
+    origin = hardware.get(702)
+    if not origin or (origin[0], origin[2]) != (0, 2) or der_int(origin[3]) != ORIGIN_GENERATED:
+        raise Refused("key-imported")
+    purpose = hardware.get(1)
+    if not purpose or (purpose[0], purpose[2]) != (0, 17):
+        raise Refused("key-purpose")
+    purposes = {der_int(p[3]) for p in der_children(purpose[3])}
+    if purposes != {PURPOSE_SIGN}:
+        raise Refused("key-purpose")
+    if "boot_state" not in kd:
+        raise Refused("no-root-of-trust")
+    allowed_boot = {BOOT_STATES[s] for s in settings["boot_states"]}
+    if kd["boot_state"] not in allowed_boot:
+        raise Refused("boot-state")
+    if settings["require_locked_bootloader"] and not kd["device_locked"]:
+        raise Refused("bootloader-unlocked")
+    if settings["biometric_every_use"]:
+        auth_type = hardware.get(504)
+        if 503 in hardware or 505 in hardware or not auth_type or (auth_type[0], auth_type[2]) != (0, 2):
+            raise Refused("biometric-not-required")
+        if der_int(auth_type[3]) != AUTH_TYPE_BIOMETRIC:
+            raise Refused("biometric-not-required")
+    if set(kd["packages"]) != {settings["app_package"]}:
+        raise Refused("wrong-app")
+    if not kd["digests"] or not set(kd["digests"]) <= set(settings["signing_digests"]):
+        raise Refused("wrong-signing-key")
+    names = {v: k for k, v in SECURITY_LEVELS.items()}
+    return {"security_level": names.get(kd["keymint_security_level"], "unknown"),
+            "boot_state": {v: k for k, v in BOOT_STATES.items()}.get(kd["boot_state"], "unknown"),
+            "signing_digests": sorted(set(kd["digests"]))}
+
+
+def verify_chain(x5c, roots_pem, now, revoked):
+    """x5c from the attestation: every certificate signed by the next, the last one a trusted root or signed by one,
+    every issuer a CA, the issuers within their validity, and no certificate on Google's revocation list."""
+    from cryptography import x509
+    if not isinstance(x5c, list) or not 2 <= len(x5c) <= 10 or not all(isinstance(c, bytes) for c in x5c):
+        raise Refused("chain")
+    try:
+        certs = [x509.load_der_x509_certificate(c) for c in x5c]
+        roots = [x509.load_pem_x509_certificate(r.encode() if isinstance(r, str) else r) for r in roots_pem]
+    except ValueError:
+        raise Refused("chain")
+    if not roots:
+        raise Refused("no-roots")
+
+    def is_ca(cert):
+        try:
+            return bool(cert.extensions.get_extension_for_class(x509.BasicConstraints).value.ca)
+        except x509.ExtensionNotFound:
+            return False
+
+    def signed_by(child, parent):
+        try:
+            child.verify_directly_issued_by(parent)
+            return True
+        except Exception:
+            return False
+
+    if is_ca(certs[0]):
+        raise Refused("chain")
+    for child, parent in zip(certs, certs[1:]):
+        if not is_ca(parent) or not signed_by(child, parent):
+            raise Refused("chain")
+    top = certs[-1]
+    root_der = {r.public_bytes(_der()) for r in roots}
+    if top.public_bytes(_der()) not in root_der and not any(is_ca(r) and signed_by(top, r) for r in roots):
+        raise Refused("untrusted-root")
+    for cert in certs[1:]:
+        if not cert.not_valid_before_utc <= now <= cert.not_valid_after_utc:
+            raise Refused("chain-expired")
+    for cert in certs:
+        if format(cert.serial_number, "x") in revoked:
+            raise Refused("revoked")
+    return certs
+
+
+def _der():
+    from cryptography.hazmat.primitives.serialization import Encoding
+    return Encoding.DER
+
+
+def check_attestation(attestation_object, client_data, *, settings, challenge, origin, rp_id, roots, revoked, now):
+    """The full check of an app key's registration, from the attestation the app made for this flow's challenge."""
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec, padding
+    obj = cbor_whole(attestation_object)
+    if not isinstance(obj, dict) or set(obj) != {"fmt", "attStmt", "authData"}:
+        raise Refused("attestation-object")
+    if obj["fmt"] != "android-key":
+        raise Refused("format")
+    statement = obj["attStmt"]
+    if not isinstance(statement, dict) or not isinstance(statement.get("sig"), bytes):
+        raise Refused("attestation-object")
+    auth = parse_auth_data(obj["authData"])
+    if not hmac.compare_digest(auth["rp_id_hash"], hashlib.sha256(rp_id.encode()).digest()):
+        raise Refused("rp-id")
+    if not auth["up"] or not auth["uv"]:
+        raise Refused("user-verification")
+    if auth["be"] or auth["bs"]:
+        raise Refused("backup-eligible")
+    if auth["aaguid"] != settings["app_aaguid"]:
+        raise Refused("aaguid")
+    try:
+        data = json.loads(bytes(client_data).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        raise Refused("client-data")
+    if not isinstance(data, dict) or data.get("type") != "webauthn.create":
+        raise Refused("client-data")
+    if not challenge or b64url_decode(str(data.get("challenge", ""))) != bytes(challenge):
+        raise Refused("challenge")
+    if data.get("origin") != origin or data.get("crossOrigin") not in (None, False):
+        raise Refused("origin")
+    client_hash = hashlib.sha256(bytes(client_data)).digest()
+    certs = verify_chain(statement.get("x5c"), roots, now, revoked)
+    leaf = certs[0]
+    credential_key = cose_public_key(auth["cose_key"])
+    if spki(leaf.public_key()) != spki(credential_key):
+        raise Refused("key-mismatch")
+    signed = bytes(obj["authData"]) + client_hash
+    try:
+        if statement.get("alg") == -7 and isinstance(credential_key, ec.EllipticCurvePublicKey):
+            leaf.public_key().verify(statement["sig"], signed, ec.ECDSA(hashes.SHA256()))
+        elif statement.get("alg") == -257 and not isinstance(credential_key, ec.EllipticCurvePublicKey):
+            leaf.public_key().verify(statement["sig"], signed, padding.PKCS1v15(), hashes.SHA256())
+        else:
+            raise Refused("algorithm")
+    except InvalidSignature:
+        raise Refused("signature")
+    kd = key_description(leaf)
+    if not hmac.compare_digest(kd["challenge"], client_hash):
+        raise Refused("challenge")
+    facts = check_key_description(kd, settings)
+    facts.update({"credential_id": b64url_encode(auth["credential_id"]),
+                  "cose_sha256": hashlib.sha256(auth["cose_bytes"]).hexdigest(),
+                  "leaf_sha256": hashlib.sha256(leaf.public_bytes(_der())).hexdigest(),
+                  "aaguid": auth["aaguid"], "backup_eligible": False})
+    return facts
+
+
+def leaf_from_pem(pem):
+    from cryptography import x509
+    if not pem:
+        raise Refused("no-attestation")
+    try:
+        return x509.load_pem_x509_certificate(pem.encode() if isinstance(pem, str) else pem)
+    except ValueError:
+        raise Refused("no-attestation")
+
+
+RECORD_FIELDS = ("user", "device", "credential_id", "cose_sha256", "leaf_sha256", "aaguid", "kind", "verified_at",
+                 "request", "security_level", "boot_state")
+
+
+def record_payload(record):
+    return json.dumps({k: record.get(k) for k in RECORD_FIELDS}, sort_keys=True, separators=(",", ":"))
+
+
+def judge_device(device, *, settings, apple_member, record, mac):
+    """One passkey used to sign in. `device` holds what authentik stores: pk, user, aaguid, credential_id,
+    public_key (base64url COSE) and leaf_pem. Returns "app" or "apple", or raises Refused."""
+    aaguid = normal_aaguid(device["aaguid"])
+    if aaguid in settings["apple_aaguids"]:
+        if apple_member:
+            return "apple"
+        raise Refused("apple-not-in-group")
+    if aaguid != settings["app_aaguid"]:
+        raise Refused("provider-refused")
+    if not isinstance(record, dict) or not isinstance(record.get("mac"), str):
+        raise Refused("not-enrolled")
+    if not hmac.compare_digest(record["mac"], mac(record_payload(record))):
+        raise Refused("record-tampered")
+    leaf = leaf_from_pem(device.get("leaf_pem"))
+    expected = {"user": device["user"], "device": device["pk"], "credential_id": device["credential_id"],
+                "cose_sha256": hashlib.sha256(b64url_decode(device["public_key"])).hexdigest(),
+                "leaf_sha256": hashlib.sha256(leaf.public_bytes(_der())).hexdigest(), "aaguid": aaguid}
+    for key, value in expected.items():
+        if record.get(key) != value:
+            raise Refused("record-mismatch")
+    # The certificate is checked again against today's settings: removing a signing digest stops its keys.
+    check_key_description(key_description(leaf), settings)
+    return "app"
+
+
+def judge_signin(devices, *, settings, apple_member, records, mac):
+    """Every passkey verified in this sign-in must pass; a sign-in without a passkey is refused."""
+    if not devices:
+        raise Refused("no-passkey")
+    kinds = []
+    for device in devices:
+        kinds.append(judge_device(device, settings=settings, apple_member=apple_member,
+                                  record=records.get(str(device["pk"])), mac=mac))
+    return kinds
+
+
+def check_invitation(invite, *, settings, flow_slug, now, issuer_ok):
+    """The invitation the app consumed: our flow, single use, expiring soon enough, made by an allowed issuer, and
+    naming exactly the fields of the contract. Returns (username, email, request)."""
+    if invite is None:
+        raise Refused("invitation-missing")
+    if invite["flow_slug"] != flow_slug:
+        raise Refused("invitation-flow")
+    if not invite["single_use"] or not invite["expiring"] or not invite["expires"]:
+        raise Refused("invitation-not-single-use")
+    if invite["expires"] <= now:
+        raise Refused("invitation-expired")
+    if (invite["expires"] - now).total_seconds() > settings["invitation_max_hours"] * 3600:
+        raise Refused("invitation-too-long")
+    if not issuer_ok:
+        raise Refused("invitation-issuer")
+    data = invite["fixed_data"] or {}
+    username, email, signup = data.get("username"), data.get("email"), data.get("erp_signup_request")
+    for value, limit in ((username, 150), (email, 254), (signup, 140)):
+        if not isinstance(value, str) or not value.strip() or value != value.strip() or len(value) > limit:
+            raise Refused("invitation-fields")
+    if set(data) - {"username", "email", "erp_signup_request"}:
+        raise Refused("invitation-fields")
+    return username, email, signup
+
+
+# --- authentik ----------------------------------------------------------------------------------------------------
+
+def _settings():
+    return settings_from(SETTINGS)
+
+
+def _plan_context(policy_request):
+    plan = policy_request.context.get("flow_plan")
+    return plan.context if plan is not None else policy_request.context
+
+
+def _mac(payload):
+    from django.utils.crypto import salted_hmac
+    return salted_hmac("app-keys-record", payload, algorithm="sha256").hexdigest()
+
+
+def _event(policy_request, gate, result, **context):
+    from authentik.events.models import Event
+    event = Event.new("app_keys", app="app-keys", gate=gate, result=result, **context)
+    if policy_request.http_request is not None:
+        event.from_http(policy_request.http_request, user=policy_request.user)
+    else:
+        event.save()
+
+
+def _roots(settings):
+    if settings["attestation_roots"] != "authentik-bundled":
+        return list(settings["attestation_roots"])
+    from webauthn.helpers import known_root_certs
+    return [getattr(known_root_certs, name) for name in sorted(dir(known_root_certs))
+            if name.startswith("google_hardware_attestation_root_")]
+
+
+def _revoked(settings):
+    if settings["revocation"] == "off":
+        return set()
+    from django.core.cache import cache
+    from authentik.lib.utils.http import get_http_session
+    key = "app-keys-revocation-" + hashlib.sha256(settings["revocation_url"].encode()).hexdigest()[:16]
+    serials = cache.get(key)
+    if serials is None:
+        try:
+            response = get_http_session().get(settings["revocation_url"], timeout=10)
+            response.raise_for_status()
+            entries = response.json()["entries"]
+        except Exception:
+            raise Refused("revocation-list-unavailable")
+        serials = sorted(str(k).lower() for k, v in entries.items()
+                         if isinstance(v, dict) and v.get("status") in ("REVOKED", "SUSPENDED"))
+        cache.set(key, serials, int(settings["revocation_cache_minutes"]) * 60)
+    return set(serials)
+
+
+def _apple_member(user, settings):
+    return bool(settings["apple_group"]) and user.all_groups().filter(name=settings["apple_group"]).exists()
+
+
+def _device_view(device):
+    return {"pk": device.pk, "user": device.user_id, "aaguid": str(device.aaguid), "credential_id": device.credential_id,
+            "public_key": device.public_key, "leaf_pem": device.attestation_certificate_pem}
+
+
+def _compliant(device, user, settings):
+    try:
+        judge_device(_device_view(device), settings=settings, apple_member=_apple_member(user, settings),
+                     record=(user.attributes or {}).get(RECORDS, {}).get(str(device.pk)), mac=_mac)
+        return True
+    except Refused:
+        return False
+
+
+def _remove_unready_keys(user, settings):
+    """Delete this person's passkeys that were never used and the rule does not accept (made in a refused setup)."""
+    from authentik.stages.authenticator_webauthn.models import WebAuthnDevice
+    removed = 0
+    for device in WebAuthnDevice.objects.filter(user=user, last_used__isnull=True):
+        if not _compliant(device, user, settings):
+            device.delete()
+            removed += 1
+    return removed
+
+
+def signin_gate(policy_request):
+    """After a passkey sign-in step: every passkey verified in this flow follows the rule, and there is one."""
+    from authentik.stages.authenticator_webauthn.models import WebAuthnDevice
+    settings = _settings()
+    ctx = _plan_context(policy_request)
+    user = ctx.get("pending_user")
+    try:
+        if user is None or not user.pk or not user.is_active:
+            raise Refused("no-user")
+        args = ctx.get("auth_method_args") or {}
+        used = [d for d in list(args.get("mfa_devices") or []) + [args.get("device")] if isinstance(d, WebAuthnDevice)]
+        seen, devices = set(), []
+        for device in used:
+            current = WebAuthnDevice.objects.filter(pk=device.pk, user=user, confirmed=True).first()
+            if current is None:
+                raise Refused("unknown-key")
+            if current.pk not in seen:
+                seen.add(current.pk)
+                devices.append(_device_view(current))
+        kinds = judge_signin(devices, settings=settings, apple_member=_apple_member(user, settings),
+                             records=(user.attributes or {}).get(RECORDS, {}), mac=_mac)
+    except Refused as refused:
+        _event(policy_request, "signin", "refused", code=refused.code)
+        return False
+    _event(policy_request, "signin", "accepted", kinds=kinds)
+    return True
+
+
+def setup_gate(policy_request):
+    """After a passkey setup step in any other flow: only an Apple key of a group member (or an already enrolled app
+    key) may stay; a key the rule refuses is deleted at once and the flow stops."""
+    settings = _settings()
+    ctx = _plan_context(policy_request)
+    user = ctx.get("pending_user") or policy_request.user
+    if user is None or not user.pk:
+        _event(policy_request, "setup", "refused", code="no-user")
+        return False
+    removed = _remove_unready_keys(user, settings)
+    if removed:
+        _event(policy_request, "setup", "refused", code="provider-refused", removed=removed)
+        return False
+    return True
+
+
+def invitation_gate(policy_request):
+    """After the invitation step of the app's enrollment flow: the invitation is ours and names an existing person."""
+    from django.utils.timezone import now
+    from authentik.core.models import User
+    settings = _settings()
+    ctx = _plan_context(policy_request)
+    try:
+        invite = ctx.get("invitation") if ctx.get("invitation_in_effect") else None
+        view = None
+        if invite is not None:
+            view = {"flow_slug": invite.flow.slug if invite.flow_id else None, "single_use": invite.single_use,
+                    "expiring": invite.expiring, "expires": invite.expires, "fixed_data": invite.fixed_data}
+        issuer = User.objects.filter(pk=getattr(invite, "created_by_id", None), is_active=True).first()
+        issuer_ok = bool(issuer) and (issuer.is_superuser or (bool(settings["invitation_issuer_group"]) and issuer
+                                      .all_groups().filter(name=settings["invitation_issuer_group"]).exists()))
+        username, email, signup = check_invitation(view, settings=settings, flow_slug=settings["enrollment_flow"],
+                                                    now=now(), issuer_ok=issuer_ok)
+        user = User.objects.filter(username=username, is_active=True).first()
+        if user is None or (user.email or "").lower() != email.lower():
+            raise Refused("user-unknown")
+        if user.type != "internal":
+            raise Refused("user-not-allowed")
+        if settings["user_groups"] and not user.all_groups().filter(name__in=settings["user_groups"]).exists():
+            raise Refused("user-not-allowed")
+    except Refused as refused:
+        _event(policy_request, "invitation", "refused", code=refused.code)
+        return False
+    ctx["pending_user"] = user
+    ctx["app_keys_user"] = user.pk
+    ctx["app_keys_request"] = signup
+    return True
+
+
+def enrolled_gate(policy_request):
+    """After the app's key and its attestation reached the flow: check the attestation in full, record the key on the
+    person (signed), and remove the person's previous phone key."""
+    from django.db import transaction
+    from django.utils.timezone import now
+    from authentik.core.models import User
+    from authentik.stages.authenticator_webauthn.models import WebAuthnDevice
+    settings = _settings()
+    ctx = _plan_context(policy_request)
+    user = ctx.get("pending_user")
+    if user is None or not user.pk or ctx.get("app_keys_user") != user.pk:
+        _event(policy_request, "enrolled", "refused", code="no-user")
+        return False
+    try:
+        prompt = ctx.get("prompt_data") or {}
+        http = policy_request.http_request
+        if http is None:
+            raise Refused("no-request")
+        facts = check_attestation(
+            b64url_decode(prompt.get(PROMPT_ATTESTATION)), b64url_decode(prompt.get(PROMPT_CLIENT_DATA)),
+            settings=settings, challenge=ctx.get(CHALLENGE_KEY), origin=http.build_absolute_uri("/")[:-1],
+            rp_id=http.get_host().split(":")[0], roots=_roots(settings), revoked=_revoked(settings),
+            now=datetime.now(timezone.utc))
+        with transaction.atomic():
+            user = User.objects.select_for_update().get(pk=user.pk)
+            device = WebAuthnDevice.objects.select_for_update().filter(
+                credential_id=facts["credential_id"], user=user, confirmed=True).first()
+            if device is None or device.last_used is not None:
+                raise Refused("key-not-found")
+            stored = _device_view(device)
+            if (hashlib.sha256(b64url_decode(stored["public_key"])).hexdigest() != facts["cose_sha256"]
+                    or hashlib.sha256(leaf_from_pem(stored["leaf_pem"]).public_bytes(_der())).hexdigest()
+                    != facts["leaf_sha256"] or normal_aaguid(stored["aaguid"]) != facts["aaguid"]):
+                raise Refused("key-mismatch")
+            records = dict((user.attributes or {}).get(RECORDS, {}))
+            record = {"user": user.pk, "device": device.pk, "credential_id": device.credential_id,
+                      "cose_sha256": facts["cose_sha256"], "leaf_sha256": facts["leaf_sha256"],
+                      "aaguid": facts["aaguid"], "kind": "phone", "verified_at": now().isoformat(),
+                      "request": ctx.get("app_keys_request"), "security_level": facts["security_level"],
+                      "boot_state": facts["boot_state"]}
+            record["mac"] = _mac(record_payload(record))
+            # One phone per person (owner, 26 November 2026): the previous phone key goes when the new one is in.
+            previous = [pk for pk, r in records.items() if isinstance(r, dict) and r.get("kind") == "phone"]
+            old = WebAuthnDevice.objects.filter(user=user).exclude(pk=device.pk).filter(
+                pk__in=[int(pk) for pk in previous if str(pk).isdigit()]) | WebAuthnDevice.objects.filter(
+                user=user, aaguid=settings["app_aaguid"]).exclude(pk=device.pk)
+            removed = old.distinct().count()
+            old.delete()
+            records = {pk: r for pk, r in records.items() if pk not in previous}
+            records[str(device.pk)] = record
+            user.attributes = {**(user.attributes or {}), RECORDS: records}
+            user.save(update_fields=["attributes"])
+            device.name = "ERP Mobile phone key"
+            device.save(update_fields=["name"])
+    except Refused as refused:
+        removed_now = _remove_unready_keys(user, settings)
+        _event(policy_request, "enrolled", "refused", code=refused.code, removed=removed_now)
+        return False
+    _event(policy_request, "enrolled", "accepted", removed_previous=removed, request=ctx.get("app_keys_request"),
+           security_level=facts["security_level"])
+    return True
+
+
+GATES = {"signin": signin_gate, "setup": setup_gate, "invitation": invitation_gate, "enrolled": enrolled_gate}

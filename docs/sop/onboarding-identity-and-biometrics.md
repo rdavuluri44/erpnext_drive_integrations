@@ -38,8 +38,9 @@ are skipped, a family member, a colleague or an impostor can sign in as the empl
    add anyone else's (adding one later destroys the key and means onboarding again).
 5. The project manager approves the identity in the request. The face photo is used only for this check and is not
    kept after the request is decided.
-6. The admin approves the request in the sign-in service. The app then creates the key on the phone and signs the
-   employee in.
+6. The admin approves the request. The ERP's sign-up service then gives the app a one-time invitation, the app
+   creates the key on the phone, and the sign-in service checks it before keeping it (the phone's key SOP,
+   [A18](phone-key.md), on the test sign-in service since 2 December 2026). The app then signs the employee in.
 7. **Re-onboarding:** the same steps 2–6. The admin also checks that the old key was removed from the employee's
    account (the new approval removes it), and, for a lost or stolen phone, that all the employee's sessions were
    ended.
