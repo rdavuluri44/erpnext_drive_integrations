@@ -857,6 +857,16 @@ class WhereItIsChecked(unittest.TestCase):
                 h.override_whitelisted_methods.values()):
             self.assertTrue(hasattr(presence, target.rsplit('.', 1)[1]), target)
 
+    def test_every_doctype_defines_what_it_orders(self):
+        # The join review (finding 1): the check-in proof fields had been written into the permissions list.
+        for path in sorted((ROOT / 'erpnext_drive_integrations').rglob('doctype/*/*.json')):
+            data = json.loads(path.read_text(encoding='utf-8'))
+            if data.get('doctype') != 'DocType':
+                continue
+            names = {f.get('fieldname') for f in data.get('fields') or []}
+            self.assertEqual([n for n in data.get('field_order') or [] if n not in names], [], str(path))
+            self.assertEqual([p for p in data.get('permissions') or [] if 'fieldname' in p], [], str(path))
+
     def test_the_rest_routes_that_run_paying_methods_are_checked(self):
         text = (ROOT / 'erpnext_drive_integrations/notifications/entry_points.py').read_text(encoding='utf-8')
         self.assertIn('presence.check_queueing(doctype,', text)  # bulk submit and update

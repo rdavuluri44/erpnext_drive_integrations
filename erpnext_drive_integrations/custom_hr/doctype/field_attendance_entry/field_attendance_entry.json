@@ -72,94 +72,94 @@
     "own_face_problem"
   ],
   "fields": [
-  {
-   "fieldname": "face_chosen_by",
-   "label": "Worker chosen by",
-   "fieldtype": "Select",
-   "options": "\nmatched\npicked\nby_hand",
-   "read_only": 1,
-   "description": "How the supervisor chose the worker: matched by the face check, picked from the workers it offered, or by hand."
-  },
-  {
-   "fieldname": "face_score",
-   "label": "Face score",
-   "fieldtype": "Float",
-   "precision": "4",
-   "read_only": 1
-  },
-  {
-   "fieldname": "face_registration_unconfirmed",
-   "label": "Second face registration not yet confirmed",
-   "fieldtype": "Check",
-   "default": "0",
-   "read_only": 1,
-   "description": "Recorded while a second face registration of this worker waited for the project manager or HR; always reviewed by the project manager."
-  },
-  {
-   "fieldname": "hand_photo_check",
-   "label": "Hand-mark photo against the registered face",
-   "fieldtype": "Select",
-   "options": "\nMatches\nDoes not match\nNo clear face\nNot checked",
-   "read_only": 1,
-   "description": "A worker marked by hand (or by a picked name, where face attendance is on): the server compared the photo with the worker's registered face afterwards. Not checked: the face engine or the photo was not available."
-  },
-  {
-   "fieldname": "hand_photo_mismatch",
-   "label": "Hand-mark photo does not look like the worker",
-   "fieldtype": "Check",
-   "default": "0",
-   "read_only": 1,
-   "description": "The photo of a mark by hand (or by a picked name) was below the match line against the worker's registered face, or showed no clear face; the project manager was told."
-  },
-  {
-   "fieldname": "verification_required",
-   "label": "Verification required",
-   "fieldtype": "Check",
-   "default": "0",
-   "read_only": 1
-  },
-  {
-   "fieldname": "verified_by",
-   "label": "Verified by",
-   "fieldtype": "Link",
-   "options": "User",
-   "read_only": 1
-  },
-  {
-   "fieldname": "verified_at",
-   "label": "Verified at",
-   "fieldtype": "Datetime",
-   "read_only": 1
-  },
-  {
-   "fieldname": "verification_method",
-   "label": "Verification method",
-   "fieldtype": "Select",
-   "options": "\nManual\nEngineer capture",
-   "read_only": 1
-  },
-  {
-   "fieldname": "verification_flagged",
-   "label": "Flagged by the engineer",
-   "fieldtype": "Check",
-   "default": "0",
-   "read_only": 1,
-   "description": "The engineer passed it on to the project manager with a remark (P156, 1 December 2026): look at it more carefully."
-  },
-  {
-   "fieldname": "verification_remarks",
-   "label": "Engineer's remark",
-   "fieldtype": "Small Text",
-   "read_only": 1
-  },
-  {
-   "fieldname": "app_version",
-   "label": "App version (last save from the app)",
-   "fieldtype": "Data",
-   "length": 40,
-   "read_only": 1,
-   "description": "The X-App-Version the phone app sent with the last save of this entry (P158)."
-  },
+    {
+      "fieldname": "face_chosen_by",
+      "label": "Worker chosen by",
+      "fieldtype": "Select",
+      "options": "\nmatched\npicked\nby_hand",
+      "read_only": 1,
+      "description": "How the supervisor chose the worker: matched by the face check, picked from the workers it offered, or by hand."
+    },
+    {
+      "fieldname": "face_score",
+      "label": "Face score",
+      "fieldtype": "Float",
+      "precision": "4",
+      "read_only": 1
+    },
+    {
+      "fieldname": "face_registration_unconfirmed",
+      "label": "Second face registration not yet confirmed",
+      "fieldtype": "Check",
+      "default": "0",
+      "read_only": 1,
+      "description": "Recorded while a second face registration of this worker waited for the project manager or HR; always reviewed by the project manager."
+    },
+    {
+      "fieldname": "hand_photo_check",
+      "label": "Hand-mark photo against the registered face",
+      "fieldtype": "Select",
+      "options": "\nMatches\nDoes not match\nNo clear face\nNot checked",
+      "read_only": 1,
+      "description": "A worker marked by hand (or by a picked name, where face attendance is on): the server compared the photo with the worker's registered face afterwards. Not checked: the face engine or the photo was not available."
+    },
+    {
+      "fieldname": "hand_photo_mismatch",
+      "label": "Hand-mark photo does not look like the worker",
+      "fieldtype": "Check",
+      "default": "0",
+      "read_only": 1,
+      "description": "The photo of a mark by hand (or by a picked name) was below the match line against the worker's registered face, or showed no clear face; the project manager was told."
+    },
+    {
+      "fieldname": "verification_required",
+      "label": "Verification required",
+      "fieldtype": "Check",
+      "default": "0",
+      "read_only": 1
+    },
+    {
+      "fieldname": "verified_by",
+      "label": "Verified by",
+      "fieldtype": "Link",
+      "options": "User",
+      "read_only": 1
+    },
+    {
+      "fieldname": "verified_at",
+      "label": "Verified at",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "verification_method",
+      "label": "Verification method",
+      "fieldtype": "Select",
+      "options": "\nManual\nEngineer capture",
+      "read_only": 1
+    },
+    {
+      "fieldname": "verification_flagged",
+      "label": "Flagged by the engineer",
+      "fieldtype": "Check",
+      "default": "0",
+      "read_only": 1,
+      "description": "The engineer passed it on to the project manager with a remark (P156, 1 December 2026): look at it more carefully."
+    },
+    {
+      "fieldname": "verification_remarks",
+      "label": "Engineer's remark",
+      "fieldtype": "Small Text",
+      "read_only": 1
+    },
+    {
+      "fieldname": "app_version",
+      "label": "App version (last save from the app)",
+      "fieldtype": "Data",
+      "length": 40,
+      "read_only": 1,
+      "description": "The X-App-Version the phone app sent with the last save of this entry (P158)."
+    },
     {
       "fieldname": "attendance_key",
       "label": "Unique worker / shift key",
@@ -477,33 +477,6 @@
       "read_only": 1,
       "no_copy": 1,
       "description": "P159 (owner, 1 December 2026): a supervisor or engineer marked a worker of another team in one of their departments. A normal face mark, not a hand mark; it goes straight to the project manager, flagged, until the worker's team is matched again. Responsible supervisor is the worker's own supervisor; Captured by is who marked."
-    }
-  ],
-  "track_changes": 1,
-  "permissions": [
-    {
-      "role": "Field Attendance Verifier",
-      "read": 1
-    },
-    {
-      "role": "System Manager",
-      "read": 1,
-      "write": 0,
-      "create": 0,
-      "report": 1,
-      "export": 1
-    },
-    {
-      "role": "Field Supervisor",
-      "read": 1
-    },
-    {
-      "role": "Field Attendance Approver",
-      "read": 1
-    },
-    {
-      "role": "HR Manager",
-      "read": 1
     },
     {
       "fieldname": "key_signed",
@@ -551,6 +524,33 @@
       "fieldtype": "Data",
       "read_only": 1,
       "description": "P172: a check-in taken without signal that the server could not match to the person's own face (the reason code); it waits for an approver."
+    }
+  ],
+  "track_changes": 1,
+  "permissions": [
+    {
+      "role": "Field Attendance Verifier",
+      "read": 1
+    },
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 0,
+      "create": 0,
+      "report": 1,
+      "export": 1
+    },
+    {
+      "role": "Field Supervisor",
+      "read": 1
+    },
+    {
+      "role": "Field Attendance Approver",
+      "read": 1
+    },
+    {
+      "role": "HR Manager",
+      "read": 1
     }
   ],
   "autoname": "hash",
