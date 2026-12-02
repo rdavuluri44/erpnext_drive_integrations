@@ -12,7 +12,7 @@ from django.db import transaction
 from django.test import RequestFactory
 from django.utils.timezone import now
 
-from authentik.core.models import AuthenticatedSession, Group, Session, User
+from authentik.core.models import Application, AuthenticatedSession, Group, Session, User
 from authentik.core.sessions import SessionStore
 from authentik.events.signals import SESSION_LOGIN_EVENT
 from authentik.events.models import Event
@@ -135,12 +135,19 @@ def authorize(user, http, flow=True):
     return result.passing, list(result.messages)
 
 
-def command(target, caller, **context):
-    request = PolicyRequest(target)
-    http = RequestFactory().post("/api/v3/policies/all/x/test/", secure=True, HTTP_HOST=TV["RP_ID"])
+COMMAND_APP = Application(slug=LIB["command_app_slug"](LIB["settings_from"](RAW)), name="native")
+
+
+def command(target, caller, path=None, **context):
+    """The ERP's call as authentik's access check runs it: the caller is the request's user and the policy's user,
+    the application is the request's object, the call is in the query string."""
+    query = dict(context, person=str(target.pk))
+    http = RequestFactory().get(path or f"/api/v3/core/applications/{COMMAND_APP.slug}/check_access/", query,
+                                secure=True, HTTP_HOST=TV["RP_ID"])
     http.user = caller
+    request = PolicyRequest(caller)
     request.set_http_request(http)
-    request.context = dict(context)
+    request.obj = COMMAND_APP
     result = POLICIES["command"].passes(request)
     return result.passing, list(result.messages)
 
@@ -469,9 +476,9 @@ try:
         person.refresh_from_db()
         check("command: lift_suspension restores the keys", ok and not LIB["is_suspended"](person.attributes)
               and run("suspended", person, {"pending_user": person})[0])
-        plan = FlowPlan(flow_pk=flow.pk.hex)
-        ok, messages = command(person, erp, action="suspend", reason="x", flow_plan=plan)
-        check("command: never inside a flow", not ok and messages == ["APP_KEYS_REFUSED not-a-call"])
+        ok, messages = command(person, erp, path="/api/v3/core/applications/", action="suspend", reason="x")
+        check("command: any other evaluation of the application (a library listing) does nothing", not ok
+              and messages == [] and not LIB["is_suspended"](User.objects.get(pk=person.pk).attributes))
         test_request = PolicyRequest(person)
         test_request.set_http_request(HTTP)
         test_request.context = {"pending_user": person.pk}

@@ -30,20 +30,27 @@ discussion that led to a decision is not repeated here.
     `end_second_device_sessions` when it times a second device out;
   - **suspension:** the ERP calls `suspend` (keys refused at sign-in with `APP_KEY_SUSPENDED`, every session, token,
     flow link and app password ended, no invitation accepted) and `lift_suspension`; a suspension gate after every
-    sign-in gate and first in every authorization flow also stops a session made in an exempt flow;
-  - **the ERP's calls** go through authentik's policy test API to one unbound policy (`app-keys-command`) that checks
-    the caller itself (the invitation issuers' group or an administrator); the issuing account gains one right,
-    `authentik_policies.view_policy` (a role `app-keys-command-callers` on the issuers' group);
+    sign-in gate, and a policy on every authorization flow itself, also stop a session made in an exempt flow;
+  - **the ERP's calls** go through authentik's access check of one application, `app-keys-commands` (no provider,
+    in nobody's library), whose only policy (`app-keys-command`) does the work and checks the caller itself (the
+    invitation issuers' group or an administrator); the issuing account gains no right;
   - **re-key:** the phone's enrollment flow with a re-key invitation (`rekey: true`); the new key replaces the old
     phone key, signs out its sessions and keeps a tablet key;
   - the enrolled key's record now carries its public key (SPKI and COSE) for the ERP, outside the signed fields, so
     P82's records stay valid; a session's refresh tokens are deleted with it (authentik keeps them otherwise).
 - **Why this way:** authentik never tells a QR sign-in from the app's own (no `authenticatorAttachment` reaches it)
   and keeps only the signature counter of an assertion, so the counter is the one signed value the app can mark the
-  route with. The policy test API is the only synchronous way for the ERP to reach code inside the sign-in service
-  with a narrow right; the alternative (rights to delete any session and change any person) is broader. The object
-  permission on that one policy is refused by authentik 2026.8.7, hence the global read right, which the configuration
-  check reports.
+  route with. An application's access check is the one authentik endpoint that runs a policy for a
+  non-administrator, synchronously, without a further right; the alternative (rights to delete any session and change
+  any person) is broader. The policy test API was planned first and dropped on test: authentik 2026.8.7 answers every
+  non-administrator with an error for an expression policy ("WrongAppError").
+- **On test (2 December 2026, the coordinator's go):** the first apply made every app's sign-in hang and was rolled
+  back at once (back to P82's state, exactly). Cause: authentik sends a policy's result, with the whole policy text,
+  through a pipe before it reads it, and the module's text had grown past the pipe's 64 KiB buffer (proved on test: a
+  40 kB policy finishes, a 70 kB one blocks; register AUTHENTIK-18). Each policy now holds only what its gate uses
+  (the largest 36 kB; rendering refuses over 48 KiB), every policy is run through that pipe in the native test, and
+  the authorization check is a policy on the flow itself, so an app's sign-in still redirects straight back to the
+  app.
 - **After the independent review (same day):** the class is taken from the counter of the assertion itself (a later
   sign-in of the same key could otherwise relabel a QR sign-in as the phone); the session gate runs again at every
   app's sign-in, so a browser that skips the request after the sign-in step is still limited, and an unlimited second
@@ -55,7 +62,7 @@ discussion that led to a decision is not repeated here.
   refused for a person with no earlier key. Left to the owner: refresh tokens that apps on a computer were given
   outlive its 4 hours when the session ends by itself (CONTRACT.md 8.4).
 - **Hardening of P82 found on the way:** the setup gate deleted a person's unused refused keys when run through the
-  policy test API with a context of the caller's own; every flow gate now acts only inside a flow. The rollback now
+  policy test API (an administrator's tool) with a context of the caller's own; every flow gate now acts only inside a flow. The rollback now
   writes back the parent rows of authentik's multi-table objects, so a rollback over an earlier apply restores it
   exactly (rehearsed in a rolled-back transaction on test: the dump after rollback equals the dump before apply).
 - **Considered and set aside:** a separate small service with an administrator's token (a new component holding a

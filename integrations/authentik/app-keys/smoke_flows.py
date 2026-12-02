@@ -14,8 +14,8 @@ They play a client that tries to get round the rule, and pass when the service r
            for smoke_device.py, and writes the private key to --key-file (root-only, delete it afterwards)
   signin   sign in to an authentication flow with that key: the sign-in gate (or the passkey step) must refuse.
            python3 smoke_flows.py signin --base ... --flow <slug> --username <name> --key-file key.pem
-  command  the ERP's calls (P173, CONTRACT.md section 8) through the policy test API, as the issuing account: status,
-           suspend, status again, lift_suspension, end_second_device_sessions, and an unknown action refused
+  command  the ERP's calls (P173, CONTRACT.md section 8) through the command application's access check, as the
+           issuing account: status, suspend (seen on the person), lift, end second devices, refusals
            python3 smoke_flows.py command --base ... --token-file token --username <name>
 
 Needs `requests` and `cryptography`; testvectors.py next to this file. Prints results only, never the invitation.
@@ -206,34 +206,31 @@ def command(args):
     api = requests.Session()
     api.headers.update({"Authorization": "Bearer " + Path(args.token_file).read_text().strip(),
                         "Accept": "application/json"})
-    found = api.get(f"{base}/api/v3/policies/all/", params={"search": "app-keys-command"}, timeout=30)
-    policies = [p for p in found.json().get("results", []) if p.get("name") == "app-keys-command"]         if found.status_code == 200 else []
-    if not result("the issuer finds the command policy by name", len(policies) == 1, f"HTTP {found.status_code}"):
-        return False
     people = api.get(f"{base}/api/v3/core/users/", params={"username": args.username}, timeout=30).json()["results"]
     person = people[0]["pk"]
-    url = f"{base}/api/v3/policies/all/{policies[0]['pk']}/test/"
+    url = f"{base}/api/v3/core/applications/app-keys-commands/check_access/"
 
-    def call(**context):
-        answer = api.post(url, json={"user": person, "context": context}, timeout=30)
-        body = answer.json() if answer.status_code == 200 else {}
-        return answer.status_code, body.get("passing"), (body.get("messages") or [""])[0]
+    def call(**query):
+        answer = api.get(url, params=dict(query, person=person), timeout=30)
+        return answer.status_code, (answer.json() if answer.status_code == 200 else {}).get("passing")
+
+    def suspended():
+        attributes = api.get(f"{base}/api/v3/core/users/{person}/", timeout=30).json().get("attributes") or {}
+        return bool(attributes.get("app_keys_suspension"))
 
     ok = True
-    for name, context, want in (
-            ("status of a person", {"action": "status"}, (True, '"suspended": false')),
-            ("suspend with a reason", {"action": "suspend", "reason": "smoke test"}, (True, '"action": "suspend"')),
-            ("status shows the suspension", {"action": "status"}, (True, '"suspended": true')),
-            ("lift the suspension", {"action": "lift_suspension", "reason": "smoke test"},
-             (True, '"was_suspended": true')),
-            ("end second-device sessions", {"action": "end_second_device_sessions", "reason": "smoke test"},
-             (True, '"sessions_ended": 0')),
-            ("an unknown action is refused", {"action": "delete_user", "reason": "x"},
-             (False, "APP_KEYS_REFUSED command")),
-            ("a suspension without a reason is refused", {"action": "suspend"}, (False, "APP_KEYS_REFUSED reason"))):
-        status, passing, message = call(**context)
-        ok = result("command: " + name, status == 200 and passing is want[0] and want[1] in message,
-                    f"HTTP {status}, passing {passing}, {message[:120]}") and ok
+    for name, query, want, after in (
+            ("status of a person", {"action": "status"}, True, False),
+            ("suspend with a reason", {"action": "suspend", "reason": "smoke test"}, True, True),
+            ("lift the suspension", {"action": "lift_suspension", "reason": "smoke test"}, True, False),
+            ("end second-device sessions", {"action": "end_second_device_sessions", "reason": "smoke test"}, True,
+             False),
+            ("an unknown action is refused", {"action": "delete_user", "reason": "x"}, False, False),
+            ("a suspension without a reason is refused", {"action": "suspend"}, False, False)):
+        status, passing = call(**query)
+        now_suspended = suspended()
+        ok = result("command: " + name, status == 200 and passing is want and now_suspended is after,
+                    f"HTTP {status}, passing {passing}, suspended afterwards {now_suspended}") and ok
     return ok
 
 

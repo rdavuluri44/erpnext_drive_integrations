@@ -81,8 +81,10 @@ TABLET_FLOW = SETTINGS["tablet_flow"]
 CLAIM_PROVIDERS = PROFILE.get("device_claim_providers", [])
 if not isinstance(CLAIM_PROVIDERS, list) or not all(isinstance(n, str) and n for n in CLAIM_PROVIDERS):
     raise SystemExit("APP_KEYS_ERROR device_claim_providers is a list of OAuth2 provider names")
+# An earlier build gave the issuers a role for the policy test API, which authentik 2026.8.7 refuses to any account but
+# an administrator for an expression policy (WrongAppError): apply removes the role if it is there.
 CALLER_ROLE = f"{NS}-command-callers"
-CALLER_PERMS = ["authentik_policies.view_policy"]
+COMMAND_APP = LIB["command_app_slug"](SETTINGS)
 MESSAGES = {
     "signin": "APP_KEY_SIGNIN_REFUSED: Sign in with your key from the ERP Mobile app. "
               "Other passkeys, security keys and codes are not accepted.",
@@ -320,18 +322,13 @@ def report_devices():
         out("device claim on", repr(name), "present" if has else "absent", "| other mappings writing it:",
             claim_conflicts(provider) or "none", "| in the ID token", provider.include_claims_in_id_token,
             "| back-channel logout", bool(provider.logout_uri) and provider.logout_method == "backchannel")
-    command = ExpressionPolicy.objects.filter(name=f"{NS}-command").first()
-    out("command policy", command.pk if command else "missing", "| bound anywhere:",
-        PolicyBinding.objects.filter(policy__name=f"{NS}-command").exists())
-    role = Role.objects.filter(name=CALLER_ROLE).first()
-    out("command callers role", "present" if role else "missing", "| groups",
-        sorted(role.groups.values_list("name", flat=True)) if role else [])
-    # A caller of the policy test API can run any expression policy with a context of its own; ours act only inside a
-    # flow (or, the command policy, only for an allowed caller). These are the others, for a reviewer to read.
-    from authentik.policies.models import Policy
-    out("other policies a caller could test:",
-        sorted(f"{type(p).__name__}:{p.name}" for p in Policy.objects.select_subclasses().exclude(
-            name__startswith=NS + "-")) or "none")
+    from authentik.core.models import Application
+    app = Application.objects.filter(slug=COMMAND_APP).first()
+    bindings = list(PolicyBinding.objects.filter(policy__name=f"{NS}-command"))
+    out("command application", COMMAND_APP, "present" if app else "missing", "| provider",
+        bool(app and app.provider_id), "| command policy bound to it only:",
+        bool(app) and len(bindings) == 1 and bindings[0].target_id == app.pbm_uuid,
+        "| old callers role:", "present" if Role.objects.filter(name=CALLER_ROLE).exists() else "none")
     issuers = Group.objects.filter(name=SETTINGS["invitation_issuer_group"]).first()
     out("invitation issuers who are not service accounts (they hold the same rights):",
         sorted(issuers.users.exclude(type="service_account").values_list("username", flat=True)) if issuers else [])
@@ -365,6 +362,8 @@ def ours():
         "prompts": list(Prompt.objects.filter(name__startswith=NS + "-")),
         "mappings": list(ScopeMapping.objects.filter(name__startswith=NS + "-")),
         "roles": list(Role.objects.filter(name__startswith=NS + "-")),
+        "apps": list(__import__("authentik.core.models", fromlist=["Application"]).Application.objects.filter(
+            slug=COMMAND_APP)),
     }
 
 
@@ -416,17 +415,21 @@ def gate_policy(kind):
 
 
 def command_policy():
-    """The policy the ERP calls through the policy test API (CONTRACT.md, section 8). Never bound to anything: its
-    only way in is that API, for callers in the invitation issuers' group (the role below) and administrators."""
+    """The ERP's calls (CONTRACT.md, section 8): the command policy, bound only to the application
+    `<namespace>-commands` (no provider, no launch address: never in anyone's library), whose access check
+    (`check_access`) any signed-in account may run for itself; the policy checks the caller and acts only on that
+    call. No permission is given to anyone."""
+    from authentik.core.models import Application
     policy, _ = ExpressionPolicy.objects.update_or_create(name=f"{NS}-command", defaults={
         "expression": render("command"), "execution_logging": False})
-    PolicyBinding.objects.filter(policy=policy).delete()
-    role, _ = Role.objects.get_or_create(name=CALLER_ROLE)
-    role.assign_perms(CALLER_PERMS)
-    issuers = Group.objects.get(name=SETTINGS["invitation_issuer_group"])
-    if issuers.is_superuser:
-        fail("the invitation issuers' group must not be an administrator group")
-    role.groups.set([issuers])
+    app, _ = Application.objects.update_or_create(slug=COMMAND_APP, defaults={
+        "name": "App keys: the ERP's calls", "provider": None, "meta_launch_url": "", "open_in_new_tab": False,
+        "policy_engine_mode": "all"})
+    PolicyBinding.objects.filter(policy=policy).exclude(target=app).delete()
+    PolicyBinding.objects.filter(target=app).exclude(policy=policy).delete()
+    PolicyBinding.objects.update_or_create(target=app, policy=policy, defaults={
+        "order": 0, "enabled": True, "negate": False, "failure_result": False, "timeout": 30})
+    Role.objects.filter(name=CALLER_ROLE).delete()
     return policy
 
 
@@ -612,7 +615,7 @@ def rollback():
         for provider in OAuth2Provider.objects.filter(property_mappings__name__startswith=NS + "-"):
             provider.property_mappings.remove(*provider.property_mappings.filter(name__startswith=NS + "-"))
         for key in ("bindings", "flow", "prompt_stages", "prompts", "invitation", "setup", "deny", "policies",
-                    "mappings", "roles"):
+                    "mappings", "roles", "apps"):
             for obj in owned[key]:
                 obj.delete()
         for item in serializers.deserialize("json", json.dumps(before["owned"])):
@@ -624,7 +627,7 @@ def rollback():
         role = Role.objects.filter(name=CALLER_ROLE).first()
         if role is not None:
             # A role's permissions live in their own table, which the serialized role does not carry.
-            role.assign_perms(CALLER_PERMS)
+            role.assign_perms(["authentik_policies.view_policy"])
             role.groups.set(Group.objects.filter(pk__in=before.get("caller_groups", [])))
         for name, state in before["setup"].items():
             stage = AuthenticatorWebAuthnStage.objects.filter(name=name).first()

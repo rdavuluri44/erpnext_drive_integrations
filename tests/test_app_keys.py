@@ -649,11 +649,11 @@ class Devices(unittest.TestCase):
 
     def test_the_contract_names_the_erp_interface(self):
         text = " ".join((MODULE / "CONTRACT.md").read_text().split())
-        for needle in ("unformat_device", "APP_KEY_SUSPENDED", "APP_KEY_SESSION_REFUSED", "/api/v3/policies/all/",
-                       "/test/", '"action": "suspend"', "lift_suspension", "end_second_device_sessions",
-                       "authentik_policies.view_policy", "public_key_spki", '"rekey": true',
+        for needle in ("unformat_device", "APP_KEY_SUSPENDED", "APP_KEY_SESSION_REFUSED",
+                       "/api/v3/core/applications/app-keys-commands/check_access/", "person=", "action=suspend",
+                       "lift_suspension", "end_second_device_sessions", "public_key_spki", '"rekey": true',
                        "erp_tablet_request", "tablet_reason", "erp-tablet-enrollment", "odd", "even",
-                       "APP_KEYS_OK", "APP_KEYS_REFUSED"):
+                       "APP_KEYS_OK", "APP_KEYS_REFUSED", '"passing": true'):
             self.assertIn(needle, text, needle)
 
 

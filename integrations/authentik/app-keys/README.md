@@ -107,8 +107,8 @@ What it applies (`apply`):
    tablet's enrollment flow (`erp-tablet-enrollment`, the phone flow's steps and gates, shared); the session gate
    also right after the suspension gate in every authorization flow (an authorization flow is never exempt); the
    suspension gate after the setup gate of a flow in `setup_login_flows`; in the full phase only, the command policy
-   (bound nowhere) and the role `<namespace>-command-callers` (`authentik_policies.view_policy`) on the invitation
-   issuers' group, and the device claim on the providers in `device_claim_providers` (and on no other). `apply` refuses a
+   bound only to the application `<namespace>-commands` (no provider, in nobody's library; the ERP calls it through
+   that application's access check, and no right is given to anyone), and the device claim on the providers in `device_claim_providers` (and on no other). `apply` refuses a
    named provider that is missing or that another mapping already gives the claim to.
 
 What it never touches: the administrators' recovery link (`ak create_recovery_key`,
@@ -204,7 +204,7 @@ Only this tool adds the "Unknown devices" type to a passkey step, and only where
   refused providers, code-only sign-in), invitations, settings and rendering.
 - `test_native.py` (`configure_app_keys.sh ... native-test`): the rendered policies inside authentik, rolled back.
 - `smoke.sh`: a self-made key through the real enrollment flow, an invitation through the API, and sign-ins with
-  an unenrolled app-AAGUID key and a Google key, all refused; from P173 the ERP's calls through the policy test API
+  an unenrolled app-AAGUID key and a Google key, all refused; from P173 the ERP's calls through the command application's access check
   as an issuing account (status, suspend, lift, end second devices, refusals).
 - P173 in `tests/test_app_keys.py` (Devices): the counter's route, the four classes, a tablet never for QR, the claim
   only from the login record, suspension failing closed, the 4-hour end, the calls, the invitation purposes; in

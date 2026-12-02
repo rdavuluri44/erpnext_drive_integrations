@@ -1252,26 +1252,42 @@ def _caller_ok(caller, settings):
     return bool(group) and caller.all_groups().filter(name=group).exists()
 
 
+def command_app_slug(settings):
+    """The application whose access check carries the ERP's calls (CONTRACT.md, section 8)."""
+    return settings["namespace"] + "-commands"
+
+
 def command_gate(policy_request, message):
-    """The ERP's calls (CONTRACT.md, section 8), through authentik's policy test API: POST
-    /api/v3/policies/all/<this policy>/test/ with {"user": <person pk>, "context": {"action": ..., "reason": ...}}.
-    The caller is the API request's own account; the person is the request's user. Answers one message,
-    "APP_KEYS_OK <json>" or "APP_KEYS_REFUSED <code>", and passing true or false."""
+    """The ERP's calls (CONTRACT.md, section 8), bound to the application `<namespace>-commands` (no provider, never
+    in anyone's library) and reached through authentik's access check of that application:
+    GET /api/v3/core/applications/<namespace>-commands/check_access/?person=<pk>&action=<action>&reason=<why>.
+    The caller is the API request's own account, checked here (the invitation issuers' group or an administrator);
+    the person is `person`. The answer's `passing` is the result; an administrator also sees the message
+    "APP_KEYS_OK <json>" or "APP_KEYS_REFUSED <code>". Any other evaluation of the application (a library listing)
+    refuses without a record."""
     from django.db import transaction
     from django.utils.timezone import now
-    from authentik.core.models import User
+    from authentik.core.models import Application, User
     settings = _settings()
     http = policy_request.http_request
-    caller = getattr(http, "user", None) if http is not None else None
+    obj = policy_request.obj
+    if (http is None or _in_flow(policy_request) or not isinstance(obj, Application)
+            or obj.slug != command_app_slug(settings)
+            or not str(getattr(http, "path", "")).endswith("/core/applications/" + obj.slug + "/check_access/")):
+        return False
+    caller = getattr(http, "user", None)
+    query = getattr(http, "GET", {})
     target, action, reason = None, None, None
     try:
-        if http is None or _in_flow(policy_request):
-            raise Refused("not-a-call")
-        target = _person(getattr(policy_request.user, "pk", None), active_only=False)
+        person = str(query.get("person", ""))
+        target = _person(int(person), active_only=False) if person.isdigit() else None
         caller_superuser = bool(getattr(caller, "is_superuser", False))
         protected = target is not None and (target.is_superuser or target.all_groups().filter(
             name__in=settings["protected_groups"]).exists() or target.all_groups().filter(is_superuser=True).exists())
-        action, reason = check_command(policy_request.context, caller_ok=_caller_ok(caller, settings),
+        call = {"action": query.get("action")}
+        if query.get("reason") is not None:
+            call["reason"] = query.get("reason")
+        action, reason = check_command(call, caller_ok=_caller_ok(caller, settings),
                                        target_internal=target is not None and target.type == "internal",
                                        target_protected=protected, caller_superuser=caller_superuser)
         result = {"action": action}

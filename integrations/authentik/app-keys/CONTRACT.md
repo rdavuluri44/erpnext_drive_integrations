@@ -256,49 +256,41 @@ Every sign-in through the rule is given one device class, and the ERP's tokens c
 ### 8.2 The ERP's calls
 
 The ERP's issuing service account (in the invitation issuers' group, portable name `App Key Invitation Issuers`)
-calls one policy of the sign-in service, `app-keys-command`, through authentik's policy test API. The policy is bound
-nowhere: this API is its only way in. It checks the caller itself: only a member of the invitation issuers' group or
-an administrator; anyone else gets `APP_KEYS_REFUSED caller`. An administrator, or a member of a protected group, can
-be suspended, lifted or have their second devices ended only by an administrator (`user-protected`), as with their
-invitations; a suspension an administrator made is lifted only by an administrator (`suspension-by-admin`). The
-policy exists only once the full rule is applied (P82's phase `full`): before that a suspension could not stop a
-sign-in, so the ERP gets no policy (an empty search) rather than a suspension that does nothing.
+calls the sign-in service through authentik's **access check of one application**, `app-keys-commands`. That
+application has no provider and no launch address (it is in nobody's library); its only policy, `app-keys-command`,
+does the work and checks the caller itself: only a member of the invitation issuers' group or an administrator. Any
+other caller, and any other evaluation of the application, is refused and changes nothing. An administrator, or a
+member of a protected group, can be suspended, lifted or have their second devices ended only by an administrator
+(`user-protected`); a suspension an administrator made is lifted only by an administrator (`suspension-by-admin`).
+The application exists only once the full rule is applied (P82's phase `full`); before that a suspension could not
+stop a sign-in.
 
-1. **Find it once:** `GET /api/v3/policies/all/?search=app-keys-command`; take the result whose `name` is exactly
-   `app-keys-command`, and keep its `pk`.
-2. **Find the person:** `GET /api/v3/core/users/?username=<user name>`: its `pk` (the account can view people).
-3. **Call:** `POST /api/v3/policies/all/<policy pk>/test/` with
-   `{"user": <person pk>, "context": {"action": "<action>", "reason": "<why, 1 to 280 characters>"}}`, the API token in
-   `Authorization: Bearer <token>`.
+1. **Find the person:** `GET /api/v3/core/users/?username=<user name>`: its `pk` (the account can view people).
+2. **Call:** `GET /api/v3/core/applications/app-keys-commands/check_access/?person=<person pk>&action=<action>&reason=<why,
+   1 to 280 characters>`, the API token in `Authorization: Bearer <token>`. (A `GET` with an effect: it is the one
+   authentik endpoint that runs a policy for a non-administrator without a further right.) For example
+   `.../check_access/?person=42&action=suspend&reason=on%20leave%20and%20active`.
 
 | Action (the call in the ERP) | What it does |
 |---|---|
-| `suspend` (`suspend_key(user, reason)`) | records the suspension on the person (`attributes.app_keys_suspension`: since, reason, by), then ends every sign-in session of the person (back-channel logout to the ERP), every OAuth access, refresh and device token, every flow link and every app password and API token (an administrator's API tokens stay). From then on every sign-in with any of the person's keys is refused with `APP_KEY_SUSPENDED`, every app's sign-in through the service is refused the same way, and no invitation (enrolment, re-key, tablet) is accepted for the person. Calling it again keeps the first record and ends any session again. |
+| `suspend` (`suspend_key(user, reason)`) | records the suspension on the person (`attributes.app_keys_suspension`: since, reason, by), then ends every sign-in session of the person (back-channel logout to the ERP), every OAuth access, refresh and device token, every flow link and every app password and API token (an administrator's API tokens stay). From then on every sign-in with any of the person's keys is refused with `APP_KEY_SUSPENDED`, every app's sign-in through the service is refused, and no invitation (enrolment, re-key, tablet) is accepted for the person. Calling it again keeps the first record and ends any session again. |
 | `lift_suspension` (`lift_suspension(user, reason)`) | removes the suspension: the keys work again. Sessions do not come back; the person signs in again. |
 | `end_second_device_sessions` (`end_second_device_sessions(user)`, with a reason such as `network-mismatch` or `idle`) | ends the person's second-device sessions (`qr` and `tablet`) with their tokens; the phone's session and sessions outside the rule stay. |
-| `status` (no reason) | the suspension (`suspended`, `suspended_since`) and the number of the person's sessions by class. |
+| `status` (no reason) | for an administrator only: the suspension and the person's sessions by class (in the answer's message). |
 
-**The answer** (HTTP 200): `{"passing": true, "messages": ["APP_KEYS_OK {...}"], "log_messages": [...]}` with a JSON
-object of what was done, for example `{"action": "suspend", "already": false, "sessions_ended": 2, "grants_ended":
-5, "flow_links_ended": 0, "personal_logins_ended": 0}`, `{"action": "lift_suspension", "was_suspended": true}`,
-`{"action": "end_second_device_sessions", "sessions_ended": 1}` or `{"action": "status", "suspended": false,
-"suspended_since": null, "sessions": {"phone": 1, "qr": 1}}`. A refusal is `{"passing": false, "messages":
-["APP_KEYS_REFUSED <code>"]}`: `caller` (not an allowed account), `command` (unknown action), `reason` (missing, padded
-or longer than 280 characters), `user-not-allowed` (the person is a service account, not a person), `user-protected`,
-`suspension-by-admin`. HTTP 400 means the
-person is unknown or not visible to the account, 403 that the account lacks the permission below, 404 that the policy
-pk is wrong. Every call is an event `custom_app_keys` (gate `command`) with the caller, the person, the reason and the
-result.
+**The answer** (HTTP 200): `{"passing": true, ...}` when the call was done, `{"passing": false, ...}` when it was
+refused. authentik shows the details only to an administrator (`messages`: `"APP_KEYS_OK {...}"`, for example
+`{"action": "suspend", "already": false, "sessions_ended": 2, ...}`, or `"APP_KEYS_REFUSED <code>"`). The ERP reads
+the result from `passing`, and the suspension itself on the person (`GET /api/v3/core/users/<pk>/`,
+`attributes.app_keys_suspension`). Refusal codes, in the event log: `caller`, `command`, `reason`,
+`user-not-allowed` (unknown person, or a service account), `user-protected`, `suspension-by-admin`. Every call is an
+event `custom_app_keys` (gate `command`) with the caller, the person, the reason and the result.
 
-**The rights, and why these:** besides the four of section 5 (add and view invitations, view flows, view people, view
-WebAuthn devices), the account needs **`authentik_policies.view_policy`**, given by the role `app-keys-command-callers`
-that `configure_app_keys.sh apply` attaches to the invitation issuers' group. It is the policy test API's own
-permission. authentik 2026.8.7 cannot give it on one policy only (an object permission on an expression policy is
-refused, "WrongAppError", checked on test 2 December 2026), so it lets the account read every policy's text and test
-any policy as any person it can view. Our gates act only inside a flow and refuse a test call; the other policies on
-the instance are listed by `configure_app_keys.sh check` ("other expression policies a caller could test") for review.
-The alternative, the rights to delete any session and change any person, is broader. No other right is needed: the
-account cannot change people, groups or sessions directly.
+**The rights:** none beyond the four of section 5 (add and view invitations, view flows, view people, view WebAuthn
+devices). authentik lets any signed-in account run an application's access check for itself; the policy decides who
+may act. (An earlier plan used the policy test API with `authentik_policies.view_policy`: on test, authentik 2026.8.7
+answered every non-administrator with an error for an expression policy, "WrongAppError", so it was dropped and the
+role removed.)
 
 ### 8.3 The phone key's public key, for the ERP
 

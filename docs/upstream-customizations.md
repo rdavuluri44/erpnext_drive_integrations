@@ -1216,8 +1216,8 @@ every authentik upgrade.**
   sign-in step of a gated flow, and second in every authorization flow); in the session the mark
   `app_keys_second_device_limited`; the flow
   `erp-tablet-enrollment` (the phone flow's stages, shared); the scope mapping `app-keys-device-claim` (scope `openid`)
-  on the providers the profile names; the role `app-keys-command-callers` (global `authentik_policies.view_policy`) on
-  the invitation issuers' group; the group `Tablet Key Invitation Issuers`; per person the attribute
+  on the providers the profile names; the policy `app-keys-authorize` bound to every authorization-designation flow
+  itself; the application `app-keys-commands` (no provider) with `app-keys-command` bound to it; the group `Tablet Key Invitation Issuers`; per person the attribute
   `app_keys_suspension`; per record the kind `tablet` and the unsigned fields `purpose`, `reason`, `public_key_cose`,
   `public_key_spki`.
 - **How:** objects and settings made by a script in `ak shell` (`configure_app_keys.sh check | apply | rollback`),
@@ -1273,14 +1273,21 @@ every authentik upgrade.**
     (`clean_expired_models`), with back-channel logout through `AuthenticatedSession` deletion;
   - deleting an `AuthenticatedSession` sending back-channel logout and deleting its access tokens, while refresh and
     device tokens only lose their session (`SET_DEFAULT`), so the module deletes them itself;
-  - the policy test API (`POST /api/v3/policies/all/<pk>/test/`): global `authentik_policies.view_policy` (an object
-    permission on an expression policy raises `WrongAppError`), the target user visible to the caller, the context
-    replaced by the caller's JSON, run in the process with `debug` set, `ak_message` texts in `messages`;
+  - a stage policy run in the same process (`PolicyProcess.run`) sending its result, with the binding and the whole
+    policy text, through a pipe before the engine reads it: a result over the pipe's buffer (64 KiB on Linux) blocks
+    the request for ever (seen on test 2 December 2026; an upstream bug, not reported yet), so each rendered policy
+    stays under 48 KiB;
+  - a flow's own policy bindings checked when an app's sign-in is planned, with the flow as the request's object, an
+    authorization flow without steps redirecting straight back to the app (`requires_flow_executor`);
+  - an application's access check (`GET /api/v3/core/applications/<slug>/check_access/`): no permission needed, the
+    caller as the policy's user, the API request as its HTTP request, `passing` only for non-administrators; the
+    policy test API, by contrast, answers non-administrators with `WrongAppError` for an expression policy;
   - guardian roles attached to groups (`Role.groups`).
 - **How:** no patch; objects made by `configure_app_keys.sh apply`, as AUTHENTIK-16.
 - **Upgrade:** **re-check**: read the validate stage, the login signal, `IDToken.new` and `UserInfoView.get_claims`,
-  the session store, the OAuth token models' `session` links and the policy test API on the new version, then
-  `native-test` (it builds the ERP's ID token through `IDToken.new`) and `smoke.sh` (it calls the policy test API with
+  the session store, the OAuth token models' `session` links, `PolicyProcess.run` and the pipe, the flow planner's
+  `requires_flow_executor` and the applications' `check_access` on the new version, then
+  `native-test` (it builds the ERP's ID token through `IDToken.new`) and `smoke.sh` (it calls the access check with
   an issuing account's token). **Silent** if the counter stopped being saved (every sign-in would become `qr`: no
   approvals on the phone, visible to people) or if the test API began running policies in a subprocess or with a
   context of its own (the calls would fail: visible to the ERP).
