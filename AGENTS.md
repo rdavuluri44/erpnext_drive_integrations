@@ -148,7 +148,7 @@ private companion) with why, the P item, the register entry and a log of every c
 3. A post stops being watched only when we no longer use that project: status `stopped` with the reason.
 
 <!-- owner-working-agreements:start -->
-<!-- Generated from the owner's working agreements (0ed21b8 2026-11-30); do not edit. -->
+<!-- Generated from the owner's working agreements (e7db31b 2026-12-02); do not edit. -->
 
 ## The owner's working agreements (public copy)
 
@@ -211,6 +211,20 @@ the owner's private operations. A project's own rules above add what is specific
   asks for something, first answer with what I understood, what I would change, the
   options and trade-offs, then wait. A "go" covers only what was asked; ask again for
   anything new found along the way.
+  - **A rule the owner proposes is reviewed for the ways around it** (owner, 1 December
+    2026). When the owner gives a rule and its aim and asks for my review, I first list every
+    existing way to reach the same outcome without the rule: other choices in the screens,
+    fallbacks, limits that offer an alternative, older switches and settings, other calls
+    or apps that write the same record. I bring each one with my review and a
+    recommendation, so the rule closes what it is meant to close. Built into all our work,
+    not only the project where it was asked.
+- **An answer is not a go** (owner, 2 December 2026). We are always in planning until the
+  owner says "go". A choice, a "yes" or an "as recommended" settles the plan; it starts no
+  change of any kind: no code, work items, decision-log entries, SOPs, guides, records,
+  branches, commits or pull requests. After each decision I list what I would change and
+  where, and wait for "go". A "go" covers that list only. The owner, after an agent recorded
+  a choice and opened a pull request on its own: "assume we're always in planning until i
+  say 'go'".
 - **The "go" is for the strategy, not for each command** (owner, 25 November 2026). The
   owner approves the approach, the decisions and the scope before work starts. After the
   "go", carry out the agreed work, including the commands, connections and pushes it needs,
@@ -436,6 +450,36 @@ keeps one app that suits many companies, and a change of mind never needs a new 
   does, and for whom) and about what only the owner can do (accounts, keys, legal choices).
 - **Existing hard-coded choices** become settings when that code is next changed.
 
+### Every decision written down: workflow, logic, code (owner, 1 December 2026)
+
+We build a system by deciding how the work flows, turning that into rules, and writing code to match. All three
+are written down as a guide, so the person who sets the system up or runs it never has to guess. Without it,
+setting up becomes trial and error.
+
+- **One guide per workflow**, in the project's public repository (`docs/guides/`), written for roles, not names.
+  Each guide has:
+  - **Workflow:** who does what, in which order, from setting it up on day one to daily use and the exceptions;
+  - **Logic:** each rule, with who decided it, when and why, and what it replaced;
+  - **Code:** where each rule is enforced, the calls, the refusal codes, and every setting with its default, its
+    range and who may change it;
+  - **A setup checklist** to follow from scratch, and links to the SOPs for the steps a person does by hand (see
+    "Standard operating procedures").
+- **Written with the decision, once the owner says "go".** A decision taken in a conversation, a pull request
+  comment or a meeting is not a "go" (see "An answer is not a go"). After each decision I list the record changes it
+  needs (guide, SOP, decision log, work item, records) and where, and wait. Once the owner says "go", it goes into
+  the guide and the decision log in the same change, and into code in the same pull request. Until then it stays on
+  that list, so no decision is lost. A decision that exists only in a chat, a comment or an agent's memory counts as
+  not recorded. (Owner, 2 December 2026: "recording waits for go too".)
+- **A pull request that changes behaviour updates its guide in the same pull request**, or it is not ready for
+  review. "See the code" is not a guide.
+- **Replaced decisions stay visible**, marked as replaced, with the date and what replaced them, so the history can
+  be read.
+- **Checked automatically where possible:** for example, every setting and refusal code in the code also appears in
+  its guide.
+- **Existing projects are brought up to date from day one:** the decision log, work items, handovers and pull
+  request discussions are gone through, and every workflow gets its guide.
+- Private details (client identity, hosts, addresses, people) go in the private companion, as with SOPs.
+
 ### Choosing a tool (owner, 28 November 2026)
 
 Every tool we consider (an app, image, library or service) is checked against this list before the owner is asked
@@ -508,6 +552,7 @@ considered" go alternatives that are on record, planned replacements and retired
 | Team tasks and follow-up | our own module on Frappe and ERPNext: Assignment Rules, Auto Repeat, maintenance schedules (chosen 28 November 2026, being built) | Vikunja, Frappe Gameplan (considered, set aside for now) |
 | Face attendance | OpenCV with the SFace and YuNet models | MediaPipe, UniFace, Silent-Face-Anti-Spoofing (being evaluated) |
 | Computer certificates | smallstep step-ca (chosen, being set up) | — |
+| Thin clients (diskless, booting from the branch network) | Debian 13, cut down and built by us, with Chromium in the `cage` kiosk; iPXE served by the branch router (chosen 2 December 2026, not built yet) | Alpine Linux in diskless mode (the alternative); LTSP, ThinStation, Porteus Kiosk (considered and set aside) |
 | Languages | Python, Node.js | — |
 
 ### Principles
