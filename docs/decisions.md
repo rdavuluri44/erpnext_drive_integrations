@@ -6,6 +6,90 @@ discussion that led to a decision is not repeated here.
 
 ## 2026-12-02
 
+### Device and presence security: approvals on the phone, a face for re-keying, sign-in tied to attendance (P172)
+
+- **Owner (2 December 2026), after a review of his own four proposals and an outside review he brought in:** the
+  rules below. They answer the developer's question K6 ("a new fingerprint destroys the app's key: full approvals
+  again, or a quick re-key?"), which showed that the key alone cannot tell a person from someone they lend their
+  phone or laptop to.
+- **Devices:**
+  - one phone per person, holding the app's own key, with a fingerprint for every use;
+  - a **tablet with its own key** only for top executives, case by case, decided by the admin; laptops, desktops
+    and thin clients sign in by QR code from the phone, one at a time;
+  - **fixed rule in code:** "submit" works on any signed-in device; **verify, approve and pay work only on the
+    phone**, and another device sends the person to their phone;
+  - one admin setting, off by default: "a second device works only on the phone's network" (tethering counts as
+    the same network), checked every 15–30 minutes (default 15);
+  - a second device's idle timeout is 15–60 minutes (default 30, owner-only), with a hard cap of 4 hours that the
+    ERP enforces;
+  - **Apple group (temporary):** members of the Apple group, who have no app key yet, may verify, approve and pay from their iPhone's Apple
+    sign-in until the ERP Mobile iPhone app exists (owner, 2 December 2026). This is temporary and ends when the iPhone
+    app ships; each such approval is recorded as "apple-signin".;
+- **Fingerprints and re-keying:**
+  - a fingerprint added to the phone destroys the key (`android-key` with invalidation on biometric enrolment);
+  - a new key is made only online, decided by the server, after a live face match against the registered photo
+    with a random cue (blink, turn), **and** the project manager's confirmation in the app;
+  - at enrolment the witness has other people's fingerprints removed from the phone and records that it was done.
+- **Presence:**
+  - photo self check-in for everyone, from the key phone, signed by its key; the option of a check-in without a
+    photo, and the site face switch for it, are removed; at a Poor GPS site a check-in without a location stays
+    allowed, always with the photo and the face match (owner, 2 December 2026);
+  - the daily photo self check-in also carries a one-second random cue (blink, turn): online, the server issues a
+    single-use cue (setting `check_in_cue_seconds`, default 30, range 10–120, owner-only) and the payload is signed
+    by the key. **Offline check-in is accepted** (owner, 2 December 2026): the phone keeps the photo, the capture
+    time and the app's own cue (`cue_offline`), signed by the key, and the server matches it on reconnect, or it goes
+    to an approver;
+  - after a grace window from the shift start (admin setting, default 60 minutes, range 15–240), a person without a check-in today cannot
+    submit, verify, approve or pay;
+  - promoters are exempt from check-in, and from the two rules above and below, by an admin control (exempt by
+    default); every change is logged and shown to the admin;
+  - a person absent or on leave who acts in the system that day: sessions end and the day's work is flagged at once,
+    and the project manager and HR are alerted; the key is suspended **only after HR confirms** (owner, 2 December
+    2026; replaces "suspend at once");
+  - an own check-in counts by its capture time once it arrives; "checked in, waiting to sync" (including a Poor GPS
+    check-in waiting for the approver) counts as checked in for the grace cut-off and the absent-day rule;
+  - own check-ins are matched **on the server** (online at once, offline on reconnect). **Ordinary staff phones hold
+    no face data at all**; the face files are only on the phones of people who mark or register teams (owner,
+    2 December 2026, replacing "the phone matches the person's own face offline");
+  - **work from home** is requested and approved together with the leave application; on those days the check-in
+    is taken away from the site (photo required, location recorded); supervisors cannot have it, and a
+    supervisor's work while on leave without it is flagged;
+  - work from home needs no delegation; leave for an approver goes to the delegation matrix.
+- **Records and consent:** every approval records the phone, the session and the network; the face attendance
+  agreement becomes version 4 (approved by the owner, in force from 2 December 2026) (the face also serves re-keying and self check-in); everything done with a person's
+  key is that person's; the rules apply by role (a worker who only marks attendance has the check-in and the
+  fingerprint rules).
+- **Why:** sharing an account was possible in three ways: a second fingerprint on the phone, a signed-in laptop
+  kept awake, and a phone handed over after the morning check-in. Approvals on the phone close the laptop route,
+  the face at re-keying closes the fingerprint route, and tying the right to work to the day's check-in closes the
+  absent-day route. **The honest limit:** a person who is present and willing can still lend their phone with their
+  own fingerprint; the answer to that is accountability (the SOPs and the agreement say so), not more technology.
+- **Considered and set aside:**
+  - **Bluetooth pulses between phone and laptop during a session:** web browsers cannot scan Bluetooth in the
+    background (Safari and Firefox have no Web Bluetooth, Chrome needs a click for each connection), many office
+    desktops have no Bluetooth, and phone makers' battery savers stop background scanning; the QR sign-in already
+    checks closeness once, at sign-in.
+  - **A live face check on every approval:** too much for executives who approve often; moving approvals to the
+    phone does the same job.
+  - **A quick re-key on a face match alone:** the person can add a friend's fingerprint and then pass the face
+    match themselves; hence the project manager's confirmation as well.
+  - **Full approvals again for every re-key** (the 26 November plan): replaced by the face match and the project
+    manager's confirmation.
+  - **"Last sign-in wins" across all devices:** replaced by a phone slot that a laptop never pushes out and one
+    slot for a second device.
+- **Outside review (summarised):** it agreed with the phone binding and the attendance link, found the Bluetooth
+  pulse unworkable, proposed confirming actions on the phone and a hard session cap, and pointed out that a face
+  match at re-keying does not stop a friend's fingerprint added beforehand. Its engineering notes for the phone app
+  (load the face model only when the camera opens, a separate key for the face gallery, no face data on an ordinary
+  staff phone) go to the app's developer.
+- **Where:** SOPs [enrolment and re-keying](sop/app-key-enrolment-and-rekey.md),
+  [second devices](sop/second-devices.md), [work from home](sop/work-from-home.md) and
+  [promoters exempt from check-in](sop/promoters-check-in-exemption.md); the agreement
+  [version 4](sop/face-attendance-agreement.md), approved by the owner and in force from 2 December 2026 (its
+  check-in sentence corrected the same day by the owner: the photo is compared on the server, since ordinary staff
+  phones hold no face data); the guide [roles and access](guides/roles-and-access.md).
+  The server rules are still to be built (P172). AI-assisted by Claude Code.
+
 ### Thin clients run Debian 13, cut down and built by us, with one full-screen Chromium (P166)
 
 - **Owner (2 December 2026):** "debian as recommended".

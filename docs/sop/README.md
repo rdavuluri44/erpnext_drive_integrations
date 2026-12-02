@@ -133,6 +133,10 @@ private companion.
 | H5 | VPN devices and branch routers | admin, owner | P29, P48 | designed | — | yes |
 | H6 | Clean up throwaway servers and temporary login files after tests | operator | after a test | in use | [cleaning up after a test](cleanup-after-tests.md) | yes |
 | H7 | Calls in chat: switch to the tailnet when quality matters; tailnet access for a device (P140) | employee, admin | a call that matters; joiner, new device, leaver | designed | [calls in chat](chat-calls.md) | yes |
+| H8 | Phone app key: enrolment with the fingerprint witness step, and re-keying by live face match plus the project manager (P172) | person, project manager, HR, admin | new person, new phone, added fingerprint, lost key | designed | [enrolment and re-keying](app-key-enrolment-and-rekey.md) | yes |
+| H9 | Second devices: QR sign-in, tablets for top executives, approvals on the phone only, the network rule (P172) | person, admin | working at a desk or on a tablet | designed | [second devices](second-devices.md) | no |
+| H10 | Work from home, asked and approved with the leave application (P172) | person, approver, HR | leave with work | designed | [work from home](work-from-home.md) | no |
+| H11 | Promoters exempt from check-in: the admin's list (P172) | admin, owner | promoter set up or removed; quarterly | designed | [promoters exemption](promoters-check-in-exemption.md) | no |
 
 ### I. Records and publication
 
