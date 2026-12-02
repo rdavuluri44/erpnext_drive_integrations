@@ -69,6 +69,22 @@
       ]
     },
     {
+      "id": "pbx",
+      "title": "Office phone system (FusionPBX on FreeSWITCH)",
+      "summary": "A pinned install of FusionPBX and FreeSWITCH on its own Debian VM, reachable only from the office network and the tailnet, with the administrator's password kept off the screen (P167 trial).",
+      "readme": "integrations/pbx/README.md",
+      "paths": ["integrations/pbx/**", "tools/pbx_seed.py", "tests/test_pbx.py"],
+      "depends_on": [],
+      "tests": ["tests/test_pbx.py"],
+      "upstream": [
+        {"name": "FusionPBX", "license": "MPL-1.1", "url": "https://github.com/fusionpbx/fusionpbx"},
+        {"name": "FreeSWITCH", "license": "MPL-1.1", "url": "https://github.com/signalwire/freeswitch"},
+        {"name": "sofia-sip", "license": "LGPL-2.1", "url": "https://github.com/freeswitch/sofia-sip"},
+        {"name": "spandsp", "license": "LGPL-2.1", "url": "https://github.com/freeswitch/spandsp"},
+        {"name": "libks", "license": "MIT", "url": "https://github.com/signalwire/libks"}
+      ]
+    },
+    {
       "id": "erp-addon-shell",
       "title": "ERP add-on shell",
       "summary": "The single installed Frappe app: hook composition with per-feature switches (cloud_features), bootstrap, migration, shared role fixtures and app logos.",

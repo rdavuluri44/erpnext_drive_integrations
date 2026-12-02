@@ -1040,6 +1040,85 @@
       ],
       "status": "evaluating",
       "note": "considered for team tasks and set aside for now (owner, 28 November 2026): young (v0.1.38), mostly one developer, built around discussions. Not installed"
+    },
+    {
+      "name": "FusionPBX",
+      "repo": "https://github.com/fusionpbx/fusionpbx",
+      "licence": "MPL-1.1",
+      "used_in": [
+        "pbx (P167 trial)"
+      ],
+      "status": "evaluating",
+      "note": "office phone system's admin screen, on trial on its own VM (P167): pinned 5.6 branch commit, sign-in through authentik being tried; installed by its official installer (fusionpbx/fusionpbx-install.sh, pinned commit, run not copied)",
+      "watch": [
+        "fusionpbx"
+      ]
+    },
+    {
+      "name": "FreeSWITCH",
+      "repo": "https://github.com/signalwire/freeswitch",
+      "licence": "MPL-1.1",
+      "used_in": [
+        "pbx (P167 trial)"
+      ],
+      "status": "evaluating",
+      "note": "the office phone system's telephone engine under FusionPBX (P167 trial), 1.11.4 built from source",
+      "watch": [
+        "freeswitch"
+      ]
+    },
+    {
+      "name": "sofia-sip",
+      "repo": "https://github.com/freeswitch/sofia-sip",
+      "licence": "LGPL-2.1",
+      "used_in": [
+        "pbx (P167 trial)"
+      ],
+      "status": "evaluating",
+      "note": "FreeSWITCH's SIP library (P167 trial), pinned commit after 1.13.19",
+      "watch": [
+        "sofia-sip"
+      ]
+    },
+    {
+      "name": "spandsp",
+      "repo": "https://github.com/freeswitch/spandsp",
+      "licence": "LGPL-2.1",
+      "used_in": [
+        "pbx (P167 trial)"
+      ],
+      "status": "evaluating",
+      "note": "FreeSWITCH's fax and tone library (P167 trial), pinned commit"
+    },
+    {
+      "name": "libks",
+      "repo": "https://github.com/signalwire/libks",
+      "licence": "MIT",
+      "used_in": [
+        "pbx (P167 trial)"
+      ],
+      "status": "evaluating",
+      "note": "FreeSWITCH's support library (P167 trial), pinned commit"
+    },
+    {
+      "name": "Asterisk",
+      "repo": "https://github.com/asterisk/asterisk",
+      "licence": "GPL-2.0",
+      "used_in": [
+        "P167"
+      ],
+      "status": "evaluating",
+      "note": "alternative on record for the office phone system (P167, decision log 2 December 2026); not installed"
+    },
+    {
+      "name": "FusionPBX OpenID Connect app",
+      "repo": "https://github.com/fusionpbx/fusionpbx-app-open_id",
+      "licence": "MPL-1.1",
+      "used_in": [
+        "pbx (P167 trial)"
+      ],
+      "status": "evaluating",
+      "note": "sign-in to the phone system's admin page through authentik, with its generic plugin (P167 trial); pinned commit, no licence file (MPL 1.1 file headers)"
     }
   ]
 }

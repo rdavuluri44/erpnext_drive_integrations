@@ -1,0 +1,59 @@
+{
+  "_comment": "P167: everything the office phone system (PBX) trial installs, pinned. install.sh reads this file; tests/test_pbx.py checks it. FusionPBX's installer clones some of these at moving branches; install.sh changes the installer's clone lines to check out the commits below, and stops if what was built is not at them (README, 'Our changes to the installer').",
+  "os_image": {
+    "name": "Debian 13 (trixie) generic cloud image, amd64",
+    "url": "https://cloud.debian.org/images/cloud/trixie/20261130-2678/debian-13-genericcloud-amd64-20261130-2678.qcow2",
+    "sha512": "f5bb8e84eb2b99de53f38b2cfaad68364bdcebace3007235c367678f03b628d18b09fc20ee214c25c85a6f3e6eb4cdb68fce9978337e8939ca1f35d76ecf8407",
+    "checksums": "https://cloud.debian.org/images/cloud/trixie/20261130-2678/SHA512SUMS"
+  },
+  "installer": {
+    "repo": "https://github.com/fusionpbx/fusionpbx-install.sh.git",
+    "commit": "6ce315e65062f0ea32e7551ed32a9864201290b3",
+    "path": "debian"
+  },
+  "fusionpbx": {
+    "repo": "https://github.com/fusionpbx/fusionpbx.git",
+    "branch": "5.6",
+    "commit": "a424cd5f725e2f1a48c966619fd4d15ed4b10377",
+    "version": "5.6 branch after 5.6.5 (security fixes of 13 to 25 November 2026)"
+  },
+  "freeswitch": {
+    "repo": "https://github.com/signalwire/freeswitch.git",
+    "tag": "v1.11.4",
+    "commit": "795228ad43ecc8ebd679d15fc189e66de94c252a",
+    "version": "1.11.4"
+  },
+  "sofia_sip": {
+    "repo": "https://github.com/freeswitch/sofia-sip.git",
+    "commit": "f89083529f55c3c82d598a3164ad6ceca7a0caf8",
+    "version": "1.13.19 plus 6 commits (the installer builds master on Debian 13)"
+  },
+  "spandsp": {
+    "repo": "https://github.com/freeswitch/spandsp.git",
+    "commit": "0b33192a4679f75bdab65d32c2a7d8e38431ff83"
+  },
+  "libks": {
+    "repo": "https://github.com/signalwire/libks.git",
+    "commit": "7efce4292b3b56c846c19c3b440b719e1e37ffca"
+  },
+  "open_id_app": {
+    "repo": "https://github.com/fusionpbx/fusionpbx-app-open_id.git",
+    "commit": "d8788a26bdaf56b53ecedad8ccf49ec53ca67368",
+    "version": "main after the security hardening of 16 November 2026 (CSRF and input checks)"
+  },
+  "settings": {
+    "system_branch": "5.6",
+    "switch_branch": "stable",
+    "switch_source": "true",
+    "switch_package": "false",
+    "switch_version": "1.11",
+    "php_version": "8.4",
+    "database_repo": "official",
+    "database_version": "18",
+    "application_transcribe": "false",
+    "application_speech": "false",
+    "application_language_model": "false",
+    "application_device_logs": "true",
+    "letsencrypt_folder": "false"
+  }
+}

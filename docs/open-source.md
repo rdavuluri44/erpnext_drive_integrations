@@ -101,6 +101,13 @@
 | [Ltt.rs](https://codeberg.org/iNPUTmice/lttrs-android) | Apache-2.0 | P109 | — | Android JMAP client; its JMAP library code may be borrowed for the light mail client. Little upkeep (library last changed April 2025), so we maintain our copy |
 | [Vikunja](https://github.com/go-vikunja/vikunja) | AGPL-3.0 | P121 | — | considered for team tasks and set aside for now (owner, 28 November 2026): tasks are built inside ERPNext. The alternative on record: sign-in through authentik in the free edition, v2.8.0 of 5 November 2026; one main developer and 131 advisories in 12 months. Not installed |
 | [Frappe Gameplan](https://github.com/frappe/gameplan) | AGPL-3.0 | P121 | — | considered for team tasks and set aside for now (owner, 28 November 2026): young (v0.1.38), mostly one developer, built around discussions. Not installed |
+| [FusionPBX](https://github.com/fusionpbx/fusionpbx) | MPL-1.1 | pbx (P167 trial) | daily watch: `fusionpbx` | office phone system's admin screen, on trial on its own VM (P167): pinned 5.6 branch commit, sign-in through authentik being tried; installed by its official installer (fusionpbx/fusionpbx-install.sh, pinned commit, run not copied) |
+| [FreeSWITCH](https://github.com/signalwire/freeswitch) | MPL-1.1 | pbx (P167 trial) | daily watch: `freeswitch` | the office phone system's telephone engine under FusionPBX (P167 trial), 1.11.4 built from source |
+| [sofia-sip](https://github.com/freeswitch/sofia-sip) | LGPL-2.1 | pbx (P167 trial) | daily watch: `sofia-sip` | FreeSWITCH's SIP library (P167 trial), pinned commit after 1.13.19 |
+| [spandsp](https://github.com/freeswitch/spandsp) | LGPL-2.1 | pbx (P167 trial) | — | FreeSWITCH's fax and tone library (P167 trial), pinned commit |
+| [libks](https://github.com/signalwire/libks) | MIT | pbx (P167 trial) | — | FreeSWITCH's support library (P167 trial), pinned commit |
+| [Asterisk](https://github.com/asterisk/asterisk) | GPL-2.0 | P167 | — | alternative on record for the office phone system (P167, decision log 2 December 2026); not installed |
+| [FusionPBX OpenID Connect app](https://github.com/fusionpbx/fusionpbx-app-open_id) | MPL-1.1 | pbx (P167 trial) | — | sign-in to the phone system's admin page through authentik, with its generic plugin (P167 trial); pinned commit, no licence file (MPL 1.1 file headers) |
 
 ## Used before
 

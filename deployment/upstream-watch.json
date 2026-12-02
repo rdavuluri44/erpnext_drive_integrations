@@ -91,6 +91,25 @@
       "github": "blakeblackshear/frigate",
       "exposure": "tailnet"
     },
+    "fusionpbx": {
+      "name": "FusionPBX (office phone system VM, P167)",
+      "host": true,
+      "github": "fusionpbx/fusionpbx",
+      "branch": "5.6",
+      "exposure": "tailnet"
+    },
+    "freeswitch": {
+      "name": "FreeSWITCH (office phone system VM, P167)",
+      "host": true,
+      "github": "signalwire/freeswitch",
+      "exposure": "tailnet"
+    },
+    "sofia-sip": {
+      "name": "sofia-sip (FreeSWITCH's SIP library, P167)",
+      "host": true,
+      "github": "freeswitch/sofia-sip",
+      "exposure": "tailnet"
+    },
     "ghcr.io/goauthentik/server": {
       "name": "authentik",
       "github": "goauthentik/authentik",

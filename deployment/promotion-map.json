@@ -153,6 +153,12 @@
       "steps": ["copy integrations/frigate/config.yml unchanged into the Frigate app's config folder on TrueNAS; camera addresses and logins are app environment variables (FRIGATE_CAM*_*)", "restart the Frigate app and check that it reports version 0.18.3 or newer and asks for a login"]
     },
     {
+      "name": "Office phone system (FusionPBX on its own TrueNAS VM, P167)",
+      "paths": ["integrations/pbx/**", "tools/pbx_seed.py"],
+      "stacks": ["host"],
+      "steps": ["on the phone system's VM, from a checkout of main at the promoted commit: a changed pbx-lock.json or install.sh means a new install on a fresh VM (the script refuses an installed one) with FusionPBX's backup taken first; a changed harden.sh or pbx-firewall.sh is applied with sudo sh integrations/pbx/harden.sh", "check that the admin page asks for a login over the tailnet, that the trial extension registers and reaches the echo test, and that nothing answers from outside the allowed networks"]
+    },
+    {
       "name": "No running stack (documents, tests, checks, operator tools)",
       "paths": ["*.md", "**/*.md", "LICENSE", ".github/**", ".gitignore", ".gitattributes", ".dockerignore", "modules.json", "docs/**", "tests/**", "tools/check_repository.py", "tools/check_client_identity.py", "tools/check_foreign_commits.py", ".client-identity-fingerprints", "tools/open_source.py", "tools/run_unit_tests.py", "tools/refresh_editor_original.py", "tools/refresh_webmail_overlay_base.py", "tools/make_face_test_crowd.py", "integrations/onlyoffice/upstream.json", "tools/promotion_plan.py", "tools/archive_container_logs.py", "tools/initialize_erp.py", "tools/migrate_asset_references.py", "tools/verify_erp_assets.py", "deployment/runtime.example.json", "deployment/promotion-map.json", "integrations/onlyoffice/sheetview_sanitize.py", "integrations/onlyoffice/editor-wopi.original.ejs", "integrations/authentik/invite-recovery/test_*", "integrations/authentik/invite-recovery/smoke_*", "branding/**"],
       "stacks": []
