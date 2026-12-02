@@ -1753,6 +1753,18 @@ Made against: 3.4.2.
 - **Upgrade:** **re-apply** if Coolify resets the proxy (private PROXY-P2).
 - **Tests:** `tests/test_sso_proxy_trust.py`, `tests/test_rebuild_templates.py`.
 
+### PROXY-4b Relay source trusted for the forwarded header and kept out of the admin networks (P169)
+
+- **What and why:** the test site is relayed from the production proxy, which forwards over HTTP. Traefik on
+  the test VM must trust the relay's `X-Forwarded-For` so the `private-admin` allow list evaluates each
+  visitor's real address, and the relay's own source address must be excluded from `admin_networks` so it can
+  never grant admin on a request with no forwarded header. `tools/prepare_ingress.py` carves every declared
+  `proxy_protocol_trusted_ips` source out of `admin_networks` and refuses a relayed host that declares no relay
+  source; `tools/coolify_proxy_hosts.py` sets the entry point's `forwardedheaders.trustedips` from the same
+  profile field. Without this, admin routes were reachable from the internet through the relay.
+- **Upgrade:** **re-check** when the relay or the entry-point trust flag changes, or on a major Traefik upgrade.
+- **Tests:** `tests/test_rebuild_templates.py` (`test_relay_source_is_carved_out_of_the_admin_networks`).
+
 ### PROXY-5 Traefik v3 syntax and internal services
 
 - **What:** `ipAllowList`, `HeaderRegexp`, `PathRegexp`, `noop@internal`,

@@ -65,11 +65,31 @@ def prepare(source, profile):
         'Content-Security-Policy':"frame-ancestors 'self' https://"+hosts['erp']}}}
     admin_networks=profile.get('admin_networks',['100.64.0.0/10','127.0.0.1/32'])
     # The relay's source on this host (it forwards public visitors) must never count as private, or every
-    # private-only route below would be public through the relay (P72 stage 2).
-    for relay in profile.get('proxy_protocol_trusted_ips') or []:
-        address=ipaddress.ip_network(relay if '/' in relay else relay+('/128' if ':' in relay else '/32'))
-        if any(address.overlaps(ipaddress.ip_network(n)) for n in admin_networks):
-            raise ValueError('The relay source '+relay+' lies in admin_networks')
+    # private-only route below would be public through the relay (P72 stage 2; P169). The admin check uses the
+    # client address Traefik sees. For relayed traffic that is the relay's own source unless its forwarded header
+    # is trusted (the entry point's forwardedheaders.trustedips, set from proxy_protocol_trusted_ips in
+    # coolify_proxy_hosts.py); a relay often sits in the same tailnet range as real admin devices (admin_networks),
+    # so a relay inside that range would otherwise grant admin to the whole internet. Exclude every declared relay
+    # source from admin_networks so its own address can never pass, even on a request that carries no forwarded
+    # header, while real tailnet admins keep access.
+    relay_sources=[ipaddress.ip_network(relay if '/' in relay else relay+('/128' if ':' in relay else '/32'))
+                   for relay in profile.get('proxy_protocol_trusted_ips') or []]
+    admin_nets=[ipaddress.ip_network(n) for n in admin_networks]
+    for relay in relay_sources:
+        kept=[]
+        for net in admin_nets:
+            if not net.overlaps(relay):
+                kept.append(net)                       # unrelated range: keep
+            elif relay.subnet_of(net) and relay!=net:
+                kept.extend(net.address_exclude(relay))  # relay sits inside: carve it out
+            # else net == relay, or net is wholly inside the relay range: drop it entirely
+        admin_nets=kept
+    # A relayed host must declare its relay source, so the entry point trusts the relay's forwarded header and the
+    # admin check sees each visitor's real address, not the relay's. Without it the relay's source is the client for
+    # every public visitor (P169).
+    if profile.get('relay_target') and not relay_sources:
+        raise ValueError('A relayed test host must declare its relay source in proxy_protocol_trusted_ips (P169)')
+    admin_networks=[str(n) for n in sorted(admin_nets, key=lambda n:(n.version, n.network_address.packed, n.prefixlen))]
     middlewares['private-admin']={'ipAllowList':{'sourceRange':admin_networks}}
     route('erp',hosts['erp'],'erp',middleware=['identity-clean','sso-auth'])
     if profile.get('website_front_page'):
