@@ -349,10 +349,11 @@ def credentials():
         "header_proxies": list(ProxyProvider.objects.filter(intercept_header_auth=True)),
         "user_grants": [p for p in OAuth2Provider.objects.all()
                         if {"client_credentials", "password"} & set(p.grant_types or [])],
-        "sessions": AuthenticatedSession.objects.all(),
+        # People only: service accounts' sessions and tokens are what the stacks run on, and stay.
+        "sessions": AuthenticatedSession.objects.filter(user__type="internal"),
         "refresh": RefreshToken.objects.filter(user__type="internal"),
         "access": AccessToken.objects.filter(user__type="internal"),
-        "flow_tokens": FlowToken.objects.all(),
+        "flow_tokens": FlowToken.objects.filter(user__type="internal"),
     }
 
 
@@ -364,7 +365,7 @@ def report_credentials():
     out("providers whose grants take a user name and token (client_credentials or password):",
         [p.name for p in found["user_grants"]] or "none",
         "(they reach people only through a proxy that reads the header)")
-    out("signed in already: sessions", found["sessions"].count(), "| refresh tokens", found["refresh"].count(),
+    out("people signed in already: sessions", found["sessions"].count(), "| refresh tokens", found["refresh"].count(),
         "| access tokens", found["access"].count(), "| flow tokens", found["flow_tokens"].count())
 
 

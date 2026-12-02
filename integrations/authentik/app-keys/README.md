@@ -139,7 +139,8 @@ The profile's `settings` (defaults in `app_keys.py`, checked when the policies r
 Outside `settings`:
 
 - `expect_base_url` (optional): the tool refuses to run on any other instance.
-- `end_existing_sign_ins` (default true): at a full apply, end every sign-in made before the rule.
+- `end_existing_sign_ins` (default true): at a full apply, end every sign-in people made before the rule (their
+  sessions, OAuth refresh and access tokens, flow tokens). Service accounts' sessions and tokens stay.
 - A profile must keep `attestation_roots` authentik-bundled and `revocation` required; other values exist for the
   tests only and the tool refuses them.
 - `phase`: `full` (default) applies everything; `enrollment` makes only the app's enrollment flow, its two gates and
