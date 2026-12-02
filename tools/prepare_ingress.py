@@ -24,6 +24,11 @@ def test_identity_origin(profile):
     return origin
 
 
+# P168: a request that carries a password (HTTP Basic) in any letter case. The same rule guards the production mail
+# routes (deployment/production/mail.traefik.yaml); tests/test_rebuild_templates.py checks the two agree.
+MAIL_PASSWORD_HEADER = 'HeaderRegexp(`Authorization`, `(?i)^[ \\t]*basic`)'
+
+
 def prepare(source, profile):
     source=Path(source)
     hosts=profile['hosts']
@@ -106,6 +111,13 @@ def prepare(source, profile):
     route('mail',hosts['mail'],'mail',middleware=['frame'])
     route('mail-jmap',hosts['mail'],'jmap',300,
           '(PathPrefix(`/jmap`) || PathPrefix(`/dav`) || PathPrefix(`/.well-known/`))')
+    # P168: Stalwart is administered through the same JMAP endpoint people use, and accepts a password (HTTP
+    # Basic). People and our apps sign in with a token from the sign-in service (Bearer); only the administrator
+    # and our set-up tools send a password, and the tools use the server's private port. So a password sent to
+    # the mail server's paths is refused on the public host and accepted from the private networks only (the
+    # backup door: the local administrator over the tailnet).
+    route('mail-jmap-password',hosts['mail'],'jmap',350,'(PathPrefix(`/jmap`) || PathPrefix(`/dav`) || '
+          'PathPrefix(`/.well-known/`)) && '+MAIL_PASSWORD_HEADER,middleware=['private-admin'])
     route('mail-admin',hosts['mail'],'mail',400,
           '(PathPrefix(`/admin`) || PathPrefix(`/api/admin`))',middleware=['private-admin'])
     # Native webmail deliberately publishes a filtered read-only feature

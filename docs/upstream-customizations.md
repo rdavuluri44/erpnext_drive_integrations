@@ -1488,7 +1488,12 @@ Made against: 1.1.1; re-checked on 1.2.2 (P163).
   answers the certificate challenge for the mail host
   (`deployment/production/mail.traefik.yaml`, `deployment/config/proxy/office-acme.yml`);
   the set-up turns off Stalwart's own certificate request.
-- **Upgrade:** **re-check** certificate renewal dates.
+- **P168:** a password (HTTP Basic) sent to those paths is refused on the public host and accepted from the private
+  networks only, because Stalwart's administration runs through the same `/jmap` endpoint
+  (`tools/prepare_ingress.py` `mail-jmap-password`; production `mail-jmap-password-block`).
+- **Upgrade:** **re-check** certificate renewal dates; **re-check** that no new Stalwart path that accepts a password
+  is routed publicly without the P168 rule, and that a public admin call is refused (401 from the proxy is wrong,
+  403 is right).
 - **Tests:** `tests/test_rebuild_templates.py`.
 
 ### MAIL-4 Stalwart behaviour to check after restarts

@@ -4,6 +4,25 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+## 2026-12-02
+
+### The mail server takes a password only from the private networks (P168)
+
+- **Owner (2 December 2026):** "go" for the fix, after the test site showed that the mail server's local
+  administrator could sign in through the public mail host.
+- **What:** the proxy refuses any request to the mail server's paths (`/jmap`, `/dav`, `/.well-known/…`) that carries
+  a password (HTTP Basic), unless it comes from the private networks (the tailnet; on production, the private entry
+  point). Requests with a token from the sign-in service (Bearer), and requests without credentials, pass as before.
+  On the test host the rule is built by `tools/prepare_ingress.py`; on production it is in
+  `deployment/production/mail.traefik.yaml`. The tests keep the two the same.
+- **Why:** Stalwart is administered through the same JMAP endpoint that people use, so blocking admin pages
+  (`/admin`, `/api/admin`) did not keep the administrator off the internet. People never hold a mail password (P18:
+  webmail and the phone app sign in through the sign-in service), and our set-up and retention tools reach the
+  server on its loopback port. So nothing legitimate sends a password through the public host. Our rule is that admin
+  tools are reached over the private network only, with the local administrator as the backup door there.
+- **Not covered by this rule:** the mail protocols themselves (SMTP on port 25 has no sign-in; the senders' port
+  465 is bound to private addresses only, `docs/mail-smtp.md`).
+
 ## 2026-12-01
 
 ### Mail in the phone app: its return link, and content-free alerts from a signed mail-server webhook (P148, P149)
