@@ -251,9 +251,7 @@ def signin(args):
     component, detail = summary(third)
     refused = (component == "ak-stage-access-denied" and "APP_KEY_SIGNIN_REFUSED" in detail) or (
         component == "ak-stage-authenticator-validate" and "Invalid device type" in detail)
-    handle = "a made-up userHandle" if args.user_handle else "a null userHandle"
-    return result(f"the sign-in is refused (the assertion, with {handle}, passed authentik and reached our gate)"
-                  if "APP_KEY_SIGNIN_REFUSED" in detail else "the sign-in is refused", refused, f"{component}: {detail}")
+    return result("the sign-in is refused", refused, f"{component}: {detail}")
 
 
 def command(args):

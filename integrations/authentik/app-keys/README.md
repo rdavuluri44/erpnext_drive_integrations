@@ -207,8 +207,8 @@ Only this tool adds the "Unknown devices" type to a passkey step, and only where
   an unenrolled app-AAGUID key and a Google key, all refused; from P173 the ERP's calls through the command application's access check
   as an issuing account (status, suspend, lift, end second devices, refusals); a lost answer after the key step
   (the same session resumes at the attestation step, a new session finds the invitation spent), an enrolment given up
-  after the key step (its key is removed when the next invitation is opened), and sign-ins with a null and a made-up
-  `userHandle` (neither is checked).
+  after the key step (its key is removed when the next invitation is opened), and sign-ins with no, another person's and
+  the person's own `userHandle` (refused at the passkey step, refused, and passed on to the sign-in gate).
 - P173 in `tests/test_app_keys.py` (Devices): the counter's route, the four classes, a tablet never for QR, the claim
   only from the login record, suspension failing closed, the 4-hour end, the calls, the invitation purposes; in
   `test_native.py`: tablet and re-key enrolment, the classes through the real gate, one second device, the 4 hours,

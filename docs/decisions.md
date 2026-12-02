@@ -68,6 +68,11 @@ discussion that led to a decision is not repeated here.
 - **Considered and set aside:** a separate small service with an administrator's token (a new component holding a
   strong credential); marking the route in an extension of the authenticator data (authentik does not keep it); a
   second key on the phone for QR sign-ins (more work for the app than the counter).
+- **userHandle (the developer's K16c, same day):** an ERP Mobile key's assertion must carry the `user.id` it was
+  given at enrolment; authentik does not compare it, so a policy on each passkey sign-in step reads the app's answer
+  first and leaves the step out when the handle is missing or different (the sign-in gate then refuses). The steps'
+  bindings get re-evaluation on and mode `all` (authentik's default MFA step keeps its own skip rule unchanged). The
+  handle is not signed: a consistency check, not a proof. Apple keys are not checked.
 - **On test since 2 December 2026, 11:04 UTC** (at `16f0edd`): recovery link, every client's sign-in page, the ERP's
   authorization and login link, and the end-to-end smoke (with the ERP's calls) passed.
 - **Not yet:** the app's counter rule (the app's developer; until then `counter_route` stays `off`); the ERP half

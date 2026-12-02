@@ -57,7 +57,8 @@ RAW = {"signing_digests": [TV["DEBUG_DIGEST"]], "attestation_roots": [chain.root
 OFF = dict(RAW, counter_route="off")
 SIGNIN_OFF = ExpressionPolicy(name=f"{PREFIX}-signin-off", expression=LIB["render_policy"](SOURCE, OFF, "signin"))
 POLICIES = {gate: ExpressionPolicy(name=f"{PREFIX}-{gate}", expression=LIB["render_policy"](SOURCE, RAW, gate))
-            for gate in ("signin", "setup", "invitation", "enrolled", "suspended", "session", "authorize", "command")}
+            for gate in ("signin", "setup", "invitation", "enrolled", "suspended", "session", "authorize", "command",
+                         "handle")}
 CLAIM = ScopeMapping(name=f"{PREFIX}-claim", scope_name="openid", expression=LIB["render_policy"](SOURCE, RAW, "claim"))
 HTTP = RequestFactory().get("/", secure=True, HTTP_HOST=TV["RP_ID"])
 FLOWS = {}
@@ -112,6 +113,17 @@ def signin_class(user, device, count, stored=None, policy=None):
     ok, ctx = run("signin-off" if policy is not None else "signin", user,
                   {"pending_user": user, "auth_method_args": {"mfa_devices": [verified]}})
     return ok, (ctx.get("auth_method_args") or {}).get(LIB["DEVICE_CLAIM"])
+
+
+def handle(user, device, user_handle, method="post", component="ak-stage-authenticator-validate"):
+    """The passkey step's own policy on one request of that step: the app's answer with `user_handle`."""
+    http = getattr(RequestFactory(), method)("/api/v3/flows/executor/x/", secure=True, HTTP_HOST=TV["RP_ID"])
+    response = {"clientDataJSON": "x", "authenticatorData": "x", "signature": "x"}
+    if user_handle is not ...:
+        response["userHandle"] = user_handle
+    http.data = {"component": component, "webauthn": {"id": device.credential_id, "rawId": device.credential_id,
+                                                      "type": "public-key", "response": response}}
+    return run("handle", user, {"pending_user": user}, http=http)[0]
 
 
 def make_session(user, device_class, limited=True, pks=()):
@@ -346,6 +358,19 @@ try:
         check("sign-in: the tablet key on its tablet (odd) is class tablet", signin_class(person, tablet2, 3) == (True, "tablet"))
         ok, _ = signin_class(person, tablet2, 4)
         check("sign-in: the tablet key never signs in a computer by QR", not ok, "tablet-not-for-qr")
+        right = TV["b64url"](person.uid.encode())
+        check("handle: the app's answer with the person's user id passes", handle(person, phone2, right))
+        check("handle: showing the step (no answer yet) passes", handle(person, phone2, None, method="get"))
+        check("handle: an answer without userHandle is refused", not handle(person, phone2, ...),
+              "user-handle-missing")
+        check("handle: a null userHandle is refused", not handle(person, phone2, None), "user-handle-missing")
+        check("handle: another person's user id is refused", not handle(person, phone2, TV["b64url"](b"someone-else")),
+              "user-handle")
+        check("handle: a handle that is not base64url is refused", not handle(person, phone2, "!!!"), "user-handle")
+        apple_key = WebAuthnDevice.objects.create(user=person, name="a3", public_key="x", credential_id=PREFIX + "-a3",
+                                                  rp_id=TV["RP_ID"], aaguid="fbfc3007-154e-4ecc-8c0b-6e020557d7bd")
+        check("handle: an Apple key keeps whatever Apple sends", handle(person, apple_key, None))
+        apple_key.delete()
         check("sign-in: the class is this assertion's counter, not a later one the database already holds",
               signin_class(person, phone2, 10, stored=11) == (True, "qr"))
         check("sign-in: until the app's counter rule is confirmed (counter_route off) the phone key is qr",

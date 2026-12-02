@@ -97,7 +97,7 @@ MESSAGES = {
     "session": "APP_KEY_SESSION_REFUSED: This second device could not be signed in. Sign in again with your phone.",
 }
 DENY_GATES = ("signin", "setup", "invitation", "enrolled", "suspended", "session")
-POLICY_GATES = DENY_GATES + ("authorize", "command")
+POLICY_GATES = DENY_GATES + ("authorize", "command", "handle")
 
 
 def out(*parts):
@@ -201,6 +201,33 @@ def authorize_gates_ok(flow):
         target=flow).count() == 1)
 
 
+def bind_handle(binding):
+    """The userHandle check (K16c) on a passkey sign-in step's own binding, re-evaluated on every request of that step
+    (so on the app's answer, before the step reads it). A failing check leaves the step out and the sign-in gate after
+    it refuses; an error does the same."""
+    policy, _ = ExpressionPolicy.objects.update_or_create(name=f"{NS}-handle", defaults={
+        "expression": render("handle"), "execution_logging": False})
+    # With other policies on the step (authentik's default MFA step skips itself after a passwordless sign-in), the
+    # mode becomes "all": ours passes on every request but a bad answer, so the step is shown exactly when it was
+    # before, and left out when the answer's handle is wrong. With "any" ours would show it always.
+    changed = []
+    if not binding.re_evaluate_policies:
+        binding.re_evaluate_policies = True
+        changed.append("re_evaluate_policies")
+    if binding.policy_engine_mode != "all":
+        binding.policy_engine_mode = "all"
+        changed.append("policy_engine_mode")
+    if changed:
+        binding.save(update_fields=changed)
+    PolicyBinding.objects.update_or_create(target=binding, policy=policy, defaults={
+        "order": 0, "enabled": True, "negate": False, "failure_result": False, "timeout": 30})
+
+
+def handle_ok(binding):
+    return binding.re_evaluate_policies and binding.policy_engine_mode == "all" and PolicyBinding.objects.filter(
+        target=binding, policy__name=f"{NS}-handle", enabled=True, negate=False).exists()
+
+
 def bind_authorize(flow):
     """The authorize policy on an authorization flow itself (checked when an app's sign-in is planned; an error
     refuses), and our gate steps taken out of it."""
@@ -251,6 +278,9 @@ def report():
             for kind, binding in detail:
                 gate = existing_gate(binding, kind)
                 out("flow", slug, kind, "after", binding.stage.name, "| gated" if gate else "| NOT GATED")
+                if kind == "signin":
+                    out("flow", slug, "user handle checked on", binding.stage.name, "| yes" if handle_ok(binding)
+                        else "| NOT CHECKED")
                 if kind == "signin" or (kind == "setup" and slug in SETTINGS["setup_login_flows"]):
                     after = existing_gate(gate, "suspended") if gate else None
                     out("flow", slug, "suspended after", f"{NS}-deny-{kind}", "| gated" if after else "| NOT GATED")
@@ -412,6 +442,9 @@ def before_state():
         # P173: which providers carried the device claim, and which groups had the callers' role.
         "claim_providers": [p.pk for p in OAuth2Provider.objects.filter(property_mappings__name=f"{NS}-device-claim")],
         "caller_groups": [str(g.pk) for g in Group.objects.filter(roles__name=CALLER_ROLE)],
+        # K16c: the passkey sign-in steps' own bindings get re_evaluate_policies; their value before.
+        "validate_bindings": {str(b.pk): {"re": b.re_evaluate_policies, "mode": b.policy_engine_mode}
+                              for b in FlowStageBinding.objects.filter(stage_id__in=pks(AuthenticatorValidateStage))},
     }
 
 
@@ -600,6 +633,8 @@ def apply():
                 for kind, binding in detail:
                     gate = existing_gate(binding, kind)
                     gate = bind_gate(binding.target, gate.order if gate else gate_order(binding), kind)
+                    if kind == "signin":
+                        bind_handle(binding)
                     if kind == "signin" or (kind == "setup" and slug in SETTINGS["setup_login_flows"]):
                         # The suspension gate right after the sign-in gate (and after the setup gate of a flow that
                         # signs in after a new key), so a suspended person is told so before the sign-in step.
@@ -628,6 +663,9 @@ def rollback():
                 obj.delete()
         for item in serializers.deserialize("json", json.dumps(before["owned"])):
             item.save()
+        for pk, value in before.get("validate_bindings", {}).items():
+            FlowStageBinding.objects.filter(pk=pk).update(re_evaluate_policies=value["re"],
+                                                          policy_engine_mode=value["mode"])
         claim = ScopeMapping.objects.filter(name=f"{NS}-device-claim").first()
         if claim is not None:
             for provider in OAuth2Provider.objects.filter(pk__in=before.get("claim_providers", [])):

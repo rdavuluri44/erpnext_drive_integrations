@@ -7,6 +7,7 @@ SMOKE_MODE=setup     makes, all named app-keys-smoke-*: a person (in the first o
                      /tmp/app-keys-smoke-token (mode 600) and never printed; the role may also read people and
                      their passkeys, as the ERP's sign-up service does to see that a key was enrolled
 SMOKE_MODE=teardown  deletes all of them, and the token file
+SMOKE_MODE=lastcode  prints the gate and reason code of the smoke person's last two app-keys decisions, newest first
 Needs APP_KEYS_PROFILE (the deployment's profile) to know the groups.
 """
 import json
@@ -66,5 +67,11 @@ elif os.environ["SMOKE_MODE"] == "setup":
     TOKEN_FILE.write_text(token.key)
     TOKEN_FILE.chmod(0o600)
     print("SMOKE ready", person.username, "device", aaguid, "issuer", issuer.username)
+    print("SMOKE uid", person.uid)
+elif os.environ["SMOKE_MODE"] == "lastcode":
+    from authentik.events.models import Event
+    person = User.objects.filter(username=PREFIX + "@example.invalid").first()
+    last = list(Event.objects.filter(action="custom_app_keys", user__pk=person.pk).order_by("-created")[:2])         if person else []
+    print("SMOKE CODE", "; ".join(f"{(e.context or {}).get('gate')} {(e.context or {}).get('code')}" for e in last))
 else:
     raise SystemExit("SMOKE_ERROR unknown mode")

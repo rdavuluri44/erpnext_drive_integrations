@@ -102,11 +102,16 @@ header on every POST.
 
 ## 3. Signing in
 
-Every assertion: flags UP and UV 1, BE and BS 0; `userHandle`: send the `user.id` received at enrollment, as WebAuthn
-says. Neither authentik 2026.8.7 (it finds the key by its credential ID, and py_webauthn does not compare the handle)
-nor our gate checks it, and a null or made-up handle is accepted (both tested on 2 December 2026). So the handle
-proves nothing and must not be relied on; send `user.id` so a later version that does check it keeps working. A
-**signature counter
+Every assertion: flags UP and UV 1, BE and BS 0; **`userHandle` is required and must be the `user.id` received at
+enrollment** (base64url, exactly as received; the developer's K16c). authentik 2026.8.7 does not compare it (it finds
+the key by its credential ID, and py_webauthn ignores the handle), so the sign-in service checks it itself, for ERP
+Mobile keys: a policy on the passkey sign-in step reads the app's answer before the step does, and a missing, null
+or different handle leaves the step out, so no passkey is verified and the sign-in is refused with
+`APP_KEY_SIGNIN_REFUSED` (reasons `user-handle-missing`, `user-handle`). The same holds in the QR route: the phone
+returns the handle it stored with the key, and the computer's browser passes it on. The handle is not signed by the
+key, so the check catches a key used for the wrong account or an app that lost its `user.id`; it proves nothing
+against a client that copies the right one. Apple keys keep whatever Apple sends (not checked; not tested on a real
+Apple device). A **signature counter
 that grows at every sign-in and tells the route** (P173): **odd** when the app signs itself in on that device (3a),
 **even** when it signs in a computer through the phone (3b). The app keeps the counter per key and sends the next odd
 or even number above the last one it sent (authentik refuses a counter that does not grow). The counter is inside the

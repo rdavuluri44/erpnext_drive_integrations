@@ -559,6 +559,16 @@ class Devices(unittest.TestCase):
         self.assertEqual(ak.pks_of_login(qr), {4, 5})
         self.assertEqual(ak.pks_of_login(phone), set())
 
+    def test_the_user_handle_must_be_the_persons_user_id(self):
+        uid = "a" * 64
+        ak.check_user_handle(ak.b64url_encode(uid.encode()), uid)
+        for value, code in ((None, "user-handle-missing"), ("", "user-handle-missing"), (5, "user-handle-missing"),
+                            (ak.b64url_encode(b"b" * 64), "user-handle"), (ak.b64url_encode(uid.encode()[:-1]),
+                                                                           "user-handle")):
+            with self.assertRaises(ak.Refused) as caught:
+                ak.check_user_handle(value, uid)
+            self.assertEqual(caught.exception.code, code, value)
+
     def test_suspension_fails_closed(self):
         self.assertFalse(ak.is_suspended({}))
         self.assertFalse(ak.is_suspended(None))
@@ -655,7 +665,7 @@ class Devices(unittest.TestCase):
                        "erp_tablet_request", "tablet_reason", "erp-tablet-enrollment", "odd", "even",
                        "APP_KEYS_OK", "APP_KEYS_REFUSED", '"passing": true', "If the connection is lost during enrolment",
                        "The invitation is spent when step 1 opens it", "implicit consent",
-                       "a null or made-up handle is accepted"):
+                       "userHandle` is required and must be the `user.id` received at", "user-handle-missing"):
             self.assertIn(needle, text, needle)
 
 

@@ -185,10 +185,12 @@ def settings_from(raw):
     return out
 
 
-GATE_NAMES = ("signin", "setup", "invitation", "enrolled", "suspended", "session", "authorize", "command", "claim")
+GATE_NAMES = ("signin", "setup", "invitation", "enrolled", "suspended", "session", "authorize", "command", "claim",
+              "handle")
 GATE_FUNCTIONS = {"signin": "signin_gate", "setup": "setup_gate", "invitation": "invitation_gate",
                   "enrolled": "enrolled_gate", "suspended": "suspended_gate", "session": "session_gate",
-                  "authorize": "authorize_gate", "command": "command_gate", "claim": "claim_mapping"}
+                  "authorize": "authorize_gate", "command": "command_gate", "claim": "claim_mapping",
+                  "handle": "handle_gate"}
 # authentik 2026.8.7 runs a stage policy in the same process and sends its result through a pipe before it reads it
 # (PolicyProcess.run, then recv); the result carries the binding with the whole policy text, so a result larger than
 # the pipe's buffer (64 KiB on Linux) blocks that request for ever (register AUTHENTIK-18). Each policy therefore
@@ -896,6 +898,20 @@ def capped_expiry(current, now):
     return cap if current is None or current > cap else current
 
 
+def check_user_handle(user_handle, user_uid):
+    """K16c: an ERP Mobile key's assertion carries the user handle the app was given at enrolment (`user.id`, which
+    authentik makes from the person's uid). authentik 2026.8.7 does not compare it; this does. The handle is not
+    signed by the key, so this is a consistency check (the right key for the right person's account), not a proof."""
+    if not isinstance(user_handle, str) or not user_handle:
+        raise Refused("user-handle-missing")
+    try:
+        sent = b64url_decode(user_handle)
+    except Refused:
+        raise Refused("user-handle")
+    if not hmac.compare_digest(sent, str(user_uid).encode("utf-8")):
+        raise Refused("user-handle")
+
+
 def check_command(context, *, caller_ok, target_internal, target_protected=False, caller_superuser=False):
     """A call through the command policy (CONTRACT.md, section 8): an allowed caller, a known action, a reason for
     every action that changes something, and a person (not a service account); an administrator (or a member of a
@@ -1338,6 +1354,34 @@ def command_gate(policy_request, message):
     return True
 
 
+def handle_gate(policy_request):
+    """Bound to the passkey sign-in step itself (re-evaluated on every request of that step): when the request is the
+    app's answer with an ERP Mobile key, its userHandle must be the person's WebAuthn user id. Otherwise the step is
+    left out, so no passkey is verified and the sign-in gate after it refuses (APP_KEY_SIGNIN_REFUSED). Showing the
+    step (GET), another device class, and Apple keys pass unchanged."""
+    from authentik.stages.authenticator_webauthn.models import WebAuthnDevice
+    settings = _settings()
+    if not _in_flow(policy_request):
+        return False
+    http = policy_request.http_request
+    if http is None or getattr(http, "method", "GET") != "POST":
+        return True
+    data = getattr(http, "data", None)
+    if not isinstance(data, dict) or not isinstance(data.get("webauthn"), dict):
+        return True
+    answer = data["webauthn"]
+    device = WebAuthnDevice.objects.filter(credential_id=str(answer.get("id", ""))).select_related("user").first()
+    if device is None or normal_aaguid(device.aaguid) != settings["app_aaguid"]:
+        return True
+    try:
+        response = answer.get("response") if isinstance(answer.get("response"), dict) else {}
+        check_user_handle(response.get("userHandle"), device.user.uid)
+    except Refused as refused:
+        _event(policy_request, "handle", "refused", person=device.user, code=refused.code)
+        return False
+    return True
+
+
 def claim_mapping(token):
     """The scope mapping of the ERP's provider: {"unformat_device": <class>} from the login event authentik keeps in
     the token's sign-in session, which only the sign-in gate writes. Nothing a client sends reaches it."""
@@ -1536,4 +1580,5 @@ def enrolled_gate(policy_request):
 
 
 GATES = {"signin": signin_gate, "setup": setup_gate, "invitation": invitation_gate, "enrolled": enrolled_gate,
-         "suspended": suspended_gate, "session": session_gate, "authorize": authorize_gate, "command": command_gate}
+         "suspended": suspended_gate, "session": session_gate, "authorize": authorize_gate, "command": command_gate,
+         "handle": handle_gate}

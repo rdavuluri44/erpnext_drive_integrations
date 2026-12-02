@@ -27,7 +27,9 @@ for aaguid in 3afe8bda-553a-4a9d-bf07-f7a98be90bd6 ea9b8d66-4d01-1d21-3ce4-b6b48
     keys=$(py key --key-file "$work/key.pem")
     credential=$(printf '%s\n' "$keys" | sed -n 's/^KEY credential_id //p')
     public=$(printf '%s\n' "$keys" | sed -n 's/^KEY public_key //p')
-    shell -e SMOKE_MODE=setup -e SMOKE_AAGUID="$aaguid" -e SMOKE_CREDENTIAL_ID="$credential" -e SMOKE_PUBLIC_KEY="$public"
+    ready=$(shell -e SMOKE_MODE=setup -e SMOKE_AAGUID="$aaguid" -e SMOKE_CREDENTIAL_ID="$credential" -e SMOKE_PUBLIC_KEY="$public")
+    printf '%s\n' "$ready" | grep -v '^SMOKE uid'
+    uid=$(printf '%s\n' "$ready" | sed -n 's/^SMOKE uid //p')
     if [ "$aaguid" = 3afe8bda-553a-4a9d-bf07-f7a98be90bd6 ]; then
         py invite --base "$base" --token-file /tmp/app-keys-smoke-token --itoken-file "$work/itoken" \
             --username app-keys-smoke@example.invalid || status=1
@@ -44,11 +46,26 @@ for aaguid in 3afe8bda-553a-4a9d-bf07-f7a98be90bd6 ea9b8d66-4d01-1d21-3ce4-b6b48
     else
         echo "SMOKE INFO sign-in with a Google Password Manager key:"
     fi
-    py signin --base "$base" --flow "$signin_flow" --username app-keys-smoke@example.invalid \
-        --key-file "$work/key.pem" --credential-id "$credential" || status=1
     if [ "$aaguid" = 3afe8bda-553a-4a9d-bf07-f7a98be90bd6 ]; then
+        # K16c: an ERP Mobile key's userHandle must be the person's user id; without it, or with another, the passkey
+        # step is left out and the sign-in gate refuses; with it, the sign-in gate refuses this unenrolled key.
+        n=1
+        for handle in "" not-this-person "$uid"; do
+            py signin --base "$base" --flow "$signin_flow" --username app-keys-smoke@example.invalid \
+                --key-file "$work/key.pem" --credential-id "$credential" --user-handle "$handle" --counter $n || status=1
+            code=$(shell -e SMOKE_MODE=lastcode | sed -n 's/^SMOKE CODE //p')
+            case "$handle" in
+                "") want="signin no-passkey; handle user-handle-missing"; label="none" ;;
+                not-this-person) want="signin no-passkey; handle user-handle"; label="another person's" ;;
+                *) want="signin not-enrolled; signin no-passkey"; label="the person's user id" ;;
+            esac
+            if [ "$code" = "$want" ]; then echo "SMOKE PASS userHandle $label: the decision is $code"
+            else echo "SMOKE FAIL userHandle $label: the decision is $code, expected $want"; status=1; fi
+            n=$((n + 1))
+        done
+    else
         py signin --base "$base" --flow "$signin_flow" --username app-keys-smoke@example.invalid \
-            --key-file "$work/key.pem" --credential-id "$credential" --user-handle not-this-person --counter 2 || status=1
+            --key-file "$work/key.pem" --credential-id "$credential" || status=1
     fi
 done
 exit $status

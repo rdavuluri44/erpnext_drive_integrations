@@ -1282,6 +1282,10 @@ every authentik upgrade.**
   - an application's access check (`GET /api/v3/core/applications/<slug>/check_access/`): no permission needed, the
     caller as the policy's user, the API request as its HTTP request, `passing` only for non-administrators; the
     policy test API, by contrast, answers non-administrators with `WrongAppError` for an expression policy;
+  - a stage binding with `re_evaluate_policies` evaluated again on every request of that stage, the answer's POST
+    included, before the stage reads it, with the DRF request (`data`) as the policy's HTTP request; a failing
+    binding policy leaving the stage out (the userHandle check, K16c, on the passkey sign-in steps, whose bindings
+    get `re_evaluate_policies` on and mode `all`); the WebAuthn `user.id` being the person's `uid`;
   - guardian roles attached to groups (`Role.groups`).
 - **How:** no patch; objects made by `configure_app_keys.sh apply`, as AUTHENTIK-16.
 - **Upgrade:** **re-check**: read the validate stage, the login signal, `IDToken.new` and `UserInfoView.get_claims`,
