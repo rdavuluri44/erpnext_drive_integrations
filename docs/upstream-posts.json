@@ -54,6 +54,10 @@
         {
           "date": "2026-11-28",
           "result": "nothing new"
+        },
+        {
+          "date": "2026-12-04",
+          "result": "nothing new"
         }
       ]
     },
@@ -69,7 +73,7 @@
       ],
       "status": "answered",
       "watch": true,
-      "last_seen": "2026-11-27T10:54:43Z",
+      "last_seen": "2026-12-04T14:18:10Z",
       "thread_state": "open",
       "checks": [
         {
@@ -83,6 +87,14 @@
         {
           "date": "2026-12-03",
           "result": "checked: still open, no new reply since 27 November; we added a comment: a new sheet view on a date-filtered sheet fails the save (issuecomment-7375839337), asked whether it should be its own issue"
+        },
+        {
+          "date": "2026-12-03",
+          "result": "we posted the cause and our two corrections (issuecomment-7381587666)"
+        },
+        {
+          "date": "2026-12-04",
+          "result": "the maintainers reproduced the date-filter save fault and opened their bug 85736 (4 December, 14:18 UTC); no release holds a fix yet, our correction (OFFICE-8) stays until one does"
         }
       ]
     },
@@ -107,6 +119,10 @@
         },
         {
           "date": "2026-11-28",
+          "result": "nothing new"
+        },
+        {
+          "date": "2026-12-04",
           "result": "nothing new"
         }
       ],
@@ -135,6 +151,10 @@
         {
           "date": "2026-11-28",
           "result": "the pull request was merged on 27 November 2026 (the removal is for version 17, not for the version we run); our guard FRAPPE-3 stays until we upgrade"
+        },
+        {
+          "date": "2026-12-04",
+          "result": "nothing new"
         }
       ]
     },
@@ -159,6 +179,10 @@
         },
         {
           "date": "2026-11-28",
+          "result": "nothing new"
+        },
+        {
+          "date": "2026-12-04",
           "result": "nothing new"
         }
       ]
@@ -185,6 +209,10 @@
         {
           "date": "2026-11-28",
           "result": "nothing new"
+        },
+        {
+          "date": "2026-12-04",
+          "result": "nothing new"
         }
       ]
     },
@@ -209,6 +237,10 @@
         },
         {
           "date": "2026-11-28",
+          "result": "nothing new"
+        },
+        {
+          "date": "2026-12-04",
           "result": "nothing new"
         }
       ]
@@ -235,6 +267,10 @@
         {
           "date": "2026-11-28",
           "result": "nothing new"
+        },
+        {
+          "date": "2026-12-04",
+          "result": "nothing new"
         }
       ]
     },
@@ -259,6 +295,10 @@
         },
         {
           "date": "2026-11-28",
+          "result": "nothing new"
+        },
+        {
+          "date": "2026-12-04",
           "result": "nothing new"
         }
       ]
@@ -285,6 +325,10 @@
         {
           "date": "2026-11-28",
           "result": "nothing new"
+        },
+        {
+          "date": "2026-12-04",
+          "result": "nothing new"
         }
       ]
     },
@@ -309,6 +353,30 @@
         {
           "date": "2026-11-28",
           "result": "nothing new (posted the same day)"
+        },
+        {
+          "date": "2026-12-04",
+          "result": "nothing new"
+        }
+      ]
+    },
+    {
+      "id": "authentik-policy-pipe-deadlock",
+      "url": "https://github.com/goauthentik/authentik/issues/20120#issuecomment-7343497975",
+      "kind": "comment",
+      "posted": "2026-12-02",
+      "summary": "A large expression policy deadlocks the authorization flow too (measured); our workaround: keep expressions small",
+      "p_items": [
+        "P173"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-12-04T15:00:00Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2026-12-04",
+          "result": "added to the list (found by the daily search once it worked again); thread open, nothing from the maintainers recorded here"
         }
       ]
     }
