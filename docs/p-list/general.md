@@ -1015,6 +1015,8 @@ the test site sends no mail), the Desk entry and the page pass their server-side
 
 **App:** general · **Also touches:** mobile, raven, erp, signin · **State:** in progress · **Category:** long-term plan
 
+**Owner, 4 December 2026:** files in chat are saved to Drive and only a link is posted (P181); first release.
+
 **3 December 2026 (owner): before the trial run** (P178): each head-office department that deals with outsiders gets a second,
 outside room with selected members (not filled from designations), with permanent threads that are never archived.
 
@@ -2078,4 +2080,3 @@ rollback to the previous image.
 **Depends on:** P48 (the branch router and its boot server).
 
 **Related:** P48, P82 (computer sign-in), P29 (Headscale).
-

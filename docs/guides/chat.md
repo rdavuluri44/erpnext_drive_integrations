@@ -1,5 +1,7 @@
 # Chat
 
+**Planned change (owner, 4 December 2026):** files, photos and videos shared in chat are stored only in Drive, with a link in chat (P181); see [files and links](files-and-links.md).
+
 > **Planned change (owner, 3 December 2026, P178, not built):** departments that deal with outsiders get a second, outside room. See [Outside communication](outside-communication.md).
 
 ## 1. What it is for, and who uses it

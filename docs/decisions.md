@@ -4,6 +4,75 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+## 2026-12-04 (files, links, phone approvals, numbers, vendors, letters)
+
+### Release order for the plan of 4 December (P181 to P186)
+
+- **Owner (4 December 2026):** "lets keep 1 to 4 in first release. they're closely related, rest in next release", "go".
+- **First release:** (1) phone approvals, kill switch, number check; (2) Drive storage and the link page; (3) chat
+  files and Drive in the app; (4) mail, then ERP attachments. **Next release:** (5) vendor page and history;
+  (6) letters; (7) combined view by contact. Our server part starts on 5 December.
+- **Why:** steps 1 to 4 depend on each other: chat and mail links need the Drive rules and the link page.
+- **Considered:** steps 1 to 3 only in the first release (the agent's proposal), set aside by the owner.
+- **Replaces:** the same day's "short vendor page on the phone in the first release".
+- **Where (SOP, guide):** no manual step: release planning; each part has its own entry below.
+
+### Drive is the one home for files; communications carry links (P181, P17, P20, P73, P74, P86, P106)
+
+- **Owner:** no real files outside Drive as far as possible; links, not copies; a full document goes by email only
+  where legally required to assert our rights (**not negotiable**); every size goes as a link; chat photos, videos
+  and files are stored only in Drive with a link; only pictures of documents go to Paperless; Drive is in the app's
+  first release under More; no photo section and no Immich for now.
+- **Agent proposals, owner "go":** the server refuses other upload routes; legal copies only to outsiders with a
+  listed reason; the mail archive keeps the untouched original; 5 GB default personal quota.
+- **Accepted copies:** the mail archive, backups, a recipient's own copy, a phone's waiting queue, Telegram's servers.
+  Paperless's own copy is not yet solved (P181).
+- **Replaces:** "photos sent in chat are kept by the chat server" (29 November); the 200 KB mail threshold (P17,
+  24 November).
+- **Where (SOP, guide):** `docs/guides/files-and-links.md`, `docs/sop/legal-copy-by-email.md`.
+
+### Links go through our own page, expire, and leave proof (P182)
+
+- **Owner:** our own pages; every link expires after an admin-set time, inside the company too; one line in mail says
+  how long it is valid; IP addresses are logged and the page says so; ordinary files need no password or code,
+  sensitive ones a one-time code.
+- **Agent proposals, owner "go":** 30-day default, a locked sent version and send record kept 7 years, one link per
+  recipient, code 10 minutes and 5 tries.
+- **Why:** passwords through a second channel are a hassle; a number or address as password is an open secret.
+- **Where (SOP, guide):** `docs/guides/files-and-links.md`, `docs/sop/legal-copy-by-email.md`.
+
+### Approvals end on the phone, and a kill switch ends every other session (P183)
+
+- **Owner:** restates P172 (verify, approve, pay only on the phone); a computer's approve pushes that item to the
+  phone; a kill switch in the app ends all other sessions at once; a tablet stays blocked until the admin allows it.
+- **Agent proposals, owner "go" or "i agree":** no computer approvals for administrators; the flow's exceptions.
+- **Where (SOP, guide):** `docs/guides/phone-approvals.md`, `docs/sop/lost-phone-end-all-sessions.md`.
+
+### Mobile numbers are checked by reverse SMS to a company SIM; vendors onboard from a QR (P184)
+
+- **Owner:** reverse SMS for our own people, who install our app first; also for vendors from a web page and QR; the
+  spare company SIM is used.
+- **Agent proposals, owner "go":** in-person call as the staff fallback (Telegram would mean installing it); public
+  and personal vendor QR using the existing onboarding forms.
+- **Considered:** Telegram sharing for staff; SMS codes sent by us (not wanted); rented numbers without paperwork.
+- **Replaces:** the open replacement of the WhatsApp sign-up code (P178, P82).
+- **Where (SOP, guide):** `docs/guides/number-verification.md`, `docs/sop/number-check-and-sms-receiver.md`.
+
+### Vendor page on ERPNext's own overview; one history without AI; one view per contact (P185, P186)
+
+- **Owner:** do not redo what ERPNext does; chosen roles see all company mail with a vendor (choice B); one dated list
+  of mail and chat, starting without AI; later one view per contact on phone and computer, phone first, outsiders
+  first, next release.
+- **Considered:** AI summaries on our server or outside (later only if needed); changing Element or Bulwark.
+- **Where (SOP, guide):** `docs/guides/vendor-and-contact-view.md`; no manual step: screens, not built.
+
+### All paper correspondence goes through the system (P21)
+
+- **Owner:** letters are drafted, submitted, verified, approved, signed with the company digital signature certificate
+  and sent by the system; replies are scanned and pinned; every party tracked; legal letters attached in full,
+  routine ones linked; physical originals only where law or the recipient requires; letters are a third channel.
+- **Where (SOP, guide):** `docs/guides/correspondence.md`, `docs/sop/correspondence-paper-exceptions.md`.
+
 ## 2026-12-02
 
 ### The mail server takes a password only from the private networks (P168)

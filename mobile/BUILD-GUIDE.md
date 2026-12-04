@@ -1,5 +1,7 @@
 # UNformat ERP: build guide for agents and developers
 
+> **Replaced in part (owner, 4 December 2026):** the line "No Chat, Mail or Drive in the app" below no longer applies; the app carries Chat and Mail, and Drive under More (P50, P74).
+
 The one guide for building the native app in this module. **Order of authority:** the repository's `AGENTS.md`
 (binding for everything), then this guide, then `mobile/AGENTS.md` (Expo basics), then any other document.
 Externally written plans (for example the "complete build guide" from another AI tool, 22 November 2026) are

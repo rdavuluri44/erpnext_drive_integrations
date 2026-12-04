@@ -45,6 +45,21 @@ Existing checks cover PAN syntax, GSTIN/PAN consistency, and whether the PAN typ
 
 **App:** erp · **Also touches:** dms · **State:** open
 
+**Amended (owner, 4 December 2026; next release, step 6):** "all paper communication into the system".
+1. Outgoing: every letter or document leaving the company is drafted in the system, goes through submit, verify,
+   approve (verify and approve on the phone, P172, P183), is signed with the **company digital signature
+   certificate** and sent by the system. Physical documents are no longer sent.
+2. Incoming: replies and other paper are scanned, processed by Paperless and pinned to the letter, party and
+   transaction.
+3. In and out are tracked party by party (bankers, vendors, clients and everyone else).
+4. Formal letters that protect our rights are attached in full; routine ones go as a link (owner).
+5. A physical original is sent only where law or the recipient requires it, as a recorded exception (owner).
+6. Letters are a third channel in the vendor history (P185) and the view by contact (P186).
+7. Drafts print marked "Not valid"; only the system issues number, signature and check code (agent proposal, owner
+   "go").
+**Open:** certificate type for signing by the system and where its key is kept, to be confirmed with the provider
+and the lawyer (P21).
+
 **Status:** Paperless product selection/deployment is complete; the ERP correspondence register and its integration remain planned. No correspondence DocType was found in the read-only schema audit.
 
 Agree client/project, incoming/outgoing direction, reference/date/subject, responsible employee, response deadline/status, reply chains, transaction/DMS links and physical-original location fields, numbering, workflow and roles. Coordinate with P20, preserve privacy and test an incoming letter/outgoing reply and outstanding-response pilot. Existing vendor response forms and OCR search are not a completed correspondence register. See [register scope](../roadmap.md#7-clientproject-correspondence-register).
@@ -1240,3 +1255,35 @@ opening a section closes the others; phones unchanged.
 name. Why: every other ERPNext module's home carries the module's name; Accounts showed "Accounting", which is
 not in its menu (why ERPNext named it so is not known). Setup's home was "Home"; CRM opened on Lead. Display and
 landing only (register FRAPPE-5). Tried on test with the new script swapped in; not yet deployed.
+
+### P185 — The vendor page: everything about a vendor, and one dated history
+
+**App:** erp · **Also touches:** mobile, mail, general, dms, drive · **State:** open (next release)
+
+**Why (owner, 4 December 2026):** on a vendor's page, see the business done, their performance, our payment
+performance, ledger, dues, credit stretch, pending orders, and their mail and chat. "lets not redo" what ERPNext does.
+
+**Release order (owner, 4 December 2026: "lets keep 1 to 4 in first release ... rest in next release", "go"):**
+first release: (1) phone approvals, kill switch and number check (P183, P184); (2) file storage in Drive and the
+link page (P181, P182); (3) chat files and Drive in the app (P181, P73, P74, P86, P106); (4) mail, then ERPNext
+attachments (P17, P20). Next release: (5) vendor page and history (P185); (6) letters (P21); (7) the combined
+view by contact (P186). The owner: our server part starts on 5 December 2026.
+The owner's earlier "yes" to a short phone version in the first release is replaced by this order.
+
+**Already in ERPNext 16.60.0 (read in its source on 4 December; not yet seen on our sites):** the Supplier Overview
+tab (net purchases against last year, purchases against payments by month, payable, overdue, advances, ageing,
+delivery performance, open quotations, pending receipt and billing, overdue deliveries, recent transactions), ledger
+and payables reports, frequently bought items, Supplier Scorecard, and the report "Payment Period Based On Invoice
+Date". Customers have a similar tab.
+
+**What we add:**
+- average and longest payment delay; the most ever owed and the longest stretch; price against other vendors;
+- links to Telegram thread, internal chat and Drive documents;
+- mail: each person sees own and shared mail; chosen roles see all company mail with the vendor, each viewing
+  recorded (owner: choice B);
+- "History with this vendor": one list by date of mail, chat, Telegram, files, letters and ERP events, with filters,
+  links to the originals, "Mark as key point" with a note, and a "Key points only" view; **no AI** (owner, "yes,
+  start without AI"); people see only what they may already see;
+- a short version on the phone, using ERPNext's own figures.
+
+**Related:** P21, P178, P181, P186.

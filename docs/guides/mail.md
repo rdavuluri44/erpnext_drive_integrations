@@ -1,5 +1,7 @@
 # Mail
 
+**Planned change (owner, 4 December 2026):** every document goes as a link, whatever its size; full copies only where legally required (P17); see [files and links](files-and-links.md).
+
 ## 1. What it is for, and who uses it
 
 Company mail runs on **Stalwart Mail Server**. People read and send it only in **Bulwark Webmail** inside the Desk

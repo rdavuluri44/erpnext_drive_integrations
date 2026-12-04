@@ -173,6 +173,15 @@ Written on 1 December 2026, with the owner's decisions of the same day: the offl
 
 Written on 1 December 2026 for P162 (every decision in its SOP), workspace apps: Drive spaces (B3), the photo store account (B2), the phone alert key (B6), the mail sender accounts (D1), mailboxes (D2), the mail server after a restart (D3), the mail archive (D4), mail retention and the purge (D5), the domain cutover (D6), a file that will not open (E1), the editor after a Drive restart (E2), the document worker (E3), the front page (J6) and the chat list (K1). Still to decide by the owner: a per-person Drive quota (B3), the staff notice before the mail purge (D5) and how often the archive reader's sign-ins are reviewed (D4; quarterly until decided).
 
+## L. Files, links, numbers and letters (owner, 4 December 2026)
+
+| # | Procedure | Who | When | Status | SOP | Private |
+|---|---|---|---|---|---|---|
+| L1 | Sending a full copy by email with a legal reason (P17) | sender, admin | legal need | designed | [legal copy](legal-copy-by-email.md) | yes |
+| L2 | Lost phone: ending every session (P183) | employee, admin | lost phone | designed | [lost phone](lost-phone-end-all-sessions.md) | yes |
+| L3 | Number check fallback and the SMS receiver (P184) | project manager, admin | failed check, daily | designed | [number check](number-check-and-sms-receiver.md) | yes |
+| L4 | Sending a physical original (P21) | drafter, approver, front desk | original demanded | designed | [paper exceptions](correspondence-paper-exceptions.md) | yes |
+
 ## Template
 
 ```markdown

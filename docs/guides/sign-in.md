@@ -1,5 +1,7 @@
 # Sign-in: single sign-on with passkeys
 
+**Planned change (owner, 4 December 2026):** a kill switch in the phone app (P183) and mobile numbers checked by reverse SMS (P184); see [approvals on the phone](phone-approvals.md) and [checking a mobile number](number-verification.md).
+
 > **Planned change (owner, 3 December 2026, P178, not built):** the sign-up code over WhatsApp is replaced; the new check of the mobile number is open. See [Outside communication](outside-communication.md).
 
 **State:** live for the Desk and every web application; the phone app's sign-in is live on the native-client

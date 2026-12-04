@@ -583,3 +583,38 @@ picks the trial branch name.
   as a tablet key; the tablet app offers no computer sign-in; the sign-in service refuses a tablet key for any
   session other than the tablet's own (to confirm on test). Until the Apple app exists, the Apple group's extra
   tablet session stays as it is, because Apple Passwords keys cannot be tied to one device.
+
+### P184 — Mobile numbers checked by reverse SMS, and vendor onboarding from a QR code
+
+**App:** signin · **Also touches:** mobile, erp, test-site · **State:** open
+
+**Why (owner, 4 December 2026):** the WhatsApp code is replaced (P178) and SMS codes sent by us are not wanted; the
+person's own phone sends an SMS to us instead ("mobile-originated verification").
+
+**Release order (owner, 4 December 2026: "lets keep 1 to 4 in first release ... rest in next release", "go"):**
+first release: (1) phone approvals, kill switch and number check (P183, P184); (2) file storage in Drive and the
+link page (P181, P182); (3) chat files and Drive in the app (P181, P73, P74, P86, P106); (4) mail, then ERPNext
+attachments (P17, P20). Next release: (5) vendor page and history (P185); (6) letters (P21); (7) the combined
+view by contact (P186). The owner: our server part starts on 5 December 2026.
+
+**What:**
+- A spare company SIM receives the messages (owner), in a phone or modem of ours, monitored, with an alert when it
+  stops.
+- Staff: in the app, "Verify my number" opens the phone's SMS app with our number and a one-time code filled in; the
+  server matches the code and the sender's number (owner).
+- Fallback for staff: the project manager (or the admin on a video call) calls the number and sees that phone ring;
+  recorded as "verified in person" with the reason. No Telegram for staff. Run again on a new phone or number
+  (agent proposals, owner "go").
+- Vendors: Telegram contact sharing as P178 records; otherwise the same reverse SMS from a web page (a QR code takes
+  a computer user to their phone). Landline or foreign number: a staff member calls and records it.
+- Vendor onboarding by QR: a public QR on the website (number check, then a short request the purchase team must
+  accept before any vendor record; limits and duplicate flags) and a personal QR or link for an invited vendor
+  (number must match; full form). The existing `onboarding` module's KYC forms and single-use device-bound links are
+  used, not rebuilt; its WhatsApp consent moves to Telegram (P178). Bank details get a separate check.
+- Defaults (settings): code valid 10 minutes, 5 tries; the message says to send it only from one's own onboarding.
+- It proves control of the number, not identity or authority.
+
+**Open:** choose the receiving device and software ("Choosing a tool"), confirm any telecom rule with the provider,
+test on Android and iPhone (P184).
+
+**Related:** P50, P82, P144, P178.

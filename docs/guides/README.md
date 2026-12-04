@@ -55,6 +55,16 @@ companion. A pull request that changes a workflow's behaviour updates its guide 
 | [Cameras](cameras.md) | Recording and watching through the business system |
 | [Insights and the front page](insights-and-website.md) | Reports and the company front page |
 
+**Files, approvals and contacts (planned, 4 December 2026)**
+
+| Guide | Covers |
+|:--|:--|
+| [Files and links](files-and-links.md) | Drive as the one home, and links that expire (P181, P182) |
+| [Approvals on the phone](phone-approvals.md) | Push from the computer and the kill switch (P183) |
+| [Checking a mobile number](number-verification.md) | Reverse SMS and vendor QR (P184) |
+| [Vendor page and view by contact](vendor-and-contact-view.md) | Next release (P185, P186) |
+| [Letters](correspondence.md) | Paper correspondence through the system (P21) |
+
 **Operations**
 
 | Guide | Covers |

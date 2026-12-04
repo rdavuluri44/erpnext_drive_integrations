@@ -14,6 +14,10 @@ Part of the P list: back to the [index and priority order](../p-list.md). Items 
 
 **App:** dms · **Also touches:** erp · **State:** open
 
+**Owner, 4 December 2026 (first release, step 4, after mail):** files attached to ERP transactions follow the one-home
+rule of P181: kept in Drive, processed by Paperless where they are documents, linked from the transaction; a file
+sent out goes as a link (P182) unless legally required in full (P17).
+
 **Status:** revised integration work pending; replaces the former direct object-storage/S3 task. Paperless and the Drive processing worker are already deployed, but the read-only ERP schema audit found no DMS/Paperless transaction-link fields.
 
 Keep authoritative scans/OCR in Paperless and associate stable document IDs/links with ERP transactions through permission-checked upload/select/link flows. Agree eligible document classes, fields, shared references, retry/processing status and access/revocation behavior. Preserve historical associations and originals until any migration is copied, verified and accepted. Existing Drive originals are not deleted by this plan. Test previews, exports/printing/email dependencies and consistent ERP+DMS recovery. See [revised transaction design](../roadmap.md#6-erp-transactions-reference-paperless-documents).

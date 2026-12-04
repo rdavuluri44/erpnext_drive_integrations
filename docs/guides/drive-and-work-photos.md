@@ -1,5 +1,7 @@
 # Drive and work photos
 
+**Planned change (owner, 4 December 2026):** Drive is in the phone app's first release under More, and holds every file shared in chat, mail and ERP (P74, P181); see [files and links](files-and-links.md).
+
 ## 1. What it is for, and who uses it
 
 **Drive** is the company's file store: ownCloud Infinite Scale (oCIS) with ownCloud Web, opened inside the Desk.

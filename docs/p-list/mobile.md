@@ -28,6 +28,12 @@ in #114.
 
 **App:** mobile · **Also touches:** none · **State:** open
 
+**Release scope added (owner, 4 December 2026):** besides what the developer's first release already holds, the
+first release now also carries steps 1 to 4 of the plan of 4 December: phone approvals from the computer and the kill
+switch (P183), reverse SMS number check (P184), files in Drive with our link page (P181, P182), chat files and **Drive
+under More** (P73, P74, P86, P106), then mail and ERP attachments as links (P17, P20). The vendor page (P185), letters
+(P21) and the combined view by contact (P186) follow in the next release.
+
 **Owner, 29 November 2026, last word of the day (recorded by acts-21, public branch p50/app-five-places
 fc7d7c7): five places at the bottom: Cockpit, Tasks, Inbox, Chat, More; the app opens on Cockpit.** Cockpit holds
 dashboards and analytics, Tasks the `team_tasks` work, Inbox approvals and the rest; Work, Mail and everything else
@@ -246,6 +252,12 @@ when the app goes to production (P50), and whether Raven Mobile should be a nati
 
 **App:** mobile · **Also touches:** drive, erp, signin · **State:** in progress
 
+**Owner, 4 December 2026:** photos and videos shared in chat are stored **only in Drive**, chat keeps a preview and
+the link (P181). This replaces the 29 November line "photos sent in chat are kept by the chat server". No separate
+photo section; Immich not adopted for now. **Drive is in the app's first release, under More:** own files and own
+spaces: browse, search, open (images, PDF, office files view-only, videos), upload, share into chat; `drive` is on by
+default in the app's `modules` setting. Delete, rename and direct sharing of personal files come later.
+
 **Owner, 29 November 2026: no incidents button.** Incidents are posted as chat messages in the department's room
 (P73), so the app's incident screen and its "pick one or more rooms" step are dropped. Photos sent in chat are kept
 by the chat server, not Drive; the chat server's upload size, keeping and backups cover them. To revisit: whether
@@ -290,6 +302,9 @@ incident photos still go to Drive at all.
 ### P86 — Personal business files in the app, with a quota per user
 
 **App:** mobile · **Also touches:** drive, erp, signin · **State:** open
+
+**Owner, 4 December 2026:** moved into the first release as part of Drive under More (P74). Default personal quota
+5 GB, an admin setting for everyone and per person (agent proposal, owner "go").
 
 **Why (owner, 26 November 2026):** besides the project files of P74, each person needs a place for their own work
 files: business documents they are not ready to share in a project folder yet. Every person has a storage quota
@@ -436,6 +451,9 @@ for sensitive screens only (sign-in, security, payments, personal or biometric d
 
 **App:** mobile · **Also touches:** drive, erp · **State:** open
 
+**Owner, 4 December 2026:** the item stays: videos are chat files, stored only in Drive with a link in chat (P181);
+the cap of 60 seconds at 720p stands (admin setting); first release.
+
 **Owner, 29 November 2026:** there is no incident screen any more (P74, P73): short clips would be chat messages in
 the department's room. **To revisit with the owner** whether this item stays (as clips in chat) or closes.
 
@@ -465,6 +483,9 @@ it, otherwise offered as a download), and is refused for a site the person does 
 ### P109 — A light mail client in the phone app (JMAP)
 
 **App:** mobile · **Also touches:** mail, signin · **State:** open · **Category:** now
+
+**4 December 2026:** every document in mail goes as a link, whatever its size (P17); the app shows and sends these
+links.
 
 **Owner, 27 November 2026, evening: all at once and now.** Production is not in real use yet, so there are no live
 chats to move. Raven's removal with the notification service (P108), Matrix chat (P73) and the light mail client
@@ -805,3 +826,63 @@ front desk, with only enrolled test accounts.
 **Tested by:** offline tests; the launch round on the test site (P144), with a load test.
 
 **Related:** P134, P135, P141, P142, P144, P157; public #218, #225.
+
+### P183 — Verify, approve and pay only on the phone: push from the computer, and a kill switch
+
+**App:** mobile · **Also touches:** erp, signin · **State:** open
+
+**Why (owner, 4 December 2026):** builds on P172 (2 December: verify, approve and pay only on the person's own phone;
+its record is pull request #252). The approver must not have to search the app, and needs one button that ends
+every other session.
+
+**Release order (owner, 4 December 2026: "lets keep 1 to 4 in first release ... rest in next release", "go"):**
+first release: (1) phone approvals, kill switch and number check (P183, P184); (2) file storage in Drive and the
+link page (P181, P182); (3) chat files and Drive in the app (P181, P73, P74, P86, P106); (4) mail, then ERPNext
+attachments (P17, P20). Next release: (5) vendor page and history (P185); (6) letters (P21); (7) the combined
+view by contact (P186). The owner: our server part starts on 5 December 2026.
+
+**What:**
+- Pressing Approve on a computer or tablet sends a push to that person's phone; a tap opens exactly that item, then
+  fingerprint; the computer updates by itself (owner; flow: agent proposal, owner "i agree").
+- Several selected items: one push, one list. "Send again" and Cancel on the computer; no signal: it keeps waiting;
+  a changed item is reviewed again; the lock screen shows no names or amounts (agent proposals, owner "go").
+- The server refuses verify, approve and pay from any other route (buttons, imports, direct calls, mail or chat
+  links); no computer approvals for administrators either (owner "i agree"). The temporary Apple exception of P172
+  stays as P172 records it.
+- Kill switch in the phone app: "End all other sessions" at the top of More and on a long press of the app icon;
+  confirm once; ends laptops, desktops, thin clients and tablets in every app and cancels their pending requests;
+  the phone stays signed in; a tablet stays blocked until the admin allows it again (owner); recorded, admin
+  alerted; without signal it says "Not done yet" and retries; anything it could not end is shown and alerted.
+- A lost phone: an admin action ends everything including the phone (SOP lost-phone-end-all-sessions).
+
+**App side (developer):** the push opening the item, the confirm screens, the kill switch. **Server side (ours):**
+the push on a computer's approve, the refusals, ending sessions, blocking tablets.
+
+**How it is tested:** on the test site with a computer, a tablet and a phone: approve from the computer ends on the
+phone; direct calls refused; the kill switch closes every app on the other devices, with the time measured.
+
+**Related:** P50, P82, P108, P110, P172.
+
+### P186 — One view per contact: email, chat, Telegram and letters in date order
+
+**App:** mobile · **Also touches:** mail, general, erp · **State:** open (next release)
+
+**Why (owner, 4 December 2026):** "i want to see both type of communication in a single app, organized date wise,
+per contact"; letters (P21) are a third channel in it.
+
+**Release order (owner, 4 December 2026: "lets keep 1 to 4 in first release ... rest in next release", "go"):**
+first release: (1) phone approvals, kill switch and number check (P183, P184); (2) file storage in Drive and the
+link page (P181, P182); (3) chat files and Drive in the app (P181, P73, P74, P86, P106); (4) mail, then ERPNext
+attachments (P17, P20). Next release: (5) vendor page and history (P185); (6) letters (P21); (7) the combined
+view by contact (P186). The owner: our server part starts on 5 December 2026.
+
+**What:** phone and computer, phone first; outsiders first, colleagues later (owner). A contact card holds mail
+addresses, Telegram and chat names (person or firm view); unknown senders wait in a separate list; newsletters and
+system mail left out; reply from the view with the channel clearly shown. Nothing is copied: it reads mail (JMAP),
+chat (Matrix) and the letter register as the signed-in person. On the computer our own page in the Desk, with
+Element and Bulwark kept (agent proposals, owner "go").
+
+**Open:** look for a ready-made open-source product and for extension points in Element and Bulwark before building
+(P186).
+
+**Related:** P73, P109, P178, P185, P21.

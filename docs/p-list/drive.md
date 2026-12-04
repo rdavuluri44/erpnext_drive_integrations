@@ -159,3 +159,78 @@ unmerged public branch `p126/opencloud-trial`.
   data to authorized users". All three are in 9.0.0-rc.1.
 - **Options for the owner:** ask upstream for a backport to 8.2; or take them with the next big Drive move (oCIS
   9.0 or OpenCloud, P126); meanwhile limit who may edit share links.
+
+### P181 — One home for files: Drive keeps them, chat, mail, ERP and Telegram keep links
+
+**App:** drive · **Also touches:** mobile, general, mail, erp, dms · **State:** open
+
+**Why (owner, 4 December 2026):** "not to have real files anywhere except the drive as far as possible": every file,
+in and out, through chat, mail and ERP transactions, processed and kept once, with a link where it was shared. "As
+far as possible, we prefer sending links in our communications, not the copies." No wasted second copies on our
+servers.
+
+**Release order (owner, 4 December 2026: "lets keep 1 to 4 in first release ... rest in next release", "go"):**
+first release: (1) phone approvals, kill switch and number check (P183, P184); (2) file storage in Drive and the
+link page (P181, P182); (3) chat files and Drive in the app (P181, P73, P74, P86, P106); (4) mail, then ERPNext
+attachments (P17, P20). Next release: (5) vendor page and history (P185); (6) letters (P21); (7) the combined
+view by contact (P186). The owner: our server part starts on 5 December 2026.
+
+**What:**
+- Drive is the home of every file. Chat, mail, ERP records and outside (Telegram) rooms keep a link; a picture
+  keeps only a small preview in chat.
+- Chat: a person may attach as usual; the original is saved to Drive and only the link is posted. This covers
+  photos, videos (at most 60 seconds, 720p, P106) and every other file. The chat server refuses a direct upload
+  from any other client, and the computer chat gets an upload that goes to Drive (agent proposal, owner "go").
+- Only people in the room open its files; deleting a chat message does not delete the file; a file waiting without
+  signal stays encrypted on the phone at most one day. Rooms without a project use a company chat folder arranged
+  by space and room (agent proposals, owner "go").
+- Documents are processed by Paperless; a picture goes to Paperless only when the sender ticks "This is a
+  document"; videos stay in Drive only (owner).
+- Files received from outsiders on Telegram (P178) are passed straight into Drive; our side keeps no other copy.
+  Telegram's own copy on its servers is accepted; outgoing files are always sent as links.
+- No separate photo section and no Immich for now (owner).
+
+**Open:** Paperless keeps its own copy (and often an archive version) of what it reads: find how to avoid the wasted
+space (archive version off, identical files stored once, only real documents) (P181). Folder and permission rules per
+source (P181). Whether voice messages need special work (P181).
+
+**How it is tested:** on the test site, a photo, a video, a PDF and a voice message from the phone, the computer chat
+and another client: one original in Drive, none left in the chat store; a person outside the room is refused.
+
+**Related:** P16, P17, P20, P73, P74, P86, P106, P178, P182.
+
+### P182 — Our own link page: expiry, download record, one-time code and proof of what was sent
+
+**App:** drive · **Also touches:** mail, erp, signin, mobile · **State:** open
+
+**Why (owner, 4 December 2026):** links instead of copies need links that end, can be sent without a password, and can
+still prove later what they pointed to.
+
+**Release order (owner, 4 December 2026: "lets keep 1 to 4 in first release ... rest in next release", "go"):**
+first release: (1) phone approvals, kill switch and number check (P183, P184); (2) file storage in Drive and the
+link page (P181, P182); (3) chat files and Drive in the app (P181, P73, P74, P86, P106); (4) mail, then ERPNext
+attachments (P17, P20). Next release: (5) vendor page and history (P185); (6) letters (P21); (7) the combined
+view by contact (P186). The owner: our server part starts on 5 December 2026.
+
+**What:**
+- Files are sent through our own page (owner). Every link expires after an admin-set number of days, inside the
+  company too; no link lasts for ever (owner). Default 30 days (agent proposal).
+- In mail, one line under the link says how long it is valid, with the end date (owner; the date is the agent's
+  addition). Chat and Telegram show "Valid until <date>" (agent proposal, owner "go").
+- The page records date, time, IP address and device of each opening and download, and says so above the Download
+  button (owner). The lawyer confirms the wording and how long IP addresses are kept.
+- Ordinary files open without a password or code; sensitive types (ID proofs, salary, bank documents) need a
+  one-time code sent to the recipient's own address or Telegram account; staff sign in as usual (owner). The list of
+  sensitive types is an admin setting; code valid 10 minutes, 5 tries (defaults, agent proposal).
+- Send record nobody can edit: who sent, to whom, through which app, when, file name, exact version, fingerprint
+  (hash), expiry, openings. The sent version is locked in Drive for the keeping period even after the link ends;
+  default 7 years, as mail (agent proposal, owner "go").
+- One link per recipient (agent proposal, owner "go").
+
+**Open:** whether the pinned oCIS can lock a version and let our page serve files without its own link password, or
+we build it (P182). Real visitor IP through our proxies (P182).
+
+**How it is tested:** on the test site: an expired link is refused; the sent version is still readable by the sender
+and cannot be edited or deleted; a sensitive file asks for the code; the record shows the openings.
+
+**Related:** P17, P20, P21, P181.

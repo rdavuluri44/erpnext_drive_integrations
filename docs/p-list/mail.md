@@ -27,6 +27,14 @@ Inspect the latest native SMTP/queue errors and the hourly monitor, verify the s
 
 **App:** mail · **Also touches:** drive, dms · **State:** open
 
+**Rule replaced (owner, 4 December 2026; first release, step 4). Not negotiable (owner):** as far as possible links,
+not copies; a full document goes by email only where legally required to assert our rights later. ~~Only attachments
+over 200 KB become links~~: **every document goes as a link, whatever its size**; signature logos and similar small
+images stay in the mail. A full copy: outside recipients only, with a reason chosen from the admin's legal list plus a
+note, recorded (agent proposal, owner "go"; SOP legal-copy-by-email). Received documents go through Paperless, are
+removed from the mailbox and replaced by links; the untouched original stays only in the mail archive (P69). Emails
+the ERP sends follow the same rule. Links follow P182. "No clutter in email" is the aim (owner's note).
+
 **Status:** not implemented. The deployed Files picker transfers bytes into an ordinary email attachment, with a 25 × 1024 × 1024 byte limit. It does not enforce a 200 KB threshold or create expiring links.
 
 Carry the earlier requirement for both outgoing and incoming attachments, implemented through supported current Mail/Stalwart and Drive paths. External access uses expiring bearer links without sign-in; forwarded links remain usable until expiry/revocation. Decide expiry, threshold units/per-file versus aggregate sizing, inline/small attachment behavior, access auditing and cleanup. Preserve signed/encrypted incoming originals and agree raw MIME retention/storage accounting. Server-side enforcement, permission/failure/retry tests and external-recipient acceptance remain due. See [Mail scope and evidence](../roadmap.md#3-mail-attachments-and-mail-access-policy).

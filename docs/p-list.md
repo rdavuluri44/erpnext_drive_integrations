@@ -315,4 +315,10 @@ its app's list (copy the `**App:**` line from a neighbour), then run `python3 to
 | P178 | Telegram bot: the default channel for short communication with outsiders, built into the ERP | [ERP](p-list/erp.md) | general, signin, mobile, test-site · **State:** open | open |
 | P179 | Frappe apps inside the Desk: the left pane stays, the module list can be clicked, one section open | [ERP](p-list/erp.md) | portal · **State:** in progress | in progress |
 | P180 | Desk top bar: Mail, Chat, Approvals and Tasks icons with counts | [Portal (eZone)](p-list/portal.md) | erp, mail, general · **State:** in progress | in progress |
+| P181 | One home for files: Drive keeps them, chat, mail, ERP and Telegram keep links | [Drive](p-list/drive.md) | mobile, general, mail, erp, dms · **State:** open | open |
+| P182 | Our own link page: expiry, download record, one-time code and proof of what was sent | [Drive](p-list/drive.md) | mail, erp, signin, mobile · **State:** open | open |
+| P183 | Verify, approve and pay only on the phone: push from the computer, and a kill switch | [Mobile](p-list/mobile.md) | erp, signin · **State:** open | open |
+| P184 | Mobile numbers checked by reverse SMS, and vendor onboarding from a QR code | [Sign-in](p-list/signin.md) | mobile, erp, test-site · **State:** open | open |
+| P185 | The vendor page: everything about a vendor, and one dated history | [ERP](p-list/erp.md) | mobile, mail, general, dms, drive · **State:** open (next release) | open |
+| P186 | One view per contact: email, chat, Telegram and letters in date order | [Mobile](p-list/mobile.md) | mail, general, erp · **State:** open (next release) | open |
 <!-- APP-INDEX-END -->
