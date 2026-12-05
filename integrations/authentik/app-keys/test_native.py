@@ -481,7 +481,10 @@ try:
         ok, messages = command(person, erp, action="end_other_sessions", reason="kill-switch")
         person.refresh_from_db()
         check("command: end_other_sessions ends everything but the phone and blocks the tablet",
-              ok and '"sessions_ended": 3' in messages[0] and LIB["is_tablet_blocked"](person.attributes)
+              ok and '"sessions_ended": ' in messages[0] and LIB["is_tablet_blocked"](person.attributes)
+              # Only the phone's session is left: the three made here are gone, and so is every session an earlier
+              # check left outside the rule (so the count is at least three, not exactly three).
+              and list(AuthenticatedSession.objects.filter(user=person).values_list("pk", flat=True)) == [phone_session.pk]
               and AuthenticatedSession.objects.filter(pk=phone_session.pk).exists()
               and not AuthenticatedSession.objects.filter(
                   pk__in=[apple_session.pk, plain_session.pk, tablet_session.pk]).exists())
