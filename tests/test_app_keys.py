@@ -592,6 +592,18 @@ class Devices(unittest.TestCase):
                          "lift_suspension")
         self.assertEqual(ak.check_command({"action": "end_second_device_sessions", "reason": "idle"}, **ok)[0],
                          "end_second_device_sessions")
+        # P183, the kill switch and the admin's way back for the tablet.
+        self.assertEqual(ak.check_command({"action": "end_other_sessions", "reason": "kill-switch"}, **ok)[0],
+                         "end_other_sessions")
+        self.assertEqual(ak.check_command({"action": "allow_tablet", "reason": "seen by the admin"}, **ok)[0],
+                         "allow_tablet")
+        for action in ("end_other_sessions", "allow_tablet"):
+            with self.assertRaises(ak.Refused) as caught:
+                ak.check_command({"action": action}, **ok)
+            self.assertEqual(caught.exception.code, "reason")
+            with self.assertRaises(ak.Refused) as caught:
+                ak.check_command({"action": action, "reason": "x"}, **dict(ok, target_protected=True))
+            self.assertEqual(caught.exception.code, "user-protected")
         for context, kwargs, code in (
                 ({"action": "suspend", "reason": "x"}, {"caller_ok": False, "target_internal": True}, "caller"),
                 ({"action": "delete_user", "reason": "x"}, ok, "command"), ("suspend", ok, "command"),
@@ -605,6 +617,19 @@ class Devices(unittest.TestCase):
             with self.assertRaises(ak.Refused) as caught:
                 ak.check_command(context, **kwargs)
             self.assertEqual(caught.exception.code, code, context)
+
+    def test_the_kill_switch_ends_everything_but_the_phone_and_blocks_the_tablet(self):
+        for found in ("qr", "tablet", "apple", None):
+            self.assertTrue(ak.other_than("phone", found), found)
+        self.assertFalse(ak.other_than("phone", "phone"))
+        self.assertFalse(ak.is_tablet_blocked(None))
+        self.assertFalse(ak.is_tablet_blocked({}))
+        self.assertFalse(ak.is_tablet_blocked({ak.SUSPENSION: {"since": "x"}}))
+        for value in ({"since": "2026-12-05"}, True, "yes"):
+            self.assertTrue(ak.is_tablet_blocked({ak.TABLET_BLOCK: value}), value)
+        source = (MODULE / "app_keys.py").read_text()
+        self.assertIn('if device == "tablet" and is_tablet_blocked(person.attributes):', source)
+        self.assertIn('_end_sessions(target, None, but="phone")', source)
 
     def invite(self, flow, data, hours=2):
         return {"flow_slug": flow, "single_use": True, "expiring": True, "expires": NOW + timedelta(hours=hours),
@@ -661,7 +686,8 @@ class Devices(unittest.TestCase):
         text = " ".join((MODULE / "CONTRACT.md").read_text().split())
         for needle in ("unformat_device", "APP_KEY_SUSPENDED", "APP_KEY_SESSION_REFUSED",
                        "/api/v3/core/applications/app-keys-commands/check_access/", "person=", "action=suspend",
-                       "lift_suspension", "end_second_device_sessions", "public_key_spki", '"rekey": true',
+                       "lift_suspension", "end_second_device_sessions", "end_other_sessions", "allow_tablet",
+                       "app_keys_tablet_blocked", "tablet-blocked", "public_key_spki", '"rekey": true',
                        "erp_tablet_request", "tablet_reason", "erp-tablet-enrollment", "odd", "even",
                        "APP_KEYS_OK", "APP_KEYS_REFUSED", '"passing": true', "If the connection is lost during enrolment",
                        "The invitation is spent when step 1 opens it", "implicit consent",

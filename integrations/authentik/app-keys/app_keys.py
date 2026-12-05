@@ -85,12 +85,15 @@ SECOND_DEVICES = ("qr", "tablet")
 # setting; the ERP caps its own second-device sessions at the same 4 hours and enforces the idle timeout.
 SECOND_DEVICE_HOURS = 4
 SUSPENSION = "app_keys_suspension"
+# P183, the kill switch: the person's tablet key is refused while this is recorded; only allow_tablet removes it.
+TABLET_BLOCK = "app_keys_tablet_blocked"
 # In the session, once a second device's sign-in has been limited (its 4 hours, the end of the previous one).
 SECOND_DEVICE_MARK = "app_keys_second_device_limited"
 # The enrolled keys a sign-in used, kept next to the class (a replaced key's sessions are ended). Not "key": authentik
 # masks event context keys that contain it.
 DEVICE_PKS = "unformat_device_pks"
-COMMANDS = ("suspend", "lift_suspension", "end_second_device_sessions", "status")
+COMMANDS = ("suspend", "lift_suspension", "end_second_device_sessions", "end_other_sessions", "allow_tablet",
+            "status")
 REASON_MAX = 280
 # The invitation fields, by flow kind and purpose (CONTRACT.md sections 5 and 9): exactly these, no others.
 INVITATION_FIELDS = {
@@ -892,6 +895,18 @@ def is_suspended(attributes):
     return bool(isinstance(attributes, dict) and attributes.get(SUSPENSION))
 
 
+def is_tablet_blocked(attributes):
+    """Any value under app_keys_tablet_blocked refuses the person's tablet key (fail closed); only allow_tablet
+    removes it (P183, the kill switch: "a tablet stays blocked until the admin allows it again")."""
+    return bool(isinstance(attributes, dict) and attributes.get(TABLET_BLOCK))
+
+
+def other_than(kept, found):
+    """Whether a session of class `found` ends when everything but `kept` ends: every other class, and a session
+    outside the rule (None)."""
+    return found != kept
+
+
 def capped_expiry(current, now):
     """A second device's sign-in ends SECOND_DEVICE_HOURS after it was made, or earlier if the login step says so."""
     cap = now + timedelta(hours=SECOND_DEVICE_HOURS)
@@ -1061,9 +1076,10 @@ def _event_context(data):
     return getattr(data.get(SESSION_LOGIN_EVENT), "context", None)
 
 
-def _end_sessions(user, classes, keep=None, keys=None):
+def _end_sessions(user, classes, keep=None, keys=None, but=None):
     """End the person's sign-in sessions whose device class is in `classes` (all of them when None), except `keep`
-    (a session key). Deleting a session is authentik's own logout: back-channel logout to the apps that take it, and
+    (a session key) and, with `but`, except the sessions of that one class (the kill switch: everything but the
+    phone, sessions outside the rule included). Deleting a session is authentik's own logout: back-channel logout to the apps that take it, and
     its access tokens go with it. authentik keeps a session's refresh and device tokens when the session goes (it
     only clears their link), so they are deleted here first."""
     from authentik.core.models import AuthenticatedSession
@@ -1073,9 +1089,11 @@ def _end_sessions(user, classes, keep=None, keys=None):
     for auth in AuthenticatedSession.objects.filter(user=user).select_related("session"):
         if keep is not None and auth.session_id == keep:
             continue
-        if classes is not None or keys is not None:
+        if classes is not None or keys is not None or but is not None:
             context = getattr(get_login_event(auth), "context", None)
             if classes is not None and class_of_login(context) not in classes:
+                continue
+            if but is not None and not other_than(but, class_of_login(context)):
                 continue
             if keys is not None and not pks_of_login(context) & set(keys):
                 continue
@@ -1137,6 +1155,9 @@ def signin_gate(policy_request):
                              records=records, mac=_mac, revoked=revoked)
         device = device_class([(verdict, (records.get(str(d["pk"])) or {}).get("kind"), d["sign_count"])
                                for verdict, d in zip(kinds, devices)], parity=settings["counter_route"] == "parity")
+        if device == "tablet" and is_tablet_blocked(person.attributes):
+            # P183: the person's kill switch blocked the tablet; the admin allows it again (allow_tablet).
+            raise Refused("tablet-blocked")
     except Refused as refused:
         _event(policy_request, "signin", "refused", person=user, code=refused.code)
         return False
@@ -1338,6 +1359,26 @@ def command_gate(policy_request, message):
                     raise Refused("suspension-by-admin")
                 if SUSPENSION in attributes:
                     attributes.pop(SUSPENSION)
+                    person.attributes = attributes
+                    person.save(update_fields=["attributes"])
+        elif action == "end_other_sessions":
+            # P183, the kill switch: everything but the phone ends, and the tablet's key is blocked until allow_tablet.
+            with transaction.atomic():
+                person = User.objects.select_for_update().get(pk=target.pk)
+                attributes = dict(person.attributes or {})
+                result["tablet_already_blocked"] = is_tablet_blocked(attributes)
+                if not result["tablet_already_blocked"]:
+                    attributes[TABLET_BLOCK] = {"since": now().isoformat(), "reason": reason, "by": caller.username}
+                    person.attributes = attributes
+                    person.save(update_fields=["attributes"])
+            result["sessions_ended"] = _end_sessions(target, None, but="phone")
+        elif action == "allow_tablet":
+            with transaction.atomic():
+                person = User.objects.select_for_update().get(pk=target.pk)
+                attributes = dict(person.attributes or {})
+                result["was_blocked"] = is_tablet_blocked(attributes)
+                if TABLET_BLOCK in attributes:
+                    attributes.pop(TABLET_BLOCK)
                     person.attributes = attributes
                     person.save(update_fields=["attributes"])
         else:

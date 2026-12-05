@@ -474,6 +474,21 @@ try:
               ok and '"sessions_ended": 2' in messages[0] and not RefreshToken.objects.filter(pk=kept.pk).exists()
               and AuthenticatedSession.objects.filter(pk=phone_session.pk).exists()
               and not AuthenticatedSession.objects.filter(pk=current.pk).exists())
+        # P183, the kill switch: everything but the phone ends (an Apple sign-in and a session outside the rule
+        # too), and the tablet is blocked until allow_tablet.
+        apple_session, plain_session = make_session(person, "apple"), make_session(person, None)
+        tablet_session = make_session(person, "tablet")
+        ok, messages = command(person, erp, action="end_other_sessions", reason="kill-switch")
+        person.refresh_from_db()
+        check("command: end_other_sessions ends everything but the phone and blocks the tablet",
+              ok and '"sessions_ended": 3' in messages[0] and LIB["is_tablet_blocked"](person.attributes)
+              and AuthenticatedSession.objects.filter(pk=phone_session.pk).exists()
+              and not AuthenticatedSession.objects.filter(
+                  pk__in=[apple_session.pk, plain_session.pk, tablet_session.pk]).exists())
+        ok, messages = command(person, erp, action="allow_tablet", reason="seen by the admin")
+        person.refresh_from_db()
+        check("command: allow_tablet lifts the tablet block",
+              ok and '"was_blocked": true' in messages[0] and not LIB["is_tablet_blocked"](person.attributes))
         ok, messages = command(person, erp, action="suspend", reason="on leave and active")
         person.refresh_from_db()
         check("command: suspend records the suspension and ends every session",
