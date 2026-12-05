@@ -236,6 +236,17 @@ Made against: frappe_docker `0ad1a11`, bench 5.31.1, Node 24.22.1, Yarn 1.22.22
 
 Made against: v16.60.2 (`2df0425`).
 
+### FRAPPE-MCP Frappe's MCP endpoint kept off (P187)
+
+- **What and why:** Frappe's own data patch switches `System Settings` > `Enable MCP` on, which lets a desk user, or a
+  token acting for one, drive ERP from an AI tool at `/api/v2/mcp`, general method calls included. We do not use it and
+  have no rules or monitoring for it (owner, 5 December 2026).
+- **How:** `erpnext_drive_integrations/bootstrap.py` sets `enable_mcp` to 0 after install and after every migrate, so an
+  administrator who switches it on by hand loses it at the next release.
+- **Upgrade:** **re-check:** after migrate, signed in as a desk user, a POST to `/api/v2/mcp` with the page's request
+  token answers 404. Look for new switches or new entry points for AI tools (16.63.1 adds extra MCP roles, none unless
+  set, and chat for people not signed in, only with a Flow agent marked Public).
+
 ### FRAPPE-1 Sign-in callback replaced (high priority)
 
 - **What and why:** overrides `frappe.integrations.oauth2_logins.custom` with our

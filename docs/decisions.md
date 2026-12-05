@@ -4,6 +4,18 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+## 2026-12-05
+
+### Frappe's MCP endpoint is off (P187)
+
+- **Decision (owner, 5 December 2026):** "go, switch it off on test first".
+- **Why:** upstream switches it on by itself; a desk user's token would let an AI tool read, change and run things as
+  that person, and send what it reads to the tool's provider. Nothing of ours uses it. AI access, when designed, starts
+  read-only and separately limited (roadmap).
+- **Where:** `bootstrap.configure` (install and migrate); register FRAPPE-MCP; no manual step: applied by code at install and migrate. Tried on the test site: answered a
+  signed-in desk user before (13 tools listed), 404 after; Desk and an ordinary ERP call unaffected. Advisories: none
+  involved; a setting only.
+
 ## 2026-12-04
 
 ### Phone title arrow, editor corner and file name, Insights upgrade tour (P179, P180)
