@@ -1,18 +1,18 @@
 {
   "frappe": {
     "url": "https://github.com/frappe/frappe.git",
-    "ref": "v16.60.2",
-    "commit": "2df0425571ebbaed878eabc3edc5b7e7c3327ae0"
+    "ref": "v16.63.1",
+    "commit": "042b58972f7c9292cbf629e4fbac336d29391195"
   },
   "erpnext": {
     "url": "https://github.com/frappe/erpnext.git",
-    "ref": "v16.60.0",
-    "commit": "886ab6ae187244e7f1b852393384ab6019d56264"
+    "ref": "v16.62.0",
+    "commit": "76df2a3f07707d8741862b28f2dfa18078763580"
   },
   "hrms": {
     "url": "https://github.com/frappe/hrms.git",
-    "ref": "v16.60.0",
-    "commit": "1b2d7e034e0de8e30a9e513541d7741710587ad5"
+    "ref": "v16.60.2",
+    "commit": "81ab63c79fcbc8e0129dd24b9d25c75d9302bafd"
   },
   "india_compliance": {
     "url": "https://github.com/resilient-tech/india-compliance.git",
@@ -21,8 +21,8 @@
   },
   "insights": {
     "url": "https://github.com/frappe/insights.git",
-    "ref": "v3.50.3",
-    "commit": "d733108da600c42a01c174837c9694f956adea6c"
+    "ref": "v3.51.0",
+    "commit": "4684507f5dcba741c6fee74b1477b9c41b0bd0c5"
   },
   "payment_integration_utils": {
     "url": "https://github.com/resilient-tech/payment_integration_utils.git",
@@ -36,7 +36,7 @@
   },
   "india_payroll": {
     "url": "https://github.com/frappe/india-payroll.git",
-    "ref": "v16.1.0",
-    "commit": "495f0202d14eb5aabc90973ee7f1cb6143e4d6c9"
+    "ref": "v16.3.0",
+    "commit": "6af2054e6daaa0d469b04dada4f6894379aef95a"
   }
 }
