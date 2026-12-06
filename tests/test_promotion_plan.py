@@ -39,22 +39,29 @@ class PromotionPlanTests(unittest.TestCase):
 
     def test_map_agrees_with_the_files_prepare_runtime_mounts(self):
         tree = ast.parse((ROOT / 'tools/runtime_mounts.py').read_text())
-        literals = {}
+        literals, named = {}, {}
         for node in ast.walk(tree):
             if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and \
                     node.targets[0].id in ('copy_files', 'copy_dirs'):
                 literals.update(ast.literal_eval(node.value))
+            if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and \
+                    node.targets[0].id == 'identity_proxy_files':
+                named.update(ast.literal_eval(node.value))
         mounts = json.loads((ROOT / 'deployment/stacks/mounts.json').read_text())
         files = tracked()
         checked = 0
         for target, source in literals.items():
-            stacks = {m['stack'] for m in mounts if m['target'] == target}
+            # A mount made from a file of its own name (identity_proxy_files) is checked below, not by its target.
+            stacks = {m['stack'] for m in mounts if m['target'] == target and m['path'] not in named}
             examples = [f for f in files if (f == source or f.startswith(source + '/')) and not f.endswith('.md')]
             self.assertTrue(examples, source)
             for stack in stacks:
                 reached = {s for r in pp.rules_for(examples[0], RULES) for s in r['stacks']}
                 self.assertIn(stack, reached, examples[0] + ' is mounted into ' + stack)
                 checked += 1
+        for name, source in named.items():
+            stack = next(m['stack'] for m in mounts if m['path'] == name)
+            self.assertIn(stack, {s for r in pp.rules_for(source, RULES) for s in r['stacks']}, source)
         for path in ('integrations/onlyoffice/editor-wopi.ejs', 'deployment/config/onlyoffice-local-production-linux.json'):
             self.assertIn('editor', {s for r in pp.rules_for(path, RULES) for s in r['stacks']})
         self.assertGreaterEqual(checked, 8)

@@ -392,7 +392,7 @@
         "access_code_validity": "minutes=1",
         "access_token_validity": "minutes=5",
         "refresh_token_validity": "days=30",
-        "refresh_token_threshold": "hours=1",
+        "refresh_token_threshold": "days=7",
         "include_claims_in_id_token": true,
         "signing_key": {
           "$certificate": "default"

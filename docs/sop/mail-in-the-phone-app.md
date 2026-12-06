@@ -1,6 +1,6 @@
 # Mail in the phone app: sign-in return link, alerts, and changing the alert key
 
-**Status:** draft, applies when built (P148, P149) · **Owner of this SOP:** operator · **Last reviewed:** 1 December 2026
+**Status:** draft, applies when built (P148, P149) · **Owner of this SOP:** operator · **Last reviewed:** 6 December 2026
 
 ## Purpose
 The phone app signs in to mail through the webmail's sign-in client and gets "New mail" alerts without content. Three
@@ -39,10 +39,15 @@ admin inbox says so.
 1. In the sign-in service's admin, open the provider of the Mail application (`office-mail`).
 2. Under redirect URIs, add `https://<ERP host>/mail-signed-in`, matching **strict**. Keep the webmail's own address.
    Remove nothing else. Grant types stay "authorization code" and "refresh token" only.
+   Client type **public** (no secret on the phone). Under scopes, `offline_access` is selected next to `openid`,
+   `email`, `profile` and the mail scope. Token validity (ML-2, 6 December 2026): access token `minutes=5`, refresh
+   token `days=30`, refresh token threshold `days=7` (the values of `integrations/authentik/configuration.json`).
 3. Save. The test site's mail client gets the same path (on the test ERP's host) from the test sign-in service's own
    set-up: `app_return_host` in the private profile of `integrations/authentik/configure_test_clients.py` where that
    script makes the test clients, or the isolated test sign-in service's private set-up where it does (the
-   operations repository). Change the set-up and run it; do not edit test by hand.
+   operations repository). Change the set-up and run it; do not edit test by hand. That script also makes the test
+   client public, adds `offline_access`, drops the password grant and sets the token validity from the profile's
+   `office-mail` entry (`access_token_minutes`, `refresh_token_days`, `refresh_renew_days`; defaults 5, 30, 7).
 
 ### B. The alerts (test first, then production)
 1. Make the key: `umask 077; python3 -c 'import secrets; print(secrets.token_urlsafe(48))' > <key file>` on the mail
@@ -87,6 +92,9 @@ admin inbox says so.
 
 ## Checks
 - A test phone signs in to mail from the app and comes back into the app (not to a browser page).
+- The app's token answer carries a `refresh_token`; a refresh with only the client ID (no secret) gets a new access
+  token, and a revocation of the refresh token with only the client ID makes the next refresh fail with
+  `invalid_grant`. A token request with `grant_type=password` is refused.
 - Mail from outside to a made-up mailbox makes the test phone sound once; a second mail within a minute is silent.
 - Reading it in the webmail clears the phone's count within half a minute.
 - Opening `https://<ERP host>/mail-signed-in?code=x` in a browser shows "Open the app" and the address bar no longer

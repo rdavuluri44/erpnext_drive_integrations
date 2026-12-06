@@ -42,6 +42,7 @@ need the network for the sender, so they no longer use `PrivateNetwork`.
 [
   {"name": "Website", "url": "https://example.com/", "statuses": [200], "minimum_certificate_days": 21},
   {"name": "Document manager", "url": "https://dms.example.com/", "statuses": [302]},
+  {"name": "App link proof", "url": "https://erp.example.com/.well-known/assetlinks.json", "statuses": [200]},
   {"name": "Storage host", "kind": "tcp", "host": "storage.example.com", "port": 443}
 ]
 ```

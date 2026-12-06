@@ -103,11 +103,21 @@ The app has a small JMAP client of its own (no library). What the server side gi
   (no app, or the link not verified), the ERP shows a static "Open the app" page that removes the sign-in answer from
   the address bar; the page needs no sign-in, so the answer never travels to the sign-in gate. Scopes
   `openid email profile offline_access office_mail`; no `password` grant on any client.
+  - **Tokens (ML-2; owner, 6 December 2026):** `office-mail` is a public client, so the app uses the sign-in
+    service's token and revocation endpoints (`/application/o/token/`, `/application/o/revoke/`) with its client ID
+    alone, no secret; only the authorize request is limited by the proxy (PKCE S256). An access token lasts 5
+    minutes (the mail server accepts it until it ends, so it stays short) and the app renews it with its refresh
+    token, which lasts 30 days. A refresh in a refresh token's last 7 days gives a new one for another 30 days and
+    revokes the old (authentik's refresh token threshold), so a person who opens mail at least weekly stays signed
+    in, and one away for 30 days signs in again with a passkey. The webmail shares these values. The mail server
+    is unchanged: the app's tokens have the same issuer and audience (`office-mail`) as the webmail's.
   - **PKCE is the app's to send:** the pinned sign-in service (2026.8.7) checks a `code_challenge` when one is sent
     but has no setting that requires it for a public client (checked on the test sign-in service, 1 December 2026).
     The app always sends S256; a request without it is not refused by the server.
   - On the test site, the test sign-in service's set-up adds the same path to the test mail client: `app_return_host`
-    (the test ERP's https address) in the private profile of `integrations/authentik/configure_test_clients.py`, or,
+    (the test ERP's https address) in the private profile of `integrations/authentik/configure_test_clients.py`
+    (which also sets the token lifetimes from `access_token_minutes`, `refresh_token_days`, `refresh_renew_days`:
+    defaults 5, 30, 7; ranges 1-60 minutes, 1-90 days, 0-29 days and below the refresh token's days), or,
     for an isolated test sign-in service, its private set-up in the operations repository. On production the
     path is added by hand: SOP [mail in the phone app](../../docs/sop/mail-in-the-phone-app.md).
 - **The mail address** for the app (the JMAP session `https://<mail host>/.well-known/jmap`) goes only into the

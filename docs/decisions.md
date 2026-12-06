@@ -6,6 +6,47 @@ discussion that led to a decision is not repeated here.
 
 ## 2026-12-06
 
+### The app's chat sign-in returns through a verified https link on the ERP's host (P147, C2 on #225)
+
+- **Decision (owner, 6 December 2026: "go"):** the phone app's chat client in the Matrix Authentication Service
+  accepts exactly one return address, `https://<ERP host>/chat-signed-in` (`CI_CHAT_CONFIGURE_APP_REDIRECT`).
+  `integrations/chat/configure.py` refuses any other value, a private scheme included. The ERP's host already serves
+  `/.well-known/assetlinks.json` from its `cloud_native_app` (`package`, `fingerprints`; private deployment profile,
+  P134) and the mail return `/mail-signed-in` (P148), so chat reuses that file and its fingerprints; the release
+  key's fingerprint is added there (SOP `native-app-link.md`), never in this repository. Opened in a browser, the
+  address shows a static "Open the app" page that drops the sign-in answer, passes the sign-in gate and is not
+  written to the ERP's access log.
+- **What it replaced:** the private scheme `in.unformat.erp:/chat` (P73). It is not kept for test builds: the app
+  had not shipped chat sign-in, and a scheme any app can claim, with no consent page (CHAT-10), would let another
+  app on the phone finish a chat sign-in.
+- **Joined with the chat first release (P146, #235; 6 December 2026):** that branch had put the return on the chat
+  address (`/phone/chat`, served by its `links` server, with its own assetlinks.json and keys, and the private scheme
+  allowed on test). This decision wins: those parts were dropped there; its `links` server stays for the server
+  name's discovery files only.
+- **Why:** P147 put the link on the chat address; the ERP's host was chosen because it already has the App Link
+  file and the browser page pattern, so no second copy of the fingerprints and no new public path on the chat hosts.
+- **Where:** `docs/guides/chat.md` (guide), SOP `docs/sop/native-app-link.md`; `integrations/chat/configure.py`,
+  `deployment/stacks/inputs.json`, `erpnext_drive_integrations/www/chat_signed_in.*`, `portal/hooks.py`,
+  `public/session.js`, `deployment/erp/frappe.conf.template`, `deployment/config/proxy/identity-apps.yaml`,
+  `tools/prepare_ingress.py`; register CHAT-9. AI-assisted by Claude Code.
+
+### The app's mail tokens: refresh tokens kept while in use, explicit lifetimes, public client (P148, ML-2 on #225)
+
+- **Decision (owner, 6 December 2026: "go"):** `office-mail` (and the test site's `test-office-mail`) stays one
+  public client for the webmail and the app, with the return `https://<ERP host>/mail-signed-in`, the scope
+  `offline_access` and the grants `authorization_code` and `refresh_token` only (never `password`). Lifetimes: access
+  token 5 minutes, refresh token 30 days, renewed for another 30 days (the old one revoked) when a refresh comes in
+  its last 7 days. The token and revocation endpoints take the client ID alone (no secret on the phone; PKCE S256
+  required at the proxy, AUTHENTIK-15). On test they are settings of the test clients' profile with ranges
+  (`access_token_minutes` 1-60, `refresh_token_days` 1-90, `refresh_renew_days` 0-29 and below the refresh days).
+- **What it replaced:** the refresh token threshold of one hour, under which authentik 2026.8.7 practically never
+  renewed a refresh token: everyone signed in again every 30 days.
+- **Why:** a short access token limits a lost one; a person who opens mail weekly is not asked for a passkey every
+  month; one away for 30 days signs in again. The mail server needs no change: same issuer, same audience.
+- **Where:** `docs/guides/mail.md` (guide), SOP `docs/sop/mail-in-the-phone-app.md` (step A on production by hand);
+  `integrations/authentik/configuration.json`, `integrations/authentik/configure_test_clients.py`,
+  `integrations/mail/README.md`; register AUTHENTIK-15. AI-assisted by Claude Code.
+
 ### The check-in's location details are signed by the app now, compared by the server later (P172, CI-7 on #225)
 
 - **Decision (owner, 6 December 2026: "go" to the recommendation):** the app adds `mock_location`,
@@ -1385,7 +1426,7 @@ written with P48 and P166.
   no challenge, by POST, and keeps the last of two copies of a parameter (checked read-only on test). The proxy now
   refuses, for the mail client, anything but one S256 method and a valid challenge, and refuses form POSTs to the
   authorize address for every client (none of ours posts there). Built by `tools/signin_pkce.py`, the same rule on
-  both tiers (AUTHENTIK-15), as chat does for its own sign-in (CHAT-13).
+  both tiers (AUTHENTIK-15), as chat does for its own sign-in (CHAT-16).
 - **Refusals do not raise:** Frappe rolls back a request's writes when a method raises, so the refused-signature
   alert and the log would vanish; the method answers 403 instead.
 - **Shared mailboxes** (owner, 26 November 2026): mail to a group mailbox alerts every person who reaches it; a
@@ -6140,6 +6181,73 @@ check themselves in keep their existing workflows.
 - **Where:** `docs/sop/face-attendance-agreement.md`, `docs/sop/how-we-use-the-system.md` (supervisor section). The
   face SOP itself (`field-face-enrolment-and-consent.md`) is rewritten in #212, with the owner's review points (the
   acceptance at registration, every limit an admin setting). The server side is P135. AI-assisted by Claude Code.
+
+### Chat for the phone app's first release: the https return link, chat names, alerts without content (P146, P147)
+
+- **Decision (owner, 1 December 2026, "go as recommended"; the developer's C1 to C12 on #212):** chat is in the app's
+  first release. What the server side builds for it:
+  - **Replaced (owner, 6 December 2026, C2; see "The app's chat sign-in returns through a verified https link on the
+    ERP's host"):** the return is `https://<ERP host>/chat-signed-in`, https only, on test too. The `/phone/chat`
+    path, its page and assetlinks.json on the chat address, `APP_LINK_KEYS`, `APP_LINK_RELEASE_KEYS`, the `TIER`
+    checks and `chat_production_check` were removed when that change was merged into this branch. What it said:
+    ~~**The app's chat sign-in returns through a verified https link** (P147, C2): one fixed path of the chat address,
+    `/phone/chat`, which Android hands only to our app, signed with a key the chat address names in
+    `/.well-known/assetlinks.json` (`APP_LINK_KEYS` for test and debug keys, `APP_LINK_RELEASE_KEYS` for the release
+    key once exchanged, P137). Any app can claim a private address and catch a sign-in, and our clients' consent
+    page continues by itself (CHAT-10); nobody else can open a verified link. The private address stays allowed
+    beside it only while test builds use it: once the release key is named it is refused, and a production profile
+    refuses it outright, together with any test key (`tools/prepare_runtime.py`). Any other https address is refused,
+    the chat address must be a bare `https://<host>/`, and the link cannot be turned on without keys.~~
+  - **The chat sign-in service requires PKCE S256 at the proxy** (reviews of 2b243b4 and 3233775, checked on the
+    test site on 1 December 2026): MAS 1.30 accepted the app client's sign-in request with no `code_challenge`, with
+    `plain`, with a challenge but no method, and with a challenge of any length, so a caught code could have been
+    used without the app's secret; its policy cannot see PKCE. The proxy lets the sign-in address through only as a
+    GET whose every method is S256 and every challenge 43 to 128 URL-safe characters, under any spelling of the
+    path (CHAT-16); tried with every variant through Traefik 3.7.20 and 3.8.0, with the semicolon option off and on. Every route file the renderer writes
+    with the chat sign-in host must carry this rule, and production's chat route file is written by the same code
+    (`tools/prepare_ingress.py --chat-only`).
+  - **A taken chat name is never linked to another person:** MAS is told `on_conflict: fail` for the chat name, so
+    a name already used, also by a deactivated account, makes that sign-in fail. The business system's check before
+    writing a name asks the chat server as the bot (a deactivated account still answers there, tried on test); it
+    is not given an administrator's key to the chat server or its sign-in service, which would give it power over
+    every account, because the setting above already rules out the harm.
+  - **Synapse calls nothing outside its own network while other servers are off** (`ip_range_blacklist` everything,
+    with the stack's own network allowed, where our alert filter is). ~~The configure service is told the tier and
+    repeats the production checks itself.~~ (removed with C2: no scheme or key is left to check.)
+  - **A small web server in the chat stack** (`links`, nginx, already in our stack) serves the server name's two
+    discovery files the `configure` service writes (until C2 also the link proof and the return page, now the ERP
+    host's; the configure service deletes them from the volume). It is not on the stack's own network, so it cannot reach the databases;
+    it is on the shared workspace network, where Synapse and MAS also answer, but it has no proxy and calls nothing.
+    It runs read-only, without privileges.
+  - **The server name is the company's own domain** (C1), the chat service its own subdomain: the discovery file
+    `/.well-known/matrix/client` on the domain's address leads chat apps to the chat service.
+  - **Chat names for every person before the release** (C5): `firstname.initial`, a number on a clash, made by a
+    script inside the sign-in service from each person's name, never by hand. A name is never changed or reused (a
+    chat address cannot be renamed, and a deactivated person's account stays): every account of the sign-in
+    service counts, whatever its kind, and people who leave are deactivated, never deleted. People whose name gives
+    no first name and initial are counted and named by the admin. A second step copies the names onto the business
+    system's User records; it never writes a name the chat server already has an account for, a name listed for two
+    addresses, or one for a mail address two accounts share, and it leaves a comment on every record it changes.
+    Both look only unless told to write, and print counts only. SOP: `docs/sop/chat-names.md`.
+  - **Alerts carry no names and no text** (C7: the owner accepted that room and event IDs pass through Google):
+    Synapse leaves a message's body out (`push.include_content: false`), but it still sends the sender, their
+    display name and the room's name to a pusher that did not ask for `event_id_only`, and the app chooses that. So
+    a small filter of ours (`alerts_filter.py`, in the Sygnal image we already pin) stands in front of the gateway
+    and passes on only IDs, counts and the phone's own push details; Sygnal moved to a network Synapse is not on,
+    so the filter cannot be bypassed. A filter rather than a scheduled check of the pushers, because it closes the
+    gap on every alert instead of finding it afterwards. The unread number counts rooms (stated).
+  - **The old per-person Notices rooms** (C8) are closed on the test site in the launch round, by a step that takes
+    everyone out, removes the room's address and leaves; production never had them.
+  - **The room list** (C6) is already built: site and team rooms from the business system, spaces and department
+    rooms from the admin's `chat_spaces` list. The production layout goes privately.
+- **Why:** one passkey and one app for everything, with a sign-in no other app can catch; no person typing chat
+  names; nothing personal through Google.
+- **Where:** `integrations/chat/configure.py`, `integrations/chat/links-nginx.conf`, `integrations/chat/chat_names.py`,
+  `deployment/stacks/chat.compose.json`, `erpnext_drive_integrations/chat_rooms/names.py` and `matrix.py`,
+  `tools/prepare_ingress.py`, `tools/runtime_mounts.py`, `integrations/chat/alerts_filter.py`;
+  register CHAT-14 to CHAT-16 (numbered CHAT-11 to CHAT-13 on the branch until 6 December 2026, when main's CHAT-11 to CHAT-13 arrived). Not yet: the production chat stack itself, its route file (with the PKCE rule) and
+  its monitoring and backups (P146, with the release batch). AI-assisted by Claude Code.
+- **Where (SOP, guide):** `docs/sop/chat-names.md` (A16), `docs/guides/chat.md`, `docs/guides/notifications-and-phone-alerts.md`.
 
 ### Business apps at phone width look like Mail, and follow the window (P153)
 

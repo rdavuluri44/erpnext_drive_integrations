@@ -7,7 +7,8 @@ The native Android app signs in through the ERP site's own OAuth and comes back 
 only a person can supply make that work: the client ID the app build carries, and the SHA-256 fingerprint of the key
 the app is signed with. The site makes its OAuth client and its `/.well-known/assetlinks.json` from them. Without the
 fingerprint Android opens the return link in the browser, not in the app, and nobody can finish signing in. A wrong
-fingerprint looks exactly the same.
+fingerprint looks exactly the same. The same file also verifies the app's mail and chat return links on the ERP's
+host, `/mail-signed-in` (P148) and `/chat-signed-in` (P147), so a missing or wrong fingerprint stops those sign-ins too.
 
 ## Who
 - **Owner:** holds the app's signing key and gives the fingerprint (it is not secret, but it must be the right one).
@@ -50,6 +51,8 @@ fingerprint looks exactly the same.
   where it is under test or native sign-in is off, an `urn:blocked:` redirect URI and Skip Authorization unticked.
 - On a phone with the build: signing in returns to the app (not to a browser page), `bootstrap` answers, and an
   account without access gets the "may not use the app" message.
+- The chat stack's `CI_CHAT_CONFIGURE_APP_REDIRECT` is `https://<site host>/chat-signed-in` on the same host, and
+  `office-mail` lists `https://<site host>/mail-signed-in` (SOP [mail in the phone app](mail-in-the-phone-app.md)).
 - Optionally Google's checker:
   `https://digitalassetlinks.googleapis.com/v1/statements:list?source.web.site=https://<site host>&relation=delegate_permission/common.handle_all_urls`.
 

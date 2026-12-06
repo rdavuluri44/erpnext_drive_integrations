@@ -38,6 +38,10 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
    `server_name` and `token` (the stack's bot token). Optionally `chat_spaces`, the company's list of spaces and
    rooms. Run `bench migrate`.
 7. **Desk menu:** set `cloud_chat_web_url` to the chat screen's address, so a "Chat" entry opens it.
+   **Phone app's return link (P147):** `CI_CHAT_CONFIGURE_APP_REDIRECT` is `https://<ERP host>/chat-signed-in` (the
+   default once the renderer puts in the ERP host). Android opens it in the app only when the ERP serves
+   `/.well-known/assetlinks.json` with the app's signing key fingerprints: the ERP's `cloud_native_app` (`package`,
+   `fingerprints`), set by SOP [native-app-link.md](../sop/native-app-link.md). The app build uses the same address.
 8. **Phone alerts (optional):** place Google's service-account key as `fcm-key.json` in the stack's root-only key
    folder and start with `COMPOSE_PROFILES=alerts`.
 9. **Backups:** both PostgreSQL databases and the volumes `synapse-data` and `mas-config`.
@@ -45,7 +49,9 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
     - a person with a chat name signs in from the Desk's screen with no consent page;
     - within the hour they are in their space and rooms;
     - an attempt to encrypt a room is refused;
-    - another Matrix app cannot sign in.
+    - another Matrix app cannot sign in;
+    - on a test phone the app's chat sign-in comes back into the app; `https://<ERP host>/chat-signed-in?code=x` in a
+      browser shows "Open the app" and drops `code` from the address bar.
 
 ## 3. The workflow
 
@@ -82,6 +88,13 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
 - **Sign-in only through the sign-in service.** People cannot change the name or mail address from it.
 - **Only our two clients may sign in:** the Desk's chat screen and the phone app (owner, 29 November 2026, P18;
   register CHAT-9).
+- **The phone app's sign-in comes back through a verified https link** (owner, 6 December 2026, C2 on #225;
+  P147; register CHAT-9): `https://<ERP host>/chat-signed-in`, on the ERP's host, which already serves the app's
+  `assetlinks.json` (P134) and does the same for mail (`/mail-signed-in`, P148). Why: any app on a phone can claim a
+  private scheme and catch the sign-in; a verified link reaches only the app signed with our key. It replaced the
+  private scheme (`in.unformat.erp:/chat`), which the configuration now refuses: the app had not shipped chat, so no
+  phone in use depends on it. Opened in a browser, the address shows a static "Open the app" page, needs no sign-in
+  and is not written to the ERP's access log.
 - **No consent page for our two clients** (29 November 2026; register CHAT-10).
 - **No room is ever encrypted**, enforced by the server, so the company can keep, search and export every message
   (owner, 29 November 2026; decision "Chat: spaces and department rooms, no encryption", register CHAT-2).
@@ -123,7 +136,7 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
 | Rooms and spaces | `erpnext_drive_integrations/chat_rooms/` (`rules.py`, `matrix.py`, `sync.py`, hourly `sync_all`) |
 | Tests | `tests/test_chat_stack.py`, `test_chat_web_module.py`, `test_chat_mas_templates.py`, `test_chat_rooms.py` |
 | Files sent in chat (the room check, the room's folder) | `erpnext_drive_integrations/file_links/inside.py`, `inside_rules.py`; the bot's `membership` and `alias` in `chat_rooms/matrix.py`; `tests/test_chat_files.py` |
-| Upstream register | CHAT-1 to CHAT-13 |
+| Upstream register | CHAT-1 to CHAT-16 |
 
 **Settings:**
 
@@ -131,7 +144,8 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
 |:--|:--|:--|
 | `CI_CHAT_CONFIGURE_FEDERATION` | `off` | admin (deployment setting) |
 | `LOCALPART_TEMPLATE` | the `chat_name` claim | deployment |
-| `APP_REDIRECT` | the app's own return address | deployment (P147 changes it to a verified https link) |
+| `APP_REDIRECT` | `https://<ERP host>/chat-signed-in`; only that path on an https host is accepted | deployment |
+| `cloud_native_app.fingerprints` (ERP site config) | none: `assetlinks.json` answers 404 and the link opens in a browser | deployment, private ([native-app-link.md](../sop/native-app-link.md)) |
 | `CI_CHAT_CONFIGURE_NETWORK_SUBNET` | `172.30.250.0/24` | deployment, where that range is taken |
 | `chat_rooms` (`url`, `server_name`, `token`) | none: the module does nothing without them | admin, site config |
 | `chat_spaces` | none | admin, site config (private list) |
@@ -142,7 +156,8 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
 ## 6. SOPs and related guides
 
 - SOPs: [chat-spaces-and-rooms.md](../sop/chat-spaces-and-rooms.md) (the list of spaces and rooms; what the bot
-  keeps), [phone-alert-key.md](../sop/phone-alert-key.md) (the alert gateway's key), the chat names SOP
+  keeps), [phone-alert-key.md](../sop/phone-alert-key.md) (the alert gateway's key),
+  [native-app-link.md](../sop/native-app-link.md) (the app's key fingerprints for its return links), the chat names SOP
   (`chat-names.md`, with P146), [invite-a-user.md](../sop/invite-a-user.md) (chat name at onboarding),
   [leaver-offboarding.md](../sop/leaver-offboarding.md) (deactivate the sign-in account, never delete it).
 - Guides: [team-tasks-and-inbox.md](team-tasks-and-inbox.md), [notifications-and-phone-alerts.md](notifications-and-phone-alerts.md).

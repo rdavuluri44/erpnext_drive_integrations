@@ -2,7 +2,7 @@
 """The sign-in service refuses nothing for want of PKCE (authentik 2026.8.7 accepts a sign-in request for a public
 client with no PKCE, with `plain`, or with `S256` but no challenge, by GET or by POST; with a parameter given twice
 it keeps the last; checked read-only on the test sign-in service, 1 December 2026). So the proxy does it for the mail
-client the phone app and the webmail share (P148, register AUTHENTIK-15; chat does the same, CHAT-13):
+client the phone app and the webmail share (P148, register AUTHENTIK-15; chat does the same, CHAT-16):
 
 - every `/application/o/authorize` request that is not GET or HEAD is refused, for every client: the client and
   the challenge would be in a form body the proxy cannot read (none of our clients posts there: 356 GET and no

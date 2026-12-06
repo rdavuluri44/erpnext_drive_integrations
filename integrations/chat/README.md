@@ -19,13 +19,22 @@ Fixed choices, set in `configure.py`:
   switching a room to it; the client discovery file (`/.well-known/matrix/client`) tells apps not to offer it
   (`io.element.e2ee.force_disable`). Matrix cannot switch encryption off in a room that already has it.
 - **The business system has a bot, `@erp`, and no admin right.** It signs in with its own token (an application service registration without a call-back address), creates the rooms, invites people and posts. Invitations from this server are accepted automatically (`auto_accept_invites`), so a person is in their site room, or in a one-to-one chat a colleague opened, without a tap. The bot cannot act as a person, and people cannot take its name.
-- **The server name is permanent.** It is part of every address (`@name:chat.<domain>`) and Matrix does not allow renaming a server. Choose it before the first start.
+- **The server name is permanent.** It is part of every address (`@name:<server name>`) and Matrix does not allow
+  renaming a server. Choose it before the first start. On production it is the company's own domain (owner,
+  1 December 2026; P146), while the chat service runs on its own subdomain: the stack's `links` service then serves
+  the discovery file on the domain's address (`/.well-known/matrix/client`), which tells chat apps where the chat
+  service is. That address usually belongs to another application (the company website), so its route is made only
+  where the profile says `"chat_server_name_route": true`.
+- **Alerts carry no names and no text** (owner, 1 December 2026; C7). Synapse leaves a message's body out
+  (`push.include_content: false`), and our filter in front of the alert gateway drops the sender, their display name
+  and the room's name, which Synapse would still send to an app that does not ask for `event_id_only`; only a
+  room's and an event's IDs and the counts pass to Google. The app's number counts rooms with unread messages.
 
 ## Contents
 
-- `integrations/chat/**`
+- `integrations/chat/**` (`configure.py`, `links-nginx.conf`, `alerts_filter.py`, `chat_names.py`, the chat screen's files)
 - `deployment/stacks/chat.compose.json`
-- `tests/test_chat_stack.py`
+- `tests/test_chat_stack.py`, `tests/test_chat_names.py`
 
 Services of the stack:
 
@@ -38,6 +47,8 @@ Services of the stack:
 | `alerts` | optional: the alert gateway (Sygnal), which passes chat alerts to Google for the phone app | `alerts-gateway:5000` inside the stack only |
 | `call` | optional (calls, P140): the call server (LiveKit), on the host's own network | signalling `7880` on the host, behind the proxy; media UDP `7882` and TCP `7881` on the office network and the tailnet; relay `5349` (plain, behind the proxy's TLS) |
 | `call-auth` | optional (calls): Element's token service (lk-jwt-service), which lets people of this server into a call | `chat-call-auth:8080` on the workspace network |
+| `links` | a small web server (nginx, read-only, no privileges, no proxy) for the server name's discovery files `configure` writes (the app's link proof and return page it served until 6 December 2026 moved to the ERP host, C2) | `chat-links:8080` on the workspace network |
+| `alerts-filter` | optional, with `alerts`: our filter in front of the gateway; passes on only IDs, counts and the phone's push details (CHAT-15) | `alerts-gateway:5000` inside the stack only |
 | `database-synapse`, `database-mas` | one PostgreSQL each (Synapse needs the `C` locale) | inside the stack only |
 
 ## Requirements
@@ -61,8 +72,20 @@ Settings are in `deployment/stacks/inputs.json` as `CI_CHAT_CONFIGURE_*`:
 - **`LOCALPART_TEMPLATE`:** how a person's chat name is made from what the sign-in service says about them. It must give a valid Matrix name (lower-case letters, digits and `._=-/+`) that never changes for that person. The default is the `chat_name` claim (owner, 27 November 2026: `firstname.initial`, with a number on a clash, made once at onboarding), because sign-in user names are mail addresses, which Matrix does not accept. A person without a chat name cannot sign in to chat.
 - **`CHAT_WEB_URL`:** the chat screen's own address (default: the `chat-web` host), the one place the Desk's
   chat screen may receive a sign-in.
-- **`APP_REDIRECT`:** the address of our phone app's own to which its chat sign-in returns (default
-  `in.unformat.erp:/chat`). Only these two clients may sign people in (owner, 29 November 2026, P18): the Desk's
+- **`APP_REDIRECT`:** where our phone app's chat sign-in returns: its verified https App Link
+  `https://<ERP host>/chat-signed-in` (P147; owner, 6 December 2026), the default once the renderer puts in the ERP
+  host. Only that path on an https host is accepted; a private scheme such as `in.unformat.erp:/chat` (accepted
+  until 6 December 2026) is refused, because any app on a phone can claim one. The ERP serves the App Link file
+  (`/.well-known/assetlinks.json`, from its `cloud_native_app` fingerprints, P134) and, for a browser, a static
+  "Open the app" page at that path (`www/chat_signed_in`), as it does for mail's `/mail-signed-in`.
+- **`CHAT_PUBLIC_URL`** must be a bare `https://<host>/`, and the same as the profile's `chat` host.
+- **PKCE:** the proxy refuses a chat sign-in request that is not a GET with PKCE S256 and a 43-to-128-character
+  challenge (CHAT-16); MAS itself also accepts none, `plain`, or any challenge. Production's chat route file is
+  written by the same code: `python3 tools/prepare_ingress.py --profile <production profile> --output <file>
+  --chat-only`, and no route file with the chat sign-in host is written without the rule.
+- **A taken chat name** is never linked to another person (`on_conflict: fail`): such a sign-in fails.
+- **Synapse calls nothing outside the stack's own network** while other servers are off.
+- Only these two clients may sign people in (owner, 29 November 2026, P18): the Desk's
   chat screen (`01JDESKCHATWEB000000000000`) and the phone app (`01JAPPCHAT0000000000000000`). Other chat apps
   cannot register themselves (the proxy refuses the registration address) and the old-style login is not served.
 - **`FEDERATION`:** `off` (default) or `on`; see "Other Matrix servers" above. With `on`, Synapse also answers
@@ -103,9 +126,39 @@ TLS and passes the stream over the tailnet to port `5349`. People switch to the 
 
 What changes with calls on: Synapse names the call server to apps, keeps a "has left" message waiting for an
 app that vanishes, serves its OpenID check and `/.well-known/matrix/server` (the token service finds it there;
-other servers stay refused). Element's widgets are on (Element shows call buttons in rooms of more than two
+other servers stay refused). Where the server name is the company's own domain, the `links` service serves that file
+on the server name's address too. Element's widgets are on (Element shows call buttons in rooms of more than two
 people only then); there is still no integration manager. Only people of this server may start a call. The
 company's rooms let members take part in calls; the bot adds that to older rooms at its next sync.
+
+**For the phone app** (P146, P147; the developer's C1 to C12 on #212). The exact addresses go privately.
+
+- Chat address (`CHAT_PUBLIC_URL`), its sign-in service (`CHAT_AUTH_URL`), and the app's client
+  `01JAPPCHAT0000000000000000` (public, no secret): the same on the test site and production. Send PKCE with
+  `code_challenge_method=S256` on every sign-in: the proxy refuses anything else.
+- Sign-in returns only to `https://<ERP host>/chat-signed-in` (owner, 6 December 2026, C2), on test and production;
+  no private scheme. The app's link filter: scheme `https`, the ERP host, path `/chat-signed-in`, `autoVerify="true"`.
+  Android checks `https://<ERP host>/.well-known/assetlinks.json` (the business system's, P134). The page at that path,
+  shown only where the app is not installed, asks the person to open the app.
+- Alerts: register a pusher with `kind: http`, `app_id` = the app's ID, `pushkey` = the phone's Firebase token,
+  `data: {"url": "http://alerts-gateway:5000/_matrix/push/v1/notify", "format": "event_id_only"}`. The gateway's
+  address is the stack's own (Synapse calls it, never the phone). An alert carries `room_id`, `event_id` and
+  `counts.unread` (rooms with unread messages); when the person reads elsewhere, an alert with the count alone follows,
+  so the app can clear its badge.
+- Rooms: site and team rooms come from the business system; spaces and department rooms from the admin's
+  `chat_spaces` list (`erpnext_drive_integrations/chat_rooms/README.md`). Hide rooms whose address starts with
+  `#notices-`: they are left over from before 29 November 2026 and are closed on the test site.
+- A person without a chat name cannot sign in to chat ("No chat name assigned to this identity" from the sign-in
+  service). The admin makes them before a release (`chat_names.py`, below).
+
+**Monitoring:** the app's link proof is the ERP host's `/.well-known/assetlinks.json` (P134); the chat address
+serves none since 6 December 2026 (C2).
+
+**Chat names before a release** (P146, C5; owner, 1 December 2026). `chat_names.py` runs inside the sign-in service
+(`ak shell`) and makes `firstname.initial` (a number on a clash) for every active person who has none, never
+changing or reusing one; it prints counts only, and only writes with `CHAT_NAMES_APPLY=1`. Its list goes onto the
+business system's User records with `erpnext_drive_integrations.chat_rooms.names.apply_chat_names`. The steps,
+checks and what is recorded are in the SOP [Chat names for everyone before a release](../../docs/sop/chat-names.md).
 
 Backups: both databases (`pg_dumpall` in each database container) and the volumes `synapse-data` (media and Synapse's signing key) and `mas-config` (MAS's signing key).
 

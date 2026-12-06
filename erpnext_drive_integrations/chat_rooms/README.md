@@ -52,7 +52,21 @@ sign-in.
 - `erpnext_drive_integrations/chat_rooms/**`
 - `tests/test_chat_rooms.py`
 
-`rules.py` (which rooms, who belongs: no Frappe, no network), `matrix.py` (the bot's few calls to the chat server), `sync.py` (reads the sites and applies the rules), `hooks.py`.
+`rules.py` (which rooms, who belongs: no Frappe, no network), `matrix.py` (the bot's few calls to the chat server), `sync.py` (reads the sites and applies the rules), `names.py` (two one-off steps before a release, below), `hooks.py`.
+
+**Before a release** (P146; owner, 1 December 2026), both look only unless `apply=1`, and answer counts only:
+
+- `names.apply_chat_names(path)` puts the chat names the sign-in service holds (the list `integrations/chat/chat_names.py`
+  writes) onto the User records, found by mail address. A User that has a chat name keeps it. Never written, only
+  counted: a different name or one already someone else's (`conflict`), a name the list gives to two addresses
+  (`duplicate_name`), and a name the chat server already has an account for (`chat_account_exists`, checked with the
+  bot before writing, so writing needs the chat server). Each name written leaves a comment on the User record. The
+  rooms follow in the next run.
+- `names.close_notices_rooms()` closes the per-person Notices rooms made before 29 November 2026: everyone is taken
+  out, the bot leaves, and the room's address is removed last; someone already gone counts as done. It refuses to
+  run anywhere but the test site (`CLOUD_DEPLOYMENT_TIER`), in the launch round (C8, P144).
+
+The steps are in the SOP [Chat names for everyone before a release](../../docs/sop/chat-names.md).
 
 Since P181 (5 December 2026) the bot also answers two questions for files sent in chat (`file_links/inside.py`):
 whether one person is in a room now (`Bot.membership`) and the room's fixed address (`Bot.alias`). Both are reads
@@ -97,6 +111,7 @@ The chat name on a User cannot be changed once set, because a chat address canno
 ## Tests
 
 - `tests/test_chat_rooms.py` (offline: the rules, the bot's calls against recorded answers, the applying run against a chat server kept in memory)
+- `tests/test_chat_names.py` (offline: the naming rule, the two steps against a chat server kept in memory)
 
 Run all suites offline with `python tools/run_unit_tests.py` in the matching ERP Python environment.
 

@@ -6,7 +6,7 @@
   window.__cloudSessionGuard = true;
   // Pages a signed-out visitor must stay on: the sign-out page, and the app's return pages (P141, P148), which only
   // clear a sign-in code from the address bar and say "Open the app".
-  if (['/signed-out', '/signed-in', '/mail-signed-in'].includes(location.pathname.replace(/\/$/, ''))) return;
+  if (['/signed-out', '/signed-in', '/mail-signed-in', '/chat-signed-in'].includes(location.pathname.replace(/\/$/, ''))) return;
   // Bare Desk fallback for browsers without Fetch Metadata headers.
   if (location.hostname === 'erp.example.com' && location.pathname.replace(/\/$/, '') === '/desk' && window.self === window.top) {
     location.replace('https://erp.example.com/'); return;

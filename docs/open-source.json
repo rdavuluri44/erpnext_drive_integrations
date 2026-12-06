@@ -339,7 +339,8 @@
       "licence": "BSD-2-Clause",
       "used_in": [
         "deployment",
-        "website"
+        "website",
+        "chat"
       ],
       "status": "adopted",
       "watch": [
