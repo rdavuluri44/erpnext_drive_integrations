@@ -51,6 +51,8 @@ website_route_rules += [{'from_route':'/signed-in','to_route':'signed_in'}]
 
 # P148: the phone app's mail sign-in return address, when it opens in a browser (www/mail_signed_in).
 website_route_rules += [{'from_route':'/mail-signed-in','to_route':'mail_signed_in'}]
+# P147: the phone app's chat sign-in return address, when it opens in a browser (www/chat_signed_in).
+website_route_rules += [{'from_route':'/chat-signed-in','to_route':'chat_signed_in'}]
 
 # P31 (owner, 2 December 2026): the keyword "Command" field is removed; the Desk keeps its own search.
 # A small helper lets "/" focus that search, as in many web apps.

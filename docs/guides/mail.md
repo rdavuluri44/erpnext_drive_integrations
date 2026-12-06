@@ -94,6 +94,13 @@ through sender-only service accounts. Every message is kept in an archive.
   certificate** (owner, 27 November 2026; P57).
 - **After a sign-out, Mail signs in again by itself inside the Desk** (owner, 1 December 2026: "mail stops here
   until i press that blue button"; P139).
+- **The phone app signs in to mail through `office-mail` and keeps a refresh token** (owner "go", 6 December 2026;
+  ML-2 on #225; P148; register AUTHENTIK-15). Return link `https://<ERP host>/mail-signed-in` (verified by the ERP's
+  `assetlinks.json`); a public client with PKCE S256, so the token and revocation endpoints take the client ID
+  alone and no secret is on the phone; scope `offline_access`; access token 5 minutes, refresh token 30 days,
+  renewed for another 30 when used in its last 7 days. Why: short access tokens limit what a lost token can do, and
+  a weekly user is not asked for a passkey every month. The `password` grant stays off. Before: the same lifetimes,
+  but the refresh token was renewed only in its last hour, so in practice everyone signed in again every 30 days.
 - **Mail starts its sign-in only once it is on screen** (owner "go", 5 December 2026; P180). The Desk loads Mail
   hidden for its unread number. A person with no mail session yet sees no number until they open Mail, which then
   signs in by itself, also after the Desk has been reloaded in between. Code: the webmail login page (register
@@ -151,6 +158,7 @@ through sender-only service accounts. Every message is kept in an archive.
 | `retention_days` | 7 years | the purge cut-off |
 | `draft_grace_hours` | 24 | how long an unsent draft stays in Trash |
 | `extra_client_ids` | none | the phone app's sign-in client |
+| `office-mail` token validity (sign-in service; test: `access_token_minutes`, `refresh_token_days`, `refresh_renew_days` in the test clients' profile) | 5 minutes, 30 days, 7 days | ranges 1-60 minutes, 1-90 days, 0-29 days (below the refresh days); production set by hand ([mail-in-the-phone-app.md](../sop/mail-in-the-phone-app.md)) |
 | `production_mail_ports` | none | only 25 and 465 are accepted |
 | Sender `allowed_networks` | required, not empty | per sender account |
 | `cloud_features.erp_mail_links` (ERP site config) | off | documents mailed from the ERP carry links |
@@ -164,8 +172,9 @@ through sender-only service accounts. Every message is kept in an archive.
   [mail-domain-cutover.md](../sop/mail-domain-cutover.md), [legal-copy-by-email.md](../sop/legal-copy-by-email.md),
   [erp-attachments-and-mail-links.md](../sop/erp-attachments-and-mail-links.md), [invite-a-user.md](../sop/invite-a-user.md) (no password,
   app password or API key on a mailbox), [leaver-offboarding.md](../sop/leaver-offboarding.md) (step 5, mail; only
-  the owner opens a leaver's mail).
+  the owner opens a leaver's mail), [mail-in-the-phone-app.md](../sop/mail-in-the-phone-app.md) (the app's
+  return link, tokens and alerts).
 - Notes: `docs/mail-smtp.md`.
 - Guides: [notifications-and-phone-alerts.md](notifications-and-phone-alerts.md),
   [drive-and-work-photos.md](drive-and-work-photos.md).
-- Work items: P18, P57, P69, P75, P109, P139.
+- Work items: P18, P57, P69, P75, P109, P139, P148.

@@ -16,7 +16,8 @@ module, `company_rules.py`, written next to the configuration, refuses it), and 
 is a switch for the administrator (`FEDERATION`), off unless the profile turns it on. Owner, 29 November 2026
 (P18, P73): chat is used only in the Desk's chat screen and in our phone app, so MAS knows exactly those two
 clients (`DESK_CLIENT_ID`, `APP_CLIENT_ID`), the old-style login other chat apps use is not served, and no other
-app can register itself (the proxy refuses MAS's registration address; `tools/prepare_ingress.py`). Owner, 1 December
+app can register itself (the proxy refuses MAS's registration address; `tools/prepare_ingress.py`); the app's sign-in
+returns only through its verified https App Link (`APP_REDIRECT`, P147, 6 December 2026). Owner, 1 December
 2026 (P140): calls through our own call server, a switch for the administrator (`CALLS`); with it on, this script
 also writes `/call-config/livekit.yaml` for the call server.
 """
@@ -54,8 +55,13 @@ DESK_CLIENT_ID = '01JDESKCHATWEB000000000000'
 APP_CLIENT_ID = '01JAPPCHAT0000000000000000'
 # Where the stack mounts our copy of MAS's page templates (integrations/chat/mas-templates, CHAT-10).
 TEMPLATES = '/cloud-templates/'
-# A phone app's sign-in returns to an address of the app's own (a custom scheme such as com.example.app:/chat).
-APP_REDIRECT = re.compile(r'[a-z][a-z0-9+.-]*:/[A-Za-z0-9/._~-]*')
+# The phone app's chat sign-in returns through a verified https App Link (P147; owner, 6 December 2026, C2 on #225):
+# `https://<ERP host>/chat-signed-in`, on the business system's host, which already serves the app's
+# `/.well-known/assetlinks.json` with its signing key fingerprints (portal/native_app.py, P134), as the mail sign-in's
+# `/mail-signed-in` does (P148). Android hands such a link only to the app whose key that file names. A private scheme
+# (com.example.app:/chat, accepted until 6 December 2026) can be claimed by any app on the phone, so it is refused.
+APP_LINK_PATH = '/chat-signed-in'
+APP_REDIRECT = re.compile(r'https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?' + re.escape(APP_LINK_PATH))
 # No room is encrypted (owner, 29 November 2026), so the company can keep, search and export every message. The
 # server enforces it whatever a chat app asks: an encryption setting in a new room's request is dropped (the room is
 # made without it), and a later attempt to switch a room to encryption is refused. Rooms made before this rule are
@@ -124,8 +130,9 @@ def settings(env):
     values['FEDERATION'] = values['FEDERATION'].lower()
     if values['FEDERATION'] not in FEDERATION_VALUES:
         raise ValueError('FEDERATION must be off or on')
-    if not APP_REDIRECT.fullmatch(values['APP_REDIRECT']) or values['APP_REDIRECT'].startswith(('http:', 'https:')):
-        raise ValueError('APP_REDIRECT must be an address of the app\'s own, such as com.example.app:/chat')
+    if not APP_REDIRECT.fullmatch(values['APP_REDIRECT']):
+        raise ValueError("APP_REDIRECT must be the app's https App Link on the business system's host: "
+                         'https://<ERP host>' + APP_LINK_PATH)
     values['CALLS'] = values['CALLS'].lower()
     if values['CALLS'] not in CALL_VALUES:
         raise ValueError('CALLS must be off or on')

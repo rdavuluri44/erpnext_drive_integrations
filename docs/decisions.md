@@ -6,6 +6,43 @@ discussion that led to a decision is not repeated here.
 
 ## 2026-12-06
 
+### The app's chat sign-in returns through a verified https link on the ERP's host (P147, C2 on #225)
+
+- **Decision (owner, 6 December 2026: "go"):** the phone app's chat client in the Matrix Authentication Service
+  accepts exactly one return address, `https://<ERP host>/chat-signed-in` (`CI_CHAT_CONFIGURE_APP_REDIRECT`).
+  `integrations/chat/configure.py` refuses any other value, a private scheme included. The ERP's host already serves
+  `/.well-known/assetlinks.json` from its `cloud_native_app` (`package`, `fingerprints`; private deployment profile,
+  P134) and the mail return `/mail-signed-in` (P148), so chat reuses that file and its fingerprints; the release
+  key's fingerprint is added there (SOP `native-app-link.md`), never in this repository. Opened in a browser, the
+  address shows a static "Open the app" page that drops the sign-in answer, passes the sign-in gate and is not
+  written to the ERP's access log.
+- **What it replaced:** the private scheme `in.unformat.erp:/chat` (P73). It is not kept for test builds: the app
+  had not shipped chat sign-in, and a scheme any app can claim, with no consent page (CHAT-10), would let another
+  app on the phone finish a chat sign-in.
+- **Why:** P147 put the link on the chat address; the ERP's host was chosen because it already has the App Link
+  file and the browser page pattern, so no second copy of the fingerprints and no new public path on the chat hosts.
+- **Where:** `docs/guides/chat.md` (guide), SOP `docs/sop/native-app-link.md`; `integrations/chat/configure.py`,
+  `deployment/stacks/inputs.json`, `erpnext_drive_integrations/www/chat_signed_in.*`, `portal/hooks.py`,
+  `public/session.js`, `deployment/erp/frappe.conf.template`, `deployment/config/proxy/identity-apps.yaml`,
+  `tools/prepare_ingress.py`; register CHAT-9. AI-assisted by Claude Code.
+
+### The app's mail tokens: refresh tokens kept while in use, explicit lifetimes, public client (P148, ML-2 on #225)
+
+- **Decision (owner, 6 December 2026: "go"):** `office-mail` (and the test site's `test-office-mail`) stays one
+  public client for the webmail and the app, with the return `https://<ERP host>/mail-signed-in`, the scope
+  `offline_access` and the grants `authorization_code` and `refresh_token` only (never `password`). Lifetimes: access
+  token 5 minutes, refresh token 30 days, renewed for another 30 days (the old one revoked) when a refresh comes in
+  its last 7 days. The token and revocation endpoints take the client ID alone (no secret on the phone; PKCE S256
+  required at the proxy, AUTHENTIK-15). On test they are settings of the test clients' profile with ranges
+  (`access_token_minutes` 1-60, `refresh_token_days` 1-90, `refresh_renew_days` 0-29 and below the refresh days).
+- **What it replaced:** the refresh token threshold of one hour, under which authentik 2026.8.7 practically never
+  renewed a refresh token: everyone signed in again every 30 days.
+- **Why:** a short access token limits a lost one; a person who opens mail weekly is not asked for a passkey every
+  month; one away for 30 days signs in again. The mail server needs no change: same issuer, same audience.
+- **Where:** `docs/guides/mail.md` (guide), SOP `docs/sop/mail-in-the-phone-app.md` (step A on production by hand);
+  `integrations/authentik/configuration.json`, `integrations/authentik/configure_test_clients.py`,
+  `integrations/mail/README.md`; register AUTHENTIK-15. AI-assisted by Claude Code.
+
 ### The check-in's location details are signed by the app now, compared by the server later (P172, CI-7 on #225)
 
 - **Decision (owner, 6 December 2026: "go" to the recommendation):** the app adds `mock_location`,
