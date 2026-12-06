@@ -1,0 +1,18 @@
+# dnsmasq for diskless thin clients (P166): proxy-DHCP and TFTP. Rendered from the deployment profile by
+# integrations/thinclient; do not edit by hand.
+#
+# PROXY MODE ONLY. This server never hands out addresses: the network's own DHCP server (the router) does, and
+# this one only adds the boot answer for machines that ask for a network boot (PXE). Never add a dhcp-range
+# without "proxy", dhcp-authoritative or dhcp-option lines: that would be a second DHCP server on the network.
+# The renderer never writes them, and tests/test_thinclient.py checks it.
+#
+# Run it as its own instance (thinclient-dnsmasq.service) so it never shares a file with another dnsmasq:
+#   dnsmasq --keep-in-foreground --conf-file=/etc/thinclient/dnsmasq-thinclient.conf
+#
+# The boot chain: the PC's network boot gets undionly.kpxe (legacy BIOS) or ipxe.efi (UEFI) over TFTP; that iPXE
+# asks again, is recognised by its "iPXE" user class, and gets the HTTP address of boot.ipxe.
+
+# No DNS service from this instance.
+port=0
+log-dhcp
+{{settings}}

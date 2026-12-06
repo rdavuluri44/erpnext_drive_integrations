@@ -1,0 +1,9 @@
+[Unit]
+Description=Thin client status line, two minutes after boot and every ten minutes (P166)
+
+[Timer]
+OnBootSec=120s
+OnUnitActiveSec=600s
+
+[Install]
+WantedBy=timers.target

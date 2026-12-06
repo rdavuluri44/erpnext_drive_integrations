@@ -63,6 +63,7 @@ private companion.
 | B7 | Publish an app release on the download page: the signed file, its version and SHA-256, the page checked from a phone that is not signed in; going back to an earlier release (P143) | admin, owner (SHA-256) | each release | designed | [app release](app-release.md) | yes |
 | B8 | Change the phone app's settings (modules by role, lock times, formats, chat and mail, automatic check-out, location age), checked by the numbered settings version (P141) | admin, owner (security settings) | when the organisation changes how it works | designed | [phone app settings](phone-app-settings.md) | no |
 | B9 | Register the native app with a site: its OAuth client ID, app ID and signing-key fingerprint into the private profile (P134) | owner (fingerprint), operator | first sign-in on a site, new signing key | designed | [native app link](native-app-link.md) | yes |
+| B10 | Diskless thin clients: build, try and roll out an image; roll back; a PC that will not start (P166) | operator, owner go | security fix, profile change, monthly | designed | [thin-client image](thin-client-image.md) (draft) | yes |
 
 ### C. Attendance and HR
 

@@ -1,0 +1,36 @@
+#!/bin/sh
+# Printers by fixed address (P166): set up every queue in /etc/thinclient/printers.conf as driverless IPP
+# Everywhere. Runs at boot and again from a timer until every printer has answered once. A printer that does not
+# answer yet (asleep, switched off) gets a placeholder queue that is listed but refuses jobs with a clear reason,
+# so no print disappears into a queue that cannot print. It never shows addresses; the journal stays in memory.
+set -u
+conf=/etc/thinclient/printers.conf
+state=/run/thinclient-printers
+mkdir -p "$state"
+default=$(sed -n 's/^default=//p' "$conf")
+grep -v '^#' "$conf" | grep '|' | while IFS='|' read -r name uri desc loc; do
+  [ -e "$state/$name.ready" ] && continue
+  if timeout 45 lpadmin -p "$name" -E -v "$uri" -m everywhere -D "$desc" -L "$loc" \
+       -o printer-error-policy=retry-job 2>"$state/$name.err"; then
+    cupsaccept "$name" && cupsenable "$name" && touch "$state/$name.ready"
+    echo "printer $name: ready (driverless IPP Everywhere)"
+  else
+    if ! lpstat -p "$name" >/dev/null 2>&1; then
+      lpadmin -p "$name" -v "$uri" -D "$desc" -L "$loc" 2>/dev/null
+      cupsenable "$name"
+    fi
+    if grep -qiE 'document formats|IPP attributes|not support' "$state/$name.err"; then
+      # It answered, but offers no driverless printing (no PWG raster, Apple raster or PDF).
+      cupsreject -r "This printer does not offer driverless printing yet. Ask the administrator." "$name"
+      echo "printer $name: answers but offers no driverless printing; placeholder queue"
+    else
+      cupsreject -r "The printer has not answered yet. Check that it is on, then try again in a minute." "$name"
+      echo "printer $name: not answering yet; placeholder queue, will retry"
+    fi
+  fi
+done
+if [ -n "$default" ] && lpstat -p "$default" >/dev/null 2>&1; then
+  lpadmin -d "$default"
+fi
+echo "printer queues: $(lpstat -p 2>/dev/null | awk '/^printer/{print $2}' | tr '\n' ' ')"
+exit 0

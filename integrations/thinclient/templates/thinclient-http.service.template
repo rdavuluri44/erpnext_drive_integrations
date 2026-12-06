@@ -1,0 +1,20 @@
+# The thin-client images over HTTP (P166): an nginx of its own, separate from any other web server on the host.
+# Rendered from the deployment profile by integrations/thinclient.
+[Unit]
+Description=Thin client images over HTTP
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=forking
+PIDFile=/run/thinclient-http.pid
+LogsDirectory=thinclient
+ExecStartPre=/usr/sbin/nginx -t -q -c /etc/thinclient/thinclient-http.conf
+{{firewall}}
+ExecStart=/usr/sbin/nginx -c /etc/thinclient/thinclient-http.conf
+ExecReload=/usr/sbin/nginx -c /etc/thinclient/thinclient-http.conf -s reload
+ExecStop=/usr/sbin/nginx -c /etc/thinclient/thinclient-http.conf -s quit
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

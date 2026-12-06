@@ -1,0 +1,4 @@
+# The start-up image needs network drivers, not disks (P166).
+MODULES=netboot
+COMPRESS=zstd
+BUSYBOX=y

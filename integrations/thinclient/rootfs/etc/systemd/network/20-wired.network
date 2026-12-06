@@ -1,0 +1,10 @@
+# Every wired port takes its address from the network's DHCP server (P166).
+[Match]
+Type=ether
+
+[Network]
+DHCP=yes
+LinkLocalAddressing=no
+
+[DHCPv4]
+UseDomains=yes

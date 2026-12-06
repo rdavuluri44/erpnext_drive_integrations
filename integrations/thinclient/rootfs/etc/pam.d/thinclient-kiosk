@@ -1,0 +1,5 @@
+# The kiosk session (P166): no password is ever asked; the session registers with logind, so the kiosk user gets
+# the screen and keyboard (uaccess) and nothing else.
+account  required pam_unix.so
+session  required pam_unix.so
+session  required pam_systemd.so

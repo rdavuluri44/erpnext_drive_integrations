@@ -1,0 +1,20 @@
+# The download helper (P190): lets the Desk page save the files the browser downloaded into the person's Drive folder.
+# Runs as the kiosk user, on 127.0.0.1 only. Its folder is in memory like the rest of the system.
+[Unit]
+Description=Thin client download helper (this machine only)
+After=systemd-logind.service
+
+[Service]
+User=kiosk
+ExecStart=/usr/local/sbin/thinclient-downloads
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/home/kiosk/Downloads
+PrivateTmp=yes
+PrivateNetwork=no
+RestrictAddressFamilies=AF_INET AF_UNIX
+
+[Install]
+WantedBy=graphical.target

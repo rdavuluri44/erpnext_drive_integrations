@@ -1,0 +1,145 @@
+#!/usr/bin/python3
+"""The thin client's download helper (P190). A thin client has no disk, so a file the browser downloads would only sit
+in memory and be lost at the next start. This small server, on this machine only (127.0.0.1), lets the Desk page see the
+files the browser finished downloading, read them and remove them, so the Desk can save each one into the person's
+personal Drive folder.
+
+- Listens on 127.0.0.1 only; a request from the network cannot reach it.
+- Answers only the Desk's own address (read from /etc/thinclient/desk-origin) in the browser's cross-site rules, and
+  refuses any other Origin, so no other page open in the kiosk can read a download.
+- Lists only finished files directly inside the download folder (not the browser's partial ".crdownload" files, not
+  files still growing); never follows a link out of the folder; names with a slash or a leading dot are refused.
+- No secret is kept or passed: the Desk page uploads the file with the person's own Drive session.
+"""
+import json
+import os
+import re
+import sys
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import unquote, urlsplit
+
+FOLDER = os.environ.get('THINCLIENT_DOWNLOADS', os.path.expanduser('~/Downloads'))
+ORIGIN_FILE = os.environ.get('THINCLIENT_DESK_ORIGIN_FILE', '/etc/thinclient/desk-origin')
+PORT = int(os.environ.get('THINCLIENT_DOWNLOADS_PORT', '8765'))
+SETTLE_SECONDS = 2          # a file must not have changed for this long to count as finished
+MAX_BYTES = 512 * 1024 * 1024
+PARTIAL = re.compile(r'\.(crdownload|tmp|part)$|^\.')
+
+
+def desk_origin():
+    try:
+        return open(ORIGIN_FILE, encoding='utf-8').read().strip()
+    except OSError:
+        return ''
+
+
+def safe_name(name):
+    name = unquote(name)
+    if not name or '/' in name or '\\' in name or '\x00' in name or name.startswith('.') or len(name.encode()) > 255:
+        return None
+    return name
+
+
+def finished_files():
+    out = []
+    try:
+        entries = list(os.scandir(FOLDER))
+    except OSError:
+        return out
+    now = time.time()
+    for entry in entries:
+        if PARTIAL.search(entry.name) or entry.is_symlink() or not entry.is_file(follow_symlinks=False):
+            continue
+        st = entry.stat(follow_symlinks=False)
+        if now - st.st_mtime < SETTLE_SECONDS or st.st_size > MAX_BYTES:
+            continue
+        out.append({'name': entry.name, 'size': st.st_size, 'modified': int(st.st_mtime)})
+    return sorted(out, key=lambda f: f['modified'])
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = 'thinclient-downloads'
+    protocol_version = 'HTTP/1.1'
+
+    def log_message(self, *args):   # nothing in the log: file names are the person's business
+        pass
+
+    def _allowed(self):
+        origin = self.headers.get('Origin')
+        want = desk_origin()
+        return bool(want) and origin == want
+
+    def _send(self, status, body=b'', ctype='application/json', extra=None):
+        self.send_response(status)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        origin = self.headers.get('Origin')
+        if origin and origin == desk_origin():
+            self.send_header('Access-Control-Allow-Origin', origin)
+            self.send_header('Access-Control-Allow-Methods', 'GET, DELETE, OPTIONS')
+            self.send_header('Access-Control-Allow-Headers', 'X-Thinclient')
+            self.send_header('Access-Control-Allow-Private-Network', 'true')
+            self.send_header('Vary', 'Origin')
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+
+    def do_OPTIONS(self):
+        self._send(204 if self._allowed() else 403)
+
+    def _route(self):
+        if not self._allowed() or self.headers.get('X-Thinclient') != '1':
+            self._send(403, b'{"error":"not allowed"}')
+            return None
+        return urlsplit(self.path).path
+
+    def do_GET(self):
+        path = self._route()
+        if path is None:
+            return
+        if path == '/ping':
+            return self._send(200, b'{"thinclient":true}')
+        if path == '/files':
+            return self._send(200, json.dumps(finished_files()).encode())
+        if path.startswith('/file/'):
+            name = safe_name(path[len('/file/'):])
+            known = {f['name'] for f in finished_files()}
+            if name is None or name not in known:
+                return self._send(404, b'{"error":"no such file"}')
+            full = os.path.join(FOLDER, name)
+            with open(full, 'rb') as handle:
+                data = handle.read()
+            return self._send(200, data, 'application/octet-stream')
+        self._send(404, b'{"error":"unknown"}')
+
+    def do_DELETE(self):
+        path = self._route()
+        if path is None:
+            return
+        if path.startswith('/file/'):
+            name = safe_name(path[len('/file/'):])
+            known = {f['name'] for f in finished_files()}
+            if name is None or name not in known:
+                return self._send(404, b'{"error":"no such file"}')
+            os.unlink(os.path.join(FOLDER, name))
+            return self._send(200, b'{"removed":true}')
+        self._send(404, b'{"error":"unknown"}')
+
+
+def main():
+    os.makedirs(FOLDER, mode=0o700, exist_ok=True)
+    server = ThreadingHTTPServer(('127.0.0.1', PORT), Handler)
+    server.daemon_threads = True
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

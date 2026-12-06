@@ -74,6 +74,7 @@ them before an upgrade of Frappe, authentik, Drive, Coolify or the host.
 - [Mobile app (Expo, React Native)](#mobile-app-expo-react-native)
 - [Frigate (camera recorder)](#frigate-camera-recorder)
 - [FusionPBX and FreeSWITCH (office phone system)](#fusionpbx-and-freeswitch-office-phone-system)
+- [Thin clients (Debian live-boot, Chromium, cage, CUPS, dnsmasq)](#thin-clients-debian-live-boot-chromium-cage-cups-dnsmasq)
 - [Retired](#retired)
 - [Lessons from earlier upgrades](#lessons-from-earlier-upgrades)
 - [Open questions found while building this register](#open-questions-found-while-building-this-register)
@@ -2930,6 +2931,39 @@ Added 29 November 2026 with P87, against Frigate 0.18.3 (source read at tag `v0.
   (the token comes over a direct TLS connection), sign-out does not end the sign-in service's session, and the
   button reads "Sign in with Microsoft". Results: `integrations/pbx/README.md`, "Trial results".
 - **Upgrade:** **re-check** sign-in, the group-to-role mapping and sign-out at every FusionPBX upgrade (**silent**).
+
+## Thin clients (Debian live-boot, Chromium, cage, CUPS, dnsmasq)
+
+Added 2 December 2026 with P166 (trial), against Debian 13 (trixie) at snapshot `20261201T000000Z`: live-boot,
+Chromium, cage, CUPS and BlueZ as packaged there, and the dnsmasq in the same Debian release.
+
+### THINCLIENT-1 The image relies on live-boot's `fetch=`, Chromium's managed policies and cage's console lock
+
+- **What and why:** the thin client is a Debian system loaded whole into memory (P166). It relies on: live-boot's
+  `boot=live fetch=<http address>` downloading the squashfs in the start-up image (its initramfs hook bringing the
+  network up and a `wget`); Chromium reading `/etc/chromium/policies/managed/*.json` (`URLBlocklist`,
+  `URLAllowlist`, `DeveloperToolsAvailability`, `ExtensionInstallBlocklist` and the rest in `thinclient.py`); cage
+  not allowing a switch to a text console unless started with `-s`; Chromium's phone sign-in (caBLE) over BlueZ;
+  `lpadmin -m everywhere` creating a driverless queue.
+- **How:** `integrations/thinclient/` (`thinclient.py`, `customize.sh`, `rootfs/`, `templates/`).
+- **Upgrade:** **re-check** at every move of `debian.snapshot` to a new Debian release, and at every image build:
+  `qemu_netboot_test.sh` (BIOS and UEFI) must show the image fetched, the kiosk started and both printer queues;
+  the screenshot must show only the browser. **Silent:** a policy renamed in Chromium stops applying without an
+  error (the browser opens pages it should block): check that a host outside `allowed_hosts` shows "blocked by
+  administrator". A cage release that changes its console default would open a way out: read cage's release
+  notes for `-s` and VT handling.
+- **Tests:** `tests/test_thinclient.py`; the virtual-machine boot in `qemu_netboot_test.sh`.
+
+### THINCLIENT-2 dnsmasq answers only the network boot, never with addresses
+
+- **What and why:** the office router keeps handing out addresses (owner, 2 December 2026: the ISP's router stays
+  untouched); the boot server's dnsmasq runs in proxy-DHCP mode (`dhcp-range=<network>,proxy`) and serves TFTP for
+  the two iPXE files only. It relies on dnsmasq's proxy mode, its `pxe-service` answers and the `iPXE` user class
+  to tell the first and second stage apart.
+- **How:** `integrations/thinclient/templates/dnsmasq-thinclient.conf.template`, rendered by `thinclient.py`, run as
+  its own instance (`thinclient-dnsmasq.service`).
+- **Upgrade:** **re-check** with `qemu_netboot_test.sh` after a dnsmasq upgrade on the boot server. **Loud** when
+  the boot answer breaks (PCs do not start); the proxy-only rule is checked by the unit tests.
 
 ## Retired
 

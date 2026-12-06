@@ -177,6 +177,13 @@
       "paths": ["integrations/pbx/**", "tools/pbx_seed.py"],
       "stacks": ["host"],
       "steps": ["on the phone system's VM, from a checkout of main at the promoted commit: a changed pbx-lock.json or install.sh means a new install on a fresh VM (the script refuses an installed one) with FusionPBX's backup taken first; a changed harden.sh or pbx-firewall.sh is applied with sudo sh integrations/pbx/harden.sh", "check that the admin page asks for a login over the tailnet, that the trial extension registers and reaches the echo test, and that nothing answers from outside the allowed networks"]
+      },
+      {
+      "name": "Thin-client image and boot server (P166)",
+      "paths": ["integrations/thinclient/**"],
+      "stacks": ["host"],
+      "steps": ["build the image from the private thin-client profile (integrations/thinclient/build_in_container.sh) and try it in the virtual machine (qemu_netboot_test.sh with the test profile)", "copy the new version folder, the boot loaders and the server files to the boot server, then switch the boot.ipxe link to the new version (docs/sop/thin-client-image.md); every thin client gets it at its next start"],
+      "not_covered": "The test VM boots the image in a virtual machine only; the office boot server, the real thin clients, Bluetooth phone sign-in and the real printers need a check on the office network after the switch."
     },
     {
       "name": "No running stack (documents, tests, checks, operator tools)",
