@@ -170,7 +170,7 @@ it and the three steps are the product's rule.
 
 **Code.** `custom_hr/admin_tools.py` (`block_person`, `face_phone_list`, `blocked_tablets`),
 `custom_hr/signin_service.py` (`blocked_tablets`, reading `attributes.app_keys_tablet_blocked`: `since`, `reason`),
-`phone_app/number_check.py` (`receiver_listing`), `phone_app/signup.py` (`number_verified` on each `pending` item).
+`phone_app/number_check.py` (`receiver_listing`), `phone_app/signup.py` (`number_verified` on each `pending` item and on `detail`, AD2).
 Calls: `person_block` (POST), `admin_face_phones`, `admin_blocked_tablets`, `admin_number_check_receivers` (GET);
 what each takes and answers: [API.md](../../erpnext_drive_integrations/custom_hr/API.md). Refusal codes:
 `phone_only`, `not_allowed`, `own_request`, `reason_needed`, `not_found`, `last_admin`, `signin_service_error`, and

@@ -2252,10 +2252,11 @@ Answers `items` (each `name`, `user`, `full_name`, `number`, `enabled`, `state`,
 `last_heard`, `last_used_at`; on or off), `count` and `limit` (`number_check_receivers_max`). Refusals:
 `not_available`, `not_signed_in`, `not_allowed`, `phone_only`.
 
-#### Sign-up `pending`: new field `number_verified`
+#### Sign-up `pending` and `detail`: new field `number_verified`
 
-Each item of the sign-up `pending` answer also has `number_verified` (true or false): the request's mobile number is
-the one of its account's newest verified number check (SMS or in person). False while the request has no account.
+Each item of the sign-up `pending` answer, and the `detail` answer of one request (since 6 December 2026, AD2), also
+has `number_verified` (true or false): the request's mobile number is the one of its account's newest verified number
+check (SMS or in person). False while the request has no account.
 
 ### Approve on the phone, started on a computer (P183)
 

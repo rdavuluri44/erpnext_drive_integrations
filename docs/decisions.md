@@ -6,6 +6,14 @@ discussion that led to a decision is not repeated here.
 
 ## 2026-12-06
 
+### The sign-up request page says whether the number was verified (P183, AD2)
+
+- **Decision (owner, 6 December 2026: "go with recommendation 1 to 5", item 4):** the sign-up `detail` answer also
+  carries `number_verified`, as each `pending` item does, so the app's page for one request shows it.
+- **Why:** the developer's app reads `detail` on that page (AD2 on the working thread); additive.
+- **Where (guide):** `docs/guides/device-and-presence.md`; `phone_app/signup.py`, `custom_hr/API.md`,
+  `tests/test_number_check.py`. AI-assisted by Claude Code.
+
 ### The check-in's location details are signed by the app now, compared by the server later (P172, CI-7 on #225)
 
 - **Decision (owner, 6 December 2026: "go" to the recommendation):** the app adds `mock_location`,
