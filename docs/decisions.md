@@ -1514,6 +1514,28 @@ The owner, 2 December 2026, "go, all as recommended":
 *Where:* no manual step: nothing is built yet; the SOPs for setting up a branch boot server and a thin client are
 written with P48 and P166.
 
+## 2026-12-02
+
+### The relay's source address is carved out of the test site's admin networks (P169)
+
+- **Decision:** `tools/prepare_ingress.py` now excludes every declared relay source
+  (`proxy_protocol_trusted_ips`) from the `private-admin` allow list (`admin_networks`), instead of only
+  refusing a profile where the two overlap; and it refuses to render a relayed host (`relay_target` set) that
+  does not declare its relay source, so the HTTPS entry point trusts the relay's forwarded header and the admin
+  check evaluates each visitor's real address.
+- **Why:** the permanent test site has no public address; its public names are relayed from the production
+  proxy, which terminates TLS and forwards over HTTP (`tools/prepare_test_relay.py`). Traefik on the test VM saw
+  every relayed visitor as coming from the relay's own tailnet address, and that address sat inside the default
+  `admin_networks` (`100.64.0.0/10`), so every admin-only route was reachable from the internet through the
+  relay (`test-mail…/admin` answered 200 from outside). The entry point was not trusting the relay's
+  `X-Forwarded-For` (it trusted the Docker gateway, not the relay), so the real client address was never used.
+  The fix makes the relay source trusted for the forwarded header (via `proxy_protocol_trusted_ips` →
+  `coolify_proxy_hosts.py`) and removes it from the admin range, so admin is allowed for real tailnet devices
+  and refused for the internet, and a request with no forwarded header can never pass on the relay's address.
+- **Where:** `tools/prepare_ingress.py`, `tools/coolify_proxy_hosts.py` (the forwarded-header trust flag),
+  `tests/test_rebuild_templates.py`. The test profile sets `proxy_protocol_trusted_ips` to the relay's source
+  address. Production is not relayed (clients reach it directly), so it is unaffected.
+
 ## 2026-12-01
 
 ### Mail in the phone app: its return link, and content-free alerts from a signed mail-server webhook (P148, P149)

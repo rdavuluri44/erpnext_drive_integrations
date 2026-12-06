@@ -431,12 +431,33 @@ class Reconstruction(unittest.TestCase):
         self.assertGreater(router['priority'],http['routers']['isolated-erp']['priority'])
         self.assertEqual(http['middlewares']['isolated-private-admin']['ipAllowList']['sourceRange'],['100.64.0.0/10','127.0.0.1/32'])
         self.assertIn('Authorization',http['middlewares']['isolated-cloud-alert-report-clean']['headers']['customRequestHeaders'])
-        # The relay's source forwards public visitors: it may never fall inside the private networks.
-        ingress(ROOT,{'hosts':hosts,'proxy_protocol_trusted_ips':['172.18.0.1']})
-        for bad in (['100.64.0.20'],['127.0.0.1']):
-            with self.assertRaises(ValueError):ingress(ROOT,{'hosts':hosts,'proxy_protocol_trusted_ips':bad})
+    def test_relay_source_is_carved_out_of_the_admin_networks(self):
+        # A relay forwards public visitors; its own source address is the client Traefik sees for relayed traffic
+        # unless its forwarded header is trusted, and it often sits in the same tailnet range as real admin devices.
+        # prepare_ingress excludes every declared relay source from the private-admin allow list, so the relay can
+        # never grant admin even on a request with no forwarded header, while real tailnet admins keep access (P169).
+        import ipaddress
+        hosts={name:('test.example.net' if name=='erp' else 'test-'+name+'.example.net')
+               for name in ['erp','sso','drive','office','mail','dms','respond']}
+        def admin_range(**extra):
+            http=ingress(ROOT,dict(hosts=hosts,ingress_prefix='isolated',**extra))['http']
+            return [ipaddress.ip_network(c) for c in http['middlewares']['isolated-private-admin']['ipAllowList']['sourceRange']]
+        # a relay inside the default tailnet range is carved out, not rejected
+        rng=admin_range(proxy_protocol_trusted_ips=['100.64.0.20'])
+        self.assertFalse(any(ipaddress.ip_address('100.64.0.20') in n for n in rng))
+        self.assertTrue(any(ipaddress.ip_address('100.64.0.21') in n for n in rng))   # neighbours keep admin
+        self.assertTrue(any(n==ipaddress.ip_network('127.0.0.1/32') for n in rng))    # loopback kept
+        self.assertNotIn(ipaddress.ip_network('100.64.0.0/10'),rng)                   # the whole /10 is no longer one entry
+        # a relay given as loopback removes loopback from admin
+        self.assertFalse(any(ipaddress.ip_address('127.0.0.1') in n for n in admin_range(proxy_protocol_trusted_ips=['127.0.0.1'])))
+        # a custom admin range has the relay carved out of it too
+        rng=admin_range(admin_networks=['172.16.0.0/12'],proxy_protocol_trusted_ips=['172.18.0.1'])
+        self.assertFalse(any(ipaddress.ip_address('172.18.0.1') in n for n in rng))
+        self.assertTrue(any(ipaddress.ip_address('172.18.0.2') in n for n in rng))
+        # a relayed host must declare its relay source, so the entry point trusts the relay's forwarded header
         with self.assertRaises(ValueError):
-            ingress(ROOT,{'hosts':hosts,'admin_networks':['172.16.0.0/12'],'proxy_protocol_trusted_ips':['172.18.0.1']})
+            ingress(ROOT,{'hosts':hosts,'relay_target':'100.82.145.50'})
+        ingress(ROOT,{'hosts':hosts,'relay_target':'100.82.145.50','proxy_protocol_trusted_ips':['100.80.249.90']})
     def test_identity_graph_is_ordered_and_contains_no_user_credentials(self):
         entries=retained(json.loads((ROOT/'integrations/authentik/configuration.json').read_text())['entries'])
         seen=set()
