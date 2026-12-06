@@ -16,8 +16,8 @@
   },
   "india_compliance": {
     "url": "https://github.com/resilient-tech/india-compliance.git",
-    "ref": "v16.11.1",
-    "commit": "68982391ab0e487ba418c1f58359b193680136ec"
+    "ref": "v16.11.3",
+    "commit": "fe3a98e6b2d65235e32965f75d6fb290fbb99d50"
   },
   "insights": {
     "url": "https://github.com/frappe/insights.git",

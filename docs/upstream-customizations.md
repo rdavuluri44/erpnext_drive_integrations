@@ -1240,7 +1240,7 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
 
 ## India Compliance
 
-Made against: v16.11.1 (`6898239`).
+Made against: v16.11.1 (`6898239`). **Upgrade to v16.11.3 (`fe3a98e`, P188, with the December batch): both entries to re-check on the test site; this line changes to v16.11.3 once they pass.**
 
 ### INDIA-COMPLIANCE-1 Private GSTIN lookup function (high priority)
 

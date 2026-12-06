@@ -967,6 +967,17 @@ own phone; the server decides the match as below.)*
 - **How:** in our add-on only (register FRAPPE-5).
 - **Where (SOP, guide):** `docs/guides/desk-portal.md`; no manual step: nothing here is done by hand (P162).
 
+### India Compliance joins the December upgrade (P188)
+
+- **Decision (owner, 6 December 2026: "do it", on adding it to #269):** India Compliance moves from v16.11.1 to
+  v16.11.3 (`fe3a98e`) with the December ERP upgrade, so all five apps the Desk reports are tested and released
+  together.
+- **Why:** bug fixes only, no security advisory (checked 6 December 2026 on its releases and advisories page): 14-digit
+  e-Waybill numbers accepted, the GST portal code checks the GSTIN's company, GST details on new stock entries,
+  ERPNext declared as a dependency. One new database patch, run by `bench migrate`; no new Python package.
+- **Where (SOP):** `docs/sop/upgrade-checklist.md` (re-check INDIA-COMPLIANCE-1 and -2 on the test site);
+  `deployment/upstream-lock.json`, `docs/upstream-customizations.md`. AI-assisted by Claude Code.
+
 ## 2026-12-04
 
 ### The Desk keeps the Frappe left pane, one menu section is open, and four icons show what waits (P179, P180)
