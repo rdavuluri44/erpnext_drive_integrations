@@ -89,7 +89,10 @@ How a message travels:
 1. Telegram calls the address. The update is saved in the log and placed (`rules.landing`) in the same request.
    Nothing is sent from the request.
 2. A background job (`service.flush`, queued after the save) puts an outsider's message into their thread in
-   the department's outside room, and sends the bot's own words to Telegram.
+   the department's outside room, and sends the bot's own words to Telegram. One run at a time on the site
+   (the database's named lock `outside_chat_flush`): a run waits up to 20 seconds for the one before it, else the
+   next minute's run takes its messages. A deadlock or a lock wait that ran out leaves the message waiting for the
+   next run and writes no error entry; any other fault is logged with its type only.
 3. Every minute `rooms.pull` reads what was written in each outside room since the last run. A listed member's
    text in an outsider's thread is saved in the log and sent to the outsider as `<department's name>: <text>`.
    The business system only ever calls the chat server (the bot has no call-back address), so a member's answer

@@ -6,6 +6,18 @@ discussion that led to a decision is not repeated here.
 
 ## 2026-12-06
 
+### The bot's messages are passed on by one run at a time (P178)
+
+- **Decision (owner, 6 December 2026: "go" for the fix):** the background job that passes outside chat messages
+  on (`service.flush`) holds the database's named lock `outside_chat_flush`. A second run waits up to 20 seconds,
+  else leaves its messages to the next minute's run. A deadlock or a lock wait that ran out leaves the message
+  waiting, without an error entry; other faults are still logged with their type only.
+- **Why:** on the test site two Telegram updates arrived at the same moment, each queued a run, and the two runs
+  locked the same rows: the database ended one with a deadlock, logged as "a message was not passed on". Retrying
+  without the lock would still let two runs send one message twice.
+- **Where:** `outside_chat/service.py`, `outside_chat/README.md`, `docs/guides/outside-communication.md`,
+  `tests/test_outside_chat.py` (`OneRunAtATime`). AI-assisted by Claude Code.
+
 ### The Telegram bot's address is open at the proxy (P178)
 
 - **Decision (owner, 6 December 2026: "go"):** the proxy passes POST to `outside_chat.api.telegram` without a

@@ -145,6 +145,12 @@ of 5 December 2026 to keep building the agreed plan; each can be changed):
 | Who may send from a record in the Desk | A listed member of that department's room who may read the record; `member_sends_per_hour` an hour | Anyone with a role |
 | Who may read consents in the Desk | The admin | Also the room's members and the record's readers |
 
+**Settled on the test site** (6 December 2026; the owner's "go" for the fix of that day):
+
+| Point | What was built | The alternative |
+|:--|:--|:--|
+| Two updates arriving at the same moment | One passing-on run at a time on the site (a database lock); a second run waits up to 20 seconds, else the next minute's run takes its messages. A database that was busy (a deadlock, a lock wait that ran out) leaves the message waiting for the next run, without an error entry | Let both runs go and retry on a deadlock (two runs could still send one message twice) |
+
 **What we cannot control:** outsiders can edit their messages (we are told and keep both) and delete them on both
 sides (as far as known the bot is not told; to be proven on the test site, P178). Important documents therefore
 also go by mail or stay behind a secure link. Telegram's servers can read bot chats.
@@ -166,6 +172,7 @@ Module `erpnext_drive_integrations/outside_chat` (its README lists every file, r
 | The outsider sees only the department's name | `rules.outgoing`, `rooms.pull` |
 | The log cannot be changed or deleted | `service.check_message`, `service.kept`, the record Outside Chat Message |
 | Nothing is sent that is not in the log first | `service.send_text`, `service.flush` |
+| One passing-on run at a time; a busy database is tried again | `service.flush`, `service._flush_lock`, `service._busy` |
 | No secret in a log, an error or an answer | `telegram.call`, `telegram.TelegramError` |
 | A message from the ERP: bot, else mail; the room is told | `service.notify_outsider`, `service._mail_fallback`, `service._tell_room`, `rooms.tell` |
 | A sensitive word is never sent, only a link | `rules.sensitive_word`, `service._safe_text` |

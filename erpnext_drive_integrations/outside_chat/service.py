@@ -623,23 +623,55 @@ def _edit(contact, update, values):
 
 def flush(contact=None):
     """Pass on what waits: an outsider's messages into their thread, messages to an outsider to Telegram. Oldest
-    first; each one is settled and saved by itself, so a failure never repeats one that went through."""
+    first; each one is settled and saved by itself, so a failure never repeats one that went through.
+
+    One run at a time on the site (6 December 2026): two updates arriving together each queue a run, and two runs
+    locking the same rows deadlocked in the database. A run waits up to `FLUSH_WAIT` seconds for the one before it
+    and otherwise leaves its messages to the next minute's run (`heal`). A message whose save still meets a busy
+    database (a deadlock or a lock wait that ran out) stays waiting for the next run, without an error entry."""
     if not feature_on():
         return 0
-    filters = {'delivery': rules.WAITING}
-    if contact:
-        filters['outsider'] = contact
-    rows = frappe.get_all(rules.MESSAGE, filters=filters, fields=['name', 'creation'])
-    done = 0
-    for row in sorted(rows, key=lambda r: (r.get('creation'), r['name'])):
-        try:
-            done += 1 if _deliver(row['name']) else 0
-        except Exception as error:  # noqa: BLE001 - one message never stops the others; no message text is logged
-            frappe.db.rollback()
-            frappe.log_error(title='Outside chat: a message was not passed on', message=type(error).__name__)
-        frappe.db.commit()
-    _tell_rooms()
-    return done
+    if not _flush_lock():
+        return 0
+    try:
+        filters = {'delivery': rules.WAITING}
+        if contact:
+            filters['outsider'] = contact
+        rows = frappe.get_all(rules.MESSAGE, filters=filters, fields=['name', 'creation'])
+        done = 0
+        for row in sorted(rows, key=lambda r: (r.get('creation'), r['name'])):
+            try:
+                done += 1 if _deliver(row['name']) else 0
+            except Exception as error:  # noqa: BLE001 - one message never stops the others; no text is logged
+                frappe.db.rollback()
+                if not _busy(error):
+                    frappe.log_error(title='Outside chat: a message was not passed on', message=type(error).__name__)
+            frappe.db.commit()
+        _tell_rooms()
+        return done
+    finally:
+        _flush_unlock()
+
+
+FLUSH_LOCK = 'outside_chat_flush'
+FLUSH_WAIT = 20   # seconds a run waits for the one before it; the next minute's run takes over after that
+
+
+def _flush_lock():
+    """The database's named lock: held by one connection at a time, kept across commits and rollbacks."""
+    row = frappe.db.sql('select get_lock(%s, %s)', (FLUSH_LOCK, FLUSH_WAIT))
+    return bool(row and row[0][0] == 1)
+
+
+def _flush_unlock():
+    frappe.db.sql('select release_lock(%s)', (FLUSH_LOCK,))
+
+
+def _busy(error):
+    """A database that was busy, not a fault: the message is tried again by the next run."""
+    kinds = tuple(k for k in (getattr(frappe, 'QueryDeadlockError', None), getattr(frappe, 'QueryTimeoutError', None))
+                  if isinstance(k, type))
+    return bool(kinds) and isinstance(error, kinds)
 
 
 def heal():

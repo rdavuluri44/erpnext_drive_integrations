@@ -35,10 +35,12 @@ fake.local = types.SimpleNamespace(response={})
 fake.flags = types.SimpleNamespace(in_install=False, in_migrate=False, in_patch=False)
 fake.whitelist = lambda **_: (lambda f: f)
 fake._ = lambda s: s
-for _name in ('ValidationError', 'AuthenticationError', 'PermissionError', 'DoesNotExistError'):
+for _name in ('ValidationError', 'AuthenticationError', 'PermissionError', 'DoesNotExistError', 'QueryDeadlockError',
+              'QueryTimeoutError'):
     setattr(fake, _name, type(_name, (Exception,), {}))
 LOGGED, JOBS, COMMITS, ALERTS, READS, MAILS, MAIL_FAILS = [], [], [], [], [], [], []
 TABLES, SINGLES = {}, {}
+LOCKS = {'held': set(), 'taken': [], 'busy': False}   # the database's named locks (one connection here)
 NOW = [datetime(2026, 12, 5, 10, 0, 0)]
 COUNTER = [0]
 BODY, HEADERS = [b''], {}
@@ -169,6 +171,21 @@ class DB:
 
     def savepoint(self, name):
         pass
+
+    def sql(self, query, values=()):
+        """Only the named lock of the passing-on job is asked of the database here."""
+        if query == 'select get_lock(%s, %s)':
+            name, wait = values
+            assert 0 < wait <= 60, 'a run waits a little for the one before it, never for ever'
+            if LOCKS['busy'] or name in LOCKS['held']:
+                return ((0,),)
+            LOCKS['held'].add(name)
+            LOCKS['taken'].append(name)
+            return ((1,),)
+        if query == 'select release_lock(%s)':
+            LOCKS['held'].discard(values[0])
+            return ((1,),)
+        raise AssertionError('unexpected query: ' + query)
 
     def rollback(self, save_point=None):
         pass
@@ -467,6 +484,8 @@ def by_hand(values):
 def setup():
     TABLES.clear(), SINGLES.clear(), LOGGED.clear(), JOBS.clear(), COMMITS.clear(), ALERTS.clear(), READS.clear()
     MAILS.clear(), MAIL_FAILS.clear()
+    LOCKS['held'].clear(), LOCKS['taken'].clear()
+    LOCKS['busy'] = False
     HEADERS.clear()
     fake.cache.store.clear()
     fake.conf.clear()
@@ -1099,6 +1118,69 @@ class Landing(Site):
 
 
 # ---------- the outside rooms ----------
+
+class OneRunAtATime(Site):
+    """Two updates arriving together each queue a run; on the test site (6 December 2026) two runs locked the same
+    rows and the database broke the tie with a deadlock, logged as "a message was not passed on"."""
+
+    def waiting(self, sender, text):
+        contact = fake.get_doc(rules.CONTACT, contact_of(sender)['name'])
+        return service.send_text(contact, text).name
+
+    def test_a_run_holds_the_site_s_one_lock_and_gives_it_back(self):
+        verified(5001, '+919876500001')
+        LOCKS['taken'].clear()
+        name = self.waiting(5001, 'Your order is ready.')
+        service.flush()
+        self.assertEqual(TABLES[rules.MESSAGE][name]['delivery'], rules.DELIVERED)
+        self.assertEqual(LOCKS['taken'], [service.FLUSH_LOCK])
+        self.assertEqual(LOCKS['held'], set(), 'the lock is given back')
+
+    def test_while_another_run_holds_it_the_messages_wait_for_the_next_run(self):
+        verified(5001, '+919876500001')
+        name = self.waiting(5001, 'Your order is ready.')
+        TG[0].calls.clear()
+        LOCKS['busy'] = True
+        self.assertEqual(service.flush(), 0)
+        self.assertEqual(TABLES[rules.MESSAGE][name]['delivery'], rules.WAITING)
+        self.assertEqual(TABLES[rules.MESSAGE][name]['tries'], 0, 'not counted as a failed try')
+        self.assertEqual(TG[0].calls, [])
+        LOCKS['busy'] = False
+        self.assertEqual(service.heal(), 1)
+        self.assertEqual(TABLES[rules.MESSAGE][name]['delivery'], rules.DELIVERED)
+
+    def test_a_busy_database_is_tried_again_without_an_error_entry(self):
+        verified(5001, '+919876500001')
+        first, second = self.waiting(5001, 'One.'), self.waiting(5001, 'Two.')
+        real, calls = service._deliver, []
+
+        def deliver(name):
+            calls.append(name)
+            if len(calls) == 1:
+                raise fake.QueryDeadlockError('Deadlock found when trying to get lock')
+            if len(calls) == 2:
+                raise fake.QueryTimeoutError('Lock wait timeout exceeded')
+            return real(name)
+
+        LOGGED.clear()
+        with mock.patch.object(service, '_deliver', deliver):
+            self.assertEqual(service.flush(), 0)
+        self.assertEqual([TABLES[rules.MESSAGE][n]['delivery'] for n in (first, second)], [rules.WAITING] * 2)
+        self.assertEqual(LOGGED, [], 'a busy database is not a fault')
+        self.assertEqual(LOCKS['held'], set())
+        self.assertEqual(service.heal(), 2)
+        self.assertEqual([TABLES[rules.MESSAGE][n]['delivery'] for n in (first, second)], [rules.DELIVERED] * 2)
+
+    def test_any_other_fault_is_still_logged_without_the_text(self):
+        verified(5001, '+919876500001')
+        self.waiting(5001, 'Private words.')
+        LOGGED.clear()
+        with mock.patch.object(service, '_deliver', mock.Mock(side_effect=KeyError('Private words.'))):
+            service.flush()
+        self.assertEqual([(a, k) for a, k in LOGGED],
+                         [((), {'title': 'Outside chat: a message was not passed on', 'message': 'KeyError'})])
+        self.assertEqual(LOCKS['held'], set())
+
 
 class Rooms(Site):
     def members(self, room):
