@@ -80,7 +80,7 @@ before any upgrade.
 
 | Part | Where |
 |:--|:--|
-| Watch | `tools/upstream_watch.py` (`--output` outside the checkout, `--dry-run`; exit 0 fine, 1 a source failed, 2 an urgent finding open), `deployment/upstream-watch.json`, `upstream-watch.service.example`, `.timer.example` |
+| Watch | `tools/upstream_watch.py` (`--output` outside the checkout, `--dry-run`; exit 0 fine, 3 finished with warnings such as a failed source or an overdue decision, 2 an urgent finding open, 1 the run broke; the unit counts 2 and 3 as a finished run), `deployment/upstream-watch.json`, `upstream-watch.service.example`, `.timer.example` |
 | Storage server versions | `tools/truenas_versions.py` (websocket API, read-only key, pinned certificate) |
 | Decisions | `docs/upstream-findings.json`, `tests/test_findings_decisions.py` |
 | Licences | `deployment/licence-policy.json`, `tests/test_licence_policy.py` |

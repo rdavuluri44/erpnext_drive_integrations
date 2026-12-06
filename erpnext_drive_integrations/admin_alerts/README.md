@@ -148,7 +148,7 @@ Each check's unit runs the check's own command, unchanged, after
 | Restore drill report | `integrations/monitoring/cloud-restore-drill-monitor.service` | `restore-drill` | warning |
 | Drift check | `deployment/drift-check.service.example` | `drift` | critical; drift (exit 2) warning |
 | Editor file safety | `integrations/onlyoffice/editor-safety.service.example` | `editor-safety` | critical (alarm, exit 2, too) |
-| Upstream watch | `deployment/upstream-watch.service.example` | `upstream-watch` | warning; "upgrade now" (exit 2) critical |
+| Upstream watch | `deployment/upstream-watch.service.example` | `upstream-watch` | warning (exit 3); "upgrade now" (exit 2) or a broken run (exit 1) critical |
 | Office editor registered (P80) | `cloud-editor-check.service` (`tools/render_host_checks.py`, hosts with Drive) | `editor-check` | critical |
 | Upstream copies (P124) | `deployment/upstream-copies.service.example`, step 1 | `upstream-copies` | warning |
 | Upstream copies, RustFS copy (P124) | `deployment/upstream-copies.service.example`, step 2 | `upstream-copies-sync` | warning |
