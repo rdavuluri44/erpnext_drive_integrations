@@ -1557,6 +1557,79 @@ configuration we write (`integrations/chat/configure.py`).
 - **Upgrade:** **re-check:** **silent** if upstream adds a delegated path (sign-in from an app then fails).
 - **Tests:** `tests/test_chat_stack.py`.
 
+### CHAT-14 The link server: the server name's discovery files (P146)
+
+- **What and why (owner, 1 December 2026):** where the server name is the company's domain, the stack's `links`
+  server (nginx) answers that domain's `/.well-known/matrix/client` (and `/server` when other servers or calls are
+  allowed), so `@name:<domain>` leads chat apps to the chat service.
+- **Replaced (owner, 6 December 2026, C2):** until then this entry also covered the app's chat sign-in returning to
+  `https://<chat address>/phone/chat`, with `/.well-known/assetlinks.json` (`APP_LINK_KEYS`, `APP_LINK_RELEASE_KEYS`)
+  and a return page served here, and a private scheme allowed on test. The return is now
+  `https://<ERP host>/chat-signed-in`, proved by the business system's own assetlinks.json (CHAT-9, P134); the
+  `/phone/chat` path, its page, the keys settings, the `TIER` check and the `chat-app-link` route are removed, and the
+  configure service deletes the two retired files from the `links` volume.
+- **How:** `integrations/chat/configure.py` (`links`, `write_links`), `integrations/chat/links-nginx.conf`,
+  `deployment/stacks/chat.compose.json` (`links`, volume `links`), `tools/prepare_ingress.py` (`chat-server-name`,
+  only with `chat_server_name_route`). Production route file: not written yet (P146).
+- **Made against:** nginx 1.30.8, Synapse 1.166.0.
+- **Upgrade:** **re-check:** **silent** if Synapse adds keys to its own client discovery file that ours lacks (the
+  test compares them).
+- **Tests:** `tests/test_chat_stack.py`; live: `https://<server name>/.well-known/matrix/client` is served as
+  `application/json` without a redirect.
+- **Also (review of 3233775):** MAS is told `on_conflict: fail` for the chat name (checked against MAS 1.30's own
+  configuration check: `fail`, `add`, `replace` and `set` exist), so a taken name, also a deactivated account's, is
+  never linked to another person; Synapse's `ip_range_blacklist` is everything while other servers are off. Upgrade:
+  **re-check** that MAS keeps `on_conflict` and its meaning.
+
+### CHAT-15 Alerts without a message's content: our filter in front of Sygnal (P146)
+
+- **What and why (owner, 1 December 2026; C7):** only a room's and an event's IDs may pass through Google. Synapse's
+  `push.include_content: false` leaves the message body out, but to a pusher that did not ask for `event_id_only`
+  Synapse still sends `sender`, `sender_display_name`, `room_name` and `room_alias` (review of 2b243b4). The app
+  picks the format, so our filter (`alerts-filter`, a short standard-library script run in the pinned Sygnal image)
+  receives every alert at the gateway's old address and passes on only `event_id`, `room_id`, `prio`, the counts and
+  the phone's own push details; Sygnal is on a network of its own (`alerts-inner`) that Synapse is not on.
+  `group_unread_count_by_room: true` keeps the unread number counting rooms (Synapse's default, stated).
+- **How:** `integrations/chat/configure.py` (`homeserver`, `push`), `integrations/chat/alerts_filter.py`,
+  `deployment/stacks/chat.compose.json` (`alerts-filter`, `alerts` networks).
+- **Made against:** Synapse 1.166.0, Sygnal v0.17.0 (the push gateway API r0.1).
+- **Upgrade:** **re-check:** **silent** if the push gateway API adds a field Sygnal needs (alerts stop: the filter
+  drops it; Sygnal's log says so) or Synapse renames `push` settings. **Loud** if the Sygnal image loses Python (the
+  filter does not start).
+- **Tests:** `tests/test_chat_stack.py` (the filter runs for real against a stand-in gateway); live: a test alert seen
+  at the gateway carries IDs and counts only.
+
+### CHAT-16 The proxy requires PKCE S256 for chat sign-in (workaround)
+
+- **What and why (reviews of 2b243b4 and 3233775; checked on the test site, 1 December 2026):** MAS 1.30 accepted an
+  authorization request for our public phone client with no `code_challenge`, with `code_challenge_method=plain`
+  (it advertises both), with a challenge but no method (taken as plain), and with a challenge of any length. A
+  sign-in code caught on the way back (a private scheme claimed by another app) could then be exchanged without the
+  app's secret. MAS's policy has no PKCE input (its compiled policy names none), so it cannot be enforced there.
+  Both our clients use S256. MAS answers only `GET` and `HEAD` on exactly `/authorize` (other spellings 404, `POST`
+  405, two methods 400). The proxy refuses, on any spelling of the path (case, extra or encoded characters, trailing
+  slash): anything but `GET`; no method `S256`; any method value that is not `S256`; no challenge of 43 to 128
+  URL-safe characters; any challenge value that is not one. A `;` in the query: Traefik matches what it forwards
+  (with `encodeQuerySemicolons` off, `;` becomes `&` in both; with it on, as the test proxy runs, neither splits and
+  the rule refuses the request), so MAS sees exactly what the rule checked.
+- **How:** `tools/prepare_ingress.py` (`PKCE_REFUSED`, route `chat-auth-pkce`, `check_chat_guards`: every file it writes
+  with the chat sign-in host has the guard; `--chat-only` writes production's chat route file from the production
+  profile).
+- **Made against:** Matrix Authentication Service 1.30.0, Traefik 3.7.20 and 3.8.0.
+- **Upgrade:** **re-check:** **silent** if MAS adds another authorization path (a pushed request or a new address), or
+  if Traefik changes how it matches query values or starts matching a query differently from what it forwards. On
+  every Traefik upgrade, repeat the live proof below with the new image. **Retire** when MAS can require S256 for
+  public clients itself.
+- **Tests:** `tests/test_chat_stack.py`; live (1 December 2026, a throwaway Traefik 3.7.20 with the generated rule):
+  only the good S256 GET passed; no PKCE, plain, S256 without a challenge, a challenge without a method, short or
+  bad challenges, two methods either way, two challenges, an encoded key, lower-case s256, POST, HEAD,
+  `/authorize/`, `/Authorize`, `/%61uthorize` and `//authorize` were refused. Repeated on 2 December 2026 with
+  Traefik 3.8.0, the test proxy's image (`traefik@sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17`),
+  in a throwaway container (the running proxy was not touched): the same result for every case, with two challenges
+  tried in both orders. The two `;` cases (`x=1;code_challenge_method=S256` and `code_challenge_method=S256;x=1`)
+  were tried with `encodeQuerySemicolons` off (forwarded with `&`, so MAS sees S256; passed) and on, as the test
+  proxy runs on both entry points (not split by either side; refused).
+
 ## Telegram Bot API (outside communication)
 
 A service we call, not software we run or change. Nothing of Telegram's is installed. Listed because the bot

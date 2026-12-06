@@ -32,7 +32,7 @@
 | [Gotenberg](https://github.com/gotenberg/gotenberg) | MIT | document-worker | daily watch: `gotenberg/gotenberg` |  |
 | [Coolify](https://github.com/coollabsio/coolify) | Apache-2.0 | deployment | daily watch: `coolify` |  |
 | [Traefik](https://github.com/traefik/traefik) | MIT | deployment | daily watch: `traefik` |  |
-| [nginx](https://nginx.org) | BSD-2-Clause | deployment, website, thinclient | daily watch: `nginx` |  |
+| [nginx](https://nginx.org) | BSD-2-Clause | deployment, website, thinclient, chat | daily watch: `nginx` |  |
 | [Docker Engine (Moby)](https://github.com/moby/moby) | Apache-2.0 | hosts | daily watch: `docker` |  |
 | [MariaDB](https://github.com/MariaDB/server) | GPL-2.0 | erp | daily watch: `mariadb` |  |
 | [PostgreSQL](https://www.postgresql.org) | PostgreSQL License | dms, identity | daily watch: `postgres` |  |

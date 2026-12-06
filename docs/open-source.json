@@ -352,7 +352,8 @@
       "used_in": [
         "deployment",
         "website",
-        "thinclient"
+        "thinclient",
+        "chat"
       ],
       "status": "adopted",
       "watch": [

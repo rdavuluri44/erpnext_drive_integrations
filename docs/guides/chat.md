@@ -136,7 +136,7 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
 | Rooms and spaces | `erpnext_drive_integrations/chat_rooms/` (`rules.py`, `matrix.py`, `sync.py`, hourly `sync_all`) |
 | Tests | `tests/test_chat_stack.py`, `test_chat_web_module.py`, `test_chat_mas_templates.py`, `test_chat_rooms.py` |
 | Files sent in chat (the room check, the room's folder) | `erpnext_drive_integrations/file_links/inside.py`, `inside_rules.py`; the bot's `membership` and `alias` in `chat_rooms/matrix.py`; `tests/test_chat_files.py` |
-| Upstream register | CHAT-1 to CHAT-13 |
+| Upstream register | CHAT-1 to CHAT-16 |
 
 **Settings:**
 
