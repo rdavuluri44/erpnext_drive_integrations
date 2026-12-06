@@ -1536,6 +1536,44 @@ written with P48 and P166.
   `tests/test_rebuild_templates.py`. The test profile sets `proxy_protocol_trusted_ips` to the relay's source
   address. Production is not relayed (clients reach it directly), so it is unaffected.
 
+## 2026-12-02
+
+### Office phone system: FusionPBX on FreeSWITCH, on its own VM on the TrueNAS host (P167)
+
+- **Owner (2 December 2026):** the office phone system becomes a public work item (P167), with the order: install
+  FusionPBX with one softphone extension and try sign-in through authentik; then the landline through an
+  analog-to-SIP gateway; then test calls; later a bridge so chat users can make phone calls. "Own Debian VM" for
+  where it runs.
+- **What:** FusionPBX (admin screen) on FreeSWITCH (telephone engine), installed by FusionPBX's official installer
+  at a pinned commit, every source it builds pinned to a full commit (`integrations/pbx/`). It runs on its own
+  Debian 13 VM on the TrueNAS host (2 vCPU, 2 GiB), not in the test site's VM and not under Coolify. It is never on
+  the internet: office network and tailnet only.
+- **Why its own VM:** FusionPBX has no official container image; its installer takes ports 80 and 443 (held by the
+  test site's proxy) and targets Debian (the test VM runs Ubuntu); the phones must not share the test site's
+  restarts, nor a machine holding the test site's copy of production data. The trial VM can become the real one.
+- **Why FusionPBX on FreeSWITCH** ("Choosing a tool", checked 2 December 2026):
+
+  | | FusionPBX + FreeSWITCH (chosen) | Asterisk, configured from this repository (alternative) |
+  |---|---|---|
+  | Already covered? | no telephony in our stack; chat calls (P140) are not phone calls | same |
+  | Licence (files read) | MPL 1.1 both (FusionPBX file headers; FreeSWITCH `debian/copyright`); sofia-sip, spandsp LGPL 2.1; libks MIT. Installer repository has no licence file: we run it, we do not copy it | GPL-2.0 with a commercial option |
+  | Commercial use, our branding | allowed; MPL asks to publish changes to MPL files we distribute (we change none) | allowed; GPL obligations if distributed |
+  | Single sign-on, free edition | OpenID Connect sign-in app in the free edition (5.4.2+); not tested upstream with authentik; its sign-out does not end the sign-in service's session | none built in; an admin screen (FreePBX) is a separate product, not checked |
+  | Maintained | FusionPBX: 5.6.5 in 2026, security commits on 13 to 25 November 2026, but mostly one maintainer (94 of 100 commits since September); FreeSWITCH 1.11.4 on 18 November 2026, several maintainers | Asterisk 22 certified release on 20 November 2026, many maintainers |
+  | Current stack | Debian 13, PHP 8.4, PostgreSQL 18 (PostgreSQL we already run) | C, any distribution |
+  | Security history (12 months) | FreeSWITCH: 13 advisories in October 2026 (one critical), all fixed by 1.11.3/1.11.4; FusionPBX: 3 CVEs since October, one low still open at our pin (README) | not compared in detail |
+  | Fits our system | no official image (a VM, as above); backups through its own backup and the VM's zvol snapshot | images exist (community) |
+  | Connects | REST-like API, event socket, provisioning for desk phones | AMI/ARI |
+  | Size | measured on the trial VM (README) | similar |
+  | Upkeep | the installer changes we carry (register PBX-1) | the whole dial plan and admin as our own code |
+
+  FusionPBX gives an admin screen for the "operational choices in the admin panel" rule (extensions, ring groups,
+  hours, voicemail) without our building one; Asterisk would mean writing that ourselves. **Accepted risk on
+  record:** FusionPBX depends mostly on one maintainer; FreeSWITCH, which carries the calls, does not, and the
+  alternative stays on record.
+- **Where:** `integrations/pbx/`, `tools/pbx_seed.py`, `tests/test_pbx.py`, register PBX-1 and PBX-2,
+  `docs/open-source.json`.
+
 ## 2026-12-01
 
 ### Mail in the phone app: its return link, and content-free alerts from a signed mail-server webhook (P148, P149)
