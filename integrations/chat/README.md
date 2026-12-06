@@ -47,8 +47,8 @@ Services of the stack:
 | `alerts` | optional: the alert gateway (Sygnal), which passes chat alerts to Google for the phone app | `alerts-gateway:5000` inside the stack only |
 | `call` | optional (calls, P140): the call server (LiveKit), on the host's own network | signalling `7880` on the host, behind the proxy; media UDP `7882` and TCP `7881` on the office network and the tailnet; relay `5349` (plain, behind the proxy's TLS) |
 | `call-auth` | optional (calls): Element's token service (lk-jwt-service), which lets people of this server into a call | `chat-call-auth:8080` on the workspace network |
-| `links` | a small web server (nginx, read-only, no privileges, no proxy) for four files `configure` writes: the app's link proof, the sign-in return page (its requests are not logged), and the server name's discovery files | `chat-links:8080` on the workspace network |
-| `alerts-filter` | optional, with `alerts`: our filter in front of the gateway; passes on only IDs, counts and the phone's push details (CHAT-12) | `alerts-gateway:5000` inside the stack only |
+| `links` | a small web server (nginx, read-only, no privileges, no proxy) for the server name's discovery files `configure` writes (the app's link proof and return page it served until 6 December 2026 moved to the ERP host, C2) | `chat-links:8080` on the workspace network |
+| `alerts-filter` | optional, with `alerts`: our filter in front of the gateway; passes on only IDs, counts and the phone's push details (CHAT-15) | `alerts-gateway:5000` inside the stack only |
 | `database-synapse`, `database-mas` | one PostgreSQL each (Synapse needs the `C` locale) | inside the stack only |
 
 ## Requirements
@@ -72,25 +72,20 @@ Settings are in `deployment/stacks/inputs.json` as `CI_CHAT_CONFIGURE_*`:
 - **`LOCALPART_TEMPLATE`:** how a person's chat name is made from what the sign-in service says about them. It must give a valid Matrix name (lower-case letters, digits and `._=-/+`) that never changes for that person. The default is the `chat_name` claim (owner, 27 November 2026: `firstname.initial`, with a number on a clash, made once at onboarding), because sign-in user names are mail addresses, which Matrix does not accept. A person without a chat name cannot sign in to chat.
 - **`CHAT_WEB_URL`:** the chat screen's own address (default: the `chat-web` host), the one place the Desk's
   chat screen may receive a sign-in.
-- **`APP_REDIRECT`:** where our phone app's chat sign-in returns: the app's own address (default
-  `in.unformat.erp:/chat`), the verified https link `<chat address>phone/chat` (P147), or both, separated by a
-  comma. The https link is the one to use (owner, 1 December 2026): any app on a phone can claim a private address
-  and catch a sign-in, but Android hands the https link only to our app, signed with one of `APP_LINK_KEYS`. Drop
-  the private address from the setting once the app uses the link. Any other https address is refused.
-- **`APP_LINK_KEYS`** (test and debug keys) and **`APP_LINK_RELEASE_KEYS`** (the release key, once exchanged;
-  P137): `none` (default), or SHA-256 digests of the app's signing certificates, separated by commas. With keys, the
-  chat address publishes `/.well-known/assetlinks.json` naming the app (`ALERTS_APP_ID`, the one app) and those
-  keys. The https return link needs them. **Once a release key is named, a private scheme in `APP_REDIRECT` is
-  refused**, because our clients' consent page continues by itself (CHAT-10) and another app could claim the scheme.
-  A production profile must name the https link only, no test key, and the release key (`tools/prepare_runtime.py`).
+- **`APP_REDIRECT`:** where our phone app's chat sign-in returns: its verified https App Link
+  `https://<ERP host>/chat-signed-in` (P147; owner, 6 December 2026), the default once the renderer puts in the ERP
+  host. Only that path on an https host is accepted; a private scheme such as `in.unformat.erp:/chat` (accepted
+  until 6 December 2026) is refused, because any app on a phone can claim one. The ERP serves the App Link file
+  (`/.well-known/assetlinks.json`, from its `cloud_native_app` fingerprints, P134) and, for a browser, a static
+  "Open the app" page at that path (`www/chat_signed_in`), as it does for mail's `/mail-signed-in`.
 - **`CHAT_PUBLIC_URL`** must be a bare `https://<host>/`, and the same as the profile's `chat` host.
 - **PKCE:** the proxy refuses a chat sign-in request that is not a GET with PKCE S256 and a 43-to-128-character
-  challenge (CHAT-13); MAS itself also accepts none, `plain`, or any challenge. Production's chat route file is
+  challenge (CHAT-16); MAS itself also accepts none, `plain`, or any challenge. Production's chat route file is
   written by the same code: `python3 tools/prepare_ingress.py --profile <production profile> --output <file>
   --chat-only`, and no route file with the chat sign-in host is written without the rule.
-- **`TIER`** comes from the profile (the renderer sets it); the configure service repeats the production checks.
 - **A taken chat name** is never linked to another person (`on_conflict: fail`): such a sign-in fails.
-- **Synapse calls nothing outside the stack's own network** while other servers are off. Only these two clients may sign people in (owner, 29 November 2026, P18): the Desk's
+- **Synapse calls nothing outside the stack's own network** while other servers are off.
+- Only these two clients may sign people in (owner, 29 November 2026, P18): the Desk's
   chat screen (`01JDESKCHATWEB000000000000`) and the phone app (`01JAPPCHAT0000000000000000`). Other chat apps
   cannot register themselves (the proxy refuses the registration address) and the old-style login is not served.
 - **`FEDERATION`:** `off` (default) or `on`; see "Other Matrix servers" above. With `on`, Synapse also answers
@@ -141,11 +136,10 @@ company's rooms let members take part in calls; the bot adds that to older rooms
 - Chat address (`CHAT_PUBLIC_URL`), its sign-in service (`CHAT_AUTH_URL`), and the app's client
   `01JAPPCHAT0000000000000000` (public, no secret): the same on the test site and production. Send PKCE with
   `code_challenge_method=S256` on every sign-in: the proxy refuses anything else.
-- On production the sign-in returns only through the https link (no private scheme); on test the scheme works until
-  the release key is named.
-- Sign-in returns to `https://<chat address>/phone/chat`. The app's link filter: scheme `https`, the chat address's
-  host, path `/phone/chat`, `autoVerify="true"`. Android checks `https://<chat address>/.well-known/assetlinks.json`.
-  The page at that path, shown only where the app is not installed, asks the person to open the app.
+- Sign-in returns only to `https://<ERP host>/chat-signed-in` (owner, 6 December 2026, C2), on test and production;
+  no private scheme. The app's link filter: scheme `https`, the ERP host, path `/chat-signed-in`, `autoVerify="true"`.
+  Android checks `https://<ERP host>/.well-known/assetlinks.json` (the business system's, P134). The page at that path,
+  shown only where the app is not installed, asks the person to open the app.
 - Alerts: register a pusher with `kind: http`, `app_id` = the app's ID, `pushkey` = the phone's Firebase token,
   `data: {"url": "http://alerts-gateway:5000/_matrix/push/v1/notify", "format": "event_id_only"}`. The gateway's
   address is the stack's own (Synapse calls it, never the phone). An alert carries `room_id`, `event_id` and
@@ -157,8 +151,8 @@ company's rooms let members take part in calls; the bot adds that to older rooms
 - A person without a chat name cannot sign in to chat ("No chat name assigned to this identity" from the sign-in
   service). The admin makes them before a release (`chat_names.py`, below).
 
-**Monitoring:** add `https://<chat address>/.well-known/assetlinks.json` (status 200) to the outside HTTPS probe's
-targets (`integrations/monitoring`), so a missing link proof is noticed before sign-ins fail.
+**Monitoring:** the app's link proof is the ERP host's `/.well-known/assetlinks.json` (P134); the chat address
+serves none since 6 December 2026 (C2).
 
 **Chat names before a release** (P146, C5; owner, 1 December 2026). `chat_names.py` runs inside the sign-in service
 (`ak shell`) and makes `firstname.initial` (a number on a clash) for every active person who has none, never

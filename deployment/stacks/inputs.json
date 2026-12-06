@@ -721,7 +721,7 @@
   },
   "CI_CHAT_CONFIGURE_APP_REDIRECT": {
     "kind": "setting",
-    "default": "in.unformat.erp:/chat"
+    "default": "https://erp.example.com/chat-signed-in"
   },
   "CI_CHAT_CONFIGURE_CALLS": {
     "kind": "setting",
@@ -754,13 +754,5 @@
   "CI_CHAT_CALL_AUTH_LIVEKIT_URL": {
     "kind": "setting",
     "default": "wss://chat-call.example.com/livekit/sfu"
-  },
-  "CI_CHAT_CONFIGURE_APP_LINK_KEYS": {
-    "kind": "setting",
-    "default": "none"
-  },
-  "CI_CHAT_CONFIGURE_APP_LINK_RELEASE_KEYS": {
-    "kind": "setting",
-    "default": "none"
   }
 }

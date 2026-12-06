@@ -1401,7 +1401,11 @@ configuration we write (`integrations/chat/configure.py`).
   in by a code shown on another device is off; and MAS's registration address, through which a chat app registers
   itself, answers 403 at the proxy. MAS has no setting that closes registration itself (its policy, version
   1.30.0, has none), so the proxy does it.
-- **How:** `integrations/chat/configure.py` (`mas`: `clients`, the listener's resources without `compat`,
+- **The phone app's return address (P147; owner, 6 December 2026, C2 on #225):** the app's client lists one
+  redirect URI, the verified https App Link `https://<ERP host>/chat-signed-in` (`APP_REDIRECT`; `configure.py`
+  refuses anything else, a private scheme included). MAS compares it exactly. The ERP serves the App Link file and
+  the browser page for it (P134, P148), so MAS itself serves nothing new.
+- **How:** `integrations/chat/configure.py` (`mas`: `clients`, `APP_REDIRECT`, the listener's resources without `compat`,
   `oauth.device_code_grant_enabled`), `integrations/chat/element-config.json` (`oidc_static_clients`),
   `tools/prepare_ingress.py` (`chat-auth-registration`).
 - **Made against:** Matrix Authentication Service 1.30.0, Element Web 1.12.36.
@@ -1409,7 +1413,8 @@ configuration we write (`integrations/chat/configure.py`).
   a setting that turns one on). **Loud for people** if Element stops honouring `oidc_static_clients` (it would try to
   register and be refused) or changes the address it returns to after sign-in (today its own address with
   `?no_universal_links=true`; MAS then answers "redirect_uri is not allowed for this client"). Clients registered before this change stay in MAS's database until
-  they are removed.
+  they are removed. **Loud for the app** if MAS stops accepting an https redirect URI for a public client, or starts
+  matching it loosely (re-check that only the exact address is accepted).
 - **Tests:** `tests/test_chat_stack.py`; live: a registration request is refused, the old-style login is not found,
   the Desk's chat screen signs in.
 
@@ -1545,30 +1550,31 @@ configuration we write (`integrations/chat/configure.py`).
 - **Upgrade:** **re-check:** **silent** if upstream adds a delegated path (sign-in from an app then fails).
 - **Tests:** `tests/test_chat_stack.py`.
 
-### CHAT-11 The phone app's https return link and the link server (P147)
+### CHAT-14 The link server: the server name's discovery files (P146)
 
-- **What and why (owner, 1 December 2026):** the app's chat sign-in returns to `https://<chat address>/phone/chat`,
-  which Android opens only in our app (App Links), instead of a private address any app can claim. MAS lists that
-  address for the app's client (`redirect_uris`); the stack's `links` server (nginx) serves
-  `/.well-known/assetlinks.json` with the app's ID and signing-key digests (`APP_LINK_RELEASE_KEYS` and, on test,
-  `APP_LINK_KEYS`), and the page shown where the app is not installed (its request is not logged). Once the release
-  key is named the private scheme is refused, and production refuses it outright. Where the server name is the company's domain, the same server answers that domain's
-  `/.well-known/matrix/client` (and `/server` when other servers are allowed).
-- **How:** `integrations/chat/configure.py` (`settings`, `mas`, `links`, `write_links`), `integrations/chat/links-nginx.conf`,
-  `deployment/stacks/chat.compose.json` (`links`, volume `links`), `tools/prepare_ingress.py` (`chat-app-link`,
-  `chat-server-name`). Production route file: not written yet (P146).
-- **Made against:** Matrix Authentication Service 1.30.0, nginx 1.30.8, Android App Links as of 2026.
-- **Upgrade:** **re-check:** **loud for people** if MAS changes how it matches a redirect address (the sign-in answers
-  "redirect_uri is not allowed for this client"). **Silent** if Android changes what it reads in `assetlinks.json`
-  (the app would fall back to the page): check on a test phone at every app release.
-- **Tests:** `tests/test_chat_stack.py`; live: a test phone signs in to chat and lands back in the app; the file is
-  served as `application/json` without a redirect.
+- **What and why (owner, 1 December 2026):** where the server name is the company's domain, the stack's `links`
+  server (nginx) answers that domain's `/.well-known/matrix/client` (and `/server` when other servers or calls are
+  allowed), so `@name:<domain>` leads chat apps to the chat service.
+- **Replaced (owner, 6 December 2026, C2):** until then this entry also covered the app's chat sign-in returning to
+  `https://<chat address>/phone/chat`, with `/.well-known/assetlinks.json` (`APP_LINK_KEYS`, `APP_LINK_RELEASE_KEYS`)
+  and a return page served here, and a private scheme allowed on test. The return is now
+  `https://<ERP host>/chat-signed-in`, proved by the business system's own assetlinks.json (CHAT-9, P134); the
+  `/phone/chat` path, its page, the keys settings, the `TIER` check and the `chat-app-link` route are removed, and the
+  configure service deletes the two retired files from the `links` volume.
+- **How:** `integrations/chat/configure.py` (`links`, `write_links`), `integrations/chat/links-nginx.conf`,
+  `deployment/stacks/chat.compose.json` (`links`, volume `links`), `tools/prepare_ingress.py` (`chat-server-name`,
+  only with `chat_server_name_route`). Production route file: not written yet (P146).
+- **Made against:** nginx 1.30.8, Synapse 1.166.0.
+- **Upgrade:** **re-check:** **silent** if Synapse adds keys to its own client discovery file that ours lacks (the
+  test compares them).
+- **Tests:** `tests/test_chat_stack.py`; live: `https://<server name>/.well-known/matrix/client` is served as
+  `application/json` without a redirect.
 - **Also (review of 3233775):** MAS is told `on_conflict: fail` for the chat name (checked against MAS 1.30's own
   configuration check: `fail`, `add`, `replace` and `set` exist), so a taken name, also a deactivated account's, is
   never linked to another person; Synapse's `ip_range_blacklist` is everything while other servers are off. Upgrade:
   **re-check** that MAS keeps `on_conflict` and its meaning.
 
-### CHAT-12 Alerts without a message's content: our filter in front of Sygnal (P146)
+### CHAT-15 Alerts without a message's content: our filter in front of Sygnal (P146)
 
 - **What and why (owner, 1 December 2026; C7):** only a room's and an event's IDs may pass through Google. Synapse's
   `push.include_content: false` leaves the message body out, but to a pusher that did not ask for `event_id_only`
@@ -1586,7 +1592,7 @@ configuration we write (`integrations/chat/configure.py`).
 - **Tests:** `tests/test_chat_stack.py` (the filter runs for real against a stand-in gateway); live: a test alert seen
   at the gateway carries IDs and counts only.
 
-### CHAT-13 The proxy requires PKCE S256 for chat sign-in (workaround)
+### CHAT-16 The proxy requires PKCE S256 for chat sign-in (workaround)
 
 - **What and why (reviews of 2b243b4 and 3233775; checked on the test site, 1 December 2026):** MAS 1.30 accepted an
   authorization request for our public phone client with no `code_challenge`, with `code_challenge_method=plain`
@@ -1913,8 +1919,19 @@ every authentik upgrade.**
   served (P134). The test site's copy gets the same path from `app_return_host` in `configure_test_clients.py`'s
   private profile. The gateways (proxy providers) keep authentik's own grant set: authentik resets it on every start
   (`ProxyProvider.set_oauth_defaults`).
+- **Tokens for the app (ML-2 on #225; owner, 6 December 2026):** `office-mail` is a public client (no secret on
+  the phone), offers the `offline_access` scope (authentik's managed mapping) and the `refresh_token` grant, and sets
+  its lifetimes explicitly: access token `minutes=5`, refresh token `days=30`, refresh token threshold `days=7`
+  (was `hours=1`). authentik 2026.8.7 issues a new refresh token, and revokes the old one, only when the refresh
+  comes within the threshold of the old one's end (`views/token.py`, `create_refresh_response`), so with one hour a
+  person in practice signed in again every 30 days; with 7 days a weekly user stays signed in. A public client may
+  use the token endpoint and the revocation endpoint (`/application/o/revoke/`) with its client ID alone
+  (`views/token_revoke.py` authenticates only confidential clients; read at 2026.8.7). The test copy gets the same
+  from `configure_test_clients.py`: client type public, `offline_access` added, the password grant dropped from
+  every test client, and the three lifetimes from the profile (`mail_token_lifetimes`, with ranges). The mail server
+  is unchanged: the app's tokens carry the same issuer and audience.
 - **How:** the fresh-install graph above; on the live production instance the provider is changed by hand in the
-  admin with the release batch (promotion plan of #226).
+  admin with the release batch (promotion plan of #226; SOP `mail-in-the-phone-app.md`, step A).
 - **PKCE, closed at the proxy:** authentik 2026.8.7 has no setting that requires PKCE for a public client, and on
   the test sign-in service (read-only, 1 December 2026) it accepted a mail sign-in request with no PKCE, with
   `plain`, with a challenge but no method (it then means `plain`), with S256 but no challenge, as a form POST, and
@@ -1939,7 +1956,9 @@ every authentik upgrade.**
   matches what it forwards (off: `;` becomes `&` in both; on: neither splits, and the two cases with `;` are
   refused), so the rule holds either way.
 - **Upgrade:** **re-check** that authentik still stores grant types as set and still checks return links strictly;
-  look for a setting that requires PKCE and switch it on when one appears. On every Traefik upgrade, repeat the
+  look for a setting that requires PKCE and switch it on when one appears. **Re-check** the refresh token threshold
+  rule (when a refresh gives a new refresh token) and that the revocation endpoint still takes a public client's ID
+  alone: **loud for people** if either changes (the app is signed out early, or cannot sign out cleanly). On every Traefik upgrade, repeat the
   proof above with the new image (cases in the record of 2 December).
 - **Tests:** `tests/test_signin_clients.py`, `tests/test_mail_alerts.py` (the return page and its route).
 

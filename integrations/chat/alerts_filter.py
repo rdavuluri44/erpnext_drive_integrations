@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Our filter in front of the chat alert gateway (P146, C7; owner, 1 December 2026; register CHAT-12).
+"""Our filter in front of the chat alert gateway (P146, C7; owner, 1 December 2026; register CHAT-15).
 
 Only a room's and an event's IDs, the unread counts and the phone's own push details may reach Google. Synapse
 leaves a message's body out (`push.include_content: false`), but to a pusher that did not ask for `event_id_only` it

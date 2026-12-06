@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from signin_pkce import rule as pkce_rule  # noqa: E402
 
 
-# The chat sign-in requests the proxy refuses (CHAT-13). Traefik matches a query rule when any value of the key
+# The chat sign-in requests the proxy refuses (CHAT-16). Traefik matches a query rule when any value of the key
 # matches, so a second, bad value is caught by matching the bad values themselves.
 PKCE_NOT_S256 = '(?s)^(.{0,3}|.{5,}|[^S].{3}|S[^2].{2}|S2[^5].|S25[^6])$'
 PKCE_BAD_CHALLENGE = '(?s)^(.{0,42}|.{129,}|.*[^A-Za-z0-9_-].*)$'
@@ -129,8 +129,10 @@ def prepare(source, profile):
     # These app endpoints perform their own signed OIDC / CSRF / token checks.
     # Only the exact public bootstrap/static endpoints bypass the outpost.
     method='/api/method/erpnext_drive_integrations.portal.'
-    # P148: /mail-signed-in is the phone app's mail sign-in return page (static; it drops the sign-in answer).
-    public=['Path(`/login`)','Path(`/signed-out`)','Path(`/mail-signed-in`)','PathPrefix(`/assets/`)']
+    # P148, P147: /mail-signed-in and /chat-signed-in are the phone app's mail and chat sign-in return pages (static;
+    # they drop the sign-in answer).
+    public=['Path(`/login`)','Path(`/signed-out`)','Path(`/mail-signed-in`)','Path(`/chat-signed-in`)',
+            'PathPrefix(`/assets/`)']
     public += ['Path(`'+method+name+'`)' for name in ['sso.start_signin','sso.finish_logout',
                 'sso.session_status','sso.backchannel','push.worker']]
     route('erp-bootstrap',hosts['erp'],'erp',250,'('+' || '.join(public)+')',middleware=['identity-clean'])
@@ -189,19 +191,16 @@ def prepare(source, profile):
         # length, so a sign-in code caught on the way back could be used without the app's secret. Both our clients
         # use S256. The sign-in address passes only as a GET whose every method is S256 and whose every challenge is
         # 43 to 128 URL-safe characters; anything else on it (another method, a missing or second value, another
-        # spelling of the path) is refused here (CHAT-13).
+        # spelling of the path) is refused here (CHAT-16).
         route('chat-auth-pkce',hosts['chat-auth'],'chat-auth',400,'('+PKCE_REFUSED+')',middleware=['chat-auth-closed'])
-        # P147 (owner, 1 December 2026): the phone app's chat sign-in returns through an https link on the chat
-        # address that only our app may open; the stack's small `links` server publishes the proof for Android and
-        # the page shown where the app is not installed. Exactly these two paths, nothing else of it.
+        # The phone app's chat sign-in returns to https://<ERP host>/chat-signed-in (owner, 6 December 2026, C2), not
+        # to the chat address, so nothing of the stack's `links` server is routed on the chat address.
         chat_settings=profile.get('settings') or {}
-        # The return link and its proof hang on the chat address: it must be exactly this host's address.
+        # The discovery files name the chat address: it must be exactly this host's address.
         chat_url=chat_settings.get('CI_CHAT_CONFIGURE_CHAT_PUBLIC_URL')
         if chat_url is not None and str(chat_url).rstrip('/')+'/'!='https://'+hosts['chat']+'/':
             raise ValueError('CI_CHAT_CONFIGURE_CHAT_PUBLIC_URL must be https://<the chat host>/')
         service('chat-links','http://chat-links:8080')
-        route('chat-app-link',hosts['chat'],'chat-links',300,
-              '(Path(`/.well-known/assetlinks.json`) || Path(`/phone/chat`))')
         # P146: where the server name is the company's own domain rather than the chat address, chat apps find the
         # chat service through the discovery files on that domain's address. That address usually belongs to
         # another application (the company website), so the route is made only where the profile says so.

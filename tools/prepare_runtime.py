@@ -133,21 +133,6 @@ def check_mail_port(binding):
         raise ValueError('Port 465 is for our service senders and binds a private address only (P18)')
 
 
-def chat_production_check(values):
-    """P147 (owner, 1 December 2026; review of 2b243b4): on production the phone app's chat sign-in returns only
-    through the verified https link, signed with the release key. A private scheme could be claimed by any app on
-    the phone, and our clients' consent page continues by itself (CHAT-10), so it is refused here outright; so is a
-    test or debug key in the link proof."""
-    redirects = [part.strip() for part in str(values.get('CI_CHAT_CONFIGURE_APP_REDIRECT') or '').split(',')]
-    if any(not part.startswith('https://') for part in redirects):
-        raise ValueError('Production chat: APP_REDIRECT must be the https return link only, never a private scheme')
-    if str(values.get('CI_CHAT_CONFIGURE_APP_LINK_KEYS') or 'none').strip().lower() != 'none':
-        raise ValueError('Production chat: APP_LINK_KEYS (test and debug keys) must be none; name the release key '
-                         'in APP_LINK_RELEASE_KEYS')
-    if str(values.get('CI_CHAT_CONFIGURE_APP_LINK_RELEASE_KEYS') or 'none').strip().lower() == 'none':
-        raise ValueError('Production chat: APP_LINK_RELEASE_KEYS must name the release key (P137)')
-
-
 def prepare(source, output, profile):
     source, output = Path(source).resolve(), Path(output).resolve()
     if output == source or source in output.parents or output in source.parents:
@@ -235,9 +220,6 @@ def prepare(source, output, profile):
     values['CI_ERP_BACKEND_NETBIRD_AUTH_SITE'] = profile.get('site', 'erp.internal')
     values['CI_ERP_FRONTEND_FRAPPE_SITE_NAME_HEADER'] = profile.get('site', 'erp.internal')
     values['CI_ERP_FRONTEND_BACKEND'] = 'erp-backend:8000'
-    # The chat stack's configure service repeats the production checks itself (review of 3233775): it is told the
-    # tier from the profile, which no setting can override.
-    values['CI_CHAT_CONFIGURE_TIER'] = identity['tier']
     values['CI_ERP_FRONTEND_SOCKETIO'] = 'erp-websocket:9000'
     values['CI_ERP_WEBSOCKET_NETBIRD_AUTH_REALTIME_BACKEND_ORIGIN'] = 'http://erp-frontend:8080'
     values['CI_ERP_BACKEND_NETBIRD_AUTH_FRONTEND_NETWORK'] = profile['network_subnet']
@@ -296,8 +278,6 @@ def prepare(source, output, profile):
     if 'chat' in projects and str(profile.get('settings', {}).get('CI_CHAT_CONFIGURE_CALLS', 'off')).lower() == 'on' \
             and not {'chat-call','chat-turn'} <= hosts.keys():
         raise ValueError('Calls need the host names chat-call and chat-turn')
-    if 'chat' in projects and identity['tier'] == 'production':
-        chat_production_check(values)
     mounts = json.loads((source/'deployment/stacks/mounts.json').read_text())
     # Which mount is made from which repository file: tools/runtime_mounts.py (shared with the drift check).
     persistent_targets = {'/var/lib/cloud-integration','/var/lib/ocis','/state','/alerts-key',

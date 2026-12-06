@@ -29,8 +29,7 @@ ENV = {
     'LOCALPART_TEMPLATE': '{{ user.chat_name }}',
     'BRIDGE_AS_TOKEN': 'placeholder-h', 'BRIDGE_HS_TOKEN': 'placeholder-i',
     'NETWORK_SUBNET': '172.30.250.0/24', 'ALERTS_APP_ID': 'com.example.app', 'FEDERATION': 'off',
-    'CHAT_WEB_URL': 'https://chat-web.example.net', 'APP_REDIRECT': 'com.example.app:/chat',
-    'APP_LINK_KEYS': 'none', 'APP_LINK_RELEASE_KEYS': 'none', 'TIER': 'test',
+    'CHAT_WEB_URL': 'https://chat-web.example.net', 'APP_REDIRECT': 'https://erp.example.net/chat-signed-in',
     'CALLS': 'off', 'CALL_URL': 'https://chat-call.example.net', 'CALL_TURN_HOST': 'chat-turn.example.net',
     'CALL_KEY': 'placeholder-j', 'CALL_SECRET': 'placeholder-k-' + 'x' * 32, 'CALL_INTERFACES': 'eth0, tailscale0',
     'CALL_SIGNAL_ADDRESS': '172.17.0.1',
@@ -158,7 +157,7 @@ class Configuration(unittest.TestCase):
         self.assertEqual(clients[configure.DESK_CLIENT_ID]['redirect_uris'],
                          ['https://chat-web.example.net/', 'https://chat-web.example.net/?no_universal_links=true'],
                          'Element returns to its own address with this query')
-        self.assertEqual(clients[configure.APP_CLIENT_ID]['redirect_uris'], ['com.example.app:/chat'])
+        self.assertEqual(clients[configure.APP_CLIENT_ID]['redirect_uris'], ['https://erp.example.net/chat-signed-in'])
         resources = [r['name'] for r in self.mas['http']['listeners'][0]['resources']]
         self.assertNotIn('compat', resources, 'no old-style login for other chat apps')
         self.assertIn('oauth', resources)
@@ -172,6 +171,33 @@ class Configuration(unittest.TestCase):
         for bad in ('https://elsewhere.example.net/', 'http://localhost/', 'no scheme'):
             with self.assertRaises(ValueError):
                 configure.settings({**ENV, 'APP_REDIRECT': bad})
+
+    def test_the_app_returns_only_through_its_verified_https_link(self):
+        # P147 (owner, 6 December 2026; C2 on #225): an https App Link on the ERP's host, one fixed path. A private
+        # scheme can be claimed by any app on the phone, so it is refused now.
+        self.assertEqual(configure.APP_LINK_PATH, '/chat-signed-in')
+        self.assertEqual(INPUTS['CI_CHAT_CONFIGURE_APP_REDIRECT']['default'], 'https://erp.example.com/chat-signed-in')
+        for bad in ('com.example.app:/chat', 'in.unformat.erp:/chat', 'http://erp.example.net/chat-signed-in',
+                    'https://erp.example.net/chat-signed-in/', 'https://erp.example.net/chat-signed-in?x=1',
+                    'https://erp.example.net/signed-in', 'https://erp.example.net/mail-signed-in',
+                    'https://user@erp.example.net/chat-signed-in', 'https://erp.example.net:8443/chat-signed-in',
+                    'https://ERP.example.net/chat-signed-in', 'https://erp.example.net/app/chat-signed-in'):
+            with self.assertRaises(ValueError, msg=bad):
+                configure.settings({**ENV, 'APP_REDIRECT': bad})
+
+    def test_the_return_page_needs_no_sign_in_and_drops_the_answer(self):
+        # The same as the mail sign-in's /mail-signed-in (P148): a static page outside /app, past the sign-in gate,
+        # not in the ERP's access log; the ERP's assetlinks.json (P134) verifies the link for the app.
+        self.assertEqual((ROOT / 'deployment/config/proxy/identity-apps.yaml').read_text().count('Path(`/chat-signed-in`)'), 2)
+        self.assertIn("'Path(`/chat-signed-in`)'", (ROOT / 'tools/prepare_ingress.py').read_text())
+        page = (ROOT / 'erpnext_drive_integrations/www/chat_signed_in.html').read_text(encoding='utf-8')
+        self.assertIn("history.replaceState(null,'',location.pathname)", page)
+        self.assertIn('no-referrer', page)
+        hooks = (ROOT / 'erpnext_drive_integrations/portal/hooks.py').read_text()
+        self.assertIn("{'from_route':'/chat-signed-in','to_route':'chat_signed_in'}", hooks)
+        nginx = (ROOT / 'deployment/erp/frappe.conf.template').read_text()
+        block = nginx[nginx.index('location ~ ^/(mail|chat)-signed-in$ {'):]
+        self.assertIn('access_log off;', block[:block.index('}')])
 
     def test_both_sides_share_one_value_and_name_each_other(self):
         self.assertEqual(self.synapse['matrix_authentication_service']['secret'], self.mas['matrix']['secret'])
@@ -264,74 +290,11 @@ class Configuration(unittest.TestCase):
 
 
 class AppLink(unittest.TestCase):
-    """P147 (owner, 1 December 2026): the phone app's chat sign-in returns through a verified https link."""
-    LINK = 'https://chat.example.net/phone/chat'
+    """The chat stack's settings and its `links` service (P146). The app's sign-in return is tested in
+    test_the_app_signs_in_only_through_its_https_app_link (C2, 6 December 2026)."""
 
     def values(self, **change):
         return configure.settings({**ENV, **change})
-
-    def test_the_link_is_one_fixed_path_of_the_chat_address_and_needs_the_app_s_keys(self):
-        both = self.values(APP_REDIRECT='com.example.app:/chat, ' + self.LINK, APP_LINK_KEYS=TEST_KEY)
-        clients = {c['client_id']: c for c in configure.mas(both)['clients']}
-        self.assertEqual(clients[configure.APP_CLIENT_ID]['redirect_uris'], ['com.example.app:/chat', self.LINK],
-                         'the private scheme stays until the app uses the link')
-        only = self.values(APP_REDIRECT=self.LINK, APP_LINK_KEYS=TEST_KEY)
-        self.assertEqual({c['client_id']: c for c in configure.mas(only)['clients']}[configure.APP_CLIENT_ID]
-                         ['redirect_uris'], [self.LINK], 'and goes once the profile drops it')
-        with self.assertRaises(ValueError) as refused:
-            self.values(APP_REDIRECT=self.LINK)
-        self.assertIn('APP_LINK_KEYS', str(refused.exception), 'no link nobody can verify')
-        for bad in ('https://chat.example.net/phone/other', 'https://chat-web.example.net/phone/chat',
-                    'https://chat.example.net/phone/chat?x=1', 'http://chat.example.net/phone/chat',
-                    'com.example.app:/chat, com.example.app:/chat', 'a:/b, c:/d, e:/f', 'com.example.app:/chat,'):
-            with self.assertRaises(ValueError, msg=bad):
-                self.values(APP_REDIRECT=bad, APP_LINK_KEYS=TEST_KEY)
-
-    def test_once_the_release_key_is_named_the_private_scheme_is_refused(self):
-        # Review of 2b243b4: the consent page continues by itself for our client (CHAT-10), so an app that claims
-        # the scheme could take a sign-in.
-        with self.assertRaises(ValueError) as refused:
-            self.values(APP_REDIRECT='com.example.app:/chat, ' + self.LINK, APP_LINK_KEYS=TEST_KEY,
-                        APP_LINK_RELEASE_KEYS=RELEASE_KEY)
-        self.assertIn('private address', str(refused.exception))
-        with self.assertRaises(ValueError):
-            self.values(APP_REDIRECT='com.example.app:/chat', APP_LINK_RELEASE_KEYS=RELEASE_KEY)
-        values = self.values(APP_REDIRECT=self.LINK, APP_LINK_KEYS=TEST_KEY, APP_LINK_RELEASE_KEYS=RELEASE_KEY)
-        proof = json.loads(configure.links(values)['assetlinks.json'])
-        self.assertEqual(proof[0]['target']['sha256_cert_fingerprints'], [':'.join(['CD'] * 32), TEST_KEY])
-        release_only = self.values(APP_REDIRECT=self.LINK, APP_LINK_RELEASE_KEYS=RELEASE_KEY)
-        self.assertEqual(json.loads(configure.links(release_only)['assetlinks.json'])[0]['target']
-                         ['sha256_cert_fingerprints'], [':'.join(['CD'] * 32)])
-        with self.assertRaises(ValueError):
-            self.values(APP_REDIRECT=self.LINK, APP_LINK_KEYS=RELEASE_KEY, APP_LINK_RELEASE_KEYS=RELEASE_KEY)
-        self.assertEqual(INPUTS['CI_CHAT_CONFIGURE_APP_LINK_RELEASE_KEYS'], {'kind': 'setting', 'default': 'none'})
-
-    def test_production_refuses_the_scheme_and_test_keys_outright(self):
-        sys.path.insert(0, str(ROOT / 'tools'))
-        try:
-            import prepare_runtime
-        finally:
-            sys.path.pop(0)
-        good = {'CI_CHAT_CONFIGURE_APP_REDIRECT': self.LINK, 'CI_CHAT_CONFIGURE_APP_LINK_KEYS': 'none',
-                'CI_CHAT_CONFIGURE_APP_LINK_RELEASE_KEYS': RELEASE_KEY}
-        prepare_runtime.chat_production_check(good)
-        for change in ({'CI_CHAT_CONFIGURE_APP_REDIRECT': 'com.example.app:/chat, ' + self.LINK},
-                       {'CI_CHAT_CONFIGURE_APP_REDIRECT': 'in.unformat.erp:/chat'},
-                       {'CI_CHAT_CONFIGURE_APP_LINK_KEYS': TEST_KEY},
-                       {'CI_CHAT_CONFIGURE_APP_LINK_RELEASE_KEYS': 'none'}):
-            with self.assertRaises(ValueError, msg=str(change)):
-                prepare_runtime.chat_production_check({**good, **change})
-        source = (ROOT / 'tools/prepare_runtime.py').read_text(encoding='utf-8')
-        self.assertIn("if 'chat' in projects and identity['tier'] == 'production':\n        chat_production_check(values)",
-                      source)
-
-    def test_the_configure_service_repeats_the_production_check(self):
-        good = dict(APP_REDIRECT=self.LINK, APP_LINK_RELEASE_KEYS=RELEASE_KEY, TIER='production')
-        self.values(**good)
-        for change in ({'APP_REDIRECT': 'com.example.app:/chat'}, {'APP_LINK_KEYS': TEST_KEY},
-                       {'APP_LINK_RELEASE_KEYS': 'none'}, {'TIER': 'staging'}):
-            with self.assertRaises(ValueError, msg=str(change)):
-                self.values(**{**good, **change})
 
     def test_a_taken_chat_name_is_never_linked_to_another_person(self):
         localpart = configure.mas(self.values())['upstream_oauth2']['providers'][0]['claims_imports']['localpart']
@@ -347,22 +310,6 @@ class AppLink(unittest.TestCase):
         for bad in ('https://chat.example.net/matrix/', 'https://chat.example.net:8448/', 'https://Chat.Example.net/'):
             with self.assertRaises(ValueError, msg=bad):
                 self.values(CHAT_PUBLIC_URL=bad)
-
-    def test_keys_are_checked_and_written_as_android_shows_them(self):
-        values = self.values(APP_LINK_KEYS=TEST_KEY + ', ' + RELEASE_KEY + ',' + TEST_KEY.lower())
-        self.assertEqual(values['APP_LINK_KEYS'], [TEST_KEY, ':'.join(['CD'] * 32)], 'upper case, colons, once each')
-        for bad in ('AB:CD', 'zz' * 32, TEST_KEY + ',', ''):
-            with self.assertRaises(ValueError, msg=bad):
-                self.values(APP_LINK_KEYS=bad)
-        self.assertEqual(INPUTS['CI_CHAT_CONFIGURE_APP_LINK_KEYS'], {'kind': 'setting', 'default': 'none'})
-
-    def test_assetlinks_names_the_app_and_its_keys(self):
-        files = configure.links(self.values(APP_LINK_KEYS=TEST_KEY))
-        self.assertEqual(json.loads(files['assetlinks.json']), [{
-            'relation': ['delegate_permission/common.handle_all_urls'],
-            'target': {'namespace': 'android_app', 'package_name': 'com.example.app',
-                       'sha256_cert_fingerprints': [TEST_KEY]}}])
-        self.assertIsNone(configure.links(self.values())['assetlinks.json'], 'no keys: nothing published')
 
     def test_the_server_name_s_discovery_files(self):
         files = configure.links(self.values(CHAT_SERVER_NAME='example.net'))
@@ -390,22 +337,30 @@ class AppLink(unittest.TestCase):
                          configure.homeserver(values)['extra_well_known_client_content'])
         self.assertNotIn('org.matrix.msc4143.rtc_foci', json.loads(configure.links(self.values())['matrix-client.json']))
 
-    def test_the_return_page_reads_nothing_and_runs_nothing(self):
-        page = configure.links(self.values())['chat-return.html'].decode()
-        self.assertNotIn('<script', page)
-        self.assertNotIn('code', page.lower().replace('<!doctype', ''))
-        self.assertEqual(sorted(configure.links(self.values())), sorted(configure.LINK_FILES))
+    def test_the_links_service_no_longer_serves_the_app_s_return(self):
+        # Owner, 6 December 2026 (C2): the return is https://<ERP host>/chat-signed-in; the chat address's
+        # /phone/chat, its page and its assetlinks.json are gone.
+        files = configure.links(self.values())
+        self.assertEqual(sorted(name for name, data in files.items() if name in configure.LINK_FILES),
+                         sorted(configure.LINK_FILES))
+        for name in configure.RETIRED_LINK_FILES:
+            self.assertIsNone(files[name], name)
+        self.assertFalse(hasattr(configure, 'RETURN_PAGE'))
 
     def test_files_are_written_and_what_no_longer_applies_is_removed(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(configure, 'signing_key', return_value=b'KEY-1'):
             root = Path(folder)
             run = lambda env: configure.main(env, root / 's', root / 'm', root / 'd', root / 'k', root / 'a', root / 'l')  # noqa: E731
-            self.assertEqual(run({**ENV, 'APP_LINK_KEYS': TEST_KEY, 'FEDERATION': 'on'}), 0)
-            self.assertEqual(sorted(p.name for p in (root / 'l').iterdir()), sorted(configure.LINK_FILES))
+            (root / 'l').mkdir()
+            for name in configure.RETIRED_LINK_FILES:
+                (root / 'l' / name).write_text('left by an earlier version')
+            self.assertEqual(run({**ENV, 'FEDERATION': 'on'}), 0)
+            self.assertEqual(sorted(p.name for p in (root / 'l').iterdir()), sorted(configure.LINK_FILES),
+                             'the retired files are removed')
             if sys.platform != 'win32':
-                self.assertEqual((root / 'l/assetlinks.json').stat().st_mode & 0o777, 0o644, 'nothing secret')
+                self.assertEqual((root / 'l/matrix-client.json').stat().st_mode & 0o777, 0o644, 'nothing secret')
             self.assertEqual(run(ENV), 0)
-            self.assertEqual(sorted(p.name for p in (root / 'l').iterdir()), ['chat-return.html', 'matrix-client.json'])
+            self.assertEqual(sorted(p.name for p in (root / 'l').iterdir()), ['matrix-client.json'])
 
     def test_alerts_never_carry_a_message_s_content(self):
         # Owner, 1 December 2026 (C7): only room and event IDs may pass through Google.
@@ -510,13 +465,7 @@ class Stack(unittest.TestCase):
             declared = re.fullmatch(r'\$\{(CI_CHAT_CONFIGURE_[A-Z_]+):\?[^}]*\}', value)
             self.assertTrue(declared, name)
             self.assertEqual(declared.group(1), 'CI_CHAT_CONFIGURE_' + name)
-            if name == 'TIER':
-                # From the profile's tier, set by the renderer; no setting can change it.
-                self.assertNotIn(declared.group(1), INPUTS)
-                self.assertIn("values['CI_CHAT_CONFIGURE_TIER'] = identity['tier']",
-                              (ROOT / 'tools/prepare_runtime.py').read_text(encoding='utf-8'))
-            else:
-                self.assertIn(declared.group(1), INPUTS)
+            self.assertIn(declared.group(1), INPUTS)
 
     def test_the_client_value_is_never_generated_and_the_others_are(self):
         self.assertEqual(INPUTS['CI_CHAT_CONFIGURE_UPSTREAM_CLIENT_SECRET'], {'kind': 'secret', 'generate': False})
@@ -625,14 +574,12 @@ class Stack(unittest.TestCase):
 
     def test_the_link_server_serves_exactly_its_files(self):
         conf = (ROOT / 'integrations/chat/links-nginx.conf').read_text(encoding='utf-8')
-        for expected in ('location = /.well-known/assetlinks.json', 'try_files /assetlinks.json =404;',
-                         'location = /' + configure.APP_LINK_PATH + ' {', 'try_files /chat-return.html =404;',
-                         r'location ~ ^/\.well-known/matrix/(client|server)$', 'try_files /matrix-$1.json =404;',
+        for expected in (r'location ~ ^/\.well-known/matrix/(client|server)$', 'try_files /matrix-$1.json =404;',
                          'root /srv/links;', 'listen 8080 default_server;', 'autoindex off;'):
             self.assertIn(expected, conf)
         self.assertIn('location / {\n        return 404;', conf, 'nothing else')
-        page = conf[conf.index('location = /' + configure.APP_LINK_PATH):]
-        self.assertIn('access_log off;', page[:page.index('}')], 'the sign-in code in the address is not logged')
+        locations = re.findall(r'^\s*location\b[^{]*', conf, re.M)
+        self.assertEqual(len(locations), 2, 'the discovery files and the refusal only (C2: no /phone/chat, no assetlinks)')
         self.assertNotIn('proxy_pass', conf)
 
 
@@ -788,7 +735,7 @@ class Rendering(unittest.TestCase):
         finally:
             sys.path.pop(0)
         self.assertEqual(pkce['rule'], 'Host(`test-chat-auth.example.net`) && (' + prepare_ingress.PKCE_REFUSED + ')',
-                         'MAS accepts a sign-in without PKCE or with plain: the proxy refuses it (CHAT-13)')
+                         'MAS accepts a sign-in without PKCE or with plain: the proxy refuses it (CHAT-16)')
         self.assertGreater(pkce['priority'], routers['isolated-chat-auth']['priority'])
         self.assertGreater(pkce['priority'], closed['priority'])
         self.assertEqual(pkce['middlewares'], closed['middlewares'])
@@ -840,17 +787,20 @@ class Rendering(unittest.TestCase):
         self.assertIn('return check_chat_guards(result,prefix)', source, 'every file the renderer writes is checked')
 
 
-    def test_the_app_link_and_the_server_name_s_discovery_go_to_the_link_server(self):
+    def test_only_the_server_name_s_discovery_goes_to_the_link_server(self):
         try:
             import yaml  # noqa: F401
         except ImportError:
             self.skipTest('needs PyYAML, as the ingress renderer does')
         chat = {**self.HOSTS, 'chat': 'test-chat.example.net', 'chat-auth': 'test-chat-auth.example.net'}
         http = self.routes(chat)
-        link = http['routers']['isolated-chat-app-link']
-        self.assertEqual(link['rule'], 'Host(`test-chat.example.net`) && (Path(`/.well-known/assetlinks.json`) || '
-                                       'Path(`/' + configure.APP_LINK_PATH + '`))')
-        self.assertGreater(link['priority'], http['routers']['isolated-chat']['priority'])
+        # C2 (6 December 2026): the app's sign-in returns to the ERP host; nothing of the link server is on the chat
+        # address.
+        self.assertNotIn('isolated-chat-app-link', http['routers'])
+        self.assertFalse([r for r in http['routers'].values() if 'phone/chat' in r['rule']
+                          or ('assetlinks' in r['rule'] and 'test-chat.example.net' in r['rule'])])
+        self.assertTrue([r for r in http['routers'].values() if 'assetlinks' in r['rule'] and r['service'] == 'isolated-erp'],
+                        "the proof is the business system's (P134)")
         self.assertEqual(http['services']['isolated-chat-links']['loadBalancer']['servers'][0]['url'],
                          'http://chat-links:8080')
         self.assertNotIn('isolated-chat-server-name', http['routers'], 'the server name is the chat address here')
@@ -878,7 +828,7 @@ class Rendering(unittest.TestCase):
                            'settings': {'CI_CHAT_CONFIGURE_CHAT_PUBLIC_URL': 'https://other.example.net/'}})
         same = ingress(ROOT, {'hosts': chat, 'ingress_prefix': 'isolated',
                               'settings': {'CI_CHAT_CONFIGURE_CHAT_PUBLIC_URL': 'https://test-chat.example.net'}})
-        self.assertIn('isolated-chat-app-link', same['http']['routers'])
+        self.assertIn('isolated-chat', same['http']['routers'])
 
     def test_the_relay_and_the_host_block_carry_the_chat_names_only_when_the_profile_has_them(self):
         try:

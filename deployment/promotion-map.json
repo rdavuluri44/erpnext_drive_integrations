@@ -74,7 +74,7 @@
       "name": "Chat (Matrix)",
       "paths": ["integrations/chat/**", "deployment/stacks/chat.compose.json"],
       "stacks": ["chat"],
-      "steps": ["render the chat stack and redeploy it (the configure service rewrites both configuration files and the link files; the signing key is kept)", "production: write the chat route file with tools/prepare_ingress.py --chat-only from the production profile (it refuses to write one without the PKCE rule, CHAT-13); check the proxy's access log is off or drops query strings; then a sign-in request without S256 gets 403 (the rule holds with encodeQuerySemicolons off or on: proved with Traefik 3.7.20 and 3.8.0)", "add the chat address's assetlinks.json to the outside HTTPS probe", "check https://<chat address>/.well-known/assetlinks.json and, where the server name is the company's domain, https://<server name>/.well-known/matrix/client (production route file: P146)"],
+      "steps": ["render the chat stack and redeploy it (the configure service rewrites both configuration files and the discovery files; the signing key is kept)", "production: write the chat route file with tools/prepare_ingress.py --chat-only from the production profile (it refuses to write one without the PKCE rule, CHAT-16); check the proxy's access log is off or drops query strings; then a sign-in request without S256 gets 403 (the rule holds with encodeQuerySemicolons off or on: proved with Traefik 3.7.20 and 3.8.0)", "where the server name is the company's domain, check https://<server name>/.well-known/matrix/client (production route file: P146)"],
       "restart": ["Synapse", "Matrix Authentication Service", "the chat link server (links)", "the alert filter (alerts-filter, with the alerts profile)"]
     },
     {
