@@ -690,7 +690,8 @@ class Calls(unittest.TestCase):
         self.assertIn('certResolver', http['tcp']['routers']['isolated-chat-turn']['tls'], 'the proxy ends TLS')
         self.assertEqual(http['tcp']['services']['isolated-chat-turn']['loadBalancer']['servers'],
                          [{'address': 'host.docker.internal:5349'}])
-        relayed = ingress(ROOT, {'hosts': hosts, 'ingress_prefix': 'isolated', 'relay_target': '100.64.0.20'})
+        relayed = ingress(ROOT, {'hosts': hosts, 'ingress_prefix': 'isolated', 'relay_target': '100.64.0.20',
+                                  'proxy_protocol_trusted_ips': ['100.64.0.20']})  # a relayed host names its relay (P169)
         self.assertNotIn('tcp', relayed, 'behind a test relay the relay host ends the relay name\'s TLS')
         base = {'tier': 'test', 'instance': 'trial', 'relay_target': '100.64.0.20', 'hosts': hosts}
         out = relay(base)
