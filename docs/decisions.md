@@ -1781,7 +1781,7 @@ written with P48 and P166.
   hours, voicemail) without our building one; Asterisk would mean writing that ourselves. **Accepted risk on
   record:** FusionPBX depends mostly on one maintainer; FreeSWITCH, which carries the calls, does not, and the
   alternative stays on record.
-- **Where:** no manual step for the trial: `tools/pbx_seed.py` sets it up as `integrations/pbx/README.md`
+- **Where:** no manual step: for the trial, `tools/pbx_seed.py` sets it up as `integrations/pbx/README.md`
   describes (an SOP comes with a production decision); `integrations/pbx/`, `tests/test_pbx.py`, register PBX-1 and PBX-2,
   `docs/open-source.json`.
 
