@@ -50,6 +50,24 @@ probes from the office network; no real PC has started from it yet.*
 6. **Check:** the PC shows the Desk full-screen, a passkey sign-in from a phone works, a test page prints on each printer, and
    after a restart the browser is empty again.
 
+### Candidate PCs (owner, 6 December 2026; none tried yet)
+
+The owner asked about the **HP t640** (go, 6 December) and the **Dell Wyse 5070**. Both are used or refurbished
+business thin clients. Neither has been started from our image: a specification from memory is not a test. Until a
+unit passes the check in step 6 (and the list below), it is a candidate, not a supported PC.
+
+| PC | What is expected (to verify on the unit) | Watch for |
+|:--|:--|:--|
+| HP t640 | AMD Ryzen Embedded R1505G (2 cores, 4 threads), AMD graphics (open driver), network boot in the firmware | 2 cores are enough for one Chromium; 4 GB of memory is too little for a diskless image (8 GB); the firmware's password; Secure Boot off; the power adapter (HP's own) is included |
+| Dell Wyse 5070 | Intel Celeron or Pentium (4 cores), Intel graphics (open driver), network boot in the firmware, a Bluetooth card only on some units | the Bluetooth card (the phone sign-in needs one; otherwise a USB adapter); the firmware's password on units that ran the vendor's thin-client system; memory at least 4 GB (8 GB better) |
+
+Before ordering a batch, one unit of each model passes: it starts from the network (legacy PXE or UEFI), shows the
+Desk full-screen, the QR sign-in works with the phone's Bluetooth, a test page prints, a restart leaves an empty
+browser, and the firmware setup is not locked. A PC that fails is recorded here with the reason.
+
+A single PC cannot serve several users with their own screens, keyboards and mice (one graphics chip, one set of
+inputs; virtual machines do not split a graphics output). One PC per person is the design.
+
 ## 3. The workflow
 
 - **Every morning:** a person switches the PC on. In under a minute (plus the download: about 4 s on a 1 Gbit/s
