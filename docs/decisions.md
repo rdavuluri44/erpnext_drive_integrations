@@ -193,6 +193,40 @@ discussion that led to a decision is not repeated here.
 
 ## 2026-12-02
 
+### Adopt Frappe Builder as the visual page builder (P171)
+
+- **Owner (2 December 2026):** asked for the new 2-level navigation dropdown to cover Builder as well. Builder was not
+  installed, so adopting it is a tool choice; the owner chose "Add Builder, then style it".
+- **What:** add Frappe Builder (a drag-and-drop web page builder, a Frappe app with a Vue frontend) to the ERP
+  **core** image, pinned at `v1.40.1` (commit `1ecc0a51c50efa68fd5d5c8a2cba5d903f927d30`). It installs as a bench app
+  alongside ERPNext, HR, India Compliance and Insights, and signs in through our existing Frappe/authentik SSO inside
+  the Desk; one local Administrator stays the backup door.
+- **Why / "Choosing a tool" (checked 2 December 2026):**
+
+  | # | Check | Frappe Builder | Alternative on record |
+  |---|---|---|---|
+  | 1 | Already covered? | No visual page builder today; portal pages are hand-built | Keep hand-building pages / Frappe Web Page doctype (no visual editor) |
+  | 2 | Open source, recognised licence | **MIT** — read `LICENSE` (Frappe Technologies, 2023–2026) | — |
+  | 3 | Commercial use + our branding | Allowed (MIT); keep the MIT copyright notice | — |
+  | 4 | SSO in the free edition | Frappe app in the Desk → our authentik SSO; local admin backup door; no paid edition | — |
+  | 5 | Actively maintained | `v1.40.1` 2026-11-23 (releases most weeks), pushed daily, not archived | — |
+  | 6 | Current stack we already run | Frappe framework + Vue (frappe-ui) + MariaDB/Redis — all ours; `frappe >=15.121.3,<18` covers our v16.60.2; Python ≥3.10 | — |
+  | 7 | Security history | 3 GHSAs in 12 months, all **medium**, all fixed by 1.36.1 (`GHSA-58mj-c563-p78w` 1.36.0; `GHSA-5qcg-q3jf-fjcg`, `GHSA-hvrf-fhv3-3v7p` 1.36.1). **None open at v1.40.1.** OSV: no entries | — |
+  | 8 | Fits our system | Installs into the core image from `upstream-lock.json`; health/metrics/backup/test-copy via the ERP stack; needs a frontend build at image-build time (confirm it mirrors Insights' yarn build / RAM cap on the test core build) | — |
+  | 9 | Connects | Frappe REST API; Builder Page doctypes export with the site | — |
+  | 10 | Size | Vue builder UI; runtime modest; frontend build RAM to be measured on the test build | — |
+  | 11 | Upkeep | First-party Frappe; carry our 2-level-dropdown overlay at upgrades (P170 follow-on); the frontend build step | — |
+
+  Sources (2026-12-02): https://github.com/frappe/builder/blob/v1.40.1/LICENSE ,
+  https://github.com/frappe/builder/releases/tag/v1.40.1 , https://github.com/frappe/builder/security/advisories ,
+  pyproject `[tool.bench.frappe-dependencies] frappe = ">=15.121.3,<18.0.0"`.
+  - **Alternative on record:** none needed — a first-party Frappe app; the fallback is hand-built pages / the Web Page
+    doctype without a visual editor.
+  - **Not checked (needs the test core build):** the frontend build command and its RAM use on the 8 GB host, and
+    runtime memory with Builder alongside the other apps.
+- **Adds to the ERP core image,** so it needs a core rebuild and goes with the next core batch, after today's trial
+  release. The 2-level dropdown for Builder's own UI is a follow-on under P170 that reuses the Insights overlay.
+
 ### Thin clients run Debian 13, cut down and built by us, with one full-screen Chromium (P166)
 
 - **Owner (2 December 2026):** "debian as recommended".
