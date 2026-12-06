@@ -1,5 +1,5 @@
 {
-  "_comment": "P62 upstream watch catalog (tools/upstream_watch.py). 'images' records the version behind every pinned image digest (images are pinned by digest only; a test fails when a digest changes without its version here). 'sources' says where each component's releases and advisories are published: github (releases, tags, repository advisories, licence), endoflife (endoflife.date release lines and end of life), osv (OSV.dev package), nvd (NVD product name, version appended), branch (for commit pins), exposure (public, tailnet, internal or build; the private profile may override it) and workaround (our own fix to retire once upstream no longer needs it). Components marked host are not in this repository; their versions come from the private profile.",
+  "_comment": "P62 upstream watch catalog (tools/upstream_watch.py). 'images' records the version behind every pinned image digest (images are pinned by digest only; a test fails when a digest changes without its version here). 'sources' says where each component's releases and advisories are published: github (releases, tags, repository advisories, licence), endoflife (endoflife.date release lines and end of life), osv (OSV.dev package), nvd (NVD product name, version appended), branch (for commit pins), exposure (public, tailnet, internal or build; the private profile may override it) and workaround (our own fix to retire once upstream no longer needs it). Components marked host are not in this repository; their versions come from the private profile. A source with 'requirements' takes its version from that pip requirements file (name==version), for build-only tools pinned with hashes.",
   "images": {
     "ghcr.io/goauthentik/server@sha256:1675a017c46ba7f4f15333aeafeeb64538c581673bcbcd36af872cdf7de4e7f7": "2026.8.7",
     "ghcr.io/paperless-ngx/paperless-ngx@sha256:d704e84f88300eb6ab001ab15720a2330ff99169cf9f94d6b8fcc44b63a84c84": "3.4.2",
@@ -9,7 +9,7 @@
     "matrixdotorg/sygnal@sha256:141f5e72fdf99a28e29ca87f3a46c19ed1cf21d5074aa3ef9df7c067e0c1c46a": "0.17.0",
     "onlyoffice/documentserver@sha256:ca17889f10b11141cc6441836aebdd2835cf3e1b49681b2fd6e155c94b7850b3": "10.0.0",
     "owncloud/ocis@sha256:46ef786e58bfcea1bbe5c4884d0f67da3cbcc06c83036612f66b4b7c6b203fa8": "9.0.0-rc.3",
-    "stalwartlabs/stalwart@sha256:5ebdf474b237161742fe4309396af4ae8797c938e8e6eb7e2d4837332c4f9851": "1.1.1",
+    "stalwartlabs/stalwart@sha256:73444fbe4c57f17dd63eb0b602c3377d46089fc6887730e8eede34d7108d3191": "1.2.3",
     "apache/tika@sha256:21d8052de04e491ccf66e8680ade4da6f3d453a56d59f740b4167e54167219b7": "3.2.3",
     "gotenberg/gotenberg@sha256:53073e798c8ef39ea2187e44cb67bab77894ea2509100b94c4fe3b461f7b2996": "8.40.0",
     "coredns/coredns@sha256:0a9d8c8ddf34347eb59aad9a8784f0710de88d6d112726d11d271f9bc6daca26": "1.15.0",
@@ -19,14 +19,14 @@
     "redis@sha256:7033ad495c19b6bca38aea38f9130d1a3d5b647ac94f3ebe644c8c0fb804e039": "8.6.7",
     "redis@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3": "8.10.3",
     "nginx@sha256:6437a63b5c529f0e06162b3f593c0154cff6fa2ea0f94fd7c27928cb399e022d": "1.30.8",
-    "nginx@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236": "1.28.3",
+    "nginx@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3": "1.30.8",
     "python@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e": "3.13.18",
     "python@sha256:35caba83af2fe6da9a5d922f9b0156f21d1246a48278c58a08bd253303ba42e8": "3.14.9",
-    "node@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5": "24.22.3",
+    "node@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5": "26.13.1",
     "prom/prometheus@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06": "3.16.0",
-    "grafana/loki@sha256:b43c257ccfc925d4a50b8717cac61a3b51df8c48d01847936057e5c4075a24a7": "3.7.10",
+    "grafana/loki@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e": "3.7.11",
     "grafana/alloy@sha256:9acc2529bc1edb7f5b2bd801dd8334ebc80c158e3a9e5526ecd7c9a273d43189": "1.22.0",
-    "grafana/grafana@sha256:0615ec4fbd4072004b7d86b46ded63013a74b7d6eb1119273dd89e8fa25c13cf": "13.3.1",
+    "grafana/grafana@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101": "13.3.2",
     "prom/node-exporter@sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe": "1.13.1",
     "ghcr.io/google/cadvisor@sha256:4929b70e82079d001d0028b85d6a4dd25ad4666b719455c9542b983489963916": "0.61.1",
     "livekit/livekit-server@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20": "1.13.11",
@@ -210,7 +210,7 @@
       "github": "ONLYOFFICE/DocumentServer",
       "nvd": "cpe:2.3:a:onlyoffice:document_server",
       "exposure": "public",
-      "workaround": "docs/upstream-customizations.md OFFICE-1 to -6 (patched WOPI start page editor-wopi.ejs, tools/refresh_editor_original.py, sheet-view guard and sheetview_sanitize.py)"
+      "workaround": "docs/upstream-customizations.md OFFICE-1 to -8 (patched WOPI start page editor-wopi.ejs, tools/refresh_editor_original.py, sheet-view guard and sheetview_sanitize.py; OFFICE-8: a new release may fix the date-filter save failure, re-check with tools/onlyoffice_filter_check.py)"
     },
     "opencv_zoo": {
       "name": "OpenCV Zoo (face models, P95)",
@@ -279,7 +279,7 @@
       "name": "Stalwart",
       "github": "stalwartlabs/stalwart",
       "exposure": "public",
-      "workaround": "docs/upstream-customizations.md MAIL-1 to -5 (set-up through the admin JMAP API, sender accounts, reload after restart)"
+      "workaround": "docs/upstream-customizations.md MAIL-1 to -7 (set-up through the admin JMAP API, sender accounts, reload after restart, our clients only with Exchange off, retention)"
     },
     "tailscale": {
       "name": "Tailscale",
@@ -308,6 +308,56 @@
       "host": true,
       "endoflife": "ubuntu",
       "exposure": "public"
+    },
+    "onnx2tf": {
+      "name": "onnx2tf (build: MiniFASNet LiteRT)",
+      "github": "PINTO0309/onnx2tf",
+      "osv": {
+        "ecosystem": "PyPI",
+        "name": "onnx2tf"
+      },
+      "exposure": "build",
+      "requirements": "deployment/face-models/minifasnet-litert/requirements.txt"
+    },
+    "tensorflow": {
+      "name": "TensorFlow (build: MiniFASNet LiteRT)",
+      "github": "tensorflow/tensorflow",
+      "osv": {
+        "ecosystem": "PyPI",
+        "name": "tensorflow"
+      },
+      "exposure": "build",
+      "requirements": "deployment/face-models/minifasnet-litert/requirements.txt"
+    },
+    "ai-edge-litert": {
+      "name": "LiteRT (build: MiniFASNet LiteRT)",
+      "github": "google-ai-edge/LiteRT",
+      "osv": {
+        "ecosystem": "PyPI",
+        "name": "ai-edge-litert"
+      },
+      "exposure": "build",
+      "requirements": "deployment/face-models/minifasnet-litert/requirements.txt"
+    },
+    "onnx": {
+      "name": "ONNX (build: MiniFASNet LiteRT)",
+      "github": "onnx/onnx",
+      "osv": {
+        "ecosystem": "PyPI",
+        "name": "onnx"
+      },
+      "exposure": "build",
+      "requirements": "deployment/face-models/minifasnet-litert/requirements.txt"
+    },
+    "onnxruntime": {
+      "name": "ONNX Runtime (build: MiniFASNet LiteRT)",
+      "osv": {
+        "ecosystem": "PyPI",
+        "name": "onnxruntime"
+      },
+      "exposure": "build",
+      "requirements": "deployment/face-models/minifasnet-litert/requirements.txt",
+      "note": "its GitHub repository did not answer at github.com/microsoft/onnxruntime on 1 December 2026 (404); releases continue on PyPI, so it is watched through OSV only"
     },
     "livekit/livekit-server": {
       "name": "LiveKit server",

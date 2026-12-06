@@ -1,0 +1,213 @@
+"""The admin's phone screens (owner, 6 December 2026): "block this person now" and read-only lists.
+
+All of it is for the admin (the user Administrator or a System Manager), on the key phone only (`phone_only`
+otherwise; an Apple sign-in never counts). The lists change nothing, hold no secret and are capped.
+
+* `block_person` (the app's `person_block`): for one person, with a reason, in three steps that each report their own
+  outcome, so one failing never hides the others: `face_phones` (every face phone of the person is revoked by
+  `face_phone.revoke`), `phone_key` (the sign-in service suspends the person's phone key, as an HR-confirmed
+  presence incident does) and `sessions` (every sign-in session of the person ends: at once in the ERP's registry
+  with their app tokens, and at the sign-in service in every application, as the kill switch does). Never for
+  oneself; another admin only while a second admin with an enrolled phone key is left. Recorded in the Activity Log
+  (subject `block-person`) and the admin alerted (no names). Lifting is as before: `face_phone_lift` and
+  `presence_incident_decide` (Lift) or the sign-in service's lift.
+* `face_phone_list`, `blocked_tablets`: the lists the admin's screens call revoke, lift and `tablet_allow` from.
+
+Each step's outcome is `done`, `nothing_to_do` or `failed` (with a `code`). Refusals: `phone_only`, `not_allowed`,
+`own_request`, `reason_needed`, `not_found`, `last_admin`, `signin_service_error` (a list that could not be read, or
+the lock-out check) and the refusals of every approval (`no_check_in`, `away_today`, `key_suspended`).
+Docs: `docs/guides/device-and-presence.md`, SOP `docs/sop/block-a-person-now.md`.
+"""
+import frappe
+from frappe import _
+
+from erpnext_drive_integrations.custom_hr import presence
+from erpnext_drive_integrations.custom_hr import presence_rules as rules
+
+RECORD = 'block-person'
+LIST_CAP = 500   # as the sign-up `pending` list
+DONE, NOTHING, FAILED = 'done', 'nothing_to_do', 'failed'
+PHONE = 'Field Face Phone'
+
+
+def text(value):
+    return None if value in (None, '') else str(value)
+
+
+def require_phone():
+    if presence.request_device() != rules.PHONE:
+        presence.refuse(_('Only your phone can do this.'), rules.PHONE_ONLY)
+
+
+def require_admin():
+    from erpnext_drive_integrations.custom_hr import access
+    user = frappe.session.user
+    require_phone()
+    if not access.is_manager(user):
+        presence.refuse(_('Only the admin can do this.'), 'not_allowed', frappe.PermissionError)
+    return user
+
+
+def full_name(user):
+    """The person's full name: their Employee record's, else the User's; None when unknown."""
+    if not user:
+        return None
+    employee = frappe.db.get_value('Employee', {'user_id': user}, 'employee_name')
+    return employee or frappe.db.get_value('User', user, 'full_name') or None
+
+
+def face_phone_list():
+    """Every Field Face Phone record, newest contact first (capped), for the admin's revoke and lift screens."""
+    require_admin()
+    rows = frappe.get_all(PHONE, fields=[
+        'name', 'user', 'state', 'face_granted', 'attested_at', 'last_contact', 'revoked_at', 'revoked_by',
+        'revoked_reason', 'revoked_kind', 'revocation_lifted', 'lifted_by', 'lifted_at', 'lift_reason'],
+        order_by='modified desc', limit=LIST_CAP)
+    items = []
+    for row in rows:
+        items.append({
+            'name': row['name'], 'user': row.get('user'), 'full_name': full_name(row.get('user')),
+            'state': row.get('state'), 'face_granted': bool(row.get('face_granted')),
+            'attested_at': text(row.get('attested_at')), 'last_contact': text(row.get('last_contact')),
+            'revoked_at': text(row.get('revoked_at')), 'revoked_by': row.get('revoked_by'),
+            'revoked_reason': row.get('revoked_reason'), 'revoked_kind': row.get('revoked_kind'),
+            'lifted': bool(row.get('revocation_lifted')), 'lifted_by': row.get('lifted_by'),
+            'lifted_at': text(row.get('lifted_at')), 'lift_reason': row.get('lift_reason')})
+    return {'items': items, 'count': len(items)}
+
+
+def blocked_tablets():
+    """The people whose tablet key is blocked at the sign-in service: `user`, `full_name`, `since`, `reason`. A
+    sign-in service that cannot be read is a refusal (`signin_service_error`), never an empty list."""
+    from erpnext_drive_integrations.custom_hr import signin_service
+    require_admin()
+    try:
+        rows = signin_service.blocked_tablets()
+    except signin_service.Unavailable as error:
+        presence.refuse(_('The sign-in service could not be read: {0}').format(error), 'signin_service_error',
+                        frappe.ValidationError)
+    items = [{'user': row['user'], 'full_name': full_name(row['user']), 'since': text(row.get('since')),
+              'reason': row.get('reason')} for row in rows[:LIST_CAP]]
+    return {'items': items, 'count': len(items)}
+
+
+def _other_enrolled_admin(target):
+    """Whether a second admin, not the person being blocked, holds an enrolled phone key (the caller counts: they
+    are on their key phone). A sign-in service that cannot be read refuses, so nobody is locked out by a guess."""
+    from erpnext_drive_integrations.custom_hr import access, signin_service
+    names = frappe.get_all('Has Role', filters={'role': access.ADMIN_ROLE, 'parenttype': 'User'}, pluck='parent')
+    for user in sorted({n for n in names if n not in (target, 'Administrator')}):
+        if not frappe.db.get_value('User', user, 'enabled'):
+            continue
+        try:
+            signin_service.phone_public_key(user)
+            return True
+        except signin_service.Unavailable as error:
+            if any(t in str(error) for t in ('no single phone key', 'could not be read', 'does not know this person')):
+                continue   # that admin has no enrolled key
+            presence.refuse(_('The sign-in service could not be read: {0}').format(error),
+                            'signin_service_error', frappe.ValidationError)
+    return False
+
+
+def _step(action):
+    """Run one step; its refusal or failure is its outcome, never the call's."""
+    try:
+        return action()
+    except Exception as error:  # noqa: BLE001
+        code = (getattr(getattr(frappe, 'local', None), 'response', None) or {}).get('code') or 'failed'
+        response = getattr(getattr(frappe, 'local', None), 'response', None)
+        if isinstance(response, dict):
+            response.pop('code', None)
+        frappe.log_error(title=f'{RECORD}: a step failed')
+        return {'outcome': FAILED, 'code': code if code != 'failed' else type(error).__name__}
+
+
+def _revoke_phones(user, reason):
+    from erpnext_drive_integrations.custom_hr import face_phone
+    rows = frappe.get_all(PHONE, filters={'user': user, 'state': ['!=', 'Revoked']}, pluck='name')
+    if not rows:
+        return {'outcome': NOTHING, 'phones': []}
+    done, failed = [], []
+    for name in rows:
+        try:
+            face_phone.revoke(name, reason[:300])
+            done.append(name)
+        except Exception:  # noqa: BLE001
+            failed.append(name)
+            response = getattr(getattr(frappe, 'local', None), 'response', None)
+            if isinstance(response, dict):
+                response.pop('code', None)
+            frappe.log_error(title=f'{RECORD}: a face phone was not revoked')
+    if failed:
+        return {'outcome': FAILED, 'code': 'face_phone_not_revoked', 'phones': done, 'failed': failed}
+    return {'outcome': DONE, 'phones': done}
+
+
+def _suspend_key(user, reason):
+    from erpnext_drive_integrations.custom_hr import signin_service
+    try:
+        signin_service.suspend_key(user, f'{RECORD}: {reason}')
+    except signin_service.Unavailable:
+        return {'outcome': FAILED, 'code': 'signin_service_error'}
+    return {'outcome': DONE}
+
+
+def _end_sessions(user, reason):
+    """ERP first (at once, so a failing sign-in service leaves nobody signed in here), then the sign-in service."""
+    from erpnext_drive_integrations.custom_hr import signin_service
+    presence.end_all_sessions(user)
+    try:
+        try:
+            signin_service.end_other_sessions(user, RECORD)
+        except signin_service.Refused:   # its policy does not know the kill switch yet (as kill_switch.end)
+            signin_service.end_second_device_sessions(user, RECORD)
+    except signin_service.Unavailable:
+        return {'outcome': FAILED, 'code': 'signin_service_error', 'ended_here': True}
+    return {'outcome': DONE, 'ended_here': True}
+
+
+def block_person(user, reason):
+    """Block one person now (see the module text). Answers `code` (`done` when every step is done or had nothing to
+    do, else `partly`), `user` and `steps` (`face_phones`, `phone_key`, `sessions`, each with `outcome`)."""
+    from erpnext_drive_integrations.custom_hr import access
+    presence.guard(rules.APPROVE)
+    admin = require_admin()
+    user = str(user or '').strip()
+    if not user or not frappe.db.exists('User', user):
+        presence.refuse(_('There is no such person.'), 'not_found', frappe.DoesNotExistError)
+    if user == admin:
+        presence.refuse(_('Another admin blocks you.'), 'own_request')
+    reason = str(reason or '').strip()
+    if rules.reason_problem(reason):
+        presence.refuse(_('Give the reason in 5 to 1,000 characters.'), 'reason_needed', frappe.ValidationError)
+    if access.is_manager(user) and not _other_enrolled_admin(user):
+        presence.refuse(_('This is the last admin with an enrolled phone key. Blocking them would lock everyone out.'),
+                        'last_admin', frappe.ValidationError)
+    steps = {'face_phones': _step(lambda: _revoke_phones(user, reason)),
+             'phone_key': _step(lambda: _suspend_key(user, reason)),
+             'sessions': _step(lambda: _end_sessions(user, reason))}
+    failed = sorted(name for name, step in steps.items() if step['outcome'] == FAILED)
+    record(admin, user, steps, reason, failed)
+    return {'code': 'partly' if failed else 'done', 'user': user, 'steps': steps}
+
+
+def record(admin, user, steps, reason, failed):
+    """The Activity Log entry and the admin's alert (no names in the alert). Neither stops the block."""
+    summary = ', '.join(f'{name}: {step["outcome"]}' for name, step in steps.items())
+    try:
+        frappe.get_doc({'doctype': 'Activity Log', 'subject': f'{RECORD}: {user} blocked'[:140],
+                        'content': f'{summary}. {reason}'[:2000], 'operation': '', 'status': 'Success',
+                        'user': admin}).insert(ignore_permissions=True)
+    except Exception:  # noqa: BLE001
+        frappe.log_error(title=f'{RECORD} not recorded')
+    try:
+        from erpnext_drive_integrations.custom_hr import app_settings
+        stamp = frappe.utils.now_datetime().strftime('%Y%m%d%H%M%S')
+        app_settings.alert(f'{RECORD}-{stamp}', 'A person was blocked from the admin\'s phone',
+                           'Who and why is in the Activity Log (subject "' + RECORD + '"). ' + (
+                               'Not done: ' + ', '.join(failed) + '. Finish it at the sign-in service by hand.'
+                               if failed else 'Every step was done.'),
+                           severity='critical' if failed else 'warning')
+    except Exception:  # noqa: BLE001
+        frappe.log_error(title=f'{RECORD} alert not sent')

@@ -1,0 +1,141 @@
+{
+ "doctype": "DocType",
+ "name": "Outside Chat Thread",
+ "module": "Outside Chat",
+ "engine": "InnoDB",
+ "creation": "2026-12-05 22:00:00.000000",
+ "modified": "2026-12-05 23:30:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "autoname": "hash",
+ "track_changes": 1,
+ "sort_field": "last_in_at",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "outsider",
+ "show_title_field_in_link": 1,
+ "description": "The one permanent thread of an outsider with a department (P178): one per outsider and outside room, never archived. Written only by the service.",
+ "field_order": [
+  "outsider",
+  "room",
+  "state",
+  "moved_to",
+  "moved_at",
+  "moved_by",
+  "column_times",
+  "opened_at",
+  "last_in_at",
+  "last_out_at",
+  "waiting_since",
+  "waiting_alerted_at",
+  "root_event"
+ ],
+ "fields": [
+  {
+   "fieldname": "outsider",
+   "fieldtype": "Link",
+   "label": "Outsider",
+   "options": "Outside Chat Contact",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "room",
+   "fieldtype": "Link",
+   "label": "Outside room",
+   "options": "Outside Chat Room",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "state",
+   "fieldtype": "Select",
+   "label": "State",
+   "options": "Open\nMoved",
+   "default": "Open",
+   "read_only": 1
+  },
+  {
+   "fieldname": "moved_to",
+   "fieldtype": "Link",
+   "label": "Moved to",
+   "options": "Outside Chat Thread",
+   "read_only": 1,
+   "description": "A thread moved to another department is closed here; a member moved it (who and when are beside it)."
+  },
+  {
+   "fieldname": "moved_at",
+   "fieldtype": "Datetime",
+   "label": "Moved at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "moved_by",
+   "fieldtype": "Link",
+   "label": "Moved by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_times",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "opened_at",
+   "fieldtype": "Datetime",
+   "label": "Opened",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_in_at",
+   "fieldtype": "Datetime",
+   "label": "Last message from the outsider",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_out_at",
+   "fieldtype": "Datetime",
+   "label": "Last answer",
+   "read_only": 1
+  },
+  {
+   "fieldname": "waiting_since",
+   "fieldtype": "Datetime",
+   "label": "Waiting for an answer since",
+   "in_list_view": 1,
+   "description": "Set by the outsider's first unanswered message, cleared by a member's answer or a move.",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "waiting_alerted_at",
+   "fieldtype": "Datetime",
+   "label": "Admin alerted about the wait at",
+   "search_index": 1,
+   "description": "Front desk only: set when the admin was alerted, cleared when a member answered or the thread was moved.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "root_event",
+   "fieldtype": "Data",
+   "label": "Thread on the chat server",
+   "search_index": 1,
+   "hidden": 1,
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ]
+}

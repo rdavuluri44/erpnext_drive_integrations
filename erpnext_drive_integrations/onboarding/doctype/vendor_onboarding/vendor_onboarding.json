@@ -42,6 +42,10 @@
   "persons",
   "documents_section",
   "documents",
+  "mobile_section",
+  "mobile_verified_number",
+  "mobile_verified_on",
+  "mobile_verified_how",
   "review_section",
   "checks",
   "staff_note",
@@ -311,6 +315,30 @@
    "fieldtype": "Long Text",
    "label": "Pre-filled values when sent",
    "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "mobile_section",
+   "fieldtype": "Section Break",
+   "label": "Verified mobile number (P184)"
+  },
+  {
+   "fieldname": "mobile_verified_number",
+   "fieldtype": "Data",
+   "label": "Verified mobile number",
+   "read_only": 1,
+   "description": "Set only by the number check: the vendor's own phone sent an SMS from this number."
+  },
+  {
+   "fieldname": "mobile_verified_on",
+   "fieldtype": "Datetime",
+   "label": "Verified on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "mobile_verified_how",
+   "fieldtype": "Data",
+   "label": "Verified how",
    "read_only": 1
   }
  ],

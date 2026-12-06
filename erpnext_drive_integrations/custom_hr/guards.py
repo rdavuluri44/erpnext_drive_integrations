@@ -28,16 +28,35 @@ class FieldSiteBase(Document):
         if self.radius_m:
             from erpnext_drive_integrations.custom_hr.domain import coordinates
             coordinates(self.latitude,self.longitude,1)
-        seen=set()
+        # P159 (owner, 1 December 2026, 9): nobody adds themselves to the member list; and a change of the project
+        # manager is told to the HR Head after the save (on_update).
+        from erpnext_drive_integrations.custom_hr.domain import SELF_ADDED, members_added_by_self, project_managers_changed
+        before=None if self.is_new() else self.get_doc_before_save()
+        if members_added_by_self(before.members if before else [],self.members,frappe.session.user):
+            frappe.local.response['code']='self_added'
+            frappe.throw(SELF_ADDED,frappe.PermissionError)
+        self.flags.pm_change=project_managers_changed(before.members if before else [],self.members)
+        seen=set();verifier_of={}
         for member in self.members:
-            pair=(member.user,member.team_role)
+            # P159: a supervisor or engineer has one row per department they mark for.
+            marks=member.team_role in ('Supervisor','Verifier')
+            pair=(member.user,member.team_role,member.get('department') if marks else None)
             if pair in seen:frappe.throw('A team member is listed twice.')
             seen.add(pair)
+            if marks and member.get('department') and not frappe.db.exists('Department',member.department):
+                frappe.throw(f'Choose an existing department for {member.user}.')
+            if member.enabled and member.team_role=='Supervisor':
+                if verifier_of.setdefault(member.user,member.verifier or None)!=(member.verifier or None):
+                    frappe.throw(f'Give {member.user} the same attendance engineer on every department row.')
             if member.enabled and member.team_role=='Staff':
                 # Self check-in staff need no role, only an active employee record of this site's company.
                 if not frappe.db.get_value('User',member.user,'enabled') or not frappe.db.exists('Employee',
                         {'user_id':member.user,'status':'Active','company':self.company}):
                     frappe.throw(f'{member.user} must be enabled and linked to an active employee of {self.company}.')
+            elif member.enabled and member.team_role=='HR Exec':
+                # P159: the project's HR Exec holds the role HR User (or HR Manager).
+                if not frappe.db.get_value('User',member.user,'enabled') or not ({'HR User','HR Manager'} & set(frappe.get_roles(member.user))):
+                    frappe.throw(f'{member.user} must be enabled and have the HR User role first.')
             elif member.enabled:
                 role = {
                     'Supervisor': 'Field Supervisor', 'Approver': 'Field Attendance Approver',
@@ -47,6 +66,12 @@ class FieldSiteBase(Document):
                     frappe.throw(f'{member.user} must be enabled and have the {role} role first.')
         if not any(m.enabled and m.team_role=='Approver' for m in self.members):
             frappe.throw('Add at least one attendance approver.')
+        # Owner, 1 December 2026: the project manager approves and never marks; checked whenever a site is saved
+        # (sites saved before keep their members until then; service.sites_with_project_managers_who_mark lists them).
+        from erpnext_drive_integrations.custom_hr.domain import PM_ALSO_MARKS, project_managers_who_mark
+        if project_managers_who_mark(self.members):
+            frappe.local.response['code']='pm_also_marks'
+            frappe.throw(PM_ALSO_MARKS)
         verifiers = {m.user for m in self.members if m.enabled and m.team_role == 'Verifier'}
         for member in self.members:
             if not member.enabled or not member.verifier:
@@ -65,11 +90,26 @@ class FieldSiteBase(Document):
             if frappe.db.get_value('Asset',row.asset,'company') != self.company:
                 frappe.throw('Every machine must belong to the site company.')
         if not self.is_new():
-            supervisors={m.user for m in self.members if m.enabled and m.team_role=='Supervisor'} if self.enabled else set()
+            # Review of P159 (M4): a supervisor's or engineer's department row that their team still needs stays.
+            from erpnext_drive_integrations.custom_hr.domain import departments_removed
+            before=self.get_doc_before_save()
+            for user,department in sorted(departments_removed(before.members if before else [],self.members)):
+                for assigned in frappe.get_all('Field Worker Assignment',filters={'site':self.name,'supervisor':user},pluck='employee'):
+                    worker=frappe.db.get_value('Employee',assigned,['status','department'],as_dict=True) or {}
+                    if worker.get('status')=='Active' and worker.get('department')==department:
+                        frappe.throw(f'{user} still has workers of {department} in their team. Ask for their team changes first.')
+            # The team leads: supervisors and, since P159, engineers.
+            supervisors={m.user for m in self.members if m.enabled and m.team_role in ('Supervisor','Verifier')} if self.enabled else set()
             for doctype,filters in [('Field Worker Assignment',{'site':self.name}),('Field Shift Allocation',{'site':self.name,'attendance_date':['>=',add_days(nowdate(),-1)]})]:
                 for assigned in frappe.get_all(doctype,filters=filters,fields=['supervisor','employee']):
                     if frappe.db.get_value('Employee',assigned.employee,'status')=='Active' and assigned.supervisor not in supervisors:
                         frappe.throw('Reassign every active worker before removing a supervisor or disabling the site.')
+
+    def on_update(self):
+        removed,added=self.flags.get('pm_change') or ([],[])
+        if removed or added:
+            from erpnext_drive_integrations.custom_hr import teams
+            teams.tell_project_manager_change(self,removed,added)
 
     def on_trash(self):
         if frappe.db.exists('Field Worker Assignment',{'site':self.name}) or frappe.db.exists('Field Attendance Entry',{'site':self.name}):
@@ -79,7 +119,8 @@ class FieldSiteBase(Document):
 def validate_user(doc, method=None):
     if doc.is_new():return
     frappe.db.sql('SELECT name FROM `tabUser` WHERE name=%s FOR UPDATE',(doc.name,))
-    has_supervisor=any(r.role=='Field Supervisor' for r in doc.roles)
+    # A team lead: a supervisor or, since P159, an engineer leading a team.
+    has_supervisor=any(r.role in ('Field Supervisor','Field Attendance Verifier') for r in doc.roles)
     if method=='on_trash' or not doc.enabled or not has_supervisor:
         for doctype,filters in [('Field Worker Assignment',{'supervisor':doc.name}),('Field Shift Allocation',{'supervisor':doc.name,'attendance_date':['>=',add_days(nowdate(),-1)]})]:
             for row in frappe.get_all(doctype,filters=filters,fields=['employee']):
@@ -102,6 +143,9 @@ def validate_user(doc, method=None):
 
 
 def validate_employee(doc,method=None):
+    # Review of P159 (H1, M1): the department of a worker in a team, and who sets a field worker to Left.
+    from erpnext_drive_integrations.custom_hr import teams
+    teams.check_employee_change(doc)
     if doc.status=='Active' and not doc.user_id:
         doc.custom_field_attendance_required=1
     existing=frappe.db.get_value('Field Worker Assignment',{'employee':doc.name},['site','supervisor'],as_dict=True) if not doc.is_new() else None
@@ -117,9 +161,11 @@ def validate_employee(doc,method=None):
 
 
 def after_employee_insert(doc,method=None):
+    # P159 (owner, 1 December 2026): the first team named on a new managed worker's record is asked for, and waits
+    # for the approver the approval screen names; it is never assigned directly.
     if doc.get('custom_field_attendance_required') and doc.status=='Active':
-        from erpnext_drive_integrations.custom_hr.service import enroll_employee
-        enroll_employee(doc.name,doc.custom_field_initial_site,doc.custom_field_initial_supervisor,bool(doc.get('custom_field_machine_required')),initial=True)
+        from erpnext_drive_integrations.custom_hr import teams
+        teams.request_initial(doc.name,doc.custom_field_initial_site,doc.custom_field_initial_supervisor,bool(doc.get('custom_field_machine_required')))
 
 
 HR_LEAVE_STATUSES={'On Leave','Half Day'}
@@ -128,7 +174,15 @@ HR_LEAVE_STATUSES={'On Leave','Half Day'}
 def validate_attendance(doc,method=None):
     # Leave approval (HRMS) creates On Leave / Half Day attendance itself; presence still needs field evidence.
     if doc.is_new() and not doc.get('custom_field_entry') and doc.status in HR_LEAVE_STATUSES and doc.get('leave_type'):return
-    if (doc.get('custom_field_entry') or (doc.is_new() and frappe.db.exists('Field Worker Assignment',{'employee':doc.employee}))) and not doc.flags.field_service:
+    managed=doc.is_new() and (frappe.db.exists('Field Worker Assignment',{'employee':doc.employee})
+                              or frappe.db.get_value('Employee',doc.employee,'custom_field_attendance_required'))
+    if (doc.get('custom_field_entry') or managed) and not doc.flags.field_service:
+        # P156 (owner, 1 December 2026): HR records the day itself when its investigation of a rejection found that
+        # the worker did work: a reviewer, for the employee and date of an open rejection exception.
+        from erpnext_drive_integrations.custom_hr import attendance_exception
+        if doc.is_new() and not doc.get('custom_field_entry') and attendance_exception.allows_hr_attendance(
+                doc.employee, doc.attendance_date, frappe.session.user):
+            return
         frappe.throw('Approved field attendance must be changed through the field attendance review process.',frappe.PermissionError)
 
 
@@ -156,12 +210,23 @@ def protect_file(doc,method=None):
 
 
 def on_employee_update(doc,method=None):
+    old=doc.get_doc_before_save()
+    if doc.status=='Left' and (not old or old.status!='Left'):
+        # Review of P159 (M1): the team ends and waiting requests close; a rehire is a new onboarding.
+        from erpnext_drive_integrations.custom_hr import teams
+        teams.on_employee_left(doc)
+        return
     name=frappe.db.get_value('Field Worker Assignment',{'employee':doc.name},'name')
     if not name and doc.status=='Active' and doc.get('custom_field_attendance_required'):
-        from erpnext_drive_integrations.custom_hr.service import enroll_employee
-        enroll_employee(doc.name,doc.custom_field_initial_site,doc.custom_field_initial_supervisor,bool(doc.get('custom_field_machine_required')),initial=True)
+        # P159: asked for once (a request waits already, or one was rejected for the same first team, asks nothing
+        # again), never assigned directly.
+        from erpnext_drive_integrations.custom_hr import teams
+        named=(doc.custom_field_initial_site,doc.custom_field_initial_supervisor)
+        before=(old.get('custom_field_initial_site'),old.get('custom_field_initial_supervisor')) if old else None
+        newly=not old or old.status!='Active' or not old.get('custom_field_attendance_required') or before!=named
+        if newly:
+            teams.request_initial(doc.name,named[0],named[1],bool(doc.get('custom_field_machine_required')))
         return
-    old=doc.get_doc_before_save()
     if not name or not old or doc.get('custom_field_machine_required')==old.get('custom_field_machine_required'):return
     from erpnext_drive_integrations.custom_hr.access import require_manager
     require_manager()

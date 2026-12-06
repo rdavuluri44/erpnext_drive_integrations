@@ -32,7 +32,7 @@ DMS_DESK = DMS[DMS.index('window.__cloudDmsDesk'):]
 class TheBar(unittest.TestCase):
     def test_order_from_left_to_right(self):
         order = [BAR.index('id="%s"' % name) for name in
-                 ('ph-home', 'ph-apps', 'ph-refresh-toggle', 'ph-user')]
+                 ('ph-home', 'ph-apps', 'ph-desk-tools', 'ph-refresh-toggle', 'ph-user')]
         self.assertEqual(order, sorted(order))
 
     def test_it_is_always_visible_and_the_applications_start_below_it(self):
@@ -57,7 +57,7 @@ class TheBar(unittest.TestCase):
         # Owner, 29 November 2026: the brand icon minimises every application and shows the Desk's home; there is
         # no full-screen button any more, no bell and no second home icon.
         self.assertIn('<a href="/place_holder" id="ph-home" title="Home" aria-label="Home">'
-                      '<img src="{{ entity_logo | e }}" alt=""></a><button id="ph-strip-prev"', BAR)
+                      '<img src="{{ entity_logo | e }}" alt=""></a><div id="ph-status" role="group"', BAR)
         self.assertIn("$('ph-home').addEventListener('click',e=>{if(!plain(e))return;e.preventDefault();show('');});", SCRIPT)
         for gone in ('ph-fullscreen', 'requestFullscreen', 'ph-bell', 'ph-notes', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7"/>'):
             self.assertNotIn(gone, PAGE, gone)
@@ -70,6 +70,9 @@ class TheBar(unittest.TestCase):
         self.assertIn('>{{ user_short[:1] | e }}</button>', BAR)
         rule = re.search(r'#ph-top #ph-user\{([^}]*)\}', PAGE).group(1)
         self.assertIn('width:32px;height:32px;border-radius:7px', rule)
+        # owner, 4 December 2026: in the same plain style as the other icons, the initial inside a thin ring
+        self.assertIn('background:transparent;color:inherit', rule)
+        self.assertIn('#ph-top #ph-user::before{content:"";position:absolute;inset:5px;border:1.6px solid currentColor;border-radius:50%}', PAGE)
 
     def test_its_menu_has_about_font_size_mode_and_sign_out_last(self):
         self.assertEqual(re.findall(r'<button class="ph-row" id="([a-z-]+)"', MENU), ['ph-about-open', 'ph-signout'])
@@ -132,7 +135,7 @@ class UniversalSearchAndNotifications(unittest.TestCase):
         for gone in ('ph-search', 'ph-results', 'runFind', "tell(f,'find'"):
             self.assertNotIn(gone, PAGE, gone)
         # a page still says when it is ready, and the chosen mode is sent to it then
-        self.assertIn("if(e.data?.source==='cloud-session'&&e.data.type==='ready'){const id=idOf(e.source);if(id)sendLook(frames.get(id));return;}", SCRIPT)
+        self.assertIn("if(e.data?.source==='cloud-session'&&e.data.type==='ready'){const id=idOf(e.source);if(id){sendLook(frames.get(id));if(e.data.signedIn!==false)uncover(id);}return;}", SCRIPT)
         self.assertIn("call('erpnext_drive_integrations.portal.desk.notifications')", SCRIPT)
 
     def test_answers_are_taken_only_from_our_own_frames(self):
@@ -143,8 +146,9 @@ class UniversalSearchAndNotifications(unittest.TestCase):
 
     def test_an_application_loaded_in_the_background_never_takes_the_person_away(self):
         # 28 November 2026, on the test site: searching loaded Mail hidden, Mail asked to sign in, and the Desk
-        # left for the sign-in page. Mail's sign-in is honoured only while Mail is the application shown.
-        self.assertIn("e.data.type==='authorize'){if([...frames.values()].find(f=>f.contentWindow===e.source)?.hidden)return;try{", SCRIPT)
+        # left for the sign-in page. Mail's sign-in is honoured only while Mail is the application shown; since P180
+        # a hidden page's request is held until the person opens Mail (dropping it left Mail on its sign-in button).
+        self.assertIn("e.data.type==='authorize'){if([...frames.values()].find(f=>f.contentWindow===e.source)?.hidden){mailAsked=e.data.url;return;}", SCRIPT)
 
     def test_a_result_opens_only_a_path_of_that_application(self):
         self.assertIn(r"/^\/(?!\/)[^\s\\]*$/.test(path)", SCRIPT)
@@ -395,12 +399,14 @@ class InsideTheDesk(unittest.TestCase):
         # a group holding the page that is open stays open; Dashboard and Documents are not touched
         self.assertIn("const current=!!list.querySelector('li:not(.uf-keep) a.active')", DMS_DESK)
 
-    def test_dms_last_line_names_paperless_without_a_link(self):
-        # owner, 29 November 2026: plain text at the foot of the pane; no link, no update check
+    def test_dms_pane_has_no_version_line(self):
+        # owner, 29 November 2026: no link, no update check; owner, 2 December 2026: no version line at all.
+        # The Desk's About still lists Paperless-ngx with its version.
         self.assertIn('#sidebarMenu li.uf-version{display:none!important}', DMS_DESK)
-        self.assertIn("#uf-dms-version{margin-top:auto;", DMS_DESK)
-        self.assertIn("foot=document.createElement('div');foot.id='uf-dms-version';sticky.append(foot);", DMS_DESK)
-        self.assertIn("if(foot.textContent!==label)foot.textContent=label;", DMS_DESK)
+        self.assertNotIn('uf-dms-version', DMS_DESK)
+        components = json.loads((ROOT / 'erpnext_drive_integrations/portal/components.json').read_text(encoding='utf-8'))
+        names = {c.get('name'): c.get('version') for c in (components if isinstance(components, list) else components.get('components', []))}
+        self.assertTrue(names.get('Paperless-ngx'))
 
     def test_dms_attributes_is_a_drop_down_like_manage_and_administration(self):
         # owner, 29 November 2026: an arrow instead of the round button, no icons, the same indent
@@ -515,6 +521,61 @@ class InsideTheDesk(unittest.TestCase):
         desk = (ROOT / 'erpnext_drive_integrations/www/place_holder.py').read_text(encoding='utf-8')
         self.assertEqual(desk.count("'calls': True"), 1, 'chat only')
         self.assertIn("apps.append({'id': 'chat', 'name': 'Chat', 'url': chat, 'calls': True,", desk)
+
+
+class ModuleHeaderRework(unittest.TestCase):
+    """P170 rework (owner, 2 December 2026, with screenshots): the Frappe app's five Desk controls move to this top
+    bar as icons with their names on hover, Reload first, only while a Frappe app is open and only on a desktop
+    (answer (a): phones keep them in the P153 bottom bar); the module dropdown is a flat anchored list of modules
+    with no app logo; the test site's refresh button gets its own recycle-style icon."""
+    HEADER = (ROOT / 'erpnext_drive_integrations/public/module-header-20261115.js').read_text(encoding='utf-8')
+
+    def test_the_tools_sit_left_of_refresh_and_the_person_on_every_site(self):
+        self.assertIn('<div id="ph-desk-tools" role="group" aria-label="Desk controls" hidden></div>'
+                      '{% if test_refresh_enabled %}<button id="ph-refresh-toggle"', BAR)
+
+    def test_the_tools_are_drawn_only_for_the_open_frappe_app(self):
+        self.assertIn("activeTool=manifest.get(id)?id:null;renderTools();", SCRIPT)
+        self.assertIn("const tools=activeTool?deskTools.get(activeTool):null;", SCRIPT)
+        self.assertIn("if(!tools||!tools.length){box.hidden=true;return;}", SCRIPT)
+        # only the application frames' own reports are taken, by the handler that already checks the sender
+        self.assertIn("e.data.type==='desk-tools'){const tid=idOf(e.source);", SCRIPT)
+
+    def test_each_icon_has_its_name_on_hover_and_asks_its_frame_to_run_it(self):
+        self.assertIn("b.title=String(t.label||t.name);b.setAttribute('aria-label',b.title);", SCRIPT)
+        # only the five known controls are drawn, with shapes built by DOM calls (no markup from a frame)
+        self.assertIn("if(!t||typeof t.name!=='string'||!TOOL_GLYPHS[t.name])continue;", SCRIPT)
+        self.assertIn("tell(f,'run-control',{name:t.name})", SCRIPT)
+        for name in (" reload:[", " search:[", " settings:[", " 'workspace-selector':[", " 'edit-sidebar':["):
+            self.assertIn(name, SCRIPT, name)
+
+    def test_phones_keep_the_bottom_bar(self):
+        self.assertIn("@media(max-width:767.98px){#ph-desk-tools{display:none!important}}", PAGE)
+        self.assertIn("@media (min-width:768px){body.uf-in-desk.uf-module-header .uf-fixed-actions{display:none!important}}",
+                      self.HEADER)
+        # the rows the bottom bar presses are still drawn in the sidebar
+        self.assertIn("row.className='uf-user-row'", self.HEADER)
+        self.assertIn("find.className='uf-search-row'", self.HEADER)
+
+    def test_the_frame_reports_its_controls_reload_first_and_runs_only_what_its_desk_asks(self):
+        h = self.HEADER
+        order = [h.index("['%s'," % n) for n in ('reload', 'search', 'settings', 'workspace-selector', 'edit-sidebar')]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("window.parent.postMessage({source:'cloud-session',type:'desk-tools',tools},location.origin)", h)
+        self.assertIn("if(e.source!==window.parent||e.origin!==location.origin||e.data?.source!=='cloud-desk'"
+                      "||e.data.type!=='run-control')return;", h)
+
+    def test_the_module_dropdown_is_a_flat_list(self):
+        h = self.HEADER
+        self.assertIn("menuEl.className='uf-module-menu'", h)
+        self.assertIn("for(const g of groups){const li=document.createElement('li');", h)
+        self.assertNotIn('items.push(', h)
+        self.assertIn("if(ev.key==='Escape')closeMenu();", h)
+
+    def test_the_refresh_button_has_its_own_icon(self):
+        self.assertIn('<path d="M3 12a9 9 0 0 1 9-9 9 9 0 0 1 6.7 3"/><path d="M21 3v5h-5"/>'
+                      '<path d="M21 12a9 9 0 0 1-9 9 9 9 0 0 1-6.7-3"/><path d="M3 21v-5h5"/>', BAR)
+        self.assertNotIn('<path d="M20 12a8 8 0 1 1-2.3-5.6"/>', BAR)
 
 
 if __name__ == '__main__':

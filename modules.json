@@ -90,13 +90,15 @@
         "erpnext_drive_integrations/public/plain-background.svg",
         "tests/test_hook_composition.py",
         "tests/test_hook_asset_paths.py",
-        "tests/test_js_call_methods.py"
+        "tests/test_js_call_methods.py",
+        "tests/test_frappe_mcp_off.py"
       ],
       "depends_on": [],
       "tests": [
         "tests/test_hook_composition.py",
         "tests/test_hook_asset_paths.py",
-        "tests/test_js_call_methods.py"
+        "tests/test_js_call_methods.py",
+        "tests/test_frappe_mcp_off.py"
       ],
       "upstream": [
         {
@@ -138,12 +140,23 @@
         "erpnext_drive_integrations/public/session.js",
         "erpnext_drive_integrations/public/push-client.js",
         "erpnext_drive_integrations/public/push-worker.js",
+        "erpnext_drive_integrations/public/two-level-menu-*.js",
         "erpnext_drive_integrations/public/module-header-*.js",
+        "erpnext_drive_integrations/public/narrow-layout-*.js",
+        "tests/test_narrow_layout.py",
+        "tests/test_loading_cover.py",
         "erpnext_drive_integrations/www/signed_out.*",
+        "erpnext_drive_integrations/www/signed_in.*",
+        "erpnext_drive_integrations/www/mail_signed_in.*",
         "erpnext_drive_integrations/www/place_holder.*",
         "erpnext_drive_integrations/www/__init__.py",
+        "erpnext_drive_integrations/public/slash-search-*.js",
+        "tests/test_slash_search.py",
+        "tests/test_two_level_menu.py",
         "tests/portal/**",
         "tests/test_desk_top_bar.py",
+        "tests/test_desk_pane_menus.py",
+        "tests/test_desk_status_icons.py",
         "tools/about_components.py",
         "tests/test_portal_site_look.py"
       ],
@@ -160,7 +173,12 @@
         "tests/test_desk_signout.py",
         "tests/test_portal_deep_link.py",
         "tests/portal/test_mobile.py",
+        "tests/portal/test_native_app.py",
         "tests/test_desk_top_bar.py",
+        "tests/test_narrow_layout.py",
+        "tests/test_loading_cover.py",
+        "tests/test_slash_search.py",
+        "tests/test_two_level_menu.py",
         "tests/test_portal_site_look.py"
       ],
       "upstream": [
@@ -179,7 +197,7 @@
     {
       "id": "custom-hr",
       "title": "Custom HR",
-      "summary": "Our HR additions to Frappe HR: field sites and members, supervisor-recorded team attendance with photo and location, PM approval, checkout, face attendance for field teams (P95), and the functions the mobile app uses.",
+      "summary": "Our HR additions to Frappe HR: field sites and members, supervisor-recorded team attendance with photo and location, PM approval, checkout, face attendance for field teams (P95), work from home asked and decided with Frappe HR's leave application (P174), and the functions the mobile app uses.",
       "readme": "erpnext_drive_integrations/custom_hr/README.md",
       "paths": [
         "erpnext_drive_integrations/custom_hr/**",
@@ -194,13 +212,42 @@
         "tests/test_custom_hr_face_privacy.py",
         "tests/test_mobile_contract.py",
         "tests/test_request_ids.py",
+        "tests/request_log_site.py",
+        "tests/test_face_enrol_once.py",
         "tests/test_own_check_in.py",
+        "tests/test_native_bootstrap.py",
         "tests/test_app_screens.py",
         "deployment/face-models.json",
         "tools/fetch_face_models.py",
         "tools/make_face_test_crowd.py",
         "docs/face-trial.md",
-        "tests/test_custom_hr_face_engine.py"
+        "tests/test_custom_hr_face_engine.py",
+        "tests/test_attestation.py",
+        "tests/test_custom_hr_face_offline.py",
+        "tests/test_custom_hr_face_sync_mock.py",
+        "tests/test_custom_hr_face_review.py",
+        "tests/test_custom_hr_face_addon.py",
+        "tests/test_custom_hr_face_rules.py",
+        "tests/test_custom_hr_exception.py",
+        "tests/test_custom_hr_roles_and_moves.py",
+        "tests/test_custom_hr_pm_everywhere.py",
+        "tests/test_custom_hr_teams.py",
+        "tests/test_custom_hr_app_settings.py",
+        "tests/test_custom_hr_app_settings_site.py",
+        "tests/test_custom_hr_face_recheck.py",
+        "tests/test_custom_hr_load_and_payslips.py",
+        "tests/test_custom_hr_no_location.py",
+        "tests/test_work_from_home.py",
+        "tools/load_test_field.py",
+        "tools/fetch_face_addon.py",
+        "tests/attestation/**",
+        "tests/test_presence_rules.py",
+        "tests/test_kill_switch.py",
+        "tests/test_admin_phone_tools.py",
+        "tests/test_phone_requests.py",
+        "tests/test_phone_request_panel.py",
+        "tests/test_presence_gates.py",
+        "tests/test_site_boundary.py", "tests/test_app_grants.py", "tests/test_check_in_photo_digest.py"
       ],
       "depends_on": [
         "erp-addon-shell"
@@ -215,9 +262,33 @@
         "tests/test_custom_hr_face_privacy.py",
         "tests/test_mobile_contract.py",
         "tests/test_request_ids.py",
+        "tests/test_face_enrol_once.py",
         "tests/test_own_check_in.py",
+        "tests/test_native_bootstrap.py",
         "tests/test_app_screens.py",
-        "tests/test_custom_hr_face_engine.py"
+        "tests/test_custom_hr_face_engine.py",
+        "tests/test_attestation.py",
+        "tests/test_custom_hr_face_offline.py",
+        "tests/test_custom_hr_face_sync_mock.py",
+        "tests/test_custom_hr_face_review.py",
+        "tests/test_custom_hr_face_addon.py",
+        "tests/test_custom_hr_face_rules.py",
+        "tests/test_custom_hr_exception.py",
+        "tests/test_custom_hr_roles_and_moves.py",
+        "tests/test_custom_hr_pm_everywhere.py",
+        "tests/test_custom_hr_teams.py",
+        "tests/test_custom_hr_app_settings.py",
+        "tests/test_custom_hr_app_settings_site.py",
+        "tests/test_custom_hr_face_recheck.py",
+        "tests/test_custom_hr_load_and_payslips.py",
+        "tests/test_custom_hr_no_location.py",
+        "tests/test_presence_rules.py",
+        "tests/test_kill_switch.py",
+        "tests/test_admin_phone_tools.py",
+        "tests/test_phone_requests.py",
+        "tests/test_presence_gates.py",
+        "tests/test_work_from_home.py",
+        "tests/test_site_boundary.py", "tests/test_app_grants.py"
       ],
       "upstream": [
         {
@@ -254,6 +325,11 @@
           "name": "ControlFace10K (synthetic faces, numbers only)",
           "license": "CC BY 4.0",
           "url": "https://huggingface.co/datasets/HuMInGameLab/ControlFace10K"
+        },
+        {
+          "name": "Android key attestation sample library (test chain only)",
+          "license": "Apache-2.0",
+          "url": "https://github.com/google/android-key-attestation"
         }
       ]
     },
@@ -288,16 +364,71 @@
       ]
     },
     {
+      "id": "file-links",
+      "title": "Our own link page",
+      "summary": "Links to files in Drive that end, allow a number of downloads, may ask for a one-time code, keep an unchangeable download record and prove what was sent (P182); and the two functions that resolve and stream a Drive file for the business system (P181). A file sent in chat is kept once, in Drive, with a link only the people in the room open; a project's Drive space in the phone app (P73, P74). A file goes out by mail as a link, a document mailed from the ERP carries links, and files attached to listed ERP record types live in Drive with a pointer on the record (P17, P20). Off unless switched on.",
+      "readme": "erpnext_drive_integrations/file_links/README.md",
+      "paths": [
+        "erpnext_drive_integrations/file_links/**",
+        "erpnext_drive_integrations/www/file_link.*",
+        "tests/test_file_links.py",
+        "tests/test_chat_files.py",
+        "tests/test_mail_erp_links.py"
+      ],
+      "depends_on": [
+        "erp-addon-shell",
+        "custom-hr",
+        "drive-store",
+        "phone-app-server",
+        "chat-rooms",
+        "drive"
+      ],
+      "tests": [
+        "tests/test_file_links.py",
+        "tests/test_chat_files.py",
+        "tests/test_mail_erp_links.py"
+      ],
+      "upstream": [
+        {
+          "name": "ownCloud Infinite Scale",
+          "license": "Apache-2.0",
+          "url": "https://github.com/owncloud/ocis"
+        },
+        {
+          "name": "Frappe Framework",
+          "license": "MIT",
+          "url": "https://github.com/frappe/frappe"
+        },
+        {
+          "name": "Synapse",
+          "license": "AGPL-3.0",
+          "url": "https://github.com/element-hq/synapse"
+        }
+      ]
+    },
+    {
       "id": "mobile-push",
       "title": "Mobile push",
       "summary": "Alerts to the mobile app while it is closed: the Mobile Device list, register / unregister calls, and data-only messages to Google FCM when something waits for a person or was returned to them.",
       "readme": "erpnext_drive_integrations/mobile_push/README.md",
       "paths": ["erpnext_drive_integrations/mobile_push/**", "tests/test_mobile_push.py", "tests/test_mobile_push_behaviour.py"],
-      "depends_on": ["erp-addon-shell"],
-      "tests": ["tests/test_mobile_push.py", "tests/test_mobile_push_behaviour.py"],
+      "depends_on": ["erp-addon-shell", "portal-sso"],
+      "tests": ["tests/test_mobile_push.py", "tests/test_mobile_push_behaviour.py", "tests/portal/test_mobile.py"],
       "upstream": [
         {"name": "Frappe Framework", "license": "MIT", "url": "https://github.com/frappe/frappe"},
         {"name": "Firebase Cloud Messaging HTTP v1 (Google service, no code included)", "license": "Google APIs Terms of Service", "url": "https://firebase.google.com/docs/cloud-messaging"}
+      ]
+    },
+    {
+      "id": "phone-app-server",
+      "title": "Phone app server parts",
+      "summary": "What the phone app needs from the server that is not attendance: crash reports with no personal data, kept only on our own server (P150), which of ERPNext's own Number Cards each role sees on Cockpit (read by the phone through ERPNext's own call, as the person), and the approved phone sign-up of ERP Mobile (P82: the project manager's identity check, the admin's approval, a single-use sign-in invitation for the app; P172: a re-key for a person who had a key, by the server's live face check against the registered face and the project manager's confirmation).",
+      "readme": "erpnext_drive_integrations/phone_app/README.md",
+      "paths": ["erpnext_drive_integrations/phone_app/**", "erpnext_drive_integrations/www/erp_mobile_invite.*", "erpnext_drive_integrations/www/verify_my_number.*", "tests/test_phone_app_crash.py", "tests/test_phone_app_cockpit.py", "tests/test_phone_signup.py", "tests/test_number_check.py", "tests/test_vendor_number_check.py"],
+      "depends_on": ["erp-addon-shell", "admin-alerts", "custom-hr", "notifications", "authentik-identity"],
+      "tests": ["tests/test_phone_app_crash.py", "tests/test_phone_app_cockpit.py", "tests/test_phone_signup.py", "tests/test_number_check.py", "tests/test_vendor_number_check.py"],
+      "upstream": [
+        {"name": "Frappe Framework", "license": "MIT", "url": "https://github.com/frappe/frappe"}
       ]
     },
     {
@@ -305,9 +436,9 @@
       "title": "Notification service",
       "summary": "One function through which the business system tells a person something: a decision alerts the phone and is reminded every 4 hours by day, information goes to the Notices room in chat, mail is the fallback; each event once, a record of what was sent, and the numbers of what waits for a person.",
       "readme": "erpnext_drive_integrations/notifications/README.md",
-      "paths": ["erpnext_drive_integrations/notifications/**", "tests/test_notifications.py", "tests/test_notification_service.py"],
+      "paths": ["erpnext_drive_integrations/notifications/**", "tests/test_notifications.py", "tests/test_notification_service.py", "tests/test_app_approvals.py", "tests/test_mail_alerts.py"],
       "depends_on": ["erp-addon-shell", "mobile-push", "chat-rooms", "custom-hr"],
-      "tests": ["tests/test_notifications.py", "tests/test_notification_service.py"],
+      "tests": ["tests/test_notifications.py", "tests/test_notification_service.py", "tests/test_app_approvals.py", "tests/test_mail_alerts.py"],
       "upstream": [
         {"name": "Frappe Framework", "license": "MIT", "url": "https://github.com/frappe/frappe"}
       ]
@@ -386,14 +517,16 @@
         "deployment/drive-clients.example.json",
         "deployment/native-clients-lock.json",
         "tools/prepare_native_drive_clients.py",
-        "tests/test_mail_picker.py"
+        "tests/test_mail_picker.py",
+        "tests/test_downloads_to_drive.py"
       ],
       "depends_on": [
         "authentik-identity"
       ],
       "tests": [
         "tests/test_rebuild_templates.py",
-        "tests/test_mail_picker.py"
+        "tests/test_mail_picker.py",
+        "tests/test_downloads_to_drive.py"
       ],
       "upstream": [
         {
@@ -422,7 +555,10 @@
         "tests/test_webmail_overlay_base.py",
         "tests/test_mail_retention.py",
         "tests/test_mail_clients_only.py",
-        "tests/test_webmail_signin_after_signout.py"
+        "tests/test_webmail_signin_after_signout.py",
+        "tests/test_mail_waits_for_signin.py",
+        "tests/test_webmail_back_to_desk.py",
+        "tests/test_desk_app_access.py"
       ],
       "depends_on": [
         "authentik-identity",
@@ -433,7 +569,10 @@
         "tests/test_webmail_overlay_base.py",
         "tests/test_mail_retention.py",
         "tests/test_mail_clients_only.py",
-        "tests/test_webmail_signin_after_signout.py"
+        "tests/test_webmail_signin_after_signout.py",
+        "tests/test_mail_waits_for_signin.py",
+        "tests/test_webmail_back_to_desk.py",
+        "tests/test_desk_app_access.py"
       ],
       "upstream": [
         {
@@ -455,13 +594,15 @@
       "readme": "integrations/dms/README.md",
       "paths": [
         "integrations/dms/**",
-        "deployment/stacks/dms.compose.json"
+        "deployment/stacks/dms.compose.json",
+        "tests/test_gotenberg_isolation.py"
       ],
       "depends_on": [
         "authentik-identity"
       ],
       "tests": [
-        "tests/test_rebuild_templates.py"
+        "tests/test_rebuild_templates.py",
+        "tests/test_gotenberg_isolation.py"
       ],
       "upstream": [
         {
@@ -522,6 +663,20 @@
           "license": "AGPL-3.0",
           "url": "https://github.com/element-hq/lk-jwt-service"
         }
+      ]
+    },
+    {
+      "id": "outside-chat",
+      "title": "Outside communication through the company bot",
+      "summary": "Short communication with outsiders through one company Telegram bot (P178): a secret-checked address for the bot's updates, first contact by the outsider's own shared number, landing by the business system's records with a front desk, one outside chat room per department with members only from the admin's list, and a log of every message that nobody can edit or delete. Second part: consent by buttons kept against a record (a record of consent, not a signature), moving a thread between departments from the chat room, messages from the business system with mail as the fallback and a list of sensitive words, the front desk's waiting alert in working minutes, members' edits and deletions inside a window, and a monthly review reminder. Off unless switched on.",
+      "readme": "erpnext_drive_integrations/outside_chat/README.md",
+      "paths": ["erpnext_drive_integrations/outside_chat/**", "tests/test_outside_chat.py", "tests/test_outside_chat_second.py"],
+      "depends_on": ["erp-addon-shell", "chat-rooms", "phone-app-server", "admin-alerts", "custom-hr"],
+      "tests": ["tests/test_outside_chat.py", "tests/test_outside_chat_second.py"],
+      "upstream": [
+        {"name": "Frappe Framework", "license": "MIT", "url": "https://github.com/frappe/frappe"},
+        {"name": "ERPNext", "license": "GPL-3.0", "url": "https://github.com/frappe/erpnext"},
+        {"name": "Synapse", "license": "AGPL-3.0", "url": "https://github.com/element-hq/synapse"}
       ]
     },
     {
@@ -657,6 +812,7 @@
         "deployment/scope-mappings.example.json",
         "tools/authentik_blueprint.py",
         "tests/test_invitation_configuration.py",
+        "tests/test_signin_clients.py",
         "tests/test_first_admin.py",
         "tests/test_passkey_providers.py",
         "tests/test_invitation_page.py",
@@ -668,6 +824,7 @@
       "depends_on": [],
       "tests": [
         "tests/test_invitation_configuration.py",
+        "tests/test_signin_clients.py",
         "tests/test_first_admin.py",
         "tests/test_passkey_providers.py",
         "tests/test_invitation_page.py",
@@ -723,6 +880,7 @@
         "tools/runtime_mounts.py",
         "tools/render_runtime.py",
         "tools/prepare_ingress.py",
+        "tools/signin_pkce.py",
         "tools/prepare_auth_bridge.py",
         "tools/coolify_proxy_hosts.py",
         "tools/prepare_test_relay.py",
@@ -946,14 +1104,20 @@
         "tools/editor_safety.py",
         "tools/refresh_editor_original.py",
         "tests/test_refresh_editor_original.py",
-        "tests/test_editor_safety.py"
+        "tests/test_editor_safety.py",
+        "tools/onlyoffice_filter_check.py",
+        "tests/test_onlyoffice_sdk_correction.py",
+        "tests/test_onlyoffice_filter_check.py",
+        "tests/fixtures/onlyoffice/**"
       ],
       "tests": [
         "tests/test_onlyoffice_editor.py",
         "tests/test_onlyoffice_private_views.py",
         "tests/test_onlyoffice_sheetview_filter.py",
         "tests/test_editor_safety.py",
-        "tests/test_refresh_editor_original.py"
+        "tests/test_refresh_editor_original.py",
+        "tests/test_onlyoffice_filter_check.py",
+        "tests/test_onlyoffice_sdk_correction.py"
       ],
       "depends_on": [
         "deployment"

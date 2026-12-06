@@ -282,6 +282,91 @@ div {
            In spreadsheets each person works in their own sheet view
            ("Private - <name>") on every sheet, reused when the file is opened
            again, so filters and sorting do not change what others see. */
+        /* LOGO-ABOUT-BEGIN */
+        var cloudLogoAbout = function (doc) {
+            var open = function (e) {
+                if (!(e.target.closest && e.target.closest('#header-logo'))) return;
+                e.preventDefault();
+                e.stopPropagation();
+                if (e.type !== 'click' && e.type !== 'keydown') return;
+                var panel = doc.getElementById('about-menu-panel'), button = doc.getElementById('left-btn-about');
+                if (panel) panel.style.display = '';
+                if (button) button.click();
+            };
+            ['click', 'mousedown', 'mouseup'].forEach(function (type) { doc.addEventListener(type, open, true); });
+            doc.addEventListener('keydown', function (e) { if (e.key === 'Enter') open(e); }, true);
+            var name = function () {
+                var logo = doc.getElementById('header-logo');
+                if (!logo) return false;
+                logo.title = 'About ONLYOFFICE (modified version) and licence';
+                logo.setAttribute('role', 'button');
+                logo.setAttribute('tabindex', '0');
+                logo.setAttribute('aria-label', logo.title);
+                return true;
+            };
+            var tries = 0, wait = setInterval(function () { if (name() || ++tries > 60) clearInterval(wait); }, 500);
+        };
+        /* LOGO-ABOUT-END */
+
+        /* EARLY-HEADER-BEGIN */
+        /* Owner (4 December 2026): while a file loads, the editor must not show its own header first (the vendor's
+           name, a search button, the person's initial). These rules go in as soon as the editor's page exists; the
+           full layout follows when the file is ready. */
+        var CLOUD_EARLY_CSS = '#box-right-btn-group .btn-current-user,#slot-btn-search,#slot-btn-edit-mode{display:none!important}' +
+            '.box-tabs{padding-left:4px!important}#slot-btn-close{margin-left:36px!important}' +
+            '.box-tabs>.extra.left{flex:0 0 34px!important;width:34px!important;min-width:34px!important;overflow:hidden;display:flex!important;align-items:center;align-self:stretch}' +
+            '#header-logo{flex:none;position:relative!important;top:6px!important;width:18px!important;min-width:0!important;height:20px!important;overflow:hidden;padding:0!important;margin:0 0 0 9px!important}' +
+            '#header-logo>i{display:block!important;margin:0!important}';
+        (function () {
+            var tries = 0, early = setInterval(function () {
+                try {
+                    var frame = document.querySelector('iframe[name="frameEditor"]');
+                    var doc = frame && frame.contentWindow.document;
+                    if (doc && doc.head && /web-apps/.test(doc.location.pathname) && !doc.getElementById('cloud-early-header')) {
+                        var style = doc.createElement('style');
+                        style.id = 'cloud-early-header';
+                        style.textContent = CLOUD_EARLY_CSS;
+                        doc.head.appendChild(style);
+                        clearInterval(early);
+                    }
+                } catch (e) {}
+                if (++tries > 2000) clearInterval(early);
+            }, 30);
+        }());
+        /* EARLY-HEADER-END */
+
+        /* NAME-BOTTOM-BEGIN */
+        /* Owner (4 December 2026): the editor's own file name element moves to the bottom bar. It is moved, not
+           copied, so the editor still updates it and renames through it. An editor without a bottom bar keeps the
+           name in its header. */
+        var cloudNameToBottom = function (doc, w) {
+            var width = -1;
+            var place = function () {
+                var name = doc.getElementById('box-doc-name'), bar = doc.getElementById('statusbar');
+                if (!name || !bar) return;
+                var host = doc.getElementById('status-filtered-box'), before = host && host.firstChild;
+                if (!host) {
+                    /* text and slides: before the group that holds the zoom buttons */
+                    var group = doc.getElementById('btn-zoom-topage') || doc.getElementById('btn-zoom-down');
+                    while (group && group.parentElement && !group.parentElement.classList.contains('statusbar')) group = group.parentElement;
+                    if (!group || !group.parentElement) return;
+                    host = group.parentElement; before = group;
+                }
+                var moved = name.parentElement !== host;
+                if (moved) host.insertBefore(name, before);
+                doc.body.classList.add('cloud-name-bottom');
+                var input = doc.getElementById('rib-doc-name');
+                if (input && input.value && input.title !== input.value) input.title = input.value;
+                var now = Math.round(name.getBoundingClientRect().width);
+                /* the spreadsheet places its sheet tabs from the widths to their right: let it measure again */
+                /* never while the person is typing a new name: measuring again may redraw the field */
+                if ((moved || now !== width) && doc.activeElement !== input) { width = now; try { w.dispatchEvent(new w.Event('resize')); } catch (e) {} }
+            };
+            place();
+            w.setInterval(place, 700);
+        };
+        /* NAME-BOTTOM-END */
+
         var cloudEditorReady = function () {
             var tries = 0, styled = false, timer = setInterval(function () {
                 var frame = document.querySelector('iframe[name="frameEditor"]');
@@ -290,6 +375,7 @@ div {
                 if (++tries > 120) clearInterval(timer);
                 if (!doc || !doc.body) return;
                 if (!styled) {
+                    cloudLogoAbout(doc);
                     var css = doc.createElement('style');
                     css.id = 'cloud-integrations-layout';
                     /* Owner: one strip on the right. The left strip's buttons
@@ -302,22 +388,38 @@ div {
                     css.textContent = '#box-right-btn-group .btn-current-user,#slot-btn-search,#slot-btn-edit-mode{display:none!important}' +
                         /* Owner: the right strip stays, in the header grey. */
                         '#view-right-menu>.tool-menu-btns{background-color:#D9D9D9!important}' +
-                        /* Owner: the logo stays (licence: notices and attribution are
-                           retained) but no longer links to the vendor's website. */
-                        '#header-logo{pointer-events:none!important;cursor:default!important}' +
-                        /* Owner: Drive's ✕ and ⋮ sit at the top left (easier to reach on
-                           phones); the tabs start after them. */
+                        /* Owner (3 December 2026): the tabs start at the left edge; the editor's own ✕
+                           beside the file name closes the file, and Drive's ⋮ sits between the name and
+                           that ✕, in the room kept here. */
                         /* The tabs row is a <section> in spreadsheets and presentations and a <div> in text
                            documents, PDFs and diagrams: the class alone names it in every editor (P117). */
-                        '.box-tabs{padding-left:84px!important}' +
-                        /* Owner: ONLYOFFICE's logo takes the far right (✕'s old place).
-                           The tabs get the space first: file name and logo shrink (the
-                           logo down to its icon) before the tabs scroll; wider scroll
-                           arrows are easier to hit. */
-                        '.box-tabs>.extra.left{order:3;flex:0 100 auto!important;min-width:34px;overflow:hidden}' +
-                        '#header-logo{padding-right:6px!important}' +
+                        '.box-tabs{padding-left:4px!important}' +
+                        '#slot-btn-close{margin-left:36px!important}' +
+                        /* Owner (3 December 2026): ONLYOFFICE's logo, its icon only, sits at the far left above
+                           the Save button and opens About, where the original developer, the modification
+                           and the licence are stated. It never links to the vendor's website. The file name
+                           shrinks before the tabs scroll; wider scroll arrows are easier to hit. */
+                        '.box-tabs>.extra.left{flex:0 0 34px!important;width:34px!important;min-width:34px!important;overflow:hidden;display:flex!important;align-items:center;align-self:stretch}' +
+                        /* the editor's picture is icon and wordmark in one: 18 px of it is the icon */
+                        '#header-logo{flex:none;position:relative!important;top:6px!important;cursor:pointer!important;width:18px!important;min-width:0!important;height:20px!important;overflow:hidden;padding:0!important;margin:0 0 0 9px!important}' +
+                        '#header-logo>i{display:block!important;margin:0!important}' +
                         '.box-tabs>section.tabs{flex:1 1 auto!important;min-width:0}' +
-                        '.box-tabs>.extra.right{flex:0 100 auto!important;min-width:40px;overflow:hidden}' +
+                        /* Owner (4 December 2026, phones): the ⋮ and the ✕ both stay on screen, so the right
+                           corner keeps room for both. */
+                        '.box-tabs>.extra.right{flex:0 100 auto!important;min-width:76px;overflow:hidden}' +
+                        /* Owner (4 December 2026): the file name sits in the bottom bar, left of "Filter mode"
+                           (left of the language and zoom controls where there is no filter box). */
+                        'body.cloud-name-bottom .box-tabs>.extra.right{flex:0 0 auto!important}' +
+                        'body.cloud-name-bottom #status-filtered-box{display:flex!important;align-items:center}' +
+                        '#statusbar #box-doc-name{display:flex!important;align-items:center;flex:0 0 auto!important;width:auto!important;' +
+                        'min-width:0!important;max-width:280px;height:100%;overflow:hidden;margin:0 6px;padding:0}' +
+                        '#statusbar #rib-doc-name{max-width:280px;min-width:0!important;height:22px;background:transparent!important;' +
+                        'color:var(--text-normal,#383838)!important;font-size:11px;text-align:right;text-overflow:ellipsis;' +
+                        'border-color:transparent!important;box-shadow:none!important}' +
+                        '#statusbar #rib-doc-name:focus{border-color:var(--border-control-focus,#848484)!important;text-align:left}' +
+                        /* phones: the language's long name makes room for the file name (the language button beside it stays) */
+                        '@media (max-width:768px){#statusbar #box-doc-name,#statusbar #rib-doc-name{max-width:120px}' +
+                        '#statusbar #btn-cnt-lang{display:none!important}}' +
                         '#box-doc-name{flex:0 1 auto!important;min-width:0!important}#rib-doc-name{min-width:0!important}' +
                         'section.tabs>a.scroll{min-width:28px!important;width:28px!important}' +
                         /* Owner: the side strip opens from a hamburger at the bottom right
@@ -330,8 +432,8 @@ div {
                         '#status-zoom-box{padding-right:40px!important}' +
                         /* Owner: About as a small card beside the side strip, not a
                            full-window page; its ✕ sits in the card's corner. */
-                        '#about-menu-panel{position:fixed!important;left:auto!important;top:auto!important;right:48px!important;bottom:40px!important;' +
-                        'width:min(340px,calc(100vw - 64px))!important;height:auto!important;max-height:60vh!important;overflow:auto!important;' +
+                        '#about-menu-panel{position:fixed!important;left:8px!important;top:34px!important;right:auto!important;bottom:auto!important;filter:grayscale(1);' +
+                        'width:min(340px,calc(100vw - 64px))!important;height:auto!important;max-height:calc(100vh - 80px)!important;overflow:auto!important;' +
                         'background:#fff!important;border:1px solid rgba(0,0,0,.15);border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,.18);' +
                         'padding:12px 12px 8px!important;z-index:1003!important;font-size:11px!important}' +
                         '#about-menu-panel *{font-size:11px!important;line-height:1.45!important}' +
@@ -355,6 +457,7 @@ div {
                         'z-index:1000!important;display:block!important;visibility:visible!important;box-shadow:-2px 0 6px rgba(0,0,0,.15)}' +
                         '#cloud-modified-notice{margin:12px auto 0;max-width:420px;font-size:11px;line-height:1.5;text-align:center;color:var(--text-secondary,#666)}';
                     doc.head.appendChild(css); styled = true;
+                    cloudNameToBottom(doc, w);
                     /* P111: our fixed light greys are replaced by the editor's own dark colours in dark mode. */
                     var darkCss = doc.createElement('style');
                     darkCss.id = 'cloud-integrations-dark';
@@ -379,8 +482,8 @@ div {
                         var note = doc.createElement('p');
                         note.id = 'cloud-modified-notice';
                         note.textContent = 'Modified version: this installation changes the ONLYOFFICE Docs ' +
-                            'user interface (space-saving layout, side strips, private sheet views; first ' +
-                            'modified 18 November 2026). Based on the original ONLYOFFICE software developed ' +
+                            'user interface (space-saving layout, side strips, private sheet views) and corrects ' +
+                            'two faults in its spreadsheet code (first modified 18 November 2026, last modified 4 December 2026). Based on the original ONLYOFFICE software developed ' +
                             'by Ascensio System SIA, licensed under the GNU AGPL v3 with additional terms.';
                         info.parentNode.insertBefore(note, info.nextSibling);
                     }).observe(doc.body, { childList: true, subtree: true });
@@ -673,7 +776,34 @@ div {
             }, 500);
         };
 
+        /* cloud-integrations: tells Drive where its ⋮ belongs (just before the editor's ✕). Only
+           positions are sent. */
+        var cloudReportHeader = function () {
+            var last = '';
+            setInterval(function () {
+                try {
+                    var frame = document.querySelector('iframe[name="frameEditor"]');
+                    var slot = frame.contentWindow.document.getElementById('slot-btn-close');
+                    var box = slot && slot.getBoundingClientRect();
+                    if (!box || !box.width) return;
+                    var outer = frame.getBoundingClientRect();
+                    var left = Math.round(outer.left + box.left - 32), top = Math.round(outer.top + box.top + box.height / 2 - 14);
+                    var corner = slot.closest('.extra');
+                    var color = corner ? frame.contentWindow.getComputedStyle(corner).color : '';
+                    var now = left + ',' + top + ',' + color;
+                    /* repeated now and then: Drive may start listening after the first report */
+                    if (now === last && Math.random() > 0.2) return;
+                    last = now;
+                    window.parent.postMessage({ source: 'cloud-editor-ui', type: 'header', left: left, top: top, color: color }, '*');
+                } catch (e) {}
+            }, 200);
+        };
+        cloudReportHeader();
+
         var onRequestClose = function () {
+            /* Drive's web page does not act on the WOPI close message, so the editor's ✕ did nothing:
+               ask Drive to run its own close. */
+            try { window.parent.postMessage({ source: 'cloud-editor-ui', type: 'close' }, '*'); } catch (e) {}
             if (fileInfo.ClosePostMessage)
                 _postMessage('UI_Close', {});
             else if (fileInfo.CloseUrl)

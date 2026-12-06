@@ -1,0 +1,642 @@
+"""The phone app's operational settings (P141; owner, 1 December 2026): one list from the server, set on an admin page,
+checked on save.
+
+The app reads every operational number and choice from `bootstrap`'s `settings` (one flat object) and keeps a
+default of its own only for a key the server leaves out. The keys and ranges are the developer's table on #212 (A3),
+minus the keys that only existed for two apps (`field_app_roles`): the app is one app (owner, 1 December 2026). The
+face numbers of **Field Face Settings** come in the same object under their own names (`match_line`, ...), so the
+phone has one list, not two; they are still set on their own page.
+
+Where the settings live:
+* **Phone App Settings** (Single doctype, Desk `/app/phone-app-settings`), written by the admin (System Manager).
+  Every value is checked here when it is saved, whatever screen or route saves it. The security settings
+  (`owner_only`: the lock numbers, the photo size, the key's unused days and the release checksum) can be changed only
+  by the owner: a user listed in the server's private site config `custom_hr_owners` (`access.is_owner`), as on Field
+  Face Settings. Frappe's version history records who changed what and when.
+* **Phone App Settings Version**: every save of either settings page that changes a value writes the whole list as
+  it now applies, with a number (`settings_version`) and the time; only the server writes one. `bootstrap` and the
+  phone's state answer that number. A capture is judged by the settings in force at the time it was taken
+  (`in_force`), never by an older number a phone sends (G7 on #225; so a phone cannot choose a laxer rule); for the
+  two rules the server applies itself, the stricter of then and now.
+* **A write that went around the page** (a script, a direct database write) cannot change a security setting: a
+  stored owner-only value that differs from the newest version is not used (the version's value is), and a save of
+  the page compares the security settings with that version too, so a non-owner's save cannot make the written
+  value official. A stored value that is out of range falls back to its default, key by key. An hourly check
+  (`check_settings`) tells the admin about both, once, and closes the alert when all is well again; reading the
+  settings never raises an alert (a read may be rolled back, and it happens at every capture).
+
+Two of the numbers are also the server's own rules, so phone and server never disagree:
+`auto_check_out_hours` (the automatic check-out, fixed at check-in) and `location_max_age_minutes` (how old a GPS fix
+may be at capture time). `trace_visible_to` is applied by the server too (team_tasks: who sees a task's trail).
+Others are the app's own display choices, which no server of ours can enforce (`chat_one_to_one`,
+`mail_save_attachments`); `key_unused_days` is applied by the app until the server's device keys (P82) are built.
+
+Who downloads the face files is **not** a setting: since G1 (owner, 1 December 2026) a project manager never gets them,
+and a setting could hand them back (`face_phone.needs_face_part` decides).
+
+This module's rules need no Frappe; the functions after "on a site" read and write a site.
+"""
+import json
+import math
+import re
+
+DOCTYPE = 'Phone App Settings'
+VERSION_DOCTYPE = 'Phone App Settings Version'
+MODULE_RULES = 'module_rules'  # the child table: which modules a role sees
+
+MODULES = ('cockpit', 'tasks', 'inbox', 'chat', 'mail', 'hr', 'drive')
+TASK_COUNTS = ('overdue', 'today', 'to_confirm')
+DATE_FORMATS = ('d MMM yyyy', 'dd-MM-yyyy', 'dd/MM/yyyy', 'yyyy-MM-dd')  # 26 Nov 2026, 26-11-2026, ...
+VERSION_TEXT = re.compile(r'[0-9A-Za-z][0-9A-Za-z.+-]{0,39}')
+SHA256 = re.compile(r'[0-9a-f]{64}')
+DOMAIN = re.compile(r'(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}')
+ROOM = re.compile(r'[#!][^\s:]{1,120}(:[A-Za-z0-9.-]{1,200})?')
+LIST_MAX = 30
+
+
+class SettingError(ValueError):
+    def __init__(self, message, code='setting_invalid'):
+        super().__init__(message)
+        self.code = code
+
+
+class Setting:
+    """kind: number (low..high), yes_no, choice (one of choices), choices (an ordered subset), roles, domains, rooms,
+    text (matching `pattern`). `phone`: sent in bootstrap's settings (False: the server's own)."""
+    __slots__ = ('key', 'default', 'kind', 'low', 'high', 'choices', 'pattern', 'owner_only', 'label', 'why', 'phone')
+
+    def __init__(self, key, default, kind, label, why, low=None, high=None, choices=None, pattern=None,
+                 owner_only=False, phone=True):
+        self.key, self.default, self.kind, self.label, self.why = key, default, kind, label, why
+        self.low, self.high, self.choices, self.pattern = low, high, choices, pattern
+        self.owner_only, self.phone = owner_only, phone
+
+    def range_text(self):
+        if self.kind == 'number':
+            return f'{self.low} to {self.high}'
+        if self.kind == 'yes_no':
+            return 'yes or no'
+        if self.kind in ('choice', 'choices'):
+            return ', '.join(self.choices)
+        if self.kind == 'text':
+            return '64 hexadecimal characters' if self.pattern is SHA256 else 'up to 40 letters, digits, . + -'
+        return {'roles': 'roles that exist', 'domains': 'domain names', 'rooms': 'room addresses'}[self.kind]
+
+    def fallback(self):
+        return list(self.default) if isinstance(self.default, list) else self.default
+
+
+APP_ONLY = 'a display choice the app applies; no server of ours enforces it'
+SETTINGS = (
+    Setting('modules', list(MODULES[:6]), 'choices', 'Modules shown in the app',
+            'for everyone; a role in the table below may get its own list', choices=MODULES),
+    Setting('lock_away_minutes', 3, 'number', 'Minutes away before the app locks', 'the app asks for the screen lock '
+            'again', 1, 30, owner_only=True),
+    Setting('lock_misses', 5, 'number', 'Wrong unlocks before the app signs out', 'on the phone', 3, 10,
+            owner_only=True),
+    Setting('offline_lock_hours', 12, 'number', 'Hours offline before the app locks', 'until the phone reaches the '
+            'server again', 1, 24, owner_only=True),
+    Setting('remind_hours', 2, 'number', 'Hours between reminders of waiting items', 'in the app', 1, 24),
+    Setting('language', 'en', 'choice', 'Language', 'more later', choices=('en',)),
+    Setting('attendance_unapproved_shown_as', 'waiting', 'choice', 'An unapproved attendance is shown as',
+            'to the person', choices=('waiting', 'present')),
+    Setting('own_request_fingerprint', 'no', 'yes_no', 'Fingerprint before sending one\'s own requests', ''),
+    Setting('leave_apply', 'yes', 'yes_no', 'Leave applications in the app', ''),
+    Setting('payslips', 'yes', 'yes_no', 'Payslips in the app', ''),
+    Setting('tasks_small_step_fingerprint', 'no', 'yes_no', 'Fingerprint for a small task step', ''),
+    Setting('tasks_count', list(TASK_COUNTS), 'choices', 'What the Tasks number counts', '', choices=TASK_COUNTS),
+    Setting('chat_one_to_one', 'no', 'yes_no', 'One-to-one chats', APP_ONLY),
+    Setting('chat_announcement_posters', ['HR User'], 'roles', 'Roles that post announcements',
+            'a role that does not exist on the site is left out'),
+    Setting('chat_pin_announcements', 'yes', 'yes_no', 'Pin announcements', ''),
+    Setting('chat_pinned_rooms', [], 'rooms', 'Pinned rooms', 'room addresses, one per line'),
+    Setting('chat_own_site_first', 'yes', 'yes_no', 'The person\'s own site\'s room first', ''),
+    Setting('chat_archive_hours', 72, 'number', 'Hours before a quiet room is archived in the app', '', 1, 720),
+    Setting('chat_keep_days', 7, 'number', 'Days of chat kept on the phone', '', 1, 30),
+    Setting('chat_make_task', 'managers', 'choice', 'Who may make a task from a message', '',
+            choices=('nobody', 'managers')),
+    Setting('mail_save_attachments', 'no', 'yes_no', 'Attachments may be saved to the phone', APP_ONLY),
+    Setting('mail_company_domains', [], 'domains', 'The company\'s mail domains', 'one per line; left out when empty, '
+            'so the app uses its own default'),
+    Setting('auto_check_out_hours', 12, 'number', 'Hours after a check-in before the automatic check-out',
+            'the server checks out at this time; fixed for each entry at its check-in', 1, 24),
+    Setting('location_max_age_minutes', 5, 'number', 'Minutes a location may be old at a capture',
+            'the server refuses an older one', 1, 30),
+    Setting('photo_max_side_px', 1280, 'number', 'Longest side of a photo, in pixels', 'sent from the phone', 640, 1920,
+            owner_only=True),
+    Setting('key_unused_days', 7, 'number', 'Days a phone key may stay unused', 'then the phone signs in again; the '
+            'app applies it, and the server too when its device keys (P82) are built', 1, 90, owner_only=True),
+    Setting('trace_visible_to', 'admin', 'choice', 'Who sees an item\'s trail in the app', 'the server answers a '
+            'task\'s trail only to these people', choices=('admin', 'all')),
+    Setting('date_format', 'd MMM yyyy', 'choice', 'How the app writes dates', '"26 Nov 2026" by default',
+            choices=DATE_FORMATS),
+    Setting('time_format', '24h', 'choice', 'How the app writes times', '24h: 18:04; 12h: 6:04 pm',
+            choices=('24h', '12h')),
+    Setting('latest_app_version', '', 'text', 'The current app release', 'shown on the download page, and to the app '
+            '(bootstrap\'s latest_app_version) only while its file is there and matches; empty: no release offered yet',
+            pattern=VERSION_TEXT, phone=False),
+    Setting('latest_app_sha256', '', 'text', 'SHA-256 of the current release file', 'the download page serves the '
+            'file only when it matches; empty: no release offered', pattern=SHA256, owner_only=True, phone=False),
+    Setting('app_download_per_hour', 300, 'number', 'Downloads of the release an hour from one address',
+            'a whole site behind one connection downloads at once on its first day', 30, 3000, phone=False),
+    # Device and presence security (P172; owner, 2 December 2026; docs/guides/device-and-presence.md).
+    Setting('check_in_grace_minutes', 60, 'number', 'Minutes after the shift start before work needs a check-in',
+            'after it, a person without a check-in today cannot submit, verify, approve or pay', 15, 240),
+    Setting('presence_day_start_hour', 9, 'number', 'Hour the day starts for a person without a shift',
+            'the grace window counts from it when no shift is assigned', 0, 23, phone=False),
+    Setting('check_in_cue_seconds', 30, 'number', 'Seconds a check-in step stays valid',
+            'the server gives the step (blink or turn); the person does it in about a second', 10, 120,
+            owner_only=True),
+    Setting('check_in_offline_allowed', 'yes', 'yes_no', 'Check-in without signal',
+            "signed by the phone's key, with the app's own step; always reviewed by an approver", owner_only=True),
+    Setting('same_network_rule', 'no', 'yes_no', "A second device works only on the phone's network",
+            'a phone hotspot counts; outside it the second device is signed out'),
+    Setting('same_network_check_minutes', 15, 'number', "Minutes between the phone's network checks",
+            'for the network rule', 15, 30),
+    Setting('second_device_idle_minutes', 30, 'number', 'Minutes without use before a second device is signed out',
+            'laptops, desktops, thin clients and tablets', 15, 60, owner_only=True, phone=False),
+    Setting('second_device_max_hours', 4, 'number', 'Hours before a second device is signed out in any case',
+            'the hard cap, from its sign-in', 1, 4, owner_only=True, phone=False),
+    Setting('phone_request_keep_hours', 24, 'number', 'Hours an approval started on a computer waits on the phone',
+            'after it the request is closed; the item still waits in the Inbox', 1, 72, phone=False),
+    Setting('apple_pay_limit', 25000, 'number', 'Largest payment an Apple sign-in may approve (rupees)',
+            'above it, or when the amount is not one number, the key phone is needed', 0, 1000000, phone=False),
+    Setting('apple_signin_approvals', 'yes', 'yes_no', 'Apple sign-in approvals (until the iPhone app)',
+            'members of the Apple exception group verify, approve and pay from their Apple sign-in; turn it off the '
+            'day the iPhone app ships', owner_only=True, phone=False),
+)
+BY_KEY = {s.key: s for s in SETTINGS}
+DEFAULTS = {s.key: s.default for s in SETTINGS}
+OWNER_ONLY = tuple(s.key for s in SETTINGS if s.owner_only)
+LIST_KINDS = ('choices', 'roles', 'domains', 'rooms')
+
+
+def _lines(raw):
+    if raw is None:
+        return []
+    if isinstance(raw, (list, tuple)):
+        parts = [str(p) for p in raw]
+    else:
+        parts = str(raw).replace(',', '\n').splitlines()
+    return list(dict.fromkeys(p.strip() for p in parts if p and p.strip()))
+
+
+def empty(raw):
+    return raw is None or (isinstance(raw, str) and not raw.strip()) or (isinstance(raw, (list, tuple)) and not raw)
+
+
+def check(setting, raw, existing_roles=None):
+    """The stored value as the setting's type, checked; None when empty (the default applies)."""
+    label = setting.label
+    if setting.kind == 'number':
+        if empty(raw):
+            return None
+        if isinstance(raw, bool):
+            raise SettingError(f'{label}: a whole number is needed.', 'setting_not_a_number')
+        try:
+            number = float(raw)
+        except (TypeError, ValueError):
+            raise SettingError(f'{label}: a whole number is needed.', 'setting_not_a_number')
+        if not math.isfinite(number) or number != int(number):
+            raise SettingError(f'{label}: a whole number is needed.', 'setting_not_a_number')
+        if not setting.low <= number <= setting.high:
+            raise SettingError(f'{label} must lie between {setting.low} and {setting.high}.', 'setting_out_of_range')
+        return int(number)
+    if setting.kind == 'yes_no':
+        if empty(raw):
+            return None
+        if raw in (1, '1', True, 'yes', 'Yes'):
+            return 'yes'
+        if raw in (0, '0', False, 'no', 'No'):
+            return 'no'
+        raise SettingError(f'{label}: yes or no.', 'setting_out_of_range')
+    if setting.kind == 'choice':
+        if empty(raw):
+            return None
+        value = str(raw).strip()
+        if value not in setting.choices:
+            raise SettingError(f'{label}: choose one of {", ".join(setting.choices)}.', 'setting_out_of_range')
+        return value
+    if setting.kind == 'text':
+        if empty(raw):
+            return None
+        value = str(raw).strip()
+        if setting.pattern is SHA256:
+            value = value.lower()
+        if not setting.pattern.fullmatch(value):
+            raise SettingError(f'{label}: not a valid value.', 'setting_out_of_range')
+        return value
+    values = _lines(raw)
+    if not values:
+        return None
+    if len(values) > LIST_MAX:
+        raise SettingError(f'{label}: at most {LIST_MAX} lines.', 'setting_out_of_range')
+    for value in values:
+        if setting.kind == 'choices' and value not in setting.choices:
+            raise SettingError(f'{label}: {value} is not one of {", ".join(setting.choices)}.', 'setting_out_of_range')
+        if setting.kind == 'domains' and not DOMAIN.fullmatch(value.lower()):
+            raise SettingError(f'{label}: {value} is not a domain name.', 'setting_out_of_range')
+        if setting.kind == 'rooms' and not ROOM.fullmatch(value):
+            raise SettingError(f'{label}: {value} is not a room address (#room:server).', 'setting_out_of_range')
+        # Only a role someone chose is checked: the defaults may name a role a site has not made yet (it is then
+        # left out of the phone's answer, `phone_values`).
+        if (setting.kind == 'roles' and existing_roles is not None and value not in existing_roles
+                and value not in (setting.default or ())):
+            raise SettingError(f'{label}: there is no role called {value}.', 'role_unknown')
+    return [v.lower() for v in values] if setting.kind == 'domains' else values
+
+
+def effective(setting, raw):
+    """The value a stored entry stands for: its checked value, or the default when empty."""
+    value = check(setting, raw)
+    return setting.fallback() if value is None else value
+
+
+def module_rule(role, modules, existing_roles=None):
+    """One row of the modules table: a role and its modules (at least one)."""
+    if not role or (existing_roles is not None and role not in existing_roles):
+        raise SettingError(f'Modules by role: there is no role called {role or "(empty)"}.', 'role_unknown')
+    chosen = check(BY_KEY['modules'], modules)
+    if not chosen:
+        raise SettingError(f'Modules by role: choose at least one module for {role}.', 'setting_out_of_range')
+    return role, chosen
+
+
+def between(values):
+    """The rules between settings."""
+    if bool(values['latest_app_version']) != bool(values['latest_app_sha256']):
+        raise SettingError('The current release needs both its version and its SHA-256, or neither.',
+                           'release_incomplete')
+
+
+def resolve(stored=None, existing_roles=None):
+    """Every setting as it applies, strictly (for a save): the stored value (checked) or the default; then the rules
+    between settings."""
+    stored = stored or {}
+    values = {}
+    for setting in SETTINGS:
+        value = check(setting, stored.get(setting.key), existing_roles)
+        values[setting.key] = setting.fallback() if value is None else value
+    between(values)
+    return values
+
+
+def resolve_leniently(stored=None):
+    """Every setting as it applies when reading (never failing): a stored value that is out of range falls back to
+    its default, key by key, and is named in the second answer; an incomplete release offers none."""
+    stored = stored or {}
+    values, bad = {}, []
+    for setting in SETTINGS:
+        try:
+            value = check(setting, stored.get(setting.key))
+        except SettingError:
+            value = None
+            bad.append(setting.key)
+        values[setting.key] = setting.fallback() if value is None else value
+    try:
+        between(values)
+    except SettingError:
+        values['latest_app_version'], values['latest_app_sha256'] = '', ''
+        bad.append('latest_app_version')
+    return values, bad
+
+
+def held_back(values, newest):
+    """Owner-only values that differ from the newest settings version (a write that went around the page): those
+    keys, with the version's values put back in `values`."""
+    if not newest:
+        return []
+    changed = []
+    for key in OWNER_ONLY:
+        if key in newest and values.get(key) != newest[key]:
+            values[key] = newest[key]
+            changed.append(key)
+    return changed
+
+
+HELD_MESSAGE = '{label}: a security setting was changed outside this page; only the owner can confirm or restore it.'
+
+
+def validate(stored, previous=None, owner=False, existing_roles=None, held=()):
+    """For the doctype's validate(): every value in range, and the security settings changed only by the owner.
+    `previous`: what applies now (the newest version's security values; an empty entry stands for the default).
+    `held`: the security keys the database holds differently from that version (written around the page), refused
+    with a message that says so. Returns the resolved values."""
+    previous = previous or {}
+    if not owner:
+        for key in OWNER_ONLY:
+            setting = BY_KEY[key]
+            if effective(setting, stored.get(key)) != effective(setting, previous.get(key)):
+                if key in held:
+                    raise SettingError(HELD_MESSAGE.format(label=setting.label), 'owner_only_held')
+                raise SettingError(f'{setting.label} is a security setting: only the owner can change it.',
+                                   'owner_only')
+    return resolve(stored, existing_roles)
+
+
+def modules_for(user_roles, default_modules, rules):
+    """The modules a person sees: the union of the lists of the roles they hold that have a row, in the app's order;
+    the company-wide list when none of their roles has one."""
+    held = set(user_roles or ())
+    chosen = set()
+    matched = False
+    for role, modules in rules or ():
+        if role in held:
+            matched = True
+            chosen.update(modules)
+    if not matched:
+        return list(default_modules)
+    return [m for m in MODULES if m in chosen]
+
+
+def phone_values(values, face_values, user_roles=(), rules=(), roles_that_exist=None):
+    """bootstrap's `settings`: the phone's keys, then the face numbers under their own names. A key without a value
+    (an empty list of domains, no release) is left out, so the app uses its own default."""
+    out = {}
+    for setting in SETTINGS:
+        if not setting.phone:
+            continue
+        value = values.get(setting.key)
+        if setting.key == 'modules':
+            value = modules_for(user_roles, value, rules)
+        if setting.kind == 'roles' and roles_that_exist is not None:
+            value = [r for r in value if r in roles_that_exist]
+        if setting.kind == 'domains' and not value:
+            continue
+        if setting.kind == 'text' and not value:
+            continue
+        out[setting.key] = value
+    for key, value in (face_values or {}).items():
+        out.setdefault(key, value)
+    return out
+
+
+def snapshot_text(values, face_values):
+    """What one settings version records: the whole list, sorted, as it applied."""
+    return json.dumps({'app': values, 'face': face_values}, sort_keys=True, separators=(',', ':'))
+
+
+def merged(text, current):
+    """A version's settings over the current ones: a key the version does not hold (added later) has its current
+    value."""
+    data = json.loads(text) if text else {}
+    app = dict(current['app'])
+    app.update({k: v for k, v in (data.get('app') or {}).items() if k in BY_KEY})
+    face = dict(current['face'])
+    face.update(data.get('face') or {})
+    return {'app': app, 'face': face}
+
+
+def in_force_values(versions, at, current):
+    """The settings in force at `at`: the newest version saved no later than `at`; before the first version (the
+    one written at install or the first migrate), the current ones. `versions` are (changed_at, text) pairs, oldest
+    first. (The site reads only the one row it needs: `in_force`.)"""
+    chosen = None
+    for changed_at, text in versions or ():
+        if at is not None and changed_at is not None and changed_at <= at:
+            chosen = text
+    return current if chosen is None else merged(chosen, current)
+
+
+def stricter(then, now):
+    """Of two limits, the stricter (the smaller number of minutes or hours)."""
+    return min(int(then), int(now))
+
+
+# ---------- on a site ----------
+
+def alert(key, title, detail, state='open', severity='warning'):
+    """An entry in the admin alert inbox (no values, no names), one per key; `state` 'resolved' closes it. Logged when
+    the inbox is not there (an open one only)."""
+    import frappe
+    try:
+        from erpnext_drive_integrations.admin_alerts import api as alerts
+        if alerts.enabled():
+            alerts.upsert('custom_hr', alerts.validate({'key': key, 'severity': severity, 'title': title,
+                                                         'detail': detail, 'state': state}))
+            return
+    except Exception:  # noqa: BLE001 - an alert never breaks a settings check
+        pass
+    if state == 'open':
+        frappe.log_error(title=title, message=detail)
+
+
+def _existing_roles():
+    import frappe
+    return set(frappe.get_all('Role', pluck='name'))
+
+
+def _stored():
+    import frappe
+    try:
+        stored = frappe.db.get_singles_dict(DOCTYPE, cast=False) or {}
+    except Exception:  # before the migrate that creates the doctype: the defaults
+        return {}, []
+    try:
+        rows = frappe.get_all('Phone App Module Rule', filters={'parent': DOCTYPE, 'parenttype': DOCTYPE},
+                              fields=['role', 'modules'], order_by='idx asc')
+    except Exception:
+        rows = []
+    return stored, [(r.role, _lines(r.modules)) for r in rows if r.role and _lines(r.modules)]
+
+
+def newest_record():
+    """The newest settings version's values, {'app': ..., 'face': ...}, or None before the first one; read once per
+    request."""
+    import frappe
+    local = getattr(frappe, 'local', None)
+    memo = getattr(local, 'custom_hr_newest_settings', None) if local is not None else None
+    if memo is not None:
+        return memo or None
+    try:
+        rows = frappe.get_all(VERSION_DOCTYPE, fields=['settings'], order_by='version desc', limit=1)
+        found = json.loads(rows[0].settings) if rows and rows[0].settings else None
+    except Exception:
+        found = None
+    if local is not None:
+        try:
+            local.custom_hr_newest_settings = found or {}
+        except AttributeError:
+            pass
+    return found
+
+
+def forget_newest():
+    import frappe
+    local = getattr(frappe, 'local', None)
+    if local is not None and hasattr(local, 'custom_hr_newest_settings'):
+        try:
+            del local.custom_hr_newest_settings
+        except AttributeError:
+            pass
+
+
+def values(trust_stored=False, report=None):
+    """The settings of this site. A stored value that is somehow out of range (written around the form) falls back
+    to its default, key by key; a security setting that differs from the newest version is held at the version's
+    value (unless `trust_stored`: right after the page's own checked save). Nothing is alerted here (`check_settings`
+    does, hourly); `report`, a dict, receives the keys under `bad` and `held`."""
+    stored, _ = _stored()
+    found, bad = resolve_leniently(stored)
+    held = [] if trust_stored else held_back(found, (newest_record() or {}).get('app'))
+    if report is not None:
+        report.update(bad=bad, held=held)
+    return found
+
+
+HELD_SEEN = 'custom_hr_settings_held'  # the held keys the owner was last told about
+
+
+def tell_owners(title, detail):
+    """A notice to every owner named on the server (`custom_hr_owners`): in their ERP notifications and by mail, so
+    an admin who changed a security setting around the page cannot be the only one who hears of it."""
+    import frappe
+    from erpnext_drive_integrations.custom_hr.access import OWNERS_KEY
+    owners = frappe.conf.get(OWNERS_KEY) or []
+    users = sorted({e.get('user') for e in owners if isinstance(e, dict) and e.get('user')}) \
+        if isinstance(owners, (list, tuple)) else []
+    for user in users:
+        if not frappe.db.get_value('User', user, 'enabled'):
+            continue
+        try:
+            frappe.get_doc({'doctype': 'Notification Log', 'subject': title, 'email_content': detail,
+                            'for_user': user, 'type': 'Alert'}).insert(ignore_permissions=True)
+            frappe.sendmail(recipients=[user], subject=title, message=detail, delayed=True)
+        except Exception:  # noqa: BLE001 - the admin alert stands even when a notice fails
+            frappe.log_error(title='The owner could not be told about a security setting')
+
+
+def check_settings():
+    """Hourly: tell the admin, once, about a setting written around its page (a security value held at the newest
+    version, or a value out of range), and close the alert when all is well again. The face numbers too. A held
+    security value is critical, and the owners are told as well (once per change of what is held). Also: server
+    scripts switched on (they can write a page around its checks)."""
+    import frappe
+    from erpnext_drive_integrations.custom_hr import face_settings
+    forget_newest()
+    app, face = {}, {}
+    values(report=app)
+    face_settings.values(report=face)
+    held = app['held'] + face['held']
+    scripts = bool(frappe.conf.get('server_script_enabled'))
+    checks = (
+        ('phone-app-settings-held', 'A security setting was changed outside its page', held,
+         'Not used, because it differs from the newest settings version: {}. Check who changed it; only the owner '
+         'can confirm or restore it, on the page.', 'critical'),
+        ('phone-app-settings-invalid', 'A phone app setting is out of range', app['bad'],
+         'Stored outside its range, so its default applies: {}. Save Phone App Settings again to correct it.',
+         'warning'),
+        ('server-scripts-on', 'Server scripts are switched on', ['server_script_enabled'] if scripts else [],
+         'Server scripts can change records around their pages, including the settings ({}). Switch them off unless '
+         'the owner decided otherwise.', 'warning'),
+    )
+    for key, title, keys, text, severity in checks:
+        alert(key, title, text.format(', '.join(keys)) if keys else 'Back to normal.', 'open' if keys else 'resolved',
+              severity)
+    seen = frappe.db.get_default(HELD_SEEN) or ''
+    now = ','.join(sorted(held))
+    if now != seen:
+        if held:
+            tell_owners('A security setting was changed outside its page',
+                        'These security settings differ from the newest settings version and are not used: ' + now
+                        + '. Only you can confirm or restore them, on their settings page.')
+        frappe.db.set_default(HELD_SEEN, now)
+    return {'held': held, 'bad': app['bad'], 'server_scripts': scripts}
+
+
+def version_values(part):
+    """The newest version's security values of one page (`app` or `face`), for that page's save: a security value
+    written around the page cannot become official through someone else's save."""
+    record = (newest_record() or {}).get(part) or {}
+    from erpnext_drive_integrations.custom_hr import face_settings
+    keys = OWNER_ONLY if part == 'app' else face_settings.OWNER_ONLY
+    return {k: record[k] for k in keys if k in record}
+
+
+def value(key):
+    if key not in BY_KEY:
+        raise KeyError(key)
+    return values()[key]
+
+
+def current(trust_stored=False):
+    from erpnext_drive_integrations.custom_hr import face_settings
+    return {'app': values(trust_stored), 'face': face_settings.values(trust_stored)}
+
+
+def settings_version():
+    """The number of the settings now in force: 0 until the first change is saved."""
+    import frappe
+    try:
+        found = frappe.get_all(VERSION_DOCTYPE, fields=['version'], order_by='version desc', limit=1)
+    except Exception:
+        return 0
+    return int(found[0].version) if found else 0
+
+
+def record_version(source):
+    """After either settings page is saved (its checks passed): write the whole list as it now applies, when it
+    differs from the newest version. Two saves at once: the newest row is locked, and a number taken meanwhile is
+    retried. Answers the version in force."""
+    import frappe
+    from frappe.utils import now_datetime
+    forget_newest()
+    now = current(trust_stored=True)
+    text = snapshot_text(now['app'], now['face'])
+    for attempt in range(3):
+        newest = frappe.db.sql(f'SELECT version, settings FROM `tab{VERSION_DOCTYPE}` ORDER BY version DESC LIMIT 1 '
+                               'FOR UPDATE', as_dict=True)
+        if newest and newest[0].settings == text:
+            return int(newest[0].version)
+        number = (int(newest[0].version) if newest else 0) + 1
+        doc = frappe.get_doc({'doctype': VERSION_DOCTYPE, 'version': number, 'settings': text, 'source': source,
+                              'changed_at': now_datetime(), 'changed_by': frappe.session.user})
+        doc.flags.server_record = True
+        try:
+            doc.insert(ignore_permissions=True)
+        except frappe.DuplicateEntryError:
+            if attempt == 2:
+                raise
+            continue
+        forget_newest()
+        return number
+
+
+def in_force(at):
+    """The settings in force at a moment on the server's clock (a capture's time): {'app': ..., 'face': ...}."""
+    import frappe
+    now = current()
+    try:
+        rows = frappe.get_all(VERSION_DOCTYPE, filters={'changed_at': ['<=', at]}, fields=['settings'],
+                              order_by='version desc', limit=1)
+    except Exception:
+        return now
+    return merged(rows[0].settings, now) if rows else now
+
+
+def location_max_age(at=None):
+    """How old a location may be at a capture taken at `at`, as a timedelta: the stricter of the setting in force then
+    and the one in force now, so neither an older nor a newer setting can let a capture through that the other
+    refuses."""
+    from datetime import timedelta
+    now = current()['app']['location_max_age_minutes']
+    then = in_force(at)['app']['location_max_age_minutes'] if at is not None else now
+    return timedelta(minutes=stricter(then, now))
+
+
+def auto_check_out_hours(at=None):
+    """The hours from a check-in taken at `at` to its automatic check-out: the stricter of the setting in force then
+    and now."""
+    now = current()['app']['auto_check_out_hours']
+    then = in_force(at)['app']['auto_check_out_hours'] if at is not None else now
+    return stricter(then, now)
+
+
+def for_phone(user):
+    """bootstrap's `settings` and `settings_version` for this person."""
+    import frappe
+    _, rules = _stored()
+    from erpnext_drive_integrations.custom_hr import face_settings
+    return {'settings': phone_values(values(), face_settings.values(), frappe.get_roles(user), rules,
+                                     _existing_roles()),
+            'settings_version': settings_version()}

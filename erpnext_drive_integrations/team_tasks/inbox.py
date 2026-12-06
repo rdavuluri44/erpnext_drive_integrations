@@ -233,9 +233,15 @@ def items():
 
 
 @frappe.whitelist(methods=['POST'])
-def read(keys):
+def read(keys, request_id=None):
     """Mark notices as read, by the keys the Inbox gave them. Only the person's own notices change; alerts clear
-    when they are resolved, not here. Returns how many were marked."""
+    when they are resolved, not here. Returns how many were marked. Optional `request_id` (P157): a resend answers
+    the first answer."""
+    from erpnext_drive_integrations.custom_hr import request_log
+    return request_log.once('inbox.read', request_id, lambda: _read(keys), content=dict(keys=keys))
+
+
+def _read(keys):
     me = _me()
     if isinstance(keys, str):
         try:

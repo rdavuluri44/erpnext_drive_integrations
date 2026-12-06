@@ -1,0 +1,201 @@
+{
+ "doctype": "DocType",
+ "name": "Outside Chat Consent",
+ "module": "Outside Chat",
+ "engine": "InnoDB",
+ "creation": "2026-12-05 23:30:00.000000",
+ "modified": "2026-12-05 23:30:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "autoname": "hash",
+ "track_changes": 1,
+ "sort_field": "asked_at",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "outsider",
+ "show_title_field_in_link": 1,
+ "description": "A consent or approval asked of an outsider through the company bot (P178): the exact wording sent, the answer pressed, its time and the verified Telegram account, kept against one record of the business system. It is a record of consent, not a signature. Written only by the service; what was asked cannot be changed, the answer is written once, and nothing is deleted.",
+ "field_order": [
+  "state",
+  "outsider",
+  "room",
+  "thread",
+  "reference_doctype",
+  "reference_name",
+  "column_asked",
+  "asked_at",
+  "asked_by",
+  "expires_at",
+  "closed_at",
+  "asked_section",
+  "wording",
+  "options",
+  "request_message",
+  "answer_section",
+  "answer",
+  "answered_at",
+  "answered_account",
+  "answered_number",
+  "answer_message"
+ ],
+ "fields": [
+  {
+   "fieldname": "state",
+   "fieldtype": "Select",
+   "label": "State",
+   "options": "Asked\nAnswered\nExpired\nNot delivered",
+   "default": "Asked",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "outsider",
+   "fieldtype": "Link",
+   "label": "Outsider",
+   "options": "Outside Chat Contact",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "room",
+   "fieldtype": "Link",
+   "label": "Department (outside room)",
+   "options": "Outside Chat Room",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "thread",
+   "fieldtype": "Link",
+   "label": "Thread",
+   "options": "Outside Chat Thread",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reference_doctype",
+   "fieldtype": "Link",
+   "label": "Record type",
+   "options": "DocType",
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "reference_name",
+   "fieldtype": "Dynamic Link",
+   "label": "Record",
+   "options": "reference_doctype",
+   "in_list_view": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_asked",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "asked_at",
+   "fieldtype": "Datetime",
+   "label": "Asked at",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "asked_by",
+   "fieldtype": "Link",
+   "label": "Asked by (whose action)",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "expires_at",
+   "fieldtype": "Datetime",
+   "label": "Can be answered until",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closed_at",
+   "fieldtype": "Datetime",
+   "label": "Answered or ended at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "asked_section",
+   "fieldtype": "Section Break",
+   "label": "What was asked"
+  },
+  {
+   "fieldname": "wording",
+   "fieldtype": "Long Text",
+   "label": "Exact wording sent",
+   "description": "The text the outsider received, as sent. It says that the answer is a record of consent, not a signature.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "options",
+   "fieldtype": "Small Text",
+   "label": "Answers offered",
+   "description": "The labels of the buttons, as a list.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "request_message",
+   "fieldtype": "Link",
+   "label": "Message in the log",
+   "options": "Outside Chat Message",
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "answer_section",
+   "fieldtype": "Section Break",
+   "label": "The answer"
+  },
+  {
+   "fieldname": "answer",
+   "fieldtype": "Data",
+   "label": "Answer",
+   "in_list_view": 1,
+   "description": "The label of the button pressed. One answer only; a second press changes nothing.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "answered_at",
+   "fieldtype": "Datetime",
+   "label": "Answered at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "answered_account",
+   "fieldtype": "Data",
+   "label": "Telegram account that answered",
+   "read_only": 1
+  },
+  {
+   "fieldname": "answered_number",
+   "fieldtype": "Data",
+   "label": "Its verified number",
+   "read_only": 1
+  },
+  {
+   "fieldname": "answer_message",
+   "fieldtype": "Link",
+   "label": "The press in the log",
+   "options": "Outside Chat Message",
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ]
+}

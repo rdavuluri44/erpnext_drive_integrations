@@ -81,10 +81,26 @@ def patch_workbook_navigation(frontend):
     sidebar.write_text(links)
 
 
+def patch_upgrade_tour(frontend):
+    """The upgrade tour opens only when asked for (owner, 4 December 2026): its sidebar card still resumes it."""
+    file = frontend / "upgrade/upgrade.ts"
+    source = file.read_text()
+    marker = "// cloud-integrations: the upgrade tour waits to be asked for"
+    if marker in source:
+        return
+    file.write_text(_replace_once(
+        source,
+        "function opensByItself() {\n\treturn (\n\t\tBoolean(session.user.upgrade_unseen) &&\n"
+        "\t\t!new URLSearchParams(window.location.search).has(FROM_WIZARD)\n\t)\n}",
+        "function opensByItself() {\n\t" + marker + "\n\treturn false\n}",
+    ))
+
+
 def patch(root):
     frontend = Path(root) / "frontend/src2"
     patch_session(frontend)
     patch_workbook_navigation(frontend)
+    patch_upgrade_tour(frontend)
 
 
 if __name__ == "__main__":

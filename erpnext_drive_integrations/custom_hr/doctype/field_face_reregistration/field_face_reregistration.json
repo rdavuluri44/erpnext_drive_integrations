@@ -1,0 +1,147 @@
+{
+  "doctype": "DocType",
+  "name": "Field Face Reregistration",
+  "module": "Custom HR",
+  "engine": "InnoDB",
+  "autoname": "hash",
+  "track_changes": 1,
+  "description": "A request to register a worker’s face again (P135): asked for by hand by the supervisor or engineer after three failed attempts, approved by the project manager. Written only by the face service.",
+  "field_order": [
+    "employee",
+    "employee_name",
+    "site",
+    "state",
+    "requested_by",
+    "requested_at",
+    "other_team",
+    "reason",
+    "attempts",
+    "registered_by",
+    "registered_at",
+    "decided_by",
+    "decided_at",
+    "decision_remarks"
+  ],
+  "fields": [
+    {
+      "fieldname": "employee",
+      "label": "Employee",
+      "fieldtype": "Link",
+      "read_only": 1,
+      "options": "Employee",
+      "reqd": 1,
+      "in_list_view": 1,
+      "search_index": 1
+    },
+    {
+      "fieldname": "employee_name",
+      "label": "Employee name",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "site",
+      "label": "Site",
+      "fieldtype": "Link",
+      "read_only": 1,
+      "options": "Field Site"
+    },
+    {
+      "fieldname": "state",
+      "label": "State",
+      "fieldtype": "Select",
+      "read_only": 1,
+      "options": "Open\nRegistered\nApproved\nRejected\nClosed",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "requested_by",
+      "label": "Asked for by",
+      "fieldtype": "Link",
+      "read_only": 1,
+      "options": "User",
+      "reqd": 1
+    },
+    {
+      "fieldname": "requested_at",
+      "label": "Asked for at",
+      "fieldtype": "Datetime",
+      "read_only": 1,
+      "reqd": 1
+    },
+    {
+      "fieldname": "other_team",
+      "label": "Asked by another team of the department",
+      "fieldtype": "Check",
+      "default": "0",
+      "read_only": 1,
+      "description": "Asked by a supervisor or engineer who marks for the worker's department at the site but is not the worker's own team: flagged for the project manager (owner, 2 December 2026)."
+    },
+    {
+      "fieldname": "reason",
+      "label": "Reason",
+      "fieldtype": "Small Text",
+      "read_only": 1,
+      "reqd": 1
+    },
+    {
+      "fieldname": "attempts",
+      "label": "Failed attempts when asked",
+      "fieldtype": "Int",
+      "read_only": 1
+    },
+    {
+      "fieldname": "registered_by",
+      "label": "Registered again by",
+      "fieldtype": "Link",
+      "read_only": 1,
+      "options": "User"
+    },
+    {
+      "fieldname": "registered_at",
+      "label": "Registered again at",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "decided_by",
+      "label": "Decided by",
+      "fieldtype": "Link",
+      "read_only": 1,
+      "options": "User"
+    },
+    {
+      "fieldname": "decided_at",
+      "label": "Decided at",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "decision_remarks",
+      "label": "Remarks",
+      "fieldtype": "Small Text",
+      "read_only": 1
+    }
+  ],
+  "permissions": [
+    {
+      "role": "HR Manager",
+      "read": 1,
+      "report": 1
+    },
+    {
+      "role": "System Manager",
+      "read": 1,
+      "report": 1
+    },
+    {
+      "role": "Field Attendance Approver",
+      "read": 1,
+      "report": 1
+    }
+  ],
+  "sort_field": "modified",
+  "sort_order": "DESC"
+}

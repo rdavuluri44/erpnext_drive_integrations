@@ -74,6 +74,35 @@ def brand_invitations(folder, brand='Cloud', prefix='cloud-'):
             os.replace(path, path.with_name(prefix + path.name[len('cloud-'):]))
 
 
+# P164: Gotenberg converts documents that people upload, and a signed document can make its LibreOffice send
+# requests (GHSA-3v3v-7mvv-p8cw, no fix in 8.x). So Gotenberg is reachable only on its own stack's internal network
+# and on one internal network shared with Paperless, its only caller. Nothing else may join that network, and a
+# profile may not add networks to Gotenberg.
+DOCUMENTS_MEMBERS={('dms','paperless'),('processing','gotenberg')}
+ISOLATED_SERVICES={('processing','gotenberg')}
+
+
+def documents_network(profile):
+    """Name of the internal network shared by Paperless and Gotenberg: the profile's, or the workspace's + -documents."""
+    name=profile.get('documents_network') or profile['network']+'-documents'
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*',name) or name==profile['network']:
+        raise ValueError('documents_network must be a plain network name other than the workspace network')
+    return name
+
+
+def isolation_problems(compose,project):
+    """P164: services that join the documents network without belonging there, or an isolated service on more."""
+    problems=[]
+    for name,service in compose.get('services',{}).items():
+        networks=set(service.get('networks') or {})
+        if 'documents' in networks and (project,name) not in DOCUMENTS_MEMBERS:
+            problems.append(project+'/'+name+' may not join the documents network')
+        if (project,name) in ISOLATED_SERVICES and networks-{'default','documents'}:
+            problems.append(project+'/'+name+' may only be on its own network and the documents network, not '
+                            +', '.join(sorted(networks-{'default','documents'})))
+    return problems
+
+
 def missing_peer_networks(compose,project):
     """Networks a follower service lacks compared with its leader (must be empty)."""
     missing=[]
@@ -199,6 +228,7 @@ def prepare(source, output, profile):
     if unknown:
         raise ValueError('Unknown setting names: ' + ', '.join(sorted(unknown)))
     values.update({'RUNTIME_ROOT': str(output), 'WORKSPACE_NETWORK': profile['network'],
+                   'DOCUMENTS_NETWORK': documents_network(profile),
                    'ERP_IMAGE': profile['erp_image'], 'MAIL_IMAGE': profile['mail_image']})
     # A deployment may use a different private bench site name. Cookie and Desk
     # behavior are selected by site flags rather than a particular site's name.
@@ -211,6 +241,9 @@ def prepare(source, output, profile):
     values['CI_ERP_FRONTEND_SOCKETIO'] = 'erp-websocket:9000'
     values['CI_ERP_WEBSOCKET_NETBIRD_AUTH_REALTIME_BACKEND_ORIGIN'] = 'http://erp-frontend:8080'
     values['CI_ERP_BACKEND_NETBIRD_AUTH_FRONTEND_NETWORK'] = profile['network_subnet']
+    # P143 review: the ERP's web server takes a request's address from the proxy's X-Forwarded-For, trusting only
+    # the workspace network the proxy is on (one hop, not recursive), so per-address limits count phones, not the proxy.
+    values['CI_ERP_FRONTEND_UPSTREAM_REAL_IP_ADDRESS'] = profile['network_subnet']
     # These public client identifiers also appear in browser-side issuer and
     # postMessage guards, not just container environment variables.
     replacements.update(public_mappings({
@@ -499,6 +532,9 @@ def prepare(source, output, profile):
                 have=compose['services'][follower].setdefault('networks',{})
                 for network in compose['services'][leader].get('networks',{}):
                     have.setdefault(network,{})
+        problems=isolation_problems(compose,project)
+        if problems:
+            raise ValueError('Gotenberg isolation (P164): '+'; '.join(problems))
         write_private(output/'compose'/(project+'.json'),json.dumps(compose,indent=2)+'\n')
     # P99: record what each mount was made from, so the drift check can tell a mount that equals main, one that
     # is behind and one changed by hand. Persistent data, secrets and reused data folders are not recorded.

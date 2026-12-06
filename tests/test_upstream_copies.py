@@ -5,6 +5,7 @@ import base64
 import hashlib
 import io
 import json
+import re
 import sys
 import tarfile
 import tempfile
@@ -319,6 +320,30 @@ class RepositoryPlanTests(unittest.TestCase):
         self.assertTrue(any(i['kind'] == 'source' and i['key'] == 'frappe' for i in planned))
         self.assertEqual({i['kind'] for i in planned}, {'image', 'source', 'pypi', 'node', 'npm', 'models'})
         self.assertEqual(len({i['id'] for i in planned}), len(planned))
+
+    def test_the_minifasnet_build_files_are_kept_with_their_checksums(self):
+        # P135 (owner, 1 December 2026): every package the LiteRT build installed, and the Python it ran on.
+        build = [i for i in uc.plan(ROOT) if i['key'] == 'build-minifasnet-litert']
+        self.assertEqual(len(build), 1)
+        files = build[0]['files']
+        self.assertEqual(len(files), 56)
+        names = {f['name'] for f in files}
+        for name in ('tensorflow-2.19.0-cp311-cp311-win_amd64.whl', 'onnx2tf-1.28.8-py3-none-any.whl',
+                     'backports_strenum-1.2.8-py3-none-any.whl', 'python.3.11.3.nupkg'):
+            self.assertIn(name, names)
+        for f in files:
+            self.assertRegex(f['sha256'], r'^[0-9a-f]{64}$', f['name'])
+            self.assertTrue(f['url'].startswith(('https://files.pythonhosted.org/', 'https://www.nuget.org/')),
+                            f['name'])
+        # Every pinned requirement has its installed file in the list (and pip checks the same hashes).
+        req = (ROOT / 'deployment/face-models/minifasnet-litert/requirements.txt').read_text(encoding='utf-8')
+        listed = {f['sha256'] for f in files}
+        blocks = re.split(r'(?m)^(?=[A-Za-z0-9_.\-]+==)', req)
+        pins = [b for b in blocks if re.match(r'[A-Za-z0-9_.\-]+==', b)]
+        self.assertEqual(len(pins), 55)
+        for block in pins:
+            hashes = set(re.findall(r'--hash=sha256:([0-9a-f]{64})', block))
+            self.assertTrue(hashes & listed, block.split('==', 1)[0])
 
 
 if __name__ == '__main__':

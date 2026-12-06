@@ -1,0 +1,9 @@
+{
+  "_comment": "P61, register OFFICE-8: whether the pinned editor still fails to save after a new sheet view on a date-filtered sheet. After every image change run tools/onlyoffice_filter_check.py on the test host and record the result here; the tests fail until the recorded image equals the pinned one.",
+  "image": "onlyoffice/documentserver@sha256:ca17889f10b11141cc6441836aebdd2835cf3e1b49681b2fd6e155c94b7850b3",
+  "version": "10.0.0 build 169",
+  "result": "broken",
+  "with_correction": "fixed (patch_sdkjs.py)",
+  "checked": "3 December 2026, on the test host",
+  "practice": "clear filters before uploading a spreadsheet (docs/sop/spreadsheet-upload.md)"
+}

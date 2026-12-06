@@ -29,7 +29,8 @@ After the person has signed in once (step 5 of [invite a user](invite-a-user.md)
    team-task level ([team tasks](team-tasks.md)).
 3. **Field attendance:** the person is put on a site's member list with their role there. Field roles and who may
    hold which are in the field attendance guide (being written with P159).
-4. **Mail:** add the person to the **shared** mailboxes their work needs, with send-as where asked. Mailboxes are
+4. **Mail:** add the person to the **shared** mailboxes their work needs, with send-as where asked. If the site limits Mail in **Desk App Access**,
+   also give the person the role that screen names for Mail (the Desk then shows Mail only to people with that role). Mailboxes are
    shared; there is no personal mailbox (owner, 26 November 2026).
 5. **Drive and documents:** the person signs in to Drive and the document system once from the Desk, so their
    accounts exist; then add them to the spaces their work needs.

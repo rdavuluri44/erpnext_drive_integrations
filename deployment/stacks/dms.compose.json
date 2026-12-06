@@ -60,7 +60,8 @@
             "dms-paperless",
             "office-paperless"
           ]
-        }
+        },
+        "documents": {}
       },
       "mem_limit": "3g"
     },
@@ -127,6 +128,10 @@
     },
     "default": {
       "internal": true
+    },
+    "documents": {
+      "internal": true,
+      "name": "${DOCUMENTS_NETWORK:?Render with tools/prepare_runtime.py}"
     }
   },
   "volumes": {

@@ -84,17 +84,29 @@ class LiveStepReport(unittest.TestCase):
             self.assertEqual(consent[name]['read_only'], 1, name)
 
     def test_face_calls_are_rate_limited_per_person_inside_the_whitelist(self):
+        # P135: the numbers are admin settings (defaults 120, 120, 40; the owner's "30" per session).
+        from erpnext_drive_integrations.custom_hr import face_settings
         api = (HR / 'api.py').read_text(encoding='utf-8')
-        for name, limit in (('face_identify', 120), ('face_capture', 120), ('face_enrol', 40)):  # the owner's "30"
-            self.assertRegex(api, r"@frappe\.whitelist\(methods=\['POST'\]\)\n@rate_limit\(limit=" + str(limit)
-                             + r", seconds=60 \* 60, methods=\['POST'\], ip_based=False, user_based=True\)\ndef "
-                             + name + r'\(', name)
+        for name, key, limit in (('face_identify', 'identify_per_hour', 120), ('face_capture', 'capture_per_hour', 120),
+                                 ('face_enrol', 'enrol_per_hour', 40)):
+            # P157 review: a resend that only gets its kept first answer is not counted (method and ID given).
+            self.assertRegex(api, r"@frappe\.whitelist\(methods=\['POST'\]\)\n@face_settings\.limited\('" + key
+                             + r"', '" + name + r"', [^\n]+\)\ndef " + name + r'\(', name)
+            self.assertEqual(face_settings.DEFAULTS[key], limit)
+        sync = (HR / 'face_api.py').read_text(encoding='utf-8')
+        self.assertRegex(sync, r"@frappe\.whitelist\(methods=\['POST'\]\)\n@face_settings\.limited\('capture_per_hour', "
+                               r"'face_sync', [^\n]+\)\ndef face_sync\(")
+        limited = (HR / 'face_settings.py').read_text(encoding='utf-8')
+        self.assertIn("rate_limit(limit=limit(key), seconds=60 * 60, methods=['POST'], ip_based=False, user_based=True)",
+                      limited)
+        self.assertIn("frappe.local.response['code'] = 'limit_reached'", limited)
 
 
 class Settings(unittest.TestCase):
     def test_defaults_are_auraface_s_from_the_trial_and_overrides(self):
         rules = face.settings()
-        self.assertEqual((rules['match'], rules['live_ok'], rules['live_floor']), (0.40, 0.80, 0.30))
+        # P135: one match line for phone and server, 0.45 (the owner, 1 December 2026).
+        self.assertEqual((rules['match'], rules['live_ok'], rules['live_floor']), (0.45, 0.80, 0.30))
         self.assertEqual(face.settings({'match': 0.5, 'candidates': 2})['candidates'], 2)
 
     def test_refuses_unknown_and_out_of_bounds_values(self):

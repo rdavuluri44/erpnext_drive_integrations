@@ -6,3 +6,6 @@ Team Tasks
 Mobile Push
 Notifications
 Admin Alerts
+Phone App
+File Links
+Outside Chat

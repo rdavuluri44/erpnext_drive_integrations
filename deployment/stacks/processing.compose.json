@@ -74,11 +74,11 @@
       "command": [
         "gotenberg",
         "--chromium-disable-javascript=true",
-        "--chromium-allow-list=file:///tmp/.*"
+        "--chromium-allow-list=^file:///tmp/.*"
       ],
       "networks": {
         "default": {},
-        "workspace": {
+        "documents": {
           "aliases": [
             "office-gotenberg",
             "processing-gotenberg"
@@ -97,6 +97,10 @@
     },
     "default": {
       "internal": true
+    },
+    "documents": {
+      "external": true,
+      "name": "${DOCUMENTS_NETWORK:?Render with tools/prepare_runtime.py}"
     }
   },
   "volumes": {}

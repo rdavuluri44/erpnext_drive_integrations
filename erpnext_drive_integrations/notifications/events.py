@@ -13,16 +13,18 @@ def on_notification(doc, method=None):
     why (waiting for approval or verification, or returned)."""
     if doc.document_type != rules.ATTENDANCE or not doc.document_name or not doc.for_user:
         return
-    entry = frappe.db.get_value(rules.ATTENDANCE, doc.document_name, ['state', 'site'], as_dict=True)
-    reason = entry and rules.attendance_reason(entry.state)
+    entry = frappe.db.get_value(rules.ATTENDANCE, doc.document_name,
+                                ['state', 'site', 'hr_confirmation_required', 'hr_confirmed_at'], as_dict=True)
+    state = entry and rules.attendance_state(entry.state, entry.hr_confirmation_required, entry.hr_confirmed_at)
+    reason = entry and rules.attendance_reason(state)
     if reason:
         service.notify([doc.for_user], rules.DECIDE, rules.ATTENDANCE, doc.document_name, reason=reason,
-                       state=entry.state, site=entry.site)
+                       state=state, site=entry.site)
 
 
 def on_workflow_action(doc, method=None):
     """A new ERPNext approval (Workflow Action, Open): every enabled person who holds one of its roles and may read
-    the document. ERPNext still decides who may approve when they open it."""
+    the document, except those the document belongs to. ERPNext still decides who may approve when they open it."""
     if doc.get('status') != 'Open' or not doc.get('reference_doctype') or not doc.get('reference_name'):
         return
     if doc.get('user'):
@@ -31,7 +33,14 @@ def on_workflow_action(doc, method=None):
         roles = [row.role for row in doc.get('permitted_roles') or [] if row.role]
         holders = frappe.get_all('Has Role', filters={'role': ['in', roles], 'parenttype': 'User'}, pluck='parent',
                                  distinct=True) if roles else []
-    allowed = [u for u in holders if frappe.db.get_value('User', u, 'enabled')
+    # Nobody approves their own document (owner, 1 December 2026; P118): it waits for none of those it belongs to, so
+    # "what waits for me" and the app's list of approvals agree.
+    from erpnext_drive_integrations.notifications.approvals import owners_of
+    try:
+        own = owners_of(frappe.get_doc(doc.reference_doctype, doc.reference_name))
+    except Exception:  # noqa: BLE001 - the document cannot be read here: nobody is left out, ERPNext still decides
+        own = set()
+    allowed = [u for u in holders if u not in own and frappe.db.get_value('User', u, 'enabled')
                and frappe.has_permission(doc.reference_doctype, 'read', doc.reference_name, user=u)]
     service.notify(allowed, rules.DECIDE, doc.reference_doctype, doc.reference_name, reason='approval',
                    state=doc.get('workflow_state'))
@@ -48,11 +57,12 @@ def on_document_update(doc, method=None):
     if _quiet() or doc.doctype == service.RECORD:
         return
     if doc.doctype == rules.ATTENDANCE:
-        field = 'state'
-    else:
-        from frappe.model.workflow import get_workflow_name  # cached by Frappe; no query for most saves
-        workflow = get_workflow_name(doc.doctype)
-        field = workflow and frappe.get_cached_value('Workflow', workflow, 'workflow_state_field')
+        service.resolve(doc.doctype, doc.name, rules.attendance_state(
+            doc.get('state') or '', doc.get('hr_confirmation_required'), doc.get('hr_confirmed_at')))
+        return
+    from frappe.model.workflow import get_workflow_name  # cached by Frappe; no query for most saves
+    workflow = get_workflow_name(doc.doctype)
+    field = workflow and frappe.get_cached_value('Workflow', workflow, 'workflow_state_field')
     if field:
         service.resolve(doc.doctype, doc.name, doc.get(field) or '')
 

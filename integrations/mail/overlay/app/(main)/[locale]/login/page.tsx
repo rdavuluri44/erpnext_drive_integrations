@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { useAuthStore, consumeSignedOut, SESSION_EXPIRED_DRAFTS_UNSAVED_KEY } from "@/stores/auth-store";
+import { claimAutoSsoAttempt } from "@/lib/auto-sso-guards";
 import { consumeLost } from "@/lib/offline/lost";
 import { consumeWipeNote, onRefusedLoginsChanged, refusedWaits, type RefusedWait, type WipeNote } from "@/lib/devices/wipe-state";
 import { wipeNoteText } from "@/components/offline/device-wipe-host";
@@ -202,6 +203,7 @@ function VersionBadge() {
 function LoginPageContent() {
   const router = useRouter();
   const t = useTranslations("login");
+  const tSidebar = useTranslations("sidebar");
   const tDesktop = useTranslations("desktop_sign_in");
   const tBrowser = useTranslations("desktop_browser_sign_in");
   const tDesktopPolicy = useTranslations("desktop_policy");
@@ -225,6 +227,9 @@ function LoginPageContent() {
   const params = useParams();
   const searchParams = useSearchParams();
   const isAddAccountMode = searchParams.get("mode") === "add-account";
+  const accounts = useAccountStore((state) => state.accounts);
+  const [reauthenticateId, setReauthenticateId] = useState<string | null>(() => searchParams.get("account"));
+  const reauthenticateAccount = accounts.find((account) => account.id === reauthenticateId && account.awaitingSignIn);
   const [desktopPolicyNotice, setDesktopPolicyNotice] = useState<string | null>(null);
   // Whichever way someone got here: every account they have is on a server the device's
   // OS policy refuses for now. They wait, and come back when it's allowed again.
@@ -271,13 +276,17 @@ function LoginPageContent() {
   usePrefetchMailView(!isMobileHandoff);
   const { login, loginWithToken, loginDemo, isLoading, error, clearError, isAuthenticated } = useAuthStore();
   const { theme, setTheme, initializeTheme } = useThemeStore(useShallow((s) => ({ theme: s.theme, setTheme: s.setTheme, initializeTheme: s.initializeTheme })));
-  const { appName, jmapServerUrl: configuredServerUrl, oauthEnabled, oauthOnly, oauthPasswordFallbackEnabled, oauthClientId: globalOauthClientId, oauthIssuerUrl: globalOauthIssuerUrl, oauthScopes, oauthResource, rememberMeEnabled, devMode, demoMode, loginLogoLightUrl, loginLogoDarkUrl, loginCompanyName, loginImprintUrl, loginPrivacyPolicyUrl, loginWebsiteUrl, loginUsernamePlaceholder, loginLogoMaxHeight, loginLogoMaxWidth, loginShowHeading, loginShowSubtitle, loginShowTotp, loginShowTokenLogin, loginShowRememberMe, loginShowVersion, isLoading: configLoading, error: configError, autoSsoEnabled, embeddedMode: _embeddedMode, allowCustomJmapEndpoint: configAllowsCustomEndpoint, jmapServers: configuredServers, jmapServerAutoPickByDomain } = useConfig();
+  const { appName, jmapServerUrl: configuredServerUrl, oauthEnabled, oauthOnly, oauthPasswordFallbackEnabled, oauthClientId: globalOauthClientId, oauthIssuerUrl: globalOauthIssuerUrl, oauthScopes, oauthResource, rememberMeEnabled, devMode, demoMode, loginLogoLightUrl, loginLogoDarkUrl, loginCompanyName, loginImprintUrl, loginPrivacyPolicyUrl, loginWebsiteUrl, loginUsernamePlaceholder, loginForgotPasswordUrl, loginLogoMaxHeight, loginLogoMaxWidth, loginShowHeading, loginShowSubtitle, loginShowTotp, loginShowTokenLogin, loginShowRememberMe, loginShowVersion, isLoading: configLoading, error: configError, autoSsoEnabled, embeddedMode: _embeddedMode, allowCustomJmapEndpoint: configAllowsCustomEndpoint, jmapServers: configuredServers, jmapServerAutoPickByDomain } = useConfig();
   // The device's OS policy narrows what the server offers. A forced Bulwark server hides
   // the field for a server of one's own, unless that field is the only way to sign in there.
   const allowCustomJmapEndpoint = configAllowsCustomEndpoint && (customServerAllowedByDesktopPolicy(desktopPolicy) || !configuredServerUrl);
+  // A server that is only an extra account (#1687) is offered when adding an
+  // account, never on the first sign-in, also not picked by domain.
   const jmapServers = useMemo(
-    () => (desktopPolicy.AllowedJmapServers.value ? configuredServers.filter((s) => jmapServerAllowedByDesktopPolicy(s.url, desktopPolicy)) : configuredServers),
-    [configuredServers, desktopPolicy],
+    () => configuredServers.filter((s) =>
+      (isAddAccountMode || !s.extraAccountOnly)
+      && (!desktopPolicy.AllowedJmapServers.value || jmapServerAllowedByDesktopPolicy(s.url, desktopPolicy))),
+    [configuredServers, desktopPolicy, isAddAccountMode],
   );
   const resolvedTheme = useThemeStore((s) => s.resolvedTheme);
   const colorModeLocked = usePolicyStore((s) => s.getColorModePolicy().locked);
@@ -294,20 +303,25 @@ function LoginPageContent() {
   const [loginHint] = useState(() => loginHintFrom(searchParams.get("login_hint")));
   const [formData, setFormData] = useState({
     // An account restored from the list backup opens this form with its address.
-    username: (isAddAccountMode ? searchParams.get("username") : null) || loginHint,
+    username: reauthenticateAccount?.username || (isAddAccountMode ? searchParams.get("username") : null) || loginHint,
     password: "",
   });
+  // The account registry can hydrate after the first render of a direct link.
+  const reauthenticateUsername = reauthenticateAccount?.username;
+  useEffect(() => {
+    if (reauthenticateUsername) setFormData({ username: reauthenticateUsername, password: "" });
+  }, [reauthenticateId, reauthenticateUsername]);
   const [jmapEndpoint, setJmapEndpoint] = useState("");
   const [selectedServerId, setSelectedServerId] = useState<string | null>(null);
   const [domainAutoLocked, setDomainAutoLocked] = useState(false);
 
   const hasServerList = jmapServers.length > 0;
   const selectedServer = hasServerList
-    ? jmapServers.find((s) => s.id === selectedServerId) ?? jmapServers[0]
+    ? (reauthenticateAccount ? jmapServers.find((s) => s.url === reauthenticateAccount.serverUrl) : jmapServers.find((s) => s.id === selectedServerId) ?? jmapServers[0])
     : undefined;
 
   // Effective values: per-server overrides win, then global config.
-  const serverUrl = selectedServer?.url || configuredServerUrl;
+  const serverUrl = reauthenticateAccount?.serverUrl || selectedServer?.url || configuredServerUrl;
   const effectiveOauthClientId = selectedServer?.oauth?.clientId || globalOauthClientId;
   // A selected server discovers against itself unless it has its own issuer;
   // the global issuer only applies without a server list (#952).
@@ -323,7 +337,7 @@ function LoginPageContent() {
   // well-known, SRV, then the admin's default). The field for it only opens when
   // nothing was found or the user wants another one. Lite has no server to ask
   // and keeps the field open.
-  const customServerMode = !hasServerList && allowCustomJmapEndpoint;
+  const customServerMode = !reauthenticateAccount && !hasServerList && allowCustomJmapEndpoint;
   const canLookUpServer = customServerMode && !IS_LITE;
   const [serverEditing, setServerEditing] = useState(false);
   // Change on a found server: another one is wanted, nothing failed.
@@ -824,6 +838,15 @@ function LoginPageContent() {
   const autoSsoTriggered = useRef(false);
   // Read once per mount: a ref survives the effect re-runs, the flag does not.
   const signedOutOnPurpose = useRef<boolean | null>(null);
+  // Ours (P180): the Desk loads Mail hidden for its unread number. A page that loads hidden (0 wide) starts no
+  // sign-in, and is not woken by being shown: the Desk reloads a signed-out Mail frame when it is opened, and that
+  // page starts the sign-in. Waking this one as well made two attempts at once; the loop guard (#1819) then refused
+  // the reloaded page and left Mail on this page.
+  const [frameShown, setFrameShown] = useState(false);
+  useEffect(() => {
+    const inDesk = (() => { try { return window.self !== window.top; } catch { return true; } })();
+    setFrameShown(!inDesk || window.innerWidth > 0);
+  }, []);
 
   const startServerSideSso = useCallback(async () => {
     // The device's OS policy, as for a password: nothing starts towards a refused server.
@@ -845,6 +868,8 @@ function LoginPageContent() {
           sessionStorage.setItem("mobile_state", mobileState);
         } catch { /* sessionStorage unavailable */ }
       }
+      if (reauthenticateAccount) sessionStorage.setItem("oauth_reauthenticate_account", reauthenticateAccount.id);
+      else sessionStorage.removeItem("oauth_reauthenticate_account");
       const res = await apiFetch('/api/auth/sso/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -894,7 +919,7 @@ function LoginPageContent() {
     } catch {
       setOauthLoading(false);
     }
-  }, [params.locale, selectedServer?.id, serverUrl, desktopPolicy, tDesktopPolicy, persistProviderSession, isMobileHandoff, isDesktopHandoff, searchParams, mobileRedirectUri, mobileState, mobileChallenge]);
+  }, [params.locale, selectedServer?.id, serverUrl, desktopPolicy, tDesktopPolicy, persistProviderSession, isMobileHandoff, isDesktopHandoff, searchParams, mobileRedirectUri, mobileState, mobileChallenge, reauthenticateAccount]);
 
   useEffect(() => {
     // After signing out, show the login page rather than signing straight
@@ -914,19 +939,37 @@ function LoginPageContent() {
     // unreachable. Let them choose and press the button instead (issue #799).
     if (jmapServers.length > 1) return;
 
-    // Guard against redirect loops
-    try {
-      // Ours (P139): the attempt's time, not a flag. The page leaves for the sign-in service before the 30 s
-      // timer below runs, so a flag stayed set for the rest of the tab and every later visit stopped at the button.
-      if (Date.now() - (Number(sessionStorage.getItem("sso_attempted")) || 0) < 30000) return;
-      sessionStorage.setItem("sso_attempted", String(Date.now()));
-      // Clear the flag after 30 seconds so retries are possible
-      setTimeout(() => { try { sessionStorage.removeItem("sso_attempted"); } catch { /* ignore */ } }, 30000);
-    } catch { /* sessionStorage unavailable */ }
+    // Ours (P180): wait until the Desk shows this frame, before the attempt is noted.
+    if (!frameShown) return;
+
+    // Guard against redirect loops: a round trip that comes back here soon
+    // after the last one failed, so stay on the page (#1819).
+    if (!claimAutoSsoAttempt()) return;
 
     autoSsoTriggered.current = true;
     startServerSideSso();
-  }, [autoSsoEnabled, oauthOnly, oauthDiscoveryDone, oauthMetadata, passwordFallbackMode, ssoError, isAddAccountMode, isAuthenticated, jmapServers.length, startServerSideSso]);
+  }, [autoSsoEnabled, oauthOnly, oauthDiscoveryDone, oauthMetadata, passwordFallbackMode, ssoError, isAddAccountMode, isAuthenticated, jmapServers.length, startServerSideSso, frameShown]);
+
+  // Lite on Stalwart: a link that names the account (?login_hint=) and an
+  // account that signs in at an outside provider start that sign-in once,
+  // as the button would (#1860). Not after a sign-out on purpose (#905), nor
+  // again soon after the last attempt (#1819), so a failed one can't loop.
+  // startLiteOAuth is defined below the early returns, hence the ref; and
+  // no dependency list, so a render that set the ref runs the check again.
+  const startLiteOAuthRef = useRef<((liteServerUrl: string) => Promise<void>) | null>(null);
+  const liteHintSsoTriggered = useRef(false);
+  useEffect(() => {
+    if (!liteSsoRequired || !loginHint || typedAddress !== loginHint || !startLiteOAuthRef.current) return;
+    if (liteHintSsoTriggered.current || oauthLoading || isAddAccountMode || isAuthenticated) return;
+    if (signedOutOnPurpose.current === null) signedOutOnPurpose.current = consumeSignedOut();
+    // Ours (P139): the same rule as the server-side sign-in above, inside the Desk only.
+    const inDeskLite = (() => { try { return window.self !== window.top; } catch { return true; } })();
+    if (signedOutOnPurpose.current && !inDeskLite) return;
+    if (!frameShown) return;
+    liteHintSsoTriggered.current = true;
+    if (!claimAutoSsoAttempt()) return;
+    void startLiteOAuthRef.current(probeTarget);
+  });
 
   const handleThemeSelect = useCallback((newTheme: "light" | "dark" | "system") => {
     setTheme(newTheme);
@@ -1098,7 +1141,9 @@ function LoginPageContent() {
     if (isAddAccountMode) {
       sessionStorage.setItem("oauth_add_account_mode", "true");
     }
-    sessionStorage.setItem("oauth_cookie_slot", useAccountStore.getState().getNextCookieSlot().toString());
+    if (reauthenticateAccount) sessionStorage.setItem("oauth_reauthenticate_account", reauthenticateAccount.id);
+    else sessionStorage.removeItem("oauth_reauthenticate_account");
+    sessionStorage.setItem("oauth_cookie_slot", (reauthenticateAccount?.cookieSlot ?? useAccountStore.getState().getNextCookieSlot()).toString());
     saveLiteOAuthFlow({
       tokenEndpoint: discovery.metadata.token_endpoint,
       clientId,
@@ -1124,19 +1169,21 @@ function LoginPageContent() {
     window.location.href = authUrl.toString();
   };
 
+  startLiteOAuthRef.current = startLiteOAuth;
+
   /**
    * Starts OAuth for the selected server, or for `target`: a server in the
    * list with its own OAuth client (a Gmail bridge, say), offered on the page
    * whichever server is selected so that "Sign in with Google" is one tap.
    */
   const handleOAuthLogin = async (target?: PublicJmapServerEntry) => {
-    const oauthTarget = (target ?? selectedServer)?.url || (allowCustomJmapEndpoint ? customServer || configuredServerUrl : configuredServerUrl);
+    const oauthTarget = reauthenticateAccount?.serverUrl || (target ?? selectedServer)?.url || (allowCustomJmapEndpoint ? customServer || configuredServerUrl : configuredServerUrl);
     if (oauthTarget && !jmapServerAllowedByDesktopPolicy(oauthTarget, desktopPolicy)) {
       setDesktopPolicyNotice(tDesktopPolicy("server_refused"));
       return;
     }
     if (LITE_OAUTH_AVAILABLE && !target) {
-      await startLiteOAuth(probeTarget);
+      await startLiteOAuth(oauthTarget || probeTarget);
       return;
     }
     const server = target ?? selectedServer;
@@ -1178,7 +1225,7 @@ function LoginPageContent() {
 
     // Resolve the JMAP URL to send to the callback. Server-list entries win
     // over the custom-endpoint input, which wins over the global server URL.
-    const oauthServerUrl = server?.url
+    const oauthServerUrl = reauthenticateAccount?.serverUrl || server?.url
       || (allowCustomJmapEndpoint ? customServer || configuredServerUrl : configuredServerUrl);
 
     sessionStorage.setItem("oauth_code_verifier", verifier);
@@ -1202,7 +1249,9 @@ function LoginPageContent() {
     // tokens. getNextCookieSlot() returns 0 when no accounts exist (correct for
     // first sign-in) and the lowest unused slot otherwise (correct for "+ Add
     // Account").
-    const nextSlot = useAccountStore.getState().getNextCookieSlot();
+    if (reauthenticateAccount) sessionStorage.setItem("oauth_reauthenticate_account", reauthenticateAccount.id);
+    else sessionStorage.removeItem("oauth_reauthenticate_account");
+    const nextSlot = reauthenticateAccount?.cookieSlot ?? useAccountStore.getState().getNextCookieSlot();
     sessionStorage.setItem("oauth_cookie_slot", nextSlot.toString());
 
     const authUrl = new URL(metadata.authorization_endpoint);
@@ -1242,12 +1291,14 @@ function LoginPageContent() {
 
   /** The server's or the instance's own sign-in page in the system browser. */
   const handleBrowserSignIn = async () => {
+    if (reauthenticateAccount) sessionStorage.setItem("oauth_reauthenticate_account", reauthenticateAccount.id);
+    else sessionStorage.removeItem("oauth_reauthenticate_account");
     setDesktopNotice(null);
     setDesktopPolicyNotice(null);
     // Spelled out, not IS_DESKTOP_BUILD: only this form keeps the route out of other
     // builds' bundles, which Lite's check on API strings relies on.
     if (process.env.NEXT_PUBLIC_BULWARK_DESKTOP === '1') {
-      let target = jmapEndpoint.trim();
+      let target = reauthenticateAccount?.serverUrl || jmapEndpoint.trim();
       if (customServerMode) {
         // The address first: the server is found from it. A server typed by hand needs none.
         if (!typedAddress && !serverFieldOpen) {
@@ -1269,14 +1320,14 @@ function LoginPageContent() {
       setDesktopWaiting(true);
       const outcome = await runDesktopBrowserSignIn({
         serverUrl: target,
-        slot: useAccountStore.getState().getNextCookieSlot(),
+        slot: reauthenticateAccount?.cookieSlot ?? useAccountStore.getState().getNextCookieSlot(),
         remember: persistProviderSession,
         addAccount: isAddAccountMode,
         fresh: freshLoginRequired(),
         loginHint: loginHintFrom(typedAddress),
         redeem: (server, code, verifier, redirectUri) => useAuthStore.getState().loginWithOAuth(server, code, verifier, redirectUri),
         tryPassword: async ({ username, password, totp }) => {
-          if (await useAuthStore.getState().login(target, username, password, totp, persistSession)) {
+          if (await useAuthStore.getState().login(target, username, password, totp, persistSession, ...(reauthenticateAccount ? [reauthenticateAccount.id] as const : []))) {
             if (!rememberMeEnabled || persistSession) saveUsername(username);
             return { ok: true };
           }
@@ -1334,7 +1385,7 @@ function LoginPageContent() {
 
     // Server-list entries always win - `allowCustomJmapEndpoint` is only honored
     // when the admin hasn't configured a server list.
-    let effectiveServerUrl = selectedServer?.url
+    let effectiveServerUrl = reauthenticateAccount?.serverUrl || selectedServer?.url
       || (allowCustomJmapEndpoint ? jmapEndpoint : serverUrl);
     if (customServerMode) {
       const resolved = await resolveCustomServer();
@@ -1414,7 +1465,7 @@ function LoginPageContent() {
       if (sessionStorage.getItem('redirect_after_login')) endSignInHold();
     } catch { /* sessionStorage unavailable */ }
     if (signInWithToken) {
-      if (await loginWithToken(effectiveServerUrl, accessToken, persistSession)) {
+      if (await loginWithToken(effectiveServerUrl, accessToken, persistSession, ...(reauthenticateAccount ? [reauthenticateAccount.id] as const : []))) {
         router.push('/');
       } else if (IS_DESKTOP_BUILD) {
         forgetDesktopServer(effectiveServerUrl, 'failed');
@@ -1450,7 +1501,8 @@ function LoginPageContent() {
       // Only persist credentials when the server actually supports it
       // (a SESSION_SECRET is configured). Prevents a broken cookie write
       // when the remember-me feature is disabled server-side.
-      persistSession
+      persistSession,
+      ...(reauthenticateAccount ? [reauthenticateAccount.id] as const : [])
     );
 
     if (success) {
@@ -1642,7 +1694,7 @@ function LoginPageContent() {
     </p>
   );
 
-  const serverPicker = hasServerList && jmapServers.length > 1 ? (
+  const serverPicker = !reauthenticateAccount && hasServerList && jmapServers.length > 1 ? (
     <div className="space-y-1.5">
       <label htmlFor="jmap-server-select" className="block text-sm font-medium text-foreground">
         {t("jmap_server_label")}
@@ -1908,6 +1960,33 @@ function LoginPageContent() {
 
           {desktopHandoffBanner}
 
+          {!isMobileHandoff && accounts.some((account) => account.awaitingSignIn) && (
+            <ul data-testid="pending-accounts" aria-label={t("recent_accounts")} className="mb-5 space-y-2">
+              {accounts.filter((account) => account.awaitingSignIn).map((account) => (
+                <li key={account.id} className="rounded-md border border-border p-3 space-y-2">
+                  <p className="text-sm wrap-anywhere" dir="auto">{account.username}</p>
+                  <p className="text-xs text-muted-foreground wrap-anywhere" dir="auto">{account.serverUrl}</p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" variant="outline" data-testid="pending-account-sign-in" disabled={isLoading || oauthLoading || accountRefusedByDesktopPolicy(account, desktopPolicy)} onClick={() => {
+                      setReauthenticateId(account.id);
+                      setFormData({ username: account.username, password: "" });
+                      setTotpCode("");
+                      setAccessToken("");
+                      clearError();
+                    }}>{tSidebar("sign_in_again")}</Button>
+                    <Button type="button" variant="ghost" data-testid="pending-account-remove" disabled={isLoading || oauthLoading} aria-label={t("remove_account_from_list", { username: account.username })} onClick={() => {
+                      useAuthStore.getState().removeAccount(account.id);
+                      if (reauthenticateId === account.id) {
+                        setReauthenticateId(null);
+                        setFormData({ username: "", password: "" });
+                      }
+                    }}>{t("remove_account_from_list", { username: account.username })}</Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+
           {/* Dev Mode: One-click login */}
           {devMode ? (
             <div className="space-y-4">
@@ -2014,6 +2093,10 @@ function LoginPageContent() {
                       ref={inputRef}
                       id="username"
                       type="text"
+                      // Addresses read left to right; in RTL the text stays at the
+                      // side the label starts.
+                      dir="ltr"
+                      className="rtl:text-right"
                       value={formData.username}
                       onChange={handleUsernameChange}
                       onFocus={handleUsernameFocus}
@@ -2127,9 +2210,10 @@ function LoginPageContent() {
                       ref={passwordInputRef}
                       id="password"
                       type={showPassword ? "text" : "password"}
+                      dir="ltr"
                       value={formData.password}
                       onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                      className="pe-10 aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20"
+                      className="pe-10 rtl:pe-3 rtl:ps-10 rtl:text-right aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20"
                       placeholder={t("password_placeholder")}
                       required={!liteSsoRequired && !signInWithToken}
                       autoComplete="current-password"
@@ -2172,6 +2256,22 @@ function LoginPageContent() {
                       </>
                     )}
                   </p>
+                  {/* Where the operator's users reset a password. The config
+                      route only serves http(s); checked again for a config
+                      from elsewhere (Lite). */}
+                  {/^https?:\/\//i.test(loginForgotPasswordUrl) && (
+                    <p className="text-end">
+                      <a
+                        href={loginForgotPasswordUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-testid="login-forgot-password"
+                        className="text-xs text-muted-foreground hover:text-foreground hover:underline underline-offset-2 transition-colors"
+                      >
+                        {t("forgot_password")}
+                      </a>
+                    </p>
+                  )}
                 </div>
 
                 {signInWithToken && (
@@ -2183,9 +2283,10 @@ function LoginPageContent() {
                       ref={tokenInputRef}
                       id="access-token"
                       type="password"
+                      dir="ltr"
                       value={accessToken}
                       onChange={(e) => setAccessToken(e.target.value)}
-                      className="font-mono"
+                      className="font-mono rtl:text-right"
                       placeholder={t("token_placeholder")}
                       required
                       autoComplete="off"
@@ -2226,6 +2327,7 @@ function LoginPageContent() {
                       ref={totpInputRef}
                       id="totp"
                       type="text"
+                      dir="ltr"
                       inputMode="numeric"
                       maxLength={6}
                       value={totpCode}

@@ -1,0 +1,132 @@
+{
+  "doctype": "DocType",
+  "name": "Phone Approval Request",
+  "module": "Custom HR",
+  "engine": "InnoDB",
+  "autoname": "hash",
+  "sort_field": "modified",
+  "sort_order": "DESC",
+  "description": "A verify, approve or pay that a person started on a computer or a tablet and that was sent to their key phone (P183; owner, 4 December 2026). The decision itself is taken only on the phone; this record lets the computer show 'Sent to your phone', send again or cancel, and update when it is done. Made and closed only through custom_hr/phone_requests.py.",
+  "field_order": [
+    "user",
+    "action",
+    "reference_doctype",
+    "reference_name",
+    "state",
+    "source_device",
+    "source_session",
+    "pushed_at",
+    "pressed_version",
+    "pushes",
+    "closed_at",
+    "closed_because",
+    "open_key"
+  ],
+  "fields": [
+    {
+      "fieldname": "user",
+      "label": "User",
+      "fieldtype": "Link",
+      "options": "User",
+      "reqd": 1,
+      "in_list_view": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "action",
+      "label": "Action",
+      "fieldtype": "Select",
+      "options": "verify\napprove\npay",
+      "reqd": 1,
+      "in_list_view": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "reference_doctype",
+      "label": "Document type",
+      "fieldtype": "Link",
+      "options": "DocType",
+      "reqd": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "reference_name",
+      "label": "Document",
+      "fieldtype": "Dynamic Link",
+      "options": "reference_doctype",
+      "reqd": 1,
+      "in_list_view": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "state",
+      "label": "State",
+      "fieldtype": "Select",
+      "options": "Waiting\nDone\nCancelled\nExpired",
+      "reqd": 1,
+      "in_list_view": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "source_device",
+      "label": "Started on",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "description": "qr (a laptop, desktop or thin client signed in by the phone) or tablet."
+    },
+    {
+      "fieldname": "source_session",
+      "label": "Session",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "description": "The first 12 characters of the session it was started from, as the kill switch lists it."
+    },
+    {
+      "fieldname": "pushed_at",
+      "label": "Sent to the phone at",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "pressed_version",
+      "label": "The document's version when it was pressed",
+      "fieldtype": "Data",
+      "read_only": 1
+    },
+    {
+      "fieldname": "pushes",
+      "label": "Times sent",
+      "fieldtype": "Int",
+      "read_only": 1
+    },
+    {
+      "fieldname": "closed_at",
+      "label": "Closed at",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "closed_because",
+      "label": "Closed because",
+      "fieldtype": "Data",
+      "read_only": 1
+    },
+    {
+      "fieldname": "open_key",
+      "label": "Open key",
+      "fieldtype": "Data",
+      "unique": 1,
+      "hidden": 1,
+      "read_only": 1,
+      "description": "Set while the request waits: one waiting request per person and document."
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "report": 1,
+      "export": 1
+    }
+  ]
+}

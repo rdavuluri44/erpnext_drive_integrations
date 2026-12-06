@@ -148,6 +148,16 @@ class Sending(unittest.TestCase):
     def test_an_accepted_message_counts(self):
         self.assertEqual(self.deliver(Answer(200, {})), 1)
 
+    def test_each_phone_gets_its_persons_sequence(self):
+        # S5 on #225: the person's `seq` goes into their message beside their mark; a job queued before it had none.
+        post = mock.Mock(return_value=Answer(200, {}))
+        with mock.patch.object(sender, '_key', return_value=KEY), mock.patch.object(sender.requests, 'post', post):
+            sender.deliver(['asha@example.com'], 'remove', marks={'asha@example.com': 'm' * 32},
+                           seqs={'asha@example.com': 42})
+            sender.deliver(['asha@example.com'], 'remove', marks={'asha@example.com': 'm' * 32})
+        sent = [call.kwargs['json']['message']['data'] for call in post.call_args_list]
+        self.assertEqual([d.get('seq') for d in sent], ['42', None])
+
     def test_googles_trouble_never_stops_the_caller(self):
         self.assertEqual(self.deliver(error=sender.requests.ConnectionError('down')), 0)
         self.assertEqual(site.logged[-1][0], 'Mobile push not delivered')
@@ -164,11 +174,17 @@ class Sending(unittest.TestCase):
             self.assertEqual(sender.deliver(['asha@example.com'], 'approval'), 0)
         self.assertEqual([t for t, _ in site.logged], ['Mobile push not sent', 'Mobile push not sent'])
 
-    def test_a_bare_404_keeps_the_phone_and_unregistered_switches_it_off(self):
+    def test_a_bare_404_keeps_the_phone_and_unregistered_deletes_it(self):
         self.assertEqual(self.deliver(Answer(404)), 0)
         self.assertEqual(site.rows['MD-1']['enabled'], 1, 'a wrong project answers 404 for every phone')
-        self.deliver(Answer(404, {'error': {'details': [{'errorCode': 'UNREGISTERED'}]}}))
-        self.assertEqual(site.rows['MD-1']['enabled'], 0)
+        self.deliver(Answer(404, {'error': {'code': 404, 'status': 'NOT_FOUND', 'message': 'Requested entity was not found.'}}))
+        self.assertEqual((site.rows['MD-1']['enabled'], site.deleted), (1, []),
+                         'NOT_FOUND without the UNREGISTERED code keeps the phone too')
+        # What Google sends for an address that is gone (FCM HTTP v1): NOT_FOUND with errorCode UNREGISTERED.
+        self.deliver(Answer(404, {'error': {'code': 404, 'status': 'NOT_FOUND', 'details': [
+            {'@type': 'type.googleapis.com/google.firebase.fcm.v1.FcmError', 'errorCode': 'UNREGISTERED'}]}}))
+        self.assertNotIn('MD-1', site.rows, 'P158: the dead address is deleted, not only switched off')
+        self.assertEqual(site.deleted, [('MD-1', True)], 'deleted for good: no copy in Deleted Document')
 
     def test_a_bad_message_switches_nothing_off(self):
         self.deliver(Answer(400, {'error': {'status': 'INVALID_ARGUMENT'}}))

@@ -41,8 +41,8 @@
       "fieldname": "new_supervisor",
       "label": "New supervisor",
       "fieldtype": "Link",
-      "reqd": 1,
-      "options": "User"
+      "options": "User",
+      "description": "Empty when the team ended because the employee left (P159)."
     },
     {
       "fieldname": "changed_by",
@@ -89,19 +89,12 @@
   "track_changes": 1,
   "permissions": [
     {
-      "role": "Field Attendance Manager",
+      "role": "System Manager",
       "read": 1,
       "write": 0,
       "create": 0,
       "report": 1,
       "export": 1
-    },
-    {
-      "role": "System Manager",
-      "read": 1,
-      "write": 0,
-      "create": 0,
-      "report": 1
     },
     {
       "role": "Field Supervisor",

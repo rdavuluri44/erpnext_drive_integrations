@@ -75,6 +75,155 @@
       "until": "2026-12-31",
       "checked": "GHSA-w3c4-957q-2jw4 (>= 0.18.0-rc1, no fixed version yet)",
       "reason": "no fix exists; it needs a signed-in user registering a crafted push address; Frigate is a trial on the private network; re-check when a fix is published"
+    },
+    {
+      "finding": "GHSA-3r9x-f23j-gc73",
+      "decided": "2026-12-01",
+      "disposition": "accepted",
+      "item": "P135",
+      "checked": "onnx 1.17.0 (deployment/face-models/minifasnet-litert/requirements.txt): high, path traversal via symlink; fixed in 1.21.0 (GitHub Advisory Database and OSV.dev, 1 December 2026)",
+      "reason": "accepted in writing by the owner (1 December 2026, decision 18) for the offline MiniFASNet LiteRT build only: onnx 1.17.0 runs by hand, once per rebuild, offline (network blocked), on the two pinned and hash-checked MiniFASNet ONNX files, which have no external data; the hub, the version converter and save_external_data are not used, and nothing of onnx ships to a server or a phone. Upgrading needs an onnx2tf that supports a fixed onnx and a rebuild through a pull request (the files would change); decided with the build (docs/decisions.md, \"MiniFASNet LiteRT files built by us\"); any other use needs a new check",
+      "by": "owner",
+      "until": "2027-03-01"
+    },
+    {
+      "finding": "GHSA-538c-55jv-c5g9",
+      "decided": "2026-12-01",
+      "disposition": "accepted",
+      "item": "P135",
+      "checked": "onnx 1.17.0 (deployment/face-models/minifasnet-litert/requirements.txt): high, a malicious model crashes the process; fixed in 1.21.0 (GitHub Advisory Database and OSV.dev, 1 December 2026)",
+      "reason": "accepted in writing by the owner (1 December 2026, decision 18) for the offline MiniFASNet LiteRT build only: onnx 1.17.0 runs by hand, once per rebuild, offline (network blocked), on the two pinned and hash-checked MiniFASNet ONNX files, which have no external data; the hub, the version converter and save_external_data are not used, and nothing of onnx ships to a server or a phone. Upgrading needs an onnx2tf that supports a fixed onnx and a rebuild through a pull request (the files would change); decided with the build (docs/decisions.md, \"MiniFASNet LiteRT files built by us\"); any other use needs a new check",
+      "by": "owner",
+      "until": "2027-03-01"
+    },
+    {
+      "finding": "GHSA-hqmj-h5c6-369m",
+      "decided": "2026-12-01",
+      "disposition": "accepted",
+      "item": "P135",
+      "checked": "onnx 1.17.0 (deployment/face-models/minifasnet-litert/requirements.txt): high, onnx.hub.load() warnings suppressed; fixed in 1.21.0rc1 (GitHub Advisory Database and OSV.dev, 1 December 2026)",
+      "reason": "accepted in writing by the owner (1 December 2026, decision 18) for the offline MiniFASNet LiteRT build only: onnx 1.17.0 runs by hand, once per rebuild, offline (network blocked), on the two pinned and hash-checked MiniFASNet ONNX files, which have no external data; the hub, the version converter and save_external_data are not used, and nothing of onnx ships to a server or a phone. Upgrading needs an onnx2tf that supports a fixed onnx and a rebuild through a pull request (the files would change); decided with the build (docs/decisions.md, \"MiniFASNet LiteRT files built by us\"); any other use needs a new check",
+      "by": "owner",
+      "until": "2027-03-01"
+    },
+    {
+      "finding": "GHSA-q56x-g2fj-4rj6",
+      "decided": "2026-12-01",
+      "disposition": "accepted",
+      "item": "P135",
+      "checked": "onnx 1.17.0 (deployment/face-models/minifasnet-litert/requirements.txt): high, TOCTOU file read/write in save_external_data; fixed in 1.21.0 (GitHub Advisory Database and OSV.dev, 1 December 2026)",
+      "reason": "accepted in writing by the owner (1 December 2026, decision 18) for the offline MiniFASNet LiteRT build only: onnx 1.17.0 runs by hand, once per rebuild, offline (network blocked), on the two pinned and hash-checked MiniFASNet ONNX files, which have no external data; the hub, the version converter and save_external_data are not used, and nothing of onnx ships to a server or a phone. Upgrading needs an onnx2tf that supports a fixed onnx and a rebuild through a pull request (the files would change); decided with the build (docs/decisions.md, \"MiniFASNet LiteRT files built by us\"); any other use needs a new check",
+      "by": "owner",
+      "until": "2027-03-01"
+    },
+    {
+      "finding": "GHSA-486p-g8x4-77mg",
+      "decided": "2026-12-01",
+      "disposition": "accepted",
+      "item": "P135",
+      "checked": "onnx 1.17.0 (deployment/face-models/minifasnet-litert/requirements.txt): medium, duplicate of GHSA-q56x-g2fj-4rj6 (GitHub Advisory Database and OSV.dev, 1 December 2026)",
+      "reason": "accepted in writing by the owner (1 December 2026, decision 18) for the offline MiniFASNet LiteRT build only: onnx 1.17.0 runs by hand, once per rebuild, offline (network blocked), on the two pinned and hash-checked MiniFASNet ONNX files, which have no external data; the hub, the version converter and save_external_data are not used, and nothing of onnx ships to a server or a phone. Upgrading needs an onnx2tf that supports a fixed onnx and a rebuild through a pull request (the files would change); decided with the build (docs/decisions.md, \"MiniFASNet LiteRT files built by us\"); any other use needs a new check",
+      "by": "owner",
+      "until": "2027-03-01"
+    },
+    {
+      "finding": "GHSA-48m4-24cq-37qf",
+      "decided": "2026-12-01",
+      "disposition": "accepted",
+      "item": "P135",
+      "checked": "onnx 1.17.0 (deployment/face-models/minifasnet-litert/requirements.txt): medium, out-of-bounds read in RNN/GRU/LSTM shape inference; fixed in 1.22.0 (GitHub Advisory Database and OSV.dev, 1 December 2026)",
+      "reason": "accepted in writing by the owner (1 December 2026, decision 18) for the offline MiniFASNet LiteRT build only: onnx 1.17.0 runs by hand, once per rebuild, offline (network blocked), on the two pinned and hash-checked MiniFASNet ONNX files, which have no external data; the hub, the version converter and save_external_data are not used, and nothing of onnx ships to a server or a phone. Upgrading needs an onnx2tf that supports a fixed onnx and a rebuild through a pull request (the files would change); decided with the build (docs/decisions.md, \"MiniFASNet LiteRT files built by us\"); any other use needs a new check",
+      "by": "owner",
+      "until": "2027-03-01"
+    },
+    {
+      "finding": "GHSA-6pwm-x34p-fvj2",
+      "decided": "2026-12-01",
+      "disposition": "accepted",
+      "item": "P135",
+      "checked": "onnx 1.17.0 (deployment/face-models/minifasnet-litert/requirements.txt): medium, out-of-bounds read in ConvTranspose shape inference; fixed in 1.22.0 (GitHub Advisory Database and OSV.dev, 1 December 2026)",
+      "reason": "accepted in writing by the owner (1 December 2026, decision 18) for the offline MiniFASNet LiteRT build only: onnx 1.17.0 runs by hand, once per rebuild, offline (network blocked), on the two pinned and hash-checked MiniFASNet ONNX files, which have no external data; the hub, the version converter and save_external_data are not used, and nothing of onnx ships to a server or a phone. Upgrading needs an onnx2tf that supports a fixed onnx and a rebuild through a pull request (the files would change); decided with the build (docs/decisions.md, \"MiniFASNet LiteRT files built by us\"); any other use needs a new check",
+      "by": "owner",
+      "until": "2027-03-01"
+    },
+    {
+      "finding": "GHSA-cmw6-hcpp-c6jp",
+      "decided": "2026-12-01",
+      "disposition": "accepted",
+      "item": "P135",
+      "checked": "onnx 1.17.0 (deployment/face-models/minifasnet-litert/requirements.txt): medium, file read via an external-data hard link; fixed in 1.21.0 (GitHub Advisory Database and OSV.dev, 1 December 2026)",
+      "reason": "accepted in writing by the owner (1 December 2026, decision 18) for the offline MiniFASNet LiteRT build only: onnx 1.17.0 runs by hand, once per rebuild, offline (network blocked), on the two pinned and hash-checked MiniFASNet ONNX files, which have no external data; the hub, the version converter and save_external_data are not used, and nothing of onnx ships to a server or a phone. Upgrading needs an onnx2tf that supports a fixed onnx and a rebuild through a pull request (the files would change); decided with the build (docs/decisions.md, \"MiniFASNet LiteRT files built by us\"); any other use needs a new check",
+      "by": "owner",
+      "until": "2027-03-01"
+    },
+    {
+      "finding": "GHSA-hwpq-hmq9-wj77",
+      "decided": "2026-12-01",
+      "disposition": "accepted",
+      "item": "P135",
+      "checked": "onnx 1.17.0 (deployment/face-models/minifasnet-litert/requirements.txt): medium, null pointer in the Upsample version converter; fixed in 1.22.0 (GitHub Advisory Database and OSV.dev, 1 December 2026)",
+      "reason": "accepted in writing by the owner (1 December 2026, decision 18) for the offline MiniFASNet LiteRT build only: onnx 1.17.0 runs by hand, once per rebuild, offline (network blocked), on the two pinned and hash-checked MiniFASNet ONNX files, which have no external data; the hub, the version converter and save_external_data are not used, and nothing of onnx ships to a server or a phone. Upgrading needs an onnx2tf that supports a fixed onnx and a rebuild through a pull request (the files would change); decided with the build (docs/decisions.md, \"MiniFASNet LiteRT files built by us\"); any other use needs a new check",
+      "by": "owner",
+      "until": "2027-03-01"
+    },
+    {
+      "finding": "GHSA-m4pr-6v3c-6fgr",
+      "decided": "2026-12-01",
+      "disposition": "accepted",
+      "item": "P135",
+      "checked": "onnx 1.17.0 (deployment/face-models/minifasnet-litert/requirements.txt): medium, null pointer in Scan shape inference; fixed in 1.22.0 (GitHub Advisory Database and OSV.dev, 1 December 2026)",
+      "reason": "accepted in writing by the owner (1 December 2026, decision 18) for the offline MiniFASNet LiteRT build only: onnx 1.17.0 runs by hand, once per rebuild, offline (network blocked), on the two pinned and hash-checked MiniFASNet ONNX files, which have no external data; the hub, the version converter and save_external_data are not used, and nothing of onnx ships to a server or a phone. Upgrading needs an onnx2tf that supports a fixed onnx and a rebuild through a pull request (the files would change); decided with the build (docs/decisions.md, \"MiniFASNet LiteRT files built by us\"); any other use needs a new check",
+      "by": "owner",
+      "until": "2027-03-01"
+    },
+    {
+      "finding": "GHSA-p433-9wv8-28xj",
+      "decided": "2026-12-01",
+      "disposition": "accepted",
+      "item": "P135",
+      "checked": "onnx 1.17.0 (deployment/face-models/minifasnet-litert/requirements.txt): medium, external-data symlink traversal; fixed in 1.21.0 (GitHub Advisory Database and OSV.dev, 1 December 2026)",
+      "reason": "accepted in writing by the owner (1 December 2026, decision 18) for the offline MiniFASNet LiteRT build only: onnx 1.17.0 runs by hand, once per rebuild, offline (network blocked), on the two pinned and hash-checked MiniFASNet ONNX files, which have no external data; the hub, the version converter and save_external_data are not used, and nothing of onnx ships to a server or a phone. Upgrading needs an onnx2tf that supports a fixed onnx and a rebuild through a pull request (the files would change); decided with the build (docs/decisions.md, \"MiniFASNet LiteRT files built by us\"); any other use needs a new check",
+      "by": "owner",
+      "until": "2027-03-01"
+    },
+    {
+      "finding": "GHSA-q69g-f4f5-v8m7",
+      "decided": "2026-12-01",
+      "disposition": "accepted",
+      "item": "P135",
+      "checked": "onnx 1.17.0 (deployment/face-models/minifasnet-litert/requirements.txt): medium, denial of service unpacking sub-byte tensors; fixed in 1.22.0 (GitHub Advisory Database and OSV.dev, 1 December 2026)",
+      "reason": "accepted in writing by the owner (1 December 2026, decision 18) for the offline MiniFASNet LiteRT build only: onnx 1.17.0 runs by hand, once per rebuild, offline (network blocked), on the two pinned and hash-checked MiniFASNet ONNX files, which have no external data; the hub, the version converter and save_external_data are not used, and nothing of onnx ships to a server or a phone. Upgrading needs an onnx2tf that supports a fixed onnx and a rebuild through a pull request (the files would change); decided with the build (docs/decisions.md, \"MiniFASNet LiteRT files built by us\"); any other use needs a new check",
+      "by": "owner",
+      "until": "2027-03-01"
+    },
+    {
+      "finding": "GHSA-p893-rvq9-2xf9",
+      "decided": "2026-12-01",
+      "disposition": "accepted",
+      "item": "P135",
+      "checked": "onnx 1.17.0 (deployment/face-models/minifasnet-litert/requirements.txt): low, heap read in the Gemm version converter; fixed in 1.22.0 (GitHub Advisory Database and OSV.dev, 1 December 2026)",
+      "reason": "accepted in writing by the owner (1 December 2026, decision 18) for the offline MiniFASNet LiteRT build only: onnx 1.17.0 runs by hand, once per rebuild, offline (network blocked), on the two pinned and hash-checked MiniFASNet ONNX files, which have no external data; the hub, the version converter and save_external_data are not used, and nothing of onnx ships to a server or a phone. Upgrading needs an onnx2tf that supports a fixed onnx and a rebuild through a pull request (the files would change); decided with the build (docs/decisions.md, \"MiniFASNet LiteRT files built by us\"); any other use needs a new check",
+      "by": "owner",
+      "until": "2027-03-01"
+    },
+    {
+      "finding": "PYSEC-2025-148",
+      "decided": "2026-12-01",
+      "disposition": "accepted",
+      "item": "P135",
+      "checked": "onnx 1.17.0 (deployment/face-models/minifasnet-litert/requirements.txt): CVE-2024-5187, path traversal in onnx.hub model download (GitHub Advisory Database and OSV.dev, 1 December 2026)",
+      "reason": "accepted in writing by the owner (1 December 2026, decision 18) for the offline MiniFASNet LiteRT build only: onnx 1.17.0 runs by hand, once per rebuild, offline (network blocked), on the two pinned and hash-checked MiniFASNet ONNX files, which have no external data; the hub, the version converter and save_external_data are not used, and nothing of onnx ships to a server or a phone. Upgrading needs an onnx2tf that supports a fixed onnx and a rebuild through a pull request (the files would change); decided with the build (docs/decisions.md, \"MiniFASNet LiteRT files built by us\"); any other use needs a new check",
+      "by": "owner",
+      "until": "2027-03-01"
+    },
+    {
+      "finding": "moved:onnxruntime@1.18.1",
+      "decided": "2026-12-01",
+      "disposition": "wait",
+      "item": "P135",
+      "until": "2027-03-01",
+      "checked": "github.com/microsoft/onnxruntime answered 404 on the web and through the API on 1 December 2026, while PyPI still lists ONNX Runtime 1.32.0 (13 November 2026) and points its download link there; we pin 1.18.1, build-only, in deployment/face-models/minifasnet-litert/requirements.txt; our own copy of the exact wheel is kept (deployment/face-models/minifasnet-litert/build-files.json, upstream copies)",
+      "reason": "watch for its new home; no action while we hold our copy. It is a build-only tool (exposure build) used for onnx2tf's ONNX-against-TensorFlow check; the watch follows it through OSV (PyPI) until a new repository is known. Re-check at the quarterly recovery check"
     }
   ]
 }

@@ -1,0 +1,295 @@
+{
+ "doctype": "DocType",
+ "name": "Outside Chat Message",
+ "module": "Outside Chat",
+ "engine": "InnoDB",
+ "creation": "2026-12-05 22:00:00.000000",
+ "modified": "2026-12-05 23:30:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "autoname": "hash",
+ "track_changes": 1,
+ "sort_field": "at",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "outsider",
+ "show_title_field_in_link": 1,
+ "description": "The record of outside communication (P178): every message received from and sent to an outsider through the company bot, saved on arrival. Nobody can edit or delete it, in the Desk or by import; the service writes a row once and afterwards only marks whether it was passed on. An edit (an outsider's, or a member's inside the window) is a new row that names the one it replaces, so both versions stay; a member's deletion is a row of its own with who deleted.",
+ "field_order": [
+  "direction",
+  "kind",
+  "outsider",
+  "room",
+  "thread",
+  "written_by",
+  "triggered_by",
+  "column_when",
+  "at",
+  "delivery",
+  "delivered_at",
+  "tries",
+  "failure",
+  "fallback",
+  "room_copy",
+  "text_section",
+  "text",
+  "version",
+  "replaces",
+  "edited_at",
+  "record_section",
+  "reference_doctype",
+  "reference_name",
+  "mail_to",
+  "ids_section",
+  "telegram_chat_id",
+  "telegram_message_id",
+  "telegram_update_id",
+  "telegram_date",
+  "reply_to",
+  "matrix_event_id",
+  "markup",
+  "callback_id"
+ ],
+ "fields": [
+  {
+   "fieldname": "direction",
+   "fieldtype": "Select",
+   "label": "Direction",
+   "options": "In\nOut",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Kind",
+   "options": "Message\nContact share\nMenu choice\nBot\nAlert\nConsent request\nConsent answer\nThread moved\nDeleted for the outsider",
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "outsider",
+   "fieldtype": "Link",
+   "label": "Outsider",
+   "options": "Outside Chat Contact",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "room",
+   "fieldtype": "Link",
+   "label": "Department (outside room)",
+   "options": "Outside Chat Room",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "thread",
+   "fieldtype": "Link",
+   "label": "Thread",
+   "options": "Outside Chat Thread",
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "written_by",
+   "fieldtype": "Link",
+   "label": "Written by (inside only)",
+   "options": "User",
+   "in_standard_filter": 1,
+   "description": "The employee who wrote, edited, deleted or moved. The outsider never sees it.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "triggered_by",
+   "fieldtype": "Link",
+   "label": "Triggered by",
+   "options": "User",
+   "description": "For an automatic alert: whose action sent it.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_when",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "at",
+   "fieldtype": "Datetime",
+   "label": "Saved at",
+   "in_list_view": 1,
+   "description": "When the business system received or accepted it.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "delivery",
+   "fieldtype": "Select",
+   "label": "Passed on",
+   "options": "Waiting\nDelivered\nWaiting for a choice\nKept only\nNot delivered",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "delivered_at",
+   "fieldtype": "Datetime",
+   "label": "Passed on at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "tries",
+   "fieldtype": "Int",
+   "label": "Tries",
+   "read_only": 1
+  },
+  {
+   "fieldname": "failure",
+   "fieldtype": "Data",
+   "label": "Why not",
+   "read_only": 1
+  },
+  {
+   "fieldname": "fallback",
+   "fieldtype": "Data",
+   "label": "Mail instead",
+   "description": "For a message of the business system that Telegram did not deliver: Mail sent, No mail address, or Mail failed.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "room_copy",
+   "fieldtype": "Select",
+   "label": "Room told",
+   "options": "\nWaiting\nPosted\nNot posted",
+   "search_index": 1,
+   "description": "Whether the department's room was told about a message the business system sent by itself.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "text_section",
+   "fieldtype": "Section Break",
+   "label": "What was said"
+  },
+  {
+   "fieldname": "text",
+   "fieldtype": "Long Text",
+   "label": "Text",
+   "read_only": 1
+  },
+  {
+   "fieldname": "version",
+   "fieldtype": "Int",
+   "label": "Version",
+   "default": "1",
+   "description": "1 as first sent; an edit (the outsider's, or a member's inside the window) is a new row with the next number.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "replaces",
+   "fieldtype": "Link",
+   "label": "Replaces",
+   "options": "Outside Chat Message",
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "edited_at",
+   "fieldtype": "Datetime",
+   "label": "Edit received at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "record_section",
+   "fieldtype": "Section Break",
+   "label": "About a record"
+  },
+  {
+   "fieldname": "reference_doctype",
+   "fieldtype": "Link",
+   "label": "Record type",
+   "options": "DocType",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reference_name",
+   "fieldtype": "Dynamic Link",
+   "label": "Record",
+   "options": "reference_doctype",
+   "read_only": 1
+  },
+  {
+   "fieldname": "mail_to",
+   "fieldtype": "Data",
+   "label": "Mail address for the fallback",
+   "description": "Where the text goes by mail when Telegram does not deliver it.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ids_section",
+   "fieldtype": "Section Break",
+   "label": "Telegram and chat server"
+  },
+  {
+   "fieldname": "telegram_chat_id",
+   "fieldtype": "Data",
+   "label": "Telegram chat",
+   "read_only": 1
+  },
+  {
+   "fieldname": "telegram_message_id",
+   "fieldtype": "Data",
+   "label": "Telegram message",
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "telegram_update_id",
+   "fieldtype": "Data",
+   "label": "Telegram update",
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "telegram_date",
+   "fieldtype": "Data",
+   "label": "Telegram's time (seconds)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reply_to",
+   "fieldtype": "Data",
+   "label": "Answers Telegram message",
+   "read_only": 1
+  },
+  {
+   "fieldname": "matrix_event_id",
+   "fieldtype": "Data",
+   "label": "Chat server message",
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "markup",
+   "fieldtype": "Small Text",
+   "label": "Buttons",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "callback_id",
+   "fieldtype": "Data",
+   "label": "Button press",
+   "hidden": 1,
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ]
+}

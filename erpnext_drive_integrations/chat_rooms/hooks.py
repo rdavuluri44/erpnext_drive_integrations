@@ -3,6 +3,9 @@ after_install = "erpnext_drive_integrations.chat_rooms.sync.install"
 after_migrate = "erpnext_drive_integrations.chat_rooms.sync.install"
 doc_events = {
     "Field Site": {"on_update": "erpnext_drive_integrations.chat_rooms.sync.site_changed"},
+    # P159: the rooms follow the approved teams.
+    "Field Worker Assignment": {"on_update": "erpnext_drive_integrations.chat_rooms.sync.assignment_changed",
+                                "on_trash": "erpnext_drive_integrations.chat_rooms.sync.assignment_changed"},
     "User": {"validate": "erpnext_drive_integrations.chat_rooms.sync.validate_user",
              "on_update": "erpnext_drive_integrations.chat_rooms.sync.user_changed"},
 }

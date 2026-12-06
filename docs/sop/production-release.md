@@ -31,6 +31,10 @@ when nothing that runs changed: owner, 26 November 2026, P91); never on the oper
 1. **Advisories.** Check the security advisories and release notes of every component the release ships or
    touches, against the versions we pin. Write "advisories checked: none open" or the list in the pull request and
    the release record. A known high or critical flaw blocks the release unless the owner accepts it in writing.
+   **When the release brings the real client address to the ERP (P141, P143):** first list the users whose
+   "Restrict IP" names the proxy's network, who would be refused afterwards: `bench --site <site> execute
+   erpnext_drive_integrations.operations.release_checks.users_restricted_to_network --kwargs "{'network':
+   '<workspace network>'}"`, and correct them before the release.
 2. **Plan.** Run `python3 tools/promotion_plan.py <commit production runs> origin/main`. It lists every stack,
    setup step, live setting and restart the release reaches, and what the test site could not cover. Read it to
    the end; tell the owner what users will notice.

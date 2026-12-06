@@ -1,0 +1,356 @@
+{
+ "doctype": "DocType",
+ "name": "File Link",
+ "module": "File Links",
+ "engine": "InnoDB",
+ "creation": "2026-12-05 20:00:00.000000",
+ "modified": "2026-12-05 23:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "autoname": "hash",
+ "track_changes": 1,
+ "sort_field": "made_at",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "file_name",
+ "show_title_field_in_link": 0,
+ "description": "A link to one file in Drive for one recipient (P182): which file (its space, path and Drive id, never its content), who made it, for whom, when it ends, how many downloads it allows, whether it asks for a one-time code, and the proof of what was sent (the file's SHA-256 and size when the link was made). Changed only by its own calls (file_links/service.py); the admin may read it. The link's secret and the one-time code are never kept: only keyed hashes, and a seed that is useless without the site's key. An inside link (a file sent in a chat room, P181) has no secret and no page: it names the room it was sent to, and only a signed-in person who is in that room opens it.",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "field_order": [
+  "state",
+  "file_name",
+  "for_whom",
+  "contact",
+  "recipient_email",
+  "recipients",
+  "reference_doctype",
+  "reference_name",
+  "sent_through",
+  "inside_only",
+  "chat_room",
+  "chat_room_name",
+  "column_who",
+  "made_by",
+  "made_at",
+  "days",
+  "expires_at",
+  "revoked_by",
+  "revoked_at",
+  "locked_at",
+  "file_section",
+  "project",
+  "space_id",
+  "path",
+  "file_id",
+  "column_proof",
+  "sha256",
+  "size",
+  "drive_etag",
+  "drive_checksum",
+  "always_latest",
+  "use_section",
+  "downloads_allowed",
+  "downloads_used",
+  "last_download_at",
+  "column_code",
+  "needs_code",
+  "code_tries_used",
+  "code_expires_at",
+  "hidden_section",
+  "request_id",
+  "token_seed",
+  "token_digest",
+  "code_digest"
+ ],
+ "fields": [
+  {
+   "fieldname": "state",
+   "fieldtype": "Select",
+   "label": "State",
+   "read_only": 1,
+   "options": "Open\nEnded\nRevoked\nLocked",
+   "default": "Open",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "file_name",
+   "fieldtype": "Data",
+   "label": "File",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "for_whom",
+   "fieldtype": "Data",
+   "label": "For whom",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "contact",
+   "fieldtype": "Link",
+   "label": "Contact",
+   "read_only": 1,
+   "options": "Contact"
+  },
+  {
+   "fieldname": "recipient_email",
+   "fieldtype": "Data",
+   "label": "Recipient's mail address",
+   "read_only": 1
+  },
+  {
+   "fieldname": "recipients",
+   "fieldtype": "Small Text",
+   "label": "The mail's recipients this link is for",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reference_doctype",
+   "fieldtype": "Link",
+   "options": "DocType",
+   "label": "Sent with (record type)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reference_name",
+   "fieldtype": "Dynamic Link",
+   "options": "reference_doctype",
+   "label": "Sent with (record)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sent_through",
+   "fieldtype": "Select",
+   "label": "Sent through",
+   "read_only": 1,
+   "options": "Desk\nPhone app\nMail\nERP mail\nChat\nTelegram\nOther",
+   "default": "Desk"
+  },
+  {
+   "fieldname": "inside_only",
+   "fieldtype": "Check",
+   "label": "Inside link (a file sent in chat: no secret, no page; opened by the people in the room)",
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "chat_room",
+   "fieldtype": "Data",
+   "label": "Chat room it was sent to (room ID)",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "chat_room_name",
+   "fieldtype": "Data",
+   "label": "The room's name when it was sent",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_who",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "made_by",
+   "fieldtype": "Link",
+   "label": "Made by",
+   "read_only": 1,
+   "options": "User",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "made_at",
+   "fieldtype": "Datetime",
+   "label": "Made at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "days",
+   "fieldtype": "Int",
+   "label": "Valid for (days)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "expires_at",
+   "fieldtype": "Datetime",
+   "label": "Valid until",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "revoked_by",
+   "fieldtype": "Link",
+   "label": "Revoked by",
+   "read_only": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "revoked_at",
+   "fieldtype": "Datetime",
+   "label": "Revoked at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "locked_at",
+   "fieldtype": "Datetime",
+   "label": "Locked at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "file_section",
+   "fieldtype": "Section Break",
+   "label": "The file in Drive"
+  },
+  {
+   "fieldname": "project",
+   "fieldtype": "Link",
+   "label": "Project",
+   "read_only": 1,
+   "options": "Project"
+  },
+  {
+   "fieldname": "space_id",
+   "fieldtype": "Data",
+   "label": "Drive space",
+   "read_only": 1
+  },
+  {
+   "fieldname": "path",
+   "fieldtype": "Small Text",
+   "label": "Path in the space",
+   "read_only": 1
+  },
+  {
+   "fieldname": "file_id",
+   "fieldtype": "Data",
+   "label": "Drive file id",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_proof",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "sha256",
+   "fieldtype": "Data",
+   "label": "SHA-256 when the link was made",
+   "read_only": 1
+  },
+  {
+   "fieldname": "size",
+   "fieldtype": "Int",
+   "label": "Size in bytes when the link was made",
+   "read_only": 1
+  },
+  {
+   "fieldname": "drive_etag",
+   "fieldtype": "Data",
+   "label": "Drive's version mark (ETag)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "drive_checksum",
+   "fieldtype": "Small Text",
+   "label": "Drive's own checksums",
+   "read_only": 1
+  },
+  {
+   "fieldname": "always_latest",
+   "fieldtype": "Check",
+   "label": "Always the latest version (not only the one fingerprinted)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "use_section",
+   "fieldtype": "Section Break",
+   "label": "Downloads and the one-time code"
+  },
+  {
+   "fieldname": "downloads_allowed",
+   "fieldtype": "Int",
+   "label": "Downloads allowed",
+   "read_only": 1
+  },
+  {
+   "fieldname": "downloads_used",
+   "fieldtype": "Int",
+   "label": "Downloads so far",
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "last_download_at",
+   "fieldtype": "Datetime",
+   "label": "Last download",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_code",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "needs_code",
+   "fieldtype": "Check",
+   "label": "Asks for a one-time code",
+   "read_only": 1
+  },
+  {
+   "fieldname": "code_tries_used",
+   "fieldtype": "Int",
+   "label": "Wrong codes in a row",
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "code_expires_at",
+   "fieldtype": "Datetime",
+   "label": "Current code valid until",
+   "read_only": 1
+  },
+  {
+   "fieldname": "hidden_section",
+   "fieldtype": "Section Break",
+   "hidden": 1
+  },
+  {
+   "fieldname": "request_id",
+   "fieldtype": "Data",
+   "label": "Request ID",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "token_seed",
+   "fieldtype": "Data",
+   "label": "Secret seed",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "token_digest",
+   "fieldtype": "Data",
+   "label": "Secret (keyed hash)",
+   "hidden": 1,
+   "read_only": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "code_digest",
+   "fieldtype": "Data",
+   "label": "One-time code (keyed hash)",
+   "hidden": 1,
+   "read_only": 1
+  }
+ ]
+}

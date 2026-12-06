@@ -27,17 +27,33 @@
     "candidates",
     "note",
     "employee",
+    "suggested_employee",
     "entry",
     "resolved_by",
     "resolved_at",
-    "remarks"
+    "remarks",
+    "source",
+    "face_phone",
+    "claimed_employee",
+    "phone_how",
+    "phone_score",
+    "server_score",
+    "result",
+    "reason",
+    "hr_told",
+    "alignment",
+    "check_tries",
+    "next_check_at",
+    "phone_claim",
+    "phone_points",
+    "taken_long_ago"
   ],
   "fields": [
     {
       "fieldname": "state",
       "label": "State",
       "fieldtype": "Select",
-      "options": "Needs review\nMatched\nResolved\nRejected",
+      "options": "Checking\nNeeds review\nMatched\nResolved\nRejected",
       "reqd": 1,
       "in_list_view": 1,
       "read_only": 1
@@ -174,6 +190,14 @@
       "read_only": 1
     },
     {
+      "fieldname": "suggested_employee",
+      "label": "Worker the server suggests",
+      "fieldtype": "Link",
+      "options": "Employee",
+      "read_only": 1,
+      "description": "The worker the server's own face match found for this capture (owner, 1 December 2026): the project manager may approve only this worker, or reject the capture. Empty: no suggestion; reject only."
+    },
+    {
       "fieldname": "entry",
       "label": "Attendance entry",
       "fieldtype": "Link",
@@ -198,14 +222,115 @@
       "label": "Reason or remarks",
       "fieldtype": "Small Text",
       "read_only": 1
+    },
+    {
+      "fieldname": "source",
+      "label": "Came from",
+      "fieldtype": "Select",
+      "read_only": 1,
+      "options": "Face capture\nPhone sync",
+      "default": "Face capture"
+    },
+    {
+      "fieldname": "face_phone",
+      "label": "Field attendance phone",
+      "fieldtype": "Link",
+      "read_only": 1,
+      "options": "Field Face Phone"
+    },
+    {
+      "fieldname": "claimed_employee",
+      "label": "Worker the phone named",
+      "fieldtype": "Link",
+      "read_only": 1,
+      "options": "Employee"
+    },
+    {
+      "fieldname": "phone_how",
+      "label": "How the phone chose the worker",
+      "fieldtype": "Data",
+      "read_only": 1
+    },
+    {
+      "fieldname": "phone_score",
+      "label": "Phone score",
+      "fieldtype": "Float",
+      "read_only": 1,
+      "precision": "4"
+    },
+    {
+      "fieldname": "server_score",
+      "label": "Server score",
+      "fieldtype": "Float",
+      "read_only": 1,
+      "precision": "4"
+    },
+    {
+      "fieldname": "result",
+      "label": "Phone and server",
+      "fieldtype": "Data",
+      "read_only": 1
+    },
+    {
+      "fieldname": "reason",
+      "label": "Why it is here",
+      "fieldtype": "Data",
+      "read_only": 1
+    },
+    {
+      "fieldname": "hr_told",
+      "label": "HR told",
+      "fieldtype": "Check",
+      "read_only": 1,
+      "default": "0"
+    },
+    {
+      "fieldname": "alignment",
+      "label": "Re-check lined up on (phone or server points)",
+      "fieldtype": "Data",
+      "read_only": 1
+    },
+    {
+      "fieldname": "check_tries",
+      "label": "Server re-check tries",
+      "fieldtype": "Int",
+      "read_only": 1,
+      "default": "0",
+      "description": "P158: how many times the background re-check of this synced capture failed and was tried again."
+    },
+    {
+      "fieldname": "next_check_at",
+      "label": "Server re-check due",
+      "fieldtype": "Datetime",
+      "read_only": 1,
+      "search_index": 1,
+      "description": "P158: when the background re-check takes this capture (again); while a try runs, the time after which it may be taken again. Indexed with the site and the state (site_state_next_check_index)."
+    },
+    {
+      "fieldname": "phone_claim",
+      "label": "What the phone said (for the re-check)",
+      "fieldtype": "Small Text",
+      "read_only": 1,
+      "hidden": 1,
+      "description": "P158: the phone's claim (workers and scores, no face data) kept until the background re-check has decided; cleared then."
+    },
+    {
+      "fieldname": "phone_points",
+      "label": "The phone's face points (for the re-check)",
+      "fieldtype": "Small Text",
+      "read_only": 1,
+      "hidden": 1,
+      "description": "P158: the phone's five face points, moved onto the stored photo, kept until the background re-check has decided; cleared then."
+    },
+    {
+      "fieldname": "taken_long_ago",
+      "label": "Taken offline more than a day ago",
+      "fieldtype": "Check",
+      "read_only": 1,
+      "default": "0"
     }
   ],
   "permissions": [
-    {
-      "role": "Field Attendance Manager",
-      "read": 1,
-      "report": 1
-    },
     {
       "role": "System Manager",
       "read": 1,

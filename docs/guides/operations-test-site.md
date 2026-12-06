@@ -127,3 +127,13 @@ Follow `docs/test-rebuild-runbook.md` for the commands. In order:
   `docs/test-rebuild-runbook.md` and `docs/modules/test-refresh.md`.
 - Guides: [building and deploying](operations-build-and-deploy.md), [release and promotion](operations-release-and-promotion.md).
 - Work items: P38, P54, P63, P65, P67, P71.
+
+## The one mail a test copy may send for the link page (owner, 6 December 2026)
+
+A test copy mutes all mail. Two kinds go out all the same, both through the dedicated test account
+(`cloud_test_form_smtp`) and marked "[TEST]": the onboarding forms (P38), and the one-time code of our own link
+page (P182). The code goes only to the addresses in the site setting `cloud_test_mail_to` (a list in the test
+profile's site settings; empty by default). To try a sensitive file's code on the test site, put the tester's own
+address on that list, make the link for that address, and take the address off again afterwards. Code:
+`file_links/service.py` (`_mail_code`); refusal `mail_failed` for every other address.
+

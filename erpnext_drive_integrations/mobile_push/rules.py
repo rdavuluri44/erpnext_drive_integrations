@@ -21,25 +21,45 @@ NEVER = ('doctype', 'docname', 'site', 'site_label')
 # 2026): a new field is added here on purpose, never passed through by accident.
 EXTRA = ('needs', 'sound', 'count', 'oldest_hours')
 EXTRA_LENGTH = 32
+# Kinds the phone shows nothing for (P158; owner, 1 December 2026): `remove` takes an alert away or quietly lowers its
+# count. They go at normal priority. Android lets an app wake the phone with high priority only for messages that
+# show something, and lowers an app that sends high priority without showing anything; a decision, work, a returned
+# entry and a reminder (which rings again) stay high.
+# `read` (P149) quietly refreshes the mail count.
+QUIET_KINDS = ('remove', 'read')
 
 
-def message(token, kind, about=None, mark=None, extra=None):
-    """One FCM v1 data message, high priority so a sleeping phone wakes. Data only: the phone writes the visible
+def priority(kind):
+    """`NORMAL` for a message that shows nothing on the phone, `HIGH` for every other."""
+    return 'NORMAL' if kind in QUIET_KINDS else 'HIGH'
+
+
+def message(token, kind, about=None, mark=None, extra=None, seq=None):
+    """One FCM v1 data message, high priority so a sleeping phone wakes (normal for one that shows nothing,
+    `priority`). Data only: the phone writes the visible
     text from the kind and from `about` (a short code for the sort of thing: `payment`, `leave`), so no person's
     name, amount, document type, document ID or site name ever leaves the server. `mark` names the thing for this
     one phone without saying what it is: the phone asks the server what it stands for, as the signed-in person.
-    A newer alert of the same kind and sort replaces an older one that is still queued. `extra` is for the
+    A newer alert of the same kind and sort replaces an older one that is still queued (not a removal). `extra` is for the
     notification service's own short fields (what the message needs, a count); it can never replace the fields
-    above or bring in a document or a site."""
+    above or bring in a document or a site. `seq` (S5 on #225), sent only beside a mark, is the order of this
+    message among the messages for that mark, as digits: the phone ignores a `remove` whose `seq` is lower than the
+    alert it shows for the mark (a late removal of an earlier alert)."""
     data = {'v': '2', 'kind': kind}
     for field, value in (('about', about), ('mark', mark)):
         if value:
             data[field] = str(value)
+    if mark and isinstance(seq, int) and not isinstance(seq, bool) and seq >= 0:
+        data['seq'] = str(seq)
     for field, value in (extra or {}).items():
         if str(field) in EXTRA and str(field) not in NEVER:
             data.setdefault(str(field), str(value)[:EXTRA_LENGTH])
-    return {'message': {'token': token, 'data': data,
-                        'android': {'priority': 'HIGH', 'ttl': '3600s', 'collapse_key': f"{kind}:{about or ''}"}}}
+    android = {'priority': priority(kind), 'ttl': '3600s'}
+    if kind not in QUIET_KINDS:
+        android['collapse_key'] = f"{kind}:{about or ''}"
+    # A removal is never collapsed: each one names its own alert (its mark), and at normal priority a sleeping phone
+    # may hold several queued at once; collapsed, all but the last would be lost and their alerts stay (P158).
+    return {'message': {'token': token, 'data': data, 'android': android}}
 
 
 def dead_token(status, body):

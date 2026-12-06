@@ -291,7 +291,9 @@ def face_model_sources(source):
         return []
     pins = json.loads(path.read_text())
     out = []
-    for pin in pins.get('sources') or [pins]:
+    # P135: the phone add-on's publishers too (`phone_sources`); the files built by us have no publisher to copy from.
+    phone = [p for p in pins.get('phone_sources') or [] if p.get('repository') and p.get('commit')]
+    for pin in (pins.get('sources') or [pins]) + phone:
         repository, commit = pin['repository'].rstrip('/'), pin['commit']
         files = []
         for f in pin.get('files') or []:
@@ -333,6 +335,27 @@ def plan(source):
             out.append({'id': 'models:%s@%s' % (repository, commit), 'kind': 'models',
                         'key': 'face-models-' + repository.rsplit('/', 1)[-1], 'version': commit[:12],
                         'origin': repository, 'files': files, 'name': name})
+    out += build_file_sources(source)
+    return out
+
+
+def build_file_sources(source):
+    """Package files a build we run by hand installed (P135: the MiniFASNet LiteRT build), listed with their
+    publisher URL and SHA-256 in a `build-files.json` under deployment/. Each list is one copy, kept with the same
+    per-file checksum check as the face models; a changed list is a new copy, the old one stays."""
+    out = []
+    root = Path(source)
+    for path in sorted((root / 'deployment').rglob('build-files.json')):
+        listed = json.loads(path.read_text(encoding='utf-8'))
+        files = [{'name': f['name'], 'url': f['url'], 'sha256': f['sha256'], 'licence': f.get('licence')}
+                 for f in listed.get('files') or []]
+        if not files:
+            continue
+        relative = path.relative_to(root).as_posix()
+        version = hashlib.sha256(json.dumps([f['sha256'] for f in files]).encode()).hexdigest()[:12]
+        out.append({'id': 'files:%s@%s' % (relative, version), 'kind': 'models',
+                    'key': 'build-' + path.parent.name, 'version': version,
+                    'origin': relative, 'files': files, 'name': 'build files of ' + path.parent.name})
     return out
 
 

@@ -294,6 +294,14 @@ class RepositoryInventoryTests(unittest.TestCase):
                     'prom/prometheus', 'grafana/grafana', 'grafana/loki', 'grafana/alloy', 'prom/node-exporter',
                     'ghcr.io/google/cadvisor']:
             self.assertIn(key, names)
+        # P135: the build-only tools of the MiniFASNet LiteRT files take their versions from the pinned requirements.
+        build = {c['key']: c for c in items if c.get('requirements')}
+        self.assertEqual({k: build[k]['version'] for k in build},
+                         {'onnx2tf': '1.28.8', 'tensorflow': '2.19.0', 'ai-edge-litert': '2.4.1', 'onnx': '1.17.0',
+                          'onnxruntime': '1.18.1'})
+        for c in build.values():
+            self.assertEqual(c['exposure'], 'build', c['key'])
+            self.assertEqual(c['osv']['ecosystem'], 'PyPI', c['key'])
         # P91: every app with a workaround in docs/upstream-customizations.md points to its entries there.
         for key in ['insights', 'bulwark-webmail', 'onlyoffice/documentserver', 'ghcr.io/goauthentik/server',
                     'owncloud/ocis', 'stalwartlabs/stalwart', 'ghcr.io/paperless-ngx/paperless-ngx', 'coolify',

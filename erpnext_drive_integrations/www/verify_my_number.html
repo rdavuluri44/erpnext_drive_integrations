@@ -1,0 +1,25 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer"><title>Verify your mobile number</title><style>body{margin:0;background:#f8fafc;color:#26364b;font:16px system-ui;min-height:100dvh;display:grid;place-items:center}main{max-width:440px;width:100%;padding:28px;box-sizing:border-box}h1{font-weight:500;font-size:24px}p{line-height:1.55;color:#475569}input,button,a.b{font:inherit;padding:11px 14px;border-radius:8px;border:1px solid #cbd5e1;box-sizing:border-box}input{width:100%;margin:8px 0}button,a.b{display:inline-block;background:#26364b;color:#fff;border-color:#26364b;text-decoration:none;cursor:pointer}pre{white-space:pre-wrap;background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:12px}#qr svg{width:200px;height:200px}.hide{display:none}.err{color:#b91c1c}.ok{color:#15803d}</style></head><body><main>
+<h1>Verify your mobile number</h1>
+<div id="ask"><p>Type the mobile number of the phone you will use. You then send one text message from that phone. This proves the phone is yours; it does not register you.</p>
+<form id="form"><label for="n">Mobile number</label><input id="n" name="mobile" inputmode="tel" autocomplete="tel" placeholder="+91 90000 00000" required><button type="submit">Continue</button></form></div>
+<div id="send" class="hide"><p>On the phone with this number, send this text to <b id="to"></b>. Send it from this phone only.</p><pre id="text"></pre>
+<p><a class="b" id="sms" href="#">Open my messages</a></p>
+<p id="qrnote">On a computer? Scan this with the phone:</p><div id="qr"></div><p id="wait">Waiting for your message. This page updates by itself.</p></div>
+<p id="msg" class="err" role="status"></p>
+<p id="done" class="ok hide">Your number is verified. You can go back to the form you came from.</p>
+<script>
+var CALL='/api/method/erpnext_drive_integrations.phone_app.vendor_check.';
+var $=function(i){return document.getElementById(i)},check=null,timer=null;
+function post(name,data){var b=new URLSearchParams(data||{});return fetch(CALL+name,{method:'POST',credentials:'omit',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:b}).then(function(r){return r.json().then(function(j){return{ok:r.ok,j:j}})})}
+var WORDS={rate_limited:'Too many tries. Please try again later.',mobile_invalid:'Enter a mobile number with 10 to 15 digits.',number_check_not_configured:'This check is not available right now. Please tell the office.',not_available:'This check is not available right now. Please tell the office.'};
+function fail(r){var c=r.j&&r.j.code;$('msg').textContent=WORDS[c]||'This did not work. Please try again.'}
+function stop(){clearInterval(timer);timer=null}
+function poll(){post('status',{check:check}).then(function(r){if(!r.ok){stop();return fail(r)}var s=r.j.message;
+if(s.state==='matched'){stop();$('send').classList.add('hide');$('done').classList.remove('hide');$('msg').textContent=''}
+else if(s.state==='expired'){stop();$('msg').textContent='The time ran out. Reload this page and start again.'}
+else if(s.state==='wrong_number'){stop();$('msg').textContent='The text came from a different number than the one you typed. Reload this page and start again.'}})}
+$('form').addEventListener('submit',function(e){e.preventDefault();$('msg').textContent='';post('start',{mobile:$('n').value}).then(function(r){if(!r.ok)return fail(r);var a=r.j.message;check=a.check;
+$('to').textContent=a.to;$('text').textContent=a.text;$('sms').setAttribute('href',a.sms);
+if(a.qr){$('qr').innerHTML=a.qr}else{$('qr').classList.add('hide');$('qrnote').classList.add('hide')}
+$('ask').classList.add('hide');$('send').classList.remove('hide');timer=setInterval(poll,4000)})});
+</script></main></body></html>

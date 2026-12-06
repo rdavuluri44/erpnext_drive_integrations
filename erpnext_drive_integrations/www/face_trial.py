@@ -1,5 +1,5 @@
 """Face attendance trial page (P95; owner and MD, 29 November 2026): enrol a face and try attendance by face with the
-phone's camera in the browser, on a site whose config switches face attendance on. It records no attendance: the
+phone's camera in the browser, on the test deployment only. It records no attendance: the
 attendance check only shows whom the server recognises. Remove it once the mobile app has these screens."""
 import frappe
 
@@ -7,10 +7,11 @@ no_cache = 1
 
 
 def get_context(context):
-    # Only where face attendance is switched on (P95 follow-up, 30 November 2026): elsewhere the page does not exist,
+    # Only on the test deployment (owner, 1 December 2026: face attendance is always on, so the old face switch no
+    # longer hides this trial page on production; P95 follow-up, 30 November 2026): elsewhere the page does not exist,
     # also for a signed-out visitor, who is not sent to sign in first (review on #187).
-    from erpnext_drive_integrations.custom_hr import face_service
-    if not face_service.enabled():
+    import os
+    if os.environ.get('CLOUD_DEPLOYMENT_TIER') != 'test':
         raise frappe.PageDoesNotExistError
     if frappe.session.user == 'Guest':
         frappe.local.flags.redirect_location = '/login?redirect-to=%2Fface-trial'

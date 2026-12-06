@@ -79,6 +79,10 @@
         {
           "date": "2026-11-28",
           "result": "1 new reply, thread open: the maintainers reproduced it and opened their bug 85458; no fix yet, our workaround stays"
+        },
+        {
+          "date": "2026-12-03",
+          "result": "checked: still open, no new reply since 27 November; we added a comment: a new sheet view on a date-filtered sheet fails the save (issuecomment-7375839337), asked whether it should be its own issue"
         }
       ]
     },

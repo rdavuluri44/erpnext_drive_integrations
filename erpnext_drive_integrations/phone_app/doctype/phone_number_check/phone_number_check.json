@@ -1,0 +1,233 @@
+{
+ "doctype": "DocType",
+ "name": "Phone Number Check",
+ "module": "Phone App",
+ "engine": "InnoDB",
+ "creation": "2026-12-05 18:00:00.000000",
+ "modified": "2026-12-05 18:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "autoname": "hash",
+ "track_changes": 1,
+ "sort_field": "requested_at",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "user",
+ "show_title_field_in_link": 0,
+ "description": "A check of a person's (or, for a vendor, a typed) mobile number (P184): the person's own phone sends an SMS with a one-time code to the company's receiving number, and the server matches the code and the sender with the number on record; or the project manager verifies it in person. It proves control of the number only. Changed only by its own calls (phone_app/number_check.py); the admin may read it. The code itself is never kept.",
+ "field_order": [
+  "kind",
+  "state",
+  "user",
+  "employee",
+  "number",
+  "receiver",
+  "sent_to",
+  "column_times",
+  "requested_at",
+  "expires_at",
+  "expires_utc",
+  "matched_at",
+  "received_at",
+  "sender_seen",
+  "vendor_section",
+  "attached_to",
+  "attached_at",
+  "in_person_section",
+  "verified_in_person_by",
+  "in_person_role",
+  "in_person_reason",
+  "hidden_section",
+  "request_id",
+  "code_seed",
+  "code_digest",
+  "token_digest"
+ ],
+ "fields": [
+  {
+   "fieldname": "state",
+   "fieldtype": "Select",
+   "label": "State",
+   "options": "Waiting\nMatched\nExpired\nWrong number\nVerified in person",
+   "default": "Waiting",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "User",
+   "options": "User",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "employee",
+   "fieldtype": "Link",
+   "label": "Employee",
+   "options": "Employee",
+   "read_only": 1
+  },
+  {
+   "fieldname": "number",
+   "fieldtype": "Data",
+   "label": "Number checked",
+   "description": "The number on the person's record when the check started (a vendor: the number typed on the page); the SMS must come from it.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "receiver",
+   "fieldtype": "Link",
+   "label": "Receiver",
+   "options": "Number Check Receiver",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sent_to",
+   "fieldtype": "Data",
+   "label": "Receiving number given",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_times",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "requested_at",
+   "fieldtype": "Datetime",
+   "label": "Started at",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "expires_at",
+   "fieldtype": "Datetime",
+   "label": "Code valid until",
+   "read_only": 1
+  },
+  {
+   "fieldname": "expires_utc",
+   "fieldtype": "Data",
+   "label": "Code valid until (UTC, as the app was told)",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "matched_at",
+   "fieldtype": "Datetime",
+   "label": "Verified at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "received_at",
+   "fieldtype": "Datetime",
+   "label": "Message received at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sender_seen",
+   "fieldtype": "Data",
+   "label": "Sender seen",
+   "description": "The person's own number when it matched; the last four digits only of any other sender.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "in_person_section",
+   "fieldtype": "Section Break",
+   "label": "Verified in person"
+  },
+  {
+   "fieldname": "verified_in_person_by",
+   "fieldtype": "Link",
+   "label": "Verified in person by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "in_person_role",
+   "fieldtype": "Data",
+   "label": "Their role",
+   "read_only": 1
+  },
+  {
+   "fieldname": "in_person_reason",
+   "fieldtype": "Small Text",
+   "label": "Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "hidden_section",
+   "fieldtype": "Section Break",
+   "hidden": 1
+  },
+  {
+   "fieldname": "request_id",
+   "fieldtype": "Data",
+   "label": "Request ID",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "code_seed",
+   "fieldtype": "Data",
+   "label": "Code seed",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "code_digest",
+   "fieldtype": "Data",
+   "label": "Code (keyed hash)",
+   "hidden": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Kind",
+   "options": "Staff\nVendor",
+   "default": "Staff",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1,
+   "description": "Staff: a person of ours, the number on their record. Vendor: a number typed on the public page, with no user."
+  },
+  {
+   "fieldname": "vendor_section",
+   "fieldtype": "Section Break",
+   "label": "Vendor check (P184)"
+  },
+  {
+   "fieldname": "attached_to",
+   "fieldtype": "Link",
+   "label": "Attached to",
+   "options": "Vendor Onboarding",
+   "read_only": 1
+  },
+  {
+   "fieldname": "attached_at",
+   "fieldtype": "Datetime",
+   "label": "Attached at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "token_digest",
+   "fieldtype": "Data",
+   "label": "Token (keyed hash)",
+   "hidden": 1,
+   "search_index": 1,
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ]
+}

@@ -1,0 +1,118 @@
+{
+ "doctype": "DocType",
+ "name": "Full Copy Record",
+ "module": "File Links",
+ "engine": "InnoDB",
+ "creation": "2026-12-05 23:00:00.000000",
+ "modified": "2026-12-05 23:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "autoname": "hash",
+ "track_changes": 1,
+ "sort_field": "sent_at",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "reason",
+ "show_title_field_in_link": 0,
+ "description": "The record of a full copy of a file sent by mail instead of a link (P17): who sent it, to whom (outside the company only), with which ERP record, the legal reason from the admin's list, the note, and every file with its size and SHA-256. Written once by its own calls (file_links/mail_links.py); nothing changes or deletes it.",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "field_order": [
+  "sent_by",
+  "sent_at",
+  "sent_through",
+  "recipients",
+  "column_why",
+  "reason",
+  "note",
+  "reference_doctype",
+  "reference_name",
+  "files_section",
+  "files",
+  "request_id"
+ ],
+ "fields": [
+  {
+   "fieldname": "sent_by",
+   "fieldtype": "Link",
+   "label": "Sent by",
+   "read_only": 1,
+   "options": "User",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "sent_at",
+   "fieldtype": "Datetime",
+   "label": "Sent at",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "sent_through",
+   "fieldtype": "Select",
+   "label": "Sent through",
+   "read_only": 1,
+   "options": "Mail\nERP mail"
+  },
+  {
+   "fieldname": "recipients",
+   "fieldtype": "Small Text",
+   "label": "Recipients (outside the company)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_why",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Data",
+   "label": "Legal reason",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "note",
+   "fieldtype": "Small Text",
+   "label": "Note",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reference_doctype",
+   "fieldtype": "Link",
+   "label": "Sent with (record type)",
+   "read_only": 1,
+   "options": "DocType"
+  },
+  {
+   "fieldname": "reference_name",
+   "fieldtype": "Dynamic Link",
+   "label": "Sent with (record)",
+   "read_only": 1,
+   "options": "reference_doctype"
+  },
+  {
+   "fieldname": "files_section",
+   "fieldtype": "Section Break",
+   "label": "What was sent"
+  },
+  {
+   "fieldname": "files",
+   "fieldtype": "Small Text",
+   "label": "Files (name, size in bytes, SHA-256; one a line)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "request_id",
+   "fieldtype": "Data",
+   "label": "Request ID",
+   "read_only": 1,
+   "hidden": 1
+  }
+ ]
+}

@@ -24,14 +24,25 @@ _configured = frappe.conf.get("cloud_features") or {}
 def _values(value):
     return list(value) if isinstance(value, (tuple, list)) else [value]
 
+# Features that are off unless cloud_features switches them on (true): our own link page (P182) and the company
+# Telegram bot for outsiders (P178).
+_OFF_UNLESS_ON = ("file_links", "outside_chat")
+
 def _feature_enabled(name, configured):
-    """cloud_features switch for one feature; `custom_hr` was called `field` before, and that key still counts."""
+    """cloud_features switch for one feature; `custom_hr` was called `field` before, and that key still counts.
+    A feature in `_OFF_UNLESS_ON` loads only when its switch is true."""
+    if name in _OFF_UNLESS_ON:
+        return configured.get(name) is True
     return configured.get(name, configured.get("field", True) if name == "custom_hr" else True) is not False
 
-for _feature in ("portal", "custom_hr", "onboarding", "drive_store", "chat_rooms", "mobile_push", "notifications", "team_tasks", "admin_alerts"):
-    if not _feature_enabled(_feature, _configured):
+# The pay privacy hooks (owner, decisions 13 and 26) and the device and presence rules (P172) load always, whatever
+# features are switched off.
+_ALWAYS = {"pay": "erpnext_drive_integrations.custom_hr.pay_hooks",
+           "presence": "erpnext_drive_integrations.custom_hr.presence_hooks"}
+for _feature in ("portal", "custom_hr", "onboarding", "drive_store", "chat_rooms", "mobile_push", "notifications", "team_tasks", "admin_alerts", "phone_app", "file_links", "outside_chat", "pay", "presence"):
+    if _feature not in _ALWAYS and not _feature_enabled(_feature, _configured):
         continue
-    _fragment = import_module(f"erpnext_drive_integrations.{_feature}.hooks")
+    _fragment = import_module(_ALWAYS.get(_feature) or f"erpnext_drive_integrations.{_feature}.hooks")
     for _key in _list_hooks:
         if hasattr(_fragment, _key):
             globals()[_key].extend(_values(getattr(_fragment, _key)))
@@ -48,6 +59,15 @@ for _feature in ("portal", "custom_hr", "onboarding", "drive_store", "chat_rooms
             scheduler_events.setdefault(_frequency, []).extend(_values(_handlers))
     website_route_rules.extend(getattr(_fragment, "website_route_rules", []))
     fixtures.extend(getattr(_fragment, "fixtures", []))
+
+# P150: old crash reports are deleted on time even while the phone_app feature is switched off.
+scheduler_events.setdefault("daily", []).append("erpnext_drive_integrations.phone_app.crash.clean_up")
+# P82: sign-up requests that waited too long expire every 5 minutes and their face photo is deleted, even while the
+# phone_app feature is switched off; enrolments of approved phones are found by the same job.
+scheduler_events.setdefault("cron", {}).setdefault("*/5 * * * *", []).append(
+    "erpnext_drive_integrations.phone_app.signup.sweep")
+# P82: a sign-up request's face photo is opened only through the sign-up's own call, never as a file.
+has_permission.setdefault("File", "erpnext_drive_integrations.phone_app.signup.file_permission")
 
 boot_session = "erpnext_drive_integrations.bootstrap.boot_session"
 # Optional one-time compatibility aliases are supplied privately by the operator.

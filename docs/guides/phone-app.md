@@ -1,0 +1,128 @@
+# The phone app (UNformat ERP)
+
+Every decision behind the phone app and its server side, in the six-part layout of the workflow guides ("Every
+decision written down", owner, 1 December 2026; P162). The app's own code and build guide are in `mobile-native/`;
+this guide covers what the server and the people around the app must know. Field attendance itself is in
+[field attendance](field-attendance.md).
+
+## 1. What it is for, and who uses it
+
+**One app** (owner and management, 1 December 2026: "its only one app. not two") for every employee: what a person's
+roles allow on the web, they can do in the app (owner, 22 November 2026). The face part is an add-on download for the
+people who mark attendance or register faces. Used by every employee; built by the developer (the colleague's team);
+set up by the admin; signed by the colleague (owner, 1 December 2026: "my colleague signs the app and we exchange the
+keys after the development").
+
+## 2. Setting it up from scratch
+
+1. **The sign-in client and the app link** ([native app link](../sop/native-app-link.md)): the private profile names
+   the app's client ID, package (`in.unformat.erp`) and signing-key fingerprints; the migrate makes the OAuth client
+   by code and the server answers `/.well-known/assetlinks.json`.
+2. **The release key:** the colleague signs the app; only the key's SHA-256 comes to us, before the pilot, into
+   production's attestation setting and `assetlinks.json` in the same deploy (owner, 1 December 2026).
+3. **The minimum version** (`mobile_minimum_app_version`), raised when a release needs it.
+4. **Phones that mark attendance:** [field phones](../sop/field-phones.md).
+5. **The test site:** the test client, made-up accounts per role and the debug key's fingerprint (private
+   handover).
+
+## 3. The workflow
+
+1. The person installs the app and signs in once in the phone's browser through the sign-in service (passkey); the
+   app gets its token by PKCE S256 and returns through the verified link.
+2. `bootstrap` tells the app who the person is, what they may do at each site, the server's version and clock, and
+   the settings.
+3. The app works offline within its limits, keeps every save in an outbox with its request ID, and sends it again
+   until the server answers; a resend gets the first answer back.
+4. An older app is told "update needed"; a restored server is noticed by the restore marker.
+
+## 4. The rules (logic)
+
+- **Native, not a web app:** the Android app is rebuilt in Kotlin with Jetpack Compose (developer, agreed by the
+  owner, 26 and 27 November 2026); ~~the Expo app~~ stays only until the native one does everything it does; ~~an
+  offline web app~~ (P23) is not built (26 November 2026).
+- **Built like a production app** (owner, 22 November 2026: not "vibe-coded"): one build loop for every screen, with a
+  second review by a different model for sign-in, security, payments and personal data (owner, 26 November 2026;
+  P100).
+- **Its name and ID:** "UNformat ERP", app ID `in.unformat.erp` from `brand.json` (owner, 28 November 2026).
+- **Its places:** Cockpit, Tasks, Inbox, Chat, More, opening on Cockpit (owner, 29 November 2026); ~~Today, Inbox,
+  My HR, Menu~~ (22 November 2026). Cockpit's figures are ERPNext's own number cards, read as the person (owner,
+  1 December 2026).
+- **Settings, not fixed values** (developer and owner, 30 November 2026): every operational choice is a server
+  setting with a default; fixed in the app: every decision for someone else is signed with the fingerprint, and the
+  lock stays within 1 to 30 minutes away, 3 to 10 misses, 1 to 24 hours without a connection.
+- **The lock and the offline window** (owner, 27 November 2026): the fingerprint again after 3 minutes away, 5 misses,
+  12 hours without a connection; photos kept offline at most 200 MB and 7 days, of the person's own sites.
+- **Sign-up** (owner, 27 November 2026): the user name is the full mail address; 6-digit codes by our own mail and
+  WhatsApp, 10 minutes, 5 tries, a new one after 60 seconds.
+- **Sign-in** (owner, 30 November 2026; P134): the app's OAuth client is made by code, public, PKCE S256 required;
+  a native sign-in lasts at most 30 days from the passkey (owner, 1 December 2026; setting 1 to 90).
+- **The contract and the version** (owner, 27 November 2026; P104): the server answers a fingerprint of the calls
+  the app uses and the minimum version; the app shows "update needed"; the server refuses no call by version.
+- **Every save once** (owner and management, 1 December 2026: "like how Razorpay works"; P103, P157): a request ID on
+  every write, a resend gets the first answer, the same ID with other content is refused.
+- **First-release server points** (owner, 1 December 2026; P158): codes on every refusal, the app version on every
+  saved entry, the server's clock and time zone, the restore marker, HR and the admin without an Employee record,
+  real memberships per site.
+- **Alerts** carry a sort and a mark, never the document or the site (owner, 28 November 2026); the rules are in the
+  notifications guide on the documentation branch.
+- **A late removal never takes a newer alert away** (2 December 2026, S5 on #225): every alert and removal for a
+  mark carries `seq`, the order of its waiting record; the phone ignores a removal lower than the alert it shows.
+  Why: a removal goes at normal priority and an alert at high, so a removal can arrive after the thing waited again.
+- **Settings have fixed types** (2 December 2026, S1): yes/no settings are the words `"yes"` and `"no"`, numbers
+  are JSON numbers; the table is in `custom_hr/API.md`, held to the code by a test.
+- **Offline and on a lost phone** (owner, 23 to 29 November 2026): an offline entry goes to the approvers and nothing
+  is kept longer than a day; deciding waits for a connection; payslips and leave are never kept on the phone, and are
+  not shown in screenshots or the app switcher; attachments open inside the app, and "Save to phone" is a setting,
+  off by default, that only the admin switches on.
+- **The approvals Inbox** (owner, 23 November 2026): longest waiting first, amber after 1 day and red after 2.
+- **No Allow/Deny screen for our own app** (owner, 21 November 2026, on the test client; made by code with no consent
+  page wherever the app is live, 30 November 2026).
+- **Computer sign-in by QR** (owner, 26 November 2026; P82, not built): through our own app on every phone, keeping
+  the Bluetooth check, over the public relay the standard names (Google's); an unused phone key is removed after the
+  days the admin sets per group (default 7). The independent security review by a second model (Codex) comes before
+  any real sign-in and is the first step of building it. Adding a fingerprint destroys the app's key; removing one
+  does not (the correction of 26 November 2026: the record first said "adding or removing").
+- **The approvals in the app** (owner, 28 November 2026): Approve and Reject, the workflow's own actions for other
+  ERPNext approvals; delegation is a work item of its own (P110); proof that a fingerprint was used, for every
+  decision, waits for P82.
+- **Faces on the phone** only on an attested company phone, only the person's own sites' faces, sealed to its key
+  (owner, 1 December 2026; P135, P159).
+
+- **Crash reports go only to our own server, with nothing personal kept** (owner and management, 1 December 2026;
+  P150): only the listed fields, the stack trace's code lines (messages cut), times rounded to the hour, the sender
+  not stored; signed-in app users only; alerts to the admin inbox for a new kind of crash and for rising crashes.
+  Settings on App Crash Settings (`docs/sop/phone-app-settings.md` step 5).
+- **Cockpit's figures are ERPNext's own Number Cards, read as the person** (owner, 1 December 2026, S7): our call only
+  lists which cards a role sees (Cockpit Settings); a Custom card calls only a method the admin listed.
+
+## 5. In the code
+
+- **Server:** `custom_hr/api.py` (`bootstrap`), `custom_hr/contract.py` (the fingerprint, tested by
+  `tests/test_mobile_contract.py`), `custom_hr/handshake.py` (version and clock), `custom_hr/request_log.py`
+  (`once`, `request_status`), `custom_hr/face_phone.py` (attestation, the face part), `portal/native_app.py` and
+  `portal/mobile.py` (the OAuth client, the app link, the token gate), `mobile_push/` (alerts).
+- **Calls the app makes:** `bootstrap`, `request_status`, the field attendance calls, `face_phone_challenge`,
+  `face_phone_register`, `face_phone_status`, `face_download`, `face_sync`, `face_reregistration_request`,
+  `face_standing`, `face_addon_manifest`, `face_addon_file`, the team tasks and Inbox calls, the notification and push
+  calls. Answers and codes: `custom_hr/API.md`.
+- **Codes the app handles:** `no_access` (403), `sign_in_expired` (401), `in_progress` (409), `request_id_used`,
+  `limit_reached` (429), `phone_not_registered`, `phone_not_attested`, `phone_revoked`, `phone_key_unsupported`,
+  `face_part_not_granted`, `attestation_list_stale`, `challenge_expired`, `phone_sync_too_old`, `offline_too_old`,
+  `clock_invalid`, `mock_location`, and the attendance codes in [field attendance](field-attendance.md).
+- **Settings:**
+
+| Where | Setting | Default | Range |
+|:--|:--|:--|:--|
+| Site setting | `mobile_minimum_app_version` | none (`0.0.0`) | `number.number.number` |
+| Native Sign-in Settings (owner) | maximum age of a native sign-in | 30 days | 1 to 90 |
+| Field Face Settings (owner) | `days_without_sync_stop`, `days_without_contact_wipe`, `attestation_list_max_days` | 2, 7, 3 | 1 to 3, 1 to 30, 1 to 14 |
+| The app (`core` `AppSettings`), until `bootstrap.settings` (P141) | lock minutes away, misses, hours offline | 3, 5, 12 | 1 to 30, 3 to 10, 1 to 24 |
+
+## 6. SOPs and related guides
+
+- SOPs: [native app link](../sop/native-app-link.md), [field phones](../sop/field-phones.md),
+  [own check-in](../sop/own-check-in.md), [team capture](../sop/team-capture.md),
+  [onboarding](../sop/onboarding-identity-and-biometrics.md), [leavers](../sop/leaver-offboarding.md), and "how we use
+  the system" (the developer's, being rewritten on #212).
+- Guides: [field attendance](field-attendance.md); sign-in and notifications on the documentation branch (#230).
+- Work items: P50, P82, P100, P103, P104, P110, P134, P135, P141, P142, P143, P150, P157, P158.

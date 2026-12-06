@@ -1,0 +1,411 @@
+"""custom-hr: the phone app's settings from the server (P141), the start answer (P142, M3) and the download page open
+before sign-in (P143; owner, 1 December 2026). One test (or more) per rule, each failing without its code.
+
+The rules run for real (app_settings, app_start, app_release, domain, checkout); only Frappe is faked where a module
+needs it. The live part (the Desk page, a phone at its next start, the page from a phone with no account) is the test
+site's.
+"""
+import hashlib
+import json
+import os
+import shutil
+import sys
+import tempfile
+import types
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+HR = ROOT / 'erpnext_drive_integrations' / 'custom_hr'
+
+from erpnext_drive_integrations.custom_hr import app_settings as a  # noqa: E402
+from erpnext_drive_integrations.custom_hr import app_start, domain, mail_reach  # noqa: E402
+
+FACE = {'match_line': 0.45, 'days_without_sync_stop': 2}
+
+
+class Ranges(unittest.TestCase):
+    def test_defaults_apply_when_nothing_is_stored(self):
+        values = a.resolve({})
+        self.assertEqual(values['lock_away_minutes'], 3)
+        self.assertEqual(values['modules'], ['cockpit', 'tasks', 'inbox', 'chat', 'mail', 'hr'])
+        self.assertEqual(values['date_format'], 'd MMM yyyy')
+        self.assertEqual(values['time_format'], '24h')
+        self.assertEqual(values['auto_check_out_hours'], 12)
+        self.assertEqual(values['location_max_age_minutes'], 5)
+
+    def test_every_kind_is_checked_on_save(self):
+        refused = {'lock_away_minutes': 31, 'lock_misses': 2, 'photo_max_side_px': 2000, 'remind_hours': '1.5',
+                   'chat_keep_days': True, 'language': 'fr', 'time_format': '13h', 'payslips': 'maybe',
+                   'modules': 'cockpit\nfiles', 'tasks_count': 'overdue\nlater', 'mail_company_domains': 'not a domain',
+                   'chat_pinned_rooms': 'general', 'latest_app_version': 'v 1', 'latest_app_sha256': 'abc',
+                   'auto_check_out_hours': 0, 'location_max_age_minutes': 31, 'app_download_per_hour': 10}
+        for key, raw in refused.items():
+            with self.subTest(key=key), self.assertRaises(a.SettingError):
+                a.check(a.BY_KEY[key], raw)
+        self.assertEqual(a.check(a.BY_KEY['payslips'], 0), 'no')
+        self.assertEqual(a.check(a.BY_KEY['mail_company_domains'], 'Example.COM, b.example.org'),
+                         ['example.com', 'b.example.org'])
+        self.assertEqual(a.check(a.BY_KEY['chat_pinned_rooms'], '#site-a:chat.example.com'), ['#site-a:chat.example.com'])
+
+    def test_a_role_that_does_not_exist_is_refused_on_save(self):
+        with self.assertRaises(a.SettingError) as caught:
+            a.check(a.BY_KEY['chat_announcement_posters'], 'HR User\nNobody', existing_roles={'HR User'})
+        self.assertEqual(caught.exception.code, 'role_unknown')
+
+    def test_a_release_needs_both_its_version_and_its_checksum(self):
+        with self.assertRaises(a.SettingError) as caught:
+            a.resolve({'latest_app_version': '1.4.0'})
+        self.assertEqual(caught.exception.code, 'release_incomplete')
+        values = a.resolve({'latest_app_version': '1.4.0', 'latest_app_sha256': 'A' * 64})
+        self.assertEqual(values['latest_app_sha256'], 'a' * 64)
+
+    def test_security_settings_are_the_owners(self):
+        for key in ('lock_away_minutes', 'lock_misses', 'offline_lock_hours', 'photo_max_side_px', 'key_unused_days',
+                    'latest_app_sha256'):
+            self.assertIn(key, a.OWNER_ONLY)
+        with self.assertRaises(a.SettingError) as caught:
+            a.validate({'lock_away_minutes': 10}, {'lock_away_minutes': 3}, owner=False)
+        self.assertEqual(caught.exception.code, 'owner_only')
+        self.assertEqual(a.validate({'lock_away_minutes': 10}, {'lock_away_minutes': 3}, owner=True)['lock_away_minutes'], 10)
+        # An admin may change the rest without touching the owner's numbers.
+        self.assertEqual(a.validate({'remind_hours': 4, 'lock_away_minutes': 3}, {'lock_away_minutes': 3})['remind_hours'], 4)
+        # An empty entry stands for the default: leaving it empty is no change, and emptying a field is no way around.
+        self.assertEqual(a.validate({'lock_away_minutes': None}, {})['lock_away_minutes'], 3)
+        with self.assertRaises(a.SettingError):
+            a.validate({'lock_away_minutes': ''}, {'lock_away_minutes': 10})
+
+    def test_a_bad_stored_value_falls_back_key_by_key(self):
+        found, bad = a.resolve_leniently({'lock_misses': 99, 'remind_hours': 4, 'latest_app_version': '1.4.0'})
+        self.assertEqual((found['lock_misses'], found['remind_hours']), (5, 4))
+        self.assertEqual(found['latest_app_version'], '')  # a release without its checksum offers none
+        self.assertEqual(bad, ['lock_misses', 'latest_app_version'])
+
+    def test_a_security_value_written_around_the_page_is_held_at_the_newest_version(self):
+        found = a.resolve({'lock_misses': 9, 'remind_hours': 4})
+        held = a.held_back(found, {'lock_misses': 5, 'remind_hours': 2})
+        self.assertEqual(held, ['lock_misses'])
+        self.assertEqual((found['lock_misses'], found['remind_hours']), (5, 4))  # only the owner's numbers
+        self.assertEqual(a.held_back(a.resolve({}), None), [])
+
+    def test_the_stricter_of_then_and_now(self):
+        self.assertEqual(a.stricter(5, 2), 2)
+        self.assertEqual(a.stricter(2, 5), 2)
+
+    def test_no_setting_decides_who_gets_the_face_files(self):
+        # G1 (owner, 1 December 2026): a project manager never gets them; a setting could hand them back.
+        self.assertNotIn('face_part_roles', a.BY_KEY)
+        self.assertNotIn('field_app_roles', a.BY_KEY)
+
+
+class PhoneAnswer(unittest.TestCase):
+    def test_the_answer_is_flat_with_the_face_numbers_under_their_own_names(self):
+        out = a.phone_values(a.resolve({}), FACE)
+        self.assertEqual(out['match_line'], 0.45)
+        self.assertEqual(out['days_without_sync_stop'], 2)
+        self.assertEqual(out['lock_away_minutes'], 3)
+        self.assertTrue(all(not isinstance(v, dict) for v in out.values()))
+
+    def test_keys_without_a_value_and_the_servers_own_are_left_out(self):
+        out = a.phone_values(a.resolve({}), {})
+        for key in ('mail_company_domains', 'latest_app_version', 'latest_app_sha256', 'app_download_per_hour'):
+            self.assertNotIn(key, out)
+        out = a.phone_values(a.resolve({'mail_company_domains': 'example.com', 'latest_app_version': '1.4.0',
+                                        'latest_app_sha256': 'b' * 64}), {})
+        self.assertEqual(out['mail_company_domains'], ['example.com'])
+        # The release reaches the app as bootstrap's own field, only while the page offers it (app_start).
+        self.assertNotIn('latest_app_version', out)
+        self.assertNotIn('latest_app_sha256', out)
+
+    def test_every_value_has_the_type_api_md_gives_it(self):
+        # S1 on #225 (2 December 2026): the app read yes/no as true/1 and would have fallen back to every default. The
+        # table in API.md names each key's type; here the server's real answer is held to it, key by key, with what
+        # an admin or a script may have stored (1, True, '12', 12.0) in place of the clean values.
+        from erpnext_drive_integrations.custom_hr import face_settings
+        api = (HR / 'API.md').read_text(encoding='utf-8')
+        table = api[api.index('#### Each value of `settings` and its type'):]
+        table = table[:table.index('\n### ')]
+        documented = {}
+        for line in table.splitlines():
+            cells = [c.strip() for c in line.strip().strip('|').split('|')]
+            if len(cells) == 4 and cells[0].startswith('`') and cells[0] != '`Key`':
+                documented[cells[0].strip('`')] = cells[1]
+        stored = {s.key: (1 if s.default == 'yes' else 0) if s.kind == 'yes_no' else
+                  str(s.default) if s.kind == 'number' else s.default for s in a.SETTINGS}
+        stored['mail_company_domains'] = 'Example.COM'
+        face = face_settings.resolve({s.key: str(s.default) for s in face_settings.SETTINGS})
+        out = a.phone_values(a.resolve(stored), face, roles_that_exist={'HR User'})
+        self.assertEqual(set(out), set(documented), 'every key sent is in the table, and only those')
+        words = {'whole number': lambda v: type(v) is int, 'decimal number': lambda v: type(v) is float,
+                 'text, `"yes"` or `"no"`': lambda v: v in ('yes', 'no'), 'text': lambda v: type(v) is str,
+                 'list of texts': lambda v: type(v) is list and all(type(x) is str for x in v)}
+        for key, value in out.items():
+            self.assertIn(documented[key], words, key)
+            self.assertTrue(words[documented[key]](value), f'{key}: {value!r} is not a {documented[key]}')
+        for s in a.SETTINGS:
+            if s.phone:
+                kind = {'number': 'whole number', 'yes_no': 'text, `"yes"` or `"no"`', 'choice': 'text'}.get(
+                    s.kind, 'list of texts')
+                self.assertEqual(documented[s.key], kind, s.key)
+        for s in face_settings.SETTINGS:
+            self.assertEqual(documented[s.key], 'decimal number' if s.kind is float else 'whole number', s.key)
+        self.assertEqual(out['mail_company_domains'], ['example.com'])
+        self.assertEqual(a.phone_values(a.resolve({'payslips': True, 'leave_apply': '0'}), {})['payslips'], 'yes')
+
+    def test_modules_by_role(self):
+        rules = [('Field Supervisor', ['tasks', 'inbox']), ('HR User', ['hr', 'tasks'])]
+        self.assertEqual(a.modules_for({'Field Supervisor'}, ['cockpit'], rules), ['tasks', 'inbox'])
+        self.assertEqual(a.modules_for({'Field Supervisor', 'HR User'}, ['cockpit'], rules), ['tasks', 'inbox', 'hr'])
+        self.assertEqual(a.modules_for({'Employee'}, ['cockpit', 'mail'], rules), ['cockpit', 'mail'])
+        with self.assertRaises(a.SettingError):
+            a.module_rule('Field Supervisor', '', {'Field Supervisor'})
+        with self.assertRaises(a.SettingError):
+            a.module_rule('Nobody', 'tasks', {'Field Supervisor'})
+
+    def test_roles_that_do_not_exist_on_the_site_are_left_out_of_the_default(self):
+        self.assertEqual(a.DEFAULTS['chat_announcement_posters'], ['HR User'])  # no role made up for the default
+        self.assertEqual(a.phone_values(a.resolve({}), {}, roles_that_exist={'HR User'})['chat_announcement_posters'],
+                         ['HR User'])
+        self.assertEqual(a.phone_values(a.resolve({}), {}, roles_that_exist=set())['chat_announcement_posters'], [])
+        # On save only a role someone chose is checked; the default's role passes even before the site has it.
+        self.assertEqual(a.check(a.BY_KEY['chat_announcement_posters'], 'HR User', existing_roles=set()), ['HR User'])
+
+
+class SettingsInForce(unittest.TestCase):
+    def test_a_capture_is_judged_by_the_settings_in_force_when_it_was_taken(self):
+        t0, t1 = datetime(2026, 12, 1, 8), datetime(2026, 12, 1, 12)
+        first = a.snapshot_text(a.resolve({}), FACE)
+        second = a.snapshot_text(a.resolve({'location_max_age_minutes': 2}), FACE)
+        current = {'app': a.resolve({'location_max_age_minutes': 2}), 'face': FACE}
+        versions = [(t0, first), (t1, second)]
+        self.assertEqual(a.in_force_values(versions, datetime(2026, 12, 1, 10), current)['app']['location_max_age_minutes'], 5)
+        self.assertEqual(a.in_force_values(versions, datetime(2026, 12, 1, 13), current)['app']['location_max_age_minutes'], 2)
+        # Before the first version: the current settings.
+        self.assertEqual(a.in_force_values(versions, datetime(2026, 11, 30), current)['app']['location_max_age_minutes'], 2)
+        self.assertEqual(a.in_force_values([], datetime(2026, 12, 1), current), current)
+
+    def test_a_key_added_after_a_version_has_its_current_value(self):
+        old = json.dumps({'app': {'lock_misses': 4}, 'face': {}})
+        current = {'app': a.resolve({}), 'face': FACE}
+        got = a.in_force_values([(datetime(2026, 12, 1), old)], datetime(2026, 12, 2), current)
+        self.assertEqual(got['app']['lock_misses'], 4)
+        self.assertEqual(got['app']['time_format'], '24h')
+        self.assertEqual(got['face'], FACE)
+
+    def test_a_synced_capture_follows_the_setting_too(self):
+        from erpnext_drive_integrations.custom_hr import face_offline
+        now = datetime(2026, 12, 1, 9)
+        with self.assertRaises(domain.RuleError) as caught:
+            face_offline.offline_time(now, now - timedelta(hours=1), 0, now - timedelta(hours=1, minutes=3), 3,
+                                      lambda at: timedelta(minutes=2))
+        self.assertEqual(caught.exception.code, 'location_old')
+        self.assertIn('2 minutes', str(caught.exception))
+        self.assertEqual(face_offline.offline_time(now, now - timedelta(hours=1), 0,
+                                                   now - timedelta(hours=1, minutes=3), 3)[0],
+                         now - timedelta(hours=1))  # the default, 5 minutes
+
+    def test_the_location_age_follows_the_setting(self):
+        now = datetime(2026, 12, 1, 9)
+        with self.assertRaises(domain.RuleError) as caught:
+            domain.capture_time(now, now - timedelta(minutes=3), freshness=timedelta(minutes=2))
+        self.assertEqual(caught.exception.code, 'location_old')
+        self.assertIn('2 minutes', str(caught.exception))
+        self.assertEqual(domain.capture_time(now, now - timedelta(minutes=3))[0], now)  # the default, 5 minutes
+        seen = []
+        domain.capture_time(now, now, freshness=lambda at: seen.append(at) or timedelta(minutes=5))
+        self.assertEqual(seen, [now])  # judged at the capture's time
+
+    def test_the_automatic_check_out_is_the_one_fixed_at_the_check_in(self):
+        check_in = datetime(2026, 12, 1, 8)
+        with self.assertRaises(domain.RuleError) as caught:
+            domain.checkout_time(check_in, check_in + timedelta(hours=9), check_in + timedelta(hours=8))
+        self.assertEqual(caught.exception.code, 'closed_automatically')
+        self.assertIn('8 hours', str(caught.exception))
+        self.assertEqual(domain.checkout_time(check_in, check_in + timedelta(hours=11)), check_in + timedelta(hours=11))
+
+
+class ProxyNetworkRestriction(unittest.TestCase):
+    def test_a_restrict_ip_naming_the_proxy_network_is_found(self):
+        from erpnext_drive_integrations.operations import release_checks as r
+        net = '10.44.0.0/24'
+        for named in ('10.44.', '10.44.0.7', '10.44.0.0/16', '192.168.1.1, 10.44.0', '10.4'):
+            self.assertTrue(r.names_network(named, net), named)
+        for other in ('', None, '192.168.', '10.45.', '10.44.1.0/24', '10.440'):
+            self.assertFalse(r.names_network(other, net), other)
+        self.assertTrue(r.names_network('10.', '10.0.0.0/8'))  # a large network by its range
+
+
+class StartAnswer(unittest.TestCase):
+    def test_the_organisations_words_most_senior_first(self):
+        self.assertEqual(app_start.role_words({'System Manager', 'HR Manager'}), ['Admin', 'HR Head'])
+        self.assertEqual(app_start.role_words({'HR User'}), ['HR Exec'])
+        self.assertEqual(app_start.role_words({'HR User', 'HR Manager'}), ['HR Head'])
+        self.assertEqual(app_start.role_words(set(), approver=True), ['Project Manager'])
+        self.assertEqual(app_start.role_words(set(), engineer=True, supervisor=True), ['Engineer', 'Supervisor'])
+        self.assertEqual(app_start.role_words({'Employee'}), [])
+
+    def test_a_person_reaches_the_account_they_sign_in_as_and_its_groups(self):
+        accounts = [
+            {'id': 'a', '@type': 'User', 'name': 'site-office', 'emailAddress': 'site-office@example.com',
+             'memberGroupIds': {'g2': True, 'g1': True, 'g3': False}},
+            {'id': 'g1', '@type': 'Group', 'name': 'accounts', 'emailAddress': 'accounts@example.com'},
+            {'id': 'g2', '@type': 'Group', 'name': 'noreply@example.com'},
+            {'id': 'g3', '@type': 'Group', 'name': 'hr', 'emailAddress': 'hr@example.com'},
+            {'id': 'b', '@type': 'User', 'name': 'other', 'emailAddress': 'other@example.com'}]
+        # The login from `cloud_mail_logins` (a shared login here), else the person's own address.
+        logins = mail_reach.logins_by_address(['pm@example.com', 'eng@example.com'], {'pm@example.com': 'site-office'})
+        self.assertEqual(logins, {'pm@example.com': 'site-office', 'eng@example.com': 'eng@example.com'})
+        self.assertEqual(mail_reach.addresses(accounts, 'Site-Office'),
+                         ['site-office@example.com', 'accounts@example.com', 'noreply@example.com'])
+        self.assertEqual(mail_reach.addresses(accounts, 'site-office@example.com')[0], 'site-office@example.com')
+        self.assertEqual(mail_reach.addresses(accounts, 'eng@example.com'), [])  # no account: no mailbox
+        self.assertEqual(mail_reach.addresses(accounts, None), [])
+
+    def test_the_copied_login_table_is_the_mail_alerts_one(self):
+        # JOIN NOTE (mail_reach): the same rules as notifications/mail_rules.logins_by_address on the mail branch.
+        self.assertEqual(mail_reach.logins_by_address(['x@example.com', 'Administrator'], {'y@example.com': 'z', 'w': ''}),
+                         {'x@example.com': 'x@example.com', 'y@example.com': 'z'})
+
+
+class FakeCache:
+    def __init__(self):
+        self.store = {}
+
+    def get_value(self, key):
+        return self.store.get(key)
+
+    def set_value(self, key, value, expires_in_sec=None):
+        self.store[key] = value
+
+
+class DownloadPage(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        self.logged = []
+        fake = types.ModuleType('frappe')
+        fake.whitelist = lambda **kw: (lambda fn: fn)
+        fake.cache = FakeCache()
+        fake.get_site_path = lambda *parts: str(self.folder.joinpath(*parts[1:]))
+        fake.log_error = lambda title=None, message=None: self.logged.append((title, message))
+        self.saved = {name: sys.modules.get(name) for name in ('frappe', 'erpnext_drive_integrations.custom_hr.app_release')}
+        sys.modules['frappe'] = fake
+        sys.modules.pop('erpnext_drive_integrations.custom_hr.app_release', None)
+        import importlib  # a fresh copy on this test's fake Frappe (a plain `from ... import` would reuse the last one)
+        self.release = importlib.import_module('erpnext_drive_integrations.custom_hr.app_release')
+        self.addCleanup(self.restore)
+
+    def restore(self):
+        for name, module in self.saved.items():
+            if module is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = module
+
+    def offer(self, version, sha):
+        a_values = a.resolve({'latest_app_version': version, 'latest_app_sha256': sha})
+        original = a.values
+        a.values = lambda: a_values
+        self.addCleanup(setattr, a, 'values', original)
+
+    def test_the_file_is_offered_only_while_it_matches_its_checksum(self):
+        (self.folder / 'app-release').mkdir()
+        data = b'release'
+        (self.folder / 'app-release' / 'app-1.4.0.apk').write_bytes(data)
+        self.offer('1.4.0', hashlib.sha256(data).hexdigest())
+        found = self.release.current_release()
+        self.assertEqual((found['version'], found['name'], found['size']), ('1.4.0', 'app-1.4.0.apk', 7))
+        self.offer('1.4.0', 'c' * 64)
+        self.assertIsNone(self.release.current_release())
+        self.assertEqual(self.logged[-1][1], 'app-1.4.0.apk')
+        self.assertIsNone(self.release.current_release())
+        self.assertEqual(len(self.logged), 1)  # the mismatch is logged once an hour, not on every request
+        self.offer('1.5.0', hashlib.sha256(data).hexdigest())  # no such file
+        self.assertIsNone(self.release.current_release())
+
+    def test_the_page_is_self_contained_and_escapes_what_it_shows(self):
+        text = self.release.page_html({'version': '1.4.0<x>', 'sha256': 'd' * 64, 'size': 5 * 1024 * 1024,
+                                       'name': 'app-1.4.0.apk'}, 'https://erp.example.com/app-download',
+                                      '/app-download/app.apk', '<svg></svg>')
+        self.assertNotIn('<script', text.lower())
+        self.assertNotIn('/assets/', text)
+        self.assertIn('1.4.0&lt;x&gt;', text)
+        self.assertIn('d' * 64, text)
+        self.assertIn('href="/app-download/app.apk"', text)
+        self.assertIn('<svg></svg>', text)
+        empty = self.release.page_html(None, 'https://erp.example.com/app-download', '/app-download/app.apk', None)
+        self.assertIn('No release is offered', empty)
+        self.assertIn('https://erp.example.com/app-download', empty)  # the address when no QR library is there
+        self.assertNotIn('app.apk"', empty)
+
+    def test_only_a_plain_version_makes_a_file_name(self):
+        self.assertEqual(self.release.file_name('1.4.0'), 'app-1.4.0.apk')
+        for bad in ('', None, '../x', '1.4.0/..', 'a b'):
+            self.assertIsNone(self.release.file_name(bad))
+
+
+class Records(unittest.TestCase):
+    def test_the_settings_page_has_every_setting_with_its_default_and_owner_level(self):
+        doc = json.loads((HR / 'doctype/phone_app_settings/phone_app_settings.json').read_text(encoding='utf-8'))
+        fields = {f['fieldname']: f for f in doc['fields']}
+        for setting in a.SETTINGS:
+            field = fields[setting.key]
+            self.assertEqual(field.get('permlevel', 0), 1 if setting.owner_only else 0, setting.key)
+            default = '\n'.join(setting.default) if isinstance(setting.default, list) else str(setting.default)
+            self.assertEqual(field.get('default', ''), default, setting.key)
+            self.assertIn(setting.range_text(), field['description'], setting.key)
+        self.assertEqual(fields['module_rules']['options'], 'Phone App Module Rule')
+        self.assertTrue(doc['issingle'] and doc['track_changes'])
+        writers = {p['role'] for p in doc['permissions'] if p.get('write')}
+        self.assertEqual(writers, {'System Manager'})
+
+    def test_settings_versions_are_never_edited(self):
+        doc = json.loads((HR / 'doctype/phone_app_settings_version/phone_app_settings_version.json').read_text(encoding='utf-8'))
+        self.assertFalse(any(p.get('write') or p.get('create') or p.get('delete') for p in doc['permissions']))
+        self.assertTrue(next(f for f in doc['fields'] if f['fieldname'] == 'version').get('unique'))
+
+    def test_a_tasks_trail_is_kept_from_rest_and_the_desk_for_all_but_system_managers(self):
+        # P141 review: trace_visible_to is applied by the app call; Frappe strips a permlevel-1 field elsewhere.
+        doc = json.loads((ROOT / 'erpnext_drive_integrations/team_tasks/doctype/team_task/team_task.json')
+                         .read_text(encoding='utf-8'))
+        trail = next(f for f in doc['fields'] if f['fieldname'] == 'trail')
+        self.assertEqual(trail.get('permlevel'), 1)
+        level_one = [p for p in doc['permissions'] if p.get('permlevel') == 1]
+        self.assertEqual([(p['role'], p.get('read'), p.get('write')) for p in level_one], [('System Manager', 1, None)])
+        # Every field of a trail row too, so a list or report with child columns cannot read them.
+        step = json.loads((ROOT / 'erpnext_drive_integrations/team_tasks/doctype/team_task_step/team_task_step.json')
+                          .read_text(encoding='utf-8'))
+        self.assertTrue(step['fields'])
+        self.assertEqual({f['fieldname']: f.get('permlevel') for f in step['fields']},
+                         {f['fieldname']: 1 for f in step['fields']})
+        hooks = (ROOT / 'erpnext_drive_integrations/team_tasks/hooks.py').read_text(encoding='utf-8')
+        self.assertIn('"Team Task Step": "erpnext_drive_integrations.team_tasks.permissions.step_query"', hooks)
+        self.assertIn('"Team Task Step": "erpnext_drive_integrations.team_tasks.permissions.step_has_permission"', hooks)
+
+    def test_the_readme_lists_every_setting(self):
+        text = (HR / 'README.md').read_text(encoding='utf-8')
+        for key in a.BY_KEY:
+            self.assertIn(f'| `{key}`', text, key)
+
+    def test_only_the_page_and_the_file_pass_the_sign_in_gateway(self):
+        http = yaml.safe_load((ROOT / 'deployment/config/proxy/cloud-native-clients.yaml').read_text())['http']
+        page, file = http['routers']['cloud-native-app-download'], http['routers']['cloud-native-app-file']
+        self.assertIn('Path(`/app-download`)', page['rule'])
+        self.assertIn('Path(`/app-download/app.apk`)', file['rule'])
+        for router in (page, file):
+            self.assertIn('Method(`GET`)', router['rule'])
+            self.assertNotIn('PathPrefix', router['rule'])
+            self.assertNotIn('cloud-native-auth', router['middlewares'])
+            self.assertIn('cloud-native-clean-headers', router['middlewares'])
+        self.assertTrue(http['middlewares']['cloud-native-app-download']['replacePath']['path'].endswith(
+            'custom_hr.app_release.page'))
+        self.assertTrue(http['middlewares']['cloud-native-app-file']['replacePath']['path'].endswith(
+            'custom_hr.app_release.file'))
+
+
+if __name__ == '__main__':
+    unittest.main()

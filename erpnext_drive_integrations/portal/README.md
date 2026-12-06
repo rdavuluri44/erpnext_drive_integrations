@@ -12,7 +12,9 @@ Turns ERPNext into the office portal behind authentik SSO: sign-in and global lo
 - `erpnext_drive_integrations/public/session.js`
 - `erpnext_drive_integrations/public/push-client.js`
 - `erpnext_drive_integrations/public/push-worker.js`
+- `erpnext_drive_integrations/public/two-level-menu-*.js`
 - `erpnext_drive_integrations/public/module-header-*.js`
+- `erpnext_drive_integrations/public/slash-search-*.js`
 - `erpnext_drive_integrations/www/signed_out.*`
 - `erpnext_drive_integrations/www/place_holder.*`
 - `erpnext_drive_integrations/www/__init__.py`
@@ -32,11 +34,86 @@ Reusable for any Frappe 16 site behind an authentik forward-auth proxy: keep `po
 
 ## Configuration
 
-Site config keys: `cloud_sso_enforced`, `cloud_sso_auto_provision`, `cloud_oidc_issuer`, `cloud_combined_site`, `cloud_dashboard_host`, `cloud_default_app`, `cloud_cookie_host_only`, `cloud_native_mobile_clients`, `cloud_native_mobile_enabled` (the old name `cloud_raven_mobile_enabled` is still read when the new one is absent), `cloud_push_enabled`, `push_relay_server_url`, `host_name`. A site's own portal look (unset = production's page): `cloud_portal_hide_entity_name` (no company name beside the logo), `cloud_portal_logo_height` (40 to 100 px), `cloud_portal_logo_position` (`{"top": px, "left": px}`, 0 to 80), `cloud_portal_clean_root_address` (show `/` instead of `/place_holder` where the host serves the portal at its root). Asset URLs are versioned by the runtime renderer.
+Site config keys: `cloud_sso_enforced`, `cloud_sso_auto_provision`, `cloud_oidc_issuer`, `cloud_combined_site`, `cloud_dashboard_host`, `cloud_default_app`, `cloud_cookie_host_only`, `cloud_native_mobile_clients`, `cloud_native_app` (our native app's client and link file, P134; below), `cloud_native_mobile_enabled` (the old name `cloud_raven_mobile_enabled` is still read when the new one is absent), `cloud_push_enabled`, `push_relay_server_url`, `host_name`. A site's own portal look (unset = production's page): `cloud_portal_hide_entity_name` (no company name beside the logo), `cloud_portal_logo_height` (40 to 100 px), `cloud_portal_logo_position` (`{"top": px, "left": px}`, 0 to 80), `cloud_portal_clean_root_address` (show `/` instead of `/place_holder` where the host serves the portal at its root). Asset URLs are versioned by the runtime renderer.
+
+### Our native app's sign-in (P134)
+
+The native Android app signs in in the phone's browser with Frappe's own OAuth (`frappe.integrations.oauth2.authorize`,
+`get_token`, `revoke_token`; PKCE S256, required by our own hook `mobile.code_created` because Frappe alone does not require it; a public client without a secret) and comes back through the https App Link
+`https://<this site's host><link_path>`. `portal/native_app.py` does the server's part from the site config key
+**`cloud_native_app`** (set from the private deployment profile; on the test site the profile's `native_app`):
+
+| Key | Needed | Meaning |
+|---|---|---|
+| `client_id` | yes | The OAuth client's ID, 8 to 40 small letters or digits. Not a secret; the app build carries the same (`erpClientId`) |
+| `package` | for the link file | The Android app ID (`erpAppId`) |
+| `fingerprints` | for the link file | SHA-256 fingerprint(s) of the app's signing certificate(s), `AA:BB:...` (32 pairs). Never in this repository; see `docs/sop/native-app-link.md` |
+| `link_path` | no | The return link's path (`erpAppLinkPath`), default `/signed-in` (since 1 December 2026; before, `/app/signed-in`). Only `/signed-in` is accepted: Frappe 16 redirects `/app/*` to `/desk/*` with the query, so a return link opened in a browser would carry the sign-in code into the Desk. `/signed-in` is a plain page (`www/signed_in`) that drops the code from the address bar and says "Open the app"; the sign-in gate lets exactly that path through. Its host is always the site's own `host_name` |
+| `app_name` | no | The client's name in the Desk, default `Unformat app` |
+| `under_test` | no | `true` on production while the app is under test (P38): the client stays blocked there; a marked test copy opens it |
+
+- **The OAuth client is made by code**, after every migrate and every test-copy bootstrap (`ensure_client`): named
+  `client_id`, public (`token_endpoint_auth_method` None), Authorization Code, scopes `all openid`, marked
+  `software_id` `erpnext_drive_integrations.native_app`. A client changed by hand is put back at the next migrate.
+  A wrong value stops the migrate with the reason; without the key nothing is made.
+- **Usable only when its tokens are accepted** (review of #217): the working redirect URI and "Skip Authorization"
+  only while `cloud_native_mobile_enabled` is on and P38 does not block the app. Otherwise the client is put into
+  P38's blocked state: only an `urn:blocked:` redirect URI (no browser can be sent there) and the consent page on
+  (`urn:blocked:native-sign-in-off`, or `urn:blocked:production-test-only-app` for `under_test`). P38 never blocks on
+  a marked test copy (`CLOUD_DEPLOYMENT_TIER` test and `cloud_test_copy`), so a refresh from production opens it
+  there. A block made by hand with any other `urn:blocked:` URI is kept, not undone. A client this module made that
+  the profile no longer names (the key removed, or another `client_id`) is blocked the same way: no usable client is
+  left outside `mobile.clients()`.
+- **Its tokens are accepted** by `portal/mobile.py` like those of `cloud_native_mobile_clients` (the master switch
+  `cloud_native_mobile_enabled` stays needed), bound to the browser's sign-in session and PKCE S256.
+- **`/.well-known/assetlinks.json`** answers the Digital Asset Links statement (`handle_all_urls` for `package` and
+  `fingerprints`) to anyone, GET only; without a package and a fingerprint it answers 404. Frappe answers every
+  `/.well-known/` path itself, so the proxy route `cloud-native-app-links` (`cloud-native-clients.yaml`) takes exactly
+  that path and method past the sign-in gate, removes the identity headers and rewrites it to
+  `/api/method/erpnext_drive_integrations.portal.native_app.assetlinks`. Nothing broader is opened.
+- **The app's calls with its token** reach `/api/method/...` by GET and POST through the existing Bearer route: the
+  route needs the Bearer header, and every request is checked first by `portal.mobile.check_access` (forward auth).
+  There is no open `/api/`. The app's sign-out (`revoke_token`) carries its token, so it takes the same route.
+- **How long a sign-in lasts.** Frappe 16.60.2 has no setting for it: its OAuth server is oauthlib's
+  `WebApplicationServer` made without `token_expires_in`, so every access token lasts one hour (3600 s), and a
+  refresh token is kept until it is revoked; we do not patch Frappe. Ours ends a native sign-in (any approved
+  native client) at the first of:
+  - **its maximum age** (owner, 1 December 2026): counted from the **passkey sign-in of the browser session** the
+    app was authorized from (`sessions.created` in the registry; never later than the authorization), carried from
+    token to token, restarted neither by a refresh nor by a new authorization from the same browser session (with
+    "Skip Authorization" that would be silent). Past it, `mobile.refuse_expired_refresh` (before_request on the token
+    endpoint, in every form Frappe accepts: `/api/method/`, `/api/v1/method/`, `/api/v2/method/`) refuses the refresh
+    with **401 and the code `sign_in_expired`** and revokes that token pair at once; the app's calls with a token of
+    that sign-in are refused, and the minutely cleanup revokes every other token of it. A browser session that is
+    itself older than the maximum age gives no code: `mobile.renew_stale_browser_sign_in` ends it on this site and
+    opens the authorization again, so authentik asks for the passkey first (and `code_created` refuses with
+    `sign_in_expired` if that step is skipped). The registry's `signed_in` columns are added at the migrate;
+    two workers adding one at once is not an error;
+  - sign-out of the browser sign-in it came from (the ERP's sign-out, or authentik's back-channel logout);
+  - the account being disabled.
+
+  An authentik session that only runs out is not reported to the ERP; the maximum age is the backstop for that.
+- **For the app's developer: do not rely on the id_token.** Frappe signs the `id_token` with HS256 using the
+  client's secret, which Frappe generates for every client and a public app never has. The app cannot verify it, so
+  it must not trust anything in it; it reads who is signed in from `bootstrap` (or `openid_profile`) with its
+  access token.
+
+### Settings (Desk, System Manager only)
+
+| Setting | Where | Default | Range | What it does |
+|---|---|---|---|---|
+| Maximum age of a phone sign-in (days) (`max_sign_in_days`) | Native Sign-in Settings | 30 | 1 to 90, refused on save | How long a native app sign-in lasts at most, from the sign-in itself. A change applies at once to the phones already signed in. Every change is kept in the record's versions (who, what, when). Why 30: the app asks for the fingerprint at every opening and an unused phone key is removed after 7 days, so this is only a backstop; 30 days means a field person signs in through the browser about once a month, which suits sites without signal |
+
+The record type lives in the Mobile Push module (`mobile_push/doctype/native_sign_in_settings`, a Frappe module
+folder); its default and range are kept in one place, `portal/mobile.py`, which also uses the default before the
+record is first saved and logs and ignores a stored value outside the range.
 
 ## Tests
 
 - `tests/portal/test_mobile.py`
+- `tests/test_slash_search.py`
+- `tests/test_two_level_menu.py`
+- `tests/portal/test_native_app.py` (P134: the client, the link file, the token list, the proxy route)
 
 Run all suites offline with `python tools/run_unit_tests.py` in the matching ERP Python environment.
 
@@ -85,6 +162,27 @@ About, font size, mode and Sign out. There is no search box and no bell.
 - **Addresses:** `/place_holder#drive` shows an application, `/place_holder#drive:/files/...` a place inside it,
   `/place_holder#open:/desk/...` a page of the business system. The proxy sends a person's page visit to an
   application's own address there (P112, register PROXY-7).
+
+### The Desk's own search, focused with "/" (P31)
+
+The earlier custom "Command" field was removed (owner, 2 December 2026: "lets live with default search as it was
+already"). ERPNext's own search bar (the awesomebar) is unchanged. `public/slash-search-*.js` only lets **/** focus
+that bar, as in many web apps: it does nothing while the person is typing in a field, with a modifier held, or with a
+dialog or menu open, and it does nothing if a newer Frappe already handles "/" itself. It never changes what the
+search does.
+
+### The module switcher as one 2-level dropdown (P170)
+
+The "choose module" button at the top of every Frappe app (ERPNext, Frappe HR, India Compliance) opens one proper
+dropdown instead of Frappe's cascading pop-up (owner, 2 December 2026: "make it a single proper dropdown, not a
+popup ... 2-level drop down with a little indent for 2nd level"). `public/two-level-menu-*.js` is a shared helper
+(`window.ufTwoLevelMenu`) that draws a single scrollable panel: level 1 is each module of the current app; level 2
+is that module's own screens, indented. It is an **accordion** — one module's screens are open at a time, and
+opening a module collapses the previously open one (owner, 2 December 2026: "when one dropdown is clicked, close
+earlier. it saves space & clutter"). The current module opens by default. Keyboard: Up/Down move, Enter opens,
+Escape closes; it closes on an outside click. Everything shown is already permission-filtered by Frappe
+(`module_sidebars`). The helper is reusable, so Insights and, later, Builder (P171) use the same dropdown. Non-Frappe
+apps (Drive, Mail, Documents, Chat) are separate and keep their own menus.
 
 ### Sign-out on the Desk (P53)
 

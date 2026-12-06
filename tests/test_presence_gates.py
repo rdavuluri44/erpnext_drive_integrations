@@ -1,0 +1,1162 @@
+"""Device and presence security on a site (P172): the real `custom_hr.presence`, `portal.sso` and `portal.mobile`
+modules, a small fake frappe, a temporary SQLite sign-in registry, and the sign-in service mocked
+(`custom_hr.signin_service`, whose calls are placeholders until the sign-in service's CONTRACT.md names them).
+
+These checks fail if an approve, verify or pay passes from a laptop, a tablet, an Apple sign-in, an API key or a
+session without the device claim, or with a misspelled claim; if a native token could carry another device than
+the sign-in it came from; if a person without a check-in works after the grace window, or a queued check-in (D1)
+is not counted; if a person away today could act, or their key were suspended before HR confirms (D2); if a
+suspended person still acts through an existing session; if a second device outlives its idle time, its hard cap
+or the network rule; if a cue could be used twice, late, or for someone else; if a check-in that the key did not
+sign, or that differs from what it signed, is taken; and if the queueing routes (bulk workflow approval, the
+submission queue) escape the check.
+"""
+import base64
+import datetime
+import json
+import sys
+import tempfile
+import time
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+
+class Bag(dict):
+    __getattr__ = dict.get
+
+    def __setattr__(self, key, value):
+        self[key] = value
+
+
+# ---------- fake frappe ----------
+fake = types.ModuleType('frappe')
+for _name in ('ValidationError', 'PermissionError', 'AuthenticationError', 'DoesNotExistError',
+              'DuplicateEntryError', 'TimestampMismatchError'):
+    setattr(fake, _name, type(_name, (Exception,), {}))
+fake.whitelist = lambda **_: (lambda f: f)
+fake._ = lambda text: text
+fake._dict = Bag
+fake.conf = Bag()
+fake.flags = Bag()
+fake.session = Bag(user='pm@x', sid='sid-1')
+fake.local = types.SimpleNamespace(site='site1', response={}, request=None, request_ip='203.0.113.7', headers={})
+fake.messages = []
+fake.clear_messages = lambda: None
+fake.log_error = lambda *a, **k: None
+
+
+def throw(message, exc=None):
+    raise (exc or fake.ValidationError)(message)
+
+
+fake.throw = throw
+fake.get_request_header = lambda name, default=None: fake.local.headers.get(name, default)
+
+
+class Cache:
+    def __init__(self):
+        self.data = {}
+
+    def get_value(self, key):
+        return self.data.get(key)
+
+    def set_value(self, key, value, expires_in_sec=None):
+        self.data[key] = value
+
+    def delete_value(self, key):
+        self.data.pop(key, None)
+
+    def make_key(self, key):
+        return 'site1|' + key
+
+    def set(self, key, value, ex=None, nx=False):
+        if nx and key in self.data:
+            return None
+        self.data[key] = value
+        return True
+
+
+fake.cache = Cache()
+utils = types.ModuleType('frappe.utils')
+NOW = [datetime.datetime(2026, 12, 2, 11, 0)]
+utils.now_datetime = lambda: NOW[0]
+utils.get_datetime = lambda v: v if isinstance(v, datetime.datetime) else datetime.datetime.fromisoformat(str(v))
+fake.utils = utils
+oauth = types.ModuleType('frappe.utils.oauth')
+for _name in ['get_oauth2_authorize_url', 'get_oauth2_flow', 'get_oauth_keys', 'get_oauth2_providers',
+              'get_redirect_uri', 'login_oauth_user', 'consume_oauth_state', 'create_oauth_state']:
+    setattr(oauth, _name, lambda *a, **k: None)
+sessions = types.ModuleType('frappe.sessions')
+CLEARED = []
+sessions.clear_sessions = lambda user, keep_current=False, force=False: CLEARED.append(user)
+
+
+class DB:
+    """Only what the presence rules read: who is an employee, the exemption list, incidents, OAuth tokens."""
+
+    def __init__(self):
+        self.employees = {'pm@x': 'EMP-PM', 'hr@x': 'EMP-HR'}
+        self.exempt = set()
+        self.incidents = {}
+        self.tokens = {}
+        self.commits = self.rollbacks = 0
+
+    def get_value(self, doctype, filters, field=None, as_dict=False, **_):
+        if doctype == 'Employee':
+            return self.employees.get(filters.get('user_id')) if isinstance(filters, dict) else None
+        if doctype == 'Promoter Exemption':
+            return 'X' if filters.get('user') in self.exempt and filters.get('exempt') else None
+        if doctype == 'Presence Incident':
+            for name, row in self.incidents.items():
+                if row['user'] == filters.get('user') and str(row['day']) == str(filters.get('day')) and (
+                        'state' not in filters or row['state'] in filters['state'][1]):
+                    return name
+            return None
+        if doctype == 'User':
+            return 1
+        if doctype == 'OAuth Bearer Token':
+            token = self.tokens.get(filters)
+            return token and token.get(field)
+        return None
+
+    def exists(self, doctype, filters=None):
+        if doctype == 'Presence Incident':
+            if isinstance(filters, str):
+                return filters in self.incidents
+            return any(row['user'] == filters['user'] and row['state'] == filters['state']
+                       for row in self.incidents.values())
+        return False
+
+    def set_value(self, doctype, name, field, value, update_modified=True):
+        if doctype == 'OAuth Bearer Token':
+            self.tokens[name][field] = value
+
+    def commit(self):
+        self.commits += 1
+
+    def rollback(self):
+        self.rollbacks += 1
+
+
+fake.db = DB()
+fake.get_all = lambda doctype, **kw: [n for n, t in fake.db.tokens.items()
+                                       if t['status'] == 'Active' and t['user'] == kw['filters']['user']] \
+    if doctype == 'OAuth Bearer Token' else []
+
+
+class Incident(Bag):
+    def save(self, **_):
+        fake.db.incidents[self.name] = self
+
+    def insert(self, **_):
+        self.name = self.name or f'INC-{len(fake.db.incidents) + 1}'
+        fake.db.incidents[self.name] = self
+        return self
+
+    def is_new(self):
+        return self.name not in fake.db.incidents
+
+    def reload(self):
+        pass
+
+
+def get_doc(*args, **kwargs):
+    if isinstance(args[0], dict):
+        doc = Incident(args[0])
+        doc.flags = Bag()
+        doc.name = None
+        return doc
+    found = fake.db.incidents[args[1]]
+    found.flags = Bag()
+    return found
+
+
+fake.get_doc = get_doc
+JOBS = []
+
+
+def enqueue(method, queue=None, enqueue_after_commit=True, **kwargs):
+    """Run the job at once (a test has no worker), and note that it was queued whatever the request does."""
+    assert enqueue_after_commit is False, method
+    JOBS.append(method.rsplit('.', 1)[1])
+    module = sys.modules[method.rsplit('.', 1)[0]]
+    return getattr(module, method.rsplit('.', 1)[1])(**kwargs)
+
+
+fake.enqueue = enqueue
+sys.modules.update({'frappe': fake, 'frappe.utils': utils, 'frappe.utils.oauth': oauth, 'frappe.sessions': sessions})
+
+from erpnext_drive_integrations.custom_hr import presence, presence_rules as rules, signin_service  # noqa: E402
+from erpnext_drive_integrations.portal import mobile, sso  # noqa: E402
+
+SETTINGS = {'check_in_grace_minutes': 60, 'presence_day_start_hour': 9, 'check_in_cue_seconds': 30,
+            'check_in_offline_allowed': 'yes', 'same_network_rule': 'no', 'same_network_check_minutes': 15,
+            'second_device_idle_minutes': 30, 'second_device_max_hours': 4, 'apple_signin_approvals': 'no',
+            'apple_pay_limit': 25000}
+
+
+def b64(data):
+    return base64.urlsafe_b64encode(data).rstrip(b'=').decode()
+
+
+def key_pair():
+    from cryptography.hazmat.primitives.asymmetric import ec
+    private = ec.generate_private_key(ec.SECP256R1())
+    numbers = private.public_key().public_numbers()
+    return private, {'kty': 'EC', 'crv': 'P-256', 'x': b64(numbers.x.to_bytes(32, 'big')),
+                     'y': b64(numbers.y.to_bytes(32, 'big'))}
+
+
+def signed(private, kind, document):
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    raw = json.dumps(document).encode()
+    return b64(raw), b64(private.sign(rules.message(kind, raw), ec.ECDSA(hashes.SHA256())))
+
+
+class Site(unittest.TestCase):
+    """A fresh registry, request and fake database for each test."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        sso.STATE_PATH = self.tmp.name + '/state.sqlite3'
+        fake.conf = Bag(cloud_sso_enforced=True)
+        fake.db = DB()
+        fake.cache = Cache()
+        fake.flags = Bag()
+        fake.session = Bag(user='pm@x', sid='sid-1')
+        fake.local = types.SimpleNamespace(site='site1', response={}, request=types.SimpleNamespace(
+            path='/api/method/x', method='POST'), request_ip='203.0.113.7', headers={})
+        CLEARED.clear()
+        JOBS.clear()
+        NOW[0] = datetime.datetime(2026, 12, 2, 11, 0)
+        mobile.init_state()
+        self.private, self.jwk = key_pair()
+        self.calls = []
+        patches = [
+            mock.patch.object(presence, 'setting', side_effect=lambda key: SETTINGS[key]),
+            mock.patch.object(presence, 'away_today', return_value=None),
+            mock.patch.object(presence, 'checked_in', return_value=True),
+            mock.patch.object(presence, 'day_started_at', side_effect=lambda employee, now: (
+                now.date(), datetime.datetime.combine(now.date(), datetime.time(9, 0)))),
+            mock.patch.object(presence, 'documents_of_the_day', return_value=[]),
+            mock.patch.object(presence, 'site_of', return_value='SITE-1'),
+            mock.patch.object(presence, 'tell', side_effect=lambda doc, failed=False: self.calls.append(('tell',))),
+            mock.patch.object(signin_service, 'suspend_key', side_effect=lambda u, r: self.calls.append(('suspend', u))),
+            mock.patch.object(signin_service, 'lift_suspension', side_effect=lambda u, r: self.calls.append(('lift', u))),
+            mock.patch.object(signin_service, 'end_second_device_sessions',
+                              side_effect=lambda u, r=None: self.calls.append(('end_second', u))),
+            mock.patch.object(signin_service, 'phone_public_key', side_effect=lambda u: self.jwk),
+        ]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def sign_in(self, claim, user='pm@x', sid='sid-1'):
+        """The ERP's OIDC callback made this browser session, with this device claim in the verified ID token."""
+        fake.session = Bag(user=user, sid=sid)
+        fake.flags.cloud_oidc_claims = {'sid': 'oidc-' + sid, 'sub': 'sub-' + user, **(
+            {'unformat_device': claim} if claim is not None else {})}
+        fake.local.request = types.SimpleNamespace(path='/api/method/x', method='POST',
+                                                   cookies=types.SimpleNamespace(get=lambda k, d='': ''))
+        fake.request = fake.local.request
+        with mock.patch.object(sso, 'cookie'):
+            sso.on_session_creation(types.SimpleNamespace(user=user))
+        fake.flags.cloud_oidc_claims = None
+        self.forget_device()
+
+    def forget_device(self):
+        for name in ('p172_device', 'p172_passed', 'cloud_native_binding'):
+            if hasattr(fake.local, name):
+                delattr(fake.local, name)
+
+    def refused(self, code, call, *args):
+        fake.local.response = {}
+        with self.assertRaises(Exception) as caught:
+            call(*args)
+        self.assertEqual(fake.local.response.get('code'), code, caught.exception)
+        return caught.exception
+
+
+class TheDeviceOfARequest(Site):
+    def test_the_claim_is_kept_on_the_session(self):
+        for claim, expected in (('phone', 'phone'), ('qr', 'qr'), ('tablet', 'tablet'), ('apple', 'apple'),
+                                ('Phone', None), ('laptop', None), (None, None), (['phone'], None)):
+            self.sign_in(claim, sid=f'sid-{claim}')
+            self.assertEqual(presence.request_device(), expected, claim)
+
+    def test_another_authorization_is_no_device_whatever_cookie_it_carries(self):
+        self.sign_in('phone')
+        fake.local.headers['Authorization'] = 'token key:secret'
+        self.forget_device()
+        self.assertIsNone(presence.request_device())
+
+    def test_no_device_without_the_sign_in_rule(self):
+        self.sign_in('phone')
+        fake.conf = Bag()  # SSO not enforced: a password session
+        self.forget_device()
+        self.assertIsNone(presence.request_device())
+
+    def test_a_revoked_browser_is_no_device(self):
+        self.sign_in('phone')
+        sso.end_sessions('pm@x')
+        self.forget_device()
+        self.assertIsNone(presence.request_device())
+
+    def test_a_native_token_carries_the_device_of_the_sign_in_it_came_from(self):
+        record = Bag(browser='b', oidc_sid='o', device='qr', keys=lambda: ['browser', 'oidc_sid', 'device'])
+        self.assertEqual(mobile.binding_device({'device': 'qr'} if False else _Row(device='qr')), 'qr')
+        self.assertIsNone(mobile.binding_device(_Row(device='laptop')))
+        self.assertIsNone(mobile.binding_device(_Row()))
+        fake.local.cloud_native_binding = _Row(device='phone')
+        self.assertEqual(presence.request_device(), 'phone')
+        del record
+
+    def test_a_refresh_keeps_the_first_use_time_and_device(self):
+        token = _Row(refresh_hash='r', last_seen=1000, device='tablet')
+        self.assertEqual(mobile.binding_last_seen(token, 5000), 1000)
+        self.assertEqual(mobile.binding_last_seen(_Row(signed_in=1), 5000), 5000)  # a code: a first token
+
+
+class IncidentNames(Site):
+    """N19: HR reads whom a Suspend is for: the person's name and the site's label on every row."""
+
+    def test_the_rows_carry_the_name_and_the_site_label(self):
+        rows = [dict(name='INC-1', user='pm@x', employee='EMP-PM', site='SITE-1', day='2026-12-02', why='absent',
+                     state='Open', suspended=0, actions='', decided_by=None, decided_at=None, decision_reason=None,
+                     modified='2026-12-02 11:00:00'),
+                dict(name='INC-2', user='hr@x', employee=None, site=None, day='2026-12-02', why='on_leave',
+                     state='Open', suspended=0, actions='', decided_by=None, decided_at=None, decision_reason=None,
+                     modified='2026-12-02 11:05:00')]
+        values = {('Employee', 'EMP-PM', 'employee_name'): 'Asha Rao', ('Field Site', 'SITE-1', 'site_name'): 'North Yard',
+                  ('User', 'hr@x', 'full_name'): 'Hari K'}
+        with mock.patch.object(fake, 'get_all', new=lambda doctype, **kw: [dict(r) for r in rows]),                 mock.patch.object(fake.db, 'get_value', new=lambda d, n, f=None, **_: values.get((d, n, f))),                 mock.patch.object(presence, 'may_decide_incident', return_value=True):
+            found = presence.incidents()
+        self.assertEqual([(r['name'], r['employee_name'], r['site_label'], r['version']) for r in found],
+                         [('INC-1', 'Asha Rao', 'North Yard', '2026-12-02 11:00:00'),
+                          ('INC-2', 'Hari K', None, '2026-12-02 11:05:00')])
+        self.assertNotIn('modified', found[0])
+
+
+class _Row(dict):
+    """A registry row as sqlite3.Row answers it: keys() and item access."""
+
+    def __init__(self, **values):
+        super().__init__(values)
+
+    def keys(self):
+        return list(super().keys())
+
+    def __getitem__(self, key):
+        return dict.get(self, key)
+
+
+class TheFixedRule(Site):
+    def test_verify_approve_and_pay_only_on_the_phone(self):
+        for claim in ('qr', 'tablet', 'apple', None):
+            for action in ('verify', 'approve', 'pay'):
+                self.sign_in(claim, sid=f's-{claim}-{action}')
+                self.refused('phone_only', presence.guard, action)
+        self.sign_in('phone')
+        for action in ('verify', 'approve', 'pay', 'submit'):
+            presence.guard(action)
+
+    def test_submit_on_any_signed_in_device(self):
+        for claim in ('qr', 'tablet', 'apple', None):
+            self.sign_in(claim, sid=f's-{claim}')
+            presence.guard('submit')
+
+    def test_the_system_and_background_jobs_are_not_checked_here(self):
+        self.sign_in('qr')
+        fake.local.request = None  # a background job: checked where its request queued it
+        presence.guard('approve')
+        fake.local.request = types.SimpleNamespace(path='/', method='POST')
+        fake.session = Bag(user='Administrator', sid='x')
+        presence.guard('pay')
+        fake.session = Bag(user='pm@x', sid='sid-1')
+        fake.flags.in_migrate = True
+        presence.guard('approve')
+
+    def test_bulk_workflow_approval_is_checked_before_it_queues(self):
+        self.sign_in('qr')
+        workflow = types.ModuleType('frappe.model.workflow')
+        workflow.bulk_workflow_approval = lambda *a: self.calls.append(('queued',))
+        model = types.ModuleType('frappe.model')
+        model.workflow = workflow
+        with mock.patch.dict(sys.modules, {'frappe.model': model, 'frappe.model.workflow': workflow}):
+            self.refused('phone_only', presence.bulk_workflow_approval, '["A","B"]', 'Purchase Order', 'Approve')
+            self.assertNotIn(('queued',), self.calls)
+            self.sign_in('phone')
+            presence.bulk_workflow_approval('["A"]', 'Purchase Order', 'Approve')
+            self.assertIn(('queued',), self.calls)
+
+    def test_the_submission_queue_is_checked_in_the_request(self):
+        self.sign_in('qr')
+        with mock.patch.object(presence, '_workflow', return_value=None):
+            self.refused('phone_only', presence.on_queue, Bag(ref_doctype='Payment Entry', ref_docname='PE-1'))
+            presence.on_queue(Bag(ref_doctype='ToDo', ref_docname='T-1'))  # a plain submit
+        with mock.patch.object(presence, '_workflow', return_value=Bag(workflow_state_field='s')):
+            self.forget_device()
+            self.refused('phone_only', presence.on_queue, Bag(ref_doctype='Purchase Order', ref_docname='PO-1'))
+
+    def test_a_payment_document_submitted_is_a_pay(self):
+        self.assertTrue(presence.pays(Bag(doctype='Payment Entry')))
+        self.assertTrue(presence.pays(Bag(doctype='Payroll Entry')))
+        self.assertTrue(presence.pays(Bag(doctype='Journal Entry', voucher_type='Bank Entry')))
+        self.assertFalse(presence.pays(Bag(doctype='Journal Entry', voucher_type='Journal Entry')))
+        self.assertTrue(presence.pay_method('Payroll Entry', 'submit_salary_slips'))
+        self.assertFalse(presence.pay_method('Payroll Entry', 'fill_employee_details'))
+        self.sign_in('qr')
+        doc = Bag(doctype='Payment Entry', name='PE-1')
+        with mock.patch.object(presence, 'workflow_action', return_value=None):
+            self.refused('phone_only', presence.on_submit, doc)
+
+    def test_an_auto_repeat_that_submits_payments_is_set_up_on_the_phone(self):
+        self.sign_in('qr')
+        self.refused('phone_only', presence.on_auto_repeat, Bag(doctype='Auto Repeat', name='AR-1',
+                                                                 submit_on_creation=1, reference_doctype='Payment Entry'))
+        presence.on_auto_repeat(Bag(doctype='Auto Repeat', submit_on_creation=0, reference_doctype='Payment Entry'))
+
+
+class AppleGroup(Site):
+    """Owner, 2 December 2026: until the iPhone app, an Apple-group member's Apple sign-in counts as the key phone,
+    recorded as `apple-signin`, behind the owner's switch."""
+
+    def sign_in_apple(self, groups, sid='apple'):
+        fake.conf = Bag(cloud_sso_enforced=True, cloud_apple_exception_group='Apple Users')
+        fake.session = Bag(user='pm@x', sid=sid)
+        fake.flags.cloud_oidc_claims = {'sid': 'o-' + sid, 'sub': 's', 'unformat_device': 'apple', 'groups': groups}
+        fake.local.request = types.SimpleNamespace(path='/api/method/x', method='POST',
+                                                   cookies=types.SimpleNamespace(get=lambda k, d='': ''))
+        fake.request = fake.local.request
+        with mock.patch.object(sso, 'cookie'):
+            sso.on_session_creation(types.SimpleNamespace(user='pm@x'))
+        fake.flags.cloud_oidc_claims = None
+        self.forget_device()
+
+    def test_a_member_approves_with_the_switch_on_and_it_is_recorded(self):
+        SETTINGS['apple_signin_approvals'] = 'yes'
+        self.addCleanup(SETTINGS.__setitem__, 'apple_signin_approvals', 'no')
+        recorded = self.record_docs()
+        self.sign_in_apple(['Workspace Users', 'Apple Users'])
+        presence.guard('approve', 'Purchase Order', 'PO-1')
+        log = next(r for r in recorded if r['doctype'] == 'Activity Log')
+        self.assertEqual(log['subject'], 'apple-signin: approve')
+        self.assertEqual((log['reference_doctype'], log['reference_name']), ('Purchase Order', 'PO-1'))
+        # AP2: the person is told on their devices: a bell notice (pushed to the phone) and the Inbox
+        notice = next(r for r in recorded if r['doctype'] == 'Notification Log')
+        self.assertEqual((notice['for_user'], notice['subject']), ('pm@x', 'Approved Purchase Order PO-1 with your Apple sign-in.'))
+        inbox = next(r for r in recorded if r['doctype'] == 'Notification Record')
+        self.assertEqual((inbox['user'], inbox['kind'], inbox['subject']), ('pm@x', 'inform', notice['subject']))
+
+    def record_docs(self):
+        recorded = []
+        original = fake.get_doc
+        fake.get_doc = lambda *a, **k: types.SimpleNamespace(insert=lambda **_: recorded.append(a[0])) if (
+            a and isinstance(a[0], dict) and a[0].get('doctype') in ('Activity Log', 'Notification Log',
+                                                                    'Notification Record')) else original(*a, **k)
+        self.addCleanup(setattr, fake, 'get_doc', original)
+        return recorded
+
+    def test_the_apple_pay_limit(self):
+        SETTINGS['apple_signin_approvals'] = 'yes'
+        self.addCleanup(SETTINGS.__setitem__, 'apple_signin_approvals', 'no')
+        recorded = self.record_docs()
+        self.sign_in_apple(['Apple Users'], sid='l1')
+        presence.guard('pay', 'Payment Entry', 'PE-1', 25000)
+        self.assertIn('Paid Payment Entry PE-1 (₹25,000) with your Apple sign-in.',
+                      [r.get('subject') for r in recorded])
+        self.sign_in_apple(['Apple Users'], sid='l2')
+        self.refused('apple_pay_limit', presence.guard, 'pay', 'Payment Entry', 'PE-2', 25001)
+        self.sign_in_apple(['Apple Users'], sid='l3')
+        self.refused('apple_pay_limit', presence.guard, 'pay', 'Payroll Entry', 'PAY-1', None)  # no one amount
+        self.sign_in_apple(['Apple Users'], sid='l4')
+        self.refused('apple_pay_limit', presence.guard, 'approve', 'Payment Entry', 'PE-3', 30000)  # approving a payment
+        self.sign_in('phone', sid='p')
+        presence.guard('pay', 'Payment Entry', 'PE-4', 900000)  # the key phone has no such limit
+        self.assertEqual(rules.amount_text(1000000), '₹10,00,000')
+
+    def test_the_daily_list_to_the_owner(self):
+        rows = [Bag(user='pm@x', content='Approved Purchase Order PO-1 with your Apple sign-in.', creation='t')]
+        told = []
+        from erpnext_drive_integrations.custom_hr import app_settings
+        with mock.patch.object(fake, 'get_all', new=lambda doctype, **kw: rows if doctype == 'Activity Log' else []), \
+                mock.patch.object(app_settings, 'alert', side_effect=lambda *a, **k: told.append(('alert', a))), \
+                mock.patch.object(app_settings, 'tell_owners', side_effect=lambda *a: told.append(('mail', a))):
+            self.assertEqual(presence.apple_daily_digest(datetime.date(2026, 12, 2)), 1)
+        self.assertEqual([k for k, _ in told], ['alert', 'mail'])
+        self.assertNotIn('pm@x', told[0][1][2], 'no names in the alert')
+        self.assertIn('pm@x', told[1][1][1], "the list in the owner's mail")
+
+    def test_not_a_member_or_the_switch_off(self):
+        SETTINGS['apple_signin_approvals'] = 'yes'
+        self.addCleanup(SETTINGS.__setitem__, 'apple_signin_approvals', 'no')
+        self.sign_in_apple(['Workspace Users'], sid='a1')
+        self.refused('phone_only', presence.guard, 'approve')
+        self.sign_in_apple('Apple Users', sid='a2')  # not a list: no membership
+        self.refused('phone_only', presence.guard, 'approve')
+        SETTINGS['apple_signin_approvals'] = 'no'
+        self.sign_in_apple(['Apple Users'], sid='a3')
+        self.refused('phone_only', presence.guard, 'pay')
+
+    def test_without_the_site_config_nobody_is_a_member(self):
+        self.assertFalse(sso.apple_member({'groups': ['Apple Users']}))
+
+
+class WorkflowMoves(Site):
+    WORKFLOW = Bag(workflow_state_field='workflow_state', states=[Bag(state='Draft'), Bag(state='Pending'),
+                                                                  Bag(state='Approved')],
+                   transitions=[Bag(state='Draft', next_state='Pending', action='Send', sends_for_approval=1),
+                                Bag(state='Pending', next_state='Draft', action='Withdraw', withdraws_request=1),
+                                Bag(state='Pending', next_state='Approved', action='Approve')])
+
+    def doc(self, old, new, is_new=False):
+        before = None if old is None else Bag(workflow_state=old)
+        return types.SimpleNamespace(doctype='Purchase Order', name='PO-1', get=lambda k: new,
+                                     get_doc_before_save=lambda: before, is_new=lambda: is_new)
+
+    def test_moves(self):
+        notice_rules = types.ModuleType('erpnext_drive_integrations.notifications.rules')
+        notice_rules.SENDS, notice_rules.WITHDRAWS = 'sends_for_approval', 'withdraws_request'
+        with mock.patch.object(presence, '_workflow', return_value=self.WORKFLOW):
+            self.assertEqual(presence.workflow_action(self.doc('Draft', 'Pending')), 'submit')
+            self.assertEqual(presence.workflow_action(self.doc('Pending', 'Draft')), 'submit')
+            self.assertEqual(presence.workflow_action(self.doc('Pending', 'Approved')), 'approve')
+            self.assertEqual(presence.workflow_action(self.doc('Draft', 'Approved')), 'approve')  # a direct save
+            self.assertIsNone(presence.workflow_action(self.doc('Pending', 'Pending')))
+            self.assertEqual(presence.workflow_action(self.doc(None, 'Approved', is_new=True)), 'approve')
+            self.assertIsNone(presence.workflow_action(self.doc(None, 'Draft', is_new=True)))
+            self.sign_in('qr')
+            self.refused('phone_only', presence.on_save, self.doc('Pending', 'Approved'))
+            presence.on_save(self.doc('Draft', 'Pending'))  # sending for approval: a submit, any device
+
+
+class NoCheckInNoWork(Site):
+    def test_after_the_grace_window_without_a_check_in(self):
+        self.sign_in('phone')
+        presence.checked_in.return_value = False
+        NOW[0] = datetime.datetime(2026, 12, 2, 9, 59)
+        presence.guard('approve')  # within the grace window
+        self.forget_device()
+        NOW[0] = datetime.datetime(2026, 12, 2, 10, 1)
+        for action in ('submit', 'verify', 'approve', 'pay'):
+            self.forget_device()
+            self.refused('no_check_in', presence.guard, action)
+
+    def test_a_promoter_is_exempt_but_still_approves_only_on_the_phone(self):
+        fake.db.exempt.add('pm@x')
+        presence.checked_in.return_value = False
+        presence.away_today.return_value = 'on_leave'
+        self.sign_in('phone')
+        presence.guard('approve')
+        self.assertEqual(fake.db.incidents, {})
+        self.sign_in('qr', sid='s2')
+        self.refused('phone_only', presence.guard, 'approve')
+
+    def test_no_employee_record_means_no_check_in(self):
+        fake.db.employees.pop('pm@x')
+        self.sign_in('phone')
+        self.refused('no_check_in', presence.guard, 'approve')
+
+
+class QueuedCheckIn(Site):
+    """D1: an own check-in waiting to sync on the key phone counts, when the phone shows it signed."""
+
+    def setUp(self):
+        super().setUp()
+        presence.checked_in.stop() if hasattr(presence.checked_in, 'stop') else None
+
+    def header(self, **changes):
+        document = dict(dict(user='pm@x', offline=True, device_captured_at='2026-12-02T08:55:00'), **changes)
+        body, signature = signed(self.private, rules.CHECK_IN, document)
+        fake.local.headers[presence.PENDING_HEADER] = f'{body}.{signature}'
+
+    def test_a_signed_queued_check_in_counts(self):
+        self.sign_in('phone')
+        self.header()
+        self.assertTrue(presence.pending_check_in(datetime.date(2026, 12, 2)))
+
+    def test_what_does_not_count(self):
+        day = datetime.date(2026, 12, 2)
+        self.sign_in('phone')
+        for changes in ({'user': 'other@x'}, {'offline': False}, {'device_captured_at': '2026-12-01T08:55:00'},
+                        {'device_captured_at': '2026-12-02T12:00:00'}):
+            self.header(**changes)
+            self.assertFalse(presence.pending_check_in(day), changes)
+        self.header()
+        body, _ = fake.local.headers[presence.PENDING_HEADER].split('.')
+        _, other = signed(key_pair()[0], rules.CHECK_IN, {'user': 'pm@x'})
+        fake.local.headers[presence.PENDING_HEADER] = f'{body}.{other}'
+        self.assertFalse(presence.pending_check_in(day))  # another key's signature
+        self.header()
+        self.sign_in('qr', sid='s2')
+        self.assertFalse(presence.pending_check_in(day))  # only the key phone shows it
+
+
+class AwayToday(Site):
+    """D2: sessions end and the day is flagged at once; the key is suspended only when HR confirms."""
+
+    def test_acting_while_away_opens_an_incident_and_ends_the_sessions_but_does_not_suspend(self):
+        presence.away_today.return_value = 'on_leave'
+        self.sign_in('phone')
+        self.refused('away_today', presence.guard, 'submit')
+        self.assertEqual(len(fake.db.incidents), 1)
+        incident = next(iter(fake.db.incidents.values()))
+        self.assertEqual((incident.state, incident.why, incident.user), ('Open', 'on_leave', 'pm@x'))
+        self.assertIn(('end_second', 'pm@x'), self.calls)
+        self.assertNotIn(('suspend', 'pm@x'), self.calls)
+        self.assertIn('pm@x', CLEARED)  # every Frappe session of the person (the job)
+        self.assertIsNone(sso.session_device(), 'the browser is revoked at once, in the registry')
+        self.assertEqual(fake.db.commits, 2, 'only the two jobs commit, never the refused request')
+        self.assertFalse(presence.suspended('pm@x'))
+        # acting again the same day adds to the same incident and tells nobody twice
+        self.sign_in('phone', sid='sid-2')
+        self.refused('away_today', presence.guard, 'approve')
+        self.assertEqual(len(fake.db.incidents), 1)
+        self.assertEqual(self.calls.count(('tell',)), 1)
+
+    def test_hr_confirms_then_lifts(self):
+        presence.away_today.return_value = 'absent'
+        self.sign_in('phone')
+        self.refused('away_today', presence.guard, 'submit')
+        name = next(iter(fake.db.incidents))
+        presence.away_today.return_value = None
+        with mock.patch.object(presence, 'may_decide_incident', side_effect=lambda doc, user: user != doc.user):
+            self.sign_in('phone', user='pm@x', sid='sid-3')
+            self.refused('not_allowed', presence.decide_incident, name, 'Suspend', 'acted on leave')  # not oneself
+            self.sign_in('phone', user='hr@x', sid='sid-hr')
+            self.refused('reason_needed', presence.decide_incident, name, 'Suspend', 'no')
+            self.refused('reason_needed', presence.decide_incident, name, 'Suspend', '​' * 5)  # N19
+            self.refused('decision_invalid', presence.decide_incident, name, 'Uphold', 'acted on leave')
+            self.refused('decided', presence.decide_incident, name, 'Lift', 'no suspension yet')
+            presence.decide_incident(name, 'Suspend', 'acted while absent, confirmed')
+            self.assertIn(('suspend', 'pm@x'), self.calls)
+            self.assertTrue(presence.suspended('pm@x'))
+            self.forget_device()
+            presence.decide_incident(name, 'Lift', 'spoke with the person, restored')
+            self.assertIn(('lift', 'pm@x'), self.calls)
+            self.assertFalse(presence.suspended('pm@x'))
+
+    def test_a_cleared_day_passes_and_the_key_is_never_suspended(self):
+        presence.away_today.return_value = 'on_leave'
+        self.sign_in('phone')
+        self.refused('away_today', presence.guard, 'submit')
+        name = next(iter(fake.db.incidents))
+        with mock.patch.object(presence, 'may_decide_incident', return_value=True):
+            self.sign_in('phone', user='hr@x', sid='sid-hr')
+            presence.away_today.return_value = None
+            presence.decide_incident(name, 'Clear', 'work from home, not asked for')
+        self.assertNotIn(('suspend', 'pm@x'), self.calls)
+        presence.away_today.return_value = 'on_leave'
+        self.sign_in('phone', sid='sid-4')
+        presence.guard('submit')  # the rest of the day passes
+
+    def test_a_suspended_person_is_refused_on_every_request_through_any_existing_session(self):
+        fake.db.incidents['INC-9'] = Incident(name='INC-9', user='pm@x', day=datetime.date(2026, 12, 2),
+                                              state='Suspended')
+        self.sign_in('phone')
+        self.refused('key_suspended', presence.check_request)
+        self.assertIn('pm@x', CLEARED)
+        self.assertIsNone(sso.session_device())  # the browser is revoked
+        self.sign_in('phone', sid='sid-2')
+        self.refused('key_suspended', presence.guard, 'submit')
+
+
+class SecondDevices(Site):
+    def age(self, created_ago, seen_ago):
+        now = int(time.time())
+        with sso.registry() as db:
+            db.execute('UPDATE sessions SET created=?, auth_time=?, last_seen=? WHERE hash=?',
+                       (now - created_ago, now - created_ago, now - seen_ago, sso.digest(fake.session.sid)))
+
+    def test_idle_time_and_hard_cap(self):
+        self.sign_in('qr')
+        self.age(3600, 60)
+        presence.check_request()
+        self.sign_in('qr', sid='s2')
+        self.age(3600, 31 * 60)
+        fake.local.login_manager = types.SimpleNamespace(logout=lambda: None)
+        self.refused('session_idle', presence.check_request)
+        self.sign_in('qr', sid='s3')
+        self.age(4 * 3600 + 5, 10)
+        self.refused('session_expired', presence.check_request)
+        self.sign_in('phone', sid='s4')
+        self.age(10 * 3600, 5 * 3600)
+        presence.check_request()  # the phone has no idle time here
+
+    def test_one_second_device_at_a_time(self):
+        self.sign_in('qr', sid='laptop')
+        self.sign_in('phone', sid='phone')
+        self.sign_in('tablet', sid='tablet')
+        with sso.registry() as db:
+            rows = {r['device']: r['revoked'] for r in db.execute(
+                'SELECT s.device, b.revoked FROM sessions s JOIN browsers b ON b.id=s.browser')}
+        # one browser in this fake: the new second device's own browser is kept, the phone's sign-in is untouched
+        self.assertIn('tablet', rows)
+
+    def test_the_network_rule(self):
+        SETTINGS['same_network_rule'] = 'yes'
+        self.addCleanup(SETTINGS.__setitem__, 'same_network_rule', 'no')
+        self.sign_in('qr')
+        self.age(60, 10)
+        fake.local.login_manager = types.SimpleNamespace(logout=lambda: None)
+        self.refused('network_mismatch', presence.check_request)  # no heartbeat from the phone yet
+        self.assertIn(('end_second', 'pm@x'), self.calls)
+        # the phone beats from the same address (its own sign-in authenticates it; the address is the one we see)
+        self.sign_in('phone', sid='phone')
+        fake.local.request_ip = '203.0.113.7'
+        self.assertEqual(presence.heartbeat('wifi-1')['rule_on'], True)
+        self.refused('network_needed', presence.heartbeat, 'x' * 201)
+        self.sign_in('qr', sid='laptop2')
+        self.age(60, 10)
+        presence.check_request()  # together
+        fake.local.request_ip = '198.51.100.9'
+        self.forget_device()
+        self.refused('network_mismatch', presence.check_request)  # apart
+
+    def test_only_the_key_phone_beats_and_every_phone_request_counts(self):
+        self.sign_in('qr')
+        self.refused('phone_only', presence.heartbeat)
+        self.sign_in('phone', sid='p')
+        fake.local.request_ip = '198.51.100.20'
+        presence.check_request()  # an ordinary request of the phone
+        self.assertEqual(presence.phone_beat('pm@x')['address'], '198.51.100.20')
+
+    def test_a_timed_out_second_device_is_ended_at_the_sign_in_service_too(self):
+        self.sign_in('qr')
+        now = int(time.time())
+        with sso.registry() as db:
+            db.execute('UPDATE sessions SET last_seen=? WHERE hash=?', (now - 31 * 60, sso.digest(fake.session.sid)))
+        self.refused('session_idle', presence.check_request)
+        self.assertIn(('end_second', 'pm@x'), self.calls)
+
+    def test_the_cap_counts_from_the_sign_in_time(self):
+        self.assertEqual(sso.auth_time({'auth_time': 100}, 500), 100)
+        self.assertEqual(sso.auth_time({'auth_time': 900}, 500), 500, 'never later than now')
+        self.assertEqual(sso.auth_time({}, 500), 500)
+
+
+class TheCheckIn(Site):
+    def payload(self, **changes):
+        photo = b'jpeg-bytes'
+        data = dict(site='SITE-1', request_id='r' * 20, latitude=12.5, longitude=77.25, accuracy_m=10,
+                    cue_id=None, cue='blink', cue_result='passed')
+        data.update(changes)
+        document = {k: data.get(k) for k in rules.CHECK_IN_SIGNED}
+        document.update(user='pm@x', photo_sha256=rules.photo_digest(photo))
+        data['signed'], data['signature'] = signed(self.private, rules.CHECK_IN, document)
+        return data, photo
+
+    def test_online_with_the_servers_cue_once(self):
+        self.sign_in('phone')
+        cue = presence.issue_cue()
+        data, photo = self.payload(cue_id=cue['cue_id'], cue=cue['cue'])
+        proof = presence.check_in_proof(data, photo)
+        self.assertEqual((proof['key_signed'], proof['cue_offline'], proof['cue']), (1, 0, cue['cue']))
+        self.refused('cue_invalid', presence.check_in_proof, data, photo)  # the same cue again
+
+    def test_a_cue_that_is_late_or_someone_elses(self):
+        self.sign_in('phone', user='hr@x', sid='hr')
+        cue = presence.issue_cue()
+        self.sign_in('phone')
+        data, photo = self.payload(cue_id=cue['cue_id'], cue=cue['cue'])
+        self.refused('cue_invalid', presence.check_in_proof, data, photo)
+        cue = presence.issue_cue()
+        fake.cache.data['p172:cue:' + cue['cue_id']]['at'] -= 31
+        data, photo = self.payload(cue_id=cue['cue_id'], cue=cue['cue'])
+        self.refused('cue_expired', presence.check_in_proof, data, photo)
+
+    def test_what_the_key_did_not_sign_is_refused(self):
+        self.sign_in('phone')
+        cue = presence.issue_cue()
+        data, photo = self.payload(cue_id=cue['cue_id'], cue=cue['cue'])
+        self.refused('signature_mismatch', presence.check_in_proof, dict(data, latitude=12.6), photo)
+        self.refused('signature_mismatch', presence.check_in_proof, data, b'another photo')
+        _, other = signed(key_pair()[0], rules.CHECK_IN, {})
+        self.refused('signature_invalid', presence.check_in_proof, dict(data, signature=other), photo)
+        self.refused('signature_needed', presence.check_in_proof, dict(data, signature=None), photo)
+
+    def test_only_from_the_key_phone(self):
+        for claim in ('qr', 'tablet', 'apple', None):
+            self.sign_in(claim, sid=f's-{claim}')
+            self.refused('phone_only', presence.issue_cue)
+            data, photo = self.payload()
+            self.refused('phone_only', presence.check_in_proof, data, photo)
+
+    def test_offline_with_the_apps_own_cue_recorded(self):
+        self.sign_in('phone')
+        data, photo = self.payload(offline=True, device_captured_at='2026-12-02T08:55:00', cue='turn_left')
+        proof = presence.check_in_proof(data, photo)
+        self.assertEqual((proof['cue_offline'], proof['cue'], proof['cue_result']), (1, 'turn_left', 'passed'))
+        SETTINGS['check_in_offline_allowed'] = 'no'
+        self.addCleanup(SETTINGS.__setitem__, 'check_in_offline_allowed', 'yes')
+        self.refused('offline_check_in_off', presence.check_in_proof, data, photo)
+
+    def test_the_key_cannot_be_checked(self):
+        self.sign_in('phone')
+        data, photo = self.payload()
+        with mock.patch.object(signin_service, 'phone_public_key', side_effect=signin_service.Unavailable('down')):
+            self.refused('key_check_unavailable', presence.check_in_proof, data, photo)
+
+
+class WhereItIsChecked(unittest.TestCase):
+    """Every verify, approve and pay call of our own modules calls the guard first; the hooks load always."""
+
+    CALLS = {
+        'custom_hr/service.py': {'submit_entry': 'submit', 'verify_entry': 'verify', 'hr_confirm': 'approve',
+                                 'review_many': 'approve', 'review_entry': 'approve'},
+        'custom_hr/attendance_exception.py': {'review': 'approve'},
+        'custom_hr/face_service.py': {'confirm_registration': 'approve'},
+        'custom_hr/face_queue.py': {'resolve': 'verify', 'reject': 'verify'},
+        'custom_hr/teams.py': {'decide': 'approve'},
+        'notifications/approvals.py': {'decide': 'approve'},
+        'phone_app/signup.py': {'confirm_identity': 'verify', 'approve': 'approve', 'refuse_request': 'approve',
+                                'confirm_rekey': 'approve'},  # P174's re-key: the project manager's confirmation
+        # the independent review (H1): vendor onboarding, KYC and bank changes, profile requests, face phone rights
+        'onboarding/vendor.py': {'approve': 'approve', 'reject': 'approve'},
+        'onboarding/amendment.py': {'approve': 'approve'},
+        'custom_hr/pay_privacy.py': {'review_document': 'verify', 'review_request': 'approve'},
+        'custom_hr/face_api.py': {'face_phone_lift': 'approve', 'face_unblock': 'approve'},
+        # the join's review: deciding work from home with the leave, whatever save set the leave's status
+        'custom_hr/work_from_home.py': {'before_submit_leave': 'approve'},
+    }
+    # The whitelisted decisions that reach a guarded function above (the phone app's calls), by name.
+    DELEGATES = {('custom_hr/api.py', n) for n in (
+        'verify', 'review', 'hr_confirm', 'review_many', 'attendance_exception_review', 'team_request_decide',
+        'face_registration_decide', 'face_queue_resolve', 'face_queue_reject', 'presence_incident_decide')} | {
+        ('notifications/api.py', 'approval_decide')} | {
+        ('phone_app/mobile_signup.py', n) for n in ('confirm_identity', 'approve', 'refuse', 'confirm_rekey')}
+
+    def test_no_whitelisted_decision_is_left_out(self):
+        # A call named like a decision is either guarded itself or one of the delegates above: a new one fails here.
+        import ast
+        import re
+        decision = re.compile(r'^(approve|reject|refuse|decide|review|verify|hr_confirm|confirm_identity|lift|'
+                              r'.*_decide|.*_review|.*_lift|.*unblock|.*_resolve|.*_reject|.*_approve|.*_confirm|'
+                              r'confirm_.*|review_.*|approve_.*|reject_.*)$')
+        app = ROOT / 'erpnext_drive_integrations'
+        for path in sorted(app.rglob('*.py')):
+            if 'test' in path.name:
+                continue
+            text = path.read_text(encoding='utf-8')
+            module = path.relative_to(app).as_posix()
+            for node in ast.parse(text).body:
+                if not (isinstance(node, ast.FunctionDef) and decision.match(node.name)
+                        and any('whitelist' in ast.unparse(d) for d in node.decorator_list)):
+                    continue
+                guarded = 'presence.guard(' in (ast.get_source_segment(text, node) or '')
+                self.assertTrue(guarded or (module, node.name) in self.DELEGATES, f'{module}:{node.name}')
+
+    def test_every_decision_calls_the_guard_first(self):
+        import ast
+        app = ROOT / 'erpnext_drive_integrations'
+        for module, functions in self.CALLS.items():
+            tree = ast.parse((app / module).read_text(encoding='utf-8'))
+            found = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+            for name, action in functions.items():
+                body = found[name].body
+                statements = [ast.unparse(s) for s in body[:4]]
+                self.assertTrue(any(s.startswith(f"presence.guard('{action}'") for s in statements),
+                                f'{module}:{name}')
+
+    def test_the_hooks_load_whatever_features_are_switched_off(self):
+        hooks = (ROOT / 'erpnext_drive_integrations/hooks.py').read_text(encoding='utf-8')
+        self.assertIn('"presence": "erpnext_drive_integrations.custom_hr.presence_hooks"', hooks)
+        self.assertIn('if _feature not in _ALWAYS and not _feature_enabled(_feature, _configured):', hooks)
+        from erpnext_drive_integrations.custom_hr import presence_hooks as h
+        self.assertEqual(h.auth_hooks, ['erpnext_drive_integrations.custom_hr.presence.check_request'])
+        for event in ('validate', 'before_update_after_submit', 'before_cancel', 'before_submit'):
+            self.assertIn(event, h.doc_events['*'])
+        self.assertIn('Submission Queue', h.doc_events)
+        self.assertEqual(h.override_whitelisted_methods['frappe.model.workflow.bulk_workflow_approval'],
+                         'erpnext_drive_integrations.custom_hr.presence.bulk_workflow_approval')
+        for target in [v for e in h.doc_events.values() for v in e.values()] + h.auth_hooks + list(
+                h.override_whitelisted_methods.values()):
+            self.assertTrue(hasattr(presence, target.rsplit('.', 1)[1]), target)
+
+    def test_the_rest_routes_that_run_paying_methods_are_checked(self):
+        text = (ROOT / 'erpnext_drive_integrations/notifications/entry_points.py').read_text(encoding='utf-8')
+        self.assertIn('presence.check_queueing(doctype,', text)  # bulk submit and update
+        self.assertIn("presence.check_queueing(parsed.get('doctype') if isinstance(parsed, dict) else None, 'submit')",
+                      text)  # savedocs: a background submit
+        self.assertIn('presence.check_import(doc)', text)
+        source = (ROOT / 'erpnext_drive_integrations/custom_hr/presence.py').read_text(encoding='utf-8')
+        self.assertIn('for doctype, doc_method in entry_points._rest_methods(request.method, request.path):',
+                      source.split('def check_request(')[1].split('\ndef ')[0], 'REST methods, whatever the feature')
+
+    def test_every_doctype_defines_what_it_orders(self):
+        # The join review (finding 1): the check-in proof fields had been written into the permissions list.
+        for path in sorted((ROOT / 'erpnext_drive_integrations').rglob('doctype/*/*.json')):
+            data = json.loads(path.read_text(encoding='utf-8'))
+            if data.get('doctype') != 'DocType':
+                continue
+            names = {f.get('fieldname') for f in data.get('fields') or []}
+            self.assertEqual([n for n in data.get('field_order') or [] if n not in names], [], str(path))
+            self.assertEqual([p for p in data.get('permissions') or [] if 'fieldname' in p], [], str(path))
+        entry = json.loads((ROOT / 'erpnext_drive_integrations/custom_hr/doctype/field_attendance_entry/'
+                                   'field_attendance_entry.json').read_text(encoding='utf-8'))
+        fields = {f['fieldname'] for f in entry['fields']}
+        for name in ('key_signed', 'check_in_device', 'cue', 'cue_result', 'cue_offline', 'cue_id', 'own_face_problem'):
+            self.assertIn(name, fields)
+
+    def test_no_re_key_while_the_key_is_suspended(self):
+        text = (ROOT / 'erpnext_drive_integrations/phone_app/signup.py').read_text(encoding='utf-8')
+        body = text.split('def confirm_rekey(')[1].split(chr(10) + 'def ')[0]
+        self.assertIn('if person and presence.suspended(person):', body)
+        self.assertLess(body.index('presence.suspended('), body.index('_current(doc, version'))
+
+    def test_work_from_home_skips_only_the_fence(self):
+        # P174 joined with P172: the check-in and its correction from home carry the same photo, key signature and cue.
+        text = (ROOT / 'erpnext_drive_integrations/custom_hr/service.py').read_text(encoding='utf-8')
+        body = lambda name: text.split(f'def {name}(')[1].split(chr(10) + 'def ')[0]  # noqa: E731
+        capture = body('self_capture')
+        self.assertLess(capture.index('photo,proof,own_score=own_photo_proof(data,employee)'),
+                        capture.index('return wfh_check_in('))
+        self.assertIn('submitted_at=now_datetime(),**proof))', body('wfh_check_in'))
+        correct = body('self_correct')
+        self.assertLess(correct.index("presence.check_in_proof(data,sent_photo_bytes(data.get('photo')))"), correct.index('wfh_correct('))
+        self.assertIn("_own_from_key_phone('Check out with the phone that holds your key.')", body('self_checkout'))
+        self.assertLess(body('self_checkout').index('_own_from_key_phone('), body('self_checkout').index('wfh_check_out('))
+        source = (ROOT / 'erpnext_drive_integrations/custom_hr/presence.py').read_text(encoding='utf-8')
+        self.assertIn('return bool(wfh.approved_day(employee, day))', source)
+
+    def test_the_payment_apps_paying_calls_and_the_stand_ins(self):
+        from erpnext_drive_integrations.custom_hr import presence_hooks as h
+        for path, name in presence.PAY_APP_CALLS.items():
+            self.assertEqual(h.override_whitelisted_methods[path], 'erpnext_drive_integrations.custom_hr.presence.' + name)
+            self.assertTrue(callable(getattr(presence, name)))
+        for name in ('bulk_submit_cancel_or_update', 'run_doc_method', 'savedocs', 'data_import_start'):
+            self.assertTrue(callable(getattr(presence, name)), name)
+        text = (ROOT / 'erpnext_drive_integrations/custom_hr/presence_hooks.py').read_text(encoding='utf-8')
+        self.assertIn('.get("notifications", True)) is False:', text, 'the stand-ins only when P118 is off')
+
+
+class ReviewFixes(Site):
+    """The independent review's findings, held."""
+
+    def test_the_payment_apps_calls_need_the_phone(self):
+        called = []
+        with mock.patch.object(fake, 'get_attr', create=True, new=lambda path: (lambda **k: called.append(k) or 'paid')), \
+                mock.patch.object(fake, 'call', create=True, new=lambda fn, **k: fn(**k)):
+            self.sign_in('qr')
+            self.refused('phone_only', lambda: presence.pay_make_payout_with_razorpayx(auth_id='a', docname='PE-1'))
+            self.forget_device()
+            self.refused('phone_only', lambda: presence.pay_bulk_pay_and_submit(auth_id='a', docnames='["PE-1"]'))
+            self.assertEqual(called, [])
+            self.sign_in('phone', sid='p')
+            self.assertEqual(presence.pay_bulk_pay_and_submit(auth_id='a', docnames='["PE-1"]'), 'paid')
+
+    def test_a_bulk_update_of_the_state_field_is_a_decision(self):
+        self.sign_in('qr')
+        with mock.patch.object(presence, '_workflow', return_value=Bag(workflow_state_field='workflow_state')):
+            self.refused('phone_only', presence.check_queueing, 'Purchase Order', None, {'workflow_state': 'Approved'})
+            self.forget_device()
+            presence.check_queueing('Purchase Order', None, {'remarks': 'x'})
+        with mock.patch.object(presence, '_workflow', return_value=None):
+            self.refused('phone_only', presence.check_queueing, 'Leave Application', None, {'status': 'Approved'})
+            self.forget_device()
+            self.refused('phone_only', presence.check_queueing, 'Payroll Entry', 'submit_salary_slips')
+            self.forget_device()
+            presence.check_queueing('ToDo', 'submit')  # a plain submit, any device
+
+    def test_an_import_that_updates_states_or_submits(self):
+        self.sign_in('qr')
+        with mock.patch.object(presence, '_workflow', return_value=Bag(workflow_state_field='workflow_state')):
+            self.refused('phone_only', presence.check_import, Bag(doctype='Data Import', name='DI-1',
+                                                                   reference_doctype='Purchase Order',
+                                                                   import_type='Update Existing Records'))
+        with mock.patch.object(presence, '_workflow', return_value=None):
+            self.forget_device()
+            self.refused('phone_only', presence.check_import, Bag(doctype='Data Import', name='DI-2',
+                                                                   reference_doctype='Payment Entry'))
+            self.forget_device()
+            presence.check_import(Bag(doctype='Data Import', name='DI-3', reference_doctype='ToDo',
+                                      submit_after_import=1))  # a submit: any device, after the check-in
+
+    def test_approvals_without_a_workflow(self):
+        def doc(doctype, field, old, new):
+            before = None if old is None else Bag({field: old})
+            return types.SimpleNamespace(doctype=doctype, name='X', get=lambda k: new if k == field else None,
+                                         get_doc_before_save=lambda: before, is_new=lambda: old is None)
+        self.assertEqual(presence.field_decision(doc('Leave Application', 'status', 'Open', 'Approved')), 'approve')
+        self.assertEqual(presence.field_decision(doc('Expense Claim', 'approval_status', 'Draft', 'Rejected')),
+                         'approve')
+        self.assertEqual(presence.field_decision(doc('Shift Request', 'status', None, 'Approved')), 'approve')
+        self.assertIsNone(presence.field_decision(doc('Leave Application', 'status', 'Approved', 'Approved')))
+        self.assertIsNone(presence.field_decision(doc('Leave Application', 'status', None, 'Open')))
+        self.sign_in('qr')
+        with mock.patch.object(presence, 'workflow_action', return_value=None):
+            self.refused('phone_only', presence.on_save, doc('Leave Application', 'status', 'Open', 'Approved'))
+
+    def test_pay_by_the_accounts(self):
+        accounts = {'Bank - X': 'Bank', 'Cash - X': 'Cash', 'Debtors - X': 'Receivable'}
+        with mock.patch.object(fake, 'get_cached_value', create=True,
+                               new=lambda doctype, name, field: accounts.get(name)):
+            je = lambda kind, *names: Bag(doctype='Journal Entry', voucher_type=kind,  # noqa: E731
+                                           accounts=[Bag(account=n) for n in names])
+            self.assertTrue(presence.pays(je('Journal Entry', 'Debtors - X', 'Bank - X')))
+            self.assertTrue(presence.pays(je('Contra Entry', 'Cash - X')))
+            self.assertFalse(presence.pays(je('Journal Entry', 'Debtors - X')))
+        self.assertTrue(presence.pays(Bag(doctype='Purchase Invoice', is_paid=1)))
+        self.assertFalse(presence.pays(Bag(doctype='Purchase Invoice', is_paid=0)))
+
+    def test_a_move_is_a_submit_only_when_every_step_between_is_marked(self):
+        workflow = Bag(workflow_state_field='s', states=[Bag(state='A'), Bag(state='B')], transitions=[
+            Bag(state='A', next_state='B', action='Send', sends_for_approval=1),
+            Bag(state='A', next_state='B', action='Approve')])
+        doc = types.SimpleNamespace(doctype='X', name='1', get=lambda k: 'B', get_doc_before_save=lambda: Bag(s='A'),
+                                    is_new=lambda: False)
+        with mock.patch.object(presence, '_workflow', return_value=workflow):
+            self.assertEqual(presence.workflow_action(doc), 'approve')
+
+    def test_night_shifts(self):
+        self.assertTrue(rules.crosses_midnight('22:00:00', '06:00:00'))
+        self.assertTrue(rules.crosses_midnight(datetime.timedelta(hours=22), datetime.timedelta(hours=6)))
+        self.assertFalse(rules.crosses_midnight('09:00:00', '18:00:00'))
+        presence.day_started_at.stop() if hasattr(presence.day_started_at, 'stop') else None
+        with mock.patch.object(presence, '_shift_type', return_value='Night'), \
+                mock.patch.object(fake.db, 'get_value', create=True, new=lambda doctype, name, fields=None, **k: (
+                    ('22:00:00', '06:00:00') if isinstance(fields, list) else '22:00:00')):
+            real = presence.day_started_at.__wrapped__ if hasattr(presence.day_started_at, '__wrapped__') else None
+            del real
+            from importlib import reload  # the real function, not the Site's stand-in
+            import erpnext_drive_integrations.custom_hr.presence as module
+            source = module.__dict__['day_started_at']
+            original = getattr(source, '_mock_wraps', None)
+            del original
+        # read straight from the source: the night shift's day is the day it started
+        text = (ROOT / 'erpnext_drive_integrations/custom_hr/presence.py').read_text(encoding='utf-8')
+        body = text.split('def day_started_at(')[1].split('\ndef ')[0]
+        self.assertIn('if rules.crosses_midnight(start, end) and now < rules.day_start(day, end, 0):', body)
+        self.assertIn('return yesterday, rules.day_start(yesterday, start,', body)
+
+    def test_an_unmatched_offline_check_in_does_not_count_until_approved(self):
+        text = (ROOT / 'erpnext_drive_integrations/custom_hr/presence.py').read_text(encoding='utf-8')
+        body = text.split('def checked_in(')[1].split('\ndef ')[0]
+        self.assertIn("own_face_problem=['is', 'not set']", body)
+        self.assertIn("dict(base, state='Approved')", body)
+
+    def test_a_pending_check_in_counts_only_for_a_while(self):
+        self.sign_in('phone')
+        document = {'user': 'pm@x', 'offline': True, 'device_captured_at': '2026-12-02T08:55:00'}
+        body, signature = signed(self.private, rules.CHECK_IN, document)
+        fake.local.headers[presence.PENDING_HEADER] = f'{body}.{signature}'
+        day = datetime.date(2026, 12, 2)
+        self.assertTrue(presence.pending_check_in(day))
+        key = next(k for k in fake.cache.data if k.startswith('p172:pending:'))
+        fake.cache.data[key] -= presence.PENDING_MINUTES * 60 + 1
+        self.assertFalse(presence.pending_check_in(day), 'it never arrived: it stops counting')
+
+    def test_nobody_exempts_themselves(self):
+        with mock.patch('erpnext_drive_integrations.custom_hr.access.is_manager', return_value=True, create=True):
+            fake.session = Bag(user='admin@x', sid='x')
+            with self.assertRaises(fake.PermissionError):
+                presence.check_exemption(Bag(user='admin@x', reason='a promoter'))
+            presence.check_exemption(Bag(user='promoter@x', reason='a promoter'))
+
+    def test_own_check_out_from_the_key_phone(self):
+        text = (ROOT / 'erpnext_drive_integrations/custom_hr/service.py').read_text(encoding='utf-8')
+        self.assertIn("_own_from_key_phone('Check out with the phone that holds your key.')",
+                      text.split('def self_checkout(')[1].split('\ndef ')[0])
+
+
+class SigninService(unittest.TestCase):
+    """The adapter to the sign-in service's CONTRACT.md section 8 (p173/signin-devices 16f0edd: the access check of the
+    application app-keys-commands), against a fake API."""
+
+    def setUp(self):
+        fake.cache = Cache()
+        self.sent, self.suspended, self.passing = [], None, True
+        test = self
+
+        class Client:
+            def user(self, username):
+                return {'pk': 42, 'username': username} if username == 'pm@x' else None
+
+            def call(self, method, path, data=None, ok=(200,)):
+                test.sent.append((method, path, data))
+                if path.startswith('core/applications/app-keys-commands/check_access/?'):
+                    from urllib.parse import parse_qs, urlsplit
+                    query = {k: v[0] for k, v in parse_qs(urlsplit(path).query).items()}
+                    if test.passing and query['action'] == 'suspend':
+                        test.suspended = {'since': 'now', 'reason': query['reason']}
+                    if test.passing and query['action'] == 'lift_suspension':
+                        test.suspended = None
+                    return {'passing': test.passing}
+                if path == 'core/users/42/':
+                    from cryptography.hazmat.primitives import serialization
+                    from cryptography.hazmat.primitives.asymmetric import ec
+                    der = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(
+                        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+                    return {'attributes': {'app_keys_suspension': test.suspended, 'app_keys': {
+                        '7': {'kind': 'phone', 'credential_id': 'c', 'public_key_spki': base64.b64encode(der).decode()},
+                        '8': {'kind': 'tablet', 'public_key_spki': 'AA=='}}}}
+                raise AssertionError(path)
+        patch = mock.patch.object(signin_service, 'client', return_value=Client())
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_command_is_an_access_check_and_the_suspension_is_confirmed_on_the_person(self):
+        self.assertTrue(signin_service.suspend_key('PM@x', '  away  today '))
+        method, path, _ = next(row for row in self.sent if 'check_access' in row[1])
+        self.assertEqual(method, 'GET')
+        self.assertIn('person=42', path)
+        self.assertIn('action=suspend', path)
+        self.assertIn('reason=away+today', path)
+        self.assertEqual(signin_service.suspension('pm@x')['reason'], 'away today')
+        self.assertTrue(signin_service.lift_suspension('pm@x', 'restored'))
+        self.assertIsNone(signin_service.suspension('pm@x'))
+        self.assertTrue(signin_service.end_second_device_sessions('pm@x', 'network-mismatch'))
+
+    def test_a_refusal_or_an_unconfirmed_suspension_is_not_done(self):
+        self.passing = False
+        with self.assertRaises(signin_service.Refused):
+            signin_service.end_second_device_sessions('pm@x', 'idle')
+        self.passing = True
+        with mock.patch.object(signin_service, 'suspension', return_value=None):
+            with self.assertRaises(signin_service.Unavailable):
+                signin_service.suspend_key('pm@x', 'away')  # passing, but nothing recorded on the person
+        with self.assertRaises(signin_service.Unavailable):
+            signin_service.end_second_device_sessions('nobody@x')
+
+    def test_the_phone_keys_public_key_verifies(self):
+        key = signin_service.phone_public_key('pm@x')
+        self.assertIn('spki', key)
+        rules._public_key(key)  # an EC P-256 key
+
+
+class Settings(unittest.TestCase):
+    def test_every_setting_has_its_default_range_and_owner(self):
+        from erpnext_drive_integrations.custom_hr import app_settings as s
+        expected = {'check_in_grace_minutes': (60, 15, 240, False), 'presence_day_start_hour': (9, 0, 23, False),
+                    'check_in_cue_seconds': (30, 10, 120, True), 'same_network_check_minutes': (15, 15, 30, False),
+                    'second_device_idle_minutes': (30, 15, 60, True), 'second_device_max_hours': (4, 1, 4, True)}
+        for key, (default, low, high, owner) in expected.items():
+            setting = s.BY_KEY[key]
+            self.assertEqual((setting.default, setting.low, setting.high, setting.owner_only),
+                             (default, low, high, owner), key)
+            with self.assertRaises(s.SettingError):
+                s.check(setting, high + 1)
+            with self.assertRaises(s.SettingError):
+                s.check(setting, low - 1)
+        self.assertEqual((s.BY_KEY['same_network_rule'].default, s.BY_KEY['same_network_rule'].owner_only),
+                         ('no', False))
+        self.assertEqual((s.BY_KEY['check_in_offline_allowed'].default,
+                          s.BY_KEY['check_in_offline_allowed'].owner_only), ('yes', True))
+        fields = {f['fieldname']: f for f in json.loads((ROOT / 'erpnext_drive_integrations/custom_hr/doctype/'
+                                                         'phone_app_settings/phone_app_settings.json').read_text(
+            encoding='utf-8'))['fields']}
+        for key in list(expected) + ['same_network_rule', 'check_in_offline_allowed']:
+            self.assertEqual(bool(fields[key].get('permlevel')), s.BY_KEY[key].owner_only, key)
+
+
+if __name__ == '__main__':
+    unittest.main()

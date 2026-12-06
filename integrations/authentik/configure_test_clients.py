@@ -19,6 +19,9 @@ from authentik.policies.models import PolicyBinding
 from authentik.providers.oauth2.models import ScopeMapping
 from authentik.providers.proxy.models import ProxyProvider
 
+# P148: the phone app's mail sign-in return path on the ERP's host (the same in integrations/authentik/configuration.json).
+MAIL_APP_RETURN_PATH = '/mail-signed-in'
+
 
 def test_signout_flow(prefix, erp_url):
     """P133 (owner, 1 December 2026, "on the landing page"): the two steps of production's application logout flow
@@ -84,6 +87,14 @@ def configure(profile_path, output_path):
                         raise ValueError('Invalid Mail locale')
                     callback = settings['url'].rstrip('/')+'/'+locale+'/auth/callback'
                     if callback not in callbacks: callbacks.append(callback)
+                # P148: the phone app signs in to mail through this same client (one issuer for the mail server) and
+                # comes back through the verified https App Link on the ERP's own host, where assetlinks.json is
+                # served (P134). Only that one fixed path is accepted.
+                if settings.get('app_return_host'):
+                    app_return = settings['app_return_host'].rstrip('/')+MAIL_APP_RETURN_PATH
+                    if not re.fullmatch(r'https://[a-z0-9.-]+'+re.escape(MAIL_APP_RETURN_PATH), app_return):
+                        raise ValueError('Invalid app return host for Mail')
+                    if app_return not in callbacks: callbacks.append(app_return)
             original=Application.objects.get(slug=settings['template_slug'])
             source=Provider.objects.get_subclass(pk=original.provider_id)
             slug=prefix+key

@@ -15,9 +15,9 @@
     "maximum_accuracy_m",
     "enabled",
     "approval_required",
-    "self_photo_optional",
+    "team_photo_required",
     "face_live_step_required",
-    "return_for_correction",
+    "poor_gps_site",
     "engineer_verification",
     "members",
     "assets"
@@ -93,11 +93,11 @@
       "description": "Ticked (project sites): the site's approvers approve every attendance. Unticked (for example head office): an online check-in inside the fence becomes HR attendance at once; offline check-ins still go to the approvers."
     },
     {
-      "fieldname": "self_photo_optional",
-      "label": "Own check-in without a selfie",
+      "fieldname": "team_photo_required",
+      "label": "A worker marked present needs a photograph",
       "fieldtype": "Check",
-      "default": "0",
-      "description": "Unticked: a person checking in themselves takes a selfie. Ticked: place and time are enough. Supervisors still photograph their workers."
+      "default": "1",
+      "description": "Ticked (the careful default): a supervisor or engineer marking a worker present photographs them. Unticked: the place and the time are enough. An absent worker is never photographed."
     },
     {
       "fieldname": "face_live_step_required",
@@ -107,11 +107,11 @@
       "description": "Face identification, face captures and enrolment at this site need the phone app's live-person step (a random blink or head turn). Off: older apps keep working."
     },
     {
-      "fieldname": "return_for_correction",
-      "label": "Approvers may send attendance back to correct (Return)",
+      "fieldname": "poor_gps_site",
+      "label": "Poor GPS site",
       "fieldtype": "Check",
       "default": "0",
-      "description": "Off: the project manager approves or rejects; a rejection is final."
+      "description": "Off (the default): a person checking in or out themselves must send a location; without one it is refused (location_needed). On (a tunnel, a deep basement): a check-in without a location is accepted, always with the site's selfie checked against the person's own registered face with the live check, whatever Face check at own check-in says, and always goes to an approver. Owner, 2 December 2026."
     },
     {
       "fieldname": "engineer_verification",
@@ -141,19 +141,12 @@
       "read": 1
     },
     {
-      "role": "Field Attendance Manager",
+      "role": "System Manager",
       "read": 1,
       "write": 1,
       "create": 1,
       "report": 1,
       "export": 1
-    },
-    {
-      "role": "System Manager",
-      "read": 1,
-      "write": 1,
-      "create": 1,
-      "report": 1
     },
     {
       "role": "Field Supervisor",

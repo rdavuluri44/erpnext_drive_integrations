@@ -71,6 +71,9 @@ Receipts, bills and scanned documents go to the DMS first. Site work photos neve
   - Manage, Attributes and Administration are three drop-downs with the same look;
   - the version is plain text at the foot of the pane, with no update-check box (our upstream watch does that job).
 - **Search:** the Desk asks the DMS to run its own full-text search (P53).
+- **The document converter reaches the document system only** (P164; owner, 2 December 2026): Gotenberg shares a
+  closed network with Paperless and its own helpers, and cannot reach mail, ERP, Drive, chat, sign-in or the internet
+  (GHSA-3v3v-7mvv-p8cw; register GOTENBERG-1 and -2). A render that puts it anywhere else is refused.
 
 ## 5. In the code
 

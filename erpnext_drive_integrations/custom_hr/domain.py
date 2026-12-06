@@ -33,11 +33,19 @@ def distance_metres(lat1, lon1, lat2, lon2):
     return 6371000 * 2 * math.asin(min(1, math.sqrt(h)))
 
 
-def validate_location(latitude, longitude, accuracy, site_lat, site_lon, radius, maximum_accuracy):
+def validate_location(latitude, longitude, accuracy, site_lat, site_lon, radius, maximum_accuracy,
+                      boundary=None, margin_m=0.0):
+    """Inside the site's fence and accurate enough. P177: when the site has a walked boundary (three or more
+    points), the fence is that polygon plus margin_m; otherwise the point and radius as before. Callers that pass no
+    boundary keep today's rule unchanged (site_boundary_service.fence_args gives both values for a site)."""
     lat, lon, acc = coordinates(latitude, longitude, accuracy)
     if acc > maximum_accuracy:
         raise RuleError('GPS is not accurate enough. Move outdoors and fetch the location again.', 'location_inaccurate')
-    if radius > 0 and distance_metres(lat, lon, float(site_lat), float(site_lon)) > radius:
+    if boundary and len(boundary) >= 3:
+        from erpnext_drive_integrations.custom_hr.site_boundary import contains
+        if not contains(boundary, lat, lon, margin_m)[0]:
+            raise RuleError('You are outside this site’s permitted attendance area.', 'outside_fence')
+    elif radius > 0 and distance_metres(lat, lon, float(site_lat), float(site_lon)) > radius:
         raise RuleError('You are outside this site’s permitted attendance area.', 'outside_fence')
     return lat, lon, acc
 
@@ -61,18 +69,76 @@ def validate_work_mode(required, status, mode, asset, allowed_assets):
 def validate_transfer(actor, current_supervisor, destination, approver, base_locked=False, shift_locked=False):
     if not destination or destination == current_supervisor:
         raise RuleError('Choose a different responsible supervisor.')
-    if not approver:
+    if not approver:  # `approver`: HR or the admin (owner, 1 December 2026), whose move is reserved
         if actor != current_supervisor:
-            raise RuleError('Only the responsible supervisor or site approver can transfer this worker.')
+            raise RuleError('Only the responsible supervisor, HR or the admin can transfer this worker.', 'not_allowed')
         if base_locked or shift_locked:
-            raise RuleError('This assignment was made by an approver. Ask the approver to reassign it.')
+            raise RuleError('HR or the admin reserved this assignment. Ask HR to reassign it.', 'not_allowed')
+
+
+PM_ALSO_MARKS = ('A project manager approves and does not mark attendance or do HR’s work: the same person cannot be '
+                 'the project manager and a supervisor, engineer or HR Exec of a site.')
+
+
+def project_managers_who_mark(members):
+    """The users a site lists, enabled, both as project manager (Approver) and as supervisor, engineer or HR Exec
+    (Supervisor, Verifier, HR Exec; P159), sorted (owner, 1 December 2026: a project manager approves and never does
+    transactional work such as marking). `members` are rows with `user`, `team_role` and `enabled`."""
+    roles = {}
+    for m in members:
+        get = m.get if hasattr(m, 'get') else (lambda k, _m=m: getattr(_m, k, None))
+        if get('enabled') and get('user'):
+            roles.setdefault(get('user'), set()).add(get('team_role'))
+    return sorted(u for u, r in roles.items() if 'Approver' in r and r & {'Supervisor', 'Verifier', 'HR Exec'})
+
+
+def _enabled_rows(rows):
+    found = set()
+    for m in rows or ():
+        get = m.get if hasattr(m, 'get') else (lambda k, _m=m: getattr(_m, k, None))
+        if get('enabled') and get('user'):
+            found.add((get('user'), get('team_role'), get('department') or None))
+    return found
+
+
+SELF_ADDED = 'Nobody adds themselves to a site’s member list: another admin does (owner, 1 December 2026).'
+
+
+def members_added_by_self(before, after, actor):
+    """The rows this person adds (or switches on) for themselves in a save of a site's members (P159, 9): refused,
+    whatever their role. A row they already had may stay."""
+    if not actor or actor == 'Administrator':
+        return []
+    return sorted(r for r in _enabled_rows(after) - _enabled_rows(before) if r[0] == actor)
+
+
+def project_managers_changed(before, after):
+    """(removed, added) project managers of a site in one save (P159, 9: every change alerts the HR Head)."""
+    def pms(rows):
+        return {r[0] for r in _enabled_rows(rows) if r[1] == 'Approver'}
+    old, new = pms(before), pms(after)
+    return sorted(old - new), sorted(new - old)
+
+
+def departments_removed(before, after):
+    """{(user, department)} that the site's supervisor and engineer rows named before a save and no longer name (an
+    enabled row deleted, switched off or given another department). Rows have `user`, `team_role`, `enabled`,
+    `department` (review of P159, M4)."""
+    def named(rows):
+        found = set()
+        for m in rows or ():
+            get = m.get if hasattr(m, 'get') else (lambda k, _m=m: getattr(_m, k, None))
+            if get('enabled') and get('team_role') in ('Supervisor', 'Verifier') and get('department'):
+                found.add((get('user'), get('department')))
+        return found
+    return named(before) - named(after)
 
 
 def validate_reviewer(actor, captured_by, employee_user, eligible):
     if not eligible:
-        raise RuleError('You are not an approver for this site.')
+        raise RuleError('You are not an approver for this site.', 'not_approver')
     if actor == captured_by or actor == employee_user:
-        raise RuleError('You cannot approve your own attendance or your own submission.')
+        raise RuleError('You cannot approve your own attendance or your own submission.', 'own_record')
 
 
 def shift_date(now, start, end):
@@ -81,6 +147,8 @@ def shift_date(now, start, end):
 
 
 OFFLINE_LIMIT = timedelta(days=1)
+# The defaults of two admin settings (P141, app_settings: location_max_age_minutes, auto_check_out_hours); the callers
+# pass the value in force at the capture or check-in.
 GPS_FRESHNESS = timedelta(minutes=5)
 CLOCK_TOLERANCE = timedelta(minutes=2)
 AUTO_CHECKOUT = timedelta(hours=12)
@@ -107,24 +175,33 @@ def corrected_time(now, offline=False, device_time=None, clock_offset_s=0):
     return captured_at
 
 
-def capture_time(now, gps_time, offline=False, device_time=None, clock_offset_s=0):
-    """(captured_at, gps_time) on the server's clock; the location must have been fetched within five minutes of
-    the capture (the phone's GPS time gets the same clock correction as its capture time)."""
+def capture_time(now, gps_time, offline=False, device_time=None, clock_offset_s=0, freshness=None):
+    """(captured_at, gps_time) on the server's clock; the location must have been fetched within `freshness` (five
+    minutes unless the setting in force says otherwise, P141) of the capture (the phone's GPS time gets the same clock
+    correction as its capture time). `freshness` may be a callable of the capture time."""
     captured_at = corrected_time(now, offline, device_time, clock_offset_s)
+    if callable(freshness):
+        freshness = freshness(captured_at)
+    freshness = freshness or GPS_FRESHNESS
     if not isinstance(gps_time, datetime):
         raise RuleError('Capture a fresh GPS location.', 'location_needed')
     gps_time = gps_time + (timedelta(seconds=clock_offset_s) if offline else timedelta(0))
-    if abs(captured_at - gps_time) > GPS_FRESHNESS:
-        raise RuleError('The location is older than five minutes. Fetch it again.', 'location_old')
+    if abs(captured_at - gps_time) > freshness:
+        minutes = int(freshness.total_seconds() // 60)
+        raise RuleError(f'The location is older than {minutes} minute{"s" if minutes != 1 else ""}. Fetch it again.',
+                        'location_old')
     return captured_at, gps_time
 
 
-def checkout_time(check_in, checked_out):
-    """A check-out lies after the check-in and before the automatic check-out 12 hours later."""
+def checkout_time(check_in, checked_out, closes_at=None):
+    """A check-out lies after the check-in and before the automatic check-out (`closes_at`, fixed at the check-in
+    from the setting then in force; 12 hours later when none is recorded)."""
     if checked_out < check_in:
         raise RuleError('Check-out cannot be before check-in.', 'checkout_before_check_in')
-    if checked_out > check_in + AUTO_CHECKOUT:
-        raise RuleError('This shift was already closed automatically after 12 hours.', 'closed_automatically')
+    closes_at = closes_at or check_in + AUTO_CHECKOUT
+    if checked_out > closes_at:
+        hours = round((closes_at - check_in).total_seconds() / 3600)
+        raise RuleError(f'This shift was already closed automatically after {hours} hours.', 'closed_automatically')
     return checked_out
 
 
@@ -136,6 +213,22 @@ def checkin_allowed(blocked, allowed_roles, user_roles, user=None):
         return True
     allowed = {r.strip() for r in str(allowed_roles or '').replace(',', '\n').splitlines() if r.strip()}
     return bool(allowed & set(user_roles or ()))
+
+
+def may_hr_confirm(user, hr_or_admin, required, state, captured_by, employee_user, checkout_only=False):
+    """Who confirms a project manager's own check-in that needs it (owner, 1 December 2026; P159: the approver the
+    approval screen names, by default the HR Head; `hr_or_admin` is whether this person is one), never
+    the person themselves, and only while it waits (Submitted), or, for a check-out away from the site on a day
+    already approved (`checkout_only`, Q5), until HR has decided it."""
+    if not hr_or_admin:
+        raise RuleError('Only the approver the admin set (the HR Head unless changed) confirms this check-in.',
+                        'not_allowed')
+    if not required:
+        raise RuleError('This check-in does not need HR’s confirmation.', 'not_for_hr')
+    if user in (captured_by, employee_user):
+        raise RuleError('You cannot confirm your own check-in.', 'not_allowed')
+    if state != 'Submitted' and not (checkout_only and state == 'Approved'):
+        raise RuleError('This check-in has already been decided.', 'already_decided')
 
 
 def skips_approval(offline, site_needs_approval, clash, own_site_approver=False, location_missing=False):
@@ -184,6 +277,23 @@ def own_photo_needed(photo_optional, has_photo):
         raise RuleError('Take a selfie to check in.', 'photo_needed')
 
 
+def team_photo_needed(photo_required, status, has_photo):
+    """A worker marked present by a supervisor or engineer is photographed unless the site's setting
+    `team_photo_required` is off (P134; on by default). An absent worker is never photographed."""
+    if photo_required and status == 'Present' and not has_photo:
+        raise RuleError('Capture the worker’s photograph.', 'photo_needed')
+
+
+def may_use_app(manager, team_sites, check_in_sites, employee, hr=False):
+    """May this account use the phone app at all (P134)? It needs a site of its own (as supervisor, engineer or
+    approver, or for its own check-in), the attendance manager's or System Manager's role, an HR role (HR Manager,
+    HR User; P158: HR and the admin work in the app without an Employee record of their own), or an active employee
+    record (own HR). Otherwise `bootstrap` refuses with 403, so the app can say "signed in, but this account may not
+    use the app"."""
+    if not (manager or hr or team_sites or check_in_sites or employee):
+        raise RuleError('This account may not use the app. Ask your admin.', 'no_access')
+
+
 def refuse_made_up(reported):
     """A location the phone itself marks as made up is never accepted."""
     if reported:
@@ -191,18 +301,52 @@ def refuse_made_up(reported):
                         'mock_location')
 
 
-def own_location(no_location, latitude, longitude, accuracy, site_lat, site_lon, radius, maximum_accuracy):
+def own_location(no_location, latitude, longitude, accuracy, site_lat, site_lon, radius, maximum_accuracy,
+                 boundary=None, margin_m=0.0):
     """(latitude, longitude, accuracy, missing) for the person's own check-in or check-out. With a location: inside
     the fence and accurate enough, as always. Where the phone gets no location at all (deep in a tunnel) the app
     says so, and the entry carries no place and the mark `missing`; coordinates sent with it are not kept."""
     if no_location:
         return None, None, None, True
-    return (*validate_location(latitude, longitude, accuracy, site_lat, site_lon, radius, maximum_accuracy), False)
+    return (*validate_location(latitude, longitude, accuracy, site_lat, site_lon, radius, maximum_accuracy,
+                               boundary, margin_m), False)
+
+
+def approver_own_location(no_location, latitude, longitude, accuracy, site_lat, site_lon, radius, maximum_accuracy):
+    """(latitude, longitude, accuracy, missing, outside) for a site approver's (project manager's) own check-in at
+    their own site (owner, 1 December 2026: they go out on official work, so the fence does not stop them). Without a
+    location, or outside the fence, it is accepted and marked; the location must still be a real one, accurate
+    enough. Everyone else's own check-in keeps `own_location`."""
+    if no_location:
+        return None, None, None, True, False
+    lat, lon, acc = coordinates(latitude, longitude, accuracy)
+    if acc > maximum_accuracy:
+        raise RuleError('GPS is not accurate enough. Move outdoors and fetch the location again.', 'location_inaccurate')
+    outside = radius > 0 and distance_metres(lat, lon, float(site_lat), float(site_lon)) > radius
+    return lat, lon, acc, False, bool(outside)
+
+
+NO_LOCATION_REFUSED = ('Turn on location to check in. This site takes check-ins and check-outs only with a location.')
+
+
+def no_location_rule(no_location, poor_gps_site):
+    """Whether one's own check-in, check-out or correction may go without a location (owner, 2 December 2026, the
+    developer's 1.10 and 1.11 on #225). Only at a site the admin marked **Poor GPS site** (`poor_gps_site`, default
+    off); anywhere else it is refused with `location_needed`, for everyone, the project manager at their own site
+    included. Returns True when the selfie with the face check is needed because no location is sent (1.11: at a poor
+    GPS site a check-in without a location always needs the site's selfie, checked against the person's own
+    registered face with the live check, whatever "Face check at own check-in" says); False when a location is sent."""
+    if not no_location:
+        return False
+    if not poor_gps_site:
+        raise RuleError(NO_LOCATION_REFUSED, 'location_needed')
+    return True
 
 
 def may_correct(entry_type, captured_by, user, state, reason):
     """A returned own check-in is put right by the person who made it, on the same entry, with a word on what was
-    corrected. Anything else is refused."""
+    corrected. Anything else is refused. Since 1 December 2026 no approver returns an entry; one returned before
+    is still corrected here, so nothing old breaks."""
     if entry_type != 'Self' or captured_by != user:
         raise RuleError('This is not your check-in.', 'not_yours')
     if state == 'Rejected':
@@ -213,18 +357,42 @@ def may_correct(entry_type, captured_by, user, state, reason):
         raise RuleError('Say what you corrected.', 'reason_needed')
 
 
-# The project manager's decision (owner, 30 November 2026, on the developer's request): a rejection is final and
-# carries a reason; sending back to correct (Return) is a site setting, off by default.
-REVIEW_DECISIONS = ('Approve', 'Reject', 'Return')
+# The project manager's decision: Approve or Reject, and a rejection is final (owner, 30 November 2026). There is
+# no sending back to correct anywhere (owner, 1 December 2026: the Field Site setting `return_for_correction` is
+# gone), and a rejection needs no reason; it opens an attendance exception for HR and the admin (P156).
+REVIEW_DECISIONS = ('Approve', 'Reject')
 
 
-def review_decision(decision, return_allowed):
-    """The approver's decision as given, or a refusal: Approve or Reject always; Return only where the site allows it."""
+def review_decision(decision):
+    """The approver's decision as given, or a refusal. `Return`, which older apps may still send, is refused with
+    the code it had where a site did not allow it (`return_off`), so those apps show a refusal they already know."""
+    if decision == 'Return':
+        raise RuleError('Attendance is no longer sent back to correct. Approve or Reject it.', 'return_off')
     if decision not in REVIEW_DECISIONS:
         raise RuleError('Choose Approve or Reject.', 'decision_unknown')
-    if decision == 'Return' and not return_allowed:
-        raise RuleError('This site does not send attendance back to correct. Approve or Reject it.', 'return_off')
     return decision
+
+
+# The engineer's check (owner, 1 December 2026): no sending back there either. The engineer confirms (`Verify`, a
+# remark optional) or flags it with a remark (`Flag`); either way the entry goes on to the project manager.
+VERIFY_DECISIONS = ('Verify', 'Flag')
+REMARKS_LIMIT = 2000
+
+
+def verify_decision(decision, remarks):
+    """(decision, remarks) of the engineer's check, or a refusal. `Return`, which older apps may still send, is refused
+    with the code `return_off`."""
+    remarks = str(remarks or '').strip()
+    if decision == 'Return':
+        raise RuleError('Attendance is no longer sent back to correct. Verify it, or flag it with a remark for the '
+                        'project manager.', 'return_off')
+    if decision not in VERIFY_DECISIONS:
+        raise RuleError('Choose Verify or Flag.', 'decision_unknown')
+    if len(remarks) > REMARKS_LIMIT:
+        raise RuleError('Keep remarks under 2,000 characters.', 'remarks_too_long')
+    if decision == 'Flag' and not remarks:
+        raise RuleError('Say what the project manager should look at.', 'reason_needed')
+    return decision, remarks
 
 
 def verification_needed(site_setting, engineer_capture, assigned_engineer):

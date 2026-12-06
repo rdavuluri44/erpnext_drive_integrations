@@ -47,7 +47,7 @@ def get_context(context):
         if isinstance(logo, list):
             logo = logo[0] if logo else ''
         if route.startswith('/desk/'):
-            route += ('&' if '?' in route else '?') + 'uf_entry=1'
+            route += ('&' if '?' in route else '?') + 'uf_entry=' + name  # which app was entered (module-header)
         apps.append({'id': name, 'name': app.get('app_title') or name, 'url': route, 'logo': logo})
     apps.extend([
         {'id': 'drive', 'name': 'Drive', 'url': 'https://drive.example.com/files/spaces/projects', 'logo': '/assets/erpnext_drive_integrations/app-logos/external-office.svg'},
@@ -66,7 +66,9 @@ def get_context(context):
     # Cameras (P87): only on sites with camera settings, only for people who may watch.
     from erpnext_drive_integrations.cameras import desk as cameras_desk
     apps.extend(cameras_desk.entries())
-    context.portal_apps = apps
+    # P189: each application only for the roles the admin named in Desk App Access (no row: everyone).
+    from erpnext_drive_integrations.portal import app_access
+    context.portal_apps = app_access.visible(apps)
     # About (P111): our application under the name the business system installs it, with the version it carries.
     import erpnext_drive_integrations as ours
     context.app_name = 'erpnext_drive_integrations'

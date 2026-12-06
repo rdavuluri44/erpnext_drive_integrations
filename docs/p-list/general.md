@@ -760,6 +760,9 @@ import the real module under test rather than a fake copy of it.
 
 **App:** general · **Also touches:** mail, test-site, erp, signin · **State:** open
 
+**3 December 2026 (owner): no second WhatsApp number** (P178 replaces WhatsApp). The demo and test get their own Telegram bot.
+Chat on production is needed before the trial run.
+
 **Status:** owner decision 21 November 2026 ("tomorrow we'll have separate email domain for prod and separate email
 for unformat; separate WhatsApp also"); not started, waits for the owner to take it up. Shared foundation of **P19**
 and **P63**: the three are planned, tested and released together, each keeping its own status.
@@ -1011,6 +1014,9 @@ the test site sends no mail), the Desk entry and the page pass their server-side
 ### P73 — Federated chat (Matrix or XMPP) in the mobile app, replacing Raven
 
 **App:** general · **Also touches:** mobile, raven, erp, signin · **State:** in progress · **Category:** long-term plan
+
+**3 December 2026 (owner): before the trial run** (P178): each head-office department that deals with outsiders gets a second,
+outside room with selected members (not filled from designations), with permanent threads that are never archived.
 
 **Owner, 29 November 2026: the chat's layout and rules** (answers to the agent's four questions, and three
 instructions):
@@ -1382,6 +1388,8 @@ Waiting for the owner's merge (after #86).
 
 **App:** general · **Also touches:** editor, drive · **State:** in progress
 
+**3 December 2026 (owner): the planned WhatsApp wrapper is not going to be built** (P04 superseded by P178).
+
 **Why (found 26 November 2026, P89):** Collabora was retired with P42, but the Drive and deployment READMEs still
 tell readers to deploy it and the office ingress still guards Collabora admin paths; the ONLYOFFICE version is
 written three ways; the decision log describes a WhatsApp wrapper that was never built; public `docs/retained.md`
@@ -1653,6 +1661,9 @@ record of finished ones, and reach server alerts and logs.
 ### P108 — Remove Raven from ERPNext; all messages through our own channels
 
 **App:** erp · **Also touches:** raven, mail, mobile, portal, signin, general · **State:** open
+
+**3 December 2026 (owner): WhatsApp is replaced by the Telegram bot as the outside channel** (P178). Where this item says WhatsApp,
+read the bot; mail is the fallback, and for people who have not started the bot.
 
 **30 November 2026, evening (session acts-d1, owner "pr#181"): #181 merged at `48c4330`; merged, not deployed.**
 - Its settings commit `2774a1a` named the page Notification Settings, which is Frappe's own DocType: on the test

@@ -1,0 +1,144 @@
+{
+ "doctype": "DocType",
+ "name": "Number Check Receiver",
+ "module": "Phone App",
+ "engine": "InnoDB",
+ "creation": "2026-12-05 21:00:00.000000",
+ "modified": "2026-12-05 21:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "autoname": "hash",
+ "track_changes": 1,
+ "sort_field": "creation",
+ "sort_order": "ASC",
+ "states": [],
+ "title_field": "number",
+ "show_title_field_in_link": 1,
+ "description": "A mobile number that receives people's verification SMS (P184; owner, 5 December 2026). The admin designates it; the SIM is in the named person's own Android phone, where the app hands each verification message to the server. Used only after its phone handed over a test message. The server gives and takes the role SMS Receiver by itself.",
+ "field_order": [
+  "user",
+  "number",
+  "enabled",
+  "state",
+  "column_now",
+  "confirmed_at",
+  "last_heard",
+  "battery_pct",
+  "charging",
+  "last_used_at",
+  "hidden_section",
+  "alerted",
+  "test_seed",
+  "test_digest"
+ ],
+ "fields": [
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "Person",
+   "options": "User",
+   "reqd": 1,
+   "unique": 1,
+   "in_list_view": 1,
+   "description": "The person whose own phone holds this SIM. The receiver module shows in their app."
+  },
+  {
+   "fieldname": "number",
+   "fieldtype": "Data",
+   "label": "Receiving mobile number",
+   "reqd": 1,
+   "unique": 1,
+   "in_list_view": 1,
+   "description": "With the country code. People send their verification SMS to it."
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "On",
+   "default": "1",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "state",
+   "fieldtype": "Select",
+   "label": "State",
+   "options": "Waiting for its test message\nConfirmed",
+   "default": "Waiting for its test message",
+   "in_list_view": 1,
+   "read_only": 1,
+   "description": "Used only when Confirmed: send the test message (button above) to this number from any phone."
+  },
+  {
+   "fieldname": "column_now",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "confirmed_at",
+   "fieldtype": "Datetime",
+   "label": "Confirmed at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_heard",
+   "fieldtype": "Datetime",
+   "label": "Last check-in",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "battery_pct",
+   "fieldtype": "Int",
+   "label": "Battery (percent)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "charging",
+   "fieldtype": "Check",
+   "label": "Charging",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_used_at",
+   "fieldtype": "Datetime",
+   "label": "Last used for a check",
+   "read_only": 1
+  },
+  {
+   "fieldname": "hidden_section",
+   "fieldtype": "Section Break",
+   "hidden": 1
+  },
+  {
+   "fieldname": "alerted",
+   "fieldtype": "Data",
+   "label": "Alert open",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "test_seed",
+   "fieldtype": "Data",
+   "label": "Test seed",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "test_digest",
+   "fieldtype": "Data",
+   "label": "Test digest",
+   "hidden": 1,
+   "search_index": 1,
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1
+  }
+ ]
+}

@@ -37,12 +37,16 @@ private companion.
 | A6 | Admin impersonation (reason, logging) | admin | service account set-up | in use, not described | [impersonation](admin-impersonation.md) | yes |
 | A7 | Joiner access app by app (ERP roles, site membership, mailbox, Drive and DMS first sign-in) | admin | joiner | partly | [joiner access](joiner-access.md) | yes |
 | A8 | Sign-in and logout acceptance after a sign-in or ERP deploy | owner | every such deploy | in use | [sign-in check](sign-in-check-after-deploy.md) | yes |
-| A9 | Onboarding in UNformat ERP: identity check, then admin approval (P82) | project manager, admin | "Request access" | designed | [onboarding](onboarding-identity-and-biometrics.md) | no |
-| A10 | Only the person's own fingerprints and face on the phone; confirmation in the app (proposal) (P82) | project manager, employee | onboarding | designed | [onboarding](onboarding-identity-and-biometrics.md) | no |
-| A11 | Re-onboarding after a 5-miss erase, or a new, lost or replacement phone (P82) | employee, project manager, admin | lockout, phone change | designed | [onboarding](onboarding-identity-and-biometrics.md) | no |
+| A9 | Onboarding in UNformat ERP: identity check, then admin approval (P82) | project manager, admin | "Request access" | partly (server built, on test) | [onboarding](onboarding-identity-and-biometrics.md) | no |
+| A10 | Only the person's own fingerprints and face on the phone; confirmation in the app (P82) | project manager, employee | onboarding | partly (server built, on test) | [onboarding](onboarding-identity-and-biometrics.md) | no |
+| A11 | Re-onboarding after a 5-miss erase, or a new, lost or replacement phone (P82) | employee, project manager, admin | lockout, phone change | partly (server built, on test) | [onboarding](onboarding-identity-and-biometrics.md) | no |
 | A12 | Device and session review (phones and computers); unused-key grace days per group (P82) | admin | periodic, leavers | designed | [device review (draft)](device-and-session-review.md) | no |
 | A13 | Dual approval for super-administrator access (P28) | two approvers | before privileged sessions | designed | [dual approval (decided, P28)](super-admin-dual-approval.md) | yes |
 | A15 | Handling alerts about sign-ins from unusual places or networks; marking office and site networks as usual (P82) | admin | on each alert | designed | [admin alerts](admin-alerts-and-daily-checks.md) | yes |
+| A16 | The first admin's phone key: a one-time approval on the server in the owner's name, because approvals need a key phone and at the start nobody has one (owner, 5 Dec) | owner, operator, first admin | once per system | partly (built, not yet on test) | [first admin's phone key](first-admin-phone-key.md) | yes |
+| A18 | Verifying a mobile number in person when the SMS check did not work: the project manager calls the number on record and sees that phone ring (P184; owner, 4 Dec) | project manager, admin | the app says "Your manager will call you" | partly (built, not yet on test) | [number check in person](number-check-in-person.md) | no |
+| A19 | The number check's receiver phones: the admin designates a few receiving numbers, each the SIM in a person's own Android phone; adding one with its test message, the alerts, changing, removing, a lost phone (P184; owner, 5 Dec) | admin, each receiver | adding or changing a receiver; on an alert | partly (server built, not yet on test; the app's receiver module not built) | [receiver phones](number-check-receiver-phone.md) | yes |
+| A20 | A vendor verifies a mobile number from a web page or a public QR code, by sending one SMS from that phone; what staff do when it cannot work (P184; owner, 4 Dec) | purchase team, admin | inviting a vendor; a vendor says it does not work | partly (server and page built, not yet on test; the vendor form's step not built) | [vendor number check](vendor-number-check.md) | no |
 | A14 | Leaver offboarding across every app; the Frappe HR exit procedure triggers key removal and purges the app data (owner, 26 Nov) | HR, admin | person leaves | designed | [leavers](leaver-offboarding.md) (draft) | yes |
 | A16 | Chat names for everyone before a release (`firstname.initial`, made by a script from the sign-in service); the old Notices rooms closed on test (P146) | admin | before a release that brings chat to more people | designed | [chat names](chat-names.md) (draft) | yes |
 | A17 | Office computers: issue and remove company certificates, keep the allow-list (P82) | admin | new, replaced or departing computer; monthly | designed | [office computer certificates](office-computer-certificates.md) | yes |
@@ -54,25 +58,32 @@ private companion.
 | B1 | Build, sign and distribute the app (and signing-key custody) | maintainer, owner go | each release | designed; key custody a gap | — | yes |
 | B2 | Photo-store Drive account and its token renewal | operator | set-up, renewal failure | in use | [photo store account](photo-store-drive-account.md) | yes |
 | B3 | Drive spaces and their members; the Admin role in Drive; per-person storage quota (not decided) and camera viewers ([cameras](cameras.md)) | owner decides; admin | new space, joiner, request, quarterly | in use (spaces); quota not decided | [Drive spaces](drive-spaces-and-access.md) | yes |
-| B4 | Lost or stolen phone (remote wipe, key removal, sessions ended) | employee, admin | loss or theft | **gap** | — | no |
+| B4 | Field attendance phones: registering one (hardware attestation), a lost or stolen phone (removal, wipe), a phone that has not synced, the role ending, "update needed" (P135, P155, P159) | employee, HR Head, admin | new phone, loss or theft | in use on test | [field phones](field-phones.md) | no |
 | B5 | Camera access on the Desk (admins only for now) and the ERP's account on the recorder, its password and token (P87) | owner decides; admin, operator | access change, set-up, rotation | designed | [cameras](cameras.md) | yes |
 | B6 | The phone alert key (Firebase): placed per site, restricted to the app, rotated | owner, operator | set-up, exposure, yearly | in use | [phone alert key](phone-alert-key.md) | yes |
+| B7 | Publish an app release on the download page: the signed file, its version and SHA-256, the page checked from a phone that is not signed in; going back to an earlier release (P143) | admin, owner (SHA-256) | each release | designed | [app release](app-release.md) | yes |
+| B8 | Change the phone app's settings (modules by role, lock times, formats, chat and mail, automatic check-out, location age), checked by the numbered settings version (P141) | admin, owner (security settings) | when the organisation changes how it works | designed | [phone app settings](phone-app-settings.md) | no |
+| B9 | Register the native app with a site: its OAuth client ID, app ID and signing-key fingerprint into the private profile (P134) | owner (fingerprint), operator | first sign-in on a site, new signing key | designed | [native app link](native-app-link.md) | yes |
 
 ### C. Attendance and HR
 
 | # | Procedure | Who | When | Status | SOP | Private |
 |---|---|---|---|---|---|---|
-| C1 | Set up a Field Site (fence, accuracy, members, engineer, approval box, check-in block) | admin, HR | new or changed site | in use | — | yes |
-| C2 | Worker assignments and shift allocation | HR, supervisor | worker joins or moves | in use, not described | — | yes |
-| C3 | Team capture and engineer verification | supervisor, engineer | every shift | in use | — | no |
+| C1 | Set up a project for field attendance from scratch: the Field Site (one per project, its fence), shifts, members and their roles with departments, the site settings, the approval screen, the hand-marking and exception settings, then teams and faces (P159) | admin, HR Head, HR Exec, project manager | new or changed project | designed | [project setup](field-project-setup.md) | yes |
+| C2 | Teams by department: the HR Exec asks for a worker's first team and team changes, the approver the screen names decides; marking another team's worker of the department, flagged for the project manager (P159) | HR Exec, HR Head, project manager, supervisor | worker joins or moves | designed | [teams](field-teams.md) | yes |
+| C13 | Who does what in field attendance, by role: admin, HR Head, HR Exec, project manager, engineer, supervisor, worker (P159) | everyone | taking a role | designed | [roles](field-roles.md) | yes |
+| C3 | Mark the team's attendance by face: capture sessions, marking by hand after the failed checks, another team's worker of the department, the sync limit (P155, P159) | supervisor, engineer, HR Exec | every shift | in use on test | [team capture](team-capture.md) | no |
 | C4 | Attendance approval (single and bulk, offline-marked entries) | project manager | daily | in use | [attendance approval](attendance-approval.md) | no |
-| C5 | Self check-in and check-out (selfie today; biometric when P82 is built) | employee | every shift | in use; change designed | — | no |
+| C5 | Self check-in and check-out: the server's shift, the selfie and face check per site, no location, made-up locations, a project manager away from the site (P122, P155) | employee, project manager, HR Head | every shift | in use on test; biometric when P82 is built | [own check-in](own-check-in.md) | no |
 | C6 | Corrections, returns, void and cancel (P24) | supervisor, project manager, HR | errors | **gap**: rules not agreed | — | no |
-| C7 | Face enrolment of field workers with one good phone (P95) | HR, project manager, or the worker's supervisor or engineer | onboarding, model change | designed | [face enrolment](field-face-enrolment-and-consent.md) | yes |
-| C8 | Face consent, withdrawal, and attendance without a face (P95); [agreement draft](face-attendance-agreement.md) | HR, project manager, supervisor or engineer, worker | onboarding, any time | designed | [face enrolment](field-face-enrolment-and-consent.md) | yes |
-| C9 | Uncertain matches and the offline queue (P95) | supervisor, project manager | after capture or sync | designed | — | no |
+| C7 | Face enrolment of field workers with one good phone (P95); since P159 the HR Exec of the project (or the HR Head or the admin) registers, the project manager alone confirms | HR Exec, HR Head, project manager | onboarding, model change | designed | [face enrolment](field-face-enrolment-and-consent.md) (being rewritten, #212) | yes |
+| C8 | Face consent and attendance without a registered face (P95); no withdrawal by the worker, and since P159 no removal by hand: the face goes when the employee is set to Left; [agreement draft](face-attendance-agreement.md) | HR Exec, HR Head, project manager, worker | onboarding, leaving | designed | [face enrolment](field-face-enrolment-and-consent.md) (being rewritten, #212) | yes |
+| C9 | Uncertain matches and the offline queue: the project manager approves only the server's suggestion or rejects (P95, P135) | supervisor, project manager | after capture or sync | in use on test | [attendance approval](attendance-approval.md) step 7, [team capture](team-capture.md) step 7 | no |
 | C10 | Legal opinion on face attendance (P95) | owner | see P95 | designed | — | yes |
 | C11 | Team tasks: the level of each designation, a person's projects and departments at onboarding, giving and following tasks, leavers' open tasks (P121) | HR manager, managers, everyone | new designation, onboarding, move, daily work, person leaves | partly | [team tasks](team-tasks.md) (draft) | no |
+| C12 | Review an attendance exception (a rejection, or a supervisor review after many marks by hand): find the cause (supervisor, process, technical, other), record the action taken, link the attendance HR recorded when the worker did work, close it (P156; since P159 a rejection's by the project manager, a supervisor review's by whom the approval screen names) | project manager, HR Head, HR Exec | each rejection; reminder after the set days | designed | [attendance exception review](attendance-exception-review.md) | no |
+| C16 | The phone's live-check model files built by us: rebuild, compare answers, replace only by pull request (P135) | operator, owner | source or tool change, a failed check | in use | [model files built by us](face-model-files-built-by-us.md) | no |
+| C17 | Set up ERPNext workflow approvals: tick "Sends for approval" and "Withdraws the request" on the right transitions, submit and cancel only through the workflow, nobody approves their own request (P118) | admin | every new or changed workflow; after the first P118 migrate | designed | [workflow approvals](workflow-approvals.md) | no |
 
 ### D. Mail
 
@@ -84,6 +95,7 @@ private companion.
 | D4 | Mail archive access and its access-log review | owner approves; archive reader | business or legal request; quarterly review | in use | [mail archive](mail-archive-access.md) | yes |
 | D5 | Keeping company mail, drafts clean-up, the seven-year purge (staff notice not decided) | owner, operator | set-up; before enabling the purge | in use (keeping); purge after review | [mail retention](mail-retention-and-purge.md) | yes |
 | D6 | Mail domain cutover, MX and reverse-DNS changes | owner, operator | cutover | designed (paused) | [domain cutover](mail-domain-cutover.md) | yes |
+| D7 | Mail in the phone app: the production return link, the alert key and its change, the alert check (P148, P149) | operator, owner go | release batch, key change, restore | designed | [mail in the phone app](mail-in-the-phone-app.md) (draft) | yes |
 
 ### E. Documents, Drive and editor
 
@@ -93,6 +105,7 @@ private companion.
 | E2 | Editor bridge after a Drive restart | operator | restart, release, repair alert | in use (automatic, checked by hand) | [editor after a Drive restart](editor-bridge-after-drive-restart.md) | yes |
 | E3 | Document-worker enrolment per owner | operator | new owner, leaver, test refresh | in use | [document worker](document-worker-enrolment.md) | yes |
 | E4 | Vendor KYC and amendment review | ERP staff, approver | vendor onboarding | in use, no checklist | — | no |
+| E5 | Preparing a spreadsheet before upload: clear the filters (until the editor is fixed) | everyone | before an upload | in use | [spreadsheet upload](spreadsheet-upload.md) | no |
 
 ### F. Backups and recovery
 
@@ -122,6 +135,7 @@ private companion.
 | G11 | An upstream changes its licence: hold at the last suitable version and part ways (P124) | operator, owner | watch finding | partly | [licence change](upstream-licence-change.md) | no |
 | G13 | Decide every upstream-watch finding within the week; record it in `docs/upstream-findings.json` (P130) | operator, owner | each digest, an overdue alert | in use | [decide every finding](upstream-findings-decisions.md) | no |
 | G12 | Rebuild from our own copies of the upstream components; quarterly drill (P124) | operator | upstream gone, every quarter | partly | [restore from copies](upstream-copies-restore.md) | yes |
+| G14 | The launch load test on the test site, with the test-only stand-in for the phone hardware check (P144) | operator | before the first app release; after a face-sync or server change | designed | [load test](load-test.md) (draft) | yes |
 
 ### H. Security and secrets
 
@@ -134,6 +148,7 @@ private companion.
 | H5 | VPN devices and branch routers | admin, owner | P29, P48 | designed | — | yes |
 | H6 | Clean up throwaway servers and temporary login files after tests | operator | after a test | in use | [cleaning up after a test](cleanup-after-tests.md) | yes |
 | H7 | Calls in chat: switch to the tailnet when quality matters; tailnet access for a device (P140) | employee, admin | a call that matters; joiner, new device, leaver | designed | [calls in chat](chat-calls.md) | yes |
+| H12 | Recording a site's boundary by walking its edge; inviting someone to do it (P177) | admin, site engineer, project manager | new site, changed site, wrong boundary | designed | [site boundary](site-boundary.md) | yes |
 
 ### I. Records and publication
 
@@ -162,6 +177,15 @@ private companion.
 | # | Procedure | Who | When | Status | SOP | Private |
 |---|---|---|---|---|---|---|
 | K1 | The company's list of chat spaces and rooms; what the bot keeps by itself | owner decides; admin | new office or site, quarterly | in use | [chat spaces and rooms](chat-spaces-and-rooms.md) | yes |
+| K2 | Communicating with outsiders through the company bot; the front desk; room members | outside-room members, front desk, admin, operator | every outside message; a change of rooms, members or the secret | first part built, not deployed | [outside communication](outside-communication.md) | yes |
+
+### L. Files, links, numbers and letters (owner, 4 December 2026)
+
+| # | Procedure | Who | When | Status | SOP | Private |
+|---|---|---|---|---|---|---|
+| L1 | Sending a full copy by email with a legal reason (P17) | sender, admin | legal need | partly (server rule and record built, not yet on test; no screens yet; the reasons wait for the lawyer) | [legal copy](legal-copy-by-email.md) | yes |
+| L4 | Sending a file by link on our own page; a link sent to the wrong person; a recipient who cannot open it (P182; owner, 4 Dec) | sender, admin, owner | every file sent; on a wrong send or a complaint | partly (server built, not yet on test; no screens yet) | [file links](file-links.md) | yes |
+| L5 | ERP attachments in Drive and links in ERP mail: switching on, listing record types, a file that does not open (P17, P20; owner, 4 Dec) | admin | at switch-on; a new record type; a reported file or mail | partly (server built, not yet on test) | [ERP attachments and mail links](erp-attachments-and-mail-links.md) | yes |
 
 ### Gaps to settle (no procedure yet, or only a draft)
 

@@ -647,6 +647,9 @@ two phones: delegate one item and everything, decide as the receiver, end it ear
 
 **App:** test-site · **Also touches:** mobile, erp · **State:** open
 
+**3 December 2026 (owner): the launch test round includes the Telegram bot** (P178): a made-up outsider, outside rooms and the
+front desk, with only enrolled test accounts.
+
 **Why (owner, 1 December 2026):** before production, the developer and we test the app's first release together on the test site with realistic people and sites (#212, A10).
 
 **What:**
@@ -676,6 +679,8 @@ two phones: delegate one item and everything, decide as the receiver, end it ear
 ### P146 — Chat on production, under its permanent server name
 
 **App:** mobile · **Also touches:** general, signin · **State:** open
+
+**3 December 2026 (owner): needed before the trial run** by P178: the outside rooms live on the chat server.
 
 **Why (owner, 1 December 2026, "go as recommended"):** the MD put chat in the app's first release (#212, C1). Production has no chat stack yet. The server name is part of every chat address and can never change afterwards.
 

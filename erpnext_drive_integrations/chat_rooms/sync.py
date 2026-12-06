@@ -54,11 +54,32 @@ def collect():
     sites = []
     for site in frappe.get_all('Field Site', fields=['name', 'site_name', 'enabled', 'project']):
         rows = frappe.get_all('Field Site Member', filters={'parent': site['name'], 'parenttype': 'Field Site'},
-                              fields=['user', 'team_role', 'enabled', 'verifier'])
+                              fields=['user', 'team_role', 'enabled', 'verifier', 'department'])
         sites.append({'name': site['name'], 'label': site['site_name'], 'enabled': bool(site['enabled']),
                       'project': site.get('project'),
-                      'members': [dict(row, enabled=bool(row['enabled'])) for row in rows], 'labels': labels})
+                      'members': [dict(row, enabled=bool(row['enabled'])) for row in rows], 'labels': labels,
+                      'workers': team_workers(site['name'])})
     return sites, chat_names
+
+
+def team_workers(site):
+    """The approved teams' active workers at this site who have a login (P159): who leads their team and their
+    department, for the team and department rooms."""
+    out = []
+    for row in frappe.get_all('Field Worker Assignment', filters={'site': site}, fields=['employee', 'supervisor']):
+        worker = frappe.db.get_value('Employee', row['employee'], ['user_id', 'department', 'status'], as_dict=True)
+        if worker and worker.get('status') == 'Active' and worker.get('user_id'):
+            out.append({'user': worker['user_id'], 'supervisor': row['supervisor'],
+                        'department': worker.get('department')})
+    return out
+
+
+def assignment_changed(doc, method=None):
+    """An approved team (a new or changed assignment, or one ended because the worker left): the site's rooms
+    follow it (P159)."""
+    if settings() and doc.get('site'):
+        frappe.enqueue('erpnext_drive_integrations.chat_rooms.sync.sync_site', queue='short', site=doc.site,
+                       enqueue_after_commit=True)
 
 
 def apply(chat, wanted):
@@ -251,7 +272,7 @@ def sync_site(site):
     mine = [s for s in sites if s['name'] == site]
     if not mine:
         return None
-    members = {m['user'] for m in mine[0]['members']}
+    members = {m['user'] for m in mine[0]['members']} | {w['user'] for w in mine[0].get('workers') or []}
     return apply(chat, rules.wanted_rooms(mine, {u: n for u, n in chat_names.items() if u in members}))
 
 

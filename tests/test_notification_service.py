@@ -80,6 +80,8 @@ class Site:
         self.workflows, self.documents = workflows or {}, documents or {}
         self.roles, self.readable = roles or {}, set(readable)
         self.records, self.jobs, self.pushes, self.signals, self.mails, self.notices, self.queries = {}, [], [], [], [], [], 0
+        self.sequences = []  # S5: the seqs each push and removal was given, beside the tuples above
+        self.locked_reads, self.during_push = 0, None  # N28: what happens while an alert is on its way
         fake.conf, fake.session.user = {}, 'actor@x'
         fake.utils = types.SimpleNamespace(now_datetime=lambda: self.now, escape_html=lambda s: s.replace('<', '&lt;'),
                                            get_url_to_form=lambda d, n: f'https://erp.example/desk/{d}/{n}')
@@ -96,14 +98,19 @@ class Site:
         chat.notify = self.notice
 
     # the phone channel and chat
-    def push(self, users, kind, about=None, marks=None, extra=None):
+    def push(self, users, kind, about=None, marks=None, extra=None, seqs=None):
         reached = [u for u in users if u in self.phones]
         if reached:
             self.pushes.append((reached, kind, about, marks, extra))
+            self.sequences.append(('push', kind, seqs))
+        if self.during_push:
+            hook, self.during_push = self.during_push, None
+            hook()
         return len(reached)
 
-    def signal(self, users, kind, about=None, marks=None, extra=None, include_actor=False):
+    def signal(self, users, kind, about=None, marks=None, extra=None, include_actor=False, seqs=None):
         self.signals.append((sorted(users), kind, marks, include_actor))
+        self.sequences.append(('signal', kind, seqs))
 
     def notice(self, user, key, text):
         if user in self.in_chat:
@@ -124,8 +131,9 @@ class Site:
             return filters['user'] in self.phones
         return filters in self.documents.get(doctype, {})
 
-    def get_value(self, doctype, name, fields, as_dict=False):
+    def get_value(self, doctype, name, fields, as_dict=False, for_update=False):
         if doctype == RECORD:
+            self.locked_reads += bool(for_update)
             return self.records.get(name)
         if doctype == 'User':
             return name['name'] if isinstance(name, dict) else 1
@@ -151,8 +159,11 @@ class Site:
         rows = self.rows(doctype, filters)
         return [r[pluck] for r in rows] if pluck else rows
 
-    def get_doc(self, values):
+    def get_doc(self, values, name=None):
         site = self
+        if name is not None:  # a document itself (P118: whose it is)
+            document = self.documents.get(values, {}).get(name) or {}
+            return Row(dict({'owner': 'maker@x'}, **document), doctype=values, name=name)
 
         class Doc:
             def insert(self, ignore_permissions=False):
@@ -429,6 +440,26 @@ class Decided(unittest.TestCase):
         self.assertEqual(site.pushes[0][3]['pm@x'], marks['pm@x'], 'the mark the alert carried removes it')
         self.assertNotEqual(marks['pm@x'], marks['actor@x'], 'two people waiting for one thing cannot be linked')
 
+    def test_a_thing_decided_while_its_alert_was_on_its_way_is_removed_from_the_phone(self):
+        site = Site(phones={'pm@x'})
+        made = service.notify(['pm@x'], rules.DECIDE, 'Purchase Order', 'PO-1', reason='approval', state='Pending')
+        site.jobs = []
+        site.during_push = lambda: service.resolve('Purchase Order', 'PO-1', 'Approved')
+        service.deliver(made)
+        self.assertEqual(len(site.pushes), 1)
+        own = {'pm@x': mark('pm@x', 'Purchase Order', 'PO-1')}
+        self.assertEqual(site.signals, [(['pm@x'], 'remove', own, True)],
+                         'the closing saw no channel yet and sent nothing; the sending job removes it')
+        self.assertEqual(site.sequences[-1][2], site.sequences[0][2], 'with the alert\'s own sequence')
+        self.assertEqual(site.locked_reads, 1, 'read as it is now, not as this job first saw it')
+
+    def test_an_alert_whose_thing_still_waits_is_not_removed(self):
+        site = Site(phones={'pm@x'})
+        made = service.notify(['pm@x'], rules.DECIDE, 'Purchase Order', 'PO-1', reason='approval', state='Pending')
+        site.jobs = []
+        service.deliver(made)
+        self.assertEqual((len(site.pushes), site.signals), (1, []))
+
     def test_records_of_the_current_state_stay(self):
         site = Site(phones={'pm@x', 'dir@x'})
         decide(site, ['pm@x'], state='Pending')
@@ -443,6 +474,40 @@ class Decided(unittest.TestCase):
         service.resolve('Purchase Order', 'PO-1', 'Returned')
         self.assertEqual(len(decide(site, ['pm@x'])), 1)
         self.assertEqual(len(site.pushes), 2)
+
+    def test_a_late_removal_cannot_take_away_the_newer_alert(self):
+        # S5 on #225 (2 December 2026): a removal goes at normal priority and a new alert at high, so the removal of an
+        # alert can arrive after the same thing waited again. Every message for a mark carries the order of its
+        # record (`seq`); the removal carries the highest of the records it closed, the new alert a higher one.
+        site = Site(phones={'pm@x'})
+        decide(site, ['pm@x'])
+        site.now = at(27, 10, 5)
+        service.resolve('Purchase Order', 'PO-1', 'Returned')
+        site.now = at(27, 10, 6)
+        decide(site, ['pm@x'], state='Returned again')
+        first, removal, again = site.sequences
+        self.assertEqual((first[:2], removal[:2], again[:2]), (('push', 'approval'), ('signal', 'remove'),
+                                                                 ('push', 'approval')))
+        seq = rules.sequence
+        self.assertEqual(first[2], {'pm@x': seq(at(27, 10))})
+        self.assertEqual(removal[2], {'pm@x': seq(at(27, 10))}, 'the removal names the alert it is meant for')
+        self.assertEqual(again[2], {'pm@x': seq(at(27, 10, 6))})
+        self.assertLess(removal[2]['pm@x'], again[2]['pm@x'], 'the phone keeps the newer alert')
+        self.assertEqual(seq(at(27, 10)) + 1, seq(at(27, 10) + datetime.timedelta(microseconds=1)), 'microseconds')
+        self.assertEqual(seq('2026-11-27 10:00:00'), seq(at(27, 10)))
+        self.assertIsNone(seq(None))
+
+    def test_a_removal_names_the_newest_record_it_closes(self):
+        site = Site(phones={'pm@x', 'b@x'})
+        decide(site, ['pm@x'])
+        site.now = at(27, 11)
+        service.notify(['pm@x', 'b@x'], rules.WORK, 'Purchase Order', 'PO-1', reason='given', state='Pending')
+        site.commit()
+        service.resolve('Purchase Order', 'PO-1', None)
+        removal = site.sequences[-1]
+        self.assertEqual(removal[:2], ('signal', 'remove'))
+        self.assertEqual(removal[2], {'pm@x': rules.sequence(at(27, 11)), 'b@x': rules.sequence(at(27, 11))},
+                         "each person's own highest, for their own mark")
 
     def test_a_disabled_person_waits_for_nothing(self):
         site = Site(phones={'pm@x'})
@@ -555,13 +620,14 @@ class WhatWaitsForMe(unittest.TestCase):
         self.assertEqual(answer['items'], [
             {'mark': mark('pm@x', 'Purchase Order', 'PO-1'), 'reason': 'approval', 'about': 'purchase',
              'doctype': 'Purchase Order', 'docname': 'PO-1', 'site': None, 'waiting_since': '2026-11-27 08:00:00',
-             'deadline': None},
+             'deadline': None, 'path': '/desk/purchase-order/PO-1'},
             {'mark': mark('pm@x', rules.ATTENDANCE, 'FAE-1'), 'reason': 'verify', 'about': 'attendance',
              'doctype': rules.ATTENDANCE, 'docname': 'FAE-1', 'site': 'S1', 'waiting_since': '2026-11-27 10:00:00',
-             'deadline': None},
+             'deadline': None, 'path': '/desk/field-attendance-entry/FAE-1'},
             {'mark': mark('pm@x', 'Purchase Order', 'PO-2'), 'reason': 'approval', 'about': 'purchase',
              'doctype': 'Purchase Order', 'docname': 'PO-2', 'site': None, 'waiting_since': '2026-11-27 10:00:00',
-             'deadline': '2026-11-29 18:00:00'}], 'the things, oldest first, each with the mark its alert carried')
+             'deadline': '2026-11-29 18:00:00', 'path': '/desk/purchase-order/PO-2'}],
+            'the things, oldest first, each with the mark its alert carried and the Desk link (P118)')
         self.assertEqual(answer['items'][0]['mark'], site.pushes[0][3]['pm@x'])
         self.assertNotIn('other@x', json.dumps(answer), 'nobody else who waits')
         fake.session.user = 'nobody@x'
@@ -602,6 +668,28 @@ class Triggers(unittest.TestCase):
         events.on_workflow_action(action(user='hr@x'))  # named, but may not read it
         self.assertEqual(len(site.records), 2)
 
+    def test_an_approval_never_waits_for_those_the_document_belongs_to(self):
+        """P118: nobody approves their own document, so it does not wait for them either."""
+        site = Site(roles={'pm@x': ['Purchase Manager'], 'clerk@x': ['Purchase Manager']},
+                    readable={('pm@x', 'PO-1'), ('clerk@x', 'PO-1')},
+                    documents={'Purchase Order': {'PO-1': {'owner': 'clerk@x'}}})
+        events.on_workflow_action(action())
+        site.commit()
+        self.assertEqual([r.user for r in site.records.values()], ['pm@x'])
+
+    def test_a_document_that_cannot_be_read_leaves_nobody_out(self):
+        site = Site(roles={'pm@x': ['Purchase Manager']}, readable={('pm@x', 'PO-1')})
+        plain = site.get_doc
+
+        def failing(values, name=None):
+            if name is not None:
+                raise RuntimeError('cannot be read here')
+            return plain(values)
+        fake.get_doc = failing
+        events.on_workflow_action(action())
+        site.commit()
+        self.assertEqual([r.user for r in site.records.values()], ['pm@x'])
+
     def notice(self, state):
         site = Site(phones={'pm@x'}, documents={rules.ATTENDANCE: {'FAE-1': {'state': state, 'site': 'S1'}}})
         events.on_notification(types.SimpleNamespace(document_type=rules.ATTENDANCE, document_name='FAE-1', for_user='pm@x'))
@@ -621,6 +709,23 @@ class Triggers(unittest.TestCase):
         self.assertEqual(self.notice('Returned').pushes[0][1], 'returned')
         for quiet in ('Approved', 'Draft'):
             self.assertEqual(self.notice(quiet).records, {})
+
+    def test_a_day_waiting_for_hr_waits_once_as_hr_confirm_and_closes_when_hr_decides(self):
+        """4.5 on #225 (owner, 2 December 2026): a project manager's own day that waits for HR's confirmation is one
+        item, `hr_confirm`, never an `approval` the site's approvals do not list; an approved day's check-out waits
+        too; HR's decision closes it."""
+        for state, confirmed_at in (('Submitted', None), ('Approved', None)):
+            site = Site(phones={'hr@x'}, documents={rules.ATTENDANCE: {'FAE-1': {
+                'state': state, 'site': 'S1', 'hr_confirmation_required': 1, 'hr_confirmed_at': confirmed_at}}})
+            events.on_notification(types.SimpleNamespace(document_type=rules.ATTENDANCE, document_name='FAE-1',
+                                                         for_user='hr@x'))
+            site.commit()
+            (record,) = site.record('hr@x')
+            self.assertEqual((record.reason, record.state), ('hr_confirm', rules.WAITING_FOR_HR), state)
+            saved = types.SimpleNamespace(doctype=rules.ATTENDANCE, name='FAE-1', get=dict(
+                state='Approved', hr_confirmation_required=1, hr_confirmed_at=datetime.datetime(2026, 12, 2, 9)).get)
+            events.on_document_update(saved)
+            self.assertTrue(site.record('hr@x')[0].resolved_at, 'HR decided: it waits no more')
 
     def test_a_saved_document_that_left_its_state_closes_its_records(self):
         site = Site(phones={'pm@x'}, workflows={'Purchase Order': {'workflow_state_field': 'workflow_state'}})
@@ -675,8 +780,35 @@ class Surface(unittest.TestCase):
         self.assertNotIn('mobile_push.events.on_workflow_action', composed, 'one trigger, or phones ring twice')
         self.assertNotIn('mobile_push.events.on_notification', composed)
         self.assertIn(base + 'events.on_user_update', hooks.doc_events['User']['on_update'])
-        self.assertEqual(hooks.doc_events['*'], {'on_update': [base + 'events.on_document_update'],
-                                                 'on_trash': [base + 'events.on_document_trash']})
+        guard = [base + 'approvals.guard_own_approval']
+        presence = 'erpnext_drive_integrations.custom_hr.presence.'  # P172, loaded always, after the features
+        self.assertEqual(hooks.doc_events['*'], dict(
+            {'on_update': [base + 'events.on_document_update'], 'on_trash': [base + 'events.on_document_trash']},
+            **{event: guard + [presence + 'on_save'] for event in ('validate', 'before_update_after_submit',
+                                                                    'before_cancel')},
+            before_submit=guard + [base + 'entry_points.hold_submit', base + 'entry_points.refuse_import_submit',
+                                   presence + 'on_submit'], on_submit=[presence + 'on_submit']))
+        self.assertEqual(hooks.doc_events['Data Import']['validate'], [base + 'entry_points.check_data_import',
+                                                                       presence + 'on_data_import'])
+        bank = 'erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool.'
+        for name in ('create_journal_entry_bts', 'create_payment_entry_bts', 'create_internal_transfer',
+                     'create_bulk_internal_transfer'):
+            self.assertTrue(hooks.override_whitelisted_methods[bank + name].startswith(base + 'entry_points.'), name)
+        from erpnext_drive_integrations.notifications import entry_points
+        for path, name, *_ in entry_points.WRAPPED:
+            self.assertEqual(hooks.override_whitelisted_methods[path], base + 'entry_points.' + name, path)
+            self.assertTrue(callable(getattr(entry_points, name)), name)
+        self.assertEqual(hooks.doc_events['HR Settings']['validate'], [base + 'setup.keep_self_approval_blocks'])
+        self.assertEqual(hooks.doc_events['Workflow']['validate'], [base + 'setup.check_marks'])
+        self.assertIn(base + 'entry_points.check_rest', hooks.auth_hooks, 'after the caller is signed in')
+        self.assertNotIn(base + 'entry_points.check_rest', hooks.before_request)
+        for method in ('frappe.client.submit', 'frappe.client.cancel', 'frappe.desk.form.save.savedocs',
+                       'frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs', 'run_doc_method'):
+            target = hooks.override_whitelisted_methods[method]
+            self.assertTrue(target.startswith(base + 'entry_points.'), method)
+            from erpnext_drive_integrations.notifications import entry_points
+            self.assertTrue(callable(getattr(entry_points, target.rsplit('.', 1)[1])), target)
+        self.assertIn(base + 'setup.install', hooks.after_migrate)
         self.assertIn(base + 'service.remind', hooks.scheduler_events['hourly'])
         self.assertIn(base + 'service.mail_notices', hooks.scheduler_events['hourly'])
         self.assertIn(base + 'service.purge', hooks.scheduler_events['daily'])

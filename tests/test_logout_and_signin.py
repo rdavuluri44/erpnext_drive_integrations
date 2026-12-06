@@ -65,6 +65,20 @@ class LogoutLanding(unittest.TestCase):
             render(ROOT, Path(tempfile.mkdtemp()) / "b", {"domain": "example.net", "landing_url": "javascript:alert(1)"})
 
 
+class GuardLeavesReturnPagesAlone(unittest.TestCase):
+    """A signed-out visitor on the app's return pages (/signed-in, P141; /mail-signed-in, P148) must stay there: the
+    logout guard used to send them to /signed-out and on to the website home page a second after the page loaded."""
+
+    def test_the_guard_returns_early_on_the_sign_out_and_return_pages(self):
+        js = (ROOT / "erpnext_drive_integrations/public/session.js").read_text(encoding="utf-8")
+        guard = re.search(r"if \(\[(?P<paths>[^\]]*)\]\.includes\(location\.pathname[^)]*\)\)\) return;", js)
+        self.assertIsNotNone(guard, "the guard's early return by path")
+        paths = set(re.findall(r"'([^']+)'", guard.group("paths")))
+        self.assertEqual(paths, {"/signed-out", "/signed-in", "/mail-signed-in"})
+        self.assertLess(guard.start(), js.index("location.replace('/signed-out')"),
+                        "the early return comes before any hand-over to /signed-out")
+
+
 class OnePasskeyPrompt(unittest.TestCase):
     def test_signin_does_not_force_an_immediate_second_prompt(self):
         start = SSO[SSO.index("def start_signin"):]

@@ -63,6 +63,9 @@ Needs: PR #3 merged and the first crippled refresh done first.
 
 **App:** test-site · **Also touches:** portal, signin, mail, erp · **State:** in progress
 
+**3 December 2026 (owner): WhatsApp is replaced by the Telegram bot** (P178). The test site's outbound limit (only enrolled test
+recipients, marked as test) applies to the test bot.
+
 **Status:** open, owner request 21 November 2026; not started. No earlier P item covered
 this; related: P47 (landing page), P55 (brand mechanism), P51 and P54 (crippled refresh),
 P35 (public sharing). The owner wants `test.example.com` usable as a **demo**. Its data is

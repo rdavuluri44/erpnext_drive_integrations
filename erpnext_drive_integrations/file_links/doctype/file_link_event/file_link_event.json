@@ -1,0 +1,117 @@
+{
+ "doctype": "DocType",
+ "name": "File Link Event",
+ "module": "File Links",
+ "engine": "InnoDB",
+ "creation": "2026-12-05 20:00:00.000000",
+ "modified": "2026-12-05 23:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "autoname": "hash",
+ "sort_field": "at",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "kind",
+ "show_title_field_in_link": 0,
+ "description": "The download record of a link (P182): one row for every look, every one-time code sent or typed wrong, every download and every refused download, with the time, the visitor's network address as the proxy gives it, the browser's user agent (cut to 200 characters), whether the code was right, and for a download the SHA-256 and size of what was handed over. Written once by file_links/service.py; nothing changes or deletes a row.",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "field_order": [
+  "link",
+  "kind",
+  "at",
+  "outcome",
+  "code",
+  "column_visitor",
+  "address",
+  "opened_by",
+  "user_agent",
+  "sha256",
+  "size"
+ ],
+ "fields": [
+  {
+   "fieldname": "link",
+   "fieldtype": "Link",
+   "label": "Link",
+   "read_only": 1,
+   "options": "File Link",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "What happened",
+   "read_only": 1,
+   "options": "Look\nCode sent\nWrong code\nDownload\nRefused",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "at",
+   "fieldtype": "Datetime",
+   "label": "When",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "outcome",
+   "fieldtype": "Data",
+   "label": "Outcome (ok or a refusal code)",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "code",
+   "fieldtype": "Select",
+   "label": "One-time code",
+   "read_only": 1,
+   "options": "Not asked\nRight\nWrong",
+   "default": "Not asked"
+  },
+  {
+   "fieldname": "column_visitor",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "address",
+   "fieldtype": "Data",
+   "label": "Visitor's network address",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "opened_by",
+   "fieldtype": "Link",
+   "label": "Signed-in person (an inside link)",
+   "read_only": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "user_agent",
+   "fieldtype": "Small Text",
+   "label": "Browser's user agent",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sha256",
+   "fieldtype": "Data",
+   "label": "SHA-256 of what was handed over",
+   "read_only": 1
+  },
+  {
+   "fieldname": "size",
+   "fieldtype": "Int",
+   "label": "Size in bytes of what was handed over",
+   "read_only": 1
+  }
+ ]
+}

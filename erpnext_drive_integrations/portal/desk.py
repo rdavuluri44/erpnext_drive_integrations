@@ -60,3 +60,17 @@ def notifications():
             path = '/desk/%s/%s' % (frappe.scrub(row.document_type).replace('_', '-'), row.document_name)
         items.append({'title': strip_html(row.subject or '')[:200], 'path': path, 'time': str(row.creation)})
     return {'items': items, 'unread': frappe.db.count('Notification Log', {'for_user': user, 'read': 0})}
+
+
+@frappe.whitelist(methods=['GET'])
+def counts():
+    """P180: the numbers on the Desk's top bar for the signed-in person: decisions waiting (the same list the Inbox
+    shows), open tasks and how many of them are overdue. The Desk's own call; the phone app does not use it."""
+    from erpnext_drive_integrations.team_tasks import inbox, rules, service
+    if frappe.session.user == 'Guest':
+        frappe.throw('Sign in first', frappe.PermissionError)
+    me, today = service.who(frappe.session.user), service.today()
+    tasks = service.rows()
+    mine = rules.my_tasks(me, tasks, today)
+    decide, _ = inbox._decide_and_inform(me, today, mine=mine, tasks=tasks)
+    return {'approvals': len(decide), 'tasks': mine['counts']['open'], 'overdue': mine['counts']['overdue']}

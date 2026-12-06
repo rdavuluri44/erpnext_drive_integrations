@@ -54,6 +54,7 @@ copy_dirs = {'/opt/cloud-extension': 'integrations/dms',
 editor_files = {
     '/etc/onlyoffice/documentserver/local-production-linux.json': 'deployment/config/onlyoffice-local-production-linux.json',
     '/var/www/onlyoffice/documentserver/web-apps/apps/api/wopi/editor-wopi.ejs': 'integrations/onlyoffice/editor-wopi.ejs',
+    '/opt/cloud/patch_sdkjs.py': 'integrations/onlyoffice/patch_sdkjs.py',
 }
 
 RECORD = 'mount-record.json'

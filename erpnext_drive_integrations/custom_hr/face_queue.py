@@ -8,8 +8,11 @@ project (a print or a screen, or a face not surely live, is never matched automa
 * a confident match is recorded and submitted at once in the supervisor's name, through the same rules as a capture
   with a chosen worker (`service.capture`, `service.submit_entry`), and goes to the site's approvers as usual;
 * anything else (uncertain, nobody recognised, no clear face, the face engine off, a rule that needs a person such as
-  a machine allocation) waits as **Needs review** for the site's approvers (the project manager), who pick the worker
-  or reject the capture with a reason.
+  a machine allocation) waits as **Needs review** for the site's approvers (the project manager), who approve the
+  worker the server suggests (`suggested_employee`: the server's own match) or reject the capture with a reason
+  (owner, 1 December 2026: a project manager never chooses a worker by name). A capture without a suggestion can only
+  be rejected. A rejection opens an attendance exception for HR and the admin (P156) and the supervisor marks the
+  worker again, under the hand-marking rules.
 
 The queue's own copy of the photograph is removed as soon as the capture is recorded (the attendance entry keeps
 its copy); rejected captures keep theirs for RETENTION_DAYS days and then lose it.
@@ -21,7 +24,8 @@ import frappe
 from frappe.utils import add_days, cint, now_datetime
 
 from erpnext_drive_integrations.custom_hr import domain, face_queue_rules as rules, face_service, service
-from erpnext_drive_integrations.custom_hr.access import require_site, require_user, site_access, supervised_users
+from erpnext_drive_integrations.custom_hr.access import (refuse_project_manager, require_site, require_user, site_access,
+                                                         supervised_users)
 
 QUEUE = 'Field Face Capture'
 RETENTION_DAYS = rules.RETENTION_DAYS
@@ -64,7 +68,33 @@ def _drop_photo(doc):
 
 def _summary(doc):
     return {'name': doc.name, 'state': doc.state, 'decision': doc.decision, 'employee': doc.employee,
-            'entry': doc.entry, 'note': doc.note}
+            'entry': doc.entry, 'note': doc.note, 'suggested_employee': suggestion(doc)}
+
+
+def suggestion(doc):
+    """The worker the server suggests for this capture: its own face match (`suggested_employee`). A capture saved
+    before the field existed: the queue's match (decision `match`, the best of the closest workers); a synced one has
+    none. None: nothing to approve, only to reject."""
+    if doc.get('suggested_employee'):
+        return doc.suggested_employee
+    if doc.get('decision') == 'match' and doc.get('source') != 'Phone sync':
+        candidates = doc.candidates if isinstance(doc.get('candidates'), list) else json.loads(doc.get('candidates')
+                                                                                                 or '[]')
+        return candidates[0]['employee'] if candidates else None
+    return None
+
+
+def keep_photo(doc, photo):
+    """The queue's private copy of the photograph (the queue and the sync, P135)."""
+    from frappe.utils.file_manager import save_file
+    doc.photo = save_file(f'face-{doc.name}.jpg', photo, QUEUE, doc.name, is_private=1).file_url
+
+
+def tell_approvers(doc, user):
+    for approver in set(frappe.get_all('Field Site Member', filters={'parent': doc.site, 'team_role': 'Approver',
+                                                                     'enabled': 1}, pluck='user')):
+        if approver != user:
+            service.notify(approver, 'A face capture needs your review', doc)
 
 
 def _recognise(doc, photo, user):
@@ -74,7 +104,7 @@ def _recognise(doc, photo, user):
     try:
         engine = load(face_service.config())
     except EngineMissing:
-        return 'none', None, [], 'Face recognition is switched off on this site.'
+        return 'none', None, [], 'No face engine is set up on this site.'
     try:
         result = face_service.recognise(doc.site, photo, engine, face_service.rules())
     except ValueError as error:
@@ -101,31 +131,37 @@ def _choice(doc, employee, matched=False):
     return ('matched' if matched else 'picked' if employee in scores else 'by_hand'), scores.get(employee)
 
 
-def _record(doc, employee, work_mode='Not applicable', asset=None, remarks='', matched=False):
-    """Record and submit the capture for `employee` in the capturing supervisor's name. Raises on any rule."""
+def _record(doc, employee, work_mode='Not applicable', asset=None, remarks='', matched=False, choice=None):
+    """Record and submit the capture for `employee` in the capturing supervisor's name. Raises on any rule.
+    `choice` is (chosen_by, score) when the caller knows it (a synced capture, P135)."""
     file = _photo_file(doc)
     if not file:
         frappe.throw('The photograph of this capture is no longer available.')
     evidence = {field: doc.get(field) for field in EVIDENCE}
     evidence['photo'] = file.get_content()
+    # G4 (owner, 1 December 2026): marked offline by someone who no longer marks at this site; recorded in their
+    # name, as the project manager decided, and marked so (`captured_by_removed`).
+    evidence['removed_member'] = doc.get('reason') == 'supervisor_removed'
     data = dict(site=doc.site, shift=doc.shift, employee=employee, request_id=doc.capture_id, capture_id=doc.capture_id,
                 attendance_status='Present', work_mode=work_mode or 'Not applicable', asset=asset or None,
                 remarks=remarks or '')
-    data['chosen_by'], data['score'] = _choice(doc, employee, matched)
+    data['chosen_by'], data['score'] = choice or _choice(doc, employee, matched)
     entry = service.capture(data, actor=doc.captured_by, evidence=evidence)
     service.submit_entry(entry['name'], actor=doc.captured_by)
     return entry['name']
 
 
 def add(payload):
-    face_service.require_enabled()
     user = require_user()
+    refuse_project_manager(user)  # G1 (owner, 1 December 2026): a project manager anywhere marks nobody, anywhere
     site = require_site(payload.get('site'))
     if not (site_access(site.name, 'Supervisor', user) or supervised_users(site.name, user)):
         frappe.throw('You cannot record attendance at this site.', frappe.PermissionError)
     capture_id = str(payload.get('capture_id') or '')
     if not re.fullmatch(r'[A-Za-z0-9_-]{16,80}', capture_id):
         frappe.throw('Missing capture identifier. Reopen the capture screen.')
+    if domain.flag(payload.get('mock_location')):  # P136: refused as every mark is, with the note to the approvers
+        service.made_up_location(site, None, user, team=True)
     known = frappe.db.get_value(QUEUE, {'capture_id': capture_id}, ['name', 'captured_by'], as_dict=True)
     if known:  # a retry of the same upload
         if known.captured_by != user:
@@ -144,17 +180,18 @@ def add(payload):
                               gps_captured_at=gps_time, live_step_passed=passed))
     service.mark_offline(doc, payload)
     _save(doc)
-    from frappe.utils.file_manager import save_file
-    doc.photo = save_file(f'face-{doc.name}.jpg', photo, QUEUE, doc.name, is_private=1).file_url
+    keep_photo(doc, photo)
 
     doc.decision, matched, candidates, doc.note = _recognise(doc, photo, user)
     doc.candidates = json.dumps(candidates)
+    doc.suggested_employee = matched or None  # the server's own match: all the project manager may approve
     _save(doc)
     if matched:
         frappe.db.savepoint('face_queue_record')
         try:
             doc.entry = _record(doc, matched, matched=True)
             doc.state, doc.employee = 'Matched', matched
+            face_service.clear_count(matched, doc.captured_at)  # P135: a recorded recognition clears the count
             _drop_photo(doc)
         except (frappe.ValidationError, frappe.PermissionError) as error:
             frappe.db.rollback(save_point='face_queue_record')
@@ -163,25 +200,30 @@ def add(payload):
             doc.note = rules.join_notes(doc.note, f'Recognised, but not recorded: {error}')
         _save(doc)
     if doc.state == 'Needs review':
-        for approver in set(frappe.get_all('Field Site Member', filters={'parent': doc.site, 'team_role': 'Approver',
-                                                                         'enabled': 1}, pluck='user')):
-            if approver != user:
-                service.notify(approver, 'A face capture needs your review', doc)
+        tell_approvers(doc, user)
     return _summary(doc)
 
 
 def _rows(filters, limit):
     fields = ['name', 'state', 'site', 'shift', 'attendance_date', 'captured_by', 'captured_at', 'captured_offline',
-              'accuracy_m', 'photo', 'decision', 'candidates', 'note', 'employee', 'entry', 'remarks']
-    rows = frappe.get_all(QUEUE, filters=filters, fields=fields, order_by='captured_at asc', limit=limit)
+              'accuracy_m', 'photo', 'decision', 'candidates', 'note', 'employee', 'entry', 'remarks',
+              # A capture synced from a field attendance phone (P135): what the phone said and why it is here.
+              'source', 'claimed_employee', 'phone_how', 'phone_score', 'server_score', 'result', 'reason', 'hr_told',
+              'alignment']
+    rows = frappe.get_all(QUEUE, filters=filters, fields=fields + ['suggested_employee'], order_by='captured_at asc',
+                          limit=limit)
     for row in rows:
         row.candidates = json.loads(row.candidates or '[]')
-    return rows
+        # Owner, 1 December 2026: the project manager approves the server's suggestion or rejects; nothing else.
+        row.suggested_employee = suggestion(row)
+        row.suggested_employee_name = (frappe.db.get_value('Employee', row.suggested_employee, 'employee_name')
+                                       if row.suggested_employee else None)
+        row.can_approve = bool(row.suggested_employee) and row.state == 'Needs review'
+    return service.with_names(rows)  # 3.5 (#225): `captured_by_name` beside `captured_by`
 
 
 def pending(site):
     """Captures waiting for the project manager at this site."""
-    face_service.require_enabled()
     require_user()
     require_site(site, 'Approver')
     return _rows({'site': site, 'state': 'Needs review'}, 200)
@@ -189,19 +231,23 @@ def pending(site):
 
 def mine(site):
     """The signed-in supervisor's own captures of the last three days, so they can see what became of them."""
-    face_service.require_enabled()
     user = require_user()
     require_site(site)
     rows = _rows({'site': site, 'captured_by': user, 'captured_at': ['>=', add_days(now_datetime(), -3)]}, 200)
     for row in rows:
         row.candidates = []  # the search covers the project: candidates are for the approvers' queue only
+        row.suggested_employee = row.suggested_employee_name = None  # so is the suggestion (another team's worker)
+        row.can_approve = False
     return rows
 
 
 def _decide(name, user):
-    face_service.require_enabled()
     doc = _lock(name)
     require_site(doc.site, 'Approver')
+    # Deciding a capture decides a day's attendance: the project manager of the site only, not the admin (P159).
+    from erpnext_drive_integrations.custom_hr import teams
+    if not teams.is_project_manager(doc.site, user):
+        frappe.throw('Only the project manager of the site decides this capture.', frappe.PermissionError)
     if doc.state != 'Needs review':
         frappe.throw('This capture has already been decided.')
     if doc.captured_by == user:
@@ -209,13 +255,31 @@ def _decide(name, user):
     return doc
 
 
-def resolve(name, employee, work_mode='Not applicable', asset=None, remarks=''):
+def resolve(name, employee=None, work_mode='Not applicable', asset=None, remarks=''):
+    """Approve the worker the server suggested for this capture (owner, 1 December 2026: the project manager may
+    only approve the server's suggestion or reject; never choose another worker by name). `employee`, when sent,
+    must be that worker (`not_suggested`); a capture without a suggestion is refused (`no_suggestion`): reject it.
+    The work mode and the machine complete what a rule needed (a machine allocation)."""
+    # P172: verify only on the key phone, after the day's check-in; nobody away today.
+    from erpnext_drive_integrations.custom_hr import presence
+    presence.guard('verify')
     user = require_user()
     doc = _decide(name, user)
+    suggested = suggestion(doc)
+    if not suggested:
+        face_service.refuse('The server suggested no worker for this capture. Reject it; the supervisor marks the '
+                            'worker again.', 'no_suggestion')
+    if employee not in (None, '') and employee != suggested:
+        face_service.refuse('Approve only the worker the server suggested, or reject the capture.', 'not_suggested',
+                            frappe.PermissionError)
+    employee = suggested
     if frappe.db.get_value('Employee', employee, 'user_id') == user:
         frappe.throw('You cannot record your own attendance.', frappe.PermissionError)
     remarks = str(remarks or '').strip()[:2000]
-    doc.entry = _record(doc, employee, work_mode, asset, remarks)
+    # The server's match, approved: recorded as `matched`, with the server's score.
+    score = next((c['score'] for c in json.loads(doc.candidates or '[]') if c['employee'] == employee),
+                 doc.get('server_score'))
+    doc.entry = _record(doc, employee, work_mode, asset, remarks, choice=('matched', score))
     doc.state, doc.employee, doc.remarks = 'Resolved', employee, remarks
     doc.resolved_by, doc.resolved_at = user, now_datetime()
     _drop_photo(doc)
@@ -224,6 +288,9 @@ def resolve(name, employee, work_mode='Not applicable', asset=None, remarks=''):
 
 
 def reject(name, reason):
+    # P172: verify only on the key phone, after the day's check-in; nobody away today.
+    from erpnext_drive_integrations.custom_hr import presence
+    presence.guard('verify')
     user = require_user()
     doc = _decide(name, user)
     reason = str(reason or '').strip()
@@ -231,9 +298,15 @@ def reject(name, reason):
         frappe.throw('Say why this capture is rejected.')
     doc.state, doc.remarks = 'Rejected', reason[:2000]
     doc.resolved_by, doc.resolved_at = user, now_datetime()
+    if not doc.get('suggested_employee'):
+        doc.suggested_employee = suggestion(doc)  # kept on the record the exception names
     _save(doc)
-    service.notify(doc.captured_by, 'A face capture was rejected', doc)
-    return _summary(doc)
+    # The supervisor marks the worker again, under the hand-marking rules (owner, 1 December 2026).
+    service.notify(doc.captured_by, 'A face capture was rejected: mark the worker again', doc)
+    from erpnext_drive_integrations.custom_hr import attendance_exception
+    out = _summary(doc)
+    out['exception'] = attendance_exception.open_for_capture(doc, user)  # P156, in the rejection's transaction
+    return out
 
 
 def purge_rejected():

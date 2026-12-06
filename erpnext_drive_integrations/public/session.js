@@ -4,7 +4,9 @@
 (() => {
   if (window.__cloudSessionGuard || location.hostname.startsWith('respond')) return;
   window.__cloudSessionGuard = true;
-  if (location.pathname === '/signed-out') return;
+  // Pages a signed-out visitor must stay on: the sign-out page, and the app's return pages (P141, P148), which only
+  // clear a sign-in code from the address bar and say "Open the app".
+  if (['/signed-out', '/signed-in', '/mail-signed-in'].includes(location.pathname.replace(/\/$/, ''))) return;
   // Bare Desk fallback for browsers without Fetch Metadata headers.
   if (location.hostname === 'erp.example.com' && location.pathname.replace(/\/$/, '') === '/desk' && window.self === window.top) {
     location.replace('https://erp.example.com/'); return;
@@ -230,4 +232,70 @@
   addEventListener('focus', () => recoverProxy(false));
   addEventListener('pointerdown', () => recoverProxy(false), { capture: true, passive: true });
   addEventListener('keydown', () => recoverProxy(false), { capture: true, passive: true });
+})();
+/* P153 (owner, 1 December 2026): Insights at phone width inside the Desk. Its left pane took a quarter of the
+   screen and kept it once opened; like Mail, a menu button at the top left now opens the pane, which closes when a
+   page is chosen, the page outside it is tapped or Escape is pressed. Owner, 2 December 2026: the pane opens as a
+   panel under the button, only as big as its items, with the names beside the icons (Insights' own "Collapse" is
+   left out there); and the "Insights" drop-down at the top of the pane (Documentation, Join Telegram Group, Switch to
+   Desk, Dark mode, with the app's black icon) is gone at every width: "it serves no purpose". Above the phone line
+   Insights keeps its pane as it draws it otherwise. Made against Insights 3.50 (its pane is the first child of the
+   app's frame, the page's own bar is a <header>, the drop-down is a menu button in the pane's first block). */
+(() => {
+  if (window.self === window.top || !location.pathname.startsWith('/insights') || window.__ufInsightsNarrow) return;
+  window.__ufInsightsNarrow = true;
+  const PHONE = '(max-width: 767.98px)', root = document.documentElement;
+  const css = document.createElement('style');
+  css.id = 'uf-insights-narrow';
+  css.textContent = '.uf-insights-pane .uf-insights-app-menu{display:none!important}' +
+    '.uf-insights-menu{display:none;align-items:center;justify-content:center;width:32px;height:32px;margin:0 6px 0 -6px;padding:0;border:0;border-radius:8px;background:transparent;color:inherit;cursor:pointer;flex-shrink:0}' +
+    '.uf-insights-menu:hover{background:rgba(128,128,128,.12)}.uf-insights-menu svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}' +
+    '#uf-insights-backdrop{display:none;position:fixed;inset:0;z-index:49;background:rgba(0,0,0,.18)}' +
+    '@media ' + PHONE + '{.uf-insights-menu{display:inline-flex}' +
+    '.uf-insights-pane{display:none!important;position:fixed!important;top:var(--uf-insights-top,52px);left:8px;bottom:auto;height:auto!important;max-height:calc(100dvh - var(--uf-insights-top,52px) - 8px);width:max-content!important;min-width:200px;max-width:calc(100vw - 16px)!important;z-index:50;overflow-y:auto;border:1px solid var(--outline-gray-2,#e2e2e2)!important;border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.18)}' +
+    'html.uf-insights-open .uf-insights-pane{display:block!important}html.uf-insights-open #uf-insights-backdrop{display:block}' +
+    '.uf-insights-pane>div{height:auto!important;width:auto!important;padding:4px 0}' +
+    '.uf-insights-pane span.flex-1{width:auto!important;margin-left:.5rem!important;opacity:1!important;overflow:visible!important;white-space:nowrap}' +
+    '.uf-insights-pane .uf-insights-fold{display:none!important}}';
+  (document.head || root).append(css);
+  const MENU = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
+  const close = () => root.classList.remove('uf-insights-open');
+  let path = location.pathname;
+  const arrange = () => {
+    if (location.pathname !== path) { path = location.pathname; close(); }
+    const frame = document.querySelector('#app > div'), pane = frame?.firstElementChild, main = pane?.nextElementSibling;
+    if (!pane || !main || !pane.classList.contains('border-r')) return;
+    if (!pane.classList.contains('uf-insights-pane')) {
+      pane.classList.add('uf-insights-pane');
+      pane.addEventListener('click', e => { if (e.target.closest('a[href]')) setTimeout(close, 50); });
+    }
+    // the app's own drop-down (its logo, name and arrow) and its "Collapse"/"Expand" row, found by what they are
+    const menu = pane.querySelector('button[aria-haspopup="menu"]')?.parentElement;
+    if (menu && !menu.classList.contains('uf-insights-app-menu')) menu.classList.add('uf-insights-app-menu');
+    for (const label of pane.querySelectorAll('span.flex-1')) {
+      const row = label.closest('.cursor-pointer');
+      if (row && !row.closest('a') && /^(Collapse|Expand)$/.test(label.textContent.trim()) && !row.classList.contains('uf-insights-fold')) row.classList.add('uf-insights-fold');
+    }
+    // the backdrop lives in the app's frame, beside the pane, so both share one stacking order
+    if (!frame.querySelector(':scope > #uf-insights-backdrop')) {
+      document.getElementById('uf-insights-backdrop')?.remove();
+      const back = document.createElement('div'); back.id = 'uf-insights-backdrop'; back.addEventListener('click', close); frame.append(back);
+    }
+    const header = main.querySelector(':scope > header');
+    if (header && !header.querySelector(':scope > .uf-insights-menu')) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'uf-insights-menu'; b.title = 'Menu'; b.setAttribute('aria-label', 'Menu');
+      b.innerHTML = MENU;
+      b.addEventListener('click', e => {
+        e.stopPropagation();
+        root.style.setProperty('--uf-insights-top', Math.round(header.getBoundingClientRect().bottom + 4) + 'px');
+        root.classList.toggle('uf-insights-open');
+      });
+      header.prepend(b);
+    }
+  };
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+  matchMedia(PHONE).addEventListener('change', close);
+  let queued = false;
+  const start = () => new MutationObserver(() => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; arrange(); }); } }).observe(document.body, { childList: true, subtree: true });
+  if (document.body) { start(); arrange(); } else document.addEventListener('DOMContentLoaded', () => { start(); arrange(); });
 })();

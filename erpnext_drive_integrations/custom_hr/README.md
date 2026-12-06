@@ -37,24 +37,199 @@ from the HR "Shift and Attendance" sidebar.
 ## Configuration
 
 Site config `cloud_features` key `custom_hr` (the former key `field` is still honoured); no other keys. Roles are
-created on install. Permissions are enforced on the server in `custom_hr/permissions.py`, `custom_hr/access.py` and
+created on install: Field Supervisor, Field Attendance Approver (the project manager) and Field Attendance Verifier
+(the engineer). The admin is the **System Manager** (and the user Administrator); the role "Field Attendance
+Manager" is retired and no longer created (owner, 1 December 2026: the organisation has no such designation), and a
+site that still has it gets nothing from it. Permissions are enforced on the server in `custom_hr/permissions.py`, `custom_hr/access.py` and
 `custom_hr/guards.py`.
 
-### Approve or reject; the engineer's check and "send back" are site settings (owner, 30 November 2026)
+### Field Site settings (each site, in the Desk's Field Site form)
+
+The administrator sets these per site; none needs a release. Each is a tick box with the default given here, which
+an existing site also gets at the migrate that adds it.
+
+| Setting (field) | Default | What it does |
+|---|---|---|
+| Attendance needs approval (`approval_required`) | on | Off (for example head office): an online check-in inside the fence becomes HR attendance at once; offline check-ins, check-ins without a location and corrected ones still go to the approvers |
+| Own check-in without a selfie (`self_photo_optional`) | off | On: place and time are enough for a person's own check-in (P122) |
+| A worker marked present needs a photograph (`team_photo_required`) | **on** | Off: a supervisor or engineer marking a worker present needs no photograph; the place and time are still taken. `bootstrap` gives it per site (P134) |
+| Live-person step required for faces (`face_live_step_required`) | off | On: face identification, captures and enrolment need the app's live step (P95) |
+| Face check at own check-in (`own_checkin_face`) | Not required | Required: a person's own check-in selfie must match their own registered face on the server (P155) |
+| Poor GPS site (`poor_gps_site`) | off | Owner, 2 December 2026. Off: a person's own check-in, check-out or correction without a location is refused (`location_needed`), a project manager's included. On (a tunnel, a deep basement): it is accepted, a check-in (or correction) then always with the selfie checked against the person's own registered face with the live check, whatever the two settings above say, and it always goes to an approver. `bootstrap` gives it as `check_in_sites[].no_location_allowed` |
+| Engineer checks attendance before the project manager (`engineer_verification`) | off | On: Pending Verification before the approval. Smaller projects leave it off. An engineer's own marks, and another team's worker marked by a supervisor of the department (P159), skip it and go to the project manager |
+
+**P134, the native app (30 November 2026):** `bootstrap`, `team`, `entry` and `my_records` answer GET (and POST,
+for older apps; `my_attendance` stays GET only); saves stay POST. A site with only a day or only a night shift (or
+none) no longer fails `bootstrap` (it asked for the empty shift and failed the whole sign-in); `shifts[]` lists only
+the site's shifts and `shift_now` is null without one. An account with no site of its own, no manager role and no
+active employee record gets **403** from `bootstrap` (code `no_access`). Details in `API.md`.
+
+### Teams by department, HR's two levels and who approves what (P159; owner, 1 December 2026)
+
+SOPs: [setting up a project](../../docs/sop/field-project-setup.md), [teams](../../docs/sop/field-teams.md),
+[who does what](../../docs/sop/field-roles.md).
+
+- **Roles.** The **HR Head** is the role **HR Manager** and works across every project. An **HR Exec** is the role
+  **HR User**, named **"HR Exec"** on a project's Field Site member list, and works for that project only. The
+  admin is the System Manager. A project manager (Approver) is never also a supervisor, engineer or HR Exec of the
+  same site (`pm_also_marks` when the site is saved); an HR Exec may also be a supervisor there (the owner: they
+  mark a few support employees), and their marks go to the project manager like anyone's.
+- **Teams by department.** A worker belongs to one ERPNext **Department** (the employee record). Each supervisor
+  and engineer row of a site names the department they mark for (`department`; one row per department for someone
+  who marks for two). They mark their own team as before, and a worker of **another team of one of their
+  departments** too: a normal face mark, **never a hand mark** and not counted in any hand-marking limit, flagged
+  `other_team_mark` on the entry (the worker's own supervisor stays `responsible_supervisor`). Such an entry skips
+  the engineer's check and always waits for the project manager, who sees it flagged as a hand mark is, until the
+  worker's team is matched again. **Another department is refused** (`other_department`). A row without a
+  department marks only its own team, as before (`not_your_team`).
+- **Nobody moves workers.** A worker's first team and every change of team is a **request** (Field Team Request) by
+  the project's HR Exec, the HR Head or the admin (`team_request`, and `move` / `enroll`, which now ask instead of
+  moving), decided by whom the approval screen names (`team_request_decide`); never by the person who asked. Until
+  then nothing changes: the worker stays in the old team, and a new worker with no approved team cannot be marked
+  (`no_team`). Teams never cross departments (`other_department`, `no_department`). A move for one shift is gone
+  (`shift_moves_off`); a supervisor's own move is refused (`not_allowed`). A new managed worker's first team named
+  on the employee record (import or form) is asked for the same way, never assigned directly.
+- **Faces.** The HR Exec of the worker's project, the HR Head or the admin registers a face; never a supervisor or
+  engineer as such, never a project manager, nobody their own. The project manager of the worker's site alone
+  confirms it. A new worker whose first team waits may be registered at that team's site meanwhile. **Nobody
+  removes a face by hand** (`face_withdraw` answers `no_manual_removal`): it is removed by itself when the
+  employee's status becomes **Left** (Inactive or Suspended keep it). `face_people` shows a face replaced by a
+  confirmed re-registration (`face_event: replaced`, with `face_event_at`) and, for 30 days, the workers whose face
+  was removed because they left (`removed[]`, code `employment_ended`).
+- **Approving attendance is the project manager's alone**, in the code: approving or rejecting entries, the face
+  queue's captures, and reviewing a rejection's exception. Not the admin, not HR; only the delegation matrix (P110)
+  may later change it. The user Administrator holds none of the roles that decide approvals (`access.holds_role`).
+- **After the review of P159 and the owner's further decisions (1 December 2026):**
+  - a worker's own team no longer marks them once their department is not one the marker marks for; the employee
+    record refuses such a department, and any department change while a team request waits; a team change may carry
+    the worker's new department (`department`, written on the record when approved);
+  - removing a department row a team still needs is refused when the site is saved; the read-only release check
+    `bench --site <site> execute erpnext_drive_integrations.custom_hr.service.teams_outside_departments` lists teams
+    outside their departments and workers with no department;
+  - the employee form's first team becomes a request only for someone who may ask at that site (`not_allowed`
+    otherwise); only the HR Exec of the project, the HR Head or the admin sets a field worker to Left, which ends the
+    team (Field Assignment Event), closes waiting requests (state Closed) and tells the project manager and the HR
+    Head; a rehire is a new onboarding; an employee with a registered face is deleted only once Left;
+  - an **engineer may lead a team** like a supervisor; its marks go straight to the project manager;
+  - **nobody adds themselves** to a site's member list (`self_added`); every change of a site's project manager is
+    told to the HR Head (bell, Inbox, admin alert inbox);
+  - a face registered again after a **face-model change** is used at once only when the server finds it is the same
+    person as the confirmed old face (the latest approved face-matched attendance photos, read with the new model,
+    against the match line); otherwise it waits for the project manager (kind `model_change`);
+  - the **face files** go to supervisors, engineers, HR Execs, the HR Head and the admin only (`needs_face_part`),
+    and a phone holds only the faces of its person's sites (`face_phone.phone_scope`; the HR Head and the admin
+    every site's); a change of that set makes the next face download full, so faces outside it are dropped;
+  - duplicate-face names and a worker's standing are told to the admin, the HR Head and the site's HR Exec (and the
+    standing to the worker's project manager and own team), not to every HR User; an HR person's face is registered
+    by the HR Head or the admin;
+  - `team_request_decide` needs `version`; a repeated request ID answers only the same decision of the same request.
+
+**The approval screen** (Single doctype **Field Approval Settings**, `/app/field-approval-settings`; the System
+Manager changes it; version history on; defaults and ranges in one place, `approval_rules.py`, checked on save):
+
+| Setting | Default | Range | What |
+|---|---|---|---|
+| `team_setup_approver` | Either | Project manager, HR Head, Either | who approves a worker's first team |
+| `team_change_approver` | Either | Project manager, HR Head, Either | who approves a change of team |
+| `away_check_in_approver` | HR Head | Project manager, HR Head, Either | who confirms a project manager's own check-in or check-out away from the site or without a location |
+| `supervisor_review_approver` | Either | Project manager, HR Head, Either | who reviews a supervisor review (many hand marks) |
+| `no_location_review_approver` | Either | Project manager, HR Head, Either | who reviews a no-location review (many own check-ins and check-outs without a location; owner, 2 December 2026) |
+
+Fixed in the code, not on the screen: approving attendance and reviewing a rejection's exception, and confirming a
+face registration (the project manager). Every item always has an approver (an empty field means the default; a
+value written around the form gives way to it), and nobody approves their own request.
+
+### Approve or reject; the engineer's check is a site setting (owner, 30 November and 1 December 2026)
 
 - **A rejection is final.** The project manager approves or **rejects** (`review` / `review_many` with
-  `Reject`, a reason required). A rejected entry makes no HR attendance, cannot be captured or corrected again (an
-  own check-in too), and the person who recorded it is told that the day is not counted.
-- **Send back to correct (`Return`)** is the Field Site setting **"Approvers may send attendance back to correct"**
-  (`return_for_correction`), **off by default**. Off, `Return` is refused (code `return_off`); a returned own
-  check-in made before can still be corrected.
+  `Reject`). A rejected entry makes no HR attendance, cannot be captured or corrected again (an own check-in too),
+  and the person who recorded it is told that the day is not counted. **A rejection needs no reason** (owner,
+  1 December 2026, replacing the rule of 30 November); remarks stay optional, at most 2,000 characters. **Every
+  rejection opens an attendance exception** for HR and the admin (P156, below).
+- **There is no sending back to correct (`Return`) anywhere** (owner, 1 December 2026). The Field Site setting
+  `return_for_correction` is gone; `review` and `review_many` refuse `Return` with the code `return_off`, the one
+  older apps already know. Entries already `Returned` (from before) stay readable and are still corrected and sent
+  again: a supervisor's capture through `save_capture` and `submit`, an own check-in through `self_correct`.
 - **The engineer's check (`Pending Verification`)** is the Field Site setting **"Engineer checks attendance before
   the project manager"** (`engineer_verification`), **off by default**. Off, a sent entry goes straight to the
-  project manager; an engineer's own capture is still marked Verified, as before. Entries already waiting for an
-  engineer stay there until verified or returned.
-- **This changes behaviour on existing sites**: both settings are new and start off, so after the migrate a site
-  that used Return or an engineer's check must tick them to keep doing so.
-- `entry` answers `can_reject` and `can_return`; the field team page shows Reject, and Return only where allowed.
+  project manager; an engineer's own capture is still marked Verified, as before. **The engineer sends nothing
+  back either** (owner, 1 December 2026): `verify` takes `Verify` (a remark optional) or `Flag` (a remark needed);
+  either way the entry is Verified and goes on to the project manager, a flagged one marked
+  (`verification_flagged`, `verification_remarks`). `Return` is refused with `return_off`. No path sets an entry
+  to `Returned` any more.
+- `entry` answers `can_reject` (the same as `can_review`) and `can_return`, which is always false now, so an older
+  app offers no Return; the field team page shows Approve and Reject, and for the engineer Verify and Flag.
+
+### Attendance exceptions (P156; owner, 1 December 2026)
+
+A rejected attendance is a lapse somewhere: the supervisor, the process or a technical fault. It is reviewed so it
+does not repeat (SOP: [attendance exception review](../../docs/sop/attendance-exception-review.md)).
+
+- **Three kinds** (`kind`): **Rejection** (below), **Supervisor review**: a supervisor who marked many workers by
+  hand in a rolling seven days, and since 2 December 2026 **No-location review**: a person whose own check-ins
+  without a location reached `no_location_review_count` in a rolling seven days
+  (`attendance_exception.no_location_check`, called after every own check-in or correction without a location; at
+  most one per person in seven days; reviewed by whom `no_location_review_approver` names, never the person; the
+  exception keeps the count as `no_location_check_ins` and the window). When the screen's choice leaves nobody but
+  the person it is about (the site's only project manager under review, the item set to "Project manager"), the HR
+  Head reviews it (`attendance_exception.screen_reviewers`), for a supervisor review too.
+- **Inbox items made before 4.5** (a day waiting for HR as `approval`) are relabelled `hr_confirm` at the migrate for
+  the people who confirm it (`custom_hr.patches.hr_confirm_waiting`), so they are not closed and lost. `attendance_exception.open_supervisor_review(supervisor, site, hand_marks,
+  team_marks, percent, window_from, window_to)` opens one, with no entry: the supervisor, the site, the window and
+  the counts; at most one per supervisor in seven days (it returns the one already open in that time); values that
+  cannot be right are refused (`supervisor_review_invalid`). P155's rolling hand-mark review calls it once both
+  branches are merged. It is told, reviewed and closed the same way; the supervisor under review never reviews it.
+- **A rejected day is not counted.** When HR's investigation finds the worker did work, HR records the attendance
+  in its own **Attendance** screen with the reason, and links it on the exception (`attendance_record`, with a
+  `correction_reason` of at most 500 characters), in the Desk form or through `attendance_exception_review`. The
+  link must be for the rejected entry's employee and date and not cancelled. Nothing creates attendance
+  automatically. Recording attendance by hand for a field worker is otherwise blocked (`guards.validate_attendance`);
+  it is allowed to a reviewer for the employee and date of an open rejection exception
+  (`attendance_exception.allows_hr_attendance`).
+
+- **Opened by the server, never by hand.** When the project manager rejects an entry (`review` or `review_many`),
+  `service.review_entry` opens one **Field Attendance Exception** for it in the same transaction
+  (`attendance_exception.open_for`). One per entry: a repeated Reject answers the one already there, and the entry
+  link is unique in the database too. The answer to the Reject carries its name as `exception`.
+- **What it holds:** the entry, site, project, employee (and name), attendance date, who marked it (`captured_by`),
+  who rejected it and when, the rejection remark (may be empty); then the review: `cause` (Supervisor, Process,
+  Technical, Other), `action_taken`, `reviewed_by`, `reviewed_at`, `state` (Open, Under review, Closed) and a
+  `revision`. Track changes is on.
+- **Who reviews (P159):** a **rejection's** exception is reviewed by the **project manager of the site**, the one
+  who rejected included (attendance is theirs alone); a **supervisor review** by whom the approval screen names
+  (`supervisor_review_approver`, default either the project manager or the HR Head). Never the person who marked it,
+  the worker, or the supervisor under review. The admin and the HR Head see every exception, a project manager and
+  an HR Exec their sites' ones (`attendance_exception.has_permission`, `query`); the doctype's permissions add read
+  and write for Field Attendance Approver and read for HR User, which the hook narrows. In the Desk form a reviewer
+  changes only the review (`desk_review`): what the rejection wrote is fixed. HR (the site's HR Exec or the HR
+  Head), never a project manager, records the corrected day's attendance by hand while the exception is open; the
+  project manager links it in the review.
+- **Closing** needs a cause and the action taken; a closed exception is final. The first review of an open one
+  puts it Under review.
+- **Who is told:** the reviewers (not the project manager who rejected, not the person who marked it) in their bell
+  (Notification Log, linked to the exception), as a decision waiting in their Inbox (the notification service,
+  reason `verify`, about `attendance`, when the `notifications` feature is on), and in the admin's alert inbox
+  (source `custom_hr`, severity warning, linked to `/app/field-attendance-exception/<name>`, resolved when it is
+  closed). The texts name no worker, supervisor or project manager.
+- **Reminder:** a daily job (`attendance_exception.remind`) reminds the reviewers, and updates the admin's alert, of
+  an exception still open the set number of days after the rejection, and again every so many days.
+- **The rejected entry:** a reviewer may open an entry that has an exception (`entry`, `entry_photo`, and in the Desk:
+  HR Manager reads Field Attendance Entry, narrowed by the permission hook to such entries).
+- **Desk:** the list **Field Attendance Exception** (`/app/field-attendance-exception`), filtered by site, cause
+  and state. **Phone app:** `attendance_exceptions`, `attendance_exception_detail` and
+  `attendance_exception_review` (see [API.md](API.md)).
+
+**Settings** (Single doctype **Field Attendance Exception Settings**, `/app/field-attendance-exception-settings`;
+System Manager changes them, HR Manager reads them; defaults and ranges in one place, `exception_rules.py`, checked
+on save; version history on):
+
+| Setting | Default | Range | What |
+|---|---|---|---|
+| `reminder_days` | 3 | 1 to 14 | days an exception may stay open before the reviewers are reminded, and again every so many days |
+| `no_location_review_count` | 3 | 1 to 7 | a person's days with an own check-in or check-out without a location (a day once) in a rolling 7 days that open a no-location review (owner, 2 December 2026): one or two days a week without a fix pass quietly, a third is a pattern |
+
+An empty field means the default; a stored value somehow out of range (written around the form) falls back to the
+default. Who reviews is no setting since P159 (see above; the former review-roles setting is gone).
 
 ### Engineer verification (where the site's `engineer_verification` is on)
 
@@ -63,15 +238,15 @@ created on install. Permissions are enforced on the server in `custom_hr/permiss
 3. Keep **Attendance needs approval** enabled and configure a separate project manager as an **Approver** member
    with **Field Attendance Approver**. Workers use Field Worker Assignments and can remain ERP employees without logins.
 
-A supervisor's submission waits in **Pending Verification** until their assigned engineer verifies it or returns it
-with a reason. The engineer can also capture attendance for workers whose effective supervisor for that site,
+A supervisor's submission waits in **Pending Verification** until their assigned engineer verifies it, or flags it
+with a remark for the project manager (no send-back since 1 December 2026). The engineer can also capture attendance for workers whose effective supervisor for that site,
 date and shift is assigned to them. On submit, this capture is marked **Verified** automatically and enters the
 project manager's approval queue. Both paths record the verifier, timestamp and method. The project manager's
 approval creates the official HR Attendance. The recorder and verifier cannot issue final approval for that entry.
 
 The field team page shows **Verification** for assigned engineers. API consumers use `bootstrap.sites[].verifier`,
 the worker-level `team` action flags, `verifications(site)`, and the POST-only `verify(name, decision, remarks)`
-with **Verify** or **Return**. `entry` returns `can_verify` and verification audit fields. `approvals` includes
+with **Verify** or **Flag**. `entry` returns `can_verify`, verification audit fields and the flag. `approvals` includes
 verified entries and direct submissions. Sites or teams without an engineer assignment keep their existing flow,
 as do self check-ins. An in-progress capture that already requires verification continues to require it if the
 engineer assignment changes.
@@ -86,12 +261,22 @@ engineer assignment changes.
   Attendance Entry with **entry type "Self"**, submitted straight to the site's approvers. One check-in per person
   and shift; a retry with the same request ID returns the same entry.
 - **Self check-out** (`api.self_check_out`): inside the fence, no selfie, before the automatic 12-hour check-out.
+- **Changed on 2 December 2026 (owner, the developer's 1.10 to 1.12 on #225):** a check-in, check-out or correction
+  **without a location** only at a site marked **Poor GPS site** (`poor_gps_site`), else `location_needed`; there
+  a check-in or correction without a location always needs the selfie, checked against the person's own registered
+  face with the live check; a check-out without a location needs none; check-ins and check-outs without a location,
+  counted together over 7 days, open a no-location review (see "Attendance exceptions"). SOP:
+  [own check-in](../../docs/sop/own-check-in.md).
 - **Changed on 29 November 2026 (P122):** the selfie is a site setting, **"Own check-in without a selfie"** (off by
   default); the **server chooses the shift** from the time (from two hours before a shift starts, that shift;
   `bootstrap` gives `shift_now`); a check-in **without any location** is accepted with the mark `location_missing`
   and always goes to an approver; a location the phone marks as **made up** is refused and the approvers and
-  attendance managers get a note; a **returned** own check-in is corrected on the same entry with
-  `api.self_correct`; every refusal of the own check-in carries a **`code`**. Details in `API.md`.
+  admin (System Manager) get a note; a **returned** own check-in is corrected on the same entry with
+  `api.self_correct` (since 1 December 2026 only one returned before: nobody returns an entry any more); every refusal of the own check-in carries a **`code`**. Details in `API.md`.
+- **Changed on 30 November 2026 (P136):** a **team mark** (`api.save_capture`, `api.face_capture`) whose phone
+  marks the location as made up (`mock_location`) is refused the same way, with the code `mock_location`, and the
+  site's approvers and the admin (System Manager) get the note "Team attendance refused: the phone of ... reported a
+  made-up location while marking ...". Before, only the own check-in, correction and check-out read the flag.
 - **Offline** (self and team captures): the phone sends `offline`, its own clock reading `device_captured_at` and
   `clock_offset_s` (server minus phone, measured at its last connection, for example from `bootstrap`'s
   `server_now`). The server uses the corrected time, accepts it only within the last day and not in the future, and
@@ -105,8 +290,26 @@ engineer assignment changes.
   approvers, and so does a clash with HR attendance created elsewhere; so such a site also keeps an approver.
 - **Project manager's own check-in** (owner, 25 November 2026): when an **Approver** member of a site checks in
   themselves at that site, online and with no clash, the entry becomes HR attendance at once (remark "Own check-in
-  of the site approver"). Selfie and fence rules are unchanged. Offline check-ins and clashes still go to another
-  approver or a Field Attendance Manager. Team entries the approver records still need another approver.
+  of the site approver"). Offline check-ins and clashes still go to another approver or the admin. **No fence for
+  them** (owner, 1 December 2026: they go out on official work): a check-in outside the fence, or without a location,
+  is accepted and marked (`outside_fence`, `location_missing`, `hr_confirmation_required`), is never approved
+  automatically and does not go to the site's approvers: HR and the admin are told (bell and Inbox, no names) and
+  confirm or reject it (`api.hr_confirmations`, `api.hr_confirm`; `hr_confirmed_by`, `hr_confirmed_at`; a rejection
+  opens an attendance exception, P156). Inside the fence, as before. The location must still be accurate and real,
+  and the check-out keeps the fence. Everyone else's own check-in keeps the fence.
+- **Who moves workers** (owner, 1 December 2026: "HR and Admin only"; a project manager approves and never does
+  transactional work): `api.move` (`service.transfer`) for HR (HR Manager, HR User) and the admin (System Manager,
+  Administrator), who move any worker of the site to another of its supervisors and whose move is reserved; the
+  worker's own supervisor keeps moving their own team's workers (ongoing, or for one shift as a temporary assignee),
+  never a reserved one. A project manager or an engineer is refused (`not_allowed`). `team` answers `can_transfer`
+  accordingly, and HR and the admin may read a site's team for it. There is no move between sites (`enroll`, by the
+  admin, assigns a worker without an assignment).
+- **One person, one place at a site** (owner, 1 December 2026): the Field Site refuses a site whose enabled members
+  make one person both its project manager (Approver) and a supervisor or engineer ("A project manager approves and
+  does not mark attendance: the same person cannot be the project manager and a supervisor or engineer of a site.",
+  `pm_also_marks`). Sites saved before keep their members until they are next saved;
+  `bench --site <site> execute erpnext_drive_integrations.custom_hr.service.sites_with_project_managers_who_mark`
+  lists them (read only).
 - **One attendance path, the administrator's choice:** HR Settings has **"Block Frappe HR check-ins (use the
   company app)"** (ticked on first install) and **"Roles that may still create check-ins"** (first "System
   Manager"; one role per line, for example for an attendance machine). While ticked:
@@ -123,7 +326,9 @@ engineer assignment changes.
 - **Version handshake with the mobile apps (P104):** `bootstrap` also returns `contract` and
   `minimum_app_version`, next to `version`.
   - `contract` is a 12-character fingerprint of what the apps depend on: every whitelisted function in
-    `custom_hr/api.py` and `drive_store/api.py`, and the fields of Field Attendance Entry, Field Face Capture and
+    `custom_hr/api.py`, `custom_hr/face_api.py` and `drive_store/api.py`, since P158 also in `team_tasks/api.py`,
+    `team_tasks/inbox.py`, `notifications/api.py` and `mobile_push/api.py`, the functions that shape a phone alert
+    (`mobile_push/rules.py`: `message`, `priority`), and the fields of Field Attendance Entry, Field Face Capture and
     Drive Photo. It is recorded in `contract.py`; a test fails when the code changes and the record does not. An
     app keeps the value it was built against and can tell from a different one that the server has moved on.
   - `minimum_app_version` is the oldest app version the site accepts, from the site setting
@@ -132,17 +337,102 @@ engineer assignment changes.
     not refuse calls by version.
   - Whoever changes a mobile-facing function renews the fingerprint in the same change and says in the pull
     request whether older apps still work. If they do not, the release raises `mobile_minimum_app_version`.
+- **What the server tells the app about itself (P158, `handshake.py`):** `bootstrap` answers
+  - `version`, the deployed release: `0.2.0+<commit>`, from the site config `release_commit` or from
+    `release.json`, which `tools/render_runtime.py` writes into the build folder from the tested commit
+    (`asset_version`); plain `0.2.0` when neither names a commit;
+  - `server_now_utc` (ISO 8601 with its offset) and `time_zone` (System Settings), also in every phone answer's
+    `phone_state`;
+  - `data_epoch`, the restore marker, also in `phone_state`: 0 until the first restore, then raised after every
+    restore and test refresh, to at least the restore's time in seconds, so it never repeats a value a phone saw.
+    `tools/restore_test_data.py` raises it after loading the data; after any other restore of the database run
+    `bench --site <site> execute erpnext_drive_integrations.custom_hr.handshake.raise_data_epoch` (bench commits
+    it). A phone that sees a new value asks `request_status` again for every save it still holds.
+  - The app sends its version in the header `X-App-Version`; it is kept on the request log row (`App Request`
+    `app_version`) and on the Field Attendance Entry it saves (`app_version`, read-only, the last save from the
+    app).
+  - None of these is a setting: they come from the deployment and the clock.
+- **Who uses the app, and what `sites[]` says (P158):** HR (HR Manager, HR User), the Field Attendance Manager and the
+  System Manager may use the app without an Employee record of their own (no own check-in sites then). In
+  `sites[]`, `supervisor`, `approver` and `verifier` say what the person really is at the site, also for a manager;
+  a site a manager sees only as manager is `managed: true`. The flags are hints for the app's screens: every call
+  checks the person's rights on the server again, and a manager may act at every site as before. An engineer counts
+  as the engineer at a site only when at least one enabled supervisor there is assigned to them
+  (`access.engineer_at`); the same rule decides whether an engineer's phone gets the face part
+  (`face_phone.needs_face_part`).
+- **Indexes (P158):** Field Attendance Entry has three composite indexes, made at migrate by its controller's
+  `on_doctype_update`: (`employee`, `attendance_date`, `shift`), (`captured_by`, `modified`), (`site`, `state`), for the
+  lookups the app's screens make on every visit.
 - **Request IDs and revisions (P103):** every save answers with the request ID the app sent. `submit`,
   `self_check_out`, `verify`, `review` and `review_many` are carried out once per ID (`request_log.py`, the read-only
-  record `App Request`, kept 90 days); `request_status` tells a person what happened to their own ID. `verify`,
+  record `App Request`, kept `request_keep_days`, default 90); `request_status` tells a person what happened to their own ID. `verify`,
   `review` and `review_many` take the revision the person saw and refuse a decision on an entry that changed
-  since. All of it is optional for the caller: the web page and older apps work as before. Details: `API.md`.
-  A site gets the new record with `bench migrate`.
+  since. All of it is optional for the caller: the web page and older apps work as before. Since P158 every refusal
+  of `review`, `verify` and `review_many` carries a code (`changed`, `not_ready`, `own_record`, …; per entry of
+  `review_many` as `rule`). Details: `API.md`. A site gets the new record with `bench migrate`.
+- **Every save happens once (P157; owner, 1 December 2026, "like how Razorpay works"):** every write the phone app
+  makes goes through the same log: attendance (`save_capture` and `face_capture` by their `capture_id`,
+  `self_check_in`, `self_correct`, `self_check_out`, `submit`, `verify`, `review`, `review_many`, `hr_confirm`,
+  `attendance_exception_review`), faces (`face_enrol`, `face_registration_decide`, `face_queue_resolve`,
+  `face_queue_reject`, `face_sync`, `face_reregistration_request`, `face_phone_register`, `face_phone_revoke`,
+  `face_phone_lift`, `face_unblock`), Tasks (`add`, `act`), the Inbox's `read`, `register_device`,
+  `unregister_device` and `upload_photo` (by its `client_id`). The ID is the argument or, without it, the
+  `X-Request-ID` header. A SHA-256 of what was sent is kept beside the first answer (never the content itself); a
+  repeat answers the first answer with `repeated: true`, and the same ID with other content is refused with
+  `request_id_mismatch`. IDs are kept `request_keep_days` (default 90, at least 90). `request_status` answers
+  `received`, `state` (`done`, `in_progress` or `not_received`) and `keep_days` for every ID. Team moves and face
+  removal are not included: they are being rebuilt (P159). After the independent review (owner, 1 December 2026:
+  there is no older phone app): a write from the phone app (`X-App-Version`) without its ID is refused
+  `request_id_needed`, while the web pages work as before; a header and an argument that differ are refused
+  (`request_id_mismatch`); `face_identify` is kept once per `attempt_id` and a pick needs one (`attempt_id_needed`);
+  a repeat reads the phone's state, limits, clock and restore marker again; rate limits count new calls only; a
+  payload that is no object is refused `payload_invalid`; a row whose answer never came is abandoned after 10
+  minutes; no call that keeps its ID commits inside the request (the refused phone's record is written by a
+  background job, `face_phone.record_refused`, which writes only when the record is unchanged since the call read it
+  and never over a revoked one). Field Face Phone has a unique index on (`user`, `device_id`), added at migrate when
+  no duplicates exist (the patch `face_phone_duplicates` reports them first). A pick is kept under
+  `<attempt_id>:pick`; `save_capture` does not read `X-Request-ID`.
 
 **Upgrading a site from the former name:** `bench migrate` runs `custom_hr/patches/rename_module.py` before the
 DocTypes are synced; it renames "Cloud Field" to "Custom HR". When Frappe has already registered
 the new module for this app, the patch merges the old module's links into that record. Records and
 tables are not touched. The scheduled checkout job moves to its new name during the same migrate.
+
+### Work from home with the leave application (P174, part of P172; owner, 2 December 2026)
+
+`work_from_home.py` (on a site) and `wfh_rules.py` (the rules, without Frappe). The calls, fields and refusal codes are
+in [`API.md`](API.md), "Work from home" and `self_check_in`.
+
+- **Asked and decided on Frappe HR's own Leave Application**, which gets a "Work from home" part at migrate (custom
+  fields: the tick, the first and last day within the leave, "Approve the leave only" for the approver, and the
+  server's state, decided by and at). Frappe HR's Attendance Request "Work From Home" is not used for it: Frappe HR
+  skips every day of approved leave there.
+- **The approver on record decides:** the Employee's Leave Approver, else their department's leave approvers, never
+  the person (any account of theirs). The state is written only by the server: Requested on a draft, Approved only
+  when that approver submits the leave as Approved without "leave only", Refused otherwise, Cancelled with the leave.
+  HR approving the leave with work from home still asked is refused (`wfh_approver_only`).
+- **Never for supervisors** (`wfh_not_for_supervisors`): on the leave application, on Frappe HR's Attendance Request
+  "Work From Home", and at check-in.
+- **On an approved day** the own check-in is taken away from the site: located, recorded, not fenced, the selfie
+  checked against the registered face, marked `work_from_home` on the entry; its check-out is not fenced either. Its
+  approval links Frappe HR's "On Leave" attendance of that day (Frappe HR allows one attendance a date); the day stays
+  leave, an open point for the owner and HR.
+- **A supervisor** here also means an engineer who leads a team of their own; an approver on record that the person
+  set themselves (Frappe's version log of their Employee record or department) does not count.
+  `bootstrap` says `check_in_sites[].work_from_home_today`.
+- **A supervisor's work on a day of approved leave** is flagged on each entry they record (`leave_day_flagged`) and
+  the project managers of the site are told once that day; a leave approved after the entries exist flags them at its
+  submit, and a cancelled leave takes its flags back.
+- **A returned work-from-home entry** is corrected by the same rule as its check-in (`self_correct`), while the day is
+  still approved (defensive: nobody returns entries since 1 December 2026). A work-from-home entry whose day is no
+  longer approved cannot be approved (`wfh_not_approved`; rejected, the day is put right in its attendance
+  exception).
+- **Every own-face check** (a site that requires it, a check-in or correction without a location, a work-from-home
+  check-in) refuses a photograph without a live reading (`not_live`), never passes it.
+- Document events in `hooks.py` (Leave Application `validate`, `before_submit`, `on_submit`, `on_cancel`; Attendance Request
+  `validate`; Field Attendance Entry `before_insert`, `after_insert`); the custom fields are made by `setup.install`.
+  Register entry: `docs/upstream-customizations.md`, HRMS-7.
+- No settings: the decision names none and each rule is the owner's.
 
 ### Face attendance for field teams (P95, in progress)
 
@@ -151,24 +441,34 @@ workers deployed on the site's project (owner and MD, 29 November 2026; until th
 record on that site and shift), and shows the supervisor only workers they may record. Decided by the owner on 26
 November 2026 (P95).
 
-- **Switched off unless the site says so** (owner, 27 November 2026): face attendance runs only where the site config
-  has `custom_hr_face` -> `enabled: true`. Without it, enrolment, identification, the capture queue (sending a
-  photograph, both lists and deciding a capture) refuse with "Face attendance is switched off on this site." before
-  anything is read or stored. Naming an engine does not switch it on. **Withdrawal, the deletion of a leaver's or
-  deleted employee's face data and the daily removal of rejected photographs always work.** Production stays off
-  until the legal opinion and the owner's decision (P95); the test site has it on.
-- **Enrolment** (`api.face_enrol(employee, photos, consent)`, POST): HR, a Field Attendance Manager, an approver of
-  the worker's site, or the worker's own team (owner, 27 November 2026: the responsible supervisor on the worker's
+- **Always on, no switch** (owner, 1 December 2026, after the legal opinion): face attendance runs on every site of
+  every deployment. The server-wide switch (site config `custom_hr_face` -> `enabled`, owner, 27 November 2026) is
+  removed and no longer read, and the refusal `face_off` is no longer sent. A company-wide failure is handled by a
+  code fix and a new release. The only face setting an admin switches is each site's **Face check at own check-in**
+  (`own_checkin_face`, default Not required). Without a face engine (`custom_hr_face` -> `engine`), face checks
+  answer `engine_off` and captures wait for the project manager. The trial page `/face-trial` exists only on the test
+  deployment.
+- **Enrolment** (`api.face_enrol(employee, photos, consent)`, POST): HR, a manager (`access.is_manager`), or the
+  worker's own team (owner, 27 November 2026: the responsible supervisor on the worker's
   Field Worker Assignment, or the engineer assigned to that supervisor on the site's member list) enrols the worker
   from several angles (at least 3) after checking their identity document. Another team's supervisor or engineer is
-  refused; withdrawal (`api.face_withdraw`) follows the same rule. The consent (`accepted`, `agreement_version`,
+  refused. The project manager registers no face (the MD and the owner, 1 December 2026), and nobody registers
+  their own face, HR and the admin included (the MD, 1 December 2026: HR registers staff faces at the office;
+  `not_allowed`, "You cannot register your own face. HR registers it."). Removing a face
+  (`api.face_withdraw`) is for HR and the admin only (below). The consent (`accepted`, `agreement_version`,
   `language` the worker read: English by default, or the translation they chose; `identity_checked`) is stored as a
   **Biometric Consent** record, with who recorded it. Only encrypted templates are kept, in **Field Face Enrolment** (site encryption key; the templates field
-  is readable by no role and keeps no version history). The photographs are not stored. **A second registration**
+  is readable by no role and keeps no version history). The photographs are not stored. **A first registration
+  waits for the project manager's approval too** (owner, 1 December 2026; until then it was used at once):
+  `pending_kind` `first`, only the project manager of the worker's site decides, never the person who registered
+  it, and until then nothing of it is matched and the worker counts as not registered. **A second registration**
   (the worker already has a face enrolled with the current model, or HR uses the look-alike override) is kept apart
   (`pending_templates`, encrypted the same way) and is **not used for matching** until the project manager of the
-  worker's site or an HR manager, other than the person who registered it, confirms it
-  (`api.face_registrations_pending`, `api.face_registration_decide`; owner, 30 November 2026). Meanwhile the
+  worker's site, other than the person who registered it, confirms it (`api.face_registrations_pending`,
+  `api.face_registration_decide`; owner, 30 November 2026; since 1 December 2026 the project manager only, for every
+  kind: an HR manager no longer confirms second registrations or look-alikes). A worker without a site has no
+  project manager, so nobody confirms until they are assigned to one (`worker_has_no_site`). A confirmed
+  registration replaces the earlier face by itself: a re-registration needs no removal. Meanwhile the
   earlier templates (if any) stay in use, and team attendance of that worker is marked
   `face_registration_unconfirmed` and always goes to the project manager. Enrolling again after a model change is
   not a second registration.
@@ -195,14 +495,26 @@ November 2026 (P95).
   match needs the threshold and a clear margin over the next worker, so look-alikes are never decided alone; a face
   not surely live is never matched alone.
 - **Trial helpers** (`api.face_sites()`, `api.face_people(site)`, GET): the sites a person may use for faces (HR
-  and the Field Attendance Manager: all), and the workers deployed on a site's project with where each face stands
+  and the admin: all), and the workers deployed on a site's project with where each face stands
   (`enrolled`, `enrol again`, `not enrolled`). HR and the manager see everyone; others only the workers they may
   enrol (their own team, or the site's workers for its approvers). The page **`/face-trial`**
   uses them to enrol a face and to show whom the server recognises (it records no attendance), until the mobile
   app has these screens; remove it then.
-- **Withdrawal and leavers** (`api.face_withdraw(employee, reason)`, POST; and automatically when an employee is no
-  longer Active or is deleted): the templates are deleted permanently (not kept in Deleted Documents); the consent
-  record stays as evidence, marked Withdrawn or Ended.
+- **Deleting a face and leavers** (`api.face_withdraw(employee, reason, remarks)`, POST; and automatically when an
+  employee is no longer Active or is deleted): since P135 (owner, 30 November 2026) face attendance is part of the
+  employment contract, so there is **no withdrawal by the worker**: a face is deleted only for `employment_ended` or
+  `wrong_face`. The templates are deleted permanently (not kept in Deleted Documents); the registration record stays
+  as evidence, marked Ended with the reason code, who and when; HR and the project manager are told. A wrong face is
+  kept encrypted as a **Blocked Face** and refused under every name; registering the worker again after either
+  reason needs HR's identity check and the project manager's approval. **Only HR (HR Manager, HR User) and the admin
+  (System Manager, or Administrator) remove a face**, for either reason (owner, 1 December 2026: "face will be
+  removed only on certain conditions, not at will ... HR and Admin only can do that. Project Manager as an approving
+  authority can never do transactional operations such as enrolling and removing"): a supervisor, engineer or
+  project manager is refused (`not_allowed`, "Only HR or the admin can remove a face. Tell HR."). "Employment ended"
+  only for an employee who is no longer Active or whose relieving date has come (`employment_not_ended`
+  otherwise). An HR manager can lift a
+  blocked face with a reason (`face_unblock`; the templates are removed, the record and its history stay, HR and
+  the project manager are told).
 - **Face model** (since 29 November 2026; `custom_hr/face_auraface.py`): YuNet finds the face and its five points,
   AuraFace v1 says who it is (512 numbers), MiniFASNet V2 and V1SE say whether it is a live face. It replaces
   SFace, which the phone trial showed taking synthetic strangers for the testers (`docs/face-trial.md`). The ERP
@@ -223,10 +535,21 @@ November 2026 (P95).
   `custom_hr/test_crowd/`, made by `tools/make_face_test_crowd.py`) to every search and reports the closest one
   (`crowd` in the answer). Both work only on the test deployment (`CLOUD_DEPLOYMENT_TIER=test`, set by the
   deployment from its profile): on production they are ignored, whatever the site config says.
+- **Test site only, for the load test** (site config `custom_hr_face_test_stand_in_until`, a time at most 8 hours
+  ahead; P144, owner, 1 December 2026, decision 12): a stand-in for the phone hardware check, for made-up accounts of
+  the seed's domain only, on a marked test copy only (tier `test` and `cloud_test_copy`). A made-up phone gets
+  made-up workers only and loses its face part when the time passes, at the daily sweep or with
+  `load_test.remove_keys`. A production profile that sets it is refused, every deploy removes it, and the drift check
+  reports it ([load test](../../docs/sop/load-test.md)).
+- **Pay records** (decisions 13 and 26): payslips and every other pay record (`pay_privacy.PAY_DOCTYPES`) are listed,
+  opened, shared and assigned only for the person they are for, the HR Head (HR Manager) and the admin, never by HR
+  User or a manager through "reports to". The Employee record's pay fields are at permission level 1 (HR Head and
+  admin); a person reads their own with `pay_privacy.my_pay_details`. The hooks are in `pay_hooks.py`, loaded
+  whatever features a site runs.
 - **Since 30 November 2026** (follow-ups to #185): a failed live-face reading (no number) at enrolment is refused like
   a print; the engine's failure in identification leaves its Error Log row (written after the rolled-back request; on a
   site whose deferred inserts stay queued, as on the test site (P66), the row may appear late or not at all);
-  `/face-trial` exists only where face attendance is switched on.
+  `/face-trial` exists only on the test deployment (since 1 December 2026; before, where face attendance was switched on).
 - **Since 30 November 2026 (P125):**
   - **Live-person step.** Before a face is sent, the phone app asks for a random blink or head turn (1 to 3 of
     `blink`, `turn_left`, `turn_right`) and checks it on the phone (MediaPipe); no video is sent or kept. The app
@@ -238,8 +561,10 @@ November 2026 (P95).
     the app reports, so the step adds to the live-face check, it does not replace it.
   - **Rate limits per person** (`frappe.rate_limiter.rate_limit`, register FRAPPE-30): `face_identify` and
     `face_capture` 120 calls an hour, `face_enrol` 40 an hour (owner: up to 30 workers per supervisor, 30 people per enrolment session).
+    Since P135 these are settings (`identify_per_hour`, `capture_per_hour`, `enrol_per_hour`), read at every call,
+    and a refusal carries the code `limit_reached`.
   - **Genuine look-alikes (twins).** When enrolment finds the face already enrolled as another employee, HR or the
-    Field Attendance Manager (who are told whom) may enrol anyway with `override_reason` (10 to 300 characters),
+    admin (who are told whom) may enrol anyway with `override_reason` (10 to 300 characters),
     after checking both identity documents ([SOP](../../docs/sop/field-face-enrolment-and-consent.md), step 5a). The
     Biometric Consent records `look_alike_of`, `look_alike_reason`, `look_alike_override_by` and
     `look_alike_override_at`. Anyone else still gets the refusal without a name, with or without a reason.
@@ -254,9 +579,13 @@ November 2026 (P95).
     same `capture_id` returns the same capture.
   - **Face queue** screen on the field team page (approvers only) and `api.face_queue_pending(site)`,
     `api.face_queue_resolve(name, employee, work_mode, asset, remarks)`, `api.face_queue_reject(name, reason)`:
-    the project manager picks the worker (the closest matches are offered) or rejects with a reason. The chosen
-    worker must be one the capturing supervisor may record on that shift; an approver cannot decide their own
-    capture or record themselves. `api.face_queue_mine(site)` shows a supervisor what became of their captures of
+    the project manager **approves the worker the server suggests** (`suggested_employee`, the server's own face
+    match; `can_approve` in the list) **or rejects the capture** with a reason (owner, 1 December 2026: never another
+    worker by name, `not_suggested`; a capture without a suggestion can only be rejected, `no_suggestion`). An
+    approved capture is recorded as the server's match (`matched`) for a worker the capturing supervisor may record
+    on that shift; a rejection opens an attendance exception for HR and the admin (P156; it names the capture,
+    `face_capture`) and tells the supervisor to mark the worker again, under the hand-marking rules. An approver
+    cannot decide their own capture or record themselves. `api.face_queue_mine(site)` shows a supervisor what became of their captures of
     the last three days.
   - **Photographs:** private; only the site's approvers and the capturing supervisor can read a queued capture.
     The queue's copy is deleted as soon as the capture is recorded (the attendance entry keeps its own). A rejected
@@ -267,15 +596,357 @@ November 2026 (P95).
   `face_identify` when online or `face_capture` when offline), and the live-person step on the phone (the server
   part is built, P125).
 
+### On-phone (offline) face attendance (P135)
+
+The MD's decisions, confirmed by the owner on 30 November 2026: most sites have no signal, so the phone recognises
+the worker itself, with the same model, photo preparation and match line as the server, and the server checks every
+face again when the phone syncs. Calls in `custom_hr/face_api.py`; what each takes and answers, the encryption format
+and the refusal codes: [API.md](API.md), "On-phone (offline) face attendance".
+
+- **Field attendance phones** (`face_phone.py`, record **Field Face Phone**): only the people who register faces or
+  take field attendance get the face part: the supervisors and engineers of an enabled site (an engineer leading a
+  team too), HR Execs, the HR Head and the admin (P159). **A project manager never gets it**, at any site (G1), nor
+  does an HR User who is no project's HR Exec; and a phone holds only the faces of its person's sites. The phone proves itself by Android hardware key attestation (`attestation.py`,
+  checked against a one-time challenge kept 10 minutes and used once): a locked bootloader, verified boot, our app's
+  package and signing certificate, and Google's revocation list. The key must be able to open what the server seals
+  to it (EC P-256 for key agreement, or RSA with OAEP and SHA-256). A refused phone is recorded, and gets no face data.
+  The face part is taken away when the role ends (at the next contact, and a daily sweep), or by the HR Head or
+  the admin (`face_phone_revoke`, a lost phone); the phone then wipes. A removal applies to the person and to the
+  attested key, not only to one install ID: neither registers again until the HR Head or the admin lifts it with a
+  reason (`face_phone_lift`, kept in the version history). Google's revocation list is used only when it is no older than
+  `attestation_list_max_days`; past that, or with none, no phone is registered (`attestation_list_stale`) and the
+  admin is alerted. The daily sweep checks every active phone's chain against the current list and removes a revoked
+  one.
+- **The face download** (`face_download`): the face numbers of every registered, active worker, sealed to that phone's
+  attested key (`face_crypto.py`: AES-256-GCM with a key sealed by ECDH P-256 and HKDF-SHA256, or RSA-OAEP), with a
+  version number (**Field Face Change**, kept 180 days) and only the changes since the phone's version, deletions
+  first, in pages of 200. Templates leave the server only this way.
+- **Sync and re-check** (`face_sync.py`): the phone sends its offline captures and failed checks; the server checks
+  every capture again, in the background (P158 point 6(b): the sync answers at once with `Checking`; one drain job
+  per site on the `short` queue, without the scheduler, decides each capture with the face settings in force when it
+  arrived; after `recheck_tries` the capture goes to the project manager as `server_check_failed` and the admin is
+  alerted; `face_capture_states` tells the app the outcome; a lost check is queued again every five minutes and at
+  the person's next sync; run `bench migrate` before the new code serves). "Agrees" is recorded and submitted in the
+  supervisor's name; "disagrees", a picked name the
+  table sends on, a worker marked by hand and a capture older than a day go to the project manager's face queue
+  (**Field Face Capture**, with what the phone said and why). A sync, a capture and an attempt each count once
+  (request ID, capture ID, attempt ID). Only workers of the person's own team (or the team they verify) are counted
+  or answered (`not_your_worker` otherwise). A time that is no time refuses that one capture (`capture_invalid`). The
+  phone's offline failed checks (no photo) count towards "mark by hand" only, never towards re-registration, and must
+  lie after the phone's last complete sync. A capture whose phone marked the location as made up is refused
+  (`mock_location`), stored and counted nowhere, and the approvers get the team path's note (P136), once per capture.
+- **Picked names** (the SOP's table): every picked name counts as a failed attempt (owner, 1 December 2026); a match
+  is accepted; "resembles" (from the floor to the match line) is accepted
+  and counted as a failed attempt; below the floor it goes to the project manager; another worker recognised and a
+  different name picked goes to the project manager and HR. Online, `face_identify` with the picked `employee` applies
+  the same table. After `picks_before_block` picks, picking that worker is blocked until re-registration.
+- **Failed attempts and re-registration** (`face_attempts.py`, record **Field Face Attempt**): re-registration opens
+  after `reregistration_attempts` failed attempts within `reregistration_days`, the last at least
+  `reregistration_min_hours` after the first, tries within `attempt_window_minutes` being one. Only failures the
+  server checked count (a pick it re-checked, online or synced). A recognition that was recorded clears the count (the
+  moment never moves back). The worker's supervisor or engineer asks by hand with a reason
+  (`face_reregistration_request`, record **Field Face Reregistration**); the worker is registered again with a
+  connection; at least one photo of a failed attempt the server checked is needed (`reregistration_needs_photo`) and
+  the new face must match those photos; the project manager approves it (`face_registration_decide`), never the
+  person who asked or registered; the old face stays in use until then. Registering again while it waits replaces it
+  as the same re-registration, with the same checks. `failed_checks_mark_by_hand` failed checks **in a row** mean
+  "mark by hand" (P155: of a capture session, see below; the worker's own count in a row, since their last recorded
+  recognition, last hand mark or last confirmed registration, with no time window, only informs), and the project
+  manager is told. `hand_marks_before_reregistration` marks by hand in a rolling 7 days open
+  re-registration too.
+- **Self-update:** a capture the server confirms as a strong, live match (above the match line plus the margin, a
+  live-face reading at or above `live_ok`, and above the match line against the registration's own templates) is
+  added as a self-update template, up to `adaptive_templates`, the oldest replaced first. The registration's templates
+  are never replaced or removed by it; a picked name never changes a face; a confirmed re-registration removes the old
+  face's self-update templates. Matching uses both.
+- **Supervisor review** (P155; it replaces the older picks watch and its `supervisor_watch_percent`, owner 1 December
+  2026: "one supervisor review, not two"): see "Field attendance fully by face" below. A value a site stored for the
+  old setting is no field any more and is never read.
+- **Codes on every face refusal** (`face_offline.CODES`), as attendance has.
+- **Field attendance fully by face (P155; owner, 1 December 2026: "my objective is to fully automate field
+  attendance so manual errors or lapses can be minimized. at the same time a small allowance is given to supervisor
+  to avoid workers suffering from a genuine issues").** At every site
+  (owner, 1 December 2026: team attendance is always by face, at every site, from day one; the per-site switch
+  "Face attendance at this site" that P155 first added is removed, and so is the server-wide switch), every team mark of a present worker (online
+  `save_capture` and the phone's `face_sync`):
+  - is refused for a worker with no registered face (`face_not_registered`): register first; hand marking is only
+    for registered workers;
+  - must say how the worker was chosen (`face_needed` otherwise); online, `matched` must name (`attempt_id`) the
+    `face_identify` the server itself matched to this worker, by the same person at the same site, within
+    `attempt_window_minutes`, unused by another mark (`match_not_confirmed` otherwise): the server's word, never
+    the app's;
+  - by hand, **or by a picked name** (owner, 1 December 2026), only when its **capture session** has
+    `failed_checks_mark_by_hand` failed face checks in a row (`mark_by_hand_not_open` otherwise); a hand mark needs a
+    photograph. A session is one supervisor capturing one person at one site, until they move on or a face is
+    recognised (the developer's review, settled by the coordinator, 1 December 2026: before the pick the phone does
+    not know who is in front of it). The mark sends the session's attempt IDs (`session_attempts`); the server counts
+    those that are recorded failed checks, each once, by the same person at the same site, of no worker yet or of
+    this worker, unused by another mark, within `attempt_window_minutes` before the mark. Online, a `face_identify`
+    with an `attempt_id` that recognises nobody the person records is such a check (no worker yet); offline, the
+    phone's synced attempts are. A mark that uses them makes them the worker's and that mark's. Each mark by hand or
+    by a picked name is a `hand` row of **Field Face Attempt**, counted towards re-registration and the supervisor
+    review. A worker counts as registered only with a confirmed registration (one still waiting for the project
+    manager does not). The pick block and the SOP's pick table work as before. The hourly limit of face checks never opens
+    marking by hand: it only means wait;
+  - from a phone, is refused when it was taken more than `days_without_sync_stop` days after the phone's previous
+    complete sync (`phone_sync_too_old`): a phone that has not synced for that long marks nobody.
+
+  A mark by hand **always** waits for the project manager's approval, at every site, even one that approves
+  automatically; one by a picked name too. Its photo is compared afterwards on the server with
+  the worker's registered face (a background job): below the match line, or with no clear face, the entry is marked
+  **Hand-mark photo does not look like the worker** (`hand_photo_mismatch`, `hand_photo_check`) and the site's project
+  managers are told, with no face data; without the face engine it is recorded as "Not checked". The **supervisor
+  review**: when a supervisor's marks by hand (and by a picked name) in a rolling 7 days reach
+  `hand_mark_review_percent` of their team marks in those days, HR, the project manager and the admin (the alert
+  inbox) are told, at most once in 7 days per supervisor, with no names and no face data; it acts in one function,
+  `face_sync.supervisor_review_due(supervisor, site, hand_marks, team_marks, percent, window_from, window_to)`. A
+  recognition ends only the run of failed checks; it never clears the pick block nor the 7-day hand-mark counts.
+- **A project manager anywhere is one everywhere (G1; owner, 1 December 2026):** an enabled project manager
+  (approver) of any enabled site marks nobody, registers no face (whatever other roles they hold), asks for no
+  re-registration and gets no face files, at any site (`access.project_manager_anywhere`, `refuse_project_manager`,
+  code `not_allowed`); `bootstrap` says `supervisor` and `verifier` false everywhere for them. Release check:
+  `service.project_managers_who_mark_anywhere`.
+- **Marks of someone removed since (G4; owner, 1 December 2026):** offline captures a supervisor or engineer took
+  before being removed from the site (or before becoming a project manager) are accepted: their phone's last sync
+  sends them, and they wait in the project manager's face queue (`supervisor_removed`), with who made them; nothing of
+  them counts, and an approved one is recorded in that person's name, marked `captured_by_removed`
+  (`face_sync.removed_from`, `removal_bound`, `_removed_capture`).
+- **A project manager's own check-out away from the site (Q5; owner, 1 December 2026):** accepted like their check-in,
+  marked `checkout_outside_fence` (or no location) and `hr_confirmation_required`; HR or the admin confirm it with
+  `hr_confirm`, also on a day already approved (`service.confirm_checkout`: a rejection keeps the day and opens an
+  attendance exception).
+- **Own check-in by face (P155):** where the site's **Face check at own check-in** (`own_checkin_face`) is Required,
+  a selfie is always needed and `self_check_in` checks it against the
+  person's own registered face on the server: `face_not_registered` without one, `own_face_not_matched` below the
+  match line, `not_live`, `no_clear_face` or `engine_off` as for every face check. The entry keeps the score.
+- **The add-on files and the voice file** (`face_addon_manifest`, `face_addon_file`): read-only, from the site's
+  private folder `sites/<site>/private/face-addon/` (a deployment mounts the files there read-only, or places them
+  there; nothing is in this repository and Frappe's backups of private files do not include them). **The files are
+  pinned from their publishers**, not from a laptop: `deployment/face-models.json` lists each one with an
+  exact-revision publisher URL, its size, SHA-256 and licence (the files marked `phone` in `sources`, and
+  `phone_sources`), and `python3 tools/fetch_face_addon.py --output sites/<site>/private/face-addon --local <our
+  copy>` fetches them, refuses any file whose checksum differs, and writes the folder's `manifest.json` from the pins
+  (`{"files": [{"name", "kind": "face" | "voice" | "notice", "version", "sha256", "size", "required", "licence"}]}`).
+  The files built by us have no publisher: `strangers.bin` (from ControlFace10K) and `ict468.bin` (from ICT FaceKit)
+  come from our own copy (`--local`), and the two live-check files `MiniFASNetV2_float32.tflite` and
+  `MiniFASNetV1SE_float32.tflite` (built by us from the pinned ONNX files, owner 1 December 2026) from this
+  repository (`deployment/face-models/minifasnet-litert/`, their `repository_copy`); all are checked against the
+  same checksums. The pinned ONNX MiniFASNet files are the server's only since 2 December 2026 (owner, decision 18:
+  ship our own build; no `phone` flag): the phone gets the two `_float32.tflite` files. Our copy store
+  (`tools/upstream_copies.py`) keeps every publisher's files too. The server lists only the files that exist and match
+  their listed SHA-256, and serves them after its own check (by nginx's X-Accel-Redirect where the proxy offers it,
+  else Frappe streams the file): the face part's files to people whose role needs them, the voice files and the
+  licence notices to anyone signed in. Checked on 1 December 2026: every publisher file equals the copy the
+  developer tested on the phone (their note on #200).
+- **The phone's alignment points:** the phone aligns faces on MediaPipe's points, the server on YuNet's; for the same
+  face the two templates differ (cosine median 0.950 on the 3,336 ControlFace10K people), enough to make a re-check
+  near the line disagree. So the phone sends, with each synced capture, each online check and each registration
+  photo, the five points it aligned on; the server still finds the face with YuNet and lines it up on the phone's
+  points only when all five lie inside that face's box (of a sane size) in an upright face shape, else on its own,
+  and records which it used (`alignment`). The decision is always the server's own reading.
+- **Registration from the phone:** the phone sends the images (its five straight-on frames, with `straight_on` and
+  their points) and the live step's result; the server computes the templates itself (the same line-up, AuraFace,
+  unit length; with `straight_on` one template, the unit-length mean of the frames, as the phone makes it) and runs
+  its own live-face check. Numbers computed by a phone are never stored. `face_people` gives each worker's
+  `face_state` for the phone (`registered`, `waiting`, `none`), scoped to what the person may see.
+- **The margin over strangers:** a match needs the margin over the next worker **and** over the 3,336 synthetic
+  strangers (`custom_hr/test_crowd/`, numbers only) on every site, as the phone measures it with `strangers.bin`
+  (the same people). The strangers are never offered or named; on a test site with `test_crowd` they also compete as
+  before.
+- **Private site config** `custom_hr_face` -> `attestation`: `package` (the app's package name), `signing_cert_sha256`
+  (a list of the release signing certificates' SHA-256, hex), optional `minimum_security` (`TrustedEnvironment`,
+  default, or `StrongBox`), `minimum_patch_level` (`YYYYMM`), `status_url` (default Google's revocation list). Without
+  `package` and a digest, phones are refused with `attestation_not_configured`. The revocation list is fetched daily
+  into `sites/<site>/private/attestation-status.json`; when the fetch fails the last good copy is used and the failure
+  is in the Error Log.
+
+### Face attendance settings (Field Face Settings, P135)
+
+Every limit of face attendance is an admin setting in the Single doctype **Field Face Settings** (`/app/field-face-settings`),
+with a default and an allowed range checked when it is saved (`face_settings.py`). The **security numbers** (marked
+"owner") can be changed only by the owner: named in the private site config `custom_hr_owners` on the server as
+`{"user", "sub"}` (the ERP user and their sign-in subject; set there, never from the Desk) and signed in through the
+sign-in service as that subject in the same session (the user Administrator only while the site is installed or
+migrated); HR managers and the admin change the others. A security number written around the page (one that differs
+from the newest settings version) is not used, a save is compared with that version, and the hourly check tells the
+admin.
+Every change is kept in the version history (who, what, when). On install and every migrate the values in force are
+written into empty fields; until then, for `match_line` and `match_margin`, the older site config `custom_hr_face` ->
+`thresholds` (`match`, `margin`) is read, except that `match` 0.40, the server's old default, gives way to the new
+0.45 (the owner's decision; the phone searches every registered worker); any other value a site chose is kept. The other thresholds (`floor`, `candidates`, `minimum_angles`,
+`same_person`, `live_ok`, `live_floor`, `same_face`) stay in that site config, as before.
+
+| Setting | Default | Range | What |
+|---|---|---|---|
+| `match_line` (owner) | 0.45 | 0.38 to 0.70 | the score a face needs, on the phone and on the server |
+| `match_margin` (owner) | 0.05 | 0.02 to 0.20 | how far the best worker must lead the next one |
+| `resembles_floor` (owner) | 0.30 | 0.20 to 0.40, below the match line | a picked name from here up to the line is accepted and counted as a failed attempt |
+| `adaptive_templates` (owner) | 3 | 0 to 10 | self-update templates per worker; 0 switches the self-update off |
+| `reregistration_attempts` | 3 | 2 to 10 | failed attempts that open re-registration |
+| `reregistration_days` | 7 | 1 to 30 | the days they are counted over |
+| `reregistration_min_hours` | 1 | 0 to 48 | hours between the first and the last attempt |
+| `attempt_window_minutes` | 10 | 1 to 120 | tries within these minutes are one attempt |
+| `picks_before_block` | 5 | 1 to 20 | picked names before picking that worker is blocked |
+| `failed_checks_mark_by_hand` | 5 | 1 to 5 | failed face checks **in a row of one capture session** before "mark by hand" (and a picked name); P155 |
+| `hand_marks_before_reregistration` | 3 | 3 to 5 | marks by hand (or by a picked name) of one worker in a rolling 7 days that open re-registration; P155 |
+| `hand_mark_review_percent` | 10 | 5 to 15 | a supervisor's marks by hand (and by a picked name) in a rolling 7 days, % of their team marks, that put them on review; P155 |
+| `days_without_sync_stop` (owner) | 2 | 1 to 3 | days without a sync before the phone marks nobody, by face or by hand; the server refuses what it marked later (P155) |
+| `days_without_contact_wipe` (owner) | 7 | 1 to 30, not fewer than the above | days without server contact before the phone hides and locks its face data (no wipe for days alone; owner, 6 December 2026) |
+| `attestation_list_max_days` (owner) | 3 | 1 to 14 | days Google's revocation list may be old before no phone is registered and the admin is alerted |
+| `identify_per_hour` | 120 | 10 to 600 | face checks an hour per person |
+| `capture_per_hour` | 120 | 10 to 600 | offline captures an hour per person (face capture and sync) |
+| `enrol_per_hour` | 40 | 5 to 200 | registrations an hour per person |
+| `request_keep_days` | 90 | 90 to 365 | days a request ID and its first answer are kept: a resend within them answers the first answer and does nothing twice (P157) |
+| `recheck_tries` | 3 | 1 to 5 | tries of the server's background re-check of a synced capture; then it waits for the project manager (only to reject) and the admin is alerted (P158 6(b)) |
+| `recheck_stale_minutes` | 5 | 2 to 30 | minutes before a re-check still waiting is queued again; also the wait after each failed try, times the tries so far (P158 6(b)) |
+
+The match line is 0.45 for phone and server, the owner's decision of 1 December 2026 ("use 0.45 for both"): the phone
+trial's line, where different people reached at most 0.44, and the phone searches every registered worker rather than
+one project. Its known cost: re-scoring the server's trial (`docs/face-trial.md`), 0.45 would have dropped about a
+quarter of one tester's recognitions. The phone takes the line, the floor, the margin and the live-face numbers from
+the server in every answer (`limits`), never from its own built-in values.
+
+### Phone app settings (Phone App Settings, P141)
+
+The phone app reads every operational number and choice from `bootstrap`'s `settings` (one flat object) and keeps a
+default of its own only for a key the server leaves out (`app_settings.py`; the keys are the developer's table on #212,
+A3, minus `field_app_roles`: one app). They are set in the Single doctype **Phone App Settings**
+(`/app/phone-app-settings`) by the admin (System Manager); HR managers can read them. Each has its default in one
+place in the code and its range checked when it is saved; the **security settings** (marked "owner") can be changed
+only by the owner (`custom_hr_owners`, as on Field Face Settings; the owner also needs the System Manager role to edit
+the fields). The face numbers above come in the same `settings` object under their own names, so the phone has one
+list.
+
+- **Written around the page** (a script, a direct database write): a stored value out of range falls back to its
+  default, key by key; a security setting that differs from the newest settings version is not used (the version's
+  value is), and a save of the page is compared with that version and says so when refused. The hourly
+  `app_settings.check_settings` (also run after a migrate) tells the admin once, as a critical alert for a held security
+  value with a notice and a mail to the owners named on the server, and closes the alert when all is well; it also
+  reports server scripts switched on (`server_script_enabled`).
+- **Enforced where:** `auto_check_out_hours` and `location_max_age_minutes` by the server too (the stricter of the
+  setting in force at the capture and now); `trace_visible_to` by the server (a task's trail is answered only to the
+  people it names); `key_unused_days` by the app until the server's device keys (P82) are built; `chat_one_to_one`
+  and `mail_save_attachments` are the app's display choices, which no server of ours enforces.
+- `latest_app_version` reaches the app as `bootstrap`'s own field only while the download page really offers it.
+
+- **Modules by role:** the table "Modules by role" gives a role its own list of modules; a person holding listed
+  roles sees all their rows' modules together, and the company-wide `modules` when none of their roles is listed.
+- **Every change is a numbered settings version** (Phone App Settings Version, written by the server, never edited):
+  every save of this page or of Field Face Settings that changes a value records the whole list as it now applies,
+  with the time and who saved it. `bootstrap` and `phone_state` answer the number (`settings_version`). A capture is
+  judged by the settings in force when it was taken (the location's age), and an automatic check-out is fixed at the
+  check-in from the setting then in force; an older number a phone sends never chooses the rule (G7 on #225).
+- **Who downloads the face files is not a setting** (G1, owner, 1 December 2026: a project manager never gets them;
+  a setting could hand them back). `face_phone.needs_face_part` decides.
+
+| Setting | Default | Range | What |
+|---|---|---|---|
+| `modules` | cockpit, tasks, inbox, chat, mail, hr | cockpit, tasks, inbox, chat, mail, hr, drive | Modules shown in the app: for everyone; a role in the table below may get its own list. |
+| `lock_away_minutes` (owner) | 3 | 1 to 30 | Minutes away before the app locks: the app asks for the screen lock again. |
+| `lock_misses` (owner) | 5 | 3 to 10 | Wrong unlocks before the app signs out: on the phone. |
+| `offline_lock_hours` (owner) | 12 | 1 to 24 | Hours offline before the app locks: until the phone reaches the server again. |
+| `remind_hours` | 2 | 1 to 24 | Hours between reminders of waiting items: in the app. |
+| `language` | en | en | Language: more later. |
+| `attendance_unapproved_shown_as` | waiting | waiting, present | An unapproved attendance is shown as: to the person. |
+| `own_request_fingerprint` | no | yes or no | Fingerprint before sending one's own requests. |
+| `leave_apply` | yes | yes or no | Leave applications in the app. |
+| `payslips` | yes | yes or no | Payslips in the app. |
+| `tasks_small_step_fingerprint` | no | yes or no | Fingerprint for a small task step. |
+| `tasks_count` | overdue, today, to_confirm | overdue, today, to_confirm | What the Tasks number counts. |
+| `chat_one_to_one` | no | yes or no | One-to-one chats: a display choice the app applies; no server of ours enforces it. |
+| `chat_announcement_posters` | HR User | roles that exist | Roles that post announcements: a role that does not exist on the site is left out. |
+| `chat_pin_announcements` | yes | yes or no | Pin announcements. |
+| `chat_pinned_rooms` |  | room addresses | Pinned rooms: room addresses, one per line. |
+| `chat_own_site_first` | yes | yes or no | The person's own site's room first. |
+| `chat_archive_hours` | 72 | 1 to 720 | Hours before a quiet room is archived in the app. |
+| `chat_keep_days` | 7 | 1 to 30 | Days of chat kept on the phone. |
+| `chat_make_task` | managers | nobody, managers | Who may make a task from a message. |
+| `mail_save_attachments` | no | yes or no | Attachments may be saved to the phone: a display choice the app applies; no server of ours enforces it. |
+| `mail_company_domains` |  | domain names | The company's mail domains: one per line; left out when empty, so the app uses its own default. |
+| `auto_check_out_hours` | 12 | 1 to 24 | Hours after a check-in before the automatic check-out: the server checks out at this time; fixed for each entry at its check-in. |
+| `location_max_age_minutes` | 5 | 1 to 30 | Minutes a location may be old at a capture: the server refuses an older one. |
+| `photo_max_side_px` (owner) | 1280 | 640 to 1920 | Longest side of a photo, in pixels: sent from the phone. |
+| `key_unused_days` (owner) | 7 | 1 to 90 | Days a phone key may stay unused: then the phone signs in again; the app applies it, and the server too when its device keys (P82) are built. |
+| `trace_visible_to` | admin | admin, all | Who sees an item's trail in the app: the server answers a task's trail only to these people. |
+| `date_format` | d MMM yyyy | d MMM yyyy, dd-MM-yyyy, dd/MM/yyyy, yyyy-MM-dd | How the app writes dates: "26 Nov 2026" by default. |
+| `time_format` | 24h | 24h, 12h | How the app writes times: 24h: 18:04; 12h: 6:04 pm. |
+| `latest_app_version` | empty | up to 40 letters, digits, . + - | The current app release: shown on the download page, and to the app (bootstrap's latest_app_version) only while its file is there and matches; empty: no release offered yet. Not in `settings`. |
+| `latest_app_sha256` (owner) | empty | 64 hexadecimal characters | SHA-256 of the current release file: the download page serves the file only when it matches; empty: no release offered. Not in `settings`. |
+| `app_download_per_hour` | 300 | 30 to 3000 | Downloads of the release an hour from one address: a whole site behind one connection downloads at once on its first day. Not in `settings`. |
+| `check_in_grace_minutes` | 60 | 15 to 240 | P172: minutes after the shift start before work needs a check-in: after it, a person without a check-in today cannot submit, verify, approve or pay. |
+| `presence_day_start_hour` | 9 | 0 to 23 | P172: the hour the day starts for a person without a shift (no Shift Assignment, no default shift, no check-in site's day shift). Not in `settings`. |
+| `check_in_cue_seconds` (owner) | 30 | 10 to 120 | P172: seconds a check-in step (the server's random cue: blink, turn left or right) stays valid, once; the person does it in about a second. |
+| `check_in_offline_allowed` (owner) | yes | yes or no | P172: a check-in without signal, signed by the phone's key with the app's own step, matched by the server when it arrives; one it cannot match goes to an approver. |
+| `same_network_rule` | no | yes or no | P172: a second device works only on the phone's network (a phone hotspot counts); outside it the second device is signed out. |
+| `same_network_check_minutes` | 15 | 15 to 30 | P172: minutes between the phone's network checks (its heartbeat); one missed beat is allowed. |
+| `second_device_idle_minutes` (owner) | 30 | 15 to 60 | P172: minutes without use before a second device (laptop, desktop, thin client, tablet) is signed out. Not in `settings`. |
+| `second_device_max_hours` (owner) | 4 | 1 to 4 | P172: hours from its sign-in before a second device is signed out in any case. Not in `settings`. |
+| `phone_request_keep_hours` | 24 | 1 to 72 | P183: hours an approval started on a computer waits on the phone before its request is closed (the item still waits in the Inbox). Not in `settings`. |
+| `apple_pay_limit` | 25000 | 0 to 1000000 | P172 AP1 (owner, 2 December 2026): the largest payment (rupees, the company's currency) an Apple sign-in may approve or pay; above it, or when the amount is not one number (a payroll, a payment order), the key phone is needed. Not in `settings`. |
+| `apple_signin_approvals` (owner) | yes | yes or no | P172 (owner, 2 December 2026): members of the Apple exception group verify, approve and pay from their Apple sign-in until the iPhone app exists; each is recorded as `apple-signin`. An Apple Passwords key syncs to the person's iPad and Mac: the server cannot tell them apart. Not in `settings`. |
+
+**The person's mailboxes** (M3, `mail_reach.py`): mailboxes are shared in the present setup (owner, 26 November 2026),
+so `bootstrap`'s `mailboxes` are the mailboxes the person reaches on the mail server: the account they sign in as (the
+private site config `cloud_mail_logins`, else their own address) and every group account it belongs to, read through
+the mail alerts' account-listing login (`cloud_mail_alerts`, P149) and kept for ten minutes. Without it, nobody is
+shown a mailbox. Nothing is set by hand in the ERP: access is given on the mail server only.
+
+**The download page** (P143): `/app-download` and `/app-download/app.apk` open without signing in (`app_release.py`);
+the release is the file `app-<latest_app_version>.apk` in the site's private folder `app-release/`, offered only
+while it matches `latest_app_sha256`. Publishing a release: `docs/sop/app-release.md`.
+
+### Phone hardware check (attestation) (P135, in progress)
+
+`custom_hr/attestation.py` checks, on the server, that a phone asking for face data is a genuine Android phone,
+locked and running an unmodified system, with our app signed by our key. The app makes a key pair in the phone's
+secure hardware (TEE or StrongBox) with a one-time challenge from the server and sends the key's certificate chain;
+`verify(chain_der, challenge=, package=, signing_cert_sha256=, now=, revoked=, minimum_security=,
+minimum_patch_level=)` returns a `Verdict` (`ok`, a stable `code`, and the device details), and on success the key's
+`public_key_der`, which the caller encrypts to. It checks the chain's order, signatures and dates, that it ends at a
+pinned Google hardware attestation root (`GOOGLE_ROOTS`, matched by public key, with the source and fetch date in
+the code), the revocation list, that only the key's own certificate carries the key description, the challenge
+(constant-time), the security level (TrustedEnvironment or StrongBox; Software fails), a locked bootloader and
+Verified boot (both from the hardware-enforced list), the app's package and signing certificate digest, and
+optionally the OS patch level (YYYYMM). Every failure code is listed at the top of the module.
+`revocation_serials(status_json)` reads Google's status list (https://android.googleapis.com/attestation/status);
+fetching it, keeping the challenge one-time and choosing the package, digests and minimum levels are the caller's.
+Pure Python on `cryptography` (already a Frappe dependency); no Frappe imports. Attestation versions 3 (Keymaster
+4, Android 9) to 400 (KeyMint 4); older versions are refused. Not yet wired into the face functions.
+
+### Site boundary (P177)
+
+A site may carry a walked boundary (see `site_boundary.py`, the guide `docs/guides/site-boundary.md`). Settings in
+the site config `custom_hr_boundary`, each with its default and allowed range (a value outside it is refused):
+
+| Setting | Default | Range | Meaning |
+|---|---|---|---|
+| `point_accuracy_m` | 20 | 3–50 | a walked point less accurate than this is refused |
+| `margin_m` | 25 | 0–200 | metres outside the edge still counted as inside |
+| `min_area_m2` | 100 | 10–1,000,000 | smaller is refused |
+| `max_area_m2` | 50,000,000 | 10,000–500,000,000 | larger is refused |
+| `max_points` | 500 | 3–2000 | points per boundary |
+| `token_hours` | 24 | 1–72 | how long an invitation lasts |
+| `lock_hours` | 24 | 0–168 | after a change, only the admin may change it again within this time |
+
 ## Tests
 
 - `tests/test_custom_hr.py` (offline)
 - `tests/test_custom_hr_face.py` (offline: face matching rules, consent, engine slot, stored records)
 - `tests/test_custom_hr_face_queue.py` (offline: who the queue acts for, who decides, photographs, the web screen)
-- `tests/test_custom_hr_face_switch.py` (offline: the off switch, where it applies and where it never does)
-- `tests/test_custom_hr_face_enrolers.py` (offline: who may enrol or remove a face)
+- `tests/test_custom_hr_face_switch.py` (offline: there is no face switch any more; every face call is mapped; the trial page is the test deployment's only)
+- `tests/test_custom_hr_face_enrolers.py` (offline: who may enrol or remove a face: removing is HR's and the admin's
+  only; nobody registers their own face)
+- `tests/test_custom_hr_roles_and_moves.py` (offline: who moves workers, the face queue's suggestion, a project
+  manager's own check-in away from the site, the admin role, one person per place at a site)
 - `tests/test_own_check_in.py` (offline: the person's own check-in)
-- `tests/test_app_screens.py` (offline: Reject, the two site settings, `chosen_by`, the second registration, the
+- `tests/test_work_from_home.py` (offline, P174: the leave application's work-from-home rules, who decides, never a
+  supervisor, the away check-in, a supervisor's leave-day flag; the services run for real on a faked Frappe)
+- `tests/test_native_bootstrap.py` (offline, `bootstrap` run for real on a fake Frappe: one-shift sites, 403 for an
+  account without access, `team_photo_required`, GET for the reading calls; P134)
+- `tests/test_custom_hr_exception.py` (offline, P156: Return refused, a rejection without a reason, one exception
+  per rejected entry and none on a repeat, alert texts without names, review roles, closing rules, the settings'
+  ranges, reminders; the services run for real on a faked Frappe)
+- `tests/test_app_screens.py` (offline: Approve and Reject only, the engineer's site setting, `chosen_by`, the second registration, the
   agreement, `bootstrap`'s per-site fields)
 - `tests/test_mobile_contract.py` (offline: the version handshake; fails when a mobile-facing function or field
   changes without the fingerprint)
@@ -283,6 +954,21 @@ November 2026 (P95).
   did; a decision is made on the revision the person saw)
 - `erpnext_drive_integrations/custom_hr/face_queue_integration_tests.py` (needs a live test site; rollback only)
 - `tests/test_custom_hr_face_engine.py` (model pins and fetch; the live engine part runs in the ERP image)
+- `tests/test_attestation.py` (offline: synthetic chains under a test root reach every failure code; a real chain
+  from Google's sample library, `tests/attestation/`, Apache-2.0, checks the pinned roots and the reader)
+- `tests/test_custom_hr_face_offline.py` (offline, P135: the settings and their ranges, failed attempts and
+  re-registration, the picked-name table, the re-check of synced captures, the self-update, the supervisor review,
+  deletion for two reasons, refusal codes, the download format with RSA and EC keys, key purposes)
+- `tests/test_custom_hr_face_sync_mock.py` (offline, P135 with P136: a synced capture with a made-up location is
+  refused, noted once and counted nowhere; the sync runs for real on a faked Frappe)
+- `tests/test_custom_hr_face_review.py` (offline, P135: one test or more per point of the independent review of
+  #218, each failing without its fix; the services run for real on a faked Frappe)
+- `tests/test_custom_hr_face_addon.py` (offline, P135: the phone's alignment points, one match line in every answer,
+  the add-on pinned from its publishers and the fetch tool)
+- `tests/test_custom_hr_face_rules.py` (offline, P155: field attendance fully by face; the services run for real on a
+  faked Frappe: the settings, the site switches, the team-mark rules online and synced, the picked name as part of
+  the allowance, the phone without a sync, the hand-mark photo check, the approval, the supervisor review, the own
+  check-in face)
 - `erpnext_drive_integrations/custom_hr/test_checkout.py`
 - `erpnext_drive_integrations/custom_hr/integration_tests.py` (needs a live test site)
 
@@ -298,7 +984,13 @@ Run all suites offline with `python tools/run_unit_tests.py` in the matching ERP
 - MiniFASNet V2 and V1SE (Silent-Face weights, Apache-2.0) as ONNX — https://github.com/yakhyo/face-anti-spoofing
   (licence files copied with the models into `/opt/face-models`)
 - ControlFace10K synthetic faces (CC BY 4.0, by HuMInGameLab), as numbers in the test crowd —
-  https://huggingface.co/datasets/HuMInGameLab/ControlFace10K
+  https://huggingface.co/datasets/HuMInGameLab/ControlFace10K (also strangers.bin in the phone add-on, built by us)
+- The phone add-on, served to field attendance phones (pinned in deployment/face-models.json, not in this repository):
+  MediaPipe Face Landmarker (Apache-2.0) — https://github.com/google-ai-edge/mediapipe; Kokoro-82M as ONNX (Apache-2.0)
+  — https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX; misaki (Apache-2.0) — https://github.com/hexgrad/misaki;
+  ICT FaceKit (MIT), the source of ict468.bin — https://github.com/USC-ICT/ICT-FaceKit
+- Android key attestation sample library (Apache-2.0), one certificate chain as a test fixture —
+  https://github.com/google/android-key-attestation
 
 Upstream licenses are as published by each project; verify them at the pinned version before redistributing (LICENSES.md). This module's own code: AGPL-3.0-or-later (`LICENSE`; owner, 19 November 2026).
 

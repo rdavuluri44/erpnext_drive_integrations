@@ -1,0 +1,527 @@
+{
+ "doctype": "DocType",
+ "name": "Phone Sign-up Request",
+ "module": "Phone App",
+ "engine": "InnoDB",
+ "creation": "2026-12-02 18:00:00.000000",
+ "modified": "2026-12-02 18:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "autoname": "format:PSU-{YYYY}-{#####}",
+ "naming_rule": "Expression",
+ "track_changes": 1,
+ "sort_field": "requested_at",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "person_name",
+ "show_title_field_in_link": 0,
+ "description": "A request for ERP Mobile from the phone app (P82): the project manager confirms the identity in person, then an admin approves, which makes the single-use invitation the app enrols with. A re-key (P172): the server's live face check against the registered face, then the project manager's confirmation. Changed only by its own calls (phone_app/mobile_signup.py); the admin may read it.",
+ "field_order": [
+  "state",
+  "kind",
+  "person_section",
+  "person_name",
+  "first_name",
+  "surname",
+  "user",
+  "employee",
+  "account",
+  "column_person",
+  "email",
+  "mobile",
+  "photo",
+  "requested_at",
+  "expires_at",
+  "confirmation_version",
+  "app_version",
+  "identity_section",
+  "checker_role",
+  "identity_checkers",
+  "identity_by",
+  "identity_at",
+  "column_identity",
+  "id_document",
+  "phone_list_seen",
+  "code_misses",
+  "approval_section",
+  "approved_by",
+  "approved_at",
+  "bootstrap",
+  "bootstrap_by",
+  "bootstrap_role",
+  "invitation_name",
+  "invitation_expires_at",
+  "invitation_expires_utc",
+  "link_handed_at",
+  "link_refetched_at",
+  "column_approval",
+  "keys_before",
+  "enrolled_at",
+  "new_key",
+  "old_keys_removed",
+  "last_checked_at",
+  "rekey_section",
+  "rekey_reason",
+  "face_passed_at",
+  "face_cue",
+  "face_score",
+  "face_cue_score",
+  "rekey_column",
+  "face_live",
+  "face_turn",
+  "rekey_confirmed_by",
+  "rekey_confirmer_role",
+  "rekey_confirmed_at",
+  "fallback_told_at",
+  "closed_section",
+  "refused_by",
+  "refused_at",
+  "refused_in_state",
+  "refusal_reason",
+  "column_closed",
+  "expired_at",
+  "closed_because",
+  "hidden_section",
+  "signup_hash",
+  "install_hash",
+  "check_code_digest"
+ ],
+ "fields": [
+  {
+   "fieldname": "state",
+   "fieldtype": "Select",
+   "label": "State",
+   "options": "Pending identity\nIdentity confirmed\nFace check\nFace matched\nApproved\nEnrolled\nRefused\nExpired",
+   "default": "Pending identity",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Kind",
+   "options": "\nFirst phone\nReplacement\nRe-key",
+   "read_only": 1,
+   "in_list_view": 1,
+   "description": "Known at the approval: a replacement when the person already had a key of the app."
+  },
+  {
+   "fieldname": "person_section",
+   "fieldtype": "Section Break",
+   "label": "The person"
+  },
+  {
+   "fieldname": "person_name",
+   "fieldtype": "Data",
+   "label": "Name as entered",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "first_name",
+   "fieldtype": "Data",
+   "label": "First name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "surname",
+   "fieldtype": "Data",
+   "label": "Surname",
+   "read_only": 1
+  },
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "User",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "employee",
+   "fieldtype": "Link",
+   "label": "Employee",
+   "options": "Employee",
+   "read_only": 1
+  },
+  {
+   "fieldname": "account",
+   "fieldtype": "Link",
+   "label": "Account invited",
+   "options": "User",
+   "read_only": 1,
+   "description": "Fixed at the identity check: the account the invitation is for."
+  },
+  {
+   "fieldname": "column_person",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "email",
+   "fieldtype": "Data",
+   "label": "Mail address as entered",
+   "read_only": 1
+  },
+  {
+   "fieldname": "mobile",
+   "fieldtype": "Data",
+   "label": "Mobile number as entered",
+   "read_only": 1
+  },
+  {
+   "fieldname": "photo",
+   "fieldtype": "Attach Image",
+   "label": "Face photo (until the identity check)",
+   "read_only": 1,
+   "hidden": 1,
+   "description": "Only for the project manager's identity check; deleted when the request is decided or expires."
+  },
+  {
+   "fieldname": "requested_at",
+   "fieldtype": "Datetime",
+   "label": "Requested at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "expires_at",
+   "fieldtype": "Datetime",
+   "label": "Waits for its approvals until",
+   "read_only": 1
+  },
+  {
+   "fieldname": "confirmation_version",
+   "fieldtype": "Data",
+   "label": "Confirmation text version",
+   "read_only": 1,
+   "description": "The person confirmed in the app, with their fingerprint, that only their own fingerprints and face are on the phone."
+  },
+  {
+   "fieldname": "app_version",
+   "fieldtype": "Data",
+   "label": "App version",
+   "read_only": 1
+  },
+  {
+   "fieldname": "identity_section",
+   "fieldtype": "Section Break",
+   "label": "Identity check"
+  },
+  {
+   "fieldname": "checker_role",
+   "fieldtype": "Data",
+   "label": "Checked by role",
+   "read_only": 1,
+   "description": "project_manager, or hr_head when the person has no project manager."
+  },
+  {
+   "fieldname": "identity_checkers",
+   "fieldtype": "Small Text",
+   "label": "Who may check the identity",
+   "read_only": 1
+  },
+  {
+   "fieldname": "identity_by",
+   "fieldtype": "Link",
+   "label": "Identity confirmed by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "identity_at",
+   "fieldtype": "Datetime",
+   "label": "Identity confirmed at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_identity",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "id_document",
+   "fieldtype": "Data",
+   "label": "Identity document checked (type only)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "phone_list_seen",
+   "fieldtype": "Check",
+   "label": "Phone's fingerprints and faces checked with the person",
+   "read_only": 1
+  },
+  {
+   "fieldname": "code_misses",
+   "fieldtype": "Int",
+   "label": "Wrong check codes (when it was refused for them)",
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "approval_section",
+   "fieldtype": "Section Break",
+   "label": "Approval and enrolment"
+  },
+  {
+   "fieldname": "approved_by",
+   "fieldtype": "Link",
+   "label": "Approved by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approved_at",
+   "fieldtype": "Datetime",
+   "label": "Approved at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "bootstrap",
+   "fieldtype": "Check",
+   "label": "Founding approval",
+   "read_only": 1,
+   "description": "Approved on the server in the owner's name, because nobody had a key phone yet (the SOP first-admin-phone-key)."
+  },
+  {
+   "fieldname": "bootstrap_by",
+   "fieldtype": "Data",
+   "label": "Bootstrap issued by",
+   "read_only": 1
+  },
+  {
+   "fieldname": "bootstrap_role",
+   "fieldtype": "Select",
+   "label": "Founding role",
+   "options": "\nfirst_admin\nhr_head\nsecond_admin\nproject_manager",
+   "read_only": 1,
+   "description": "Which founding role the server approval was for (empty on an approval made before roles were recorded: the first admin)."
+  },
+  {
+   "fieldname": "invitation_name",
+   "fieldtype": "Data",
+   "label": "Invitation (its name in the sign-in service)",
+   "read_only": 1,
+   "description": "Made at the app's first status after the approval and handed to it once. Only its name is kept here, to remove it; the link itself is never stored."
+  },
+  {
+   "fieldname": "invitation_expires_at",
+   "fieldtype": "Datetime",
+   "label": "Invitation valid until",
+   "read_only": 1
+  },
+  {
+   "fieldname": "invitation_expires_utc",
+   "fieldtype": "Data",
+   "label": "Invitation valid until (UTC, as told to the app)",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "link_handed_at",
+   "fieldtype": "Datetime",
+   "label": "Link handed to the app at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "link_refetched_at",
+   "fieldtype": "Datetime",
+   "label": "Link handed again to the same app at (one more fetch, P1)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_approval",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "keys_before",
+   "fieldtype": "Small Text",
+   "label": "App keys at the approval (old keys)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "enrolled_at",
+   "fieldtype": "Datetime",
+   "label": "Enrolled at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "new_key",
+   "fieldtype": "Data",
+   "label": "New key",
+   "read_only": 1
+  },
+  {
+   "fieldname": "old_keys_removed",
+   "fieldtype": "Data",
+   "label": "Old keys removed",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_checked_at",
+   "fieldtype": "Datetime",
+   "label": "Last looked at the sign-in service",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "rekey_section",
+   "fieldtype": "Section Break",
+   "label": "Re-key (P172)"
+  },
+  {
+   "fieldname": "rekey_reason",
+   "fieldtype": "Data",
+   "label": "Why a new key",
+   "read_only": 1
+  },
+  {
+   "fieldname": "face_passed_at",
+   "fieldtype": "Datetime",
+   "label": "Face check passed at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "face_cue",
+   "fieldtype": "Data",
+   "label": "Cue the server asked for",
+   "read_only": 1
+  },
+  {
+   "fieldname": "face_score",
+   "fieldtype": "Float",
+   "label": "Match against the registered face (straight photo)",
+   "precision": "4",
+   "read_only": 1
+  },
+  {
+   "fieldname": "face_cue_score",
+   "fieldtype": "Float",
+   "label": "Match against the registered face (cue photo)",
+   "precision": "4",
+   "read_only": 1
+  },
+  {
+   "fieldname": "rekey_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "face_live",
+   "fieldtype": "Float",
+   "label": "Live-face chance (the lower of the two photos)",
+   "precision": "4",
+   "read_only": 1
+  },
+  {
+   "fieldname": "face_turn",
+   "fieldtype": "Float",
+   "label": "Head turn measured on the cue photo (eye distances)",
+   "precision": "4",
+   "read_only": 1
+  },
+  {
+   "fieldname": "rekey_confirmed_by",
+   "fieldtype": "Link",
+   "label": "Re-key confirmed by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "rekey_confirmer_role",
+   "fieldtype": "Data",
+   "label": "Confirmed as",
+   "read_only": 1
+  },
+  {
+   "fieldname": "rekey_confirmed_at",
+   "fieldtype": "Datetime",
+   "label": "Re-key confirmed at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "fallback_told_at",
+   "fieldtype": "Datetime",
+   "label": "Line manager and HR Head told (the project manager did not decide in time)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closed_section",
+   "fieldtype": "Section Break",
+   "label": "Refused or expired"
+  },
+  {
+   "fieldname": "refused_by",
+   "fieldtype": "Link",
+   "label": "Refused by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "refused_at",
+   "fieldtype": "Datetime",
+   "label": "Refused at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "refused_in_state",
+   "fieldtype": "Data",
+   "label": "Refused at the step",
+   "read_only": 1
+  },
+  {
+   "fieldname": "refusal_reason",
+   "fieldtype": "Small Text",
+   "label": "Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_closed",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "expired_at",
+   "fieldtype": "Datetime",
+   "label": "Expired at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closed_because",
+   "fieldtype": "Data",
+   "label": "Why it closed",
+   "read_only": 1
+  },
+  {
+   "fieldname": "hidden_section",
+   "fieldtype": "Section Break",
+   "label": "Service",
+   "collapsible": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "signup_hash",
+   "fieldtype": "Data",
+   "label": "Sign-up ID hash",
+   "read_only": 1,
+   "hidden": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "install_hash",
+   "fieldtype": "Data",
+   "label": "Install ID hash",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "check_code_digest",
+   "fieldtype": "Data",
+   "label": "Check code (keyed hash)",
+   "read_only": 1,
+   "hidden": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ]
+}

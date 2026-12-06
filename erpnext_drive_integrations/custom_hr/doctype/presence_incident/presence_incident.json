@@ -1,0 +1,135 @@
+{
+  "doctype": "DocType",
+  "name": "Presence Incident",
+  "module": "Custom HR",
+  "engine": "InnoDB",
+  "autoname": "hash",
+  "track_changes": 1,
+  "sort_field": "modified",
+  "sort_order": "DESC",
+  "description": "A person absent or on leave who acted in the system that day (P172; owner, D2 of 2 December 2026): their sessions end at once and the day's work is listed for review; HR (or the admin) confirms it, and only then is the key suspended (Suspended), or clears it (Cleared); a suspension is lifted by HR or the admin (Lifted). Every decision has a reason. Made and decided only through the presence rules.",
+  "field_order": [
+    "user",
+    "employee",
+    "site",
+    "day",
+    "why",
+    "state",
+    "suspended",
+    "signin_result",
+    "actions",
+    "documents",
+    "decided_by",
+    "decided_at",
+    "decision_reason"
+  ],
+  "fields": [
+    {
+      "fieldname": "user",
+      "label": "User",
+      "fieldtype": "Link",
+      "options": "User",
+      "reqd": 1,
+      "in_list_view": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "employee",
+      "label": "Employee",
+      "fieldtype": "Link",
+      "options": "Employee",
+      "read_only": 1
+    },
+    {
+      "fieldname": "site",
+      "label": "Site",
+      "fieldtype": "Link",
+      "options": "Field Site",
+      "read_only": 1
+    },
+    {
+      "fieldname": "day",
+      "label": "Day",
+      "fieldtype": "Date",
+      "reqd": 1,
+      "in_list_view": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "why",
+      "label": "Why",
+      "fieldtype": "Select",
+      "options": "absent\non_leave",
+      "read_only": 1
+    },
+    {
+      "fieldname": "state",
+      "label": "State",
+      "fieldtype": "Select",
+      "options": "Open\nSuspended\nCleared\nLifted",
+      "default": "Open",
+      "in_list_view": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "suspended",
+      "label": "Key suspended (HR confirmed)",
+      "fieldtype": "Check",
+      "read_only": 1
+    },
+    {
+      "fieldname": "signin_result",
+      "label": "What the sign-in service answered",
+      "fieldtype": "Small Text",
+      "read_only": 1
+    },
+    {
+      "fieldname": "actions",
+      "label": "What was tried (time, action, document, device)",
+      "fieldtype": "Small Text",
+      "read_only": 1
+    },
+    {
+      "fieldname": "documents",
+      "label": "The day's documents (for the review)",
+      "fieldtype": "Long Text",
+      "read_only": 1
+    },
+    {
+      "fieldname": "decided_by",
+      "label": "Decided by",
+      "fieldtype": "Link",
+      "options": "User",
+      "read_only": 1
+    },
+    {
+      "fieldname": "decided_at",
+      "label": "Decided at",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "decision_reason",
+      "label": "Reason",
+      "fieldtype": "Small Text",
+      "read_only": 1
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "report": 1,
+      "export": 1
+    },
+    {
+      "role": "HR Manager",
+      "read": 1,
+      "report": 1
+    },
+    {
+      "role": "HR User",
+      "read": 1
+    }
+  ]
+}

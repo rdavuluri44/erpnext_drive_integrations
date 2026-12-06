@@ -98,6 +98,23 @@ def deliver(records, text=None):
         if channel:
             frappe.db.set_value(RECORD, name, {'channel': channel, 'sent_at': frappe.utils.now_datetime()},
                                 update_modified=False)
+            if channel == rules.PHONE and rules.waits(record.kind):
+                _remove_if_closed_meanwhile(name, record)
+
+
+def _remove_if_closed_meanwhile(name, record):
+    """The thing was decided while its alert was on its way to the phone (N28 on #225, 5 December 2026): the
+    closing found no channel on the record yet, so it sent no removal, and the alert would stay on the phone until
+    the Inbox list is read. The record is read again as it is now (a locking read, so not this job's earlier
+    picture of it), and a closed one gets its removal here, with the same mark and sequence."""
+    now = frappe.db.get_value(RECORD, name, FIELDS, as_dict=True, for_update=True)
+    if now and now.open_key:
+        return
+    sender = _sender()
+    if sender:
+        sender.send([record.user], rules.REMOVE,
+                    marks={record.user: _mark(record.user, record.reference_doctype, record.reference_name)},
+                    include_actor=True, seqs={record.user: rules.sequence(record.waiting_since)})
 
 
 def _send(record):
@@ -106,7 +123,7 @@ def _send(record):
         if sender and sender.deliver(
                 [record.user], record.reason or 'approval', rules.about(record.reference_doctype),
                 {record.user: _mark(record.user, record.reference_doctype, record.reference_name)},
-                rules.phone_fields(record.kind)):
+                rules.phone_fields(record.kind), seqs={record.user: rules.sequence(record.waiting_since)}):
             return rules.PHONE
         if record.reason == 'approval' and _workflow(record.reference_doctype, 'send_email_alert'):
             return rules.OWN_MAIL  # the workflow mails its approvers itself; a second mail would say the same
@@ -116,7 +133,7 @@ def _send(record):
         if sender and sender.deliver(
                 [record.user], record.reason or rules.GIVEN, rules.about(record.reference_doctype),
                 {record.user: _mark(record.user, record.reference_doctype, record.reference_name)},
-                rules.phone_fields(record.kind)):
+                rules.phone_fields(record.kind), seqs={record.user: rules.sequence(record.waiting_since)}):
             return rules.PHONE
         return _mail(record)
     return None  # information is read in the Inbox; nothing to send
@@ -158,8 +175,15 @@ def _close(rows, doctype, name):
     sender = phones and _sender()
     if sender:
         # Content-free: each phone gets its own mark and removes that alert. Also for the person who decided it.
+        # S5 (#225): with the highest sequence among the person's records it closes, so a removal that arrives
+        # after the same thing waited again (a newer alert, a higher number) is ignored by the phone.
+        seqs = {}
+        for row in rows:
+            seq = rules.sequence(row.waiting_since)
+            if row.user in phones and seq is not None and seq > seqs.get(row.user, -1):
+                seqs[row.user] = seq
         sender.send(phones, rules.REMOVE, marks={user: _mark(user, doctype, name) for user in phones},
-                    include_actor=True)
+                    include_actor=True, seqs=seqs)
     return len(rows)
 
 
@@ -173,7 +197,10 @@ def forget(user):
 def state_now(doctype, name):
     """The state a waiting record is compared with: the attendance entry's state or the document's workflow state;
     None when the document or its workflow is gone."""
-    field = 'state' if doctype == rules.ATTENDANCE else _workflow(doctype, 'workflow_state_field')
+    if doctype == rules.ATTENDANCE:
+        row = frappe.db.get_value(doctype, name, ['state', 'hr_confirmation_required', 'hr_confirmed_at'], as_dict=True)
+        return rules.attendance_state(row.state or '', row.hr_confirmation_required, row.hr_confirmed_at) if row             else None
+    field = _workflow(doctype, 'workflow_state_field')
     if not field or not frappe.db.exists(doctype, name):
         return None
     return frappe.db.get_value(doctype, name, field) or ''

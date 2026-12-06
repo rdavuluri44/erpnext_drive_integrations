@@ -1,0 +1,89 @@
+{
+ "doctype": "DocType",
+ "name": "Outside Chat Room",
+ "module": "Outside Chat",
+ "engine": "InnoDB",
+ "creation": "2026-12-05 22:00:00.000000",
+ "modified": "2026-12-05 22:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "autoname": "hash",
+ "track_changes": 1,
+ "sort_field": "creation",
+ "sort_order": "ASC",
+ "states": [],
+ "title_field": "label",
+ "show_title_field_in_link": 1,
+ "description": "An outside room (P178): one per head-office department that deals with outsiders, and one front desk. The admin names it; the bot makes the chat room and keeps exactly the listed members (Outside Chat Member) in it. Everything a member types in a thread there is sent to the outsider under this name. Never deleted: switch it off.",
+ "field_order": [
+  "label",
+  "department",
+  "front_desk",
+  "enabled",
+  "service_section",
+  "matrix_room_id",
+  "pull_position"
+ ],
+ "fields": [
+  {
+   "fieldname": "label",
+   "fieldtype": "Data",
+   "label": "Name the outsider sees",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "The department's name as outsiders see it in front of every message (for example \"Accounts\"). No person's name is ever added."
+  },
+  {
+   "fieldname": "department",
+   "fieldtype": "Link",
+   "label": "Department",
+   "options": "Department",
+   "in_list_view": 1,
+   "description": "The head-office department this outside room belongs to. Empty for the front desk."
+  },
+  {
+   "fieldname": "front_desk",
+   "fieldtype": "Check",
+   "label": "Front desk",
+   "default": "0",
+   "in_list_view": 1,
+   "description": "The one room where unknown, duplicate and doubtful contacts land."
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "On",
+   "default": "1",
+   "in_list_view": 1,
+   "description": "Switched off: nothing lands here and its members are taken out of the chat room. The record and its threads stay."
+  },
+  {
+   "fieldname": "service_section",
+   "fieldtype": "Section Break",
+   "label": "Written by the service"
+  },
+  {
+   "fieldname": "matrix_room_id",
+   "fieldtype": "Data",
+   "label": "Chat room",
+   "description": "The room the bot made on the chat server.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "pull_position",
+   "fieldtype": "Small Text",
+   "label": "Read up to",
+   "hidden": 1,
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1
+  }
+ ]
+}

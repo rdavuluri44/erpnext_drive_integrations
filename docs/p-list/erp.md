@@ -18,18 +18,6 @@ Part of the P list: back to the [index and priority order](../p-list.md). Items 
 
 Confirm compatibility with the running Frappe/ERP versions, install and configure eKYC India, establish the provider account/credentials and any required commercial approval, then verify the employee identity workflow and access controls. Do not describe staged source as an installed or usable integration.
 
-### P04 — WhatsApp onboarding and vendor/PO replies
-
-**App:** erp · **Also touches:** none · **State:** blocked
-
-**Status:** official source staged; WhatsApp app/connector not installed. No Meta WhatsApp Business account or business number is ready.
-
-Set up the provider/business number, deploy/configure the connector, prepare approved message templates and webhooks, and implement authenticated reply-to-record mapping.
-
-**Also (owner, 27 November 2026):** a WhatsApp verification flow for onboarding (P82): a 6-digit code to the mobile number the person gave, valid 10 minutes, 5 tries, a new code after 60 seconds; an authentication message template approved by Meta. No SMS and no Firebase for phone checks; mail codes stay on our own mail server.
-
-**Official API only (owner, 27 November 2026, evening):** the owner asked whether a Matrix-WhatsApp bridge could replace Meta's API now that Matrix is the chat. No: the usual bridge (mautrix-whatsapp) acts as an unofficial WhatsApp Web client on an ordinary number, which WhatsApp's terms forbid for automated messages, and such numbers get banned, sometimes for good (agent's reading of public sources, not of Meta's current terms text). P04 stays on Meta's WhatsApp Business API; mail is the fallback until the Meta number exists. A bridge between Matrix rooms and WhatsApp for staff-to-vendor chats could come later, and then on the official API. Verify sending onboarding links and recording vendor yes/no responses against the intended response request or PO with an audit trail. No live sending is currently established.
-
 ### P05 — Live GSTIN lookup and form prefill
 
 **App:** erp · **Also touches:** none · **State:** blocked
@@ -1135,3 +1123,120 @@ be renewed in whichever merges second (done in the test combination: `fd6d98812d
 **Tested by:** offline tests per rule; on the test site: a team set up and changed through approval, a mark of another supervisor's worker flagged, another department refused, a leaver's face removed, the approval screen's choices and its fixed rules.
 
 **Related:** P110 (the delegation matrix, which the owner will write), P141, P155, P156; public #212, #218, #225.
+
+### P178 — Telegram bot: the default channel for short communication with outsiders, built into the ERP
+
+**App:** erp · **Also touches:** general, signin, mobile, test-site · **State:** open
+
+**Why (owner, 3 December 2026):** a priority before the trial run. One channel for short communication with everyone
+outside the company, built into the ERP's workflows, answered by selected head-office staff in the company's chat.
+It replaces WhatsApp (P04, closed as superseded).
+
+**The final agreement (owner, 3 December 2026; recorded on the owner's "go"):**
+1. **Only a company Telegram bot.** Outsiders must use Telegram. No linked employee or company Telegram accounts
+   (no `mautrix-telegram`), no Telegram Business account, no web chat or website login. The website carries a link
+   and a QR code that open the bot.
+2. **The default channel for short communication with all outsiders,** built into the ERP workflow: automatic alerts,
+   consents and notifications go through the bot; the department's room members are alerted and can respond.
+3. **Matrix stays the internal chat** (P73). Employees do not use personal numbers for outside communication.
+4. **Project people do not engage outsiders.**
+5. **Two rooms for each head-office department that deals with outsiders:** the internal room (as before) and an
+   outside room with a few selected employees. Any member of the outside room may respond.
+6. **An outsider's phone number is authenticated at first contact** (shared through the bot, accepted only when
+   Telegram shows it is the sender's own), and the conversation is **one permanent thread**.
+7. **A proper control of who gets into which room,** so an outsider does not land in the wrong department.
+8. **The outsider does not see which employee wrote;** inside the company everyone in the room does.
+
+**How it works (the agent's proposals, accepted with the owner's "go"; the numbers are settings):**
+- **Where an outsider lands:** a reply about an ERP alert or consent goes to the department that owns the record; a
+  known contact with one relationship goes straight to its department; one with several gets a menu of only the
+  departments allowed for them; an unknown number, a duplicate match or any doubt goes to a **front desk room**,
+  where a person assigns the department. The admin sets which contact type may reach which department. A wrong
+  landing is moved by a member: the outsider is told, the move is logged, and only the messages the mover selects go
+  along (what the first department saw cannot be unseen). Someone dealing with two departments has one thread in
+  each.
+- **Front desk:** two or three head-office people chosen by the admin; the admin is alerted when a message waits
+  more than 30 working minutes.
+- **Room members:** one list, kept by the admin in the ERP; the rooms follow it. Members cannot invite; anyone added
+  by another route is removed and the admin alerted; project staff are refused; leavers and department changes are
+  removed automatically; every change is logged; the admin reviews the lists monthly. Top management and department
+  heads are **not** added to outside rooms automatically (unlike internal rooms, P121). The notices room has no
+  outside twin.
+- **Writing:** everything typed in an outside thread goes to the outsider; internal discussion happens in the
+  internal room, with a link to the thread. The outside room says so in its name and on screen. Outside threads are
+  never archived (internal threads: 72 hours).
+- **Names:** the outsider sees only the department's name; the room and the ERP record show the employee and the
+  time, and for an automatic alert whose action triggered it. The bot adds no names; a name typed by hand goes out.
+- **Edit and delete by employees:** within 15 minutes; an edit shows to the outsider as edited; a deletion removes it
+  for the outsider and stays in our log with who deleted it. Later, a correction is sent instead.
+- **The record:** everything sent and received is saved on arrival in an ERP log nobody can edit (the chat room alone
+  is not enough). Outsiders' edits keep both versions. An outsider can delete on both sides; as far as known the bot
+  is not told, so our copy stays without a mark (**to prove on the test site**). Anything important (for example a
+  purchase order) also goes by mail or stays reachable through a secure link.
+- **Consent and approval:** buttons in the bot; answer, time, exact wording and verified account are stored against
+  the record. A record of consent, not a signature.
+- **Limits:** the bot cannot message anyone who has not pressed Start, so the ERP mails them the bot link and shows
+  the message as not delivered on Telegram; Telegram can read bot chats, so salary, bank and identity details are
+  not sent in a message, only a link to a secure page; if Telegram or the bot is blocked, the ERP falls back to mail.
+- **Staff with personal phones or other mail** cannot be stopped by code: covered by the SOP.
+
+**Alternatives discussed and set aside (3 December 2026):** WhatsApp through Meta's API (27 November; the owner said
+earlier on 3 December to stay with it, then replaced it); `mautrix-telegram` with every employee's own account;
+one shared Telegram Business account bridged with `mautrix-telegram` (one chat-room per outsider, so it cannot give
+one department room with threads); a website chat with Telegram login; a web chat or mail for people without
+Telegram (SMS codes). Facts behind it: Telegram was blocked in India for some days in June 2026 and the High Court
+upheld it; as far as outside guides report, a new Telegram account can only be made in the official mobile app (not
+tried by us).
+
+**Open:**
+- which departments get an outside room, their members, and the front desk people;
+- which approvals need more than a button press (legal adviser);
+- P82: the WhatsApp sign-up code is replaced; the new check (proposed: the joiner shares the number with the bot) and
+  how the phone app uses it are to be designed. The mail code stays;
+- which software the bot and connector are built with ("Choosing a tool" before any library is adopted);
+- room and memory on production, since chat is not there yet.
+
+**Before the trial run (to do; each build step waits for the owner's "go"):**
+1. Design: bot, connector to the chat rooms, ERP records, settings; compare libraries; security check.
+2. Create a production bot and a separate test bot (owner's Telegram account; tokens in the secret store).
+3. Chat on production (P146, P70).
+4. Name the departments with outside rooms, their members and the front desk (owner).
+5. Build: first contact and number check; routing and front desk; outside rooms and membership control; threads;
+   the append-only log; edit and delete rules.
+6. Build the ERP part, first for **onboarding** and **purchase order acknowledgement** (the two uses of P04): alerts,
+   consent buttons, mail fallback.
+7. Website link and QR code; wording of messages and consents.
+8. Write the SOP and bring the guide up to date with what is built.
+9. Test site: only enrolled test recipients (P63); prove several members replying with each sender recorded, what
+   the bot is told on edits and deletions, and a first sign-up on a phone that never had Telegram.
+10. Add it to the launch test round (P144).
+
+**Acceptance:** a made-up outsider opens the bot, shares their own number, lands in the right department, gets an ERP
+alert, answers a consent, is answered by a room member without seeing a name; a stranger lands at the front desk; a
+project user cannot be added; the log keeps edited and deleted messages; with Telegram off the ERP sends mail.
+
+**Related:** P04 (superseded), P63, P70, P73, P82, P92, P108, P121, P144, P146.
+
+### P179 — Frappe apps inside the Desk: the left pane stays, the module list can be clicked, one section open
+
+**App:** erp · **Also touches:** portal · **State:** in progress
+
+**Why (owner, 4 December 2026):** a form in India Compliance opens without the left pane, leaving no way back; the
+entries of the module list drop down but do not respond; opening one menu section should close the others.
+
+**What:** inside the Desk on a computer the left pane stays on every page (the account page never makes a standard
+page, so the framework hid the pane); the module list is rebuilt only when it changes (it was rebuilt every frame
+while open, so no click landed: our own defect from P170); one foldable section open at a time, a module opening with
+only the section of the page shown.
+
+**State:** built (branch `p179/desk-pane-menus`, on P170); not yet on the test site.
+
+**Acceptance:** on test, with real mouse clicks: every module in the list opens; the account page shows the pane;
+opening a section closes the others; phones unchanged.
+
+**Related:** P170, P153.
+
+**4 December 2026, module homes (owner):** Accounts, CRM and Setup open their own home page, headed with the menu
+name. Why: every other ERPNext module's home carries the module's name; Accounts showed "Accounting", which is
+not in its menu (why ERPNext named it so is not known). Setup's home was "Home"; CRM opened on Lead. Display and
+landing only (register FRAPPE-5). Tried on test with the new script swapped in; not yet deployed.

@@ -9,7 +9,12 @@ import ipaddress
 import json
 from pathlib import Path
 import re
+import sys
 import yaml
+
+# Our own helper next to this file, also when a test loads this module with tools/ on the path only for the import.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from signin_pkce import rule as pkce_rule  # noqa: E402
 
 
 # The chat sign-in requests the proxy refuses (CHAT-13). Traefik matches a query rule when any value of the key
@@ -50,6 +55,11 @@ def test_identity_origin(profile):
     if origin and (profile.get('tier') != 'test' or not re.fullmatch(r'https://test[.-][a-z0-9.-]+', origin)):
         raise ValueError('An isolated ERP identity origin must use a test HTTPS hostname')
     return origin
+
+
+# P168: a request that carries a password (HTTP Basic) in any letter case. The same rule guards the production mail
+# routes (deployment/production/mail.traefik.yaml); tests/test_rebuild_templates.py checks the two agree.
+MAIL_PASSWORD_HEADER = 'HeaderRegexp(`Authorization`, `(?i)^[ \\t]*basic`)'
 
 
 def prepare(source, profile):
@@ -119,7 +129,8 @@ def prepare(source, profile):
     # These app endpoints perform their own signed OIDC / CSRF / token checks.
     # Only the exact public bootstrap/static endpoints bypass the outpost.
     method='/api/method/erpnext_drive_integrations.portal.'
-    public=['Path(`/login`)','Path(`/signed-out`)','PathPrefix(`/assets/`)']
+    # P148: /mail-signed-in is the phone app's mail sign-in return page (static; it drops the sign-in answer).
+    public=['Path(`/login`)','Path(`/signed-out`)','Path(`/mail-signed-in`)','PathPrefix(`/assets/`)']
     public += ['Path(`'+method+name+'`)' for name in ['sso.start_signin','sso.finish_logout',
                 'sso.session_status','sso.backchannel','push.worker']]
     route('erp-bootstrap',hosts['erp'],'erp',250,'('+' || '.join(public)+')',middleware=['identity-clean'])
@@ -133,6 +144,13 @@ def prepare(source, profile):
     route('mail',hosts['mail'],'mail',middleware=['frame'])
     route('mail-jmap',hosts['mail'],'jmap',300,
           '(PathPrefix(`/jmap`) || PathPrefix(`/dav`) || PathPrefix(`/.well-known/`))')
+    # P168: Stalwart is administered through the same JMAP endpoint people use, and accepts a password (HTTP
+    # Basic). People and our apps sign in with a token from the sign-in service (Bearer); only the administrator
+    # and our set-up tools send a password, and the tools use the server's private port. So a password sent to
+    # the mail server's paths is refused on the public host and accepted from the private networks only (the
+    # backup door: the local administrator over the tailnet).
+    route('mail-jmap-password',hosts['mail'],'jmap',350,'(PathPrefix(`/jmap`) || PathPrefix(`/dav`) || '
+          'PathPrefix(`/.well-known/`)) && '+MAIL_PASSWORD_HEADER,middleware=['private-admin'])
     route('mail-admin',hosts['mail'],'mail',400,
           '(PathPrefix(`/admin`) || PathPrefix(`/api/admin`))',middleware=['private-admin'])
     # Native webmail deliberately publishes a filtered read-only feature
@@ -291,10 +309,23 @@ def prepare(source, profile):
     for key,value in report['routers'].items():
         value.update({'entryPoints':['https'],'priority':50000+value['priority'],'service':'erp',
             'tls':{'certResolver':profile.get('cert_resolver','letsencrypt')}})
-        value['middlewares']=value.get('middlewares',[])+['private-admin']
+        if key=='mail-alert-webhook':
+            # P149: only the test mail server's own source (`mail_alert_sources`); without it the route is left out,
+            # so it refuses everyone. admin_networks is not widened for it.
+            sources=[str(ipaddress.ip_network(v,strict=False)) for v in profile.get('mail_alert_sources') or []]
+            if not sources:continue
+            report['middlewares']['mail-alert-source']={'ipAllowList':{'sourceRange':sources}}
+        else:
+            value['middlewares']=value.get('middlewares',[])+['private-admin']
         if profile.get('relay_target'):value['middlewares']+=['alt-svc-clear']
         routers[key]=value
     middlewares.update(report.get('middlewares',{}))
+    # P148 (register AUTHENTIK-15): the test sign-in service gets the production rule for its mail client, on the same
+    # proxy as its own route file. The refusal is an allow-list of nobody.
+    middlewares['signin-refused']={'ipAllowList':{'sourceRange':['127.0.0.1/32']}}
+    routers['signin-mail-pkce']={'rule':pkce_rule(hosts['sso'],profile.get('mail_client_id','test-office-mail')),
+        'entryPoints':['https'],'priority':51000,'service':'sso',
+        'tls':{'certResolver':profile.get('cert_resolver','letsencrypt')},'middlewares':['signin-refused']}
     if not profile.get('existing_sso',True):route('sso',hosts['sso'],'sso')
     # Prefix every local reference, allowing this file alongside other projects.
     result={'http':{'routers':{},'services':{},'middlewares':{}}}

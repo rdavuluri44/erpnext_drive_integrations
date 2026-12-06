@@ -12,9 +12,16 @@ pngx-app-frame>nav.navbar{display:none!important}
 pngx-app-frame #sidebarMenu{padding-top:0!important}
 pngx-app-frame main{padding-top:14px!important}
 #sidebarMenu a[href*="docs.paperless-ngx.com"],#sidebarMenu li:has(>a[href*="docs.paperless-ngx.com"]){display:none!important}
-#uf-dms-menu{display:none;position:fixed;left:8px;bottom:8px;z-index:1040;width:40px;height:40px;padding:0;border:1px solid var(--bs-border-color,#c9d3cb);border-radius:20px;background:var(--bs-body-bg,#fff);color:var(--bs-emphasis-color,#17541f);box-shadow:0 2px 8px #0003;cursor:pointer}
+#uf-dms-menu{display:none;position:fixed;left:8px;top:8px;z-index:1040;width:36px;height:36px;padding:0;border:0;border-radius:8px;background:transparent;color:var(--bs-emphasis-color,#212529);cursor:pointer}
+#uf-dms-menu:hover{background:rgba(128,128,128,.12)}
 #uf-dms-menu svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
-@media(max-width:767.98px){#uf-dms-menu{display:grid;place-items:center}}
+/* P153 (owner, 1 December 2026): at phone width the menu button sits at the top left, as Mail's does; the page starts below it.
+   Owner, 2 December 2026 ("limit hamburger menu's length and width only to the menu items"): the menu opens as a panel
+   under the button, only as big as its items, instead of covering the screen. */
+@media(max-width:767.98px){#uf-dms-menu{display:grid;place-items:center}pngx-app-frame main{padding-top:52px!important}
+pngx-app-frame #sidebarMenu.show,pngx-app-frame #sidebarMenu.collapsing{position:fixed!important;top:50px!important;left:8px!important;right:auto!important;bottom:auto!important;width:max-content!important;min-width:220px!important;max-width:calc(100vw - 16px)!important;max-height:calc(100dvh - 58px)!important;overflow-y:auto!important;z-index:1035!important;padding:0!important;border:1px solid var(--bs-border-color,#dee2e6);border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.18)}
+pngx-app-frame #sidebarMenu.show{height:auto!important}
+pngx-app-frame #sidebarMenu .sidebar-sticky{height:auto!important;min-height:0!important;padding-top:.5rem!important}}
 `;document.head.append(css);
 const go=path=>{history.pushState({},'',path);dispatchEvent(new PopStateEvent('popstate',{state:{}}));};
 const reply=(type,extra)=>window.parent.postMessage(Object.assign({source:'cloud-session',type},extra),DESK);
@@ -27,14 +34,20 @@ let told='';const ready=()=>{const now=signedIn();if(String(now)===told)return;t
 addEventListener('message',e=>{if(e.origin!==DESK||e.source!==window.parent||e.data?.source!=='cloud-desk')return;const d=e.data;if(d.type==='find'&&typeof d.text==='string')find(d.text,d.round);else if(d.type==='search'&&typeof d.text==='string')void search(d.text,d.round);else if(d.type==='notifications?')reply('notifications',{items:[]});else if(d.type==='open'&&typeof d.path==='string'&&/^\/(?!\/)[^\s\\]*$/.test(d.path))go(d.path);else if(d.type==='look'){if([0.9,1,1.15].includes(d.font))document.documentElement.style.zoom=String(d.font);wanted=d.dark===true?'dark':'light';hold();}});
 /* The DMS writes its own mode into the page when its settings arrive; the Desk's choice is put back. */
 let wanted='';const hold=()=>{if(wanted&&document.documentElement.getAttribute('data-bs-theme')!==wanted)document.documentElement.setAttribute('data-bs-theme',wanted);};new MutationObserver(hold).observe(document.documentElement,{attributes:true,attributeFilter:['data-bs-theme']});
-/* On a phone the band held the button that opens the left menu; a small button of ours presses it. */
+/* On a phone the band held the button that opens the left menu; a small button of ours, at the top left (P153), presses it. */
 const add=()=>{if(document.getElementById('uf-dms-menu')||!document.body)return;const b=document.createElement('button');b.id='uf-dms-menu';b.type='button';b.title='Menu';b.setAttribute('aria-label','Menu');b.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';b.addEventListener('click',()=>document.querySelector('pngx-app-frame .navbar-toggler')?.click());document.body.append(b);};
+/* The panel closes when the page outside it is tapped, or a page is picked in it (owner, 2 December 2026). */
+const menuOpen=()=>matchMedia('(max-width:767.98px)').matches&&!!document.querySelector('pngx-app-frame #sidebarMenu.show');
+const shut=()=>{if(menuOpen())document.querySelector('pngx-app-frame .navbar-toggler')?.click();};
+document.addEventListener('click',e=>{if(!menuOpen()||e.target.closest?.('#uf-dms-menu,.navbar-toggler'))return;const side=document.getElementById('sidebarMenu');
+ if(!side.contains(e.target)){shut();return;}if(e.target.closest('a[href]:not(.uf-plain-link)')&&!e.target.closest('.attributes-row'))setTimeout(shut,300);},true);
 if(document.body)add();else document.addEventListener('DOMContentLoaded',add);
 })();
 /* Owner, 28 November 2026 (P114): the DMS's left pane inside the Desk. No fold button and a narrower pane;
    Dashboard and Documents stay as they are; "Manage" and "Administration" are drop-downs like the business
    system's menu (their entries open beneath them), and "Attributes" is a drop-down of its own, as Paperless
-   already draws it; the last line names Paperless-ngx and its version without a link. */
+   already draws it. The Paperless-ngx version line is not shown (owner, 2 December 2026); the Desk's About
+   lists Paperless-ngx with its version. */
 (()=>{'use strict';if(window.self===window.top||window.__cloudDmsMenu)return;window.__cloudDmsMenu=true;
 const css=document.createElement('style');css.id='cloud-dms-menu';css.textContent=`
 @media(min-width:768px){
@@ -47,14 +60,22 @@ pngx-app-frame main.col-sidebar-expanded{flex:0 0 calc(100% - 204px)!important;m
 #sidebarMenu h6.uf-group:focus-visible{outline:2px solid #4485da;outline-offset:-2px}
 #sidebarMenu h6.uf-group::after{content:"";width:7px;height:7px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s;margin-right:4px;opacity:.7}
 #sidebarMenu h6.uf-group[aria-expanded=true]::after{transform:rotate(45deg)}
+/* Owner, 2 December 2026: "remove those up/down arrows on menu headers in full browser mode." Paperless draws a
+   native caret/sort glyph on the heading; it is redundant with our own expand chevron (the ::after above). Hide any
+   icon element inside our group headers; our chevron is a CSS pseudo-element and the label is a text node, so both stay. */
+#sidebarMenu h6.uf-group i,#sidebarMenu h6.uf-group svg,#sidebarMenu h6.uf-group [class^="bi-"],#sidebarMenu h6.uf-group [class*=" bi-"],#sidebarMenu h6.uf-group i-bs,#sidebarMenu h6.uf-group .material-icons{display:none!important}
 #sidebarMenu ul.uf-group-items>li{padding-left:.6rem}
 #sidebarMenu ul.uf-group-items.uf-closed>li:not(.uf-keep){display:none!important}
 #sidebarMenu ul.uf-group-items>li.uf-keep{padding-left:0}
+/* Owner, 2 December 2026: "Attributes" is a header of its own after Manage. Paperless puts it inside Manage's list,
+   first, so Manage's entries opened under it; it is drawn last in that list, after them. */
+#sidebarMenu ul.uf-group-items{display:flex!important;flex-direction:column}
+#sidebarMenu ul.uf-group-items>li.uf-keep{order:99}
 #sidebarMenu .nav-group.mt-auto{margin-top:.75rem!important}
 #sidebarMenu .uf-plain-link{pointer-events:none!important;cursor:default!important;text-decoration:none!important;color:inherit!important}
 #sidebarMenu .uf-plain-hide{display:none!important}
 /* Owner, 29 November 2026: Manage, Attributes and Administration are one group of three drop-downs with the same
-   indent, spacing and arrow; no icons in Attributes; the name and version are the last line of the pane. */
+   indent, spacing and arrow; no icons in Attributes. Owner, 2 December 2026: no version line in the pane. */
 #sidebarMenu .nav-group:has(>h6.uf-group){margin-top:0!important;margin-bottom:0!important}
 #sidebarMenu .nav-group:has(>h6.uf-group):not(.nav-group:has(>h6.uf-group)~.nav-group){margin-top:.75rem!important}
 #sidebarMenu ul.uf-group-items{margin-bottom:0!important}
@@ -70,14 +91,13 @@ pngx-app-frame main.col-sidebar-expanded{flex:0 0 calc(100% - 204px)!important;m
 #sidebarMenu .attributes-submenu{margin-left:.6rem!important}
 #sidebarMenu li.uf-version{display:none!important}
 #sidebarMenu .sidebar-sticky{display:flex!important;flex-direction:column;min-height:100%}
-#uf-dms-version{margin-top:auto;padding:1rem 1rem .75rem;font-size:.75rem;color:var(--bs-secondary-color,#6c757d);user-select:text}
 `;document.head.append(css);
 const KEY='cloud-dms-menu-open';let open={};try{open=JSON.parse(localStorage.getItem(KEY)||'{}')||{};}catch(_){}
 const arrange=()=>{const side=document.getElementById('sidebarMenu');if(!side)return;
 /* a pane folded earlier is opened once; its fold button is hidden */
 const fold=side.querySelector('.sidebar-slim-toggler');if(fold&&side.classList.contains('slim')&&!fold.dataset.ufOpened){fold.dataset.ufOpened='1';fold.click();}
 for(const heading of side.querySelectorAll('h6.sidebar-heading')){const list=heading.nextElementSibling;if(!list||list.tagName!=='UL')continue;const name=heading.textContent.trim().toLowerCase();
-if(!heading.classList.contains('uf-group')){heading.classList.add('uf-group');heading.setAttribute('role','button');heading.tabIndex=0;const toggle=()=>{open[name]=!open[name];try{localStorage.setItem(KEY,JSON.stringify(open));}catch(_){}arrange();};heading.addEventListener('click',toggle);heading.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle();}});}
+if(!heading.classList.contains('uf-group')){heading.classList.add('uf-group');heading.setAttribute('role','button');heading.tabIndex=0;const toggle=()=>{const opening=!open[name];if(opening){/* accordion (owner, 2 December 2026): one group open at a time */for(const k in open)open[k]=false;const r=side.querySelector('.attributes-row'),sub=r&&r.parentElement&&r.parentElement.querySelector('.attributes-submenu');if(sub&&sub.classList.contains('show'))r.querySelector('.attributes-expand-btn')?.click();}open[name]=opening;try{localStorage.setItem(KEY,JSON.stringify(open));}catch(_){}arrange();};heading.addEventListener('click',toggle);heading.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle();}});}
 list.classList.add('uf-group-items');
 /* "Attributes" keeps its own row and its own drop-down whatever "Manage" does */
 for(const li of list.children){li.classList.toggle('uf-keep',!!li.querySelector('.attributes-row'));li.classList.toggle('uf-version',/paperless-ngx v/i.test(li.textContent)&&!li.querySelector('.attributes-row'));}
@@ -86,9 +106,7 @@ const current=!!list.querySelector('li:not(.uf-keep) a.active');const shown=open
 list.classList.toggle('uf-closed',!shown);heading.setAttribute('aria-expanded',String(shown));}
 /* Attributes: the whole row opens and closes its list, like the two headings; the arrow shows which. */
 const row=side.querySelector('.attributes-row');if(row){const head=side.querySelector('h6.uf-group');if(head)side.style.setProperty('--uf-dms-head',getComputedStyle(head).color);const sub=row.parentElement?.querySelector('.attributes-submenu'),isOpen=!!sub&&sub.classList.contains('show');row.classList.toggle('uf-open',isOpen);row.setAttribute('aria-expanded',String(isOpen));
-if(!row.dataset.ufToggle){row.dataset.ufToggle='1';row.setAttribute('role','button');row.tabIndex=0;const flip=e=>{if(e.target.closest&&e.target.closest('.attributes-expand-btn'))return;e.preventDefault();e.stopPropagation();row.querySelector('.attributes-expand-btn')?.click();setTimeout(arrange,250);};row.addEventListener('click',flip,true);row.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' ')flip(e);});}}
-/* The last line: the name and version as plain text at the foot of the pane (no links, no update check). */
-const sticky=side.querySelector('.sidebar-sticky'),label=[...side.querySelectorAll('li.uf-version a,li.uf-version div')].map(e=>e.textContent.trim()).find(t=>/^paperless-ngx v[\w.\-]+$/i.test(t));
-if(sticky&&label){let foot=document.getElementById('uf-dms-version');if(!foot||foot.parentElement!==sticky){foot?.remove();foot=document.createElement('div');foot.id='uf-dms-version';sticky.append(foot);}else if(foot!==sticky.lastElementChild)sticky.append(foot);if(foot.textContent!==label)foot.textContent=label;}};
+if(!row.dataset.ufToggle){row.dataset.ufToggle='1';row.setAttribute('role','button');row.tabIndex=0;const flip=e=>{if(e.target.closest&&e.target.closest('.attributes-expand-btn'))return;e.preventDefault();e.stopPropagation();const sub=row.parentElement&&row.parentElement.querySelector('.attributes-submenu'),willOpen=!(sub&&sub.classList.contains('show'));if(willOpen){/* accordion: opening Attributes closes Manage/Administration */for(const k in open)open[k]=false;try{localStorage.setItem(KEY,JSON.stringify(open));}catch(_){}}row.querySelector('.attributes-expand-btn')?.click();setTimeout(arrange,250);};row.addEventListener('click',flip,true);row.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' ')flip(e);});}}
+};
 let queued=false;new MutationObserver(()=>{if(!queued){queued=true;requestAnimationFrame(()=>{queued=false;arrange();});}}).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['class']});arrange();
 })();

@@ -45,17 +45,37 @@ const links = ref([
 """
 
 
-def tree(session=SESSION, router=ROUTER, sidebar=SIDEBAR):
+UPGRADE = """function opensByItself() {
+\treturn (
+\t\tBoolean(session.user.upgrade_unseen) &&
+\t\t!new URLSearchParams(window.location.search).has(FROM_WIZARD)
+\t)
+}
+"""
+
+
+def tree(session=SESSION, router=ROUTER, sidebar=SIDEBAR, upgrade=UPGRADE):
     root = Path(tempfile.mkdtemp())
     front = root / 'frontend/src2'
     (front / 'components').mkdir(parents=True)
     (front / 'session.ts').write_text(session)
     (front / 'router.ts').write_text(router)
     (front / 'components/AppSidebar.vue').write_text(sidebar)
+    (front / 'upgrade').mkdir()
+    (front / 'upgrade/upgrade.ts').write_text(upgrade)
     return root, front
 
 
 class InsightsPatchTests(unittest.TestCase):
+    def test_upgrade_tour_waits_to_be_asked_for(self):
+        root, front = tree()
+        patch.patch(root); patch.patch(root)
+        text = (front / 'upgrade/upgrade.ts').read_text()
+        self.assertIn('return false', text); self.assertNotIn('upgrade_unseen', text)
+        root, _ = tree(upgrade='function opensByItself() {\n\treturn true\n}\n')
+        with self.assertRaises(ValueError):
+            patch.patch(root)
+
     def test_patch_applies_and_is_idempotent(self):
         root, front = tree()
         patch.patch(root)

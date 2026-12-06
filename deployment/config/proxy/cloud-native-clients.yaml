@@ -10,6 +10,182 @@ http:
       middlewares:
       - cloud-native-clean-headers
       tls: {}
+    cloud-native-app-links:
+      rule: Host(`erp.example.com`) && Path(`/.well-known/assetlinks.json`) && Method(`GET`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-clean-headers
+      - cloud-native-app-links
+      tls: {}
+    cloud-native-app-download:
+      rule: Host(`erp.example.com`) && Path(`/app-download`) && Method(`GET`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-clean-headers
+      - cloud-native-app-download
+      tls: {}
+    cloud-native-app-file:
+      rule: Host(`erp.example.com`) && Path(`/app-download/app.apk`) && Method(`GET`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-clean-headers
+      - cloud-native-app-file
+      tls: {}
+    # P82: the phone sign-up's two open calls, before the person has a key. POST only, these exact paths only; the
+    # calls limit themselves (per address, per install, per person) and answer alike whether or not a person exists.
+    cloud-native-signup-request:
+      rule: Host(`erp.example.com`) && Path(`/api/method/erpnext_drive_integrations.phone_app.mobile_signup.request`)
+        && Method(`POST`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-clean-headers
+      tls: {}
+    cloud-native-signup-status:
+      rule: Host(`erp.example.com`) && Path(`/api/method/erpnext_drive_integrations.phone_app.mobile_signup.status`)
+        && Method(`POST`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-clean-headers
+      tls: {}
+    # P172: the re-key's three open calls, for a person whose key is gone (a fingerprint added, a new phone, a lost
+    # key). POST only, these exact paths only; limited and answered alike as the two above.
+    cloud-native-signup-rekey-request:
+      rule: Host(`erp.example.com`) && Path(`/api/method/erpnext_drive_integrations.phone_app.mobile_signup.rekey_request`)
+        && Method(`POST`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-clean-headers
+      tls: {}
+    cloud-native-signup-rekey-cue:
+      rule: Host(`erp.example.com`) && Path(`/api/method/erpnext_drive_integrations.phone_app.mobile_signup.rekey_cue`)
+        && Method(`POST`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-clean-headers
+      tls: {}
+    cloud-native-signup-rekey-face:
+      rule: Host(`erp.example.com`) && Path(`/api/method/erpnext_drive_integrations.phone_app.mobile_signup.rekey_face`)
+        && Method(`POST`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-clean-headers
+      tls: {}
+    # P82 (#225 L9): the invitation's App Link page, for a browser only (the app opens the link itself; the token is
+    # in the fragment, never sent). GET, this exact path, static.
+    cloud-native-signup-invite:
+      rule: Host(`erp.example.com`) && Path(`/erp-mobile-invite`) && Method(`GET`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-clean-headers
+      tls: {}
+    # P184: a vendor's number check from a web page, before the vendor has any account. The page (GET, this exact
+    # path) and its two calls (POST, these exact paths); the calls limit themselves per address and per number.
+    cloud-native-vendor-check-page:
+      rule: Host(`erp.example.com`) && Path(`/verify-my-number`) && Method(`GET`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-clean-headers
+      tls: {}
+    cloud-native-vendor-check-start:
+      rule: Host(`erp.example.com`) && Path(`/api/method/erpnext_drive_integrations.phone_app.vendor_check.start`) && Method(`POST`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-clean-headers
+      tls: {}
+    cloud-native-vendor-check-status:
+      rule: Host(`erp.example.com`) && Path(`/api/method/erpnext_drive_integrations.phone_app.vendor_check.status`) && Method(`POST`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-clean-headers
+      tls: {}
+    # P182: our own link page, opened by a recipient without a sign-in. The page is static (the link's secret is
+    # in the fragment, never sent in a request line); its three calls are POST, these exact paths, and check the
+    # secret themselves (file_links/public.py). Nothing else of the site passes.
+    cloud-native-file-link-page:
+      rule: Host(`erp.example.com`) && Path(`/file-link`) && Method(`GET`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-clean-headers
+      tls: {}
+    cloud-native-file-link-look:
+      rule: Host(`erp.example.com`) && Path(`/api/method/erpnext_drive_integrations.file_links.public.look`)
+        && Method(`POST`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-clean-headers
+      tls: {}
+    cloud-native-file-link-code:
+      rule: Host(`erp.example.com`) && Path(`/api/method/erpnext_drive_integrations.file_links.public.send_code`)
+        && Method(`POST`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-clean-headers
+      tls: {}
+    cloud-native-file-link-download:
+      rule: Host(`erp.example.com`) && Path(`/api/method/erpnext_drive_integrations.file_links.public.download`)
+        && Method(`POST`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-clean-headers
+      tls: {}
+    cloud-native-telegram-webhook:
+      rule: Host(`erp.example.com`) && Path(`/api/method/erpnext_drive_integrations.outside_chat.api.telegram`)
+        && Method(`POST`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-clean-headers
+      tls: {}
     cloud-native-bearer:
       rule: Host(`erp.example.com`) && (PathPrefix(`/api/`) || PathPrefix(`/private/files/`)
         || PathPrefix(`/socket.io`)) && HeaderRegexp(`Authorization`, `(?i)^Bearer
@@ -32,6 +208,16 @@ http:
           X-authentik-uid: ''
           X-authentik-jwt: ''
           X-authentik-meta-jwks: ''
+    cloud-native-app-links:
+      replacePath:
+        path: /api/method/erpnext_drive_integrations.portal.native_app.assetlinks
+    # P143: the app's download page and file open before the person has a key (owner, 1 December 2026).
+    cloud-native-app-download:
+      replacePath:
+        path: /api/method/erpnext_drive_integrations.custom_hr.app_release.page
+    cloud-native-app-file:
+      replacePath:
+        path: /api/method/erpnext_drive_integrations.custom_hr.app_release.file
     cloud-native-auth:
       forwardAuth:
         address: http://erp-frontend:8080/api/method/erpnext_drive_integrations.portal.mobile.check_access

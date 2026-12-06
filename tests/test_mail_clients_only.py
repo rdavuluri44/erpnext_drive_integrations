@@ -21,8 +21,9 @@ USER_PERMISSIONS = {name: True for name in [
 
 
 class FakeStalwart:
-    def __init__(self, listeners, accounts, roles=None, app_passwords=None):
-        self.listeners, self.accounts = listeners, accounts
+    def __init__(self, listeners, accounts, roles=None, app_passwords=None, exchange=False):
+        # exchange: the Exchange switch of Stalwart 1.2 (True or False), or None for 1.1, which has no such object.
+        self.listeners, self.accounts, self.exchange = listeners, accounts, exchange
         self.roles = roles if roles is not None else [
             {'id': 'b', 'description': 'User', 'roleIds': {}, 'enabledPermissions': dict(USER_PERMISSIONS),
              'disabledPermissions': {'jmapEmailDestroy': True}},
@@ -35,6 +36,10 @@ class FakeStalwart:
         self.calls.append((method, arguments))
         if method == 'x:NetworkListener/get':
             return {'list': self.listeners}
+        if method == 'x:Exchange/get':
+            if self.exchange is None:
+                raise bootstrap.NativeError(method, {'type': 'unknownMethod'})
+            return {'list': [{'id': 'singleton', 'enable': self.exchange}]}
         if method == 'x:Role/get':
             return {'list': self.roles}
         if method == 'x:Account/get':
@@ -115,7 +120,7 @@ class PeoplesCredentials(unittest.TestCase):
         result = bootstrap.restrict_people(server, 'production')
         self.assertEqual(server.made('x:AppPassword/set'), [{'accountId': 'u1', 'destroy': ['ap1']}])
         self.assertEqual(server.made('x:Account/set'), [{'update': {'u1': {'credentials': {}}}}])
-        self.assertEqual(result, {'listeners_closed': 0, 'people': 1, 'credentials_removed': 2, 'restart_needed': True})
+        self.assertEqual(result, {'listeners_closed': 0, 'exchange_turned_off': False, 'people': 1, 'credentials_removed': 2, 'restart_needed': True})
 
     def test_a_second_run_changes_nothing_and_needs_no_restart(self):
         user = {'id': 'b', 'description': 'User', 'roleIds': {}, 'enabledPermissions': dict(USER_PERMISSIONS), 'disabledPermissions': {}}
@@ -124,6 +129,21 @@ class PeoplesCredentials(unittest.TestCase):
         result = bootstrap.restrict_people(server, 'production')
         self.assertFalse(result['restart_needed'])
         self.assertFalse(server.made('x:Role/set') or server.made('x:NetworkListener/set'))
+
+    def test_exchange_is_turned_off_and_needs_a_restart(self):
+        # P163: Stalwart 1.2's Exchange protocols are other mail apps (P18) and retention (P69) is not proved on them.
+        server = FakeStalwart([], [], exchange=True)
+        result = bootstrap.restrict_people(server, 'production')
+        self.assertEqual(server.made('x:Exchange/set'), [{'update': {'singleton': {'enable': False}}}])
+        self.assertTrue(result['exchange_turned_off'])
+        self.assertTrue(result['restart_needed'])
+
+    def test_exchange_already_off_or_absent_is_left_alone(self):
+        for state in (False, None):
+            server = FakeStalwart([], [], exchange=state)
+            result = bootstrap.restrict_people(server, 'production')
+            self.assertEqual(server.made('x:Exchange/set'), [])
+            self.assertFalse(result['exchange_turned_off'])
 
     def test_production_restarts_the_server_after_a_change(self):
         # seen on the test server: listeners and roles take effect only after a restart

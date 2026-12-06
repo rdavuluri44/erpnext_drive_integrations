@@ -223,6 +223,23 @@ def inventory(source, profile):
             if models.get('watch'):  # Hugging Face sources have no feed the watch reads (watch: null)
                 add(models['watch'], github=repo(models['repository']), commit=models['commit'])
 
+    # Build-only tools pinned with hashes in a pip requirements file (P135: the MiniFASNet LiteRT build).
+    for key, spec in sorted(sources.items()):
+        if not spec.get('requirements'):
+            continue
+        path = source / spec['requirements']
+        wanted = re.sub(r'[-_.]+', '-', spec['osv']['name']).lower()
+        version = None
+        if path.is_file():
+            for row in path.read_text(encoding='utf-8').splitlines():
+                pin = re.match(r'^([A-Za-z0-9_.\-]+)==([^\s\\;]+)', row)
+                if pin and re.sub(r'[-_.]+', '-', pin.group(1)).lower() == wanted:
+                    version = pin.group(2)
+        if version:
+            add(key, version=version, used_in=[spec['requirements']])
+        else:
+            notices.append(spec.get('name', key) + ': no pin in ' + spec['requirements'])
+
     files = sorted((source / 'deployment/stacks').glob('*.json')) + [source / 'deployment/build-lock.json']
     files += sorted(p for d in ('deployment', 'integrations') for p in (source / d).rglob('Dockerfile*'))
     # Module compose files (monitoring, identity support): pinned images run there too (P91).

@@ -1,0 +1,51 @@
+# Block a person now, from the admin's phone
+
+**Status:** applies when the phone app's screen is released (server calls built, owner's go 6 December 2026) · **Owner of this SOP:** admin · **Last reviewed:** 6 December 2026
+
+The rules are in the guide [device and presence](../guides/device-and-presence.md), section "Block a person now".
+
+## Purpose
+
+A person's phone is lost or stolen, an account is taken over, or someone must lose access at once. One action on
+the admin's phone removes the person's face phones, suspends their phone key at the sign-in service and ends all
+their sign-in sessions. It is a manual decision: nothing blocks a person by itself.
+
+## Who
+
+- **Admin**, on their own key phone, after the day's check-in. Never for oneself.
+- **Another admin** may be blocked only while a second admin with an enrolled phone key is left; otherwise the
+  server refuses (`last_admin`) so the site is never locked out. Use
+  [the first administrator and emergency sign-in](first-administrator-and-emergency-sign-in.md) if that was the
+  intent.
+
+## When
+
+When a phone is lost or stolen, a person is suspected of misuse, or a leaver must lose access before HR finishes
+([leaver off-boarding](leaver-offboarding.md)).
+
+## Steps
+
+1. Open the person in the admin screens (the lists of face phones, blocked tablets and sign-ups help find them).
+2. Press "Block now", write the reason (5 to 1,000 characters; who, when and why is kept) and confirm.
+3. Read the answer: each of the three steps (face phones, phone key, sessions) shows **done**, **nothing to do** or
+   **failed** with a code. For every **failed** step, finish it by hand: remove the face phone in the Desk (Field Face
+   Phone), suspend the key or end the sessions at the sign-in service. The admin also gets a critical alert when a
+   step failed.
+4. Tell the person's project manager and HR.
+
+## What is recorded
+
+The Activity Log entry `block-person` (who blocked whom, each step's outcome, the reason) and an alert in the admin
+inbox without names.
+
+## Lifting the block
+
+- Face phone: the admin's or HR's "Lift" (`face_phone_lift`), then the person registers the phone again.
+- Phone key: lift the suspension at the sign-in service (or "Lift" on the incident when one exists).
+- Tablet: "Allow tablet" (`tablet_allow`).
+
+## When it goes wrong
+
+- **A step failed because the sign-in service could not be reached:** retry later; sessions in this system already
+  ended, those in other applications may live until they expire.
+- **Blocked the wrong person:** lift as above and tell the person; the record stays.

@@ -1,0 +1,17 @@
+"""Our own link page (P182) and the Drive file functions it needs (P181): hook fragment. Feature switch `file_links`
+in cloud_features, off unless it is set to true."""
+# A link past its time is marked Ended every hour (the page refuses it from the minute it ends, with or without
+# this job).
+scheduler_events = {"hourly": ["erpnext_drive_integrations.file_links.service.sweep"]}
+# The address a recipient opens (www/file_link); the link's secret is in its fragment.
+website_route_rules = [{'from_route': '/file-link', 'to_route': 'file_link'}]
+# Mail and ERP attachments (P17, P20). Both calls hand over to Frappe's own unless their rule applies: a mail from
+# the Desk only while `cloud_features.erp_mail_links` is true too (FRAPPE-39); an upload only for a record type on
+# the admin's list, which starts empty (FRAPPE-38).
+override_whitelisted_methods = {
+    "frappe.core.doctype.communication.email.make": "erpnext_drive_integrations.file_links.erp_mail.make",
+    "upload_file": "erpnext_drive_integrations.file_links.erp_files.upload_file",
+    "frappe.handler.upload_file": "erpnext_drive_integrations.file_links.erp_files.upload_file",
+}
+# The Desk's file row of a Drive-kept attachment is deleted: its pointer is marked removed (the file stays in Drive).
+doc_events = {"File": {"on_trash": "erpnext_drive_integrations.file_links.erp_files.file_removed"}}

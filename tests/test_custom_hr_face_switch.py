@@ -1,10 +1,10 @@
-"""custom-hr face attendance switch (P95; owner, 27 November 2026).
+"""custom-hr: there is no face attendance switch (owner, 1 December 2026, after the legal opinion).
 
-Face attendance runs only where the site config says `custom_hr_face` -> `enabled: true`. Everything that takes in or
-uses a face refuses before it reads or stores anything; withdrawing consent and deleting face data never depend on
-the switch. No live site: the switch itself runs against the real module with a minimal stand-in for Frappe, and
-the order of the checks is read from the source. The live part (nothing stored while off) is
-`custom_hr/face_queue_integration_tests.py`, run on the test site.
+Face attendance is always on: the server-wide switch (site config `custom_hr_face` -> `enabled`, P95, owner,
+27 November 2026) is removed, nothing reads it and the refusal `face_off` is no longer sent. A company-wide failure is
+handled by a code fix and a new release. The only face setting an admin switches is each site's "Face check at own
+check-in" (`own_checkin_face`). No live site: the module runs for real with a minimal stand-in for Frappe, and the
+rest is read from the source. The live part is `custom_hr/face_queue_integration_tests.py`, run on the test site.
 """
 import ast
 import sys
@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))  # so it also runs as a script (python tests/test_custom_hr_face_switch.py)
 HR = ROOT / 'erpnext_drive_integrations' / 'custom_hr'
 
 
@@ -38,9 +39,10 @@ def _stand_in_frappe():
 
 
 FRAPPE = _stand_in_frappe()
-from erpnext_drive_integrations.custom_hr import face_service  # noqa: E402
+from erpnext_drive_integrations.custom_hr import face_offline, face_service  # noqa: E402
 
 SOURCES = {name: (HR / f'{name}.py').read_text(encoding='utf-8') for name in ('face_service', 'face_queue', 'api')}
+CODE = sorted(p for p in (ROOT / 'erpnext_drive_integrations').rglob('*.py') if '__pycache__' not in p.parts)
 
 
 def body(module, name):
@@ -52,69 +54,34 @@ def body(module, name):
     return node, statements
 
 
-def calls_require_enabled(statement):
-    if not isinstance(statement, ast.Expr) or not isinstance(statement.value, ast.Call):
-        return False
-    func = statement.value.func
-    return (isinstance(func, ast.Name) and func.id == 'require_enabled') or (
-        isinstance(func, ast.Attribute) and func.attr == 'require_enabled')
+class NoSwitch(unittest.TestCase):
+    def test_the_switch_functions_are_gone(self):
+        for name in ('enabled', 'require_enabled'):
+            self.assertFalse(hasattr(face_service, name), name)
+        self.assertNotIn('def face_rules_on', (HR / 'service.py').read_text(encoding='utf-8'))
+
+    def test_nothing_calls_the_switch_or_sends_face_off(self):
+        for path in CODE:
+            text = path.read_text(encoding='utf-8')
+            name = str(path.relative_to(ROOT))
+            self.assertNotIn('require_enabled()', text, name)
+            self.assertNotIn('face_service.enabled(', text, name)
+            if path.name != 'face_offline.py':  # the code list keeps it, retired, for apps that still handle it
+                self.assertNotIn("'face_off'", text, name)
+        self.assertIn('face_off', face_offline.CODES)
+
+    def test_face_on_is_always_true_in_bootstrap(self):
+        boot = ast.get_source_segment(SOURCES['api'], body('api', 'bootstrap')[0])
+        self.assertIn('face_on=True', boot)
+        self.assertIn('face_on=face_on', boot)
+
+    def test_the_own_check_in_has_no_switch_either(self):
+        # P172 (owner, 2 December 2026): photo self check-in everywhere, checked against the person's own face.
+        self.assertFalse(hasattr(face_service, 'own_face_required'))
 
 
-GATED = [('face_service', 'enrol'), ('face_service', 'identify'), ('face_service', 'sites_for_faces'),
-         ('face_service', 'people'), ('face_queue', 'add'), ('face_queue', 'pending'), ('face_queue', 'mine'),
-         ('face_queue', '_decide'), ('face_service', 'registrations_to_confirm'),
-         ('face_service', 'confirm_registration')]
-ALWAYS = [('face_service', 'withdraw'), ('face_service', 'delete_templates'), ('face_service', 'end_consent'),
-          ('face_service', 'on_employee_update'), ('face_service', 'on_employee_trash'), ('face_queue', 'purge_rejected'),
-          ('face_queue', '_drop_photo')]
-
-
-class Switch(unittest.TestCase):
-    def setUp(self):
-        self.saved_conf, self.saved_throw = dict(FRAPPE.conf), getattr(FRAPPE, 'throw', None)
-
-        def throw(message, exc=Exception):
-            raise exc(message)
-        FRAPPE.throw = throw
-
-    def tearDown(self):
-        FRAPPE.conf.clear()
-        FRAPPE.conf.update(self.saved_conf)
-        if self.saved_throw is None:
-            del FRAPPE.throw
-        else:
-            FRAPPE.throw = self.saved_throw
-
-    def test_off_unless_the_site_config_says_exactly_true(self):
-        for value in (None, {}, {'engine': 'some.Engine'}, {'enabled': 'true'}, {'enabled': 1}, {'enabled': False}):
-            FRAPPE.conf.clear()
-            if value is not None:
-                FRAPPE.conf['custom_hr_face'] = value
-            self.assertFalse(face_service.enabled(), value)
-        FRAPPE.conf['custom_hr_face'] = {'enabled': True}
-        self.assertTrue(face_service.enabled())
-
-    def test_refusal_is_a_permission_error_with_a_plain_message(self):
-        FRAPPE.conf.clear()
-        with self.assertRaises(Refused) as refused:
-            face_service.require_enabled()
-        self.assertEqual(str(refused.exception), 'Face attendance is switched off on this site.')
-        FRAPPE.conf['custom_hr_face'] = {'enabled': True}
-        face_service.require_enabled()
-
-
-class WhereItApplies(unittest.TestCase):
-    def test_every_face_intake_checks_the_switch_before_anything_else(self):
-        for module, name in GATED:
-            _, statements = body(module, name)
-            self.assertTrue(statements and calls_require_enabled(statements[0]), f'{module}.{name}')
-
-    def test_withdrawal_and_deletion_never_depend_on_the_switch(self):
-        for module, name in ALWAYS:
-            node, _ = body(module, name)
-            self.assertNotIn('enabled', ast.get_source_segment(SOURCES[module], node), f'{module}.{name}')
-
-    def test_every_face_endpoint_reaches_a_gated_function_except_withdrawal(self):
+class EveryCallIsMapped(unittest.TestCase):
+    def test_every_face_endpoint_reaches_its_function(self):
         targets = {'face_enrol': 'enrol', 'face_identify': 'identify', 'face_sites': 'sites_for_faces',
                    'face_people': 'people', 'face_capture': 'add',
                    'face_queue_pending': 'pending', 'face_queue_mine': 'mine', 'face_queue_resolve': 'resolve',
@@ -122,7 +89,6 @@ class WhereItApplies(unittest.TestCase):
                    'face_registration_decide': 'confirm_registration'}
         tree = ast.parse(SOURCES['api'])
         endpoints = {n.name for n in tree.body if isinstance(n, ast.FunctionDef) and n.name.startswith('face_')}
-        # The agreement's text is no face and names nobody: it is read whether face attendance is on or not.
         self.assertEqual(endpoints, set(targets) | {'face_withdraw', 'face_agreement'},
                          'a new face endpoint needs a decision here')
         for endpoint, target in targets.items():
@@ -133,15 +99,38 @@ class WhereItApplies(unittest.TestCase):
             self.assertIn('_decide(', ast.get_source_segment(SOURCES['face_queue'], node), name)
 
 
+class PhoneCalls(unittest.TestCase):
+    """P135: the on-phone face calls (face_api.py): every one is mapped to its function."""
+    CALLS = {'face_phone_challenge': ('face_phone', 'challenge'), 'face_phone_register': ('face_phone', 'register'),
+             'face_download': ('face_phone', 'download'), 'face_sync': ('face_sync', 'sync'),
+             'face_reregistration_request': ('face_sync', 'request_reregistration'),
+             'face_standing': ('face_sync', 'worker_standing'),
+             'face_capture_states': ('face_sync', 'capture_states'),
+             'face_phone_status': ('face_phone', 'status'), 'face_phone_revoke': ('face_phone', 'revoke'),
+             'face_addon_manifest': ('face_phone', 'addon_manifest'), 'face_addon_file': ('face_phone', 'addon_file'),
+             'face_phone_lift': ('face_phone', 'lift'), 'face_unblock': ('face_service', 'unblock_face')}
+
+    def test_every_phone_call_has_a_decision(self):
+        text = (HR / 'face_api.py').read_text(encoding='utf-8')
+        tree = ast.parse(text)
+        endpoints = {n.name for n in tree.body if isinstance(n, ast.FunctionDef) and n.name.startswith('face_')}
+        self.assertEqual(endpoints, set(self.CALLS), 'a new face endpoint needs a decision here')
+        for endpoint, (module, name) in self.CALLS.items():
+            node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == endpoint)
+            self.assertIn(f'.{name}(', ast.get_source_segment(text, node), endpoint)
+
+
 class TrialPage(unittest.TestCase):
-    def test_the_trial_page_exists_only_where_face_attendance_is_on(self):
-        # P95 follow-up, 30 November 2026: /face-trial was open to any signed-in person on every site
-        page = (Path(__file__).resolve().parents[1] / 'erpnext_drive_integrations/www/face_trial.py').read_text(encoding='utf-8')
-        self.assertIn("if not face_service.enabled():\n        raise frappe.PageDoesNotExistError", page)
-        # the switch is checked first, so a signed-out visitor does not learn the page exists (review on #187)
-        self.assertLess(page.index('if not face_service.enabled():'), page.index("if frappe.session.user == 'Guest':"))
-        service = (Path(__file__).resolve().parents[1] / 'erpnext_drive_integrations/custom_hr/face_service.py').read_text(encoding='utf-8')
+    def test_the_trial_page_exists_only_on_the_test_deployment(self):
+        # P95 follow-up, 30 November 2026: /face-trial was open to any signed-in person on every site. With the face
+        # switch gone (1 December 2026) the test deployment is what keeps it off production.
+        page = (ROOT / 'erpnext_drive_integrations/www/face_trial.py').read_text(encoding='utf-8')
+        self.assertIn("if os.environ.get('CLOUD_DEPLOYMENT_TIER') != 'test':\n        raise frappe.PageDoesNotExistError", page)
+        # checked first, so a signed-out visitor does not learn the page exists (review on #187)
+        self.assertLess(page.index('CLOUD_DEPLOYMENT_TIER'), page.index("if frappe.session.user == 'Guest':"))
+        service = (HR / 'face_service.py').read_text(encoding='utf-8')
         self.assertIn("frappe.log_error(title='Face identification failed', defer_insert=True)", service)
+
 
 if __name__ == '__main__':
     unittest.main()

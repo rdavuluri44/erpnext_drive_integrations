@@ -74,7 +74,7 @@ def run():
             doctype='Field Site', site_name=token, company=company, project=project.name, day_shift=day.name,
             night_shift=night.name, enabled=1, maximum_accuracy_m=200,
             members=[{'user': u, 'team_role': r, 'enabled': 1} for u, r in
-                     [(a, 'Supervisor'), (b, 'Supervisor'), (boss, 'Approver'), (a, 'Approver'), (c, 'Supervisor'),
+                     [(a, 'Supervisor'), (b, 'Supervisor'), (boss, 'Approver'), (c, 'Supervisor'),
                       (eng, 'Verifier'), (other_eng, 'Verifier')]])).insert(
             ignore_permissions=True)
 
@@ -99,34 +99,26 @@ def run():
         def item(name):
             return frappe.get_doc('Field Face Capture', name)
 
-        # 0. Face attendance switched off (owner, 27 November 2026; production's state until the legal opinion):
-        #    every face intake refuses and nothing is stored; withdrawal still works.
-        frappe.conf['custom_hr_face'] = {'engine': ENGINE}  # an engine alone does not switch it on
-        before = (frappe.db.count('Field Face Capture'), frappe.db.count('File'), frappe.db.count('Field Face Enrolment'),
-                  frappe.db.count('Biometric Consent'))
-        frappe.set_user(b)
-        denied('switched off: a capture is refused', lambda: face_queue.add(payload()))
-        denied('switched off: identification is refused', lambda: face_service.identify(site.name, photo))
-        denied('switched off: the supervisor\'s own list is refused', lambda: face_queue.mine(site.name))
-        frappe.set_user(boss)
-        denied('switched off: the review queue is refused', lambda: face_queue.pending(site.name))
-        frappe.set_user('Administrator')
-        consent = {'accepted': True, 'agreement_version': 'test', 'language': 'English', 'identity_checked': True}
-        denied('switched off: enrolment is refused', lambda: face_service.enrol(plain.name, [photo, photo, photo], consent))
-        check('switched off: no capture, file, enrolment or consent was stored',
-              (frappe.db.count('Field Face Capture'), frappe.db.count('File'), frappe.db.count('Field Face Enrolment'),
-               frappe.db.count('Biometric Consent')) == before)
-        check('switched off: withdrawing consent still works',
-              face_service.withdraw(plain.name, 'test withdrawal')['templates_deleted'] is False)
+        def confirmed(employee):
+            # A first registration waits for the project manager of the worker's site (owner, 1 December 2026), who
+            # confirms it; until then nothing of it is matched.
+            frappe.set_user(boss)
+            face_service.confirm_registration(employee, 'Confirm', 'Synthetic check')
+            frappe.set_user('Administrator')
 
-        # 1. Face recognition off (switched on, no engine): the capture waits for the project manager.
-        frappe.conf['custom_hr_face'] = {'enabled': True}
+        # 0. No face switch (owner, 1 December 2026, after the legal opinion): face attendance is always on, and the
+        #    site config's `enabled` is not read. Removing a face of a worker who has none: nothing to delete.
+        check('there is no face switch', not hasattr(face_service, 'enabled') and not hasattr(face_service, 'require_enabled'))
+        check('removing a face works', face_service.withdraw(plain.name, 'wrong_face')['templates_deleted'] is False)
+
+        # 1. Face recognition off (no engine): the capture waits for the project manager.
+        frappe.conf['custom_hr_face'] = {}
         frappe.set_user(b)
         first = payload()
         queued = face_queue.add(first)
         doc = item(queued['name'])
         files.append(doc.photo)
-        check('without a face engine the capture waits for review', doc.state == 'Needs review' and 'switched off' in doc.note)
+        check('without a face engine the capture waits for review', doc.state == 'Needs review' and 'No face engine' in doc.note)
         check('the queued photograph is private', doc.photo.startswith('/private/files/')
               and frappe.db.get_value('File', {'file_url': doc.photo}, 'is_private') == 1)
         check('a retried upload returns the same capture', face_queue.add(first)['name'] == doc.name)
@@ -137,26 +129,24 @@ def run():
         denied('another user cannot reuse a capture identifier', lambda: face_queue.add(first))
         frappe.set_user(boss)
         check('the project manager sees it', doc.name in [r.name for r in face_queue.pending(site.name)])
-        denied('a worker outside the capturing supervisor\'s team is refused', lambda: face_queue.resolve(doc.name, of_a.name))
+        # Owner, 1 December 2026: the project manager approves only the server's suggestion, or rejects.
+        check('without a suggestion the list says so', not next(r for r in face_queue.pending(site.name)
+                                                                 if r.name == doc.name).can_approve)
+        denied('no suggestion: nobody is chosen by name', lambda: face_queue.resolve(doc.name, plain.name))
         check('the refused choice left the capture waiting', item(doc.name).state == 'Needs review')
-        done = face_queue.resolve(doc.name, plain.name, remarks='Synthetic check')
-        entry = frappe.get_doc('Field Attendance Entry', done['entry'])
-        files.append(entry.photo)
-        check('resolved: the entry is recorded in the supervisor\'s name and submitted',
-              done['state'] == 'Resolved' and entry.captured_by == b and entry.state == 'Submitted'
-              and entry.employee == plain.name and not entry.attendance)
-        check('the entry keeps the photograph and the validated place',
-              entry.photo.startswith('/private/files/') and float(entry.latitude) == 17)
-        check('the queue gave up its own copy of the photograph',
-              not item(doc.name).photo and not frappe.db.exists('File', {'attached_to_doctype': 'Field Face Capture',
-                                                                          'attached_to_name': doc.name}))
+        out = face_queue.reject(doc.name, 'No worker suggested')
+        check('the rejection opens an attendance exception naming the capture', out['exception'] and
+              frappe.db.get_value('Field Attendance Exception', out['exception'], ['face_capture', 'kind', 'rejected_by'])
+              == (doc.name, 'Rejection', boss))
+        check('the supervisor is told to mark the worker again', frappe.db.exists(
+            'Notification Log', {'for_user': b, 'document_name': doc.name,
+                                 'subject': 'A face capture was rejected: mark the worker again'}))
         denied('a decided capture cannot be decided again', lambda: face_queue.reject(doc.name, 'again'))
 
-        # 2. The project manager cannot decide their own capture; a rejection needs a reason.
+        # 2. A rejection needs a reason.
         frappe.set_user(a)
         own = item(face_queue.add(payload())['name'])
         files.append(own.photo)
-        denied('an approver cannot decide their own capture', lambda: face_queue.reject(own.name, 'mine'))
         frappe.set_user(boss)
         denied('a rejection needs a reason', lambda: face_queue.reject(own.name, ' '))
         rejected = face_queue.reject(own.name, 'Photograph of a photograph')
@@ -164,10 +154,11 @@ def run():
         check('the supervisor is told', frappe.db.exists('Notification Log', {'for_user': a, 'document_name': own.name}))
 
         # 3. Face recognition on (stand-in engine): a recognised worker is recorded at once.
-        frappe.conf['custom_hr_face'] = {'enabled': True, 'engine': ENGINE}
+        frappe.conf['custom_hr_face'] = {'engine': ENGINE}
         frappe.set_user('Administrator')
-        consent = {'accepted': True, 'agreement_version': 'test', 'language': 'English', 'identity_checked': True}
+        consent = {'accepted': True, 'agreement_version': '2026-12-4', 'language': 'English', 'identity_checked': True}
         face_service.enrol(second.name, [photo, photo, photo], consent)
+        confirmed(second.name)
         frappe.set_user(b)
         matched = face_queue.add(payload())
         doc = item(matched['name'])
@@ -178,8 +169,12 @@ def run():
 
         # 4. Recognised, but a rule needs a person (machine allocation): it waits, and the project manager completes it.
         frappe.set_user('Administrator')
-        face_service.withdraw(second.name, 'Synthetic check')
+        # "Employment ended" needs an ended employment: a relieving date that has come (rolled back at the end).
+        # Not "Wrong face found", which would block the stand-in engine's one face under every name.
+        frappe.db.set_value('Employee', second.name, 'relieving_date', nowdate())
+        face_service.withdraw(second.name, 'employment_ended')
         face_service.enrol(operator.name, [photo, photo, photo], consent)
+        confirmed(operator.name)
         frappe.set_user(b)
         waiting = item(face_queue.add(payload())['name'])
         files.append(waiting.photo)
@@ -187,6 +182,8 @@ def run():
               waiting.state == 'Needs review' and waiting.decision == 'match' and 'not recorded' in waiting.note
               and not waiting.entry)
         frappe.set_user(boss)
+        denied('another worker than the suggested one is refused',
+               lambda: face_queue.resolve(waiting.name, plain.name, work_mode='Standby'))
         completed = face_queue.resolve(waiting.name, operator.name, work_mode='Standby')
         check('the project manager completes it with the allocation', completed['state'] == 'Resolved'
               and frappe.db.get_value('Field Attendance Entry', completed['entry'], 'work_mode') == 'Standby')
@@ -198,8 +195,9 @@ def run():
         check('an old rejected capture keeps its record and loses its photograph',
               not item(own.name).photo and item(own.name).remarks == 'Photograph of a photograph')
 
-        # 6. Who may enrol or remove a face (owner, 27 November 2026): HR, the manager and the site's project manager
-        #    as before, and now the worker's own supervisor or the engineer assigned to that supervisor; no one else.
+        # 6. Who may enrol a face (owner, 27 November 2026; the MD and the owner, 1 December 2026): HR, the manager, and
+        #    the worker's own supervisor or the engineer assigned to that supervisor; not the project manager. Who
+        #    removes one (owner, 1 December 2026): HR and the admin only.
         frappe.set_user('Administrator')
         frappe.db.set_value('Field Site Member', {'parent': site.name, 'user': b, 'team_role': 'Supervisor'},
                             'verifier', eng)
@@ -208,7 +206,8 @@ def run():
         # same numbers, so while the operator is enrolled, the same "face" cannot be enrolled as another worker.
         denied('a face already enrolled as another employee is refused',
                lambda: face_service.enrol(plain.name, three, consent))
-        face_service.withdraw(operator.name, 'Synthetic check')
+        frappe.db.set_value('Employee', operator.name, 'relieving_date', nowdate())
+        face_service.withdraw(operator.name, 'employment_ended')
         frappe.set_user(c)
         denied("another team's supervisor cannot enrol a worker", lambda: face_service.enrol(plain.name, three, consent))
         frappe.set_user(other_eng)
@@ -220,11 +219,15 @@ def run():
         check('the engineer assigned to that supervisor enrols them', face_service.enrol(plain.name, three, consent)['angles'] >= 1)
         check('the consent names who recorded it', frappe.db.get_value(
             'Biometric Consent', {'employee': plain.name, 'status': 'Active'}, 'recorded_by') == eng)
-        frappe.set_user(c)
-        denied("another team's supervisor cannot remove the face", lambda: face_service.withdraw(plain.name, 'not mine'))
-        frappe.set_user(b)
-        check("the worker's own supervisor records a withdrawal",
-              face_service.withdraw(plain.name, 'Synthetic check')['templates_deleted'] is True)
+        # Removing a face (owner, 1 December 2026): only HR or the admin; never a supervisor, engineer or project
+        # manager, the worker's own included.
+        for person, who in ((c, "another team's supervisor"), (b, "the worker's own supervisor"),
+                            (eng, 'their engineer'), (boss, 'the project manager')):
+            frappe.set_user(person)
+            denied(f'{who} cannot remove the face', lambda: face_service.withdraw(plain.name, 'wrong_face'))
+        frappe.set_user('Administrator')
+        check('the admin removes a wrong face',
+              face_service.withdraw(plain.name, 'wrong_face')['templates_deleted'] is True)
         print('FACE_QUEUE_INTEGRATION_PASS', len(checks), checks)
     finally:
         frappe.db.rollback()

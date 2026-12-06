@@ -1,7 +1,8 @@
 {
   "services": {
     "stalwart": {
-      "image": "stalwartlabs/stalwart@sha256:5ebdf474b237161742fe4309396af4ae8797c938e8e6eb7e2d4837332c4f9851",
+      "image": "stalwartlabs/stalwart@sha256:73444fbe4c57f17dd63eb0b602c3377d46089fc6887730e8eede34d7108d3191",
+      "entrypoint": ["/bin/sh", "-c", "url=\"$${MAIL_SIGNIN_ISSUER_URL%/}/.well-known/openid-configuration\"\nready() { curl -fsS -m 5 -o /dev/null \"$$url\"; }\nwaited=0\nuntil ready; do\n  [ \"$$waited\" -ge \"$$MAIL_SIGNIN_WAIT_SECONDS\" ] && break\n  sleep 5; waited=$$((waited + 5))\ndone\nif ! ready; then\n  echo \"sign-in service not answering after $${waited}s: starting without it, restarting once it answers\"\n  ( until ready; do sleep 15; done; echo \"sign-in service answers: restarting the mail server\"; kill -TERM $$$$ ) &\nfi\nexec /usr/local/bin/stalwart --config /etc/stalwart/config.json"],
       "init": true,
       "restart": "unless-stopped",
       "ports": [
@@ -22,7 +23,9 @@
       },
       "mem_limit": "2g",
       "environment": {
-        "STALWART_RECOVERY_ADMIN": "${CI_MAIL_STALWART_STALWART_RECOVERY_ADMIN:?Set CI_MAIL_STALWART_STALWART_RECOVERY_ADMIN}"
+        "STALWART_RECOVERY_ADMIN": "${CI_MAIL_STALWART_STALWART_RECOVERY_ADMIN:?Set CI_MAIL_STALWART_STALWART_RECOVERY_ADMIN}",
+        "MAIL_SIGNIN_ISSUER_URL": "${CI_MAIL_WEBMAIL_OAUTH_ISSUER_URL:?Set CI_MAIL_WEBMAIL_OAUTH_ISSUER_URL}",
+        "MAIL_SIGNIN_WAIT_SECONDS": "300"
       }
     },
     "webmail": {

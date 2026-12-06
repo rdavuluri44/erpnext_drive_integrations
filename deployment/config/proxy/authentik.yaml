@@ -7,6 +7,22 @@ http:
       middlewares:
       - authentik-https
       service: cloud-authentik
+    # P148 (register AUTHENTIK-15): the sign-in service does not require PKCE, so the proxy refuses a sign-in request
+    # for the mail client without S256 and every authorize request sent as a form. The rule is built by
+    # tools/signin_pkce.py; tests/test_mail_alerts.py checks this copy is the same.
+    authentik-mail-pkce:
+      rule: Host(`sso.example.com`) && PathPrefix(`/application/o/authorize`) && ((!Method(`GET`) && !Method(`HEAD`))
+        || (Query(`client_id`, `office-mail`) && (!Query(`code_challenge_method`, `S256`) || QueryRegexp(`code_challenge_method`,
+        `(?s)^(.{0,3}|[^S].*|S[^2].*|S2[^5].*|S25[^6].*|S256.+)$`) || !QueryRegexp(`code_challenge`, `^[A-Za-z0-9._~-]{43,128}$`)
+        || QueryRegexp(`code_challenge`, `(?s)^(.{0,42}|.{129,}|.*[^A-Za-z0-9._~-].*)$`))))
+      entryPoints:
+      - https
+      priority: 1000
+      service: cloud-authentik
+      middlewares:
+      - authentik-refused
+      tls:
+        certResolver: letsencrypt
     authentik-https:
       rule: Host("sso.example.com")
       entryPoints:
@@ -18,6 +34,10 @@ http:
     authentik-https:
       redirectScheme:
         scheme: https
+    authentik-refused:
+      ipAllowList:
+        sourceRange:
+        - 127.0.0.1/32
   services:
     cloud-authentik:
       loadBalancer:

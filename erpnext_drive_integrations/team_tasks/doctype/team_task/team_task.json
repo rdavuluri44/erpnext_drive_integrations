@@ -269,7 +269,9 @@
    "label": "Trail",
    "fieldtype": "Table",
    "options": "Team Task Step",
-   "read_only": 1
+   "read_only": 1,
+   "permlevel": 1,
+   "description": "Who sees it is the admin setting trace_visible_to (Phone App Settings, P141); the app call answers it by that setting, and REST and the Desk show it to System Managers only (permlevel 1)."
   }
  ],
  "permissions": [
@@ -284,6 +286,11 @@
    "role": "Employee",
    "read": 1,
    "report": 1
+  },
+  {
+   "role": "System Manager",
+   "permlevel": 1,
+   "read": 1
   }
  ]
 }

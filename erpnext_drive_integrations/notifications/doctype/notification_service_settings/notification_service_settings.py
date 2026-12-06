@@ -2,7 +2,7 @@
 import frappe
 from frappe.model.document import Document
 
-from erpnext_drive_integrations.notifications import rules
+from erpnext_drive_integrations.notifications import mail_rules, rules
 from erpnext_drive_integrations.notifications.service import SETTING_FIELDS
 
 
@@ -11,4 +11,8 @@ class NotificationServiceSettings(Document):
         try:
             rules.timing({name: self.get(name) for name in SETTING_FIELDS})
         except rules.RuleError as error:
+            frappe.throw(str(error))
+        try:
+            mail_rules.settings({name: self.get(name) for name in mail_rules.LIMITS})
+        except mail_rules.RuleError as error:
             frappe.throw(str(error))

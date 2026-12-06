@@ -4,7 +4,10 @@ The business system's bot keeps three kinds of room in step with the sites (owne
 
 * a **site room** per enabled site, for everyone assigned to that site;
 * a **team room** per supervisor at a site, for that supervisor, the engineer assigned to them and the site's
-  project managers (approvers);
+  project managers (approvers); since P159 (owner, 1 December 2026) also per engineer who leads a team, and with the
+  team's own workers who have a chat name, so the rooms follow the approved teams by themselves;
+* a **department room** per department at each site (P159): the site's supervisors and engineers of that
+  department and its workers there. Department names come from the business system's records, never this code;
 * (until 29 November 2026 also a read-only **Notices room** per person; the owner moved notices into the Desk's
   Inbox and the phone's Inbox, so no such room is made any more. Rooms made earlier are left as they are; their
   addresses stay in the bot's namespace.)
@@ -70,6 +73,10 @@ def notices_alias(chat_name):
 
 def space_alias(space):
     return 'space-' + slug(space, 30)
+
+
+def site_department_alias(site, department):
+    return 'dept-%s-%s' % (slug(site, 30), slug(department, 30))
 
 
 def department_alias(space, room):
@@ -198,7 +205,9 @@ def wanted_rooms(sites, chat_names):
     """The rooms that should exist, as {alias: {'kind', 'name', 'topic', 'levels', 'members'}}.
 
     `sites` is a list of {'name', 'label', 'enabled', 'labels': {user: full name, for team room titles},
-    'members': [{'user', 'team_role', 'enabled', 'verifier'}]}; `chat_names` maps a user to their chat name.
+    'members': [{'user', 'team_role', 'enabled', 'verifier', 'department'}], and since P159 'workers': [{'user',
+    'supervisor', 'department'}] (the approved teams' workers who have a login)}; `chat_names` maps a user to their
+    chat name.
     People without a valid chat name are left out and reported by `missing_people`. A disabled site keeps its
     rooms but with no members, so its people are removed.
     """
@@ -212,17 +221,42 @@ def wanted_rooms(sites, chat_names):
             'levels': MEMBER_LEVELS, 'members': everyone}
         approvers = {named(m['user']) for m in active if m.get('team_role') == 'Approver'} - {None}
         engineers = {m['user'] for m in active if m.get('team_role') == 'Verifier'}
+        workers = site.get('workers') or [] if site.get('enabled') else []
+        team_of = {}
+        for worker in workers:
+            team_of.setdefault(worker.get('supervisor'), set()).add(named(worker.get('user')))
+        leads = {}
         for row in site.get('members') or []:
-            if row.get('team_role') != 'Supervisor' or not named(row['user']):
+            # A supervisor's row; since P159 also an engineer's who leads a team of their own.
+            leads_team = row.get('team_role') == 'Supervisor' or (
+                row.get('team_role') == 'Verifier' and row.get('user') in team_of)
+            if not leads_team or not named(row['user']):
                 continue
-            running = row.get('enabled') and site.get('enabled')
-            # The engineer named on the supervisor's row counts only while they are an active engineer of the site.
+            running = bool(row.get('enabled') and site.get('enabled'))
             engineer = named(row.get('verifier')) if row.get('verifier') in engineers else None
-            team = {named(row['user']), engineer} | approvers if running else set()
-            label = (site.get('labels') or {}).get(row['user']) or chat_names[row['user']]
-            rooms[team_alias(site['name'], named(row['user']))] = {
+            lead = leads.setdefault(row['user'], {'running': False, 'engineers': set()})
+            lead['running'] = lead['running'] or running
+            if running and engineer:
+                lead['engineers'].add(engineer)
+        for user, lead in sorted(leads.items()):
+            # The engineer named on the supervisor's row counts only while they are an active engineer of the site.
+            team = ({named(user)} | lead['engineers'] | approvers | team_of.get(user, set())) if lead['running'] else set()
+            label = (site.get('labels') or {}).get(user) or chat_names[user]
+            rooms[team_alias(site['name'], named(user))] = {
                 'kind': 'team', 'name': '%s: team of %s' % (site.get('label') or site['name'], label),
                 'topic': COMPANY_TOPIC, 'levels': MEMBER_LEVELS, 'members': sorted(team - {None})}
+        # One room per department at the site (P159): its supervisors and engineers, and its workers there.
+        departments = {}
+        for row in active:
+            if row.get('team_role') in ('Supervisor', 'Verifier') and row.get('department'):
+                departments.setdefault(row['department'], set()).add(named(row['user']))
+        for worker in workers:
+            if worker.get('department'):
+                departments.setdefault(worker['department'], set()).add(named(worker.get('user')))
+        for department, people in sorted(departments.items()):
+            rooms[site_department_alias(site['name'], department)] = {
+                'kind': 'department', 'name': '%s: %s' % (site.get('label') or site['name'], department),
+                'topic': COMPANY_TOPIC, 'levels': MEMBER_LEVELS, 'members': sorted(people - {None})}
     return rooms
 
 

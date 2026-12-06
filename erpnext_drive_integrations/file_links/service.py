@@ -1,0 +1,506 @@
+"""Our own link page on the site (P182; owner, 4 December 2026). The rules are in `rules.py`; the signed-in calls
+are in `api.py`, the link page's open calls in `public.py`, and the Drive side in `drive_files.py` (P181).
+
+The flow:
+1. A signed-in person who holds one of the maker roles (`make`) names a file in a project's Drive space that they
+   may read (the photo store's rule: the folders of their own sites in that project). The server reads the file
+   through once for its SHA-256 and size, and writes the link: the file's place and Drive id, who made it, for whom,
+   when it ends, how many downloads it allows, whether it asks for a one-time code, and the proof. The answer never
+   holds the address (`with_address` adds it for the maker while the link is open), so no kept answer holds it.
+2. The recipient opens `/file-link#<secret>`. The page reads the secret from the fragment and asks `look`: the
+   file's name and size, the end date, whether a code is needed, and the notice that openings are recorded.
+3. For a link that asks for a code, `send_code` mails a 6-digit code to the recipient's address on the link.
+4. `download` checks the link, the code, and then the file itself: it is read from Drive with the store's account
+   into a temporary spool (memory first, then a temporary file that is deleted when the answer is sent), its
+   SHA-256 and size are compared with the proof, and only then is it handed over. A file changed since the link
+   was made is refused, unless the link says "always the latest".
+5. Every look, code and download writes one row of the download record (File Link Event), which nothing changes.
+
+The open calls never raise for a refusal: they answer `{ok: false, code, message}`, so the record's row and the
+count of wrong codes are kept with the answer.
+
+**Site config:** `cloud_features.file_links` (true switches the feature on; off otherwise) and the photo store's
+`drive_store` (the Drive account the files are read with). No key of its own: the keyed hashes use the site's
+encryption key.
+
+**Refusal codes** of the signed-in calls: `not_available`, `not_signed_in`, `not_allowed`, `rate_limited`,
+`no_access`, `path_invalid`, `file_not_found`, `file_too_large`, `drive_unavailable`, `for_whom_needed`,
+`email_invalid`, `email_needed`, `contact_not_found`, `days_out_of_range`, `downloads_out_of_range`, `not_found`,
+`not_open`, and the request log's. Of the open calls: `not_available`, `rate_limited`, `link_not_found`,
+`link_ended`, `link_revoked`, `link_locked`, `download_limit`, `code_needed`, `code_expired`, `wrong_code`,
+`code_not_needed`, `mail_failed`, `file_changed`, `file_gone`, `file_too_large`, `drive_unavailable`.
+
+A file sent in chat, and a project's Drive space in the app, are in `inside.py` (signed-in people only).
+"""
+import secrets
+import tempfile
+from datetime import timedelta
+
+import frappe
+from frappe.utils import get_datetime, get_url, now_datetime
+
+from erpnext_drive_integrations.drive_store import drive
+from erpnext_drive_integrations.file_links import drive_files, rules
+from erpnext_drive_integrations.phone_app import crash, signup
+
+DOCTYPE, EVENT = rules.DOCTYPE, rules.EVENT
+HOUR, DAY = 3600, 86400
+MB = 1024 * 1024
+SPOOL_MEMORY = 8 * MB     # a file up to this size never touches the disk on its way through
+THROUGH = ('Desk', 'Phone app', 'Mail', 'ERP mail', 'Chat', 'Telegram', 'Other')
+LINK_FIELDS = ['name', 'state', 'made_by', 'for_whom', 'contact', 'recipient_email', 'recipients', 'reference_doctype',
+               'reference_name', 'sent_through', 'project',
+               'path', 'file_name', 'size', 'sha256', 'made_at', 'expires_at', 'days', 'downloads_allowed',
+               'downloads_used', 'needs_code', 'always_latest', 'last_download_at', 'revoked_by', 'revoked_at',
+               'inside_only', 'chat_room', 'chat_room_name']
+
+
+def feature_on():
+    """The feature switch `file_links` in cloud_features: off unless it is set to true."""
+    return (frappe.conf.get('cloud_features') or {}).get('file_links') is True
+
+
+def require_feature():
+    if not feature_on():
+        refuse(rules.MESSAGES['not_available'], 'not_available', frappe.PermissionError)
+
+
+def refuse(message, code, exc=None):
+    crash.refuse(message, code, exc)
+
+
+def refuse_error(error, exc=None):
+    refuse(str(error), error.code, exc)
+
+
+def settings():
+    values = {}
+    if frappe.db.exists('DocType', rules.SETTINGS_DOCTYPE):
+        for spec in rules.SETTINGS + rules.TEXT_SETTINGS:
+            values[spec['key']] = frappe.db.get_single_value(rules.SETTINGS_DOCTYPE, spec['key'])
+    return rules.settings_from(values)
+
+
+def secret():
+    return signup.secret()
+
+
+def _insert(doc):
+    doc.flags.file_links_service = True
+    return doc.insert(ignore_permissions=True)
+
+
+def _save(doc):
+    doc.flags.file_links_service = True
+    doc.save(ignore_permissions=True)
+
+
+def _lock(name):
+    return frappe.get_doc(DOCTYPE, name, for_update=True)
+
+
+def _is_admin(user):
+    return signup.holds_role(user, signup.ADMIN_ROLE)
+
+
+def _when(value):
+    return get_datetime(value) if value else None
+
+
+# ---------- the signed-in calls ----------
+
+def require_maker(user, values):
+    """Who may make links is a setting: the person holds one of its roles."""
+    if not rules.may_make(frappe.get_roles(user), rules.lines(values['maker_roles'])):
+        refuse('Your role does not make links. Ask the admin.', 'not_allowed', frappe.PermissionError)
+
+
+def readable_file(user, project, path):
+    """The file a person names, when they may read it: a path inside one of their own site folders of the
+    project's Drive space (the photo store's rule). Answers what Drive says about it (`drive_files.resolve`)."""
+    from erpnext_drive_integrations.drive_store import api as store
+    try:
+        path = drive.clean_path(path)
+    except ValueError:
+        path = ''
+    if not project or not path:
+        refuse('This file path is not valid.', 'path_invalid')
+    try:
+        store.require_folder(path, store.project_folders(project, user))
+    except frappe.PermissionError:
+        refuse('You do not have access to this file.', 'no_access', frappe.PermissionError)
+    space_id = frappe.db.get_value('Drive Project Space', {'project': project}, 'space_id')
+    if not space_id:
+        refuse('This file was not found in Drive.', 'file_not_found', frappe.DoesNotExistError)
+    try:
+        return drive_files.resolve(space_id, path)
+    except drive_files.FileGone:
+        refuse('This file was not found in Drive.', 'file_not_found', frappe.DoesNotExistError)
+    except (drive.DriveError, ValueError):
+        frappe.log_error(title='File links: Drive could not be asked about a file')
+        refuse(rules.MESSAGES['drive_unavailable'], 'drive_unavailable')
+
+
+def proof(found, values, into=None):
+    """The file's SHA-256 and size, read through once (the proof a link keeps), or a refusal: larger than
+    `max_file_mb`, gone, or Drive cannot be asked. `into` receives the bytes that were fingerprinted."""
+    limit = values['max_file_mb'] * MB
+    if found['size'] > limit:
+        refuse(f"This file is larger than {values['max_file_mb']} MB, the most a link hands over.", 'file_too_large')
+    try:
+        return drive_files.fingerprint(found['space_id'], found['path'], limit, into=into)
+    except drive_files.TooLarge:
+        refuse(f"This file is larger than {values['max_file_mb']} MB, the most a link hands over.", 'file_too_large')
+    except drive_files.FileGone:
+        refuse('This file was not found in Drive.', 'file_not_found', frappe.DoesNotExistError)
+    except drive.DriveError:
+        frappe.log_error(title='File links: Drive could not hand a file over for its fingerprint')
+        refuse(rules.MESSAGES['drive_unavailable'], 'drive_unavailable')
+
+
+def make(project=None, path=None, for_whom=None, recipient_email=None, contact=None, days=None, downloads=None,
+         needs_code=None, always_latest=None, through=None, request_id=None, file=None, any_role=False,
+         recipients=None, reference=None):
+    """A new link for one recipient to one file. The answer names the link and what it promises; the address is
+    added by `with_address`.
+
+    For mail and ERP attachments (P17, P20; `mail_links.py`, never a caller from outside): `file` is a file the
+    caller has already checked the person may read (as `drive_files.resolve` answers it, with its `sha256` when
+    the caller holds the proof), `any_role` leaves the maker roles out (a document mailed from the ERP: the ERP's
+    own permission to mail that record decides), `recipients` are the mail's recipients this link is for and
+    `reference` the ERP record it was sent with."""
+    require_feature()
+    user = crash.require_user()
+    values = settings()
+    if any_role:
+        signup.limited('file-link-erp-mail', user, DAY, values['erp_mail_links_per_person_day'])
+    else:
+        require_maker(user, values)
+        signup.limited('file-link-make', user, DAY, values['links_per_person_day'])
+    try:
+        whom = rules.for_whom(for_whom)
+        mail = rules.email(recipient_email)
+        life = rules.link_days(days, values)
+        allowed = rules.downloads(downloads, values)
+    except rules.LinkError as error:
+        refuse_error(error)
+    if contact:
+        row = frappe.db.get_value('Contact', contact, ['name', 'email_id'], as_dict=True)
+        if not row:
+            refuse('This contact was not found.', 'contact_not_found', frappe.DoesNotExistError)
+        contact = row.get('name')
+        if not mail and row.get('email_id'):
+            mail = str(row.get('email_id')).strip().lower()
+    found = file or readable_file(user, project, path)
+    try:
+        code = rules.needs_code(rules.flag(needs_code), rules.sensitive(found['path'],
+                                                                        rules.lines(values['sensitive_words'])), mail)
+    except rules.LinkError as error:
+        refuse_error(error)
+    if found['size'] > values['max_file_mb'] * MB:
+        refuse(f"This file is larger than {values['max_file_mb']} MB, the most a link hands over.", 'file_too_large')
+    sha256, size = (found['sha256'], found['size']) if found.get('sha256') else proof(found, values)
+    now = now_datetime()
+    seed = secrets.token_urlsafe(32)
+    doc = _insert(frappe.get_doc({
+        'doctype': DOCTYPE, 'state': rules.OPEN, 'made_by': user, 'made_at': now, 'for_whom': whom,
+        'contact': contact or None, 'recipient_email': mail, 'sent_through': through if through in THROUGH else 'Desk',
+        'recipients': '\n'.join(recipients or ()) or None,
+        'reference_doctype': reference[0] if reference else None,
+        'reference_name': reference[1] if reference else None, 'project': project or None, 'space_id': found['space_id'], 'path': found['path'], 'file_id': found['file_id'],
+        'file_name': rules.file_name(found.get('name') or found['path']), 'size': size, 'sha256': sha256, 'drive_etag': found['etag'],
+        'drive_checksum': found['checksum'], 'days': life, 'expires_at': now + timedelta(days=life),
+        'downloads_allowed': allowed, 'downloads_used': 0, 'needs_code': 1 if code else 0,
+        'always_latest': 1 if rules.flag(always_latest) else 0, 'code_tries_used': 0, 'request_id': request_id,
+        'inside_only': 0,
+        'token_seed': seed, 'token_digest': rules.token_digest(secret(), rules.token(secret(), seed))}))
+    return _shown(dict({key: doc.get(key) for key in LINK_FIELDS}, name=doc.name), now)
+
+
+def _shown(row, now):
+    """A link as its maker (or the admin) is shown it: no seed, no hash, nothing of Drive but the file's place."""
+    ends = _when(row.get('expires_at'))
+    return {'link': row.get('name'), 'state': rules.shown_state(row.get('state'), ends, now),
+            'for_whom': row.get('for_whom'), 'contact': row.get('contact'),
+            'recipient_email': row.get('recipient_email'), 'recipients': rules.lines(row.get('recipients')),
+            'reference_doctype': row.get('reference_doctype'), 'reference_name': row.get('reference_name'),
+            'through': row.get('sent_through'),
+            'project': row.get('project'),
+            # A file of an ERP record has no place its maker named: its place in Drive is not answered.
+            'path': row.get('path') if row.get('project') else '', 'file_name': row.get('file_name'),
+            'size': int(row.get('size') or 0), 'sha256': row.get('sha256'), 'made_by': row.get('made_by'),
+            'made_at': str(row.get('made_at') or ''), 'valid_until': str(ends or ''),
+            'valid_text': rules.valid_text(int(row.get('days') or 0), ends) if ends else '',
+            'downloads_allowed': int(row.get('downloads_allowed') or 0),
+            'downloads_used': int(row.get('downloads_used') or 0), 'needs_code': bool(row.get('needs_code')),
+            'always_latest': bool(row.get('always_latest')), 'inside': bool(row.get('inside_only')),
+            'room': row.get('chat_room') or None, 'room_name': row.get('chat_room_name') or None}
+
+
+def with_address(answer):
+    """A link's answer with its address, for the person who made it and only while it is open (so a kept answer
+    or a list read by someone else never holds the secret). An inside link (a file sent in chat, `inside.py`) has
+    no secret and no page: its address is the signed-in call that opens it for the people in the room."""
+    out = dict(answer or {})
+    row = out.get('link') and frappe.db.get_value(DOCTYPE, {'name': out['link'], 'made_by': frappe.session.user},
+                                                  ['state', 'expires_at', 'token_seed', 'inside_only'], as_dict=True)
+    if row and rules.shown_state(row.get('state'), _when(row.get('expires_at')), now_datetime()) == rules.SHOWN[rules.OPEN]:
+        if row.get('inside_only'):
+            from erpnext_drive_integrations.file_links import inside_rules
+            out['address'] = inside_rules.inside_address(get_url(), out['link'])
+        else:
+            out['address'] = rules.address_of(get_url(), rules.token(secret(), row.get('token_seed')))
+    return out
+
+
+def mine(start=0):
+    """The signed-in person's own links, newest first, 30 at a time, each with its address while it is open."""
+    require_feature()
+    user = crash.require_user()
+    now = now_datetime()
+    rows = frappe.get_all(DOCTYPE, filters={'made_by': user}, fields=LINK_FIELDS)
+    rows = sorted(rows, key=lambda row: (get_datetime(row['made_at']), row['name']), reverse=True)
+    start = max(int(start or 0), 0) if str(start or '0').isdigit() else 0
+    return {'links': [with_address(_shown(row, now)) for row in rows[start:start + rules.PAGE]],
+            'more': len(rows) > start + rules.PAGE}
+
+
+def _own_link(link, user):
+    """A link its maker or the admin may see; anything else reads as not found."""
+    row = link and frappe.db.get_value(DOCTYPE, link, LINK_FIELDS, as_dict=True)
+    if not row or (row.get('made_by') != user and not _is_admin(user)):
+        refuse('This link was not found.', 'not_found', frappe.DoesNotExistError)
+    return row
+
+
+def revoke(link=None):
+    """Its maker (or the admin) withdraws a link: nothing is handed over from now on. The record stays."""
+    require_feature()
+    user = crash.require_user()
+    _own_link(link, user)
+    doc = _lock(link)
+    now = now_datetime()
+    if doc.state == rules.REVOKED or rules.shown_state(doc.state, _when(doc.expires_at), now) == rules.SHOWN[rules.ENDED]:
+        refuse('This link is no longer open.', 'not_open')
+    doc.state, doc.revoked_by, doc.revoked_at = rules.REVOKED, user, now
+    doc.code_digest = doc.code_expires_at = None
+    _save(doc)
+    return {'code': 'done', 'link': doc.name, 'state': rules.SHOWN[rules.REVOKED]}
+
+
+def record(link=None, start=0):
+    """The download record of a link, for its maker or the admin: every look, code and download, oldest first."""
+    require_feature()
+    user = crash.require_user()
+    row = _own_link(link, user)
+    events = frappe.get_all(EVENT, filters={'link': link},
+                            fields=['name', 'kind', 'at', 'address', 'user_agent', 'code', 'outcome', 'sha256', 'size',
+                                    'opened_by'])
+    events = sorted(events, key=lambda e: (get_datetime(e['at']), e['name']))
+    start = max(int(start or 0), 0) if str(start or '0').isdigit() else 0
+    return {'link': _shown({k: row.get(k) for k in LINK_FIELDS}, now_datetime()),
+            'events': [{'kind': e['kind'], 'at': str(e['at']), 'address': e.get('address') or '',
+                        'user_agent': e.get('user_agent') or '', 'code': e.get('code') or rules.CODE_NONE,
+                        'outcome': e.get('outcome') or 'ok', 'sha256': e.get('sha256') or '',
+                        'size': int(e.get('size') or 0), 'by': e.get('opened_by') or None}
+                       for e in events[start:start + 200]],
+            'more': len(events) > start + 200}
+
+
+# ---------- the link page's open calls ----------
+
+def _no(code, **more):
+    return dict({'ok': False, 'code': code, 'message': rules.MESSAGES[code]}, **more)
+
+
+def _visitor():
+    """The visitor's address as the proxy gives it (Frappe's `request_ip`) and their browser's user agent."""
+    header = getattr(frappe, 'get_request_header', None)
+    return (rules.address(getattr(frappe.local, 'request_ip', None)),
+            rules.user_agent(header('User-Agent') if header else ''))
+
+
+def _event(link, kind, outcome='ok', code=rules.CODE_NONE, sha256=None, size=None, opened_by=None):
+    """One row of the download record. Nothing changes it afterwards. `opened_by` is the signed-in person, for an
+    inside link (a visitor of the link page has no name)."""
+    address, agent = _visitor()
+    _insert(frappe.get_doc({'doctype': EVENT, 'link': link, 'kind': kind, 'at': now_datetime(), 'address': address,
+                            'user_agent': agent, 'code': code, 'outcome': outcome, 'sha256': sha256, 'size': size,
+                            'opened_by': opened_by}))
+
+
+def _find(token):
+    """The link a visitor's secret opens, by its keyed hash; None for anything else."""
+    token = rules.read_token(token)
+    row = token and frappe.db.get_value(DOCTYPE, {'token_digest': rules.token_digest(secret(), token)},
+                                        ['name', 'inside_only'], as_dict=True)
+    # An inside link (a file sent in chat) has no secret; should one ever match, the page still opens nothing.
+    return row.get('name') if row and not row.get('inside_only') else None
+
+
+def _enter(token, what, values):
+    """The start of every open call: the switch, the limit by address, the link, the limit by link. Answers
+    (link name, None) or (None, refusal)."""
+    if not feature_on():
+        return None, _no('not_available')
+    address, _ = _visitor()
+    if not signup.count(f'file-link-{what}-address', address, HOUR, values[f'{what}s_per_address_hour']):
+        return None, _no('rate_limited')
+    name = _find(token)
+    if not name:
+        return None, _no('link_not_found')
+    if not signup.count(f'file-link-{what}-link', name, HOUR, values[f'{what}s_per_link_hour']):
+        return None, _no('rate_limited')
+    return name, None
+
+
+def _refusal(doc, now):
+    return rules.refusal(doc.state, _when(doc.expires_at), now, doc.downloads_used, doc.downloads_allowed)
+
+
+def look(token=None):
+    """What the link page shows before the download: the file's name and size, until when the link is valid,
+    whether a code is needed (and the masked address it goes to), and the recording notice."""
+    values = settings()
+    name, no = _enter(token, 'look', values)
+    if no:
+        return no
+    doc = frappe.get_doc(DOCTYPE, name)
+    now = now_datetime()
+    code = _refusal(doc, now)
+    _event(name, rules.LOOK, code or 'ok')
+    if code:
+        return _no(code)
+    return {'ok': True, 'name': doc.file_name, 'size': int(doc.size or 0), 'valid_until': str(doc.expires_at),
+            'needs_code': bool(doc.needs_code), 'sent_to': rules.mask_email(doc.recipient_email) if doc.needs_code else '',
+            'downloads_left': int(doc.downloads_allowed or 0) - int(doc.downloads_used or 0),
+            'always_latest': bool(doc.always_latest), 'notice': values['notice']}
+
+
+def _mail_code(to, value, minutes):
+    """The one-time code's mail. A test copy mutes all mail; there this one mail goes out through the dedicated
+    test account (`cloud_test_form_smtp`, as the onboarding forms do), marked TEST, and only to an address on the
+    site's short list `cloud_test_mail_to` (owner, 6 December 2026). Any other address fails as `mail_failed`."""
+    subject = 'Your one-time code for a file sent to you'
+    message = (f'<p>Your code is <b>{value}</b>. It is valid for {minutes} minutes and works once.</p>'
+               '<p>If you did not ask for it, ignore this mail: without the link nobody can use it.</p>')
+    if frappe.conf.get('cloud_test_copy') or frappe.conf.get('onboarding_test_copy'):
+        smtp = frappe.conf.get('cloud_test_form_smtp')
+        allowed = {str(address).strip().lower() for address in frappe.conf.get('cloud_test_mail_to') or []}
+        if not smtp or str(to).strip().lower() not in allowed:
+            raise frappe.ValidationError('A test copy mails a code only to an address on its short list.')
+        from erpnext_drive_integrations.onboarding import respond
+        respond.send_test_form_email(smtp, to, '[TEST] ' + subject,
+                                     '<p style="color:#b00020"><b>TEST SYSTEM</b>: this message comes from a test '
+                                     'copy.</p>' + message)
+        return
+    frappe.sendmail(recipients=[to], subject=subject, message=message, delayed=False)
+
+
+def send_code(token=None):
+    """Mail a new one-time code to the recipient's address on the link. Only its keyed hash is kept; an earlier
+    code stops working."""
+    values = settings()
+    name, no = _enter(token, 'look', values)
+    if no:
+        return no
+    doc = _lock(name)
+    now = now_datetime()
+    code = _refusal(doc, now) or (None if doc.needs_code and doc.recipient_email else 'code_not_needed')
+    if not code and not signup.count('file-link-code', name, HOUR, values['codes_per_link_hour']):
+        code = 'rate_limited'
+    if code:
+        if code != 'rate_limited':
+            _event(name, rules.REFUSED, code)
+        return _no(code)
+    value = rules.new_code(secrets.randbelow(1000000))
+    minutes = values['code_minutes']
+    try:
+        _mail_code(doc.recipient_email, value, minutes)
+    except Exception:  # noqa: BLE001 - whatever the mail server said, the visitor is told to try again
+        frappe.log_error(title='File links: the one-time code could not be mailed')
+        _event(name, rules.REFUSED, 'mail_failed')
+        return _no('mail_failed')
+    doc.code_digest = rules.code_digest(secret(), name, value)
+    doc.code_expires_at = now + timedelta(minutes=minutes)
+    _save(doc)
+    _event(name, rules.CODE_SENT)
+    return {'ok': True, 'sent_to': rules.mask_email(doc.recipient_email), 'minutes': minutes}
+
+
+def download(token=None, code=None):
+    """Hand the file over, or say why not. Answers `{ok: false, code, message}` or `{ok: true, file, name, size,
+    sha256}`, where `file` is an open temporary spool holding exactly the bytes that were fingerprinted; the
+    caller sends it and closes it."""
+    values = settings()
+    name, no = _enter(token, 'download', values)
+    if no:
+        return no
+    doc = _lock(name)   # one download of a link at a time, so its downloads are counted exactly
+    now = now_datetime()
+    problem = _refusal(doc, now)
+    if problem:
+        _event(name, rules.REFUSED, problem)
+        return _no(problem)
+    said = rules.CODE_NONE
+    if doc.needs_code:
+        problem = rules.code_outcome(code, doc.code_digest, _when(doc.code_expires_at), now, secret(), name)
+        if problem == 'wrong_code':
+            doc.code_tries_used = int(doc.code_tries_used or 0) + 1
+            left = rules.tries_left(doc.code_tries_used, values['code_tries'])
+            if not left:
+                doc.state, doc.locked_at = rules.LOCKED, now
+                doc.code_digest = doc.code_expires_at = None
+                problem = 'link_locked'
+            _save(doc)
+            _event(name, rules.WRONG_CODE, problem, rules.CODE_WRONG)
+            return _no(problem, tries_left=left)
+        if problem:
+            _event(name, rules.REFUSED, problem)
+            return _no(problem)
+        said = rules.CODE_RIGHT
+    spool = tempfile.SpooledTemporaryFile(max_size=SPOOL_MEMORY)
+    try:
+        sha256, size = drive_files.fingerprint(doc.space_id, doc.path, values['max_file_mb'] * MB, into=spool)
+        problem = None
+    except drive_files.TooLarge:
+        problem = 'file_too_large'
+    except drive_files.FileGone:
+        problem = 'file_gone'
+    except (drive.DriveError, ValueError):
+        frappe.log_error(title='File links: Drive could not hand a file over')
+        problem = 'drive_unavailable'
+    if not problem and not doc.always_latest and rules.changed(doc.sha256, doc.size, sha256, size):
+        problem = 'file_changed'
+    if problem:
+        spool.close()
+        _event(name, rules.REFUSED, problem, said)
+        return _no(problem)
+    doc.downloads_used = int(doc.downloads_used or 0) + 1
+    doc.last_download_at = now
+    doc.code_tries_used = 0
+    doc.code_digest = doc.code_expires_at = None   # a code works once
+    _save(doc)
+    _event(name, rules.DOWNLOAD, 'ok', said, sha256, size)
+    spool.seek(0)
+    return {'ok': True, 'file': spool, 'name': doc.file_name, 'size': size, 'sha256': sha256}
+
+
+# ---------- the hourly job ----------
+
+def sweep():
+    """Hourly: a link still `Open` after its time becomes `Ended`, so the Desk shows what the page already
+    answers. Nothing is deleted."""
+    if not feature_on():
+        return 0
+    now, done = now_datetime(), 0
+    for row in frappe.get_all(DOCTYPE, filters={'state': rules.OPEN}, fields=['name', 'expires_at']):
+        if row.get('expires_at') and get_datetime(row['expires_at']) >= now:
+            continue
+        doc = _lock(row['name'])
+        if doc.state == rules.OPEN:
+            doc.state = rules.ENDED
+            doc.code_digest = doc.code_expires_at = None
+            _save(doc)
+            done += 1
+    return done

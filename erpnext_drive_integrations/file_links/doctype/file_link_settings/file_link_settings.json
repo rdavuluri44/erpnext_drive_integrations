@@ -1,0 +1,306 @@
+{
+ "doctype": "DocType",
+ "name": "File Link Settings",
+ "module": "File Links",
+ "engine": "InnoDB",
+ "creation": "2026-12-05 20:00:00.000000",
+ "modified": "2026-12-05 23:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "issingle": 1,
+ "track_changes": 1,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "description": "The settings of our own link page (P182): how long a link lasts, how many downloads it allows, the one-time code, the rate limits, the largest file, who may make links, which files are sensitive and the notice on the page. Admin only; limits checked on save; the one-time code's minutes and tries are changed only by the owner; every change is kept in the versions (who, what, when). Also the limits of files for signed-in people (P181): files opened through the business system in an hour, files sent into chat in a day, the largest upload into chat and the file endings chat does not take. Also the settings of files in mail and on ERP records (P17, P20): the limits of one mail, the largest attached file, the record types kept in Drive, our own mail domains and the legal reasons for a full copy.",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  }
+ ],
+ "field_order": [
+  "link_days",
+  "link_days_max",
+  "downloads",
+  "downloads_max",
+  "code_minutes",
+  "code_tries",
+  "codes_per_link_hour",
+  "looks_per_address_hour",
+  "looks_per_link_hour",
+  "downloads_per_address_hour",
+  "downloads_per_link_hour",
+  "links_per_person_day",
+  "max_file_mb",
+  "fetches_per_person_hour",
+  "chat_files_per_person_day",
+  "chat_upload_mb",
+  "lists_section",
+  "maker_roles",
+  "sensitive_words",
+  "notice",
+  "chat_refused_types",
+  "chat_space_id",
+  "mail_erp_section",
+  "mail_recipients_max",
+  "mail_files_max",
+  "erp_mail_links_per_person_day",
+  "erp_attachment_max_mb",
+  "erp_attachments_per_person_day",
+  "erp_mail_print_as_link",
+  "erp_record_types",
+  "company_mail_domains",
+  "legal_reasons",
+  "erp_space_id"
+ ],
+ "fields": [
+  {
+   "fieldname": "link_days",
+   "fieldtype": "Int",
+   "label": "Days a new link is valid",
+   "default": "30",
+   "reqd": 1,
+   "description": "1 to 365; default 30."
+  },
+  {
+   "fieldname": "link_days_max",
+   "fieldtype": "Int",
+   "label": "Longest life a person may give a link, in days",
+   "default": "90",
+   "reqd": 1,
+   "description": "1 to 365; default 90."
+  },
+  {
+   "fieldname": "downloads",
+   "fieldtype": "Int",
+   "label": "Downloads a new link allows",
+   "default": "5",
+   "reqd": 1,
+   "description": "1 to 100; default 5."
+  },
+  {
+   "fieldname": "downloads_max",
+   "fieldtype": "Int",
+   "label": "Most downloads a person may give a link",
+   "default": "20",
+   "reqd": 1,
+   "description": "1 to 1000; default 20."
+  },
+  {
+   "fieldname": "code_minutes",
+   "fieldtype": "Int",
+   "label": "Minutes a one-time code is valid",
+   "default": "10",
+   "reqd": 1,
+   "description": "5 to 60; default 10. Owner only."
+  },
+  {
+   "fieldname": "code_tries",
+   "fieldtype": "Int",
+   "label": "Wrong one-time codes before the link locks",
+   "default": "5",
+   "reqd": 1,
+   "description": "3 to 10; default 5. Owner only."
+  },
+  {
+   "fieldname": "codes_per_link_hour",
+   "fieldtype": "Int",
+   "label": "One-time codes one link sends in an hour",
+   "default": "5",
+   "reqd": 1,
+   "description": "1 to 20; default 5."
+  },
+  {
+   "fieldname": "looks_per_address_hour",
+   "fieldtype": "Int",
+   "label": "Openings of the link page from one network address in an hour",
+   "default": "60",
+   "reqd": 1,
+   "description": "10 to 600; default 60."
+  },
+  {
+   "fieldname": "looks_per_link_hour",
+   "fieldtype": "Int",
+   "label": "Openings of one link in an hour",
+   "default": "60",
+   "reqd": 1,
+   "description": "10 to 600; default 60."
+  },
+  {
+   "fieldname": "downloads_per_address_hour",
+   "fieldtype": "Int",
+   "label": "Download tries from one network address in an hour",
+   "default": "20",
+   "reqd": 1,
+   "description": "5 to 200; default 20."
+  },
+  {
+   "fieldname": "downloads_per_link_hour",
+   "fieldtype": "Int",
+   "label": "Download tries on one link in an hour",
+   "default": "20",
+   "reqd": 1,
+   "description": "5 to 200; default 20."
+  },
+  {
+   "fieldname": "links_per_person_day",
+   "fieldtype": "Int",
+   "label": "Links one person makes in a day",
+   "default": "50",
+   "reqd": 1,
+   "description": "1 to 1000; default 50."
+  },
+  {
+   "fieldname": "max_file_mb",
+   "fieldtype": "Int",
+   "label": "Largest file a link hands over, in MB",
+   "default": "100",
+   "reqd": 1,
+   "description": "1 to 2000; default 100."
+  },
+  {
+   "fieldname": "fetches_per_person_hour",
+   "fieldtype": "Int",
+   "label": "Files one signed-in person opens through the business system in an hour",
+   "default": "120",
+   "reqd": 1
+  },
+  {
+   "fieldname": "chat_files_per_person_day",
+   "fieldtype": "Int",
+   "label": "Files one person sends into chat in a day",
+   "default": "200",
+   "reqd": 1
+  },
+  {
+   "fieldname": "chat_upload_mb",
+   "fieldtype": "Int",
+   "label": "Largest file uploaded into chat through the business system, in MB",
+   "default": "25",
+   "reqd": 1
+  },
+  {
+   "fieldname": "lists_section",
+   "fieldtype": "Section Break",
+   "label": "Who, which files and the notice"
+  },
+  {
+   "fieldname": "maker_roles",
+   "fieldtype": "Small Text",
+   "label": "Roles that may make links (one a line)",
+   "default": "System Manager\nHR Manager\nAccounts Manager",
+   "description": "One role a line, 1 to 20 roles; each must exist. Default: System Manager, HR Manager, Accounts Manager."
+  },
+  {
+   "fieldname": "sensitive_words",
+   "fieldtype": "Small Text",
+   "label": "Words that mark a sensitive file (one a line)",
+   "default": "aadhaar\naadhar\npan card\npassport\nvoter\ndriving licence\ndriving license\nsalary\npayslip\npay slip\nform 16\nbank\ncheque\nstatement",
+   "description": "One word or phrase a line, at most 100. A file whose name or folder carries one always asks for the one-time code. Empty restores the default list."
+  },
+  {
+   "fieldname": "notice",
+   "fieldtype": "Small Text",
+   "label": "The notice above the Download button",
+   "default": "We record the date, time, network (IP) address and browser of every opening and every download of this link.",
+   "description": "One line of at most 500 characters, shown above the Download button. Empty restores the default."
+  },
+  {
+   "fieldname": "chat_refused_types",
+   "fieldtype": "Small Text",
+   "label": "File endings not accepted in chat (one a line, without the dot)",
+   "default": "apk\nbat\ncmd\ncom\ndll\nexe\nhta\njar\njs\nlnk\nmsi\nps1\nscr\nsh\nvbs"
+  },
+  {
+   "fieldname": "chat_space_id",
+   "fieldtype": "Data",
+   "label": "Drive space for chat rooms without a project (written at its first use)",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "mail_erp_section",
+   "fieldtype": "Section Break",
+   "label": "Mail and ERP attachments"
+  },
+  {
+   "fieldname": "mail_recipients_max",
+   "fieldtype": "Int",
+   "label": "Recipients one mail may send file links to",
+   "default": "20",
+   "reqd": 1,
+   "description": "1 to 100; default 20."
+  },
+  {
+   "fieldname": "mail_files_max",
+   "fieldtype": "Int",
+   "label": "Files one mail may carry as links",
+   "default": "10",
+   "reqd": 1,
+   "description": "1 to 50; default 10."
+  },
+  {
+   "fieldname": "erp_mail_links_per_person_day",
+   "fieldtype": "Int",
+   "label": "Links one person sends with ERP mails in a day",
+   "default": "500",
+   "reqd": 1,
+   "description": "1 to 10000; default 500."
+  },
+  {
+   "fieldname": "erp_attachment_max_mb",
+   "fieldtype": "Int",
+   "label": "Largest file attached to an ERP record, in MB",
+   "default": "25",
+   "reqd": 1,
+   "description": "1 to 2000; default 25."
+  },
+  {
+   "fieldname": "erp_attachments_per_person_day",
+   "fieldtype": "Int",
+   "label": "Files one person stores from ERP records in a day",
+   "default": "200",
+   "reqd": 1,
+   "description": "1 to 5000; default 200."
+  },
+  {
+   "fieldname": "erp_mail_print_as_link",
+   "fieldtype": "Check",
+   "label": "The PDF of a mailed ERP document goes as a link",
+   "default": "1",
+   "description": "On (default): the PDF is kept in Drive and the mail carries a link. Off: the PDF stays attached to the mail."
+  },
+  {
+   "fieldname": "erp_record_types",
+   "fieldtype": "Small Text",
+   "label": "ERP record types whose attachments are kept in Drive (one a line)",
+   "default": "",
+   "description": "One record type a line (for example Purchase Order). A file attached to a record of a listed type is kept in Drive and the record keeps a pointer. Empty: none."
+  },
+  {
+   "fieldname": "company_mail_domains",
+   "fieldtype": "Small Text",
+   "label": "Our own mail domains (one a line)",
+   "default": "",
+   "description": "One domain a line (for example example.com). A recipient at any other domain is outside the company. While empty, no full copy by mail is allowed."
+  },
+  {
+   "fieldname": "legal_reasons",
+   "fieldtype": "Small Text",
+   "label": "Legal reasons for sending a full copy by mail (one a line)",
+   "default": "",
+   "description": "One reason a line, confirmed by the lawyer. While empty, no full copy by mail is allowed."
+  },
+  {
+   "fieldname": "erp_space_id",
+   "fieldtype": "Data",
+   "label": "Drive space of the ERP records' files",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1
+  }
+ ]
+}

@@ -20,6 +20,9 @@ details only after the app lock, from ERPNext, as the signed-in person.
 
 ## Contents
 
+- `Native Sign-in Settings` (single DocType, System Manager only; P134): the maximum age of a phone app sign-in,
+  30 days by default, 1 to 90, checked on save, changes kept in its versions. It lives here because the portal is
+  not a Frappe module folder; the rule and its default are in `portal/mobile.py`, which enforces it (portal README).
 - `Mobile Device` (DocType, System Manager only): one row per phone: person, platform, push address (hidden),
   on/off, registered. **One phone per person**: registering a new phone removes the older one; the same push
   address signed in by someone else moves to them; a disabled user's phones are removed.
@@ -27,15 +30,25 @@ details only after the app lock, from ERPNext, as the signed-in person.
 - `events.py`: a disabled person's phones are removed. **What sends an alert, and to whom, is decided by the
   notification service** (`../notifications/`): it uses this module to reach phones, so an event has one trigger.
 - `sender.py`: queued after commit on the `short` queue; Google token signed with the service-account key (RS256,
-  PyJWT), cached until a minute before expiry. Only Google's `UNREGISTERED` answer switches that phone off; a bare
-  404 (also what a wrong project in the key file answers) and a 400 never do, so one mistake cannot switch off every
-  phone. Trouble with the key file or with Google (refused, timed out, no network) is logged without the address
+  PyJWT), cached until a minute before expiry. Only Google's `UNREGISTERED` answer (FCM v1: `NOT_FOUND` with the
+  error code `UNREGISTERED`, sent for an address that is gone) **deletes that phone's record for good** (P158; before,
+  it was only switched off), as a sign-out does; a phone still in use registers again at its next sign-in. A bare 404
+  or a `NOT_FOUND` without that code (also what a wrong project in the key file answers, for every phone) and a 400
+  never do, so one mistake cannot remove every phone. Trouble with the key file or with Google (refused, timed out, no network) is logged without the address
   and never stops the caller: `deliver` then returns 0, and the notification service mails instead. No retry: a
   missed alert still shows in the app.
 - `api.py`: a removed phone is deleted for good (no copy of its address in Deleted Document), and each person may
   call each of the two calls 30 times an hour; with `cloud_features.mobile_push: false` the calls are refused too.
 - A message carries only the notification service's own extra fields (`needs`, `sound`, `count`, `oldest_hours`),
-  each at most 32 characters; anything else is dropped.
+  each at most 32 characters; anything else is dropped. Beside a mark it also carries `seq` (S5, 2 December 2026:
+  the order of the messages for that mark, digits; `send` and `deliver` take each person's in `seqs`), so the phone
+  can ignore a removal older than the alert it shows.
+- **Priority (P158):** a message the phone shows nothing for (`remove`, which takes an alert away or lowers a count
+  quietly) goes at FCM's `NORMAL` priority and is never collapsed (each removal names its own alert); every other
+  kind (a decision, work, a returned entry, a reminder, which rings again) stays `HIGH`. Android lets an app wake
+  the phone at high priority only for messages that show something, and lowers an app that does it for messages
+  that show nothing. `rules.QUIET_KINDS` lists the quiet kinds; `rules.message` and `rules.priority` are part of the
+  app's contract fingerprint (`custom_hr/contract.py`).
 - `events.clean_up` (daily): phone records switched off, or not seen for 90 days, are deleted for good; a phone in
   use registers again at its next sign-in.
 - `rules.py`: the rules without Frappe.
@@ -74,7 +87,8 @@ Without `mobile_push_fcm_key_file` nothing is sent and nothing fails. Switch the
 only on `UNREGISTERED`, the service's fields never replace the message's) and the surface (POST only, own
 records only, sending after commit, nothing secret in logs, the device list for System Managers only).
 `python tests/test_mobile_push_behaviour.py`: the calls and the sender as they run, on a fake site with Google
-faked (my phone replaced, deleted for good, another person cannot remove it; Google's trouble returns 0; a bare 404
+faked (my phone replaced, deleted for good, another person cannot remove it; Google's trouble returns 0; an
+`UNREGISTERED` answer deletes the phone's record; a bare 404 or a `NOT_FOUND` without that code
 keeps the phone). Who is alerted and when: `python tests/test_notification_service.py`.
 
 ## Licenses

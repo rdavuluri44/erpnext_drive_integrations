@@ -21,7 +21,9 @@
     "look_alike_override_by",
     "look_alike_override_at",
     "ended_at",
-    "end_reason"
+    "end_reason",
+    "end_code",
+    "ended_by"
   ],
   "fields": [
     {
@@ -121,16 +123,24 @@
       "fieldname": "end_reason",
       "label": "Reason it ended",
       "fieldtype": "Small Text"
+    },
+    {
+      "fieldname": "end_code",
+      "label": "Reason code",
+      "fieldtype": "Data",
+      "read_only": 1
+    },
+    {
+      "fieldname": "ended_by",
+      "label": "Ended by",
+      "fieldtype": "Link",
+      "read_only": 1,
+      "options": "User"
     }
   ],
   "permissions": [
     {
       "role": "HR Manager",
-      "read": 1,
-      "report": 1
-    },
-    {
-      "role": "Field Attendance Manager",
       "read": 1,
       "report": 1
     },

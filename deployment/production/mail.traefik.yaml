@@ -20,6 +20,19 @@ http:
       service: mail-stalwart
       tls:
         certResolver: letsencrypt
+    # P168: Stalwart is administered through the same JMAP endpoint people use and accepts a password (HTTP
+    # Basic). People and our apps send a token (Bearer); only the administrator and the set-up tools send a
+    # password, and the tools use the server's loopback port. A password is refused on the public entry point;
+    # the private entry point (mailprivate, tailnet) keeps the administrator's backup door.
+    mail-jmap-password-block:
+      rule: Host(`mail.example.com`) && (PathPrefix(`/jmap`) || PathPrefix(`/dav`) || Path(`/.well-known/jmap`) || Path(`/.well-known/caldav`) || Path(`/.well-known/carddav`)) && HeaderRegexp(`Authorization`, `(?i)^[ \t]*basic`)
+      entryPoints:
+      - https
+      priority: 450
+      service: mail-stalwart
+      middlewares:
+      - mail-public-admin-block
+      tls: {}
     mail-smtp-acme:
       rule: Host(`mx.example.com`) && PathPrefix(`/.well-known/acme-challenge/`)
       entryPoints:

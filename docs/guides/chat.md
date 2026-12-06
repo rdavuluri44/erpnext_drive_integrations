@@ -1,5 +1,7 @@
 # Chat
 
+> **Planned change (owner, 3 December 2026, P178, not built):** departments that deal with outsiders get a second, outside room. See [Outside communication](outside-communication.md).
+
 ## 1. What it is for, and who uses it
 
 The company's own chat is a **Matrix** server: Synapse, with the Matrix Authentication Service (MAS) signing in
@@ -58,6 +60,9 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
 4. **Incidents** are posted in the department's room concerned; there is no incidents room or button.
 5. **A manager can make a task from a message** (see [team-tasks-and-inbox.md](team-tasks-and-inbox.md)).
 6. **Notices are not in chat:** they are in the Inbox.
+7. **A file sent in chat is kept in Drive** (owner, 4 December 2026, P181; server side built 5 December 2026, not
+   yet on the test site): the message keeps a link, and only the people in the room open the file. See
+   [Files and links](files-and-links.md).
 
 **Exceptions:**
 - **No chat name:** the person can't sign in to chat and is left out of rooms, counted, never guessed.
@@ -98,6 +103,9 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
   room in chat", P73, P108, P121). ~~A read-only Notices room per person~~ (27 November 2026). Rooms made earlier
   were left as they are.
 - **Cameras stay separate from chat** (owner, 29 November 2026, P87).
+- **Chat files only in Drive; only the people in the room open them** (owner, 4 December 2026; decision "A file
+  sent in chat is kept in Drive", P181; register CHAT-13, DRIVE-7c). ~~Photos sent in chat are kept by the chat
+  server~~ (29 November 2026). Not built yet: the chat server refusing a direct upload from another client.
 - **A chat screen for browsers: Element Web, under its own name, from the Desk menu** (owner, 28 November 2026;
   CHAT-7). The layout is one left pane with a drop-down per space (owner, 29 November 2026; CHAT-8). The sign-in
   page is plain (owner, 30 November 2026, P129). After a sign-out, chat signs in again by itself (owner,
@@ -114,7 +122,8 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
 | MAS page templates (consent) | `integrations/chat/mas-templates/` |
 | Rooms and spaces | `erpnext_drive_integrations/chat_rooms/` (`rules.py`, `matrix.py`, `sync.py`, hourly `sync_all`) |
 | Tests | `tests/test_chat_stack.py`, `test_chat_web_module.py`, `test_chat_mas_templates.py`, `test_chat_rooms.py` |
-| Upstream register | CHAT-1 to CHAT-10 |
+| Files sent in chat (the room check, the room's folder) | `erpnext_drive_integrations/file_links/inside.py`, `inside_rules.py`; the bot's `membership` and `alias` in `chat_rooms/matrix.py`; `tests/test_chat_files.py` |
+| Upstream register | CHAT-1 to CHAT-13 |
 
 **Settings:**
 
@@ -138,3 +147,11 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
   [leaver-offboarding.md](../sop/leaver-offboarding.md) (deactivate the sign-in account, never delete it).
 - Guides: [team-tasks-and-inbox.md](team-tasks-and-inbox.md), [notifications-and-phone-alerts.md](notifications-and-phone-alerts.md).
 - Work items: P18, P73, P108, P129, P139, P146, P147.
+
+## The chat library in the phone app (owner, 6 December 2026)
+
+`matrix-rust-sdk` through its Kotlin bindings, at 0.19.0 or later (the developer moves up once a release is 14 days
+old); about 50 MB, 64-bit ARM phones first; the phone's normal trust store for the chat server, no certificate
+pinning (a risk the owner accepted in writing, see the decision log of 6 December 2026); the library's device keys
+are uploaded although no room is encrypted (accepted).
+

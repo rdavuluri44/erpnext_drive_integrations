@@ -327,6 +327,18 @@
     "kind": "setting",
     "default": "120"
   },
+  "CI_ERP_FRONTEND_UPSTREAM_REAL_IP_ADDRESS": {
+    "kind": "setting",
+    "default": "10.44.0.0/24"
+  },
+  "CI_ERP_FRONTEND_UPSTREAM_REAL_IP_HEADER": {
+    "kind": "setting",
+    "default": "X-Forwarded-For"
+  },
+  "CI_ERP_FRONTEND_UPSTREAM_REAL_IP_RECURSIVE": {
+    "kind": "setting",
+    "default": "off"
+  },
   "CI_ERP_FRONTEND_PYTHONPATH": {
     "kind": "setting",
     "default": "/home/frappe/frappe-bench/apps/erpnext_drive_integrations:/home/frappe/frappe-bench/apps/payment_integration_utils:/home/frappe/frappe-bench/apps/razorpayx_integration"

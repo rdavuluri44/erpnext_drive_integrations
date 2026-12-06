@@ -1,0 +1,57 @@
+{
+  "doctype": "DocType",
+  "name": "Promoter Exemption",
+  "module": "Custom HR",
+  "engine": "InnoDB",
+  "autoname": "field:user",
+  "track_changes": 1,
+  "sort_field": "modified",
+  "sort_order": "DESC",
+  "description": "Promoters exempt from the daily check-in, from \"no check-in, no work\" and from the absent-day suspension (P172; docs/sop/promoters-check-in-exemption.md). Exempt by default; the admin keeps the list, the owner reviews it every quarter. Every change is logged and shown on the admin's dashboard. Everything else still applies: approvals on the phone.",
+  "field_order": [
+    "user",
+    "exempt",
+    "reason"
+  ],
+  "fields": [
+    {
+      "fieldname": "user",
+      "label": "Promoter (user)",
+      "fieldtype": "Link",
+      "options": "User",
+      "reqd": 1,
+      "unique": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "exempt",
+      "label": "Exempt from check-in",
+      "fieldtype": "Check",
+      "default": "1",
+      "in_list_view": 1,
+      "description": "On by default. Turn it off the same day the person stops being a promoter."
+    },
+    {
+      "fieldname": "reason",
+      "label": "Reason",
+      "fieldtype": "Small Text",
+      "reqd": 1
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 1,
+      "create": 1,
+      "delete": 1,
+      "report": 1,
+      "export": 1
+    },
+    {
+      "role": "HR Manager",
+      "read": 1,
+      "report": 1
+    }
+  ]
+}

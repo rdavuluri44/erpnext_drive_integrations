@@ -16,7 +16,9 @@ built, the admin does it by hand from this list on the day HR records the exit.
 
 - **HR:** records the exit in Frappe HR and tells the admin the last working day.
 - **Admin:** closes the accounts and memberships.
-- **Project manager:** reassigns the leaver's team and approvals.
+- **HR Exec** of the project (or the HR Head or the admin): asks for the leaver's workers to change team, which the
+  approver the approval screen names decides (P159: nobody moves workers directly; a project manager never asks).
+  **The admin:** changes the site's members (approvals).
 - **Owner:** decides the open points below.
 
 ## When
@@ -34,9 +36,11 @@ told where that is possible; steps 2 and 3 first.
    passkeys and any recovery invitation; end all their sessions; remove them from every group (approved users,
    exception group, testers, archive readers).
 3. **ERP (admin):** disable the person's ERP user; check that no API key or token is left on it.
-4. **Attendance (project manager, then admin):** if the person was a supervisor, engineer or approver, reassign
-   their workers and approvals first (the system refuses to remove a supervisor who still has active workers), then
-   remove them from every Field Site. Decide their own waiting attendance entries before the account closes.
+4. **Attendance (HR Exec, then the admin):** if the person was a supervisor or engineer, the HR Exec asks for their
+   workers' team changes to another supervisor of the same department and has them approved first (the system
+   refuses to remove a supervisor who still has active workers; [teams](field-teams.md)); the admin then removes them
+   from every Field Site. If they were a project manager, the admin adds another project manager first. Decide their
+   own waiting attendance entries before the account closes.
 5. **Mail (admin):** remove the person from every shared mailbox and send-as right. Mailboxes are shared in the
    present setup (owner, 26 November 2026). **A personal mailbox** (the few moved from the old provider, owner,
    27 November 2026) is not deleted or redirected: its sign-in is closed, it is kept under the retention rule, and only
@@ -53,8 +57,16 @@ told where that is possible; steps 2 and 3 first.
      hand; afterwards the system does it, and the 90 days become an admin setting.
 7. **Phone and computers:** ask the person to remove UNformat ERP; when P82 is built, removing the key in the sign-in
    service makes the app purge itself. Remove their computers from the allowed list when computer binding exists.
-8. **Face data (P95, when in use):** it is deleted automatically when the employee is no longer Active. Check that
-   the worker no longer appears under Field Face Enrolment.
+8. **Face data (P95, when in use):** it is deleted **automatically when the employee's status is set to Left**
+   (resignation or termination), and only then: nobody removes a face by hand, HR and the admin included (owner,
+   1 December 2026: "there's no removing a face. It happens only upon resignation or termination"; P159). Inactive
+   or Suspended keep the face. For a field worker, only the **HR Exec of the project, the HR Head or the admin**
+   sets the status to Left (P159). Set it on the last working day: the worker's team ends and their waiting team
+   requests close, and the project manager and the HR Head are told. Then the **HR Head** (who reads Field Face
+   Enrolment) checks that the worker no longer appears there; the phones delete the face at their next face
+   download, and the supervisors see it as removed in their people list for 30 days. An employee record with a
+   registered face cannot be deleted before it is set to Left. **A rehire is a new onboarding:** a new first team
+   asked for and approved, and a new face registered (with HR's identity check in person) and confirmed.
 9. **Check from outside:** try the person's sign-in the next day (it must be refused), and look at the sign-in
    service's device and session list for anything left.
 

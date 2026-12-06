@@ -1,0 +1,45 @@
+"""Read-only checks to run before a release (P141 review).
+
+`users_restricted_to_network(network)`: since the ERP's web server takes a request's address from the proxy's
+X-Forwarded-For (UPSTREAM_REAL_IP_* in the ERP stack), Frappe sees each person's own address, no longer the proxy's.
+A user whose "Restrict IP" (User.restrict_ip) names the proxy's network could sign in before and is refused after.
+Run before the release that brings it, with the workspace network of that server:
+
+    bench --site <site> execute erpnext_drive_integrations.operations.release_checks.users_restricted_to_network \\
+        --kwargs "{'network': '10.44.0.0/24'}"
+
+It answers [{user, restrict_ip}] and changes nothing. Fix each listed user's restriction (their real addresses) before
+the release, or leave it empty.
+"""
+import ipaddress
+
+MAX_HOSTS = 1 << 16  # a larger network is checked by its range only
+
+
+def names_network(restrict_ip, network):
+    """Whether a "Restrict IP" value names an address in `network`. Frappe compares a request's address with each
+    comma-separated entry as a text prefix (`10.44.` matches `10.44.0.7`); an entry that is a network or an address
+    counts when it overlaps."""
+    net = ipaddress.ip_network(network, strict=False)
+    for entry in str(restrict_ip or '').replace('\n', ',').split(','):
+        entry = entry.strip()
+        if not entry:
+            continue
+        try:
+            if ipaddress.ip_network(entry, strict=False).overlaps(net):
+                return True
+            continue
+        except ValueError:
+            pass
+        if net.num_addresses <= MAX_HOSTS:
+            if any(str(address).startswith(entry) for address in net):
+                return True
+        elif str(net.network_address).startswith(entry) or str(net.broadcast_address).startswith(entry):
+            return True
+    return False
+
+
+def users_restricted_to_network(network):
+    import frappe
+    rows = frappe.get_all('User', filters={'enabled': 1, 'restrict_ip': ['is', 'set']}, fields=['name', 'restrict_ip'])
+    return [{'user': r.name, 'restrict_ip': r.restrict_ip} for r in rows if names_network(r.restrict_ip, network)]

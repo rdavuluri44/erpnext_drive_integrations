@@ -19,7 +19,7 @@ need not guess: `needs` (`decide`, `work` or `inform`) and `sound` (`ring`, `nor
 
 | Kind | `needs` | `sound` | Reasons |
 |---|---|---|---|
-| A decision waits | `decide` | `ring` | `approval`, `verify`, `returned` |
+| A decision waits | `decide` | `ring` | `approval`, `verify`, `returned`, `hr_confirm` |
 | Work given to me, or overdue | `work` | `normal` | `given`, `overdue` |
 | A notice | `inform` | `silent` | none yet |
 
@@ -40,9 +40,12 @@ something is decided, by anyone and anywhere, its alert is removed from the phon
 
 **What leaves the server** (owner, 28 November 2026): to the phone, a reason (`approval`, `verify`, `returned`),
 `needs` and `sound` (see the table above), a short code for the sort of thing (`about`: `attendance`, `payment`, `purchase`,
-`leave`, `petty_cash`, `store`, `task`; none for other document types) and a **mark**. The mark stands for the thing
+`leave`, `petty_cash`, `store`, `task`, `signup` for a phone sign-up waiting for its identity check or approval, P82; none for other document types; a rejected attendance's exception, P156, is
+`attendance`) and a **mark**. The mark stands for the thing
 without saying what it is: only this server can compute it, and it is different for every person. A reminder
-carries a count and the oldest wait in hours. A removal carries the mark alone. Never a document type, a document
+carries a count and the oldest wait in hours. A removal carries the mark alone. Since 2 December 2026 (S5 on #225)
+every message with a mark also carries `seq`, the order of its record (`rules.sequence`; a removal the highest of
+the records it closed), so the phone ignores a late removal of an earlier alert (custom_hr API.md, "Phone alerts"). Never a document type, a document
 ID, a site, a person's name, an amount or a text. The phone learns what a mark stands for from "what waits for me",
 as the signed-in person. The mail for a decision says only that something waits, with the link. A notice's text
 stays on this server, on its record, and is shown in the Inbox to the person it is for.
@@ -68,6 +71,37 @@ stays on this server, on its record, and is shown in the Inbox to the person it 
   `deadline`. With them the app opens the thing an alert's mark stands for, and sets its own list right when a
   removal was lost: an alert whose mark is not in `items` is no longer waiting. Chat and mail unread counts are
   not in it: the app asks those servers.
+- `api.waiting` items also carry `path`, the Desk link (`/desk/<document-type>/<ID>`; P118).
+- `api.approvals`, `api.approval` (GET) and `api.approval_decide` (POST), in `approvals.py` (P118): the other
+  approvals in the phone app (ERPNext and Frappe HR documents under a workflow; not our own modules' documents). The
+  list comes from the same waiting records as `waiting`. Each item: title, who made it, since when, the amount from
+  the document as it is now (field permissions respected), the state, the version (`modified`), the actions this
+  person may take, and who else it waits for. A decision takes one of those actions through ERPNext's own
+  `apply_workflow`, on the version (required) and state the person saw, under a row lock, once per request ID
+  (required). Answer codes: `done`, `queued`, `decided`, `changed`, `busy`, `own_document`, `not_allowed`,
+  `refused`, `request_id_mismatch`. `approvals` pages with `after` and answers `next`. Shapes in `custom_hr/API.md`.
+- `entry_points` (through `override_whitelisted_methods` on Frappe's client, form, bulk and `run_doc_method` calls,
+  and an auth hook on the REST, v2 `run_doc_method` and MCP routes, after the caller is signed in): where a person's
+  own request names a document under an active workflow,
+  a submission is refused when the workflow has a submitted state and a cancellation when it has a cancel step
+  (`not_through_workflow`); saves inside the request are left alone. The Bank Reconciliation Tool's calls that make
+  an entry run ERPNext's own code with the submit held back (`hold_submit`) for a document type under such a
+  workflow, so the entry is a draft for its approval (`waits_for_approval`); the same for ERPNext's other calls that
+  make and submit one document (`entry_points.WRAPPED`; positional arguments bound to ERPNext's names, ERPNext's
+  own HTTP methods kept). Only the outermost document is held. A Subcontracting Order asked to be submitted is saved
+  as a draft instead; a split batch's Repack entry is held and the batch still answered; Production Plan's and Job
+  Card's methods (`SUBMIT_SWITCHES`) run with their own submit switch off for a gated type. Data Import's "Submit
+  after import" is refused for such a type (`check_data_import`, and again at start), and so is a "Document Status"
+  column of 1 (`refuse_import_submit`).
+- `approvals.guard_own_approval` (validate, before submit, before update after submit, before cancel): the people a
+  document belongs to (who made it or an amended earlier version, the employee it is for or pays) may
+  move its state only through a transition ticked "Sends for approval" or "Withdraws the request", into a cancelled
+  state, or back into the first state (`own_document` otherwise), whichever way it is moved. `events` leaves such
+  people out of a document's waiting records. `setup.install` (after every migrate) makes the two marks on Workflow
+  Transition (ticking the existing sending steps the first time) and switches on Frappe HR's own "prevent self
+  approval" settings for leave and expense claims; `setup.keep_self_approval_blocks` refuses unticking them;
+  `setup.check_marks` refuses a mark on a deciding step when a workflow is saved, and change tracking is on for
+  Workflow. See `docs/sop/workflow-approvals.md`.
 - `Notification Record` (DocType, System Manager, read only): who, kind, why, about what, the state it was in,
   since when, how it was sent (`phone`, `mail`, `workflow mail`; `inbox` for a notice), reminders, when it was
   closed; for a notice only, its sentence (`subject`), when it was read (`read_at`) and when it was mailed
@@ -84,6 +118,9 @@ site restored with another key computes other marks; the phones then set their l
 - The phone channel (`mobile_push`) keeps the phone list and the sending; its own triggers moved here, so an
   event has one trigger and a phone rings once.
 - A returned attendance entry counts as `decide`: it waits for the person who made it.
+- A project manager's own day that waits for HR's confirmation (custom-hr's `hr_confirmations`) waits as `decide` with
+  reason `hr_confirm`, from the check-in or an approved day's check-out until HR decides (owner, 2 December 2026, 4.5
+  on #225); the record's state is `Waiting for HR` (`rules.attendance_state`), so it closes when HR decides.
 - Nothing sends `inform` or `work` yet. `notify` accepts them for the modules that will (admin alerts, document
   notices; team tasks for work given and overdue).
 - A person without a phone gets one mail when the decision starts to wait and no reminders. Where the document's
@@ -122,8 +159,32 @@ setting never stops the service (`rules.Timing`, `rules.timing`, `service.timing
 | Mail after (hours) | 4 | 1 to 48 |
 | Not when older than (days) | 2 | 1 to 14, and longer than "Mail after" |
 | Keep closed records (days) | 90 | 30 to 3650 |
+| Alert phones about new mail (P149) | on | |
+| Silent outside the day window (new mail without a sound at night) | on | |
+| Mail: refresh counts at most every (seconds) | 30 | 10 to 600 |
+| Mail: sound for new mail at most every (seconds) | 60 | 0 to 900 |
+| Mail: ignore mail-server events older than (seconds) | 360 | 60 to 3600 |
+| Mail: keep the list of who reaches which mailbox (seconds) | 600 | 60 to 3600 |
+| Mail: refresh shared mailboxes with at most (members) | 50 | 2 to 500 |
 
 Switch the service off with `cloud_features: {"notifications": false}`; then nothing triggers a phone alert either.
+
+### Mail alerts (P149; owner, 1 December 2026)
+
+`mail.stalwart_events` takes the mail server's signed webhook (POST only, rate-limited, served on the private entry
+point only; refused unless signed with the current or, during a change of key, the previous key; the body is never
+stored or logged) and sends the phones of everyone who reaches the mailbox one content-free alert: the kind `mail`
+(new mail from outside) or `read` (mail changed elsewhere; always silent, at most once per mailbox per interval) and
+the mailbox's JMAP account ID as the mark. Events older than their window or seen before are dropped (an event is
+remembered a minute past its window; the throttles are atomic Redis SET NX EX). When every event of several batches
+is too old, the admin inbox is told (the clocks). A refusal answers 403 or 413 without raising, so the inbox alert
+and the log survive Frappe's rollback. Wrong signatures open an admin inbox alert; other trouble is logged as a fixed
+text, at most once an hour. Mailboxes may be
+shared (owner, 26 November 2026): every person who reaches a group mailbox is told. The rules are in `mail_rules.py`;
+the set-up is in `integrations/mail/README.md` and the SOP `docs/sop/mail-in-the-phone-app.md`. Private site config:
+`cloud_mail_alerts` (`signature_key_file`, `previous_signature_key_file`, `jmap_url`, `account_reader_file`) and,
+optionally, `cloud_mail_logins`. `cloud_features: {"mail_alerts": false}` switches it off (the method then answers
+`ignored`).
 
 On a test site, mail follows the test site's own rules for outgoing mail (see the work list, test-site items).
 
@@ -135,6 +196,9 @@ content, if a document, a site or its name could go to a phone, if a phone could
 anywhere but its record for the Inbox and, unread after 4 hours, one mail (never at night, never twice, never
 when read, never older than 2 days), if a decision or work could keep a text, if a reminder could go out at night or more often than every
 4 hours per person, if a decided thing could stay on a phone, or if a waiting record could be removed.
+`python tests/test_mail_alerts.py`: the mail alerts. They fail if an unsigned webhook were taken, if anything of a
+message could reach a phone, if a member of a shared mailbox were left out, if `read` could ring or repeat within 30
+seconds, or if the mail server were set to send more than its two events.
 
 ## Licenses
 

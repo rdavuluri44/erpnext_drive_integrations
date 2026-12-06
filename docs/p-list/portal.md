@@ -458,3 +458,22 @@ browser; a direct address redirects, hard, to the Desk.
 
 **Records:** proxy rules and settings made for this go into the register of our changes to upstream apps
 (owner, 28 November 2026; see P111).
+
+### P180 — Desk top bar: Mail, Chat, Approvals and Tasks icons with counts
+
+**App:** portal · **Also touches:** erp, mail, general · **State:** in progress
+
+**Why (owner, 4 December 2026):** four icons like the five Desk controls, telling the person about mail, chat,
+approvals and tasks whatever application they are in. Adds to the Inbox; the bell removed on 29 November stays gone.
+
+**What:** unread inbox mail; unread chat messages and invitations; decisions waiting (the Inbox's list); open tasks,
+red with the overdue number when any is late. A click opens Mail, Chat or the Inbox's section. On a computer the
+Desk loads Mail and Chat hidden a few seconds after it opens; nothing signs in for a hidden page (unchanged rule), so
+an icon shows no number until that app can restore its session or is opened. Counts refresh every minute.
+
+**State:** built (branch `p180/desk-status-icons`, on P179); not yet on the test site.
+
+**Acceptance:** on test: counts match each application; no sign-in prompt appears by itself; an app opened after a
+hidden load works; sign-out still ends every session; phone width fits.
+
+**Related:** P111, P121, P170, P73, P109.

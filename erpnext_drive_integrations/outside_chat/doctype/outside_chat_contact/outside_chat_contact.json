@@ -1,0 +1,147 @@
+{
+ "doctype": "DocType",
+ "name": "Outside Chat Contact",
+ "module": "Outside Chat",
+ "engine": "InnoDB",
+ "creation": "2026-12-05 22:00:00.000000",
+ "modified": "2026-12-05 23:30:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "autoname": "hash",
+ "track_changes": 1,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "shown_name",
+ "show_title_field_in_link": 1,
+ "description": "An outsider who wrote to the company bot (P178): the Telegram account, the number it verified as its own, and what the business system knows about that number. Written only by the service; the admin may read it.",
+ "field_order": [
+  "state",
+  "shown_name",
+  "username",
+  "telegram_user_id",
+  "column_number",
+  "number",
+  "number_verified_at",
+  "match_state",
+  "parties",
+  "section_choice",
+  "current_room",
+  "current_until",
+  "assigned_room",
+  "assigned_at",
+  "first_seen_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "state",
+   "fieldtype": "Select",
+   "label": "State",
+   "options": "Unknown\nNumber verified",
+   "default": "Unknown",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "shown_name",
+   "fieldtype": "Data",
+   "label": "Name on Telegram",
+   "in_list_view": 1,
+   "description": "What the Telegram account calls itself. Not proof of who it is.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "username",
+   "fieldtype": "Data",
+   "label": "Telegram user name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "telegram_user_id",
+   "fieldtype": "Data",
+   "label": "Telegram account",
+   "unique": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_number",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "number",
+   "fieldtype": "Data",
+   "label": "Verified number",
+   "in_list_view": 1,
+   "search_index": 1,
+   "description": "Shared with the bot's button; kept only because Telegram marked it as the sender's own.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "number_verified_at",
+   "fieldtype": "Datetime",
+   "label": "Verified at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "match_state",
+   "fieldtype": "Select",
+   "label": "In the business system",
+   "options": "\nMatched\nNo match\nDuplicate match\nNumber used by another account",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "parties",
+   "fieldtype": "Small Text",
+   "label": "Records with this number",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_choice",
+   "fieldtype": "Section Break",
+   "label": "Menu choice"
+  },
+  {
+   "fieldname": "current_room",
+   "fieldtype": "Link",
+   "label": "Department chosen from the menu",
+   "options": "Outside Chat Room",
+   "read_only": 1
+  },
+  {
+   "fieldname": "current_until",
+   "fieldtype": "Datetime",
+   "label": "Chosen until",
+   "read_only": 1
+  },
+  {
+   "fieldname": "assigned_room",
+   "fieldtype": "Link",
+   "label": "Department a member moved them to",
+   "options": "Outside Chat Room",
+   "description": "Set when a member moves this person's thread (from the front desk: assigns a department). Their next message goes there. Cleared when the business system's records about the number change, or the person chooses from the menu.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "assigned_at",
+   "fieldtype": "Datetime",
+   "label": "Moved at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "first_seen_at",
+   "fieldtype": "Datetime",
+   "label": "First seen",
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ]
+}

@@ -45,10 +45,11 @@ NAMES = {'EMP-MINE': 'Worker Mine', 'EMP-OTHER': 'Worker Other', 'EMP-MINE-2': '
 
 
 class Base(unittest.TestCase):
-    patched = ('require_enabled', 'require_user', 'require_face_taker', 'engine', 'rules', 'recognise', 'recordable',
+    patched = ('require_user', 'require_face_taker', 'engine', 'rules', 'recognise', 'recordable',
                'config', 'is_hr', 'is_manager', 'roster_for', 'site_access', 'supervised_users',
-               'live_step_required', 'worker_site', 'enrolled_templates', 'require_enroller', 'end_consent', 'save_doc',
-               'read', 'now_datetime', 'notify_confirmers')
+               'live_step_required', 'worker_site', 'enrolled_templates', 'require_registrar', 'end_consent', 'save_doc',
+               'read', 'now_datetime', 'notify_confirmers', 'deleted_before', 'blocked_faces', 'changed', 'clear_count',
+               'is_hr_head')
 
     def setUp(self):
         self.saved = {n: getattr(face_service, n) for n in self.patched}
@@ -67,14 +68,21 @@ class Base(unittest.TestCase):
         FRAPPE.log_error = lambda **kw: None
         self.user = 'sup'
         self.conf = {}
-        face_service.require_enabled = lambda: None
         face_service.require_user = lambda: self.user
         face_service.require_face_taker = lambda site, user: None
         face_service.engine = lambda: types.SimpleNamespace(model_id='m')
+        self.cleared = []
+        face_service.clear_count = self.cleared.append  # P135: a recognition clears the failed attempts
         face_service.rules = lambda: {}
         face_service.config = lambda: self.conf
         face_service.is_hr = lambda user: user == 'hr'
         face_service.is_manager = lambda user: user == 'manager'
+        # P159: `hr` is the HR Head; HR's registrars are the HR Exec of the site, the HR Head and the admin.
+        face_service.is_hr_head = lambda user: user == 'hr'
+        from erpnext_drive_integrations.custom_hr import teams
+        self.saved_teams = {n: getattr(teams, n) for n in ('is_hr_exec', 'may_register_at')}
+        teams.is_hr_exec = lambda site, user: False
+        teams.may_register_at = lambda site, user: user in ('hr', 'manager')
         face_service.recordable = lambda site, user, employees, shift=None: {'EMP-MINE', 'EMP-MINE-2'} & set(employees)
         self.required = False
         face_service.live_step_required = lambda site: self.required
@@ -82,6 +90,9 @@ class Base(unittest.TestCase):
     def tearDown(self):
         for n, v in self.saved.items():
             setattr(face_service, n, v)
+        from erpnext_drive_integrations.custom_hr import teams
+        for n, v in self.saved_teams.items():
+            setattr(teams, n, v)
         for n, v in self.saved_frappe.items():
             if v is None:
                 if hasattr(FRAPPE, n):
@@ -204,12 +215,16 @@ class People(Base):
         face_service.site_access = lambda site, role, user: (role in (None, 'Supervisor') and user == 'sup') or (
             role in (None, 'Approver') and user == 'pm-other')
         face_service.supervised_users = lambda site, user: []
-        rows = {'Field Face Enrolment': [], 'Field Worker Assignment': [
+        rows = {'Field Face Enrolment': [], 'Field Face Change': [], 'Field Worker Assignment': [
             types.SimpleNamespace(employee='EMP-MINE', site='site-1', supervisor='sup'),
             types.SimpleNamespace(employee='EMP-OTHER', site='site-2', supervisor='sup-2')],
             'Employee': [types.SimpleNamespace(name=e, employee_name=NAMES[e], designation='Mason')
                          for e in ('EMP-MINE', 'EMP-OTHER')]}
         FRAPPE.get_all = lambda doctype, **kw: rows[doctype]
+        FRAPPE.db = types.SimpleNamespace(get_value=lambda *a, **k: None)  # a site with no project: itself
+        self.rows = rows
+        from datetime import datetime
+        face_service.now_datetime = lambda: datetime(2026, 12, 1, 9)
 
     def test_a_supervisor_sees_only_whom_they_may_enrol(self):
         self.assertEqual([w['employee'] for w in face_service.people('site-1')['workers']], ['EMP-MINE'])
@@ -218,6 +233,25 @@ class People(Base):
         self.user = 'hr'
         self.assertEqual([w['employee'] for w in face_service.people('site-1')['workers']], ['EMP-MINE', 'EMP-OTHER'])
 
+    def test_a_removed_or_replaced_face_is_shown_with_its_date(self):
+        # P159 (the developer's 5.4): a face removed when the worker left, or replaced by a confirmed
+        # re-registration, is shown with the date and a code only, to whom may see the worker.
+        self.rows['Field Face Enrolment'] = [types.SimpleNamespace(
+            employee='EMP-MINE', model_id='m', angle_count=1, awaiting_confirmation=0,
+            face_replaced_at='2026-11-30 10:00:00', get=lambda k: '2026-11-30 10:00:00' if k == 'face_replaced_at' else None)]
+        self.rows['Field Worker Assignment'].append(types.SimpleNamespace(employee='EMP-LEFT', site='site-1', supervisor='sup'))
+        self.rows['Field Face Change'] = [types.SimpleNamespace(employee='EMP-LEFT', changed_at='2026-11-29 08:00:00')]
+        employees = self.rows['Employee']
+        FRAPPE.get_all = lambda doctype, **kw: ([types.SimpleNamespace(name='EMP-LEFT', employee_name='Worker Left')]
+                                                if doctype == 'Employee' and kw.get('filters', {}).get('status')
+                                                else employees if doctype == 'Employee' else self.rows[doctype])
+        answer = face_service.people('site-1')
+        mine = answer['workers'][0]
+        self.assertEqual((mine['face_event'], mine['face_event_at']), ('replaced', '2026-11-30 10:00:00'))
+        self.assertEqual(answer['removed'], [{'employee': 'EMP-LEFT', 'employee_name': 'Worker Left', 'site': 'site-1',
+                                              'face_state': 'none', 'face_event': 'removed',
+                                              'code': 'employment_ended', 'face_event_at': '2026-11-29 08:00:00'}])
+
     def test_someone_without_the_site_is_refused(self):
         self.user = 'stranger'
         with self.assertRaises(Refused):
@@ -225,7 +259,7 @@ class People(Base):
 
 
 PASSED = {'challenge': ['blink', 'turn_left'], 'passed': True}
-CONSENT = {'accepted': True, 'agreement_version': '1', 'language': 'English', 'identity_checked': True}
+CONSENT = {'accepted': True, 'agreement_version': '2026-12-4', 'language': 'English', 'identity_checked': True}
 TWIN_REASON = 'Identical twin; both identity documents checked.'
 
 
@@ -278,7 +312,7 @@ class LookAlike(Base):
         FRAPPE.get_doc = lambda values: (self.records.append(values), Doc(values))[1]
         self.enrolment = Doc()
         FRAPPE.new_doc = lambda doctype: self.enrolment
-        face_service.require_enroller = lambda employee, user: None
+        face_service.require_registrar = lambda employee, user: None
         face_service.worker_site = lambda employee: 'site-1'
         face_service.end_consent = lambda *a: None
         face_service.save_doc = lambda doc: doc
@@ -286,7 +320,12 @@ class LookAlike(Base):
         face_service.rules = lambda: face.settings({'minimum_angles': 1})
         face_service.enrolled_templates = lambda model_id, exclude=None: {'EMP-TWIN': [[1.0, 0.0]]}
         self.told = []
-        face_service.notify_confirmers = lambda employee, user: self.told.append((employee, user))
+        face_service.notify_confirmers = lambda employee, user, kind=None: self.told.append((employee, user))
+        # P135: no earlier deletion, no blocked face, and the version log of the phones' download.
+        face_service.deleted_before = lambda employee: None
+        face_service.blocked_faces = lambda model_id: {}
+        self.changes = []
+        face_service.changed = lambda employee, action='Changed': self.changes.append((employee, action))
 
     def tearDown(self):
         for n, v in self.saved_doc.items():
@@ -327,14 +366,17 @@ class LookAlike(Base):
         self.assertTrue(self.enrolment['pending_templates'])
         self.assertEqual(self.told, [('EMP-NEW', 'hr')], 'the project managers are told')
 
-    def test_a_first_enrolment_is_used_at_once(self):
+    def test_a_first_enrolment_waits_for_the_project_manager_and_nothing_of_it_is_matched(self):
+        # Owner, 1 December 2026: until now a first registration was used at once; now it waits like a second one.
         face_service.enrolled_templates = lambda model_id, exclude=None: {}
         answer = self.enrol('sup')
-        self.assertFalse(answer['awaiting_confirmation'])
-        self.assertEqual(self.enrolment['awaiting_confirmation'], 0)
-        self.assertTrue(self.enrolment['templates'])
-        self.assertEqual(self.enrolment['pending_templates'], '')
-        self.assertEqual(self.told, [])
+        self.assertTrue(answer['awaiting_confirmation'])
+        self.assertEqual(answer['kind'], 'first')
+        self.assertEqual((self.enrolment['awaiting_confirmation'], self.enrolment['pending_kind'],
+                          self.enrolment['templates'], self.enrolment['angle_count']), (1, 'first', '', 0))
+        self.assertTrue(self.enrolment['pending_templates'])
+        self.assertEqual(self.told, [('EMP-NEW', 'sup')], 'the project managers are told')
+        self.assertEqual(self.changes, [], 'nothing new for the phones to download until it is confirmed')
 
     def test_anyone_else_gets_the_nameless_refusal_even_with_a_reason(self):
         with self.assertRaises(Exception) as refused:

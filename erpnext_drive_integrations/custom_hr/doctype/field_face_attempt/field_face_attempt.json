@@ -1,0 +1,149 @@
+{
+  "doctype": "DocType",
+  "name": "Field Face Attempt",
+  "module": "Custom HR",
+  "engine": "InnoDB",
+  "autoname": "hash",
+  "track_changes": 0,
+  "description": "A failed face check, a picked name or a mark by hand of one worker (P135, P155), from the phone or online; the rule of three failed attempts, the pick block, mark by hand and the supervisor review count these. Written only by the face service.",
+  "field_order": [
+    "employee",
+    "kind",
+    "at",
+    "counts_as_failure",
+    "outcome",
+    "score",
+    "source",
+    "recorded_by",
+    "site",
+    "attempt_id",
+    "capture",
+    "used_for",
+    "withdrawn",
+    "probe"
+  ],
+  "fields": [
+    {
+      "fieldname": "employee",
+      "label": "Employee",
+      "fieldtype": "Link",
+      "read_only": 1,
+      "options": "Employee",
+      "description": "Empty for an online failed face check of a capture session until a mark by hand or by a picked name names the worker (P155).",
+      "in_list_view": 1,
+      "search_index": 1
+    },
+    {
+      "fieldname": "kind",
+      "label": "Kind",
+      "fieldtype": "Select",
+      "read_only": 1,
+      "options": "failed_check\npick\nhand\nmatch",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "at",
+      "label": "At",
+      "fieldtype": "Datetime",
+      "read_only": 1,
+      "reqd": 1,
+      "in_list_view": 1,
+      "search_index": 1
+    },
+    {
+      "fieldname": "counts_as_failure",
+      "label": "Counts as a failed attempt",
+      "fieldtype": "Check",
+      "read_only": 1,
+      "default": "0"
+    },
+    {
+      "fieldname": "outcome",
+      "label": "Outcome",
+      "fieldtype": "Data",
+      "read_only": 1
+    },
+    {
+      "fieldname": "score",
+      "label": "Score",
+      "fieldtype": "Float",
+      "read_only": 1,
+      "precision": "4"
+    },
+    {
+      "fieldname": "source",
+      "label": "Source",
+      "fieldtype": "Select",
+      "read_only": 1,
+      "options": "Online\nPhone sync"
+    },
+    {
+      "fieldname": "recorded_by",
+      "label": "Recorded by",
+      "fieldtype": "Link",
+      "read_only": 1,
+      "options": "User"
+    },
+    {
+      "fieldname": "site",
+      "label": "Site",
+      "fieldtype": "Link",
+      "read_only": 1,
+      "options": "Field Site"
+    },
+    {
+      "fieldname": "attempt_id",
+      "label": "Attempt ID",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "unique": 1
+    },
+    {
+      "fieldname": "capture",
+      "label": "Capture",
+      "fieldtype": "Link",
+      "read_only": 1,
+      "options": "Field Face Capture"
+    },
+    {
+      "fieldname": "used_for",
+      "label": "Used for the mark",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "description": "A failed face check of a capture session that opened a mark by hand or by a picked name: that mark (P155). Each check opens one mark only."
+    },
+    {
+      "fieldname": "withdrawn",
+      "label": "Withdrawn",
+      "fieldtype": "Check",
+      "read_only": 1,
+      "default": "0",
+      "description": "P158: a hand mark whose maker stopped marking at the site before the server checked it; it no longer counts."
+    },
+    {
+      "fieldname": "probe",
+      "label": "Encrypted face numbers of the photo",
+      "fieldtype": "Long Text",
+      "permlevel": 1,
+      "hidden": 1,
+      "read_only": 1,
+      "print_hide": 1,
+      "report_hide": 1
+    }
+  ],
+  "permissions": [
+    {
+      "role": "HR Manager",
+      "read": 1,
+      "report": 1
+    },
+    {
+      "role": "System Manager",
+      "read": 1,
+      "report": 1
+    }
+  ],
+  "sort_field": "modified",
+  "sort_order": "DESC"
+}

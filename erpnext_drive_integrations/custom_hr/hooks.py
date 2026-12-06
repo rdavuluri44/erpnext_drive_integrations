@@ -9,7 +9,9 @@ before_install = "erpnext_drive_integrations.custom_hr.setup.roles"
 after_install = "erpnext_drive_integrations.custom_hr.setup.install"
 after_migrate = "erpnext_drive_integrations.custom_hr.setup.install"
 after_request = ["erpnext_drive_integrations.custom_hr.web.after_request"]
-app_include_js = ["/assets/erpnext_drive_integrations/custom_hr/launcher.js?v=013"]
+app_include_js = ["/assets/erpnext_drive_integrations/custom_hr/launcher.js?v=013",
+                  # P183: the Desk's "Sent to your phone" panel
+                  "/assets/erpnext_drive_integrations/custom_hr/phone-request-20261205.js?v=1"]
 web_include_js = ["/assets/erpnext_drive_integrations/custom_hr/launcher.js?v=013"]
 boot_session = "erpnext_drive_integrations.custom_hr.web.boot_session"
 doc_events = {
@@ -18,6 +20,11 @@ doc_events = {
     "File": {"validate": "erpnext_drive_integrations.custom_hr.guards.protect_file", "on_trash": "erpnext_drive_integrations.custom_hr.guards.protect_file"},
     "Employee Checkin": {"validate": "erpnext_drive_integrations.custom_hr.guards.block_frappe_hr_checkin"},
     "Attendance": {"before_cancel": "erpnext_drive_integrations.custom_hr.guards.before_cancel_attendance", "validate": "erpnext_drive_integrations.custom_hr.guards.validate_attendance"},
+    # P174: work from home is asked and decided with Frappe HR's leave application; never for a supervisor; a
+    # supervisor's work on a day of approved leave is flagged and the project manager told.
+    "Leave Application": {"validate": "erpnext_drive_integrations.custom_hr.work_from_home.validate_leave", "before_submit": "erpnext_drive_integrations.custom_hr.work_from_home.before_submit_leave", "on_submit": "erpnext_drive_integrations.custom_hr.work_from_home.on_submit_leave", "on_cancel": "erpnext_drive_integrations.custom_hr.work_from_home.on_cancel_leave"},
+    "Attendance Request": {"validate": "erpnext_drive_integrations.custom_hr.work_from_home.validate_attendance_request"},
+    "Field Attendance Entry": {"before_insert": "erpnext_drive_integrations.custom_hr.work_from_home.flag_entry", "after_insert": "erpnext_drive_integrations.custom_hr.work_from_home.tell_project_managers"},
 }
 permission_query_conditions = {
     "Field Attendance Entry": "erpnext_drive_integrations.custom_hr.permissions.entry_query",
@@ -26,14 +33,34 @@ permission_query_conditions = {
     "Field Assignment Event": "erpnext_drive_integrations.custom_hr.permissions.event_query",
     "Field Site": "erpnext_drive_integrations.custom_hr.permissions.site_query",
     "Field Face Capture": "erpnext_drive_integrations.custom_hr.permissions.face_capture_query",
+    # P156: only the roles that review attendance exceptions see them
+    "Field Attendance Exception": "erpnext_drive_integrations.custom_hr.attendance_exception.query",
+    # P159: a project manager or HR Exec sees their sites' team requests
+    "Field Team Request": "erpnext_drive_integrations.custom_hr.teams.request_query",
 }
 has_permission = {doctype: "erpnext_drive_integrations.custom_hr.permissions.has_permission" for doctype in [
     "Field Attendance Entry", "Field Worker Assignment", "Field Shift Allocation", "Field Assignment Event", "Field Site", "Field Face Capture"
 ]}
+has_permission["Field Attendance Exception"] = "erpnext_drive_integrations.custom_hr.attendance_exception.has_permission"
+has_permission["Field Team Request"] = "erpnext_drive_integrations.custom_hr.teams.request_permission"
+# Pay records (decisions 13 and 26) are in pay_hooks.py, which the root hooks.py loads always.
 website_route_rules = [{"from_route": "/field-team", "to_route": "field_team"},
                        {"from_route": "/face-trial", "to_route": "face_trial"}]
 
 # Run on the server; no open browser or phone connection is required.
-scheduler_events = {"cron": {"* * * * *": ["erpnext_drive_integrations.custom_hr.checkout.close_due_entries"]},
+scheduler_events = {"cron": {"* * * * *": ["erpnext_drive_integrations.custom_hr.checkout.close_due_entries"],
+                             # P158 6(b): synced captures whose background re-check was lost
+                             "*/5 * * * *": ["erpnext_drive_integrations.custom_hr.face_sync.sweep_checking"]},
+                    # P141 review: settings written around their pages, told to the admin once
+                    "hourly": ["erpnext_drive_integrations.custom_hr.app_settings.check_settings",
+                               # P183: approvals started on a computer that waited too long on the phone
+                               "erpnext_drive_integrations.custom_hr.phone_requests.expire"],
                     "daily": ["erpnext_drive_integrations.custom_hr.face_queue.purge_rejected",
-                              "erpnext_drive_integrations.custom_hr.request_log.purge"]}
+                              "erpnext_drive_integrations.custom_hr.request_log.purge",
+                              # P135: field attendance phones and the offline face rules
+                              "erpnext_drive_integrations.custom_hr.face_phone.refresh_revocations",
+                              "erpnext_drive_integrations.custom_hr.face_phone.sweep",
+                              "erpnext_drive_integrations.custom_hr.face_phone.prune_changes",
+                              "erpnext_drive_integrations.custom_hr.face_attempts.purge",
+                              # P156: attendance exceptions still open after the set days
+                              "erpnext_drive_integrations.custom_hr.attendance_exception.remind"]}

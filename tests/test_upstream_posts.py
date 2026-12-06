@@ -8,6 +8,7 @@ import json
 import sys
 import tempfile
 import unittest
+import urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,6 +56,20 @@ class Fake:
         if 'example/gone' in url:
             raise AssertionError('a post no longer watched is not checked')
         return copy.deepcopy(self.answers[url])
+
+
+class SearchNamesTheKind(unittest.TestCase):
+    def test_every_search_asks_for_issues_or_pull_requests(self):
+        asked = []
+
+        def get(url, token=None):
+            asked.append(urllib.parse.unquote(url))
+            return {'items': []}
+        up.discover(LEDGER, 'x', get)
+        self.assertEqual(len(asked), 4)
+        for role in ('author', 'commenter'):
+            for kind in ('issue', 'pull-request'):
+                self.assertEqual(sum(1 for u in asked if 'q=%s:' % role in u and 'is:%s&' % kind in u), 1)
 
 
 class Validate(unittest.TestCase):

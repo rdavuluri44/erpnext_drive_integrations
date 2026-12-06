@@ -76,7 +76,8 @@ class OnlyofficeStartPageTests(unittest.TestCase):
     def test_licence_notices_kept_and_modification_stated(self):
         # Logo stays (unlinked); About keeps ONLYOFFICE's notices and gains the
         # modification notice required by the additional terms 2 and 3.
-        self.assertIn('#header-logo{pointer-events:none', PATCHED)
+        self.assertIn("logo.title = 'About ONLYOFFICE (modified version) and licence'", PATCHED)
+        self.assertIn('last modified 4 December 2026', PATCHED)
         self.assertNotIn('#header-logo{display:none', PATCHED)
         self.assertNotIn('#left-btn-about{display:none', PATCHED)
         # About stays (licence) but can always be closed (owner: it got stuck).
@@ -84,7 +85,7 @@ class OnlyofficeStartPageTests(unittest.TestCase):
         # Adding the close button must not un-hide About (it showed on every open).
         block = PATCHED[PATCHED.index("if (!a || doc.getElementById('cloud-about-close')) return;"):PATCHED.index("x.id = 'cloud-about-close'")]
         self.assertNotIn("style.display = ''", block)
-        self.assertIn("'#about-menu-panel{position:fixed!important;left:auto!important;top:auto!important;right:48px!important;bottom:40px!important;'", PATCHED)
+        self.assertIn("'#about-menu-panel{position:fixed!important;left:8px!important;top:34px!important;right:auto!important;bottom:auto!important;filter:grayscale(1);'", PATCHED)
         self.assertIn("'width:min(340px,calc(100vw - 64px))!important;", PATCHED)
         # A fixed card has no offsetParent; open/closed must not depend on it.
         self.assertIn("var aboutOpen = function () { return shown(doc.getElementById('about-menu-panel')); };", PATCHED)
@@ -122,7 +123,7 @@ class OnlyofficeStackTests(unittest.TestCase):
         stack = json.loads((ROOT / 'deployment/stacks/editor-onlyoffice.compose.json').read_text())
         entry = stack['services']['onlyoffice']['entrypoint']
         self.assertEqual(entry[:2], ['/bin/sh', '-c'])
-        self.assertIn('rm -f /var/run/supervisord.pid; exec /app/ds/run-document-server.sh', entry[2])
+        self.assertIn('rm -f /var/run/supervisord.pid; python3 /opt/cloud/patch_sdkjs.py; exec /app/ds/run-document-server.sh', entry[2])
 
 
 class ProductionSwitchTests(unittest.TestCase):
@@ -176,23 +177,54 @@ class DriveEditorFrameTests(unittest.TestCase):
         self.assertIn('border-radius:0!important;z-index:1!important}', js)
         self.assertNotIn('height:auto!important;max-width:none', js)
         # Owner: ✕ centred over the right strip and slightly larger than ⋮.
-        # Owner: ✕ and ⋮ at the top left (reachable on phones); editor header
-        # row starts after them.
-        self.assertIn('body.uf-onlyoffice #app-top-bar-close{right:auto!important;left:10px!important;width:32px!important;height:32px!important;top:0!important}', js)
+        # Owner, 3 December 2026: no Drive ✕ on the editor screen; the editor's own ✕ closes through it,
+        # and ⋮ sits before that ✕.
+        self.assertIn("e.data.type==='close')document.getElementById('app-top-bar-close')?.click()", js)
+        self.assertIn("{ source: 'cloud-editor-ui', type: 'close' }", PATCHED)
+        self.assertIn('#slot-btn-close{margin-left:36px!important}', PATCHED)
+        self.assertIn('body.uf-onlyoffice #app-top-bar-close{display:none!important}', js)
         self.assertIn('body.uf-onlyoffice #oc-openfile-contextmenu-trigger{right:auto!important;left:46px!important}', js)
-        self.assertIn("'.box-tabs{padding-left:84px!important}'", PATCHED)
-        self.assertIn("'.box-tabs>.extra.left{order:3;flex:0 100 auto!important;min-width:34px;overflow:hidden}'", PATCHED)
+        self.assertIn("'.box-tabs{padding-left:4px!important}'", PATCHED)
+        # The logo's icon at the far left opens About; it is never a link to the vendor.
+        self.assertIn("'.box-tabs>.extra.left{flex:0 0 34px!important;width:34px!important;min-width:34px!important;overflow:hidden;display:flex!important;align-items:center;align-self:stretch}'", PATCHED)
+        self.assertIn("e.target.closest('#header-logo')", PATCHED)
+        self.assertIn("doc.getElementById('left-btn-about')", PATCHED)
+        self.assertNotIn('#header-logo{pointer-events:none', PATCHED)
         # P117: the tabs row is a <section> in spreadsheets and presentations but a <div> in text documents,
         # so the layout names the class only; with "section.box-tabs" text documents kept the stock header.
         self.assertNotIn('section.box-tabs', PATCHED)
-        self.assertIn("'.box-tabs>.extra.right{flex:0 100 auto!important;min-width:40px;overflow:hidden}'", PATCHED)
+        self.assertIn("'.box-tabs>.extra.right{flex:0 100 auto!important;min-width:76px;overflow:hidden}'", PATCHED)
         # P117: no "Editing" mode button in the header of text documents.
         self.assertIn('#slot-btn-search,#slot-btn-edit-mode{display:none!important}', PATCHED)
-        self.assertIn('#app-top-bar-close svg{width:24px!important;height:24px!important}', js)
         self.assertIn('#oc-files-context-menu *{font-family:"Segoe UI",Arial', js)
         # Drive closes its file menu when the editor reports a click.
         self.assertIn("e.data.type==='pointerdown')dismissContext()", js)
         self.assertIn("{ source: 'cloud-editor-ui', type: 'pointerdown' }", PATCHED)
+
+
+
+class OwnerListOfFourthDecember(unittest.TestCase):
+    def test_header_is_ours_from_the_first_moment(self):
+        page = (ROOT / 'integrations/onlyoffice/editor-wopi.ejs').read_text(encoding='utf-8')
+        self.assertIn('EARLY-HEADER-BEGIN', page)
+        self.assertIn("var CLOUD_EARLY_CSS = '#box-right-btn-group .btn-current-user,#slot-btn-search", page)
+        self.assertIn("margin:0 0 0 9px!important}", page)
+        self.assertIn('cloudReportHeader();', page.split('var cloudReportHeader')[1].split('var onRequestClose')[0])
+
+    def test_drive_button_waits_for_its_place_and_matches_the_title(self):
+        drive = (ROOT / 'integrations/drive/workspace.js').read_text(encoding='utf-8')
+        self.assertIn('body.uf-onlyoffice:not(.uf-header):not(.uf-header-late) #oc-openfile-contextmenu-trigger{visibility:hidden!important}', drive)
+        self.assertIn('--uf-dots-color', drive)
+
+class EditorFileNameTests(unittest.TestCase):
+    def test_file_name_moves_to_the_bottom_bar_and_the_corner_keeps_both_buttons(self):
+        page = (Path(__file__).resolve().parents[1] / 'integrations/onlyoffice/editor-wopi.ejs').read_text(encoding='utf-8')
+        block = page[page.index('NAME-BOTTOM-BEGIN'):page.index('NAME-BOTTOM-END')]
+        self.assertIn("host.insertBefore(name, before)", block)      # moved, never copied
+        self.assertNotIn('cloneNode', block)
+        self.assertIn("getElementById('status-filtered-box')", block)
+        self.assertIn('cloudNameToBottom(doc, w);', page)
+        self.assertIn('min-width:76px', page)                        # room for the file menu and the close button
 
 
 if __name__ == '__main__':

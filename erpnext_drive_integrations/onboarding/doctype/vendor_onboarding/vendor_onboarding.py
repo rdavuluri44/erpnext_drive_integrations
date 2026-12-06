@@ -8,7 +8,7 @@ from erpnext_drive_integrations.onboarding.vendor import VENDOR_FIELDS as FORM_F
 
 SYSTEM_FIELDS = ("status", "response_request", "supplier", "approved_by", "approved_on", "checks", "sent_snapshot",
                  "gst_legal_name", "gst_trade_name", "gst_status", "gst_category", "gst_checked_on", "from_gst",
-                 "bank_name", "bank_branch")
+                 "bank_name", "bank_branch", "mobile_verified_number", "mobile_verified_on", "mobile_verified_how")
 VENDOR_FIELDS = (*FORM_FIELDS, "invite_name", "invite_email", "invite_mobile")
 PERSON_LOCKED = ("person_name", "designation", "email", "mobile", "is_principal", "whatsapp_opt_in", "opt_in_on", "email_verified_on")
 

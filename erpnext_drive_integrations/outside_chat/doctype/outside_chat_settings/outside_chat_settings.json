@@ -1,0 +1,197 @@
+{
+ "doctype": "DocType",
+ "name": "Outside Chat Settings",
+ "module": "Outside Chat",
+ "engine": "InnoDB",
+ "creation": "2026-12-05 22:00:00.000000",
+ "modified": "2026-12-05 23:30:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "issingle": 1,
+ "track_changes": 1,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "description": "The settings of outside communication through the company bot (P178). Admin only; every change is kept in the versions (who, what, when). Defaults and ranges are in outside_chat/rules.py; the bot's token and secret are not settings: they are in the private site config.",
+ "field_order": [
+  "webhook_calls_per_minute",
+  "inbound_per_sender_minute",
+  "text_max_chars",
+  "menu_choice_hours",
+  "delivery_tries",
+  "refused_calls_before_alert",
+  "default_country_code",
+  "pull_events_per_run",
+  "consent_expiry_hours",
+  "front_desk_wait_minutes",
+  "working_start_hour",
+  "working_end_hour",
+  "member_edit_minutes",
+  "move_messages_max",
+  "member_sends_per_hour",
+  "review_day_of_month",
+  "working_days",
+  "sensitive_words",
+  "review_reminded_for"
+ ],
+ "fields": [
+  {
+   "fieldname": "webhook_calls_per_minute",
+   "fieldtype": "Int",
+   "label": "Calls the bot's address accepts in a minute",
+   "default": "600",
+   "reqd": 1,
+   "description": "60 to 6000. More calls than this in a minute are refused (rate_limited); Telegram sends them again."
+  },
+  {
+   "fieldname": "inbound_per_sender_minute",
+   "fieldtype": "Int",
+   "label": "Messages one outsider may send in a minute",
+   "default": "20",
+   "reqd": 1,
+   "description": "5 to 120. Messages above it are dropped unread; the outsider is told once and the admin at most once an hour."
+  },
+  {
+   "fieldname": "text_max_chars",
+   "fieldtype": "Int",
+   "label": "Longest message sent to an outsider (characters)",
+   "default": "3500",
+   "reqd": 1,
+   "description": "200 to 4000. A longer message is not sent; the bot says so in the thread. Telegram's own limit is 4096."
+  },
+  {
+   "fieldname": "menu_choice_hours",
+   "fieldtype": "Int",
+   "label": "Hours a department chosen from the menu stays chosen",
+   "default": "12",
+   "reqd": 1,
+   "description": "1 to 168. Counted from the outsider's last message to that department; after it the menu is shown again."
+  },
+  {
+   "fieldname": "delivery_tries",
+   "fieldtype": "Int",
+   "label": "Tries to pass a message on before it is reported as not delivered",
+   "default": "5",
+   "reqd": 1,
+   "description": "1 to 20. One try a minute."
+  },
+  {
+   "fieldname": "refused_calls_before_alert",
+   "fieldtype": "Int",
+   "label": "Calls with a wrong secret in ten minutes before the admin is told",
+   "default": "5",
+   "reqd": 1,
+   "description": "1 to 100."
+  },
+  {
+   "fieldname": "default_country_code",
+   "fieldtype": "Int",
+   "label": "Country code of numbers written without one",
+   "default": "91",
+   "reqd": 1,
+   "description": "1 to 999. Used only to read the numbers kept on suppliers, customers and contacts."
+  },
+  {
+   "fieldname": "pull_events_per_run",
+   "fieldtype": "Int",
+   "label": "Room messages read in one run, per room",
+   "default": "200",
+   "reqd": 1,
+   "description": "50 to 1000. The rest is read at the next run, a minute later."
+  },
+  {
+   "fieldname": "consent_expiry_hours",
+   "fieldtype": "Int",
+   "label": "Hours a consent request can be answered",
+   "default": "72",
+   "reqd": 1,
+   "description": "1 to 720. A consent request not answered within this time is marked expired; its buttons are removed."
+  },
+  {
+   "fieldname": "front_desk_wait_minutes",
+   "fieldtype": "Int",
+   "label": "Working minutes a message may wait at the front desk",
+   "default": "30",
+   "reqd": 1,
+   "description": "5 to 480. Counted only inside the working hours of working days. The admin is alerted once for each waiting thread."
+  },
+  {
+   "fieldname": "working_start_hour",
+   "fieldtype": "Int",
+   "label": "Working hours start (hour of the day)",
+   "default": "9",
+   "reqd": 1,
+   "description": "0 to 23. The hour of the day (site time) working hours start."
+  },
+  {
+   "fieldname": "working_end_hour",
+   "fieldtype": "Int",
+   "label": "Working hours end (hour of the day)",
+   "default": "18",
+   "reqd": 1,
+   "description": "1 to 24. The hour of the day (site time) working hours end; later than the start."
+  },
+  {
+   "fieldname": "member_edit_minutes",
+   "fieldtype": "Int",
+   "label": "Minutes a member may edit or delete a message sent to an outsider",
+   "default": "15",
+   "reqd": 1,
+   "description": "1 to 120. Inside it a member's edit or deletion of their own message reaches the outsider; later a correction is sent instead."
+  },
+  {
+   "fieldname": "move_messages_max",
+   "fieldtype": "Int",
+   "label": "Most messages that may go along when a thread is moved",
+   "default": "10",
+   "reqd": 1,
+   "description": "0 to 50. The outsider's last messages a member may take along with \"!move <department> +N\". None go along unless asked for."
+  },
+  {
+   "fieldname": "member_sends_per_hour",
+   "fieldtype": "Int",
+   "label": "Messages one member may send from records in an hour",
+   "default": "30",
+   "reqd": 1,
+   "description": "1 to 600. Messages one member may send from records in the Desk in an hour."
+  },
+  {
+   "fieldname": "review_day_of_month",
+   "fieldtype": "Int",
+   "label": "Day of the month the admin is reminded to review the member lists",
+   "default": "1",
+   "reqd": 1,
+   "description": "1 to 28. The admin inbox gets one reminder a month on or after this day."
+  },
+  {
+   "fieldname": "working_days",
+   "fieldtype": "Data",
+   "label": "Working days",
+   "default": "Mon,Tue,Wed,Thu,Fri,Sat",
+   "description": "One or more of Mon, Tue, Wed, Thu, Fri, Sat, Sun, separated by commas. Empty means the default."
+  },
+  {
+   "fieldname": "sensitive_words",
+   "fieldtype": "Small Text",
+   "label": "Words that are never sent in a bot message (only a link is)",
+   "default": "salary, payslip, pay slip, bank account, account number, ifsc, aadhaar, pan number, pan card, passport, password, otp",
+   "description": "1 to 200 words or short phrases of 2 to 40 characters, separated by commas. A message of the business system that holds one is not sent: only a link to a secure page is. Empty means the default list."
+  },
+  {
+   "fieldname": "review_reminded_for",
+   "fieldtype": "Data",
+   "label": "Month the admin was last reminded to review the lists",
+   "read_only": 1,
+   "hidden": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1
+  }
+ ]
+}

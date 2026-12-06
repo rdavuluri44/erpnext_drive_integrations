@@ -9,9 +9,10 @@ import json
 from datetime import datetime, time
 import frappe
 from frappe.utils import get_datetime, getdate, now_datetime, nowdate, cint
-from erpnext_drive_integrations.custom_hr.access import require_user, require_site, require_manager, eligible_supervisor, site_access, is_manager, site_ids, self_sites
+from erpnext_drive_integrations.custom_hr.access import require_user, require_site, require_manager, eligible_supervisor, site_access, is_manager, is_hr_or_admin, site_ids, self_sites
 from erpnext_drive_integrations.custom_hr.access import approval_access, can_verify, supervised_users, verifier_for, has_membership, APPROVER
-from erpnext_drive_integrations.custom_hr import domain
+from erpnext_drive_integrations.custom_hr.access import refuse_project_manager, member_site_ids, engineer_leads
+from erpnext_drive_integrations.custom_hr import app_settings, checkout, domain
 
 
 def stop(message,code='refused',exc=None):
@@ -29,6 +30,11 @@ def fail_rule(fn,*args,**kwargs):
 
 def save(doc):
     doc.flags.field_service=True
+    # P158: the app version of the last save that came from the app (X-App-Version); kept when the save has none.
+    if doc.doctype=='Field Attendance Entry':
+        from erpnext_drive_integrations.custom_hr import handshake
+        version=handshake.app_version()
+        if version:doc.app_version=version
     return doc.insert(ignore_permissions=True) if doc.is_new() else doc.save(ignore_permissions=True)
 
 
@@ -44,9 +50,9 @@ def lock_doc(doctype,name):
 
 def lock_employee(employee):
     if not frappe.db.sql('SELECT name FROM `tabEmployee` WHERE name=%s FOR UPDATE',(employee,)):
-        frappe.throw('Employee not found.')
+        stop('Employee not found.','not_found')
     doc=frappe.get_doc('Employee',employee)
-    if doc.status!='Active':frappe.throw('This employee is not active.')
+    if doc.status!='Active':stop('This employee is not active.','employee_inactive')
     return doc
 
 
@@ -56,18 +62,43 @@ def as_time(value):
     return get_datetime(f'2000-01-01 {value}').time()
 
 
-def shift_now(site,at=None):
-    """The shift the server takes for a person's own check-in at this moment (P122, domain.choose_shift)."""
+def _site_shift_times(site):
     shifts=[]
     for name in dict.fromkeys(s for s in (site.day_shift,site.night_shift) if s):
         d=frappe.db.get_value('Shift Type',name,['start_time','end_time'],as_dict=True)
         if d:shifts.append((name,as_time(d.start_time),as_time(d.end_time)))
-    return fail_rule(domain.choose_shift,at or now_datetime(),shifts)
+    return shifts
+
+
+def shift_now(site,at=None):
+    """The shift the server takes for a person's own check-in at this moment (P122, domain.choose_shift)."""
+    return fail_rule(domain.choose_shift,at or now_datetime(),_site_shift_times(site))
+
+
+def current_shift(site):
+    """The shift running now for `bootstrap`, or None for a site without a (usable) shift: an answer about one site
+    never fails the whole sign-in (P134)."""
+    shifts=_site_shift_times(site)
+    return domain.choose_shift(now_datetime(),shifts) if shifts else None
+
+
+def site_shifts(site):
+    """The site's shifts for `bootstrap`, day first. A site with one shift has one (P134: an empty slot was asked
+    for and failed the whole bootstrap); a shift whose Shift Type is gone is left out."""
+    return [dict(shift_details(site,name),label=label) for name,label in ((site.day_shift,'Day'),(site.night_shift,'Night'))
+            if name and frappe.db.exists('Shift Type',name)]
+
+
+def team_photo_required(site):
+    """Field Site `team_photo_required` (P134): on (the default, also for a site saved before the setting), a worker
+    marked present needs a photograph; off, the place and the time are enough."""
+    value=site.get('team_photo_required') if hasattr(site,'get') else frappe.db.get_value('Field Site',site,'team_photo_required')
+    return value is None or bool(cint(value))
 
 
 def shift_details(site,shift,at=None):
     """The shift and its attendance date for a capture taken `at` (default now; offline captures pass their time)."""
-    if shift not in (site.day_shift,site.night_shift):stop('Choose one of this site’s shifts.','not_a_site_shift')
+    if not shift or shift not in (site.day_shift,site.night_shift):stop('Choose one of this site’s shifts.','not_a_site_shift')
     d=frappe.get_doc('Shift Type',shift)
     day=domain.shift_date(at or now_datetime(),as_time(d.start_time),as_time(d.end_time))
     return dict(name=d.name,start=as_time(d.start_time).strftime('%H:%M'),end=as_time(d.end_time).strftime('%H:%M'),attendance_date=str(day))
@@ -75,7 +106,7 @@ def shift_details(site,shift,at=None):
 
 def assignment(employee,site=None,day=None,shift=None,lock=False):
     name=frappe.db.get_value('Field Worker Assignment',{'employee':employee},'name')
-    if not name:frappe.throw('This worker has no responsible supervisor. Ask the attendance manager to assign them.')
+    if not name:stop('This worker has no approved team yet. The HR Exec asks for one, and the project manager or the HR Head approves it.','no_team')
     base=lock_doc('Field Worker Assignment',name) if lock else frappe.get_doc('Field Worker Assignment',name)
     if site and base.site!=site:frappe.throw('The worker has moved to another site. Refresh your team.')
     extra=None
@@ -84,6 +115,26 @@ def assignment(employee,site=None,day=None,shift=None,lock=False):
         if extra_name:extra=lock_doc('Field Shift Allocation',extra_name) if lock else frappe.get_doc('Field Shift Allocation',extra_name)
     effective=extra or base
     return base,extra,dict(supervisor=effective.supervisor,locked_by=base.locked_by or effective.locked_by,machine_required=bool(base.machine_required))
+
+
+def person_name(user):
+    """A person's full name for the app to show beside a user ID it never shows (3.5 on #225; owner, 2 December
+    2026): the User's full name, else their Employee's name; never the user ID or a mail address (None then)."""
+    if not user or user in ('Guest','Administrator'):
+        return None
+    name=frappe.db.get_value('User',user,'full_name') or frappe.db.get_value('Employee',{'user_id':user},'employee_name')
+    name=str(name or '').strip()
+    return name if name and '@' not in name and name!=user else None
+
+
+def with_names(rows,field='captured_by'):
+    """Each row gets `<field>_name` (person_name), looked up once per person."""
+    seen={}
+    for row in rows:
+        user=row.get(field)
+        if user not in seen:seen[user]=person_name(user)
+        row[field+'_name']=seen[user]
+    return rows
 
 
 def notify(user,title,entry=None):
@@ -115,42 +166,89 @@ def event(employee,site,previous,destination,scope,day,shift,locked,remarks):
         scope=scope,attendance_date=day,shift=shift,approver_locked=cint(locked),remarks=remarks)))
 
 
+def sites_with_project_managers_who_mark():
+    """Read-only (for the release check, `bench --site <site> execute
+    erpnext_drive_integrations.custom_hr.service.sites_with_project_managers_who_mark`): the sites whose enabled members
+    give one person both the project manager's place and a supervisor's or engineer's (owner, 1 December 2026). Their
+    data is not changed; the Field Site refuses them when they are next saved. Answers [{site, site_name, users}]."""
+    found=[]
+    rows=frappe.get_all('Field Site Member',filters={'parenttype':'Field Site','enabled':1},
+                        fields=['parent','user','team_role','enabled'],limit=100000)
+    by_site={}
+    for row in rows:by_site.setdefault(row.parent,[]).append(row)
+    for site in sorted(by_site):
+        users=domain.project_managers_who_mark(by_site[site])
+        if users:found.append({'site':site,'site_name':frappe.db.get_value('Field Site',site,'site_name'),'users':users})
+    return found
+
+
+def project_managers_who_mark_anywhere():
+    """Read-only (for the release check, `bench --site <site> execute
+    erpnext_drive_integrations.custom_hr.service.project_managers_who_mark_anywhere`): the people listed, enabled, as
+    project manager at one site and as supervisor or engineer at another (owner, 1 December 2026, G1: a project
+    manager anywhere is one everywhere, so they mark nobody). Answers [{user, approver_at, marks_at}]."""
+    rows=frappe.get_all('Field Site Member',filters={'parenttype':'Field Site','enabled':1},
+                        fields=['parent','user','team_role','enabled'],limit=100000)
+    enabled=set(frappe.get_all('Field Site',filters={'enabled':1},pluck='name'))
+    rows=[r for r in rows if r.parent in enabled]
+    found=[]
+    for user in domain.project_managers_who_mark(rows):
+        mine=[r for r in rows if r.user==user]
+        found.append({'user':user,'approver_at':sorted({r.parent for r in mine if r.team_role=='Approver'}),
+                      'marks_at':sorted({r.parent for r in mine if r.team_role in ('Supervisor','Verifier','HR Exec')})})
+    return found
+
+
+def teams_outside_departments():
+    """Read-only (for the release check, `bench --site <site> execute
+    erpnext_drive_integrations.custom_hr.service.teams_outside_departments`; review of P159, M4): active workers in
+    a team whose department is not one their supervisor marks for at that site, and active managed workers with no
+    department. Changes nothing. Answers {outside: [{employee, site, supervisor, department}], no_department:
+    [employee]}."""
+    rows=frappe.get_all('Field Worker Assignment',fields=['employee','site','supervisor'],limit=100000)
+    members=frappe.get_all('Field Site Member',filters={'parenttype':'Field Site','enabled':1,
+        'team_role':['in',['Supervisor','Verifier']]},fields=['parent','user','department'],limit=100000)
+    marks={}
+    for m in members:
+        if m.department:marks.setdefault((m.parent,m.user),set()).add(m.department)
+    outside,missing=[],[]
+    for row in rows:
+        worker=frappe.db.get_value('Employee',row.employee,['status','department'],as_dict=True) or frappe._dict()
+        if worker.get('status')!='Active':continue
+        if not worker.get('department'):
+            missing.append(row.employee)
+        elif worker.department not in marks.get((row.site,row.supervisor),set()):
+            outside.append({'employee':row.employee,'site':row.site,'supervisor':row.supervisor,
+                            'department':worker.department})
+    return {'outside':outside,'no_department':sorted(missing)}
+
+
 def transfer(employees,site,destination,scope,shift,remarks=''):
-    user=require_user();lock_doc('Field Site',site);location=require_site(site)
-    frappe.db.sql('SELECT name FROM `tabUser` WHERE name=%s FOR UPDATE',(destination,))
-    details=shift_details(location,shift);day=details['attendance_date']
-    if scope not in ('Ongoing','This shift'):frappe.throw('Choose Ongoing or This shift.')
-    if not eligible_supervisor(site,destination):frappe.throw('Choose an enabled supervisor from this site.')
-    is_approver=site_access(site,'Approver',user)
-    employees=sorted(set(employees))
-    if not employees or len(employees)>100:frappe.throw('Select between 1 and 100 workers.')
-    moved=[]
-    for employee in employees:
-        lock_employee(employee)
-        base,extra,effective=assignment(employee,site,day,shift,lock=True)
-        fail_rule(domain.validate_transfer,user,effective['supervisor'],destination,is_approver,bool(base.locked_by),bool(extra and extra.locked_by))
-        # A temporary assignee cannot alter the permanent team of another supervisor.
-        if scope=='Ongoing' and not is_approver and base.supervisor!=user:
-            frappe.throw('You can move this temporary worker for this shift only.')
-        if scope=='Ongoing':
-            # An approver's ongoing instruction supersedes remaining current/future exceptions.
-            overrides=frappe.get_all('Field Shift Allocation',filters={'employee':employee,'attendance_date':['>=',day]},pluck='name')
-            for name in overrides:
-                override=lock_doc('Field Shift Allocation',name)
-                if not is_approver and override.locked_by:frappe.throw('An approver has reserved this worker for a shift. Ask them to reassign.')
-                override.supervisor=destination;override.locked_by=user if is_approver else None
-                override.assigned_by=user;override.effective_at=now_datetime();save(override)
-            base.supervisor=destination;base.locked_by=user if is_approver else None
-            base.lock_reason=remarks if is_approver else '';base.assigned_by=user;base.effective_at=now_datetime();save(base)
-        else:
-            doc=extra or frappe.get_doc(dict(doctype='Field Shift Allocation',allocation_key=key(employee,day,shift),
-                employee=employee,site=site,attendance_date=day,shift=shift))
-            doc.supervisor=destination;doc.locked_by=user if is_approver else None;doc.assigned_by=user;doc.effective_at=now_datetime();save(doc)
-        e=event(employee,site,effective['supervisor'],destination,scope,day if scope=='This shift' else None,
-                shift if scope=='This shift' else None,is_approver,str(remarks or '')[:2000])
-        notify(destination,f'Worker transferred to you: {employee}',e)
-        moved.append(employee)
-    return {'moved':moved,'scope':scope,'locked':is_approver}
+    """Moving workers directly is gone (owner, 1 December 2026; P159): nobody moves a worker from one team to
+    another. The HR Exec of the project (or the HR Head or the admin) asks for an ongoing team change, which waits
+    for the approver the approval screen names (teams.request); the answer lists the requests and moves nobody yet.
+    A supervisor's own "move for this shift" or ongoing move is refused (`not_allowed`): another supervisor of the
+    worker's department marks them instead, flagged for the project manager. A move for one shift is refused
+    (`shift_moves_off`). A project manager is refused as before."""
+    from erpnext_drive_integrations.custom_hr import teams
+    user=require_user()
+    if not teams.may_request(site,user):
+        stop('Workers are not moved by supervisors or project managers. A supervisor of the worker’s department marks '
+             'them; the HR Exec asks for a team change.','not_allowed',frappe.PermissionError)
+    if scope!='Ongoing':
+        stop('Workers are not moved for one shift. Another supervisor of the worker’s department marks them, flagged '
+             'for the project manager.','shift_moves_off')
+    found=teams.request(employees,site,destination,remarks)
+    return {'moved':[],'requested':[r['name'] for r in found],'requests':found,'scope':'Ongoing','locked':False,
+            'pending':True}
+
+
+def sent_photo_bytes(data):
+    """The photo's bytes exactly as the phone sent them: base64-decoded, before our re-encoding. This is what the key
+    phone signs as `photo_sha256` (P172); `decode_photo` re-encodes, so its bytes can never match what was signed."""
+    if not isinstance(data,str) or ',' not in data:return None
+    try:return base64.b64decode(data.split(',',1)[1],validate=True)
+    except (ValueError,binascii.Error):return None
 
 
 def decode_photo(data):
@@ -177,7 +275,8 @@ def moment(data,with_gps=False):
     offset=data.get('clock_offset_s',0) if offline else 0
     if not with_gps:return fail_rule(domain.corrected_time,now_datetime(),offline,device,offset)
     gps=get_datetime(data.get('gps_captured_at')) if data.get('gps_captured_at') else None
-    return fail_rule(domain.capture_time,now_datetime(),gps,offline,device,offset)
+    # P141: the location's age is judged by the setting in force when the capture was taken.
+    return fail_rule(domain.capture_time,now_datetime(),gps,offline,device,offset,app_settings.location_max_age)
 
 
 def mark_offline(doc,data):
@@ -198,17 +297,27 @@ def capture(data,actor=None,evidence=None):
     the capture is recorded in the name of the supervisor who took the photograph, with the photograph, place and
     time that were validated when the capture reached the server."""
     user=actor or require_user()
+    # G1 (owner, 1 December 2026): a project manager at any site marks nobody at any site. The face queue's record
+    # (`evidence`) is of a capture taken earlier, decided by the project manager.
+    if not evidence:refuse_project_manager(user)
     site=require_site(data.get('site'))
     supervisor_access = site_access(site.name, 'Supervisor', user)
     verifier_access = site_access(site.name, 'Verifier', user)
-    if not (supervisor_access or verifier_access):
+    # G4 (owner, 1 December 2026): a capture made offline by someone removed from the site since, which the project
+    # manager decided in the face queue: recorded in their name, marked, without their (gone) team rights.
+    removed=bool(evidence and evidence.get('removed_member'))
+    if not (supervisor_access or verifier_access or removed):
         frappe.throw('You cannot record attendance at this site.', frappe.PermissionError)
     employee=data.get('employee');worker=lock_employee(employee)
     if worker.user_id==user:frappe.throw('Use your own check-in to record your attendance.')
+    # A team mark taken where the supervisor's phone reports a made-up location is refused as the own check-in is
+    # (P136): the same code and the same note to the approvers. The face queue validated its place on arrival.
+    if not evidence and domain.flag(data.get('mock_location')):made_up_location(site,worker,user,team=True)
     details=shift_details(site,data.get('shift'),evidence['captured_at'] if evidence else moment(data));day=details['attendance_date']
     base,extra,effective=assignment(employee,site.name,day,details['name'],lock=True)
     supervisor = effective['supervisor']
-    can_capture_own_team = supervisor_access and supervisor == user
+    # P159: an engineer may lead a team like a supervisor; their own team is theirs to mark.
+    can_capture_own_team = (supervisor_access or verifier_access) and supervisor == user
     can_capture_subteam = supervisor in supervised_users(site.name, user)
     request_id=str(data.get('request_id') or '')
     if not re.fullmatch(r'[A-Za-z0-9_-]{16,80}',request_id):frappe.throw('Missing request identifier. Reopen the capture screen.')
@@ -216,34 +325,45 @@ def capture(data,actor=None,evidence=None):
     capture_id=str(data.get('capture_id') or '')
     if not re.fullmatch(r'[A-Za-z0-9_-]{16,80}',capture_id):frappe.throw('Missing capture identifier. Reopen the capture screen.')
     digest=hashlib.sha256(json.dumps(data,sort_keys=True,default=str).encode()).hexdigest()
+    # P159: a worker of another team in one of the marker's departments is marked too, flagged; another department
+    # is refused (approval_rules.mark_scope). The first mark of a worker and shift wins.
+    # Checked for the own team too: a worker whose department changed is no longer marked by it (review, H1).
+    other_team=False
+    if not removed and (supervisor_access or verifier_access):
+        from erpnext_drive_integrations.custom_hr import approval_rules, teams
+        other_team=fail_rule(approval_rules.mark_scope,can_capture_own_team or can_capture_subteam,
+                             worker.get('department'),teams.marking_departments(site.name,user))==approval_rules.OTHER_TEAM
     if existing:
         doc=lock_doc('Field Attendance Entry',existing)
-        if doc.captured_by!=user:frappe.throw('Another supervisor has already recorded this worker for the shift.')
+        if doc.captured_by!=user:stop('Another supervisor has already recorded this worker for the shift.','already_marked')
         if (doc.employee,doc.site,doc.shift)!=(employee,site.name,details['name']):frappe.throw('The capture does not match the original worker, site and shift.')
         if doc.last_capture_id==capture_id:
-            if doc.last_capture_digest!=digest:frappe.throw('A retry cannot change the capture. Refresh and try again.')
-            return {'name':doc.name,'state':doc.state,'revision':doc.revision}
+            if doc.last_capture_digest!=digest:stop('A retry cannot change the capture. Refresh and try again.','request_id_mismatch')
+            return {'name':doc.name,'state':doc.state,'revision':doc.revision,'repeated':True}
         effective['machine_required']=bool(doc.machine_required)
         if doc.state in ('Pending Verification','Submitted','Verified','Approved','Rejected'):
-            if doc.request_id==request_id:return {'name':doc.name,'state':doc.state}
+            if doc.request_id==request_id:return {'name':doc.name,'state':doc.state,'revision':doc.revision,'repeated':True}
             if doc.state=='Rejected':stop('Attendance for this worker and shift was rejected. A rejection is final.','rejected_final')
             frappe.throw('Attendance has already been submitted for this worker and shift.')
-        if doc.captured_by != doc.responsible_supervisor and (
+        if doc.get('other_team_mark') and not other_team and not (can_capture_own_team or can_capture_subteam):
+            frappe.throw('This worker is no longer in one of your departments.', frappe.PermissionError)
+        if not doc.get('other_team_mark') and doc.captured_by != doc.responsible_supervisor and (
                 not can_capture_subteam or supervisor != doc.responsible_supervisor):
             frappe.throw('This worker is no longer on your assigned team.', frappe.PermissionError)
-        if doc.captured_by == doc.responsible_supervisor and not supervisor_access:
+        if not doc.get('other_team_mark') and doc.captured_by == doc.responsible_supervisor and not supervisor_access:
             frappe.throw('You cannot edit this submission.', frappe.PermissionError)
         # Require revision match so a stale phone cannot overwrite a returned correction.
         if cint(data.get('revision'))!=doc.revision:frappe.throw('This record changed. Refresh before editing.')
     else:
-        if not (can_capture_own_team or can_capture_subteam):
+        if not (can_capture_own_team or can_capture_subteam or removed or other_team):
             frappe.throw('This worker is no longer assigned to you. Refresh your team.', frappe.PermissionError)
-        if frappe.db.exists('Field Attendance Entry',{'request_id':request_id}):frappe.throw('This request identifier is already used.')
+        if frappe.db.exists('Field Attendance Entry',{'request_id':request_id}):stop('This request identifier is already used.','request_id_used')
         doc=frappe.get_doc(dict(doctype='Field Attendance Entry',attendance_key=key(employee,day,details['name']),request_id=request_id,
             employee=employee,employee_name=worker.employee_name,site=site.name,project=site.project,company=worker.company,attendance_date=day,
             shift=details['name'],captured_by=user,responsible_supervisor=supervisor,captured_at=now_datetime(),revision=1,state='Draft',
-            verification_required=domain.verification_needed(site.get('engineer_verification'),can_capture_subteam,
-                                                             verifier_for(site.name, supervisor))))
+            other_team_mark=cint(other_team),
+            verification_required=0 if other_team else domain.verification_needed(site.get('engineer_verification'),
+                                                             can_capture_subteam,verifier_for(site.name, supervisor))))
     status=data.get('attendance_status') or 'Present';mode=data.get('work_mode') or 'Not applicable';asset=data.get('asset') or None
     fail_rule(domain.validate_work_mode,effective['machine_required'],status,mode,asset,{r.asset for r in site.assets})
     remarks=str(data.get('remarks') or '').strip()
@@ -252,7 +372,16 @@ def capture(data,actor=None,evidence=None):
     chosen_by,score=fail_rule(domain.face_choice,data.get('chosen_by'),data.get('score'))
     if status=='Absent' and not remarks:frappe.throw('Add a reason when marking a worker absent.')
     photo=evidence['photo'] if evidence else decode_photo(data['photo']) if data.get('photo') else None
-    if status=='Present' and not (photo or doc.photo):frappe.throw('Capture the worker’s photograph.')
+    fail_rule(domain.team_photo_needed,team_photo_required(site),status,bool(photo or doc.photo))
+    # P155 (owner, 1 December 2026): a worker marked present is marked by face; by hand, or by a picked name, only as
+    # the small allowance that failed face checks in a row open (team_mark_rules). Face attendance is always on: there
+    # is no server-wide switch (owner, 1 December 2026, after the legal opinion).
+    hand_key=f'{doc.attendance_key}:hand'
+    allowance,session=False,[]
+    if status=='Present':
+        allowance,session=team_mark_rules(employee,chosen_by,bool(photo or doc.photo),hand_key,queue=bool(evidence),
+            user=user,site=site.name,session=data.get('session_attempts'),at=None if evidence else moment(data),
+            match=data.get('attempt_id'),match_key=f'{doc.attendance_key}:match')
     if evidence:
         for field in ('latitude','longitude','accuracy_m','gps_captured_at','captured_at','captured_offline','device_captured_at','clock_offset_s'):
             doc.set(field,evidence[field])
@@ -266,6 +395,7 @@ def capture(data,actor=None,evidence=None):
     doc.face_chosen_by=chosen_by;doc.face_score=score
     # A second face registration of this worker that nobody has confirmed yet: the entry goes to the project manager, marked.
     doc.face_registration_unconfirmed=cint(face_registration_unconfirmed(employee))
+    doc.captured_by_removed=cint(removed)
     doc.machine_required=cint(effective['machine_required']);doc.state='Draft';doc.review_remarks=''
     doc.verified_by = doc.verified_at = doc.verification_method = None
     doc.last_capture_id=capture_id;doc.last_capture_digest=digest
@@ -275,7 +405,59 @@ def capture(data,actor=None,evidence=None):
         from frappe.utils.file_manager import save_file
         attachment=save_file(f'field-{doc.name}-{doc.revision}.jpg',photo,'Field Attendance Entry',doc.name,is_private=1)
         doc.photo=attachment.file_url;save(doc)
+    if allowance:hand_marked(doc,user,site.name,chosen_by,score,hand_key,queue=bool(evidence),session=session)
+    elif session:  # the server's match that backs a `matched` mark: used by this mark only
+        from erpnext_drive_integrations.custom_hr import face_attempts
+        face_attempts.use_session(session,employee,f'{doc.attendance_key}:match')
     return {'name':doc.name,'state':doc.state,'revision':doc.revision}
+
+
+ALLOWANCE=('by_hand','picked')
+
+
+def team_mark_rules(employee,chosen_by,has_photo,hand_key,queue=False,user=None,site=None,session=None,at=None,
+                    match=None,match_key=None):
+    """P155: no mark for a worker without a registered face; a mark says how the
+    worker was chosen; by hand or by a picked name only when its capture session's failed face checks in a row
+    (`session_attempts`, face_service.session_check) reach the setting, or this worker and shift already used the
+    allowance (a correction of the same mark); by hand with a photograph. The face capture queue (`queue`: a capture
+    the server matched or re-checked, or the project manager's decision) needs the registered face only; the phone's
+    own hand marks and picks were held to the rule when they were synced. Online, `matched` must name in `match` the
+    `face_identify` the server matched to this worker (face_offline.match_confirmed; `match_not_confirmed`
+    otherwise). Returns (uses the allowance, the attempt IDs the mark uses: its session's, or its match)."""
+    from erpnext_drive_integrations.custom_hr import face_attempts, face_offline, face_service
+    registered=face_service.registered(employee)
+    if queue:
+        if not registered:fail_rule(face_offline.team_mark,chosen_by,False,False,has_photo,0)
+        return chosen_by in ALLOWANCE,[]
+    counted=[]
+    if registered and chosen_by in ALLOWANCE and not frappe.db.exists(face_attempts.LOG,{'attempt_id':hand_key}):
+        counted=face_service.session_check(user,site,employee,session,at or now_datetime(),face_service.all_rules(),
+                                           hand_key)
+    allowance=fail_rule(face_offline.team_mark,chosen_by,registered,True,has_photo,0)
+    if chosen_by=='matched' and not match and frappe.db.exists(face_attempts.LOG,{'used_for':match_key}):
+        return allowance,[]  # a correction of the same matched mark: its match is already this mark's
+    if chosen_by=='matched':
+        fail_rule(face_offline.match_confirmed,face_attempts.match_row(match if isinstance(match,str) else None),user,
+                  site,employee,at or now_datetime(),face_service.all_rules()['attempt_window_minutes'],match_key)
+        counted=[match]
+    return allowance,counted
+
+
+def hand_marked(doc,user,site,chosen_by,score,hand_key,queue=False,session=()):
+    """After a mark by hand or by a picked name was saved (P155): it is one row of the
+    attempt log (it starts the worker's own count in a row again, counts towards re-registration and the supervisor review;
+    the phone's are written when synced, the face queue's are the project manager's), and its photo is compared with
+    the worker's registered face afterwards on the server (face_service.check_hand_photo)."""
+    from erpnext_drive_integrations.custom_hr import face_attempts, face_offline, face_sync
+    if session:face_attempts.use_session(session,doc.employee,hand_key)
+    if not queue:
+        written=face_attempts.record(doc.employee,face_offline.HAND,doc.captured_at,False,'Online',user,site=site,
+                                     attempt_id=hand_key,outcome=chosen_by,score=score)
+        if written:face_sync.hand_review(user,site)
+    if doc.photo:
+        frappe.enqueue('erpnext_drive_integrations.custom_hr.face_service.check_hand_photo',queue='short',
+                       enqueue_after_commit=True,entry=doc.name)
 
 
 def face_registration_unconfirmed(employee):
@@ -283,44 +465,61 @@ def face_registration_unconfirmed(employee):
     return bool(frappe.db.get_value('Field Face Enrolment',{'employee':employee,'awaiting_confirmation':1},'name'))
 
 
+def hand_needs_approval(doc):
+    """A team entry marked by hand always waits for the project manager's approval, even at a site that approves
+    automatically; one marked by a picked name too (P155, owner 1 December 2026)."""
+    return doc.get('face_chosen_by') in ALLOWANCE
+
+
 def lock_entry_for_submission(name):
     # Capture also locks the employee before related attendance records.
     employee = frappe.db.get_value('Field Attendance Entry', name, 'employee')
     if not employee:
-        frappe.throw('Attendance entry was not found.')
+        stop('Attendance entry was not found.','not_found')
     frappe.db.sql('SELECT name FROM `tabEmployee` WHERE name=%s FOR UPDATE', (employee,))
     return lock_doc('Field Attendance Entry', name)
 
 
 def submit_entry(name, actor=None):
+    # P172: submit (on any signed-in device) after the day's check-in; nobody away today.
+    from erpnext_drive_integrations.custom_hr import presence
+    presence.guard('submit')
     user = actor or require_user()  # `actor`: the face capture queue submits in the capturing supervisor's name
     doc = lock_entry_for_submission(name)
-    engineer_capture = doc.captured_by != doc.responsible_supervisor
+    # P159: a mark of another team's worker of the marker's department goes straight to the project manager,
+    # flagged (`other_team_mark`): no engineer's check, never approved without the project manager.
+    other_team = bool(doc.get('other_team_mark'))
+    # P159: an engineer's own team (an engineer leading a team) counts as an engineer's capture: straight to the PM.
+    own_engineer_team = doc.captured_by == doc.responsible_supervisor and engineer_leads(doc.site, doc.captured_by)
+    engineer_capture = not other_team and (doc.captured_by != doc.responsible_supervisor or own_engineer_team)
     role = 'Verifier' if engineer_capture else 'Supervisor'
-    if doc.captured_by != user or doc.get('entry_type') == 'Self' or not site_access(doc.site, role, user):
+    removed = bool(doc.get('captured_by_removed'))  # G4: decided by the project manager in the face queue
+    may_send = removed or site_access(doc.site, role, user) or (other_team and site_access(doc.site, 'Verifier', user))
+    if doc.captured_by != user or doc.get('entry_type') == 'Self' or not may_send:
         frappe.throw('This is not your submission.', frappe.PermissionError)
     if doc.state in ('Pending Verification', 'Submitted', 'Verified', 'Approved'):
         return {'name': doc.name, 'state': doc.state}
-    if engineer_capture:
+    if engineer_capture and not removed and not own_engineer_team:
         _, _, effective = assignment(doc.employee, doc.site, doc.attendance_date, doc.shift, lock=True)
         if (effective['supervisor'] != doc.responsible_supervisor
                 or doc.responsible_supervisor not in supervised_users(doc.site, user)):
             frappe.throw('This worker is no longer on your assigned team.', frappe.PermissionError)
     # A transfer does not erase a capture. The original supervisor can submit an existing draft;
     # creation/update still requires current assignment and original evidence is retained.
-    if doc.attendance_status=='Present' and not doc.photo:frappe.throw('A photograph is required.')
+    if doc.attendance_status=='Present' and not doc.photo and team_photo_required(doc.site):
+        stop('A photograph is required.','photo_needed')
     if doc.attendance_status == 'Present' and not doc.check_in_time:
-        from datetime import timedelta
         doc.check_in_time = doc.captured_at
-        doc.auto_checkout_at = get_datetime(doc.check_in_time) + timedelta(hours=12)
+        # P141: the automatic check-out follows its setting, fixed now for this entry.
+        doc.auto_checkout_at = checkout.due_time(doc.check_in_time)
     elif doc.attendance_status == 'Absent':
         doc.check_in_time = doc.auto_checkout_at = doc.check_out_time = doc.checkout_method = None
     verifier = verifier_for(doc.site, doc.responsible_supervisor)
     # The engineer's check is a site setting, off by default (owner, 30 November 2026): off, a sent entry goes
     # straight to the project manager's approval.
     check_on = frappe.db.get_value('Field Site', doc.site, 'engineer_verification')
-    doc.verification_required = domain.verification_needed(check_on, engineer_capture,
-                                                           bool(doc.verification_required or verifier))
+    doc.verification_required = 0 if other_team else domain.verification_needed(check_on, engineer_capture,
+                                                                                bool(doc.verification_required or verifier))
     doc.submitted_at = now_datetime()
     doc.verified_by = doc.verified_at = doc.verification_method = None
     if engineer_capture:
@@ -341,40 +540,39 @@ def submit_entry(name, actor=None):
     return {'name':doc.name,'state':doc.state}
 
 
-def mark_verified(doc, user, method):
+def mark_verified(doc, user, method, flagged=False, remarks=''):
     doc.state = 'Verified'
     doc.verified_by = user
     doc.verified_at = now_datetime()
     doc.verification_method = method
+    doc.verification_flagged = cint(flagged)
+    doc.verification_remarks = remarks
 
 
 def verify_entry(name, decision, remarks='', revision=None):
+    """The engineer's check: `Verify` (a remark optional) or `Flag` (with a remark); either way the entry is Verified
+    and goes on to the project manager, marked when flagged. Nobody sends an entry back any more (owner, 1 December
+    2026): `Return` is refused with `return_off`, and no path sets an entry to Returned."""
+    # P172: verify only on the key phone, after the day's check-in; nobody away today.
+    from erpnext_drive_integrations.custom_hr import presence
+    presence.guard('verify')
     user = require_user()
     doc = lock_doc('Field Attendance Entry', name)
     if not can_verify(doc, user):
-        frappe.throw('Only the assigned engineer can verify this record.', frappe.PermissionError)
+        stop('Only the assigned engineer can verify this record.', 'not_allowed', frappe.PermissionError)
     check_revision(doc, revision)
-    if doc.state == 'Verified' and doc.verified_by == user and decision == 'Verify':
-        return {'name': doc.name, 'state': doc.state}
+    if doc.state == 'Verified' and doc.verified_by == user and decision in domain.VERIFY_DECISIONS:
+        return {'name': doc.name, 'state': doc.state, 'flagged': bool(doc.get('verification_flagged'))}
     if doc.state != 'Pending Verification':
-        frappe.throw('This record is not pending verification.')
-    if decision not in ('Verify', 'Return'):
-        frappe.throw('Choose Verify or Return.')
-    remarks = review_remarks(remarks, decision)
-    if decision == 'Verify':
-        mark_verified(doc, user, 'Manual')
-    else:
-        doc.state = 'Returned'
-    doc.review_remarks = remarks
-    doc.reviewed_by = user
-    doc.reviewed_at = now_datetime()
+        stop('This record is not pending verification.', 'not_pending')
+    decision, remarks = fail_rule(domain.verify_decision, decision, remarks)
+    flagged = decision == 'Flag'
+    mark_verified(doc, user, 'Manual', flagged, remarks)
     doc.revision += 1
     save(doc)
-    if decision == 'Verify':
-        notify_approvers(doc, user)
-    else:
-        notify(doc.captured_by, 'Attendance returned for correction', doc)
-    return {'name': doc.name, 'state': doc.state, 'revision': doc.revision}
+    notify_approvers(doc, user, 'Attendance flagged by the engineer: please review' if flagged
+                     else 'Attendance ready for review')
+    return {'name': doc.name, 'state': doc.state, 'revision': doc.revision, 'flagged': flagged}
 
 
 def check_revision(doc, revision):
@@ -383,7 +581,8 @@ def check_revision(doc, revision):
     if revision is None or revision == '':
         return
     if cint(revision) != doc.revision:
-        frappe.throw('This record changed after you opened it. Refresh before deciding.', frappe.TimestampMismatchError)
+        # P158: the code `changed` beside Frappe's TimestampMismatchError, as the face decisions answer.
+        stop('This record changed after you opened it. Refresh before deciding.', 'changed', frappe.TimestampMismatchError)
 
 
 def refusal(name, exc):
@@ -404,49 +603,70 @@ def ready_for_approval(doc):
 
 
 def review_remarks(remarks, decision):
+    """Remarks are optional and at most 2,000 characters. A rejection needs no reason (owner, 1 December 2026: it
+    opens an attendance exception, P156, where HR and the admin find the cause)."""
     remarks = str(remarks or '').strip()
     if len(remarks) > 2000:
-        frappe.throw('Keep review remarks under 2,000 characters.')
-    if decision == 'Return' and not remarks:
-        frappe.throw('Explain what needs correcting.')
-    if decision == 'Reject' and not remarks:
-        stop('Say why this attendance is rejected.', 'reason_needed')
+        stop('Keep review remarks under 2,000 characters.', 'remarks_too_long')
     return remarks
 
 
-def made_up_location(site, worker, user):
-    """Refuse an own check-in, correction or check-out whose phone reports a made-up location, and have the site's
-    approvers and the attendance managers told that someone tried. The refusal undoes the call as any refusal does
-    (its request ID too); the note is written by a background job, queued at once and not after a commit, so it is
+def made_up_location(site, worker, user, team=False):
+    """Refuse a call whose phone reports a made-up location, and have the site's approvers and the admin (System
+    Manager) told that someone tried: an own check-in, correction or check-out, and (`team`, P136) a supervisor's or
+    engineer's team mark, where the phone is the capturing person's and `worker` the worker marked (None when the
+    worker was not chosen, as in the face capture queue). The refusal undoes the call as any refusal does (its
+    request ID too); the note is written by a background job, queued at once and not after a commit, so it is
     written although the call is refused, and this call never commits half of its work."""
     frappe.enqueue('erpnext_drive_integrations.custom_hr.service.note_made_up_location', queue='short',
-                   enqueue_after_commit=False, site=site.name, employee=worker.name, user=user)
+                   enqueue_after_commit=False, site=site.name, employee=worker.name if worker else None, user=user,
+                   team=bool(team))
     fail_rule(domain.refuse_made_up, True)
 
 
-def note_made_up_location(site, employee, user):
+def note_made_up_location(site, employee, user, team=False):
     """Background job: the note for a refused made-up location (see made_up_location)."""
-    name = frappe.db.get_value('Employee', employee, 'employee_name')
-    if not name:
+    name = frappe.db.get_value('Employee', employee, 'employee_name') if employee else None
+    if team:
+        who = frappe.db.get_value('User', user, 'full_name') or user
+        subject = (f'Team attendance refused: the phone of {who} reported a made-up location'
+                   + (f' while marking {name}' if name else ''))
+        link = ('Employee', employee) if name else ('Field Site', site)
+    elif not name:
         return 0
+    else:
+        subject = f'Check-in refused: the phone of {name} reported a made-up location'
+        link = ('Employee', employee)
     people = set(frappe.get_all('Field Site Member', filters={'parent': site, 'team_role': 'Approver', 'enabled': 1},
                                 pluck='user'))
-    people |= set(frappe.get_all('Has Role', filters={'role': 'Field Attendance Manager', 'parenttype': 'User'},
+    people |= set(frappe.get_all('Has Role', filters={'role': 'System Manager', 'parenttype': 'User'},
                                  pluck='parent'))
     people = [p for p in sorted(people - {user, 'Administrator', 'Guest'}) if frappe.db.exists('User', p)]
     for person in people:
-        frappe.get_doc(dict(doctype='Notification Log', for_user=person, type='Alert',
-                            subject=f'Check-in refused: the phone of {name} reported a made-up location',
-                            document_type='Employee', document_name=employee)).insert(ignore_permissions=True)
+        frappe.get_doc(dict(doctype='Notification Log', for_user=person, type='Alert', subject=subject,
+                            document_type=link[0], document_name=link[1])).insert(ignore_permissions=True)
     return len(people)
+
+
+def fence_args(site):
+    """The site's drawn boundary for an own check-in, correction or check-out (P177, `site_boundary_service`):
+    {boundary, margin_m}; nothing while that module is not on this site (the radius alone, as before)."""
+    try:
+        from erpnext_drive_integrations.custom_hr import site_boundary_service
+    except ImportError:
+        return {}
+    return site_boundary_service.fence_args(site)
 
 
 def self_capture(data):
     """An employee's own check-in: location inside the site's fence, server time (or a corrected offline time), and
-    a selfie unless the site's settings make it optional. The server chooses the shift from the time (P122); a
+    a selfie checked against their own registered face, from the key phone, signed by its key (P172). The server chooses the shift from the time (P122); a
     shift sent by an older app is still taken. It goes straight to the site's approvers; HR attendance is created
     only when one of them approves, or at once at a site that needs no approval (see approve_without_review).
-    A check-in without a location is accepted with a mark and always goes to the approvers."""
+    A check-in without a location is accepted only at a site the admin marked "Poor GPS site" (owner, 2 December
+    2026; `location_needed` elsewhere, for everyone), there always with the selfie checked against the person's own
+    registered face, with a mark, and it always goes to an approver; many of them in 7 days open a no-location review
+    (attendance_exception.no_location_check)."""
     user=require_user()
     employee=frappe.db.get_value('Employee',{'user_id':user,'status':'Active'},'name')
     if not employee:stop('Your user is not linked to an active employee. Ask HR.','no_employee')
@@ -461,14 +681,44 @@ def self_capture(data):
     details=shift_details(site,data.get('shift') or shift_now(site,at),at);day=details['attendance_date']
     existing=frappe.db.get_value('Field Attendance Entry',{'attendance_key':key(employee,day,details['name'])},['name','state','request_id'],as_dict=True)
     if existing:
-        if existing.request_id==request_id:return {'name':existing.name,'state':existing.state}
+        # A resend whose first answer is no longer kept (older than request_keep_days, or sent before P157): the
+        # same fields as the first answer, read from the entry, with `repeated` (P157, S-I3).
+        if existing.request_id==request_id:return self_answer(frappe.get_doc('Field Attendance Entry',existing.name),repeated=True)
         stop('You have already checked in for this shift.','already_checked_in')
     if frappe.db.exists('Field Attendance Entry',{'request_id':request_id}):stop('This request identifier is already used.','request_id_used')
     if domain.flag(data.get('mock_location')):made_up_location(site,worker,user)
-    fail_rule(domain.own_photo_needed,bool(site.get('self_photo_optional')),bool(data.get('photo')))
-    photo=decode_photo(data['photo']) if data.get('photo') else None
-    lat,lon,accuracy,missing=fail_rule(domain.own_location,domain.flag(data.get('no_location')),data.get('latitude'),data.get('longitude'),
-        data.get('accuracy_m'),site.latitude,site.longitude,float(site.radius_m or 0),float(site.maximum_accuracy_m or 200))
+    from erpnext_drive_integrations.custom_hr import face_service
+    # P174 (owner, 2 December 2026): on a day of work from home approved with the leave application, the check-in is
+    # taken away from the site: the selfie checked against the registered face, the location recorded, not fenced.
+    # Never for a supervisor (wfh_not_for_supervisors).
+    from erpnext_drive_integrations.custom_hr import work_from_home
+    wfh_leave=work_from_home.check_in(employee,user,day)
+    if wfh_leave:
+        # P172 with P174: work from home skips only the fence; the photo from the key phone, signed by its key, with
+        # the cue (online the server's, offline the app's own), and the face match are the same as at the site.
+        photo,proof,own_score=own_photo_proof(data,employee)
+        return wfh_check_in(data,user,employee,worker,site,details,request_id,at,wfh_leave,photo,proof,own_score)
+    # Owner, 2 December 2026 (1.10, 1.11): no location only at a "Poor GPS site", and there always with the selfie
+    # checked against the person's own registered face with the live check. Checked before anything is kept.
+    no_location=fail_rule(domain.no_location_rule,domain.flag(data.get('no_location')),bool(site.get('poor_gps_site')))
+    # P172 (owner, 2 December 2026): photo self check-in everywhere, from the key phone, signed by its key, with the
+    # server's cue (or, offline, the app's own, recorded): the selfie is always checked against the person's own
+    # registered face. The site switches for it ("own check-in without a selfie", "face check at own check-in") are
+    # removed. A check-in without a location stays allowed at a Poor GPS site, with the same photo and face match.
+    # A site approver (project manager) checking in at their own site (owner, 1 December 2026): no fence, because
+    # they go out on official work; away from the site or without a location, HR or the admin confirms it.
+    own_site_approver=has_membership(site.name,user,'Approver',APPROVER)
+    photo,proof,own_score=own_photo_proof(data,employee)
+    outside=False
+    if own_site_approver:
+        lat,lon,accuracy,missing,outside=fail_rule(domain.approver_own_location,domain.flag(data.get('no_location')),
+            data.get('latitude'),data.get('longitude'),data.get('accuracy_m'),site.latitude,site.longitude,
+            float(site.radius_m or 0),float(site.maximum_accuracy_m or 200))
+    else:
+        lat,lon,accuracy,missing=fail_rule(domain.own_location,domain.flag(data.get('no_location')),data.get('latitude'),data.get('longitude'),
+            data.get('accuracy_m'),site.latitude,site.longitude,float(site.radius_m or 0),float(site.maximum_accuracy_m or 200),
+            **fence_args(site.name))
+    hr_needed=bool(own_site_approver and (missing or outside))
     captured_at,gps_time=(at,None) if missing else moment(data,with_gps=True)
     remarks=str(data.get('remarks') or '').strip()
     if len(remarks)>2000:stop('Keep remarks under 2,000 characters.','remarks_too_long')
@@ -477,17 +727,190 @@ def self_capture(data):
         project=site.project,company=worker.company,attendance_date=day,shift=details['name'],captured_by=user,
         responsible_supervisor=user,captured_at=captured_at,revision=1,state='Submitted',attendance_status='Present',
         work_mode='Not applicable',remarks=remarks,latitude=lat,longitude=lon,accuracy_m=accuracy,gps_captured_at=gps_time,
-        location_missing=cint(missing),
-        check_in_time=captured_at,auto_checkout_at=captured_at+domain.AUTO_CHECKOUT,submitted_at=now_datetime()))
+        location_missing=cint(missing),outside_fence=cint(outside),hr_confirmation_required=cint(hr_needed),face_score=own_score,
+        check_in_time=captured_at,auto_checkout_at=checkout.due_time(captured_at),submitted_at=now_datetime(),**proof))
     mark_offline(doc,data);save(doc)
     if photo:
         from frappe.utils.file_manager import save_file
         doc.photo=save_file(f'field-{doc.name}-1.jpg',photo,'Field Attendance Entry',doc.name,is_private=1).file_url;save(doc)
+    if hr_needed:
+        notify_hr_confirmers(doc,user)
+    elif not approve_without_review(doc,own_site_approver):
+        notify_approvers(doc,user,'Self check-in without a location: please review' if missing else 'Self check-in ready for review')
+    if missing:
+        # 1.12 (owner, 2 December 2026): many own check-ins without a location in 7 days open a review.
+        from erpnext_drive_integrations.custom_hr import attendance_exception
+        attendance_exception.no_location_check(doc,user)
+    return self_answer(doc)
+
+
+def own_photo_proof(data,employee):
+    """An own check-in's selfie (always), its proof from the key phone (signed by its key, with the cue: presence.
+    check_in_proof) and the face match. Online the match must pass; a check-in taken without signal is kept and
+    matched when it arrives, counted by its capture time, and one the server cannot match goes to an approver with
+    the reason (owner, 2 December 2026). Answers (photo, proof fields for the entry, the face score)."""
+    from erpnext_drive_integrations.custom_hr import face_service, presence
+    fail_rule(domain.own_photo_needed,False,bool(data.get('photo')))
+    photo=decode_photo(data['photo']) if data.get('photo') else None
+    proof=presence.check_in_proof(data,sent_photo_bytes(data.get('photo')))
+    if proof.get('cue_offline'):
+        try:
+            own_score=face_service.check_own_face(employee,photo);proof['own_face_problem']=None
+        except (frappe.ValidationError,frappe.PermissionError):
+            response=getattr(frappe.local,'response',{}) or {}
+            proof['own_face_problem']=str(response.pop('code',None) or 'own_face_not_matched')[:40]
+            own_score=None;frappe.clear_messages()
+    else:
+        own_score=face_service.check_own_face(employee,photo)
+    return photo,proof,own_score
+
+
+def wfh_check_in(data,user,employee,worker,site,details,request_id,at,leave,photo,proof,own_score):
+    """An own check-in on an approved work-from-home day (P174): a real location, accurate enough, recorded and never
+    refused by the fence; the selfie always, checked against the person's own registered face with the live check;
+    marked `work_from_home` with its leave application. It goes to the site's approvers as any own check-in (approved
+    at once only where the site needs no approval), never to HR's away confirmation: the leave approver already
+    approved the day away."""
+    from erpnext_drive_integrations.custom_hr import wfh_rules
+    lat,lon,accuracy,outside=fail_rule(wfh_rules.check_in_location,domain.flag(data.get('no_location')),data.get('latitude'),
+        data.get('longitude'),data.get('accuracy_m'),float(site.maximum_accuracy_m or 200),site.latitude,site.longitude,
+        float(site.radius_m or 0))
+    captured_at,gps_time=moment(data,with_gps=True)
+    remarks=str(data.get('remarks') or '').strip()
+    if len(remarks)>2000:stop('Keep remarks under 2,000 characters.','remarks_too_long')
+    day=details['attendance_date']
+    doc=frappe.get_doc(dict(doctype='Field Attendance Entry',entry_type='Self',attendance_key=key(employee,day,details['name']),
+        request_id=request_id,last_capture_id=request_id,employee=employee,employee_name=worker.employee_name,site=site.name,
+        project=site.project,company=worker.company,attendance_date=day,shift=details['name'],captured_by=user,
+        responsible_supervisor=user,captured_at=captured_at,revision=1,state='Submitted',attendance_status='Present',
+        work_mode='Not applicable',remarks=remarks,latitude=lat,longitude=lon,accuracy_m=accuracy,gps_captured_at=gps_time,
+        location_missing=0,outside_fence=cint(outside),hr_confirmation_required=0,face_score=own_score,
+        work_from_home=1,leave_application=leave,
+        check_in_time=captured_at,auto_checkout_at=checkout.due_time(captured_at),submitted_at=now_datetime(),**proof))
+    mark_offline(doc,data);save(doc)
+    from frappe.utils.file_manager import save_file
+    doc.photo=save_file(f'field-{doc.name}-1.jpg',photo,'Field Attendance Entry',doc.name,is_private=1).file_url;save(doc)
     own_site_approver=has_membership(site.name,user,'Approver',APPROVER)
     if not approve_without_review(doc,own_site_approver):
-        notify_approvers(doc,user,'Self check-in without a location: please review' if missing else 'Self check-in ready for review')
-    return {'name':doc.name,'state':doc.state,'check_in_time':str(doc.check_in_time),'captured_offline':doc.captured_offline,
-            'shift':doc.shift,'attendance_date':str(doc.attendance_date),'location_missing':bool(missing)}
+        notify_approvers(doc,user,'Work-from-home check-in ready for review')
+    return self_answer(doc)
+
+
+def self_answer(doc,repeated=False):
+    """The answer to an own check-in (the same on a resend, P157)."""
+    out={'name':doc.name,'state':doc.state,'check_in_time':str(doc.check_in_time),'captured_offline':doc.captured_offline,
+         'shift':doc.shift,'attendance_date':str(doc.attendance_date),'location_missing':bool(doc.location_missing),
+         'outside_fence':bool(doc.get('outside_fence')),'hr_confirmation_required':bool(doc.get('hr_confirmation_required')),
+         'work_from_home':bool(doc.get('work_from_home'))}
+    if repeated:out['repeated']=True
+    return out
+
+
+def may_confirm_away(site,user):
+    """Who confirms a project manager's own check-in or check-out away from the site (P159): the approver the
+    approval screen names for it (default the HR Head; approval_rules), never the person themselves."""
+    from erpnext_drive_integrations.custom_hr import teams
+    return teams.may_approve('away_check_in',site,user)
+
+
+def hr_confirmers(site=None,skip=None):
+    """The enabled people who confirm a project manager's check-in away from this site, as the approval screen sets
+    it (owner, 1 December 2026; P159)."""
+    from erpnext_drive_integrations.custom_hr import teams
+    return [u for u in teams.approvers_for('away_check_in',site) if u not in ('Administrator','Guest',skip)]
+
+
+def notify_hr_confirmers(doc,user,checkout=False):
+    """Tell HR and the admin (bell, and so the Inbox) that a project manager's own check-in (or check-out, Q5) waits
+    for them; no name in the text."""
+    if checkout:
+        title=('A project manager’s check-out away from the site needs HR’s confirmation' if doc.get('checkout_outside_fence')
+               else 'A project manager’s check-out without a location needs HR’s confirmation')
+    else:
+        title=('A project manager’s check-in without a location needs HR’s confirmation' if doc.location_missing
+               else 'A project manager’s check-in away from the site needs HR’s confirmation')
+    for person in hr_confirmers(doc.site,skip=user):notify(person,title,doc)
+
+
+def hr_confirmations():
+    """The project managers' own check-ins waiting for HR's confirmation (owner, 1 December 2026), oldest first, for
+    HR and the admin only."""
+    user=require_user()
+    from erpnext_drive_integrations.custom_hr import teams
+    if not (teams.is_hr_head(user) or member_site_ids(user,'Approver')):
+        stop('Only the approver the admin set (the HR Head unless changed) confirms these check-ins.','not_allowed',
+             frappe.PermissionError)
+    fields=['name','employee','employee_name','site','shift','attendance_date','check_in_time','captured_offline',
+            'latitude','longitude','accuracy_m','location_missing','outside_fence','remarks','revision','captured_by',
+            'state','check_out_time','checkout_method','checkout_outside_fence']
+    rows=frappe.get_all('Field Attendance Entry',filters={'hr_confirmation_required':1,'state':'Submitted'},
+        fields=fields,order_by='check_in_time asc',limit=200)
+    # Q5: an approved day whose check-out was away from the site waits for HR's confirmation of the check-out.
+    rows+=frappe.get_all('Field Attendance Entry',filters={'hr_confirmation_required':1,'state':'Approved',
+        'hr_confirmed_at':['is','not set']},fields=fields,order_by='check_in_time asc',limit=200)
+    rows=sorted((r for r in rows if may_confirm_away(r.site,user)),key=lambda r:str(r.check_in_time or ''))[:200]
+    with_names(rows)  # 3.5: who made it, by name
+    for row in rows:
+        row.checkout_only=row.state=='Approved'
+        row.can_confirm=row.captured_by!=user and frappe.db.get_value('Employee',row.employee,'user_id')!=user
+    return rows
+
+
+def hr_confirm(name,decision,remarks='',revision=None):
+    """HR or the admin confirm (Approve) or reject a project manager's own check-in that needs it (owner, 1 December
+    2026). Approve makes the HR attendance; Reject is final and, like every rejection, opens an attendance exception
+    (P156). A repeat answers the same."""
+    # P172: approve only on the key phone, after the day's check-in; nobody away today.
+    from erpnext_drive_integrations.custom_hr import presence
+    presence.guard('approve')
+    user=require_user();doc=lock_entry_for_submission(name)
+    from erpnext_drive_integrations.custom_hr import attendance_exception
+    checkout_only=doc.state=='Approved' and not doc.get('hr_confirmed_at')  # Q5: an approved day's check-out
+    if doc.get('hr_confirmation_required') and may_confirm_away(doc.site,user):
+        if doc.state=='Approved' and decision=='Approve' and not checkout_only:
+            return {'name':doc.name,'state':'Approved','attendance':doc.attendance,'revision':doc.revision}
+        if doc.state=='Rejected' and decision=='Reject':
+            return {'name':doc.name,'state':'Rejected','attendance':None,'revision':doc.revision,
+                    'exception':attendance_exception.exception_of(doc.name)}
+    fail_rule(domain.may_hr_confirm,user,may_confirm_away(doc.site,user),bool(doc.get('hr_confirmation_required')),doc.state,
+              doc.captured_by,frappe.db.get_value('Employee',doc.employee,'user_id'),checkout_only)
+    check_revision(doc,revision)
+    fail_rule(domain.review_decision,decision)
+    remarks=review_remarks(remarks,decision)
+    if checkout_only:
+        return confirm_checkout(doc,user,decision,remarks)
+    if decision=='Approve':
+        lock_employee(doc.employee)
+        if existing_attendance(doc):frappe.throw('HR attendance already exists for this person and shift. Nothing was overwritten.')
+        hr_attendance(doc)
+    else:doc.state='Rejected'
+    now=now_datetime()
+    doc.review_remarks=remarks;doc.reviewed_by=user;doc.reviewed_at=now;doc.hr_confirmed_by=user;doc.hr_confirmed_at=now
+    doc.revision+=1;save(doc)
+    notify(doc.captured_by,'Your check-in away from the site was rejected: the day is not counted' if doc.state=='Rejected'
+           else 'Your check-in away from the site was confirmed',doc)
+    answer={'name':doc.name,'state':doc.state,'attendance':doc.attendance,'revision':doc.revision}
+    if doc.state=='Rejected':
+        answer['exception']=attendance_exception.open_for(doc,user)
+    return answer
+
+
+def confirm_checkout(doc,user,decision,remarks):
+    """HR or the admin decide a project manager's check-out away from the site on a day already approved (Q5; owner,
+    1 December 2026). Approve confirms it. Reject keeps the day approved and, like every rejection, opens an attendance
+    exception (P156), where the day is put right; the HR attendance is never changed here."""
+    from erpnext_drive_integrations.custom_hr import attendance_exception
+    now=now_datetime()
+    doc.hr_confirmed_by=user;doc.hr_confirmed_at=now
+    if decision!='Approve':doc.review_remarks=remarks
+    doc.revision+=1;save(doc)
+    notify(doc.captured_by,'Your check-out away from the site was confirmed' if decision=='Approve'
+           else 'Your check-out away from the site was not accepted: HR puts the day right',doc)
+    answer={'name':doc.name,'state':doc.state,'attendance':doc.attendance,'revision':doc.revision,
+            'checkout_confirmed':decision=='Approve'}
+    if decision!='Approve':
+        answer['exception']=attendance_exception.open_for(doc,user)
+    return answer
 
 
 def self_correct(data):
@@ -495,17 +918,41 @@ def self_correct(data):
     word on what was corrected, and a new selfie when the entry has none and the site wants one. The check-in time
     stays the first one. What the entry said before goes into a comment on it, beside Frappe's own versions. It
     always goes back to the approvers: a corrected entry is never approved without one."""
-    user=require_user();doc=lock_entry_for_submission(data.get('name'))
+    user=require_user()
+    from erpnext_drive_integrations.custom_hr import presence, presence_rules
+    if presence.applies() and presence.request_device()!=presence_rules.PHONE:  # P172: own check-ins from the key phone
+        stop('Correct your check-in with the phone that holds your key.',presence_rules.PHONE_ONLY,frappe.PermissionError)
+    doc=lock_entry_for_submission(data.get('name'))
     reason=str(data.get('remarks') or '').strip()
     if len(reason)>2000:stop('Keep remarks under 2,000 characters.','remarks_too_long')
     fail_rule(domain.may_correct,doc.get('entry_type'),doc.captured_by,user,doc.state,reason)
     check_revision(doc,data.get('revision'))
     site=frappe.get_doc('Field Site',doc.site)
     if domain.flag(data.get('mock_location')):made_up_location(site,frappe.get_doc('Employee',doc.employee),user)
-    fail_rule(domain.own_photo_needed,bool(site.get('self_photo_optional')) or bool(doc.photo),bool(data.get('photo')))
+    # P174: a work-from-home entry's correction follows the work-from-home check-in's rule (decided before the fence),
+    # while the day's work from home is still approved; otherwise the entry is an ordinary own check-in again.
+    # P172: a correction is signed by the key phone's key with the cue, as a check-in (also one from home).
+    from erpnext_drive_integrations.custom_hr import presence
+    if data.get('photo'):decode_photo(data['photo'])  # refuses an unusable photo before the proof is checked
+    doc.update(presence.check_in_proof(data,sent_photo_bytes(data.get('photo'))))
+    if doc.get('work_from_home'):
+        from erpnext_drive_integrations.custom_hr import work_from_home
+        leave=work_from_home.check_in(doc.employee,user,doc.attendance_date)
+        if leave:
+            return wfh_correct(doc,data,user,site,reason,leave)
+        doc.work_from_home=0;doc.leave_application=None;doc.outside_fence=0
+    # Owner, 2 December 2026 (1.10, 1.11): a correction to "no location" only at a "Poor GPS site", and then with a new
+    # selfie checked against the person's own registered face, as a check-in without a location.
+    no_location=fail_rule(domain.no_location_rule,domain.flag(data.get('no_location')),bool(site.get('poor_gps_site')))
+    # P172: the site switch "own check-in without a selfie" is removed; an entry has its photo already.
+    fail_rule(domain.own_photo_needed,bool(doc.photo) and not no_location,bool(data.get('photo')))
     photo=decode_photo(data['photo']) if data.get('photo') else None
+    if no_location:
+        from erpnext_drive_integrations.custom_hr import face_service
+        doc.face_score=face_service.check_own_face(doc.employee,photo)
     lat,lon,accuracy,missing=fail_rule(domain.own_location,domain.flag(data.get('no_location')),data.get('latitude'),data.get('longitude'),
-        data.get('accuracy_m'),site.latitude,site.longitude,float(site.radius_m or 0),float(site.maximum_accuracy_m or 200))
+        data.get('accuracy_m'),site.latitude,site.longitude,float(site.radius_m or 0),float(site.maximum_accuracy_m or 200),
+        **fence_args(site.name))
     gps_time=None if missing else moment(data,with_gps=True)[1]
     place='no location' if doc.get('location_missing') else f'{doc.latitude}, {doc.longitude} (within {doc.accuracy_m} m)'
     doc.add_comment('Info',f'Before the correction (revision {doc.revision}): place {place}; '
@@ -517,37 +964,123 @@ def self_correct(data):
         from frappe.utils.file_manager import save_file
         doc.photo=save_file(f'field-{doc.name}-{doc.revision}.jpg',photo,'Field Attendance Entry',doc.name,is_private=1).file_url;save(doc)
     notify_approvers(doc,user,'Corrected self check-in ready for review')
+    if missing:
+        from erpnext_drive_integrations.custom_hr import attendance_exception
+        attendance_exception.no_location_check(doc,user)
     return {'name':doc.name,'state':doc.state,'revision':doc.revision,'location_missing':bool(missing)}
+
+
+def _own_from_key_phone(sentence):
+    """P172: a person's own attendance (check-in, correction, check-out) from their key phone only."""
+    from erpnext_drive_integrations.custom_hr import presence, presence_rules
+    if presence.applies() and presence.request_device()!=presence_rules.PHONE:
+        stop(sentence,presence_rules.PHONE_ONLY,frappe.PermissionError)
+
+
+def wfh_correct(doc,data,user,site,reason,leave):
+    """A returned work-from-home check-in put right (P174), as the work-from-home check-in: a real location, recorded
+    and never fenced; a new selfie checked against the person's own registered face with the live check. It goes back
+    to the approvers. Defensive: nobody returns an entry since 1 December 2026 (`return_off`), so only an entry returned
+    before could reach it, and work from home began on 2 December; it keeps the rule whole if returns come back."""
+    from erpnext_drive_integrations.custom_hr import face_service, wfh_rules
+    lat,lon,accuracy,outside=fail_rule(wfh_rules.check_in_location,domain.flag(data.get('no_location')),data.get('latitude'),
+        data.get('longitude'),data.get('accuracy_m'),float(site.maximum_accuracy_m or 200),site.latitude,site.longitude,
+        float(site.radius_m or 0))
+    fail_rule(wfh_rules.selfie_needed,bool(data.get('photo')))
+    photo=decode_photo(data['photo'])
+    doc.face_score=face_service.check_own_face(doc.employee,photo)
+    gps_time=moment(data,with_gps=True)[1]
+    place='no location' if doc.get('location_missing') else f'{doc.latitude}, {doc.longitude} (within {doc.accuracy_m} m)'
+    doc.add_comment('Info',f'Before the correction (revision {doc.revision}): place {place}; '
+                           f'returned with: {frappe.utils.escape_html(doc.review_remarks or "")}')
+    doc.latitude,doc.longitude,doc.accuracy_m,doc.gps_captured_at=lat,lon,accuracy,gps_time
+    doc.location_missing=0;doc.outside_fence=cint(outside);doc.leave_application=leave
+    doc.remarks=reason;doc.state='Submitted';doc.submitted_at=now_datetime()
+    doc.revision+=1;save(doc)
+    from frappe.utils.file_manager import save_file
+    doc.photo=save_file(f'field-{doc.name}-{doc.revision}.jpg',photo,'Field Attendance Entry',doc.name,is_private=1).file_url;save(doc)
+    notify_approvers(doc,user,'Corrected work-from-home check-in ready for review')
+    return {'name':doc.name,'state':doc.state,'revision':doc.revision,'location_missing':False,'work_from_home':True}
 
 
 def self_checkout(data):
     """The employee's own check-out: location inside the site's fence (or "no location", which is written on the
-    check-out) and the server's (or corrected) time; no selfie."""
-    user=require_user();doc=lock_doc('Field Attendance Entry',data.get('name'))
+    check-out, only at a "Poor GPS site": owner, 2 December 2026, `location_needed` elsewhere) and the server's (or
+    corrected) time; no selfie. `hr_confirmation_required` in the answer says whether this check-out itself waits for
+    HR (4.6 on #225), not what the entry carries from its check-in."""
+    _own_from_key_phone('Check out with the phone that holds your key.')  # P172
+    # The employee before the entry, as every other writer of an entry (lock_entry_for_submission): a check-out without
+    # a location also counts under the employee's lock (attendance_exception.no_location_check).
+    user=require_user();doc=lock_entry_for_submission(data.get('name'))
     if doc.get('entry_type')!='Self' or doc.captured_by!=user:stop('This is not your check-in.','not_yours',frappe.PermissionError)
     if doc.check_out_time:return {'name':doc.name,'check_out_time':str(doc.check_out_time),'checkout_method':doc.checkout_method}
     if doc.attendance_status!='Present' or doc.state not in ('Submitted','Approved'):stop('There is no open check-in to close.','no_open_check_in')
     site=frappe.get_doc('Field Site',doc.site)
     if domain.flag(data.get('mock_location')):made_up_location(site,frappe.get_doc('Employee',doc.employee),user)
-    missing=fail_rule(domain.own_location,domain.flag(data.get('no_location')),data.get('latitude'),data.get('longitude'),data.get('accuracy_m'),
-        site.latitude,site.longitude,float(site.radius_m or 0),float(site.maximum_accuracy_m or 200))[3]
+    # Q5 (owner, 1 December 2026): a project manager's own check-out at their own site is treated as their check-in:
+    # away from the site or without a location it is accepted, marked, and HR or the admin confirm it (hr_confirm).
+    fail_rule(domain.no_location_rule,domain.flag(data.get('no_location')),bool(site.get('poor_gps_site')))
+    if doc.get('work_from_home'):
+        return wfh_check_out(doc,data,site)  # P174: decided before the fence, which it never meets
+    own_site_approver=has_membership(site.name,user,'Approver',APPROVER)
+    rule=domain.approver_own_location if own_site_approver else domain.own_location
+    found=fail_rule(rule,domain.flag(data.get('no_location')),data.get('latitude'),data.get('longitude'),data.get('accuracy_m'),
+        site.latitude,site.longitude,float(site.radius_m or 0),float(site.maximum_accuracy_m or 200),
+        **({} if own_site_approver else fence_args(site.name)))
+    missing=found[3];outside=bool(own_site_approver and found[4])
     out_at=moment(data) if missing else moment(data,with_gps=True)[0]
-    doc.check_out_time=fail_rule(domain.checkout_time,get_datetime(doc.check_in_time),out_at)
-    doc.checkout_method=('Self check-out (offline)' if data.get('offline') else 'Self check-out')+(', no location' if missing else '')
+    doc.check_out_time=fail_rule(domain.checkout_time,get_datetime(doc.check_in_time),out_at,
+                                 get_datetime(doc.auto_checkout_at) if doc.auto_checkout_at else None)
+    doc.checkout_method=(('Self check-out (offline)' if data.get('offline') else 'Self check-out')+(', no location' if missing else '')
+                         +(', outside the fence' if outside else ''))
+    hr_needed=bool(own_site_approver and (missing or outside))
+    if hr_needed:
+        doc.checkout_outside_fence=cint(outside)
+        # One HR decision covers the day: a check-in that still waits is decided with it; an approved day waits for
+        # HR's confirmation of the check-out (state stays Approved; hr_confirm).
+        doc.hr_confirmation_required=1;doc.hr_confirmed_by=doc.hr_confirmed_at=None
     doc.revision+=1;save(doc)
-    return {'name':doc.name,'check_out_time':str(doc.check_out_time),'checkout_method':doc.checkout_method}
+    if hr_needed:
+        notify_hr_confirmers(doc,user,checkout=True)
+    if missing:
+        # Owner, 2 December 2026: a check-out without a location (a Poor GPS site only) counts towards the 7-day
+        # no-location review too, with no selfie, so the check-out stays quick and a pattern still shows.
+        from erpnext_drive_integrations.custom_hr import attendance_exception
+        attendance_exception.no_location_check(doc,user,checkout=True)
+    # 4.6 (#225): whether this check-out waits for HR, not the entry's mark from a check-in HR already confirmed.
+    return {'name':doc.name,'check_out_time':str(doc.check_out_time),'checkout_method':doc.checkout_method,
+            'outside_fence':outside,'hr_confirmation_required':hr_needed}
+
+
+def wfh_check_out(doc,data,site):
+    """The check-out of a work-from-home day (P174): where the person is, located (`location_needed` without), accurate
+    enough, never refused by the fence and never waiting for HR; `checkout_method` says `, work from home`."""
+    from erpnext_drive_integrations.custom_hr import wfh_rules
+    _,_,_,outside=fail_rule(wfh_rules.check_in_location,domain.flag(data.get('no_location')),data.get('latitude'),
+        data.get('longitude'),data.get('accuracy_m'),float(site.maximum_accuracy_m or 200),site.latitude,site.longitude,
+        float(site.radius_m or 0))
+    out_at=moment(data,with_gps=True)[0]
+    doc.check_out_time=fail_rule(domain.checkout_time,get_datetime(doc.check_in_time),out_at,
+                                 get_datetime(doc.auto_checkout_at) if doc.auto_checkout_at else None)
+    doc.checkout_method=('Self check-out (offline)' if data.get('offline') else 'Self check-out')+', work from home'
+    doc.revision+=1;save(doc)
+    return {'name':doc.name,'check_out_time':str(doc.check_out_time),'checkout_method':doc.checkout_method,
+            'outside_fence':bool(outside),'hr_confirmation_required':False}
 
 
 def review_many(names,decision,remarks=''):
-    """Approve, reject or (where the site allows it) return several entries; each is reviewed on its own (all rules apply), one failure does not stop
-    the rest, and the result says per entry what happened. An entry is given by its name, or as `{name, revision}`
+    """Approve or reject several entries; each is reviewed on its own (all rules apply, and each rejection opens its
+    own attendance exception, P156), one failure does not stop the rest, and the result says per entry what happened. An entry is given by its name, or as `{name, revision}`
     with the revision the person saw: then an entry that changed since is not decided (P103)."""
+    # P172: approve only on the key phone, after the day's check-in; nobody away today.
+    from erpnext_drive_integrations.custom_hr import presence
+    presence.guard('approve')
     require_user()
     seen={}
     for item in names if isinstance(names,list) else []:
         given=item if isinstance(item,dict) else {'name':item}
         if given.get('name'):seen.setdefault(str(given['name']),given.get('revision'))
-    if not seen or len(seen)>200:frappe.throw('Select between 1 and 200 records.')
+    if not seen or len(seen)>200:stop('Select between 1 and 200 records.','selection_size')
     results=[]
     for name,revision in seen.items():
         frappe.db.savepoint('review_many')
@@ -555,8 +1088,10 @@ def review_many(names,decision,remarks=''):
             results.append(dict(review_entry(name,decision,remarks,revision),ok=True,code='done'))
         except (frappe.ValidationError,frappe.PermissionError) as exc:
             frappe.db.rollback(save_point='review_many');frappe.clear_messages()
-            frappe.local.response.pop('code',None)  # this entry's refusal is in its own result, not the answer's
-            results.append(dict(name=name,ok=False,error=str(exc),**refusal(name,exc)))
+            rule=frappe.local.response.pop('code',None)  # this entry's refusal is in its own result, not the answer's
+            result=dict(name=name,ok=False,error=str(exc),**refusal(name,exc))
+            result['rule']=rule or result['code']  # P158: the rule's own code, as `review` answers it at the top
+            results.append(result)
     return results
 
 
@@ -567,6 +1102,27 @@ def existing_attendance(doc):
 
 def hr_attendance(doc):
     """Create and submit the HR Attendance for an entry and mark the entry approved (the caller saves it)."""
+    if doc.get('work_from_home'):
+        # P174: the entry was never fenced, so it is approved only while the day's work from home still is (a leave
+        # cancelled while the entry waits makes it unapprovable: rejected, the day is put right in its attendance
+        # exception). The leave that approves it now counts (an amended leave replaces the cancelled one).
+        from erpnext_drive_integrations.custom_hr import work_from_home
+        leave=work_from_home.approved_day(doc.employee,doc.attendance_date)
+        if not leave:
+            stop('This check-in was taken away from the site on a day of work from home that is no longer approved. '
+                 'Reject it; the day is put right in its attendance exception.','wfh_not_approved')
+        doc.leave_application=leave
+        # P174: Frappe HR made the day's attendance when the leave was approved ("On Leave", any shift). The approved
+        # work-from-home check-in is linked to it, never a second attendance beside it (Frappe HR refuses a second
+        # record on a date); whether the day stays leave is Frappe HR's leave record, unchanged here.
+        leave_day=frappe.db.get_value('Attendance',{'employee':doc.employee,'attendance_date':doc.attendance_date,
+            'docstatus':1,'status':'On Leave','leave_application':doc.get('leave_application')},'name')
+        if leave_day:
+            doc.attendance=leave_day;doc.state='Approved'
+            return
+        if frappe.db.exists('Attendance',{'employee':doc.employee,'attendance_date':doc.attendance_date,'docstatus':['<',2]}):
+            stop('HR attendance of another kind already exists for this day. HR puts the day right; nothing was '
+                 'overwritten.','attendance_exists')
     attendance=frappe.get_doc(dict(doctype='Attendance',employee=doc.employee,company=doc.company,
         attendance_date=doc.attendance_date,shift=doc.shift,status=doc.attendance_status,custom_field_entry=doc.name,custom_field_project=doc.project))
     if attendance.meta.has_field('project'):attendance.project=doc.project
@@ -581,8 +1137,16 @@ def approve_without_review(doc, own_site_approver=False):
     Offline entries still go to the site's approvers, and so does a clash with HR attendance created elsewhere
     (domain.skips_approval). Returns True when approved here."""
     site_needs_approval=bool(frappe.db.get_value('Field Site',doc.site,'approval_required'))
+    if doc.get('hr_confirmation_required'):
+        return False  # a project manager's check-in away from the site: HR or the admin confirms it (hr_confirm)
     if doc.get('face_registration_unconfirmed'):
         return False  # an unconfirmed second face registration: the project manager decides
+    if hand_needs_approval(doc):
+        return False  # P155: a mark by hand (or by a picked name) waits for the project manager
+    if doc.get('other_team_mark'):
+        return False  # P159: another team's worker, marked by a supervisor of their department: flagged for the PM
+    if doc.get('cue_offline'):
+        return False  # P172: a check-in without signal carries the app's own cue: always reviewed by an approver
     if not domain.skips_approval(bool(doc.captured_offline),site_needs_approval,bool(existing_attendance(doc)),own_site_approver,
                                  bool(doc.get('location_missing'))):
         return False
@@ -593,30 +1157,37 @@ def approve_without_review(doc, own_site_approver=False):
     return True
 
 
-def return_allowed(site):
-    """Field Site `return_for_correction`: may the approver send an entry back to correct (off by default)."""
-    return bool(frappe.db.get_value('Field Site',site,'return_for_correction'))
-
-
 def review_entry(name,decision,remarks='',revision=None):
+    # P172: approve only on the key phone, after the day's check-in; nobody away today.
+    from erpnext_drive_integrations.custom_hr import presence
+    presence.guard('approve')
     user = require_user()
     doc = lock_entry_for_submission(name)
+    if doc.get('hr_confirmation_required'):  # owner, 1 December 2026: HR or the admin decide it, through hr_confirm
+        stop('This check-in away from the site is confirmed by the HR Head (or the approver the admin set), not here.','not_allowed',frappe.PermissionError)
     fail_rule(domain.validate_reviewer,user,doc.captured_by,frappe.db.get_value('Employee',doc.employee,'user_id'),approval_access(doc, user))
     if doc.verified_by == user:
-        frappe.throw('A different approver must review this verified record.', frappe.PermissionError)
+        stop('A different approver must review this verified record.', 'own_record', frappe.PermissionError)
     check_revision(doc, revision)
     if doc.state=='Approved' and decision=='Approve':return {'name':doc.name,'state':'Approved','attendance':doc.attendance,'revision':doc.revision}
-    if doc.state=='Rejected' and decision=='Reject':return {'name':doc.name,'state':'Rejected','attendance':None,'revision':doc.revision}
+    from erpnext_drive_integrations.custom_hr import attendance_exception
+    if doc.state=='Rejected' and decision=='Reject':  # a repeat: the exception the first rejection opened, never a second
+        return {'name':doc.name,'state':'Rejected','attendance':None,'revision':doc.revision,
+                'exception':attendance_exception.exception_of(doc.name)}
     if not ready_for_approval(doc):
-        frappe.throw('This record is not ready for final approval.')
-    # Approve or Reject (final, with a reason); Return only where the site allows it (owner, 30 November 2026).
-    fail_rule(domain.review_decision,decision,return_allowed(doc.site))
+        stop('This record is not ready for final approval.', 'not_ready')
+    # Approve, or Reject: final, no reason needed, and it opens an attendance exception for HR and the admin. There
+    # is no sending back to correct (owner, 1 December 2026; P156).
+    fail_rule(domain.review_decision,decision)
     remarks = review_remarks(remarks, decision)
     if decision=='Approve':
         lock_employee(doc.employee)
-        if existing_attendance(doc):frappe.throw('HR attendance already exists for this worker and shift. Ask HR to resolve the conflict; nothing was overwritten.')
+        if existing_attendance(doc):stop('HR attendance already exists for this worker and shift. Ask HR to resolve the conflict; nothing was overwritten.','attendance_exists')
         hr_attendance(doc)
-    else:doc.state='Rejected' if decision=='Reject' else 'Returned'
+    else:doc.state='Rejected'
     doc.review_remarks=remarks;doc.reviewed_by=user;doc.reviewed_at=now_datetime();doc.revision+=1;save(doc)
     notify(doc.captured_by,'Attendance rejected: the day is not counted' if doc.state=='Rejected' else f'Attendance {doc.state.lower()}',doc)
-    return {'name':doc.name,'state':doc.state,'attendance':doc.attendance,'revision':doc.revision}
+    answer={'name':doc.name,'state':doc.state,'attendance':doc.attendance,'revision':doc.revision}
+    if doc.state=='Rejected':
+        answer['exception']=attendance_exception.open_for(doc,user)  # in the rejection's transaction, once per entry
+    return answer

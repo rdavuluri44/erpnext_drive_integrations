@@ -3,7 +3,9 @@ from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
 
 def roles():
-    for name in ('Field Supervisor','Field Attendance Approver','Field Attendance Manager','Field Attendance Verifier'):
+    # The role "Field Attendance Manager" is no longer created (owner, 1 December 2026: the admin is the System Manager);
+    # a site that has it keeps it, and it gives nothing in this app.
+    for name in ('Field Supervisor','Field Attendance Approver','Field Attendance Verifier'):
         if not frappe.db.exists('Role',name):frappe.get_doc(dict(doctype='Role',role_name=name,desk_access=1)).insert(ignore_permissions=True)
 
 
@@ -25,6 +27,13 @@ def install():
     },update=True)
     integrate_hr_navigation()
     one_attendance_path()
+    from erpnext_drive_integrations.custom_hr import work_from_home
+    work_from_home.install()  # P174: the work-from-home part of Frappe HR's Leave Application
+    from erpnext_drive_integrations.custom_hr import face_settings
+    face_settings.materialise()  # P135: the face limits in force, shown on the settings screen
+    from erpnext_drive_integrations.custom_hr import app_settings
+    app_settings.record_version('Install or migrate')  # P141: a first settings version (none when nothing changed)
+    app_settings.check_settings()  # P141 review: also hourly; at once after a migrate
     frappe.clear_cache()
 
 

@@ -19,6 +19,8 @@ import dataclasses
 import datetime
 import hashlib
 import hmac
+from decimal import ROUND_HALF_UP, Decimal
+from urllib.parse import quote
 
 DECIDE, WORK, INFORM = 'decide', 'work', 'inform'
 KINDS = (DECIDE, WORK, INFORM)
@@ -186,8 +188,22 @@ REMOVE, REMINDER = 'remove', 'reminder'
 ATTENDANCE = 'Field Attendance Entry'
 # Why an attendance entry waits for someone, by its state (owner, 26 November 2026): to approve, to verify, or it
 # was returned to the person who made it. Approved and draft entries wait for nobody.
+# A project manager's own check-in or check-out that waits for HR's confirmation (4.5 on #225; owner, 2 December 2026)
+# waits as `hr_confirm`, not as an approval: it is one item for the approver Field Approval Settings names, opened
+# with `custom_hr.api.hr_confirmations` (the day's details) and decided with `hr_confirm`; the site's `approvals` never
+# list it. It is told apart by this state, which the entry itself does not carry.
+WAITING_FOR_HR = 'Waiting for HR'
 ATTENDANCE_REASONS = {'Submitted': 'approval', 'Verified': 'approval', 'Pending Verification': 'verify',
-                      'Returned': 'returned'}
+                      'Returned': 'returned', WAITING_FOR_HR: 'hr_confirm'}
+
+
+def attendance_state(state, hr_confirmation_required=False, hr_confirmed_at=None):
+    """The state a waiting record of an attendance entry is made for and compared with: the entry's state, or
+    `Waiting for HR` while a project manager's own check-in (Submitted) or an approved day's check-out (Approved,
+    not yet confirmed) waits for HR, the same days `hr_confirmations` lists."""
+    if hr_confirmation_required and (state == 'Submitted' or (state == 'Approved' and not hr_confirmed_at)):
+        return WAITING_FOR_HR
+    return state
 
 
 def attendance_reason(state):
@@ -196,10 +212,13 @@ def attendance_reason(state):
 
 # The sort of thing a decision is about, as a short code the phone turns into its own words on a locked screen
 # ("Payment waiting"; owner, 28 November 2026). The sort only: never the document type, its ID, a name or an amount.
-# A document type that is not listed gets no code, and the phone says only that an approval waits.
-ABOUT = {ATTENDANCE: 'attendance', 'Payment Entry': 'payment', 'Purchase Order': 'purchase',
-         'Purchase Invoice': 'purchase', 'Material Request': 'purchase', 'Leave Application': 'leave',
-         'Expense Claim': 'petty_cash', 'Stock Entry': 'store', 'Team Task': 'task'}
+# A document type that is not listed gets no code, and the phone says only that an approval waits. A rejected
+# attendance's exception (P156) waits for HR and the admin as attendance.
+ABOUT = {ATTENDANCE: 'attendance', 'Field Attendance Exception': 'attendance', 'Payment Entry': 'payment',
+         'Purchase Order': 'purchase', 'Purchase Invoice': 'purchase', 'Material Request': 'purchase',
+         'Leave Application': 'leave', 'Expense Claim': 'petty_cash', 'Stock Entry': 'store', 'Team Task': 'task',
+         # P82: a phone sign-up waits for the project manager's identity check or the admin's approval.
+         'Phone Sign-up Request': 'signup'}
 
 
 def about(doctype):
@@ -217,14 +236,271 @@ def mark(secret, user, doctype, name):
     return hmac.new(key, text.encode(), hashlib.sha256).hexdigest()[:32]
 
 
+EPOCH = datetime.datetime(1970, 1, 1)
+
+
+def sequence(waiting_since):
+    """The order of a waiting record among all records of the same mark (S5 on #225, 2 December 2026): the moment it
+    was made, in whole microseconds on the server's clock, as a whole number. A record of one kind is made only once
+    the person's earlier one of that kind about the same thing is closed (`record_key` allows one open record per
+    kind), so a newer alert has a higher number than the earlier alert of its kind and that alert's removal. (A
+    decision and work about the same thing would share a mark; nothing asks for both today.) An alert carries its record's number; a removal
+    carries the highest number among the records it closes, so the phone can tell a late removal (lower than the alert
+    it shows) from the one meant for that alert. None without a time (nothing is sent then)."""
+    if waiting_since is None:
+        return None
+    if not isinstance(waiting_since, datetime.datetime):
+        waiting_since = datetime.datetime.fromisoformat(str(waiting_since))
+    return (waiting_since.replace(tzinfo=None) - EPOCH) // datetime.timedelta(microseconds=1)
+
+
 def waiting_items(rows, mark_of):
     """The things themselves behind "what waits for me", oldest first, each with the mark its alert carried, so the
     phone can open the right one and set its own list right when a removal was lost."""
     return [{'mark': mark_of(row), 'reason': row.get('reason') or '', 'about': about(row['reference_doctype']),
              'doctype': row['reference_doctype'], 'docname': row['reference_name'], 'site': row.get('site') or None,
              'waiting_since': _stamp(row['waiting_since']),
-             'deadline': _stamp(row['deadline']) if row.get('deadline') else None}
+             'deadline': _stamp(row['deadline']) if row.get('deadline') else None,
+             'path': desk_path(row['reference_doctype'], row['reference_name'])}
             for row in sorted(rows, key=lambda r: (r['waiting_since'], r['reference_doctype'], r['reference_name']))]
+
+
+def desk_path(doctype, name):
+    """Where the thing opens inside the Desk (P118, the app's point 4.1): `/desk/<document-type>/<ID>`, the same
+    link the Desk's Inbox gives (`team_tasks.inbox.path`). The app opens it in the Desk when it has no screen of its
+    own for the thing."""
+    return '/desk/' + str(doctype).lower().replace(' ', '-') + '/' + quote(str(name), safe='')
+
+
+# Other approvals in the app (P118; owner, 28 November 2026: "for other ERPNext approvals the app shows the actions
+# each workflow has"). The amount the app shows comes from the document as it is now, never from an alert: for the
+# document types below, from this field, in this currency field (the company's currency when the document has none).
+# A document type that is not listed shows no amount.
+AMOUNTS = {'Payment Entry': ('paid_amount', 'paid_from_account_currency'),
+           'Purchase Order': ('grand_total', 'currency'),
+           'Purchase Invoice': ('grand_total', 'currency'),
+           'Expense Claim': ('total_claimed_amount', 'currency')}
+APPROVALS_LIMIT = 100   # items in one answer of `approvals`; `more` says when there are others
+
+
+def amount_field(doctype):
+    """(amount field, currency field) for the document type, or (None, None)."""
+    return AMOUNTS.get(doctype, (None, None))
+
+
+def amount_text(value, precision=2):
+    """The amount as a decimal text (never a float the app would round): '12500.00'. None when there is none."""
+    if value is None or value == '':
+        return None
+    places = max(0, min(int(precision if precision is not None else 2), 9))
+    return str(Decimal(str(value)).quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP))
+
+
+def stamp(moment):
+    """A record's `modified`, as the app gets it and sends it back: the text Frappe stores, to the microsecond."""
+    if moment is None:
+        return None
+    if isinstance(moment, datetime.datetime):
+        return moment.isoformat(sep=' ', timespec='microseconds')
+    return str(moment)
+
+
+def stale(seen_version, seen_state, version_now, state_now):
+    """Whether a decision is made on what the person saw (P103, P118). None: it is current. `decided`: the
+    workflow's state moved on since the person opened it, so someone else decided first. `changed`: the document
+    was changed since, in the same state. The caller refuses a decision without the version (`version_needed`)
+    before it comes here."""
+    if seen_version in (None, ''):
+        return None
+    if seen_state not in (None, '') and str(seen_state) != str(state_now or ''):
+        return 'decided'
+    if str(seen_version) != str(version_now):
+        return 'changed'
+    return None
+
+
+def own_document(user, people):
+    """Nobody approves their own document (owner, 1 December 2026: nobody approves their own request, across the
+    organisation): `people` are those it belongs to (`approvals.owners_of`: who made it or an earlier amended version
+    of it, the employee it is for, the employee it pays)."""
+    return bool(user) and user in {p for p in people or () if p}
+
+
+# Two marks an admin ticks on a workflow's transitions (custom fields on Workflow Transition, P118): a transition that
+# only sends the document for approval, and one that withdraws the request. Moves through them, a cancellation and a
+# move back into the workflow's first state (an undo) are not decisions, so the document's own person may make them;
+# every other move of the state is a decision, which they may not.
+SENDS, WITHDRAWS = 'sends_for_approval', 'withdraws_request'
+
+
+def _flag(value):
+    try:
+        return int(value or 0) == 1
+    except (TypeError, ValueError):
+        return False
+
+
+def state_status(states, state):
+    """The document status ('0', '1' or '2') a workflow state stands for, or None."""
+    for row in states or []:
+        if row.get('state') == state:
+            value = row.get('doc_status')
+            return None if value is None else str(value)
+    return None
+
+
+def transitions_between(transitions, old_state, new_state):
+    return [t for t in transitions or [] if t.get('state') == old_state and t.get('next_state') == new_state]
+
+
+def own_person_may(old_state, new_state, first_state, transitions, states):
+    """Whether the person a document belongs to may move its workflow state from `old_state` to `new_state`: only
+    through a transition marked "Sends for approval" or "Withdraws the request", into a cancelled state, or back into
+    the workflow's first state. Any other move is a decision on their own document."""
+    old_state, new_state = old_state or '', new_state or ''
+    if not old_state or old_state == new_state:
+        return True
+    if new_state == first_state or state_status(states, new_state) == '2':
+        return True
+    return any(_flag(t.get(SENDS)) or _flag(t.get(WITHDRAWS))
+               for t in transitions_between(transitions, old_state, new_state))
+
+
+def docstatus_change_refused(old_docstatus, new_docstatus, states, transitions):
+    """Whether a person's own request may not change a document's status itself, because its workflow does it
+    (P118): a submission (0 to 1, also a new document born submitted) when the workflow has a submitted state; a
+    cancellation (1 to 2) only when the workflow has a transition into a cancelled state (as Frappe's own
+    `can_cancel_document`). Any other change is left to Frappe."""
+    old, new = int(old_docstatus or 0), int(new_docstatus or 0)
+    if old == 0 and new == 1:
+        return any(state_status(states, row.get('state')) == '1' for row in states or [])
+    if old == 1 and new == 2:
+        return any(state_status(states, t.get('next_state')) == '2' for t in transitions or [])
+    return False
+
+
+def rest_target(method, path):
+    """The document a REST call inserts, reads, saves, submits or cancels, as (document type, name or None, kind,
+    version), or None. Kinds: `insert` (POST to a document type), `read` (GET of a document: v1 may carry
+    `run_method`), `update` (PUT or PATCH; also POST to a document, which is v1's `run_method`), `submit` and
+    `cancel` (v2's `/method/submit` and `/method/cancel`). A name may hold "/" (PO/26/001): the document type is the
+    first part, the name all the rest, less v2's trailing `method/<name>`."""
+    from urllib.parse import unquote
+    method = str(method or '').upper()
+    parts = [unquote(part) for part in str(path or '').split('?', 1)[0].strip('/').split('/')]
+    if len(parts) < 3 or parts[0] != 'api':
+        return None
+    if parts[1] == 'resource':
+        version, rest = 'v1', parts[2:]
+    elif parts[1:3] == ['v1', 'resource']:
+        version, rest = 'v1', parts[3:]
+    elif parts[1:3] == ['v2', 'document']:
+        version, rest = 'v2', parts[3:]
+    else:
+        return None
+    if not rest or not rest[0]:
+        return None
+    doctype = rest[0]
+    if len(rest) == 1:
+        return (doctype, None, 'insert', version) if method == 'POST' else None
+    if version == 'v2' and len(rest) >= 4 and rest[-2] == 'method':
+        if rest[-1] in ('submit', 'cancel') and method == 'POST':
+            return doctype, '/'.join(rest[1:-2]), rest[-1], version
+        return None
+    name = '/'.join(rest[1:])
+    if method in ('PUT', 'PATCH', 'POST'):
+        return doctype, name, 'update', version
+    if method == 'GET':
+        return doctype, name, 'read', version
+    return None
+
+
+def waits_for_someone_else(state, sender_role, transitions):
+    """Whether a state waits for a decision by someone other than the sending role: it has a way out that is not
+    itself a sending or withdrawing step, allowed to another role. An end state (no way out) waits for nobody."""
+    return any(t.get('state') == state and not (_flag(t.get(SENDS)) or _flag(t.get(WITHDRAWS)))
+               and t.get('allowed') and t.get('allowed') != sender_role for t in transitions or [])
+
+
+def rest_doc_method(method, path):
+    """v2's `/api/v2/document/<doctype>/<name>/method/<method>` (GET or POST), any method: (document type, name,
+    method), or None. A name may hold "/"."""
+    from urllib.parse import unquote
+    parts = [unquote(part) for part in str(path or '').split('?', 1)[0].strip('/').split('/')]
+    if str(method or '').upper() not in ('GET', 'POST') or parts[:3] != ['api', 'v2', 'document']:
+        return None
+    rest = parts[3:]
+    if len(rest) >= 4 and rest[-2] == 'method' and rest[0] and rest[-1]:
+        return rest[0], '/'.join(rest[1:-2]), rest[-1]
+    return None
+
+
+def marks_refused(states, transitions):
+    """The marks an admin may not set (P118, checked when a workflow is saved). "Sends for approval" only on a
+    transition out of the first state, taken by the role that edits the first state, into a state of document
+    status 0 that waits for someone else's decision (not an end state, not one only the sender moves on from); "Withdraws the request" never on a transition into a
+    submitted state (status 1: that approves). Answers (transition, sentence) pairs."""
+    first = (states or [{}])[0].get('state') if states else None
+    editor = (states or [{}])[0].get('allow_edit') if states else None
+    refused = []
+    for t in transitions or []:
+        target = state_status(states, t.get('next_state'))
+        if _flag(t.get(SENDS)):
+            if not (t.get('state') == first and target == '0'):
+                refused.append((t, 'Sends for approval only on a step out of the first state into a draft state.'))
+            elif not t.get('allowed') or t.get('allowed') != editor:
+                refused.append((t, 'Sends for approval only on a step taken by the role that edits the first state.'))
+            elif not waits_for_someone_else(t.get('next_state'), t.get('allowed'), transitions):
+                refused.append((t, 'Sends for approval only into a state that waits for someone else to decide.'))
+        if _flag(t.get(WITHDRAWS)) and target == '1':
+            refused.append((t, 'Withdraws the request never on a step into a submitted state.'))
+    return refused
+
+
+def sending_transitions(states, transitions):
+    """The transitions to mark "Sends for approval" when the mark is first added (at the migrate that makes it): those
+    out of a Draft-like first state (document status 0), allowed to the role that may edit that state, into another
+    state of status 0. Existing Draft to Pending workflows keep working; an admin ticks it on any new sending step."""
+    if not states:
+        return []
+    first = states[0]
+    if str(first.get('doc_status') or 0) != '0':
+        return []
+    return [t for t in transitions or []
+            if t.get('state') == first.get('state') and t.get('next_state') != first.get('state')
+            and t.get('allowed') and t.get('allowed') == first.get('allow_edit')
+            and state_status(states, t.get('next_state')) == '0'
+            and waits_for_someone_else(t.get('next_state'), t.get('allowed'), transitions)]
+
+
+# The app decides approvals of the business apps' documents only (an allow-list: ERPNext, Frappe HR and the Indian
+# compliance, payroll and payment apps we run). Frappe's own document types, reports (Insights) and our own modules'
+# documents are not decided here: ours have their own calls and rules (attendance, face registration, team
+# assignments: the project manager only), and a workflow an admin attaches to one of them is never a way around them.
+APPROVAL_APPS = ('erpnext', 'hrms', 'india_compliance', 'india_payroll', 'payment_integration_utils',
+                 'razorpayx_integration')
+LIST_SCAN = 500   # waiting records looked at for one answer of `approvals`, at most
+
+
+def cursor(waiting_since, record):
+    """Where the next page of `approvals` starts: after this waiting record (its time to the microsecond, then its
+    name, the order the list is read in)."""
+    return '%s|%s' % (stamp(waiting_since), record)
+
+
+def after_cursor(value):
+    """(waiting since, record name) from a cursor, or None when there is none; a malformed cursor is refused."""
+    if value in (None, ''):
+        return None
+    text = str(value)
+    if '|' not in text:
+        raise RuleError('This page marker is not valid.')
+    since, record = text.split('|', 1)
+    try:
+        moment = datetime.datetime.fromisoformat(since)
+    except ValueError:
+        raise RuleError('This page marker is not valid.') from None
+    return stamp(moment), record
 
 
 def moved_on(record_state, current_state):

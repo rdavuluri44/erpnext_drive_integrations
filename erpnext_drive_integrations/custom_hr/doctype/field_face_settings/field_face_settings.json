@@ -1,0 +1,272 @@
+{
+  "doctype": "DocType",
+  "name": "Field Face Settings",
+  "module": "Custom HR",
+  "issingle": 1,
+  "track_changes": 1,
+  "description": "The limits of face attendance (P135): each with a default and an allowed range checked on save. Security numbers can be changed only by the owner (a user listed in the private site config custom_hr_owners on the server). Every change is kept in the version history.",
+  "field_order": [
+    "section_1",
+    "match_line",
+    "match_margin",
+    "resembles_floor",
+    "adaptive_templates",
+    "section_2",
+    "reregistration_attempts",
+    "reregistration_days",
+    "reregistration_min_hours",
+    "attempt_window_minutes",
+    "picks_before_block",
+    "failed_checks_mark_by_hand",
+    "hand_marks_before_reregistration",
+    "section_3",
+    "hand_mark_review_percent",
+    "section_4",
+    "days_without_sync_stop",
+    "days_without_contact_wipe",
+    "attestation_list_max_days",
+    "section_5",
+    "identify_per_hour",
+    "capture_per_hour",
+    "enrol_per_hour",
+    "section_6",
+    "request_keep_days",
+    "recheck_tries",
+    "recheck_stale_minutes"
+  ],
+  "fields": [
+    {
+      "fieldname": "section_1",
+      "label": "Matching (security numbers: the owner only)",
+      "fieldtype": "Section Break"
+    },
+    {
+      "fieldname": "match_line",
+      "label": "Match line (phone and server)",
+      "fieldtype": "Float",
+      "reqd": 1,
+      "default": "0.45",
+      "description": "Default 0.45; allowed 0.38 to 0.7. The score a face needs to be recognised, on the phone and on the server.",
+      "precision": "2",
+      "permlevel": 1
+    },
+    {
+      "fieldname": "match_margin",
+      "label": "Margin over the next worker",
+      "fieldtype": "Float",
+      "reqd": 1,
+      "default": "0.05",
+      "description": "Default 0.05; allowed 0.02 to 0.2. How far the best worker must lead the next one; two look-alikes are never decided alone.",
+      "precision": "2",
+      "permlevel": 1
+    },
+    {
+      "fieldname": "resembles_floor",
+      "label": "\"Resembles\" floor for a picked name",
+      "fieldtype": "Float",
+      "reqd": 1,
+      "default": "0.3",
+      "description": "Default 0.3; allowed 0.2 to 0.4. A picked name whose photo scores from here up to the match line is accepted and counted as a failed attempt; below it the entry goes to the project manager.",
+      "precision": "2",
+      "permlevel": 1
+    },
+    {
+      "fieldname": "adaptive_templates",
+      "label": "Self-update templates per worker",
+      "fieldtype": "Int",
+      "reqd": 1,
+      "default": "3",
+      "description": "Default 3; allowed 0 to 10. Strong, live matches the server confirmed, added to the worker's face; 0 switches the self-update off.",
+      "permlevel": 1
+    },
+    {
+      "fieldname": "section_2",
+      "label": "Failed attempts and re-registration",
+      "fieldtype": "Section Break"
+    },
+    {
+      "fieldname": "reregistration_attempts",
+      "label": "Failed attempts that open re-registration",
+      "fieldtype": "Int",
+      "reqd": 1,
+      "default": "3",
+      "description": "Default 3; allowed 2 to 10. Failed attendance attempts within the days below."
+    },
+    {
+      "fieldname": "reregistration_days",
+      "label": "Days the failed attempts are counted over",
+      "fieldtype": "Int",
+      "reqd": 1,
+      "default": "7",
+      "description": "Default 7; allowed 1 to 30. The window for the attempts above."
+    },
+    {
+      "fieldname": "reregistration_min_hours",
+      "label": "Hours between the first and the last attempt",
+      "fieldtype": "Int",
+      "reqd": 1,
+      "default": "1",
+      "description": "Default 1; allowed 0 to 48. So one bad morning does not open re-registration."
+    },
+    {
+      "fieldname": "attempt_window_minutes",
+      "label": "Minutes in which tries count as one attempt",
+      "fieldtype": "Int",
+      "reqd": 1,
+      "default": "10",
+      "description": "Default 10; allowed 1 to 120. Tries soon after each other are one attempt."
+    },
+    {
+      "fieldname": "picks_before_block",
+      "label": "Picked names before picking that worker is blocked",
+      "fieldtype": "Int",
+      "reqd": 1,
+      "default": "5",
+      "description": "Default 5; allowed 1 to 20. Until the worker is registered again; then only marking by hand, to the project manager."
+    },
+    {
+      "fieldname": "failed_checks_mark_by_hand",
+      "label": "Failed checks in a row before \"mark by hand\"",
+      "fieldtype": "Int",
+      "reqd": 1,
+      "default": "5",
+      "description": "Default 5; allowed 1 to 5. Failed face checks in a row of one capture session (one supervisor capturing one person, within the minutes above). Where face attendance is on, a picked name needs them too."
+    },
+    {
+      "fieldname": "hand_marks_before_reregistration",
+      "label": "Hand marks that open re-registration",
+      "fieldtype": "Int",
+      "reqd": 1,
+      "default": "3",
+      "description": "Default 3; allowed 3 to 5. Marks by hand (or by a picked name) of one worker in a rolling 7 days."
+    },
+    {
+      "fieldname": "section_3",
+      "label": "Supervisor review",
+      "fieldtype": "Section Break"
+    },
+    {
+      "fieldname": "hand_mark_review_percent",
+      "label": "Supervisor review: hand marks, % of the team marks in 7 days",
+      "fieldtype": "Int",
+      "reqd": 1,
+      "default": "10",
+      "description": "Default 10; allowed 5 to 15. A supervisor whose marks by hand (or by a picked name) in a rolling 7 days reach this share of their team marks in those days is put on review: HR, the project manager and the admin are alerted, at most once in 7 days per supervisor."
+    },
+    {
+      "fieldname": "section_4",
+      "label": "Field attendance phones (security numbers: System Manager only)",
+      "fieldtype": "Section Break"
+    },
+    {
+      "fieldname": "days_without_sync_stop",
+      "label": "Days without a sync before the phone marks nobody",
+      "fieldtype": "Int",
+      "reqd": 1,
+      "default": "2",
+      "description": "Default 2; allowed 1 to 3. By face or by hand, until it syncs again; the server refuses a capture taken later than this after the phone's last complete sync.",
+      "permlevel": 1
+    },
+    {
+      "fieldname": "days_without_contact_wipe",
+      "label": "Days without server contact before the phone locks face data",
+      "fieldtype": "Int",
+      "reqd": 1,
+      "default": "7",
+      "description": "Default 7; allowed 1 to 30. The phone hides and locks the face numbers and waiting photos until it is in contact again; it does not wipe them.",
+      "permlevel": 1
+    },
+    {
+      "fieldname": "attestation_list_max_days",
+      "label": "Days the revocation list may be old",
+      "fieldtype": "Int",
+      "reqd": 1,
+      "default": "3",
+      "description": "Default 3; allowed 1 to 14. Google's list of revoked phone keys, fetched daily; older than this (or none), no phone is registered and the admin is alerted.",
+      "permlevel": 1
+    },
+    {
+      "fieldname": "section_5",
+      "label": "Hourly limits per person",
+      "fieldtype": "Section Break"
+    },
+    {
+      "fieldname": "identify_per_hour",
+      "label": "Face checks an hour per person",
+      "fieldtype": "Int",
+      "reqd": 1,
+      "default": "120",
+      "description": "Default 120; allowed 10 to 600. Face_identify."
+    },
+    {
+      "fieldname": "capture_per_hour",
+      "label": "Offline captures an hour per person",
+      "fieldtype": "Int",
+      "reqd": 1,
+      "default": "120",
+      "description": "Default 120; allowed 10 to 600. Face_capture and face_sync."
+    },
+    {
+      "fieldname": "enrol_per_hour",
+      "label": "Registrations an hour per person",
+      "fieldtype": "Int",
+      "reqd": 1,
+      "default": "40",
+      "description": "Default 40; allowed 5 to 200. Face_enrol."
+    },
+    {
+      "fieldname": "section_6",
+      "label": "The phone app's saves",
+      "fieldtype": "Section Break"
+    },
+    {
+      "fieldname": "request_keep_days",
+      "label": "Days a request ID is kept",
+      "fieldtype": "Int",
+      "reqd": 1,
+      "default": "90",
+      "description": "Default 90; allowed 90 to 365. A save sent again with the same ID within these days answers the first answer and does nothing twice (P157)."
+    },
+    {
+      "fieldname": "recheck_tries",
+      "label": "Tries of the server's re-check of a synced capture",
+      "fieldtype": "Int",
+      "reqd": 1,
+      "default": "3",
+      "description": "Default 3; allowed 1 to 5. After this many failed tries the capture waits for the project manager (nothing to approve, only to reject) and the admin is alerted."
+    },
+    {
+      "fieldname": "recheck_stale_minutes",
+      "label": "Minutes before a waiting re-check is queued again",
+      "fieldtype": "Int",
+      "reqd": 1,
+      "default": "5",
+      "description": "Default 5; allowed 2 to 30. Also the wait after each failed try (times the tries so far)."
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 1
+    },
+    {
+      "role": "System Manager",
+      "permlevel": 1,
+      "read": 1,
+      "write": 1
+    },
+    {
+      "role": "HR Manager",
+      "read": 1,
+      "write": 1
+    },
+    {
+      "role": "HR Manager",
+      "permlevel": 1,
+      "read": 1
+    }
+  ],
+  "sort_field": "modified",
+  "sort_order": "DESC"
+}

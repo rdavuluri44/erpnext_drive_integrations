@@ -43,14 +43,15 @@ def _access_token(key):
     return body['access_token']
 
 
-def send(users, kind, about=None, marks=None, extra=None, include_actor=False):
+def send(users, kind, about=None, marks=None, extra=None, include_actor=False, seqs=None):
     """Queue one alert for these people; it goes out after the current transaction commits, so a save is never
     slowed down or undone by Google. The person whose action caused it is left out, unless the message is for
-    their phone too (`include_actor`: an alert to remove). `marks` gives each person's own mark for the thing."""
+    their phone too (`include_actor`: an alert to remove). `marks` gives each person's own mark for the thing, and
+    `seqs` (S5) each person's sequence for it (`rules.message`)."""
     users = rules.recipients(users, None if include_actor else frappe.session.user)
     if users and configured():
         frappe.enqueue('erpnext_drive_integrations.mobile_push.sender.deliver', queue='short', enqueue_after_commit=True,
-                       users=users, kind=kind, about=about, marks=marks, extra=extra)
+                       users=users, kind=kind, about=about, marks=marks, extra=extra, seqs=seqs)
 
 
 # What can go wrong on the way to Google without being our mistake: the key file missing or unreadable, a key
@@ -59,8 +60,8 @@ def send(users, kind, about=None, marks=None, extra=None, include_actor=False):
 TROUBLE = (OSError, ValueError, KeyError, TypeError, requests.RequestException, jwt.PyJWTError)
 
 
-def deliver(users, kind, about=None, marks=None, extra=None):
-    """Background job: one data message per phone of these people. A dead address is switched off; other failures
+def deliver(users, kind, about=None, marks=None, extra=None, seqs=None):
+    """Background job: one data message per phone of these people. A dead address is deleted (P158); other failures
     are logged without the address or the message. Returns how many phones Google accepted the message for, and
     never raises for Google's or the key's trouble: 0 then means "not on any phone", so the caller can mail."""
     devices = frappe.get_all('Mobile Device', filters={'user': ['in', users], 'enabled': 1}, fields=['name', 'user', 'token'])
@@ -75,9 +76,9 @@ def deliver(users, kind, about=None, marks=None, extra=None):
         return 0
     accepted = 0
     for device in devices:
-        mark = (marks or {}).get(device.user)
+        mark, seq = (marks or {}).get(device.user), (seqs or {}).get(device.user)
         try:
-            response = requests.post(url, json=rules.message(device.token, kind, about, mark, extra),
+            response = requests.post(url, json=rules.message(device.token, kind, about, mark, extra, seq),
                                      headers=headers, timeout=10)
         except TROUBLE as error:
             frappe.log_error('Mobile push not delivered', f'No answer from Google ({type(error).__name__}, {kind}).')
@@ -90,7 +91,11 @@ def deliver(users, kind, about=None, marks=None, extra=None):
         except ValueError:
             body = None
         if rules.dead_token(response.status_code, body):
-            frappe.db.set_value('Mobile Device', device.name, 'enabled', 0, update_modified=False)
+            # P158: Google says the address is gone (the app was removed, or the address replaced): the row is deleted
+            # for good, as at sign-out, so no dead push address is kept. The phone registers again at its next
+            # sign-in if it is still in use.
+            frappe.delete_doc('Mobile Device', device.name, ignore_permissions=True, force=True,
+                              delete_permanently=True)
         else:
             # ponytail: no retry; a missed alert still shows in the app's Inbox and bell. Add a retry queue if needed.
             frappe.log_error('Mobile push not delivered', f'FCM answered {response.status_code} ({kind}).')

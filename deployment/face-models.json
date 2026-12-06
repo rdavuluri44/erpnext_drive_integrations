@@ -32,13 +32,22 @@
           "url": "https://huggingface.co/fal/AuraFace-v1/resolve/af6d057c9b0ec4071d4c49c80e3539258798b609/glintr100.onnx",
           "target": "auraface_glintr100.onnx",
           "sha256": "a7933ea5330113b01c9b60351d8f4c33003f145d8470ac5f0e52ee2effe25c60",
-          "licence": "Apache-2.0"
+          "licence": "Apache-2.0",
+          "phone": {
+            "kind": "face",
+            "required": true
+          },
+          "size": 260694151
         },
         {
           "url": "https://huggingface.co/fal/AuraFace-v1/resolve/af6d057c9b0ec4071d4c49c80e3539258798b609/LICENSE.md",
           "target": "LICENSE.auraface",
           "sha256": "609e2cb599f84aaa41d8ef29d8fdb04d164fab22e8d9292ca34a599d0f56a338",
-          "licence": "Apache-2.0"
+          "licence": "Apache-2.0",
+          "phone": {
+            "kind": "notice",
+            "required": false
+          }
         }
       ]
     },
@@ -53,19 +62,253 @@
           "url": "https://github.com/yakhyo/face-anti-spoofing/releases/download/weights/MiniFASNetV2.onnx",
           "target": "MiniFASNetV2.onnx",
           "sha256": "b32929adc2d9c34b9486f8c4c7bc97c1b69bc0ea9befefc380e4faae4e463907",
-          "licence": "Apache-2.0"
+          "licence": "Apache-2.0",
+          "size": 1743581
         },
         {
           "url": "https://github.com/yakhyo/face-anti-spoofing/releases/download/weights/MiniFASNetV1SE.onnx",
           "target": "MiniFASNetV1SE.onnx",
           "sha256": "ebab7f90c7833fbccd46d3a555410e78d969db5438e169b6524be444862b3676",
-          "licence": "Apache-2.0"
+          "licence": "Apache-2.0",
+          "size": 1742335
         },
         {
           "url": "https://raw.githubusercontent.com/yakhyo/face-anti-spoofing/01a38903f4f2680bb59d32a994a6c7b5ae56f49b/LICENSE",
           "target": "LICENSE.minifasnet",
           "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
-          "licence": "Apache-2.0"
+          "licence": "Apache-2.0",
+          "phone": {
+            "kind": "notice",
+            "required": false
+          }
+        }
+      ]
+    }
+  ],
+  "_comment_phone": "P135: the phone add-on (the face part and the optional voice), served read-only from the site's private folder face-addon/ (custom_hr/face_phone.py). Files marked \"phone\" in sources and every file in phone_sources are fetched from their publishers at an exact revision by tools/fetch_face_addon.py, which checks every SHA-256 and writes the manifest the server serves; the files built by us have no publisher: they are copied from our own copy (--local), or from this repository where an entry names its repository_copy (the two MiniFASNet LiteRT files, owner 1 December 2026). Checked on 1 December 2026: every publisher file equals the copy the developer tested on the phone. Since 2 December 2026 (owner, decision 18: ship our own build) the two MiniFASNet ONNX files are the server's only: the phone list holds the two _float32.tflite files built from them; LICENSE.minifasnet stays a phone notice for those.",
+  "phone_sources": [
+    {
+      "name": "MediaPipe Face Landmarker (finds the face and its points on the phone)",
+      "repository": "https://github.com/google-ai-edge/mediapipe",
+      "commit": "1b9800ed7baddd397b888eaaaf0c841fe0358241",
+      "model_version": "face_landmarker/float16/1",
+      "watch": null,
+      "files": [
+        {
+          "url": "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+          "target": "face_landmarker.task",
+          "sha256": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+          "size": 3758596,
+          "licence": "Apache-2.0",
+          "phone": {
+            "kind": "face",
+            "required": true
+          }
+        },
+        {
+          "url": "https://raw.githubusercontent.com/google-ai-edge/mediapipe/1b9800ed7baddd397b888eaaaf0c841fe0358241/LICENSE",
+          "target": "LICENSE.mediapipe",
+          "sha256": "8707eef0533987efc5b155d64761eeb6e20793f50b9bd1a68dad1cf4719d0ed8",
+          "size": 12331,
+          "licence": "Apache-2.0",
+          "phone": {
+            "kind": "notice",
+            "required": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "Kokoro-82M v1.0 as ONNX (the guidance voice, int8) and its voices",
+      "repository": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX",
+      "commit": "1939ad2a8e416c0acfeecc08a694d14ef25f2231",
+      "watch": null,
+      "files": [
+        {
+          "url": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231/onnx/model_quantized.onnx",
+          "target": "kokoro_q8.onnx",
+          "sha256": "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478",
+          "size": 92361116,
+          "licence": "Apache-2.0",
+          "phone": {
+            "kind": "voice",
+            "required": true
+          }
+        },
+        {
+          "url": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231/voices/af_heart.bin",
+          "target": "af_heart.bin",
+          "sha256": "d583ccff3cdca2f7fae535cb998ac07e9fcb90f09737b9a41fa2734ec44a8f0b",
+          "size": 522240,
+          "licence": "Apache-2.0",
+          "phone": {
+            "kind": "voice",
+            "required": true
+          }
+        },
+        {
+          "url": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231/voices/af_bella.bin",
+          "target": "af_bella.bin",
+          "sha256": "f69d836209b78eb8c66e75e3cda491e26ea838a3674257e9d4e5703cbaf55c8b",
+          "size": 522240,
+          "licence": "Apache-2.0",
+          "phone": {
+            "kind": "voice",
+            "required": false
+          }
+        },
+        {
+          "url": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231/tokenizer.json",
+          "target": "kokoro_tokenizer.json",
+          "sha256": "77a02c8e164413299b4b4c403b14f8e0e1c1b727db4d46a09d6327b861060a34",
+          "size": 3497,
+          "licence": "Apache-2.0",
+          "phone": {
+            "kind": "voice",
+            "required": true
+          }
+        },
+        {
+          "url": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231/README.md",
+          "target": "README.kokoro-onnx.md",
+          "sha256": "b8fd888b4782f4d4ae85e2f1587cafd727037f4f138f72429ef1bd5908c0e9d8",
+          "size": 10627,
+          "licence": "Apache-2.0",
+          "phone": {
+            "kind": "notice",
+            "required": false
+          },
+          "note": "the model card; it states the licence (apache-2.0); the repository has no separate licence file"
+        },
+        {
+          "url": "https://huggingface.co/hexgrad/Kokoro-82M/resolve/f3ff3571791e39611d31c381e3a41a3af07b4987/README.md",
+          "target": "README.kokoro.md",
+          "sha256": "91dcabced89db6f109b8786642f50402d3ee87450e8189589b6f85520e7f4d78",
+          "size": 6348,
+          "licence": "Apache-2.0",
+          "phone": {
+            "kind": "notice",
+            "required": false
+          },
+          "note": "the original model card (hexgrad/Kokoro-82M at f3ff357): \"Apache-licensed weights\""
+        }
+      ]
+    },
+    {
+      "name": "misaki word sounds (the voice's pronunciation dictionary)",
+      "repository": "https://github.com/hexgrad/misaki",
+      "commit": "fba1236595f2d2bf21d414ba6e57d25256afada3",
+      "watch": null,
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/hexgrad/misaki/fba1236595f2d2bf21d414ba6e57d25256afada3/misaki/data/us_gold.json",
+          "target": "us_gold.json",
+          "sha256": "dc414872a49a28ae6c141463d502fd945f3b2fde040484fdc47d00cc4612686f",
+          "size": 3000469,
+          "licence": "Apache-2.0",
+          "phone": {
+            "kind": "voice",
+            "required": true
+          }
+        },
+        {
+          "url": "https://raw.githubusercontent.com/hexgrad/misaki/fba1236595f2d2bf21d414ba6e57d25256afada3/misaki/data/us_silver.json",
+          "target": "us_silver.json",
+          "sha256": "de8f67be911bb6c659187b4a65fd966b6a30e56350e0f790d763210b053ac475",
+          "size": 3099517,
+          "licence": "Apache-2.0",
+          "phone": {
+            "kind": "voice",
+            "required": true
+          }
+        },
+        {
+          "url": "https://raw.githubusercontent.com/hexgrad/misaki/fba1236595f2d2bf21d414ba6e57d25256afada3/LICENSE",
+          "target": "LICENSE.misaki",
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+          "size": 11357,
+          "licence": "Apache-2.0",
+          "phone": {
+            "kind": "notice",
+            "required": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "ICT FaceKit (the source of our face shape file)",
+      "repository": "https://github.com/USC-ICT/ICT-FaceKit",
+      "commit": "da5f95a607f5e6b37755b38d3385d7f2853732e5",
+      "watch": null,
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/USC-ICT/ICT-FaceKit/da5f95a607f5e6b37755b38d3385d7f2853732e5/LICENSE",
+          "target": "LICENSE.ict-facekit",
+          "sha256": "b20a78d8fc51657e14f3e00c8abb538d786ad00aa63210328c22565e583167e1",
+          "size": 1096,
+          "licence": "MIT",
+          "phone": {
+            "kind": "notice",
+            "required": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "Built by us (no publisher): copied from our own copy or, where noted, from this repository, checked against these checksums",
+      "repository": null,
+      "commit": null,
+      "built_by_us": true,
+      "files": [
+        {
+          "target": "strangers.bin",
+          "sha256": "5cab33954d3a87d39c30716c4b8bc745989fa102e9584d06d052982bca7c1f32",
+          "size": 6845484,
+          "licence": "CC BY 4.0",
+          "phone": {
+            "kind": "face",
+            "required": true
+          },
+          "source": "https://huggingface.co/datasets/HuMInGameLab/ControlFace10K",
+          "made": "the same 3,336 ControlFace10K people as custom_hr/test_crowd/, in the same order, as AuraFace numbers with the phone's MediaPipe alignment (int32 count 3336, int32 512, int32 0, then per person a 4-byte field and 512 float32); checked 1 December 2026: per person cosine median 0.950 with the server's templates. Numbers only, no picture. Credit: ControlFace10K by HuMInGameLab."
+        },
+        {
+          "target": "ict468.bin",
+          "sha256": "5615de8402a2aa16ead451171c22e095ccfadcce3b6913139d359fff680f483c",
+          "size": 874228,
+          "licence": "MIT",
+          "phone": {
+            "kind": "face",
+            "required": false
+          },
+          "source": "https://github.com/USC-ICT/ICT-FaceKit",
+          "made": "a face shape model on MediaPipe's 468 points, made by the developer from ICT FaceKit's light model (MIT; no file of the repository is this one); for the guidance only, it decides nothing."
+        },
+        {
+          "target": "MiniFASNetV2_float32.tflite",
+          "sha256": "a249a01fb3897efa914ebfe2ddd092f8a72d84bf330d5e64d881c171758c7952",
+          "size": 1751068,
+          "licence": "Apache-2.0",
+          "phone": {
+            "kind": "face",
+            "required": true
+          },
+          "source": "https://github.com/yakhyo/face-anti-spoofing",
+          "made": "MiniFASNet V2 (Silent-Face weights, Minivision, Apache-2.0) converted by us from the pinned ONNX file MiniFASNetV2.onnx to float32 LiteRT, with convert.py and the pinned tools in deployment/face-models/minifasnet-litert/ (method and script by the phone app's developer, public pull request #229); built 1 December 2026 on Windows x86-64, Python 3.11.3; same answers as the developer's build (500 seeded inputs, live score within 1.19e-7). Input [1,80,80,3] BGR 0..255, output [1,3] logits, index 1 = live; crop scale 2.7.",
+          "repository_copy": "deployment/face-models/minifasnet-litert/MiniFASNetV2_float32.tflite"
+        },
+        {
+          "target": "MiniFASNetV1SE_float32.tflite",
+          "sha256": "b0ddde56117bf7aa4514cd601642122b31d2f1f99630ad0536d0e5ceb36e2ef3",
+          "size": 1749752,
+          "licence": "Apache-2.0",
+          "phone": {
+            "kind": "face",
+            "required": true
+          },
+          "source": "https://github.com/yakhyo/face-anti-spoofing",
+          "made": "MiniFASNet V1SE (Silent-Face weights, Minivision, Apache-2.0) converted by us from the pinned ONNX file MiniFASNetV1SE.onnx to float32 LiteRT, with convert.py and the pinned tools in deployment/face-models/minifasnet-litert/ (method and script by the phone app's developer, public pull request #229); built 1 December 2026 on Windows x86-64, Python 3.11.3; same answers as the developer's build (500 seeded inputs, live score within 1.19e-7). Input [1,80,80,3] BGR 0..255, output [1,3] logits, index 1 = live; crop scale 4.0.",
+          "repository_copy": "deployment/face-models/minifasnet-litert/MiniFASNetV1SE_float32.tflite"
         }
       ]
     }

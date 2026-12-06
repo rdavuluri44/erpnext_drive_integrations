@@ -1,0 +1,267 @@
+{
+ "doctype": "DocType",
+ "name": "Phone Sign-up Settings",
+ "module": "Phone App",
+ "engine": "InnoDB",
+ "creation": "2026-12-02 18:00:00.000000",
+ "modified": "2026-12-02 18:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "issingle": 1,
+ "track_changes": 1,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "description": "The limits of phone sign-up (P82): how long a request and its invitation wait, the rate limits, and the re-key's face check (P172). Admin only; ranges checked on save; every change is kept in the versions (who, what, when).",
+ "field_order": [
+  "request_expiry_hours",
+  "invitation_valid_hours",
+  "requests_per_address_hour",
+  "requests_per_install_day",
+  "requests_per_person_day",
+  "status_per_install_hour",
+  "check_code_tries",
+  "rekey_section",
+  "rekey_match_percent",
+  "rekey_turn_percent",
+  "rekey_cue_seconds",
+  "rekey_column",
+  "rekey_face_tries_day",
+  "rekeys_before_hr_alert",
+  "rekey_window_days",
+  "rekey_fallback_hours",
+  "link_refetch_minutes",
+  "number_check_section",
+  "number_check_code_minutes",
+  "number_check_tries_day",
+  "number_check_inbound_per_sender_hour",
+  "number_check_receiver_beat_minutes",
+  "number_check_receivers_max",
+  "vendor_check_section",
+  "vendor_check_tries_day",
+  "vendor_check_per_address_hour",
+  "vendor_check_status_per_address_hour",
+  "vendor_check_token_minutes"
+ ],
+ "fields": [
+  {
+   "fieldname": "request_expiry_hours",
+   "fieldtype": "Int",
+   "label": "Hours a sign-up request waits for its approvals",
+   "default": "72",
+   "reqd": 1,
+   "description": "1 to 336; default 72."
+  },
+  {
+   "fieldname": "invitation_valid_hours",
+   "fieldtype": "Int",
+   "label": "Hours the approved invitation stays valid",
+   "default": "24",
+   "reqd": 1,
+   "description": "1 to 24; default 24."
+  },
+  {
+   "fieldname": "requests_per_address_hour",
+   "fieldtype": "Int",
+   "label": "Sign-up requests from one network address in an hour",
+   "default": "20",
+   "reqd": 1,
+   "description": "5 to 200; default 20."
+  },
+  {
+   "fieldname": "requests_per_install_day",
+   "fieldtype": "Int",
+   "label": "Sign-up requests from one app install in a day",
+   "default": "5",
+   "reqd": 1,
+   "description": "1 to 20; default 5."
+  },
+  {
+   "fieldname": "requests_per_person_day",
+   "fieldtype": "Int",
+   "label": "Sign-up requests for one person in a day",
+   "default": "3",
+   "reqd": 1,
+   "description": "1 to 10; default 3."
+  },
+  {
+   "fieldname": "status_per_install_hour",
+   "fieldtype": "Int",
+   "label": "Status checks from one app install in an hour",
+   "default": "360",
+   "reqd": 1,
+   "description": "60 to 3600; default 360."
+  },
+  {
+   "fieldname": "check_code_tries",
+   "fieldtype": "Int",
+   "label": "Wrong check codes before the request is refused",
+   "default": "5",
+   "reqd": 1,
+   "description": "3 to 10; default 5."
+  },
+  {
+   "fieldname": "rekey_section",
+   "fieldtype": "Section Break",
+   "label": "Re-key (P172)"
+  },
+  {
+   "fieldname": "rekey_match_percent",
+   "fieldtype": "Int",
+   "label": "Re-key: match line against the registered face (hundredths)",
+   "default": "55",
+   "reqd": 1,
+   "description": "50 to 95; default 55. Owner only. Never below the crowd search's line (Field Face Settings) plus 5."
+  },
+  {
+   "fieldname": "rekey_turn_percent",
+   "fieldtype": "Int",
+   "label": "Re-key: head turn needed (hundredths of the eye distance)",
+   "default": "15",
+   "reqd": 1,
+   "description": "8 to 40; default 15. Owner only."
+  },
+  {
+   "fieldname": "rekey_cue_seconds",
+   "fieldtype": "Int",
+   "label": "Re-key: seconds a cue may be answered",
+   "default": "120",
+   "reqd": 1,
+   "description": "30 to 600; default 120."
+  },
+  {
+   "fieldname": "rekey_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "rekey_face_tries_day",
+   "fieldtype": "Int",
+   "label": "Re-key: face checks per person in a day",
+   "default": "5",
+   "reqd": 1,
+   "description": "3 to 10; default 5. Owner only."
+  },
+  {
+   "fieldname": "rekeys_before_hr_alert",
+   "fieldtype": "Int",
+   "label": "Re-key: re-keys of one person in the window that alert HR",
+   "default": "2",
+   "reqd": 1,
+   "description": "1 to 10; default 2."
+  },
+  {
+   "fieldname": "rekey_window_days",
+   "fieldtype": "Int",
+   "label": "Re-key: days counted for the HR alert",
+   "default": "90",
+   "reqd": 1,
+   "description": "7 to 365; default 90."
+  },
+  {
+   "fieldname": "rekey_fallback_hours",
+   "fieldtype": "Int",
+   "label": "Re-key: hours the project manager has before the line manager or HR",
+   "default": "24",
+   "reqd": 1,
+   "description": "1 to 72; default 24."
+  },
+  {
+   "fieldname": "link_refetch_minutes",
+   "fieldtype": "Int",
+   "label": "Minutes in which the same app install may fetch a lost link once more",
+   "default": "10",
+   "reqd": 1,
+   "description": "1 to 30; default 10. Owner only."
+  },
+  {
+   "fieldname": "number_check_section",
+   "fieldtype": "Section Break",
+   "label": "Mobile number check (P184)"
+  },
+  {
+   "fieldname": "number_check_code_minutes",
+   "fieldtype": "Int",
+   "label": "Number check: minutes a code stays valid",
+   "default": "10",
+   "reqd": 1,
+   "description": "5 to 30; default 10."
+  },
+  {
+   "fieldname": "number_check_tries_day",
+   "fieldtype": "Int",
+   "label": "Number check: checks a person may start in a day",
+   "default": "5",
+   "reqd": 1,
+   "description": "3 to 10; default 5. Owner only."
+  },
+  {
+   "fieldname": "number_check_inbound_per_sender_hour",
+   "fieldtype": "Int",
+   "label": "Number check: messages read from one sender in an hour",
+   "default": "10",
+   "reqd": 1,
+   "description": "3 to 60; default 10."
+  },
+  {
+   "fieldname": "number_check_receiver_beat_minutes",
+   "fieldtype": "Int",
+   "label": "Number check: minutes between the receiver phone's check-ins",
+   "default": "5",
+   "reqd": 1,
+   "description": "1 to 30; default 5. The admin is alerted after three missed check-ins."
+  },
+  {
+   "fieldname": "number_check_receivers_max",
+   "fieldtype": "Int",
+   "label": "Number check: receivers that may be on at once",
+   "default": "5",
+   "reqd": 1,
+   "description": "1 to 10; default 5."
+  },
+  {
+   "fieldname": "vendor_check_section",
+   "fieldtype": "Section Break",
+   "label": "Vendor number check (P184)"
+  },
+  {
+   "fieldname": "vendor_check_tries_day",
+   "fieldtype": "Int",
+   "label": "Vendor number check: checks per typed number in a day",
+   "default": "5",
+   "reqd": 1,
+   "description": "3 to 10; default 5."
+  },
+  {
+   "fieldname": "vendor_check_per_address_hour",
+   "fieldtype": "Int",
+   "label": "Vendor number check: checks per internet address in an hour",
+   "default": "20",
+   "reqd": 1,
+   "description": "5 to 200; default 20."
+  },
+  {
+   "fieldname": "vendor_check_status_per_address_hour",
+   "fieldtype": "Int",
+   "label": "Vendor number check: status polls per internet address in an hour",
+   "default": "600",
+   "reqd": 1,
+   "description": "120 to 3600; default 600."
+  },
+  {
+   "fieldname": "vendor_check_token_minutes",
+   "fieldtype": "Int",
+   "label": "Vendor number check: minutes a verified number may be attached",
+   "default": "60",
+   "reqd": 1,
+   "description": "10 to 1440; default 60."
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  }
+ ]
+}

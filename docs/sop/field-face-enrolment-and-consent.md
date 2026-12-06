@@ -11,15 +11,20 @@ person, or without consent, makes attendance records wrong and breaks the worker
 
 ## Who
 
-- **HR**, the **project manager** of the worker's site, or the worker's own **supervisor** or **engineer** (the engineer
-  assigned to that supervisor; owner, 27 November 2026): enrols, records consent, handles withdrawal. The system
-  refuses another team's supervisor or engineer, and records who enrolled each worker.
+- **The HR Exec** of the worker's project (or the HR Head or the admin) registers the face and records consent; the
+  **project manager** of the worker's site alone confirms it (P159; owner, 1 and 2 December 2026). Supervisors,
+  engineers and project managers never register. A worker does not start work until their face is registered and
+  confirmed: the HR Exec registers them at the site once they are there. Why, and who asks for a re-registration:
+  [who does what](field-roles.md). The rest of this page predates P159 and is being rewritten (pull request #212);
+  where it differs, [who does what](field-roles.md) applies.
 - **Worker:** reads the agreement, accepts or refuses.
 - **Supervisor:** uses face attendance and the path without a face for workers who refused.
 
 ## When
 
 - A new field worker joins, or a whole team is enrolled at once (bulk onboarding).
+- **Before the admin ticks "Face attendance at this site"** (P155): every worker of the site is registered first. At
+  such a site a worker without a registered face cannot be marked at all, not even by hand.
 - The face model changes (the system reports workers who "need re-enrolment").
 - A worker withdraws consent, or leaves.
 

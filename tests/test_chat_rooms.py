@@ -511,7 +511,7 @@ class Wiring(unittest.TestCase):
 
     def test_the_chat_server_lets_the_bot_own_these_addresses(self):
         configure = (ROOT / 'integrations/chat/configure.py').read_text(encoding='utf-8')
-        self.assertIn("'#(site|team|notices|space|room)-.*:'", configure)
+        self.assertIn("'#(site|team|notices|space|room|outside)-.*:'", configure)
         for alias in (rules.site_alias('x'), rules.team_alias('x', 'a.b'), rules.notices_alias('a.b'),
                       rules.space_alias('x'), rules.department_alias('x', 'y')):
             self.assertRegex(alias, r'^(site|team|notices|space|room)-')

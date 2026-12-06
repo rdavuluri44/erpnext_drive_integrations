@@ -24,7 +24,17 @@
     "confirmed_by",
     "confirmed_at",
     "confirmation_remarks",
-    "pending_templates"
+    "pending_templates",
+    "pending_kind",
+    "reregistration",
+    "failed_photos_score",
+    "standing_reset_at",
+    "attempts_cleared_at",
+    "pick_blocked",
+    "adaptive_count",
+    "adaptive_updated_at",
+    "adaptive_templates",
+    "face_replaced_at"
   ],
   "fields": [
     {
@@ -153,16 +163,80 @@
       "read_only": 1,
       "print_hide": 1,
       "report_hide": 1
+    },
+    {
+      "fieldname": "pending_kind",
+      "label": "Kind of the registration awaiting confirmation",
+      "fieldtype": "Data",
+      "read_only": 1
+    },
+    {
+      "fieldname": "reregistration",
+      "label": "Re-registration request",
+      "fieldtype": "Link",
+      "read_only": 1,
+      "options": "Field Face Reregistration"
+    },
+    {
+      "fieldname": "failed_photos_score",
+      "label": "Score of the new face against the failed photos",
+      "fieldtype": "Float",
+      "read_only": 1,
+      "precision": "4"
+    },
+    {
+      "fieldname": "standing_reset_at",
+      "label": "Registered afresh at",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "attempts_cleared_at",
+      "label": "Failed attempts cleared at",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "pick_blocked",
+      "label": "Picking this worker is blocked",
+      "fieldtype": "Check",
+      "read_only": 1,
+      "default": "0"
+    },
+    {
+      "fieldname": "adaptive_count",
+      "label": "Self-update templates",
+      "fieldtype": "Int",
+      "read_only": 1,
+      "default": "0"
+    },
+    {
+      "fieldname": "adaptive_updated_at",
+      "label": "Self-update templates changed at",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "adaptive_templates",
+      "label": "Encrypted self-update templates",
+      "fieldtype": "Long Text",
+      "permlevel": 1,
+      "hidden": 1,
+      "read_only": 1,
+      "print_hide": 1,
+      "report_hide": 1
+    },
+    {
+      "fieldname": "face_replaced_at",
+      "label": "Face replaced at",
+      "fieldtype": "Datetime",
+      "read_only": 1,
+      "description": "When a confirmed registration last replaced a face in use (P159)."
     }
   ],
   "permissions": [
     {
       "role": "HR Manager",
-      "read": 1,
-      "report": 1
-    },
-    {
-      "role": "Field Attendance Manager",
       "read": 1,
       "report": 1
     },

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Native Stalwart v1.1 JMAP configuration from a private operator profile.
+"""Native Stalwart JMAP configuration (made on v1.1, re-checked on v1.2.3) from a private operator profile.
 
 Keep the recovery credential and this profile on the deployment host. Test mode
 retargets OIDC, removes copied local account credentials and disables protocol
@@ -78,16 +78,31 @@ def denied_permissions(user_role):
             **{name:True for name in names if name.startswith(DENIED_PREFIXES) or name in DENIED}}
 
 
+def exchange_off(client):
+    """P163 (owner, 2 December 2026): Stalwart 1.2's Exchange protocols (EWS, MAPI over HTTP, ActiveSync,
+    Autodiscover) stay off: they are other mail apps (P18), and mail retention (P69) has not been proved on them.
+    Off is upstream's default; set it anyway so a changed default or a hand-made switch cannot open them.
+    Returns True when it changed the setting. Stalwart 1.1 has no Exchange object."""
+    try:current=client.call('x:Exchange/get',{'ids':['singleton']})['list']
+    except NativeError as error:
+        if error.kind=='unknownMethod':return False
+        raise
+    if current and current[0].get('enable') is False:return False
+    client.call('x:Exchange/set',{'update':{'singleton':{'enable':False}}})
+    return True
+
+
 def restrict_people(client,tier):
     listeners=client.call('x:NetworkListener/get',{})['list']
     destroy=[row['id'] for row in listeners if unwanted_listener(row,tier)]
     if destroy:client.call('x:NetworkListener/set',{'destroy':destroy})
+    exchange_changed=exchange_off(client)
     users=[row for row in client.call('x:Role/get',{})['list']
            if row.get('description')=='User' and not row.get('memberTenantId')]
     if len(users)!=1:raise ValueError('The built-in User role could not be identified')
     user_role=users[0]
     denied=denied_permissions(user_role)
-    changed=bool(destroy)
+    changed=bool(destroy) or exchange_changed
     if denied!=(user_role.get('disabledPermissions') or {}):
         client.call('x:Role/set',{'update':{user_role['id']:{'disabledPermissions':denied}}});changed=True
     people=[row for row in client.call('x:Account/get',{})['list']
@@ -102,8 +117,117 @@ def restrict_people(client,tier):
     if with_credentials:client.call('x:Account/set',{'update':with_credentials})
     # Listeners and role permissions are read by the running server at start only (seen on the test server: a closed
     # listener still answered and a person could still make an app password until a restart).
-    return {'listeners_closed':len(destroy),'people':len(people),'credentials_removed':removed+len(with_credentials),
-            'restart_needed':changed}
+    return {'listeners_closed':len(destroy),'exchange_turned_off':exchange_changed,'people':len(people),
+            'credentials_removed':removed+len(with_credentials),'restart_needed':changed}
+
+
+# P149 (owner, 1 December 2026): the mail server tells the ERP about new mail and changed mail, and the ERP sends
+# content-free alerts to the phones (erpnext_drive_integrations/notifications/mail.py). Only these two events, signed
+# with a shared key; the ERP reads nothing else from them. Register entry MAIL-8.
+ALERT_EVENTS={'message-ingest.ham':True,'jmap.method-call':True}
+ALERT_METHOD='/api/method/erpnext_drive_integrations.notifications.mail.stalwart_events'
+ALERT_MARK='mail-alerts'              # X-Cloud-Webhook: marks our one webhook (the webhook object has no name field)
+READER='mail-alert-reader'            # the ERP's account-listing login: authenticate and sysAccountGet only
+READER_PERMISSIONS={'authenticate':True,'sysAccountGet':True}
+
+
+def key_id(key):
+    """The key's short public fingerprint (the same as mail_rules.key_id), sent as X-Cloud-Key-Id."""
+    import hashlib
+    return hashlib.sha256(key.encode()).hexdigest()[:12]
+
+
+def ours(row):
+    return (row.get('httpHeaders') or {}).get('X-Cloud-Webhook')==ALERT_MARK or str(row.get('url','')).endswith(ALERT_METHOD)
+
+
+def alert_webhook(client,alerts):
+    """Keep exactly one webhook to the ERP: ours is found by its mark; every other webhook marked ours or pointing at
+    the ERP method (for example one copied with production's data to test) is removed. Returns True when anything
+    changed, the key included (its fingerprint is in a header). The key is read from a file on the deployment host and
+    sent to the mail server only; it is never printed."""
+    import re
+    url=alerts['url']
+    if not re.fullmatch(r'https?://[a-z0-9.-]+(:[0-9]{1,5})?'+re.escape(ALERT_METHOD),url):
+        raise ValueError('The alert webhook must point at the ERP method '+ALERT_METHOD)
+    key=Path(alerts['signature_key_file']).read_text().strip()
+    if len(key)<32:raise ValueError('The alert webhook key must be at least 32 characters')
+    headers={'X-Cloud-Webhook':ALERT_MARK,'X-Cloud-Key-Id':key_id(key)}
+    if alerts.get('site'):headers['X-Frappe-Site-Name']=alerts['site']
+    wanted={'enable':True,'url':url,'level':'trace','events':ALERT_EVENTS,'eventsPolicy':'include',
+        'lossy':False,'throttle':1000,'timeout':10000,'httpHeaders':headers,
+        'signatureKey':{'@type':'Value','secret':key}}
+    rows=[row for row in client.call('x:WebHook/get',{})['list'] if ours(row)]
+    keep=next((row for row in rows if (row.get('httpHeaders') or {}).get('X-Cloud-Webhook')==ALERT_MARK),None)
+    extra=[row['id'] for row in rows if keep is None or row['id']!=keep['id']]
+    if extra:client.call('x:WebHook/set',{'destroy':extra})
+    if keep is None:
+        client.call('x:WebHook/set',{'create':{'alerts':wanted}});return True
+    same=all(keep.get(k)==v for k,v in wanted.items() if k!='signatureKey')
+    # The stored key is not compared (the server may not give it back); the fingerprint header changes with it.
+    client.call('x:WebHook/set',{'update':{keep['id']:wanted}})
+    return bool(extra) or not same
+
+
+def alert_reader(client,profile,alerts,domain_id,by_name):
+    """The ERP's account-listing login, made and kept by the set-up (no manual step): a User with a custom role and
+    only `authenticate` and `sysAccountGet` (checked on the test server, 1 December 2026: it lists accounts and is
+    refused everything else), and one app password. Its login and secret go to `reader_file` on the deployment host
+    (0600, outside this repository), from where the ERP's `account_reader_file` is filled (the one source of the
+    secret; the copy step is in the SOP). A rerun keeps the credential only when signing in with it still works;
+    otherwise every app password of the login is replaced. `reader_networks` (the ERP's source addresses) is required
+    on production: the login can read every account's stored credential hashes (seen on the test server), so it is
+    usable from the ERP only. Returns True when a new credential was written."""
+    import os
+    if profile.get('tier')=='production' and not alerts.get('reader_networks'):
+        raise ValueError('On production the reader login needs reader_networks (the ERP source addresses)')
+    output=Path(alerts['reader_file']).resolve();source=Path(__file__).resolve().parents[2]
+    if output==source or source in output.parents:raise ValueError('Credentials must stay outside the repository')
+    value={'@type':'User','name':READER,'domainId':domain_id,'description':'Lists accounts for the ERP mail alerts',
+        'roles':{'@type':'Custom','roleIds':{}},
+        'permissions':{'@type':'Replace','enabledPermissions':READER_PERMISSIONS,'disabledPermissions':{}}}
+    row=by_name.get(READER)
+    if row and row.get('@type')!='User':raise ValueError('Conflicting non-user account '+READER)
+    if row:
+        ident=row['id'];client.call('x:Account/set',{'update':{ident:value}})
+    else:ident=client.call('x:Account/set',{'create':{'reader':value}})['created']['reader']['id']
+    state=json.loads(output.read_text()) if output.exists() else {}
+    existing=client.call('x:AppPassword/get',{'accountId':ident}).get('list',[])
+    if state.get('login') and state.get('secret') and reader_works(client.url,state['login'],state['secret']):
+        return False
+    if existing:client.call('x:AppPassword/set',{'accountId':ident,'destroy':[c['id'] for c in existing]})
+    credential={'description':'ERP mail alerts: list accounts only',
+        'permissions':{'@type':'Replace','permissions':READER_PERMISSIONS}}
+    if alerts.get('reader_networks'):
+        import ipaddress
+        credential['allowedIps']={str(ipaddress.ip_network(v,strict=False)):True for v in alerts['reader_networks']}
+    made=client.call('x:AppPassword/set',{'accountId':ident,'create':{'reader':credential}})['created']['reader']
+    output.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+    pending=output.with_suffix('.pending')
+    old=os.umask(0o077)
+    try:pending.write_text(json.dumps({'login':READER+'@'+profile['mail_domain'],'secret':made['secret'],
+        'account_id':ident,'credential_id':made['id']})+'\n')
+    finally:os.umask(old)
+    pending.chmod(0o600);os.replace(pending,output)
+    return True
+
+
+def reader_works(url,login,secret):
+    """Sign in as the reader and list accounts: the only proof that the stored credential still works."""
+    try:
+        Client(url,login+':'+secret).call('x:Account/get',{'properties':['id']})
+        return True
+    except (NativeError,OSError,ValueError):
+        return False
+
+
+def alerts_setup(client,profile,domain_id,by_name):
+    """The reader login and the webhook (P149). Returns True when the mail server must restart."""
+    alerts=profile['alerts']
+    alert_reader(client,profile,alerts,domain_id,by_name)
+    # Telemetry sinks are built when the server loads its settings: on the test server (1 December 2026) a webhook
+    # made through the API delivered nothing until the server restarted, and delivered at once after it.
+    return alert_webhook(client,alerts)
 
 
 def configure(profile):
@@ -168,6 +292,9 @@ def configure(profile):
         client.call('x:Account/set',{'update':{by_name[account['name']]['id']:{'memberGroupIds':membership}}})
     client.call('x:Authentication/set',{'update':{'singleton':{'directoryId':ident}}})
     policy=restrict_people(client,profile['tier'])
+    if profile.get('alerts') and profile['tier']=='production':
+        policy['alert_webhook_changed']=alerts_setup(client,profile,domain_id,by_name)
+        policy['restart_needed']=policy['restart_needed'] or policy['alert_webhook_changed']
     if policy['restart_needed'] and profile['tier']=='production':
         subprocess.run(['docker','restart',profile['container']],check=True,stdout=subprocess.DEVNULL)
         for attempt in range(30):
@@ -184,8 +311,13 @@ def configure(profile):
         client.call('x:SystemSettings/set', {'update':{'singleton':{
             'defaultHostname':hostname, 'services':services}}})
         accounts=client.call('x:Account/get',{})['list']
-        updates={row['id']:{'credentials':{}} for row in accounts if row.get('@type')=='User'}
+        # The alerts' reader keeps its login on test too (it can only list accounts); every other User loses its own.
+        updates={row['id']:{'credentials':{}} for row in accounts if row.get('@type')=='User' and row.get('name')!=READER}
         if updates:client.call('x:Account/set',{'update':updates})
+        if profile.get('alerts'):
+            # Made after the clean-up above and before the restart below, which also starts the webhook.
+            by_name={row['name']:row for row in accounts if row.get('domainId')==domain_id}
+            policy['alert_webhook_changed']=alerts_setup(client,profile,domain_id,by_name)
         listeners=client.call('x:NetworkListener/get',{})['list']
         destroy=[row['id'] for row in listeners if unwanted_listener(row,'test')]
         if destroy:client.call('x:NetworkListener/set',{'destroy':destroy})

@@ -3,7 +3,8 @@
 
 For each stack named in the private settings, finds the commit it runs and compares it with main:
 the stack is behind when a file it owns (deployment/promotion-map.json) changed since that commit.
-Also compares served content with a local file (for example the landing page script), and (P99) every
+Also compares served content with a local file (for example the landing page script), (P144) asks each
+configured production site whether it carries the test-only stand-in for the phone hardware check, and (P99) every
 read-only runtime file the running containers mount from this repository: a mounted file that equals main
 does not count as behind even when the stack's commit is older; one that differs from what was deployed
 ("changed by hand") or is older than main counts as drift; one with no record and no exact match is listed as
@@ -90,6 +91,47 @@ def deployed_commit(spec, config):
 
 def git(source, *args):
     return run(['git', '-C', str(source), *args]).strip()
+
+
+STAND_IN_STATE = 'erpnext_drive_integrations.custom_hr.face_phone.test_stand_in_state'
+
+
+def test_only_settings(config, problems):
+    """P144: a production ERP must never carry the test site's stand-in for the phone hardware check, nor a phone
+    registered with it. Each entry of "test_only_settings" names {"container": PREFIX, "site": SITE}; the check asks
+    the site through `bench execute` for yes/no answers and a count only (never a setting's value). On a production
+    site (the site answers its tier) the switch or any stand-in phone counts as drift; a test site is reported only.
+    A configuration without the entry counts as a problem unless it says "tier": "test" (a drift check for the
+    test site): the check is not optional on production."""
+    rows, drift = [], []
+    items = config.get('test_only_settings') or []
+    if not items and config.get('tier') != 'test':
+        problems.append('test_only_settings: no ERP site configured, so the stand-in for the phone hardware check '
+                        'is not checked')
+    for item in items:
+        prefix, site = item.get('container', ''), item.get('site', '')
+        try:
+            if not re.fullmatch(r'[A-Za-z0-9_.-]+', prefix) or not re.fullmatch(r'[A-Za-z0-9_.-]+', site):
+                raise ValueError('invalid container prefix or site name')
+            names = [n for n in run(['docker', 'ps', '--format', '{{.Names}}']).split() if n.startswith(prefix)]
+            if not names:
+                raise RuntimeError('no running container starting with ' + prefix)
+            out = run(['docker', 'exec', sorted(names)[0], 'bench', '--site', site, 'execute', STAND_IN_STATE])
+            state = json.loads(out.strip().splitlines()[-1])
+            row = {'container': prefix, 'site': site, 'tier': str(state.get('tier') or ''),
+                   'stand_in_switch': bool(state.get('switch')), 'stand_in_active': bool(state.get('active')),
+                   'stand_in_phones': int(state.get('stand_in_phones') or 0)}
+            rows.append(row)
+            if row['tier'] != 'test':
+                if row['stand_in_switch']:
+                    drift.append(site + ' carries the test-only stand-in for the phone hardware check')
+                if row['stand_in_phones']:
+                    drift.append(site + ' has ' + str(row['stand_in_phones']) + ' phone(s) registered with the '
+                                 'test-only stand-in')
+        except (RuntimeError, ValueError, OSError, IndexError, TypeError) as exc:
+            rows.append({'container': prefix, 'site': site, 'error': str(exc)})
+            problems.append(site + ': ' + str(exc))
+    return rows, drift
 
 
 def expected_hash(item):
@@ -254,8 +296,11 @@ def check(config, today=None):
         except (OSError, RuntimeError, ValueError) as exc:
             served.append({'url': item['url'], 'error': str(exc)})
             problems.append(item['url'] + ': ' + str(exc))
+    test_only, found = test_only_settings(config, problems)
+    drift.extend(found)
     return {'time': (today or datetime.datetime.now(datetime.timezone.utc)).strftime('%Y-%m-%dT%H:%M:%SZ'),
-            'main': main, 'stacks': results, 'mounts': mounts, 'served': served, 'drift': drift, 'problems': problems}
+            'main': main, 'stacks': results, 'mounts': mounts, 'served': served, 'test_only': test_only,
+            'drift': drift, 'problems': problems}
 
 
 def main(argv=None):

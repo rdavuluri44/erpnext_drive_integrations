@@ -23,14 +23,17 @@ Editor (this module, `editor-wopi.ejs`):
   layout names the class only. Text documents had kept the stock header until then. The "Editing" mode
   button of text documents (`#slot-btn-edit-mode`) is hidden; Track changes stays on the Collaboration tab,
   the Viewing and Reviewing modes are no longer reachable from the header.
-- **Logo:** kept, as the licence requires, but not linked to the vendor site.
+- **Logo:** its icon at the far left, above Save, opens About (owner, 3 December 2026); never a link to the vendor
+  site. The 10.0.0 source's additional terms no longer carry the older "retain the original Product logo" clause;
+  they require the notices, a modification notice with dates and a clearly accessible, prominently visible way to
+  them, which the logo gives. No trademark rights are granted.
 - **Light or dark as Drive is** (owner, 29 November 2026; until then always the light theme): before the
   editor starts, the page asks Drive (its parent page) for the mode and starts ONLYOFFICE's light or dark theme;
   without an answer within 0.8 s it starts light. In light the agreed greys stay exactly as they were; in dark
   our fixed greys (side strip, its button, the About card) give way to the editor's own dark colours and the
   sheet headers get a dark set. A change of mode while a file is open is applied in place where the editor
   allows it, otherwise when the file is opened next.
-- **Tabs start after Drive's ✕ and ⋮** (84 px), which sit at the top left.
+- **Tabs start beside the logo**; Drive's ⋮ sits between the file name and the editor's ✕, which closes the file.
 - **One side strip, on the right, header grey (#D9D9D9), opened from a
   hamburger (≡) at the far right of the status bar** (after zoom +, like the
   sheet list), on desktop and phones. It takes no width while closed, opens
@@ -249,3 +252,13 @@ For the administrator:
 Tests: `tests/test_editor_safety.py` (a fake Docker plays the editor, with sample log lines
 shaped like the incident of 20 November 2026).
 
+## Date filters and sheet views (register OFFICE-8)
+
+In ONLYOFFICE Docs 10.0.0 build 169, a new sheet view on a sheet with an active date filter makes the save fail, and
+the private views above create one by themselves. `patch_sdkjs.py`, run before the editor starts, corrects the
+faulty statement; on an editor without it, filters are cleared before upload
+([SOP](../../docs/sop/spreadsheet-upload.md)). After every editor image change, run on the test host:
+
+    python3 tools/onlyoffice_filter_check.py --sudo
+
+and record the result in `filter-view-check.json`; the tests fail until the recorded image equals the pinned one.

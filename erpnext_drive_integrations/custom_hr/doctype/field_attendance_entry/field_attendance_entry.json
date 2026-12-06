@@ -25,6 +25,10 @@
     "longitude",
     "accuracy_m",
     "location_missing",
+    "outside_fence",
+    "hr_confirmation_required",
+    "hr_confirmed_by",
+    "hr_confirmed_at",
     "captured_at",
     "entry_type",
     "captured_offline",
@@ -44,65 +48,121 @@
     "auto_checkout_at",
     "check_out_time",
     "checkout_method",
+    "checkout_outside_fence",
+    "work_from_home",
+    "leave_application",
+    "leave_day_flagged",
+    "captured_by_removed",
+    "other_team_mark",
     "face_chosen_by",
     "face_score",
     "face_registration_unconfirmed",
+    "hand_photo_check",
+    "hand_photo_mismatch",
     "verification_required",
     "verified_by",
     "verified_at",
-    "verification_method"
+    "verification_method",
+    "verification_flagged",
+    "verification_remarks",
+    "app_version",
+    "key_signed",
+    "check_in_device",
+    "cue",
+    "cue_result",
+    "cue_offline",
+    "cue_id",
+    "own_face_problem"
   ],
   "fields": [
-  {
-   "fieldname": "face_chosen_by",
-   "label": "Worker chosen by",
-   "fieldtype": "Select",
-   "options": "\nmatched\npicked\nby_hand",
-   "read_only": 1,
-   "description": "How the supervisor chose the worker: matched by the face check, picked from the workers it offered, or by hand."
-  },
-  {
-   "fieldname": "face_score",
-   "label": "Face score",
-   "fieldtype": "Float",
-   "precision": "4",
-   "read_only": 1
-  },
-  {
-   "fieldname": "face_registration_unconfirmed",
-   "label": "Second face registration not yet confirmed",
-   "fieldtype": "Check",
-   "default": "0",
-   "read_only": 1,
-   "description": "Recorded while a second face registration of this worker waited for the project manager or HR; always reviewed by the project manager."
-  },
-  {
-   "fieldname": "verification_required",
-   "label": "Verification required",
-   "fieldtype": "Check",
-   "default": "0",
-   "read_only": 1
-  },
-  {
-   "fieldname": "verified_by",
-   "label": "Verified by",
-   "fieldtype": "Link",
-   "options": "User",
-   "read_only": 1
-  },
-  {
-   "fieldname": "verified_at",
-   "label": "Verified at",
-   "fieldtype": "Datetime",
-   "read_only": 1
-  },
-  {
-   "fieldname": "verification_method",
-   "label": "Verification method",
-   "fieldtype": "Select",
-   "options": "\nManual\nEngineer capture",
-   "read_only": 1
-  },
+    {
+      "fieldname": "face_chosen_by",
+      "label": "Worker chosen by",
+      "fieldtype": "Select",
+      "options": "\nmatched\npicked\nby_hand",
+      "read_only": 1,
+      "description": "How the supervisor chose the worker: matched by the face check, picked from the workers it offered, or by hand."
+    },
+    {
+      "fieldname": "face_score",
+      "label": "Face score",
+      "fieldtype": "Float",
+      "precision": "4",
+      "read_only": 1
+    },
+    {
+      "fieldname": "face_registration_unconfirmed",
+      "label": "Second face registration not yet confirmed",
+      "fieldtype": "Check",
+      "default": "0",
+      "read_only": 1,
+      "description": "Recorded while a second face registration of this worker waited for the project manager or HR; always reviewed by the project manager."
+    },
+    {
+      "fieldname": "hand_photo_check",
+      "label": "Hand-mark photo against the registered face",
+      "fieldtype": "Select",
+      "options": "\nMatches\nDoes not match\nNo clear face\nNot checked",
+      "read_only": 1,
+      "description": "A worker marked by hand (or by a picked name, where face attendance is on): the server compared the photo with the worker's registered face afterwards. Not checked: the face engine or the photo was not available."
+    },
+    {
+      "fieldname": "hand_photo_mismatch",
+      "label": "Hand-mark photo does not look like the worker",
+      "fieldtype": "Check",
+      "default": "0",
+      "read_only": 1,
+      "description": "The photo of a mark by hand (or by a picked name) was below the match line against the worker's registered face, or showed no clear face; the project manager was told."
+    },
+    {
+      "fieldname": "verification_required",
+      "label": "Verification required",
+      "fieldtype": "Check",
+      "default": "0",
+      "read_only": 1
+    },
+    {
+      "fieldname": "verified_by",
+      "label": "Verified by",
+      "fieldtype": "Link",
+      "options": "User",
+      "read_only": 1
+    },
+    {
+      "fieldname": "verified_at",
+      "label": "Verified at",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "verification_method",
+      "label": "Verification method",
+      "fieldtype": "Select",
+      "options": "\nManual\nEngineer capture",
+      "read_only": 1
+    },
+    {
+      "fieldname": "verification_flagged",
+      "label": "Flagged by the engineer",
+      "fieldtype": "Check",
+      "default": "0",
+      "read_only": 1,
+      "description": "The engineer passed it on to the project manager with a remark (P156, 1 December 2026): look at it more carefully."
+    },
+    {
+      "fieldname": "verification_remarks",
+      "label": "Engineer's remark",
+      "fieldtype": "Small Text",
+      "read_only": 1
+    },
+    {
+      "fieldname": "app_version",
+      "label": "App version (last save from the app)",
+      "fieldtype": "Data",
+      "length": 40,
+      "read_only": 1,
+      "description": "The X-App-Version the phone app sent with the last save of this entry (P158)."
+    },
     {
       "fieldname": "attendance_key",
       "label": "Unique worker / shift key",
@@ -238,6 +298,39 @@
       "description": "The phone had no location at all (for example deep in a tunnel). Such an entry is never approved without an approver."
     },
     {
+      "fieldname": "outside_fence",
+      "label": "Checked in outside the site's fence",
+      "fieldtype": "Check",
+      "default": "0",
+      "read_only": 1,
+      "no_copy": 1,
+      "description": "A project manager's own check-in away from the site (official work; owner, 1 December 2026): accepted, and HR or the admin confirms it."
+    },
+    {
+      "fieldname": "hr_confirmation_required",
+      "label": "Needs HR's confirmation",
+      "fieldtype": "Check",
+      "default": "0",
+      "read_only": 1,
+      "no_copy": 1,
+      "description": "A project manager's own check-in outside the site's fence or without a location: never approved automatically; HR or the admin confirms (approves) or rejects it."
+    },
+    {
+      "fieldname": "hr_confirmed_by",
+      "label": "Confirmed or rejected by (HR or the admin)",
+      "fieldtype": "Link",
+      "options": "User",
+      "read_only": 1,
+      "no_copy": 1
+    },
+    {
+      "fieldname": "hr_confirmed_at",
+      "label": "Confirmed or rejected at",
+      "fieldtype": "Datetime",
+      "read_only": 1,
+      "no_copy": 1
+    },
+    {
       "fieldname": "captured_at",
       "label": "Server capture time",
       "fieldtype": "Datetime",
@@ -360,6 +453,107 @@
       "fieldtype": "Data",
       "read_only": 1,
       "no_copy": 1
+    },
+    {
+      "fieldname": "checkout_outside_fence",
+      "label": "Checked out outside the site's fence",
+      "fieldtype": "Check",
+      "default": "0",
+      "read_only": 1,
+      "no_copy": 1,
+      "description": "A project manager's own check-out away from the site (official work; owner, 1 December 2026): accepted, and HR or the admin confirms it."
+    },
+    {
+      "fieldname": "work_from_home",
+      "label": "Work from home (approved with the leave)",
+      "fieldtype": "Check",
+      "default": "0",
+      "read_only": 1,
+      "no_copy": 1,
+      "description": "P174 (owner, 2 December 2026): an own check-in on a day of approved work from home. Taken away from the site: the selfie checked against the registered face, the location recorded, not fenced."
+    },
+    {
+      "fieldname": "leave_application",
+      "label": "Leave application",
+      "fieldtype": "Link",
+      "options": "Leave Application",
+      "read_only": 1,
+      "no_copy": 1,
+      "description": "The leave application whose work from home this check-in used, or the approved leave of a flagged supervisor's day."
+    },
+    {
+      "fieldname": "leave_day_flagged",
+      "label": "A supervisor's work on a day of approved leave",
+      "fieldtype": "Check",
+      "default": "0",
+      "read_only": 1,
+      "no_copy": 1,
+      "description": "P174: recorded by a supervisor on a day of their approved leave (supervisors cannot work from home). The project manager is told."
+    },
+    {
+      "fieldname": "captured_by_removed",
+      "label": "Marked by someone no longer marking at this site",
+      "fieldtype": "Check",
+      "default": "0",
+      "read_only": 1,
+      "no_copy": 1,
+      "description": "Marked offline by a supervisor or engineer who was later removed from this site (or became a project manager), and decided by the project manager in the face queue (owner, 1 December 2026). Captured by says who marked it."
+    },
+    {
+      "fieldname": "other_team_mark",
+      "label": "Marked by another team's supervisor of the department",
+      "fieldtype": "Check",
+      "default": "0",
+      "read_only": 1,
+      "no_copy": 1,
+      "description": "P159 (owner, 1 December 2026): a supervisor or engineer marked a worker of another team in one of their departments. A normal face mark, not a hand mark; it goes straight to the project manager, flagged, until the worker's team is matched again. Responsible supervisor is the worker's own supervisor; Captured by is who marked."
+    },
+    {
+      "fieldname": "key_signed",
+      "label": "Signed by the phone's key",
+      "fieldtype": "Check",
+      "read_only": 1,
+      "description": "P172: an own check-in from the key phone, signed by its key."
+    },
+    {
+      "fieldname": "check_in_device",
+      "label": "Checked in on",
+      "fieldtype": "Data",
+      "read_only": 1
+    },
+    {
+      "fieldname": "cue",
+      "label": "Check-in step",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "description": "P172: the random step (blink, turn left or right): the server's, or offline the app's own."
+    },
+    {
+      "fieldname": "cue_result",
+      "label": "Check-in step result",
+      "fieldtype": "Data",
+      "read_only": 1
+    },
+    {
+      "fieldname": "cue_offline",
+      "label": "Step chosen by the app (no signal)",
+      "fieldtype": "Check",
+      "read_only": 1,
+      "description": "P172: always reviewed by an approver."
+    },
+    {
+      "fieldname": "cue_id",
+      "label": "Check-in step ID",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "hidden": 1
+    },
+    {
+      "fieldname": "own_face_problem",
+      "label": "Own face not matched on arrival",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "description": "P172: a check-in taken without signal that the server could not match to the person's own face (the reason code); it waits for an approver."
     }
   ],
   "track_changes": 1,
@@ -369,7 +563,7 @@
       "read": 1
     },
     {
-      "role": "Field Attendance Manager",
+      "role": "System Manager",
       "read": 1,
       "write": 0,
       "create": 0,
@@ -377,18 +571,15 @@
       "export": 1
     },
     {
-      "role": "System Manager",
-      "read": 1,
-      "write": 0,
-      "create": 0,
-      "report": 1
-    },
-    {
       "role": "Field Supervisor",
       "read": 1
     },
     {
       "role": "Field Attendance Approver",
+      "read": 1
+    },
+    {
+      "role": "HR Manager",
       "read": 1
     }
   ],

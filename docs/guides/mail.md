@@ -55,7 +55,17 @@ through sender-only service accounts. Every message is kept in an archive.
 6. **Notices from the ERP:** a notice still unread in the Inbox after 4 hours is mailed once from `noreply` (see
    [notifications-and-phone-alerts.md](notifications-and-phone-alerts.md)).
 
+7. **Files go out as links (P17; built on the server 5 December 2026, off unless switched on).** A document
+   mailed from the ERP's own mail dialog carries links to its PDF and its Drive-kept attachments, each with the
+   line "This link is valid for 30 days, until <date>." For a mail written in a mail client, the call
+   `mail_links` turns a Drive file into links for that mail's recipients; the webmail and the phone app do not
+   use it yet, so the Files picker in step 2 still attaches the file itself. See
+   [files-and-links.md](files-and-links.md).
+
 **Exceptions:**
+- **A full copy** of a document goes by mail only where the law requires it: to recipients outside the company,
+  with a reason from the admin's list (`legal_reasons`) and a note, and it is recorded
+  ([legal copy by email](../sop/legal-copy-by-email.md)).
 - **After a sign-out,** Mail inside the Desk signs in again by itself; there is no "press the blue button" step
   (P139).
 - **A person asks for a mail app on another device:** refused. Only our two clients can sign in (P18).
@@ -84,6 +94,10 @@ through sender-only service accounts. Every message is kept in an archive.
   certificate** (owner, 27 November 2026; P57).
 - **After a sign-out, Mail signs in again by itself inside the Desk** (owner, 1 December 2026: "mail stops here
   until i press that blue button"; P139).
+- **Mail starts its sign-in only once it is on screen** (owner "go", 5 December 2026; P180). The Desk loads Mail
+  hidden for its unread number. A person with no mail session yet sees no number until they open Mail, which then
+  signs in by itself, also after the Desk has been reloaded in between. Code: the webmail login page (register
+  WEBMAIL-1).
 - **Mail's own search stays;** the Desk has no search box (owner, 30 November 2026: "put back the apps's one
   search"; P53, P111).
 - **A light JMAP mail client in the phone app** (owner, 27 November 2026; decision "Raven leaves ERPNext", P109).
@@ -95,6 +109,26 @@ through sender-only service accounts. Every message is kept in an archive.
 - **The domain move: mail only, DNS with its current provider during the move, paused until sign-up and
   enrolment are ready** (owner, 27 November 2026; P19).
 - **After a person leaves, only the owner opens their mail** (owner, 1 December 2026; the leaver SOP).
+- **Stalwart 1.2.3** (owner, 4 December 2026, P163): two high-severity flaws open to anyone on the internet are fixed
+  only there. Moving from 1.1 needs one start with the role-permission update; the Exchange protocols that 1.2 adds
+  stay off (people use mail only in our webmail and phone app).
+- **No password from the internet** (P168; owner, 4 December 2026, "include 245"): the mail server accepts a
+  password only over the private network. People and our apps sign in with tokens and are not affected; the
+  administrator's way in stays on the private entry point.
+
+- **Start-up order** (P57; owner, 5 December 2026): the mail server reads its sign-in provider's metadata once, at
+  start. After a host restart it waits up to five minutes (`MAIL_SIGNIN_WAIT_SECONDS`) for the sign-in service, then
+  starts anyway so mail keeps arriving, and restarts itself once the sign-in service answers. Mail can therefore be up
+  to five minutes late after a restart while sign-in is down; senders retry.
+- **Webmail in the Desk** (P180): a mail page that the Desk loads hidden (for the unread number) starts no sign-in;
+  opening Mail reloads it and that page signs in.
+- **Webmail version** (P163): Bulwark 1.22.1 with our overlay; upstream's own guard replaced our sign-in loop guard.
+
+- **Links, not copies** (P17; owner, 4 December 2026; server side built 5 December 2026): every document goes as
+  a link whatever its size; ~~only attachments over 200 KB~~ (24 November, replaced). Built: the ERP's mail dialog
+  (site config `cloud_features.erp_mail_links`, off unless switched on) and the call `mail_links` for mail
+  clients. Not built: the webmail's and the phone app's screens, refusing attachments on the mail server, and
+  incoming attachments through Paperless. The mail archive keeps the untouched original.
 
 ## 5. In the code
 
@@ -106,7 +140,8 @@ through sender-only service accounts. Every message is kept in an archive.
 | Webmail build | `tools/prepare_mail.py`, `integrations/mail/overlay/`, `locale-overrides.json`, `source-patches.json`, `upstream.json` |
 | Port guard | `tools/prepare_runtime.py` (`check_mail_port`) |
 | ERP mailbox administration | `erpnext_drive_integrations/cloud_integrations/` |
-| Tests | `tests/test_mail_retention.py`, `tests/test_mail_clients_only.py`, `tests/test_rebuild_templates.py` |
+| Files as links in mail (P17) | `erpnext_drive_integrations/file_links/mail_links.py`, `erp_mail.py`, `mail_rules.py`; calls `file_links.api.mail_links`, `mail_full_copy` |
+| Tests | `tests/test_mail_retention.py`, `tests/test_mail_clients_only.py`, `tests/test_rebuild_templates.py`, `tests/test_mail_erp_links.py` |
 | Upstream register | MAIL-1 to MAIL-7, WEBMAIL-1 to WEBMAIL-4 |
 
 **Settings** (private profile unless noted):
@@ -118,13 +153,16 @@ through sender-only service accounts. Every message is kept in an archive.
 | `extra_client_ids` | none | the phone app's sign-in client |
 | `production_mail_ports` | none | only 25 and 465 are accepted |
 | Sender `allowed_networks` | required, not empty | per sender account |
+| `cloud_features.erp_mail_links` (ERP site config) | off | documents mailed from the ERP carry links |
+| `mail_recipients_max`, `mail_files_max`, `erp_mail_print_as_link`, `company_mail_domains`, `legal_reasons` (File Link Settings, admin) | 20, 10, on, empty, empty | ranges in [files-and-links.md](files-and-links.md) |
 
 ## 6. SOPs and related guides
 
 - SOPs: [mailboxes-and-membership.md](../sop/mailboxes-and-membership.md) (who uses which mailbox, send-as),
   [mail-sender-accounts.md](../sop/mail-sender-accounts.md), [mail-server-restart.md](../sop/mail-server-restart.md),
   [mail-archive-access.md](../sop/mail-archive-access.md), [mail-retention-and-purge.md](../sop/mail-retention-and-purge.md),
-  [mail-domain-cutover.md](../sop/mail-domain-cutover.md), [invite-a-user.md](../sop/invite-a-user.md) (no password,
+  [mail-domain-cutover.md](../sop/mail-domain-cutover.md), [legal-copy-by-email.md](../sop/legal-copy-by-email.md),
+  [erp-attachments-and-mail-links.md](../sop/erp-attachments-and-mail-links.md), [invite-a-user.md](../sop/invite-a-user.md) (no password,
   app password or API key on a mailbox), [leaver-offboarding.md](../sop/leaver-offboarding.md) (step 5, mail; only
   the owner opens a leaver's mail).
 - Notes: `docs/mail-smtp.md`.

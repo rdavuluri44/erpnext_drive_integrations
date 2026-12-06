@@ -1,0 +1,42 @@
+{
+  "doctype": "DocType",
+  "name": "Field Site Boundary Point",
+  "module": "Custom HR",
+  "engine": "InnoDB",
+  "field_order": [
+    "latitude",
+    "longitude",
+    "accuracy_m",
+    "device_captured_at"
+  ],
+  "fields": [
+    {
+      "fieldname": "latitude",
+      "label": "Latitude",
+      "fieldtype": "Float",
+      "reqd": 1,
+      "precision": "8"
+    },
+    {
+      "fieldname": "longitude",
+      "label": "Longitude",
+      "fieldtype": "Float",
+      "reqd": 1,
+      "precision": "8"
+    },
+    {
+      "fieldname": "accuracy_m",
+      "label": "Accuracy (m)",
+      "fieldtype": "Float"
+    },
+    {
+      "fieldname": "device_captured_at",
+      "label": "Captured on the phone",
+      "fieldtype": "Data",
+      "description": "Exactly as the phone sent it; part of the signed recording (N16)."
+    }
+  ],
+  "track_changes": 0,
+  "permissions": [],
+  "istable": 1
+}

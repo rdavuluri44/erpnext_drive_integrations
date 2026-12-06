@@ -4,7 +4,9 @@ app_publisher = "Cloud"
 app_description = "Approved SSO and shared-browser logout"
 app_email = "postmaster@example.com"
 app_license = "MIT"
-before_request = ["erpnext_drive_integrations.portal.guard.refuse_rpc_cmd", "erpnext_drive_integrations.portal.sso.before_request"]
+before_request = ["erpnext_drive_integrations.portal.guard.refuse_rpc_cmd", "erpnext_drive_integrations.portal.sso.before_request",
+                  "erpnext_drive_integrations.portal.mobile.refuse_expired_refresh",  # P134: maximum sign-in age
+                  "erpnext_drive_integrations.portal.mobile.renew_stale_browser_sign_in"]
 on_login = "erpnext_drive_integrations.portal.sso.on_login"
 on_session_creation = "erpnext_drive_integrations.portal.sso.on_session_creation"
 on_logout = ["erpnext_drive_integrations.portal.push.on_logout", "erpnext_drive_integrations.portal.sso.on_logout"]
@@ -19,7 +21,9 @@ after_request = ['erpnext_drive_integrations.portal.sso.after_request']
 boot_session = []
 
 doc_events = {"User": {"validate": "erpnext_drive_integrations.portal.combined.new_central_user"}}
-after_migrate = "erpnext_drive_integrations.portal.combined.configure"
+after_migrate = ["erpnext_drive_integrations.portal.combined.configure",
+                 "erpnext_drive_integrations.portal.native_app.ensure_client",  # P134: the native app's OAuth client
+                 "erpnext_drive_integrations.portal.mobile.init_state"]  # P134: the registry's new columns, once
 
 before_migrate = "erpnext_drive_integrations.portal.combined.prepare"
 fixtures = [{"dt": "Role", "filters": [["name", "=", "Mailbox Administrator"]]}]
@@ -36,6 +40,18 @@ app_include_js += []
 
 website_route_rules = (globals().get('website_route_rules') or []) + [{'from_route':'/','to_route':'place_holder'}]
 
-app_include_js = (globals().get('app_include_js') or []) + ['/assets/erpnext_drive_integrations/module-header-20261115.js?v=7']
+app_include_js = (globals().get('app_include_js') or []) + ['/assets/erpnext_drive_integrations/two-level-menu-20261202.js?v=1', '/assets/erpnext_drive_integrations/module-header-20261115.js?v=15', '/assets/erpnext_drive_integrations/narrow-layout-20261201.js?v=2']
+
+# P31 (owner, 2 December 2026): the Desk keeps its own search; a small helper lets "/" focus it, as in many web apps.
+app_include_js = (globals().get('app_include_js') or []) + ['/assets/erpnext_drive_integrations/slash-search-20261202.js?v=1']
 
 website_route_rules += [{'from_route':'/signed-out','to_route':'signed_out'}]
+# P134: the phone app's ERP sign-in return address, when it opens in a browser (www/signed_in); outside /app.
+website_route_rules += [{'from_route':'/signed-in','to_route':'signed_in'}]
+
+# P148: the phone app's mail sign-in return address, when it opens in a browser (www/mail_signed_in).
+website_route_rules += [{'from_route':'/mail-signed-in','to_route':'mail_signed_in'}]
+
+# P31 (owner, 2 December 2026): the keyword "Command" field is removed; the Desk keeps its own search.
+# A small helper lets "/" focus that search, as in many web apps.
+app_include_js = (globals().get('app_include_js') or []) + ['/assets/erpnext_drive_integrations/slash-search-20261202.js?v=1']

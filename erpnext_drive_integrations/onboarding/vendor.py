@@ -356,6 +356,9 @@ def send(name):
 
 @frappe.whitelist(methods=["POST"])
 def reject(name, reason):
+    # P172: approve only on the key phone, after the day's check-in; nobody away today.
+    from erpnext_drive_integrations.custom_hr import presence
+    presence.guard('approve')
     doc = _staff_doc(name)
     check_role(DOCTYPE, "approver_roles")
     if doc.status not in ("Sent", "Submitted by vendor"):
@@ -396,6 +399,9 @@ def find_duplicates(doc):
 
 @frappe.whitelist(methods=["POST"])
 def approve(name, confirm_duplicates=0):
+    # P172: approve only on the key phone, after the day's check-in; nobody away today.
+    from erpnext_drive_integrations.custom_hr import presence
+    presence.guard('approve')
     doc = _staff_doc(name)
     check_role(DOCTYPE, "approver_roles")
     check_different_approver(DOCTYPE, doc)

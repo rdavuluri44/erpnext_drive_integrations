@@ -221,6 +221,34 @@ class Reconstruction(unittest.TestCase):
             others=[priority(r) for r in port80 if not challenge(r)]
             self.assertTrue(answers,host+': no port-80 challenge route')
             self.assertGreater(max(answers),max(others,default=0),host+': another port-80 route outranks the challenge')
+    def test_mail_server_refuses_a_password_on_the_public_host(self):
+        # P168: Stalwart's administration runs through /jmap with a password (HTTP Basic). Only the private networks
+        # may send one; tokens (Bearer) and requests without credentials go on to the mail server as before.
+        import prepare_ingress
+        hosts={name:('test.example.net' if name=='erp' else 'test-'+name+'.example.net')
+               for name in ['erp','sso','drive','office','mail','dms','respond']}
+        http=ingress(ROOT,{'hosts':hosts,'ingress_prefix':'isolated'})['http']
+        routers=http['routers']
+        guard=routers['isolated-mail-jmap-password']
+        self.assertEqual(guard['service'],'isolated-jmap')
+        self.assertEqual(guard['middlewares'],['isolated-private-admin'])
+        self.assertGreater(guard['priority'],routers['isolated-mail-jmap']['priority'])
+        self.assertTrue(guard['rule'].endswith(' && '+prepare_ingress.MAIL_PASSWORD_HEADER))
+        for path in ['PathPrefix(`/jmap`)','PathPrefix(`/dav`)','PathPrefix(`/.well-known/`)']:
+            self.assertIn(path,routers['isolated-mail-jmap']['rule'])
+            self.assertIn(path,guard['rule'],'every path that reaches the mail server is guarded')
+        regex=re.search(r'`Authorization`, `(.*)`\)$',prepare_ingress.MAIL_PASSWORD_HEADER).group(1)
+        python=re.compile(regex.replace('\\t','\t'))
+        for value in ['Basic YTpi','basic YTpi','BASIC YTpi',' \tBasic YTpi']:self.assertTrue(python.search(value),value)
+        for value in ['Bearer abc','','Negotiate x']:self.assertFalse(python.search(value),value)
+        # Production: the same header rule on the public entry point only, refused for everyone but the proxy itself.
+        mail=yaml.safe_load((ROOT/'deployment/production/mail.traefik.yaml').read_text())['http']
+        block=mail['routers']['mail-jmap-password-block']
+        self.assertEqual(block['entryPoints'],['https'])
+        self.assertTrue(block['rule'].endswith(' && '+prepare_ingress.MAIL_PASSWORD_HEADER))
+        self.assertEqual(mail['middlewares'][block['middlewares'][0]]['ipAllowList']['sourceRange'],['127.0.0.1/32'])
+        self.assertGreater(block['priority'],mail['routers']['mail-jmap']['priority'])
+        for path in ['PathPrefix(`/jmap`)','PathPrefix(`/dav`)','Path(`/.well-known/jmap`)']:self.assertIn(path,block['rule'])
     def test_mail_host_challenge_goes_to_the_repository_mail_service(self):
         # Stalwart renews its own SMTP/IMAP certificate for the mail host; the challenge route must name the
         # service the repository's mail routes define (the pre-repository Docker-label service is gone, P45).

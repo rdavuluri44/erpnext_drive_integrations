@@ -107,12 +107,51 @@ def _live(image, box, net, scale):
     return float(e[1] / e.sum())
 
 
+def phone_points_usable(points, box, width, height):
+    """True when the five points the phone aligned on (P135) may be used for the server's re-check: five finite
+    (x, y) pairs in the photo's pixels, in the ArcFace order (the eye on the picture's left, the other eye, the nose
+    tip, the mouth corner on the left, the one on the right), all inside the face box YuNet found, that box of a sane
+    size and inside the photo, and the points shaped like an upright face. Otherwise the server's own points are used.
+    The phone aligns on MediaPipe's points, the server on YuNet's: the same face gave templates at cosine median 0.950
+    (ControlFace10K, 3,336 people), enough to make a re-check near the line disagree from the alignment alone."""
+    import math
+    try:
+        pts = [(float(x), float(y)) for x, y in points]
+        x, y, w, h = (float(v) for v in box)
+    except (TypeError, ValueError):
+        return False
+    if len(pts) != 5 or not all(math.isfinite(v) for p in pts for v in p) or not all(map(math.isfinite, (x, y, w, h))):
+        return False
+    if min(w, h) < MIN_FACE or x < 0 or y < 0 or x + w > width or y + h > height or max(w, h) > 3 * min(w, h):
+        return False
+    if not all(x <= px <= x + w and y <= py <= y + h for px, py in pts):
+        return False
+    (lx, ly), (rx, ry), (nx, ny), (mlx, mly), (mrx, mry) = pts
+    eyes = math.hypot(rx - lx, ry - ly)
+    return (lx < rx and mlx < mrx and 0.2 * w <= eyes <= 0.8 * w and ny > min(ly, ry)
+            and min(mly, mry) > ny - 0.05 * h)
+
+
 class AuraFaceEngine:
     def __init__(self, folder=None):
         self.folder = Path(folder or MODELS)
         self.model_id = _models(self.folder)[3]
 
     def examine(self, jpeg_bytes):
+        return self.examine_with(jpeg_bytes)[:2]
+
+    def examine_with(self, jpeg_bytes, phone_points=None):
+        """(512 numbers, live chance, alignment): YuNet always finds the face; it is lined up on the phone's five
+        points when they are usable (alignment 'phone'), else on YuNet's own (alignment 'server')."""
+        return self._read(jpeg_bytes, phone_points)[:3]
+
+    def examine_points(self, jpeg_bytes):
+        """(512 numbers, live chance, YuNet's five points): the server's own reading, never the phone's points, for
+        a check the server makes itself (P82's re-key: the head turn the server asked for)."""
+        vector, live, _, points = self._read(jpeg_bytes, None)
+        return vector, live, points
+
+    def _read(self, jpeg_bytes, phone_points=None):
         import cv2
         import numpy
         image = cv2.imdecode(numpy.frombuffer(jpeg_bytes, dtype=numpy.uint8), cv2.IMREAD_COLOR)
@@ -129,12 +168,16 @@ class AuraFaceEngine:
             if min(face[2], face[3]) < MIN_FACE:
                 raise ValueError('the face is too small; come closer')
             points = [(float(face[4 + 2 * i]), float(face[5 + 2 * i])) for i in range(5)]
+            found = list(points)
+            alignment = 'server'
+            if phone_points is not None and phone_points_usable(phone_points, face[:4], width, height):
+                points, alignment = [(float(px), float(py)) for px, py in phone_points], 'phone'
             matrix = numpy.array(line_up_matrix(points), dtype=numpy.float64)
             aligned = cv2.warpAffine(image, matrix, (112, 112), flags=cv2.INTER_LINEAR)
             recogniser.setInput(cv2.dnn.blobFromImage(aligned, 1 / 127.5, (112, 112), (127.5, 127.5, 127.5), swapRB=True))
             vector = recogniser.forward().flatten()
             live = sum(_live(image, face[:4], net, scale) for net, scale in liveness) / len(liveness)
-        return [float(x) for x in vector], live
+        return [float(x) for x in vector], live, alignment, found
 
     def embed(self, jpeg_bytes):
         return self.examine(jpeg_bytes)[0]

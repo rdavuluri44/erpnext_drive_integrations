@@ -27,13 +27,15 @@ saves and recovers stuck files.
 ## 3. The workflow
 
 1. A person opens an office file in Drive. The editor starts in light or dark, as Drive is.
-2. Drive's ✕ and ⋮ sit at the top left of the editor's one header row. Then come the tabs, the file name and
-   ONLYOFFICE's logo at the far right.
+2. The ONLYOFFICE icon at the far left of the header opens About (developer, modification, licence). The tabs
+   follow. Drive's ⋮ sits between the file name and the editor's ✕, which closes the file. If a file never
+   loads, leave it with the browser's Back.
 3. In a spreadsheet, each person works in their own sheet view ("Private - <name>"), so their filters and sorting
    don't change what others see.
 4. Changes reach Drive every 2 to 3 minutes while the file is open, and within seconds of closing it.
 
 **Exceptions:**
+- **Before uploading a spreadsheet, clear its filters** ([spreadsheet upload](../sop/spreadsheet-upload.md)).
 - **A file will not open: never delete it and never upload a copy.** Close the editor and tell the admin the file
   name and the time. The admin follows the runbook in `integrations/onlyoffice/README.md` ("A file will not open"):
   1. read the status;
@@ -61,9 +63,9 @@ saves and recovers stuck files.
 - **Light or dark follows Drive** (owner, 29 November 2026; decision "Drive, the DMS and the editor after the
   owner's look"). ~~Always the light theme~~ (P42, 18 November 2026: dark hid the strip's icons; fixed by using
   the editor's own dark colours).
-- **The logo stays, not linked, and About keeps the licence notices** and says the editor is modified (P42; AGPL
-  additional terms). The owner asked to remove About; it stays because it is the only place the notices appear,
-  but it always closes.
+- **The logo's icon sits at the far left and opens About, which keeps the licence notices and says the editor is
+  modified** (owner, 3 December 2026; P61). It never links to the vendor. ~~At the far right, with no action~~ (P42).
+  About also stays in the side strip.
 - **Phones use the desktop editor,** because the free edition's touch editor is view-only (P42; register OFFICE-6).
 - **Private sheet views isolate filters; every person is kept in their own view** (owner, 23 November 2026;
   decision "Private sheet views isolate filters", P61).
@@ -73,6 +75,11 @@ saves and recovers stuck files.
 - **File safety: a failed save is seen within minutes, and no edit is lost or deleted** (owner, 21 November 2026;
   decision "Editor file safety", P61).
 - **The editor stays registered with Drive after every Drive restart** (decision of 25 November 2026, P80).
+- **Filters are cleared before a spreadsheet is uploaded** (owner, 3 December 2026; P61). Why: with an active date
+  filter on a sheet, a new sheet view makes the save fail, and private views are made automatically.
+- **File name at the bottom** (owner, 4 December 2026): the file name is in the bottom bar, left of "Filter mode" in
+  spreadsheets and left of the language and zoom controls in documents and presentations; the top right keeps the
+  ⋮ and the ✕ on every screen size.
 
 ## 5. In the code
 
@@ -84,8 +91,10 @@ saves and recovers stuck files.
 | File safety | `tools/editor_safety.py` (`forgotten`, `rescue`, `unstick KEY [--yes]`, `watch`), examples in `integrations/onlyoffice/` |
 | Repair of unreadable sheet views | `sheetview_sanitize.py` |
 | Upgrade helper | `tools/refresh_editor_original.py` |
+| Date-filter re-check | `tools/onlyoffice_filter_check.py`, record `integrations/onlyoffice/filter-view-check.json` |
 | Tests | `tests/test_onlyoffice_editor.py`, `test_onlyoffice_private_views.py`, `test_onlyoffice_sheetview_filter.py`, `test_editor_safety.py` |
-| Upstream register | OFFICE-1 to OFFICE-7 |
+| Date-filter correction | `integrations/onlyoffice/patch_sdkjs.py`, run before the editor starts |
+| Upstream register | OFFICE-1 to OFFICE-8 |
 
 **Settings:**
 
@@ -109,6 +118,7 @@ document or a Drive file.
 - SOPs: [file-will-not-open.md](../sop/file-will-not-open.md),
   [editor-bridge-after-drive-restart.md](../sop/editor-bridge-after-drive-restart.md),
   [admin-alerts-and-daily-checks.md](../sop/admin-alerts-and-daily-checks.md) (step 5, editor safety),
-  [planned-reboot.md](../sop/planned-reboot.md).
+  [planned-reboot.md](../sop/planned-reboot.md),
+  [spreadsheet-upload.md](../sop/spreadsheet-upload.md).
 - Guides: [drive-and-work-photos.md](drive-and-work-photos.md), [admin-alerts.md](admin-alerts.md).
 - Work items: P42, P61, P80, P117.

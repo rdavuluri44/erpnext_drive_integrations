@@ -105,6 +105,9 @@ tested.
   word; it is recorded as an incident the same day.** Owner, 1 December 2026 (decision "The owner's answers to the open points of the SOPs" (1 December 2026)); the same holds for the
   GitHub approval once P71 is built.
 
+- **Proxy version** (P163): Coolify's proxy runs the Traefik pinned in `deployment/coolify-proxy.json` (3.8.0); a change
+  is applied with `tools/coolify_proxy_image.py --restart` and verified with `--check`.
+
 ## 5. In the code
 
 | Part | Where |

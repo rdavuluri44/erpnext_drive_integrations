@@ -18,7 +18,7 @@ Account: `rdavuluri44`.
 | 2026-11-26 | [frappe/frappe#48437](https://github.com/frappe/frappe/pull/48437#issuecomment-7186893154) | Legacy ?cmd= calls on any path: hardening note on the open removal | P89 | fixed | 2026-11-28: the pull request was merged on 27 November 2026 (the removal is for version 17, not for the version we run); our guard FRAPPE-3 stays until we upgrade |
 | 2026-11-26 | [shridarpatil/frappe_whatsapp#257](https://github.com/shridarpatil/frappe_whatsapp/pull/257#issuecomment-7186893657) | Webhook signature check: support for the open fix | P89, P04 | waiting | 2026-11-28: nothing new |
 | 2026-11-26 | [owncloud/ocis#3832](https://github.com/owncloud/ocis/issues/3832#issuecomment-7186892628) | App registry registration lost after a Drive restart (our editor re-registration) | P89, P80 | waiting | 2026-11-28: nothing new |
-| 2026-11-26 | [ONLYOFFICE/DocumentServer#3954](https://github.com/ONLYOFFICE/DocumentServer/issues/3954) | Sheet view with an empty columnFilter crashes the editor; workbook opens blank | P89, P61 | answered | 2026-11-28: 1 new reply, thread open: the maintainers reproduced it and opened their bug 85458; no fix yet, our workaround stays |
+| 2026-11-26 | [ONLYOFFICE/DocumentServer#3954](https://github.com/ONLYOFFICE/DocumentServer/issues/3954) | Sheet view with an empty columnFilter crashes the editor; workbook opens blank | P89, P61 | answered | 2026-12-03: checked: still open, no new reply since 27 November; we added a comment: a new sheet view on a date-filtered sheet fails the save (issuecomment-7375839337), asked whether it should be its own issue |
 | 2026-11-26 | [opencv/opencv_zoo#313](https://github.com/opencv/opencv_zoo/issues/313#issuecomment-7193191907) | SFace 2021dec: which dataset trained the published weights | P95 | waiting | 2026-11-28: nothing new |
 | 2026-11-28 | [element-hq/sygnal#326](https://github.com/element-hq/sygnal/issues/326#issuecomment-7232356852) | Sygnal image: the built-in health check calls curl, which the image lacks; a Python check as workaround | P73 | waiting | 2026-11-28: nothing new (posted the same day) |
 
@@ -80,6 +80,7 @@ Register: editor registration (P80).
 
 - 2026-11-26: nothing new
 - 2026-11-28: 1 new reply, thread open: the maintainers reproduced it and opened their bug 85458; no fix yet, our workaround stays
+- 2026-12-03: checked: still open, no new reply since 27 November; we added a comment: a new sheet view on a date-filtered sheet fails the save (issuecomment-7375839337), asked whether it should be its own issue
 
 ### opencv/opencv_zoo#313: SFace 2021dec: which dataset trained the published weights
 

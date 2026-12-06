@@ -164,6 +164,9 @@ def send(name):
 
 @frappe.whitelist(methods=["POST"])
 def approve(name):
+    # P172: approve only on the key phone, after the day's check-in; nobody away today.
+    from erpnext_drive_integrations.custom_hr import presence
+    presence.guard('approve')
     doc = frappe.get_doc(DOCTYPE, name)
     doc.check_permission("write")
     check_role(DOCTYPE, "approver_roles")

@@ -84,6 +84,9 @@ reads, with mail for what is serious.
 - **Certificates are warned 21 days ahead; there is no separate reminder.** Owner, 1 December 2026 (decision "The owner's answers to the open points of the SOPs" (1 December 2026)): a
   failed renewal leaves three weeks. Replaces ~~14 days, and only for targets that set it~~.
 
+- **Versions** (P163): Grafana 13.3.2 and Loki 3.7.11, pinned in `integrations/monitoring/observability/compose.yml`.
+  There is no test copy of monitoring: new images are started once on the test server before production.
+
 ## 5. In the code
 
 | Part | Where |

@@ -1,5 +1,7 @@
 # Inviting a person, first sign-in, onboarding and recovery
 
+> **Planned change (owner, 3 December 2026, P178, not built):** the sign-up code over WhatsApp is replaced; onboarding messages to outsiders go through the bot. See [Outside communication](outside-communication.md).
+
 **State:** invitations with 1 to 5 attempts and passkey recovery are live. Onboarding in the phone app ("Request
 access", the project manager's identity check, the admin's approval, a key held in the phone) is decided, not built
 (P82). Last checked against the code: 1 December 2026 (main `00630bb`).

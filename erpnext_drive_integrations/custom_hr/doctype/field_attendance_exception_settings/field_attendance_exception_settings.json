@@ -1,0 +1,39 @@
+{
+  "doctype": "DocType",
+  "name": "Field Attendance Exception Settings",
+  "module": "Custom HR",
+  "issingle": 1,
+  "track_changes": 1,
+  "description": "Attendance exceptions (P156): when an open exception is reminded of, and (owner, 2 December 2026) how many own check-ins and check-outs without a location in 7 days open a no-location review. Who reviews is no setting (P159): the project manager reviews a rejection's exception; Field Approval Settings names who reviews a supervisor review. Each setting has a default and an allowed range checked on save; every change is kept in the version history.",
+  "field_order": [
+    "reminder_days",
+    "no_location_review_count"
+  ],
+  "fields": [
+    {
+      "fieldname": "reminder_days",
+      "label": "Days an exception may stay open before a reminder",
+      "fieldtype": "Int",
+      "default": "3",
+      "description": "Default 3; allowed 1 to 14. An exception still open (Open or Under review) this many days after the rejection, and again every so many days, is reminded of to its reviewers (checked daily)."
+    },
+    {
+      "fieldname": "no_location_review_count",
+      "label": "Days with an own check-in or check-out without a location in 7 days that open a review",
+      "fieldtype": "Int",
+      "default": "3",
+      "description": "Default 3; allowed 1 to 7. When the days (own entries) on which a person checked in or out without a location reach this many in a rolling 7 days, a No-location review opens for the approver Field Approval Settings names (at most one per person in 7 days). A day without a location at both ends counts once (owner, 2 December 2026)."
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 1
+    },
+    {
+      "role": "HR Manager",
+      "read": 1
+    }
+  ]
+}

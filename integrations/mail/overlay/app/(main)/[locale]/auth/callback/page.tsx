@@ -316,6 +316,16 @@ function OAuthCallbackInner() {
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Ours (P189): a person who opened Mail from the Desk has no browser buttons on a thin client, and the sign-in took
+  // the whole window. When it fails (no mailbox, say), offer the way back to the Desk, and go back by itself after a
+  // few seconds when the sign-in was started from the Desk.
+  const failedFromDesk = !!error && (() => { try { return window.self === window.top && sessionStorage.getItem('cloud_return_portal') === '1'; } catch { return false; } })();
+  useEffect(() => {
+    if (!failedFromDesk) return;
+    const timer = window.setTimeout(() => window.location.replace('https://erp.example.com/'), 8000);
+    return () => window.clearTimeout(timer);
+  }, [failedFromDesk]);
+
   if (pendingHandoff) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background via-background to-muted/20">
@@ -359,12 +369,19 @@ function OAuthCallbackInner() {
           <p className="text-muted-foreground text-sm mb-6">
             {t(`oauth_error.${error}`)}
           </p>
-          <Button
-            variant="outline"
-            onClick={() => router.push(toRouterPath(`${getPathPrefix(params.locale as string)}/${params.locale}/login`))}
-          >
-            {t("oauth_error.back_to_login")}
-          </Button>
+          <div className="flex flex-col items-center gap-3">
+            {window.self === window.top && (
+              <Button onClick={() => window.location.replace('https://erp.example.com/')}>
+                Back to the Desk
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              onClick={() => router.push(toRouterPath(`${getPathPrefix(params.locale as string)}/${params.locale}/login`))}
+            >
+              {t("oauth_error.back_to_login")}
+            </Button>
+          </div>
         </div>
       </div>
     );

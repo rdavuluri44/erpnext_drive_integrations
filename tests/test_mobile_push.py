@@ -43,6 +43,30 @@ class Rules(unittest.TestCase):
         self.assertEqual(rules.message(TOKEN, 'approval')['message']['data'], {'v': '2', 'kind': 'approval'},
                          'a sort of thing the server has no code for: the phone says only that an approval waits')
 
+    def test_a_message_that_shows_nothing_goes_at_normal_priority_and_is_never_collapsed(self):
+        # P158: Android lowers an app that wakes the phone with high priority and shows nothing.
+        removal = rules.message(TOKEN, 'remove', mark=MARK)['message']['android']
+        self.assertEqual(removal['priority'], 'NORMAL')
+        self.assertNotIn('collapse_key', removal, 'each removal names its own alert; none may replace another')
+        for kind in ('approval', 'verify', 'returned', 'reminder', 'given'):
+            android = rules.message(TOKEN, kind, mark=MARK)['message']['android']
+            self.assertEqual(android['priority'], 'HIGH', kind)
+            self.assertIn('collapse_key', android, kind)
+        # `read` (P149, #226) refreshes the mail count and shows nothing either
+        self.assertEqual(rules.QUIET_KINDS, ('remove', 'read'), 'a reminder rings again on the phone: it stays high')
+
+    def test_a_message_for_a_mark_carries_its_sequence(self):
+        # S5 on #225: the phone compares a removal's `seq` with the alert's and ignores a late, older removal.
+        data = rules.message(TOKEN, 'approval', 'payment', MARK, seq=1795600000000001)['message']['data']
+        self.assertEqual(data['seq'], '1795600000000001', 'digits: FCM data values are texts')
+        self.assertEqual(rules.message(TOKEN, 'remove', mark=MARK, seq=7)['message']['data'],
+                         {'v': '2', 'kind': 'remove', 'mark': MARK, 'seq': '7'})
+        self.assertNotIn('seq', rules.message(TOKEN, 'reminder', seq=7)['message']['data'], 'only beside a mark')
+        for bad in (None, -1, True, '7', 7.5):
+            self.assertNotIn('seq', rules.message(TOKEN, 'remove', mark=MARK, seq=bad)['message']['data'], bad)
+        self.assertNotIn('seq', rules.message(TOKEN, 'approval', mark=MARK, extra={'seq': '9'})['message']['data'],
+                         'never through the extra fields')
+
     def test_no_document_and_no_site_can_reach_google(self):
         sent = json.dumps(rules.message(TOKEN, 'verify', 'attendance', MARK, extra={
             'needs': 'decide', 'doctype': 'Field Attendance Entry', 'docname': 'FAE-1', 'site': 'S1',
@@ -80,8 +104,11 @@ class Surface(unittest.TestCase):
 
     def test_calls_are_post_only_and_for_the_signed_in_person(self):
         for name in ('register_device', 'unregister_device'):
-            self.assertRegex(self.API, r"@frappe\.whitelist\(methods=\['POST'\]\)\s*@rate_limit\([^)]*user_based=True\)\s*def "
+            # P157 review: the rate limit counts new calls only (request_log.repeats_unlimited).
+            self.assertRegex(self.API, r"@frappe\.whitelist\(methods=\['POST'\]\)\s*@_limit\('" + name + r"'\)\s*def "
                              + name + r'\(', name)
+        self.assertRegex(self.API, r"rate_limit\(limit=30, seconds=60 \* 60, methods=\['POST'\], ip_based=False,\s*"
+                                   r"user_based=True\)")
         self.assertNotIn('user=None', self.API, 'nobody registers a phone for someone else')
         self.assertIn("filters={'user': user, 'token_hash'", self.API, 'sign-out removes only the own record')
         self.assertIn("platform != 'android' or not rules.valid_token(token)", self.API)

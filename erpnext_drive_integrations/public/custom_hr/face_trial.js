@@ -3,7 +3,7 @@
 (() => {
 'use strict';
 const root = document.getElementById('face-app');
-const AGREEMENT = '2026-11-3'; // docs/sop/face-attendance-agreement.md
+const AGREEMENT = '2026-12-4'; // docs/sop/face-attendance-agreement.md
 const SIDES = ['Front', 'Turned left', 'Turned right', 'Looking up', 'Looking down'];
 const S = {sites: [], site: null, view: 'enrol', people: [], worker: '', shots: [], stream: null, facing: 'environment',
            busy: false, info: null, result: null, language: 'English', accepted: false, identity: false};

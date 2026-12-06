@@ -71,10 +71,18 @@ people from using the system (user rollout), (4) dated deadlines, (5) dependenci
 (6) effort. Items marked **owner** were prioritised by the owner. Nothing here starts
 until the owner says; the table only fixes the order to take them up.
 
+## Before the trial run (owner, 3 December 2026)
+
+The owner's priority before the trial run is **P178**, the Telegram bot for outside communication. Its to-do list,
+in order, is in the item ([ERP](p-list/erp.md)): design; bots; chat on production (P146, P70); departments, members
+and front desk (owner); bot, rooms and ERP build (onboarding and purchase order acknowledgement first); website
+link; SOP and guide; test-site proof; the launch test round (P144). Each build step waits for the owner's "go".
+
 **Tier 0: in flight or owner priority (take up first)**
 
 | Rank | Item | Why now | Depends on / note |
 |---|---|---|---|
+| 0 | **P178** Telegram bot for outside communication, built into the ERP | **owner** 3 Dec: priority before the trial run | needs chat on production (P146, P70) |
 | 1 | **P74** document and photo store in the mobile app (Drive) | server part on production 25 Nov (`059f8bf`); next: phone test | app #66 needs #64 |
 | 2 | **P61** editor file safety | production business data: a shared workbook became unusable and edits were parked unsaved (20 Nov); owner request | start with the unstick and rescue tool; relates to P57, P59 |
 | 3 | **P59** promotion plan and drift check | a stack was missed in the 21 Nov promotion; prevents repeats | none; do before the next multi-stack release |
@@ -113,7 +121,7 @@ until the owner says; the table only fixes the order to take them up.
 | **P66** test-site errors invisible (Error Log rows stay queued) | flush the deferred inserts on test; alarm |
 | **P68** check for imports of names that do not exist | static check plus "tests import the real module" |
 | **P05**, **P06** GSTIN lookup and PAN checks | blocked on the India Compliance API secret and a PAN verification source |
-| **P03** eKYC (Digio), **P04** WhatsApp | blocked on provider accounts; P04 also needs a Meta business number |
+| **P03** eKYC (Digio) | blocked on provider accounts |
 | **P51** data refresh at 8 pm; **P54** branch deploy button | P54 blocked until the first crippled refresh passes its audit; P51 owner said later |
 | **P20** Paperless links on ERP transactions; **P21** correspondence register | needs agreed fields and roles |
 | **P16**, **P17**, **P18** Raven attachments, Drive links for big mail attachments, mail client policy | P18 is a discussion first |
@@ -173,7 +181,6 @@ its app's list (copy the `**App:**` line from a neighbour), then run `python3 to
 | P | Title | App | Also touches | State |
 |---|---|---|---|---|
 | P03 | Employee eKYC India | [ERP](p-list/erp.md) | none · **State:** blocked | blocked |
-| P04 | WhatsApp onboarding and vendor/PO replies | [ERP](p-list/erp.md) | none · **State:** blocked | blocked |
 | P05 | Live GSTIN lookup and form prefill | [ERP](p-list/erp.md) | none · **State:** blocked | blocked |
 | P06 | PAN verification and automatic constitution deduction | [ERP](p-list/erp.md) | none · **State:** open | open |
 | P07 | Remaining Frappe UI coverage review | [Portal (eZone)](p-list/portal.md) | erp, raven · **State:** open | open |
@@ -305,4 +312,7 @@ its app's list (copy the `**App:**` line from a neighbour), then run `python3 to
 | P161 | A check that fails when a decision is not written down | [General](p-list/general.md) | none | in progress |
 | P162 | Every decision since day one reflected in its SOP | [General](p-list/general.md) | every app · **State:** in progress | in progress |
 | P166 | Diskless thin clients that boot from the branch network into a browser | [General](p-list/general.md) | signin, portal · **State:** open (system chosen: Debian 13) | open |
+| P178 | Telegram bot: the default channel for short communication with outsiders, built into the ERP | [ERP](p-list/erp.md) | general, signin, mobile, test-site · **State:** open | open |
+| P179 | Frappe apps inside the Desk: the left pane stays, the module list can be clicked, one section open | [ERP](p-list/erp.md) | portal · **State:** in progress | in progress |
+| P180 | Desk top bar: Mail, Chat, Approvals and Tasks icons with counts | [Portal (eZone)](p-list/portal.md) | erp, mail, general · **State:** in progress | in progress |
 <!-- APP-INDEX-END -->

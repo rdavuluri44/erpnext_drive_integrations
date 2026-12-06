@@ -2,11 +2,24 @@
   "_comment": "P59: which stacks, setup steps, live settings and restarts each repository file reaches when it changes (tools/promotion_plan.py, tools/drift_check.py). Every tracked file must match at least one rule (tested); all matching rules apply. Globs as in modules.json: ** any path, * within one folder. 'stacks' are the stacks in deployment/stacks plus 'proxy' (route files on the production proxy), 'host' (tools installed on a server), 'test' (the test site only) and 'mobile'. Markdown files reach no stack. 'not_covered' names what the test site cannot validate: record a browser and protocol check right after promotion (AGENTS.md).",
   "rules": [
     {
+      "name": "Field face capture record (P158 6(b))",
+      "paths": ["erpnext_drive_integrations/custom_hr/doctype/field_face_capture/**", "erpnext_drive_integrations/custom_hr/doctype/field_face_attempt/**", "erpnext_drive_integrations/custom_hr/doctype/field_face_settings/**"],
+      "stacks": ["erp"],
+      "steps": ["before the new image serves any request: run bench migrate with the new image (a one-off container), so the new fields exist before the new code uses them: Field Face Capture's state Checking and its re-check fields (a sync served before the migrate is refused for every capture), Field Face Attempt's withdrawn (every count of hand marks reads it), and Field Face Settings' recheck_tries and recheck_stale_minutes", "on the test site before promotion (P144), the checks no unit test can make: two drain jobs of one site at once (no capture decided twice, none left Checking), a worker with a long attempt history (the drain's time and the locks), and a forced deadlock or lock wait timeout during a decision (rolled back, the try counted, the capture decided on a later try)"]
+    },
+    {
       "name": "ERP add-on",
       "paths": ["erpnext_drive_integrations/**", "pyproject.toml", "MANIFEST.in", "deployment/erp/Dockerfile.addon", "deployment/face-models.json", "tools/fetch_face_models.py", "tools/about_components.py", "integrations/insights/**"],
       "stacks": ["erp"],
       "steps": ["build the ERP add-on image for this commit", "deploy that one image to every ERP service", "bench migrate (runs the add-on's after_migrate setup)", "check the assets (tools/verify_erp_assets.py)"],
       "restart": ["every ERP service"]
+    },
+    {
+      "name": "Field attendance: read-only release checks (P159)",
+      "paths": ["erpnext_drive_integrations/custom_hr/**"],
+      "stacks": ["erp"],
+      "steps": ["before and after the migrate, run the read-only checks and settle every row they list: bench --site <site> execute erpnext_drive_integrations.custom_hr.service.sites_with_project_managers_who_mark, ...service.project_managers_who_mark_anywhere and ...service.teams_outside_departments (workers whose department their supervisor does not mark for, and workers with no department)"],
+      "restart": []
     },
     {
       "name": "ERP core and pinned apps",
@@ -38,7 +51,7 @@
     },
     {
       "name": "Office editor",
-      "paths": ["integrations/onlyoffice/editor-wopi.ejs", "deployment/config/onlyoffice-local-production-linux.json", "deployment/stacks/editor-onlyoffice.compose.json"],
+      "paths": ["integrations/onlyoffice/editor-wopi.ejs", "integrations/onlyoffice/patch_sdkjs.py", "deployment/config/onlyoffice-local-production-linux.json", "deployment/stacks/editor-onlyoffice.compose.json"],
       "stacks": ["editor"],
       "steps": ["render the editor stack and redeploy it", "people reload the editor page (the browser may keep the old start page)"],
       "restart": ["editor (it saves open documents first; up to five minutes)"]
@@ -109,6 +122,13 @@
       "live": ["run archive-reader/archive_reader_access.py in ak shell (plan, apply with a receipt, check) on the instance whose mail applications should admit the reader"]
     },
     {
+      "name": "Phone add-on files (operator tool, P135)",
+      "paths": ["tools/fetch_face_addon.py"],
+      "stacks": [],
+      "live": ["when the add-on pins in deployment/face-models.json change: on the ERP host, run tools/fetch_face_addon.py --output <the site's private/face-addon folder> --local <our copy of the files built by us> (the MiniFASNet LiteRT files come from the repository itself); it fetches every file from its publisher, checks every SHA-256 and writes manifest.json"],
+      "not_covered": "The test site covers the tool and the manifest call; on production check the manifest call's list and one file's checksum right after the fetch."
+    },
+    {
       "name": "First administrator (operator tool, P77)",
       "paths": ["integrations/authentik/first-admin/**"],
       "stacks": [],
@@ -136,7 +156,7 @@
     },
     {
       "name": "Test site and refresh",
-      "paths": ["tools/prepare_test_profiles.py", "tools/prepare_test_relay.py", "tools/prepare_ingress.py", "tools/test_*.py", "tools/activate_test_refresh.py", "tools/verify_test_*.py", "tools/restore_test_data.py", "tools/rehearse_*.py", "tools/cripple_snapshot.py", "tools/enroll_worker.py", "tools/retarget_worker.py", "deployment/test-refresh-worker.*", "deployment/test-runtime.example.json"],
+      "paths": ["tools/prepare_test_profiles.py", "tools/prepare_test_relay.py", "tools/prepare_ingress.py", "tools/signin_pkce.py", "tools/test_*.py", "tools/activate_test_refresh.py", "tools/verify_test_*.py", "tools/restore_test_data.py", "tools/rehearse_*.py", "tools/cripple_snapshot.py", "tools/enroll_worker.py", "tools/retarget_worker.py", "deployment/test-refresh-worker.*", "deployment/test-runtime.example.json"],
       "stacks": ["test"],
       "steps": ["deploy to the test site (its deploy step re-renders it)"]
     },
@@ -154,8 +174,48 @@
     },
     {
       "name": "No running stack (documents, tests, checks, operator tools)",
-      "paths": ["*.md", "**/*.md", "LICENSE", ".github/**", ".gitignore", ".gitattributes", ".dockerignore", "modules.json", "docs/**", "tests/**", "tools/check_repository.py", "tools/check_client_identity.py", "tools/check_foreign_commits.py", "tools/check_decisions_documented.py", ".client-identity-fingerprints", "tools/open_source.py", "tools/run_unit_tests.py", "tools/refresh_editor_original.py", "tools/refresh_webmail_overlay_base.py", "tools/make_face_test_crowd.py", "integrations/onlyoffice/upstream.json", "tools/promotion_plan.py", "tools/archive_container_logs.py", "tools/initialize_erp.py", "tools/migrate_asset_references.py", "tools/verify_erp_assets.py", "deployment/runtime.example.json", "deployment/promotion-map.json", "integrations/onlyoffice/sheetview_sanitize.py", "integrations/onlyoffice/editor-wopi.original.ejs", "integrations/authentik/invite-recovery/test_*", "integrations/authentik/invite-recovery/smoke_*", "branding/**"],
+      "paths": ["*.md", "**/*.md", "LICENSE", ".github/**", ".gitignore", ".gitattributes", ".dockerignore", "modules.json", "docs/**", "tests/**", "tools/check_repository.py", "tools/check_client_identity.py", "tools/check_foreign_commits.py", ".client-identity-fingerprints", "tools/open_source.py", "tools/run_unit_tests.py", "tools/refresh_editor_original.py", "tools/refresh_webmail_overlay_base.py", "tools/make_face_test_crowd.py", "tools/load_test_field.py", "integrations/onlyoffice/upstream.json", "tools/promotion_plan.py", "tools/archive_container_logs.py", "tools/initialize_erp.py", "tools/migrate_asset_references.py", "tools/verify_erp_assets.py", "deployment/runtime.example.json", "deployment/promotion-map.json", "integrations/onlyoffice/sheetview_sanitize.py", "integrations/onlyoffice/editor-wopi.original.ejs", "integrations/authentik/invite-recovery/test_*", "integrations/authentik/invite-recovery/smoke_*", "branding/**", "deployment/face-models/minifasnet-litert/**", "tools/check_decisions_documented.py", "integrations/onlyoffice/filter-view-check.json", "tools/onlyoffice_filter_check.py"],
       "stacks": []
-    }
+    },
+    {
+      "name": "Phone app sign-in return path",
+      "paths": ["erpnext_drive_integrations/portal/native_app.py", "erpnext_drive_integrations/www/signed_in.html", "erpnext_drive_integrations/www/signed_in.py"],
+      "stacks": ["erp"],
+      "steps": ["when the return path (link_path) or its page changed: release the phone app build that uses the same path (erpAppLinkPath) in the same batch; a build still sending the old path stops signing in (redirect_uri mismatch)", "after the migrate: the OAuth client's redirect URI is https://<host>/signed-in (Desk, OAuth Client)"],
+      "live": ["the private profile's cloud_native_app (native_app on the test site) has no link_path, or /signed-in"],
+      "not_covered": "Android opening the link in the app needs the release key in assetlinks.json: check on a phone after promotion."
+    },
+    {
+      "name": "Device and presence security (P172, P173)",
+      "paths": [
+        "erpnext_drive_integrations/custom_hr/presence*.py",
+        "erpnext_drive_integrations/custom_hr/signin_service.py",
+        "erpnext_drive_integrations/custom_hr/doctype/presence_incident/**",
+        "erpnext_drive_integrations/custom_hr/doctype/promoter_exemption/**",
+        "erpnext_drive_integrations/custom_hr/patches/photo_check_in_everywhere.py"
+      ],
+      "stacks": [
+        "erp"
+      ],
+      "steps": [
+        "before the release: the sign-in service sends the claim unformat_device in the ERP's ID token and offers the calls of its CONTRACT.md (P173, the sign-in half, section 8: the application app-keys-commands, whose access check the issuing account runs, and public_key_spki on the person's app_keys record), and its counter_route is parity (else every app sign-in is qr); and the phone app build that signs the check-in and sends the cue and the heartbeat is in the same batch: without them every own check-in is refused (signature_needed, key_check_unavailable) and every verify, approve and pay is refused (phone_only)",
+        "after the migrate: the patch photo_check_in_everywhere has written to the error log the sites whose switches allowed less; Phone App Settings shows the P172 settings with their defaults; the admin fills Promoter Exemption",
+        "check every person has a shift (Shift Assignment, default shift or a check-in site's day shift) or accepts the day's start of presence_day_start_hour"
+      ],
+      "live": [
+        "the private profile's site_settings carry cloud_apple_exception_group (the Apple exception group's name, from the private companion) and cloud_signup_authentik (already there for P82)"
+      ],
+      "not_covered": "The production sign-in service's claim and calls (suspend, lift, end the second devices, the public key) and the real phones' signatures: check right after promotion with a test person on a phone and a QR laptop (approve refused on the laptop, a signed check-in accepted), and remove that person's incident and key afterwards."
+    },
+    {
+      "name": "Phone sign-up (P82)",
+      "paths": ["erpnext_drive_integrations/phone_app/signup*.py", "erpnext_drive_integrations/phone_app/mobile_signup.py", "erpnext_drive_integrations/phone_app/doctype/phone_sign_up_*/**", "erpnext_drive_integrations/www/erp_mobile_invite.*", "erpnext_drive_integrations/phone_app/vendor_check.py", "erpnext_drive_integrations/www/verify_my_number.*", "erpnext_drive_integrations/onboarding/mobile_check.py"],
+      "stacks": ["erp"],
+      "steps": ["before the release: the sign-in service has the flow erp-mobile-enrollment (the other half of P82) and a service account in the group App Key Invitation Issuers with an API token that may add and view invitations and view flows, users and WebAuthn devices (integrations/authentik/app-keys/CONTRACT.md 5.5); the person to invite must already be an active account there", "after the migrate: Phone Sign-up Settings shows its defaults (Desk, admin), the six re-key settings included", "P172 re-key: before the release the sign-in service accepts the fixed data mark rekey: true in an erp-mobile-enrollment invitation (or names its own re-key call and flow in CONTRACT.md, and signup_rules.invitation_flow and fixed_data follow it), and the face engine in the image is one with examine_points (AuraFace); otherwise a re-key is refused with rekey_not_available", "release the phone app build that calls mobile_signup.request and status (and, P172, rekey_request, rekey_cue and rekey_face) in the same batch, and the proxy routes of those five calls and of the invitation page /erp-mobile-invite (deployment/config/proxy/cloud-native-clients.yaml, the proxy stack); the app build opens https://<ERP host>/erp-mobile-invite as a verified App Link (its intent filter), with the release key in assetlinks.json"],
+      "live": ["the private profile's site_settings carry cloud_signup_authentik (url of the sign-in service, token, erp_mobile_aaguid; flow only when not erp-mobile-enrollment); on the test site the profile's signup_authentik (token_file, erp_mobile_aaguid)"],
+      "not_covered": "The production proxy route of the five open calls (POST mobile_signup.request, status, rekey_request, rekey_cue and rekey_face pass without a sign-in, nothing else does) and the production sign-in service's invitation: check both right after promotion with a test person, and remove that person's request and key afterwards."
+    },
+    {"name": "Our own link page (P182, P181)", "paths": ["erpnext_drive_integrations/file_links/**", "erpnext_drive_integrations/www/file_link.*"], "stacks": ["erp"], "steps": ["after the migrate: File Link Settings shows its defaults (Desk, admin); the feature stays off until cloud_features.file_links is true", "to switch it on: set cloud_features.file_links to true in the private profile's site_settings, render and redeploy the ERP stack; the photo store's Drive account (drive_store) must be set up", "on the test site, with a file in a project's Drive space: make a link, open it in a private browser window, download; then an ended, a revoked and a used-up link, a sensitive file with its one-time code, and a file changed after the link was made", "files in chat and a project's Drive space (P181, P73, P74): the chat stack's bot must be set up on the site (chat_rooms); on the test site send a photo from the phone into a site room and into a head-office room (one original in Drive under Chat (rooms) or in the space Chat files, none in the chat store), open it as another member, be refused as a person outside the room, and fetch a file of a project's space as a site member and be refused as a member of another site", "an upload into chat above 25 MB needs the site's max_file_size and the proxy's request size raised with the setting chat_upload_mb"], "live": ["the private profile's site_settings carry cloud_features.file_links (true) and drive_store (already there for the photo store)"], "not_covered": "The production proxy route of the link page (GET /file-link and POST look, send_code and download of file_links.public pass without a sign-in, nothing else does), the visitor's address the production proxies hand to the ERP, and the mail with the one-time code from the production mail server: check right after promotion with a test file and a test recipient, and revoke that link afterwards."},
+    {"name": "Work from home with the leave application (P174)", "paths": ["erpnext_drive_integrations/custom_hr/work_from_home.py", "erpnext_drive_integrations/custom_hr/wfh_rules.py", "tests/test_work_from_home.py"], "stacks": ["erp"], "steps": ["after the migrate: Frappe HR's Leave Application shows the \"Work from home\" part (Desk, a new leave application) and Field Attendance Entry has work_from_home, leave_application and leave_day_flagged", "before the release: every employee who may work from home has a leave approver on record (the Employee's Leave Approver, or their department's leave approvers) who is not themselves; and their face is registered (the work-from-home check-in checks it)", "release the phone app build that reads check_in_sites[].work_from_home_today and answers wfh_not_for_supervisors in the same batch (an older build may warn about the fence; the server decides)"], "live": ["HR Settings and the Leave Application workflow stay as they are; nothing to set"], "not_covered": "Frappe HR's own Leave Application screen with the new part, an approval by the leave approver and by HR, and a work-from-home check-in from a phone away from the site: checked on the test site, not in the offline tests."}
   ]
 }

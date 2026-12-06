@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))  # the repository, so the file also runs as a script
 APP = ROOT / 'erpnext_drive_integrations'
 HR = APP / 'custom_hr'
 
@@ -172,12 +173,12 @@ class CaptureTime(unittest.TestCase):
                 domain.capture_time(NOW, device or NOW, offline=True, device_time=device, clock_offset_s=offset)
 
     def test_location_must_be_fresh_for_the_capture(self):
-        with self.assertRaisesRegex(domain.RuleError, 'older than five minutes'):
+        with self.assertRaisesRegex(domain.RuleError, 'older than 5 minutes'):
             domain.capture_time(NOW, NOW - timedelta(minutes=6))
         with self.assertRaisesRegex(domain.RuleError, 'fresh GPS'):
             domain.capture_time(NOW, None)
         phone = NOW - timedelta(hours=2)
-        with self.assertRaisesRegex(domain.RuleError, 'older than five minutes'):
+        with self.assertRaisesRegex(domain.RuleError, 'older than 5 minutes'):
             domain.capture_time(NOW, phone - timedelta(minutes=10), offline=True, device_time=phone)
 
     def test_checkout_window(self):
@@ -215,11 +216,14 @@ class SelfAttendanceSurface(unittest.TestCase):
             self.assertIn(name, entry.get('field_order', list(fields)))
         member = json.loads((HR / 'doctype/field_site_member/field_site_member.json').read_text(encoding='utf-8'))
         role = next(f for f in member['fields'] if f['fieldname'] == 'team_role')
-        self.assertEqual(role['options'], 'Supervisor\nApprover\nStaff\nVerifier')
+        self.assertEqual(role['options'], 'Supervisor\nApprover\nStaff\nVerifier\nHR Exec')  # HR Exec: P159
 
     def test_self_check_in_rules_are_in_the_service(self):
         service = (HR / 'service.py').read_text(encoding='utf-8')
         body = service.split('def self_capture(')[1].split('\ndef ')[0]
+        # P172: the selfie, the key's proof and the face match are one helper, shared with the work-from-home check-in.
+        self.assertIn('photo,proof,own_score=own_photo_proof(data,employee)', body)
+        body += service.split('def own_photo_proof(')[1].split('\ndef ')[0]
         # The selfie and the fence are decided in domain.py (own_photo_needed, own_location; tests/test_own_check_in.py).
         for rule in ("domain.own_photo_needed", "Your supervisor records your attendance.", "domain.own_location",
                      "moment(data,with_gps=True)", "state='Submitted'", "entry_type='Self'", "notify_approvers(",
@@ -345,7 +349,10 @@ class EntryPhoto(unittest.TestCase):
     def test_read_only_checked_and_limited_to_the_entrys_own_file(self):
         self.assertRegex(self.API, r"@frappe\.whitelist\(methods=\['GET'\]\)\s*def entry_photo\(name\):")
         body = self.API.split('def entry_photo(')[1].split('\ndef ')[0]
-        self.assertLess(body.index('entry_access(doc)'), body.index('get_content()'))
+        self.assertLess(body.index('seen_by(doc)'), body.index('get_content()'))
+        seen = self.API.split('def seen_by(')[1].split('\n\n\n')[0]
+        self.assertIn('entry_access(doc, user) or attendance_exception.may_see_entry(doc.name, user)', seen,
+                      'as before, and HR for a rejected entry with an exception (P156)')
         for part in ("'attached_to_doctype':'Field Attendance Entry'", "'attached_to_name':doc.name", "'is_private':1"):
             self.assertIn(part, body)
 

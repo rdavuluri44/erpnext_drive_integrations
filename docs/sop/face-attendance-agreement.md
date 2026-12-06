@@ -1,13 +1,13 @@
 # Face attendance agreement
 
-**Status:** version 3, 30 November 2026 (P95, P135). It carries the MD's decisions of 30 November 2026 for offline
-face attendance, which the owner confirmed the same day: face attendance is part of attendance and a precondition of
-the employment, and the face numbers are kept, encrypted, on the company's server and on the field attendance phones.
-The owner settled the legal point on 30 November 2026. `<Company>` and the contact details are filled in from the
-private companion; translations are listed there.
+**Status:** **version 4, APPROVED by the owner on 2 December 2026, in force from that date** (P172). Version 4 adds
+the face's use for re-keying the phone app and for photo self check-in from the person's own key phone, and the
+person's accountability for what is done with their key. Version 3 (30 November 2026, P95, P135) is superseded on
+2 December 2026; its text is unchanged below except where marked "new in version 4". `<Company>` and the contact
+details are filled in from the private companion; translations are listed there.
 
-**Version:** 2026-11-3 (the version and the language shown are recorded with every acceptance; every translation of
-a version carries the same version).
+**Version:** 2026-12-4 (in force from 2 December 2026). Version 3 was 2026-11-3, superseded on 2 December 2026. The version and the language shown are recorded with every
+acceptance; every translation of a version carries the same version.
 
 ---
 
@@ -36,6 +36,15 @@ employment contract and a condition of working at these sites. It ends when your
 - The attendance photo itself is kept with your attendance record, as it is today.
 - Your face template may be kept up to date from your own attendance photos that the server is sure are you (for
   example as your beard or hair changes). The template made when you registered is never replaced.
+
+**Your own check-in and your app key (new in version 4).**
+- You check in each working day with your own phone, by taking a photo of your face in the app. The photo is
+  compared with your registered face on the server.
+- Your phone holds your personal sign-in key for the company's app, used with your fingerprint. If a new
+  fingerprint is added to your phone, the key stops working, and a new key is made only after a live check of
+  your face against your registered face and your project manager's confirmation.
+- Everything done in the company's systems with your key is treated as done by you. Do not let anyone else use
+  your phone, your fingerprint or your sign-in; sharing them is a disciplinary matter.
 
 **Why.** To record attendance quickly and correctly at sites, also without signal, and to stop attendance being
 marked for someone who is not there.
@@ -69,6 +78,11 @@ supervisor or engineer; recorded by the system)  ·  Identity document checked (
   (the employment purposes in section 7 of the DPDP Act). The worker is still told in full and accepts the text at
   registration, and the acceptance is recorded. There is no withdrawal by the worker: a face is deleted only when
   the employment ends ("Employment ended") or a wrong face is found ("Wrong face found").
+- Corrected 2 December 2026, the day of approval, by the owner (D3: ordinary staff phones hold no face data): "is
+  compared with your registered face, here and again on the server" became "is compared with your registered face on
+  the server". The version (2026-12-4) and its approval are unchanged.
+- Version 4 (approved by the owner and in force from 2 December 2026, P172; version 3 superseded that day): adds the face for self check-in and re-keying, and accountability for
+  the key. A person who accepted version 3 accepts version 4 at their next re-key, re-registration, or when HR asks.
 - Earlier versions: draft 1 (26 November) and draft 2 (27 November) asked for consent that could be withdrawn and
   kept the template on the server only. Version 3 replaces them. A worker registered under draft 2 accepts version 3
   at their next registration or re-registration, or when HR asks them to; the app shows the version the server

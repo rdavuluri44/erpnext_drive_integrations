@@ -58,6 +58,7 @@ them before an upgrade of Frappe, authentik, Drive, Coolify or the host.
 - [HRMS (Frappe HR)](#hrms-frappe-hr)
 - [India Compliance](#india-compliance)
 - [Chat (Synapse and the Matrix Authentication Service)](#chat-synapse-and-the-matrix-authentication-service)
+- [Telegram Bot API (outside communication)](#telegram-bot-api-outside-communication)
 - [Insights](#insights)
 - [Payment apps and India Payroll](#payment-apps-and-india-payroll)
 - [authentik](#authentik)
@@ -236,6 +237,17 @@ Made against: frappe_docker `0ad1a11`, bench 5.31.1, Node 24.22.1, Yarn 1.22.22
 
 Made against: v16.60.2 (`2df0425`).
 
+### FRAPPE-MCP Frappe's MCP endpoint kept off (P187)
+
+- **What and why:** Frappe's own data patch switches `System Settings` > `Enable MCP` on, which lets a desk user, or a
+  token acting for one, drive ERP from an AI tool at `/api/v2/mcp`, general method calls included. We do not use it and
+  have no rules or monitoring for it (owner, 5 December 2026).
+- **How:** `erpnext_drive_integrations/bootstrap.py` sets `enable_mcp` to 0 after install and after every migrate, so an
+  administrator who switches it on by hand loses it at the next release.
+- **Upgrade:** **re-check:** after migrate, signed in as a desk user, a POST to `/api/v2/mcp` with the page's request
+  token answers 404. Look for new switches or new entry points for AI tools (16.63.1 adds extra MCP roles, none unless
+  set, and chat for people not signed in, only with a Flow agent marked Public).
+
 ### FRAPPE-1 Sign-in callback replaced (high priority)
 
 - **What and why:** overrides `frappe.integrations.oauth2_logins.custom` with our
@@ -335,6 +347,27 @@ Made against: v16.60.2 (`2df0425`).
   which opens Frappe's own search. It is hidden where that row is missing or already shown (an application opened
   on its own). **Upgrade: re-check** the row and a search in each Desk application; **silent** if Frappe renames
   the class (the row would be hidden).
+- **The Desk's own search, focused with "/" (P31; owner, 2 December 2026; made against Frappe 16.60.2):** the earlier
+  custom "Command" field was removed; ERPNext's own search bar is unchanged. `public/slash-search-20261202.js` adds a
+  capturing `keydown` handler so **/** focuses the Desk's search input (`#navbar-search`, `.navbar .search-bar input`
+  and similar). It does nothing while the person is typing in a field, with a modifier held, with a dialog or menu
+  open, or if the event was already handled (a newer Frappe that binds "/" itself). **Upgrade: re-check** that "/"
+  focuses the search and does not fire while typing; **silent** if Frappe renames the search input (nothing on "/").
+- **The module dropdown and the Desk controls (P170, reworked after the owner's review the same day; owner,
+  2 December 2026; made against Frappe 16.60.2):** `public/module-header-20261115.js` draws the "choose module"
+  button; instead of `frappe.ui.Dropdown`'s cascading pop-up it opens a plain anchored list of the current app's
+  modules (`frappe.boot.module_sidebars` filtered by `app`, opened with `frappe.app.sidebar.open_module`), with no
+  app logo and no second level; the framework then shows the chosen module's own screens in the sidebar. The five
+  Desk controls (Reload, Search, My Settings, Manage Dock, Edit Sidebar: the framework's user-menu entries
+  `reload`/`settings`/`workspace-selector`, its `.navbar-modal-search-mobile` and its `edit-sidebar` header item) are
+  reported to the Desk's top bar (`www/place_holder.html`, `postMessage` type `desk-tools`, same origin) and run when
+  the top bar asks (`run-control`); on a desktop inside the Desk their sidebar rows are hidden, and at phone width the
+  rows stay for the P153 bottom bar. The first version of the same day (a 2-level accordion drawn by
+  `public/two-level-menu-20261202.js`) was replaced; the helper is kept for Insights and Builder (P171).
+  **Upgrade: re-check** the dropdown lists the modules and a choice opens the module; the five top-bar icons appear
+  only in a Frappe app on a desktop and each one works; the phone bottom bar still has its five buttons; as a limited
+  role and an administrator. **Silent** if `module_sidebars`, `open_module`, `user_menu_options`, the entry names
+  above or `sidebar_header.menu_items` are renamed (the list is empty, or an icon is missing or does nothing).
 - **User-menu rows (owner, 28 November 2026):** the module header draws My Settings, Manage Dock and Reload
   above Edit Sidebar and runs the entries of `frappe.ui.Sidebar.prototype.user_menu_options()` named
   `settings`, `workspace-selector` and `reload`; the user button (`.dropdown-navbar-user`,
@@ -343,6 +376,43 @@ Made against: v16.60.2 (`2df0425`).
   a pane folded earlier is opened once through its "Expand" before that goes too (29 November 2026). **Upgrade:
   re-check** the three rows in each Desk application and Insights' left pane; **silent** if the framework renames
   those entries or Insights changes the control (a row would do nothing or be hidden, the Collapse would show).
+
+- **Phone layout like Mail (P153, owner, 1 and 2 December 2026; made against Frappe 16.60.2):**
+  `public/narrow-layout-20261201.js` (after the module header). Under 768 px the page title is the menu (owner,
+  2 December 2026: the menu button of the first version opened a copy of it, and is gone): the title's tap,
+  `frappe.ui.mobile_nav.open_navigation` (Frappe's bottom panel with the dock row), is replaced on the instance by
+  Frappe's own sidebar shown as a panel under the page head, only as big as its items: our CSS gives
+  `.body-sidebar-container.expanded .body-sidebar` a fixed position under the head (`--uf-panel-top`, measured when
+  it opens), `width:max-content` and `height:auto`, and hides the logo, the fixed rows and the framework's band in it,
+  so it holds the module picker and the module's entries and section headers (`.section-item`, which open their
+  items in place). The panel is opened after the title's click has finished: Frappe's sidebar closes itself on a
+  click outside it, which closed it again on the same click. A page picked in it, a route change, Escape or a tap
+  outside closes it. The module header's rows move to a bar of ours along the bottom (`.uf-bottom-bar`); each
+  button clicks its row. On
+  crossing 768 px either way it calls `frappe.ui.mobile_nav.close_sheet()`, `Sidebar.load_expanded_state()` and
+  `apply_expanded_state()`, because Frappe decides the drawer or the full sidebar only when a page loads. On a
+  desktop the folded sidebar (the rail) shows our rows as icons only. **Upgrade: re-check** in each Desk
+  application at phone width and full width, widening and narrowing without a reload; **silent** if Frappe renames
+  `open_navigation`, `close_sheet`, `load_expanded_state`, `apply_expanded_state`, `.title-area` or the drawer's
+  classes, or `.section-item` and `.sidebar-item-label` (the title would do nothing, or the bottom panel would come
+  back).
+
+- **Insights at phone width (P153, owner, 1 and 2 December 2026; made against Insights 3.50):** a last block of
+  `session.js`, on `/insights` inside the Desk only. Under 768 px the app frame's first child (the left pane, class
+  `border-r`) becomes a panel under the page's `<header>`, only as big as its items (`.uf-insights-pane`, fixed,
+  `width:max-content`, `height:auto`), opened by a menu button of ours at the start of that header; a backdrop beside
+  the pane, a link in it, Escape or a new page closes it. In the panel the names stand beside the icons even when the
+  pane is folded (its labels' `w-0 opacity-0` are overridden) and the pane's own Collapse/Expand row is hidden. At
+  every width the pane's own drop-down (the menu button `aria-haspopup="menu"` in its first block, with the app's
+  logo: Documentation, Join Telegram Group, Switch to Desk, Dark mode) is hidden (owner, 2 December 2026: "it serves
+  no purpose"). **Upgrade: re-check** at phone width and full width; **silent** if Insights changes its frame or that
+  menu button (no button, the pane stays, or the drop-down comes back).
+- **Module homes (P179, 4 December 2026; re-check at every ERPNext upgrade):** ERPNext's modules open a home page of
+  the module's own name, except Accounts (its home is the Workspace "Accounting"), Setup (its home is the Workspace
+  "Home") and CRM (its menu lists no home first, so it opened on Lead). We show "Accounts" and "Setup" as those pages'
+  headers and tab names, and open CRM on its Workspace "CRM" by overriding `Sidebar.module_landing_route` for that one
+  module. Display and landing only: no record, address or permission changes. **Check:** the three modules open from
+  the menu with matching headers on computer and phone; if upstream names them consistently, remove this.
 
 ### FRAPPE-6 Boot information rewritten (menus, dock, apps by role)
 
@@ -436,13 +506,22 @@ Made against: v16.60.2 (`2df0425`).
 - **What:** routes that bypass or forward-authenticate
   `/api/method/frappe.integrations.oauth2.get_token`,
   `/api/method/frappe.push_notification.auth_webhook`, Bearer `/api/`,
-  `/private/files/` and `/socket.io`.
+  `/private/files/` and `/socket.io`; and (P134) `GET /.well-known/assetlinks.json` on the ERP host, passed without
+  the sign-in gate and rewritten (`replacePath`) to `portal.native_app.assetlinks`, because Frappe 16 answers every
+  GET `/.well-known/*` itself in `frappe/app.py` (`handle_wellknown`, NotFound for unknown paths) and has no hook
+  for another one.
+  P182: `GET /file-link` and `POST` `erpnext_drive_integrations.file_links.public.look`, `.send_code` and
+  `.download` on the ERP host pass without the sign-in gate (our own link page; each call checks the link's
+  secret itself); `tests/test_file_links.py::Wiring` checks exactly these four and no broader path.
 - **How:** `deployment/config/proxy/cloud-native-clients.yaml` (was `cloud-raven-native.yaml` until P108),
   `cloud-push-registration.yaml`.
 - **Upgrade:** **re-check:** **silent** if an endpoint is renamed (it falls behind the
   sign-in gate, which breaks mobile sign-in and push registration).
 - **Tests:** `tests/test_rebuild_templates.py::test_test_ingress_has_production_native_app_routes`
-  (structure only).
+  (structure only); `tests/portal/test_native_app.py::Gateway` (exactly that path and method, no broader
+  `/.well-known/` route on the ERP host, the Bearer route method-free behind `check_access`). **Re-check** on a
+  Frappe upgrade that `/.well-known/` is still answered by Frappe itself (if Frappe starts serving the file or
+  offers a hook, drop the rewrite).
 
 ### FRAPPE-15 Realtime server: Node preload that wraps Frappe's code (high priority)
 
@@ -576,7 +655,8 @@ Made against: v16.60.2 (`2df0425`).
   keeping copies again. Test: `tests/test_mobile_push_behaviour.py` (fake site), and on the test site one
   registration replaced, then no Mobile Device row in Deleted Document.
 - **Also relied on (Google, not an app we change):** FCM HTTP v1 answers `UNREGISTERED` in its error details for a
-  dead phone address; only that switches a phone off.
+  dead phone address (status `NOT_FOUND`); only that removes a phone, and since P158 its record is deleted for good
+  (`mobile_push/sender.py`), not only switched off.
 
 ### FRAPPE-27 Face templates rely on Frappe's encryption, field levels and permanent deletion (P95)
 
@@ -628,6 +708,337 @@ Made against: v16.60.2 (`2df0425`).
   but outside the slice could open the photo. Test on the test site: finish a task with a photo, then open the
   file's link as a person who cannot see the task (refused) and as its manager (shown).
 - **Tests:** `tests/test_team_tasks.py` (offline; Frappe's file check itself only on the test site).
+
+### FRAPPE-32 The native app's OAuth client made at every migrate; Frappe's token lifetimes (P134)
+
+- **What:** `portal/native_app.py` makes or puts back one `OAuth Client` from the site config `cloud_native_app`:
+  named by its `client_id`, `token_endpoint_auth_method` "None" (public; Frappe's `OAuthClient.validate` still
+  writes a random client secret, which is never used), grant "Authorization Code", response "Code", scopes
+  `all openid`, `software_id` `erpnext_drive_integrations.native_app` (how we find the clients we made),
+  `skip_authorization` 1, one redirect URI `https://<host_name><link_path>` (`/signed-in` since 1 December 2026: a
+  plain page outside `/app`, because Frappe 16 redirects `/app/*` to `/desk/*` with the query, so a return link
+  opened in a browser would carry the code into the Desk); or, when native sign-in is off or P38
+  blocks the app, P38's blocked state (`urn:blocked:` redirect URIs, `skip_authorization` 0). We rely on Frappe
+  16.60.2's provider: `authorize` skips the consent page when `skip_authorization` is ticked;
+  `validate_redirect_uri` compares the exact URI; `validate_code` checks the verifier **only when a challenge was
+  saved** with the code (read at 2df0425, 1 December 2026: `frappe/oauth.py` saves a challenge only when one is
+  sent, accepts `plain`, and does not override oauthlib's `is_pkce_required`, so Frappe alone does not require
+  PKCE for a public client). **We enforce S256 ourselves:** `portal/mobile.py` `code_created`, an `after_insert`
+  hook on OAuth Authorization Code, refuses (and so rolls back) a code for any of our app clients (`mobile.clients()`,
+  which includes the native client) without a challenge or with a method other than S256; `validate_client_id` needs one
+  of the client's `allowed_roles` (Frappe adds "Desk User" when empty); `validate_bearer_token` checks expiry,
+  revocation and that the user is enabled. Lifetimes are not configurable: `get_oauth_server()` makes oauthlib's
+  `WebApplicationServer(validator)` without `token_expires_in`, so an access token lasts 3600 s, and a refresh
+  token lives until revoked (`validate_refresh_token` checks only its status). Our binding (FRAPPE-11) ends it
+  earlier, at the latest at the owner's maximum age (Native Sign-in Settings): a `before_request` hook on
+  `/api/method/frappe.integrations.oauth2.get_token` reads `grant_type` and `refresh_token` from
+  `frappe.form_dict`, and revokes an over-age pair by setting `OAuth Bearer Token.status` to Revoked (filtered by
+  `refresh_token`) before oauthlib runs.
+- **How:** `erpnext_drive_integrations/portal/native_app.py` (`ensure_client`, run by `portal/hooks.py`
+  `after_migrate` and by `operations/bootstrap.py`), `portal/mobile.py` (`clients`).
+- **Upgrade:** **re-check** the OAuth Client fields (`token_endpoint_auth_method` options, `skip_authorization`,
+  `redirect_uris`), the consent skip in `authorize`, PKCE in `validate_code` and `save_authorization_code` (if Frappe
+  starts requiring S256 itself, our hook stays as a second check), the `/app` to `/desk` redirect (if it stops
+  carrying the query, `/signed-in` still stays), and whether a token lifetime setting
+  appeared (then make the session length an admin setting). Loud if a field is renamed (the migrate fails);
+  **silent** if the consent page comes back or a lifetime changes: test a sign-in on the test site.
+- **Tests:** `tests/portal/test_native_app.py` (the values, the idempotent make, the return path outside `/app`),
+  `tests/portal/test_mobile.py` (S256 required: `plain` and no challenge refused); Frappe's provider itself only on
+  the test site: an authorize request for the native client without `code_challenge`, and one with `plain`, must
+  both fail.
+
+### FRAPPE-33 On-phone face attendance relies on Frappe's rate limiter, private files and Singles (P135)
+
+- **What:** (1) the face calls' hourly limits are admin settings: `rate_limit(limit=<callable>, ...)`, whose
+  callable limit Frappe reads at every call, wrapped so a `RateLimitExceededError` also carries our code
+  `limit_reached` (extends FRAPPE-30; `face_sync` is limited the same way). (2) The add-on files are answered with
+  `frappe.utils.response.send_private_file('face-addon/<name>')`, a werkzeug Response that Frappe's handler passes
+  through: nginx's X-Accel-Redirect (`/protected/`) when the proxy sends `X-Use-X-Accel-Redirect`, else werkzeug
+  streams the file with range requests. (3) Field Face Settings are read raw with `frappe.db.get_singles_dict(...,
+  cast=False)` so an empty field means "the default", and filled on migrate with `frappe.db.set_single_value`.
+  (4) Field Face Change is named `autoincrement`; the version is `MAX(name)`. Made against Frappe 16.60.2 on 30
+  November 2026.
+- **How:** our code only; nothing of Frappe's is patched.
+- **Files:** `erpnext_drive_integrations/custom_hr/face_settings.py`, `face_phone.py`, `api.py`, `face_api.py`.
+- **Upgrade:** **re-check** that `rate_limit` still accepts a callable `limit`, that a whitelisted method may answer
+  a Response, that `send_private_file` keeps its path rule (`<private_path>/<path>`) and its X-Accel header, and that
+  `get_singles_dict(cast=False)` still answers the stored text. **Loud** if a name moves (an import fails); **silent**
+  if a whitelisted Response is wrapped as JSON (the app would get a broken file: it checks the SHA-256, so it refuses
+  it). Test on the test site: the manifest and one file download with its checksum; the 121st sync within an hour
+  refused with `limit_reached`; after the migrate the settings screen shows the values in force.
+- **Tests:** `tests/test_custom_hr_face.py`, `tests/test_custom_hr_face_offline.py` (offline; Frappe's side only on the
+  test site).
+
+### FRAPPE-34 Server points for the phone app rely on Frappe's index hook, defaults and request headers (P158)
+
+- **What:** (1) Field Attendance Entry's controller defines `on_doctype_update`, which Frappe runs after it syncs the
+  DocType at migrate; it calls `frappe.db.add_index(doctype, fields, name)`, which makes an index only when that
+  name is missing. (2) The restore marker is a site default (`frappe.db.get_default` / `set_default`, key
+  `custom_hr_data_epoch`), raised with `bench execute`, which commits after the function. (3) The app's
+  `X-App-Version` is read with `frappe.get_request_header`, which answers the default outside a request. (4) The
+  site's time zone comes from `frappe.utils.get_system_timezone`. (5) Google's FCM (not an app we change): a data
+  message at `android.priority` `NORMAL` may wait while the phone sleeps, and Android lowers an app that sends
+  `HIGH` messages that show nothing; we send `remove` at `NORMAL` without a `collapse_key`. Made against Frappe
+  16.60.2 on 1 December 2026.
+- **How:** our code only; nothing of Frappe's is patched.
+- **Files:** `erpnext_drive_integrations/custom_hr/doctype/field_attendance_entry/field_attendance_entry.py`,
+  `custom_hr/handshake.py`, `custom_hr/request_log.py`, `custom_hr/service.py`, `mobile_push/rules.py`,
+  `tools/restore_test_data.py`.
+- **Upgrade:** **re-check** that `on_doctype_update` is still called at migrate and `add_index` still skips an
+  existing name, that `get_default` / `set_default` and `get_request_header` keep their names, and that
+  `get_system_timezone` still exists. **Loud** if a name moves (the call fails at bootstrap or migrate; the time
+  zone falls back to null); **silent** if `on_doctype_update` stops being called (no indexes: slower screens). Test on
+  the test site: after the migrate, the Field Attendance Entry table's index list (`SHOW INDEX`) names the three;
+  `bootstrap` answers `time_zone`, `server_now_utc` and `data_epoch`; a refresh raises `data_epoch`.
+- **Tests:** `tests/test_native_bootstrap.py`, `tests/test_request_ids.py`, `tests/test_mobile_push.py` (offline;
+  Frappe's and Google's side only on the test site).
+
+### FRAPPE-35 The app's approvals stand in front of Frappe's workflow action; nobody moves their own document's state; a person submits or cancels a document under a workflow through it (P118)
+
+- **What:** (1) The phone app decides other approvals (the business apps' documents under a workflow) through
+  `notifications.api.approval_decide`, which calls Frappe's own `frappe.model.workflow.apply_workflow(doc, action)`
+  after its own checks. It relies on `get_workflow_name` (the document type's active workflow), the cached Workflow
+  document (`workflow_state_field`, `states` with `doc_status` and `allow_edit`, `transitions` with `allowed`),
+  `get_transitions(doc)` (the actions the signed-in person may take, by role and condition), `apply_workflow` raising
+  `ValidationError` for a refused action and `TimestampMismatchError` when the document changed, the `Workflow`
+  comment it writes on each transition (its author is who acted), `frappe.get_doc(..., for_update=True)` locking the
+  row (under MariaDB 11.8's `innodb_snapshot_isolation` the database may refuse the wait: `QueryDeadlockError`, or
+  `QueryTimeoutError`, both answered `busy`), a `queue_in_background` type's submission or cancellation being queued,
+  `Document.has_permlevel_access_to`, `precision`, `meta.get_title_field`, and DocType `module` with Module Def
+  `app_name` (only `erpnext`, `hrms`, `india_compliance`, `india_payroll`, `payment_integration_utils` and
+  `razorpayx_integration` document types are decided here). (2) **Two custom fields on Workflow Transition**, made at
+  every migrate (`notifications/setup.py`): `sends_for_approval` ("Sends for approval") and `withdraws_request`
+  ("Withdraws the request"), both off by default. Only the migrate that first makes them ticks "Sends for approval"
+  on the transitions out of a Draft-like first state (status 0) allowed to that state's `allow_edit` role, into
+  another status-0 state that waits for another role's decision. A `validate` hook on Workflow refuses "Sends for
+  approval" except on a step out of the first state into a status-0 state that waits for another role's decision
+  (it has a way out, not itself marked, allowed to a different role), and "Withdraws the request" on a step into a status-1 state; a Property Setter turns
+  on `track_changes` for Workflow at every migrate. (3) **A `doc_events["*"]` guard** (`approvals.guard_own_approval`)
+  on `validate`, `before_submit`, `before_update_after_submit` and `before_cancel`, comparing with
+  `get_doc_before_save`: the people a document belongs to (who made it or an earlier amended version; the employee it
+  is for or pays) may move its workflow state only through a marked transition, into a cancelled state or back into
+  the first state, so Frappe's own Desk buttons, `bulk_workflow_approval` and a direct save of the state field (the
+  form, `frappe.client.set_value`, `PUT /api/resource`) follow the owner's rule; Frappe's own `validate_workflow` has
+  no such check, and the transition's "allow self approval" is overruled. A save that does not move the state is not
+  touched. (4) **The request's entry points** (`notifications/entry_points.py`): `override_whitelisted_methods` for
+  `frappe.client.insert`, `insert_many`, `save`, `submit`, `cancel`, `set_value`, `bulk_update`,
+  `frappe.desk.form.save.savedocs` and `cancel`, `frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs`,
+  `run_doc_method` (also as `runserverobj` and `frappe.handler.run_doc_method`, `allow_guest` as Frappe's own) and
+  `frappe.desk.form.linked_with.cancel_all_linked_docs` (with its root); each takes Frappe's own arguments, checks,
+  then calls Frappe's own function. `savedocs` uses Frappe's map (`Save` 0, `Submit` 1, `Update` 1, `Cancel` 2). An
+  `auth_hooks` entry, which Frappe runs in `validate_auth` after the token, API-key and cookie sign-in, reads
+  `frappe.request` for `/api/resource` and `/api/v1/resource` (the body through `frappe.api.v1.get_request_form_data`,
+  and `run_method`), `/api/v2/document` (the JSON body; `/method/submit` and `/method/cancel`; a name holding "/"),
+  `/api/v2/method/run_doc_method` (a fixed v2 route that no override reaches) and `/api/v2/mcp` (JSON-RPC
+  `tools/call` of `call_document_method`, `create_document`, `update_document`; their argument names `doctype`,
+  `name`, `method`, `data` are read as we expect them, to check against Frappe's MCP code). A caller who is not
+  signed in is answered `not_allowed`. The rule: on a document type with an active workflow, a submission
+  (0 to 1, also an insert with `docstatus` 1) is refused when the workflow has a submitted state, a cancellation
+  (1 to 2) only when it has a transition into a cancelled state (as Frappe's own `can_cancel_document`). Refused
+  with `not_through_workflow`, for everyone but the Administrator. (5) **The Bank Reconciliation Tool, other make-and-submit calls, and Data Import** (owner, 1 December 2026):
+  overrides (`entry_points.WRAPPED`) of ERPNext's `bank_reconciliation_tool.create_journal_entry_bts`,
+  `create_payment_entry_bts`, `create_internal_transfer`, `create_bulk_internal_transfer`,
+  `create_bank_entry_and_reconcile`, `create_bulk_bank_entry_and_reconcile`, `create_payment_entry_and_reconcile`,
+  `create_bulk_payment_entry_and_reconcile`, `payment_request.make_payment_request`,
+  `sales_order.make_raw_material_request`, `stock_entry_utils.make_stock_entry`,
+  `purchase_order.make_subcontracting_order`, `asset.transfer_asset`, `project_budgets.create_project_budget` and
+  `proforma_invoice.make_proforma_invoice` and `batch.split_batch` call ERPNext's own function through
+  `frappe.call` (so every argument Frappe would pass reaches it, `company_bank_account` included; positional
+  arguments, as `frappe.model.mapper.make_mapped_doc` and `map_docs` send them, are bound to ERPNext's parameter names
+  with `inspect.signature(...).bind_partial`), the bulk bank ones once per bank transaction, and keep ERPNext's own
+  HTTP methods (`@frappe.whitelist()` where ERPNext's is, so GET still works). `make_subcontracting_order` catches
+  every error around its own `submit()` and writes "Submit Action Failed" on the order, so for a gated Subcontracting
+  Order it is called with `submit` off and `save` on instead of being held. `split_batch` answers the new batch,
+  read from the held Repack entry's target row (`batch_no`, or its Serial and Batch Bundle's entry). Document
+  methods through `run_doc_method` that submit what they make (`SUBMIT_SWITCHES`: Production Plan
+  `make_material_request`, which reads `submit_material_request` from the document sent and keeps it after
+  `load_from_db`; Job Card `make_stock_entry_for_semi_fg_item(auto_submit)`) run with that switch off for a gated
+  Material Request or Stock Entry; a Production Plan called by name is sent whole (`as_dict`, with its `modified`, so
+  Frappe's `check_if_latest` still holds). On the routes that call Frappe's own document-method runners, which no
+  override reaches (and a body rewritten in an auth hook may not be what they read), these two methods are refused
+  (`not_through_workflow`, pointing to the Desk button) when the switch is on and the type they make is gated: v2's
+  fixed `/api/v2/method/run_doc_method` (`document.submit_material_request`, `kwargs.auto_submit`), v2's
+  `/api/v2/document/<doctype>/<name>/method/<method>` and v1's `/api/resource/<doctype>/<name>` with `run_method`
+  (`execute_doc_method` passes `frappe.form_dict` as the method's arguments; a Production Plan's switch is read as
+  stored), and the MCP tool `call_document_method` (`doctype`, `name`, `method`, `args`). A
+  `before_submit` hook (`entry_points.hold_submit`), during the call only, raises before anything of the submission
+  is written for the outermost document of a type with an active workflow and a submitted state; it relies on
+  `frappe.flags.currently_saving` (Frappe adds a document in `set_user_and_timestamp`, before `before_submit`, and
+  removes it after the save) to tell a nested submission (left alone) from the outermost one, and puts that list
+  back after the call. A document that would be inserted already submitted is refused. The answers keep each
+  caller's shape (the bank transaction; `{transaction, payment_entry|journal_entry}`; the document; its name) with
+  `waits_for_approval`, and `frappe.msgprint` shows a link to the draft (`get_link_to_form`). This relies on each
+  function inserting, then submitting, then matching, as in ERPNext 16.60.0 (`886ab6a`). A `validate` hook on Data
+  Import refuses `submit_after_import` for such a type, an override of
+  `frappe.core.doctype.data_import.data_import.form_start_import` checks again at start, and a `before_submit` hook
+  (`refuse_import_submit`) fails a row the importer would insert or save with `docstatus` 1 while
+  `frappe.flags.in_import` is set (not at a migrate). Cancel All without a list (`docs=None`, which Frappe hands to a
+  discovery job) is refused when the root or a document type linking to it (`get_linked_doctypes`) has a workflow with
+  a cancel step; so is a Cancel All past Frappe's listing cap, found by calling its own `keep_currently_linked` (it
+  raises `frappe.model.delete_doc.LinkedDocumentsOverflow`). v2's `run_doc_method` reads `document` (a document without a name, or not in the database, counts
+  as new). Not wrapped, after reading ERPNext 886ab6a and Frappe HR 1b2d7e0 (whitelisted functions that submit):
+  the POS calls (`pos_invoice.create_payment_request`, `update_payments`, `point_of_sale.create_opening_voucher`),
+  bank statement imports (`insert_transactions`, `create_bank_entries`), Unreconcile Payment, Transaction Deletion
+  Record, the stock reports' repost entries, the other document methods called through `run_doc_method` that
+  submit inside (Workstation `complete_job`, Leave Allocation `create_leave_adjustment`, Appraisal `add_feedback`), Frappe HR's loops (`mark_employee_attendance`,
+  `create_assignment_for_multiple_employees`), `create_interview_feedback` and `review_request`; see the work item. (6) At every migrate, Frappe HR's `HR Settings`
+  fields `prevent_self_leave_approval` and `prevent_self_expense_approval` are set to 1 (both exist in Frappe HR
+  16.60.0, checked on the test site on 1 December 2026), and a `validate` hook on HR Settings refuses unticking them
+  outside a migrate. Made against Frappe 16.60.2 and Frappe HR 16.60.0 on 1 December 2026. The Desk keeps Frappe's
+  own workflow buttons.
+- **How:** our code only; nothing of Frappe's is patched. Our overrides replace Frappe's whitelisted entry points:
+  if another installed app overrides the same method, the last app's override wins (Frappe takes the last hook).
+  The guard and the entry points are part of the notification service and are off when that feature is switched
+  off (`cloud_features`).
+- **Files:** `erpnext_drive_integrations/notifications/approvals.py`, `entry_points.py`, `api.py`, `rules.py`,
+  `events.py`, `hooks.py`, `setup.py`, `docs/sop/workflow-approvals.md`.
+- **Upgrade:** **re-check** that the workflow names above still exist with the same arguments; that
+  `get_transitions` still applies roles and conditions for the session user; that `apply_workflow` still writes its
+  `Workflow` comment; that the guard's four events still run for every save that changes the state field, with
+  `get_doc_before_save` answering there; **that each overridden method still has the arguments our wrapper passes**
+  (`insert(doc)`, `insert_many(docs)`, `save(doc)`, `submit(doc)`, `cancel(doctype, name)`,
+  `set_value(doctype, name, fieldname, value)`, `bulk_update(docs)`, `savedocs(doc, action)`,
+  `save.cancel(doctype, name, workflow_state_fieldname, workflow_state)`,
+  `submit_cancel_or_update_docs(doctype, docnames, action, data, task_id)`,
+  `run_doc_method(method, docs, dt, dn, arg, args)`, `cancel_all_linked_docs(docs, ignore_doctypes_on_cancel_all, root_doctype, root_name)`,
+  the wrapped calls' insert-submit-match order (their arguments pass through `frappe.call`), that
+  `frappe.flags.currently_saving` is still filled before `before_submit` and emptied after the save,
+  `form_start_import(data_import)`, Data Import's `submit_after_import` and its importer still running
+  `before_submit` for a row with `docstatus` 1, `get_linked_doctypes(doctype)`, v2 `run_doc_method(method,
+  document, kwargs)`, and whether a new whitelisted call makes and submits a document (then add it to `WRAPPED`)), that `auth_hooks` still run
+  after the token sign-in, that `get_request_form_data` keeps its name, that v2's fixed routes and the MCP tools keep
+  their names and arguments,
+  and whether a new whitelisted call or REST route can submit or cancel a document (then add it); that Workflow
+  Transition still has `allow_self_approval` (our fields are inserted after it) and Workflow Document State
+  `allow_edit`; and that the two HR Settings fields keep their names. **Loud** if a name or an argument moves (the
+  call fails with an error, so the Desk's Save or Submit breaks: test them first after an upgrade); **silent** if
+  the guard's events stop running for a path, a new entry point appears, or an HR Settings field is renamed.
+- **Test-site check:** a purchase order workflow with two levels of approvers, a Draft first step, a withdraw step and
+  a cancel step. Both approvers see it at their level; one decides; the other gets `decided` with who and when; a
+  changed document is refused with `changed`; the creator gets no actions and `own_document`, also with the Desk's
+  button and with `frappe.client.set_value` on the state field, but can send, withdraw, cancel and take it back to
+  Draft; the form's Submit and its Update on a draft, `frappe.client.submit`, a REST `POST` with `docstatus` 1 (v1 as
+  JSON and as a form, v2), a v2 `/method/submit` on a name holding "/", v2 `run_doc_method`, an MCP
+  `call_document_method` submit, cancel-all-linked from a workflow document, and a bulk submit of 20 are refused with
+  `not_through_workflow` before anything is queued; the same `POST` by an API-key Administrator passes; a Journal
+  Entry and a bulk internal transfer from the Bank Reconciliation Tool, under a workflow, are made as drafts and the
+  answer says they wait for approval, and once approved they can be matched; a Data Import with "Submit after
+  import" for a workflow type is refused on save and at start; a plain Cancel on a type whose workflow has no cancel
+  step works; a gain or loss Journal Entry made by a payment, and a Payroll Entry's submit and cancel (accrual entry,
+  slips), work as before; a single-step workflow that starts at Pending cannot be moved by its own person; saving a
+  workflow with "Sends for approval" on an approving step is refused and the change history lists every mark; a
+  repeat with the same request ID answers the first answer with `repeated`; after the first migrate, the log lists
+  the transitions ticked "Sends for approval" and HR Settings shows both "prevent self approval" boxes ticked, and
+  unticking one is refused.
+- **Tests:** `tests/test_app_approvals.py`, `tests/test_notification_service.py` (offline; Frappe's side only on the
+  test site).
+
+### FRAPPE-36 Verify, approve and pay only on the key phone; work tied to the day's check-in (P172, P173)
+
+- **What:** (1) **`doc_events["*"]`** (`custom_hr/presence_hooks.py`, loaded always): on `validate`,
+  `before_update_after_submit` and `before_cancel`, a workflow state moved by this save (compared with
+  `get_doc_before_save`; a new document made in a later state than the first counts too) is an approve unless a
+  transition between the two states is marked "Sends for approval" or "Withdraws the request" (FRAPPE-35's fields);
+  on `before_submit`, a Payment Entry, Payment Order, Payroll Entry, Salary Slip or a bank or cash Journal Entry is a
+  pay, any other document a submit. Relies on `frappe.model.workflow.get_workflow_name`, the cached Workflow, and on
+  `frappe.local.request` being unset in background jobs and the scheduler (checked where their request queued them).
+  (2) **`override_whitelisted_methods`** for `frappe.model.workflow.bulk_workflow_approval` (it queues 20 or more
+  documents for a job): checked, then Frappe's own is called with the same arguments. (3) **`doc_events`** on
+  `Submission Queue` (`before_insert`: Frappe's `queue_submission` for `queue_in_background` types), `Auto Repeat`
+  (`validate`: `submit_on_creation` of a payment type) and `Data Import` (`validate`, and P118's `data_import_start`).
+  (4) **An `auth_hooks` entry** after FRAPPE-11's: the device of the request comes from the native token binding
+  that FRAPPE-11 checked, or the cookie session's registry row; any other `Authorization` header is no device.
+  Ends sessions through `frappe.sessions.clear_sessions(user, force=True)` and the registry, and revokes OAuth Bearer
+  Tokens by `status`. (5) **Activity Log** rows (subject `apple-signin: <action>`, `content`, `reference_doctype`,
+  `reference_name`, `user`; its `operation` field is not used, being a Select of Login, Logout, Impersonate), read back
+  by a daily job; and a **Notification Log** to the person who acted (Frappe's bell; our push relay sends it to the
+  phone).
+  (6) P118's `entry_points` and, when that feature is off, stand-ins in `presence_hooks` check the routes that queue
+  work: bulk submit and update (a workflow state or an approval field set in bulk is a decision), `run_doc_method`,
+  `savedocs` (a `queue_in_background` submit), Data Import (update of a workflow type, submit after import); the
+  paying document methods (`PAY_METHODS`) through REST are checked in the `auth_hooks` entry. (7) **The payment
+  apps:** `override_whitelisted_methods` for `payment_integration_utils`'s `bulk_pay_and_submit` (it queues 20 or
+  more) and `razorpayx_integration`'s `make_payout_with_razorpayx` (a payout on a submitted Payment Entry, no
+  document hook): checked, then their own called with the same arguments. (8) Frappe HR's own approval fields
+  (Leave Application `status`, Expense Claim `approval_status`, Shift Request `status`) read as decisions.
+- **Made against:** Frappe v16 as in the test ERP image of `79f4f99` (read in the image: `bulk_workflow_approval`
+  queues at 20 documents, `before_request` runs before `validate_auth`, `queue_submission` inserts the queue row in the
+  request).
+- **Upgrade action:** **re-check**: `bulk_workflow_approval`'s signature and its queueing; the payment apps' paying
+  calls (their paths and arguments, and any new one); Frappe HR's approval fields; any new Frappe route that
+  submits, cancels or moves a workflow state in a background job from a request (it must be checked in that request);
+  Activity Log's fields.
+- **Test:** on the test site, from a QR laptop session: the Desk's workflow Approve button, bulk approval of 25
+  documents, a Payment Entry submit, `run_doc_method` `submit_salary_slips` and a REST v2 document method are each
+  refused `phone_only`; the same from the phone session works; a Data Import of Payment Entries is refused on the
+  laptop.
+- **Tests:** `tests/test_presence_gates.py`, `tests/test_presence_rules.py` (offline).
+
+### FRAPPE-37 Our own link page relies on Frappe passing a streamed answer through, guest calls and its mail (P182)
+
+- **What:** `file_links.public.download` (a whitelisted guest call) returns a werkzeug `Response` that streams a
+  temporary spool (`wrap_file`, `direct_passthrough`); Frappe's handler passes a `Response` returned by a
+  whitelisted method on as it is, and closing the answer closes (and deletes) the spool. The three open calls are
+  POST, so what they write (the download record, the count of wrong codes) is committed with the answer; they are
+  called without a cookie (`credentials: "omit"`), so Frappe's CSRF check does not apply. The visitor's address is
+  `frappe.local.request_ip`. The one-time code is sent with `frappe.sendmail(..., delayed=False)`; Frappe's mail
+  queue keeps the sent mail until its own clean-up. The page is a `www` file with a route rule and no base
+  template. Made against Frappe 16.60.2 on 5 December 2026; not yet tried on a running site.
+- **How:** our code only; nothing of Frappe's is patched.
+- **Files:** `erpnext_drive_integrations/file_links/public.py`, `service.py`, `www/file_link.*`.
+- **Upgrade:** **re-check** on the test site: a download of a file larger than 8 MB arrives whole and leaves no
+  temporary file behind; a wrong code is counted (the row is there after the refusal); the record shows the
+  visitor's real address, not the proxy's. **Loud** if `Response` or `wrap_file` move (the download fails).
+- **Tests:** `tests/test_file_links.py` (Frappe faked; the streamed answer itself is not exercised offline).
+- **Workaround to retire:** no.
+
+### FRAPPE-38 Our call stands in front of Frappe's upload call; a file row may point at a call (P20)
+
+- **What:** `override_whitelisted_methods` maps `upload_file` (and `frappe.handler.upload_file`) to
+  `file_links.erp_files.upload_file`. For an attachment of an existing record of a type on the admin's list
+  (`erp_record_types`, empty by default) it sets the upload form's `method` to `file_links.erp_files.attach` and
+  then calls Frappe's own `upload_file`, which still does everything (permission to write the record, pieces of a
+  large upload, the file types a person without Desk access may send) and hands the file to that method
+  (`frappe.local.uploaded_file`, `uploaded_filename`; the method is called without arguments and reads the record
+  from `frappe.form_dict`). In every other case the call is Frappe's, unchanged. `attach` writes the file to
+  Drive and inserts a File row whose `file_url` starts with `/api/method/` (Frappe's `URL_PREFIXES` counts that as
+  a remote file: nothing is written to the disk). We also listen to File `on_trash`. Why: files attached to ERP
+  records live in Drive (owner, 4 December 2026). Made against Frappe 16.60.2 (`2df0425`) on 5 December 2026;
+  not yet tried on a running site.
+- **How:** hooks only (`override_whitelisted_methods`, `doc_events`); nothing of Frappe's is patched.
+- **Files:** `erpnext_drive_integrations/file_links/erp_files.py`, `hooks.py`, `mail_rules.py` (`READ_URL`).
+- **Upgrade:** **re-check** on the test site: attach a file to a record of a listed type from the Desk (it is in
+  Drive, the sidebar shows it, it opens, nothing new under the site's `private/files`); attach one to a record of
+  another type (Frappe's own, on disk); a large file sent in pieces; delete the attachment (the pointer is marked
+  removed). **Loud** if `upload_file` stops taking `method` or stops setting `frappe.local.uploaded_file` (the
+  upload answers `file_needed`). **Silent** if `/api/method/` leaves `URL_PREFIXES` (the File row is refused:
+  "URL must start with http"): the test above catches it.
+- **Tests:** `tests/test_mail_erp_links.py` (Frappe's upload stood in for).
+- **Workaround to retire:** no.
+
+### FRAPPE-39 Our call stands in front of Frappe's call for a mail from the Desk (P17, P20)
+
+- **What:** `override_whitelisted_methods` maps `frappe.core.doctype.communication.email.make` to
+  `file_links.erp_mail.make`. While `cloud_features.file_links` and `cloud_features.erp_mail_links` are both true
+  and the mail is to be sent, it changes three of the call's arguments and then calls Frappe's own `make`:
+  `attachments` (a file row that points at a Drive-kept file is taken out), `content` (the links and their
+  validity lines are added under the text) and `print_format` / `print_html` (emptied when the document's PDF
+  goes as a link; the PDF is then made here with `frappe.attach_print` and kept in Drive). It makes Frappe's own
+  permission check (`email` on the record) first. Three arguments of ours ask for a full copy: `legal_copy`,
+  `legal_reason`, `legal_note`; then the Drive-kept files are passed on as `{fname, fcontent}`, which Frappe
+  attaches. Otherwise the call is Frappe's, unchanged. Why: mails the ERP sends carry links, not copies (owner,
+  4 December 2026). Only this call is covered: see the list of other ways a file can leave in the module README
+  and the guide. Made against Frappe 16.60.2 (`2df0425`) on 5 December 2026; not yet tried on a running site.
+- **How:** hooks only; nothing of Frappe's is patched.
+- **Files:** `erpnext_drive_integrations/file_links/erp_mail.py`, `mail_links.py`, `hooks.py`.
+- **Upgrade:** **re-check** on the test site: mail a record of a listed type with one Drive-kept attachment, one
+  file on disk and "attach document print" from the Desk's dialog; the received mail carries two links and the
+  disk file; a salary document asks for the code. Compare the signature of Frappe's `make` and of
+  `frappe.attach_print` with the arguments we read (`doctype`, `name`, `content`, `recipients`, `cc`, `bcc`,
+  `attachments`, `send_email`, `print_format`, `print_html`, `print_language`, `print_letterhead`, `letterhead`,
+  `print_style`). **Silent** if the Desk starts sending mail through another call: files then leave attached.
+- **Tests:** `tests/test_mail_erp_links.py` (Frappe's `make` and `attach_print` stood in for).
+- **Workaround to retire:** no.
 
 ## ERPNext
 
@@ -730,6 +1141,101 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
 - **How:** `custom_hr/web.py`, `public/custom_hr/launcher.js`.
 - **Upgrade:** none; a candidate for removal.
 
+### HRMS-6 Pay records only for the person, the HR Head and the admin (decisions 13 and 26)
+
+- **What:** Frappe HR gives the Employee role read (and on several, write, create, submit or delete) on its pay
+  records, filtered by User Permissions. ERPNext's Employee is a tree on `reports_to`, and a User Permission on one's
+  own Employee also allows every record below it unless "hide descendants" is ticked (Frappe 16.60.2
+  `permissions.has_user_permission` / `get_allowed_docs_for_doctype`). So a manager read the payslips of everyone
+  reporting to them (found on the test site, 1 December 2026), and Frappe HR gives HR User every pay record. The owner
+  decided (1 December 2026, decisions 13 and 26): pay records are seen only by the person, the HR Head (HR Manager) and
+  the admin (System Manager); nobody shares or assigns them to anyone else; a person still sees their own salary
+  package and bank details.
+- **How:** our hooks and settings; nothing of Frappe HR is patched. All in `custom_hr/pay_privacy.py`, registered by
+  `custom_hr/pay_hooks.py`, which the root `hooks.py` loads whatever `cloud_features` says:
+  - `permission_query_conditions` and `has_permission` for the pay records of Frappe HR v16.60.0 (doctype JSONs read
+    at commit 1b2d7e0, 1 December 2026): Salary Slip, Salary Structure Assignment, Additional Salary, Employee Tax
+    Exemption Declaration and Proof Submission, Employee Benefit Application, Claim and Ledger, Salary Withholding,
+    Employee Incentive, Retention Bonus, Leave Encashment, Employee Promotion, Employee Other Income, Payroll
+    Correction and Bank Details Change Request. For anyone but HR Manager, System Manager and Administrator, only
+    records of their own Employee (`user_id`), for every kind of access. The hook answers True where it allows,
+    because Frappe 16's `has_controller_permissions` treats any falsy answer as a refusal. Left out: Employee Advance
+    and Overtime Slip (their Expense or Leave Approver, often the manager, must read them), Gratuity, Full and Final
+    Statement and Arrear (HR roles only), Payroll Entry (no `employee` link).
+  - DocShare and ToDo `validate`: a pay record is shared or assigned only to its person, the HR Head or the admin,
+    never to everyone (Assign To and Assignment Rules make ToDos and share the record).
+  - `override_whitelisted_methods`, each running the pay rule first and then the original function:
+    - `hrms.payroll.doctype.salary_slip.salary_slip.make_salary_slip_from_timesheet` (it checks only read on the
+      Timesheet);
+    - Frappe HR's Employee Profile page (`hrms.hr.page.employee_profile.employee_profile`): `get_profile` and the six
+      calls that answer its private part (`save_details`, `upload_document`, `review_document`, `request_document`,
+      `remove_document`, `review_request`) drop the bank account and the bank change requests for anyone but the
+      person, the HR Head and the admin; `get_bank_number` is refused for them. The page reads the bank fields with
+      `frappe.db.get_value`, which no permission level stops;
+    - `frappe.desk.notifications.get_open_count` for Employee: someone else's Employee record counts no pay records.
+      The Employee dashboard itself is cached for everyone, so it is not changed.
+  - DocShare, ToDo and Assignment Rule `validate`: no share or open assignment of a pay record to anyone but its
+    person, the HR Head or the admin, never to everyone; an assignment rule over a pay doctype assigns only to the HR
+    Head or the admin.
+  - `after_migrate` (`pay_privacy.setup`, safe to run again):
+    - Property Setters move the Employee fields `ctc`, `salary_mode`, `bank_name`, `bank_ac_no`, `iban` and
+      `ifsc_code` to permlevel 1, and Custom DocPerm rows give HR Manager and System Manager read and write at level 1;
+    - System Manager gets read on Employee and on every pay doctype, so "the admin" of decision 26 sees them;
+    - shares of pay records made before the rule, to anyone it refuses, are deleted; open assignments to them are
+      cancelled through Frappe's own assignment removal (so the record's list of assignees follows); assignment
+      rules over pay doctypes that name them are disabled (counts logged, never names).
+    The first custom rule on a doctype makes Frappe copy its standard permissions into Custom DocPerm, which from
+    then on decides that doctype's permissions. Permission levels follow roles, not records, so a person reads their
+    own values through `pay_privacy.my_pay_details`.
+  - **What this changes for people** (owner, decision 26): HR User (the HR Exec) can neither set nor see the salary
+    package, salary mode or bank fields of new or existing employees; cannot review Bank Details Change Requests or
+    make Employee Promotions, Payroll Corrections or Additional Salaries (an advance's return included); the HR Head
+    does. Frappe HR's own phone pages no longer show a person their own salary package or bank (our app's My HR
+    does). An HR User's saved report views with pay columns stop working.
+  - **Insights:** Insights shows the ERP's own tables to each reader with that reader's permissions, so these rules
+    apply there too. But a chart or dashboard shared with "Everyone", and an alert, run with the permissions of the
+    person who made them. So never share a chart, dashboard or alert built on pay records with "Everyone", or with a
+    role other than the HR Head and the admin. Never connect Insights to the ERP database through a separate database
+    connection: that connection applies none of these rules. (SOP field-roles.)
+  - "Hide descendants" was not used: it would also hide the team's Employee records, leave and attendance.
+- **Files:** `erpnext_drive_integrations/custom_hr/pay_privacy.py`, `custom_hr/pay_hooks.py`,
+  `erpnext_drive_integrations/hooks.py`.
+- **Upgrade:** **re-check**:
+  - that Frappe still calls `permission_query_conditions` hooks with the user and the doctype and ANDs them with the
+    user permissions (`model/db_query.get_permission_query_conditions`), and that a falsy `has_permission` refuses;
+  - that DocShare, ToDo and Assignment Rule still run `validate`, and that the four wrapped calls keep their paths
+    and signatures (and that Frappe HR's profile page still has the `private` part's `bank`, `bank_request` and
+    `bank_decided`);
+  - whether Frappe HR added pay doctypes the Employee role can read (compare its doctype permissions with
+    PAY_DOCTYPES), or Employee pay fields (compare with EMPLOYEE_PAY_FIELDS);
+  - that ERPNext's and Frappe HR's new Employee permissions reach the Custom DocPerm rows (a custom set no longer
+    follows the standard one by itself).
+  **Silent** if a hook stops being called: managers or HR User see pay again. Test on the test site with two made-up
+  people, their manager, an HR User and the HR Head: each person lists and opens only their own slip and sees their
+  own pay details; the manager and the HR User list only their own and are refused the others' (403), also through a
+  share or an assignment; the HR Head and the admin list all; the Employee form hides the pay fields from everyone but
+  the HR Head and the admin.
+- **Tests:** `tests/test_custom_hr_load_and_payslips.py` (offline; Frappe's side only on the test site).
+### HRMS-7 Work from home on the Leave Application (P174)
+
+- **What and why:** work from home is asked and decided with the leave application (P174, part of P172; owner,
+  2 December 2026). Custom fields on Leave Application after `description` (`custom_wfh_section`,
+  `custom_work_from_home`, `custom_wfh_from_date`, `custom_wfh_to_date`, `custom_wfh_column`,
+  `custom_wfh_leave_only`, `custom_wfh_status`, `custom_wfh_decided_by`, `custom_wfh_decided_at`); document events on
+  Leave Application (`validate`, `before_submit`, `on_submit`: a supervisor's entries on the leave's days flagged,
+  `on_cancel`: those flags taken back) and on Attendance Request (`validate`: "Work From Home" refused for
+  supervisors).
+- **Relies on:** HRMS's approval being the submit with `status` Approved or Rejected (`on_submit` refuses Open and
+  Cancelled); `leave_approver` on the application; the Employee's `leave_approver` and the Department's
+  `leave_approvers` (Department Approver rows, `parentfield` `leave_approvers`) as the approvers on record; that
+  `validate` runs before `before_submit` at a submit, also through a workflow; Attendance Request's `reason` value
+  "Work From Home"; the Leave Application fields `half_day` and `half_day_date`.
+- **How:** `custom_hr/work_from_home.py` (fields made by `custom_hr/setup.py` on every migrate), `custom_hr/hooks.py`.
+- **Upgrade:** **re-check** on test: the anchor `description`, a leave application with work from home approved by the
+  leave approver and refused for HR, an Attendance Request "Work From Home" for a supervisor. **Loud** if HRMS adds a
+  way to approve a leave without a submit, or renames the approver fields.
+- **Tests:** `tests/test_work_from_home.py`.
+
 ## India Compliance
 
 Made against: v16.11.1 (`6898239`).
@@ -789,7 +1295,7 @@ configuration we write (`integrations/chat/configure.py`).
 ### CHAT-4 The business system's bot; invitations accepted automatically
 
 - **What and why:** an application service registration (`bridge.yaml`) for one user, `@erp`, with the aliases
-  `#site-…`, `#team-…` and `#notices-…`, and no call-back address; `auto_accept_invites` for invitations from this server. The
+  `#site-…`, `#team-…`, `#notices-…`, `#space-…`, `#room-…` and (P178) `#outside-…`, and no call-back address; `auto_accept_invites` for invitations from this server. The
   bot puts people into rooms by inviting them, so nothing holds an admin token. (A client of the authentication
   service cannot get Synapse's admin scope; tried on the test site, 27 November 2026.)
 - **How:** `integrations/chat/configure.py` (`bridge`, `homeserver`).
@@ -809,7 +1315,6 @@ configuration we write (`integrations/chat/configure.py`).
 - **Upgrade:** **re-check:** **silent** if Sygnal renames a configuration key (alerts stop; its log says so) or if
   Synapse changes what the whitelist covers.
 - **Tests:** `tests/test_chat_stack.py`; live: the gateway asks Google about a made-up phone address.
-
 ### CHAT-6 Our own health check for the alert gateway (workaround)
 
 - **What and why:** the Sygnal image (v0.17.0) declares a health check that calls `curl`, but the image does not
@@ -877,6 +1382,16 @@ configuration we write (`integrations/chat/configure.py`).
   drop-downs, unread counts, a message and a thread, no search box, no settings, light and dark, the Desk's search,
   and the sign-in and sign-out page plain in light and dark.
 - **Tests:** `tests/test_chat_web_module.py`, `tests/test_chat_stack.py`; live: the check above.
+
+- **Phone width (P153, owner, 1 December 2026; made against the Element Web we pin):** under 768 px our module
+  hides Element's left panel (`#left-panel` in its resizable panel group) and the strip between the panels
+  (`.mx_Separator`, "Click or drag to expand"), so a room keeps the whole width; a menu button of ours
+  (`.uf-chat-menu`) starts `.mx_RoomHeader` and opens the room list as a panel under that header, only as big as the
+  list (owner, 2 December 2026; `#left-panel` fixed, `width:max-content`, `height:auto`, its inner wrappers' heights
+  freed), with a backdrop of ours; picking a room (a new `#/room/` address), the backdrop or Escape closes it; on the
+  home page the list fills the screen. The
+  member pictures in the room header (`.mx_FacePile`) are hidden there so the room's name fits. **Upgrade: re-check**
+  at phone width; **silent** if Element renames `#left-panel`, `.mx_Separator` or `.mx_RoomHeader`.
 
 ### CHAT-9 Only our two clients may sign people in to chat
 
@@ -963,6 +1478,64 @@ configuration we write (`integrations/chat/configure.py`).
   already exists (it checks their own server's OpenID answer); only our people can start one. Our server talks to
   no other server, and call rooms have names nobody outside sees. The application-service mode above closes it.
 
+### CHAT-12 The outside rooms: threads, and reading what members wrote, edited and removed (P178)
+
+- **What and why:** the business system's bot (CHAT-4) also keeps one room per department for communication with
+  outsiders and a front desk room. It posts an outsider's messages as a thread, and every minute reads what
+  members wrote since its last run, to send a member's reply to the outsider. The chat server never calls the
+  business system. The bot's registration reserves the addresses `#outside-…` for it. Second part (5 December
+  2026): the same reading also takes a member's edit and removal of their own message (changed or removed for the
+  outsider inside a window) and the line `!move <department>` typed in a thread; and the bot posts notes in the
+  thread about what the business system sent by itself.
+- **How:** `erpnext_drive_integrations/outside_chat/rooms.py`; `erpnext_drive_integrations/chat_rooms/matrix.py`
+  (`send`, `messages` with the kinds of entry asked for, `position`, `creator`); `integrations/chat/configure.py`
+  (`bridge`: the alias pattern).
+- **Relies on (Synapse's client interface):** `GET /rooms/{room}/messages` with `dir=b&limit=1` answering a
+  `start` mark for "now", and with `dir=f&from=<mark>` and a filter of types answering the messages after it and
+  an `end` mark; a thread being a message with `m.relates_to` of `rel_type` `m.thread`; an edit carrying
+  `m.new_content`; the room's first state entry (`m.room.create`) naming who made it as its `sender`; a repeated
+  `PUT …/send/…/{key}` with the same key answering the same message; room rules with `invite`, `kick` and
+  `state_default` at 100 keeping members from inviting.
+- **Relies on, second part:** the same `/messages` call with a filter of two types, `m.room.message` and
+  `m.room.redaction`; an edit being an `m.room.message` whose `m.relates_to` has `rel_type` `m.replace` and the
+  **first** message's ID (also for a second edit), with the new text in `m.new_content`; a removal being an
+  `m.room.redaction` that names the removed message in `redacts` (beside the content in older room versions,
+  inside it from room version 11; both are read); a member being able to remove only their own message (the
+  default `redact` level of 50, members at 0), though a removal by anyone but the writer is refused by us in any
+  case; a message whose text starts with `!` arriving as an ordinary text message in the thread; a notice
+  (`m.notice`) posted with `m.relates_to` of a thread showing in that thread.
+- **Made against:** Synapse 1.166.0. **Not tried on a server yet** (offline tests only, 5 December 2026).
+- **Upgrade:** **re-check:** **silent** if the marks or the filter change (members' replies would stop reaching
+  outsiders, or be read twice: the log's chat-server ID stops a second sending); **silent** if a client stops
+  sending replies as threads (the bot would answer "write inside a thread"); **loud** if the registration format
+  changes; **silent** if removals stop being given with a type filter or change their shape (a member's deletion
+  would no longer remove the message for the outsider, and nobody would be told); **silent** if an edit stops
+  naming the first message (the bot would answer "that message was not sent to an outsider").
+- **Tests:** `tests/test_outside_chat.py`, `tests/test_outside_chat_second.py`, `tests/test_chat_rooms.py` (the
+  reserved address); live: a member's reply in a thread reaches a test recipient; a person added by hand is
+  removed at the next run; a member's edit and removal inside the window change the test recipient's chat, and
+  after it the bot answers in the thread; `!move` moves a thread and is not sent to the recipient.
+### CHAT-13 The bot is asked who is in a room, and for the room's fixed address (P181, P73)
+
+- **What and why:** a file sent in chat is kept in Drive and opened only by the people in its room. The business
+  system therefore asks the chat server, through its bot `@erp` (CHAT-4) and the ordinary client interface, two
+  things about a room the bot is in: one person's member entry (`GET /_matrix/client/v3/rooms/<room>/state/
+  m.room.member/<user>`; only `join` counts) and the room's fixed address (`.../state/m.room.canonical_alias`), from
+  which the room's folder in Drive is chosen. We rely on: a room made with `room_alias_name` gets that address as
+  its canonical alias (Matrix specification, `createRoom`); only the bot can change that entry in a room it made
+  (our room rules, `state_default` 100); a room the bot is not in is answered 403. No admin right, no change to
+  Synapse. Made against Synapse as pinned on 5 December 2026, from the Matrix specification; not yet tried against
+  a running chat server.
+- **Files:** `erpnext_drive_integrations/chat_rooms/matrix.py` (`membership`, `alias`),
+  `erpnext_drive_integrations/file_links/inside.py` (`member_of`).
+- **Upgrade:** **re-check** on the test site: a member of a site room sends a file and another member opens it; a
+  person who is not in the room is refused (`not_a_member`); a room the bot is not in is refused (`room_unknown`).
+  **Silent** if a member entry's `membership` values change meaning (people would be refused, never let in: only
+  `join` passes). A room without a fixed address keeps its files under `Other rooms`.
+- **Tests:** `tests/test_chat_files.py` (the chat server stood in for at the bot's `send`).
+- **Workaround to retire:** no. Not built here: the chat server refusing a direct upload from another client
+  (P181); that is a change to Synapse's settings and gets its own entry.
+
 ### CHAT-3 Proxy paths that name Matrix endpoints
 
 - **What:** `/_matrix`, `/_synapse/client` and `/_synapse/mas` go to Synapse; `/_matrix/client/*/login`, `logout`
@@ -1044,6 +1617,55 @@ configuration we write (`integrations/chat/configure.py`).
   were tried with `encodeQuerySemicolons` off (forwarded with `&`, so MAS sees S256; passed) and on, as the test
   proxy runs on both entry points (not split by either side; refused).
 
+## Telegram Bot API (outside communication)
+
+A service we call, not software we run or change. Nothing of Telegram's is installed. Listed because the bot
+relies on behaviour only Telegram controls.
+
+### TELEGRAM-1 What the company bot relies on (P178)
+
+- **What and why:** the company's bot for short communication with outsiders
+  (`erpnext_drive_integrations/outside_chat/`). Telegram delivers the bot's updates to the business system and the
+  bot answers with `sendMessage`. Second part (5 December 2026): consent by inline buttons, a member's edit and
+  deletion passed on with `editMessageText` and `deleteMessage`, and a link to the bot in fallback mails.
+- **Relies on (Bot API, as documented on 5 December 2026):**
+  - `setWebhook` with `secret_token`: Telegram then sends that value in the header
+    `X-Telegram-Bot-Api-Secret-Token` with every call. This is the only proof that a call comes from Telegram.
+  - a contact shared with a `request_contact` button carries `contact.user_id` equal to the sender's `from.id`;
+    this is the only proof that a number is the sender's own.
+  - in a private chat `chat.id` equals the user's id; a bot cannot write to someone who has not started it
+    (answered 403).
+  - `edited_message` for an outsider's edit, with the same `message_id`; `callback_query` for a menu button;
+    `allowed_updates` limiting what is delivered; an update is delivered again until it is answered 200.
+  - the bot's token is part of the address of every call (`/bot<token>/<method>`), so the module never puts an
+    address or a library's error text into a log.
+- **Relies on, second part** (written from what the Bot API documentation is known to say; it was not read
+  again on 5 December 2026 and nothing was tried against Telegram, so each point is to confirm on the test site):
+  - an inline button's `callback_data` (at most 64 bytes; ours is `consent:<record name>:<place>`) coming back
+    unchanged in `callback_query.data`, with `callback_query.from` (the account that pressed) and
+    `callback_query.message.message_id` (the message the button is on). A press counts only when that account is
+    the one the question was sent to and that message is the one it was sent in. `answerCallbackQuery` stops the
+    button's wait mark.
+  - `editMessageText` changing a message the bot sent in a private chat, at any age, with Telegram showing it as
+    edited; with `reply_markup` `{"inline_keyboard": []}` the buttons are removed. An edit that changes nothing is
+    answered 400 "message is not modified": we count that as done (the same edit sent again after a lost answer).
+  - `deleteMessage` removing a message the bot sent in a private chat for the outsider, for 48 hours after it was
+    sent (our window is at most 120 minutes). A message already gone is answered 400 "message to delete not
+    found": counted as done. These two descriptions are compared and never kept.
+  - `https://t.me/<bot's public name>` opening the bot (the link in a fallback mail; the name is in the site
+    config, `bot_username`).
+- **Not tried against Telegram yet** (offline tests only). To prove on the test site: the header and the contact
+  share on a real phone; what the bot is told when an outsider deletes a message (as far as known: nothing); a
+  press on a button and the message losing its buttons; an edit and a deletion as the outsider sees them; the two
+  descriptions above as Telegram words them today.
+- **Upgrade:** **re-check** when Telegram announces a Bot API change (there is no version we pin): **silent** if
+  the contact share stops carrying the user id (every share would be refused: nobody could verify); **loud** if
+  the header changes (every call refused, and the admin alerted about wrong secrets); **silent** if the wording
+  of "message is not modified" or "message to delete not found" changes (a repeated edit or deletion would be
+  shown to the room as failed although it was done); **loud** if a press stops carrying the message it was on
+  (every press refused as "not available").
+- **Tests:** `tests/test_outside_chat.py`, `tests/test_outside_chat_second.py`.
+
 ## Insights
 
 Made against: v3.50.3 (`d733108`).
@@ -1076,6 +1698,17 @@ Made against: v3.50.3 (`d733108`).
 
 - **What:** `sqlglot==30.22.0` for Insights 3.50.3 (BUILD-3).
 - **Upgrade:** **re-check** on every Insights upgrade.
+
+### INSIGHTS-4 The upgrade tour does not open by itself
+
+- **What and why:** Insights 3.50 opens its upgrade tour over the screen on every visit until Finish or Skip; on
+  phones it covers the page (owner, 4 December 2026).
+- **How:** `integrations/insights/patch_session.py` (`patch_upgrade_tour`) makes `opensByItself()` in
+  `frontend/src2/upgrade/upgrade.ts` answer no. The sidebar card still opens the tour while items are left.
+- **Upgrade:** **re-check, enforced:** the build stops if the function changed. Retire it if upstream stops opening
+  the tour by itself.
+- **Tests:** `tests/test_insights_patch.py`.
+- **Upstream:** not reported.
 
 ## Payment apps and India Payroll
 
@@ -1271,6 +1904,69 @@ every authentik upgrade.**
 - Production logs `property_mapping_exception` once or twice a day; not investigated.
 - **Upgrade:** **re-check.**
 
+### AUTHENTIK-15 Sign-in clients: authorization code only; one mail client for the webmail and the phone app (P148)
+
+- **What:** in `integrations/authentik/configuration.json` no OAuth client offers the `password` grant and nothing
+  is listed twice. `office-mail` serves both the webmail and the phone app: it keeps `issuer_mode: per_provider`
+  (one issuer, because Stalwart has `lenientIssuerMatch: False`) and gains the app's return link
+  `https://<ERP host>/mail-signed-in` (strict), the App Link on the ERP's host where `assetlinks.json` is
+  served (P134). The test site's copy gets the same path from `app_return_host` in `configure_test_clients.py`'s
+  private profile. The gateways (proxy providers) keep authentik's own grant set: authentik resets it on every start
+  (`ProxyProvider.set_oauth_defaults`).
+- **How:** the fresh-install graph above; on the live production instance the provider is changed by hand in the
+  admin with the release batch (promotion plan of #226).
+- **PKCE, closed at the proxy:** authentik 2026.8.7 has no setting that requires PKCE for a public client, and on
+  the test sign-in service (read-only, 1 December 2026) it accepted a mail sign-in request with no PKCE, with
+  `plain`, with a challenge but no method (it then means `plain`), with S256 but no challenge, as a form POST, and
+  with two copies of the method (it keeps the last). The proxy refuses all of these: router `authentik-mail-pkce`
+  in `deployment/config/proxy/authentik.yaml` and `signin-mail-pkce` in the test ingress, both from
+  `tools/signin_pkce.py`. For the mail client it requires every `code_challenge_method` to be exactly `S256` and
+  every `code_challenge` to be 43 to 128 PKCE characters; it refuses every authorize request that is not GET or
+  HEAD, for every client (the test log had 356 GETs and nothing else in a week). Our webmail sends S256
+  (`login/page.tsx`). The return page `/mail-signed-in` on the ERP (outside `/app`, which Frappe redirects with the
+  query) needs no sign-in, removes the answer from the address bar, and is not written to the ERP's nginx log.
+- **Proved through Traefik 3.8.0** (2 December 2026; the test proxy's image,
+  `traefik@sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17`, run as a throwaway container
+  with the rule generated by `tools/signin_pkce.py`; the running proxy was not touched). Only the good S256 GET
+  passed. Refused (403): no PKCE, `plain`, lower-case `s256`, S256 without a challenge, a challenge without a
+  method, a short challenge, a challenge with a character outside the PKCE alphabet, two methods in either order,
+  two challenges in either order, an encoded parameter name, a POST with `plain` in the body, HEAD, `%61uthorize`,
+  and a doubled slash. An upper-case `/application/o/Authorize/` passes the proxy, but authentik answers it as an
+  unknown application (a redirect to that name's discovery address, exactly as for `/application/o/nothing-here/`),
+  never as the sign-in, so it is harmless; without the trailing slash, and with other parts in upper case, authentik
+  answers 404 (read-only on the test sign-in service, 2 December 2026). A `;` in the query: the test proxy
+  runs with `encodequerysemicolons=true` on both entry points; tried with the option off and on, Traefik 3.8.0
+  matches what it forwards (off: `;` becomes `&` in both; on: neither splits, and the two cases with `;` are
+  refused), so the rule holds either way.
+- **Upgrade:** **re-check** that authentik still stores grant types as set and still checks return links strictly;
+  look for a setting that requires PKCE and switch it on when one appears. On every Traefik upgrade, repeat the
+  proof above with the new image (cases in the record of 2 December).
+- **Tests:** `tests/test_signin_clients.py`, `tests/test_mail_alerts.py` (the return page and its route).
+
+### AUTHENTIK-16 The business system makes phone sign-up invitations and reads passkeys through the API (P82)
+
+- **What and why:** after a phone sign-up is approved, the business system makes a single-use, expiring invitation
+  for the flow `erp-mobile-enrollment` with the fixed data `{username, email, erp_signup_request}` when the app asks
+  for it (keeping only its name), removes it by name when the request is refused or expires, and finds the enrolment by listing the person's passkeys; for a replacement
+  phone it removes the old ERP Mobile keys the enrolment flow left (`erpnext_drive_integrations/phone_app/`).
+- **How:** authentik's REST API with an API token of a service account (site config `cloud_signup_authentik`):
+  `GET flows/instances/?slug=`, `POST`, `GET ?name=` and `DELETE stages/invitation/invitations/`,
+  `GET core/users/?username=`, and the app runs the flow through the flow API with the token the ERP's App Link
+  carries (`/erp-mobile-invite#itoken=<pk>&flow=<slug>`),
+  `GET authenticators/admin/all/?user=`, `GET authenticators/admin/webauthn/<pk>/` (the AAGUID), `GET
+  core/users/<pk>/` (`attributes.app_keys`, the sign-in service's record of accepted keys), and `DELETE` of an
+  invitation or a webauthn key only where the account may (the issuing account of CONTRACT.md 5.5 may not; the admin
+  is alerted). Relies on: an
+  invitation's `pk` being the link token (`/if/flow/<slug>/?itoken=<pk>`); `single_use` and `expires` being honoured;
+  each webauthn key record carrying its AAGUID (`aaguid`, or `device_type.aaguid`). A passkey
+  listed without an AAGUID stops the approval (`signin_service_error`) instead of guessing which key is old. Made
+  against 2026.8.7, from the API the invitation companion already uses (`test_native.py`).
+- **Upgrade:** **re-check** on the test site: approve a test person's sign-up, see the invitation in the admin
+  screens with its fixed data and expiry, open the link, enrol, and see the request turn Enrolled; refuse another and
+  see its invitation gone. A renamed field fails closed (no invitation, or no enrolment found; the person cannot
+  finish), never open.
+- **Tests:** `tests/test_phone_signup.py` (the API faked).
+
 ## ownCloud oCIS and ownCloud Web (Drive)
 
 Made against: oCIS 8.2.3, ownCloud Web 12.5.0. Being moved to 9.0 (P126): checked from the source of
@@ -1316,7 +2012,7 @@ re-checked on the test site from main before that release, and again for the fin
   Drive's router (vue-router 4) keeps for each page (`back`, `current`, `forward`, `position`; an empty record made
   the router's next change go to `<Drive>undefined`, P138). The Desk opens
   Drive at `/files/spaces/projects`. The script's file name carries a date
-  (`workspace-20261201-desk9.js` in `web-with-picker.json`); change it whenever the script changes, or
+  (`workspace-20261205-desk11.js` in `web-with-picker.json`); change it whenever the script changes, or
   browsers keep the old one. **Upgrade: re-check** each of the five points on a space's top level, a
   folder and the account page, and a search from the Desk. **Silent** if an ID or class above changes
   (the band would show again, a button would be missing). Test: `tests/test_desk_top_bar.py` (static).
@@ -1330,6 +2026,18 @@ re-checked on the test site from main before that release, and again for the fin
   **Upgrade: re-check** a search from the pane and Preferences with every other entry open; **silent** if the
   element's ID or those classes change (the search would stay in the hidden header, Preferences could hide again).
 
+- **Phone width (P153, owner, 1 December 2026; checked on oCIS 9.0.0-rc.3):** under oCIS's phone breakpoint the
+  left pane (`#web-nav-sidebar`) is not drawn, only the drop-down `#mobile-nav-button` / `#mobile-nav-drop`
+  (Personal, Shares, Spaces, Deleted files), so the search of the pane was nowhere. A last block of `workspace.js`
+  puts a menu icon in `#mobile-nav-button`, whose own label and arrow ("Personal ▾") are hidden (owner, 2 December
+  2026: they repeated the same menu; the button's `font-size:0` and its `.oc-icon`), and a Search entry first in
+  `#mobile-nav-drop` (a copy of an `li` that is not the current place, so it is drawn like the entries under it);
+  Search shows `#files-global-search` fixed along the top, its children made visible (oCIS hides them at that
+  width), and closes on Escape, when focus leaves it or on navigation. The details pane (`#app-sidebar`, full width
+  at that size) becomes a panel from the right under the bar it is opened from, as tall as the panel shown in it
+  (measured), with the files still beside it; a tap outside presses its own close button. **Upgrade: re-check** at
+  phone width: the icon, the entry, a search, the details panel; **silent** if oCIS renames the ids, `.sidebar-panel`
+  or stops hiding by `visibility`.
 - **Left pane, Preferences, mode (owner, 28 November 2026):** the same block hides the pane's fold button
   (`#web-nav-sidebar>button:first-child`) and opens a pane folded earlier (`oc-app-navigation-collapsed`); on
   `/account` it shows a copy of the pane (`#uf-account-nav`, kept in `sessionStorage`); the space's menu is
@@ -1417,6 +2125,58 @@ re-checked on the test site from main before that release, and again for the fin
 - **Upgrade:** **re-check.** Loud (errors in worker logs).
 - **Tests:** `tests/test_drive_store.py`, `tests/test_retarget_worker.py` (mocked).
 
+### DRIVE-7a Downloads from a thin client saved into the person's Personal space (P190)
+
+- **What and why:** a thin client has no disk, so a download would be lost at the next start. Our Drive page script
+  (`integrations/drive/workspace.js`, `saveDownload`) accepts a file from the Desk and saves it in the person's own
+  Personal space, folder `Downloads`, with the person's own sign-in token (never overwriting: a taken name gets
+  " (2)", " (3)"). It uses Graph `/graph/v1.0/me/drive` for the space id and WebDAV `MKCOL`, `HEAD` and `PUT` under
+  `/dav/spaces/<id>/Downloads/`. oCIS ignores `If-None-Match: *` (tried on the test site: the second file with the same
+  name overwrote the first), so the name is looked for with `HEAD` first.
+- **Upgrade:** **re-check** on the test site with a made-up person: a file handed over appears in Personal, Downloads;
+  a second file of the same name becomes "name (2)"; the page's own token location (`oc_oAuth.user:`) is unchanged.
+- **Tests:** `tests/test_downloads_to_drive.py`.
+
+### DRIVE-7b A Drive file resolved and read as a stream for our own link page (P181, P182)
+
+- **What and why:** our link page hands a Drive file to a visitor through the business system, so Drive's address
+  and token never reach the visitor and Drive's own public links are not used. `drive_files.resolve` asks WebDAV
+  `PROPFIND` (Depth 0) on `/dav/spaces/<space id>/<path>` for `d:getcontentlength`, `d:getetag`,
+  `d:getlastmodified`, `d:getcontenttype`, `d:resourcetype`, `oc:fileid` and `oc:checksums` (oCIS answers its own
+  SHA1, MD5 and ADLER32; the SHA-256 is computed by us). `drive_files.stream` reads the same address with `GET` as a
+  stream. Both use the photo store's account and app token (DRIVE-7). Made against oCIS 9.0.0-rc.3 on
+  5 December 2026, from its documentation; not yet tried against a running Drive.
+- **Files:** `erpnext_drive_integrations/file_links/drive_files.py`.
+- **Upgrade:** **re-check** on the test site: a link made for a file shows its size; the download's SHA-256 in the
+  record equals the file's; a file changed in Drive is refused; a folder and a missing file are refused. Loud
+  (`drive_unavailable` on the page, a line in the error log).
+- **Tests:** `tests/test_file_links.py` (Drive stood in for).
+- **Workaround to retire:** no. If oCIS offers a way to lock one version of a file for a keeping period, use it
+  for the sent version (P182).
+
+### DRIVE-7c A file sent in chat written to Drive, never over an existing file; the company chat space (P181)
+
+- **What and why:** a file uploaded into a chat room is kept once, in Drive, by the photo store's account
+  (DRIVE-7). `drive_files.store` makes the folders (`MKCOL`, as the photo store) and writes the file with WebDAV
+  `PUT` on `/dav/spaces/<space id>/<path>`, sent as a stream, with the header `If-None-Match: *`: we rely on oCIS
+  answering 412 instead of writing over a file that is there, and on the answer's `OC-FileId`. Rooms of a project
+  use the project's space, in the folder `Chat (rooms)/<room address>`; other rooms use one project-type space
+  named "Chat files", created at its first use with `POST /graph/v1.0/drives` (as the photo store creates a
+  project's space) and remembered in File Link Settings. A small picture of a chat photo is Drive's own preview
+  (`?preview=1&x=256&y=256`, the photo store's call; needs `256x256` in `THUMBNAILS_RESOLUTIONS`, DRIVE-8). Made
+  against oCIS 9.0.0-rc.3 on 5 December 2026, from its documentation; not yet tried against a running Drive.
+- **Files:** `erpnext_drive_integrations/file_links/drive_files.py` (`store`),
+  `erpnext_drive_integrations/file_links/inside.py`, `erpnext_drive_integrations/file_links/inside_rules.py`
+  (`chat_home`, `chat_path`).
+- **Upgrade:** **re-check** on the test site: a photo sent in a site room is in the project's space under
+  `Chat (rooms)`, and the same upload sent again with another request ID makes a second file, never a changed
+  first one; a `PUT` with `If-None-Match: *` on an existing path answers 412 (**silent** if oCIS stops honouring
+  the header: the path carries the time and a mark of the request, so a clash needs the same second and mark);
+  a file sent in a head-office room is in the space "Chat files"; a picture's preview opens. The document worker
+  must not pick up the space "Chat files" or the folder `Chat (rooms)` (as for the photo spaces).
+- **Tests:** `tests/test_chat_files.py` (Drive stood in for).
+- **Workaround to retire:** no.
+
 ### DRIVE-8 Settings that override oCIS defaults
 
 - **What:** start command `ocis init || true; exec ocis server`;
@@ -1455,6 +2215,8 @@ on the pinned image 26 November 2026).
   `/var/www/onlyoffice/documentserver/web-apps/apps/api/wopi/editor-wopi.ejs`. Injects
   CSS and DOM changes into the editor frame by element ID and uses `Asc` sheet-view
   APIs.
+- **File name at the bottom** (4 December 2026): moves `#box-doc-name` into `#status-filtered-box` (spreadsheets) or
+  before the zoom group of `#statusbar` (documents, presentations) and asks the editor to measure again.
 - **Relies on (re-check at every upgrade):** the header's class and ID names, which differ between the
   editors: the tabs row is `section.box-tabs` in spreadsheets and presentations and `div.box-tabs` in text
   documents, PDFs and diagrams (our CSS names `.box-tabs`); `#slot-btn-edit-mode` (the "Editing" button of
@@ -1534,9 +2296,33 @@ on the pinned image 26 November 2026).
   interfaces), and that `/info/` returns 403 through the proxy.
 - **Tests:** `tests/test_rebuild_templates.py::test_ingress_references_and_narrow_public_response_routes`.
 
+### OFFICE-8 A date filter copied into a sheet view makes the save fail (one-statement correction, re-check)
+
+- **What and why:** in 10.0.0 build 169, when a sheet has an active date filter (`dateGroupItem`), a new sheet view
+  makes the server's save fail (`Cannot read property 'xh' of undefined`, exit 86, callback status 3). It happens in
+  a stock editor when a person creates the view; our private view keeper (OFFICE-1) creates one on every sheet
+  visited, so with it opening such a file is enough. Our empty-filter guard (OFFICE-2) neither causes nor prevents it.
+- **Cause:** `Filters.Read_FromBinary2` (`cell/model/WorkbookElems.js`) stores the return value of
+  `AutoFilterDateElem.Read_FromBinary2`, which returns nothing, so a date filter read back from a change record
+  becomes an empty entry; writing it again throws. Still so in upstream `master` on 3 December 2026.
+- **How:** `integrations/onlyoffice/patch_sdkjs.py`, mounted into the editor and run before it starts: it reads the
+  element and then stores it, in the built `sdkjs/cell/sdk-all.js` (browser and server use the same file), only when
+  the faulty statement appears exactly once, and rebuilds the script cache. The editor's own start script gives
+  browsers a new cache address at every start. The [upload SOP](sop/spreadsheet-upload.md) applies until the
+  correction is on the server in question.
+- **Second correction, same file:** `AutoFilterDateElem` wrote start and end as whole numbers in the change record,
+  so a date filter by hour, minute or second lost its time in a view's copy. Both are now written and read as full
+  numbers. It changes the record, so server and browsers must run the same script (they do; a restart gives
+  browsers a new cache address; an open tab should be reloaded).
+- **Upgrade:** **re-check, enforced:** run `tools/onlyoffice_filter_check.py` (without and with `--corrected`) on the test host and record the result
+  in `integrations/onlyoffice/filter-view-check.json`; the tests fail on a new image until then. When it reports
+  fixed on the version we run, bring the owner the result to retire the practice.
+- **Tests:** `tests/test_onlyoffice_filter_check.py`; the check itself needs a Docker host.
+- **Upstream:** reported on ONLYOFFICE/DocumentServer#3954 (comment, 3 December 2026).
+
 ## Stalwart mail
 
-Made against: 1.1.1.
+Made against: 1.1.1; re-checked on 1.2.2 and moved to 1.2.3 (P163).
 
 ### MAIL-1 Set-up through Stalwart's admin JMAP API
 
@@ -1545,9 +2331,9 @@ Made against: 1.1.1.
   `x:SystemSettings`, `x:NetworkListener`. Workarounds: bootstrap mode is detected
   by the error text `'bootstrap mode'`; a container restart activates bootstrap;
   another restart because the running server caches session advertisements.
-- **Upgrade:** **re-check** on an isolated server. Loud. 1.2.0 needs a manual role
-  permission step and adds protocols retention would have to cover (`docs/decisions.md`
-  P75), so it is not adopted yet.
+- **Upgrade:** **re-check** on an isolated server or the test server. Loud. Re-checked on 1.2.2 (P163), which
+  needed a one-time role permission step (`STALWART_UPDATE_ROLE_PERMISSIONS=true` for one start) and adds the
+  Exchange protocols, kept off by `exchange_off` (`x:Exchange`).
 - **Tests:** none (runs during test refresh, `tools/restore_test_data.py`).
 
 ### MAIL-2 Sender-only service accounts
@@ -1564,7 +2350,12 @@ Made against: 1.1.1.
   answers the certificate challenge for the mail host
   (`deployment/production/mail.traefik.yaml`, `deployment/config/proxy/office-acme.yml`);
   the set-up turns off Stalwart's own certificate request.
-- **Upgrade:** **re-check** certificate renewal dates.
+- **P168:** a password (HTTP Basic) sent to those paths is refused on the public host and accepted from the private
+  networks only, because Stalwart's administration runs through the same `/jmap` endpoint
+  (`tools/prepare_ingress.py` `mail-jmap-password`; production `mail-jmap-password-block`).
+- **Upgrade:** **re-check** certificate renewal dates; **re-check** that no new Stalwart path that accepts a password
+  is routed publicly without the P168 rule, and that a public admin call is refused (401 from the proxy is wrong,
+  403 is right).
 - **Tests:** `tests/test_rebuild_templates.py`.
 
 ### MAIL-4 Stalwart behaviour to check after restarts
@@ -1574,6 +2365,27 @@ Made against: 1.1.1.
   Stalwart wrote no logs (fixed by P69, MAIL-7: the tracer writes to the data volume). `dnsZoneFile` regenerates itself;
   ignore it in settings comparisons.
 - **Upgrade:** **re-check** sign-in and logs after every restart or upgrade.
+
+### MAIL-4b The webmail's failed sign-in leads back to the Desk (P189)
+
+- **What and why:** when sign-in fails (a person with no mailbox, say) the callback page offers **Back to the Desk** and,
+  if the Desk started the sign-in, returns to it after 8 seconds. Before, the whole window stayed on the webmail's
+  error page, with no way back on a thin client.
+- **How:** overlay `integrations/mail/overlay/app/(main)/[locale]/auth/callback/page.tsx` (the hook sits above the early
+  returns). English text only.
+- **Upgrade:** **re-apply**; **re-check**: sign in to Mail as a person without a mailbox from the Desk: the error page
+  shows the button and returns to the Desk.
+
+### MAIL-4a The mail server waits for the sign-in service (P57)
+
+- **What and why:** Stalwart sets up its sign-in directory from the provider's metadata once, at start, and does not try
+  again: started beside the sign-in service after a host restart (test, 5 December 2026) it got HTTP 503 and refused
+  every mail sign-in until restarted.
+- **How:** the `stalwart` service's entrypoint in `deployment/stacks/mail.compose.json` waits for
+  `.well-known/openid-configuration` up to `MAIL_SIGNIN_WAIT_SECONDS` (300). After that it starts anyway, so mail keeps
+  flowing, and ends the server once the metadata answers; the restart policy starts it again.
+- **Upgrade:** **re-check** the image's entrypoint and command (`/usr/local/bin/stalwart --config
+  /etc/stalwart/config.json`) and that `curl` is in the image.
 
 ### MAIL-5 Mail store backed up as an opaque database
 
@@ -1614,7 +2426,10 @@ Made against: 1.1.1.
   - the `settings-tab-security` test id changes, so the page shows again (the server still refuses);
   - credentials move out of `credentials`, `x:AppPassword` or `x:ApiKey`.
 
-  1.2.0 adds protocols (MAIL-1): review the role before adopting it.
+  1.2 adds the Exchange protocols: `exchange_off` keeps them off at every set-up, and the "User" role's permission
+  names are compared before and after each upgrade (P163, 1.2.2).
+  - **Exchange off:** `exchange_off` sets `x:Exchange` `enable` to false and the set-up restarts the server when it
+    changed it. Stalwart 1.1 has no such object and is left alone.
 - **Tests:** `tests/test_mail_clients_only.py` (fake server; renderer); on the test server, the receipt of the
   first run lists the closed listeners and the refused app password.
 
@@ -1633,12 +2448,61 @@ Made against: 1.1.1.
 - **Upgrade:** **re-check** on the test site with `retention.py status` and the
   end-to-end checks in PR #69: a journal copy for each path, a refused permanent delete,
   the reader's read-only access, the log on the data volume. **Silent** if a new
-  protocol or permission can destroy mail (1.2.0 adds protocols, see MAIL-1).
+  protocol or permission can destroy mail: 1.2 adds the Exchange protocols, kept off (MAIL-6), and its permission
+  step never re-adds a permission listed in `disabledPermissions`.
 - **Tests:** `tests/test_mail_retention.py` (fake server).
 
 ## Bulwark webmail
 
-Made against: commit `933bc18` (1.21.2), `integrations/mail/upstream.json`.
+Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `integrations/mail/upstream.json`.
+
+### MAIL-8 Webhook to the ERP for mail alerts, and the ERP's account-listing login (P149; made against Stalwart 1.1.1)
+
+- **What:** `alerts_setup` in `integrations/mail/stalwart_bootstrap.py`, when the profile has `alerts`:
+  - **the login** `mail-alert-reader`: `x:Account` with a custom role and `permissions` `Replace` with only
+    `authenticate` and `sysAccountGet`, and one `x:AppPassword` with the same two; its login and secret are written
+    to `reader_file` (0600). Kept on reruns; replaced when its app password is gone. Spared by the test clean-up of
+    other accounts' credentials;
+  - **one `x:WebHook`**, found by its header `X-Cloud-Webhook: mail-alerts` (the object has no name field); any
+    other webhook with that mark or pointing at the ERP method is destroyed. Fields: events `message-ingest.ham` and
+    `jmap.method-call`, `eventsPolicy` `include` (Stalwart's default is `exclude`, which would send every other
+    event), level `trace`, `throttle` 1000, `timeout` 10000, a `Value` signature key, and the headers
+    `X-Frappe-Site-Name` and `X-Cloud-Key-Id` (the key's 12-character SHA-256 fingerprint, so a new key counts as a
+    change).
+  - The set-up restarts the mail server when either changed.
+- **What the ERP relies on** (`erpnext_drive_integrations/notifications/mail_rules.py`, pinned by
+  `tests/test_mail_alerts.py`), **captured on the test server on 1 December 2026** (types only):
+  - headers: `X-Signature` (base64 of HMAC-SHA256 over the raw body) with `Content-Type`, `Accept`,
+    `Accept-Encoding`, `Content-Length` and the headers we set;
+  - body `{"events": [{"id": "<digits>", "createdAt": "YYYY-MM-DDTHH:MM:SSZ", "type": "...", "data": {...}}]}`;
+  - `jmap.method-call` data: `command` (str), `accountId` (int), `spanId`, `elapsed`, `listenerId`, `localPort`,
+    `remoteIp`, `remotePort`. **`accountId` is the caller's account, not the account the call acted on** (an
+    administrator's `Mailbox/get` on a user's account named the administrator);
+  - the numeric `accountId` turned into Stalwart's base32 numeral (`abcdefghijklmnopqrstuvwxyz792013`) equals the
+    account's ID in `x:Account/get` (checked with a user login; `d333333` is the system account);
+  - the reader login with only `authenticate` and `sysAccountGet` may call `/jmap` `x:Account/get` (by full or short
+    name) and gets `id`, `@type`, `name`, `emailAddress`, `memberGroupIds`; `x:Domain/get`, `x:WebHook/get` and
+    `Mailbox/get` are refused.
+  - **A webhook made through the API delivered nothing until the server restarted** (20 seconds without; at once
+    after a restart). The network from the mail container to the host was fine. **A destroyed webhook also keeps
+    delivering until the next restart** (seen: a probe's deleted webhook still posted with its old key), so removing a
+    copy restarts the server too.
+  - **`message-ingest.ham`, captured with a temporary listener and two made-up accounts** (acts-21 agreed; removed
+    afterwards, state checked the same): **mail from a colleague sent in the webmail way (JMAP `EmailSubmission`)
+    produces `message-ingest.ham` for the recipient's account**, and a second one for the mail archive's journal
+    account (P69), which nobody reaches, so it alerts nobody. The sender's copy in Sent is
+    `message-ingest.jmap-append` (not read). Its data: `accountId`, `blobId`, `changeId`, `documentId`, `elapsed`,
+    `from`, `mailboxId` (list of int), `messageId`, `queueId`, `queueName`, `size`, `spanId`, `to` (list), `total`;
+    only `accountId` is read. Mail from outside could not be sent on test (the temporary listener refused the made-up
+    outside sender), so outside mail is from Stalwart's source: the same event from the same queue.
+  - **The list-only login can read every account's stored credentials** (`x:Account/get` with `credentials` gives
+    each app password's record, its secret as stored, not the plain password). So the login is limited to the
+    ERP's source addresses (`reader_networks`, required on production), the ERP asks only for five properties, its
+    file is 0600, and the SOP rotates it. People hold no credentials at all (P18), so what it could see is the
+    service accounts' app-password records.
+- **Upgrade:** **re-check** with the capture above. **Silent** if event names, the payload keys, the signature
+  header, the caller-not-target meaning of `accountId`, the ID alphabet or the permission names change: alerts
+  would stop without an error.
 
 ### WEBMAIL-1 Whole-file overlay on upstream's source (re-apply every upgrade)
 
@@ -1648,10 +2512,20 @@ Made against: commit `933bc18` (1.21.2), `integrations/mail/upstream.json`.
   button and `lib/cloud-session.ts`.
 - **Automatic sign-in after a sign-out (P139, owner, 1 December 2026; made against the pinned Bulwark commit):** in
   the login page's automatic SSO, upstream's rule "after a sign-out, show the login page" (#905, `consumeSignedOut`)
-  is kept only outside the Desk: inside it the Desk's sign-out also ends the sign-in service's session (P133). And
-  the redirect-loop guard `sso_attempted` holds the attempt's time and refuses only for 30 s: as a flag it stayed set
-  once the page had left, so every later visit in that tab stopped at "Sign in with SSO" (an upstream bug to post).
+  is kept only outside the Desk: inside it the Desk's sign-out also ends the sign-in service's session (P133). Since
+  1.22.1 the same rule covers upstream's second automatic path (the Lite sign-in with a login hint, #1860).
+  The redirect-loop guard was ours too until 1.22.1: upstream fixed the stuck `sso_attempted` flag itself (#1819,
+  `claimAutoSsoAttempt` in `lib/auto-sso-guards.ts`: the attempt's time, refused for 30 s), so that part of our change
+  is **retired** (P163, 2 December 2026).
   **Upgrade: re-apply** with the file; **re-check** a Desk sign-out, then sign-in: Mail opens by itself.
+- **No sign-in from a hidden page (P180, 5 December 2026; made against 1.22.1):** inside the Desk, neither automatic
+  path starts, or notes its attempt, while the frame is 0 wide (the Desk loads Mail hidden for the unread number);
+  a page that loaded hidden does not start one later either: the Desk reloads a signed-out Mail frame when it is
+  opened, and that page signs in. Before, a Desk reload between the hidden page's request and the person
+  opening Mail lost the request while upstream's 30 s guard refused another, and Mail stayed on its sign-in page
+  (same with 1.21.2 and 1.22.1). Relies on a hidden frame reporting `innerWidth` 0 and on the Desk reloading it when shown (`wake` in
+  `place_holder.html`).
+  **Upgrade: re-apply**; **re-check**: open the Desk, wait 5 s, reload, wait 20 s, open Mail: signed in by itself.
 - **How:** `integrations/mail/overlay/`, applied by `tools/prepare_mail.py`, which also
   packs the matching source for the AGPL.
 - **Upgrade:** **re-apply** by a three-way merge of each file against the new commit:
@@ -1766,7 +2640,9 @@ Made against: 3.4.2.
   `pngx-app-frame>nav.navbar` (the green band with the logo, search, Upload, the bell and the user
   menu), removes the 64 px the left pane and the page keep free for it, hides the left pane's link
   to `docs.paperless-ngx.com`, adds a small menu button on narrow screens that presses the hidden
-  `.navbar-toggler`, answers the Desk's search with `GET /api/documents/?query=` (API version 9,
+  `.navbar-toggler` (at the top left since P153, owner 1 December 2026, as in Mail; the page starts 52 px
+  lower there; its menu, `#sidebarMenu.show`, opens as a panel under it, only as big as its items, and a tap outside
+  it or a page picked in it closes it, owner 2 December 2026), answers the Desk's search with `GET /api/documents/?query=` (API version 9,
   the person's session) and opens `/documents/<id>/details`; sets `data-bs-theme` for the mode. The
   name "Paperless-ngx" with its version stays in the left pane's footer and is in the Desk's About.
   The script address carries a date (`/cloud-session.js?v=...` in `middleware.py`). **Upgrade:
@@ -1789,6 +2665,22 @@ Made against: 3.4.2.
   `/documents?query=<text>`. **Upgrade: re-check** the Attributes row, the foot of the pane and the search;
   **silent** if `.attributes-row`, `.attributes-submenu`, `.attributes-expand-btn` or the query parameter
   change. Test: `tests/test_desk_top_bar.py` (static).
+  Owner, 2 December 2026 (P153): Paperless puts the Attributes row first inside Manage's list, so Manage's entries
+  opened under it; the list is laid out as a column (`display:flex`) and the Attributes row (`li.uf-keep`) is drawn
+  last in it (`order:99`), so it reads as a header of its own between Manage and Administration. **Upgrade:
+  re-check** with Manage open. Test: `tests/test_narrow_layout.py`.
+  Owner, 2 December 2026 (P153): the version line is not shown at all; `li.uf-version` stays hidden and
+  `#uf-dms-version` is no longer written. The Desk's About lists Paperless-ngx with its version
+  (`portal/components.json`). **Upgrade: re-check** that no version line or (i) appears in the pane. Test:
+  `tests/test_desk_top_bar.py` (static).
+  Owner, 2 December 2026 (P170): the groups are an **accordion** — opening Manage, Attributes or Administration
+  collapses the one open before it (the `h6.uf-group` toggle clears the other `open[*]` and closes the Attributes
+  submenu; opening Attributes clears the `h6` groups). Paperless's own caret/sort glyph on the group headings is
+  hidden (icon elements inside `h6.uf-group`: `i`, `svg`, `i-bs`, `[class^="bi-"]`), so only our own expand
+  chevron (the `::after`) shows; the label is a text node and the chevron a pseudo-element, so both stay.
+  **Upgrade: re-check** at full browser width that only our chevron shows (no up/down glyph) and that opening one
+  group closes the others, at desktop and phone width. **Silent** if Paperless renames the heading or draws the
+  glyph as the heading's own text.
 
 ### DMS-2 Set-up through the Django shell
 
@@ -1822,7 +2714,16 @@ Made against: 3.4.2.
 
 - **TIKA-1** Apache Tika 3.2.3: plain image. **None.**
 - **GOTENBERG-1** Gotenberg 8.40.0: `--chromium-disable-javascript=true`,
-  `--chromium-allow-list=file:///tmp/.*` (hardening). **Re-check** flag names (loud).
+  `--chromium-allow-list=^file:///tmp/.*` (hardening; anchored with `^` since P164, which Gotenberg 9 asks for).
+  **Re-check** flag names (loud).
+- **GOTENBERG-2** Gotenberg reachable by Paperless only (P164, workaround for GHSA-3v3v-7mvv-p8cw, critical, no
+  fix in 8.x): Gotenberg is on its own stack's internal network and on `documents`, an internal network shared
+  with Paperless only (DMS creates it, processing joins it), not on the shared workspace network. Paperless reaches
+  it as `office-gotenberg` on that network. `tools/prepare_runtime.py` refuses any other member and any profile
+  network for Gotenberg; `tests/test_gotenberg_isolation.py`. **Re-check** at every Gotenberg or Paperless
+  upgrade; **workaround to retire** when we run a Gotenberg with the fix (9.11.1 or later), which needs a Paperless
+  that speaks the Gotenberg 9 routes (Paperless #14839). Gotenberg 9 removed `/forms/pdfengines/merge` and
+  renamed `pdfa` (tested 2 December 2026).
 - **COREDNS-1** CoreDNS 1.15.0: the Corefile is kept by the operator outside the
   repository. **Re-check** it.
 - **MARIADB-1** MariaDB 11.8.9: character-set flags, `MARIADB_AUTO_UPGRADE=1`, the image's
@@ -1832,11 +2733,13 @@ Made against: 3.4.2.
   **Re-check.**
 - **REDIS-1** Redis: broker with `--appendonly yes`; restore runs `FLUSHALL`. **None.**
 - **NGINX-1** nginx: our own full `nginx.conf` for the identity gateway and invitation
-  companion (Docker DNS `127.0.0.11`) and the website `default.conf`. **Re-check** (low).
+  companion (Docker DNS `127.0.0.11`) and the website `default.conf` (the website on `1.30.8-alpine` since
+  P163, 2 December 2026, re-checked on the test site). **Re-check** (low).
 - **MONITORING-1** Prometheus, Grafana, Loki, Alloy, node_exporter, cAdvisor
   (`integrations/monitoring/observability/compose.yml`): pinned and, since P91, in
   `deployment/upstream-watch.json` (the watch now reads the module compose files).
-  **Re-check** at upgrade.
+  **Re-check** at upgrade. Grafana 13.3.2 and Loki 3.7.11 (P163, 2 December 2026): a start-up check with our config on
+  the test VM (there is no test copy), then a dashboard check on production.
 
 ## Traefik (Coolify's proxy)
 
@@ -1848,8 +2751,8 @@ Made against: 3.4.2.
 
 ### PROXY-2 Routes that bypass the sign-in gate
 
-- **What:** push, native phone-app, onboarding response and invitation routes at higher
-  priority, each stripping identity headers (AUTHENTIK-12, FRAPPE-14).
+- **What:** push, native phone-app (also the app link file, P134), onboarding response and invitation routes at
+  higher priority, each stripping identity headers (AUTHENTIK-12, FRAPPE-14).
 - **Upgrade:** **re-check.**
 
 ### PROXY-3 HTTP/3 off and `Alt-Svc: clear` for the relayed test host (temporary)
@@ -1885,7 +2788,7 @@ Made against: 3.4.2.
     challenge (proxy flags from `tools/coolify_proxy_tls_resolver.py`; it shares the
     ACME storage), so their port-80 challenges keep reaching the test host.
   - **Relies on:** Traefik skips any name that a loaded certificate covers, without
-    checking its expiry date (`getUncheckedDomains` in 3.7.20). So no copied
+    checking its expiry date (`getUncheckedDomains` in 3.7.20, unchanged in 3.8.0). So no copied
     certificate may be loaded for these names. The challenge handler answers only its
     own tokens.
   - The manual live item, removing the copied wildcard from production, is in the
@@ -2123,3 +3026,33 @@ Found on 26 November 2026 and reported to the owner; none of them is changed by 
   for programs must be taken off the list. Check a public share link, a sync client and webmail's
   pop-out window.
 - **Tests:** `tests/test_desk_top_bar.py` (`OnlyInsideTheDesk`).
+
+- **The Desk's own search, focused with "/" (P31; owner, 2 December 2026; made against Frappe 16.60.2):** the earlier
+  custom "Command" field was removed; ERPNext's own search bar is unchanged. `public/slash-search-20261202.js` adds a
+  capturing `keydown` handler so **/** focuses the Desk's search input (`#navbar-search`, `.navbar .search-bar input`
+  and similar). It does nothing while the person is typing in a field, with a modifier held, with a dialog or menu
+  open, or if the event was already handled (a newer Frappe that binds "/" itself). **Upgrade: re-check** that "/"
+  focuses the search and does not fire while typing; **silent** if Frappe renames the search input (nothing on "/").
+- **The module dropdown and the Desk controls (P170, reworked after the owner's review the same day; owner,
+  2 December 2026; made against Frappe 16.60.2):** `public/module-header-20261115.js` draws the "choose module"
+  button; instead of `frappe.ui.Dropdown`'s cascading pop-up it opens a plain anchored list of the current app's
+  modules (`frappe.boot.module_sidebars` filtered by `app`, opened with `frappe.app.sidebar.open_module`), with no
+  app logo and no second level; the framework then shows the chosen module's own screens in the sidebar. The five
+  Desk controls (Reload, Search, My Settings, Manage Dock, Edit Sidebar: the framework's user-menu entries
+  `reload`/`settings`/`workspace-selector`, its `.navbar-modal-search-mobile` and its `edit-sidebar` header item) are
+  reported to the Desk's top bar (`www/place_holder.html`, `postMessage` type `desk-tools`, same origin) and run when
+  the top bar asks (`run-control`); on a desktop inside the Desk their sidebar rows are hidden, and at phone width the
+  rows stay for the P153 bottom bar. The first version of the same day (a 2-level accordion drawn by
+  `public/two-level-menu-20261202.js`) was replaced; the helper is kept for Insights and Builder (P171).
+  **Upgrade: re-check** the dropdown lists the modules and a choice opens the module; the five top-bar icons appear
+  only in a Frappe app on a desktop and each one works; the phone bottom bar still has its five buttons; as a limited
+  role and an administrator. **Silent** if `module_sidebars`, `open_module`, `user_menu_options`, the entry names
+  above or `sidebar_header.menu_items` are renamed (the list is empty, or an icon is missing or does nothing).
+  Owner, 2 December 2026 (P170): the groups are an **accordion** — opening Manage, Attributes or Administration
+  collapses the one open before it (the `h6.uf-group` toggle clears the other `open[*]` and closes the Attributes
+  submenu; opening Attributes clears the `h6` groups). Paperless's own caret/sort glyph on the group headings is
+  hidden (icon elements inside `h6.uf-group`: `i`, `svg`, `i-bs`, `[class^="bi-"]`), so only our own expand
+  chevron (the `::after`) shows; the label is a text node and the chevron a pseudo-element, so both stay.
+  **Upgrade: re-check** at full browser width that only our chevron shows (no up/down glyph) and that opening one
+  group closes the others, at desktop and phone width. **Silent** if Paperless renames the heading or draws the
+  glyph as the heading's own text.

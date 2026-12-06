@@ -125,7 +125,9 @@ class Marks(unittest.TestCase):
                          ['attendance', 'payment', 'purchase', 'purchase', 'purchase', 'leave', 'petty_cash', 'store'])
         self.assertIsNone(rules.about('Some Other Document'))
         self.assertLessEqual(set(rules.ABOUT.values()),
-                             {'attendance', 'payment', 'purchase', 'leave', 'petty_cash', 'store', 'machinery', 'task'})
+                             {'attendance', 'payment', 'purchase', 'leave', 'petty_cash', 'store', 'machinery', 'task',
+                              'signup'})
+        self.assertEqual(rules.about('Phone Sign-up Request'), 'signup')  # P82
 
     def test_a_mark_is_stable_keyed_and_different_for_every_person_and_thing(self):
         one = rules.mark('secret', 'pm@x', 'Purchase Order', 'PO-1')
@@ -150,10 +152,11 @@ class Marks(unittest.TestCase):
         items = rules.waiting_items(rows, lambda row: 'm-' + row['reference_name'])
         self.assertEqual(items, [
             {'mark': 'm-FAE-1', 'reason': 'verify', 'about': 'attendance', 'doctype': rules.ATTENDANCE,
-             'docname': 'FAE-1', 'site': 'S1', 'waiting_since': '2026-11-27 22:00:00', 'deadline': None},
+             'docname': 'FAE-1', 'site': 'S1', 'waiting_since': '2026-11-27 22:00:00', 'deadline': None,
+             'path': '/desk/field-attendance-entry/FAE-1'},
             {'mark': 'm-L-2', 'reason': 'approval', 'about': 'leave', 'doctype': 'Leave Application',
              'docname': 'L-2', 'site': None, 'waiting_since': '2026-11-28 09:00:00',
-             'deadline': '2026-11-29 18:00:00'}])
+             'deadline': '2026-11-29 18:00:00', 'path': '/desk/leave-application/L-2'}])
         self.assertEqual(rules.waiting_items([], None), [])
 
 

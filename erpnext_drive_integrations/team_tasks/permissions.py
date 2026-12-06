@@ -30,6 +30,29 @@ def task_query(user=None):
     return query_for(service.who(user or frappe.session.user))
 
 
+def step_query(user=None):
+    """Trail rows (Team Task Step) only of the tasks the person may see (P141 review; before, a list query on the
+    child table was not limited at all). Their fields are at permlevel 1 as well (System Manager only)."""
+    condition = task_query(user)
+    if condition == '':
+        return ''
+    if condition == '1=0':
+        return '1=0'
+    return ("`tabTeam Task Step`.`parenttype` = 'Team Task' and `tabTeam Task Step`.`parent` in "
+            "(select `tabTeam Task`.`name` from `tabTeam Task` where %s)" % condition)
+
+
+def step_has_permission(doc, ptype=None, user=None):
+    """A trail row follows its task."""
+    if (ptype or 'read') not in ('read', 'report', 'print', 'email', 'export', 'select'):
+        return (user or frappe.session.user) == 'Administrator'
+    if doc.get('parenttype') != service.TASK or not doc.get('parent'):
+        return False
+    task = frappe.db.get_value(service.TASK, doc.get('parent'), ['responsible', 'assigned_by', 'department', 'project'],
+                               as_dict=True)
+    return bool(task) and rules.can_see(service.who(user or frappe.session.user), dict(task))
+
+
 def has_permission(doc, ptype=None, user=None):
     """Reading follows the slice. Nothing is written or deleted through Frappe's own forms: see the controller."""
     if (ptype or 'read') not in ('read', 'report', 'print', 'email', 'export', 'select'):

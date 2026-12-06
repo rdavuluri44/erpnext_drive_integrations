@@ -122,8 +122,10 @@ def discover(ledger, token=None, get=None):
         except ValueError:
             pass
     found = {}
-    for role in ('author', 'commenter'):
-        query = urllib.parse.quote(f'{role}:{account} -user:{account}')
+    # GitHub answers 422 to a search that names no kind when it is signed in with a fine-grained token (the daily
+    # watch's), so issues and pull requests are asked for separately.
+    for role, kind in ((r, k) for r in ('author', 'commenter') for k in ('issue', 'pull-request')):
+        query = urllib.parse.quote(f'{role}:{account} -user:{account} is:{kind}')
         for item in get(f'{GITHUB}/search/issues?q={query}&per_page=100', token).get('items', []):
             repo = item['repository_url'].split('/repos/', 1)[1]
             key = f'{repo}#{item["number"]}'

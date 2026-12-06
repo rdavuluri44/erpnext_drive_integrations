@@ -1,0 +1,166 @@
+{
+  "doctype": "DocType",
+  "name": "Field Team Request",
+  "module": "Custom HR",
+  "engine": "InnoDB",
+  "autoname": "hash",
+  "track_changes": 1,
+  "sort_field": "modified",
+  "sort_order": "DESC",
+  "description": "A worker's first team, or a change of team, asked by the project's HR Exec (or the HR Head or the admin) and decided by the approver the approval screen names (P159). Made and decided only through Field Attendance.",
+  "field_order": [
+    "site",
+    "employee",
+    "employee_name",
+    "department",
+    "new_department",
+    "kind",
+    "current_supervisor",
+    "new_supervisor",
+    "machine_required",
+    "state",
+    "remarks",
+    "requested_by",
+    "requested_at",
+    "decided_by",
+    "decided_at",
+    "decision_remarks",
+    "revision"
+  ],
+  "fields": [
+    {
+      "fieldname": "site",
+      "label": "Site",
+      "fieldtype": "Link",
+      "options": "Field Site",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "employee",
+      "label": "Employee",
+      "fieldtype": "Link",
+      "options": "Employee",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "employee_name",
+      "label": "Employee name",
+      "fieldtype": "Data",
+      "read_only": 1
+    },
+    {
+      "fieldname": "department",
+      "label": "Department",
+      "fieldtype": "Link",
+      "options": "Department",
+      "read_only": 1
+    },
+    {
+      "fieldname": "new_department",
+      "label": "New department",
+      "fieldtype": "Link",
+      "options": "Department",
+      "read_only": 1,
+      "description": "A team change into another department carries it; written on the employee record when approved."
+    },
+    {
+      "fieldname": "kind",
+      "label": "Kind",
+      "fieldtype": "Select",
+      "options": "Setup\nChange",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "current_supervisor",
+      "label": "Current supervisor",
+      "fieldtype": "Link",
+      "options": "User",
+      "read_only": 1
+    },
+    {
+      "fieldname": "new_supervisor",
+      "label": "New supervisor",
+      "fieldtype": "Link",
+      "options": "User",
+      "reqd": 1
+    },
+    {
+      "fieldname": "machine_required",
+      "label": "Machine required",
+      "fieldtype": "Check"
+    },
+    {
+      "fieldname": "state",
+      "label": "State",
+      "fieldtype": "Select",
+      "options": "Pending\nApproved\nRejected\nClosed",
+      "default": "Pending",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "remarks",
+      "label": "Remarks",
+      "fieldtype": "Small Text"
+    },
+    {
+      "fieldname": "requested_by",
+      "label": "Requested by",
+      "fieldtype": "Link",
+      "options": "User",
+      "reqd": 1
+    },
+    {
+      "fieldname": "requested_at",
+      "label": "Requested at",
+      "fieldtype": "Datetime",
+      "reqd": 1
+    },
+    {
+      "fieldname": "decided_by",
+      "label": "Decided by",
+      "fieldtype": "Link",
+      "options": "User"
+    },
+    {
+      "fieldname": "decided_at",
+      "label": "Decided at",
+      "fieldtype": "Datetime"
+    },
+    {
+      "fieldname": "decision_remarks",
+      "label": "Decision remarks",
+      "fieldtype": "Small Text"
+    },
+    {
+      "fieldname": "revision",
+      "label": "Revision",
+      "fieldtype": "Int",
+      "default": "1"
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "report": 1,
+      "export": 1
+    },
+    {
+      "role": "HR Manager",
+      "read": 1,
+      "report": 1
+    },
+    {
+      "role": "HR User",
+      "read": 1
+    },
+    {
+      "role": "Field Attendance Approver",
+      "read": 1
+    }
+  ]
+}

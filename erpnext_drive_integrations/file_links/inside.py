@@ -1,0 +1,330 @@
+"""Files for signed-in people (P181, P73, P74, P86, P106; owner, 4 December 2026): a project's Drive space in the
+app, and a file sent in chat. The rules are in `inside_rules.py`; the calls are in `api.py`.
+
+**Who reaches Drive how** (owner, 5 December 2026: Drive accepts the app's own sign-in token). A person's own files
+and the spaces they are a member of in Drive are read and written by the app at Drive itself, with the person's own
+token; this server has no part in it. What goes through the business system is what only it can decide:
+
+1. **A project's Drive space** (the photo store's spaces). They belong to the store's Drive account and people are
+   not members of them; the business system lets a person into the folders of their own sites (the photo store's
+   rule). `places` lists them, the photo store's `files` lists a folder, `details` answers one file and `fetch`
+   hands its bytes over, read with the store's account.
+2. **A file sent in chat.** The original is kept once, in Drive, and the message keeps a link:
+   - `chat_link`: a file that is already in a project's space, which the sender may read;
+   - `chat_upload`: a file from the phone, kept first in the room's folder (`inside_rules.chat_home`);
+   - both write an **inside link**: a File Link with no secret and no page, sent through "Chat", with the room it
+     was sent to. `chat_file` opens it for a signed-in person who is in that room now (asked of the chat server
+     through the business system's bot), while the link is open and in its time. Every opening writes one row of
+     the download record with the person's name. Nobody else opens it, also not with the address.
+
+Drive's address, the store account's token and a space's id are in no answer and no log. A refusal carries a code.
+"""
+import hashlib
+import mimetypes
+import secrets
+import tempfile
+from datetime import timedelta
+
+import frappe
+from frappe.utils import get_url, now_datetime
+
+from erpnext_drive_integrations.chat_rooms import rules as chat_rules
+from erpnext_drive_integrations.chat_rooms.matrix import ChatError
+from erpnext_drive_integrations.drive_store import drive
+from erpnext_drive_integrations.file_links import drive_files, inside_rules, rules, service
+from erpnext_drive_integrations.phone_app import crash, signup
+
+DOCTYPE = rules.DOCTYPE
+HOUR, DAY, MB = service.HOUR, service.DAY, service.MB
+CHUNK = 256 * 1024
+CHAT = 'Chat'
+SPACE_FIELD = 'chat_space_id'   # File Link Settings: the company chat space's Drive id, written at its first use
+
+
+def refuse(code, exc=None, message=None):
+    service.refuse(message or inside_rules.MESSAGES.get(code) or rules.MESSAGES[code], code, exc)
+
+
+def _enter():
+    """The start of every call here: the switch, the sign-in, the settings."""
+    service.require_feature()
+    return crash.require_user(), service.settings()
+
+
+# ---------- a project's Drive space in the app ----------
+
+def places():
+    """The projects whose Drive space the person may open, each with the folders of their own sites in it."""
+    user, _ = _enter()
+    from erpnext_drive_integrations.drive_store import api as store
+    mine = sorted(store.allowed_sites(user))
+    rows = frappe.get_all('Field Site', filters={'name': ['in', mine]},
+                          fields=['name', 'site_name', 'project']) if mine else []
+    projects = {}
+    for row in rows:
+        if row.get('project'):
+            projects.setdefault(row['project'], set()).add(drive.safe_part(row.get('site_name')))
+    out = []
+    for project in sorted(projects):
+        out.append({'project': project,
+                    'label': frappe.db.get_value('Project', project, 'project_name') or project,
+                    'has_files': bool(frappe.db.get_value('Drive Project Space', {'project': project}, 'space_id')),
+                    'folders': sorted(projects[project])})
+    return {'projects': out}
+
+
+def _file(found, values):
+    return {'name': found['name'], 'path': found['path'], 'size': found['size'], 'modified': found['modified'],
+            'type': found['type'], 'version': found['etag'], 'image': drive.is_image(found['path']),
+            'sensitive': rules.sensitive(found['path'], rules.lines(values['sensitive_words'])),
+            'too_large': found['size'] > values['max_file_mb'] * MB}
+
+
+def details(project=None, path=None):
+    """What Drive says about one file the person may read."""
+    user, values = _enter()
+    return dict(_file(service.readable_file(user, project, path), values), project=project)
+
+
+def fetch(project=None, path=None):
+    """One file the person may read, as an open temporary spool: `{file, name, size, sha256}`. The caller sends it
+    and closes it."""
+    user, values = _enter()
+    signup.limited('file-fetch', user, HOUR, values['fetches_per_person_hour'])
+    found = service.readable_file(user, project, path)
+    spool = tempfile.SpooledTemporaryFile(max_size=service.SPOOL_MEMORY)
+    try:
+        sha256, size = service.proof(found, values, into=spool)
+    except Exception:
+        spool.close()
+        raise
+    spool.seek(0)
+    return {'file': spool, 'name': rules.file_name(found['path']), 'size': size, 'sha256': sha256}
+
+
+# ---------- the chat room ----------
+
+def _bot():
+    from erpnext_drive_integrations.chat_rooms import sync
+    return sync.bot()
+
+
+def _chat_name(user):
+    from erpnext_drive_integrations.chat_rooms import sync
+    return frappe.db.get_value('User', user, sync.CHAT_NAME_FIELD)
+
+
+def _chat_down():
+    frappe.log_error(title='File links: the chat server could not be asked about a room')
+    refuse('chat_unavailable')
+
+
+def member_of(user, room, chat=None, describe=False):
+    """The person is in this room now, by the chat server's own word (asked through the bot); else a refusal.
+    With `describe`, answers the room's fixed address (without its server) and its name."""
+    try:
+        room = inside_rules.room_id(room)
+    except rules.LinkError as error:
+        service.refuse_error(error)
+    chat = chat or _bot()
+    if not chat:
+        refuse('chat_unavailable')
+    name = _chat_name(user)
+    if not chat_rules.valid_chat_name(name):
+        refuse('no_chat_name', frappe.PermissionError)
+    try:
+        state = chat.membership(room, chat_rules.user_id(name, chat.server))
+    except ChatError as error:
+        if error.status in (403, 404):
+            refuse('room_unknown', frappe.PermissionError)
+        _chat_down()
+    if state != 'join':
+        refuse('not_a_member', frappe.PermissionError)
+    if not describe:
+        return room, None, None
+    try:
+        return room, inside_rules.local_alias(chat.alias(room), chat.server), chat.name(room) or ''
+    except ChatError:
+        _chat_down()
+
+
+def _link(user, room, room_name, found, sha256, size, values, always_latest, request_id, project=None):
+    """Write the inside link of a file sent in a room and answer it with the message to post."""
+    now = now_datetime()
+    life = values['link_days']
+    doc = service._insert(frappe.get_doc({
+        'doctype': DOCTYPE, 'state': rules.OPEN, 'made_by': user, 'made_at': now,
+        'for_whom': f'Chat room: {room_name or room}'[:rules.FOR_WHOM_MAX], 'sent_through': CHAT,
+        'inside_only': 1, 'chat_room': room, 'chat_room_name': (room_name or '')[:140],
+        'project': project, 'space_id': found['space_id'], 'path': found['path'], 'file_id': found.get('file_id'),
+        'file_name': found.get('name') or rules.file_name(found['path']), 'size': size, 'sha256': sha256,
+        'drive_etag': found.get('etag'), 'drive_checksum': found.get('checksum'), 'days': life,
+        'expires_at': now + timedelta(days=life), 'downloads_allowed': 0, 'downloads_used': 0, 'needs_code': 0,
+        'always_latest': 1 if rules.flag(always_latest) else 0, 'code_tries_used': 0, 'request_id': request_id,
+        # No secret: the page's calls find a link by the keyed hash of one, and this is none.
+        'token_seed': None, 'token_digest': 'inside-' + secrets.token_hex(24)}))
+    ends = doc.expires_at
+    address = inside_rules.inside_address(get_url(), doc.name)
+    valid_text = rules.valid_text(life, ends)
+    kind = found.get('type') or mimetypes.guess_type(doc.file_name)[0] or ''
+    return {'link': doc.name, 'state': rules.SHOWN[rules.OPEN], 'inside': True, 'room': room,
+            'room_name': room_name or None, 'file_name': doc.file_name, 'size': size, 'sha256': sha256, 'type': kind,
+            'image': drive.is_image(doc.file_name), 'valid_until': str(ends), 'valid_text': valid_text,
+            'always_latest': bool(doc.always_latest), 'address': address,
+            'message': inside_rules.message(doc.name, doc.file_name, size, kind, str(ends), valid_text, address)}
+
+
+def chat_link(room=None, project=None, path=None, always_latest=None, request_id=None):
+    """A file that is already in a project's Drive space, sent in a room: the sender is in the room and may read
+    the file. Nothing is copied."""
+    user, values = _enter()
+    signup.limited('chat-file', user, DAY, values['chat_files_per_person_day'])
+    room, _, name = member_of(user, room, describe=True)
+    found = service.readable_file(user, project, path)
+    sha256, size = service.proof(found, values)
+    return _link(user, room, name, found, sha256, size, values, always_latest, request_id, project=project)
+
+
+def take_upload(upload, limit_mb):
+    """The uploaded file read through once into a temporary spool, with its SHA-256 and size: `(spool, sha256,
+    size)`. Refused without a file, empty, or larger than `limit_mb`."""
+    stream = getattr(upload, 'stream', None) if upload is not None else None
+    if stream is None:
+        refuse('file_needed')
+    spool, digest, size, limit = tempfile.SpooledTemporaryFile(max_size=service.SPOOL_MEMORY), hashlib.sha256(), 0, limit_mb * MB
+    while True:
+        piece = stream.read(CHUNK)
+        if not piece:
+            break
+        size += len(piece)
+        if size > limit:
+            spool.close()
+            refuse('file_too_large', message=f'This file is larger than {limit_mb} MB, the most that is sent in chat.')
+        digest.update(piece)
+        spool.write(piece)
+    if not size:
+        spool.close()
+        refuse('file_empty')
+    spool.seek(0)
+    return spool, digest.hexdigest(), size
+
+
+def _company_space():
+    """The Drive space for rooms without a project, made at its first use by the store's account."""
+    existing = frappe.db.get_single_value(rules.SETTINGS_DOCTYPE, SPACE_FIELD)
+    if existing:
+        return existing
+    # ponytail: two first uploads at the same moment can create two spaces; the second id wins and the first
+    # space stays with its one file, which its link still opens. Add a lock if that is ever seen.
+    space_id = drive.create_space(inside_rules.COMPANY_SPACE, 'Files sent in chat rooms without a project (ERPNext)')
+    frappe.db.set_single_value(rules.SETTINGS_DOCTYPE, SPACE_FIELD, space_id)
+    return space_id
+
+
+def _home(alias, room):
+    """Which Drive space and folder keep this room's files (`inside_rules.chat_home`)."""
+    sites = frappe.get_all('Field Site', fields=['name', 'project'])
+    try:
+        spaces = chat_rules.wanted_spaces(frappe.conf.get('chat_spaces') or [])
+    except chat_rules.RuleError:
+        spaces = []
+    home = inside_rules.chat_home(alias, room, sites, spaces)
+    if home['project']:
+        from erpnext_drive_integrations.drive_store import api as store
+        return home, store.project_space(home['project'])
+    return home, _company_space()
+
+
+def chat_upload(room=None, name=None, upload=None, always_latest=None, request_id=None, taken=None):
+    """A file from the phone, sent in a room: kept first in the room's folder in Drive, then linked. `taken` is
+    the upload already read (`take_upload`), when the caller read it for the request's fingerprint."""
+    user, values = _enter()
+    signup.limited('chat-file', user, DAY, values['chat_files_per_person_day'])
+    spool = None
+    try:
+        room, alias, room_name = member_of(user, room, describe=True)
+        try:
+            kept_as = inside_rules.upload_name(name, rules.lines(values['chat_refused_types']))
+        except rules.LinkError as error:
+            service.refuse_error(error)
+        spool, sha256, size = taken or take_upload(upload, values['chat_upload_mb'])
+        kind = mimetypes.guess_type(kept_as)[0] or 'application/octet-stream'
+        try:
+            home, space_id = _home(alias, room)
+            path = inside_rules.chat_path(home['folder'], now_datetime(), request_id or secrets.token_hex(4), kept_as)
+            file_id = drive_files.store(space_id, path, spool, kind)
+        except (drive.DriveError, ValueError):
+            frappe.log_error(title='File links: Drive could not keep a file sent in chat')
+            refuse('drive_unavailable')
+        found = {'space_id': space_id, 'path': path, 'file_id': file_id, 'type': kind, 'name': kept_as}
+        return _link(user, room, room_name, found, sha256, size, values, always_latest, request_id,
+                     project=home['project'])
+    finally:
+        if spool is not None:
+            spool.close()
+
+
+# ---------- opening a file sent in chat ----------
+
+def _inside_link(link):
+    name = inside_rules.link_name(link)
+    row = name and frappe.db.get_value(DOCTYPE, {'name': name, 'inside_only': 1},
+                                       ['name', 'state', 'expires_at', 'chat_room', 'space_id', 'path', 'file_name',
+                                        'sha256', 'size', 'always_latest'], as_dict=True)
+    if not row:
+        refuse('not_found', frappe.DoesNotExistError)
+    return row
+
+
+def chat_file(link=None, preview=None):
+    """A file sent in chat, for a person who is in its room now. Answers `{file, name, size, sha256}` (an open
+    temporary spool) or, with `preview`, `{preview: bytes, name}` (a small picture made by Drive). A refusal after
+    the room check writes its row in the download record."""
+    user, values = _enter()
+    signup.limited('file-fetch', user, HOUR, values['fetches_per_person_hour'])
+    row = _inside_link(link)
+    member_of(user, row.get('chat_room'))
+    name = row.get('name')
+    problem = inside_rules.inside_refusal(row.get('state'), service._when(row.get('expires_at')), now_datetime())
+    if problem:
+        return _refused(name, user, problem)
+    if rules.flag(preview):
+        if not drive.is_image(row.get('file_name') or ''):
+            refuse('not_an_image')
+        try:
+            content = drive.read_file(row.get('space_id'), row.get('path'), inside_rules.PREVIEW_PX)
+        except drive.DriveError as error:
+            if ' 404 ' in str(error):
+                return _refused(name, user, 'file_gone')
+            frappe.log_error(title='File links: Drive could not make a preview')
+            refuse('drive_unavailable')
+        return {'preview': content, 'name': row.get('file_name')}
+    spool = tempfile.SpooledTemporaryFile(max_size=service.SPOOL_MEMORY)
+    try:
+        sha256, size = drive_files.fingerprint(row.get('space_id'), row.get('path'), values['max_file_mb'] * MB,
+                                               into=spool)
+        problem = None
+    except drive_files.TooLarge:
+        problem = 'file_too_large'
+    except drive_files.FileGone:
+        problem = 'file_gone'
+    except (drive.DriveError, ValueError):
+        frappe.log_error(title='File links: Drive could not hand over a file sent in chat')
+        problem = 'drive_unavailable'
+    if not problem and not row.get('always_latest') and rules.changed(row.get('sha256'), row.get('size'), sha256, size):
+        problem = 'file_changed'
+    if problem:
+        spool.close()
+        return _refused(name, user, problem)
+    service._event(name, rules.DOWNLOAD, 'ok', rules.CODE_NONE, sha256, size, opened_by=user)
+    spool.seek(0)
+    return {'file': spool, 'name': row.get('file_name'), 'size': size, 'sha256': sha256}
+
+
+def _refused(link, user, code):
+    """A refusal that stays on record: an ordinary answer `{ok: false, code, message}`, so its row is saved."""
+    service._event(link, rules.REFUSED, code, opened_by=user)
+    response = getattr(frappe.local, 'response', None)
+    if isinstance(response, dict):
+        response['code'] = code
+    return {'ok': False, 'code': code, 'message': rules.MESSAGES[code]}

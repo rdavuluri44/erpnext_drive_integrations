@@ -19,7 +19,8 @@
    "label": "Step",
    "fieldtype": "Data",
    "in_list_view": 1,
-   "read_only": 1
+   "read_only": 1,
+   "permlevel": 1
   },
   {
    "fieldname": "by",
@@ -27,33 +28,38 @@
    "fieldtype": "Link",
    "options": "User",
    "in_list_view": 1,
-   "read_only": 1
+   "read_only": 1,
+   "permlevel": 1
   },
   {
    "fieldname": "at",
    "label": "When",
    "fieldtype": "Datetime",
    "in_list_view": 1,
-   "read_only": 1
+   "read_only": 1,
+   "permlevel": 1
   },
   {
    "fieldname": "reason",
    "label": "Reason",
    "fieldtype": "Small Text",
    "in_list_view": 1,
-   "read_only": 1
+   "read_only": 1,
+   "permlevel": 1
   },
   {
    "fieldname": "from_value",
    "label": "From",
    "fieldtype": "Data",
-   "read_only": 1
+   "read_only": 1,
+   "permlevel": 1
   },
   {
    "fieldname": "to_value",
    "label": "To",
    "fieldtype": "Data",
-   "read_only": 1
+   "read_only": 1,
+   "permlevel": 1
   }
  ],
  "permissions": []

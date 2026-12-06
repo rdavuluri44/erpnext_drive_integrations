@@ -1,0 +1,92 @@
+{
+ "doctype": "DocType",
+ "name": "Outside Chat Member",
+ "module": "Outside Chat",
+ "engine": "InnoDB",
+ "creation": "2026-12-05 22:00:00.000000",
+ "modified": "2026-12-05 22:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "autoname": "hash",
+ "track_changes": 1,
+ "sort_field": "creation",
+ "sort_order": "ASC",
+ "states": [],
+ "title_field": "user",
+ "show_title_field_in_link": 1,
+ "description": "The one list of who is in which outside room (P178). The admin keeps it; the chat rooms follow it and nobody gets in by another route. A person who leaves, joins a project or changes department is taken off by the service, with the reason. Rows are not deleted, so the list stays a record.",
+ "field_order": [
+  "room",
+  "user",
+  "enabled",
+  "service_section",
+  "department_when_added",
+  "removed_reason",
+  "removed_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "room",
+   "fieldtype": "Link",
+   "label": "Outside room",
+   "options": "Outside Chat Room",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "Person",
+   "options": "User",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "description": "A head-office person with a login. Project staff are refused."
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "On the list",
+   "default": "1",
+   "in_list_view": 1,
+   "description": "Take a person off by clearing this; the row stays as the record."
+  },
+  {
+   "fieldname": "service_section",
+   "fieldtype": "Section Break",
+   "label": "Written by the service"
+  },
+  {
+   "fieldname": "department_when_added",
+   "fieldtype": "Link",
+   "label": "Department when added",
+   "options": "Department",
+   "read_only": 1
+  },
+  {
+   "fieldname": "removed_reason",
+   "fieldtype": "Data",
+   "label": "Taken off because",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "removed_at",
+   "fieldtype": "Datetime",
+   "label": "Taken off at",
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1
+  }
+ ]
+}

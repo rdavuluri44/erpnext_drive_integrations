@@ -1,0 +1,25 @@
+{
+  "doctype": "DocType",
+  "name": "Desk App Access",
+  "module": "Cloud Integrations",
+  "issingle": 1,
+  "custom": 0,
+  "field_order": ["help", "rules"],
+  "fields": [
+    {
+      "fieldname": "help",
+      "fieldtype": "HTML",
+      "options": "<p>Choose who sees an application in the Desk's top bar. An application that has no row here is shown to everyone. An application that has rows is shown only to people who hold at least one of the roles in them (System Manager and Administrator always see it). Give people the roles in the usual way (User, Role Profile).</p><p>This hides the application; it does not replace the application's own sign-in rules.</p>"
+    },
+    {
+      "fieldname": "rules",
+      "fieldtype": "Table",
+      "label": "Who sees which application",
+      "options": "Desk App Access Rule"
+    }
+  ],
+  "permissions": [
+    {"role": "System Manager", "read": 1, "write": 1, "create": 1}
+  ],
+  "track_changes": 1
+}

@@ -59,7 +59,8 @@ def plan(files, rules):
         for rule in matched:
             for stack in rule['stacks']:
                 entry = stacks.setdefault(stack, {'files': [], 'steps': [], 'restart': []})
-                entry['files'].append(path)
+                if path not in entry['files']:  # a file two rules name is listed once
+                    entry['files'].append(path)
                 for key in ('steps', 'restart'):
                     entry[key] += [s for s in rule.get(key, []) if s not in entry[key]]
             live += [s for s in rule.get('live', []) if s not in live]

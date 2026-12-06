@@ -208,7 +208,7 @@ class TestSiteTests(unittest.TestCase):
 
     def test_desk_entry_is_added_last_and_only_through_the_check(self):
         page = (ROOT / 'erpnext_drive_integrations/www/place_holder.py').read_text()
-        self.assertLess(page.index('apps.extend(cameras_desk.entries())'), page.index('context.portal_apps = apps'))
+        self.assertLess(page.index('apps.extend(cameras_desk.entries())'), page.index('context.portal_apps = '))
         desk = (ROOT / 'erpnext_drive_integrations/cameras/desk.py').read_text()
         self.assertIn('if not api.allowed(settings):', desk)
         self.assertTrue((ROOT / 'erpnext_drive_integrations/public/app-logos/external-cameras.svg').exists())
