@@ -1,7 +1,7 @@
 import frappe
 from frappe.utils import now_datetime, nowdate, cint
 from erpnext_drive_integrations.custom_hr.access import require_user, require_site, require_manager, site_ids, site_access, is_manager, is_hr_or_admin, entry_access, self_sites, supervised_users, can_verify, approval_access, member_site_ids, engineer_at, is_hr
-from erpnext_drive_integrations.custom_hr import app_start, attendance_exception, contract, domain, face_settings, handshake, request_log, service, teams
+from erpnext_drive_integrations.custom_hr import app_start, attendance_exception, contract, domain, face_settings, handshake, late_save, request_log, service, teams
 
 
 def data(value):
@@ -357,10 +357,15 @@ def self_check_in(payload):
 
 @frappe.whitelist(methods=['POST'])
 def self_correct(payload):
-    """Put a returned own check-in right and send it again (P122)."""
+    """Put a returned own check-in right and send it again (P122). A correction kept on the phone without signal and
+    sent later carries `made_at` and `clock_offset_s` (late_save; owner, 6 December 2026, OUT-1 item 3): refused
+    `too_old_to_save` past `late_save_max_days`; its location is judged against the time it was made."""
     payload = with_payload_id(payload)
-    return request_log.once('self_correct', payload.get('request_id'), lambda: service.self_correct(payload),
-                            payload.get('name'), content=payload)
+    made = late_save.stamp('self_correct', payload.get('request_id'), payload.get('made_at'),
+                           payload.get('clock_offset_s'))
+    return request_log.once('self_correct', payload.get('request_id'),
+                            lambda: service.self_correct(payload, made=made), payload.get('name'), content=payload,
+                            made_on_phone_at=made)
 
 
 @frappe.whitelist(methods=['POST'])

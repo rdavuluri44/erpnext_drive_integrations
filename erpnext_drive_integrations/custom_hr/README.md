@@ -370,6 +370,12 @@ engineer assignment changes.
   since. All of it is optional for the caller: the web page and older apps work as before. Since P158 every refusal
   of `review`, `verify` and `review_many` carries a code (`changed`, `not_ready`, `own_record`, …; per entry of
   `review_many` as `rule`). Details: `API.md`. A site gets the new record with `bench migrate`.
+- **Late saves (owner, 6 December 2026, "go with recommendation 1 to 5", item 3):** the phone may keep a write it
+  could not send (no signal) and send it later with `made_at` (its own clock) and `clock_offset_s`. `late_save.py`
+  corrects the time and refuses one older than `late_save_max_days` (default 7, 1 to 30; `too_old_to_save`) or in
+  the future (`time_future`); the corrected time is kept on the `App Request` row as `made_on_phone_at`, beside its
+  arrival. Taken by `self_correct` and the team tasks' `add` and `act`; never by a decision (online only). Leave from
+  the phone (P145) will use the same helper. Details: `API.md`, "A late save".
 - **Every save happens once (P157; owner, 1 December 2026, "like how Razorpay works"):** every write the phone app
   makes goes through the same log: attendance (`save_capture` and `face_capture` by their `capture_id`,
   `self_check_in`, `self_correct`, `self_check_out`, `submit`, `verify`, `review`, `review_many`, `hr_confirm`,
@@ -824,7 +830,8 @@ list.
   value with a notice and a mail to the owners named on the server, and closes the alert when all is well; it also
   reports server scripts switched on (`server_script_enabled`).
 - **Enforced where:** `auto_check_out_hours` and `location_max_age_minutes` by the server too (the stricter of the
-  setting in force at the capture and now); `trace_visible_to` by the server (a task's trail is answered only to the
+  setting in force at the capture and now); `late_save_max_days` by the server, as it stands when the late save
+  arrives (`late_save.py`); `trace_visible_to` by the server (a task's trail is answered only to the
   people it names); `key_unused_days` by the app until the server's device keys (P82) are built; `chat_one_to_one`
   and `mail_save_attachments` are the app's display choices, which no server of ours enforces.
 - `latest_app_version` reaches the app as `bootstrap`'s own field only while the download page really offers it.
@@ -865,6 +872,7 @@ list.
 | `mail_company_domains` |  | domain names | The company's mail domains: one per line; left out when empty, so the app uses its own default. |
 | `auto_check_out_hours` | 12 | 1 to 24 | Hours after a check-in before the automatic check-out: the server checks out at this time; fixed for each entry at its check-in. |
 | `location_max_age_minutes` | 5 | 1 to 30 | Minutes a location may be old at a capture: the server refuses an older one. |
+| `late_save_max_days` | 7 | 1 to 30 | Days a save kept on the phone without signal may be sent later: the server refuses an older one (`too_old_to_save`); decisions are never saved late (owner, 6 December 2026). |
 | `photo_max_side_px` (owner) | 1280 | 640 to 1920 | Longest side of a photo, in pixels: sent from the phone. |
 | `key_unused_days` (owner) | 7 | 1 to 90 | Days a phone key may stay unused: then the phone signs in again; the app applies it, and the server too when its device keys (P82) are built. |
 | `trace_visible_to` | admin | admin, all | Who sees an item's trail in the app: the server answers a task's trail only to these people. |

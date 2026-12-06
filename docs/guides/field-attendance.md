@@ -148,6 +148,15 @@ Follow [field project setup](../sop/field-project-setup.md) in order. In short:
   person's days with an own check-in or check-out without a location (a day once) in a rolling 7 days, at the admin's number (default 3), open a
   **no-location review** for whom the approval screen names. Why: anyone can switch location off, so the fence must
   not rest on the phone having one.
+- **A correction made without signal may be sent later, within an age limit; decisions stay online only** (owner,
+  6 December 2026: "go with recommendation 1 to 5", item 3, on the developer's OUT-1 on #225; decision "Late saves
+  from the phone"). The phone keeps the correction of a returned own check-in (`self_correct`) and sends it later
+  with the time it was made (`made_at`, its own clock, and `clock_offset_s`); the server takes it up to
+  `late_save_max_days` after it was made (admin setting, 7 by default, 1 to 30) and refuses it after that
+  (`too_old_to_save`): the person corrects it again. Its location must be fresh at the time it was made, not at its
+  arrival. Approving, rejecting, verifying and paying are never kept for later. Why: a person in the field often has
+  no signal; the write should not be lost, and its real time is kept beside its arrival. Replaces: a correction had
+  to be sent at once.
 - **A project manager's own check-in** inside the fence needs no approval (owner, 25 November 2026); outside the
   fence, or without a location (at a Poor GPS site only), it is accepted and the HR Head confirms it (owner,
   1 December 2026), the check-out too. A check-out inside the fence after a confirmed away check-in waits for nobody
@@ -208,6 +217,11 @@ Follow [field project setup](../sop/field-project-setup.md) in order. In short:
   `no_manual_removal`, `return_off`, `mock_location`, `outside_fence`, `location_inaccurate`, `location_old`,
   `already_checked_in`, `rejected_final`, `changed`, `version_needed`, `request_id_used`, `in_progress`, `engine_off`,
   `limit_reached`.
+- **Late saves** (owner, 6 December 2026): `custom_hr/late_save.py` (`made_time`, the rule without Frappe; `when` and
+  `stamp` on a site; `capture_time` for a late correction's location), called by `api.self_correct` before
+  `request_log.once`, which keeps the corrected time on the `App Request` row (`made_on_phone_at`, beside the row's
+  arrival time). Refusal codes `too_old_to_save`, `time_future`, `time_invalid`, `clock_invalid`. A resend whose first
+  answer is kept gets that answer, whatever its age now. Leave from the phone (P145) will use the same helper.
 
 **Settings** (each with its default and range, checked on save, changes logged):
 
@@ -221,6 +235,7 @@ Follow [field project setup](../sop/field-project-setup.md) in order. In short:
 | Field Site | Poor GPS site (`poor_gps_site`) | off | on, off |
 | Field Site | Engineer checks attendance before the project manager | off | on, off |
 | Field Approval Settings | team setup / team change / away check-in / supervisor review / no-location review approver | Either / Either / HR Head / Either / Either | Project manager, HR Head, Either |
+| Phone App Settings | `late_save_max_days` | 7 | 1 to 30 |
 | Field Attendance Exception Settings | `reminder_days` | 3 | 1 to 14 |
 | Field Attendance Exception Settings | `no_location_review_count` | 3 | 1 to 7 |
 | Field Face Settings | `match_line` (owner) | 0.45 | 0.38 to 0.70 |

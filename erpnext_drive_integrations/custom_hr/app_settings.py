@@ -25,9 +25,10 @@ Where the settings live:
   (`check_settings`) tells the admin about both, once, and closes the alert when all is well again; reading the
   settings never raises an alert (a read may be rolled back, and it happens at every capture).
 
-Two of the numbers are also the server's own rules, so phone and server never disagree:
-`auto_check_out_hours` (the automatic check-out, fixed at check-in) and `location_max_age_minutes` (how old a GPS fix
-may be at capture time). `trace_visible_to` is applied by the server too (team_tasks: who sees a task's trail).
+Three of the numbers are also the server's own rules, so phone and server never disagree:
+`auto_check_out_hours` (the automatic check-out, fixed at check-in), `location_max_age_minutes` (how old a GPS fix
+may be at capture time) and `late_save_max_days` (late_save: how old a write kept on the phone without signal may be
+when it arrives). `trace_visible_to` is applied by the server too (team_tasks: who sees a task's trail).
 Others are the app's own display choices, which no server of ours can enforce (`chat_one_to_one`,
 `mail_save_attachments`); `key_unused_days` is applied by the app until the server's device keys (P82) are built.
 
@@ -122,6 +123,9 @@ SETTINGS = (
             'the server checks out at this time; fixed for each entry at its check-in', 1, 24),
     Setting('location_max_age_minutes', 5, 'number', 'Minutes a location may be old at a capture',
             'the server refuses an older one', 1, 30),
+    # Late saves (owner, 6 December 2026, OUT-1 item 3; late_save.py): a write kept on the phone without signal.
+    Setting('late_save_max_days', 7, 'number', 'Days a save kept on the phone without signal may be sent later',
+            'the server refuses an older one (too_old_to_save); decisions are never saved late', 1, 30),
     Setting('photo_max_side_px', 1280, 'number', 'Longest side of a photo, in pixels', 'sent from the phone', 640, 1920,
             owner_only=True),
     Setting('key_unused_days', 7, 'number', 'Days a phone key may stay unused', 'then the phone signs in again; the '

@@ -71,6 +71,8 @@ location answers `mock_location` too (P136):
 | `already_checked_in` | a check-in for this shift and day exists |
 | `not_a_site_shift`, `no_shift` | the shift sent is not one of the site's; the site has none |
 | `offline_too_old`, `time_future`, `time_needed`, `clock_invalid` | an offline time that cannot be accepted |
+| `too_old_to_save`, `time_invalid` (also `time_future`, `clock_invalid`) | a late save (see "A late save"): made longer ago than `late_save_max_days`; a `made_at` that cannot be read (owner, 6 December 2026) |
+| `online_only` | a decision sent as a late save (with `made_at`): decisions are made online only (owner, 6 December 2026; the team tasks' `confirm` and `reopen`) |
 | `checkout_before_check_in`, `closed_automatically`, `no_open_check_in` | check-out |
 | `not_yours`, `not_returned`, `reason_needed` | a correction |
 | `no_employee`, `supervisor_records`, `not_your_site`, `company_mismatch` | who may check in where |
@@ -207,6 +209,27 @@ stores a JPEG of at most 1280 pixels.
   `server_now`). The server adds the difference to both times. The corrected time must lie within the last day and
   not more than 2 minutes in the future.
 
+**A late save** (owner, 6 December 2026: "go with recommendation 1 to 5", item 3, on the developer's OUT-1 on #225;
+`late_save.py`). The phone may keep a write it could not send (no signal) and send it later, with:
+
+| Field | Needed | What |
+|---|---|---|
+| `made_at` | for a late save | when the person made it, on the phone's clock: ISO 8601 (`2026-12-06T10:15:00`, or with a zone, `...+05:30` or `Z`; a time with a zone is put on the site's time zone) |
+| `clock_offset_s` | no (0) | server minus phone, in seconds, measured at the last connection, as for an offline capture; at most `late_save_max_days` days either way, else `clock_invalid` |
+
+The server corrects the time (`made_at` + `clock_offset_s`) and refuses it when it is older than
+`late_save_max_days` (a setting, 7 by default, 1 to 30; `too_old_to_save`; a save made exactly that long ago is still
+taken), more than 2 minutes in the future (`time_future`), or unreadable (`time_invalid`). The corrected time is kept
+on the request ID's row (`App Request.made_on_phone_at`), beside the row's own time of arrival. A write without
+`made_at` is made now, as before. A resend of a late save the server already answered gets its first answer, whatever
+its age now. **Decisions are never late saves** (approve, reject, verify, pay, review, decide stay online only): a
+decision call sent with `made_at` is refused `online_only` where the call takes the field, and the calls that take no
+`made_at` are made now.
+
+Calls that take a late save: `self_correct` (its place is judged against the time it was made, see there), and the
+team tasks' `add` and `act` (all actions except the checker's `confirm` and `reopen`; team tasks README). **Leave from
+the phone** (P145, Release 2, not built yet) will use the same helper (`late_save.when` / `late_save.stamp`).
+
 **Identifiers the client makes:** `request_id` and `capture_id` are 16 to 80 characters from `A-Z a-z 0-9 _ -`.
 
 **States of an attendance entry:** `Draft`, `Pending Verification`, `Submitted`, `Verified`, `Approved`, `Rejected`,
@@ -326,6 +349,7 @@ each key by its type and never falls back to its own default for a value it mere
 | `mail_company_domains` | list of texts | domain names in lower case; **left out** when empty | `[]` |
 | `auto_check_out_hours` | whole number | 1 to 24 | `12` |
 | `location_max_age_minutes` | whole number | 1 to 30 | `5` |
+| `late_save_max_days` | whole number | 1 to 30 | `7` |
 | `photo_max_side_px` | whole number | 640 to 1920 | `1280` |
 | `key_unused_days` | whole number | 1 to 90 | `7` |
 | `trace_visible_to` | text | `"admin"`, `"all"` | `"admin"` |
@@ -476,6 +500,12 @@ rejection is final (code `rejected_final`; owner, 30 November 2026). Takes `payl
 (optional, as for `self_check_out`), the place as for `self_check_in` (or `no_location`, only at a Poor GPS site, and
 then with a new `photo` checked against the person's own registered face, as a check-in without a location;
 `location_needed` elsewhere), `mock_location`, and `photo` when the entry has none and the site wants one.
+
+**Kept on the phone without signal** (owner, 6 December 2026; "A late save"): the payload also carries `made_at` and
+`clock_offset_s`, and (as an offline check-in) `offline: true` with the app's own `cue` and `cue_result`. The
+correction is refused `too_old_to_save` when made longer ago than `late_save_max_days`; its `gps_captured_at` gets the
+same clock correction and must lie within `location_max_age_minutes` of the time it was made (not of its arrival;
+`location_old`). `device_captured_at` is not used for a late correction.
 
 Answers `name`, `state` (`Submitted`), `revision`, `location_missing`. The check-in time stays the first one; the
 entry goes to the site's approvers again and is never approved without one.

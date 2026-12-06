@@ -44,6 +44,7 @@
   "section_8",
   "auto_check_out_hours",
   "location_max_age_minutes",
+  "late_save_max_days",
   "section_9",
   "latest_app_version",
   "latest_app_sha256",
@@ -328,6 +329,13 @@
    "fieldtype": "Int",
    "default": "5",
    "description": "Default 5; allowed 1 to 30. The server refuses an older one."
+  },
+  {
+   "fieldname": "late_save_max_days",
+   "label": "Days a save kept on the phone without signal may be sent later",
+   "fieldtype": "Int",
+   "default": "7",
+   "description": "Default 7; allowed 1 to 30. The server refuses an older one (too_old_to_save); decisions are never saved late."
   },
   {
    "fieldname": "section_9",

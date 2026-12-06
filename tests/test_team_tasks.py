@@ -687,5 +687,84 @@ class RequestIds(AppAdditions):
         source = (Path(api.__file__)).read_text(encoding='utf-8')
         self.assertIn("'photo': hashlib.sha256(str(photo).encode()).hexdigest() if photo else None", source)
 
+
+class LateSaves(AppAdditions):
+    """A task write kept on the phone without signal and sent later (owner, 6 December 2026, OUT-1 item 3;
+    custom_hr/late_save.py, its own tests in tests/test_late_saves.py): taken within `late_save_max_days`, refused
+    as an answer after it; a checker's confirm and reopen are online only."""
+
+    NOW = datetime.datetime(2026, 11, 29, 9, 0, 0)  # the stand-in site's clock (utils.now_datetime)
+
+    def setUp(self):
+        super().setUp()
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('request_log_site', Path(__file__).with_name('request_log_site.py'))
+        site = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(site)
+        self.log = site.RealLog(api.frappe).start()
+        self.addCleanup(self.log.stop)
+        for name, fn in (('savepoint', self.log.savepoint), ('rollback', self.log.rollback)):
+            original = getattr(api.frappe.db, name, None)
+            setattr(api.frappe.db, name, fn)
+            self.addCleanup(setattr, api.frappe.db, name, original) if original else self.addCleanup(
+                delattr, api.frappe.db, name)
+
+    def ago(self, **delta):
+        return (self.NOW - datetime.timedelta(**delta)).isoformat()
+
+    def add(self, request_id, **extra):
+        return api.add('Fix the fence', project='Site 1', department='Assets', responsible=MECH,
+                       due_date='2026-12-05', request_id=request_id, **extra)
+
+    def test_add_takes_a_late_save_and_keeps_its_time(self):
+        self.as_user(HEAD)
+        made = self.add('late-add-000000001', made_at=self.ago(days=6, hours=23), clock_offset_s=60)
+        self.assertTrue(made['ok'])
+        (row,) = self.log.by_id('late-add-000000001')
+        self.assertEqual(row.made_on_phone_at, self.NOW - datetime.timedelta(days=6, hours=23, seconds=-60))
+
+    def test_add_refuses_a_too_old_save_as_an_answer_and_keeps_nothing(self):
+        self.as_user(HEAD)
+        out = self.add('late-add-000000002', made_at=self.ago(days=7, seconds=1))
+        self.assertEqual((out['ok'], out['code']), (False, 'too_old_to_save'))
+        self.assertEqual(self.log.by_id('late-add-000000002'), [])
+        self.assertFalse(any(t.get('title') == 'Fix the fence' for t in SITE.store['Team Task'].values()))
+        self.assertEqual(self.add('late-add-000000003', made_at=self.ago(days=-1))['code'], 'time_future')
+        self.assertEqual(self.add('late-add-000000004', made_at='soon')['code'], 'time_invalid')
+
+    def test_add_without_made_at_is_made_now(self):
+        self.as_user(HEAD)
+        self.assertTrue(self.add('late-add-000000005')['ok'])
+        (row,) = self.log.by_id('late-add-000000005')
+        self.assertNotIn('made_on_phone_at', row)
+
+    def test_act_takes_a_late_save_and_refuses_a_too_old_one(self):
+        self.as_user(HEAD)
+        name = self.add('late-act-000000000')['name']
+        self.as_user(MECH)
+        old = api.act(name, 'start', revision=0, request_id='late-act-000000001', made_at=self.ago(days=8))
+        self.assertEqual((old['ok'], old['code']), (False, 'too_old_to_save'))
+        self.assertEqual(SITE.store['Team Task'][name]['state'], rules.OPEN, 'nothing changed')
+        late = api.act(name, 'start', revision=0, request_id='late-act-000000002', made_at=self.ago(days=2))
+        self.assertEqual(late['task']['state'], rules.WORKING)
+        (row,) = self.log.by_id('late-act-000000002')
+        self.assertEqual(row.made_on_phone_at, self.NOW - datetime.timedelta(days=2))
+
+    def test_a_checkers_decision_is_never_a_late_save(self):
+        self.as_user(HEAD)
+        name = api.add('Check the pump', department='Assets', responsible=MECH, due_date='2026-12-05',
+                       needs_check=1)['name']
+        for action in ('confirm', 'reopen'):
+            out = api.act(name, action, request_id='late-decision-' + action.ljust(8, '0'), made_at=self.ago(hours=1))
+            self.assertEqual((out['ok'], out['code']), (False, 'online_only'), action)
+        self.assertEqual(api.ONLINE_ONLY, ('confirm', 'reopen'))
+
+    def test_the_time_is_part_of_the_content_only_when_sent(self):
+        source = Path(api.__file__).read_text(encoding='utf-8')
+        self.assertIn('_late_content(content, made_at, clock_offset_s)', source)
+        self.assertEqual(api._late_content({'a': 1}, None, None), {'a': 1}, 'earlier fingerprints do not change')
+        self.assertEqual(api._late_content({'a': 1}, 'x', 5), {'a': 1, 'made_at': 'x', 'clock_offset_s': 5})
+
+
 if __name__ == '__main__':
     unittest.main()

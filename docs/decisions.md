@@ -105,6 +105,32 @@ discussion that led to a decision is not repeated here.
   `integrations/authentik/configuration.json`, `integrations/authentik/configure_test_clients.py`,
   `integrations/mail/README.md`; register AUTHENTIK-15. AI-assisted by Claude Code.
 
+### Late saves from the phone: a write kept without signal is sent later, within an age limit (OUT-1 on #225, item 3)
+
+- **Decision (owner, 6 December 2026: "go with recommendation 1 to 5", item 3):** the phone app may keep a write it
+  could not send (no signal) and send it later. The write carries `made_at` (the phone's clock) and
+  `clock_offset_s` (server minus phone, as the own check-in sends it); the server corrects the time, refuses one made
+  longer ago than the new admin setting `late_save_max_days` (default 7, 1 to 30; `too_old_to_save`) or in the future
+  beyond the two-minute tolerance (`time_future`), and keeps the corrected time beside the arrival time
+  (`made_on_phone_at` on the request ID's `App Request` row). A write without `made_at` is made now, as before
+  (additive; older apps keep working). Taken by `self_correct` and the team tasks' `add` and `act`. **Decisions
+  (approve, reject, verify, pay, review, decide) stay online only** and are not late saves; a task's `confirm` and
+  `reopen` are the checker's decisions and are refused when sent late (`online_only`). A resend whose first answer is
+  kept gets that answer, whatever its age now. Leave from the phone (P145, Release 2) will use the same helper.
+- **Why:** field people often work without signal; a write should not be lost because of it, and the time it was
+  really made must stay visible beside its arrival. An age limit keeps a phone from backdating work indefinitely;
+  decisions need the current state of the record, so they are made online only. A late correction's location is
+  judged against the time it was made, not its arrival, or every late correction would be refused `location_old`.
+- **The setting is an admin setting, not owner-only:** like `location_max_age_minutes` and `auto_check_out_hours`
+  (the other time limits the server applies), it is an operational choice bounded by its range (at most 30 days, at
+  least 1), not a security number such as the lock times or the face match line. The phone receives it in
+  `bootstrap`'s `settings`, so it can tell the person before sending a save the server would refuse.
+- **Contract:** the mobile contract fingerprint is renewed (additive: `made_at` and `clock_offset_s` on
+  `self_correct`, `team_tasks.add` and `team_tasks.act`; no minimum app version raised).
+- **Where (guide):** `docs/guides/field-attendance.md` (the rule and the code for own corrections) and
+  `docs/guides/team-tasks-and-inbox.md` (tasks); `custom_hr/late_save.py`, `custom_hr/API.md` ("A late save"),
+  `custom_hr/README.md` (the setting), `team_tasks/README.md`. AI-assisted by Claude Code.
+
 ### The check-in's location details are signed by the app now, compared by the server later (P172, CI-7 on #225)
 
 - **Decision (owner, 6 December 2026: "go" to the recommendation):** the app adds `mock_location`,

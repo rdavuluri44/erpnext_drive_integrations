@@ -67,6 +67,11 @@ A person at one of the three management levels who was given both projects and d
 retry after a lost answer never makes a second task; the same ID with other content is refused ("This request
 identifier is already used."); a refused call keeps nothing. Without an ID the calls work as before.
 
+**Late saves (owner, 6 December 2026):** `add` and `act` also take `made_at` and `clock_offset_s` for a write the
+phone kept without signal and sent later (`custom_hr/late_save.py`; `custom_hr/API.md`, "A late save"). Older than
+`late_save_max_days` (Phone App Settings, default 7, 1 to 30) it is refused as an answer `{"ok": false, "code":
+"too_old_to_save"}`; a checker's `confirm` and `reopen` are decisions and refused when sent late (`online_only`).
+
 ## Requirements
 
 Frappe and ERPNext as for the rest of this app. It reads ERPNext's `Employee` (user, designation, department, reports to, status), `Designation`, `Department` and `Project`. The Inbox also reads Frappe's `Workflow Action` and `Notification Log`, and, when installed, the notification service's `Notification Record` (P108) and the admin alert inbox's `System Alert` (P72). No other module of this repository is needed.
