@@ -35,6 +35,18 @@ def camera_recorder(profile):
     return str(ipaddress.IPv4Address(parts.hostname)),int(parts.port)
 
 
+TELEGRAM_API='api.telegram.org'
+
+
+def telegram_addresses(profile,resolve=None):
+    """P178: the Bot API's IPv4 addresses, only when the test profile says `test_outside_chat: true` (owner, 6
+    December 2026: the company bot is tried on the test site). Only this host's addresses, only port 443; the bot
+    itself answers only the Telegram accounts in the site's `test_recipients`."""
+    if profile.get('test_outside_chat') is not True:return set()
+    resolve=resolve or (lambda host:{row[4][0] for row in socket.getaddrinfo(host,443,socket.AF_INET)})
+    return {str(ipaddress.IPv4Address(a)) for a in resolve(TELEGRAM_API)}
+
+
 def apply(profile):
     if profile.get('tier')!='test':raise ValueError('Only test egress may be restricted')
     network=json.loads(subprocess.check_output(['docker','network','inspect',profile['network']]))[0]
@@ -63,6 +75,9 @@ def apply(profile):
     if address:
         # P87: the Cameras application reaches only the recorder's own address and port.
         call('-A',staging,'-d',address,'-p','tcp','--dport',str(port),'-j','ACCEPT')
+    for address in sorted(telegram_addresses(profile)):
+        # P178: the company bot reaches only Telegram's Bot API, over HTTPS.
+        call('-A',staging,'-d',address,'-p','tcp','--dport','443','-j','ACCEPT')
     call('-A',staging,'-j','REJECT')
     # Only this workspace source subnet jumps through this instance's chain.
     if call('-C','DOCKER-USER','-s',subnet,'-j',chain,check=False).returncode:

@@ -137,3 +137,10 @@ profile's site settings; empty by default). To try a sensitive file's code on th
 address on that list, make the link for that address, and take the address off again afterwards. Code:
 `file_links/service.py` (`_mail_code`); refusal `mail_failed` for every other address.
 
+## Telegram's Bot API from the test site (owner, 6 December 2026)
+
+The test site's outbound firewall refuses everything but the sign-in service, the test mail account and the camera
+recorder. With `test_outside_chat: true` in the test runtime profile it also lets the ERP reach Telegram's Bot API
+(`api.telegram.org`, port 443), so the company bot can be tried there. The bot answers only the Telegram accounts
+listed in the site's `cloud_outside_chat.test_recipients`.
+

@@ -198,6 +198,12 @@ class TestSiteTests(unittest.TestCase):
                 test_egress.camera_recorder({'test_cameras': {'recorder_url': url}})
         source = (ROOT / 'tools/test_egress.py').read_text()
         self.assertLess(source.index("address,port=camera_recorder(profile)"), source.index("call('-A',staging,'-j','REJECT')"))
+        # P178: Telegram's Bot API only when the test profile asks for it, IPv4 only, before the final REJECT.
+        fake = lambda host: {'149.154.166.110'} if host == 'api.telegram.org' else set()
+        self.assertEqual(test_egress.telegram_addresses({}, fake), set())
+        self.assertEqual(test_egress.telegram_addresses({'test_outside_chat': 'yes'}, fake), set())
+        self.assertEqual(test_egress.telegram_addresses({'test_outside_chat': True}, fake), {'149.154.166.110'})
+        self.assertLess(source.index('telegram_addresses(profile)'), source.index("call('-A',staging,'-j','REJECT')"))
 
     def test_example_profile_feeds_valid_settings(self):
         example = json.loads((ROOT / 'deployment/test-runtime.example.json').read_text())['test_cameras']

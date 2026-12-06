@@ -6,6 +6,18 @@ discussion that led to a decision is not repeated here.
 
 ## 2026-12-06
 
+### The test site may reach Telegram's Bot API, and nothing else new (P178)
+
+- **Decision (owner's go of 6 December 2026 to try the company bot on the test site):** the test site's outbound
+  firewall (`tools/test_egress.py`) adds Telegram's Bot API (`api.telegram.org`, its IPv4 addresses, port 443) when
+  the test runtime profile says `test_outside_chat: true`. As with the test mail (P38) and the cameras (P87), one
+  host, one port; everything else stays refused.
+- **Why:** the bot's calls to Telegram (registering its address, answering) were refused by the test firewall. The
+  bot on a test site answers only the Telegram accounts in `cloud_outside_chat.test_recipients`.
+- **Where:** `docs/guides/operations-test-site.md` (guide; no manual step beyond the profile key);
+  `tools/test_egress.py` (`telegram_addresses`), `tests/test_cameras.py`, `outside_chat/README.md`.
+  AI-assisted by Claude Code.
+
 ### The check-in's location details are signed by the app now, compared by the server later (P172, CI-7 on #225)
 
 - **Decision (owner, 6 December 2026: "go" to the recommendation):** the app adds `mock_location`,

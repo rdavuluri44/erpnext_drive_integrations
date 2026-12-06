@@ -160,6 +160,7 @@ they are.
 |---|---|
 | `cloud_outside_chat.bot_token_file` or `cloud_outside_chat.bot_token` | the bot's token from Telegram's BotFather: a file's path, or the value |
 | `cloud_outside_chat.webhook_secret_file` or `cloud_outside_chat.webhook_secret` | the secret Telegram sends with every call: 32 to 256 of `A-Z a-z 0-9 _ -`, made by us |
+| (test site) `test_outside_chat: true` in the test runtime profile | the test site's outbound firewall (`tools/test_egress.py`) lets the ERP reach only Telegram's Bot API (`api.telegram.org`, port 443) besides what it reached before; without it the bot cannot answer on a test site |
 | `cloud_outside_chat.test_recipients` | on a test site: the list of Telegram user ids the bot may hear and write to. Everyone else is ignored. Leave it out on production |
 | `cloud_outside_chat.bot_username` | the bot's public name (5 to 32 letters, digits, `_`; not a secret). A fallback mail carries `https://t.me/<name>`; without it the mail has no link |
 | `chat_rooms` | the chat rooms module's setting (the chat server and the bot's token) |
