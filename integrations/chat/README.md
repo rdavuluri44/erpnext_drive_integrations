@@ -61,8 +61,12 @@ Settings are in `deployment/stacks/inputs.json` as `CI_CHAT_CONFIGURE_*`:
 - **`LOCALPART_TEMPLATE`:** how a person's chat name is made from what the sign-in service says about them. It must give a valid Matrix name (lower-case letters, digits and `._=-/+`) that never changes for that person. The default is the `chat_name` claim (owner, 27 November 2026: `firstname.initial`, with a number on a clash, made once at onboarding), because sign-in user names are mail addresses, which Matrix does not accept. A person without a chat name cannot sign in to chat.
 - **`CHAT_WEB_URL`:** the chat screen's own address (default: the `chat-web` host), the one place the Desk's
   chat screen may receive a sign-in.
-- **`APP_REDIRECT`:** the address of our phone app's own to which its chat sign-in returns (default
-  `in.unformat.erp:/chat`). Only these two clients may sign people in (owner, 29 November 2026, P18): the Desk's
+- **`APP_REDIRECT`:** where our phone app's chat sign-in returns: its verified https App Link
+  `https://<ERP host>/chat-signed-in` (P147; owner, 6 December 2026), the default once the renderer puts in the ERP
+  host. Only that path on an https host is accepted; a private scheme such as `in.unformat.erp:/chat` (accepted
+  until 6 December 2026) is refused, because any app on a phone can claim one. The ERP serves the App Link file
+  (`/.well-known/assetlinks.json`, from its `cloud_native_app` fingerprints, P134) and, for a browser, a static
+  "Open the app" page at that path (`www/chat_signed_in`), as it does for mail's `/mail-signed-in`. Only these two clients may sign people in (owner, 29 November 2026, P18): the Desk's
   chat screen (`01JDESKCHATWEB000000000000`) and the phone app (`01JAPPCHAT0000000000000000`). Other chat apps
   cannot register themselves (the proxy refuses the registration address) and the old-style login is not served.
 - **`FEDERATION`:** `off` (default) or `on`; see "Other Matrix servers" above. With `on`, Synapse also answers

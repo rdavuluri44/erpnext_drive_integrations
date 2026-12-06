@@ -721,7 +721,7 @@
   },
   "CI_CHAT_CONFIGURE_APP_REDIRECT": {
     "kind": "setting",
-    "default": "in.unformat.erp:/chat"
+    "default": "https://erp.example.com/chat-signed-in"
   },
   "CI_CHAT_CONFIGURE_CALLS": {
     "kind": "setting",

@@ -148,6 +148,7 @@
         "erpnext_drive_integrations/www/signed_out.*",
         "erpnext_drive_integrations/www/signed_in.*",
         "erpnext_drive_integrations/www/mail_signed_in.*",
+        "erpnext_drive_integrations/www/chat_signed_in.*",
         "erpnext_drive_integrations/www/place_holder.*",
         "erpnext_drive_integrations/www/__init__.py",
         "erpnext_drive_integrations/public/slash-search-*.js",

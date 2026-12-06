@@ -21,6 +21,44 @@ from authentik.providers.proxy.models import ProxyProvider
 
 # P148: the phone app's mail sign-in return path on the ERP's host (the same in integrations/authentik/configuration.json).
 MAIL_APP_RETURN_PATH = '/mail-signed-in'
+# P148, ML-2 on #225 (owner, 6 December 2026): the mail client's tokens, settings of the private profile's `office-mail`
+# entry with their default and allowed range (the same values as office-mail in configuration.json):
+# - access_token_minutes: how long one access token works. Short, because the mail server accepts it until it ends and
+#   the phone holds it; the app renews it with its refresh token without the person noticing.
+# - refresh_token_days: how long the app stays signed in to mail without a passkey (the webmail too).
+# - refresh_renew_days: a refresh in the last this-many days of a refresh token gives a new one for refresh_token_days
+#   (the old one is revoked), so a person who opens mail at least once a week stays signed in; 0 renews at every
+#   refresh. Must be below refresh_token_days.
+MAIL_TOKEN_SETTINGS = {'access_token_minutes': (5, 1, 60), 'refresh_token_days': (30, 1, 90),
+                       'refresh_renew_days': (7, 0, 29)}
+# No test client offers the password grant (P148; owner, 1 December 2026), whatever the production provider it is
+# copied from still lists; the mail client offers exactly the authorization code and its refresh token.
+MAIL_GRANT_TYPES = ['authorization_code', 'refresh_token']
+
+
+def mail_token_lifetimes(settings):
+    """authentik's three lifetime fields of the mail client from its profile entry; raises ValueError naming the
+    setting that is not a whole number in its range."""
+    values = {}
+    for name, (default, low, high) in MAIL_TOKEN_SETTINGS.items():
+        value = settings.get(name, default)
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise ValueError('%s must be a whole number from %d to %d' % (name, low, high))
+        values[name] = value
+    if values['refresh_renew_days'] >= values['refresh_token_days']:
+        raise ValueError('refresh_renew_days must be below refresh_token_days')
+    return {'access_token_validity': 'minutes=%d' % values['access_token_minutes'],
+            'refresh_token_validity': 'days=%d' % values['refresh_token_days'],
+            'refresh_token_threshold': ('days=%d' % values['refresh_renew_days']) if values['refresh_renew_days']
+            else 'seconds=0'}
+
+
+def grant_types(key, copied):
+    """The test client's grant types: the mail client's fixed pair, any other client's copied list without the
+    password grant and without repeats."""
+    if key == 'office-mail':
+        return list(MAIL_GRANT_TYPES)
+    return [grant for grant in dict.fromkeys(copied or []) if grant != 'password']
 
 
 def test_signout_flow(prefix, erp_url):
@@ -105,7 +143,13 @@ def configure(profile_path, output_path):
                 attrs.update({'client_id':prefix+key,'client_secret':'' if attrs.get('client_type')=='public' else secrets.token_urlsafe(48),
                     'redirect_uris':[{'matching_mode':'strict','url':url} for url in callbacks],
                     'access_token_validity':'minutes=5','refresh_token_validity':'days=30',
+                    'grant_types':grant_types(key,attrs.get('grant_types')),
                     'logout_uri':settings.get('backchannel_url','')})
+                if key=='office-mail':
+                    # ML-2: a public client (no secret on the phone; PKCE S256 required at the proxy, AUTHENTIK-15),
+                    # so its token and revocation endpoints take the client ID alone; lifetimes from the settings.
+                    attrs.update(mail_token_lifetimes(settings))
+                    attrs['client_type']='public'
                 if settings.get('backchannel_url'):
                     attrs['logout_method']='backchannel'
             else:
@@ -123,6 +167,10 @@ def configure(profile_path, output_path):
             provider=serializer.save()
             if key=='erpnext':
                 provider.property_mappings.add(approval)
+            if key=='office-mail':
+                # ML-2: the app's refresh token needs the offline_access scope, whatever production's copy lists.
+                provider.property_mappings.add(ScopeMapping.objects.get(
+                    managed='goauthentik.io/providers/oauth2/scope-offline_access'))
             app,_=Application.objects.update_or_create(slug=slug,defaults={
                 'name':settings['name'],'provider':provider,'meta_launch_url':settings['url'],
                 'meta_hide':True,'open_in_new_tab':False,'group':''})
