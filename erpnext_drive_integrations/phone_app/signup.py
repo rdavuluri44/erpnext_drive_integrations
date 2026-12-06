@@ -990,6 +990,7 @@ def detail(name):
     item = view(doc, user, with_photo=True)
     if not item['actions'] and not holds_role(user, ADMIN_ROLE):  # the admin may read the request in the Desk anyway
         refuse('This sign-up request is not for you to decide.', 'not_allowed', frappe.PermissionError)
+    item['number_verified'] = number_verified(doc)   # additive (6 December 2026, AD2): the request page shows it too
     return item
 
 

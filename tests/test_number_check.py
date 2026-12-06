@@ -785,6 +785,18 @@ class TheAdminsPhone(Site):
         check['number'], check['state'] = '9876543210', rules.EXPIRED
         self.assertIs(signup.pending()['items'][0]['number_verified'], False)
 
+    def test_the_request_page_says_it_too(self):
+        base.reset()
+        base.TABLES[rules.DOCTYPE] = {}
+        base.ask()
+        base.as_user(ADMIN)
+        base.ROLES[ADMIN] = ['System Manager']
+        name = signup.pending()['items'][0]['name']
+        self.assertIs(signup.detail(name)['number_verified'], False)
+        base.TABLES[rules.DOCTYPE]['PNC-1'] = {'name': 'PNC-1', 'user': RAVI, 'state': rules.IN_PERSON,
+                                                'number': '9876543210', 'requested_at': base.NOW[0], 'receiver': None}
+        self.assertIs(signup.detail(name)['number_verified'], True)
+
 
 class TheSource(unittest.TestCase):
     APP = ROOT / 'erpnext_drive_integrations' / 'phone_app'
