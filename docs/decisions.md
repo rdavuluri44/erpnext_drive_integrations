@@ -6,6 +6,17 @@ discussion that led to a decision is not repeated here.
 
 ## 2026-12-06
 
+### The model conversion refuses other programs from the start (P135)
+
+- **Decision (owner, 6 December 2026: "ok" to the review of #229):** our `convert.py` takes the developer's fuller
+  block from #229: starting another program is refused before numpy and onnx2tf are imported, through every
+  Python-level route (`subprocess.Popen` as a subclass, `os.system`, `os.exec*`, `os.spawn*`, `os.posix_spawn*`,
+  `os.startfile`, `_winapi.CreateProcess`). Our model files and their SHA-256 are kept; #229's files and checksums
+  are not taken, and #229 closes once the batch that carries our files is merged.
+- **Why:** ours replaced only `subprocess.Popen`, and only after `import onnx2tf`, the gap we had noted ourselves.
+- **Where:** no manual step: the script enforces it; `deployment/face-models/minifasnet-litert/convert.py` and its
+  `README.md`. AI-assisted by Claude Code.
+
 ### The check-in's location details are signed by the app now, compared by the server later (P172, CI-7 on #225)
 
 - **Decision (owner, 6 December 2026: "go" to the recommendation):** the app adds `mock_location`,
