@@ -378,11 +378,52 @@ class WhatItMayDo(SendToken):
         self.refused('send_only', send_token.check_offline_check_in, {})
         self.refused('send_only', send_token.check_offline_check_in, 'not a payload')
 
-    def test_a_checkers_decision_on_a_task_refuses_it(self):
-        for action in ('confirm', 'reopen'):
-            self.assertFalse(send_token.task_action_allowed(action))
-        for action in ('start', 'wait', 'done', 'cancel', 'assign', 'move_due'):
-            self.assertTrue(send_token.task_action_allowed(action))
+    def test_only_an_offline_check_out(self):
+        # BG-S1: as the offline check-in; an online check-out needs the normal session.
+        send_token.check_offline_check_out({'offline': True, 'request_id': 'x'})
+        self.refused('send_only', send_token.check_offline_check_out, {'offline': False})
+        self.refused('send_only', send_token.check_offline_check_out, {})
+        self.refused('send_only', send_token.check_offline_check_out, 'not a payload')
+        self.assertIn(P + 'custom_hr.api.self_check_out', send_token.CALLS)
+        self.assertIn('self_check_out', send_token.call_names())
+
+    def test_only_the_persons_own_steps_on_a_task(self):
+        # BG-S4: start, wait and done only; every other action of the rules, and any added later, refuses it.
+        from erpnext_drive_integrations.team_tasks import rules as task_rules
+        for action in list(task_rules.ACTIONS) + ['anything_new']:
+            self.assertEqual(send_token.task_action_allowed(action), action in ('start', 'wait', 'done'), action)
+        self.assertTrue(send_token.task_add_allowed('pm@x'))
+        self.assertFalse(send_token.task_add_allowed('hr@x'), 'a task for someone else')
+        self.assertFalse(send_token.task_add_allowed(None), 'an unassigned task')
+        self.assertFalse(send_token.task_add_allowed('pm@x', '!room:x', '$event'), 'a task from a chat message')
+
+    def late(self, call, document, kind=None, private=None, content=None):
+        signed, signature = gates.signed(private or self.private, kind or presence.rules.LATE_KINDS[call], document)
+        return send_token.late_signature_problem(call, content if content is not None else document, signed,
+                                                 signature)
+
+    def test_each_late_save_is_signed_by_the_phone_key_with_its_own_prefix(self):
+        # BG-S6: the same key and the same verification as the offline check-in, a prefix per call.
+        self.private, self.key = gates.key_pair()
+        kinds = presence.rules.LATE_KINDS
+        self.assertEqual(sorted(kinds), ['self_check_out', 'self_correct', 'team_tasks.act', 'team_tasks.add'])
+        self.assertEqual(len(set(kinds.values()) | {presence.rules.CHECK_IN, presence.rules.HEARTBEAT}), 6)
+        self.assertEqual(presence.rules.message(kinds['self_correct'], b'{}'), b'unformat-late-self-correct-v1\n{}')
+        content = {'name': 'FAE-1', 'remarks': 'here', 'request_id': 'r' * 20, 'made_at': '2026-12-05T10:00:00',
+                   'user': 'pm@x', 'photo_sha256': None}
+        self.assertIsNone(self.late('self_correct', content))
+        self.assertEqual(self.late('self_correct', content, kind=presence.rules.CHECK_IN)[0], 'signature_invalid')
+        self.assertEqual(self.late('self_correct', content, kind=kinds['team_tasks.act'])[0], 'signature_invalid')
+        self.assertEqual(self.late('self_correct', content, private=gates.key_pair()[0])[0], 'signature_invalid')
+        self.assertEqual(self.late('self_correct', dict(content, remarks='other'), content=content)[0],
+                         'signature_mismatch')
+        self.assertEqual(send_token.late_signature_problem('self_correct', content, None, None)[0],
+                         'signature_needed')
+        with mock.patch.object(signin_service, 'phone_public_key', side_effect=signin_service.Unavailable('down')):
+            self.assertEqual(self.late('self_correct', content)[0], 'key_check_unavailable')
+        # Without the token: never asked.
+        delattr(fake.local, send_token.LOCAL)
+        self.assertIsNone(send_token.late_signature_problem('self_correct', content, None, None))
 
     def test_request_status_only_for_the_calls_it_may_send(self):
         self.store.app_requests[('a' * 20, 'pm@x')] = {'method': 'approval_decide', 'creation': 'x',
@@ -402,7 +443,9 @@ class WhatItMayDo(SendToken):
     def test_without_the_token_nothing_changes(self):
         delattr(fake.local, send_token.LOCAL)
         send_token.check_offline_check_in({'offline': False})
+        send_token.check_offline_check_out({'offline': False})
         self.assertTrue(send_token.task_action_allowed('confirm'))
+        self.assertTrue(send_token.task_add_allowed('hr@x', '!room:x', '$event'))
         send_token.check_logged_call('approval_decide')
 
     def test_it_cannot_issue_another(self):

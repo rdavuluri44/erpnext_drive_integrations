@@ -364,6 +364,12 @@ def self_correct(payload):
     sent later carries `made_at` and `clock_offset_s` (late_save; owner, 6 December 2026, OUT-1 item 3): refused
     `too_old_to_save` past `late_save_max_days`; its location is judged against the time it was made."""
     payload = with_payload_id(payload)
+    from erpnext_drive_integrations.custom_hr import send_token
+    # BG-S6: sent with the send-only token, signed by the phone key when it was saved (`late_signed`,
+    # `late_signature`); the signature is never part of the request's content, whichever credential sends it (BG-S5).
+    send_token.check_late_signature('self_correct', payload, payload.get(send_token.LATE_SIGNED),
+                                    payload.get(send_token.LATE_SIGNATURE))
+    send_token.without_signature(payload)
     made = late_save.stamp('self_correct', payload.get('request_id'), payload.get('made_at'),
                            payload.get('clock_offset_s'))
     return request_log.once('self_correct', payload.get('request_id'),
@@ -373,7 +379,14 @@ def self_correct(payload):
 
 @frappe.whitelist(methods=['POST'])
 def self_check_out(payload):
+    """With a send-only token (BG-S1) only a check-out taken without signal (`offline: true`), signed by the phone key
+    when it was taken (BG-S6, `late_signed`, `late_signature`); else `send_only`."""
     payload = with_payload_id(payload)
+    from erpnext_drive_integrations.custom_hr import send_token
+    send_token.check_offline_check_out(payload)
+    send_token.check_late_signature('self_check_out', payload, payload.get(send_token.LATE_SIGNED),
+                                    payload.get(send_token.LATE_SIGNATURE))
+    send_token.without_signature(payload)
     return request_log.once('self_check_out', payload.get('request_id'), lambda: service.self_checkout(payload),
                             payload.get('name'), content=payload)
 

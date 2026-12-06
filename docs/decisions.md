@@ -105,6 +105,37 @@ discussion that led to a decision is not repeated here.
   `integrations/authentik/configuration.json`, `integrations/authentik/configure_test_clients.py`,
   `integrations/mail/README.md`; register AUTHENTIK-15. AI-assisted by Claude Code.
 
+### The send-only token, narrowed: offline check-out, own task steps only, a signature per late save (BG-S1, BG-S4, BG-S6 on #225)
+
+- **Decision (owner, 6 December 2026: "ok" to the developer's review of the send-only token's contract):**
+  (1) **BG-S1:** the offline own check-out is sent with the token, exactly like the offline own check-in
+  (`self_check_out` with `offline: true` only; an online check-out needs the unlocked app's session).
+  (2) **BG-S4:** with the token, task `act` takes only `start`, `wait` and `done` on a task the person is responsible
+  for; `confirm`, `reopen`, `cancel`, `assign`, `move_due` and any action added later answer `send_only`. Task `add`
+  stays, but only for a task for the person themselves: giving a task to someone else, leaving it unassigned for a
+  department and making it from a chat message are a manager's or a supervisor's acts (the rules' `check_new`), so
+  they wait for the unlocked app (`send_only`).
+  (3) **BG-S6:** every late save sent with the token (`self_correct`, `self_check_out`, task `add` and `act`) carries
+  the phone key's signature made when it was saved (`late_signed`, `late_signature`), over everything it sends (the
+  photo as its SHA-256), the person, its `request_id` and its time (`made_at`; for a check-out `device_captured_at`),
+  with a prefix per call (`unformat-late-self-correct-v1`, `unformat-late-self-check-out-v1`,
+  `unformat-late-task-add-v1`, `unformat-late-task-act-v1`), checked against the key the sign-in service holds, as the
+  offline check-in's signature. Refusals: `signature_needed`, `signature_invalid`, `signature_mismatch`,
+  `key_check_unavailable`. `phone_heartbeat` and `request_status` need none. Without the token nothing changes.
+- **Recorded facts, no change:** **BG-S5** a request ID is the same request for the same person whichever credential
+  sent it (the request log keeps the person, the call and the content, not the credential; the signature fields are
+  not part of the content). **BG-S8** `same_network_check_minutes` is 15 by default, 15 to 30, so a background job
+  every 15 minutes fits. `face_sync` captures are not signed by the person's key (they are tied to the attested face
+  phone and re-checked on the server); left as they are.
+- **Why:** the token is a bearer secret for up to `late_save_max_days`; copied out of a broken phone it could have made
+  new corrections, check-outs and task steps. With a signature that needed the fingerprint when the entry was saved, it
+  can only carry what the person really made, and a manager's or checker's act never goes without the unlocked app.
+- **Contract:** the mobile contract fingerprint is renewed (additive for apps that do not use the token: only a request
+  with `X-Unformat-Send-Token` must sign and is narrowed; no minimum app version raised).
+- **Where (guide):** `docs/guides/device-and-presence.md` ("Sending while the phone is locked"); `custom_hr/send_token.py`,
+  `custom_hr/presence_rules.py` (`LATE_KINDS`), `custom_hr/api.py`, `team_tasks/api.py`, `team_tasks/service.py`,
+  `custom_hr/API.md`, `custom_hr/README.md`, `team_tasks/README.md`. AI-assisted by Claude Code.
+
 ### Sending what the phone already made while it is locked: a send-only token (BG-1b on #225)
 
 - **Decision (owner, 6 December 2026, in their words):** "the offline submission is important and we dont need the
@@ -1221,6 +1252,8 @@ own phone; the server decides the match as below.)*
     runtime memory with Builder alongside the other apps.
 - **Adds to the ERP core image,** so it needs a core rebuild and goes with the next core batch, after today's trial
   release. The 2-level dropdown for Builder's own UI is a follow-on under P170 that reuses the Insights overlay.
+- **Where:** no manual step: the ERP core image build adds the app (`deployment/upstream-lock.json`,
+  `tools/build_erp_core.py`); `docs/guides/operations-build-and-deploy.md`. AI-assisted by Claude Code.
 
 ### Thin clients: downloads helper, no browser login box (P190)
 
@@ -1710,7 +1743,8 @@ written with P48 and P166.
   The fix makes the relay source trusted for the forwarded header (via `proxy_protocol_trusted_ips` →
   `coolify_proxy_hosts.py`) and removes it from the admin range, so admin is allowed for real tailnet devices
   and refused for the internet, and a request with no forwarded header can never pass on the relay's address.
-- **Where:** `tools/prepare_ingress.py`, `tools/coolify_proxy_hosts.py` (the forwarded-header trust flag),
+- **Where:** no manual step: the ingress tool renders it; `tools/prepare_ingress.py`,
+  `tools/coolify_proxy_hosts.py` (the forwarded-header trust flag),
   `tests/test_rebuild_templates.py`. The test profile sets `proxy_protocol_trusted_ips` to the relay's source
   address. Production is not relayed (clients reach it directly), so it is unaffected.
 
@@ -1747,7 +1781,8 @@ written with P48 and P166.
   hours, voicemail) without our building one; Asterisk would mean writing that ourselves. **Accepted risk on
   record:** FusionPBX depends mostly on one maintainer; FreeSWITCH, which carries the calls, does not, and the
   alternative stays on record.
-- **Where:** `integrations/pbx/`, `tools/pbx_seed.py`, `tests/test_pbx.py`, register PBX-1 and PBX-2,
+- **Where:** no manual step for the trial: `tools/pbx_seed.py` sets it up as `integrations/pbx/README.md`
+  describes (an SOP comes with a production decision); `integrations/pbx/`, `tests/test_pbx.py`, register PBX-1 and PBX-2,
   `docs/open-source.json`.
 
 ## 2026-12-01

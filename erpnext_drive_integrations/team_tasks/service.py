@@ -193,13 +193,16 @@ def add(values, user=None, source=None, due_needed=False):
 
 
 def act(name, action, user=None, reason=None, note=None, proof_file=None, to_user=None, due_date=None,
-        revision=None, photo=None):
+        revision=None, photo=None, own_only=False):
     """Take one action on a task as this person. Raises rules.RuleError when the rules refuse it. Returns the task
-    as it is afterwards (for the rules: a plain dict)."""
+    as it is afterwards (for the rules: a plain dict). `own_only` (a send-only token, BG-S4): only on a task this
+    person is responsible for, read from the locked task (`send_only` otherwise)."""
     user = user or frappe.session.user
     me = who(user)
     doc = frappe.get_doc(TASK, name, for_update=True)
     task = _clean({key: doc.get(key) for key in FIELDS})
+    if own_only and task.get('responsible') != user:
+        raise rules.RuleError('send_only', "Another person's task is changed with the app open and unlocked.")
     due = getdate(due_date) if due_date else None
     state = rules.check_action(me, task, action, reason=reason, note=note, has_file=bool(proof_file or photo), to_user=to_user,
                                assignable=assignable() if action == 'assign' else (), due_date=due,

@@ -204,11 +204,26 @@ late save, so a token never outlives the entries it may send.
 - *Who gets one:* only the key phone's own app sign-in (not a tablet, a laptop signed in by QR code, an Apple sign-in
   or the phone's browser), one live token per person, issuing again replaces it.
 - *What it may do:* only the calls that send what the phone already made: the offline own check-in (never an online
-  one: that needs the live cue of an unlocked app), `face_sync`, the late saves (`self_correct`, task `add` and `act`,
-  never a task's `confirm` or `reopen`), `phone_heartbeat`, `request_status` for those calls only, and its own revoke.
+  one: that needs the live cue of an unlocked app), the offline own check-out (BG-S1, owner, 6 December 2026: like the
+  check-in; an online check-out needs the unlocked app), `face_sync`, the late saves (`self_correct`; task `add` only
+  for the person themselves; task `act` only `start`, `wait` and `done` on the person's own task, BG-S4, owner,
+  6 December 2026: confirming, reopening, cancelling, giving to someone else and moving the date are a checker's or a
+  manager's acts, taken with the app unlocked), `phone_heartbeat`, `request_status` for those calls only, and its own
+  revoke.
   Every other call, Frappe's own routes, pages, and the token beside any other sign-in are refused `send_only`;
   inside an allowed call, every verify, approve and pay is refused `send_only`. Every check those calls make applies
   unchanged: the offline check-in is still signed by the key, which needed the fingerprint when it was made.
+- *A signature per late save (BG-S6; owner, 6 December 2026, on the developer's proposal):* a token is a secret that
+  lives for days; copied out of a broken phone it could make new writes. So every late save sent with it
+  (`self_correct`, `self_check_out`, task `add` and `act`) carries the phone key's signature made when the entry was
+  saved (the fingerprint the person gave then), over its content, its request ID and its time, with a prefix of its
+  own per call (`unformat-late-self-correct-v1`, `unformat-late-self-check-out-v1`, `unformat-late-task-add-v1`,
+  `unformat-late-task-act-v1`), so neither a check-in's signature nor another write's can be replayed. Without it, or
+  with one that does not verify or match, nothing is done. The token alone can then only send the heartbeat, ask
+  `request_status` and revoke itself; `face_sync` captures are not signed by the person's key (they are tied to the
+  attested face phone and re-checked on the server), as before. Without the token nothing changes.
+- *One request, whichever credential (BG-S5):* a request ID belongs to the person and the call, not to the credential:
+  sent under the token and again with the session after an unlock, it gets the first answer.
 - *What ends it:* a new token, the app's revoke, the end of the phone app's sign-in it came from (sign-out, the
   sign-in service's logout, the sign-in's maximum age; checked at every use), a disabled user or an Employee no longer
   Active, a suspended key, every session of the person ended (a suspension, an away-today incident, the admin's
@@ -222,11 +237,15 @@ late save, so a token never outlives the entries it may send.
 `end_reason`), `custom_hr/presence_hooks.py` (`auth_hooks`: the token first, then the presence check; User and
 Employee `on_update`; the hourly expiry), `custom_hr/presence.py` (`request_device` is the phone under the token;
 `guard` refuses verify, approve and pay; `end_all_sessions` ends the token), `custom_hr/kill_switch.py` (`end`),
-`phone_app/signup.py` (an enrolled re-key or replacement), `custom_hr/request_log.py` (`status`). Calls:
+`phone_app/signup.py` (an enrolled re-key or replacement), `custom_hr/request_log.py` (`status`); the late saves'
+signature: `send_token.late_signature_problem` with `presence_rules.LATE_KINDS` and `late_save_mismatch`, called from
+`custom_hr/api.py` (`self_correct`, `self_check_out`) and `team_tasks/api.py` (`add`, `act`; the own-task check in
+`team_tasks/service.act`, `own_only`). Calls:
 `send_token_issue`, `send_token_revoke` (POST); the header `X-Unformat-Send-Token`; what each takes and answers:
 [API.md](../../erpnext_drive_integrations/custom_hr/API.md), "Sending while the phone is locked". Refusal codes:
-`send_only`, `send_token_invalid`, `phone_only`, `key_suspended`, `key_check_unavailable`. Setting:
-`late_save_max_days` (admin; 7; 1 to 30). Tests: `tests/test_send_token.py`.
+`send_only`, `send_token_invalid`, `phone_only`, `key_suspended`, `key_check_unavailable`, `signature_needed`,
+`signature_invalid`, `signature_mismatch`. Setting: `late_save_max_days` (admin; 7; 1 to 30). Tests:
+`tests/test_send_token.py`, `tests/test_late_saves.py` and `tests/test_team_tasks.py` (`SendOnlyToken`).
 
 **Setup checklist.** (1) The phone app's sign-in works (the native client). (2) The sign-in service can be asked for
 the phone key (`cloud_signup_authentik`), or a token cannot be issued or used (`key_check_unavailable`). (3) The

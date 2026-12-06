@@ -135,8 +135,8 @@ class TheRule(unittest.TestCase):
                          'the setting in force at the time it was made')
 
 
-class Site(unittest.TestCase):
-    """On a site: the setting, the request log's row, and the `self_correct` call."""
+class SiteBase(unittest.TestCase):
+    """A site: the real request log on its in-memory table, the correction's service stood in."""
 
     def setUp(self):
         spec = importlib.util.spec_from_file_location('request_log_site', Path(__file__).with_name('request_log_site.py'))
@@ -157,6 +157,11 @@ class Site(unittest.TestCase):
     def payload(self, **extra):
         return dict(name='FAE-1', remarks='the right place', request_id='late-correction-0001', latitude=1,
                     longitude=2, accuracy_m=5, **extra)
+
+
+
+class Site(SiteBase):
+    """On a site: the setting, the request log's row, and the `self_correct` call."""
 
     def test_the_setting_has_a_default_and_a_range(self):
         setting = app_settings.BY_KEY['late_save_max_days']
@@ -235,6 +240,149 @@ class Site(unittest.TestCase):
                 body = source.split(f'def {decision}(')[1].split('\n@frappe.whitelist')[0]
                 self.assertNotIn('late_save', body, decision)
                 self.assertNotIn('made_at', body, decision)
+
+
+class SendOnlyToken(SiteBase):
+    """BG-S1 and BG-S6 (owner, 6 December 2026): with the phone's send-only token an offline own check-out is sent
+    like the offline own check-in (an online one is refused `send_only`), and `self_correct` and `self_check_out` each
+    carry the phone key's signature from when they were saved, over what is sent, its request ID and its time, with the
+    call's own prefix. Without the token nothing changes, and a request ID is the same request whichever credential
+    sent it (BG-S5)."""
+
+    def setUp(self):
+        super().setUp()
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from erpnext_drive_integrations.custom_hr import send_token, signin_service
+        self.send_token = send_token
+        self.private = ec.generate_private_key(ec.SECP256R1())
+        numbers = self.private.public_key().public_numbers()
+        self.jwk = {'kty': 'EC', 'crv': 'P-256', 'x': b64(numbers.x.to_bytes(32, 'big')),
+                    'y': b64(numbers.y.to_bytes(32, 'big'))}
+        self.token = {'name': 'PST-1', 'user': 'person@x'}
+        self.checked_out = []
+
+        def check_out(data):
+            self.checked_out.append(dict(data))
+            return {'name': data['name'], 'check_out_time': str(NOW), 'checkout_method': 'Self check-out (offline)'}
+        for patch in (mock.patch.object(send_token, 'current', side_effect=lambda: self.token),
+                      mock.patch.object(signin_service, 'phone_public_key', side_effect=lambda user: self.jwk),
+                      mock.patch.object(service, 'self_checkout', check_out)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def sign(self, document, kind, private=None):
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from erpnext_drive_integrations.custom_hr import presence_rules
+        raw = json.dumps(document).encode()
+        signature = (private or self.private).sign(presence_rules.message(kind, raw), ec.ECDSA(hashes.SHA256()))
+        return {'late_signed': b64(raw), 'late_signature': b64(signature)}
+
+    def check_out(self, **extra):
+        return dict(dict(name='FAE-1', request_id='late-checkout-00001', offline=True, latitude=1, longitude=2,
+                         accuracy_m=5, device_captured_at=(NOW - timedelta(hours=3)).isoformat(), clock_offset_s=0),
+                    **extra)
+
+    def signed_check_out(self, payload, kind='late-self-check-out', **changes):
+        document = {k: v for k, v in payload.items()}
+        document.update({'user': 'person@x', 'photo_sha256': None, **changes})
+        return dict(payload, **self.sign(document, kind))
+
+    def refused(self, call, payload):
+        with self.assertRaises(Refused):
+            call(payload)
+        return self.log.response.get('code')
+
+    def test_an_offline_check_out_is_sent_signed_and_an_online_one_is_refused(self):
+        self.assertIn('erpnext_drive_integrations.custom_hr.api.self_check_out', self.send_token.CALLS)
+        self.assertIn('self_check_out', self.send_token.LOGGED, 'request_status answers for it under the token')
+        online = self.signed_check_out(self.check_out(offline=False))
+        self.assertEqual(self.refused(api.self_check_out, online), 'send_only')
+        no_flag = {k: v for k, v in self.check_out().items() if k != 'offline'}
+        self.assertEqual(self.refused(api.self_check_out, self.signed_check_out(no_flag)), 'send_only')
+        self.assertEqual(self.checked_out, [])
+        out = api.self_check_out(self.signed_check_out(self.check_out()))
+        self.assertEqual(out['checkout_method'], 'Self check-out (offline)')
+        (sent,) = self.checked_out
+        self.assertNotIn('late_signed', sent, 'the signature is not part of the write')
+        self.assertNotIn('late_signature', sent)
+
+    def test_a_check_out_without_a_signature_with_a_bad_one_or_a_replayed_one_is_refused(self):
+        payload = self.check_out()
+        self.assertEqual(self.refused(api.self_check_out, dict(payload)), 'signature_needed')
+        from cryptography.hazmat.primitives.asymmetric import ec
+        other = ec.generate_private_key(ec.SECP256R1())
+        document = dict(payload, user='person@x', photo_sha256=None)
+        for kind, private, code in (('late-self-check-out', other, 'signature_invalid'),
+                                    ('check-in', None, 'signature_invalid'),
+                                    ('late-self-correct', None, 'signature_invalid')):
+            self.assertEqual(self.refused(api.self_check_out, dict(payload, **self.sign(document, kind, private))),
+                             code, kind)
+        for change in ({'request_id': 'late-checkout-00002'}, {'latitude': 9},
+                       {'device_captured_at': (NOW - timedelta(hours=4)).isoformat()}, {'user': 'other@x'},
+                       {'device_captured_at': None}):
+            self.assertEqual(self.refused(api.self_check_out, self.signed_check_out(payload, **change)),
+                             'signature_mismatch', change)
+        self.assertEqual(self.checked_out, [])
+        self.assertEqual(self.log.by_id('late-checkout-00001'), [])
+
+    def correction(self, **extra):
+        return self.payload(made_at=(NOW - timedelta(days=1)).isoformat(), clock_offset_s=0,
+                            signed='check-in-document', signature='check-in-signature', **extra)
+
+    def signed_correction(self, payload, kind='late-self-correct', **changes):
+        document = {k: v for k, v in payload.items() if k not in ('signed', 'signature', 'photo')}
+        document.update({'user': 'person@x', 'photo_sha256': None, **changes})
+        return dict(payload, **self.sign(document, kind))
+
+    def test_a_correction_is_sent_with_its_own_signature(self):
+        payload = self.correction()
+        self.assertEqual(self.refused(api.self_correct, dict(payload)), 'signature_needed')
+        self.assertEqual(self.refused(api.self_correct, self.signed_correction(payload, kind='check-in')),
+                         'signature_invalid', "a check-in's signature is no correction's")
+        self.assertEqual(self.refused(api.self_correct, self.signed_correction(payload, remarks='other')),
+                         'signature_mismatch')
+        self.assertEqual(self.refused(api.self_correct, self.signed_correction(payload, made_at=None)),
+                         'signature_mismatch')
+        self.assertEqual(self.corrected, [])
+        out = api.self_correct(self.signed_correction(payload))
+        self.assertEqual(out['state'], 'Submitted')
+        (data, made), = self.corrected
+        self.assertEqual(data['signed'], 'check-in-document', "the check-in's own signature goes on, unchanged")
+        self.assertNotIn('late_signed', data)
+
+    def test_a_photo_is_signed_as_its_digest(self):
+        import base64
+        import hashlib
+        photo_bytes = b'\x89PNG-not-really'
+        photo = 'data:image/png;base64,' + base64.b64encode(photo_bytes).decode()
+        payload = self.correction(photo=photo)
+        signed = self.signed_correction(payload, photo_sha256=hashlib.sha256(photo_bytes).hexdigest())
+        api.self_correct(signed)
+        self.assertEqual(len(self.corrected), 1)
+        wrong = self.signed_correction(dict(payload, request_id='late-correction-0002'),
+                                       photo_sha256=hashlib.sha256(b'another').hexdigest())
+        self.assertEqual(self.refused(api.self_correct, wrong), 'signature_mismatch')
+
+    def test_the_same_request_whichever_credential_sends_it(self):
+        signed = self.signed_correction(self.correction())
+        first = api.self_correct(dict(signed))
+        self.token = None  # unlocked: the app sends the same request with its session, without the signature
+        again = api.self_correct(self.correction())
+        self.assertTrue(again.get('repeated'))
+        self.assertEqual(again['revision'], first['revision'])
+        self.assertEqual(len(self.corrected), 1)
+
+    def test_without_the_token_nothing_changes(self):
+        self.token = None
+        api.self_check_out(self.check_out(offline=False))
+        api.self_correct(self.payload())
+        self.assertEqual((len(self.checked_out), len(self.corrected)), (1, 1))
+
+
+def b64(data):
+    import base64
+    return base64.urlsafe_b64encode(data).rstrip(b'=').decode()
 
 
 if __name__ == '__main__':

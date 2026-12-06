@@ -766,5 +766,196 @@ class LateSaves(AppAdditions):
         self.assertEqual(api._late_content({'a': 1}, 'x', 5), {'a': 1, 'made_at': 'x', 'clock_offset_s': 5})
 
 
+class SendOnlyToken(unittest.TestCase):
+    """BG-S4 and BG-S6 (owner, 6 December 2026, on the developer's review of the send-only token on #225): under the
+    phone's send-only token a task write is only the person's own step (`start`, `wait`, `done` on their own task, or a
+    task for themselves), and each carries the phone key's signature from when it was saved, over that write, its
+    request ID and its time, with the call's own prefix. Without the token nothing changes."""
+
+    NOW = LateSaves.NOW
+    as_user, ago = Service.as_user, LateSaves.ago
+
+    def setUp(self):
+        # The site of LateSaves (the people, the real request log), without running its tests again here.
+        Service.setUp(self)
+        SITE.store['User'] = {}
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('request_log_site', Path(__file__).with_name('request_log_site.py'))
+        site = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(site)
+        self.log = site.RealLog(api.frappe).start()
+        self.addCleanup(self.log.stop)
+        for name, fn in (('savepoint', self.log.savepoint), ('rollback', self.log.rollback)):
+            original = getattr(api.frappe.db, name, None)
+            setattr(api.frappe.db, name, fn)
+            self.addCleanup(setattr, api.frappe.db, name, original) if original else self.addCleanup(
+                delattr, api.frappe.db, name)
+        import json
+        from unittest import mock
+        from erpnext_drive_integrations.custom_hr import send_token, signin_service
+        self.json, self.send_token = json, send_token
+        self.private, self.jwk = _key_pair()
+        self.token = None
+        for patch in (mock.patch.object(send_token, 'current', side_effect=lambda: self.token),
+                      mock.patch.object(signin_service, 'phone_public_key', side_effect=lambda user: self.jwk)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.as_user(HEAD)
+        self.task = api.add('Oil the pump', project='Site 1', department='Assets', responsible=MECH,
+                            due_date='2026-12-05')['name']
+        self.as_user(MECH)
+        self.locked(MECH)
+
+    def locked(self, user):
+        self.token = {'name': 'PST-1', 'user': user}
+
+    def sign(self, document, kind='late-task-act', private=None):
+        raw = self.json.dumps(document).encode()
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from erpnext_drive_integrations.custom_hr import presence_rules
+        signature = (private or self.private).sign(presence_rules.message(kind, raw), ec.ECDSA(hashes.SHA256()))
+        return {'late_signed': _b64(raw), 'late_signature': _b64(signature)}
+
+    def act_document(self, action, request_id, made_at, user=MECH, **values):
+        document = {'name': self.task, 'action': action, 'reason': None, 'note': None, 'proof_file': None,
+                    'to_user': None, 'due_date': None, 'revision': None, 'photo_sha256': None,
+                    'request_id': request_id, 'made_at': made_at, 'clock_offset_s': None, 'user': user}
+        document.update(values)
+        return document
+
+    def signed_act(self, action, request_id, kind='late-task-act', document=None, **values):
+        made_at = self.ago(hours=2)
+        document = document or self.act_document(action, request_id, made_at, **values)
+        return api.act(self.task, action, request_id=request_id, made_at=made_at,
+                       **values, **self.sign(document, kind))
+
+    def test_only_start_wait_and_done_are_sent_with_the_token(self):
+        for action in rules.ACTIONS:
+            allowed = self.send_token.task_action_allowed(action)
+            self.assertEqual(allowed, action in ('start', 'wait', 'done'), action)
+        for i, action in enumerate(('confirm', 'reopen', 'cancel', 'assign', 'move_due', 'anything_new')):
+            out = self.signed_act(action, 'tok-refused-%010d' % i, reason='why')
+            self.assertEqual((out['ok'], out['code']), (False, 'send_only'), action)
+        self.assertEqual(SITE.store['Team Task'][self.task]['state'], rules.OPEN, 'nothing changed')
+
+    def test_a_signed_step_on_my_own_task_is_taken(self):
+        out = self.signed_act('start', 'tok-start-0000000001')
+        self.assertEqual(out['task']['state'], rules.WORKING)
+        out = self.signed_act('wait', 'tok-wait-00000000001', reason='no spare part')
+        self.assertEqual(out['task']['state'], rules.WAITING)
+        out = self.signed_act('done', 'tok-done-00000000001', note='oiled')
+        self.assertEqual(out['task']['state'], rules.DONE)
+
+    def test_a_managers_step_on_someone_elses_task_is_not_sent_with_the_token(self):
+        self.as_user(HEAD)
+        self.locked(HEAD)
+        made_at = self.ago(hours=1)
+        document = self.act_document('start', 'tok-other-000000001', made_at, user=HEAD)
+        out = api.act(self.task, 'start', request_id='tok-other-000000001', made_at=made_at, **self.sign(document))
+        self.assertEqual((out['ok'], out['code']), (False, 'send_only'))
+        self.assertEqual(SITE.store['Team Task'][self.task]['state'], rules.OPEN)
+        self.token = None  # unlocked, the manager may
+        self.assertTrue(api.act(self.task, 'start', request_id='tok-other-000000002')['ok'])
+
+    def test_without_a_signature_with_a_bad_one_or_a_replayed_one_nothing_is_done(self):
+        made_at = self.ago(hours=2)
+        out = api.act(self.task, 'start', request_id='tok-unsigned-000001', made_at=made_at)
+        self.assertEqual(out['code'], 'signature_needed')
+        good = self.act_document('start', 'tok-sig-00000000001', made_at)
+        other_key, _ = _key_pair()
+        cases = {
+            'signature_invalid': [self.sign(good, private=other_key),           # another key
+                                  self.sign(good, kind='check-in'),             # a check-in's signature
+                                  self.sign(good, kind='late-task-add'),        # another call's
+                                  dict(self.sign(good), late_signed=_b64(b'{"x": 1}'))],  # another document
+            'signature_mismatch': [self.sign(dict(good, request_id='tok-sig-00000000002')),  # another request
+                                   self.sign(dict(good, made_at=self.ago(hours=3))),       # another time
+                                   self.sign(dict(good, action='done')),                   # another action
+                                   self.sign(dict(good, user=CLERK)),                      # another person
+                                   self.sign(dict(good, request_id=None))],                # no request ID
+        }
+        for code, signatures in cases.items():
+            for signed in signatures:
+                out = api.act(self.task, 'start', request_id='tok-sig-00000000001', made_at=made_at, **signed)
+                self.assertEqual((out['ok'], out['code']), (False, code))
+        self.assertEqual(SITE.store['Team Task'][self.task]['state'], rules.OPEN, 'nothing changed')
+        self.assertEqual(self.log.by_id('tok-sig-00000000001'), [], 'nothing kept')
+        # A signature without a time is refused, even when the request carries none either.
+        no_time = self.act_document('start', 'tok-sig-00000000003', None)
+        out = api.act(self.task, 'start', request_id='tok-sig-00000000003', **self.sign(no_time))
+        self.assertEqual(out['code'], 'signature_mismatch')
+
+    def test_the_same_request_is_the_same_whichever_credential_sends_it(self):
+        made_at = self.ago(hours=2)
+        signed = self.sign(self.act_document('start', 'tok-same-0000000001', made_at))
+        first = api.act(self.task, 'start', request_id='tok-same-0000000001', made_at=made_at, **signed)
+        self.token = None  # the app, unlocked, sends it again with its session and without the signature
+        again = api.act(self.task, 'start', request_id='tok-same-0000000001', made_at=made_at)
+        self.assertTrue(again.get('repeated'))
+        self.assertEqual(again['task']['name'], first['task']['name'])
+
+    def test_the_key_check_unavailable_refuses(self):
+        from unittest import mock
+        from erpnext_drive_integrations.custom_hr import signin_service
+        made_at = self.ago(hours=2)
+        signed = self.sign(self.act_document('start', 'tok-down-0000000001', made_at))
+        with mock.patch.object(signin_service, 'phone_public_key', side_effect=signin_service.Unavailable('down')):
+            out = api.act(self.task, 'start', request_id='tok-down-0000000001', made_at=made_at, **signed)
+        self.assertEqual(out['code'], 'key_check_unavailable')
+
+    def add_document(self, request_id, made_at, **values):
+        document = {'title': 'Buy grease', 'description': None, 'kind': None, 'priority': None,
+                    'due_date': '2026-12-05', 'project': 'Site 1', 'department': 'Assets', 'responsible': MECH,
+                    'needs_proof': None, 'needs_check': None, 'chat_room': None, 'chat_event': None,
+                    'photo_sha256': None, 'request_id': request_id, 'made_at': made_at, 'clock_offset_s': None,
+                    'user': MECH}
+        document.update(values)
+        return document
+
+    def test_add_with_the_token_is_only_a_signed_task_for_myself(self):
+        made_at = self.ago(hours=1)
+        args = dict(project='Site 1', department='Assets', due_date='2026-12-05', made_at=made_at)
+        # For someone else, unassigned, or from a chat message: a manager's act, never with the token.
+        for i, extra in enumerate(({'responsible': CLERK}, {'responsible': None},
+                                   {'responsible': MECH, 'chat_room': '!r:x', 'chat_event': '$e'})):
+            request_id = 'tok-add-refused-%04d' % i
+            signed = self.sign(self.add_document(request_id, made_at, **extra), kind='late-task-add')
+            out = api.add('Buy grease', request_id=request_id, **dict(args, **extra), **signed)
+            self.assertEqual((out['ok'], out['code']), (False, 'send_only'), extra)
+        out = api.add('Buy grease', responsible=MECH, request_id='tok-add-unsigned-01', **args)
+        self.assertEqual(out['code'], 'signature_needed')
+        act_signed = self.sign(self.add_document('tok-add-0000000001', made_at), kind='late-task-act')
+        out = api.add('Buy grease', responsible=MECH, request_id='tok-add-0000000001', **args, **act_signed)
+        self.assertEqual(out['code'], 'signature_invalid', "an act's signature is no add's")
+        signed = self.sign(self.add_document('tok-add-0000000001', made_at), kind='late-task-add')
+        out = api.add('Buy grease', responsible=MECH, request_id='tok-add-0000000001', **args, **signed)
+        self.assertTrue(out['ok'])
+        self.assertEqual(SITE.store['Team Task'][out['name']]['responsible'], MECH)
+
+    def test_without_the_token_nothing_changes(self):
+        self.token = None
+        self.as_user(HEAD)
+        self.assertTrue(api.add('For the clerk', department='Assets', responsible=CLERK, due_date='2026-12-05',
+                                request_id='notok-add-00000001')['ok'])
+        self.assertTrue(api.act(self.task, 'move_due', due_date='2026-12-10', reason='later',
+                                request_id='notok-act-00000001')['ok'])
+        self.assertTrue(self.send_token.task_add_allowed(CLERK, '!r:x', '$e'))
+        self.assertTrue(self.send_token.task_action_allowed('confirm'))
+
+
+def _b64(data):
+    import base64
+    return base64.urlsafe_b64encode(data).rstrip(b'=').decode()
+
+
+def _key_pair():
+    from cryptography.hazmat.primitives.asymmetric import ec
+    private = ec.generate_private_key(ec.SECP256R1())
+    numbers = private.public_key().public_numbers()
+    return private, {'kty': 'EC', 'crv': 'P-256', 'x': _b64(numbers.x.to_bytes(32, 'big')),
+                     'y': _b64(numbers.y.to_bytes(32, 'big'))}
+
+
 if __name__ == '__main__':
     unittest.main()

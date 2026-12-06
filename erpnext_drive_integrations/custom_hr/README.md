@@ -909,9 +909,12 @@ while it matches `latest_app_sha256`. Publishing a release: `docs/sop/app-releas
 (`send_token_issue`) and keeps it without a fingerprint, so entries finished while offline go out when the network
 returns, with the phone locked or the app closed. A request carrying it in the header `X-Unformat-Send-Token`, and no
 other sign-in, runs as the person (an `auth_hooks` entry in `presence_hooks.py`, before the presence check) and is
-accepted only by `self_check_in` (offline only), `face_sync`, `self_correct`, `team_tasks.add`, `team_tasks.act`
-(never `confirm` or `reopen`), `phone_heartbeat`, `request_status` (only for those calls) and `send_token_revoke`;
-everything else, and every verify, approve and pay, is refused `send_only`. The DocType **Phone Send Token** keeps
+accepted only by `self_check_in` and `self_check_out` (offline only), `face_sync`, `self_correct`, `team_tasks.add`
+(only a task for the person themselves), `team_tasks.act` (only `start`, `wait` and `done` on the person's own task),
+`phone_heartbeat`, `request_status` (only for those calls) and `send_token_revoke`; everything else, and every verify,
+approve and pay, is refused `send_only`. Each late save sent with it (`self_correct`, `self_check_out`, task `add`
+and `act`) carries the phone key's signature from when it was saved (`late_signed`, `late_signature`, a prefix per
+call, bound to its request ID, its time and its content; BG-S6), checked as the offline check-in's signature. The DocType **Phone Send Token** keeps
 only digests (the token, the phone sign-in's browser, the phone key), the person, when it was issued, used and ends,
 and why it ended. Its life is `late_save_max_days` at most (no setting of its own) and never past the phone sign-in's
 maximum age. It ends at a new one, the app's `send_token_revoke`, the phone app's sign-out (its sign-in is checked at

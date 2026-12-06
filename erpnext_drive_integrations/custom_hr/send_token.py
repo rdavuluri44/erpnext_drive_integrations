@@ -11,9 +11,20 @@ person, but only for the calls in `CALLS`:
 
 * `self_check_in` with `offline: true` only (an online check-in needs the normal session; the key's signature on the
   check-in is unchanged: it was signed when it was made);
-* `face_sync`; the late saves `self_correct`, `team_tasks.add` and `team_tasks.act` (with or without `made_at`; never
-  a task's `confirm` or `reopen`, which are the checker's decisions); `phone_heartbeat`; `request_status` (only for
-  the person's own request IDs of these calls); `send_token_revoke`.
+* `self_check_out` with `offline: true` only (BG-S1, as the check-in);
+* `face_sync`; the late saves `self_correct`, `team_tasks.add` (only a task for the person themselves) and
+  `team_tasks.act` (only `start`, `wait` and `done` on a task the person is responsible for: BG-S4);
+  `phone_heartbeat`; `request_status` (only for the person's own request IDs of these calls); `send_token_revoke`.
+
+**A signature per late save (BG-S6).** Under the token, `self_correct`, `self_check_out`, `team_tasks.add` and
+`team_tasks.act` each carry `late_signed` (base64url of the UTF-8 JSON document the phone signed when the entry was
+saved: every field the call sends, the photo as `photo_sha256`, the `user`, the `request_id` and the time it was saved,
+`made_at`, or `device_captured_at` for a check-out) and `late_signature` (the phone key's signature over
+`unformat-<kind>-v1` and a newline, then those bytes; one kind per call, presence_rules.LATE_KINDS, so neither a
+check-in's signature nor another call's can be replayed). The same key (the sign-in service's enrolled phone key) and
+the same checks as the offline check-in's (`presence_rules.signed_document`, `verify_signature`). Refusals: `signature_needed`, `signature_invalid`, `signature_mismatch`,
+`key_check_unavailable`. The signature fields are never part of the request's content, so a request ID is the same
+request whichever credential sends it (BG-S5).
 
 Every other call, a REST document route, a page, a request that also carries a cookie session, a bearer token or an
 API key, and every verify, approve and pay inside an allowed call, is refused `send_only`. The token is never a
@@ -35,7 +46,7 @@ issued under is no longer the enrolled one), `expired`.
 **Refusal codes:** `send_only` (a call or use the token does not cover; also the header together with another
 sign-in), `send_token_invalid` (unknown, ended or expired: the app asks for a new one at its next unlocked
 sign-in), `key_check_unavailable` (the sign-in service could not say which key is enrolled; try again later),
-`phone_only` (issue: not the key phone's app sign-in).
+`phone_only` (issue: not the key phone's app sign-in), and the signature's codes above.
 
 Docs: `docs/guides/device-and-presence.md` ("Sending while the phone is locked"), `custom_hr/API.md`.
 """
@@ -67,6 +78,7 @@ _P = 'erpnext_drive_integrations.'
 # (request_log), for `request_status`.
 CALLS = {
     _P + 'custom_hr.api.self_check_in': 'self_check_in',
+    _P + 'custom_hr.api.self_check_out': 'self_check_out',
     _P + 'custom_hr.face_api.face_sync': 'face_sync',
     _P + 'custom_hr.api.self_correct': 'self_correct',
     _P + 'team_tasks.api.add': 'team_tasks.add',
@@ -83,8 +95,10 @@ def call_names():
     return sorted(('team_tasks.' if '.team_tasks.' in path else '') + path.rsplit('.', 1)[1] for path in CALLS)
 
 
-# A task's actions that are the checker's decisions: never with a send-only token (as never as a late save).
-TASK_DECISIONS = ('confirm', 'reopen')
+# The only task actions a send-only token may send (BG-S4; owner, 6 December 2026): the responsible person's own steps
+# on their own task. Every other action (a checker's `confirm` and `reopen`, a manager's `cancel`, `assign` and
+# `move_due`, and any action added later) is taken with the app open and unlocked.
+TASK_ACTIONS = ('start', 'wait', 'done')
 
 
 _ = getattr(frappe, '_', None) or (lambda text: text)
@@ -130,9 +144,110 @@ def check_offline_check_in(payload):
         refuse_send_only()
 
 
+def check_offline_check_out(payload):
+    """`self_check_out` (BG-S1): with a send-only token only a check-out taken without signal (`offline` true, read as
+    the check-out itself reads it, `service.self_checkout`); an online check-out needs the normal session."""
+    if in_use() and not (isinstance(payload, dict) and bool(payload.get('offline'))):
+        refuse_send_only()
+
+
 def task_action_allowed(action):
-    """`team_tasks.act`: False for a checker's decision (`confirm`, `reopen`) under a send-only token."""
-    return not (in_use() and action in TASK_DECISIONS)
+    """`team_tasks.act`: under a send-only token only `start`, `wait` and `done` (BG-S4); without it every action, as
+    the rules decide. That the task is the person's own is checked on the locked task (`team_tasks.service.act`,
+    `own_only`)."""
+    return not in_use() or action in TASK_ACTIONS
+
+
+def task_add_allowed(responsible, chat_room=None, chat_event=None):
+    """`team_tasks.add` (BG-S4): under a send-only token only a task for the person themselves. Giving a task to
+    someone else, leaving it unassigned for a department and making it from a chat message are a manager's or a
+    supervisor's acts, taken with the app open and unlocked."""
+    if not in_use():
+        return True
+    return bool(responsible) and responsible == current()['user'] and not (chat_room or chat_event)
+
+
+# ---------- a signature per late save (BG-S6) ----------
+
+LATE_SIGNED, LATE_SIGNATURE = 'late_signed', 'late_signature'
+# Sent beside the content, never part of what is signed: the signature itself, a check-in's own signature (a
+# correction carries one, `unformat-check-in-v1`), and the photo, signed as its digest (`photo_sha256`).
+NOT_SIGNED = ('signed', 'signature', LATE_SIGNED, LATE_SIGNATURE, 'photo')
+
+
+def without_signature(payload):
+    """The payload without the late save's signature fields: what the call does and what its request ID is kept with
+    (request_log) is the same whichever credential sent it (BG-S5)."""
+    if isinstance(payload, dict):
+        payload.pop(LATE_SIGNED, None)
+        payload.pop(LATE_SIGNATURE, None)
+    return payload
+
+
+def _photo_bytes(photo):
+    """The photo's bytes as the phone sent them (base64 after the data URL's comma), as at the check-in
+    (`service.sent_photo_bytes`): what `photo_sha256` is the digest of."""
+    import base64
+    import binascii
+    if not isinstance(photo, str) or ',' not in photo:
+        return None
+    try:
+        return base64.b64decode(photo.split(',', 1)[1], validate=True)
+    except (ValueError, binascii.Error):
+        return None
+
+
+def signed_content(user, content):
+    """What the key must have signed for this write: every field sent (but NOT_SIGNED), the photo as `photo_sha256`
+    (or nothing without one), and the person."""
+    from erpnext_drive_integrations.custom_hr import presence_rules as rules
+    sent = {key: value for key, value in (content or {}).items() if key not in NOT_SIGNED}
+    photo = _photo_bytes((content or {}).get('photo'))
+    sent['photo_sha256'] = rules.photo_digest(photo) if photo else None
+    sent['user'] = user
+    return sent
+
+
+def late_signature_problem(call, content, late_signed, late_signature):
+    """Under a send-only token, why this write's signature is refused, as (code, sentence), or None; without the token
+    always None. The write must carry `late_signed` (base64url of the UTF-8 JSON document the phone signed when the
+    entry was saved) and `late_signature` (the phone key's ECDSA P-256 SHA-256 signature, base64url, over
+    `unformat-<kind>-v1\n` and those exact bytes; the kind is the call's own, presence_rules.LATE_KINDS). The document
+    must name the request ID and the time the entry was saved, and say exactly what was sent (signed_content)."""
+    if not in_use():
+        return None
+    from erpnext_drive_integrations.custom_hr import presence_rules as rules
+    from erpnext_drive_integrations.custom_hr import signin_service
+    user = current()['user']
+    if not late_signed or not late_signature:
+        return 'signature_needed', _('Sent while the phone is locked, this needs the phone key\'s signature from when '
+                                     'it was saved. Open the app and send it there.')
+    try:
+        raw, document = rules.signed_document(late_signed)
+        try:
+            key = signin_service.phone_public_key(user)
+        except signin_service.Unavailable:
+            return 'key_check_unavailable', _('The phone\'s key cannot be checked right now. Try again in a moment.')
+        ok = rules.verify_signature(key, rules.LATE_KINDS[call], raw, late_signature)
+    except rules.RuleError as error:
+        return error.code, str(error)
+    if not ok:
+        return 'signature_invalid', _('The phone\'s key did not sign this. Open the app and send it there.')
+    sent = signed_content(user, content)
+    for needed in ('request_id', rules.late_time_field(call)):
+        if document.get(needed) in (None, '') or sent.get(needed) in (None, ''):
+            return 'signature_mismatch', _('What was sent differs from what the phone signed ({0}).').format(needed)
+    wrong = rules.late_save_mismatch(document, sent)
+    if wrong:
+        return 'signature_mismatch', _('What was sent differs from what the phone signed ({0}).').format(wrong)
+    return None
+
+
+def check_late_signature(call, content, late_signed, late_signature):
+    """late_signature_problem, refused with its code (attendance's calls; the team tasks answer it instead)."""
+    problem = late_signature_problem(call, content, late_signed, late_signature)
+    if problem:
+        refuse(problem[1], problem[0], frappe.ValidationError)
 
 
 def check_logged_call(method):

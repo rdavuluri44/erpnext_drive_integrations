@@ -70,7 +70,11 @@ identifier is already used."); a refused call keeps nothing. Without an ID the c
 **Late saves (owner, 6 December 2026):** `add` and `act` also take `made_at` and `clock_offset_s` for a write the
 phone kept without signal and sent later (`custom_hr/late_save.py`; `custom_hr/API.md`, "A late save"). Older than
 `late_save_max_days` (Phone App Settings, default 7, 1 to 30) it is refused as an answer `{"ok": false, "code":
-"too_old_to_save"}`; a checker's `confirm` and `reopen` are decisions and refused when sent late (`online_only`).
+"too_old_to_save"}`; a checker's `confirm` and `reopen` are decisions and refused when sent late (`online_only`). Sent with the phone's
+send-only token (owner, 6 December 2026, BG-S4 and BG-S6; `custom_hr/API.md`, "Sending while the phone is locked"):
+`act` only `start`, `wait` and `done` on a task the person is responsible for, `add` only a task for the person
+themselves, each signed by the phone key when it was saved (`late_signed`, `late_signature`); anything else answers
+`send_only`, a missing or wrong signature `signature_needed`, `signature_invalid` or `signature_mismatch`.
 
 ## Requirements
 
