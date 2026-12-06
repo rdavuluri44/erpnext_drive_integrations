@@ -25,6 +25,23 @@ discussion that led to a decision is not repeated here.
 - **Where (guide):** `docs/guides/device-and-presence.md`; `phone_app/signup.py`, `custom_hr/API.md`,
   `tests/test_number_check.py`. AI-assisted by Claude Code.
 
+### Chat trusts only the roots that issue our certificates (P146, CH3 on #225)
+
+- **Decision (owner, 6 December 2026: "go with recommendation 1 to 5", item 1; the developer's proposal):** for the
+  chat server only, the phone app trusts the Let's Encrypt roots that issue our certificates and turns the phone's
+  built-in store off (`matrix-rust-sdk` `HttpSettings`: `additional_root_certificates`,
+  `disable_built_in_root_certificates`; on 0.19 the same two options sit on `ClientBuilder`). Roots: ISRG Root YR
+  (our chain today: leaf, YR1, Root YR, cross-signed by ISRG Root X1) and ISRG Root X1, with ISRG Root X2 and ISRG
+  Root YE as the backups. Not leaf pinning: the 90-day renewals change nothing.
+- **If the server moves to another authority:** chat stops with a clear sentence and nothing else in the app is
+  affected; a new root is added by an app update before any move. A test proves a certificate from another
+  authority is refused.
+- **Why:** with the phone's store, any of more than a hundred authorities, or a certificate the phone's user
+  installed, could let someone read chat; every other connection of the app is already locked to our servers. It
+  replaces the earlier entry's accepted risk.
+- **Where:** `docs/guides/chat.md` (guide; no manual step: the app's build, and the certificate authority is
+  recorded in the guide so a move is planned with an app update). AI-assisted by Claude Code.
+
 ### The check-in's location details are signed by the app now, compared by the server later (P172, CI-7 on #225)
 
 - **Decision (owner, 6 December 2026: "go" to the recommendation):** the app adds `mock_location`,
@@ -47,10 +64,11 @@ discussion that led to a decision is not repeated here.
     younger than their 14-day rule. All four advisories of the last year were fixed by 0.19.0. "0.20.0 or later" of
     27 November is replaced by "0.19.0 or later, moving up once a release is 14 days old".
   - **Size:** about 50 MB is accepted; the first builds are for 64-bit ARM phones only.
-  - **Certificates:** the app trusts the phone's normal trust store for the chat server, without pinning our own
+  - ~~**Certificates:** the app trusts the phone's normal trust store for the chat server, without pinning our own
     certificate. **Risk accepted by the owner in writing (this entry):** a certificate wrongly issued for the chat
     host, or one the phone's user installed, could let someone read chat traffic. Rooms are not encrypted (the server
-    forces it off) and sign-in goes through our sign-in service with PKCE.
+    forces it off) and sign-in goes through our sign-in service with PKCE.~~ **Replaced the same day** by "Chat trusts
+    only the roots that issue our certificates" (below): the library can do it after all, at no cost.
   - **Device keys:** the library uploads its device keys although no room is encrypted; harmless, accepted.
 - **Why:** the developer's check before adding the library (CH1-CH4); the MD accepted the library on that condition.
 - **Where:** `docs/guides/chat.md` (guide; no manual step: the app's build). AI-assisted by Claude Code.
