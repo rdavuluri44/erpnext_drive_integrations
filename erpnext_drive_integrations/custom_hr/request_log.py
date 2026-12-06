@@ -339,6 +339,8 @@ def status(request_id):
     row = frappe.db.get_value(LOG, {'request_id': request_id, 'user': user},
                               ['method', 'creation', 'reference_name', 'outcome'], as_dict=True)
     if row:
+        from erpnext_drive_integrations.custom_hr import send_token
+        send_token.check_logged_call(row.method)  # BG-1b: a send-only token reads only what it may send
         found.append({'what': 'call', 'method': row.method.split(':', 1)[0], 'at': str(row.creation),
                       'entry': row.reference_name,
                       'answer': json.loads(row.outcome) if row.outcome else None,

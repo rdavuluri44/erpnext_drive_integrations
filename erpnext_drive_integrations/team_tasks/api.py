@@ -256,8 +256,11 @@ def act(name, action, reason=None, note=None, proof_file=None, to_user=None, due
     the screen showed: a task that changed since is refused with `changed`. With `done`, `photo` (a base64 data URL
     of a JPEG, PNG or WebP picture) is the proof: re-encoded and kept as a private file on the task. `made_at` and
     `clock_offset_s`: an action taken on the phone without signal and sent later (late_save); never a checker's
-    confirm or reopen (`online_only`)."""
+    confirm or reopen (`online_only`; with a send-only token `send_only`)."""
     me = _me()
+    from erpnext_drive_integrations.custom_hr import send_token
+    if not send_token.task_action_allowed(action):  # BG-1b: a checker's decision never with a send-only token
+        return _refused(rules.RuleError(send_token.SEND_ONLY, 'A decision is made with the app open and unlocked.'))
     made, refused = _late('team_tasks.act', request_id, made_at, clock_offset_s, action)
     if refused:
         return refused

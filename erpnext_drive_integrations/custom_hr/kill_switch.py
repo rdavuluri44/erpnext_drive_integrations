@@ -7,7 +7,8 @@ by the phone's QR code, tablets, an Apple sign-in, and any session with no devic
   an address.
 * `end` (the app's `end_other_sessions`): ends them here at once (the sign-in registry: the next request of each
   browser is signed out), asks the sign-in service to end them in every application and to block the tablet's key
-  until the admin allows it again, and queues a job that revokes the other devices' app tokens. It is recorded in the Activity Log (`kill-switch`) and the admin is alerted (no names in the alert).
+  until the admin allows it again, ends the phone's send-only token (BG-1b: the app asks for a new one at its next
+  unlocked sign-in), and queues a job that revokes the other devices' app tokens. It is recorded in the Activity Log (`kill-switch`) and the admin is alerted (no names in the alert).
 * What could not be ended is named in the answer (`not_ended`) and alerted as a serious alert:
   `signin_service` (the sign-in service could not be asked: the sessions of the other applications may live until
   they expire), `other_apps` (the sign-in service ended the second devices only, because its policy does not know
@@ -85,6 +86,10 @@ def end():
     # The requests those devices started (an approval sent to the phone) are cancelled with them.
     from erpnext_drive_integrations.custom_hr import phone_requests
     cancelled = phone_requests.cancel_all(user, RECORD)
+    # BG-1b (owner, 6 December 2026): the phone's send-only token ends too; the app asks for a new one at its next
+    # unlocked sign-in.
+    from erpnext_drive_integrations.custom_hr import send_token
+    send_token.end(user, send_token.KILL_SWITCH)
     not_ended, tablet_blocked = [], False
     try:
         signin_service.end_other_sessions(user, RECORD)

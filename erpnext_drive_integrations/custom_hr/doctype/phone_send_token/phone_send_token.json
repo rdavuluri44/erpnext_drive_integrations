@@ -1,0 +1,101 @@
+{
+  "doctype": "DocType",
+  "name": "Phone Send Token",
+  "module": "Custom HR",
+  "engine": "InnoDB",
+  "description": "Send-only tokens of the key phone (BG-1b): only a digest of each token is kept. Written by custom_hr.send_token.",
+  "field_order": [
+    "user",
+    "device",
+    "status",
+    "issued_at",
+    "expires_at",
+    "last_used_at",
+    "ended_at",
+    "end_reason",
+    "session_mark",
+    "key_mark",
+    "token_hash"
+  ],
+  "fields": [
+    {
+      "fieldname": "user",
+      "label": "User",
+      "fieldtype": "Link",
+      "options": "User",
+      "reqd": 1,
+      "in_list_view": 1,
+      "search_index": 1
+    },
+    {
+      "fieldname": "device",
+      "label": "Device",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "status",
+      "label": "Status",
+      "fieldtype": "Select",
+      "options": "Live\nEnded",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "issued_at",
+      "label": "Issued",
+      "fieldtype": "Datetime",
+      "reqd": 1
+    },
+    {
+      "fieldname": "expires_at",
+      "label": "Expires",
+      "fieldtype": "Datetime",
+      "reqd": 1
+    },
+    {
+      "fieldname": "last_used_at",
+      "label": "Last used",
+      "fieldtype": "Datetime"
+    },
+    {
+      "fieldname": "ended_at",
+      "label": "Ended",
+      "fieldtype": "Datetime"
+    },
+    {
+      "fieldname": "end_reason",
+      "label": "Why it ended",
+      "fieldtype": "Data",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "session_mark",
+      "label": "Sign-in mark",
+      "fieldtype": "Data",
+      "hidden": 1
+    },
+    {
+      "fieldname": "key_mark",
+      "label": "Key mark",
+      "fieldtype": "Data",
+      "hidden": 1
+    },
+    {
+      "fieldname": "token_hash",
+      "label": "Token hash",
+      "fieldtype": "Data",
+      "hidden": 1,
+      "unique": 1
+    }
+  ],
+  "track_changes": 1,
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "report": 1
+    }
+  ],
+  "autoname": "hash"
+}

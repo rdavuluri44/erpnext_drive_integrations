@@ -73,6 +73,7 @@ location answers `mock_location` too (P136):
 | `offline_too_old`, `time_future`, `time_needed`, `clock_invalid` | an offline time that cannot be accepted |
 | `too_old_to_save`, `time_invalid` (also `time_future`, `clock_invalid`) | a late save (see "A late save"): made longer ago than `late_save_max_days`; a `made_at` that cannot be read (owner, 6 December 2026) |
 | `online_only` | a decision sent as a late save (with `made_at`): decisions are made online only (owner, 6 December 2026; the team tasks' `confirm` and `reopen`) |
+| `send_only`, `send_token_invalid` | a request with the send-only token (header `X-Unformat-Send-Token`): a call or a use it does not cover (an online check-in, a decision); a token that is unknown, ended or expired (owner, 6 December 2026; see "Sending while the phone is locked") |
 | `checkout_before_check_in`, `closed_automatically`, `no_open_check_in` | check-out |
 | `not_yours`, `not_returned`, `reason_needed` | a correction |
 | `no_employee`, `supervisor_records`, `not_your_site`, `company_mismatch` | who may check in where |
@@ -2219,6 +2220,63 @@ counts too) and compares each second device's address with it at once. Only from
 the key (every signature needs a fingerprint, the sign-in service's CONTRACT.md 8.5): the phone's own sign-in
 authenticates it until the owner chooses a stronger binding. Answers `rule_on`, `check_minutes` and `ended`
 (second-device sessions signed out because they were on another network). Refusals: `phone_only`, `network_needed`.
+
+### Sending while the phone is locked: the send-only token (BG-1b; owner, 6 December 2026)
+
+The owner, 6 December 2026: "the offline submission is important and we dont need the user to do another signin to
+send what he already submitted". Entries finished on the phone (above all while offline) go out when the network
+returns, with the phone locked or the app closed, without a fingerprint. The full session stays fingerprint-locked as
+before; a separate **send-only token** sends.
+
+#### `send_token_issue` (POST)
+
+Takes nothing. Only from the key phone's own app sign-in (the app's token whose sign-in is the phone; a tablet, a
+laptop signed in by QR code, an Apple sign-in and the phone's browser session are refused `phone_only`). Issuing again
+replaces the person's live token (one per person and phone). **Answers** `token` (given once; the server keeps only
+its SHA-256 digest), `header` (`X-Unformat-Send-Token`), `expires_at` (server time: `late_save_max_days` from now,
+default 7, and never past the phone sign-in's own maximum age), `max_days` and `calls` (the calls below).
+**Refusals:** `phone_only`, `key_suspended`, `key_check_unavailable` (the sign-in service could not say which phone
+key is enrolled; try again), `send_only` (asked with a send-only token).
+
+The app keeps the token sealed by a hardware key that needs no fingerprint (BG-1c), asks for a new one at each
+unlocked sign-in or when it is told `send_token_invalid`, and calls `send_token_revoke` at sign-out.
+
+#### Using it
+
+The request carries the header `X-Unformat-Send-Token: <token>` and **no** `Authorization` header and no cookie
+session; it runs as the token's person, with every check the call makes anyway (the offline check-in's key signature
+is unchanged: it was signed when it was made). It is accepted only by:
+
+| Call | Under the send-only token |
+|---|---|
+| `self_check_in` | only a check-in taken without signal (`offline` true); an online check-in is refused `send_only` |
+| `face_sync` | as with the session |
+| `self_correct`, `team_tasks.add`, `team_tasks.act` | with or without `made_at` (a late save); `team_tasks.act` with `confirm` or `reopen` (the checker's decisions) answers `{ok: false, code: "send_only"}` |
+| `phone_heartbeat` | as with the session (it counts as the key phone's) |
+| `request_status` | only for the person's own request IDs of the calls above; another call's ID is refused `send_only` |
+| `send_token_revoke` | ends this token |
+
+Every other call (also `bootstrap`, every list and detail, every decision, `send_token_issue`), Frappe's own routes
+(`/api/resource`, `/api/v2/document`, `frappe.client`, `run_doc_method`) and every page are refused `send_only`, as is
+the header sent together with an `Authorization` header or a cookie session. Inside an allowed call, a verify, approve
+or pay is refused `send_only`. The token is not an OAuth token and not a session anywhere: Frappe does not know it.
+
+**Refusals:** `send_only`; `send_token_invalid` (401: unknown, ended or expired; the app waits for its next unlocked
+sign-in and asks for a new one); `key_check_unavailable` (the sign-in service could not say which phone key is
+enrolled: the token is not ended, try again later); `key_suspended`; and each call's own.
+
+**What ends it** (written on its record and in the Activity Log, subject `send-token`): a new one (`replaced`),
+`send_token_revoke` (`revoked`), the phone app's sign-out or the end of the sign-in it came from at the sign-in
+service, or that sign-in's maximum age (`signed_out`: checked at every use), the user disabled or the Employee no
+longer Active (`user_disabled`), a suspended key (`key_suspended`), every session of the person ended: a suspension,
+an away-today incident, the admin's `person_block` (`sessions_ended`), the kill switch `end_other_sessions`
+(`kill_switch`), a new phone key: a re-key or a replacement enrolled, or another key enrolled than at its issue
+(`rekeyed`), and its time (`expired`).
+
+#### `send_token_revoke` (POST)
+
+Takes nothing. Under the send-only token, ends that token; from a signed-in session (any device of the person), ends
+every live one of the person. **Answers** `ended` (how many).
 
 ### `my_sessions` (GET) and `end_other_sessions` (POST): the kill switch (P183)
 

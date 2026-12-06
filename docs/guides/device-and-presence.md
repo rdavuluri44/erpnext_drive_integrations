@@ -90,6 +90,7 @@ and the owner gets the day's list every morning (the admin alert inbox and mail)
 | Apple-group members approve from their Apple sign-in until the iPhone app, recorded; an owner switch ends it; payments only up to a limit (default ₹25,000), each one told to the person's devices, the day's list to the owner (AP1 to AP3, owner, 2 December 2026). An Apple Passwords key syncs to the person's iPad and Mac: the rule means "the person's Apple devices". | Owner, 2 December 2026 (the risk accepted for the Apple group on 30 November 2026). |
 | Second devices: one at a time; idle 15–60 minutes (default 30) and a hard cap of 4 hours, enforced by the business system (the sign-in service has no idle time). | Owner, 2 December 2026. |
 | A face is registered only under the agreement in force (version 4, 2026-12-4). | Owner, 2 December 2026 (agreement version 4 approved). |
+| What the phone already made is sent while it is locked or the app is closed, with a send-only token from the key phone's app sign-in; nothing is shown, read or decided that way. | Owner, 6 December 2026 (the developer's BG-1b on #225), replacing "send only when the app is open and unlocked". See "Sending while the phone is locked". |
 
 ## 5. In the code
 
@@ -138,9 +139,10 @@ Employee Profile's document and change reviews, and the face phone's lift and un
 `network_mismatch`, `cue_invalid`, `cue_expired`, `cue_failed`, `cue_needed`, `offline_check_in_off`,
 `signature_needed`, `signature_invalid`, `signature_mismatch`, `key_check_unavailable`, `network_needed`,
 `agreement_outdated`; incidents: `decision_invalid`, `reason_needed`, `not_found`, `not_allowed`,
-`changed`, `decided`, `signin_service_error`; Apple sign-in: `apple_pay_limit`. What each call answers: [API.md](../../erpnext_drive_integrations/custom_hr/API.md).
+`changed`, `decided`, `signin_service_error`; Apple sign-in: `apple_pay_limit`; the send-only token: `send_only`,
+`send_token_invalid`. What each call answers: [API.md](../../erpnext_drive_integrations/custom_hr/API.md).
 
-**Tests:** `tests/test_presence_rules.py`, `tests/test_presence_gates.py`.
+**Tests:** `tests/test_presence_rules.py`, `tests/test_presence_gates.py`, `tests/test_send_token.py`.
 
 **Limits, said plainly:** a person who is present and willing can still lend their phone with their own
 fingerprint (accountability, not technology, answers that); an Apple Passwords key is on all of the person's Apple
@@ -179,6 +181,62 @@ those of every approval (`no_check_in`, `away_today`, `key_suspended`). Tests: `
 
 **Setup checklist.** (1) The admin is enrolled on a phone key and checks in. (2) The sign-in service can be asked
 (`cloud_signup_authentik`). (3) At least two admins have enrolled keys, so one can be blocked if needed.
+
+## Sending while the phone is locked: the send-only token (owner, 6 December 2026)
+
+**Workflow.** The person works on their key phone as before; what they finish without signal (an own check-in, team
+captures, a correction, a task added or moved) waits on the phone. At each unlocked sign-in the app asks the server
+for a **send-only token** and keeps it sealed by a second hardware key that needs no fingerprint (the phone's side,
+BG-1c). When the network returns, Android's job scheduler (BG-1d) sends what waits, with the phone locked or the app
+closed, using only that token. Nothing is shown, read, downloaded or decided that way; decisions stay with the app
+open and unlocked. At sign-out the app ends the token. Setup: nothing beyond the phone app's sign-in; the token's
+longest life is the admin setting `late_save_max_days` (Phone App Settings, default 7, 1 to 30), the same limit as a
+late save, so a token never outlives the entries it may send.
+
+**Logic.**
+- *Decision.* The owner, 6 December 2026, in their words: "the offline submission is important and we dont need the
+  user to do another signin to send what he already submitted. its how we want the app need to work. it can't wait
+  for next release". It accepts the developer's BG-1 (BG-1b is the server's part) and replaces "entries go only when
+  the app is next opened and unlocked".
+- *Accepted risk (owner, 6 December 2026).* Someone holding the phone cannot read or change anything through the
+  token, but entries already made on it can be sent without a new fingerprint: a stolen phone can only send what its
+  owner already made, until sign-out, the kill switch or the admin's block ends the token.
+- *Who gets one:* only the key phone's own app sign-in (not a tablet, a laptop signed in by QR code, an Apple sign-in
+  or the phone's browser), one live token per person, issuing again replaces it.
+- *What it may do:* only the calls that send what the phone already made: the offline own check-in (never an online
+  one: that needs the live cue of an unlocked app), `face_sync`, the late saves (`self_correct`, task `add` and `act`,
+  never a task's `confirm` or `reopen`), `phone_heartbeat`, `request_status` for those calls only, and its own revoke.
+  Every other call, Frappe's own routes, pages, and the token beside any other sign-in are refused `send_only`;
+  inside an allowed call, every verify, approve and pay is refused `send_only`. Every check those calls make applies
+  unchanged: the offline check-in is still signed by the key, which needed the fingerprint when it was made.
+- *What ends it:* a new token, the app's revoke, the end of the phone app's sign-in it came from (sign-out, the
+  sign-in service's logout, the sign-in's maximum age; checked at every use), a disabled user or an Employee no longer
+  Active, a suspended key, every session of the person ended (a suspension, an away-today incident, the admin's
+  block), the kill switch, a new phone key (a re-key or replacement; also checked against the key enrolled at issue),
+  and its time. Each issue and end is written in the Activity Log (subject `send-token`).
+- *Why a token of its own:* the full session must stay behind the fingerprint; a token that can only send, cannot
+  read, and is tied to the phone's sign-in and key keeps the loss to "entries already made" if the phone is taken.
+
+**Code.** `custom_hr/send_token.py` (`issue`, `revoke`, `authenticate`, `end`, `why_not`, `expire_job`), the DocType
+**Phone Send Token** (digests only: the token, the sign-in's browser, the phone key; the person, the times and
+`end_reason`), `custom_hr/presence_hooks.py` (`auth_hooks`: the token first, then the presence check; User and
+Employee `on_update`; the hourly expiry), `custom_hr/presence.py` (`request_device` is the phone under the token;
+`guard` refuses verify, approve and pay; `end_all_sessions` ends the token), `custom_hr/kill_switch.py` (`end`),
+`phone_app/signup.py` (an enrolled re-key or replacement), `custom_hr/request_log.py` (`status`). Calls:
+`send_token_issue`, `send_token_revoke` (POST); the header `X-Unformat-Send-Token`; what each takes and answers:
+[API.md](../../erpnext_drive_integrations/custom_hr/API.md), "Sending while the phone is locked". Refusal codes:
+`send_only`, `send_token_invalid`, `phone_only`, `key_suspended`, `key_check_unavailable`. Setting:
+`late_save_max_days` (admin; 7; 1 to 30). Tests: `tests/test_send_token.py`.
+
+**Setup checklist.** (1) The phone app's sign-in works (the native client). (2) The sign-in service can be asked for
+the phone key (`cloud_signup_authentik`), or a token cannot be issued or used (`key_check_unavailable`). (3) The
+proxy passes a request with only the header `X-Unformat-Send-Token` and no sign-in to the ERP's `/api/method/` for the
+calls above (checked on the test site). (4) A lost phone: the admin's [block a person now](../sop/block-a-person-now.md)
+ends the token with the sessions.
+
+**Limits, said plainly:** within its life a taken phone can send what its owner made on it before it was taken
+(the accepted risk); a re-key is seen at the token's next use within the phone key's cache time (10 minutes) if the
+enrolment check has not ended it first; the server checks the sign-in at each use, so a token cannot outlive it.
 
 ## 6. SOPs and related guides
 

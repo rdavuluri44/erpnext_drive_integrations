@@ -347,8 +347,11 @@ def attendance_exception_review(name, cause=None, action_taken=None, state=None,
 
 @frappe.whitelist(methods=['POST'])
 def self_check_in(payload):
-    """Kept once per `request_id` (P157): a resend answers the full first answer with `repeated: true`."""
+    """Kept once per `request_id` (P157): a resend answers the full first answer with `repeated: true`. With a
+    send-only token (BG-1b) only a check-in taken without signal (`offline: true`); else `send_only`."""
     payload = with_payload_id(payload)
+    from erpnext_drive_integrations.custom_hr import send_token
+    send_token.check_offline_check_in(payload)
     request_id = payload.get('request_id')
     if not isinstance(request_id, str) or not request_log.ID.fullmatch(request_id):
         return with_id(service.self_capture(payload), payload)  # refused there with its code (request_id_needed)
@@ -651,6 +654,27 @@ def phone_heartbeat(network=None):
     from erpnext_drive_integrations.custom_hr import presence
     require_user()
     return presence.heartbeat(network)
+
+
+# The send-only token (BG-1b; owner, 6 December 2026): see send_token.py and docs/guides/device-and-presence.md.
+@frappe.whitelist(methods=['POST'])
+def send_token_issue():
+    """A send-only token for sending, while the phone is locked or the app closed, what the phone already made
+    (header `X-Unformat-Send-Token`). Only from the key phone's own app sign-in; replaces the person's live one.
+    Answers `token` (once; the server keeps only its digest), `header`, `expires_at`, `max_days` and `calls`.
+    Refusals: phone_only, key_suspended, key_check_unavailable, send_only."""
+    from erpnext_drive_integrations.custom_hr import send_token
+    require_user()
+    return send_token.issue()
+
+
+@frappe.whitelist(methods=['POST'])
+def send_token_revoke():
+    """End the send-only token: under the token itself that one, from a signed-in session every live one of the
+    person (the app calls it at sign-out). Answers `ended`."""
+    from erpnext_drive_integrations.custom_hr import send_token
+    require_user()
+    return send_token.revoke()
 
 
 # The kill switch (P183; owner, 4 December 2026): see kill_switch.py and docs/guides/phone-approvals.md.

@@ -105,6 +105,33 @@ discussion that led to a decision is not repeated here.
   `integrations/authentik/configuration.json`, `integrations/authentik/configure_test_clients.py`,
   `integrations/mail/README.md`; register AUTHENTIK-15. AI-assisted by Claude Code.
 
+### Sending what the phone already made while it is locked: a send-only token (BG-1b on #225)
+
+- **Decision (owner, 6 December 2026, in their words):** "the offline submission is important and we dont need the
+  user to do another signin to send what he already submitted. its how we want the app need to work. it can't wait
+  for next release". The owner accepted the developer's proposal BG-1; the server's part (BG-1b) is a **send-only
+  token**: the key phone's own app sign-in asks for it (`send_token_issue`); a request carrying it in the header
+  `X-Unformat-Send-Token`, and no other sign-in, runs as the person only for the offline own check-in, `face_sync`,
+  the late saves (`self_correct`, task `add` and `act`, never `confirm` or `reopen`), `phone_heartbeat`,
+  `request_status` for those calls, and `send_token_revoke`; everything else, and every verify, approve and pay, is
+  refused `send_only`. One live token per person; its life is `late_save_max_days` at most (no new setting); it ends
+  at a new one, the app's revoke, the phone app's sign-out (checked at every use), a disabled user, a suspended key,
+  the end of every session (suspension, away-today incident, the admin's block), the kill switch, a new phone key and
+  expiry. Only digests are stored (DocType Phone Send Token); every issue and end is in the Activity Log
+  (`send-token`). Replaces "entries go only when the app is next opened and unlocked".
+- **Why:** field people finish entries without signal and lock the phone; asking for the fingerprint again to send
+  what was already made and signed loses entries and time. The full session stays behind the fingerprint; a token
+  that can only send, cannot read, and is tied to the phone's sign-in and key gives the owner's behaviour with the
+  smallest exposure.
+- **Accepted risk (owner, 6 December 2026, BG-1e):** someone holding the phone cannot read or change anything through
+  the token, but entries already made on it can be sent without a new fingerprint: a stolen phone can only send what
+  its owner already made, until sign-out, the kill switch or the admin's block ends the token.
+- **Contract:** the mobile contract fingerprint is renewed (additive: the two new calls; `self_check_in` and
+  `team_tasks.act` refuse `send_only` only under the new header; no minimum app version raised).
+- **Where (guide):** `docs/guides/device-and-presence.md` ("Sending while the phone is locked"); SOP
+  `docs/sop/block-a-person-now.md` (step 5: a lost phone's token); `custom_hr/send_token.py`, `custom_hr/API.md`,
+  `custom_hr/README.md`. AI-assisted by Claude Code.
+
 ### Late saves from the phone: a write kept without signal is sent later, within an age limit (OUT-1 on #225, item 3)
 
 - **Decision (owner, 6 December 2026: "go with recommendation 1 to 5", item 3):** the phone app may keep a write it

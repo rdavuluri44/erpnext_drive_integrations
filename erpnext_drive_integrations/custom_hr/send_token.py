@@ -1,0 +1,382 @@
+"""The send-only token (BG-1b; owner, 6 December 2026, on the developer's BG-1 on #225).
+
+The owner, in their words: "the offline submission is important and we dont need the user to do another signin to
+send what he already submitted. its how we want the app need to work. it can't wait for next release".
+
+The phone app opens its stored session only after a fingerprint. Entries finished while offline must still go out
+when the network returns, while the phone is locked or the app is closed. For that the key phone, in its normal
+signed-in session, asks once for a **send-only token** (`send_token_issue`) and keeps it sealed without a
+fingerprint. A request that carries it in the header `X-Unformat-Send-Token` (and no other sign-in) runs as that
+person, but only for the calls in `CALLS`:
+
+* `self_check_in` with `offline: true` only (an online check-in needs the normal session; the key's signature on the
+  check-in is unchanged: it was signed when it was made);
+* `face_sync`; the late saves `self_correct`, `team_tasks.add` and `team_tasks.act` (with or without `made_at`; never
+  a task's `confirm` or `reopen`, which are the checker's decisions); `phone_heartbeat`; `request_status` (only for
+  the person's own request IDs of these calls); `send_token_revoke`.
+
+Every other call, a REST document route, a page, a request that also carries a cookie session, a bearer token or an
+API key, and every verify, approve and pay inside an allowed call, is refused `send_only`. The token is never a
+normal session and never an OAuth token: Frappe does not know it, and only `authenticate` here reads it.
+
+**What it is tied to.** The person, the key phone's sign-in it was issued from (the phone app's sign-in in the
+sign-in registry, by a digest of its browser: no session identifier is stored), the phone key enrolled at the time
+(a digest of its public key) and a lifetime of `late_save_max_days` (default 7) at most, never past the phone
+sign-in's own maximum age. One live token per person and device: issuing again replaces the old one.
+
+**What ends it** (each written on its record, `end_reason`, and in the Activity Log, subject `send-token`):
+`replaced` (a new one issued), `revoked` (the app's `send_token_revoke`), `signed_out` (the phone app's sign-in it
+came from has ended: sign-out, the sign-in service's logout, the sign-in's maximum age, its tokens revoked),
+`user_disabled` (the ERP user disabled, or the Employee no longer Active), `key_suspended`, `sessions_ended` (every
+session of the person ended: a suspension, an away-today incident, the admin's `person_block`), `kill_switch`
+(`end_other_sessions`), `rekeyed` (a new phone key: a re-key or a replacement enrolled, or the key the token was
+issued under is no longer the enrolled one), `expired`.
+
+**Refusal codes:** `send_only` (a call or use the token does not cover; also the header together with another
+sign-in), `send_token_invalid` (unknown, ended or expired: the app asks for a new one at its next unlocked
+sign-in), `key_check_unavailable` (the sign-in service could not say which key is enrolled; try again later),
+`phone_only` (issue: not the key phone's app sign-in).
+
+Docs: `docs/guides/device-and-presence.md` ("Sending while the phone is locked"), `custom_hr/API.md`.
+"""
+import datetime
+import hashlib
+import json
+import secrets
+import time
+
+import frappe
+
+HEADER = 'X-Unformat-Send-Token'
+DOCTYPE = 'Phone Send Token'
+RECORD = 'send-token'
+LIVE, ENDED = 'Live', 'Ended'
+SEND_ONLY = 'send_only'
+INVALID = 'send_token_invalid'
+LOCAL = 'unformat_send_token'
+TOKEN_MAX = 200  # characters: a token longer than any we issue is not looked up
+USE_WRITE_EVERY = 60  # seconds: the record's last use is written at most once a minute
+
+# Why a token ended.
+REPLACED, REVOKED, SIGNED_OUT, USER_DISABLED, KEY_SUSPENDED, SESSIONS_ENDED, KILL_SWITCH, REKEYED, EXPIRED = (
+    'replaced', 'revoked', 'signed_out', 'user_disabled', 'key_suspended', 'sessions_ended', 'kill_switch',
+    'rekeyed', 'expired')
+
+_P = 'erpnext_drive_integrations.'
+# The calls a send-only token is accepted by (the full method path), and the name each keeps its request IDs under
+# (request_log), for `request_status`.
+CALLS = {
+    _P + 'custom_hr.api.self_check_in': 'self_check_in',
+    _P + 'custom_hr.face_api.face_sync': 'face_sync',
+    _P + 'custom_hr.api.self_correct': 'self_correct',
+    _P + 'team_tasks.api.add': 'team_tasks.add',
+    _P + 'team_tasks.api.act': 'team_tasks.act',
+    _P + 'custom_hr.api.phone_heartbeat': None,
+    _P + 'custom_hr.api.request_status': None,
+    _P + 'custom_hr.api.send_token_revoke': None,
+}
+LOGGED = frozenset(name for name in CALLS.values() if name)
+
+
+def call_names():
+    """The calls as the app names them: `self_check_in`, ..., and `team_tasks.add`, `team_tasks.act`."""
+    return sorted(('team_tasks.' if '.team_tasks.' in path else '') + path.rsplit('.', 1)[1] for path in CALLS)
+
+
+# A task's actions that are the checker's decisions: never with a send-only token (as never as a late save).
+TASK_DECISIONS = ('confirm', 'reopen')
+
+
+_ = getattr(frappe, '_', None) or (lambda text: text)
+
+
+def refuse(message, code, exc=None):
+    from erpnext_drive_integrations.custom_hr import request_log
+    request_log.refuse(message, code, exc or frappe.PermissionError)
+
+
+def digest(value):
+    return hashlib.sha256(str(value).encode()).hexdigest()
+
+
+def _now():
+    return frappe.utils.now_datetime()
+
+
+def _when(value):
+    return value if isinstance(value, datetime.datetime) else frappe.utils.get_datetime(value)
+
+
+# ---------- this request ----------
+
+def current():
+    """The send-only token record this request runs under (a dict with `name` and `user`), or None."""
+    return getattr(getattr(frappe, 'local', None), LOCAL, None)
+
+
+def in_use():
+    return current() is not None
+
+
+def refuse_send_only(what=None):
+    refuse(_('This cannot be done while the phone is locked. Open the app and do it there.') + (
+        f' ({what})' if what else ''), SEND_ONLY)
+
+
+def check_offline_check_in(payload):
+    """`self_check_in`: with a send-only token only a check-in taken without signal (`offline` true, read as the
+    check-in itself reads it, `presence.check_in_proof`)."""
+    if in_use() and not (isinstance(payload, dict) and bool(payload.get('offline'))):
+        refuse_send_only()
+
+
+def task_action_allowed(action):
+    """`team_tasks.act`: False for a checker's decision (`confirm`, `reopen`) under a send-only token."""
+    return not (in_use() and action in TASK_DECISIONS)
+
+
+def check_logged_call(method):
+    """`request_status`: under a send-only token only the request IDs of the calls it may send."""
+    if in_use() and str(method or '').split(':', 1)[0] not in LOGGED:
+        refuse_send_only()
+
+
+# ---------- the key and the sign-in it is tied to ----------
+
+def key_mark(user):
+    """A digest of the person's enrolled phone key (its public key, as the sign-in service gives it). The sign-in
+    service not answering is a refusal (`key_check_unavailable`), never a pass."""
+    from erpnext_drive_integrations.custom_hr import signin_service
+    try:
+        key = signin_service.phone_public_key(user)
+    except signin_service.Unavailable:
+        refuse(_('The phone\'s key cannot be checked right now. Try again in a moment.'), 'key_check_unavailable',
+               frappe.ValidationError)
+    return digest(json.dumps(key, sort_keys=True))
+
+
+def sign_in_live(user, mark):
+    """Whether the phone app's sign-in the token was issued from is still live: an Active app token of the person
+    whose binding (portal.mobile) comes from the same browser sign-in and is itself active (not signed out, not
+    revoked at the sign-in service, not older than the native sign-in's maximum age, the user enabled). Frappe
+    revokes a token when it is refreshed and when the app signs out, so a live sign-in has a live token."""
+    from erpnext_drive_integrations.portal import mobile, sso
+    clients = mobile.clients()
+    if not clients:
+        return False
+    mobile.init_state()
+    names = frappe.get_all('OAuth Bearer Token', filters={'client': ['in', sorted(clients)], 'status': 'Active',
+                                                         'user': user}, pluck='name')
+    for name in names:
+        with sso.registry() as db:
+            binding = db.execute('SELECT * FROM mobile_tokens WHERE hash=? AND site=?',
+                                 (mobile.digest(name), frappe.local.site)).fetchone()
+        if binding is not None and binding['user'] == user and digest(binding['browser']) == mark and \
+                mobile.binding_device(binding) == 'phone' and mobile.active(binding):
+            return True
+    return False
+
+
+def _sign_in_ends_at(binding):
+    """When the phone app's sign-in reaches its maximum age (portal.mobile), on the server's clock."""
+    from erpnext_drive_integrations.portal import mobile
+    left = mobile.signed_in_at(binding) + mobile.max_sign_in_days() * mobile.DAY - time.time()
+    return _now() + datetime.timedelta(seconds=max(0, int(left)))
+
+
+# ---------- records ----------
+
+FIELDS = ['name', 'user', 'device', 'status', 'expires_at', 'session_mark', 'key_mark', 'last_used_at']
+
+
+def _live(user):
+    return frappe.get_all(DOCTYPE, filters={'user': user, 'status': LIVE}, pluck='name')
+
+
+def note(user, text):
+    """The Activity Log, as the kill switch writes it (`send-token: ...`). Never stops what it records; never holds
+    the token or a digest of it."""
+    try:
+        frappe.get_doc({'doctype': 'Activity Log', 'subject': f'{RECORD}: {text}'[:140], 'content': text,
+                        'operation': '', 'status': 'Success', 'user': user}).insert(ignore_permissions=True)
+    except Exception:  # noqa: BLE001
+        frappe.log_error(title=f'{RECORD} not recorded')
+
+
+def _end_one(name, why):
+    frappe.db.set_value(DOCTYPE, name, {'status': ENDED, 'ended_at': _now(), 'end_reason': why},
+                        update_modified=False)
+
+
+def end(user, why):
+    """End every live send-only token of the person, with the reason. Answers how many. Never fails the caller's
+    own work (a sign-out, a suspension, the kill switch): an error is logged."""
+    if not user:
+        return 0
+    try:
+        names = _live(user)
+        for name in names:
+            _end_one(name, why)
+    except Exception:  # noqa: BLE001
+        frappe.log_error(title=f'{RECORD}: not ended ({why})')
+        return 0
+    if names:
+        note(user, f'ended ({why})')
+    return len(names)
+
+
+# ---------- issue and revoke (the app's calls) ----------
+
+def issue():
+    """From the key phone's own app sign-in (the native token whose sign-in is the phone): a new send-only token,
+    which replaces the person's live one. Answers the token once; the server keeps only its digest."""
+    from erpnext_drive_integrations.custom_hr import late_save, presence
+    from erpnext_drive_integrations.custom_hr import presence_rules as rules
+    from erpnext_drive_integrations.portal import mobile
+    if in_use():
+        refuse_send_only()
+    user = frappe.session.user
+    binding = mobile.token_binding_now()
+    if binding is None or presence.request_device() != rules.PHONE or mobile.binding_device(binding) != rules.PHONE:
+        refuse(_('Only the app on the phone that holds your key can ask for this.'), rules.PHONE_ONLY)
+    if presence.suspended(user):
+        refuse(_('Your sign-in key is suspended. HR or the admin will contact you.'), 'key_suspended',
+               frappe.AuthenticationError)
+    key = key_mark(user)
+    days = late_save.max_days()
+    now = _now()
+    expires = min(now + datetime.timedelta(days=days), _sign_in_ends_at(binding))
+    replaced = 0
+    for name in _live(user):
+        _end_one(name, REPLACED)
+        replaced += 1
+    raw = secrets.token_urlsafe(32)
+    doc = frappe.get_doc(dict(doctype=DOCTYPE, user=user, device=rules.PHONE, status=LIVE, issued_at=now,
+                              expires_at=expires, session_mark=digest(binding['browser']), key_mark=key,
+                              token_hash=digest(raw)))
+    doc.flags.field_service = True
+    doc.insert(ignore_permissions=True)
+    note(user, f'issued until {expires:%Y-%m-%d %H:%M}' + (f' (replaced {replaced})' if replaced else ''))
+    return {'token': raw, 'header': HEADER, 'expires_at': str(expires), 'max_days': days,
+            'calls': call_names()}
+
+
+def revoke():
+    """The app ends its send-only token (at sign-out, or when it no longer needs one). Under the token itself only
+    that token ends; from a normal session every live one of the person. Answers `ended`."""
+    record = current()
+    if record is not None:
+        _end_one(record['name'], REVOKED)
+        note(record['user'], f'ended ({REVOKED})')
+        return {'ended': 1}
+    user = frappe.session.user
+    names = _live(user)
+    for name in names:
+        _end_one(name, REVOKED)
+    if names:
+        note(user, f'ended ({REVOKED})')
+    return {'ended': len(names)}
+
+
+# ---------- every request (auth hook) ----------
+
+def _method():
+    from erpnext_drive_integrations.portal import mobile
+    request = getattr(frappe.local, 'request', None)
+    return mobile.method_path(getattr(request, 'path', None)) if request is not None else None
+
+
+def _overridden(method):
+    try:
+        return method in (frappe.get_hooks('override_whitelisted_methods') or {})
+    except Exception:  # noqa: BLE001 - no hooks to read: nothing is overridden
+        return False
+
+
+def why_not(record):
+    """Why a live record can no longer be used (one of the end reasons), or None. A sign-in service that cannot say
+    which key is enrolled refuses this request (`key_check_unavailable`) without ending the token."""
+    from erpnext_drive_integrations.custom_hr import presence
+    user = record['user']
+    if _when(record['expires_at']) <= _now():
+        return EXPIRED
+    if not frappe.db.get_value('User', user, 'enabled'):
+        return USER_DISABLED
+    if presence.suspended(user):
+        return KEY_SUSPENDED
+    if not sign_in_live(user, record['session_mark']):
+        return SIGNED_OUT
+    if key_mark(user) != record['key_mark']:
+        return REKEYED
+    return None
+
+
+def authenticate():
+    """`auth_hooks`, before the device and presence check: a request carrying `X-Unformat-Send-Token` runs as the
+    token's person for the calls in CALLS, and is refused for anything else. A request without the header is not
+    touched."""
+    raw = str(frappe.get_request_header(HEADER) or '').strip()
+    if not raw:
+        return
+    method = _method()
+    if (frappe.get_request_header('Authorization') or frappe.session.user not in (None, '', 'Guest')
+            or method not in CALLS or _overridden(method)):
+        refuse_send_only()
+    record = frappe.db.get_value(DOCTYPE, {'token_hash': digest(raw)}, FIELDS, as_dict=True) \
+        if len(raw) <= TOKEN_MAX else None
+    if not record or record['status'] != LIVE:
+        refuse(_('This phone must be opened and unlocked once before it can send.'), INVALID,
+               frappe.AuthenticationError)
+    why = why_not(record)
+    if why:
+        # Ended by a job queued now, whatever this request does: the refusal rolls the request back, and nothing in
+        # a request commits (as presence._enqueue).
+        frappe.enqueue(JOB, queue='short', enqueue_after_commit=False, name=record['name'], user=record['user'],
+                       why=why)
+        refuse(_('This phone must be opened and unlocked once before it can send.'), INVALID,
+               frappe.AuthenticationError)
+    form = frappe.local.form_dict
+    frappe.set_user(record['user'])
+    frappe.local.form_dict = form  # set_user clears it (as Frappe's own token sign-ins restore it)
+    setattr(frappe.local, LOCAL, {'name': record['name'], 'user': record['user']})
+    for cached in ('p172_device', 'p172_passed'):
+        if hasattr(frappe.local, cached):
+            delattr(frappe.local, cached)
+    now = _now()
+    last = record.get('last_used_at')
+    if not last or (now - _when(last)).total_seconds() >= USE_WRITE_EVERY:
+        frappe.db.set_value(DOCTYPE, record['name'], 'last_used_at', now, update_modified=False)
+
+
+JOB = 'erpnext_drive_integrations.custom_hr.send_token.end_job'
+
+
+def end_job(name, user, why):
+    """Background job: one record found unusable at its use is ended, once (the worker commits)."""
+    if frappe.db.get_value(DOCTYPE, name, 'status') != LIVE:
+        return 0
+    _end_one(name, why)
+    note(user, f'ended ({why})')
+    return 1
+
+
+# ---------- document events and the scheduler ----------
+
+def user_changed(doc, method=None):
+    """User, on_update: a disabled user's send-only tokens end."""
+    if not doc.get('enabled'):
+        end(doc.name, USER_DISABLED)
+
+
+def employee_changed(doc, method=None):
+    """Employee, on_update: an Employee no longer Active ends their user's send-only tokens."""
+    if doc.get('user_id') and doc.get('status') and doc.get('status') != 'Active':
+        end(doc.get('user_id'), USER_DISABLED)
+
+
+def expire_job():
+    """Hourly: live records past their time are marked ended (`expired`); a use is refused at its expiry anyway."""
+    names = frappe.get_all(DOCTYPE, filters={'status': LIVE, 'expires_at': ['<=', _now()]}, pluck='name')
+    for name in names:
+        _end_one(name, EXPIRED)
+    return len(names)
