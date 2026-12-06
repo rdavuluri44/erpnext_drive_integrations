@@ -35,6 +35,21 @@ def camera_recorder(profile):
     return str(ipaddress.IPv4Address(parts.hostname)),int(parts.port)
 
 
+def local_proxy_rule(gateway):
+    """P140: arguments for the one rule that lets the workspace reach this host's own proxy, and nothing else. The
+    workspace addresses the host on Docker's default bridge (host-gateway) on 443; Docker forwards that to the proxy
+    container, so the rule matches the connection's ORIGINAL destination: the bridge address, port 443, as rewritten by
+    Docker's own port mapping (ctstate DNAT). Other destinations, ports and other hosts stay refused."""
+    gateway=str(ipaddress.IPv4Address(gateway))
+    return ['-p','tcp','-m','conntrack','--ctstate','DNAT','--ctorigdst',gateway+'/32','--ctorigdstport','443','-j','ACCEPT']
+
+
+def bridge_gateway():
+    """Docker's default bridge address on this host (what host-gateway resolves to)."""
+    bridge=json.loads(subprocess.check_output(['docker','network','inspect','bridge']))[0]
+    return next(row['Gateway'] for row in bridge['IPAM']['Config'] if row.get('Gateway'))
+
+
 def apply(profile):
     if profile.get('tier')!='test':raise ValueError('Only test egress may be restricted')
     network=json.loads(subprocess.check_output(['docker','network','inspect',profile['network']]))[0]
@@ -63,6 +78,8 @@ def apply(profile):
     if address:
         # P87: the Cameras application reaches only the recorder's own address and port.
         call('-A',staging,'-d',address,'-p','tcp','--dport',str(port),'-j','ACCEPT')
+    # P140: the chat call token service reaches this host's own proxy (the call host's name) and nothing beyond it.
+    call('-A',staging,*local_proxy_rule(bridge_gateway()))
     call('-A',staging,'-j','REJECT')
     # Only this workspace source subnet jumps through this instance's chain.
     if call('-C','DOCKER-USER','-s',subnet,'-j',chain,check=False).returncode:

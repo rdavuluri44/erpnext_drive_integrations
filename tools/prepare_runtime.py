@@ -39,6 +39,18 @@ MAIL_POLICY = {
 }
 
 
+
+def call_auth_hosts(hosts):
+    """P140: host entries for the call token service. It creates call rooms through the call server's API at the call
+    host's public address; inside its container that name must reach the host's proxy, which holds the certificate,
+    not the container's own loopback (a test host maps its own names to 127.0.0.1)."""
+    name = hosts.get('chat-call')
+    if not name:
+        return []
+    if not re.fullmatch(r'[a-z0-9.-]+', name):
+        raise ValueError('Invalid call host name')
+    return [name + ':host-gateway']
+
 def write_private(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(value)
@@ -473,6 +485,13 @@ def prepare(source, output, profile):
                 service['ports'] = list(dict.fromkeys((service.get('ports') or []) + list(extra['ports'])))
             if extra.get('extra_hosts'):
                 service['extra_hosts'] = list(extra['extra_hosts'])
+            # P140: the call token service creates call rooms through the call server's API at the call host's
+            # public address. Inside a container that name must reach the host's proxy (which holds its
+            # certificate), not the container's own loopback (a test host maps its own names to 127.0.0.1).
+            if project=='chat' and name=='call-auth':
+                service['extra_hosts'] = list(dict.fromkeys(service.get('extra_hosts', []) + call_auth_hosts(hosts)))
+                if not service['extra_hosts']:
+                    service.pop('extra_hosts')
             for volume in service.get('volumes',[]):
                 host=volume.split(':',1)[0]
                 if host.startswith('/') and not Path(host).exists():
