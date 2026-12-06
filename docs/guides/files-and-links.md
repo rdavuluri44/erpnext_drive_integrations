@@ -336,3 +336,11 @@ SOPs [sending a file by link](../sop/file-links.md), [legal copy by email](../so
 [documents](documents-dms.md).
 
 AI-assisted by Claude Code.
+
+## Release 1 in the phone app (owner, 6 December 2026)
+
+- `file_links` is switched on in the production batch after the test checks; the admin adds `drive` to the modules of
+  the site roles (Phone App Settings, "Modules by role").
+- A person's own Drive files are not in Release 1: the app shows project files through the ERP only.
+- The app opens a file "inside the app only" when `details.sensitive` is true. It is a word match on the file's name
+  and folder against `sensitive_words`, so it is the minimum, not a guarantee.

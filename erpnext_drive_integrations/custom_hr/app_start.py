@@ -51,4 +51,6 @@ def extras(user, employee=None, approver=False, engineer=False, supervisor=False
     release = app_release.current_release()
     if release:
         out['latest_app_version'] = release['version']
+        # REL-7 (owner, 6 December 2026): the app checks the file it downloads for its self-update against this.
+        out['latest_app_sha256'] = release['sha256']
     return out

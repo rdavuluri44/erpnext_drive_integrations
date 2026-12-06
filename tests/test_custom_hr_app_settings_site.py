@@ -472,9 +472,12 @@ class StartAnswer(SiteTest):
         self.site.singles['Phone App Settings'].update(latest_app_version='1.4.0',
                                                        latest_app_sha256=hashlib.sha256(b'apk').hexdigest())
         self.assertEqual(start.extras('hr@x')['latest_app_version'], '1.4.0')
+        # REL-7: the file's SHA-256 goes with it, so the self-update checks what it downloaded.
+        self.assertEqual(start.extras('hr@x')['latest_app_sha256'], hashlib.sha256(b'apk').hexdigest())
         self.site.singles['Phone App Settings']['latest_app_sha256'] = 'e' * 64
         self.frappe.cache.store.clear()
         self.assertNotIn('latest_app_version', start.extras('hr@x'))
+        self.assertNotIn('latest_app_sha256', start.extras('hr@x'))
 
 
 class DownloadLimit(SiteTest):
