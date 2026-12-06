@@ -127,10 +127,12 @@ What `convert.py` takes care of:
   `work/`, checks the SHA-256 of that copy, and leaves `models/` untouched. It also deletes `out/<model>/` first,
   so an old result is never reported.
 - **No other programs.** onnx-simplifier and tensor-name copying (which would start `flatc` and `curl`) are
-  switched off, and `subprocess.Popen` is replaced with a function that raises before `onnx2tf.convert` runs. It
-  is replaced only after `import onnx2tf`, so a program started while onnx2tf is being imported would not be
-  blocked; the network block is already in place by then. We kept that order because it is the one our files were
-  built with.
+  switched off, and starting a program is refused from before numpy and onnx2tf are imported:
+  `subprocess.Popen` (replaced by a subclass that raises), `os.system`, `os.exec*`, `os.spawn*`,
+  `os.posix_spawn*`, `os.startfile` and, on Windows, `_winapi.CreateProcess`. This guards Python-level calls only;
+  native code or ctypes could still start a program. Until 6 December 2026 only `subprocess.Popen` was replaced,
+  after `import onnx2tf`; the fuller block is the developer's, taken from #229. It changes nothing in the
+  conversion itself, so the files we ship and their SHA-256 stay as they are.
 - Everything else is the original call: `batch_size=1` and `check_onnx_tf_outputs_elementwise_close_full=True`.
 
 ## Reproducibility

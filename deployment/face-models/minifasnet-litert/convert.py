@@ -1,8 +1,12 @@
 """Convert one MiniFASNet ONNX model to a float32 LiteRT (.tflite) file with onnx2tf.
 
 All network access is blocked before any conversion tool is imported (onnx2tf would
-otherwise download a sample image set from the internet for its self-check), and
-starting another program is refused during the conversion.
+otherwise download a sample image set from the internet for its self-check). Starting
+another program is refused from before numpy and onnx2tf are imported: subprocess.Popen,
+os.system, os.exec*, os.spawn*, os.posix_spawn* and os.startfile (those the platform has)
+and _winapi.CreateProcess on Windows raise instead. This guards Python-level calls only; it is
+not a sandbox: native code or ctypes could still start a program. (The fuller block is the
+developer's, from #229.)
 
 Usage, from a working folder OUTSIDE the repository checkout that holds models/<name>.onnx:
     python -I convert.py MiniFASNetV2
@@ -31,6 +35,31 @@ import hashlib  # noqa: E402
 import shutil  # noqa: E402
 import subprocess  # noqa: E402
 import sys  # noqa: E402
+
+
+def _no_program(*args, **kwargs):
+    raise OSError("starting another program is refused during the conversion")
+
+
+class _NoProgram(subprocess.Popen):
+    """Replaces subprocess.Popen. A class, because libraries subclass Popen when imported (asyncio)."""
+
+    def __init__(self, *args, **kwargs):
+        _no_program()
+
+
+# onnx2tf can start other programs (onnxsim; flatc and curl for tensor renaming); none may run,
+# also not while numpy, onnx2tf and their libraries are being imported.
+subprocess.Popen = _NoProgram
+for _name in ("system", "startfile", "posix_spawn", "posix_spawnp", "execl", "execle", "execlp", "execlpe", "execv",
+              "execve", "execvp", "execvpe", "spawnl", "spawnle", "spawnlp", "spawnlpe", "spawnv", "spawnve", "spawnvp",
+              "spawnvpe"):
+    if hasattr(os, _name):  # the set differs between Windows and Linux or macOS
+        setattr(os, _name, _no_program)
+if sys.platform == "win32":
+    import _winapi  # noqa: E402
+
+    _winapi.CreateProcess = _no_program
 
 # SHA-256 of the unmodified upstream ONNX files, and of the files we ship (built by us on 1 December 2026;
 # a rebuild on another processor may differ in the last bits: see README.md, "Reproducibility").
@@ -73,13 +102,6 @@ if not os.path.isfile(CALIBRATION):
 
 import onnx2tf  # noqa: E402
 
-
-def _no_program(*args, **kwargs):
-    raise OSError("starting another program is refused during the conversion")
-
-
-# onnx2tf can start other programs (onnxsim; flatc and curl for tensor renaming); none may run.
-subprocess.Popen = _no_program
 
 onnx2tf.convert(
     input_onnx_file_path=work,
