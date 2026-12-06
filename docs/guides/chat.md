@@ -151,7 +151,10 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
 ## The chat library in the phone app (owner, 6 December 2026)
 
 `matrix-rust-sdk` through its Kotlin bindings, at 0.19.0 or later (the developer moves up once a release is 14 days
-old); about 50 MB, 64-bit ARM phones first; the phone's normal trust store for the chat server, no certificate
-pinning (a risk the owner accepted in writing, see the decision log of 6 December 2026); the library's device keys
+old); about 50 MB, 64-bit ARM phones first; for the chat server the app trusts only the Let's Encrypt roots that
+issue our certificates (ISRG Root YR and ISRG Root X1, with ISRG Root X2 and ISRG Root YE as backups) and turns the
+phone's own store off (owner, 6 December 2026, replacing the phone's normal trust store the same day). Before the
+chat server ever moves to another certificate authority, an app update adds that authority's root first; until then
+chat refuses the new certificate with a clear sentence and the rest of the app works. The library's device keys
 are uploaded although no room is encrypted (accepted).
 
