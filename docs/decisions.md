@@ -239,11 +239,26 @@ discussion that led to a decision is not repeated here.
   `custom_hr/face_settings.py`, the record Field Face Settings, `custom_hr/API.md`, `custom_hr/README.md`.
   AI-assisted by Claude Code.
 
+### For founding, an admin is not the HR Head (P82)
+
+- **Decision (owner, 7 December 2026: "go" to the recommendation):** in the founding steps, the HR Head is a person
+  who holds the HR Head role (HR Manager) and is not an admin. An admin's phone key no longer closes the `hr_head`
+  step, and an admin cannot take that step (`not_hr_head`): an admin comes in as `second_admin`. Everywhere else
+  (who checks, confirms or decides) admins keep counting as HR Heads, as before.
+- **Why:** every admin holds the HR Manager role, so the first admin's key closed the HR Head's step at once. The
+  HR Head could then only be confirmed through a project manager, and the HR Head often has none. It replaces the
+  6 December condition "no HR Head has a key" (below), which counted admins.
+- **Where:** `docs/sop/first-admin-phone-key.md`, `docs/guides/sign-in.md`;
+  `erpnext_drive_integrations/phone_app/signup.py` (`_founding_hr_head`, `founding_open`, `bootstrap_founding`);
+  `tests/test_phone_signup.py` (`FoundingRoles.test_an_admin_with_the_hr_role_is_not_the_founding_hr_head`).
+  AI-assisted by Claude Code.
+
 ### Founding roles get their phone keys by the same one-time server step (P82)
 
 - **Decision (owner, 6 December 2026: "go" to the recommendation):** the one-time server approval of the first admin
   (5 December) is extended to the first HR Head, a second admin and the first project manager of each site. Each is
-  allowed only while its own condition holds (no HR Head has a key; exactly one admin has a key; that site has no
+  allowed only while its own condition holds (no HR Head has a key, **replaced 7 December 2026:** no HR Head who
+  is not an admin, see above; exactly one admin has a key; that site has no
   project manager with a key), closes by itself, and is recorded with its role. Order: first admin, then HR Head, then
   second admin and project managers, then everyone else through their project managers.
   The server enforces the first step: no other founding role before the first admin has a phone key (the HR
