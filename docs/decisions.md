@@ -4,6 +4,23 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+## 2026-12-07
+
+### The control server is reachable under its own host on the proxy, its API only from private networks (P29, P191)
+
+- **Decision (owner, 7 December 2026: "go" to the recommendation):** an office PC booting the thin client is not on the
+  company tailnet, so the trial control server (bound to a private address) cannot be reached from it. The control
+  server is public by design (a device enrols, renews its key and learns its peers through it), so it gets its own
+  host on the test ingress, `headscale` in the profile's hosts, and a route to the server's address
+  (`headscale_url`); both are left out when the profile does not name them.
+- **What is public and what is not:** the host serves the devices' protocol without a sign-in gate (the clients speak
+  their own protocol). The server's own API and its Swagger page (`/api`, `/swagger`) answer from the private networks
+  only (the proxy's `private-admin` list). Enrolment still needs a one-time key; the apps stay closed.
+- **Alternative not taken:** binding the server to an address the office network reaches: off the internet, but only a
+  trial arrangement that moves again for production.
+- **Where (SOP, guide):** `docs/guides/private-network.md`; no manual step beyond the host's DNS record and the
+  profile's two settings. `tools/prepare_ingress.py`, `tests/test_headscale_module.py`. AI-assisted by Claude Code.
+
 ## 2026-12-06
 
 ### India Compliance joins the December upgrade (P188)

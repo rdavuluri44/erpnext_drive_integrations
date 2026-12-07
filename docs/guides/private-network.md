@@ -37,6 +37,18 @@ For the trial (a production placement repeats the same steps after merge and tes
 Check at the end: no key is left that is not expired or used, and nothing about the stack is reachable from
 outside the chosen address.
 
+### Publishing the control server on the test site's proxy (P29, P191)
+
+A device that is not on the company tailnet (an office PC booting the thin client, a phone away from the office)
+reaches the control server through the proxy, under its own host:
+1. In the test profile, add the host `headscale` to `hosts` (for example `test-headscale.<domain>`) and set
+   `headscale_url` to the server's address and port (the address the stack is bound to, port 8085 by default).
+2. Make the DNS record for that host, then render and deploy the test ingress (`tools/prepare_ingress.py`; the test
+   site's deploy step does this). Without both settings no route exists.
+3. Set the server's `server_url` to `https://<that host>`, render the config again and restart only the Headscale stack.
+4. Check from outside the tailnet: `https://<host>/health` answers; `https://<host>/api/v1/node` and `/swagger` are
+   refused from the internet and work from the private networks; a test device joins with a one-time key.
+
 ## 3. The workflow
 
 - **Enrolling a device:** the operator (later the app, P191) issues a one-time, expiring, tagged key. The device

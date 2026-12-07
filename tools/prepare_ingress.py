@@ -108,6 +108,15 @@ def prepare(source, profile):
     # its own localhost-only rule is ever opened (P92; Collabora's paths retired).
     route('office-admin',hosts['office'],'office',400,
           'PathRegexp(`^(/[0-9]+[.][0-9]+[.][0-9]+[.-][A-Za-z0-9_]+)?/(info|internal)(/.*)?$`)',middleware=['private-admin'])
+    # P29: the private network's control server (Headscale). Devices enrol, renew keys and learn their peers through
+    # it, so this one address is public by design; the rest of the site is not. No sign-in gate in front (the clients
+    # speak their own protocol over an upgraded HTTPS connection), but the server's own API and its Swagger page are
+    # for the administrator on the private networks only. Left out unless the profile names the host and the address.
+    if profile.get('headscale_url') and hosts.get('headscale'):
+        service('headscale',profile['headscale_url'])
+        route('headscale',hosts['headscale'],'headscale')
+        route('headscale-api',hosts['headscale'],'headscale',400,
+              '(PathPrefix(`/api`) || PathPrefix(`/swagger`))',middleware=['private-admin'])
     route('mail',hosts['mail'],'mail',middleware=['frame'])
     route('mail-jmap',hosts['mail'],'jmap',300,
           '(PathPrefix(`/jmap`) || PathPrefix(`/dav`) || PathPrefix(`/.well-known/`))')
