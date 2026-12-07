@@ -1202,6 +1202,15 @@ class FoundingRoles(unittest.TestCase):
         self.assertEqual(code_of(lambda: self.go('hr_head'))[0], 'bootstrap_closed')
         self.assertEqual(self.row()['state'], 'Pending identity')
 
+    def test_an_admin_with_the_hr_role_is_not_the_founding_hr_head(self):
+        # owner, 7 December 2026: admins hold HR Manager too; their keys must not close the HR Head's step
+        ROLES['admin@example.com'] = ['System Manager', 'HR Manager']
+        self.assertTrue(signup.founding_open('hr_head'))
+        ROLES['ravi@example.com'] = ['System Manager', 'HR Manager']
+        self.assertEqual(code_of(lambda: self.go('hr_head'))[0], 'not_hr_head', 'an admin comes as second_admin')
+        ROLES['ravi@example.com'] = ['HR Manager']
+        self.assertEqual(self.go('hr_head')['bootstrap_role'], 'hr_head')
+
     def test_one_hr_head_approval_waits_at_a_time(self):
         ROLES['ravi@example.com'] = ['HR Manager']
         self.go('hr_head')
