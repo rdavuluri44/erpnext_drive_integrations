@@ -225,6 +225,32 @@ discussion that led to a decision is not repeated here.
 
 ## 2026-12-06
 
+### The phone is told why it wipes, and checks its update file (P158, P142; TM-S6, REL-7, RK-S4 on #225)
+
+- **Decision (owner, 6 December 2026: "go with the recommendation"):** `phone_state` carries `wipe_reason`
+  (`phone_removed` or `role_ended`); `bootstrap` carries `latest_app_sha256` beside `latest_app_version`; API.md lists
+  `key_suspended` among `confirm_rekey`'s refusals (the code already refused it).
+- **Why:** the developer's app shows the right sentence at a wipe, and checks the file its self-update downloaded.
+  Both additive.
+- **Where (guide):** `docs/guides/field-attendance.md`; `custom_hr/face_offline.py`, `custom_hr/app_start.py`,
+  `custom_hr/API.md`. AI-assisted by Claude Code.
+
+### The app's other connections, chat threads and project files in the app (P146, P181; CH3-ERP, CF-4, DR-1, DR-2, DR-4)
+
+- **Decision (owner, 6 December 2026: "go with the recommendation"):**
+  - **CH3-ERP:** the phone app trusts only the roots that issue our certificates (ISRG Root YR and X1; X2 and YE as
+    backups) for the ERP host and the mail host too, through Android's `network_security.xml` `trust-anchors`, with
+    the same rule as chat: a change of authority is announced and shipped in an app update first.
+  - **CF-4:** each conversation is a thread in department rooms; one-to-one chats keep a plain timeline.
+  - **DR-1:** `file_links` is switched on in the production batch after the test checks, with `drive` in the
+    modules of the site roles.
+  - **DR-2:** a person's own Drive files are not in Release 1; project files through the ERP only.
+  - **DR-4:** the app relies on `details.sensitive` for "open inside the app only", as the minimum (a word match on
+    name and folder, so it can miss a file).
+- **Why:** the developer's questions on #225; one rule for every connection of the app; Release 1 kept to the
+  project files the ERP already guards.
+- **Where (guide):** `docs/guides/chat.md`, `docs/guides/files-and-links.md`. AI-assisted by Claude Code.
+
 ### The private network's control server is backed up, probed and drift-checked (P201)
 
 - **Decision (owner, 7 December 2026: "go"):** before anything depends on the production control server, it gets what

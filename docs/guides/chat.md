@@ -152,6 +152,9 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
 
 ## The chat library in the phone app (owner, 6 December 2026)
 
+Each conversation is a thread in the department rooms; a one-to-one chat keeps a plain timeline (owner, 6 December
+2026, CF-4). The app's ERP and mail connections trust the same roots as chat (CH3-ERP).
+
 `matrix-rust-sdk` through its Kotlin bindings, at 0.19.0 or later (the developer moves up once a release is 14 days
 old); about 50 MB, 64-bit ARM phones first; the phone's normal trust store for the chat server, no certificate
 pinning (a risk the owner accepted in writing, see the decision log of 6 December 2026); the library's device keys

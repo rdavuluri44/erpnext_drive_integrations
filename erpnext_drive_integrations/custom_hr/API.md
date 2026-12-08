@@ -248,6 +248,7 @@ System Manager without one is let in, with `employee` null and no `check_in_site
 | `roles` | P142: the person's roles, as `frappe.get_roles`, sorted. A hint for the app's screens; every call checks the roles itself |
 | `role_word`, `role_words` | P142: the organisation's word for what the person is, for showing "Name (Supervisor)": the first that applies, and all that apply, from `Admin` (System Manager), `HR Head` (HR Manager), `HR Exec` (HR User), `Project Manager` (a site's approver), `Engineer` (a site's engineer), `Supervisor` (a site's supervisor). `role_word` is null and `role_words` empty when none applies |
 | `latest_app_version` | P142: the release the download page really offers (marked current in Phone App Settings, its file there and matching its SHA-256); **left out** when it offers none |
+| `latest_app_sha256` | REL-7 (6 December 2026): that release file's SHA-256, for the self-update to check the file it downloaded; **left out** with `latest_app_version` |
 | `granted` | Owner, 5 December 2026: what the admin gave this person's app beyond their roles' modules (a list; see "What the admin gave this app") |
 | `app_download_url` | P143: the download page (`/app-download` on this site), open without signing in, with the QR code |
 | `has_mailbox`, `mailboxes`, `office_mailbox` | M3: mailboxes are shared in the present setup (owner, 26 November 2026; no personal mailbox). `mailboxes` lists the addresses of every mailbox the person reaches on the mail server: the account they sign in as (the private `cloud_mail_logins`, else their own address; it may be a shared account) and every group account it belongs to, read through the mail alerts' account-listing login and kept for ten minutes. `has_mailbox` is true when there is at least one; `office_mailbox` is the first, or null (kept for the shape asked for in M3). The app lists every mailbox its own JMAP session gives |
@@ -1333,7 +1334,8 @@ worker **and** over the 3,336 synthetic strangers (`strangers.bin` on the phone;
 ### What every answer to a phone carries
 
 - `phone_state`: `face_part` (true: keep the face part), `wipe` (true: delete the face numbers, waiting photos and
-  entries now; the role ended or the phone was removed), `stop_marking_after_days`, `wipe_after_days` (count from the
+  entries now; the role ended or the phone was removed), `wipe_reason` (TM-S6, 6 December 2026: `phone_removed`,
+  `role_ended`, or null when nothing is wiped), `stop_marking_after_days`, `wipe_after_days` (count from the
   last answer the phone received; despite its name the phone then **hides and locks**, it does not wipe: no wipe for days alone (owner, 6 December 2026, after the MD's N31(b)): the phone hides and locks the face numbers and waiting photos until it is in contact again; a wipe happens only when the server says `wipe` (the role ended, the phone removed), at sign-out, deactivation or a key erase), `server_now`, `last_contact`, and since P158 `server_now_utc`, `time_zone` and
   `data_epoch`, as `bootstrap` answers them, and since P141 `settings_version` (a different number than the one the
   app holds: read `bootstrap`'s `settings` again).
@@ -1929,7 +1931,8 @@ runs on the phone alone, and the invitation is made only after the face check an
    sign-in service is checked and the person's ERP Mobile keys are noted as the old keys, as at an approval.
    **Answer:** `{code: "done", name, state: "Approved", kind: "Re-key", account, confirmer_role, version,
    invitation_expires_at}`. The person's other waiting requests close, and the person is told by mail.
-   **Refusals:** `not_found`, `not_allowed` (not a re-key, not one who may confirm it, or the account never had a
+   **Refusals:** `key_suspended` (403: the person's key is suspended; HR or the admin lifts it first; RK-S4, added
+   6 December 2026), `not_found`, `not_allowed` (not a re-key, not one who may confirm it, or the account never had a
    key), `version_needed`,
    `decided`, `changed`, `own_request`, `expired`, `person_inactive`, `account_changed`, `no_signin_account`,
    `signin_admin_account`, `signin_service_not_configured`, `signin_service_error`, `request_id_needed`,

@@ -320,6 +320,22 @@ class OfflineTime(unittest.TestCase):
             self.assertEqual(refused.exception.code, code)
 
 
+class WipeReason(unittest.TestCase):
+    """TM-S6 (owner, 6 December 2026): the phone is told why it wipes."""
+
+    def state(self, granted, revoked):
+        rules = {'days_without_sync_stop': 2, 'days_without_contact_wipe': 7}
+        return face_offline.phone_state(granted, revoked, None, '2026-12-06 10:00:00', rules)
+
+    def test_removed_phone_role_ended_and_kept(self):
+        self.assertEqual((self.state(True, True)['wipe'], self.state(True, True)['wipe_reason']), (True, 'phone_removed'))
+        self.assertEqual((self.state(False, True)['wipe'], self.state(False, True)['wipe_reason']),
+                         (True, 'phone_removed'))
+        self.assertEqual((self.state(False, False)['wipe'], self.state(False, False)['wipe_reason']),
+                         (True, 'role_ended'))
+        self.assertEqual((self.state(True, False)['wipe'], self.state(True, False)['wipe_reason']), (False, None))
+
+
 class Deletion(unittest.TestCase):
     def test_only_two_reasons(self):
         self.assertEqual(face_offline.deletion_reason('employment_ended'), 'employment_ended')

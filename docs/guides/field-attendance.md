@@ -250,3 +250,6 @@ Follow [field project setup](../sop/field-project-setup.md) in order. In short:
 - Guide: [the phone app](phone-app.md).
 - Work items: P95, P122, P125, P135, P136, P155, P156, P157, P158, P159, P110 (delegation, waiting for the owner's
   matrix).
+
+**The phone is told why it wipes (owner, 6 December 2026, TM-S6):** every answer to a field attendance phone carries
+`phone_state.wipe_reason`, `phone_removed` or `role_ended`, so the app shows the right sentence (`face_offline.phone_state`).
