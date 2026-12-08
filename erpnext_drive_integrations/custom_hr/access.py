@@ -62,8 +62,14 @@ def is_owner(user=None):
 
 
 def require_user():
+    """The signed-in user, or 401. A user who is disabled gets the code `account_disabled` beside the sentence (owner,
+    7 December 2026, DA-1 on #225): the phone app wipes the faces it holds only on this code, never on a 401 that may
+    be a bad or expired token. Not signed in (Guest) stays a 401 without a code."""
     user = frappe.session.user
-    if user == 'Guest' or not frappe.db.get_value('User', user, 'enabled'):
+    if user == 'Guest':
+        frappe.throw(_('Please sign in again.'), frappe.AuthenticationError)
+    if not frappe.db.get_value('User', user, 'enabled'):
+        frappe.local.response['code'] = 'account_disabled'
         frappe.throw(_('Please sign in again.'), frappe.AuthenticationError)
     return user
 

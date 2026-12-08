@@ -45,7 +45,7 @@ Frappe's standard answers, by the kind of refusal:
 
 | Status | When | Examples |
 |---|---|---|
-| 401 | Not signed in, or the user is disabled | "Please sign in again." |
+| 401 | Not signed in, or the user is disabled | "Please sign in again." A disabled user's 401 carries the code `account_disabled`; not being signed in has no code |
 | 403 | Signed in, but not allowed | no access to the site; not the person's own submission |
 | 404 | The record named does not exist | an unknown entry name; an entry with no photo |
 | 409 | The same request is still being carried out | a resend with the same `request_id` while the first has not finished (`in_progress`, P157) |
@@ -68,6 +68,7 @@ location answers `mock_location` too (P136):
 | `mock_location` | the phone reported a made-up location |
 | `photo_needed` | the site wants a selfie and none was sent; for a team mark, a photograph of a present worker (P134) |
 | `no_access` | `bootstrap` (403): the account may not use the app (P134) |
+| `account_disabled` | the calls of this module that need a signed-in person, `bootstrap` among them (401; other modules' calls such as push and notifications do not carry it yet): the user is disabled (DA-1, 7 December 2026). The phone app wipes the faces it holds only on this code, never on a 401 without it (a bad or expired token) |
 | `already_checked_in` | a check-in for this shift and day exists |
 | `not_a_site_shift`, `no_shift` | the shift sent is not one of the site's; the site has none |
 | `offline_too_old`, `time_future`, `time_needed`, `clock_invalid` | an offline time that cannot be accepted |
