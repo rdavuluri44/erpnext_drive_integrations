@@ -356,3 +356,30 @@ def check_in_mismatch(signed, sent):
         if not _same(signed.get(key), sent.get(key)):
             return key
     return None
+
+
+# A late save sent with the send-only token (BG-S6; owner, 6 December 2026): each call has its own kind, so the key's
+# signature over one (or over a check-in, `unformat-check-in-v1`) can never pass as another.
+LATE_KINDS = {
+    'self_correct': 'late-self-correct',
+    'self_check_out': 'late-self-check-out',
+    'team_tasks.add': 'late-task-add',
+    'team_tasks.act': 'late-task-act',
+}
+# The field that says when the entry was saved on the phone: a late save's `made_at`; an offline check-out's
+# `device_captured_at` (the phone's clock at the check-out, as the check-out itself reads it).
+LATE_TIME = {'self_check_out': 'device_captured_at'}
+
+
+def late_time_field(call):
+    return LATE_TIME.get(call, 'made_at')
+
+
+def late_save_mismatch(signed, sent):
+    """The first field (sorted) whose signed value differs from the one sent, or None. Every field of either side is
+    compared, and a field one side lacks is compared as empty: the signature covers the whole write, also what it
+    leaves out."""
+    for key in sorted(set(signed) | set(sent)):
+        if not _same(signed.get(key), sent.get(key)):
+            return key
+    return None

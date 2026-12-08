@@ -205,7 +205,7 @@ class CheckIn(WFH):
                                          radius_m=500, maximum_accuracy_m=200, self_photo_optional=1,
                                          poor_gps_site=0))
         self.patch(s, 'lock_employee', lambda e: Row(name=e, company='C', employee_name='Emp'))
-        self.patch(s, 'moment', lambda data, with_gps=False: (NOW, NOW) if with_gps else NOW)
+        self.patch(s, 'moment', lambda data, with_gps=False, made=None: (NOW, NOW) if with_gps else NOW)
         self.patch(s, 'shift_details', lambda site, shift, at=None: {'name': 'Day Shift', 'attendance_date': '2026-12-08'})
         self.patch(s, 'shift_now', lambda site, at=None: 'Day Shift')
         self.patch(s, 'mark_offline', lambda doc, data: None)
@@ -311,7 +311,7 @@ class CheckIn(WFH):
         self.patch(s, 'lock_entry_for_submission', lambda name: entry)
         f.get_doc = lambda *a, **k: Row(name='SITE-1', latitude=17, longitude=78, radius_m=500, maximum_accuracy_m=200,
                                         poor_gps_site=0)
-        self.patch(s, 'moment', lambda data, with_gps=False: (NOW, NOW) if with_gps else NOW)
+        self.patch(s, 'moment', lambda data, with_gps=False, made=None: (NOW, NOW) if with_gps else NOW)
         self.patch(s, 'has_membership', lambda *a: False)
         self.saved = []
         self.patch(s, 'save', lambda doc: self.saved.append(dict(doc)) or doc)
@@ -343,7 +343,7 @@ class Correction(WFH):
         self.patch(s, 'check_revision', lambda doc, revision: None)
         f.get_doc = lambda *a, **k: Row(name='SITE-1', latitude=17, longitude=78, radius_m=500, maximum_accuracy_m=200,
                                         poor_gps_site=0)
-        self.patch(s, 'moment', lambda data, with_gps=False: (NOW, NOW) if with_gps else NOW)
+        self.patch(s, 'moment', lambda data, with_gps=False, made=None: (NOW, NOW) if with_gps else NOW)
         self.patch(s, 'decode_photo', lambda data: b'')
         self.saved, self.told, self.faces = [], [], []
         self.patch(s, 'save', lambda doc: self.saved.append(dict(doc)) or doc)

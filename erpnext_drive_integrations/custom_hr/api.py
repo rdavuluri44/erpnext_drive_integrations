@@ -1,7 +1,7 @@
 import frappe
 from frappe.utils import now_datetime, nowdate, cint
 from erpnext_drive_integrations.custom_hr.access import require_user, require_site, require_manager, site_ids, site_access, is_manager, is_hr_or_admin, entry_access, self_sites, supervised_users, can_verify, approval_access, member_site_ids, engineer_at, is_hr
-from erpnext_drive_integrations.custom_hr import app_start, attendance_exception, contract, domain, face_settings, handshake, request_log, service, teams
+from erpnext_drive_integrations.custom_hr import app_start, attendance_exception, contract, domain, face_settings, handshake, late_save, request_log, service, teams
 
 
 def data(value):
@@ -347,8 +347,11 @@ def attendance_exception_review(name, cause=None, action_taken=None, state=None,
 
 @frappe.whitelist(methods=['POST'])
 def self_check_in(payload):
-    """Kept once per `request_id` (P157): a resend answers the full first answer with `repeated: true`."""
+    """Kept once per `request_id` (P157): a resend answers the full first answer with `repeated: true`. With a
+    send-only token (BG-1b) only a check-in taken without signal (`offline: true`); else `send_only`."""
     payload = with_payload_id(payload)
+    from erpnext_drive_integrations.custom_hr import send_token
+    send_token.check_offline_check_in(payload)
     request_id = payload.get('request_id')
     if not isinstance(request_id, str) or not request_log.ID.fullmatch(request_id):
         return with_id(service.self_capture(payload), payload)  # refused there with its code (request_id_needed)
@@ -357,15 +360,33 @@ def self_check_in(payload):
 
 @frappe.whitelist(methods=['POST'])
 def self_correct(payload):
-    """Put a returned own check-in right and send it again (P122)."""
+    """Put a returned own check-in right and send it again (P122). A correction kept on the phone without signal and
+    sent later carries `made_at` and `clock_offset_s` (late_save; owner, 6 December 2026, OUT-1 item 3): refused
+    `too_old_to_save` past `late_save_max_days`; its location is judged against the time it was made."""
     payload = with_payload_id(payload)
-    return request_log.once('self_correct', payload.get('request_id'), lambda: service.self_correct(payload),
-                            payload.get('name'), content=payload)
+    from erpnext_drive_integrations.custom_hr import send_token
+    # BG-S6: sent with the send-only token, signed by the phone key when it was saved (`late_signed`,
+    # `late_signature`); the signature is never part of the request's content, whichever credential sends it (BG-S5).
+    send_token.check_late_signature('self_correct', payload, payload.get(send_token.LATE_SIGNED),
+                                    payload.get(send_token.LATE_SIGNATURE))
+    send_token.without_signature(payload)
+    made = late_save.stamp('self_correct', payload.get('request_id'), payload.get('made_at'),
+                           payload.get('clock_offset_s'))
+    return request_log.once('self_correct', payload.get('request_id'),
+                            lambda: service.self_correct(payload, made=made), payload.get('name'), content=payload,
+                            made_on_phone_at=made)
 
 
 @frappe.whitelist(methods=['POST'])
 def self_check_out(payload):
+    """With a send-only token (BG-S1) only a check-out taken without signal (`offline: true`), signed by the phone key
+    when it was taken (BG-S6, `late_signed`, `late_signature`); else `send_only`."""
     payload = with_payload_id(payload)
+    from erpnext_drive_integrations.custom_hr import send_token
+    send_token.check_offline_check_out(payload)
+    send_token.check_late_signature('self_check_out', payload, payload.get(send_token.LATE_SIGNED),
+                                    payload.get(send_token.LATE_SIGNATURE))
+    send_token.without_signature(payload)
     return request_log.once('self_check_out', payload.get('request_id'), lambda: service.self_checkout(payload),
                             payload.get('name'), content=payload)
 
@@ -646,6 +667,27 @@ def phone_heartbeat(network=None):
     from erpnext_drive_integrations.custom_hr import presence
     require_user()
     return presence.heartbeat(network)
+
+
+# The send-only token (BG-1b; owner, 6 December 2026): see send_token.py and docs/guides/device-and-presence.md.
+@frappe.whitelist(methods=['POST'])
+def send_token_issue():
+    """A send-only token for sending, while the phone is locked or the app closed, what the phone already made
+    (header `X-Unformat-Send-Token`). Only from the key phone's own app sign-in; replaces the person's live one.
+    Answers `token` (once; the server keeps only its digest), `header`, `expires_at`, `max_days` and `calls`.
+    Refusals: phone_only, key_suspended, key_check_unavailable, send_only."""
+    from erpnext_drive_integrations.custom_hr import send_token
+    require_user()
+    return send_token.issue()
+
+
+@frappe.whitelist(methods=['POST'])
+def send_token_revoke():
+    """End the send-only token: under the token itself that one, from a signed-in session every live one of the
+    person (the app calls it at sign-out). Answers `ended`."""
+    from erpnext_drive_integrations.custom_hr import send_token
+    require_user()
+    return send_token.revoke()
 
 
 # The kill switch (P183; owner, 4 December 2026): see kill_switch.py and docs/guides/phone-approvals.md.

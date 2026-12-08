@@ -3,7 +3,9 @@
 Every call answers for the signed-in person only. A refusal by the rules is an answer, not an error:
 `{"ok": false, "code": "...", "message": "..."}` with a code the screens can tell apart
 (`not_allowed`, `changed`, `wrong_state`, `reason_needed`, `proof_needed`, `unassigned`, `date_needed`,
-`title_needed`, `place_needed`, `bad_value`, `unknown_action`).
+`title_needed`, `place_needed`, `bad_value`, `unknown_action`; a late save's `too_old_to_save`, `time_future`,
+`time_invalid`, `clock_invalid` and `online_only`; under the phone's send-only token `send_only`,
+`signature_needed`, `signature_invalid`, `signature_mismatch` and `key_check_unavailable`).
 """
 import hashlib
 import re
@@ -167,7 +169,50 @@ class _Refused(Exception):
         self.error = error
 
 
-def _once(method, request_id, values, run):
+# Late saves (owner, 6 December 2026, OUT-1 item 3; custom_hr/late_save.py): a task write kept on the phone without
+# signal may be sent later with `made_at` and `clock_offset_s`. A checker's decision (confirm, reopen) is online only.
+ONLINE_ONLY = ('confirm', 'reopen')
+
+
+def _late(method, request_id, made_at, clock_offset_s, action=None):
+    """(the late save's corrected time or None, a refusal answer or None). A decision sent with `made_at` is refused
+    (`online_only`); a time too old, in the future or unreadable is refused with late_save's code, as the rules'
+    refusals here are: an answer, not an error. A resend whose first answer is kept is not judged again."""
+    from erpnext_drive_integrations.custom_hr import late_save
+    from erpnext_drive_integrations.custom_hr.domain import RuleError
+    if not late_save.sent(made_at):
+        return None, None
+    if action in ONLINE_ONLY:
+        return None, _refused(rules.RuleError(late_save.ONLINE_ONLY, late_save.ONLINE_ONLY_MESSAGE))
+    try:
+        return late_save.when(method, request_id, made_at, clock_offset_s), None
+    except RuleError as error:
+        return None, _refused(rules.RuleError(error.code, str(error)))
+
+
+def _late_content(content, made_at, clock_offset_s):
+    """What the call was sent, with the late save's time when there is one (a resend with another time is another
+    request). Left as before without one, so the fingerprints of earlier writes do not change."""
+    from erpnext_drive_integrations.custom_hr import late_save
+    if late_save.sent(made_at):
+        return dict(content, made_at=made_at, clock_offset_s=clock_offset_s)
+    return content
+
+
+def _unsigned(method, values, request_id, made_at, clock_offset_s, late_signed, late_signature):
+    """Under a send-only token (BG-S6), the refusal answer for a write without the phone key's valid signature from
+    when it was saved (`signature_needed`, `signature_invalid`, `signature_mismatch`, `key_check_unavailable`), or
+    None. The signature is checked against what is sent with the request ID and the late save's time; it is never part
+    of the request's content (BG-S5: the same request whichever credential sends it). Without the token: None."""
+    from erpnext_drive_integrations.custom_hr import request_log, send_token
+    if not send_token.in_use():
+        return None
+    content = dict(values, request_id=request_log.given(request_id), made_at=made_at, clock_offset_s=clock_offset_s)
+    problem = send_token.late_signature_problem(method, content, late_signed, late_signature)
+    return _refused(rules.RuleError(problem[0], problem[1])) if problem else None
+
+
+def _once(method, request_id, values, run, made=None):
     """The app's request ID (P103, as for attendance): the same ID sent again answers the first answer and changes
     nothing, so a retry after a lost answer never makes a second task; the same ID with other content is refused.
     A refused call keeps nothing, so the ID can be sent again once the person corrected what was wrong.
@@ -186,7 +231,7 @@ def _once(method, request_id, values, run):
             return _refused(refused.error)
     frappe.db.savepoint('team_task_request')
     try:
-        return request_log.once(method, request_id, run, content=values)
+        return request_log.once(method, request_id, run, content=values, made_on_phone_at=made)
     except _Refused as refused:
         frappe.db.rollback(save_point='team_task_request')
         return _refused(refused.error)
@@ -194,14 +239,29 @@ def _once(method, request_id, values, run):
 
 @frappe.whitelist(methods=['POST'])
 def add(title, description=None, kind=None, priority=None, due_date=None, project=None, department=None,
-        responsible=None, needs_proof=None, needs_check=None, chat_room=None, chat_event=None, request_id=None):
+        responsible=None, needs_proof=None, needs_check=None, chat_room=None, chat_event=None, request_id=None,
+        made_at=None, clock_offset_s=None, late_signed=None, late_signature=None):
     """Add a task: for myself, or for someone I may give tasks to. Managers may leave it unassigned. With
     `chat_room` and `chat_event` a manager makes the task from that chat message; the task links back to it. The
-    due date is required and may not be in the past (today is allowed)."""
+    due date is required and may not be in the past (today is allowed). `made_at` and `clock_offset_s`: a task made
+    on the phone without signal and sent later (late_save). With a send-only token (BG-S4, BG-S6) only a task for
+    myself (`responsible` is me, no chat message), signed by the phone key when it was saved (`late_signed`,
+    `late_signature`); else `send_only` or the signature's code."""
     me = _me()
+    from erpnext_drive_integrations.custom_hr import send_token
+    if not send_token.task_add_allowed(responsible, chat_room, chat_event):
+        return _refused(rules.RuleError(send_token.SEND_ONLY, 'A task for someone else is given with the app open '
+                                                               'and unlocked.'))
     values = {'title': title, 'description': description, 'kind': kind, 'priority': priority,
               'due_date': due_date, 'project': project, 'department': department,
               'responsible': responsible, 'needs_proof': needs_proof, 'needs_check': needs_check}
+    problem = _unsigned('team_tasks.add', dict(values, chat_room=chat_room, chat_event=chat_event),
+                        request_id, made_at, clock_offset_s, late_signed, late_signature)
+    if problem:
+        return problem
+    made, refused = _late('team_tasks.add', request_id, made_at, clock_offset_s)
+    if refused:
+        return refused
 
     def run():
         try:
@@ -209,21 +269,39 @@ def add(title, description=None, kind=None, priority=None, due_date=None, projec
             return {'ok': True, 'name': service.add(values, source=source, due_needed=True)}
         except rules.RuleError as error:
             raise _Refused(error)
-    return _once('team_tasks.add', request_id, dict(values, chat_room=chat_room, chat_event=chat_event), run)
+    return _once('team_tasks.add', request_id, _late_content(dict(values, chat_room=chat_room, chat_event=chat_event),
+                                                             made_at, clock_offset_s), run, made)
 
 
 @frappe.whitelist(methods=['POST'])
 def act(name, action, reason=None, note=None, proof_file=None, to_user=None, due_date=None, revision=None,
-        photo=None, request_id=None):
+        photo=None, request_id=None, made_at=None, clock_offset_s=None, late_signed=None, late_signature=None):
     """Take one action on a task: start, wait, done, confirm, reopen, cancel, assign, move_due. Send the `revision`
     the screen showed: a task that changed since is refused with `changed`. With `done`, `photo` (a base64 data URL
-    of a JPEG, PNG or WebP picture) is the proof: re-encoded and kept as a private file on the task."""
+    of a JPEG, PNG or WebP picture) is the proof: re-encoded and kept as a private file on the task. `made_at` and
+    `clock_offset_s`: an action taken on the phone without signal and sent later (late_save); never a checker's
+    confirm or reopen (`online_only`). With a send-only token (BG-S4, BG-S6) only `start`, `wait` and `done` on a
+    task I am responsible for (else `send_only`), signed by the phone key when it was saved (`late_signed`,
+    `late_signature`)."""
     me = _me()
+    from erpnext_drive_integrations.custom_hr import send_token
+    if not send_token.task_action_allowed(action):  # BG-S4: only the responsible person's own steps
+        return _refused(rules.RuleError(send_token.SEND_ONLY, 'This is done with the app open and unlocked.'))
+    problem = _unsigned('team_tasks.act', {'name': name, 'action': action, 'reason': reason, 'note': note,
+                                           'proof_file': proof_file, 'to_user': to_user, 'due_date': due_date,
+                                           'revision': revision, 'photo': photo},
+                        request_id, made_at, clock_offset_s, late_signed, late_signature)
+    if problem:
+        return problem
+    made, refused = _late('team_tasks.act', request_id, made_at, clock_offset_s, action)
+    if refused:
+        return refused
+    own_only = send_token.in_use()
 
     def run():
         try:
             after = service.act(name, action, reason=reason, note=note, proof_file=proof_file, to_user=to_user,
-                                due_date=due_date, revision=revision, photo=photo)
+                                due_date=due_date, revision=revision, photo=photo, own_only=own_only)
         except rules.RuleError as error:
             raise _Refused(error)
         return {'ok': True, 'task': _named([_out(after, service.today(), me, service.assignable())])[0]}
@@ -231,4 +309,4 @@ def act(name, action, reason=None, note=None, proof_file=None, to_user=None, due
                'to_user': to_user, 'due_date': due_date, 'revision': revision,
                # the photo's own fingerprint (P157 review): a resend with another proof photo is another request
                'photo': hashlib.sha256(str(photo).encode()).hexdigest() if photo else None}
-    return _once('team_tasks.act', request_id, content, run)
+    return _once('team_tasks.act', request_id, _late_content(content, made_at, clock_offset_s), run, made)

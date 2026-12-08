@@ -63,6 +63,10 @@ Each thing appears once.
 - **A person sees too much or too little:** correct their level, scope rows or reporting line, not the task.
 - **A task belongs to nobody who can act:** the department head or project manager reassigns it.
 - **The phone resends after a lost answer:** the same `request_id` returns the first answer and changes nothing.
+- **No signal on the phone:** the phone keeps the new task or the action and sends it later with the time it was made
+  (`made_at`, `clock_offset_s`); the server takes it up to `late_save_max_days` after it was made (7 by default) and
+  refuses it after that (`too_old_to_save`): the person does it again. A checker's `confirm` or `reopen` is never kept
+  for later (`online_only`).
 
 ## 4. The rules
 
@@ -89,6 +93,11 @@ Each thing appears once.
 - **Names, finished tasks, a photo as proof; a new task needs a due date, not in the past** (owner, 30 November
   2026; decision "Team tasks for the phone app", P121).
 - **A request ID on adding and acting** (30 November 2026; decision "Team tasks: a request ID", P121, P103).
+- **A task write made without signal may be sent later, within an age limit; decisions stay online only** (owner,
+  6 December 2026: "go with recommendation 1 to 5", item 3, on the developer's OUT-1 on #225; decision "Late saves
+  from the phone"). Why: a field person often has no signal where the work is done; the write should not be lost,
+  and the time it was really made is kept beside its arrival. A checker's `confirm` and `reopen` are decisions and
+  are refused when sent late (`online_only`). Replaces: every write had to be sent at once.
 - **Only approvals ring;** given and overdue work arrives with the normal sound (owner, 29 November 2026; see
   [notifications-and-phone-alerts.md](notifications-and-phone-alerts.md)).
 - **"Make a task" on a chat message,** for managers, once per message (owner, 29 November 2026).
@@ -111,8 +120,14 @@ Each thing appears once.
 
 **Refusal codes** (an answer `{"ok": false, "code", "message"}`, not an error): `not_allowed`, `changed` (the task
 changed since the screen showed it), `wrong_state`, `unknown_action`, `reason_needed`, `proof_needed`,
-`date_needed`, `title_needed`, `place_needed`, `bad_value`. The same `request_id` sent with other content is
-refused.
+`date_needed`, `title_needed`, `place_needed`, `bad_value`; a late save's `too_old_to_save`, `time_future`,
+`time_invalid`, `clock_invalid`, and `online_only` (a `confirm` or `reopen` sent with `made_at`). The same
+`request_id` sent with other content is refused.
+
+**Late saves** (`custom_hr/late_save.py`, called by `api._late`): `add` and `act` take `made_at` (the phone's clock,
+ISO 8601) and `clock_offset_s` (server minus phone, seconds). The corrected time is `made_at + clock_offset_s`; it is
+kept on the request ID's `App Request` row as `made_on_phone_at`, beside the row's arrival time. A resend whose first
+answer is kept gets that answer, whatever its age now.
 
 **Settings:**
 
@@ -125,6 +140,7 @@ refused.
 | Proof photo | at most about 3 MB; re-encoded as JPEG, at most 1280 px a side | fixed in code |
 | Turnaround window | the last 30 days | fixed in code |
 | `finished` | `days=30`, `limit=50` | per call |
+| `late_save_max_days` | 7 (1 to 30) | admin, Phone App Settings |
 
 ## 6. SOPs and related guides
 

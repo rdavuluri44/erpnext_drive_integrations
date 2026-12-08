@@ -251,6 +251,90 @@ discussion that led to a decision is not repeated here.
   project files the ERP already guards.
 - **Where (guide):** `docs/guides/chat.md`, `docs/guides/files-and-links.md`. AI-assisted by Claude Code.
 
+### The send-only token, narrowed: offline check-out, own task steps only, a signature per late save (BG-S1, BG-S4, BG-S6 on #225)
+
+- **Decision (owner, 6 December 2026: "ok" to the developer's review of the send-only token's contract):**
+  (1) **BG-S1:** the offline own check-out is sent with the token, exactly like the offline own check-in
+  (`self_check_out` with `offline: true` only; an online check-out needs the unlocked app's session).
+  (2) **BG-S4:** with the token, task `act` takes only `start`, `wait` and `done` on a task the person is responsible
+  for; `confirm`, `reopen`, `cancel`, `assign`, `move_due` and any action added later answer `send_only`. Task `add`
+  stays, but only for a task for the person themselves: giving a task to someone else, leaving it unassigned for a
+  department and making it from a chat message are a manager's or a supervisor's acts (the rules' `check_new`), so
+  they wait for the unlocked app (`send_only`).
+  (3) **BG-S6:** every late save sent with the token (`self_correct`, `self_check_out`, task `add` and `act`) carries
+  the phone key's signature made when it was saved (`late_signed`, `late_signature`), over everything it sends (the
+  photo as its SHA-256), the person, its `request_id` and its time (`made_at`; for a check-out `device_captured_at`),
+  with a prefix per call (`unformat-late-self-correct-v1`, `unformat-late-self-check-out-v1`,
+  `unformat-late-task-add-v1`, `unformat-late-task-act-v1`), checked against the key the sign-in service holds, as the
+  offline check-in's signature. Refusals: `signature_needed`, `signature_invalid`, `signature_mismatch`,
+  `key_check_unavailable`. `phone_heartbeat` and `request_status` need none. Without the token nothing changes.
+- **Recorded facts, no change:** **BG-S5** a request ID is the same request for the same person whichever credential
+  sent it (the request log keeps the person, the call and the content, not the credential; the signature fields are
+  not part of the content). **BG-S8** `same_network_check_minutes` is 15 by default, 15 to 30, so a background job
+  every 15 minutes fits. `face_sync` captures are not signed by the person's key (they are tied to the attested face
+  phone and re-checked on the server); left as they are.
+- **Why:** the token is a bearer secret for up to `late_save_max_days`; copied out of a broken phone it could have made
+  new corrections, check-outs and task steps. With a signature that needed the fingerprint when the entry was saved, it
+  can only carry what the person really made, and a manager's or checker's act never goes without the unlocked app.
+- **Contract:** the mobile contract fingerprint is renewed (additive for apps that do not use the token: only a request
+  with `X-Unformat-Send-Token` must sign and is narrowed; no minimum app version raised).
+- **Where (guide):** `docs/guides/device-and-presence.md` ("Sending while the phone is locked"); `custom_hr/send_token.py`,
+  `custom_hr/presence_rules.py` (`LATE_KINDS`), `custom_hr/api.py`, `team_tasks/api.py`, `team_tasks/service.py`,
+  `custom_hr/API.md`, `custom_hr/README.md`, `team_tasks/README.md`. AI-assisted by Claude Code.
+
+### Sending what the phone already made while it is locked: a send-only token (BG-1b on #225)
+
+- **Decision (owner, 6 December 2026, in their words):** "the offline submission is important and we dont need the
+  user to do another signin to send what he already submitted. its how we want the app need to work. it can't wait
+  for next release". The owner accepted the developer's proposal BG-1; the server's part (BG-1b) is a **send-only
+  token**: the key phone's own app sign-in asks for it (`send_token_issue`); a request carrying it in the header
+  `X-Unformat-Send-Token`, and no other sign-in, runs as the person only for the offline own check-in, `face_sync`,
+  the late saves (`self_correct`, task `add` and `act`, never `confirm` or `reopen`), `phone_heartbeat`,
+  `request_status` for those calls, and `send_token_revoke`; everything else, and every verify, approve and pay, is
+  refused `send_only`. One live token per person; its life is `late_save_max_days` at most (no new setting); it ends
+  at a new one, the app's revoke, the phone app's sign-out (checked at every use), a disabled user, a suspended key,
+  the end of every session (suspension, away-today incident, the admin's block), the kill switch, a new phone key and
+  expiry. Only digests are stored (DocType Phone Send Token); every issue and end is in the Activity Log
+  (`send-token`). Replaces "entries go only when the app is next opened and unlocked".
+- **Why:** field people finish entries without signal and lock the phone; asking for the fingerprint again to send
+  what was already made and signed loses entries and time. The full session stays behind the fingerprint; a token
+  that can only send, cannot read, and is tied to the phone's sign-in and key gives the owner's behaviour with the
+  smallest exposure.
+- **Accepted risk (owner, 6 December 2026, BG-1e):** someone holding the phone cannot read or change anything through
+  the token, but entries already made on it can be sent without a new fingerprint: a stolen phone can only send what
+  its owner already made, until sign-out, the kill switch or the admin's block ends the token.
+- **Contract:** the mobile contract fingerprint is renewed (additive: the two new calls; `self_check_in` and
+  `team_tasks.act` refuse `send_only` only under the new header; no minimum app version raised).
+- **Where (guide):** `docs/guides/device-and-presence.md` ("Sending while the phone is locked"); SOP
+  `docs/sop/block-a-person-now.md` (step 5: a lost phone's token); `custom_hr/send_token.py`, `custom_hr/API.md`,
+  `custom_hr/README.md`. AI-assisted by Claude Code.
+
+### Late saves from the phone: a write kept without signal is sent later, within an age limit (OUT-1 on #225, item 3)
+
+- **Decision (owner, 6 December 2026: "go with recommendation 1 to 5", item 3):** the phone app may keep a write it
+  could not send (no signal) and send it later. The write carries `made_at` (the phone's clock) and
+  `clock_offset_s` (server minus phone, as the own check-in sends it); the server corrects the time, refuses one made
+  longer ago than the new admin setting `late_save_max_days` (default 7, 1 to 30; `too_old_to_save`) or in the future
+  beyond the two-minute tolerance (`time_future`), and keeps the corrected time beside the arrival time
+  (`made_on_phone_at` on the request ID's `App Request` row). A write without `made_at` is made now, as before
+  (additive; older apps keep working). Taken by `self_correct` and the team tasks' `add` and `act`. **Decisions
+  (approve, reject, verify, pay, review, decide) stay online only** and are not late saves; a task's `confirm` and
+  `reopen` are the checker's decisions and are refused when sent late (`online_only`). A resend whose first answer is
+  kept gets that answer, whatever its age now. Leave from the phone (P145, Release 2) will use the same helper.
+- **Why:** field people often work without signal; a write should not be lost because of it, and the time it was
+  really made must stay visible beside its arrival. An age limit keeps a phone from backdating work indefinitely;
+  decisions need the current state of the record, so they are made online only. A late correction's location is
+  judged against the time it was made, not its arrival, or every late correction would be refused `location_old`.
+- **The setting is an admin setting, not owner-only:** like `location_max_age_minutes` and `auto_check_out_hours`
+  (the other time limits the server applies), it is an operational choice bounded by its range (at most 30 days, at
+  least 1), not a security number such as the lock times or the face match line. The phone receives it in
+  `bootstrap`'s `settings`, so it can tell the person before sending a save the server would refuse.
+- **Contract:** the mobile contract fingerprint is renewed (additive: `made_at` and `clock_offset_s` on
+  `self_correct`, `team_tasks.add` and `team_tasks.act`; no minimum app version raised).
+- **Where (guide):** `docs/guides/field-attendance.md` (the rule and the code for own corrections) and
+  `docs/guides/team-tasks-and-inbox.md` (tasks); `custom_hr/late_save.py`, `custom_hr/API.md` ("A late save"),
+  `custom_hr/README.md` (the setting), `team_tasks/README.md`. AI-assisted by Claude Code.
+
 ### The private network's control server is backed up, probed and drift-checked (P201)
 
 - **Decision (owner, 7 December 2026: "go"):** before anything depends on the production control server, it gets what

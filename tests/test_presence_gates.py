@@ -874,7 +874,9 @@ class WhereItIsChecked(unittest.TestCase):
         self.assertIn('"presence": "erpnext_drive_integrations.custom_hr.presence_hooks"', hooks)
         self.assertIn('if _feature not in _ALWAYS and not _feature_enabled(_feature, _configured):', hooks)
         from erpnext_drive_integrations.custom_hr import presence_hooks as h
-        self.assertEqual(h.auth_hooks, ['erpnext_drive_integrations.custom_hr.presence.check_request'])
+        # BG-1b: the send-only token is read first, so the presence check sees the request as its person.
+        self.assertEqual(h.auth_hooks, ['erpnext_drive_integrations.custom_hr.send_token.authenticate',
+                                        'erpnext_drive_integrations.custom_hr.presence.check_request'])
         for event in ('validate', 'before_update_after_submit', 'before_cancel', 'before_submit'):
             self.assertIn(event, h.doc_events['*'])
         self.assertIn('Submission Queue', h.doc_events)
@@ -882,7 +884,8 @@ class WhereItIsChecked(unittest.TestCase):
                          'erpnext_drive_integrations.custom_hr.presence.bulk_workflow_approval')
         for target in [v for e in h.doc_events.values() for v in e.values()] + h.auth_hooks + list(
                 h.override_whitelisted_methods.values()):
-            self.assertTrue(hasattr(presence, target.rsplit('.', 1)[1]), target)
+            module = sys.modules.get(target.rsplit('.', 1)[0]) or __import__(target.rsplit('.', 1)[0], fromlist=['x'])
+            self.assertTrue(hasattr(module, target.rsplit('.', 1)[1]), target)
 
     def test_the_rest_routes_that_run_paying_methods_are_checked(self):
         text = (ROOT / 'erpnext_drive_integrations/notifications/entry_points.py').read_text(encoding='utf-8')

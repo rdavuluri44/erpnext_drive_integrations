@@ -11,7 +11,8 @@
     "reference_name",
     "outcome",
     "app_version",
-    "content_digest"
+    "content_digest",
+    "made_on_phone_at"
   ],
   "fields": [
     {
@@ -74,6 +75,13 @@
       "length": 64,
       "read_only": 1,
       "description": "SHA-256 of what the call was sent (P157): the same ID with other content is refused (request_id_mismatch). Only the hash is kept."
+    },
+    {
+      "fieldname": "made_on_phone_at",
+      "label": "Made on the phone at",
+      "fieldtype": "Datetime",
+      "read_only": 1,
+      "description": "A late save (owner, 6 December 2026): when the person made it on the phone without signal, corrected to the server's clock. Empty for a write sent at once. Its arrival is the row's creation time."
     }
   ],
   "permissions": [

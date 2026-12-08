@@ -32,6 +32,11 @@ When a phone is lost or stolen, a person is suspected of misuse, or a leaver mus
    Phone), suspend the key or end the sessions at the sign-in service. The admin also gets a critical alert when a
    step failed.
 4. Tell the person's project manager and HR.
+5. A lost or stolen phone may still hold entries made before it was lost and a send-only token that sends them while
+   the phone is locked (owner, 6 December 2026; the guide's "Sending while the phone is locked"). Ending the
+   sessions in step 3 ends that token too (`end_reason` `sessions_ended` on the person's **Phone Send Token**
+   record in the Desk). If the sessions step **failed**, check that record and, if it is still **Live**, run the
+   block again; until it ends, the phone can still send what its owner made on it, and nothing else.
 
 ## What is recorded
 

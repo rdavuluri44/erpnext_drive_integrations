@@ -14,6 +14,9 @@ P157 (owner, 1 December 2026, "all as recommended"; the developer's S-I1 to S-I9
 takes the ID, as the argument `request_id` or, when that is not sent, the `X-Request-ID` header; a fingerprint of
 what was sent is kept beside the first answer, and the same ID with other content is refused
 (`request_id_mismatch`); `status` answers for every write, and says plainly when an ID never arrived.
+
+Late saves (owner, 6 December 2026, OUT-1 item 3): a write the phone kept without signal and sent later carries its own
+time; `late_save` checks it and `once` keeps it on the row (`made_on_phone_at`).
 """
 import functools
 import hashlib
@@ -214,7 +217,7 @@ def _earlier(method, request_id, user, current=False, digest=None):
 
 
 def once(method, request_id, action, reference=None, reference_doctype=None, content=None, required=True, header=True,
-         refresh=None, part=None):
+         refresh=None, part=None, made_on_phone_at=None):
     """Carry `action` out once for this request ID and answer the same on every repeat.
 
     The ID is written down first, inside the same transaction as the action: a second call that arrives while the
@@ -234,7 +237,10 @@ def once(method, request_id, action, reference=None, reference_doctype=None, con
     `refresh` gives the fields of an answer that describe now, not then (the clock, the phone's state, the limits,
     the restore marker): a repeat gets the first answer with them read again (the review of P157).
 
-    `part` keeps the call under `<request_id>:<part>` (a pick under its attempt's ID, `face_identify`)."""
+    `part` keeps the call under `<request_id>:<part>` (a pick under its attempt's ID, `face_identify`).
+
+    `made_on_phone_at` (owner, 6 December 2026, OUT-1 item 3): a late save's own time, on the server's clock
+    (`late_save.when`), kept beside the row's `creation` (when it arrived)."""
     request_id = clean(given(request_id, header))
     if request_id and part:
         request_id = f'{request_id}:{part}'
@@ -249,8 +255,11 @@ def once(method, request_id, action, reference=None, reference_doctype=None, con
         return fresh(earlier, refresh)
     from erpnext_drive_integrations.custom_hr import handshake
     # P158: the app version that sent it (X-App-Version), so a fault can be traced to the app that made it.
-    row = frappe.get_doc(dict(doctype=LOG, request_id=request_id, user=user, method=method,
-                              app_version=handshake.app_version(), content_digest=digest))
+    kept = dict(doctype=LOG, request_id=request_id, user=user, method=method,
+                app_version=handshake.app_version(), content_digest=digest)
+    if made_on_phone_at is not None:
+        kept['made_on_phone_at'] = made_on_phone_at
+    row = frappe.get_doc(kept)
     row.flags.field_service = True
     try:
         row.insert(ignore_permissions=True)
@@ -330,6 +339,8 @@ def status(request_id):
     row = frappe.db.get_value(LOG, {'request_id': request_id, 'user': user},
                               ['method', 'creation', 'reference_name', 'outcome'], as_dict=True)
     if row:
+        from erpnext_drive_integrations.custom_hr import send_token
+        send_token.check_logged_call(row.method)  # BG-1b: a send-only token reads only what it may send
         found.append({'what': 'call', 'method': row.method.split(':', 1)[0], 'at': str(row.creation),
                       'entry': row.reference_name,
                       'answer': json.loads(row.outcome) if row.outcome else None,

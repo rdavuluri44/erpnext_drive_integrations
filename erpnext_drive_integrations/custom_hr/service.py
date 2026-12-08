@@ -267,9 +267,15 @@ def decode_photo(data):
     except (ValueError,binascii.Error,OSError):frappe.throw('The camera photograph is invalid. Please capture it again.')
 
 
-def moment(data,with_gps=False):
+def moment(data,with_gps=False,made=None):
     """Server-clock capture time (and GPS time) for a payload; offline payloads carry `offline`,
-    `device_captured_at` (the phone's clock) and `clock_offset_s` (server minus phone, measured when last online)."""
+    `device_captured_at` (the phone's clock) and `clock_offset_s` (server minus phone, measured when last online).
+    `made`: a late save's own time (late_save.when, already checked against `late_save_max_days`): the location is
+    judged against it instead (owner, 6 December 2026, OUT-1 item 3)."""
+    if made is not None and with_gps:
+        from erpnext_drive_integrations.custom_hr import late_save
+        gps=get_datetime(data.get('gps_captured_at')) if data.get('gps_captured_at') else None
+        return fail_rule(late_save.capture_time,made,gps,data.get('clock_offset_s'),app_settings.location_max_age)
     offline=bool(data.get('offline'))
     device=get_datetime(data.get('device_captured_at')) if offline and data.get('device_captured_at') else None
     offset=data.get('clock_offset_s',0) if offline else 0
@@ -913,11 +919,12 @@ def confirm_checkout(doc,user,decision,remarks):
     return answer
 
 
-def self_correct(data):
+def self_correct(data,made=None):
     """A returned own check-in, put right and sent again (P122): the same entry, a new place (or "no location"), a
     word on what was corrected, and a new selfie when the entry has none and the site wants one. The check-in time
     stays the first one. What the entry said before goes into a comment on it, beside Frappe's own versions. It
-    always goes back to the approvers: a corrected entry is never approved without one."""
+    always goes back to the approvers: a corrected entry is never approved without one. `made`: a late save's own
+    time (api.self_correct, late_save), against which its location is judged."""
     user=require_user()
     from erpnext_drive_integrations.custom_hr import presence, presence_rules
     if presence.applies() and presence.request_device()!=presence_rules.PHONE:  # P172: own check-ins from the key phone
@@ -939,7 +946,7 @@ def self_correct(data):
         from erpnext_drive_integrations.custom_hr import work_from_home
         leave=work_from_home.check_in(doc.employee,user,doc.attendance_date)
         if leave:
-            return wfh_correct(doc,data,user,site,reason,leave)
+            return wfh_correct(doc,data,user,site,reason,leave,made)
         doc.work_from_home=0;doc.leave_application=None;doc.outside_fence=0
     # Owner, 2 December 2026 (1.10, 1.11): a correction to "no location" only at a "Poor GPS site", and then with a new
     # selfie checked against the person's own registered face, as a check-in without a location.
@@ -953,7 +960,7 @@ def self_correct(data):
     lat,lon,accuracy,missing=fail_rule(domain.own_location,domain.flag(data.get('no_location')),data.get('latitude'),data.get('longitude'),
         data.get('accuracy_m'),site.latitude,site.longitude,float(site.radius_m or 0),float(site.maximum_accuracy_m or 200),
         **fence_args(site.name))
-    gps_time=None if missing else moment(data,with_gps=True)[1]
+    gps_time=None if missing else moment(data,with_gps=True,made=made)[1]
     place='no location' if doc.get('location_missing') else f'{doc.latitude}, {doc.longitude} (within {doc.accuracy_m} m)'
     doc.add_comment('Info',f'Before the correction (revision {doc.revision}): place {place}; '
                            f'returned with: {frappe.utils.escape_html(doc.review_remarks or "")}')
@@ -977,7 +984,7 @@ def _own_from_key_phone(sentence):
         stop(sentence,presence_rules.PHONE_ONLY,frappe.PermissionError)
 
 
-def wfh_correct(doc,data,user,site,reason,leave):
+def wfh_correct(doc,data,user,site,reason,leave,made=None):
     """A returned work-from-home check-in put right (P174), as the work-from-home check-in: a real location, recorded
     and never fenced; a new selfie checked against the person's own registered face with the live check. It goes back
     to the approvers. Defensive: nobody returns an entry since 1 December 2026 (`return_off`), so only an entry returned
@@ -989,7 +996,7 @@ def wfh_correct(doc,data,user,site,reason,leave):
     fail_rule(wfh_rules.selfie_needed,bool(data.get('photo')))
     photo=decode_photo(data['photo'])
     doc.face_score=face_service.check_own_face(doc.employee,photo)
-    gps_time=moment(data,with_gps=True)[1]
+    gps_time=moment(data,with_gps=True,made=made)[1]
     place='no location' if doc.get('location_missing') else f'{doc.latitude}, {doc.longitude} (within {doc.accuracy_m} m)'
     doc.add_comment('Info',f'Before the correction (revision {doc.revision}): place {place}; '
                            f'returned with: {frappe.utils.escape_html(doc.review_remarks or "")}')

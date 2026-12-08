@@ -71,6 +71,9 @@ location answers `mock_location` too (P136):
 | `already_checked_in` | a check-in for this shift and day exists |
 | `not_a_site_shift`, `no_shift` | the shift sent is not one of the site's; the site has none |
 | `offline_too_old`, `time_future`, `time_needed`, `clock_invalid` | an offline time that cannot be accepted |
+| `too_old_to_save`, `time_invalid` (also `time_future`, `clock_invalid`) | a late save (see "A late save"): made longer ago than `late_save_max_days`; a `made_at` that cannot be read (owner, 6 December 2026) |
+| `online_only` | a decision sent as a late save (with `made_at`): decisions are made online only (owner, 6 December 2026; the team tasks' `confirm` and `reopen`) |
+| `send_only`, `send_token_invalid` | a request with the send-only token (header `X-Unformat-Send-Token`): a call or a use it does not cover (an online check-in or check-out, a decision, a task action other than the person's own `start`, `wait` or `done`, a task for someone else); a token that is unknown, ended or expired (owner, 6 December 2026; see "Sending while the phone is locked"); a late save sent with it also needs its signature (`signature_needed`, `signature_invalid`, `signature_mismatch`) |
 | `checkout_before_check_in`, `closed_automatically`, `no_open_check_in` | check-out |
 | `not_yours`, `not_returned`, `reason_needed` | a correction |
 | `no_employee`, `supervisor_records`, `not_your_site`, `company_mismatch` | who may check in where |
@@ -207,6 +210,27 @@ stores a JPEG of at most 1280 pixels.
   `server_now`). The server adds the difference to both times. The corrected time must lie within the last day and
   not more than 2 minutes in the future.
 
+**A late save** (owner, 6 December 2026: "go with recommendation 1 to 5", item 3, on the developer's OUT-1 on #225;
+`late_save.py`). The phone may keep a write it could not send (no signal) and send it later, with:
+
+| Field | Needed | What |
+|---|---|---|
+| `made_at` | for a late save | when the person made it, on the phone's clock: ISO 8601 (`2026-12-06T10:15:00`, or with a zone, `...+05:30` or `Z`; a time with a zone is put on the site's time zone) |
+| `clock_offset_s` | no (0) | server minus phone, in seconds, measured at the last connection, as for an offline capture; at most `late_save_max_days` days either way, else `clock_invalid` |
+
+The server corrects the time (`made_at` + `clock_offset_s`) and refuses it when it is older than
+`late_save_max_days` (a setting, 7 by default, 1 to 30; `too_old_to_save`; a save made exactly that long ago is still
+taken), more than 2 minutes in the future (`time_future`), or unreadable (`time_invalid`). The corrected time is kept
+on the request ID's row (`App Request.made_on_phone_at`), beside the row's own time of arrival. A write without
+`made_at` is made now, as before. A resend of a late save the server already answered gets its first answer, whatever
+its age now. **Decisions are never late saves** (approve, reject, verify, pay, review, decide stay online only): a
+decision call sent with `made_at` is refused `online_only` where the call takes the field, and the calls that take no
+`made_at` are made now.
+
+Calls that take a late save: `self_correct` (its place is judged against the time it was made, see there), and the
+team tasks' `add` and `act` (all actions except the checker's `confirm` and `reopen`; team tasks README). **Leave from
+the phone** (P145, Release 2, not built yet) will use the same helper (`late_save.when` / `late_save.stamp`).
+
 **Identifiers the client makes:** `request_id` and `capture_id` are 16 to 80 characters from `A-Z a-z 0-9 _ -`.
 
 **States of an attendance entry:** `Draft`, `Pending Verification`, `Submitted`, `Verified`, `Approved`, `Rejected`,
@@ -326,6 +350,7 @@ each key by its type and never falls back to its own default for a value it mere
 | `mail_company_domains` | list of texts | domain names in lower case; **left out** when empty | `[]` |
 | `auto_check_out_hours` | whole number | 1 to 24 | `12` |
 | `location_max_age_minutes` | whole number | 1 to 30 | `5` |
+| `late_save_max_days` | whole number | 1 to 30 | `7` |
 | `photo_max_side_px` | whole number | 640 to 1920 | `1280` |
 | `key_unused_days` | whole number | 1 to 90 | `7` |
 | `trace_visible_to` | text | `"admin"`, `"all"` | `"admin"` |
@@ -477,6 +502,13 @@ rejection is final (code `rejected_final`; owner, 30 November 2026). Takes `payl
 then with a new `photo` checked against the person's own registered face, as a check-in without a location;
 `location_needed` elsewhere), `mock_location`, and `photo` when the entry has none and the site wants one.
 
+**Kept on the phone without signal** (owner, 6 December 2026; "A late save"): the payload also carries `made_at` and
+`clock_offset_s`, and (as an offline check-in) `offline: true` with the app's own `cue` and `cue_result`. The
+correction is refused `too_old_to_save` when made longer ago than `late_save_max_days`; its `gps_captured_at` gets the
+same clock correction and must lie within `location_max_age_minutes` of the time it was made (not of its arrival;
+`location_old`). `device_captured_at` is not used for a late correction. **Sent with the send-only token** (BG-S6), it
+also carries `late_signed` and `late_signature` (see "Sending while the phone is locked").
+
 Answers `name`, `state` (`Submitted`), `revision`, `location_missing`. The check-in time stays the first one; the
 entry goes to the site's approvers again and is never approved without one.
 
@@ -494,7 +526,9 @@ Takes `payload`: `name` (the check-in's entry), `latitude`, `longitude`, `accura
 `no_location`, only at a Poor GPS site: refused with `location_needed` elsewhere, for everyone; owner, 2 December
 2026), `mock_location`, and the offline fields when offline. No photograph. A check-out without a location says so
 in `checkout_method` (`Self check-out, no location`). It needs no selfie, and it counts towards the person's 7-day
-no-location review like a check-in without a location (owner, 2 December 2026).
+no-location review like a check-in without a location (owner, 2 December 2026). **With the send-only token** (BG-S1,
+owner, 6 December 2026) only a check-out taken without signal (`offline: true`), signed (`late_signed`,
+`late_signature`; see "Sending while the phone is locked"); an online one is refused `send_only`.
 
 Answers `name`, `check_out_time`, `checkout_method` (`Self check-out` or `Self check-out (offline)`), and
 `request_id` when `payload` had one. Since 1 December 2026 also `outside_fence` (the check-out was outside the site's
@@ -2189,6 +2223,114 @@ counts too) and compares each second device's address with it at once. Only from
 the key (every signature needs a fingerprint, the sign-in service's CONTRACT.md 8.5): the phone's own sign-in
 authenticates it until the owner chooses a stronger binding. Answers `rule_on`, `check_minutes` and `ended`
 (second-device sessions signed out because they were on another network). Refusals: `phone_only`, `network_needed`.
+
+### Sending while the phone is locked: the send-only token (BG-1b; owner, 6 December 2026)
+
+The owner, 6 December 2026: "the offline submission is important and we dont need the user to do another signin to
+send what he already submitted". Entries finished on the phone (above all while offline) go out when the network
+returns, with the phone locked or the app closed, without a fingerprint. The full session stays fingerprint-locked as
+before; a separate **send-only token** sends.
+
+#### `send_token_issue` (POST)
+
+Takes nothing. Only from the key phone's own app sign-in (the app's token whose sign-in is the phone; a tablet, a
+laptop signed in by QR code, an Apple sign-in and the phone's browser session are refused `phone_only`). Issuing again
+replaces the person's live token (one per person and phone). **Answers** `token` (given once; the server keeps only
+its SHA-256 digest), `header` (`X-Unformat-Send-Token`), `expires_at` (server time: `late_save_max_days` from now,
+default 7, and never past the phone sign-in's own maximum age), `max_days` and `calls` (the calls below).
+**Refusals:** `phone_only`, `key_suspended`, `key_check_unavailable` (the sign-in service could not say which phone
+key is enrolled; try again), `send_only` (asked with a send-only token).
+
+The app keeps the token sealed by a hardware key that needs no fingerprint (BG-1c), asks for a new one at each
+unlocked sign-in or when it is told `send_token_invalid`, and calls `send_token_revoke` at sign-out.
+
+#### Using it
+
+The request carries the header `X-Unformat-Send-Token: <token>` and **no** `Authorization` header and no cookie
+session; it runs as the token's person, with every check the call makes anyway (the offline check-in's key signature
+is unchanged: it was signed when it was made). It is accepted only by:
+
+| Call | Under the send-only token |
+|---|---|
+| `self_check_in` | only a check-in taken without signal (`offline` true); an online check-in is refused `send_only` |
+| `self_check_out` | only a check-out taken without signal (`offline` true; BG-S1); an online check-out is refused `send_only`; signed (below) |
+| `face_sync` | as with the session |
+| `self_correct` | signed (below) |
+| `team_tasks.add` | only a task for the person themselves (`responsible` is the person, no `chat_room` or `chat_event`; BG-S4); anything else answers `{ok: false, code: "send_only"}`; signed (below) |
+| `team_tasks.act` | only `start`, `wait` and `done` on a task the person is responsible for (BG-S4); every other action (`confirm`, `reopen`, `cancel`, `assign`, `move_due`, and any added later) and another person's task answer `{ok: false, code: "send_only"}`; signed (below) |
+| `phone_heartbeat` | as with the session (it counts as the key phone's) |
+| `request_status` | only for the person's own request IDs of the calls above; another call's ID is refused `send_only` |
+| `send_token_revoke` | ends this token |
+
+Every other call (also `bootstrap`, every list and detail, every decision, `send_token_issue`), Frappe's own routes
+(`/api/resource`, `/api/v2/document`, `frappe.client`, `run_doc_method`) and every page are refused `send_only`, as is
+the header sent together with an `Authorization` header or a cookie session. Inside an allowed call, a verify, approve
+or pay is refused `send_only`. The token is not an OAuth token and not a session anywhere: Frappe does not know it.
+
+#### A signature per late save (BG-S6; owner, 6 December 2026)
+
+Under the token, `self_correct`, `self_check_out`, `team_tasks.add` and `team_tasks.act` are each signed by the phone
+key **when the entry was saved** (the fingerprint the person gave then), so a token copied out of a phone cannot make
+new writes. Two more fields, inside `payload` for `self_correct` and `self_check_out`, as arguments for the task calls:
+
+- `late_signed`: base64url (padding optional) of the UTF-8 JSON object the phone signed, at most 8192 bytes. It holds
+  **every field the call sends**, with the same names and values, except `signed`, `signature` (a correction's own
+  check-in signature, unchanged), `late_signed`, `late_signature` and `photo`; plus `photo_sha256` (the SHA-256, hex,
+  of the photo's bytes as sent: the base64 after the data URL's comma, decoded; null without a photo), `user` (the
+  person's user ID) and, always, `request_id` and the time it was saved: `made_at` (the late save's own field), for a
+  check-out `device_captured_at`. For the task calls, the fields are the call's arguments: `add`: `title`,
+  `description`, `kind`, `priority`, `due_date`, `project`, `department`, `responsible`, `needs_proof`, `needs_check`,
+  `chat_room`, `chat_event`, `request_id`, `made_at`, `clock_offset_s`; `act`: `name`, `action`, `reason`, `note`,
+  `proof_file`, `to_user`, `due_date`, `revision`, `request_id`, `made_at`, `clock_offset_s` (and `photo_sha256`). A
+  field the request leaves out is compared as empty, so the signature covers its absence too; numbers are compared as
+  numbers.
+- `late_signature`: ECDSA P-256 with SHA-256 by the person's enrolled phone key (DER as Android gives it, or the
+  64-byte r||s form), base64url, over the prefix of the call, a newline, then the exact bytes of `late_signed`:
+
+| Call | Prefix |
+|---|---|
+| `self_correct` | `unformat-late-self-correct-v1` |
+| `self_check_out` | `unformat-late-self-check-out-v1` |
+| `team_tasks.add` | `unformat-late-task-add-v1` |
+| `team_tasks.act` | `unformat-late-task-act-v1` |
+
+The prefix differs from the check-in's (`unformat-check-in-v1`) and between calls, so no signature can be replayed as
+another kind of write; the `request_id`, the time and the content inside bind it to this one write. The key and the
+checks are the offline check-in's: the key the sign-in service holds for the person. Refusals (an error for
+`self_correct` and `self_check_out`, an answer `{ok: false, code}` for the task calls): `signature_needed` (none sent),
+`signature_invalid` (unreadable, or not this key's signature over this call's prefix and these bytes),
+`signature_mismatch` (a field sent differs from the one signed, or the document has no `request_id` or no time),
+`key_check_unavailable` (the sign-in service could not say which key is enrolled; send again later). A refused write
+keeps nothing and leaves its request ID unused. Without the token (the unlocked app's session) nothing changes: the
+fields are not needed and, when sent, ignored.
+
+**The same request whichever credential sends it (BG-S5).** A `request_id` is looked up by itself
+(`request_log._earlier`): the first call kept with it is answered again when the same person sends the same call with
+the same content, and refused `request_id_used` for another person or call, `request_id_mismatch` for other content.
+Which credential sent it (the send-only token or the session) is not recorded and not compared, and `late_signed` and
+`late_signature` are not part of the content. So the app may send a write under the token and, after an unlock, send
+the same request with the session (with or without the signature): it gets the first answer with `repeated: true`.
+
+**The heartbeat's interval (BG-S8).** `same_network_check_minutes` (admin setting) defaults to 15 and may be set from
+15 to 30; the smallest is 15, so a background job every 15 minutes keeps up with it. The rule allows a heartbeat up to
+twice that old.
+
+**Refusals:** `send_only`; `send_token_invalid` (401: unknown, ended or expired; the app waits for its next unlocked
+sign-in and asks for a new one); `key_check_unavailable` (the sign-in service could not say which phone key is
+enrolled: the token is not ended, try again later); `key_suspended`; the signature's codes above; and each call's own.
+
+**What ends it** (written on its record and in the Activity Log, subject `send-token`): a new one (`replaced`),
+`send_token_revoke` (`revoked`), the phone app's sign-out or the end of the sign-in it came from at the sign-in
+service, or that sign-in's maximum age (`signed_out`: checked at every use), the user disabled or the Employee no
+longer Active (`user_disabled`), a suspended key (`key_suspended`), every session of the person ended: a suspension,
+an away-today incident, the admin's `person_block` (`sessions_ended`), the kill switch `end_other_sessions`
+(`kill_switch`), a new phone key: a re-key or a replacement enrolled, or another key enrolled than at its issue
+(`rekeyed`), and its time (`expired`).
+
+#### `send_token_revoke` (POST)
+
+Takes nothing. Under the send-only token, ends that token; from a signed-in session (any device of the person), ends
+every live one of the person. **Answers** `ended` (how many).
 
 ### `my_sessions` (GET) and `end_other_sessions` (POST): the kill switch (P183)
 

@@ -370,6 +370,12 @@ engineer assignment changes.
   since. All of it is optional for the caller: the web page and older apps work as before. Since P158 every refusal
   of `review`, `verify` and `review_many` carries a code (`changed`, `not_ready`, `own_record`, …; per entry of
   `review_many` as `rule`). Details: `API.md`. A site gets the new record with `bench migrate`.
+- **Late saves (owner, 6 December 2026, "go with recommendation 1 to 5", item 3):** the phone may keep a write it
+  could not send (no signal) and send it later with `made_at` (its own clock) and `clock_offset_s`. `late_save.py`
+  corrects the time and refuses one older than `late_save_max_days` (default 7, 1 to 30; `too_old_to_save`) or in
+  the future (`time_future`); the corrected time is kept on the `App Request` row as `made_on_phone_at`, beside its
+  arrival. Taken by `self_correct` and the team tasks' `add` and `act`; never by a decision (online only). Leave from
+  the phone (P145) will use the same helper. Details: `API.md`, "A late save".
 - **Every save happens once (P157; owner, 1 December 2026, "like how Razorpay works"):** every write the phone app
   makes goes through the same log: attendance (`save_capture` and `face_capture` by their `capture_id`,
   `self_check_in`, `self_correct`, `self_check_out`, `submit`, `verify`, `review`, `review_many`, `hr_confirm`,
@@ -824,7 +830,8 @@ list.
   value with a notice and a mail to the owners named on the server, and closes the alert when all is well; it also
   reports server scripts switched on (`server_script_enabled`).
 - **Enforced where:** `auto_check_out_hours` and `location_max_age_minutes` by the server too (the stricter of the
-  setting in force at the capture and now); `trace_visible_to` by the server (a task's trail is answered only to the
+  setting in force at the capture and now); `late_save_max_days` by the server, as it stands when the late save
+  arrives (`late_save.py`); `trace_visible_to` by the server (a task's trail is answered only to the
   people it names); `key_unused_days` by the app until the server's device keys (P82) are built; `chat_one_to_one`
   and `mail_save_attachments` are the app's display choices, which no server of ours enforces.
 - `latest_app_version` reaches the app as `bootstrap`'s own field only while the download page really offers it.
@@ -865,6 +872,7 @@ list.
 | `mail_company_domains` |  | domain names | The company's mail domains: one per line; left out when empty, so the app uses its own default. |
 | `auto_check_out_hours` | 12 | 1 to 24 | Hours after a check-in before the automatic check-out: the server checks out at this time; fixed for each entry at its check-in. |
 | `location_max_age_minutes` | 5 | 1 to 30 | Minutes a location may be old at a capture: the server refuses an older one. |
+| `late_save_max_days` | 7 | 1 to 30 | Days a save kept on the phone without signal may be sent later: the server refuses an older one (`too_old_to_save`); decisions are never saved late (owner, 6 December 2026). Also the longest life of the phone's send-only token (BG-1b, "Sending while the phone is locked" below). |
 | `photo_max_side_px` (owner) | 1280 | 640 to 1920 | Longest side of a photo, in pixels: sent from the phone. |
 | `key_unused_days` (owner) | 7 | 1 to 90 | Days a phone key may stay unused: then the phone signs in again; the app applies it, and the server too when its device keys (P82) are built. |
 | `trace_visible_to` | admin | admin, all | Who sees an item's trail in the app: the server answers a task's trail only to these people. |
@@ -894,6 +902,26 @@ shown a mailbox. Nothing is set by hand in the ERP: access is given on the mail 
 **The download page** (P143): `/app-download` and `/app-download/app.apk` open without signing in (`app_release.py`);
 the release is the file `app-<latest_app_version>.apk` in the site's private folder `app-release/`, offered only
 while it matches `latest_app_sha256`. Publishing a release: `docs/sop/app-release.md`.
+
+### Sending while the phone is locked: the send-only token (BG-1b; owner, 6 December 2026)
+
+`send_token.py`. The key phone's app, in its normal signed-in session, asks once for a send-only token
+(`send_token_issue`) and keeps it without a fingerprint, so entries finished while offline go out when the network
+returns, with the phone locked or the app closed. A request carrying it in the header `X-Unformat-Send-Token`, and no
+other sign-in, runs as the person (an `auth_hooks` entry in `presence_hooks.py`, before the presence check) and is
+accepted only by `self_check_in` and `self_check_out` (offline only), `face_sync`, `self_correct`, `team_tasks.add`
+(only a task for the person themselves), `team_tasks.act` (only `start`, `wait` and `done` on the person's own task),
+`phone_heartbeat`, `request_status` (only for those calls) and `send_token_revoke`; everything else, and every verify,
+approve and pay, is refused `send_only`. Each late save sent with it (`self_correct`, `self_check_out`, task `add`
+and `act`) carries the phone key's signature from when it was saved (`late_signed`, `late_signature`, a prefix per
+call, bound to its request ID, its time and its content; BG-S6), checked as the offline check-in's signature. The DocType **Phone Send Token** keeps
+only digests (the token, the phone sign-in's browser, the phone key), the person, when it was issued, used and ends,
+and why it ended. Its life is `late_save_max_days` at most (no setting of its own) and never past the phone sign-in's
+maximum age. It ends at a new one, the app's `send_token_revoke`, the phone app's sign-out (its sign-in is checked at
+every use), a disabled user or an Employee no longer Active, a suspended key, the end of every session (a suspension,
+an away-today incident, `person_block`), the kill switch, a new phone key, and expiry (an hourly job marks expired
+ones). Each issue and end is in the Activity Log (subject `send-token`). The calls: `API.md`, "Sending while the
+phone is locked"; the rules: `docs/guides/device-and-presence.md`.
 
 ### Phone hardware check (attestation) (P135, in progress)
 
@@ -930,6 +958,8 @@ the site config `custom_hr_boundary`, each with its default and allowed range (a
 
 ## Tests
 
+- `tests/test_send_token.py` (offline: the send-only token: who may have one, what it is accepted by, what ends it,
+  never kept in plain text)
 - `tests/test_custom_hr.py` (offline)
 - `tests/test_custom_hr_face.py` (offline: face matching rules, consent, engine slot, stored records)
 - `tests/test_custom_hr_face_queue.py` (offline: who the queue acts for, who decides, photographs, the web screen)

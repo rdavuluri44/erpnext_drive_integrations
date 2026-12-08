@@ -108,7 +108,7 @@ class OwnCheckIn(More):
                                          radius_m=500, maximum_accuracy_m=200, self_photo_optional=optional,
                                          poor_gps_site=poor_gps))
         self.patch(s, 'lock_employee', lambda e: Row(name=e, company='C', employee_name='Emp'))
-        self.patch(s, 'moment', lambda data, with_gps=False: (NOW, NOW) if with_gps else NOW)
+        self.patch(s, 'moment', lambda data, with_gps=False, made=None: (NOW, NOW) if with_gps else NOW)
         self.patch(s, 'shift_details', lambda site, shift, at=None: {'name': 'Day Shift', 'attendance_date': '2026-12-02'})
         self.patch(s, 'shift_now', lambda site, at=None: 'Day Shift')
         self.patch(s, 'mark_offline', lambda doc, data: None)
@@ -168,7 +168,7 @@ class OwnCheckOut(More):
         f.get_doc = lambda *a, **k: Row(name='SITE-1', latitude=17, longitude=78, radius_m=500, maximum_accuracy_m=200,
                                         poor_gps_site=poor_gps)
         self.patch(s, 'has_membership', lambda site, user, role, user_role: approver)
-        self.patch(s, 'moment', lambda data, with_gps=False: (NOW, NOW) if with_gps else NOW)
+        self.patch(s, 'moment', lambda data, with_gps=False, made=None: (NOW, NOW) if with_gps else NOW)
         self.patch(s, 'save', lambda doc: doc)
         self.patch(s, 'hr_confirmers', lambda site=None, skip=None: ['hr@x'])
         self.told = []
@@ -363,7 +363,7 @@ class OwnCorrection(More):
         self.patch(s, 'save', lambda doc: doc)
         self.patch(s, 'notify_approvers', lambda *a, **k: None)
         self.patch(s, 'lock_employee', lambda e: Row(name=e))
-        self.patch(s, 'moment', lambda data, with_gps=False: (NOW, NOW) if with_gps else NOW)
+        self.patch(s, 'moment', lambda data, with_gps=False, made=None: (NOW, NOW) if with_gps else NOW)
         if not hasattr(f.utils, 'escape_html'):
             f.utils.escape_html = lambda text: text
         self.checked, self.counted = [], []
