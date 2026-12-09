@@ -166,7 +166,8 @@ class RenderTest(unittest.TestCase):
         # Owner, 9 December 2026: the sticks fetch new versions by themselves (thinclient-stick update).
         conf = (MODULE / "settings-nginx.conf").read_text(encoding="utf-8")
         self.assertIn(r"^/thinclient/updates/(latest\.json|latest\.json\.sig)$", conf)
-        self.assertIn(r"^/thinclient/updates/([A-Za-z0-9][A-Za-z0-9._-]{0,63})/(vmlinuz|initrd\.img|filesystem\.squashfs)$",
+        # quoted, or nginx reads the {0,63} as the start of the block and refuses to start
+        self.assertIn(r'location ~ "^/thinclient/updates/([A-Za-z0-9][A-Za-z0-9._-]{0,63})/(vmlinuz|initrd\.img|filesystem\.squashfs)$" {',
                       conf)
         self.assertEqual(conf.count("root /srv/thinclient-updates;"), 2)
         self.assertEqual(conf.count("limit_except GET HEAD { deny all; }"), 3)
