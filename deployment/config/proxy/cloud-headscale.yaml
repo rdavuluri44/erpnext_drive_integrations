@@ -6,7 +6,8 @@
 # what a node may reach is decided by Headscale's own policy, not here. Register entry PROXY-8.
 # P194 (owner, 7 December 2026): the thin clients' signed settings file is served on the same name, under
 # /thinclient/settings/ only, by integrations/headscale/settings.compose.yml (port 8086). The lines between the
-# settings markers are kept only when the profile names settings_port.
+# settings markers are kept only when the profile names settings_port. The same server and route carry the sticks'
+# signed updates under /thinclient/updates/ (owner, 9 December 2026).
 http:
   routers:
     cloud-headscale-https:
@@ -17,7 +18,7 @@ http:
         certResolver: letsencrypt
     # __SETTINGS_ROUTER_BEGIN__
     cloud-headscale-thinclient-settings:
-      rule: Host(`vpn.example.com`) && PathPrefix(`/thinclient/settings/`)
+      rule: Host(`vpn.example.com`) && (PathPrefix(`/thinclient/settings/`) || PathPrefix(`/thinclient/updates/`))
       entryPoints: [https]
       priority: 1000
       service: cloud-headscale-thinclient-settings

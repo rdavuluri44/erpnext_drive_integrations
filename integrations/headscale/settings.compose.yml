@@ -1,7 +1,7 @@
 # The thin clients' signed settings file, served next to the private network's server (P194; owner, 7 December
 # 2026: production desktops fetch it from the server's own public name, under a path for that file only).
 # One pinned nginx, read-only, serving only /thinclient/settings/settings.json and its signature from a folder the
-# administrator fills with sign_settings.py. Bound to one host address only (the same as Headscale), never 0.0.0.0;
+# administrator fills with sign_settings.py, and the sticks' signed updates under /thinclient/updates/. Bound to one host address only (the same as Headscale), never 0.0.0.0;
 # the proxy route in deployment/config/proxy/cloud-headscale.yaml sends that one path here.
 #   SETTINGS_BIND=<address> docker compose -p headscale-settings -f settings.compose.yml up -d
 services:
@@ -19,6 +19,9 @@ services:
     volumes:
       - ${SETTINGS_NGINX:-./settings-nginx.conf}:/etc/nginx/conf.d/default.conf:ro
       - ${SETTINGS_FOLDER:-./thinclient-settings}:/srv/thinclient-settings:ro
+      # The sticks' updates (owner, 9 December 2026): latest.json, its signature and one folder per version, filled by
+      # the operator with stick_manifest.py (docs/sop/thin-client-image.md, 3.1).
+      - ${UPDATES_FOLDER:-./thinclient-updates}:/srv/thinclient-updates:ro
     healthcheck:
       test: [CMD-SHELL, "curl -fsS -o /dev/null http://127.0.0.1:8080/healthz || wget -q -O /dev/null http://127.0.0.1:8080/healthz"]
       interval: 30s

@@ -3,7 +3,8 @@ import re
 import unittest
 from pathlib import Path
 
-MODULE = Path(__file__).resolve().parents[1] / "integrations/headscale"
+ROOT = Path(__file__).resolve().parents[1]
+MODULE = ROOT / "integrations/headscale"
 
 
 class HeadscaleModuleTest(unittest.TestCase):
@@ -135,7 +136,8 @@ class RenderTest(unittest.TestCase):
         self.assertNotIn("cloud-headscale-thinclient-settings", yaml.safe_load(without)["http"]["services"])
         self.assertNotIn("__SETTINGS", without)
         with_settings = render.render_route(dict(PROFILE, settings_port=8086))
-        self.assertIn("Host(`vpn.example.com`) && PathPrefix(`/thinclient/settings/`)", with_settings)
+        self.assertIn("Host(`vpn.example.com`) && (PathPrefix(`/thinclient/settings/`) || PathPrefix(`/thinclient/updates/`))",
+                      with_settings)
         self.assertIn("url: http://192.0.2.20:8086", with_settings)
         self.assertIn("url: http://192.0.2.20:8085", with_settings)
         self.assertNotIn("__SETTINGS", with_settings)
@@ -159,6 +161,22 @@ class RenderTest(unittest.TestCase):
         self.assertIn("autoindex off;", conf)
         self.assertRegex(conf, r"location / \{\s*return 404;")
         self.assertIn("limit_except GET HEAD { deny all; }", conf)
+
+    def test_settings_server_serves_the_sticks_signed_updates_and_nothing_else(self):
+        # Owner, 9 December 2026: the sticks fetch new versions by themselves (thinclient-stick update).
+        conf = (MODULE / "settings-nginx.conf").read_text(encoding="utf-8")
+        self.assertIn(r"^/thinclient/updates/(latest\.json|latest\.json\.sig)$", conf)
+        self.assertIn(r"^/thinclient/updates/([A-Za-z0-9][A-Za-z0-9._-]{0,63})/(vmlinuz|initrd\.img|filesystem\.squashfs)$",
+                      conf)
+        self.assertEqual(conf.count("root /srv/thinclient-updates;"), 2)
+        self.assertEqual(conf.count("limit_except GET HEAD { deny all; }"), 3)
+        compose = yaml.safe_load((MODULE / "settings.compose.yml").read_text(encoding="utf-8"))["services"]["settings"]
+        self.assertIn("${UPDATES_FOLDER:-./thinclient-updates}:/srv/thinclient-updates:ro", compose["volumes"])
+        # the stick's own names: the three files stick_manifest.py lists, and its version pattern
+        stick = (ROOT / "integrations/thinclient/rootfs/usr/local/sbin/thinclient-stick").read_text(encoding="utf-8")
+        self.assertIn("FILES = ('vmlinuz', 'initrd.img', 'filesystem.squashfs')",
+                      (ROOT / "integrations/thinclient/stick_manifest.py").read_text(encoding="utf-8"))
+        self.assertIn("VERSION = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')", stick)
 
     def test_render_writes_the_files_and_the_commit_record(self):
         out = Path(tempfile.mkdtemp())

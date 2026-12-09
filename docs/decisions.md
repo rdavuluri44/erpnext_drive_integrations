@@ -7521,3 +7521,23 @@ check themselves in keep their existing workflows.
   `rootfs/usr/share/thinclient/pages/start.html` and `wifi.js`, the module README, `tests/test_thinclient_wifi.py`,
   `tests/test_thinclient_start_screen.py`; SOP `docs/sop/thin-client-image.md` step 9; guide
   `docs/guides/thin-clients.md` section 4. AI-assisted by Claude Code.
+
+### Thin client: production sticks update themselves (P194, 9 December 2026)
+
+- **Why (owner):** a fix for the Wi-Fi (9 December 2026) meant writing every stick again, because production images had
+  no update address. The owner: "i need this built into the image now regardless".
+- **Decision (owner: "go"):**
+  - every production image carries `update_url` (`https://<vpn host>/thinclient/updates`) and `update_keyring_b64`;
+  - the updates are signed by their own key (`/root/thinclient-update-gnupg` on the production host, ed25519, no
+    passphrase, separate from the settings key; the owner keeps a copy as for the settings key);
+  - the existing settings server serves them (`settings-nginx.conf`, a read-only folder `thinclient-updates/` in
+    `settings.compose.yml`), and the existing route also sends `/thinclient/updates/` there: only `latest.json`, its
+    signature and per version the three system files are served, everything else is 404;
+  - the stick side is unchanged (P166): signature and checksums checked, the idle slot written, a trial of two starts,
+    and a fall back to the good slot by itself.
+- **Trade-off:** the system files can be downloaded by anyone who knows the address. They hold no secret (no device
+  key; the settings and update keys are public halves), only our host names, which are public anyway.
+- **Where:** `integrations/headscale/settings-nginx.conf`, `settings.compose.yml`, `README.md`,
+  `deployment/config/proxy/cloud-headscale.yaml`, `tests/test_headscale_module.py`; SOP
+  `docs/sop/thin-client-image.md` section 3; guide `docs/guides/thin-clients.md` section 4. AI-assisted by Claude
+  Code.

@@ -20,6 +20,12 @@ stands up the server and its policy.
   none). Install: copy the script to `/opt/headscale/`, the two units to `/etc/systemd/system/`, then
   `systemctl enable --now headscale-thinclient-expiry.timer`.
 
+- `settings.compose.yml` and `settings-nginx.conf`: a small read-only web server for the thin clients (P194). It serves
+  only the signed settings file, its signature and the start-screen logo under `/thinclient/settings/`, and the
+  sticks' signed updates under `/thinclient/updates/` (`latest.json`, its signature and per version the three system
+  files; owner, 9 December 2026). Folders: `SETTINGS_FOLDER` and `UPDATES_FOLDER`. The route sends both paths there when
+  the profile names `settings_port`.
+
 ## Requirements
 
 Docker with Compose; one address to bind (the host's own private-network address on the test VM); a public HTTPS

@@ -65,11 +65,26 @@ The office's thin clients start from a USB stick that stays in the PC, or from a
    `latest.json.sig` and the `<version>/` folder at the profile's `update_url`. A stick fetches the list, checks the
    signature and the checksums, writes the idle slot, sets a trial of two tries and falls back to the good slot if the
    new system does not start.
+   **Production** (owner, 9 December 2026: updates are on in every production image):
+   - **The update key** lives on the production host in `/root/thinclient-update-gnupg` (root-only, ed25519, uid "Thin
+     client updates (production)", no passphrase), separate from the settings key. Its public part, base64, is the
+     private profile's `update_keyring_b64`. The owner's copy is exported by the owner as for the settings key below;
+     an agent never runs that export.
+   - **The address** is `https://<vpn host>/thinclient/updates` (the profile's `update_url`). The settings server
+     (`integrations/headscale/settings.compose.yml`) serves it from the host folder `thinclient-updates/` next to
+     `thinclient-settings/`: `latest.json`, its signature, and per version only `vmlinuz`, `initrd.img` and
+     `filesystem.squashfs`; anything else is 404.
+   - **Publish:** copy the version folder (`<folder>/out/<version>/` with those three files) to the host's
+     `thinclient-updates/<version>/`, then on the host, as root,
+     `GNUPGHOME=/root/thinclient-update-gnupg python3 integrations/thinclient/stick_manifest.py --out <Headscale
+     folder>/thinclient-updates --version <version> --gpg-key "Thin client updates (production)"`. Check that
+     `https://<vpn host>/thinclient/updates/latest.json` answers with the new version.
 2. **The desktops:** a desktop on the desktop option is updated by a new bundle (`desktop_in_container.sh`), as in
    "Office desktop without a stick".
 3. Restart one PC and check: the Desk opens, sign-in with a passkey on a phone (QR code) works, a test page prints on
    each printer.
-4. The other sticks update at their next start (ask the office to restart them at the end of the day).
+4. The other sticks fetch it about 10 minutes after a start and every 6 hours after that, and run it from their next
+   restart (ask the office to restart them at the end of the day).
 5. Keep the previous version's folder; delete versions older than the previous two.
 
 ### A USB stick that joins the private network (P194)
