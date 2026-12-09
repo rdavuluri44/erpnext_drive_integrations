@@ -1917,6 +1917,23 @@ every authentik upgrade.**
   the group is refused ("not in any allowed group"). Object names and ids are in the private companion.
 - **Files:** `integrations/headscale/render.py`, `docs/guides/private-network.md` (setup steps).
 
+### AUTHENTIK-18 The "thin client only" group is refused outside the sign-in gate (P193)
+
+- **What and why:** members of the group sign in only on our thin clients (owner, 6 and 9 December 2026). Objects made
+  by `integrations/authentik/thinclient-only/thinclient_only_access.py`: the group; an expression policy (true when
+  the person being signed in is in the group and `ak_client_ip` is not a gate address); a deny stage with a plain
+  message, bound with that policy at the nearest free position before the login stage of every flow that has one
+  (evaluated when the stage runs, policy failure refuses). `add_member` also deletes the person's authenticated
+  sessions and OAuth2 access and refresh tokens.
+- **Relies on:** `ak_client_ip` being the address the proxy connected from (the proxy is a trusted proxy, and it drops
+  a client's own `X-Forwarded-For`: tested on the test site, 9 December 2026); the flow executor evaluating a stage
+  binding's policies when the stage runs (`evaluate_on_plan` off, `re_evaluate_policies` on); the deny stage's
+  `deny_message`; the models `AuthenticatedSession`, `AccessToken`, `RefreshToken`.
+- **Upgrade:** **re-check** on an authentik upgrade: run `test_native.py` (22 checks, rolled back) on the new release,
+  then `check(profile)` on the live instance (empty).
+- **Files:** `integrations/authentik/thinclient-only/`, `docs/guides/thin-client-only.md`,
+  `docs/sop/thin-client-only-group.md`. Object names on production are in the private companion.
+
 ## ownCloud oCIS and ownCloud Web (Drive)
 
 Made against: oCIS 8.2.3, ownCloud Web 12.5.0. Being moved to 9.0 (P126): checked from the source of

@@ -122,6 +122,12 @@
       "live": ["run archive-reader/archive_reader_access.py in ak shell (plan, apply with a receipt, check) on the instance whose mail applications should admit the reader"]
     },
     {
+      "name": "Thin client only group (operator tool, P193)",
+      "paths": ["integrations/authentik/thinclient-only/**"],
+      "stacks": [],
+      "live": ["run thinclient-only/thinclient_only_access.py in ak shell (plan, apply with a receipt, check) on the sign-in service; then add_member for each person, per docs/sop/thin-client-only-group.md"]
+    },
+    {
       "name": "Phone add-on files (operator tool, P135)",
       "paths": ["tools/fetch_face_addon.py"],
       "stacks": [],
@@ -183,7 +189,7 @@
       "name": "Private network control server (Headscale, P29; on production since 7 December 2026, P201: backed up, probed, in the drift check)",
       "paths": ["integrations/headscale/**"],
       "stacks": ["headscale"],
-      "steps": ["render config.yaml, policy.hujson and the proxy route with integrations/headscale/render.py from the private profile (no secret) and copy them and the compose file to the host folder; install cloud-headscale.yaml in the proxy's dynamic folder", "start the stack with HEADSCALE_BIND set to the host's private-network address (it refuses to start without it), run the program's config test, and check that the health check passes and that the server answers only on that address", "copy rendered-from.json (written by render.py) to the host folder: the drift check reads it (stack headscale)", "keep the stack in the nightly backup (stop_and_copy group headscale and the host folder) and its database in the restore drill (sqlite_files)", "with settings_port in the profile (P194): put the signed settings.json and settings.json.sig in the host folder's thinclient-settings/, start settings.compose.yml with SETTINGS_BIND set to the same address, and check that https://<vpn host>/thinclient/settings/settings.json answers 200 and any other path under it 404"]
+      "steps": ["render config.yaml, policy.hujson and the proxy route with integrations/headscale/render.py from the private profile (no secret) and copy them and the compose file to the host folder; install cloud-headscale.yaml in the proxy's dynamic folder", "start the stack with HEADSCALE_BIND set to the host's private-network address (it refuses to start without it), run the program's config test, and check that the health check passes and that the server answers only on that address", "copy rendered-from.json (written by render.py) to the host folder: the drift check reads it (stack headscale)", "keep the stack in the nightly backup (stop_and_copy group headscale and the host folder) and its database in the restore drill (sqlite_files)", "with settings_port in the profile (P194): put the signed settings.json and settings.json.sig in the host folder's thinclient-settings/, start settings.compose.yml with SETTINGS_BIND set to the same address, and check that https://<vpn host>/thinclient/settings/settings.json answers 200 and any other path under it 404", "the sticks' updates (P194, 9 December 2026): settings.compose.yml also mounts the host folder's thinclient-updates/ (UPDATES_FOLDER); recreate the settings container (save its logs first) and check that https://<vpn host>/thinclient/updates/latest.json answers and any other name under it 404", "the sign-in gate (P193): render the policy with tag:signin-gate and reload Headscale (SIGHUP); in a host folder (mode 700) start signin-gate.compose.yml with GATE_ADDRESS (a free fixed address on the proxy's internal network) and HEADSCALE_URL, its single-use key written straight into key/authkey and replaced by an empty file after the join; check from a thin-client node that the sign-in host answers through the gate, and from another node that it does not (docs/guides/thin-client-only.md)"]
     },
     {
       "name": "Office phone system (FusionPBX on its own TrueNAS VM, P167)",

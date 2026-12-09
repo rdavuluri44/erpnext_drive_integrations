@@ -41,6 +41,11 @@ DEFAULTS = {
         'login_server': '',          # the control server (Headscale), https://; '' = the node never joins
         'hostname_prefix': 'thinclient',
         'vnc_port': 5900,
+        # P193 (owner, 9 December 2026): the "thin client only" group signs in only through our thin clients. Once
+        # the node has joined, these sign-in host names are sent to the sign-in gate's private address (the hosts
+        # file), so the sign-in service sees the request come through the gate. '' and [] = off.
+        'signin_address': '',        # the sign-in gate's private-network IPv4 address
+        'signin_hosts': [],          # the sign-in host names (e.g. the single sign-on host), at most 10
     },
     'support': {
         'consent_timeout_seconds': 30,   # an unanswered support request is refused after this
@@ -63,7 +68,7 @@ LIMITS = {
     'allowed_hosts': (0, 40), 'printers': (0, 10), 'display_scale': (0.5, 3.0), 'printer_retry_seconds': (15, 3600),
     'update_max_kbps': (0, 1000000), 'vnc_port': (1024, 65535), 'consent_timeout_seconds': (10, 120),
     'max_session_minutes': (5, 480), 'settings_interval_minutes': (1, 60), 'serial': (0, 2 ** 53),
-    'grid': (4, 120), 'seconds': (1, 10),
+    'grid': (4, 120), 'seconds': (1, 10), 'signin_hosts': (0, 10),
 }
 GROUPS = ('tailnet', 'support', 'start_screen')
 LOGO_NAMES = ('logo.svg', 'logo.png')
@@ -115,6 +120,31 @@ def plain_url(text, schemes=('https',), path_ok=True):
     u = urlsplit(text)
     return (u.scheme in schemes and bool(u.hostname) and host_ok(u.hostname) and not u.username and not u.password
             and not u.query and not u.fragment and (path_ok or u.path in ('', '/')))
+
+
+def in_tailnet_range(address):
+    """The shared range private networks use (100.64/10): first number 100, second 64 to 127."""
+    first, second = ipaddress.IPv4Address(address).packed[:2]
+    return first == 100 and 64 <= second <= 127
+
+
+def signin_errors(tn):
+    """P193: the sign-in gate's address (a private-network address) and the host names sent there, both or neither."""
+    errors, address, hosts = [], tn.get('signin_address', ''), tn.get('signin_hosts', [])
+    if not isinstance(hosts, list) or len(hosts) > LIMITS['signin_hosts'][1]:
+        return ['tailnet.signin_hosts: a list of at most 10 host names']
+    if address:
+        try:
+            ok = in_tailnet_range(address)
+        except (ValueError, TypeError):
+            ok = False
+        if not ok:
+            errors.append('tailnet.signin_address: a private-network address (100.64/10)')
+    if any(not isinstance(h, str) or is_ip(h) or not host_ok(h) for h in hosts):
+        errors.append('tailnet.signin_hosts: host names only, no addresses')
+    if bool(address) != bool(hosts):
+        errors.append('tailnet.signin_address and tailnet.signin_hosts go together')
+    return errors
 
 
 def _int(errors, name, value, key=None):
@@ -218,6 +248,7 @@ def check(raw):
     _int(errors, 'tailnet.vnc_port', tn['vnc_port'], 'vnc_port')
     if tn['vnc_port'] in TAILNET_RESERVED_PORTS:
         errors.append('tailnet.vnc_port: not 41641')
+    errors.extend(signin_errors(tn))
     _int(errors, 'support.consent_timeout_seconds', s['support']['consent_timeout_seconds'], 'consent_timeout_seconds')
     _int(errors, 'support.max_session_minutes', s['support']['max_session_minutes'], 'max_session_minutes')
     _int(errors, 'settings_interval_minutes', s['settings_interval_minutes'])
@@ -336,7 +367,8 @@ def files(s, build=None):
         'etc/systemd/system/thinclient-printers.timer.d/retry.conf':
             (f"[Timer]\nOnUnitInactiveSec=\nOnUnitInactiveSec={s['printer_retry_seconds']}s\n", 'printers'),
         'etc/thinclient/tailnet.json': (json.dumps(
-            {k: s['tailnet'][k] for k in ('login_server', 'hostname_prefix', 'vnc_port')}, indent=2) + '\n', 'tailnet'),
+            {k: s['tailnet'][k] for k in ('login_server', 'hostname_prefix', 'vnc_port', 'signin_address',
+                                          'signin_hosts')}, indent=2) + '\n', 'tailnet'),
         'etc/thinclient/support.json': (json.dumps(s['support'], indent=2) + '\n', 'support'),
         # The start page's settings (a script: a page opened from a file cannot read a JSON file).
         PAGES_DIR.lstrip('/') + '/config.js': ('window.TC = ' + json.dumps(

@@ -613,6 +613,7 @@ def cmd_up():
         log('no login server set: the node does not join')
         return 0
     firewall(c.get('vnc_port', 5900))
+    signin_route(c, joined=False)   # until joined, sign-in uses the public address (and a group member is refused)
     status = vault_status()
     if status == 'locked':
         log('not joined: the stick vault could not be made or opened (see the SOP)')
@@ -651,7 +652,48 @@ def cmd_up():
     os.chmod(path + '.new', 0o644)
     os.replace(path + '.new', path)
     log('private-network address written for the VNC service')
+    signin_route(c, joined=True)
     return 0
+
+
+HOSTS = os.environ.get('THINCLIENT_HOSTS', '/etc/hosts')
+HOSTS_BEGIN = '# thinclient-signin-begin (P193; written by thinclient-tailnet, do not edit)'
+HOSTS_END = '# thinclient-signin-end'
+
+
+def signin_route(c, joined):
+    """P193 (owner, 9 December 2026): once the node has joined, the sign-in host names go to the sign-in gate's
+    private address, so the sign-in service sees the request come through the gate, which only thin clients reach.
+    Not joined (or no gate set): the block is removed and sign-in uses the public address, where a member of the
+    "thin client only" group is refused. Only the lines between the markers are ever touched."""
+    address, hosts = c.get('signin_address') or '', list(c.get('signin_hosts') or [])
+    try:
+        with open(HOSTS, encoding='utf-8') as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        lines = []
+    kept, inside = [], False
+    for line in lines:
+        if line == HOSTS_BEGIN:
+            inside = True
+        elif line == HOSTS_END:
+            inside = False
+        elif not inside:
+            kept.append(line)
+    if joined and address and hosts and re.fullmatch(r'\d{1,3}(\.\d{1,3}){3}', address) \
+            and all(re.fullmatch(r'[A-Za-z0-9.-]{1,253}', h) for h in hosts):
+        kept += [HOSTS_BEGIN] + [f'{address} {h}' for h in hosts] + [HOSTS_END]
+        log(f'sign-in goes through the sign-in gate ({len(hosts)} host name(s))')
+    if kept == lines:
+        return   # nothing to change: the file is not touched
+    tmp = HOSTS + '.thinclient-new'
+    try:
+        with open(tmp, 'w', encoding='utf-8') as handle:
+            handle.write('\n'.join(kept) + '\n')
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, HOSTS)
+    except OSError as error:
+        log(f'the hosts file could not be written ({error.__class__.__name__}); sign-in uses the public address')
 
 
 def main(argv):

@@ -89,6 +89,9 @@ DEFAULTS = {
         'login_server': '',          # the control server (Headscale), https://; '' = the node never joins
         'hostname_prefix': 'thinclient',   # the node's name: prefix and the end of the network card's address
         'vnc_port': 5900,            # the VNC port on the private-network address only
+        # P193: sign-in through the sign-in gate once joined (see tcsettings); '' and [] = off
+        'signin_address': '',
+        'signin_hosts': [],
     },
     # P194 (owner, 7 December 2026): the image holds no operational values. With a settings address, the image carries
     # only that address and the public key that signs the file; the Desk, hosts, printers, control server, consent
@@ -353,6 +356,7 @@ def check_profile(profile):
     vp = tn['vnc_port']
     if isinstance(vp, bool) or not isinstance(vp, int) or not 1024 <= vp <= 65535 or vp in TAILNET_RESERVED_PORTS:
         errors.append('tailnet.vnc_port: 1024 to 65535, not 41641')
+    errors.extend(tcsettings.signin_errors(tn))
 
     st = s['settings']
     if st['url']:
@@ -540,6 +544,9 @@ def settings_file(s, serial):
     # holds only defaults, so a file without a logo still reaches them (sign_settings.py adds it with a logo).
     if out['start_screen'] == tcsettings.DEFAULTS['start_screen']:
         del out['start_screen']
+    # The same for the sign-in gate (P193, 9 December 2026): its keys go in only when they are set.
+    if not out['tailnet']['signin_address'] and not out['tailnet']['signin_hosts']:
+        out['tailnet'] = {k: v for k, v in out['tailnet'].items() if k not in ('signin_address', 'signin_hosts')}
     return out
 
 

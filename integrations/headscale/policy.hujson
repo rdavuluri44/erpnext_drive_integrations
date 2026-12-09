@@ -12,7 +12,8 @@
     "tag:thinclient": ["group:admins"],
     "tag:server": ["group:admins"],
     "tag:buildvm": ["group:admins"],
-    "tag:builddev": ["group:admins"]
+    "tag:builddev": ["group:admins"],
+    "tag:signin-gate": ["group:admins"]
   },
   "acls": [
     // Administrators signed in through the sign-in service (group:admins; names from the profile) reach every node
@@ -24,6 +25,10 @@
     {"action": "accept", "src": ["tag:phone", "tag:thinclient"], "dst": ["tag:server:443"]},
     // A build VM for app test builds (owner, 8 December 2026): only the developer's PC reaches it, only on SSH. The VM
     // itself reaches nothing, and the developer's PC reaches nothing else.
-    {"action": "accept", "src": ["tag:builddev"], "dst": ["tag:buildvm:22"]}
+    {"action": "accept", "src": ["tag:builddev"], "dst": ["tag:buildvm:22"]},
+    // The sign-in gate (P193; owner, 9 December 2026): thin clients only, HTTPS only. The sign-in service admits a
+    // member of the "thin client only" group only through the gate, so no other kind of node may reach it: not phones,
+    // not servers, not the build machines. (Administrators reach every node, above; see the guide.)
+    {"action": "accept", "src": ["tag:thinclient"], "dst": ["tag:signin-gate:443"]}
   ]
 }

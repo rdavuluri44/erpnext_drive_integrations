@@ -59,6 +59,15 @@ Private inputs: template slugs, exact callbacks, approved group and gateway for 
   defaults leave every file unchanged.
 - **Webmail product name:** `CI_MAIL_WEBMAIL_APP_NAME` in the profile's `settings`; without it webmail shows "Mail".
 
+### The "thin client only" group (P193)
+
+Members sign in only on our thin clients. `thinclient-only/thinclient_only_access.py` (run in `ak shell`: `plan`,
+`apply` with a receipt, `check`, `rollback`, `add_member`, `remove_member`) makes the group, the policy and a refusal
+stage before every login stage; a member is admitted only when the request comes from the sign-in gate's internal
+address (`integrations/headscale/signin-gate.compose.yml`). `thinclient-only/test_native.py` checks it on a
+throwaway or test instance and rolls everything back. Guide: `docs/guides/thin-client-only.md`; SOP:
+`docs/sop/thin-client-only-group.md`.
+
 ### Mail archive reader (P69)
 
 The mail archive (see `integrations/mail/README.md`) is read through one dedicated account, `archive-reader`, never

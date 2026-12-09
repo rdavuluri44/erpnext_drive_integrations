@@ -33,7 +33,8 @@ def load(conf, data, run):
 class Settings(unittest.TestCase):
     def test_defaults_never_join(self):
         s = tc.check_profile({})
-        self.assertEqual(s['tailnet'], {'login_server': '', 'hostname_prefix': 'thinclient', 'vnc_port': 5900})
+        self.assertEqual(s['tailnet'], {'login_server': '', 'hostname_prefix': 'thinclient', 'vnc_port': 5900,
+                                        'signin_address': '', 'signin_hosts': []})
 
     def test_ranges(self):
         for bad in ({'login_server': 'http://vpn.example.com'}, {'login_server': 'https://vpn.example.com/x'},
@@ -447,6 +448,65 @@ class Fingerprint(unittest.TestCase):
             k3, _ = self.mod.fingerprint_key(b'1' * 32)
         self.assertEqual(len(k1), 32)
         self.assertEqual(len({k1, k2, k3}), 3)
+
+
+BASE = '127.0.0.1 localhost' + chr(10) + '::1 localhost' + chr(10)
+
+
+class SigninGate(unittest.TestCase):
+    """P193 (owner, 9 December 2026): the "thin client only" group signs in only through our thin clients. Once the
+    node has joined, the sign-in host names go to the sign-in gate's private address; before that, never."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.hosts = self.dir / 'hosts'
+        self.hosts.write_text(BASE, encoding='utf-8')
+        os.environ['THINCLIENT_HOSTS'] = str(self.hosts)
+        self.mod = load(self.dir / 'tailnet.json', self.dir / 'data', self.dir / 'run')
+        self.mod.log = lambda text: None
+        self.conf = {'signin_address': '100.100.0.9', 'signin_hosts': ['sso.example.com']}
+
+    def tearDown(self):
+        os.environ.pop('THINCLIENT_HOSTS', None)
+
+    def test_joined_sends_the_sign_in_host_to_the_gate_and_keeps_the_rest(self):
+        self.mod.signin_route(self.conf, joined=True)
+        text = self.hosts.read_text(encoding='utf-8')
+        self.assertIn('100.100.0.9 sso.example.com', text)
+        self.assertTrue(text.startswith(BASE))
+        self.mod.signin_route(self.conf, joined=True)   # again: one block, not two
+        self.assertEqual(self.hosts.read_text(encoding='utf-8').count('sso.example.com'), 1)
+
+    def test_not_joined_or_not_set_removes_only_our_block(self):
+        self.mod.signin_route(self.conf, joined=True)
+        self.mod.signin_route(self.conf, joined=False)
+        self.assertEqual(self.hosts.read_text(encoding='utf-8'), BASE)
+        self.mod.signin_route({}, joined=True)
+        self.assertNotIn('thinclient-signin', self.hosts.read_text(encoding='utf-8'))
+
+    def test_the_settings_check_the_address_and_names(self):
+        import tcsettings
+        ok = {'signin_address': '100.100.0.9', 'signin_hosts': ['sso.example.com']}
+        self.assertEqual(tcsettings.signin_errors(ok), [])
+        self.assertEqual(tcsettings.signin_errors({}), [])
+        for bad in ({'signin_address': '10.0.0.5', 'signin_hosts': ['sso.example.com']},
+                    {'signin_address': '100.100.0.9', 'signin_hosts': []},
+                    {'signin_address': '', 'signin_hosts': ['sso.example.com']},
+                    {'signin_address': '100.100.0.9', 'signin_hosts': ['100.100.0.9']},
+                    {'signin_address': '100.100.0.9', 'signin_hosts': ['bad name']},
+                    {'signin_address': '100.100.0.9', 'signin_hosts': ['h%d.example.com' % i for i in range(11)]}):
+            self.assertTrue(tcsettings.signin_errors(bad), bad)
+        with self.assertRaises(tc.ProfileError):
+            tc.check_profile({'tailnet': {'signin_address': '10.0.0.5', 'signin_hosts': ['sso.example.com']}})
+
+    def test_the_signed_file_carries_the_keys_only_when_set(self):
+        """Images built before P193 refuse a file with keys they do not know."""
+        plain = tc.settings_file(tc.check_profile({}), 1)
+        self.assertNotIn('signin_address', plain['tailnet'])
+        gate = tc.settings_file(tc.check_profile({'tailnet': self.conf}), 1)
+        self.assertEqual(gate['tailnet']['signin_hosts'], ['sso.example.com'])
+        files = __import__('tcsettings').files(__import__('tcsettings').check(gate))
+        self.assertEqual(json.loads(files['etc/thinclient/tailnet.json'][0])['signin_address'], '100.100.0.9')
 
 
 if __name__ == '__main__':

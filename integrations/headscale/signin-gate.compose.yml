@@ -1,0 +1,51 @@
+# The sign-in gate (P193; owner, 9 December 2026): the one way a member of the "thin client only" group signs in.
+# A private-network node (tag:signin-gate) that only thin clients may reach, on HTTPS only (policy.hujson). It passes
+# each connection unchanged (TLS is not opened here) to the proxy on the host's internal network, from one fixed
+# address, GATE_ADDRESS. The sign-in service admits a member of the group only when the request comes from that
+# address (integrations/authentik/thinclient-only). Nothing else on the internal network uses the address, and the
+# gate refuses connections that do not come from the private network, so a container cannot borrow it.
+#
+#   GATE_ADDRESS=10.0.1.250 HEADSCALE_URL=https://<vpn host> \
+#     docker compose -p signin-gate -f signin-gate.compose.yml up -d
+#
+# The first start joins with a single-use key, tagged tag:signin-gate, put in ./signin-gate/key/authkey (root-only).
+# After the join the file is emptied (not removed: the container reads it at every start, and with TS_AUTH_ONCE the
+# saved state in ./signin-gate/state is used instead). See docs/guides/thin-client-only.md.
+services:
+  node:
+    image: tailscale/tailscale@sha256:ed6480b33c6eb67c9cbd203ed42b9fb57e361986725b6856def71b7a3d9e276c   # v1.104.4
+    restart: always
+    mem_limit: 128m
+    hostname: signin-gate
+    cap_add: [NET_ADMIN]
+    devices: ["/dev/net/tun:/dev/net/tun"]
+    environment:
+      TS_USERSPACE: "false"            # a real interface in this container's own network namespace, not the host's
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_AUTHKEY: file:/run/signin-gate/authkey   # after the first join: an empty file (the key was single-use)
+      TS_AUTH_ONCE: "true"             # the key only when there is no saved state
+      TS_HOSTNAME: signin-gate
+      TS_ACCEPT_DNS: "false"
+      TS_EXTRA_ARGS: "--login-server=${HEADSCALE_URL:?set HEADSCALE_URL to the control server's https address}"
+    volumes:
+      - ${GATE_STATE:-./signin-gate/state}:/var/lib/tailscale
+      - ${GATE_KEY_DIR:-./signin-gate/key}:/run/signin-gate:ro
+    networks:
+      coolify:
+        ipv4_address: ${GATE_ADDRESS:?set GATE_ADDRESS to a free fixed address on the internal network}
+  gate:
+    image: nginx@sha256:6437a63b5c529f0e06162b3f593c0154cff6fa2ea0f94fd7c27928cb399e022d   # nginx 1.30.8
+    restart: always
+    mem_limit: 64m
+    read_only: true
+    network_mode: service:node          # the node's network namespace: listens on its private-network address
+    depends_on: [node]
+    tmpfs:
+      - /var/cache/nginx
+      - /var/run
+      - /tmp
+    volumes:
+      - ${GATE_NGINX:-./signin-gate-nginx.conf}:/etc/nginx/nginx.conf:ro
+networks:
+  coolify:
+    external: true

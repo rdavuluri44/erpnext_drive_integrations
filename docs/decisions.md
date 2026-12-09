@@ -7541,3 +7541,32 @@ check themselves in keep their existing workflows.
   `deployment/config/proxy/cloud-headscale.yaml`, `tests/test_headscale_module.py`; SOP
   `docs/sop/thin-client-image.md` section 3; guide `docs/guides/thin-clients.md` section 4. AI-assisted by Claude
   Code.
+
+### The "thin client only" group signs in only through our thin clients (P193, 9 December 2026)
+
+- **Why (owner, 6 December 2026):** staff whose work does not need a full OS are put in a "thin client" group, so
+  their data and the app are used only on machines we built. On 9 December 2026: "can we enforce that now and place
+  few people in that group?", then "go".
+- **Decision:**
+  - a thin client, once joined to the private network, sends the sign-in host to the **sign-in gate**, a private-
+    network node (`tag:signin-gate`) that only thin clients may reach; the gate passes the connection unchanged to
+    the proxy from one fixed internal address;
+  - the sign-in service refuses a member of the group, just before the sign-in would complete, unless the request
+    came from that address; nobody else is affected;
+  - thin clients are not tied to people (owner: "thinclient images are user agnostic");
+  - nobody is locked out by surprise (owner, 9 December 2026, "when they have a thin client"): the first member, who has a thin client, joins now,
+    two more on the day a thin client is on their desk; administrators are never in the group;
+  - the group is managed in the sign-in service's own screen and the tool for now; a Desk page for it comes later
+    (owner: "lock first, page later").
+- **Alternatives considered:** company certificates (P82) are not set up yet and can be added on top; a header from
+  the kiosk would be in a public image and could be copied; the office's public address would admit every PC in
+  the office; authentik's paid device features are not free.
+- **Tested (test site, 9 December 2026):** a thin-client node reaches the sign-in host through the gate with its own
+  certificate, a server-tagged node does not; authentik records the gate's address for a request through the gate
+  and the real address for an outside request carrying a forged `X-Forwarded-For`; `test_native.py`: 22 checks on
+  authentik 2026.8.7, rolled back; applied to the test sign-in service (7 flows).
+- **Where:** `integrations/thinclient/rootfs/usr/local/sbin/thinclient-tailnet`, `tcsettings.py`, `thinclient.py`,
+  the module README; `integrations/headscale/policy.hujson`, `signin-gate.compose.yml`, `signin-gate-nginx.conf`,
+  README; `integrations/authentik/thinclient-only/`, README; `tests/test_thinclient_tailnet.py`,
+  `tests/test_headscale_module.py`; register AUTHENTIK-18. Guide `docs/guides/thin-client-only.md`; SOP
+  `docs/sop/thin-client-only-group.md`. AI-assisted by Claude Code.
