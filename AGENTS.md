@@ -148,7 +148,7 @@ private companion) with why, the P item, the register entry and a log of every c
 3. A post stops being watched only when we no longer use that project: status `stopped` with the reason.
 
 <!-- owner-working-agreements:start -->
-<!-- Generated from the owner's working agreements (76597df 2026-12-07); do not edit. -->
+<!-- Generated from the owner's working agreements (d28153b 2026-12-10); do not edit. -->
 
 ## The owner's working agreements (public copy)
 
@@ -285,6 +285,16 @@ the owner's private operations. A project's own rules above add what is specific
   incoming PR, the owner's agent reviews the full diff, checks overlap, consequences and
   test evidence, and gives the owner a short recommendation before acceptance. If the
   exception is granted, record the decision and reason in the private project records.
+- **One item per piece of work, not per change** (owner, 10 December 2026, after five work items were opened for
+  one thin-client batch and a sixth was proposed for a small fix that finished an open item):
+  - A small addition goes into the open P or PP item whose why and acceptance cover it.
+  - A new item only when the work is new, needs its own owner decision, or is released on its own (such as a
+    security fix ahead of its batch).
+  - An item stays open until its acceptance is met on the real system; merged or deployed is not finished.
+  - A pull request names exactly one item; one item may carry several pull requests.
+  - Widening an item's scope needs the owner's "go", like a new item.
+  - Work found after an item is closed gets a new item that names the closed one; a closed item is not reopened.
+  - A known exception always has its own PP item (see "Known exceptions are recorded with their correction").
 - **Another author's work reaches main only with its own acceptance** (owner, 29 November 2026, after a colleague's
   pull request reached main inside one of ours without its own review):
   - **I never build a branch on another author's pull request** (a colleague's, a contributor's or an upstream
