@@ -1,0 +1,14 @@
+# The stick (P218): bring the TC_INSTALL drive up to the good slot's version, after "good" marked this start. Slowly,
+# so the browser does not wait; a failure leaves the drive as it was (or incomplete) and never touches the slots.
+[Unit]
+Description=Refresh the stick's install drive
+After=thinclient-stick-good.service
+ConditionKernelCommandLine=tc_slot
+ConditionKernelCommandLine=!tc_route=desktop
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/thinclient-stick install
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=1h

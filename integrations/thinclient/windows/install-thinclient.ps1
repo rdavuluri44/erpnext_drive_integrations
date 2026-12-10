@@ -4,7 +4,8 @@
   Set up the thin client on a Windows office desktop, without a stick (P195, owner 7 December 2026).
 
 .DESCRIPTION
-  Run from the bundle folder, in PowerShell as administrator:  .\install-thinclient.ps1
+  Run from the bundle folder (the thin-client stick's TC_INSTALL drive since P218), in PowerShell as administrator:
+  .\install-thinclient.ps1
   1. Checks: UEFI, the bundle's checksums, room to shrink C:, no other Linux boot files on the EFI partition.
   2. Suspends BitLocker for the next restart only (a changed boot order may otherwise ask for the recovery key), and
      turns off Windows' Fast startup, which leaves the Wi-Fi card half asleep for the thin client (owner, 8 December
@@ -16,7 +17,8 @@
   4. Copies Debian's Microsoft-signed shim and signed grub to the EFI partition (\EFI\thinclient, the menu in
      \EFI\debian\grub.cfg), so Secure Boot stays on.
   5. Adds a firmware boot entry and puts it first, named by the bundle's boot-name (the profile's brand_name, P206). The
-     menu shows that name and "Windows"; the thin client starts after a few seconds. A scheduled task puts the entry first again if a Windows update moves it.
+     menu shows that name, "Windows" and any other system it finds at each start (P218); the thin client starts after
+     a few seconds. A scheduled task puts the entry first again if a Windows update moves it.
   The first start shows "This stick needs an administrator's approval" and a code: the administrator approves it on the
   private network's server (approve-thinclient.sh CODE). Undo everything with .\uninstall-thinclient.ps1.
 

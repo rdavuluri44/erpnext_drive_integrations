@@ -12,6 +12,9 @@ After=local-fs.target systemd-udev-settle.service systemd-udev-trigger.service t
 Wants=systemd-udev-trigger.service
 Before=thinclient-wifi-restore.service thinclient-wifi.service thinclient-tailscaled.service
 ConditionPathExists=/etc/thinclient/tailnet.json
+# Never in the stick's install mode (P218): it must not open the stick's vault or use its identity.
+ConditionKernelCommandLine=!tc_mode=install
+ConditionKernelCommandLine=!tc_mode=remove
 
 [Service]
 Type=oneshot

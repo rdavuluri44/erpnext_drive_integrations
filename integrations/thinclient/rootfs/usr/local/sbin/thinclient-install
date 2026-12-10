@@ -1,0 +1,339 @@
+#!/usr/bin/python3
+"""The stick's install mode (P218, owner 10 December 2026: "take out any working usb.key and use it to install efi image
+on any new pc ... even when a pc has an installed windows or a Linux os").
+
+Started on the text screen by thinclient-install.service when the stick's boot menu line "Install on this PC"
+(tc_mode=install) or "Remove from this PC" (tc_mode=remove) was chosen. Nothing else of the thin client runs then: no
+kiosk, no network, no vault, no private network.
+
+Install: lists the PC's disks and what it would do on each, asks for the disk and an on-screen confirmation, and then
+  - on a blank disk (no partition table, no partitions, no file system): makes a GPT, an EFI partition (512 MB, FAT32)
+    and then runs the bundle's linux/install-thinclient.sh --from-stick on it (TC_DATA, the boot files, the firmware's
+    boot entry first);
+  - on a GPT disk with an EFI partition and enough unallocated space: runs the same script, which adds TC_DATA in the
+    free space and reuses the EFI partition.
+  It never shrinks, resizes or moves a partition. A PC with no free space, or with BitLocker on any disk, is told to
+  run the installer from the stick's TC_INSTALL drive inside its own system instead (Windows: install.cmd).
+Remove: lists the disks whose EFI partition carries the record of a setup made from a stick
+  (/EFI/thinclient-record/install.json) and, after the confirmation, runs the bundle's linux/uninstall-thinclient.sh
+  with that record. A setup made from inside Windows or Linux is removed there, with its own uninstaller.
+
+The bundle comes from this stick's TC_INSTALL partition, mounted read-only, checked by the script against its
+SHA256SUMS. The stick's vault, TC_DATA, node state and Wi-Fi name are never opened or copied: an installed PC is
+approved by an administrator like any new PC. Written with AI assistance (Claude Code).
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+CMDLINE = os.environ.get('THINCLIENT_CMDLINE', '/proc/cmdline')
+RUN = '/run/thinclient-install'
+ESP_TYPE = 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b'
+ESP_MB = 512                 # the EFI partition made on a blank disk
+PARTITION_MB = 2048          # TC_DATA (install-thinclient.sh's default; it checks 1024 to 8192)
+NEED_MB = PARTITION_MB + 8   # unallocated space needed next to an existing EFI partition (alignment included)
+RECORD = 'EFI/thinclient-record/install.json'
+STICK_LABELS = {'TC_EFI', 'TC_A', 'TC_B', 'TC_VAULT', 'TC_INSTALL'}   # a thin-client stick: never a target
+GO = {'install': 'INSTALL', 'remove': 'REMOVE'}
+
+
+def mode():
+    try:
+        with open(CMDLINE, encoding='utf-8') as handle:
+            match = re.search(r'(?:^| )tc_mode=(install|remove)(?: |$)', handle.read().strip())
+    except OSError:
+        return ''
+    return match.group(1) if match else ''
+
+
+def say(text=''):
+    print(text, flush=True)
+
+
+def run(command, check=True):
+    return subprocess.run(command, check=check, capture_output=True, text=True)
+
+
+def block_devices():
+    out = run(['lsblk', '-J', '-b', '-p', '-o',
+               'NAME,PATH,TYPE,SIZE,MODEL,TRAN,RO,PTTYPE,PARTTYPE,PARTLABEL,LABEL,FSTYPE'])
+    return json.loads(out.stdout)['blockdevices']
+
+
+def medium_disk():
+    """The stick this system runs from (live-boot mounts its slot at /run/live/medium)."""
+    source = run(['findmnt', '-nvo', 'SOURCE', '/run/live/medium'], check=False).stdout.strip()
+    if not source:
+        return ''
+    parent = run(['lsblk', '-ndo', 'PKNAME', source], check=False).stdout.strip()
+    return '/dev/' + parent if parent else ''
+
+
+def children(dev):
+    return dev.get('children') or []
+
+
+def is_stick(dev):
+    return any((c.get('label') or c.get('partlabel') or '') in STICK_LABELS for c in children(dev))
+
+
+def free_mb(path):
+    """The largest unallocated block of a GPT disk, in MB (sgdisk's own answer, as install-thinclient.sh reads it)."""
+    first = run(['sgdisk', '-F', path], check=False).stdout.strip().splitlines()
+    last = run(['sgdisk', '-E', path], check=False).stdout.strip().splitlines()
+    size = run(['blockdev', '--getss', path], check=False).stdout.strip()
+    try:
+        first, last, size = int(first[-1]), int(last[-1]), int(size)
+    except (IndexError, ValueError):
+        return 0
+    align = 1048576 // size
+    start = (first + align - 1) // align * align
+    return max(0, (last - start + 1) * size // 1048576)
+
+
+def classify(dev, free, bitlocker_anywhere):
+    """What can be done on one disk: (kind, words for the screen). kind 'blank' and 'free' can be installed on."""
+    if dev.get('type') != 'disk' or dev.get('ro') in (True, '1', 1):
+        return 'skip', 'not a writable disk'
+    size_mb = int(dev.get('size') or 0) // 1048576
+    parts = children(dev)
+    if bitlocker_anywhere:
+        return 'bitlocker', ('this PC uses BitLocker: run install.cmd from the stick\'s TC_INSTALL drive inside Windows '
+                             'instead (it suspends BitLocker for one restart)')
+    if not parts and not dev.get('pttype') and not dev.get('fstype'):
+        if size_mb < ESP_MB + PARTITION_MB + 16:
+            return 'small', f'blank, but too small ({size_mb} MB)'
+        return 'blank', (f'blank: a new GPT, an EFI partition ({ESP_MB} MB) and TC_DATA ({PARTITION_MB} MB); the rest of '
+                         'the disk stays unallocated')
+    if dev.get('pttype') != 'gpt':
+        return 'not-gpt', 'not GPT-partitioned (an old BIOS layout): not supported'
+    if any((c.get('label') or '') == 'TC_DATA' for c in parts):
+        return 'installed', 'the thin client is already on this disk'
+    esp = [c for c in parts if (c.get('parttype') or '').lower() == ESP_TYPE]
+    if not esp:
+        return 'no-esp', 'no EFI partition on this disk'
+    if free < NEED_MB:
+        return 'no-room', (f'only {free} MB unallocated ({NEED_MB} MB needed); nothing is shrunk here: run the installer '
+                           'from the stick\'s TC_INSTALL drive inside this PC\'s own system (Windows: install.cmd, '
+                           'which takes the room from C:; Linux: linux/install-thinclient.sh, after freeing space)')
+    return 'free', (f'adds TC_DATA ({PARTITION_MB} MB) in the unallocated space and uses the EFI partition '
+                    f"{esp[0]['path']}; nothing else on the disk changes")
+
+
+def describe(dev):
+    size = int(dev.get('size') or 0) / 1e9
+    model = (dev.get('model') or '').strip() or 'disk'
+    systems = sorted({c.get('fstype') for c in children(dev) if c.get('fstype')})
+    return f"{dev['path']}  {model}  {size:.0f} GB" + (f"  ({', '.join(systems)})" if systems else '')
+
+
+def candidates(devices, medium):
+    """The PC's disks: never the stick this runs from, never another thin-client stick."""
+    return [d for d in devices if d.get('type') == 'disk' and d.get('path') != medium and not is_stick(d)
+            and not (d.get('path') or '').startswith(('/dev/loop', '/dev/zram', '/dev/sr'))]
+
+
+def bitlocker(devices):
+    return any((c.get('fstype') or '') == 'BitLocker' for d in devices for c in children(d))
+
+
+def install_drive(devices, medium):
+    """This stick's TC_INSTALL partition."""
+    for d in devices:
+        if d.get('path') == medium:
+            for c in children(d):
+                if (c.get('partlabel') or c.get('label')) == 'TC_INSTALL':
+                    return c['path']
+    return ''
+
+
+def ask(prompt):
+    try:
+        return input(prompt).strip()
+    except EOFError:
+        return ''
+
+
+def confirm(word):
+    return ask(f'Type {word} (capital letters) to go ahead, or press Enter to stop: ') == word
+
+
+def pick(options):
+    """options: [(number, dev)] -> the chosen dev or None."""
+    answer = ask('Type the number of the disk, or press Enter to stop: ')
+    for number, dev in options:
+        if answer == str(number):
+            return dev
+    return None
+
+
+def make_blank_disk_ready(path):
+    """A blank disk: a GPT with one EFI partition. Checked blank again first (no table, no partitions, no signature)."""
+    dev = next((d for d in block_devices() if d.get('path') == path), None)
+    if dev is None or children(dev) or dev.get('pttype') or dev.get('fstype'):
+        raise RuntimeError(f'{path} is no longer blank: not touched')
+    if run(['wipefs', '--no-act', '--noheadings', path], check=False).stdout.strip():
+        raise RuntimeError(f'{path} carries a signature (wipefs): not touched')
+    run(['sgdisk', '-o', '-n', f'1:1M:+{ESP_MB}M', '-t', '1:ef00', '-c', '1:EFI system partition', path])
+    run(['blockdev', '--rereadpt', path], check=False)
+    run(['udevadm', 'settle'], check=False)
+    dev = next((d for d in block_devices() if d.get('path') == path), None)
+    parts = children(dev or {})
+    if len(parts) != 1:
+        raise RuntimeError('the new EFI partition did not appear')
+    run(['mkfs.vfat', '-F', '32', '-n', 'EFI', parts[0]['path']])
+    run(['udevadm', 'settle'], check=False)
+
+
+def install_command(bundle, disk):
+    return ['bash', os.path.join(bundle, 'linux', 'install-thinclient.sh'), '--from-stick', '--disk', disk,
+            '--partition-mb', str(PARTITION_MB)]
+
+
+def uninstall_command(bundle, record):
+    return ['bash', os.path.join(bundle, 'linux', 'uninstall-thinclient.sh'), '--record', record]
+
+
+def records(devices, medium):
+    """[(disk, esp, record text)] for setups made from a stick; [(disk, esp)] with our boot files but no such record."""
+    found, other = [], []
+    for d in candidates(devices, medium):
+        for c in children(d):
+            if (c.get('parttype') or '').lower() != ESP_TYPE:
+                continue
+            with tempfile.TemporaryDirectory() as mnt:
+                if run(['mount', '-o', 'ro', c['path'], mnt], check=False).returncode:
+                    continue
+                try:
+                    path = os.path.join(mnt, RECORD)
+                    if os.path.isfile(path):
+                        with open(path, encoding='utf-8') as handle:
+                            found.append((d, c['path'], handle.read()))
+                    elif os.path.isdir(os.path.join(mnt, 'EFI', 'thinclient')):
+                        other.append((d, c['path']))
+                finally:
+                    run(['umount', mnt], check=False)
+    return found, other
+
+
+def do_install(devices, medium, bundle):
+    disks = candidates(devices, medium)
+    any_bitlocker = bitlocker(disks)
+    options, number = [], 0
+    say('The disks of this PC:')
+    for d in disks:
+        kind, words = classify(d, free_mb(d['path']) if d.get('pttype') == 'gpt' else 0, any_bitlocker)
+        if kind == 'skip':
+            continue
+        if kind in ('blank', 'free'):
+            number += 1
+            options.append((number, d, kind))
+            say(f'  {number}. {describe(d)}')
+        else:
+            say(f'  -  {describe(d)}')
+        say(f'       {words}')
+    say()
+    if not options:
+        say('No disk here can take the thin client from the stick. Nothing was changed.')
+        return 1
+    dev = pick([(n, d) for n, d, _k in options])
+    if dev is None:
+        say('Stopped. Nothing was changed.')
+        return 1
+    kind = next(k for _n, d, k in options if d is dev)
+    say()
+    say(f'On {describe(dev)}:')
+    if kind == 'blank':
+        say(f'  - a new GPT partition table, an EFI partition ({ESP_MB} MB) and TC_DATA ({PARTITION_MB} MB)')
+    else:
+        say(f'  - TC_DATA ({PARTITION_MB} MB) in the unallocated space; the EFI partition is used as it is')
+    say('  - the signed boot files in \\EFI\\thinclient, the menu in \\EFI\\debian\\grub.cfg')
+    say('  - a boot entry, first in the boot order; the menu lists the PC\'s other systems')
+    say('  Nothing of this stick is copied but the system itself: the PC is approved by an administrator at its first start.')
+    say()
+    if not confirm(GO['install']):
+        say('Stopped. Nothing was changed.')
+        return 1
+    if kind == 'blank':
+        say('Making the partition table and the EFI partition...')
+        make_blank_disk_ready(dev['path'])
+    say('Setting up (the script checks the files against SHA256SUMS first)...')
+    done = subprocess.run(install_command(bundle, dev['path']))
+    return done.returncode
+
+
+def do_remove(devices, medium, bundle):
+    found, other = records(devices, medium)
+    for d, esp in other:
+        say(f'  -  {describe(d)}: the thin client was set up from inside its own system (no record of a stick setup on '
+            f'{esp}); remove it there with the uninstaller on the stick\'s TC_INSTALL drive.')
+    if not found:
+        say('No setup made from a stick was found on this PC. Nothing was changed.')
+        return 1
+    options = []
+    for number, (d, esp, _text) in enumerate(found, 1):
+        options.append((number, d))
+        say(f'  {number}. {describe(d)}  (record on {esp})')
+    say()
+    dev = pick(options)
+    if dev is None:
+        say('Stopped. Nothing was changed.')
+        return 1
+    text = next(t for d, _e, t in found if d is dev)
+    say('This removes the thin client\'s boot entry (the old boot order comes back), its boot files and TC_DATA; the '
+        'space of TC_DATA stays unallocated. Nothing else changes.')
+    if not confirm(GO['remove']):
+        say('Stopped. Nothing was changed.')
+        return 1
+    os.makedirs(RUN, mode=0o700, exist_ok=True)
+    record = os.path.join(RUN, 'install.json')
+    with open(record, 'w', encoding='utf-8') as handle:
+        handle.write(text)
+    return subprocess.run(uninstall_command(bundle, record)).returncode
+
+
+def main():
+    which = mode()
+    if not which:
+        say('thinclient-install runs only in the stick\'s install mode (tc_mode=install or remove).')
+        return 2
+    say('\033[2J\033[H' + ('Install the thin client on this PC' if which == 'install' else 'Remove the thin client from '
+                           'this PC'))
+    say('=' * 60)
+    code = 1
+    bundle = ''
+    try:
+        devices = block_devices()
+        medium = medium_disk()
+        drive = install_drive(devices, medium)
+        if not medium or not drive:
+            say('This stick has no TC_INSTALL partition (a stick written before 10 December 2026, without room to add '
+                'one). Write the stick again from a new image, then try again.')
+        else:
+            bundle = tempfile.mkdtemp(prefix='thinclient-bundle.')
+            run(['mount', '-o', 'ro,nosuid,nodev', drive, bundle])
+            if not os.path.isfile(os.path.join(bundle, 'SHA256SUMS')):
+                say('The stick\'s TC_INSTALL drive is incomplete (being refreshed after an update?). Start the stick '
+                    'normally once, wait ten minutes, then try again.')
+            else:
+                code = (do_install if which == 'install' else do_remove)(devices, medium, bundle)
+    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as exc:
+        say(f'Stopped: {exc}')
+        code = 1
+    finally:
+        if bundle:
+            run(['umount', bundle], check=False)
+            shutil.rmtree(bundle, ignore_errors=True)
+    say()
+    say('Done.' if code == 0 else 'Not done (see above).')
+    ask('Take the stick out, then press Enter to restart the PC. ')
+    subprocess.run(['systemctl', 'reboot'])
+    return code
+
+
+if __name__ == '__main__':
+    sys.exit(main())

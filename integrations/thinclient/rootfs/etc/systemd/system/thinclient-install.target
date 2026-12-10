@@ -1,0 +1,9 @@
+# The stick's install mode (P218): started by the boot menu's "Install on this PC" and "Remove from this PC" lines
+# (systemd.unit=thinclient-install.target). Only the basic system and the install program run: no kiosk, no network,
+# no vault, no private network, no settings (those are wanted by multi-user.target and graphical.target only).
+[Unit]
+Description=Thin client: install on this PC, or remove from it
+Requires=basic.target
+After=basic.target
+Wants=thinclient-install.service
+AllowIsolate=yes

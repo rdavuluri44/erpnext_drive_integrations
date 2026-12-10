@@ -3,6 +3,9 @@
 Description=Thin client joins the private network
 After=thinclient-tailscaled.service network-online.target
 Requires=thinclient-tailscaled.service
+# Never in the stick's install mode (P218): it must not open the stick's vault or use its identity.
+ConditionKernelCommandLine=!tc_mode=install
+ConditionKernelCommandLine=!tc_mode=remove
 
 [Service]
 Type=oneshot

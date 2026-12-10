@@ -70,14 +70,22 @@ DEFAULTS = {
         # stays until the next page, and the lines go over the logo again, left to right, then right to left, ...
         'repeat': 'alternate',       # 'alternate' or 'once' (the logo comes together once and stays)
     },
+    # P218 (owner, 10 December 2026): the office desktop's boot menu, which lists every system the PC has. How long it
+    # waits, and which line starts when nobody chooses: 'thinclient', or 'other' (the first other system found, Windows
+    # when there is one). Written into the desktop's TC_DATA/grubenv, where the menu reads it at the next start.
+    'boot_menu': {
+        'seconds': 5,                # 1 to 30
+        'default': 'thinclient',     # 'thinclient' or 'other'
+    },
 }
 LIMITS = {
     'allowed_hosts': (0, 40), 'printers': (0, 10), 'display_scale': (0.5, 3.0), 'printer_retry_seconds': (15, 3600),
     'update_max_kbps': (0, 1000000), 'vnc_port': (1024, 65535), 'consent_timeout_seconds': (10, 120),
     'max_session_minutes': (5, 480), 'report_minutes': (0, 1440), 'settings_interval_minutes': (1, 60), 'serial': (0, 2 ** 53),
-    'grid': (4, 120), 'seconds': (1, 10), 'signin_hosts': (0, 10),
+    'grid': (4, 120), 'seconds': (1, 10), 'signin_hosts': (0, 10), 'menu_seconds': (1, 30),
 }
-GROUPS = ('tailnet', 'support', 'start_screen')
+GROUPS = ('tailnet', 'support', 'start_screen', 'boot_menu')
+MENU_DEFAULTS = ('thinclient', 'other')
 LOGO_NAMES = ('logo.svg', 'logo.png')
 LOGO_MAX_BYTES = 2 * 1024 * 1024
 SHA256 = re.compile(r'^[0-9a-f]{64}$')
@@ -275,6 +283,9 @@ def check(raw):
     _int(errors, 'start_screen.seconds', ss['seconds'], 'seconds')
     if ss['repeat'] not in ('alternate', 'once'):
         errors.append('start_screen.repeat: "alternate" or "once"')
+    _int(errors, 'boot_menu.seconds', s['boot_menu']['seconds'], 'menu_seconds')
+    if s['boot_menu']['default'] not in MENU_DEFAULTS:
+        errors.append('boot_menu.default: "thinclient" or "other"')
     if errors:
         raise SettingsError('the thin-client settings have problems:\n  ' + '\n  '.join(errors))
     if s['desk_url'] and not s['allowed_hosts']:
@@ -395,6 +406,8 @@ def files(s, build=None):
         # The kiosk extension sends a page the thin client may not open (the website a sign-out ends on, an outside
         # link) back to the Desk, which shows the sign-in page when nobody is signed in (owner, 7 December 2026).
         CONSENT_EXTENSION_DIR.lstrip('/') + '/desk.json': (json.dumps({'desk': s['desk_url']}) + '\n', 'kiosk'),
+        # P218: the desktop's boot menu (thinclient-stick menu writes it into TC_DATA/grubenv; nothing on a stick).
+        'etc/thinclient/boot-menu.json': (json.dumps(s['boot_menu'], indent=2) + '\n', 'bootmenu'),
     }
     if s['update_url']:
         out['etc/thinclient/update.json'] = (json.dumps(

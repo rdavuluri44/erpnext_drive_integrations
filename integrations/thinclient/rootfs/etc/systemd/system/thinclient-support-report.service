@@ -4,6 +4,9 @@
 Description=Send the thin client's support report
 After=network-online.target thinclient-tailnet.service
 Wants=network-online.target
+# Never in the stick's install mode (P218): it must not open the stick's vault or use its identity.
+ConditionKernelCommandLine=!tc_mode=install
+ConditionKernelCommandLine=!tc_mode=remove
 
 [Service]
 Type=oneshot

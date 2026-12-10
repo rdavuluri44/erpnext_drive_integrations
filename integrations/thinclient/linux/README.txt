@@ -1,4 +1,4 @@
-THIN CLIENT ON A LINUX OFFICE PC, WITHOUT A STICK (P195)
+THIN CLIENT ON A LINUX OFFICE PC, WITHOUT A STICK (P195, P218)
 
 Written with AI assistance (Claude). Full steps: docs/sop/thin-client-image.md, "Office desktop without a stick",
 part "A Linux PC". For a Windows PC use the README.txt one folder up.
@@ -7,7 +7,8 @@ What it does
 - Makes one 2 GB partition (TC_DATA) in UNALLOCATED space on the PC's disk. It never shrinks, moves or changes an
   existing partition, so you must leave free space first (below).
 - Puts the signed boot files on the EFI partition and a boot entry first, named in the bundle's boot-name file
-  (the deployment's own name). A menu offers that name (starts after a few seconds) and "This PC's system" (the Linux the PC had before).
+  (the deployment's own name). A menu offers that name (starts after a few seconds) and every other system the PC
+  has (found at each start: this Linux, Windows, others).
 - At the first start the screen shows a code: the administrator approves the PC on the private network's server.
 
 What it needs
@@ -27,8 +28,10 @@ Before you start: free some space
    Or give a second disk that has free space with --disk /dev/sdb (or /dev/nvme1n1).
 
 Set up
-1. Copy this whole bundle folder to the PC (or open it from the USB stick). Open a terminal in the bundle folder
-   (the folder that holds SHA256SUMS, efi/, live/ and linux/).
+1. Plug in a thin-client stick: its TC_INSTALL drive is this bundle (P218). Open a terminal in that drive's folder
+   (the folder that holds SHA256SUMS, efi/, live/ and linux/); a copy of the whole folder works too.
+   Or, without starting Linux at all: hold Shift while the stick starts and choose "Install on this PC" (it uses
+   only unallocated space, as this script does).
 2. Try it first; this changes nothing and shows every step:
      sudo bash linux/install-thinclient.sh --dry-run --sums-sha256 <the value from the release record>
 3. Then run it for real:
@@ -38,11 +41,11 @@ Set up
    Options: --disk /dev/DISK (where TC_DATA goes; default the disk Linux runs from), --partition-mb N (1024 to 8192,
    default 2048).
    If a step fails, the script undoes what it made and stops: the PC is as before.
-4. Restart. The menu shows; the thin client starts after a few seconds. Give the code on the screen to the
-   administrator. To start Linux, choose "This PC's system" in the menu (or the PC's boot menu: F12, F11 or Esc).
+4. Take the stick out and restart. The menu shows; the thin client starts after a few seconds. Give the code on the
+   screen to the administrator. To start Linux, choose it in the menu (or the PC's boot menu: F12, F11 or Esc).
 
 Undo
-- Start Linux (choose "This PC's system" in the menu), then:
+- Start Linux (choose it in the menu), then:
      sudo bash /var/lib/thinclient/uninstall-thinclient.sh
   (the setup keeps a copy there; linux/uninstall-thinclient.sh in the bundle does the same). Add --dry-run to see
   what it would do. It removes the boot entry (the old boot order comes back), the boot files and TC_DATA. The

@@ -1,0 +1,17 @@
+# The stick's install mode (P218): the text screen that installs the thin client on this PC or removes it.
+[Unit]
+Description=Thin client: install on this PC, or remove from it (text screen)
+After=basic.target systemd-udev-settle.service systemd-udev-trigger.service
+ConditionKernelCommandLine=|tc_mode=install
+ConditionKernelCommandLine=|tc_mode=remove
+
+[Service]
+Type=idle
+ExecStart=/usr/local/sbin/thinclient-install
+StandardInput=tty
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+Restart=no

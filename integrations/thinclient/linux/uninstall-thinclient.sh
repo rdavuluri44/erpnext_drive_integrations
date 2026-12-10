@@ -1,8 +1,12 @@
 #!/bin/bash
 # Remove the thin client from a Linux office PC (P195): the boot entry (and the old boot order back), the boot-time
 # service, the boot files on the EFI partition and the TC_DATA partition. The Linux counterpart of
-# windows/uninstall-thinclient.ps1. Run as root:   sudo bash uninstall-thinclient.sh [--dry-run]
+# windows/uninstall-thinclient.ps1. Run as root:   sudo bash uninstall-thinclient.sh [--dry-run] [--record FILE]
 # (from the bundle's linux/ folder, or the copy the installer keeps in /var/lib/thinclient/).
+# --record FILE (P218): the record to undo, when it is not /var/lib/thinclient/install.json: the stick's install mode
+# passes a copy of the record it found on the PC's EFI partition (/EFI/thinclient-record), and a setup from the stick
+# that fails passes its record in memory. When the record says "record_on_esp", that copy on the EFI partition is
+# removed last, once everything else is undone.
 # It reads the record /var/lib/thinclient/install.json and undoes only what the setup reached (its stage):
 # started (nothing on the disk) -> partition -> efi -> entry -> done. The space of TC_DATA is left unallocated; no
 # other partition is grown, moved or touched. Afterwards delete the PC's node on the private network's server.
@@ -18,12 +22,16 @@ marker='# thinclient-desktop'
 helper=/usr/local/sbin/thinclient-bootorder
 unit=/etc/systemd/system/thinclient-bootorder.service
 
+esp_record_dir=EFI/thinclient-record
 dry=0
-case "${1:-}" in
-  --dry-run) dry=1 ;;
-  '') ;;
-  *) die "unknown argument: $1 (usage: sudo bash uninstall-thinclient.sh [--dry-run])" ;;
-esac
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run) dry=1; shift ;;
+    --record) [ -n "${2:-}" ] || die 'usage: sudo bash uninstall-thinclient.sh [--dry-run] [--record FILE]'
+              state=$2; state_dir=$(dirname "$2"); shift 2 ;;
+    *) die "unknown argument: $1 (usage: sudo bash uninstall-thinclient.sh [--dry-run] [--record FILE])" ;;
+  esac
+done
 run() {
   if [ "$dry" = 1 ]; then printf '[dry-run] would run:'; printf ' %q' "$@"; printf '\n'; return 0; fi
   "$@"
@@ -84,9 +92,11 @@ if [ -f "$unit" ] || [ -f "$helper" ]; then
   if command -v systemctl >/dev/null 2>&1; then run systemctl daemon-reload || true; fi
 fi
 
-# ---- the boot files on the EFI partition, from stage efi on ----
-if reached efi; then
-  esp_dev=$(get esp) esp_mnt=''
+# The EFI partition: where this system mounts it, else the recorded one, mounted here.
+esp_mnt=''
+esp_mount() {
+  [ -z "$esp_mnt" ] || return 0
+  esp_dev=$(get esp)
   for m in /boot/efi /efi /boot; do
     src=$(findmnt -nvo SOURCE --mountpoint "$m" 2>/dev/null || true)
     if [ -n "$src" ] && [ "$(lsblk -ndo PARTTYPE "$src" 2>/dev/null | tr 'A-F' 'a-f')" = "$esp_type" ]; then
@@ -99,6 +109,11 @@ if reached efi; then
     esp_tmp=$(mktemp -d /run/thinclient-esp.XXXXXX)
     mount "$esp_dev" "$esp_tmp"; esp_mnt=$esp_tmp
   fi
+}
+
+# ---- the boot files on the EFI partition, from stage efi on ----
+if reached efi; then
+  esp_mount
   say "Removing the boot files from the EFI partition ($esp_mnt)"
   if [ -d "$esp_mnt/EFI/thinclient" ]; then run rm -rf "$esp_mnt/EFI/thinclient"; fi
   if [ -f "$esp_mnt/EFI/debian/grub.cfg" ] && head -n1 "$esp_mnt/EFI/debian/grub.cfg" | grep -q "^$marker"; then
@@ -133,6 +148,16 @@ if reached partition && [ -n "$disk" ] && [ -n "$partnum" ] && [ -n "$start" ]; 
     say "Removing the TC_DATA partition (partition $partnum on $disk); its space stays unallocated"
     run sgdisk -d "$partnum" "$disk"
     run partx -d --nr "$partnum" "$disk" 2>/dev/null || true
+  fi
+fi
+
+# ---- the copy of the record on the EFI partition (a setup made from the stick, P218), last ----
+if [ "$(get record_on_esp)" = yes ]; then
+  esp_mount
+  if [ -d "$esp_mnt/$esp_record_dir" ]; then
+    say "Removing the setup's record from the EFI partition ($esp_record_dir)"
+    run rm -rf "${esp_mnt:?}/$esp_record_dir"
+    run sync
   fi
 fi
 

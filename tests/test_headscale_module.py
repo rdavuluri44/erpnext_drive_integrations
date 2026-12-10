@@ -197,7 +197,8 @@ class RenderTest(unittest.TestCase):
         conf = (MODULE / "settings-nginx.conf").read_text(encoding="utf-8")
         self.assertIn(r"^/thinclient/updates/(latest\.json|latest\.json\.sig)$", conf)
         # quoted, or nginx reads the {0,63} as the start of the block and refuses to start
-        self.assertIn(r'location ~ "^/thinclient/updates/([A-Za-z0-9][A-Za-z0-9._-]{0,63})/(vmlinuz|initrd\.img|filesystem\.squashfs)$" {',
+        # P218: and the version's install bundle, with which a stick refreshes its TC_INSTALL drive
+        self.assertIn(r'location ~ "^/thinclient/updates/([A-Za-z0-9][A-Za-z0-9._-]{0,63})/(vmlinuz|initrd\.img|filesystem\.squashfs|install\.tar)$" {',
                       conf)
         self.assertEqual(conf.count("root /srv/thinclient-updates;"), 2)
         self.assertEqual(conf.count("limit_except GET HEAD { deny all; }"), 3)

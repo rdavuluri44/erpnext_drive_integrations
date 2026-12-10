@@ -1339,6 +1339,39 @@
       "note": "thin clients (P166): builds the Debian system for the image from the pinned snapshot (build tool, not shipped)"
     },
     {
+      "name": "GPT fdisk (gdisk, sgdisk)",
+      "repo": "https://sourceforge.net/projects/gptfdisk/",
+      "licence": "GPL-2.0 (to verify from the Debian copyright file in the built image)",
+      "used_in": [
+        "thinclient",
+        "P218"
+      ],
+      "status": "evaluating",
+      "note": "thin clients (P218): in the image for the stick's install mode (a GPT and an EFI partition on a blank disk) and for adding the TC_INSTALL partition to a stick in use; the Debian 13 package from the image's snapshot (the build already used it outside the image)"
+    },
+    {
+      "name": "efibootmgr",
+      "repo": "https://github.com/rhboot/efibootmgr",
+      "licence": "GPL-2.0-or-later (to verify from the Debian copyright file in the built image)",
+      "used_in": [
+        "thinclient",
+        "P218"
+      ],
+      "status": "evaluating",
+      "note": "thin clients (P218): in the image for the stick's install mode, which adds the PC's firmware boot entry (the Linux installer used it on the PC before); the Debian 13 package from the image's snapshot"
+    },
+    {
+      "name": "dosfstools",
+      "repo": "https://github.com/dosfstools/dosfstools",
+      "licence": "GPL-3.0-or-later (to verify from the Debian copyright file in the built image)",
+      "used_in": [
+        "thinclient",
+        "P218"
+      ],
+      "status": "evaluating",
+      "note": "thin clients (P218): in the image to format a blank disk's EFI partition and a stick's new TC_INSTALL partition (FAT32); the Debian 13 package from the image's snapshot (the stick build already used it)"
+    },
+    {
       "name": "squashfs-tools",
       "repo": "https://github.com/plougher/squashfs-tools",
       "licence": "GPL-2.0-or-later (to verify)",

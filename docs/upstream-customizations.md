@@ -3030,6 +3030,41 @@ Chromium, cage, CUPS and BlueZ as packaged there, and the dnsmasq in the same De
   PC starts slot B after an update and falls back to slot A when slot B is damaged. **Loud** if `save_env` stops
   working (the trial never counts down and the PC keeps starting a broken slot): the virtual test shows it.
 
+### THINCLIENT-7 Debian's signed grub finds every system for the desktop menu, and starts other systems' loaders
+
+- **What and why (P218, owner, 10 December 2026):** the installed PC's menu searches, at each start, every partition
+  with an `\EFI` folder for Windows Boot Manager and other systems' loaders, instead of one fixed Windows line. It
+  relies on Debian's signed grub (`grubx64.efi.signed`) having built in: the device wildcard `(*)` and the file
+  wildcard `$dev/EFI/*` in `for` loops, `probe --label`, `regexp --set`, `menuentry --id` with extra arguments reaching
+  the entry as `$2` and `$3`, `chainloader` of another vendor's shim or grub with Secure Boot on (the shim's protocol
+  checks it), and `load_env` reading our `menu_seconds` and `menu_default` from `TC_DATA/grubenv` (written by
+  `thinclient-stick menu`).
+- **How:** `integrations/thinclient/templates/desktop-grub.cfg`; `rootfs/usr/local/sbin/thinclient-stick` (`menu`).
+- **Upgrade:** **re-check** at every move of `debian.snapshot`, on the desktop's virtual PC with Secure Boot on and a
+  second system on the disk: the menu lists it and starts it. **Silent** if a wildcard or `regexp` stops working (the
+  menu shows only the thin client, which still starts): the virtual test shows it. Not yet tried (P218 is unit-tested
+  only).
+- **Tests:** `tests/test_thinclient_desktop.py`, `tests/test_thinclient_install.py` (the script's shape and settings).
+
+### THINCLIENT-8 The stick's TC_INSTALL partition relies on GPT attribute 60 and on live-boot's medium mount
+
+- **What and why (P218, owner, 10 December 2026):** every stick carries the install bundle on partition 6, TC_INSTALL
+  (FAT32, GPT type basic data). It relies on Windows honouring GPT attribute 60 (read-only) on a removable disk so the
+  drive is shown read-only, and on Linux ignoring it (our own refresh writes it; the attribute is lifted and set again
+  around the write, with `sgdisk -A`). It relies on `sgdisk -e` moving the backup GPT header to the disk's end and on
+  `sgdisk -n` with explicit sectors to add partition 6 to a stick in use without touching the others, and on
+  `partx -a` making the new partition known while the stick is in use. The install mode relies on live-boot mounting
+  the started system's partition at `/run/live/medium` (to tell the stick from the PC's disks) and on systemd's
+  `systemd.unit=` and `ConditionKernelCommandLine=` (to start only the install program).
+- **How:** `integrations/thinclient/build_stick.sh`, `rootfs/usr/local/sbin/thinclient-stick` (`install`),
+  `rootfs/usr/local/sbin/thinclient-install`, the `thinclient-install` and `thinclient-stick-install` units.
+- **Upgrade:** **re-check** at every move of `debian.snapshot` (gdisk, util-linux, live-boot, systemd come from it) on
+  the stick's virtual PC: a stick built without partition 6 gets it after an update; the install mode lists a blank
+  virtual disk and installs on it. **Re-check** after a Windows feature update: the TC_INSTALL drive opens read-only.
+  **Loud** if `partx -a` or `sgdisk` fail (the journal says so and the stick works on); **silent** if Windows stops
+  honouring attribute 60 (the drive becomes writable; the checksums still protect the installers).
+- **Tests:** `tests/test_thinclient_install.py`.
+
 ## Headscale (private network control server)
 
 Added 7 December 2026 with P196, against Headscale v0.29.8 (its REST API description, `/swagger/v1/openapiv2.json`,

@@ -1,0 +1,11 @@
+[Unit]
+Description=Bring the stick's install drive up to the good slot's version (P218)
+ConditionKernelCommandLine=tc_slot
+ConditionKernelCommandLine=!tc_route=desktop
+
+[Timer]
+OnBootSec=5min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

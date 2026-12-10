@@ -7,6 +7,12 @@ option since 10 December 2026, owner: "capability for admin to push live upgrade
   thinclient-stick update   fetch a newer system from the update address, check it, write it into the idle slot and
                             make it the next start's trial (grub falls back to the good slot after two failed tries)
   thinclient-stick status   print the slot we are running and grub's state
+  thinclient-stick install  (a stick) bring the TC_INSTALL drive up to the good slot's version (P218): its install
+                            bundle (install.tar, kept in the slot with the update) and the slot's system files; on a
+                            stick made before P218, first add TC_INSTALL as partition 6 when there is room after the
+                            last partition (else it is logged and skipped: such a stick is rewritten once)
+  thinclient-stick menu     (a desktop) write the boot menu's wait and default line from the signed settings
+                            (/etc/thinclient/boot-menu.json) into TC_DATA/grubenv, where the menu reads them (P218)
 
 The stick's boot partition keeps grub's small state file (EFI/debian/grubenv): slot (good), trial (a slot just
 written), tries (starts left), version_a, version_b. Nothing secret is on the stick.
@@ -16,6 +22,14 @@ command line (tc_data=), never by its label (a stick plugged in has a TC_DATA to
 is live/, slot B is live-b/, each with vmlinuz, initrd.img, filesystem.squashfs and version. The state file is
 TC_DATA/grubenv, read by the desktop's menu (templates/desktop-grub.cfg). Only the idle slot's folder is ever cleared:
 the vault file, the settings and the Wi-Fi note on TC_DATA are never touched.
+
+The stick's TC_INSTALL partition (P218, owner 10 December 2026: "make this stick accessible from inside the windows
+and linux and install efi boot image by using script") is the install bundle Windows and Linux see as a drive. It is
+refreshed only from a slot that has started well (the timer runs after "good"), so a trial that fails never reaches
+it. While it is written its install.cmd and SHA256SUMS are taken away first and put back last, after every file was
+checked: a half-written drive is refused by the installers instead of used. GPT attribute 60 (read-only, which Windows
+honours) is lifted while it is written and set again after. None of this touches the other partitions, and a failure
+only leaves the drive as it was or incomplete: the thin client never starts from it.
 
 An update is trusted only when its list of files (latest.json) carries a signature that gpgv accepts with the
 keyring built into this system (/etc/thinclient/update-keyring.gpg), and every file matches its listed SHA-256. It
@@ -41,6 +55,16 @@ VERSION = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
 STATE_SIZE = 1024
 DATA = os.environ.get('THINCLIENT_DATA', '/run/thinclient-data')   # where the other helpers mount TC_DATA
 DESKTOP_DIRS = {'A': 'live', 'B': 'live-b'}
+INSTALL_TAR = 'install.tar'
+INSTALL_LABEL = 'TC_INSTALL'
+INSTALL_PART = 6                     # after TC_VAULT (build_stick.sh)
+INSTALL_LAST = ('SHA256SUMS', 'install.cmd')   # taken away first and written last: without them the drive is refused
+INSTALL_NAME = re.compile(r'^(?:[A-Za-z0-9][A-Za-z0-9._-]{0,63}/){0,3}[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
+INSTALL_MAX = 64 * 1024 * 1024       # the install bundle without its system files is a few MB
+BASIC_DATA = 'ebd0a0a2-b9e5-4433-87c0-68b6b72699c7'
+SHA256 = re.compile(r'^[0-9a-f]{64}$')
+MENU_CONF = os.environ.get('THINCLIENT_MENU_CONF', '/etc/thinclient/boot-menu.json')
+MENU_DEFAULTS = {'seconds': 5, 'default': 'thinclient'}   # as tcsettings.DEFAULTS['boot_menu']
 UUID = re.compile(r'^[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}$|^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$')
 
 
@@ -155,11 +179,15 @@ def good():
         return 0   # not started from a stick
     with mounted(state_label()) as efi:
         state = read_state(state_path(efi))
-        if state.get('slot') == slot and not state.get('trial'):
-            return 0
-        state.update(slot=slot, trial='', tries='0')
-        write_state(state_path(efi), state)
-        print(f'slot {slot} is now the good slot')
+        if state.get('slot') != slot or state.get('trial'):
+            state.update(slot=slot, trial='', tries='0')
+            write_state(state_path(efi), state)
+            print(f'slot {slot} is now the good slot')
+    if desktop():
+        try:
+            menu()
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:   # never stops the good mark
+            print(f'boot menu settings not written: {exc}', file=sys.stderr)
     return 0
 
 
@@ -216,6 +244,12 @@ def update(conf=None):
         if not VERSION.match(version) or set(files) != set(FILES):
             print('update refused: the list of files is not in the expected shape', file=sys.stderr)
             return 3
+        bundle = info.get('install')
+        if bundle is not None and not install_entry_ok(bundle):
+            print('update refused: the install bundle in the list is not in the expected shape', file=sys.stderr)
+            return 3
+        if desktop():
+            bundle = None   # a desktop has no TC_INSTALL drive
         with mounted(state_label()) as efi:
             state = read_state(state_path(efi))
         good_slot = state.get('slot', 'A')
@@ -225,15 +259,17 @@ def update(conf=None):
         if version in (state.get('version_a'), state.get('version_b')):
             return 0   # already on it
         with slot_folder(idle) as target:
-            need = sum(int(files[f]['size']) for f in FILES)
+            need = sum(int(files[f]['size']) for f in FILES) + (int(bundle['size']) if bundle else 0)
             if shutil.disk_usage(target).free + used(target) < need * 1.05:
                 print('update skipped: the idle slot is too small', file=sys.stderr)
                 return 4
             clear(target)
             if not desktop():
                 os.makedirs(os.path.join(target, 'live'))
-            for name in FILES:
-                dest = file_path(target, name)
+            wanted = [(name, file_path(target, name), files[name]) for name in FILES]
+            if bundle:   # P218: kept in the slot; TC_INSTALL is refreshed from it once this version has started well
+                wanted.append((INSTALL_TAR, os.path.join(target, INSTALL_TAR), bundle))
+            for name, dest, expect in wanted:
                 digest, size = hashlib.sha256(), 0
                 with open(dest, 'wb') as handle:
                     for chunk in fetch(f'{base}/{version}/{name}', kbps):
@@ -242,7 +278,7 @@ def update(conf=None):
                         size += len(chunk)
                     handle.flush()
                     os.fsync(handle.fileno())
-                if digest.hexdigest() != files[name]['sha256'] or size != int(files[name]['size']):
+                if digest.hexdigest() != expect['sha256'] or size != int(expect['size']):
                     print(f'update refused: {name} does not match its signed checksum', file=sys.stderr)
                     clear(target)
                     return 3
@@ -257,6 +293,268 @@ def update(conf=None):
     return 0
 
 
+# ---------- the desktop's boot menu settings (P218) ----------
+
+def menu_settings():
+    """The signed settings' boot_menu (written by thinclient-settings), checked again; the defaults without a file."""
+    try:
+        with open(MENU_CONF, encoding='utf-8') as handle:
+            conf = json.load(handle)
+    except (OSError, ValueError):
+        return dict(MENU_DEFAULTS)
+    seconds, default = conf.get('seconds'), conf.get('default')
+    if isinstance(seconds, bool) or not isinstance(seconds, int) or not 1 <= seconds <= 30:
+        seconds = MENU_DEFAULTS['seconds']
+    if default not in ('thinclient', 'other'):
+        default = MENU_DEFAULTS['default']
+    return {'seconds': seconds, 'default': default}
+
+
+def menu():
+    """Write menu_seconds and menu_default into the desktop's grubenv when they differ (a desktop only)."""
+    if not desktop() or not my_slot():
+        return 0
+    wanted = menu_settings()
+    with mounted('TC_DATA') as data:
+        path = state_path(data)
+        state = read_state(path)
+        new = dict(state)
+        new.update(menu_seconds=str(wanted['seconds']), menu_default=wanted['default'])
+        if new != state:
+            new.setdefault('slot', my_slot())
+            write_state(path, new)
+            print(f"boot menu: {wanted['seconds']} s, default {wanted['default']}")
+    return 0
+
+
+# ---------- the stick's install drive, TC_INSTALL (P218) ----------
+
+def install_entry_ok(entry):
+    return (isinstance(entry, dict) and entry.get('name') == INSTALL_TAR and isinstance(entry.get('size'), int)
+            and not isinstance(entry.get('size'), bool) and 0 < entry['size'] <= INSTALL_MAX
+            and isinstance(entry.get('sha256'), str) and bool(SHA256.match(entry['sha256'])))
+
+
+def run(command, check=True):
+    return subprocess.run(command, check=check, capture_output=True, text=True)
+
+
+def lsblk(device):
+    """The device and its partitions: name, path, partition label, partition type, file system and label."""
+    done = run(['lsblk', '-J', '-b', '-p', '-o', 'NAME,PATH,TYPE,SIZE,PTTYPE,PARTLABEL,PARTTYPE,FSTYPE,LABEL', device])
+    return json.loads(done.stdout)['blockdevices'][0]
+
+
+def stick_disk(slot):
+    """The whole disk this stick's running slot is on (never another stick's: found from the slot we started)."""
+    device = os.path.realpath(f'/dev/disk/by-label/TC_{slot}')
+    parent = run(['lsblk', '-ndo', 'PKNAME', device]).stdout.strip()
+    if not parent:
+        raise RuntimeError(f'the disk of {device} was not found')
+    return '/dev/' + parent
+
+
+def part_number(device):
+    with open(f'/sys/class/block/{os.path.basename(os.path.realpath(device))}/partition', encoding='ascii') as handle:
+        return int(handle.read().strip())
+
+
+def find_install(disk):
+    """TC_INSTALL on this stick: (device, number, file system type), or None."""
+    for child in lsblk(disk).get('children') or []:
+        if child.get('partlabel') == INSTALL_LABEL:
+            return child['path'], part_number(child['path']), child.get('fstype') or ''
+    return None
+
+
+def sector_numbers(disk):
+    """(logical sector size, disk size in sectors, end of the last partition in sectors) from the kernel's view."""
+    name = os.path.basename(os.path.realpath(disk))
+    size = int(open(f'/sys/class/block/{name}/size', encoding='ascii').read())          # in 512-byte units
+    logical = int(open(f'/sys/class/block/{name}/queue/logical_block_size', encoding='ascii').read())
+    last = 0
+    for entry in os.listdir(f'/sys/class/block/{name}'):
+        start_file = f'/sys/class/block/{name}/{entry}/start'
+        if entry.startswith(name) and os.path.exists(start_file):
+            start = int(open(start_file, encoding='ascii').read())
+            length = int(open(f'/sys/class/block/{name}/{entry}/size', encoding='ascii').read())
+            last = max(last, start + length)
+    factor = logical // 512
+    return logical, size // factor, -(-last // factor)
+
+
+def add_install(disk, want_mb, need_mb):
+    """A stick made before P218: add TC_INSTALL as partition 6 in the room after the last partition. First the GPT's
+    backup header moves to the disk's end (a stick larger than its image keeps it at the image's end), then the
+    partition is added. No other partition is touched. Without room it says so and returns None."""
+    tree = lsblk(disk)
+    if tree.get('pttype') != 'gpt':
+        print('install drive skipped: the stick has no GPT partition table', file=sys.stderr)
+        return None
+    numbers = [part_number(c['path']) for c in tree.get('children') or []]
+    if INSTALL_PART in numbers:
+        print('install drive skipped: partition 6 is in use and is not TC_INSTALL', file=sys.stderr)
+        return None
+    logical, sectors, last_end = sector_numbers(disk)
+    mib = 1048576 // logical
+    start = -(-last_end // mib) * mib
+    end_usable = sectors - 34 - 1   # the backup table at the disk's end (33 sectors at most) and one spare
+    room_mb = (end_usable - start) * logical // 1048576 if end_usable > start else 0
+    if room_mb < need_mb:
+        print(f'install drive skipped: {room_mb} MB free after the last partition, {need_mb} MB needed; write this '
+              'stick again from a new image to get it', file=sys.stderr)
+        return None
+    size_mb = min(want_mb, room_mb - 1)
+    run(['sgdisk', '-e', disk])
+    run(['sgdisk', '-n', f'{INSTALL_PART}:{start}:+{size_mb}M', '-t', f'{INSTALL_PART}:0700',
+         '-c', f'{INSTALL_PART}:{INSTALL_LABEL}', '-A', f'{INSTALL_PART}:set:60', disk])
+    run(['partx', '-a', '--nr', str(INSTALL_PART), disk], check=False)   # the stick is in use: tell the kernel of this one
+    run(['udevadm', 'settle'], check=False)
+    found = find_install(disk)
+    if not found:
+        raise RuntimeError('the new partition TC_INSTALL did not appear')
+    print(f'install drive added: partition {INSTALL_PART}, {size_mb} MB')
+    return found
+
+
+def tar_members(path):
+    """The install bundle's files, checked: plain files with plain relative names only, nothing else."""
+    import tarfile
+    out = {}
+    with tarfile.open(path, 'r:') as archive:
+        for member in archive.getmembers():
+            name = member.name[2:] if member.name.startswith('./') else member.name
+            if member.isdir():
+                continue
+            if not member.isfile() or not INSTALL_NAME.match(name) or '..' in name.split('/') or name.startswith('live/'):
+                raise ValueError(f'the install bundle holds an unexpected entry: {member.name!r}')
+            out[name] = archive.extractfile(member).read()
+    for name in INSTALL_LAST + ('version',):
+        if name not in out:
+            raise ValueError(f'the install bundle has no {name}')
+    return out
+
+
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def write_file(path, blob=None, source=None):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'wb') as handle:
+        if source is not None:
+            with open(source, 'rb') as src:
+                shutil.copyfileobj(src, handle, 1 << 20)
+        else:
+            handle.write(blob)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def fill_install(drive, slot_dir, members):
+    """Write the bundle onto the mounted drive: the two last files away first, everything else, a check of every
+    file against the bundle's SHA256SUMS, then the two last files. Return '' or the reason it stopped."""
+    for name in INSTALL_LAST:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(os.path.join(drive, name))
+    clear(drive)
+    for name, blob in members.items():
+        if name not in INSTALL_LAST:
+            write_file(os.path.join(drive, name), blob)
+    for name in FILES:
+        write_file(os.path.join(drive, 'live', name), source=file_path(slot_dir, name))
+    for line in members['SHA256SUMS'].decode('ascii', 'replace').splitlines():
+        if not line.strip():
+            continue
+        digest, _, rel = line.partition(' ')
+        rel = rel.lstrip(' *')
+        if not INSTALL_NAME.match(rel) or not os.path.isfile(os.path.join(drive, rel)) or \
+                file_sha256(os.path.join(drive, rel)) != digest.lower():
+            return f'{rel} does not match the bundle\'s SHA256SUMS'
+    for name in INSTALL_LAST:
+        write_file(os.path.join(drive, name), members[name])
+    return ''
+
+
+def install():
+    """Bring TC_INSTALL up to the good slot's version. A stick only; safe to run at every start (nothing to do when it
+    is up to date)."""
+    slot = my_slot()
+    if not slot or desktop():
+        return 0
+    with mounted(state_label(), rw=False) as efi:
+        state = read_state(state_path(efi))
+    if state.get('trial') or state.get('slot', 'A') != slot:
+        return 0   # only from the good slot, never from a trial
+    with mounted(f'TC_{slot}', rw=False) as slot_dir:
+        try:
+            with open(os.path.join(slot_dir, 'version'), encoding='utf-8') as handle:
+                version = handle.read().strip()
+        except OSError:
+            version = ''
+        bundle = os.path.join(slot_dir, INSTALL_TAR)
+        if not VERSION.match(version) or not os.path.isfile(bundle):
+            print('install drive: this slot carries no install bundle (an update from before P218); nothing to do')
+            return 0
+        members = tar_members(bundle)
+        if members['version'].decode('ascii', 'replace').strip() != version:
+            print('install drive: the slot\'s install bundle is for another version; not used', file=sys.stderr)
+            return 3
+        need = sum(len(b) for b in members.values()) + sum(os.path.getsize(file_path(slot_dir, n)) for n in FILES)
+        need_mb = need // 1048576 + 16
+        disk = stick_disk(slot)
+        found = find_install(disk) or add_install(disk, need_mb * 5 // 4 + 64, need_mb)
+        if not found:
+            return 0
+        device, number, fstype = found
+        with drive_writable(disk, number):
+            if fstype != 'vfat':   # ours by its name on the stick we started from, and holding nothing yet
+                run(['mkfs.vfat', '-F', '32', '-n', INSTALL_LABEL, device])
+            with mounted_device(device) as drive:
+                current = ''
+                with contextlib.suppress(OSError):
+                    with open(os.path.join(drive, 'version'), encoding='utf-8') as handle:
+                        current = handle.read().strip()
+                if current == version and all(os.path.isfile(os.path.join(drive, n)) for n in INSTALL_LAST):
+                    return 0
+                if shutil.disk_usage(drive).free + used(drive) < need:
+                    print(f'install drive skipped: {need // 1048576} MB needed, the drive is smaller', file=sys.stderr)
+                    return 4
+                problem = fill_install(drive, slot_dir, members)
+                if problem:
+                    print(f'install drive left incomplete: {problem}', file=sys.stderr)
+                    return 3
+                print(f'install drive brought to version {version}')
+    return 0
+
+
+@contextlib.contextmanager
+def drive_writable(disk, number):
+    """GPT attribute 60 (read-only) lifted while the drive is written, set again after, whatever happens."""
+    run(['sgdisk', '-A', f'{number}:clear:60', disk])
+    try:
+        yield
+    finally:
+        run(['sgdisk', '-A', f'{number}:set:60', disk], check=False)
+        run(['partx', '-u', '--nr', str(number), disk], check=False)
+
+
+@contextlib.contextmanager
+def mounted_device(device):
+    with tempfile.TemporaryDirectory() as folder:
+        subprocess.run(['mount', '-t', 'vfat', '-o', 'rw,nosuid,nodev,noexec', device, folder], check=True,
+                       capture_output=True)
+        try:
+            yield folder
+        finally:
+            subprocess.run(['sync'])
+            subprocess.run(['umount', folder], capture_output=True)
+
+
 def status():
     slot = my_slot()
     print('not started from a stick or a desktop slot' if not slot else
@@ -268,7 +566,7 @@ def status():
 
 
 def main(argv):
-    commands = {'good': good, 'update': update, 'status': status}
+    commands = {'good': good, 'update': update, 'status': status, 'install': install, 'menu': menu}
     if len(argv) == 2 and argv[1] in commands:
         return commands[argv[1]]()
     print(__doc__.split('\n\n')[0], file=sys.stderr)

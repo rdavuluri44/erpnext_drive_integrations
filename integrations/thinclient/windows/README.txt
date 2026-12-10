@@ -1,11 +1,17 @@
-THIN CLIENT ON AN OFFICE DESKTOP, WITHOUT A STICK (P195)
+THIN CLIENT ON AN OFFICE DESKTOP, WITHOUT A STICK (P195, P218)
 
 Written with AI assistance (Claude). Full steps: docs/sop/thin-client-image.md, "Office desktop without a stick".
+
+This is the TC_INSTALL drive of a thin-client stick (P218): plug the stick into a running PC and this folder shows as
+a drive. The installers run from here; nothing needs copying. Windows keeps this drive read-only. On a Linux PC see
+linux/README.txt. A PC without a system, or with unallocated space, can also be set up from the stick itself: hold
+Shift while the stick starts and choose "Install on this PC".
 
 What it does
 - Takes 2 GB from the end of C: for one partition (TC_DATA). Nothing on C: is changed.
 - Puts the signed boot files on the EFI partition and a boot entry first, named in the bundle's boot-name file
-  (the deployment's own name). A menu offers that name (starts after a few seconds) and "Windows".
+  (the deployment's own name). A menu offers that name (starts after a few seconds), "Windows" and any other system
+  the PC has (found at each start).
 - At the first start the screen shows a code: the administrator approves the PC on the private network's server.
 
 Before you start
@@ -13,7 +19,7 @@ Before you start
 2. Sign in to Windows as an administrator. Close other programs.
 
 Set up
-1. Copy this whole folder to the PC (or run it from the USB stick).
+1. Plug in the stick and open its TC_INSTALL drive (or a copy of this whole folder).
 2. Right-click install.cmd and choose "Run as administrator". It runs install-thinclient.ps1 with this build's
    fingerprint (the SHA-256 of SHA256SUMS, written into install.cmd when the bundle was built). Compare the
    fingerprint it prints with the one in the release record or the administrator's message: install.cmd sits in
@@ -22,16 +28,17 @@ Set up
    .\install-thinclient.ps1 -SumsSha256 <fingerprint>.)
    The setup also turns off Windows' Fast startup, so the Wi-Fi card works in the thin client; the uninstall puts
    it back. If a step fails, the script undoes what it made and stops: the PC is as before.
-3. Restart. The thin client starts. Give the code on the screen to the administrator.
+3. Take the stick out and restart. The thin client starts. Give the code on the screen to the administrator.
 
 Upgrade a PC that already has the thin client
-- Run the new bundle's install.cmd as administrator, as above. It does not refuse: it copies the new version next to
+- Run install.cmd from a current stick's TC_INSTALL drive as administrator, as above. It does not refuse: it copies the new version next to
   the one in use, replaces the boot files and the menu, and the next start tries the new version. If it does not
   start twice, the PC goes back to the version before by itself. No new approval: the PC keeps its vault.
 - PCs set up with this bundle or later also take new versions over the network by themselves, like the sticks.
 
 Undo
-- Start Windows (choose "Windows" in the menu), then as administrator: .\uninstall-thinclient.ps1
+- Start Windows (choose "Windows" in the menu), then as administrator, from the TC_INSTALL drive:
+  .\uninstall-thinclient.ps1
 
 If something goes wrong
 - BitLocker asks for the recovery key: type it in. The script suspends BitLocker for one restart, but some PCs still ask.
