@@ -1,0 +1,56 @@
+# The Web app's browser (P219): a second Chromium as the user tcweb, started and stopped by thinclient-web-ctl only
+# (never enabled). Its sandbox sees:
+#   - its own policy folder (only the sites, no printing) in place of the kiosk's;
+#   - its profile, its runtime folder and the handover folder, all in the session's memory (wiped at the end);
+#   - a hosts file without the office's or the private network's names;
+#   - no home folders, no other user's runtime, no printers, no support or settings files, no stick data.
+# The firewall rule for tcweb (thinclient-web-ctl) lets it reach only name lookups and the outside world on the
+# allowed ports; IPAddressDeny below is a second layer.
+[Unit]
+Description=Thin client Web app browser (sandboxed)
+ConditionPathExists=/run/thinclient-web/session/env
+Requires=thinclient-web-ctl.service
+After=thinclient-web-ctl.service
+
+[Service]
+User=tcweb
+Group=tcweb
+EnvironmentFile=/run/thinclient-web/session/env
+Environment=HOME=/home/tcweb XDG_RUNTIME_DIR=/home/tcweb/.run WAYLAND_DISPLAY=/home/tcweb/.wayland/wayland-web
+ExecStart=/usr/local/bin/thinclient-web-browser
+KillMode=control-group
+TimeoutStopSec=5
+Restart=no
+# MemoryMax comes from the signed settings (thinclient-web.service.d/memory.conf, web.memory_max_mb).
+MemoryMax=1200M
+MemorySwapMax=0
+
+ProtectSystem=strict
+ProtectHome=tmpfs
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+# No RestrictNamespaces= or PrivateUsers=: Chromium's own sandbox needs user namespaces.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+PrivateDevices=no
+DevicePolicy=closed
+DeviceAllow=char-drm rw
+BindPaths=/run/thinclient-web/session/files:/home/tcweb/Files
+BindPaths=/run/thinclient-web/session/profile:/home/tcweb/.profile-web
+BindPaths=/run/thinclient-web/session/run:/home/tcweb/.run
+BindReadOnlyPaths=/run/thinclient-web/session/wayland:/home/tcweb/.wayland
+BindReadOnlyPaths=/etc/thinclient-web/policy:/etc/chromium/policies/managed
+BindReadOnlyPaths=/etc/thinclient-web/hosts:/etc/hosts
+InaccessiblePaths=-/run/thinclient -/run/user -/run/cups -/run/dbus -/run/thinclient-data -/run/thinclient-vault
+InaccessiblePaths=-/var/lib/thinclient -/media -/mnt -/etc/thinclient -/etc/chromium/native-messaging-hosts
+IPAddressDeny=localhost link-local multicast 10.0.0.0/8 100.64.0.0/10 172.16.0.0/12 192.168.0.0/16 fc00::/7
+IPAddressAllow=127.0.0.53/32

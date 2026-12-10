@@ -7816,3 +7816,38 @@ check themselves in keep their existing workflows.
   `docs/sop/thin-client-image.md` ("Set a PC up from a stick"), guide `docs/guides/thin-clients.md`, the module README,
   register THINCLIENT-7 and THINCLIENT-8; tests `tests/test_thinclient_install.py`, `test_thinclient_desktop.py`.
   AI-assisted by Claude Code.
+
+### Thin client: the "Web" app, thin-client side, without the compositor (P219, 10 December 2026)
+
+- **Why (owner):** some work is done on outside sites (the income tax, GST and e-way bill portals) that must not run
+  in the Desk's browser; the thin client should open them in a separate, locked-down browser from the Desk bar, with
+  files passing to and from Drive. Owner's "go" for the build on 10 December 2026.
+- **Decision (owner: "go"):**
+  - a second Chromium as its own user (`tcweb`) in a systemd sandbox, with its own policy folder (the sites' hosts
+    only), its profile and a handover folder in memory, and a firewall rule for its user: name lookups and the outside
+    world on `web.ports`, never this machine, the office networks or the private network;
+  - a root service (`thinclient-web-ctl`) owns the session, the files, the firewall rule, the browser's unit and the
+    wipe; the Desk calls a helper on 127.0.0.1:8768 (the kiosk user), which answers only the Desk's origin, the
+    kiosk user's sockets, the right Host and a token made at every kiosk start that the kiosk's own extension gives to
+    the Desk's page; the Desk's start address carries `thinclient=1`;
+  - operational choices are signed settings with defaults and ranges: `web.sites` (empty: off; never the Desk's own
+    domains), `web.idle_minutes` 15 (5 to 240), `web.save_seconds` 60 (10 to 300), `web.handover_mb` 256 (32 to 1024),
+    `web.memory_max_mb` 1200 (400 to 3000), `web.ports` 80 and 443, `web.pdf_download` true; the `web` group is left
+    out of the signed file at its defaults, so older images still take it;
+  - every user of a thin client; idle means no input in the Web window; saved downloads stay until Close or the wipe;
+    PDFs are downloaded; one second window only to an allowed address, never a tab; no extra shortcut; copy and paste
+    both ways; the security-context launcher in the first version (with the compositor);
+  - the window side is behind one small interface (`tcwindow.py`); with cage the Web app is unavailable. The
+    compositor that replaces cage waits for the owner's written choice (recommended: sway; alternative: labwc).
+- **Replaces:** nothing (new). The kiosk's extension now also passes the token; the extension's way back to the Desk
+  carries `thinclient=1`.
+- **Not yet:** the compositor, the Web bar and the security-context launcher; the trial on the virtual PC; the sites'
+  extra domains (banks, TRACES and the rest wait for the owner's approval after the trial).
+- **Where:** `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcsettings.py`, `tcweb.py`, `tcwindow.py`,
+  `rootfs/usr/local/sbin/thinclient-web-ctl`, `thinclient-web-helper`, `thinclient-consent-host`,
+  `rootfs/etc/systemd/system/thinclient-web*.service`, `thinclient-kiosk.service`, `rootfs/usr/local/bin/thinclient-web-browser`,
+  `rootfs/usr/share/thinclient/web/`, `web-extension/`, `consent-extension/`, `templates/thinclient-browser.template`,
+  `thinclient.py`, `customize.sh`; tests `test_thinclient_web.py`; guide `docs/guides/thin-clients.md` (section 7),
+  SOP `docs/sop/thin-client-image.md` ("The Web app's sites"), the module README; register THINCLIENT-9. AI-assisted
+  by Claude Code.
+

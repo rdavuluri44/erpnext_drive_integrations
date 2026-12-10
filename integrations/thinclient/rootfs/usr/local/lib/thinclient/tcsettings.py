@@ -77,14 +77,34 @@ DEFAULTS = {
         'seconds': 5,                # 1 to 30
         'default': 'thinclient',     # 'thinclient' or 'other'
     },
+    # P219 (owner, 10 December 2026): the "Web" app, a second, sandboxed browser for a short list of outside sites
+    # (government portals and their payment pages), opened from the Desk bar. Off while the list of sites is empty, so
+    # an image or a signed file without sites behaves as before. The group is left out of the signed file while it
+    # holds only defaults (thinclient.leave_out_defaults), so images built before P219 still take the file.
+    'web': {
+        # The sites: [{id, name, url, hosts, icon}]. id: a short name (a-z, 0-9, -); name: the tile's text; url: the
+        # https address the tile opens; hosts: the host names the site may open, each with its subdomains (default:
+        # the url's host); icon: '' (the Desk draws the first letter) or an inline image, a data:image/... address
+        # of at most 16 KB (the Desk cannot load an image from this machine or from the site).
+        'sites': [],
+        'idle_minutes': 15,          # no key or mouse input in the Web window for this long: saved, then wiped
+        'save_seconds': 60,          # after the idle time, how long the Desk has to save downloads before the wipe
+        'handover_mb': 256,          # the handover folder's size in memory (files from Drive and downloads)
+        'memory_max_mb': 1200,       # the Web browser's memory ceiling, so it can never push the Desk out
+        'ports': [80, 443],          # the outside ports the Web browser may reach (443 also over UDP, for HTTP/3)
+        'pdf_download': True,        # PDFs are downloaded (and saved to Drive), not opened in the browser
+    },
 }
 LIMITS = {
     'allowed_hosts': (0, 40), 'printers': (0, 10), 'display_scale': (0.5, 3.0), 'printer_retry_seconds': (15, 3600),
     'update_max_kbps': (0, 1000000), 'vnc_port': (1024, 65535), 'consent_timeout_seconds': (10, 120),
     'max_session_minutes': (5, 480), 'report_minutes': (0, 1440), 'settings_interval_minutes': (1, 60), 'serial': (0, 2 ** 53),
     'grid': (4, 120), 'seconds': (1, 10), 'signin_hosts': (0, 10), 'menu_seconds': (1, 30),
+    'web.sites': (0, 20), 'web.site_hosts': (1, 20), 'web.hosts_total': (0, 100), 'web.idle_minutes': (5, 240),
+    'web.save_seconds': (10, 300), 'web.handover_mb': (32, 1024), 'web.memory_max_mb': (400, 3000),
+    'web.ports': (1, 10), 'web.port': (1, 65535),
 }
-GROUPS = ('tailnet', 'support', 'start_screen', 'boot_menu')
+GROUPS = ('tailnet', 'support', 'start_screen', 'boot_menu', 'web')
 MENU_DEFAULTS = ('thinclient', 'other')
 LOGO_NAMES = ('logo.svg', 'logo.png')
 LOGO_MAX_BYTES = 2 * 1024 * 1024
@@ -103,6 +123,20 @@ UNSAFE = set(' "\'\\<>`$')
 # The consent extension's fixed identity (its public key is in the extension's manifest).
 CONSENT_EXTENSION_ID = 'oeamfjpiepmaannnpmndjggndklooipa'
 CONSENT_EXTENSION_DIR = '/usr/share/thinclient/consent-extension'
+# P219: the Web app. Its browser runs as the user tcweb in its own sandbox, which sees WEB_ETC in place of the kiosk's
+# policy folder; its pages and its extension are in the image.
+WEB_EXTENSION_ID = 'lhoaaknafkhmaobgejemdbnnmagkahfd'
+WEB_EXTENSION_DIR = '/usr/share/thinclient/web-extension'
+WEB_PAGES_DIR = '/usr/share/thinclient/web'
+WEB_TILES = 'file://' + WEB_PAGES_DIR + '/tiles.html'
+WEB_ETC = '/etc/thinclient-web'
+WEB_HOME = '/home/tcweb'
+WEB_DOWNLOADS = WEB_HOME + '/Files'          # the handover folder, as the Web browser sees it
+WEB_DESK_MARKER = 'thinclient=1'            # the query parameter on the Desk's start address (the Desk side reads it)
+SITE_ID = re.compile(r'^[a-z][a-z0-9-]{0,31}$')
+SITE_NAME = re.compile(r'^[\w][\w .,()&/-]{0,39}$')
+ICON = re.compile(r'^data:image/(png|svg\+xml|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$')
+ICON_MAX = 16 * 1024
 
 
 class SettingsError(ValueError):
@@ -286,6 +320,7 @@ def check(raw):
     _int(errors, 'boot_menu.seconds', s['boot_menu']['seconds'], 'menu_seconds')
     if s['boot_menu']['default'] not in MENU_DEFAULTS:
         errors.append('boot_menu.default: "thinclient" or "other"')
+    errors.extend(web_errors(s))
     if errors:
         raise SettingsError('the thin-client settings have problems:\n  ' + '\n  '.join(errors))
     if s['desk_url'] and not s['allowed_hosts']:
@@ -293,7 +328,92 @@ def check(raw):
         parts = host.split('.')
         s['allowed_hosts'] = [host if len(parts) <= 2 or is_ip(host) else '.'.join(parts[1:])]
     s['default_printer'] = s['default_printer'] or (names[0] if names else '')
+    s['web']['sites'] = [dict(site, hosts=[h.lower() for h in site.get('hosts') or [urlsplit(site['url']).hostname]],
+                              icon=site.get('icon', '')) for site in s['web']['sites']]
     return s
+
+
+def _under(host, domain):
+    return host == domain or host.endswith('.' + domain)
+
+
+def desk_domains(s):
+    """The Desk's own host, its allowed hosts and the sign-in hosts: the Web browser must never open them, so it can
+    never carry the Desk's session."""
+    out = [(urlsplit(s['desk_url']).hostname or '').lower()] if s['desk_url'] else []
+    for h in list(s['allowed_hosts']) + list(s['tailnet'].get('signin_hosts') or []):
+        if isinstance(h, str):
+            out.append(h.lower()[2:] if h.startswith('*.') else h.lower())
+    return [h for h in out if h]
+
+
+def web_errors(s):
+    """P219: the Web app's settings. The sites' hosts are host names (no addresses, no private names), never the
+    Desk's own domains."""
+    errors, w = [], s['web']
+    for key in ('idle_minutes', 'save_seconds', 'handover_mb', 'memory_max_mb'):
+        _int(errors, 'web.' + key, w[key])
+    if not isinstance(w['pdf_download'], bool):
+        errors.append('web.pdf_download must be true or false')
+    ports = w['ports']
+    low, high = LIMITS['web.ports']
+    if not isinstance(ports, list) or not low <= len(ports) <= high or any(
+            isinstance(p, bool) or not isinstance(p, int) or not 1 <= p <= 65535 for p in ports) \
+            or len(set(ports)) != len(ports):
+        errors.append(f'web.ports: {low} to {high} different port numbers from 1 to 65535')
+    sites = w['sites']
+    if not isinstance(sites, list) or not LIMITS['web.sites'][0] <= len(sites) <= LIMITS['web.sites'][1]:
+        return errors + ['web.sites: a list of at most 20 sites']
+    ids, total = [], 0
+    try:
+        desk = desk_domains(s)
+    except (TypeError, ValueError, AttributeError):   # a bad Desk address is reported by its own check
+        desk = []
+    for i, site in enumerate(sites):
+        where = f'web.sites[{i}]'
+        if not isinstance(site, dict):
+            errors.append(where + ' must be an object')
+            continue
+        extra = set(site) - {'id', 'name', 'url', 'hosts', 'icon'}
+        if extra:
+            errors.append(f'{where}: unknown keys ' + ', '.join(sorted(extra)))
+        sid = site.get('id')
+        if not isinstance(sid, str) or not SITE_ID.match(sid):
+            errors.append(f'{where}.id: a lower-case letter, then letters, digits or - (up to 32)')
+        elif sid in ids:
+            errors.append(f'{where}.id: {sid} is used twice')
+        else:
+            ids.append(sid)
+        if not isinstance(site.get('name'), str) or not SITE_NAME.match(site['name']):
+            errors.append(f'{where}.name: up to 40 letters, digits, spaces and .,()&/-')
+        url = site.get('url')
+        if not plain_url(url) or is_ip(urlsplit(url).hostname or ''):
+            errors.append(f'{where}.url must be a plain https:// address with a host name')
+            url = None
+        hosts = site.get('hosts', [urlsplit(url).hostname if url else ''])
+        low, high = LIMITS['web.site_hosts']
+        if not isinstance(hosts, list) or not low <= len(hosts) <= high:
+            errors.append(f'{where}.hosts: {low} to {high} host names')
+            continue
+        total += len(hosts)
+        for h in hosts:
+            if not isinstance(h, str) or is_ip(h) or not host_ok(h) or '.' not in h:
+                errors.append(f'{where}.hosts: {h!r} is not a host name with a domain (no addresses)')
+                continue
+            h = h.lower()
+            if h.endswith(('.local', '.lan', '.internal', '.home.arpa', '.ts.net', '.localhost')) or h == 'localhost':
+                errors.append(f'{where}.hosts: {h} is a private name')
+            if any(_under(h, d) or _under(d, h) for d in desk):
+                errors.append(f"{where}.hosts: {h} is the Desk's own domain (the Web browser never opens the Desk)")
+        if url and isinstance(hosts, list) and all(isinstance(h, str) for h in hosts) and \
+                not any(_under(urlsplit(url).hostname.lower(), h.lower()) for h in hosts):
+            errors.append(f"{where}.url: its host is not under the site's hosts")
+        icon = site.get('icon', '')
+        if icon and not (isinstance(icon, str) and ICON.match(icon) and len(icon) <= ICON_MAX):
+            errors.append(f'{where}.icon: "" or a data:image/png, svg+xml, jpeg or webp base64 address up to 16 KB')
+    if total > LIMITS['web.hosts_total'][1]:
+        errors.append('web.sites: at most 100 host names together')
+    return errors
 
 
 # ---------- what the settings become on the thin client ----------
@@ -363,6 +483,93 @@ def chromium_policy(s, wifi=False, consent=True):
     return policy
 
 
+def desk_start_url(desk_url):
+    """The Desk's start address with the thin-client marker (P219): the Desk shows its "Web" button only when a thin
+    client opened it. Any query and fragment are kept (the kiosk launcher does the same in shell)."""
+    if not desk_url:
+        return ''
+    base, hash_, fragment = desk_url.partition('#')
+    sep = '' if base.endswith(('?', '&')) else ('&' if '?' in base else '?')
+    return base + sep + WEB_DESK_MARKER + hash_ + fragment
+
+
+def web_hosts(s):
+    """Every host the Web browser may open (each with its subdomains), in the sites' order."""
+    out = []
+    for site in s['web']['sites']:
+        for h in site['hosts']:
+            if h not in out:
+                out.append(h)
+    return out
+
+
+def web_flags(s):
+    """The Web browser's flags (P219). --app gives one window with no address bar and no tabs; the policy folder is
+    its own (the sandbox shows WEB_ETC/policy in place of the kiosk's); the profile is in memory and wiped."""
+    return ['--class=thinclient-web', '--ozone-platform=wayland', '--no-first-run', '--no-default-browser-check',
+            '--noerrdialogs', '--disable-session-crashed-bubble', '--password-store=basic',
+            '--disable-features=Translate,MediaRouter,DisableLoadExtensionCommandLineSwitch',
+            f"--lang={s['language']}", f"--force-device-scale-factor={s['display_scale']}",
+            '--load-extension=' + WEB_EXTENSION_DIR]
+
+
+def web_policy(s):
+    """The Web browser's own policy (P219): only the sites' hosts, no way to this machine or the office network
+    (the firewall is the real wall), no printing, downloads into the handover folder, nothing kept."""
+    allow = ['https://' + h for h in web_hosts(s)]
+    content = ['https://[*.]' + h for h in web_hosts(s)]
+    return {
+        # Since Chromium 147 "*" no longer covers chrome:// pages; they are listed on their own.
+        'URLBlocklist': ['*', 'chrome://*', 'chrome-untrusted://*', 'devtools://*', 'view-source:*', 'file://*'],
+        'URLAllowlist': allow + ['file://' + WEB_PAGES_DIR, 'about:blank'],
+        'LocalNetworkAccessBlockedForUrls': ['*'],
+        'LocalNetworkBlockedForUrls': ['*'],
+        'LoopbackNetworkBlockedForUrls': ['*'],
+        # Pop-ups only from the sites (payment pages); where a new window may go is our extension's rule.
+        'DefaultPopupsSetting': 2,
+        'PopupsAllowedForUrls': content,
+        'DeveloperToolsAvailability': 2,
+        'ExtensionInstallBlocklist': ['*'],
+        'ExtensionInstallAllowlist': [WEB_EXTENSION_ID],
+        'NativeMessagingBlocklist': ['*'],
+        'BrowserSignin': 0,
+        'SyncDisabled': True,
+        'PasswordManagerEnabled': False,
+        'AutofillAddressEnabled': False,
+        'AutofillCreditCardEnabled': False,
+        'BrowserAddPersonEnabled': False,
+        'BrowserGuestModeEnabled': False,
+        'IncognitoModeAvailability': 1,
+        'DefaultBrowserSettingEnabled': False,
+        'MetricsReportingEnabled': False,
+        'TranslateEnabled': False,
+        'BookmarkBarEnabled': False,
+        'TaskManagerEndProcessEnabled': False,
+        'ForceEphemeralProfiles': True,
+        'DiskCacheSize': 64 * 1024 * 1024,
+        'DownloadDirectory': WEB_DOWNLOADS,
+        'PromptForDownloadLocation': False,
+        'AllowFileSelectionDialogs': True,     # uploads (the dialog sees only the handover folder: the sandbox)
+        'DownloadRestrictions': 1,             # known-dangerous file types never reach Drive
+        'AlwaysOpenPdfExternally': s['web']['pdf_download'],
+        'PrintingEnabled': False,
+        'AuthSchemes': 'negotiate',
+        'DnsOverHttpsMode': 'off',
+        'ScreenCaptureAllowed': False,
+        'AudioCaptureAllowed': False,
+        'VideoCaptureAllowed': False,
+        'DefaultGeolocationSetting': 2,
+        'DefaultNotificationsSetting': 2,
+    }
+
+
+def web_settings(s):
+    """What the Web app's root service reads (thinclient-web-ctl): the sites, the idle time, the sizes and ports."""
+    w = s['web']
+    return {'sites': [{k: site[k] for k in ('id', 'name', 'url', 'hosts', 'icon')} for site in w['sites']],
+            **{k: w[k] for k in ('idle_minutes', 'save_seconds', 'handover_mb', 'memory_max_mb', 'ports')}}
+
+
 def printers_conf(s):
     lines = ['# name|uri|description|location (from the signed settings; P166, P194)']
     for p in s['printers']:
@@ -405,9 +612,21 @@ def files(s, build=None):
             + ';\n', 'kiosk'),
         # The kiosk extension sends a page the thin client may not open (the website a sign-out ends on, an outside
         # link) back to the Desk, which shows the sign-in page when nobody is signed in (owner, 7 December 2026).
-        CONSENT_EXTENSION_DIR.lstrip('/') + '/desk.json': (json.dumps({'desk': s['desk_url']}) + '\n', 'kiosk'),
+        CONSENT_EXTENSION_DIR.lstrip('/') + '/desk.json': (json.dumps({'desk': desk_start_url(s['desk_url'])}) + '\n',
+                                                         'kiosk'),
         # P218: the desktop's boot menu (thinclient-stick menu writes it into TC_DATA/grubenv; nothing on a stick).
         'etc/thinclient/boot-menu.json': (json.dumps(s['boot_menu'], indent=2) + '\n', 'bootmenu'),
+        # P219: the Web app. Its browser reads these at its next start (an open Web window keeps its settings).
+        WEB_ETC.lstrip('/') + '/flags': (' '.join(shlex.quote(f) for f in web_flags(s)) + '\n', 'web'),
+        WEB_ETC.lstrip('/') + '/policy/web.json': (json.dumps(web_policy(s), indent=2) + '\n', 'web'),
+        WEB_ETC.lstrip('/') + '/web.json': (json.dumps(web_settings(s), indent=2) + '\n', 'web'),
+        'etc/systemd/system/thinclient-web.service.d/memory.conf':
+            (f"[Service]\nMemoryMax={s['web']['memory_max_mb']}M\nMemorySwapMax=0\n", 'web'),
+        WEB_PAGES_DIR.lstrip('/') + '/config.js': ('window.TCWEB = ' + json.dumps(
+            {'sites': [{k: site[k] for k in ('id', 'name', 'url', 'icon')} for site in s['web']['sites']]}) + ';\n',
+            'web'),
+        WEB_EXTENSION_DIR.lstrip('/') + '/sites.json': (json.dumps(
+            {'hosts': web_hosts(s), 'tiles': WEB_TILES}) + '\n', 'web'),
     }
     if s['update_url']:
         out['etc/thinclient/update.json'] = (json.dumps(

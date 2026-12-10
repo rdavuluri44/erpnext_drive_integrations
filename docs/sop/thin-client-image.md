@@ -443,6 +443,28 @@ the one `headscale nodes list` shows. A thin client that has not joined, or has 
 
 **Turn it off:** set `support.report_minutes` to 0 in the profile and sign the settings again.
 
+### The Web app's sites (P219)
+
+**Who:** the operator, after the owner's written approval of each site or domain. **When:** a site is added, changed
+or removed.
+
+1. **Only approved domains.** The owner approves every domain by name (the first list: the income tax, GST and e-way
+   bill portals with their subdomains; banks, TRACES and the rest only after the trial and a separate approval).
+   Record the approval in the private records with the date.
+2. **Every thin client has an image with P219 first.** An image built before P219 refuses a settings file with a `web`
+   group and keeps its last good copy; check the fleet's image versions before signing a file with sites.
+3. **Edit `web.sites` in the private profile** (`id`, `name`, `url`, `hosts`, optional `icon` as a `data:image/...`
+   address), run `thinclient.py check`, then sign and publish the settings file as in "The signed settings file". The
+   check refuses addresses, private names and the Desk's own domains.
+4. **Check on one thin client:** the Desk shows "Web"; the tile opens the site; a page outside the list shows "blocked
+   by administrator" and goes back. A changed list applies at the next start of the Web app, never to an open Web
+   window.
+5. **Removing a site:** take it out of `web.sites` and sign again; to switch the Web app off, empty the list.
+
+If it goes wrong: a thin client that keeps an old list has an older image or did not accept the file (the support
+report shows the refusal); a site that breaks inside the Web app (a payment page in a frame, a third-party captcha)
+needs another domain, which goes back to step 1.
+
 ### Roll back
 
 Publish the previous version's `latest.json` again (step 3.1 with the old version, signed again) and restart the PCs; a

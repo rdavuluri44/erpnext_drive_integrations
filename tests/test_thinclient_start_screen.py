@@ -133,8 +133,9 @@ class OneBrowser(unittest.TestCase):
         config = files['usr/share/thinclient/pages/config.js'][0]
         self.assertIn('"grid": 8', config)
         self.assertIn('"seconds": 6', config)
+        # P219: the way back to the Desk carries the thin-client marker, as the kiosk's start address does
         self.assertEqual(json.loads(files['usr/share/thinclient/consent-extension/desk.json'][0]),
-                         {'desk': 'https://desk.example.com/'})
+                         {'desk': 'https://desk.example.com/?thinclient=1'})
         self.assertIn('file:///usr/share/thinclient/pages', tcsettings.chromium_policy(s)['URLAllowlist'])
 
 

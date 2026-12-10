@@ -133,6 +133,8 @@ DEFAULTS = {
     'boot': {
         'serial_log': False,        # also show the kernel and journal on the serial port (a virtual PC's test)
     },
+    # P219: the "Web" app (sites, idle time, sizes, ports); defaults and ranges in tcsettings. No sites = off.
+    'web': copy.deepcopy(tcsettings.DEFAULTS['web']),
 }
 
 # The packages every image has (fixed: what the thin client is). The profile can only add firmware and a short
@@ -157,6 +159,7 @@ CORE_PACKAGES = [
 TAILSCALE = {'version': '1.104.4', 'sha256': '624ea093d47d62cf56f17b8332d74b8decda4a1faa610ebc60a1de334b2b3dc9',
              'base': 'https://pkgs.tailscale.com/stable'}
 TAILNET_RESERVED_PORTS = {41641}
+COMPOSITOR = 'cage'   # the kiosk's compositor (thinclient-kiosk.service); P219's choice replaces it
 HOSTNAME_PREFIX = re.compile(r'^[a-z][a-z0-9-]{0,30}$')
 BLUETOOTH_PACKAGES = ['bluez']
 WIFI_PACKAGES = ['iwd', 'wireless-regdb']
@@ -213,7 +216,7 @@ def merged(profile):
     for key, value in profile.items():
         if key == '_comment':
             continue
-        if key in ('debian', 'boot', 'tailnet', 'settings', 'support', 'start_screen', 'boot_menu'):
+        if key in ('debian', 'boot', 'tailnet', 'settings', 'support', 'start_screen', 'boot_menu', 'web'):
             if not isinstance(value, dict):
                 raise ProfileError(key + ' must be an object')
             if key == 'boot':   # network boot is retired: its old keys are ignored, not an error
@@ -463,6 +466,7 @@ def operational(s):
                          'grid': s['start_screen']['grid'], 'seconds': s['start_screen']['seconds'],
                          'repeat': s['start_screen']['repeat']},
         'boot_menu': dict(s['boot_menu']),
+        'web': copy.deepcopy(s['web']),
     }
 
 
@@ -541,7 +545,9 @@ def rootfs_files(s):
     not in the image: thinclient-settings writes them at start from the signed file."""
     files = {
         'usr/local/bin/thinclient-browser': kiosk_launcher(s),
-        'etc/thinclient/build.json': json.dumps({'wifi': s['wifi'], 'stick': s['stick']}, indent=2) + '\n',
+        # compositor (P219): which window interface the Web app uses (tcwindow.py); cage cannot show a second window.
+        'etc/thinclient/build.json': json.dumps({'wifi': s['wifi'], 'stick': s['stick'], 'compositor': COMPOSITOR},
+                                                indent=2) + '\n',
         # Sign-in and HTTPS need a right clock; an old PC's own clock may be wrong. Wait briefly, never for ever.
         'etc/systemd/system/systemd-time-wait-sync.service.d/thinclient.conf':
             f"[Service]\nTimeoutStartSec={max(s['time_wait_seconds'], 1)}s\n",
@@ -583,6 +589,14 @@ def leave_out_defaults(out):
     # The desktop's boot menu (P218, 10 December 2026): only when it is not the default.
     if out.get('boot_menu') == tcsettings.DEFAULTS['boot_menu']:
         del out['boot_menu']
+    # The Web app (P219, 10 December 2026): only the keys that are not at their defaults, and no group at all while
+    # every key holds its default (no sites: the Web app is off), so images built before it still take the file.
+    if 'web' in out:
+        web = {k: v for k, v in out['web'].items() if v != tcsettings.DEFAULTS['web'][k]}
+        if web:
+            out['web'] = web
+        else:
+            del out['web']
     # The same for the sign-in gate (P193, 9 December 2026): its keys go in only when they are set.
     if not out['tailnet']['signin_address'] and not out['tailnet']['signin_hosts']:
         out['tailnet'] = {k: v for k, v in out['tailnet'].items() if k not in ('signin_address', 'signin_hosts')}

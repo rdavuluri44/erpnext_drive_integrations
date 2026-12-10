@@ -1,0 +1,20 @@
+# The Web app's helper for the Desk (P219): 127.0.0.1:8768, as the kiosk user; it passes the Desk's requests to
+# thinclient-web-ctl and never touches the Web app's files itself.
+[Unit]
+Description=Thin client Web app helper for the Desk (this machine only)
+After=thinclient-web-ctl.service
+Wants=thinclient-web-ctl.service
+
+[Service]
+User=kiosk
+ExecStart=/usr/local/sbin/thinclient-web-helper
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+
+[Install]
+WantedBy=graphical.target

@@ -12,6 +12,19 @@ profile_dir="$HOME/.browser"
 rm -rf "$profile_dir"
 mkdir -m 700 "$profile_dir"
 url=$(cat /etc/thinclient/desk-url 2>/dev/null || true)
+# P219: the Desk's start address carries thinclient=1, so the Desk shows its "Web" button on thin clients only. Only the
+# Desk's address: the Wi-Fi and approval pages below replace it. Any query and fragment are kept.
+if [ -n "$url" ]; then
+  base=${url%%#*}
+  fragment=
+  case $url in *'#'*) fragment="#${url#*#}" ;; esac
+  case $base in
+    *'?' | *'&') sep= ;;
+    *'?'*) sep='&' ;;
+    *) sep='?' ;;
+  esac
+  url="$base${sep}thinclient=1$fragment"
+fi
 flags=$(cat /etc/thinclient/browser-flags 2>/dev/null || echo --kiosk --ozone-platform=wayland)
 {{wifi_check}}# P194: a stick that waits for an administrator's approval shows its code instead (thinclient-tailnet).
 if [ -e /run/thinclient/approval-needed ]; then url=http://127.0.0.1:8767/; fi

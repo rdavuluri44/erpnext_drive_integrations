@@ -1,0 +1,12 @@
+#!/bin/sh
+# The Web app's browser (P219), inside its sandbox (thinclient-web.service, user tcweb). One window without an address
+# bar or tabs (--app), on the tiles page or the site the Desk asked for (TCWEB_START, written by thinclient-web-ctl
+# from the signed settings). The profile is in the session's memory and wiped when the Web app ends.
+set -eu
+flags=$(cat /etc/thinclient-web/flags 2>/dev/null || echo --ozone-platform=wayland)
+start=${TCWEB_START:-file:///usr/share/thinclient/web/tiles.html}
+# shellcheck disable=SC2086  # the flags are checked words without spaces (tcsettings.web_flags)
+exec /usr/bin/chromium \
+  $flags \
+  --user-data-dir="$HOME/.profile-web" \
+  --app="$start"

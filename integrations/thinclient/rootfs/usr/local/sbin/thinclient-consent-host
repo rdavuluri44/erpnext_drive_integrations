@@ -11,6 +11,17 @@ import threading
 import time
 
 SOCK = os.environ.get('THINCLIENT_CONSENT_SOCK', '/run/thinclient/consent.sock')
+# P219: the Web app's token, made at every kiosk start by thinclient-web-ctl; only the kiosk user can read it. The
+# extension asks for it for the Desk's page only.
+WEB_TOKEN = os.environ.get('THINCLIENT_WEB_TOKEN', '/run/thinclient/web-token')
+
+
+def web_token():
+    try:
+        with open(WEB_TOKEN, encoding='ascii') as handle:
+            return handle.read().strip()
+    except (OSError, UnicodeDecodeError):
+        return ''
 
 
 def read_native(stream):
@@ -42,9 +53,10 @@ def connect():
 
 def main():
     out, lock = sys.stdout.buffer, threading.Lock()
-    gate = connect()
+    joined = {}   # the gate's socket, once it answers (the extension's token requests do not wait for it)
 
     def from_gate():
+        gate = joined['gate'] = connect()
         buffer = b''
         while True:
             chunk = gate.recv(4096)
@@ -63,8 +75,10 @@ def main():
         msg = read_native(sys.stdin.buffer)
         if msg is None:
             return 0
-        if isinstance(msg, dict) and msg.get('type') in ('answer', 'end'):
-            gate.sendall((json.dumps({k: msg[k] for k in ('type', 'id', 'answer') if k in msg}) + '\n').encode())
+        if isinstance(msg, dict) and msg.get('type') == 'web-token':
+            write_native(out, {'type': 'web-token', 'token': web_token()}, lock)
+        elif isinstance(msg, dict) and msg.get('type') in ('answer', 'end') and joined.get('gate'):
+            joined['gate'].sendall((json.dumps({k: msg[k] for k in ('type', 'id', 'answer') if k in msg}) + '\n').encode())
 
 
 if __name__ == '__main__':

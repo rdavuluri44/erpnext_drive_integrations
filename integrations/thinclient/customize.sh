@@ -53,6 +53,14 @@ in_root useradd --create-home --user-group --shell /usr/sbin/nologin --groups "$
 in_root usermod --lock --shell /usr/sbin/nologin root
 mkdir -p "$root/home/kiosk/Downloads"; in_root chown kiosk:kiosk /home/kiosk/Downloads; chmod 700 "$root/home/kiosk/Downloads"
 
+echo "== the Web app (P219): its own user, no home, no shell; its services (off while the settings list no sites)"
+chmod 755 "$root/usr/local/sbin/thinclient-web-ctl" "$root/usr/local/sbin/thinclient-web-helper" \
+  "$root/usr/local/bin/thinclient-web-browser"
+in_root useradd --system --user-group --no-create-home --home-dir /home/tcweb --shell /usr/sbin/nologin \
+  --groups video,render tcweb
+chmod 644 "$root/etc/thinclient-web/hosts"
+in_root systemctl enable thinclient-web-ctl.service thinclient-web-helper.service
+
 echo "== time zone"
 ln -sf "/usr/share/zoneinfo/$TC_TIMEZONE" "$root/etc/localtime"
 echo "$TC_TIMEZONE" > "$root/etc/timezone"

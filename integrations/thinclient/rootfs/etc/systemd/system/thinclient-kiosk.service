@@ -23,6 +23,10 @@ StandardError=journal
 UtmpIdentifier=tty1
 UtmpMode=user
 EnvironmentFile=-/etc/thinclient/kiosk.env
+# P219: every kiosk start ends the Desk session that was there, so the Web app's session goes with it (a browser restart
+# without the sign-out button deletes unsaved downloads), and the Desk gets a new token. As root ("+"); never blocks
+# the kiosk ("-").
+ExecStartPre=-+/usr/local/sbin/thinclient-web-ctl kiosk-start
 ExecStart=/usr/bin/cage -d -- /usr/local/bin/thinclient-browser
 Restart=always
 RestartSec=2

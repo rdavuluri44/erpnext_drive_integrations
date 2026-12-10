@@ -1,0 +1,18 @@
+# The Web app's root service (P219): the session in memory, the Web browser's unit, its firewall rule, the handover
+# folder, and the wipe. Listens on /run/thinclient/web-ctl.sock for the kiosk user and root only. Off in practice
+# (it answers "not available") while the signed settings list no sites or the compositor cannot show a second window.
+[Unit]
+Description=Thin client Web app (session, files, wipe)
+After=thinclient-settings.service
+Before=thinclient-kiosk.service thinclient-web-helper.service
+
+[Service]
+ExecStart=/usr/local/sbin/thinclient-web-ctl serve
+Restart=always
+RestartSec=2
+# Root without a mount namespace of its own (no ProtectSystem, PrivateTmp or ProtectHome): the session's memory
+# folders it mounts must be seen by the Web browser's unit. The Web browser's sandbox is the separate unit.
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

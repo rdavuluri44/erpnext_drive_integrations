@@ -188,6 +188,13 @@ default (in `thinclient.py`, `DEFAULTS`) and a range checked before anything is 
 | `start_screen.repeat` | `alternate` | `alternate`: the start screen stays until the next page, and the lines go over the logo again, the other way each time (left to right, right to left, ...); `once`: the logo comes together once and stays (P207; in the file, left out at the default so older images still take it). |
 | `boot_menu.seconds` | `5` | 1 to 30 (P218, in the signed file): how long an office desktop's boot menu waits before it starts the default line. The thin client writes it into its TC_DATA's `grubenv` (`menu_seconds`) at the next start or as soon as the settings change; the menu reads it at the following start. Without it, the build's `--menu-seconds` (5). Left out of the signed file at its default, so older images still take the file; images built before P218 refuse a file that carries it, so set it only once every thin client runs a P218 image. |
 | `boot_menu.default` | `thinclient` | `thinclient` or `other` (P218, in the signed file): which line of an office desktop's menu starts when nobody chooses. `other` is the first other system the menu found (Windows when the PC has it). While an update's trial is pending the thin client stays the default, so the new version is tried. A stick has no visible menu and ignores both. |
+| `web.sites` | `[]` = the Web app is off | P219 (owner, 10 December 2026): 0 to 20 outside sites the "Web" app opens, each `{id, name, url, hosts, icon}`: `id` a lower-case letter, then letters, digits or `-` (up to 32); `name` the tile's text (up to 40 letters, digits, spaces and `.,()&/-`); `url` a plain `https://` address with a host name; `hosts` 1 to 20 host names the site may open, each **with its subdomains** (default: the address's host; no addresses, no private names such as `.local`, never the Desk's own domain, its allowed hosts or the sign-in hosts); `icon` `""` (the Desk and the tiles show the first letter) or an inline `data:image/png`, `svg+xml`, `jpeg` or `webp` base64 address of at most 16 KB. At most 100 host names together. In the file only: **older images refuse a file with a `web` group**, so roll out an image with P219 before adding sites (the signing tool leaves the group out while it holds only defaults). The first list (to be approved after the trial): the income tax, GST and e-way bill portals with their subdomains; no bank, TRACES or other domain without the owner's approval. |
+| `web.idle_minutes` | `15` | 5 to 240: no key or mouse input in the Web window for this long ends the Web session: the Web browser stops, the Desk comes to the front and has `web.save_seconds` to save the downloads, then everything is wiped (in the file). |
+| `web.save_seconds` | `60` | 10 to 300: how long the Desk has to save unsaved downloads after the idle time, before they are deleted with the session (in the file). |
+| `web.handover_mb` | `256` | 32 to 1024: the size of the handover folder in memory (files from Drive and the downloads together). One file from Drive is at most 100 MB (fixed, the contract with the Desk) (in the file). |
+| `web.memory_max_mb` | `1200` | 400 to 3000: the Web browser's memory ceiling (its unit's `MemoryMax`, and the size of the session's memory folder), so it can never push the Desk out of memory. To be measured on a 4 GB PC in the trial (in the file). |
+| `web.ports` | `[80, 443]` | 1 to 10 different ports from 1 to 65535: the outside ports the Web browser may reach, over TCP and UDP (UDP 443 is HTTP/3). Everything else, and every address on this machine, the office networks and the private network, is refused by its firewall rule (in the file). |
+| `web.pdf_download` | `true` | `true`: a PDF is downloaded (and saved to the person's Drive), never opened in the Web browser (owner, 10 December 2026); `false`: Chromium's PDF viewer opens it (in the file). |
 | `boot.serial_log` | `false` | `true` sends the kernel and journal messages to the serial port (for the virtual-machine test). It never opens a login. The other `boot.*` settings of the network-boot days are ignored when an old profile still carries them. |
 
 ## The USB stick (P166, decided 6 December 2026)
@@ -332,6 +339,66 @@ switch** (owner: "i decided against switchable"). They are off until the profile
 - The DNS of the private network is not taken (`--accept-dns=false`), nor its routes: the browser keeps using the
   office network for the Desk.
 
+## The Web app (P219, owner, 10 December 2026)
+
+A second, separate browser for a short list of outside sites (the government portals and, once approved, their
+payment pages), opened from the Desk bar's "Web" button. The Desk side (the button, the sign-out notice, Drive's
+"Use in the web browser") is in the Desk app; this is the thin-client side. It is **off** while `web.sites` is empty,
+and while the kiosk runs on cage, which cannot show a second window: the Desk then shows no "Web" button.
+
+```
+ Desk page (kiosk browser, user kiosk) --fetch + token--> 127.0.0.1:8768 thinclient-web-helper (user kiosk)
+                                                                |  unix socket /run/thinclient/web-ctl.sock
+                                                                v  (kiosk and root only: peer credentials)
+                                       thinclient-web-ctl (root): the session in memory, the files, the firewall rule,
+                                       the Web browser's unit, the idle time, the wipe; windows through tcwindow
+                                                                |  systemctl start / stop
+                                                                v
+                                       thinclient-web.service (user tcweb, sandboxed): Chromium --app, its own
+                                       policy folder, the handover folder as ~/Files, the internet only
+```
+
+- **The Desk's calls** (`thinclient-web-helper`, 127.0.0.1:8768, JSON): `GET /web/status`, `POST /web/show`
+  (`{"site": id}` or nothing), `POST /web/handover?name=` (the bytes, at most 100 MB), `GET /web/downloads`,
+  `GET /web/downloads/<id>`, `POST /web/downloads/<id>/saved`, `POST /web/delete-unsaved`, `POST /web/end`. Errors
+  are `{"error", "message"}` with the codes `not-allowed` (403), `not-available` (409), `unknown-site`, `no-such-file`,
+  `unknown` (404), `bad-name`, `bad-request` (400), `too-large` (413), `no-room` (507), `not-running` (503) and
+  `failed` (500). A request is answered only when it came to `127.0.0.1:8768` (the Host header too), from the
+  Desk's own origin, from a socket of the kiosk user (looked up in `/proc/net/tcp`) and with the header
+  `X-Thinclient-Web-Token`.
+- **The token** is made at every kiosk start (`thinclient-web-ctl kiosk-start`, `/run/thinclient/web-token`, readable by
+  the kiosk user only). The kiosk's own extension (the consent extension) asks its native helper for it and gives it
+  to the Desk's page only (the origin of the page, as the browser reports it, must be the Desk's); a small script in
+  the page's own world sets `window.thinclientWebToken` and fires the event `thinclient-web-token`.
+- **The Desk's start address** carries `thinclient=1` (the kiosk launcher and the extension's way back to the Desk),
+  so the Desk shows its "Web" button on thin clients only. The Wi-Fi and approval pages do not.
+- **The session** is a folder in memory (`/run/thinclient-web/session`, its own tmpfs of `web.memory_max_mb`) with the
+  profile and a second tmpfs of `web.handover_mb` for the files. The kiosk user never touches it; every read and write
+  goes through `thinclient-web-ctl`, which opens names inside the folder only and never through a link, never
+  overwrites ("name (2).pdf"), and lists a download only when it is finished (not `.crdownload`, unchanged for two
+  seconds). Saved downloads stay until Close or the wipe.
+- **The end:** "Close" in the Web bar stops the browser and brings the Desk to the front; the session is wiped as soon
+  as every download is saved (the Desk saves them) or the person chooses at sign-out. The Desk's sign-out
+  (`/web/end`), idle (`web.idle_minutes` without input in the Web window, then `web.save_seconds` for the Desk to
+  save) and every kiosk start (a browser restart without the sign-out button: unsaved downloads are deleted) wipe
+  everything: the browser's whole control group, any process of `tcweb`, both memory folders.
+- **The Web browser** (`thinclient-web.service`, user `tcweb`, started by the root service only) sees its own policy
+  folder (`/etc/thinclient-web/policy` in place of the kiosk's): the sites' hosts only, `chrome://` and `file://`
+  blocked except our tiles page, no developer tools, no printing, PDFs downloaded, downloads into `~/Files`, nothing
+  kept. Its sandbox hides the home folders, other users' runtime folders, the printers, the settings, the support
+  socket and the stick's data, and gives it a hosts file without the office's names. Its firewall rule (nftables,
+  `table inet thinclient_web`, for the user `tcweb` only) allows name lookups through the local resolver and the
+  outside world on `web.ports`, and refuses this machine, the office networks and the private network; the unit's
+  `IPAddressDeny` is a second layer.
+- **Our Web extension** (`/usr/share/thinclient/web-extension`, the only one its policy allows) keeps one window: a
+  site may open one second window (a payment or sign-in page) only to an allowed address; Ctrl+N, Ctrl+T, a third
+  window or one to another site is closed; a site the Desk asks for while the Web browser runs loads in the first
+  window; a blocked page goes back (or to the tiles page).
+- **The window side** (bring the Desk or the Web window to the front, whether it is in front) is behind one small
+  interface, `tcwindow.py` (`show_desk`, `show_web`, `web_running`, `web_focused`). The image names its compositor in
+  `/etc/thinclient/build.json`. With cage the Web app is unavailable; the compositor that replaces cage waits for the
+  owner's written choice (the recommendation is sway, labwc the alternative).
+
 ## Build, try and roll out
 
 The steps, roles and what to do when a PC does not start are in the SOP,
@@ -406,6 +473,10 @@ Later builds record theirs in the release record.
   Linux, partition 6 added to a stick in use, and the menu's search with a real Windows. Tried in the virtual PC on 11
   December 2026 (install on a blank disk and next to a stand-in Windows, the refusals, remove, the menu with Secure
   Boot on).
+- The Web app (P219): the compositor that replaces cage (the owner's choice), its window side and the Web bar, the
+  Wayland security-context launcher, and the trial on the virtual PC (windows, sandbox, firewall, Chromium's
+  behaviour; see the thin-client guide).
+
 - The real stick and desktop option on the office's PCs (real TPMs, real firmware, a real Secure Boot update), and the
   admin screen that lists the nodes (P196).
 - Bluetooth phone sign-in on real hardware and real adapters; the two real printers (driverless printing is

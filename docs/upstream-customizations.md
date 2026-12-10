@@ -3068,6 +3068,29 @@ Chromium, cage, CUPS and BlueZ as packaged there, and the dnsmasq in the same De
   honouring attribute 60 (the drive becomes writable; the checksums still protect the installers).
 - **Tests:** `tests/test_thinclient_install.py`.
 
+### THINCLIENT-9 The Web app's browser relies on Chromium's policy folder, its URL filter and systemd's sandbox
+
+- **What and why (P219, owner, 10 December 2026):** the Web app is a second Chromium for a few outside sites, as its own
+  user, that must never get the Desk's policy, session or network. It relies on: Chromium on Linux reading managed
+  policy from the one folder `/etc/chromium/policies/managed/` (the sandbox binds `/etc/thinclient-web/policy` over
+  it); the URL filter's format (a host without a leading dot covers its subdomains; since Chromium 147 `*` no longer
+  covers `chrome://` pages, so they are listed); `LocalNetworkBlockedForUrls` and `LoopbackNetworkBlockedForUrls`
+  (Chromium 146 and later) taking `*`; `--app` giving a window with no address bar or tabs; `--load-extension` with a
+  fixed identity (`key`) for our Web extension; `AlwaysOpenPdfExternally`, `DownloadDirectory`, `ForceEphemeralProfiles`;
+  a second Chromium process with the same profile handing an address to the running one (`nsenter` into the sandbox).
+  On the systemd side: `BindPaths` into an empty `/home` (`ProtectHome=tmpfs`), `InaccessiblePaths`,
+  `DeviceAllow=char-drm`, `IPAddressDeny`/`IPAddressAllow`, and nftables' `meta skuid` in the output hook.
+- **How:** `tcsettings.web_policy` and `web_flags`, `rootfs/etc/systemd/system/thinclient-web.service`,
+  `rootfs/usr/local/bin/thinclient-web-browser`, `rootfs/usr/share/thinclient/web-extension/`,
+  `rootfs/usr/local/lib/thinclient/tcweb.py` (`firewall_rules`), `thinclient-web-ctl` (`open_url`).
+- **Upgrade:** **re-check** after every Chromium update and every move of `debian.snapshot`, on the virtual PC:
+  `chrome://policy` in a trial image shows only the Web policy in the Web browser; a page outside the list is blocked;
+  `chrome://settings` is blocked; a download lands in the handover folder; a fetch to this machine or the office
+  network fails; the extension closes Ctrl+N and Ctrl+T windows. **Silent** if Chromium reads another policy folder
+  (the Web browser would get no policy or the kiosk's): the re-check above is the only guard.
+  **Not tried on a real boot yet** (the trial comes with the compositor).
+- **Tests:** `tests/test_thinclient_web.py` (the policy, the flags, the unit's lines, the firewall rule's text).
+
 ## Headscale (private network control server)
 
 Added 7 December 2026 with P196, against Headscale v0.29.8 (its REST API description, `/swagger/v1/openapiv2.json`,

@@ -38,9 +38,24 @@ def texts(folder):
     return {p.relative_to(folder).as_posix(): p.read_text(encoding='utf-8') for p in folder.rglob('*') if p.is_file()}
 
 
+CIDR = re.compile(r'(?<![\d.])(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})/(\d{1,2})(?![\d.])')
+
+
 def leaks(text):
     found = []
+    # A whole range that is not public (P219: the ranges the Web app's firewall refuses, 10.0.0.0/8 and the like)
+    # names no machine.
+    ranges = set()
+    for ip, bits in CIDR.findall(text):
+        try:
+            net = ipaddress.IPv4Network(f'{ip}/{bits}')
+            if not net.is_global or net.is_multicast:
+                ranges.add(ip)
+        except ValueError:
+            pass
     for ip in IPV4.findall(text):
+        if ip in ranges:
+            continue
         try:
             addr = ipaddress.IPv4Address(ip)
         except ValueError:

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Thin client support consent",
-  "description": "Asks the person at the thin client before support sees the screen and shows a banner while it does (P194); sends a page the thin client may not open back to the Desk.",
+  "description": "Asks the person at the thin client before support sees the screen and shows a banner while it does (P194); sends a page the thin client may not open back to the Desk; gives the Desk page the Web app's token (P219).",
   "version": "1.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0PP6y8vfnE1ODXl+JTQ71OqRTYv9GxbvcByd3NZK806iEFPTG9KnLl3uoN4yu2UjP8CLpF7OBBN+PbBH+z5wy157SLLbTg+INQO606xLfozXKilwqPoiOnJ1nut7ZlBak0WEau/SVXo5PF7jaHl+ikvOtsfLZihzyp3owSkyqYzLc/mM1brOZOABTUuNoz44JorwJvbYGnug+7pJfWEOJfMR6D7rVdsDx9jmOmMvaQUv4ss8B13wBbdo+RRx+prt4EKb8z/Ixg1uiLwc8P5B4VNZ6ipZUzNwj9dnKUAUG+wGDtOI/wIPGOvCTF7vvFscuMoLqxVV9jBou8S6JngYEwIDAQAB",
   "permissions": [
@@ -13,6 +13,17 @@
     "service_worker": "background.js"
   },
   "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "web-token.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": false,
+      "world": "MAIN"
+    },
     {
       "matches": [
         "<all_urls>"
