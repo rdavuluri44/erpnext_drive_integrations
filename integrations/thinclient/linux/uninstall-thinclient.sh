@@ -1,11 +1,17 @@
 #!/bin/bash
 # Remove the thin client from a Linux office PC (P195): the boot entry (and the old boot order back), the boot-time
 # service, the boot files on the EFI partition and the TC_DATA partition. The Linux counterpart of
-# windows/uninstall-thinclient.ps1. Run as root:   sudo bash uninstall-thinclient.sh [--dry-run]
+# windows/uninstall-thinclient.ps1. Run as root:   sudo bash uninstall-thinclient.sh [--dry-run] [--record FILE]
 # (from the bundle's linux/ folder, or the copy the installer keeps in /var/lib/thinclient/).
+# --record FILE (P218): the record to undo, when it is not /var/lib/thinclient/install.json: the stick's install mode
+# passes a copy of the record it found on the PC's EFI partition (/EFI/thinclient-record), and a setup from the stick
+# that fails passes its record in memory. When the record says "record_on_esp", that copy on the EFI partition is
+# removed last, once everything else is undone.
 # It reads the record /var/lib/thinclient/install.json and undoes only what the setup reached (its stage):
-# started (nothing on the disk) -> partition -> efi -> entry -> done. The space of TC_DATA is left unallocated; no
-# other partition is grown, moved or touched. Afterwards delete the PC's node on the private network's server.
+# started (nothing on the disk) -> partition -> efi -> entry -> done. TC_DATA is wiped before it is deleted (P218,
+# 11 December 2026): overwritten whole with zeros up to 8 GB (2 GB by default), else each of its files overwritten
+# and deleted and its first and last 64 MB zeroed. Its space is then left unallocated; no other partition is grown,
+# moved or touched. Afterwards delete the PC's node on the private network's server.
 # Written with AI assistance (Claude Code).
 set -euo pipefail
 
@@ -18,16 +24,53 @@ marker='# thinclient-desktop'
 helper=/usr/local/sbin/thinclient-bootorder
 unit=/etc/systemd/system/thinclient-bootorder.service
 
+esp_record_dir=EFI/thinclient-record
 dry=0
-case "${1:-}" in
-  --dry-run) dry=1 ;;
-  '') ;;
-  *) die "unknown argument: $1 (usage: sudo bash uninstall-thinclient.sh [--dry-run])" ;;
-esac
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run) dry=1; shift ;;
+    --record) [ -n "${2:-}" ] || die 'usage: sudo bash uninstall-thinclient.sh [--dry-run] [--record FILE]'
+              state=$2; state_dir=$(dirname "$2"); shift 2 ;;
+    *) die "unknown argument: $1 (usage: sudo bash uninstall-thinclient.sh [--dry-run] [--record FILE])" ;;
+  esac
+done
 run() {
   if [ "$dry" = 1 ]; then printf '[dry-run] would run:'; printf ' %q' "$@"; printf '\n'; return 0; fi
   "$@"
 }
+# ---- wipe: begin (P218, 11 December 2026: nothing of the thin client stays in the freed space; tested on its own by
+# tests/test_thinclient_install.py) ----
+wipe_all_mb=8192   # TC_DATA up to this size is overwritten whole with zeros
+wipe_edge_mb=64    # a larger one: each of its files overwritten and deleted, then its first and last 64 MB zeroed
+zero_range() {     # zero_range TARGET OFFSET_BYTES LENGTH_BYTES
+  run dd if=/dev/zero of="$1" bs=1M seek="$2" count="$3" oflag=seek_bytes iflag=count_bytes conv=notrunc,fsync \
+    status=none
+}
+wipe_files() {     # wipe_files FOLDER: every file overwritten with zeros, then deleted; prints how many
+  local n=0 f
+  while IFS= read -r -d '' f; do
+    run shred --iterations=0 --zero --remove=unlink -- "$f"
+    n=$((n + 1))
+  done < <(find "$1" -xdev -type f -print0)
+  echo "$n"
+}
+wipe_partition() { # wipe_partition DISK FIRST_SECTOR LAST_SECTOR SECTOR_BYTES [FOLDER where it is mounted, if larger]
+  local bytes mb edge files=0
+  bytes=$(( ($3 - $2 + 1) * $4 )); mb=$(( bytes / 1048576 ))
+  if [ "$mb" -le "$wipe_all_mb" ]; then
+    say "Wiping TC_DATA: all of its $mb MB overwritten with zeros"
+    zero_range "$1" $(( $2 * $4 )) "$bytes"
+    [ "${dry:-0}" = 1 ] || say "Wiped $mb MB of TC_DATA (all of it)"
+  else
+    edge=$(( wipe_edge_mb * 1048576 ))
+    if [ -n "${5:-}" ]; then files=$(wipe_files "$5"); fi
+    say "Wiping TC_DATA ($mb MB): its first and last $wipe_edge_mb MB overwritten with zeros"
+    zero_range "$1" $(( $2 * $4 )) "$edge"
+    zero_range "$1" $(( ($3 + 1) * $4 - edge )) "$edge"
+    [ "${dry:-0}" = 1 ] || say "Wiped $files files and $(( 2 * wipe_edge_mb )) MB of TC_DATA's $mb MB"
+  fi
+}
+# ---- wipe: end ----
 esp_tmp=''
 cleanup() { if [ -n "$esp_tmp" ]; then umount "$esp_tmp" 2>/dev/null || true; rmdir "$esp_tmp" 2>/dev/null || true; fi; }
 trap cleanup EXIT
@@ -84,9 +127,11 @@ if [ -f "$unit" ] || [ -f "$helper" ]; then
   if command -v systemctl >/dev/null 2>&1; then run systemctl daemon-reload || true; fi
 fi
 
-# ---- the boot files on the EFI partition, from stage efi on ----
-if reached efi; then
-  esp_dev=$(get esp) esp_mnt=''
+# The EFI partition: where this system mounts it, else the recorded one, mounted here.
+esp_mnt=''
+esp_mount() {
+  [ -z "$esp_mnt" ] || return 0
+  esp_dev=$(get esp)
   for m in /boot/efi /efi /boot; do
     src=$(findmnt -nvo SOURCE --mountpoint "$m" 2>/dev/null || true)
     if [ -n "$src" ] && [ "$(lsblk -ndo PARTTYPE "$src" 2>/dev/null | tr 'A-F' 'a-f')" = "$esp_type" ]; then
@@ -99,6 +144,11 @@ if reached efi; then
     esp_tmp=$(mktemp -d /run/thinclient-esp.XXXXXX)
     mount "$esp_dev" "$esp_tmp"; esp_mnt=$esp_tmp
   fi
+}
+
+# ---- the boot files on the EFI partition, from stage efi on ----
+if reached efi; then
+  esp_mount
   say "Removing the boot files from the EFI partition ($esp_mnt)"
   if [ -d "$esp_mnt/EFI/thinclient" ]; then run rm -rf "$esp_mnt/EFI/thinclient"; fi
   if [ -f "$esp_mnt/EFI/debian/grub.cfg" ] && head -n1 "$esp_mnt/EFI/debian/grub.cfg" | grep -q "^$marker"; then
@@ -130,9 +180,31 @@ if reached partition && [ -n "$disk" ] && [ -n "$partnum" ] && [ -n "$start" ]; 
       name=$(sgdisk -i "$partnum" "$disk" 2>/dev/null | sed -n "s/^Partition name: *'\(.*\)'.*/\1/p" || true)
       [ -z "$name" ] || [ "$name" = TC_DATA ] || die "Partition $partnum on $disk is named '$name', not TC_DATA: not removed."
     fi
+    # Wiped before it is deleted (P218): nothing of the thin client (vault file, Wi-Fi name, logs) stays in the space.
+    last=$(sgdisk -i "$partnum" "$disk" 2>/dev/null | sed -n 's/^Last sector: *\([0-9]*\).*/\1/p' || true)
+    [ -n "$last" ] && [ "$last" -ge "$first" ] || die "Partition $partnum on $disk has no readable end: not wiped, not removed."
+    sector=$(blockdev --getss "$disk" 2>/dev/null || echo 512)
+    files_at=''
+    if [ -n "$part" ] && [ $(( (last - first + 1) * sector / 1048576 )) -gt "$wipe_all_mb" ] && [ "$dry" = 0 ]; then
+      files_at=$(mktemp -d /run/thinclient-wipe.XXXXXX)
+      mount "$part" "$files_at" 2>/dev/null || { say 'TC_DATA could not be mounted: only its first and last part are wiped'; rmdir "$files_at"; files_at=''; }
+    fi
+    wipe_partition "$disk" "$first" "$last" "$sector" "$files_at"
+    if [ -n "$files_at" ]; then umount "$files_at"; rmdir "$files_at"; fi
+    run sync
     say "Removing the TC_DATA partition (partition $partnum on $disk); its space stays unallocated"
     run sgdisk -d "$partnum" "$disk"
     run partx -d --nr "$partnum" "$disk" 2>/dev/null || true
+  fi
+fi
+
+# ---- the copy of the record on the EFI partition (a setup made from the stick, P218), last ----
+if [ "$(get record_on_esp)" = yes ]; then
+  esp_mount
+  if [ -d "$esp_mnt/$esp_record_dir" ]; then
+    say "Removing the setup's record from the EFI partition ($esp_record_dir)"
+    run rm -rf "${esp_mnt:?}/$esp_record_dir"
+    run sync
   fi
 fi
 

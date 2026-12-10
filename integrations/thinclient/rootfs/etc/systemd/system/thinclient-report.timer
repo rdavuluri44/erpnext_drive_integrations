@@ -1,6 +1,11 @@
 [Unit]
 Description=Thin client status line, two minutes after boot and every ten minutes (P166)
 
+# Never in the stick's install mode (P218): it would bring the network up there (seen in the virtual PC on
+# 11 December 2026: the printers' service pulls in network-online.target).
+ConditionKernelCommandLine=!tc_mode=install
+ConditionKernelCommandLine=!tc_mode=remove
+
 [Timer]
 OnBootSec=120s
 OnUnitActiveSec=600s

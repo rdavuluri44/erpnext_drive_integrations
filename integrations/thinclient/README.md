@@ -106,6 +106,10 @@ systemd -> thinclient-kiosk.service: user "kiosk" -> cage -> Chromium --kiosk on
 | `profile.example.json` | Example profile, reserved names and addresses only. |
 | `templates/` | The browser launcher and the grub menus of the stick and the desktop option. |
 | `windows/`, `linux/` | The office desktop option's install and uninstall scripts and README for a Windows PC and a Linux PC (P195), copied into the bundle by `build_desktop.sh`. |
+| `build_stick.sh`, `stick_in_container.sh` | The stick image, the one download (P218): the system, its slots and data partitions, and the install bundle on its TC_INSTALL drive. Also writes `install.tar` (the bundle without its system files) for the update address. |
+| `build_desktop.sh` | The install bundle, run by `build_stick.sh` (P218; before, a separate download). |
+| `stick_manifest.py` | The signed update list (`latest.json`): the three system files and, from P218, `install.tar`. |
+| `rootfs/usr/local/sbin/thinclient-install` | The stick's install mode (P218): "Install on this PC" and "Remove from this PC" on a text screen. |
 | `rootfs/` | Fixed files copied into the system (kiosk, printer and status services, PAM, logind, journald, sysctl, network, initramfs). |
 
 Build output (`--out DIR`, mode 700, because the image holds the profile's private values):
@@ -182,6 +186,8 @@ default (in `thinclient.py`, `DEFAULTS`) and a range checked before anything is 
 | `start_screen.grid` | `60` | `flip`: how many lines, 4 to 120; `tiles`: tiles per side, 4 to 24 (in the file). |
 | `start_screen.seconds` | `4` | 1 to 10: how long the logo takes to come together (in the file). |
 | `start_screen.repeat` | `alternate` | `alternate`: the start screen stays until the next page, and the lines go over the logo again, the other way each time (left to right, right to left, ...); `once`: the logo comes together once and stays (P207; in the file, left out at the default so older images still take it). |
+| `boot_menu.seconds` | `5` | 1 to 30 (P218, in the signed file): how long an office desktop's boot menu waits before it starts the default line. The thin client writes it into its TC_DATA's `grubenv` (`menu_seconds`) at the next start or as soon as the settings change; the menu reads it at the following start. Without it, the build's `--menu-seconds` (5). Left out of the signed file at its default, so older images still take the file; images built before P218 refuse a file that carries it, so set it only once every thin client runs a P218 image. |
+| `boot_menu.default` | `thinclient` | `thinclient` or `other` (P218, in the signed file): which line of an office desktop's menu starts when nobody chooses. `other` is the first other system the menu found (Windows when the PC has it). While an update's trial is pending the thin client stays the default, so the new version is tried. A stick has no visible menu and ignores both. |
 | `boot.serial_log` | `false` | `true` sends the kernel and journal messages to the serial port (for the virtual-machine test). It never opens a login. The other `boot.*` settings of the network-boot days are ignored when an old profile still carries them. |
 
 ## The USB stick (P166, decided 6 December 2026)
@@ -199,6 +205,55 @@ Limits: Secure Boot checks Debian's loader and kernel, not our system image or t
 the stick in hand can change it; the protection is the passkey on the person's phone and the stick's custody.
 Nothing secret is readable on the stick: the saved Wi-Fi networks are in the vault, which only the PC it was made in
 opens (owner, 8 December 2026; until then the password was typed at each start).
+
+## One download: the stick, its install drive and its install mode (P218, owner, 10 December 2026)
+
+"take out any working usb.key and use it to install efi image on any new pc ... even when a pc has an installed
+windows or a Linux os"; "make this stick accessible from inside the windows and linux and install efi boot image by
+using script"; "we'll not have a separate efi folder for download now. i'll get just a usb stick image and thats it".
+
+- **TC_INSTALL, partition 6** of every stick (after TC_VAULT): FAT32, GPT type basic data, GPT attribute 60
+  (read-only, which Windows honours), sized from the bundle (its size plus a quarter and 64 MB, about 0.9 GB;
+  `--install-mb`). It holds the install bundle: `install.cmd`, the Windows and Linux scripts, `efi/`, `live/`,
+  `SHA256SUMS`, `README.txt`. Plugged into a running Windows or Linux PC it shows as a drive, and the installers run
+  from it (they read only the folder they are in). The thin client never starts from it or reads it at a normal start;
+  nothing of the stick's identity (vault, node state, Wi-Fi name) is on it.
+- **Kept current by the update:** the signed list names `install.tar` (the new version's bundle without its system
+  files) beside the three system files; a stick keeps it in the slot it writes, and once that version has started well
+  (`thinclient-stick-install.timer`, five minutes after a start) `thinclient-stick install` writes the bundle and the
+  slot's system files onto TC_INSTALL: `install.cmd` and `SHA256SUMS` are taken away first and put back last, after
+  every file was checked, and attribute 60 is lifted only while it writes. A stick made before P218 gets partition 6
+  added in the room after its last partition (the GPT's backup header first moved to the disk's end; no other
+  partition is touched); a stick with no room says so in its log and keeps working without it (write it once from a
+  new image). Images before P218 ignore `install.tar`. A trial that fails never reaches TC_INSTALL; a desktop has no
+  TC_INSTALL and does not fetch it.
+- **Install mode:** the stick's menu is hidden; holding Shift (or pressing Esc) while the stick starts shows it, with
+  "Install on this PC" and "Remove from this PC" after the thin client (never the default). Both start the good slot's
+  signed system with `tc_mode=install` or `tc_mode=remove` and `systemd.unit=thinclient-install.target`: only the basic
+  system and `thinclient-install` run, on the text screen; the vault, the private network, the support screen and
+  report, the kiosk and the network stay off. It lists the PC's disks (never the stick, never another thin-client
+  stick) and what it would do, asks for the disk and the word INSTALL (or REMOVE), and then:
+  - a **blank disk** (no table, no partitions, no signature): a GPT, an EFI partition (512 MB) and then the bundle's
+    `linux/install-thinclient.sh --from-stick`;
+  - a **GPT disk with an EFI partition and 2 GB unallocated**: the same script, which adds TC_DATA there and uses the
+    EFI partition;
+  - **no room, or BitLocker on any disk**: nothing; it says to run the installer from the TC_INSTALL drive inside the
+    PC's own system (Windows: `install.cmd`, which takes the room from C: and suspends BitLocker for one restart).
+  It never shrinks, resizes or moves a partition. The script keeps its record in memory and on the PC's EFI partition
+  (`\EFI\thinclient-record\install.json`); "Remove from this PC" finds that record and runs
+  `linux/uninstall-thinclient.sh --record`. A setup made from inside Windows or Linux is removed there. Every remove
+  (the stick's, the Linux and the Windows uninstaller) wipes TC_DATA before deleting it, so nothing of the thin client
+  (its vault file, Wi-Fi name, logs) stays in the freed space, and says how much it wiped. Linux: zeros over the whole
+  partition up to 8 GB (2 GB by default), else each file overwritten and deleted and its first and last 64 MB zeroed.
+  Windows: inside the volume only, each file overwritten and deleted, then `cipher /w` over its free space; a failure
+  stops before the partition is deleted. Like any new PC,
+  an installed PC is approved by an administrator at its first start.
+- **The installed PC's menu lists every system** (`templates/desktop-grub.cfg`): at each start it searches every
+  partition with an `\EFI` folder for Windows Boot Manager and for other systems' loaders (`shimx64.efi`, else
+  `grubx64.efi`, else `systemd-bootx64.efi` in `\EFI\<name>\`) and adds a line for each, leaving out our own boot
+  files, the firmware's fallback copy (`\EFI\BOOT`) and a stick's partitions. The wait and the default line are the
+  signed settings `boot_menu.seconds` and `boot_menu.default` (above). Debian's Microsoft-signed shim and grub stay the
+  loader (Secure Boot on); Limine and rEFInd were set aside because they are not Microsoft-signed.
 
 ## The private network and the support screen (P194, owner, 7 December 2026)
 
@@ -284,14 +339,15 @@ The steps, roles and what to do when a PC does not start are in the SOP,
 
 ```
 sudo integrations/thinclient/build_in_container.sh --profile PROFILE.json --out OUT
-sudo integrations/thinclient/stick_in_container.sh --out OUT --version VERSION       # a stick image
+sudo integrations/thinclient/stick_in_container.sh --out OUT --version VERSION       # the stick image: the one download
 sudo integrations/thinclient/qemu_stick_test.sh ...                                   # the stick in a virtual PC, Secure Boot on
-sudo integrations/thinclient/desktop_in_container.sh --out OUT --version VERSION      # the office desktop option's bundle
 ```
 
-A new version reaches the sticks and the office desktops through their update address (`update_url`, a signed
-`latest.json`); a desktop set up before 10 December 2026 takes the new bundle's `install.cmd` once (it upgrades in
-place). Both keep the previous version as the way back (the SOP).
+The stick image carries the install bundle for office desktops on its TC_INSTALL drive (P218); there is no separate
+desktop download any more. A new version reaches the sticks and the office desktops through their update address
+(`update_url`, a signed `latest.json`, with `install.tar` for the sticks' install drives); a desktop set up before 10
+December 2026 runs `install.cmd` from a current stick's TC_INSTALL drive once (it upgrades in place). Both keep the
+previous version as the way back (the SOP).
 
 ## History: network boot
 
@@ -312,7 +368,8 @@ ignored.
   rendered kiosk, browser policy, printers and build settings, that no network-boot file is rendered any more and an
   old profile with its keys still passes, and that no address or host other than reserved ones appears in the module
   or in what the defaults and the example render. The other `tests/test_thinclient_*.py` cover the stick, the Windows
-  desktop option, Wi-Fi, downloads and the private-network node.
+  desktop option, Wi-Fi, downloads and the private-network node; `tests/test_thinclient_install.py` the stick's
+  TC_INSTALL drive, its refresh after an update, the install mode and the desktop menu's settings (P218).
 - `qemu_stick_test.sh`: the built stick in a virtual PC with Secure Boot on (see the SOP).
 
 ## Measurements
@@ -345,6 +402,10 @@ Later builds record theirs in the release record.
 
 ## What is not done yet
 
+- P218 on real hardware: the install mode, the TC_INSTALL drive seen by Windows (read-only by attribute 60) and
+  Linux, partition 6 added to a stick in use, and the menu's search with a real Windows. Tried in the virtual PC on 11
+  December 2026 (install on a blank disk and next to a stand-in Windows, the refusals, remove, the menu with Secure
+  Boot on).
 - The real stick and desktop option on the office's PCs (real TPMs, real firmware, a real Secure Boot update), and the
   admin screen that lists the nodes (P196).
 - Bluetooth phone sign-in on real hardware and real adapters; the two real printers (driverless printing is

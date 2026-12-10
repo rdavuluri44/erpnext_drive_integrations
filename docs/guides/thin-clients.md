@@ -10,7 +10,8 @@ with the passkey on their own phone (QR code, Bluetooth nearness) and print to t
 | Role | Uses it for |
 |:--|:--|
 | Office staff | the Desk, mail, Drive and chat in the browser; printing |
-| Operator | building, trying and rolling out images; writing sticks and desktop bundles; approving a waiting stick |
+| Operator | building, trying and rolling out images; writing sticks (the one download, with the install bundle on it); approving a waiting stick |
+| IT or the owner at a PC | setting a PC up from a stick (its TC_INSTALL drive inside Windows or Linux, or the stick's "Install on this PC") and removing it |
 | Owner | the go for a new image on the office's PCs; printers, browser rules and packages |
 
 *Status: the stick and the desktop option are built and tried in a virtual PC on the test VM; no real office PC runs
@@ -30,9 +31,9 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
    --out <folder>` (about 7 minutes, 4 GB of disk).
 3. **Try** the same commit with the test profile in a virtual PC with Secure Boot on (`qemu_stick_test.sh`), as in
    the SOP.
-4. **Make the stick or the desktop bundle:** `stick_in_container.sh` writes the stick image (with a single-use
-   private-network key per stick), `desktop_in_container.sh` the bundle for an office Windows or Linux desktop; the steps are in
-   the SOP.
+4. **Make the stick:** `stick_in_container.sh` writes the stick image (with a single-use private-network key per
+   stick). It is the one download (P218): it carries the install bundle for office Windows and Linux desktops on its
+   TC_INSTALL drive, and its own menu can install the thin client on a PC; the steps are in the SOP.
 5. **The PC:** Secure Boot on, a way to start from the USB stick first (the desktop option adds its own boot entry); a
    wired cable or Wi-Fi; a Bluetooth adapter (built in or USB) for the phone sign-in.
 6. **Check:** the PC shows the Desk full-screen, a passkey sign-in from a phone works, a test page prints on each
@@ -52,6 +53,11 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
   update; a stick installs it into its idle slot and falls back to the good slot if the new one does not start. The
   way back is publishing the previous version again (the SOP).
 - **A PC that does not start:** the table in the SOP, by what the screen shows.
+- **Setting a PC up** (P218): plug any current stick into the running PC and run the installer from its TC_INSTALL
+  drive (Windows: `install.cmd`; Linux: `linux/install-thinclient.sh`), or start the PC from the stick, hold Shift,
+  and choose "Install on this PC" (a blank disk, or unallocated space next to an EFI partition). Removing: the
+  uninstaller inside the PC's system, or the stick's "Remove from this PC" for a setup made from the stick. The new
+  PC shows a code; an administrator approves it. The installed PC's menu lists every system it has.
 
 ## 4. The rules (logic)
 
@@ -144,6 +150,38 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
   and an upgrade copied that into the boot settings as the old slot's version. The installer now keeps only a version
   name (letters, digits, `.`, `_`, `-`), from the bundle and from an old record alike; anything else becomes empty.
   On a PC that already has such a name, the next update writes over it.
+- **One download: the stick** (owner, 10 December 2026: "we'll not have a separate efi folder for download now. i'll
+  get just a usb stick image and thats it"; "take out any working usb.key and use it to install efi image on any new
+  pc ... even when a pc has an installed windows or a Linux os"). **Replaces** the separate desktop bundle (P195,
+  7 December 2026). Every stick has a sixth partition, TC_INSTALL (FAT32, GPT attribute 60 so Windows keeps it
+  read-only), holding the install bundle; Windows and Linux see it as a drive and their installers run from it. Why:
+  one thing to build, publish and carry, and any stick at hand can set up a PC. The thin client never starts from
+  TC_INSTALL, and nothing of a stick's identity is on it.
+  - **Kept current by the update:** the signed list names the new version's `install.tar`; once that version has started
+    well, the stick writes it and the slot's system onto TC_INSTALL, its `install.cmd` and `SHA256SUMS` last, after
+    every file was checked. A stick made before P218 adds TC_INSTALL as partition 6 when there is room after its last
+    partition (moving only the GPT's backup header), else logs it and goes on (such a stick is written again once).
+  - **The stick's install mode:** "Install on this PC" and "Remove from this PC" in the stick's hidden menu (Shift), never
+    the default. They start the same signed system with only the install program running: no vault, no network, no
+    private network. It works only on a blank disk (a new GPT, an EFI partition, TC_DATA) or on unallocated space next
+    to an EFI partition, and never shrinks, resizes or moves a partition; a PC with no room or with BitLocker is sent to
+    the installer inside its own system (Windows shrinks C: and suspends BitLocker for one restart). It reuses the Linux
+    installer (`--from-stick`), which keeps the record on the PC's EFI partition for the stick's "Remove".
+  - **Remove wipes TC_DATA** (owner's coordinator, 11 December 2026, after the virtual PC showed the old TC_DATA's
+    contents still on the disk after a remove; before: the partition was only deleted). Every remove path (the stick's
+    "Remove from this PC", the Linux and the Windows uninstaller) wipes TC_DATA before deleting it and says how much it
+    wiped. Linux overwrites the partition's own sectors with zeros: all of them up to 8 GB (2 GB by default); a larger
+    one has each file overwritten and deleted, then its first and last 64 MB zeroed. Windows works inside the TC_DATA
+    volume only, never by raw writes to the disk that holds C:: a drive letter for a moment, each file overwritten and
+    deleted, then Windows' own `cipher /w` over the volume's free space, the letter removed, and only then the partition
+    deleted and C: grown back. A step that fails stops the remove before the partition is deleted, so it can be run
+    again. The REMOVE confirmation is unchanged.
+  - **The installed PC's menu lists every system** at each start: Windows Boot Manager and other systems' loaders
+    (`shimx64.efi`, `grubx64.efi`, `systemd-bootx64.efi` in `\EFI\<name>\`), replacing the one fixed "Windows" line
+    (and the Linux installer's own line for the PC's Linux). Debian's Microsoft-signed shim and grub stay the loader, so
+    Secure Boot stays on; Limine and rEFInd were set aside because they are not Microsoft-signed. The wait and the
+    default line are signed settings (`boot_menu.seconds`, 5, 1 to 30; `boot_menu.default`, `thinclient` or `other`),
+    written into the desktop's boot state; while an update's trial is pending the thin client stays the default.
 - **A desktop finds its own partition by its ID, never by its label** (owner, 10 December 2026, a Windows PC stopped with
   "file /live/vmlinuz not found"). A thin-client stick plugged into the PC has partitions labelled TC_DATA and TC_VAULT
   too; the menu and the system use only the desktop's own, named by its ID on the kernel command line (`tc_data=`).
@@ -202,14 +240,16 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
 | `rootfs/etc/systemd/system/thinclient-vault.service` | Opens the stick's vault at the start, before Wi-Fi and the node |
 | `windows/install.cmd` | One click: the Windows installer as administrator with the build's fingerprint |
 | `rootfs/usr/local/sbin/thinclient-tailnet` (+ `thinclient-tailscaled`, `thinclient-tailnet` services) | The private-network node: state in the stick's vault sealed to the PC's TPM 2.0, join with the single-use key once, the approval page for a moved or expired stick, the VNC firewall rule (P194) |
-| `build_desktop.sh`, `desktop_in_container.sh`, `templates/desktop-grub.cfg`, `windows/`, `linux/` | An office desktop without a stick: the bundle and the Windows and Linux install and uninstall scripts (P195; SOP "Office desktop without a stick", and its part "A Linux PC": TC_DATA only in unallocated space, never a shrink) |
+| `build_desktop.sh`, `templates/desktop-grub.cfg`, `windows/`, `linux/` | An office desktop without a stick: the bundle (built by `build_stick.sh` onto the stick's TC_INSTALL since P218), the menu that finds every system, and the Windows and Linux install and uninstall scripts (P195; SOP "Office desktop without a stick", and its part "A Linux PC": TC_DATA only in unallocated space, never a shrink; `--from-stick` and `--record` for the stick's install mode) |
+| `build_stick.sh`, `stick_in_container.sh`, `stick_manifest.py`, `templates/stick-grub.cfg` | The stick image, the one download (P218): partition 6 TC_INSTALL with the bundle, `install.tar` for the update list, the hidden menu with "Install on this PC" and "Remove from this PC" |
+| `rootfs/usr/local/sbin/thinclient-install` (+ `thinclient-install.target`, `.service`) | The stick's install mode on a text screen (P218): lists the disks and what it would do, asks for the disk and the word INSTALL or REMOVE, runs the bundle's Linux scripts; the vault and private-network services carry `ConditionKernelCommandLine=!tc_mode=...` |
 | `integrations/headscale/approve-thinclient.sh`, `expire_thinclients.py` | On the control server: approve a waiting stick by its code; thin-client nodes expire after `HEADSCALE_THINCLIENT_EXPIRY_DAYS` (30, 1 to 365) (P194) |
 | `rootfs/usr/local/sbin/thinclient-vnc-gate` (+ `thinclient-vnc.service`) | The consent gate on the private-network address only: asks the person, logs, then joins the connection to wayvnc (P194) |
 | `rootfs/usr/local/sbin/thinclient-vnc` | wayvnc as the kiosk user on a private socket, started by the gate only after consent |
 | `rootfs/usr/share/thinclient/consent-extension/`, `thinclient-consent-host` | The prompt and banner over the page (our extension, the only one allowed), and its native-messaging link to the gate |
 | `rootfs/usr/local/lib/thinclient/tcsettings.py`, `rootfs/usr/local/sbin/thinclient-settings` (+ two services) | The signed settings file: checks, signature (gpgv), last good copy, serial, what each setting becomes on the PC |
 | `sign_settings.py` | Makes and signs the settings file from the profile |
-| `rootfs/usr/local/sbin/thinclient-stick` (+ `thinclient-stick-update`, `thinclient-stick-good` timers) | The update for sticks and, since 10 December 2026, desktops: fetch the signed list, write the idle slot (a stick's partition, a desktop's `\live` or `\live-b` folder), trial, mark good |
+| `rootfs/usr/local/sbin/thinclient-stick` (+ `thinclient-stick-update`, `thinclient-stick-good`, `thinclient-stick-install` timers) | The update for sticks and, since 10 December 2026, desktops: fetch the signed list, write the idle slot (a stick's partition, a desktop's `\live` or `\live-b` folder), trial, mark good; `install`: TC_INSTALL from the good slot, partition 6 added to an older stick (P218); `menu`: the desktop menu's wait and default line into its `grubenv` (P218) |
 | `rootfs/usr/local/sbin/thinclient-support-report` (+ timer) | The support report, sent through the sign-in gate to the settings server (`/thinclient/reports/<node>/report.txt`) |
 | `integrations/headscale/settings-nginx.conf`, `render.py` (`reports_from`) | The server takes reports by PUT only, from the gate's address only (the proxy's `ipAllowList`), at most 256 KB, never served back |
 
@@ -222,8 +262,9 @@ changes them through the private profile and a new image; the owner decides on p
 **With `settings.url` (P194)** the operational ones (`desk_url`, `allowed_hosts`, `language`, `keyboard_layout`,
 `display_scale`, `silent_printing`, `printers`, `default_printer`, `printer_retry_seconds`, `update_url`,
 `update_max_kbps`, `tailnet.*`, and the new `support.consent_timeout_seconds` (30, 10 to 120),
-`support.max_session_minutes` (60, 5 to 480), `support.report_minutes` (60, 0 to 1440; 0 = no report) and
-`settings_interval_minutes` (5, 1 to 60)) go into the signed file
+`support.max_session_minutes` (60, 5 to 480), `support.report_minutes` (60, 0 to 1440; 0 = no report),
+`settings_interval_minutes` (5, 1 to 60), and P218's `boot_menu.seconds` (5, 1 to 30) and `boot_menu.default`
+(`thinclient` or `other`)) go into the signed file
 instead (`sign_settings.py`); a change needs a new signed file, not a new image (SOP, "The signed settings file").
 Refusals logged by the thin client: a bad signature, a value out of range, an older serial; the last good copy stays.
 
@@ -234,7 +275,16 @@ an admin screen for it comes with P196).
 Tests: `tests/test_thinclient.py`, `tests/test_thinclient_tailnet.py`, `tests/test_headscale_expiry.py`,
 `tests/test_thinclient_consent.py`, `tests/test_thinclient_settings.py` (P194), `tests/test_thinclient_stick.py` (updates,
 sticks and desktops), `tests/test_thinclient_desktop.py` (the desktop menu and installers), `tests/test_thinclient_report.py`
-(the support report), `tests/test_thinclient_start_screen.py` (the built-in logo).
+(the support report), `tests/test_thinclient_start_screen.py` (the built-in logo), `tests/test_thinclient_install.py`
+(P218: TC_INSTALL, its refresh, the install mode, the menu settings).
+
+**Refusals of the stick's install mode** (each changes nothing): "This stick has no TC_INSTALL partition" (write it
+again from a new image); "The stick's TC_INSTALL drive is incomplete" (it is being refreshed: start the stick, wait);
+a disk listed with "this PC uses BitLocker", "only N MB unallocated", "not GPT-partitioned", "no EFI partition on this
+disk" or "the thin client is already on this disk"; "is no longer blank: not touched"; "No setup made from a stick was
+found on this PC" (remove it inside its own system). The Linux script's own refusals follow ("--from-stick needs
+--disk", "is the stick this runs from", "already has a partition labelled TC_DATA", "the thin client was set up here
+from a stick").
 
 **Refusals the Windows installer gives** (each changes nothing): "A setup on this PC stopped part-way" (run the
 uninstall, then the install); "The record does not say where TC_DATA is" (a record from before partition offsets: same);
@@ -250,4 +300,5 @@ browser's home page is the Desk). If a page ever fills the screen with no way ba
 
 - SOP: [thin-client image](../sop/thin-client-image.md) (build, try, roll out, roll back, a PC that will not start).
 - Guides: [Sign-in](sign-in.md) (passkeys), [The Desk](desk-portal.md).
-- Work items: P166 (thin clients), P167 (the phone system's server), P48 (branch routers).
+- Work items: P166 (thin clients), P167 (the phone system's server), P48 (branch routers), P195 (office desktops),
+  P218 (the stick as the one download and installer).

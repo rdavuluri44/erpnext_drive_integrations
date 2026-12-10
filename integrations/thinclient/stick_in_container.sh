@@ -2,6 +2,10 @@
 # Make the USB stick image inside a pinned Debian container (P166), so the build host only needs Docker.
 #
 #   sudo ./stick_in_container.sh --out DIR --version VERSION [--slot-mb N] [--wifi-name NAME] [--authkey-file FILE]
+#                                [--menu-seconds N] [--install-mb N]
+#
+# The stick image is the one download (P218, owner 10 December 2026): it carries the install bundle for Windows and
+# Linux PCs on its TC_INSTALL partition (build_stick.sh runs build_desktop.sh inside the same container).
 #
 # DIR is build.sh's output folder; VERSION must already be built there. The signed boot files come from the same
 # Debian snapshot as the image.
@@ -14,7 +18,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --out) out=$(readlink -f "$2"); shift 2 ;;
     --version) version=$2; shift 2 ;;
-    --slot-mb|--wifi-name) rest+=("$1" "$2"); shift 2 ;;
+    --slot-mb|--wifi-name|--menu-seconds|--install-mb) rest+=("$1" "$2"); shift 2 ;;
     --authkey-file) key=$(readlink -f "$2"); rest+=(--authkey-file /key); shift 2 ;;
     *) die "unknown argument $1" ;;
   esac

@@ -39,6 +39,7 @@ RESTART = {                # what each group of changed files needs
     'support': [['systemctl', 'try-restart', 'thinclient-vnc.service']],
     'report': [['systemctl', 'daemon-reload'], ['systemctl', 'try-restart', 'thinclient-support-report.timer']],
     'update': [],
+    'bootmenu': [['/usr/local/sbin/thinclient-stick', 'menu']],   # P218: the desktop's menu wait and default line
 }
 
 

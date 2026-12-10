@@ -4,6 +4,7 @@
 #
 # Run as root from the bundle folder:   sudo bash linux/install-thinclient.sh [--dry-run] [--sums-sha256 HEX]
 #                                                                          [--disk /dev/DISK] [--partition-mb N]
+#                                                                          [--from-stick]
 #  1. Checks (nothing changes yet): root, UEFI, the bundle against SHA256SUMS (and SHA256SUMS against the published
 #     fingerprint when --sums-sha256 is given), the EFI system partition, no Debian boot menu of another system on it,
 #     and enough UNALLOCATED space on the disk. It never shrinks, resizes or moves a partition: with no free space it
@@ -13,10 +14,16 @@
 #  3. Makes one ext4 partition, label TC_DATA (default 2048 MB, 1024 to 8192), in the free space. It holds the system
 #     files and the node's vault file. GPT attributes 62 and 63 are set (hidden, no automount), as on Windows.
 #  4. Copies Debian's Microsoft-signed shim and signed grub to the EFI partition (/EFI/thinclient, the menu in
-#     /EFI/debian/grub.cfg), so Secure Boot stays on. The menu's second entry starts this PC's own system.
+#     /EFI/debian/grub.cfg), so Secure Boot stays on. The menu finds this PC's other systems by itself at each start
+#     (P218): Windows, this Linux and any other.
 #  5. Adds a firmware boot entry (named by the bundle's boot-name) first in BootOrder, the old order after it; a small boot-time service
 #     puts it first again if a system update moves it.
 # --dry-run prints every step and changes nothing. Undo everything with uninstall-thinclient.sh.
+# --from-stick (P218): run by the stick's install mode (thinclient-install), from the stick's own system, not from a
+# system installed on the PC. --disk is then required and may not be the stick; the record is kept in memory and on the
+# PC's EFI partition (/EFI/thinclient-record/install.json), where the stick's "Remove from this PC" finds it; no
+# boot-order service is made (there is no system of ours on the PC to run it); only the target disk is checked for a
+# TC_DATA partition (the stick has its own).
 # Written with AI assistance (Claude Code).
 set -euo pipefail
 set -E
@@ -35,19 +42,23 @@ entry_label=$(head -n1 "$bundle/boot-name" 2>/dev/null || true); entry_label=${e
 printf '%s' "$entry_label" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9 ._()+-]{0,31}$' || { echo "boot-name: not a boot name" >&2; exit 1; }
 helper=/usr/local/sbin/thinclient-bootorder
 unit=/etc/systemd/system/thinclient-bootorder.service
+esp_record_dir=EFI/thinclient-record   # P218: the record on the PC's EFI partition, for a setup made from the stick
 
-dry=0 sums_expected='' disk='' partition_mb=2048
-usage() { sed -n '5,6p' "$0" | sed 's/^# \{0,1\}//'; }
+dry=0 sums_expected='' disk='' partition_mb=2048 from_stick=0
+usage() { sed -n '5,7p' "$0" | sed 's/^# \{0,1\}//'; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) dry=1; shift ;;
     --sums-sha256) sums_expected=${2:-}; shift 2 || { usage; exit 2; } ;;
     --disk) disk=${2:-}; shift 2 || { usage; exit 2; } ;;
     --partition-mb) partition_mb=${2:-}; shift 2 || { usage; exit 2; } ;;
+    --from-stick) from_stick=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) say "unknown argument: $1"; usage; exit 2 ;;
   esac
 done
+rec_esp=''
+if [ "$from_stick" = 1 ]; then state_dir=/run/thinclient-install; state=$state_dir/install.json; rec_esp=yes; fi
 
 changing=0      # 1 once the disk may have changed: a failure then runs the uninstall
 tc_mnt='' esp_tmp='' menu=''
@@ -62,7 +73,7 @@ fail() {
   if [ "$changing" = 1 ]; then
     say 'The setup failed. Undoing what was made so far (uninstall-thinclient.sh)' >&2
     cleanup
-    if ! bash "$here/uninstall-thinclient.sh"; then
+    if ! bash "$here/uninstall-thinclient.sh" --record "$state"; then
       say "The undo did not finish. The record is kept in $state; run uninstall-thinclient.sh again." >&2
     fi
   fi
@@ -97,6 +108,14 @@ for tool in sha256sum sgdisk efibootmgr mkfs.ext4 partx blkid lsblk findmnt bloc
   command -v "$tool" >/dev/null 2>&1 || fail "$tool is missing (Debian/Ubuntu: apt install gdisk efibootmgr e2fsprogs util-linux)"
 done
 [ "$dry" = 1 ] && say 'Dry run: every step is shown, nothing is changed.'
+medium_disk=''
+if [ "$from_stick" = 1 ]; then
+  [ -n "$disk" ] || fail '--from-stick needs --disk /dev/DISK (the PC'"'"'s disk).'
+  # The stick this system runs from: never a target.
+  medium=$(findmnt -nvo SOURCE /run/live/medium 2>/dev/null || true)
+  if [ -n "$medium" ]; then medium_disk=/dev/$(lsblk -ndo PKNAME "$medium" 2>/dev/null || true); fi
+  [ "$(readlink -f "$disk")" != "$(readlink -f "${medium_disk:-/nonexistent}")" ] || fail "$disk is the stick this runs from."
+fi
 
 sb=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c 2>/dev/null | tr -d ' ' || true)
 if [ "$sb" = 1 ]; then say 'Secure Boot is on (the signed shim is used)'; else say 'Secure Boot is off'; fi
@@ -148,10 +167,15 @@ debian_menu_is_other() { [ -f "$esp_mnt/EFI/debian/grub.cfg" ] && ! head -n1 "$e
 if debian_menu_is_other; then
   fail 'The EFI partition already has a Debian boot menu (/EFI/debian/grub.cfg: this PC runs Debian, or another Linux using Debian'"'"'s boot files): not touched. Use a stick instead.'
 fi
+[ ! -e "$esp_mnt/$esp_record_dir" ] || fail "$esp_mnt/$esp_record_dir exists: the thin client was set up here from a stick. Remove it first (the stick's \"Remove from this PC\")."
 [ ! -e "$esp_mnt/EFI/thinclient" ] || fail "$esp_mnt/EFI/thinclient already exists but there is no record: left from an earlier setup? Check it and remove it by hand first."
 esp_free_kb=$(df -Pk "$esp_mnt" | awk 'NR == 2 { print $4 }')
 [ "$esp_free_kb" -ge 20480 ] || fail 'The EFI partition has less than 20 MB free.'
-! blkid -L TC_DATA >/dev/null 2>&1 || fail "A partition labelled TC_DATA already exists ($(blkid -L TC_DATA)): not set up twice."
+if [ "$from_stick" = 1 ]; then   # the stick has its own TC_DATA: only the PC's disk counts
+  ! lsblk -nro LABEL "$disk" 2>/dev/null | grep -qx TC_DATA || fail "$disk already has a partition labelled TC_DATA: not set up twice."
+else
+  ! blkid -L TC_DATA >/dev/null 2>&1 || fail "A partition labelled TC_DATA already exists ($(blkid -L TC_DATA)): not set up twice."
+fi
 
 # The disk for TC_DATA: --disk, else the system disk. Only unallocated space is used.
 disk=${disk:-$system_disk}
@@ -186,28 +210,10 @@ say "TC_DATA: partition $partnum on $disk, sectors $start to $end ($partition_mb
 boot_order_before=$(efibootmgr | sed -n 's/^BootOrder: *//p' | tr -d ' ')
 version=$(head -n1 "$bundle/version" | tr -cd 'A-Za-z0-9._+-')
 
-# The menu: the bundle's menu up to its "Windows" entry, then this PC's own system (the loader of the first boot entry
-# before the setup), then Windows again if this PC also has it.
-own_path='' own_name=''
-first_entry=${boot_order_before%%,*}
-if [ -n "$first_entry" ]; then
-  line=$(efibootmgr -v | grep -i "^Boot$first_entry" || true)
-  own_path=$(printf '%s' "$line" | grep -oi '\\EFI\\[^)[:space:]]*\.efi' | head -n1 | tr '\134' '/' || true)
-  own_name=$(printf '%s' "$line" | sed -e 's/^Boot[0-9A-Fa-f]\{4\}\*\{0,1\} *//' -e 's/\t.*//' | tr -cd 'A-Za-z0-9 ._-' | cut -c1-40)
-  if [ -n "$own_path" ] && [ ! -f "$esp_mnt$own_path" ]; then own_path=''; fi
-fi
+# The menu: the bundle's menu as it is. It finds this PC's other systems by itself at each start (P218: Windows, this
+# Linux, any other), so nothing about them is written in here.
 menu=$(mktemp)
-awk '/^menuentry "Windows"/ { exit } { print }' "$bundle/efi/grub.cfg" > "$menu"
-if [ -n "$own_path" ]; then
-  say "The menu's second entry starts this PC's system: ${own_name:-this PC} ($own_path)"
-  printf 'menuentry "%s" {\n  search --no-floppy --file --set=root %s\n  chainloader %s\n}\n' \
-    "This PC's system (${own_name:-$first_entry})" "$own_path" "$own_path" >> "$menu"
-else
-  say "Note: this PC's own boot loader was not found on the EFI partition; start it from the PC's boot menu (F12, F11 or Esc)."
-fi
-if [ -f "$esp_mnt/EFI/Microsoft/Boot/bootmgfw.efi" ]; then
-  awk '/^menuentry "Windows"/ { on = 1 } on { print }' "$bundle/efi/grub.cfg" >> "$menu"
-fi
+cat "$bundle/efi/grub.cfg" > "$menu"
 
 # ---- the record, written before anything changes on the disk, so a failure part-way can always be undone ----
 # stage: started (nothing on the disk yet) -> partition -> efi -> entry -> done.
@@ -215,11 +221,17 @@ stage=started entry='' unit_made=no
 save_record() {
   [ "$dry" = 1 ] && return 0
   mkdir -p "$state_dir"; chmod 700 "$state_dir"
-  printf '{\n  "stage": "%s",\n  "disk": "%s",\n  "partition_number": "%s",\n  "partition_start": "%s",\n  "partition_mb": "%s",\n  "esp": "%s",\n  "entry": "%s",\n  "boot_order_before": "%s",\n  "unit": "%s",\n  "installed": "%s",\n  "version": "%s"\n}\n' \
+  printf '{\n  "stage": "%s",\n  "disk": "%s",\n  "partition_number": "%s",\n  "partition_start": "%s",\n  "partition_mb": "%s",\n  "esp": "%s",\n  "entry": "%s",\n  "boot_order_before": "%s",\n  "unit": "%s",\n  "installed": "%s",\n  "version": "%s",\n  "record_on_esp": "%s"\n}\n' \
     "$stage" "$disk" "${rec_partnum:-}" "${rec_start:-}" "$partition_mb" "$esp_dev" "$entry" "$boot_order_before" \
-    "$unit_made" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$version" > "$state.tmp"
+    "$unit_made" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$version" "$rec_esp" > "$state.tmp"
   mv "$state.tmp" "$state"
   sync "$state" 2>/dev/null || sync
+  if [ "$from_stick" = 1 ]; then   # P218: a copy on the PC, where the stick's "Remove from this PC" reads it
+    mkdir -p "$esp_mnt/$esp_record_dir"
+    cp "$state" "$esp_mnt/$esp_record_dir/install.json.tmp"
+    mv "$esp_mnt/$esp_record_dir/install.json.tmp" "$esp_mnt/$esp_record_dir/install.json"
+    sync
+  fi
 }
 rec_partnum='' rec_start=''
 [ "$dry" = 1 ] || changing=1
@@ -268,7 +280,7 @@ tries=0
 version_a=%s
 version_b=
 ' "$version"
-    head -c 1024 /dev/zero | tr ' ' '#'; } | head -c 1024 > "$tc_mnt/grubenv"
+    head -c 1024 /dev/zero | tr '\0' '#'; } | head -c 1024 > "$tc_mnt/grubenv"
 fi
 # The vault file: zeros here; the thin client makes it an encrypted vault at its first start, bound to this PC.
 run dd if=/dev/zero of="$tc_mnt/vault.img" bs=1M count=64 status=none
@@ -301,7 +313,7 @@ fi
 run efibootmgr -q -o "$entry${boot_order_before:+,$boot_order_before}" ||
   fail 'efibootmgr could not put the thin client first in the boot order.'
 # A system update (grub-install) can put its own entry first again: a boot-time service puts ours back first.
-if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+if [ "$from_stick" = 0 ] && command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
   unit_made=yes; save_record
   write_file "$helper" <<'EOF'
 #!/bin/sh
@@ -337,5 +349,9 @@ if [ "$dry" = 1 ]; then
   say 'Dry run finished: nothing was changed. Run again without --dry-run to set it up.'
   exit 0
 fi
-say 'Done. Restart the PC: it starts the thin client after a few seconds (choose this PC'"'"'s system in the menu to start it).'
+if [ "$from_stick" = 1 ]; then
+  say 'Done. Take the stick out and restart the PC: it starts the thin client after a few seconds (the menu lists the PC'"'"'s other systems).'
+else
+  say 'Done. Restart the PC: it starts the thin client after a few seconds (choose this PC'"'"'s system in the menu to start it).'
+fi
 say 'At the first start the screen shows a code: give it to the administrator, who approves the PC.'

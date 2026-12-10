@@ -4,6 +4,9 @@
 Description=Thin client private-network node
 After=network-online.target
 Wants=network-online.target
+# Never in the stick's install mode (P218): it must not open the stick's vault or use its identity.
+ConditionKernelCommandLine=!tc_mode=install
+ConditionKernelCommandLine=!tc_mode=remove
 
 [Service]
 ExecCondition=/usr/local/sbin/thinclient-tailnet enabled

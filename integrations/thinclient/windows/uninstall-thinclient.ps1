@@ -2,7 +2,8 @@
 <#
 .SYNOPSIS
   Remove the thin client from a Windows office desktop (P195): the boot entry, the scheduled task, the boot files on
-  the EFI partition, the TC_DATA partition, and C: grows back to its old size. Run in PowerShell as administrator:
+  the EFI partition, the TC_DATA partition (wiped first, P218), and C: grows back to its old size. Run in PowerShell
+  as administrator:
   .\uninstall-thinclient.ps1   (Windows must be started; start it from the menu's "Windows" entry).
   Afterwards delete the PC's node on the private network's server (headscale nodes delete -i <id>).
 #>
@@ -53,6 +54,52 @@ if (Reached 'efi') {
   }
 }
 
+# TC_DATA is wiped before it is deleted (P218, owner's coordinator, 11 December 2026: nothing of the thin client stays
+# in the freed space). Only inside the TC_DATA volume, never by raw writes to the disk that holds C:: TC_DATA gets a
+# drive letter for a moment, each of its files is overwritten with zeros and deleted, then Windows' own
+# "cipher /w" overwrites all of the volume's free space (0x00, 0xFF, then random), and the letter is removed. Only then
+# is the partition deleted and C: grown back. If any step fails, the script stops before deleting the partition, says
+# so, and leaves TC_DATA as it was (letter removed, hidden again), so it can be run again.
+function Wipe-Files([string]$root) {
+  $count = 0
+  $zeros = New-Object byte[] 1048576
+  foreach ($file in (Get-ChildItem -LiteralPath $root -Recurse -File -Force)) {
+    $left = [int64]$file.Length
+    $stream = [System.IO.File]::Open($file.FullName, 'Open', 'Write', 'None')
+    try {
+      while ($left -gt 0) { $n = [int][math]::Min($left, [int64]$zeros.Length); $stream.Write($zeros, 0, $n); $left -= $n }
+      $stream.Flush($true)
+    } finally { $stream.Close() }
+    Remove-Item -LiteralPath $file.FullName -Force
+    $count++
+  }
+  return $count
+}
+function Wipe-TcData($part, [string]$label) {
+  $mb = [int64]($part.Size / 1MB)
+  if (-not $label) {
+    # A setup that stopped before the format: no file system, so nothing of the thin client was ever written there.
+    Say "TC_DATA was never formatted (the setup stopped before it): nothing to wipe"
+    return
+  }
+  $hidden = $part.IsHidden
+  if ($hidden) { Set-Partition -DiskNumber $s.disk -PartitionNumber $part.PartitionNumber -IsHidden $false }
+  $letter = (68..90 | ForEach-Object { [char]$_ } | Where-Object { -not (Test-Path "$($_):\") } | Select-Object -Last 1)
+  if (-not $letter) { throw 'No free drive letter for TC_DATA, so it could not be wiped' }
+  Add-PartitionAccessPath -DiskNumber $s.disk -PartitionNumber $part.PartitionNumber -AccessPath "$($letter):\"
+  try {
+    Say "Wiping TC_DATA ($mb MB): its files overwritten with zeros and deleted"
+    $files = Wipe-Files "$($letter):\"
+    Say "Wiping TC_DATA's free space with Windows' cipher /w (zeros, ones, then random; this takes a few minutes)"
+    & cipher.exe "/w:$($letter):\" | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "cipher /w ended with code $LASTEXITCODE" }
+    Say "Wiped $files files and all of TC_DATA's free space ($mb MB in all)"
+  } finally {
+    Remove-PartitionAccessPath -DiskNumber $s.disk -PartitionNumber $part.PartitionNumber -AccessPath "$($letter):\" -ErrorAction SilentlyContinue
+    if ($hidden) { Set-Partition -DiskNumber $s.disk -PartitionNumber $part.PartitionNumber -IsHidden $true -ErrorAction SilentlyContinue }
+  }
+}
+
 if ($s.partition_offset) {
   Say 'Removing the TC_DATA partition'
   $part = Get-Partition -DiskNumber $s.disk | Where-Object { $_.Offset -eq [int64]$s.partition_offset }
@@ -60,6 +107,10 @@ if ($s.partition_offset) {
     $label = (Get-Volume -Partition $part -ErrorAction SilentlyContinue).FileSystemLabel
     # A setup that stopped before the format leaves a partition with no label: still ours, at the recorded place.
     if ($label -and $label -ne 'TC_DATA') { throw "The partition at the recorded place is '$label', not TC_DATA: not removed." }
+    try { Wipe-TcData $part $label }
+    catch {
+      throw "The wipe of TC_DATA failed ($($_.Exception.Message)). TC_DATA is not deleted and C: is not grown back; nothing else was changed in this step. Run .\uninstall-thinclient.ps1 again, or tell IT."
+    }
     Remove-Partition -DiskNumber $s.disk -PartitionNumber $part.PartitionNumber -Confirm:$false
   }
 }

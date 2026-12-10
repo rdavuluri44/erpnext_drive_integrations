@@ -4,6 +4,9 @@
 Description=Thin client support screen (VNC with the person's consent, private network only)
 After=thinclient-kiosk.service thinclient-tailnet.service thinclient-settings.service
 Wants=thinclient-tailnet.service
+# Never in the stick's install mode (P218): it must not open the stick's vault or use its identity.
+ConditionKernelCommandLine=!tc_mode=install
+ConditionKernelCommandLine=!tc_mode=remove
 
 [Service]
 ExecCondition=/usr/local/sbin/thinclient-tailnet enabled

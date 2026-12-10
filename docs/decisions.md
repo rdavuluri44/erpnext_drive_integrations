@@ -54,6 +54,10 @@ discussion that led to a decision is not repeated here.
 
 ### The thin client on a Linux office PC: the same bundle, a partition only in free space (P195)
 
+*Replaced in part on 10 December 2026 by the P218 entry at the end of this log: the bundle comes from the stick's
+TC_INSTALL drive, and the menu finds the PC's Linux and other systems at each start instead of the line the script
+wrote from the first boot entry. The rest stands.*
+
 - **Owner (7 December 2026):** "in the uefi boot, pl add instructions for linux systems too".
 - **Decision:**
   - The desktop bundle also carries `linux/install-thinclient.sh`, `linux/uninstall-thinclient.sh` and
@@ -161,6 +165,10 @@ discussion that led to a decision is not repeated here.
   a stick"), guide `docs/guides/thin-clients.md`. Tests:
   `tests/test_thinclient_desktop.py`. **Not tried on a real desktop or in a virtual PC yet** (owner: "skip the test
   image"). AI-assisted by Claude Code.
+- **Replaced in part on 10 December 2026** by "Thin client: the stick is the one download and installs on any PC (P218)"
+  (at the end of this log): the bundle is no longer a separate download (`desktop_in_container.sh` is gone; it is on every
+  stick's TC_INSTALL drive), and the menu finds Windows and other systems at each start instead of one fixed Windows
+  line. The rest of this entry stands.
 
 ### Thin clients: support only with the person's consent, and settings from a signed file (P194)
 
@@ -7718,3 +7726,93 @@ check themselves in keep their existing workflows.
   `rootfs/etc/udev/rules.d/71-thinclient-bluetooth-on.rules`, `rootfs/etc/systemd/system/thinclient-bluetooth-on@.service`,
   `customize.sh`, `thinclient-support-report`; tests `test_thinclient_bluetooth.py`, `test_thinclient_report.py`; guide
   `docs/guides/thin-clients.md`, SOP `docs/sop/thin-client-image.md`, the module README. AI-assisted by Claude Code.
+
+### Thin client: the stick is the one download and installs on any PC (P218, 10 December 2026)
+
+- **Owner (10 December 2026):** "take out any working usb.key and use it to install efi image on any new pc ... even
+  when a pc has an installed windows or a Linux os"; "make this stick accessible from inside the windows and linux and
+  install efi boot image by using script"; "we'll not have a separate efi folder for download now. i'll get just a usb
+  stick image and thats it"; "go".
+- **Decision:**
+  - **TC_INSTALL:** every stick gets a sixth partition after TC_VAULT: FAT32, GPT type basic data (0700), GPT
+    attribute 60 (read-only for Windows), sized from the bundle (bundle plus a quarter plus 64 MB, rounded to 64 MB;
+    256 to 4096 MB; about 0.9 GB today; `--install-mb`). It holds the install bundle (`install.cmd`, `windows/`,
+    `linux/`, `efi/`, `live/`, `SHA256SUMS`, `README.txt`). The thin client never starts from it and never reads it at
+    a normal start; no vault, node state, Wi-Fi name or settings are on it.
+  - **The update keeps it current:** the signed list gains an optional `install` entry naming `install.tar` (the bundle
+    without its `live/` folder; name, size, SHA-256). A stick downloads it into the slot it writes; once that version
+    has started well, `thinclient-stick install` (a timer, five minutes after a start, only from the good slot with no
+    trial) writes the bundle and the slot's system files onto TC_INSTALL. `install.cmd` and `SHA256SUMS` are removed
+    first and written last, after every file is checked against the list, so a half-written drive is refused by the
+    installers. Attribute 60 is lifted only while it writes. A stick from before P218 gets partition 6 only in the
+    unallocated room after its last partition (`sgdisk -e`, then `sgdisk -n` with exact sectors); with no room it logs
+    "install drive skipped" and goes on. Nothing here can change how a stick starts. Images before P218 ignore the new
+    entry; a desktop does not fetch it.
+  - **The stick's install mode:** the stick's menu is hidden (a one-second wait; Shift or Esc shows it). It offers
+    "Install on this PC" and "Remove from this PC" after the thin client, never as the default. They start the good
+    slot's signed system with `tc_mode=install|remove` and `systemd.unit=thinclient-install.target`: only the basic
+    system and `thinclient-install` run on the text screen; the vault, the private network, the support screen and
+    report stay off (`ConditionKernelCommandLine=!tc_mode=...`). It lists the PC's disks (never the stick it runs from
+    or another thin-client stick), works only on a blank disk (a new GPT, a 512 MB EFI partition, then TC_DATA) or on a
+    GPT disk with an EFI partition and 2 GB unallocated, and never shrinks, resizes or moves a partition. A disk with no
+    room, an old BIOS layout, or BitLocker on any disk of the PC is listed with the reason and left alone: the installer
+    inside the PC's own system handles those (Windows takes the room from C: and suspends BitLocker for one restart).
+    The disk is confirmed by typing INSTALL or REMOVE. It runs the bundle's `linux/install-thinclient.sh --from-stick`,
+    which keeps its record in memory and on the PC's EFI partition (`\EFI\thinclient-record\install.json`), so
+    "Remove from this PC" finds it and runs `linux/uninstall-thinclient.sh --record`. A setup made from inside Windows or
+    Linux is removed there. The new PC is approved like any new PC; nothing of the stick's identity is copied.
+  - **Remove wipes TC_DATA** (decided 11 December 2026 within P218 by the owner's coordinator, after the virtual PC
+    showed the removed TC_DATA's file system, vault file included, still on the disk): every remove path wipes TC_DATA
+    before deleting it and says how much it wiped; the REMOVE confirmation is unchanged. Replaces: deleting the
+    partition only.
+    - **Linux** (`uninstall-thinclient.sh`, also the stick's "Remove"): the partition's own sectors overwritten with
+      zeros, all of them up to 8 GB (2 GB by default), else each file overwritten and deleted and its first and last
+      64 MB zeroed.
+    - **Windows** (`uninstall-thinclient.ps1`), inside the TC_DATA volume only: a drive letter for a moment, each file
+      overwritten with zeros and deleted, Windows' own `cipher /w` over all of its free space (zeros, ones, random), the
+      letter removed; then the partition is deleted and C: grows back. Not by raw writes to the disk: a first version
+      wrote zeros to `\\.\PhysicalDriveN` after deleting the partition, and was replaced the same day (a wrong offset
+      on the disk that holds C: would destroy Windows, and it was untested there). If any step fails it stops before
+      deleting the partition, says so, and leaves TC_DATA as it was, so it can be run again (as on Linux).
+  - **The installed PC's menu finds every system at each start:** it searches every partition with an `\EFI` folder
+    for Windows Boot Manager and other loaders (`shimx64.efi`, else `grubx64.efi`, else `systemd-bootx64.efi` in
+    `\EFI\<name>\`), leaving out our own boot files, the fallback `\EFI\BOOT` copy and a stick's partitions. Debian's
+    Microsoft-signed shim and grub stay the loader. The wait and the default line are new signed settings,
+    `boot_menu.seconds` (5, 1 to 30) and `boot_menu.default` (`thinclient` or `other`), written by the thin client into
+    its `grubenv`; while an update's trial is pending the thin client stays the default. Left out of the signed file at
+    their defaults, so older images still take the file.
+  - **One download:** `desktop_in_container.sh` is removed; `build_stick.sh` runs `build_desktop.sh` itself and prints
+    the bundle's fingerprint for the release record. `build_desktop.sh` stays as the internal step.
+- **Why:** one thing to build, publish, carry and keep current; any stick at hand sets up a PC, with or without a system
+  on it. The install mode only uses space nobody uses, so it cannot damage a system, and the cases that need a shrink or
+  BitLocker go to the installer that knows how. Limine and rEFInd were set aside as the menu: they are not
+  Microsoft-signed, so Secure Boot would have to be off or keys enrolled.
+- **Replaces:** the separate desktop bundle download (P195, 7 December 2026) and the menu's fixed Windows line (and the
+  Linux script's own line for the PC's Linux).
+- **Also fixed:** the Linux installer padded the desktop's `grubenv` with zero bytes instead of `#` (a NUL byte in
+  the script), so grub could not save the trial state until the first update rewrote the file.
+- **Costs and limits:**
+  - The stick image is about 0.9 GB larger, and each stick start waits one second more for the hidden menu.
+  - The settings server serves `install.tar` too (`integrations/headscale/settings-nginx.conf`): the server's
+    configuration changes at the release.
+  - The image adds Debian's `gdisk`, `efibootmgr` and `dosfstools` (advisories to check before the release).
+  - Setting `boot_menu` in the signed file makes images before P218 refuse the file: set it only once all run P218.
+  - The `other` default needs the menu to have found another system; if none, the thin client starts.
+- **Tried in the virtual PC** (11 December 2026, an early test image, OVMF with Secure Boot on and Microsoft's keys):
+  the stick built with partition 6 (attribute 60 set); the hidden menu opened with F4 and "Install on this PC" on a
+  blank disk and on a disk with an EFI partition, a stand-in Windows and free space; the installed disk started alone
+  with Secure Boot on and reached the kiosk; its menu listed the thin client, "Windows" and "ubuntu" (grub 2.12's
+  wildcards, `probe` and `regexp` work); the "Windows" line chainloaded a Microsoft-signed stand-in under Secure Boot;
+  the refusals for no room and for BitLocker; "Remove from this PC" (boot entry removed, old order back, other systems
+  untouched); the signed menu settings written into the desktop's `grubenv`. Two defects found and fixed: the search
+  loop reused the thin client's variable `tcdir`, so an installed PC restarted for ever; and the printers' timer
+  brought the network up in install mode. **Not tried yet:** a real Windows Boot Manager, partition 6 added to a stick
+  in use, Windows showing TC_INSTALL read-only, and real PCs.
+- **Where:** `integrations/thinclient/build_stick.sh`, `build_desktop.sh`, `stick_in_container.sh`, `stick_manifest.py`,
+  `templates/stick-grub.cfg`, `templates/desktop-grub.cfg`, `rootfs/usr/local/sbin/thinclient-install`,
+  `thinclient-stick` (`install`, `menu`), the `thinclient-install` and `thinclient-stick-install` units,
+  `linux/install-thinclient.sh` (`--from-stick`), `linux/uninstall-thinclient.sh` (`--record`), `tcsettings.py`,
+  `thinclient.py`, `thinclient-settings`; `integrations/headscale/settings-nginx.conf`; SOP
+  `docs/sop/thin-client-image.md` ("Set a PC up from a stick"), guide `docs/guides/thin-clients.md`, the module README,
+  register THINCLIENT-7 and THINCLIENT-8; tests `tests/test_thinclient_install.py`, `test_thinclient_desktop.py`.
+  AI-assisted by Claude Code.

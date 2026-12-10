@@ -18,25 +18,42 @@ import thinclient as tc  # noqa: E402
 
 
 class Bundle(unittest.TestCase):
-    def test_the_menu_starts_the_thin_client_and_offers_windows(self):
+    def test_the_menu_starts_the_thin_client_and_offers_every_other_system(self):
         cfg = (MODULE / 'templates' / 'desktop-grub.cfg').read_text(encoding='utf-8')
         self.assertTrue(cfg.startswith('# thinclient-desktop'), 'the uninstaller recognises its own menu by this line')
         # Found by the partition's own ID, never the label a plugged-in stick also has (owner, 10 December 2026)
         self.assertNotIn('by-label', cfg)
-        self.assertNotIn('--label', cfg)
+        self.assertNotRegex(cfg, r'search [^\n]*--label')
         self.assertIn('search --no-floppy --fs-uuid --set=tcroot @DATA_UUID@', cfg)
         self.assertIn('live-media=/dev/disk/by-uuid/@DATA_UUID@', cfg)
         self.assertIn('tc_data=@DATA_UUID@', cfg)
         self.assertIn('tc_route=desktop tc_slot=$pick', cfg)
         self.assertIn('set timeout=@SECONDS@', cfg)
-        self.assertIn('chainloader /EFI/Microsoft/Boot/bootmgfw.efi', cfg)
+        # P218 (owner, 10 December 2026): no fixed Windows line; every system the PC has, found at each start
+        self.assertNotIn('chainloader /EFI/Microsoft/Boot/bootmgfw.efi', cfg)
+        self.assertIn('for tcdev in (*); do', cfg)
+        self.assertIn('if [ -f $tcdev/EFI/Microsoft/Boot/bootmgfw.efi ]; then', cfg)
+        self.assertIn('for tcefi in $tcdev/EFI/*; do', cfg)
+        for loader in ('shimx64.efi', 'grubx64.efi', 'systemd-bootx64.efi'):
+            self.assertIn(f'if [ -f "$tcefi/{loader}" ]', cfg)
+        self.assertIn("'^([Bb][Oo][Oo][Tt]|[Mm]icrosoft|thinclient|debian)$'", cfg, 'our own files and the fallback copy')
+        self.assertIn('"$tclabel" != TC_EFI -a "$tclabel" != TC_INSTALL', cfg, "a stick's partitions are left out")
+        self.assertIn('{ set root=$2; chainloader $3 }', cfg)
         self.assertLess(cfg.index('menuentry "@NAME@"'), cfg.index('menuentry "Windows"'))
+
+    def test_the_wait_and_the_default_line_come_from_the_signed_settings(self):
+        cfg = (MODULE / 'templates' / 'desktop-grub.cfg').read_text(encoding='utf-8')
+        self.assertLess(cfg.index('load_env -f ($tcroot)/grubenv'), cfg.index('set timeout=$menu_seconds'))
+        self.assertIn('menuentry "@NAME@" --id thinclient {', cfg)
+        self.assertEqual(cfg.count('--id tc-other'), 2, 'only the first other system can be the default')
+        self.assertIn('if [ "$menu_default" = other ]; then', cfg)
+        self.assertIn('-z "$trial"', cfg.split('if [ "$menu_default" = other ]')[1], 'never while a trial is pending')
 
     def test_the_boot_name_comes_from_the_profile_everywhere_a_person_sees_it(self):
         # P206 (owner, 10 December 2026): the boot showed the thin client's own name; it shows the deployment's brand
         for name in ('desktop-grub.cfg', 'stick-grub.cfg'):
             cfg = (MODULE / 'templates' / name).read_text(encoding='utf-8')
-            self.assertIn('menuentry "@NAME@" {', cfg)
+            self.assertRegex(cfg, r'menuentry "@NAME@" (--id thinclient )?\{')
             self.assertNotIn('menuentry "Thin client', cfg)
         desktop = (MODULE / 'build_desktop.sh').read_text(encoding='utf-8')
         self.assertIn('-e "s|@NAME@|$boot_name|"', desktop)
@@ -95,7 +112,8 @@ class Bundle(unittest.TestCase):
         self.assertIn('shimx64.efi.signed', text)
         self.assertIn('SHA256SUMS', text)
         self.assertNotIn('authkey', text, 'no key in a desktop bundle: the first join is approved by an administrator')
-        for name in ('build_desktop.sh', 'desktop_in_container.sh'):
+        self.assertFalse((MODULE / 'desktop_in_container.sh').exists(), 'P218: no separate download')
+        for name in ('build_desktop.sh', 'build_stick.sh', 'stick_in_container.sh'):
             if subprocess.run(['bash', '-n', str(MODULE / name)], capture_output=True).returncode not in (0,):
                 self.fail(name + ' does not parse')
 

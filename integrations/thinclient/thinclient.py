@@ -124,6 +124,12 @@ DEFAULTS = {
         # again and again, the other way each time. 'alternate' (left to right, right to left, ...) or 'once'.
         'repeat': 'alternate',
     },
+    # P218: the office desktop's boot menu (in the signed file; see tcsettings): how long it waits (1 to 30 seconds)
+    # and which line starts when nobody chooses ('thinclient', or 'other': the first other system found).
+    'boot_menu': {
+        'seconds': 5,
+        'default': 'thinclient',
+    },
     'boot': {
         'serial_log': False,        # also show the kernel and journal on the serial port (a virtual PC's test)
     },
@@ -143,6 +149,8 @@ CORE_PACKAGES = [
     # P194 (owner, 7 December 2026): the stick's node state is encrypted and sealed to the PC's TPM 2.0.
     'cryptsetup-bin', 'systemd-cryptsetup', 'e2fsprogs', 'ethtool',   # ethtool: the card's permanent address (no TPM)
     'libtss2-esys-3.0.2-0t64', 'libtss2-rc0t64', 'libtss2-mu-4.0.1-0t64', 'libtss2-tcti-device0t64', 'libtss2-tctildr0t64',
+    # P218: the stick's install mode (a GPT, an EFI partition, the firmware's boot entry) and its TC_INSTALL drive
+    'gdisk', 'efibootmgr', 'dosfstools',
 ]
 # P194: the private-network client is not in Debian. The publisher's static build, pinned by version and checked
 # against the SHA-256 the publisher lists beside it (https://pkgs.tailscale.com/stable/).
@@ -205,7 +213,7 @@ def merged(profile):
     for key, value in profile.items():
         if key == '_comment':
             continue
-        if key in ('debian', 'boot', 'tailnet', 'settings', 'support', 'start_screen'):
+        if key in ('debian', 'boot', 'tailnet', 'settings', 'support', 'start_screen', 'boot_menu'):
             if not isinstance(value, dict):
                 raise ProfileError(key + ' must be an object')
             if key == 'boot':   # network boot is retired: its old keys are ignored, not an error
@@ -454,6 +462,7 @@ def operational(s):
         'start_screen': {'logo': '', 'logo_sha256': '', 'style': s['start_screen']['style'],
                          'grid': s['start_screen']['grid'], 'seconds': s['start_screen']['seconds'],
                          'repeat': s['start_screen']['repeat']},
+        'boot_menu': dict(s['boot_menu']),
     }
 
 
@@ -571,6 +580,9 @@ def leave_out_defaults(out):
     # The same for the support report's interval (10 December 2026): only when it is not the default.
     if out['support'].get('report_minutes') == tcsettings.DEFAULTS['support']['report_minutes']:
         out['support'] = {k: v for k, v in out['support'].items() if k != 'report_minutes'}
+    # The desktop's boot menu (P218, 10 December 2026): only when it is not the default.
+    if out.get('boot_menu') == tcsettings.DEFAULTS['boot_menu']:
+        del out['boot_menu']
     # The same for the sign-in gate (P193, 9 December 2026): its keys go in only when they are set.
     if not out['tailnet']['signin_address'] and not out['tailnet']['signin_hosts']:
         out['tailnet'] = {k: v for k, v in out['tailnet'].items() if k not in ('signin_address', 'signin_hosts')}
