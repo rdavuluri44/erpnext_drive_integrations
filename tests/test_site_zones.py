@@ -155,6 +155,7 @@ class World:
     zones, sessions, saved, notices, closed, sites, members, roles, tokens, employees, listed, users, locked = (
         {}, {}, [], [], [], {}, [], {}, [], [], [], {}, [])
     activity, guarded = [], []
+    caches = []  # the cache each service.role_word call got (one per list)
     device = 'phone'   # the request's device (presence.request_device)
     guard_code = None  # a refusal presence.guard raises (e.g. no_check_in), or None
 
@@ -209,6 +210,8 @@ def fake_frappe():
         if doctype == TOKEN:
             World.locked.append((TOKEN, for_update))
             row = next((t for t in World.tokens if matches(t, name)), None)
+            if isinstance(fields, str):  # one field, its value (the token lookup by hash)
+                return row and row.get(fields)
             return row and Bag({k: row.get(k) for k in fields})
         return None
 
@@ -301,7 +304,8 @@ def stand_ins(boundary):
     service = types.ModuleType('erpnext_drive_integrations.custom_hr.service')
     service.person_name = lambda user: {PM: 'Asha Rao', ENG: 'Ravi Kumar'}.get(user)
 
-    def role_word(user, site=None):
+    def role_word(user, site=None, cache=None):
+        World.caches.append(cache)
         # S4's service.role_word (P211) has its own tests; this stand-in gives the words S8's lists show, as S8's
         # own helper did before the S4-S9 join (site_zones.role_word now calls the service's).
         import frappe
@@ -373,7 +377,7 @@ class Faked(unittest.TestCase):
         for bag in (World.zones, World.sessions, World.users):
             bag.clear()
         for bag in (World.saved, World.notices, World.closed, World.members, World.tokens, World.employees,
-                    World.listed, World.locked, World.activity, World.guarded):
+                    World.listed, World.locked, World.activity, World.guarded, World.caches):
             bag.clear()
         World.device, World.guard_code = 'phone', None
         World.sites.clear()
@@ -599,6 +603,9 @@ class Service(Faked):
         self.assertEqual((rows[0]['issued_to_name'], rows[0]['issued_to_role_word'], rows[0]['site_label']),
                          ('Ravi Kumar', 'Supervisor', 'North works'))
         self.assertNotIn('token_hash', rows[0])
+        self.assertEqual(len(World.caches), 2)
+        self.assertIsNotNone(World.caches[0])
+        self.assertIs(World.caches[0], World.caches[1], 'one cache for the whole list')
         self.as_user(PM)
         self.refused(self.z.invitations(), 'not_allowed', 403)
 
@@ -696,6 +703,30 @@ class Walk(Faked):
         self.assertTrue(self.walk.issue_token('S1', ENG)['ok'], 'after the open one expired')
         World.tokens[-1].status = 'Cancelled'
         self.assertTrue(self.walk.issue_token('S1', ENG)['ok'], 'after it was cancelled')
+
+    def test_a_zone_walked_under_an_invitation_uses_it_up(self):
+        raw = self.walk.issue_token('S1', ENG)['token']
+        self.as_user(ENG)
+        started = self.walk.start('S1', token=raw, zone='Portal')
+        self.assertTrue(started['ok'], started)
+        self.walk.add_points(started['session'], square(17.445, 78.40))
+        answer = self.close(started['session'])
+        self.assertTrue(answer['ok'], answer)
+        self.assertEqual((World.tokens[0].status, World.tokens[0].used_session), ('Used', started['session']))
+        self.assertIn((World.tokens[0].name, None), World.closed, 'its Inbox item is closed')
+        self.frappe.local.response = {}
+        self.refused(self.walk.start('S1', token=raw, zone='Gate'), 'token_used')
+
+    def test_a_refused_zone_walk_keeps_its_invitation_open(self):
+        raw = self.walk.issue_token('S1', ENG)['token']
+        self.as_user(ENG)
+        started = self.walk.start('S1', token=raw, zone='Far')
+        self.assertTrue(started['ok'], started)
+        self.walk.add_points(started['session'], square(17.90, 78.40))
+        self.refused(self.close(started['session']), 'zone_too_far')
+        self.assertEqual((World.tokens[0].status, World.tokens[0].used_session), ('Issued', None),
+                         'only an accepted zone uses the invitation up')
+        self.assertEqual(World.closed, [], 'its Inbox item stays')
 
     def test_the_name_and_count_checks_are_locking_reads(self):
         self.z.propose_circle('S1', 'Camp', 17.445, 78.4, 150, reason=WHY)

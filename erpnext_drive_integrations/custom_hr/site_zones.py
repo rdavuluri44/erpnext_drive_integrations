@@ -308,11 +308,12 @@ def zones(site):
     rows = frappe.get_all(ZONE, filters={'site': site}, order_by='proposed_on desc', limit_page_length=200,
                           fields=['name', 'zone_label', 'shape', 'status', 'center_latitude', 'center_longitude',
                                   'radius_m', 'area_m2', 'proposed_by', 'proposed_on', 'decided_by', 'decided_on'])
+    cache = {}
     for row in rows:
         row['points'] = _points(row.name) if row.shape == 'Polygon' else []
         for field in ('proposed_by', 'decided_by'):
             row[field + '_name'] = person_name(row.get(field))
-            row[field + '_role_word'] = role_word(row.get(field), site)
+            row[field + '_role_word'] = role_word(row.get(field), site, cache)
     main = points_for(site) or []
     return {'ok': True, 'site': site, 'main_boundary': main, 'zones': rows, **site_settings(site),
             'may_decide': may_decide(site, user), 'margin_m': values()['margin_m'], 'max_zones': values()['max_zones']}
@@ -427,11 +428,12 @@ def person_name(user):
     return name_of(user)
 
 
-def role_word(user, site=None):
+def role_word(user, site=None, cache=None):
     """What the person is, in the organisation's words, at the site when one is given: S4's `service.role_word`
-    (P211; switched at the S4 to S9 test join, 11 December 2026, as agreed on #225), so every list says the same."""
+    (P211; switched at the S4 to S9 test join, 11 December 2026, as agreed on #225), so every list says the same.
+    Pass one `cache` per list, so each person and site is read once."""
     from erpnext_drive_integrations.custom_hr import service
-    return service.role_word(user, site)
+    return service.role_word(user, site, cache)
 
 
 @frappe.whitelist(methods=['GET'])
@@ -446,11 +448,12 @@ def invitations(site=None):
         filters['site'] = site
     rows = frappe.get_all(TOKEN, filters=filters, fields=['name', 'site', 'issued_to', 'issued_by', 'expires_at'],
                           order_by='creation desc', limit_page_length=200)
+    cache = {}
     for row in rows:
         row['site_label'] = frappe.db.get_value('Field Site', row.site, 'site_name') or row.site
         for field in ('issued_to', 'issued_by'):
             row[field + '_name'] = person_name(row.get(field))
-            row[field + '_role_word'] = role_word(row.get(field), row.site)
+            row[field + '_role_word'] = role_word(row.get(field), row.site, cache)
     return {'ok': True, 'invitations': rows}
 
 
@@ -473,6 +476,7 @@ def people(query, site=None):
                            fields=['user_id', 'employee_name', 'department'], order_by='employee_name asc',
                            limit_page_length=PEOPLE_READ)
     enabled = [row for row in rows if row.user_id and frappe.db.get_value('User', row.user_id, 'enabled')]
+    cache = {}
     found = [{'user': row.user_id, 'name': row.employee_name or person_name(row.user_id),
-              'role_word': role_word(row.user_id, site), 'department': row.department or None} for row in enabled[:PEOPLE_LIMIT]]
+              'role_word': role_word(row.user_id, site, cache), 'department': row.department or None} for row in enabled[:PEOPLE_LIMIT]]
     return {'ok': True, 'people': found, 'more': len(enabled) > PEOPLE_LIMIT or len(rows) >= PEOPLE_READ}
