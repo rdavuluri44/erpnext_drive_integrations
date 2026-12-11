@@ -456,7 +456,9 @@ class InsideTheDesk(unittest.TestCase):
     def test_drive_is_asked_as_a_script_so_the_browser_never_asks_for_a_password(self):
         # P138: with an expired sign-in, Drive answered our requests with a password challenge.
         self.assertIn("const ASKED={'X-Requested-With':'XMLHttpRequest'};", DRIVE)
-        self.assertEqual(DRIVE.count('headers:{...ASKED,Authorization:'), 2)
+        # P219 added the Desk's "Add a file from Drive" calls; each Drive call still goes as a script.
+        self.assertEqual(DRIVE.count('headers:{...ASKED,Authorization:'), 3)
+        self.assertEqual(DRIVE.count("Authorization:'Bearer '+t"), DRIVE.count("...ASKED,Authorization:'Bearer '+t"))
         self.assertNotIn("headers:{Authorization:", DRIVE)
         self.assertIn("if(t&&!(user.expires_at&&user.expires_at*1000<Date.now()+5000))return t;", DRIVE)
 

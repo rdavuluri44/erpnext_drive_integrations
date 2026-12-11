@@ -48,6 +48,11 @@ Create the Drive web provider with public client ID `office-web`, global issuer 
 
 Deploy ONLYOFFICE Docs on `office.example.com` (module `onlyoffice-editor`, `integrations/onlyoffice/README.md`) and the oCIS collaboration service with matching WOPI configuration: the editor's `ipfilter` names the collaboration service, and both use the same JWT. The editor's layout and private sheet views come from its patched WOPI start page, re-applied on every editor upgrade (register entry OFFICE-1 in `docs/upstream-customizations.md`). Collabora was used until November 2026 and retired with P42.
 
+Thin clients (P190, P219): inside the Desk the workspace adapter saves a file the Desk hands over into the person's
+Personal space, folder Downloads (`save-download`), and for the Desk's "Add a file from Drive" lists the person's
+spaces and folders (`web-files`) and reads one file up to the Desk's limit (`web-file`), always with the person's own
+sign-in and reading only; see `docs/guides/thin-client-web.md`.
+
 The workspace adapter hides duplicate Drive chrome in editors, retains filename/actions, slims TXT/Markdown headers and checks exact editor origins before processing messages. The attachment bridge never transfers an OIDC token to Mail. The native Office hostname remains required for WOPI/editing even without an Office launcher.
 
 Preview sizes: oCIS makes thumbnails only in the sizes listed in `THUMBNAILS_RESOLUTIONS` and serves the next larger one for any other request. The stack setting `CI_DRIVE_OCIS_THUMBNAILS_RESOLUTIONS` keeps the upstream default list and adds `256x256` for the photo store's previews (P74); without it a 256 px request returns a 1080 px image.
