@@ -1,0 +1,15 @@
+#!/bin/sh
+# Put the image check into the start-up image (P221): the check script, gpgv and the update keys it trusts (the same
+# keyring files an update is checked with, /etc/thinclient/update-keyring*.gpg). live-boot's step 0031-thinclient-verify
+# runs it. A system built without update keys has none here: its slots start "unverified". Written with AI assistance.
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "$1" in prereqs) prereqs; exit 0 ;; esac
+. /usr/share/initramfs-tools/hook-functions
+mkdir -p "${DESTDIR}/usr/local/lib/thinclient" "${DESTDIR}/etc/thinclient"
+cp -p /usr/local/lib/thinclient/tc-verify-slot "${DESTDIR}/usr/local/lib/thinclient/tc-verify-slot"
+copy_exec /usr/bin/gpgv /usr/bin/gpgv
+for keyring in /etc/thinclient/update-keyring*.gpg; do
+  [ -s "$keyring" ] && cp -p "$keyring" "${DESTDIR}/etc/thinclient/"
+done
+exit 0

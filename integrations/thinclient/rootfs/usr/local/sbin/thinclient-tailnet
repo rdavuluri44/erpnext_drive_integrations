@@ -414,6 +414,10 @@ def open_vault():
     if weak_pc():
         log('WEAK PC: fewer than two of its hardware IDs tell it apart; the administrator sees "-weak" in its name')
         open(os.path.join(RUN, 'weak-pc'), 'w').close()
+    # P221: what holds the vault, for the support report: the TPM 2.0 seal, or the hardware fingerprint (no TPM 2.0,
+    # as on an old BIOS PC).
+    with open(os.path.join(RUN, 'vault-lock'), 'w', encoding='utf-8') as handle:
+        handle.write(('fingerprint' if os.path.exists(salt_file()) else 'tpm') + '\n')
     return 'open'
 
 

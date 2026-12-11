@@ -1,0 +1,76 @@
+#!/bin/sh
+# Check a slot's system against its signed list of files before it is started (P221; owner, 11 December 2026).
+#
+#   tc-verify-slot check SLOTDIR SQUASHFS   exit 0 checked and matching; 10 no signed list in the slot; 11 no key in
+#                                           this system; 2 the list's signature is not ours; 3 a file does not match
+#                                           its signed checksum or size; 4 the slot's version is not the list's
+#
+# SLOTDIR holds latest.json and latest.json.sig (the list an update was checked against; written there by
+# thinclient-stick update, and into a new stick's first slot by build_stick.sh --signed-list), vmlinuz, initrd.img and
+# the file named "version"; SQUASHFS is the system image's path (live/filesystem.squashfs on a stick, the slot folder's
+# own on an office desktop). The list is trusted only when gpgv accepts its signature with a keyring built into this
+# system (/etc/thinclient/update-keyring*.gpg, the same keys an update is checked with), and only then is it read.
+#
+# Runs in the start-up image (initramfs, busybox sh) from live-boot's step 0031-thinclient-verify, and in the running
+# system (tests). POSIX sh only. The result is one line on standard output: "verified VERSION", "unverified REASON" or
+# "refused REASON". Written with AI assistance (Claude).
+set -u
+KEYRINGS=${TC_VERIFY_KEYRINGS:-$(ls /etc/thinclient/update-keyring*.gpg 2>/dev/null)}
+GPGV=${TC_VERIFY_GPGV:-gpgv}
+
+say() { echo "$*"; }
+
+# The SHA-256 and size of one file in the list (latest.json as stick_manifest.py writes it: "files" then each name
+# with "size" and "sha256"). Read only after the signature was accepted, so its shape is ours.
+listed() { # LIST NAME FIELD
+  tr -d ' \t\r' < "$1" | tr '\n' ' ' | sed -e 's/,/ /g' -e 's/{/ { /g' -e 's/}/ } /g' | awk -v want="$2" -v field="$3" '
+    { for (i = 1; i <= NF; i++) {
+        t = $i
+        if (t == "{") { depth++; continue }
+        if (t == "}") { if (depth == 3 && inside) inside = 0; depth--; continue }
+        split(t, kv, ":")
+        key = kv[1]; gsub(/"/, "", key)
+        if (depth == 2 && key == want && kv[2] == "") { inside = 1; continue }
+        if (depth == 3 && inside && key == field) { v = kv[2]; gsub(/"/, "", v); print v; exit }
+      } }'
+}
+
+version_of() { # LIST
+  tr -d ' \t\r' < "$1" | tr '\n' ' ' | sed -e 's/.*"version":"\([A-Za-z0-9._-]*\)".*/\1/'
+}
+
+check() {
+  slot=$1 image=$2
+  list=$slot/latest.json sig=$slot/latest.json.sig
+  [ -n "$KEYRINGS" ] || { say "unverified no update key in this system"; return 11; }
+  [ -s "$list" ] && [ -s "$sig" ] || { say "unverified no signed list in this slot"; return 10; }
+  args=''
+  for k in $KEYRINGS; do args="$args --keyring $k"; done
+  # shellcheck disable=SC2086
+  if ! GNUPGHOME=/tmp/tc-verify-gpg "$GPGV" $args "$sig" "$list" >/dev/null 2>&1; then
+    say "refused the signed list's signature is not one of our keys"; return 2
+  fi
+  want=$(version_of "$list")
+  if [ -f "$slot/version" ]; then
+    have=$(head -n 1 "$slot/version" | tr -d ' \r')
+    [ "$have" = "$want" ] || { say "refused the slot holds $have but its signed list is for $want"; return 4; }
+  fi
+  for name in vmlinuz initrd.img filesystem.squashfs; do
+    if [ "$name" = filesystem.squashfs ]; then path=$image; else path=$slot/$name; fi
+    sum=$(listed "$list" "$name" sha256)
+    size=$(listed "$list" "$name" size)
+    [ -n "$sum" ] && [ -n "$size" ] || { say "refused the signed list does not name $name"; return 3; }
+    [ -f "$path" ] || { say "refused $name is missing"; return 3; }
+    got_size=$(wc -c < "$path" | tr -d ' ')
+    [ "$got_size" = "$size" ] || { say "refused $name is $got_size bytes, the signed list says $size"; return 3; }
+    got=$(sha256sum "$path" | cut -d ' ' -f 1)
+    [ "$got" = "$sum" ] || { say "refused $name does not match its signed checksum"; return 3; }
+  done
+  say "verified $want"
+  return 0
+}
+
+case "${1:-}" in
+  check) [ $# -eq 3 ] || { echo "usage: tc-verify-slot check SLOTDIR SQUASHFS" >&2; exit 64; }; check "$2" "$3" ;;
+  *) echo "usage: tc-verify-slot check SLOTDIR SQUASHFS" >&2; exit 64 ;;
+esac

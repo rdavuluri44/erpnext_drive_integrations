@@ -1383,6 +1383,17 @@
       "note": "thin clients (P218): in the image for the stick's install mode, which adds the PC's firmware boot entry (the Linux installer used it on the PC before); the Debian 13 package from the image's snapshot"
     },
     {
+      "name": "GNU GRUB (BIOS loader, grub-pc-bin)",
+      "repo": "https://www.gnu.org/software/grub/",
+      "licence": "GPL-3.0-or-later (Debian copyright file of grub2 2.12-9+deb13u4)",
+      "used_in": [
+        "thinclient",
+        "P221"
+      ],
+      "status": "evaluating",
+      "note": "thin clients (P221): GRUB's BIOS loader (i386-pc) on every stick, so old BIOS PCs start it; the Debian 13 package grub-pc-bin 2.12-9+deb13u4 from the build's snapshot, used only while the stick image is made (the UEFI way keeps Debian's signed grub)"
+    },
+    {
       "name": "dosfstools",
       "repo": "https://github.com/dosfstools/dosfstools",
       "licence": "GPL-3.0-or-later (to verify from the Debian copyright file in the built image)",

@@ -155,6 +155,42 @@ def bluetooth():
     return masked('\n'.join(out))
 
 
+EFI = os.environ.get('THINCLIENT_EFI_DIR', '/sys/firmware/efi')
+RUN = os.environ.get('THINCLIENT_RUN', '/run/thinclient')
+LOCKS = {   # P221: what binds the stick's saved state to this PC (thinclient-tailnet writes vault-lock)
+    'tpm': 'sealed to this PC\'s TPM 2.0',
+    'fingerprint': 'bound to this PC\'s hardware IDs (no TPM 2.0: weaker; a copied stick can be opened by someone '
+                   'who reads those IDs)',
+}
+
+
+def start_mode():
+    """How the PC started the thin client (P221): UEFI with or without Secure Boot, or BIOS (no Secure Boot)."""
+    if not os.path.isdir(EFI):
+        return 'BIOS (no Secure Boot: the start files are not checked by the PC)'
+    state = ''
+    try:
+        for name in os.listdir(os.path.join(EFI, 'efivars')):
+            if name.startswith('SecureBoot-'):
+                with open(os.path.join(EFI, 'efivars', name), 'rb') as handle:
+                    state = 'on' if handle.read()[-1:] == b'\x01' else 'off'
+    except OSError:
+        pass
+    return f'UEFI, Secure Boot {state or "unknown"}'
+
+
+def vault_lock():
+    try:
+        with open(os.path.join(RUN, 'vault-lock'), encoding='utf-8') as handle:
+            lock = handle.read().strip()
+    except OSError:
+        return 'no vault open'
+    text = LOCKS.get(lock, lock or 'unknown')
+    if os.path.exists(os.path.join(RUN, 'weak-pc')):
+        text += '; WEAK PC: fewer than two hardware IDs tell it apart'
+    return text
+
+
 def report(name):
     parts = [f'node: {name or "(not joined)"}', 'time: ' + time.strftime('%Y-%m-%dT%H:%M:%S%z')]
     try:
@@ -164,6 +200,8 @@ def report(name):
         pass
     parts.append('system: ' + ' | '.join(run(['/usr/local/sbin/thinclient-stick', 'status']).split('\n')).strip(' |'))
     parts.append('report: ' + run(['/usr/local/sbin/thinclient-report']).strip())
+    parts.append('start: ' + start_mode())
+    parts.append('vault lock: ' + vault_lock())
     note = os.path.join(DATA, NOTE)
     parts.append('\n== Wi-Fi start note (wifi-start.log, the last starts) ==')
     try:

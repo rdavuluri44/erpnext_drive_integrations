@@ -34,6 +34,13 @@ only leaves the drive as it was or incomplete: the thin client never starts from
 An update is trusted only when its list of files (latest.json) carries a signature that gpgv accepts with the
 keyring built into this system (/etc/thinclient/update-keyring.gpg), and every file matches its listed SHA-256. It
 is fetched slowly (update_max_kbps) so a branch's internet line is not taken.
+
+The image check at every start (P221; owner, 11 December 2026): an update keeps its signed list (latest.json and
+latest.json.sig) in the slot it wrote, and the start-up image checks the slot's system against it before using it
+(/usr/local/lib/thinclient/tc-verify-slot, live-boot step 0031-thinclient-verify; the result is /run/thinclient-verify).
+A slot without a list (a stick written before P221, or a slot an older system updated) starts "unverified"; "good"
+then fetches the published list and, when it is for this very version and the slot's files match it, keeps it in the
+slot, so the next start is checked.
 """
 import contextlib
 import hashlib
@@ -65,6 +72,9 @@ BASIC_DATA = 'ebd0a0a2-b9e5-4433-87c0-68b6b72699c7'
 SHA256 = re.compile(r'^[0-9a-f]{64}$')
 MENU_CONF = os.environ.get('THINCLIENT_MENU_CONF', '/etc/thinclient/boot-menu.json')
 MENU_DEFAULTS = {'seconds': 5, 'default': 'thinclient'}   # as tcsettings.DEFAULTS['boot_menu']
+LIST_NAMES = ('latest.json', 'latest.json.sig')   # P221: the signed list kept in each slot
+VERIFY = os.environ.get('THINCLIENT_VERIFY', '/run/thinclient-verify')
+MEDIUM = os.environ.get('THINCLIENT_MEDIUM', '/run/live/medium')   # live-boot's mount of the running slot (a stick)
 UUID = re.compile(r'^[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}$|^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$')
 
 
@@ -183,6 +193,10 @@ def good():
             state.update(slot=slot, trial='', tries='0')
             write_state(state_path(efi), state)
             print(f'slot {slot} is now the good slot')
+    try:
+        backfill_list(slot)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:   # never stops the good mark
+        print(f'signed list not kept: {exc}', file=sys.stderr)
     if desktop():
         try:
             menu()
@@ -282,6 +296,8 @@ def update(conf=None):
                     print(f'update refused: {name} does not match its signed checksum', file=sys.stderr)
                     clear(target)
                     return 3
+            for name, path in zip(LIST_NAMES, (manifest, signature)):   # P221: checked again at every start
+                shutil.copyfile(path, os.path.join(target, name))
             with open(os.path.join(target, 'version'), 'w', encoding='utf-8') as handle:
                 handle.write(version + '\n')
         with mounted(state_label()) as efi:
@@ -291,6 +307,96 @@ def update(conf=None):
             write_state(state_path(efi), state)
         print(f'version {version} written to slot {idle}; it starts at the next restart')
     return 0
+
+
+# ---------- the image check's signed list (P221) ----------
+
+def verify_result():
+    """What the start-up image's check said: {'slot', 'result', 'seconds'}; {} when it did not run."""
+    out = {}
+    try:
+        with open(VERIFY, encoding='utf-8') as handle:
+            for line in handle:
+                key, _, value = line.strip().partition('=')
+                if key:
+                    out[key] = value
+    except OSError:
+        pass
+    return out
+
+
+def slot_matches(folder, info):
+    """True when the slot's files are the ones the list names (sizes and SHA-256)."""
+    for name in FILES:
+        path = file_path(folder, name)
+        expect = info['files'][name]
+        if not os.path.isfile(path) or os.path.getsize(path) != int(expect['size']):
+            return False
+        if file_sha256(path) != expect['sha256']:
+            return False
+    return True
+
+
+@contextlib.contextmanager
+def running_slot_writable(slot):
+    """The running slot's folder, writable for a moment: on a stick live-boot keeps it mounted read-only at MEDIUM
+    (remounted read-write, then back); on a desktop the slot folder on TC_DATA."""
+    if desktop():
+        with slot_folder(slot) as folder:
+            yield folder
+        return
+    if not os.path.ismount(MEDIUM):
+        with mounted(f'TC_{slot}') as folder:
+            yield folder
+        return
+    subprocess.run(['mount', '-o', 'remount,rw', MEDIUM], check=True, capture_output=True)
+    try:
+        yield MEDIUM
+    finally:
+        subprocess.run(['sync'])
+        subprocess.run(['mount', '-o', 'remount,ro', MEDIUM], capture_output=True)
+
+
+def backfill_list(slot, conf=None):
+    """A slot that started "unverified" (no signed list) gets the published list when it is for this slot's version
+    and its files match; else nothing changes. Returns what was done."""
+    if not verify_result().get('result', '').startswith('unverified no signed list'):
+        return 'nothing to do'
+    if conf is None:
+        with open(CONF, encoding='utf-8') as handle:
+            conf = json.load(handle)
+    base = conf.get('update_url', '').rstrip('/')
+    if not base:
+        return 'no update address'
+    with tempfile.TemporaryDirectory() as work:
+        manifest, signature = os.path.join(work, LIST_NAMES[0]), os.path.join(work, LIST_NAMES[1])
+        for name, path in zip(LIST_NAMES, (manifest, signature)):
+            with open(path, 'wb') as handle:
+                for chunk in fetch(f'{base}/{name}', 0):
+                    handle.write(chunk)
+        if not verify_manifest(manifest, signature):
+            print('signed list not kept: not signed by our key', file=sys.stderr)
+            return 'not ours'
+        with open(manifest, encoding='utf-8') as handle:
+            info = json.load(handle)
+        if not isinstance(info.get('files'), dict) or set(info['files']) != set(FILES):
+            return 'not in the expected shape'
+        with running_slot_writable(slot) as folder:
+            try:
+                with open(os.path.join(folder, 'version'), encoding='utf-8') as handle:
+                    have = handle.read().strip()
+            except OSError:
+                have = ''
+            if info.get('version') != have:
+                print(f'signed list not kept: it is for {info.get("version")}, this slot holds {have or "no version"}')
+                return 'another version'
+            if not slot_matches(folder, info):
+                print('THIS SLOT DOES NOT MATCH ITS SIGNED LIST: its files were changed', file=sys.stderr)
+                return 'mismatch'
+            for name, path in zip(LIST_NAMES, (manifest, signature)):
+                shutil.copyfile(path, os.path.join(folder, name))
+    print(f'signed list kept in slot {slot}: the next start is checked')
+    return 'kept'
 
 
 # ---------- the desktop's boot menu settings (P218) ----------
@@ -562,6 +668,9 @@ def status():
     if slot:
         with mounted(state_label(), rw=False) as efi:
             print(read_state(state_path(efi)))
+        check = verify_result()
+        print('image check at start: ' + (f"{check.get('result', '')} ({check.get('seconds', '?')} s)" if check
+                                          else 'did not run (a system from before P221)'))
     return 0
 
 

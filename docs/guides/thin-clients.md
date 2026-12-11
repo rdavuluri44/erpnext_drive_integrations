@@ -245,6 +245,31 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
   image"). The logo published with the signed settings is also built in, so a new or rewritten stick shows it from the
   first second instead of ours until its settings arrive. The logo stays with the private profile; ours is the default
   for an image built without one.
+- **Every stick also starts old BIOS (MBR) PCs** (P221, owner, 11 December 2026: an old office PC with Windows 7 on an
+  MBR disk, 8 GB and a Core 2 Duo did not start from the stick; "its decent enough to run our kiosk so i want to take
+  advantage of it", and, offered network boot or a stick that also starts the BIOS way, "i like your idea"). GRUB's
+  BIOS loader sits in the gap before the first partition (partition 7, `TC_BIOS`) and reads the same menu and boot
+  state as the UEFI way, so there is still one stick image for every PC and updates, trials and the fall-back work
+  the same. Such a PC runs from the stick (USB first in its BIOS setup); the stick is not installed onto an MBR disk.
+  The Shift menu has one more line there, "This PC's own system", which starts the PC's own disk. Before: the stick
+  started only UEFI PCs.
+  **BIOS PCs start without Secure Boot:** the PC does not check the stick's start files, so someone with the stick in
+  hand could change them unnoticed. On a PC without a TPM 2.0 (most BIOS PCs) the stick's saved state is bound to the
+  PC's hardware IDs instead of a TPM seal, which is weaker. The owner accepted both for BIOS PCs (11 December 2026,
+  "yes add all four, go"); a seal that records what started, on PCs with a TPM 2.0, is a later item. The support
+  report says how each PC started (`start:`) and what holds its vault (`vault lock:`).
+- **The system image is checked at every start, on UEFI and BIOS** (P221, owner, 11 December 2026: "can you chk
+  signatures when our thinclients start regardless its on bios or efi"). Secure Boot checks only the boot loader and
+  the kernel; nothing checked the start-up image or the system image at start. Now each slot keeps the signed list of
+  files its update was checked against (`latest.json` and its signature; a new stick's first slot gets the release's
+  own list), and before the system is used the start-up image checks the slot's system, kernel and start-up image
+  against it with the update keys built into the image. A slot that does not match is not started: an update's trial
+  gives way to the version before at once; a good slot gives way to the other slot when that one checks out; else
+  the screen says so and the PC turns off (no shell). A slot without a list (a stick written before, or a slot an
+  older system updated) starts "unverified", and its first good start fetches the published list and keeps it when
+  it is for that very version and the slot's files match. The check costs a read of the system image (about 650 MB)
+  at each start. **Its limit:** the checker is on the stick too; on a BIOS PC, someone who knows the system could
+  replace both. It stops damage and casual changes, not a determined attacker with the stick in hand.
 - **In-memory boot with Debian's live-boot**, not mkosi: the system stays compressed in memory (decision log,
   "Thin clients: the first image").
 
@@ -255,6 +280,8 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
 | File | What it does |
 |:--|:--|
 | `thinclient.py` | Checks the profile (defaults in `DEFAULTS`, ranges in `check_profile`) and renders the files below |
+| `build_stick.sh` (P221 part), `templates/stick-grub.cfg` | Partition 7 `TC_BIOS` and GRUB's BIOS loader (core.img in the gap, the start code in the protective MBR, written by hand: no loop device); GRUB's BIOS modules in `EFI/debian/i386-pc`; `--signed-list` puts the release's signed list into slot A; `--pmbr-active` for a BIOS that wants an active entry; the BIOS-only menu line for the PC's own disk |
+| `rootfs/usr/local/lib/thinclient/tc-verify-slot`, `rootfs/usr/lib/live/boot/0031-thinclient-verify`, `rootfs/etc/initramfs-tools/hooks/thinclient-verify` | The image check at every start (P221): results `verified`, `unverified` (no list; exit 10, or no key; 11) and `refused` (signature 2, a file 3, the version 4); written to `/run/thinclient-verify` and the console |
 | `build.sh`, `customize.sh`, `build_in_container.sh` | The build: mmdebstrap from a pinned Debian snapshot, our files, kiosk user, masks, initramfs, squashfs |
 | `rootfs/etc/systemd/system/thinclient-kiosk.service` | sway (P219, in place of cage) and the browser for the user `kiosk`, restarted when it ends |
 | `templates/thinclient-browser.template` | The browser's flags; the profile wiped at every start |

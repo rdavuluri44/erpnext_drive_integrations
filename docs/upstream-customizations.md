@@ -3162,6 +3162,26 @@ Chromium, cage, CUPS and BlueZ as packaged there, and the dnsmasq in the same De
   Wayland wire protocols against fakes, window placement, the bar); `tests/test_thinclient_web.py` (the socket's life
   in the session, idle from the last input).
 
+### THINCLIENT-11 The stick's BIOS loader is written by hand, and the image check takes over live-boot's media check
+
+- **What and why (P221, owner, 11 December 2026):** every stick also starts BIOS PCs, and every start checks the slot's
+  system against its signed list. It relies on GRUB's i386-pc start code (`boot.img`) keeping the sector of core.img
+  at offset 0x5c, the boot drive at 0x64 and the drive check at 0x66, and on `diskboot.img` keeping its list of sectors
+  in the last 12 bytes of its sector (start, count, segment 0x820), as `grub-bios-setup` writes them (GRUB 2.12). It
+  relies on live-boot reading every file in `/usr/lib/live/boot` in name order and calling `Verify_checksums` with the
+  mounted medium before the system image is used (`9990-main.sh`): our `0031-thinclient-verify` comes after live-boot's
+  `0030-verify-checksums` and replaces that function. It relies on the protective MBR keeping GRUB's start code in its
+  first 440 bytes with the partition table untouched.
+- **How:** `integrations/thinclient/build_stick.sh`, `templates/stick-grub.cfg`,
+  `rootfs/usr/lib/live/boot/0031-thinclient-verify`, `rootfs/usr/local/lib/thinclient/tc-verify-slot`,
+  `rootfs/etc/initramfs-tools/hooks/thinclient-verify`.
+- **Upgrade:** **re-check** at every move of `debian.snapshot` that changes grub-pc-bin (the offsets above; a BIOS
+  virtual PC, `qemu_stick_test.sh --bios`, starts the kiosk) or live-boot (the function name and the step's place: the
+  console says "Image check, slot A: verified"). **Loud** if the BIOS loader breaks (a BIOS PC does not start; UEFI PCs
+  are not touched); **silent** if live-boot stops calling `Verify_checksums` (the check no longer runs: the support
+  report's `system:` line then says the check did not run).
+- **Tests:** `tests/test_thinclient_verify.py`; the BIOS and UEFI virtual PCs in the pull request.
+
 ## Headscale (private network control server)
 
 Added 7 December 2026 with P196, against Headscale v0.29.8 (its REST API description, `/swagger/v1/openapiv2.json`,

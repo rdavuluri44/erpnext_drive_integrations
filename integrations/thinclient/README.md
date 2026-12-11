@@ -222,8 +222,22 @@ pulling it stops the thin client. grub's state file says which slot is good; an 
 grub falls back to the good slot when the trial slot did not report success. `qemu_stick_test.sh` starts the stick
 in a virtual PC with Secure Boot on. Every image has Wi-Fi (`wifi`, on by default).
 
-Limits: Secure Boot checks Debian's loader and kernel, not our system image or the start-up image, so someone with
-the stick in hand can change it; the protection is the passkey on the person's phone and the stick's custody.
+Limits: Secure Boot checks Debian's loader and kernel, not our system image or the start-up image. Since P221 the
+start-up image checks the slot's system against its signed list at every start (below), which stops damage and casual
+changes; the checker is on the stick too, so a determined attacker with the stick in hand can still change both. The
+protection beyond that is the passkey on the person's phone and the stick's custody.
+
+**Old BIOS PCs and the image check (P221, owner, 11 December 2026).** Every stick also carries GRUB's BIOS loader
+(partition 7 `TC_BIOS`, in the gap before partition 1), so a BIOS (MBR) PC with USB first in its boot order starts
+it too, with the same menu, slots and updates; its Shift menu adds "This PC's own system". Such a PC runs from the
+stick (no install onto MBR disks), without Secure Boot, and without a TPM 2.0 its vault is bound to its hardware IDs
+(the support report's `start:` and `vault lock:` lines). Every start checks the slot it starts: each slot keeps the
+signed list its update was checked against (`latest.json` and `latest.json.sig`); `build_stick.sh --signed-list DIR`
+puts the release's list into a new stick's slot A (sign the list first, then make the stick). Results: `verified`,
+`unverified` (no list or no update key: it starts, and its first good start fetches the published list when it is for
+that version and the files match) and `refused` (not started: a trial gives way to the good slot, a good slot to the
+other one if it checks out, else the PC turns off). `--pmbr-active` makes a stick for a BIOS that wants an active
+partition entry (not for UEFI PCs). `qemu_stick_test.sh --bios --cpu Penryn` tries a stick in an old BIOS PC.
 Nothing secret is readable on the stick: the saved Wi-Fi networks are in the vault, which only the PC it was made in
 opens (owner, 8 December 2026; until then the password was typed at each start).
 

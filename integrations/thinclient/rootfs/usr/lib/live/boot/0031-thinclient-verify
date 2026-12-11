@@ -1,0 +1,126 @@
+#!/bin/sh
+# The thin client's image check at every start (P221; owner, 11 December 2026: "can you chk signatures when our
+# thinclients start regardless its on bios or efi"). live-boot reads every file in this folder in name order and then
+# calls Verify_checksums with the mounted medium (9990-main.sh), before the system image is used; this file comes after
+# live-boot's own 0030-verify-checksums and replaces that function (live-boot's own check is a media test that
+# restarts the PC when it passes, so it is never used here).
+#
+# The slot's system is checked against its signed list (/usr/local/lib/thinclient/tc-verify-slot). The result goes to
+# /run/thinclient-verify (kept into the running system: the support report and "thinclient-stick status" show it).
+#   verified          started
+#   unverified        no signed list in the slot yet (a stick written before P221, or a slot an older system updated):
+#                     started; the running system fetches the list and checks the slot (thinclient-stick good)
+#   refused           not started. A trial slot (just updated) gives way to the good slot at once; a good slot gives
+#                     way to the other slot when that one checks out; else the screen says so and the PC turns off.
+# Written with AI assistance (Claude).
+
+Tc_value ()
+{
+	for _TC_P in $(cat /proc/cmdline)
+	do
+		case "${_TC_P}" in
+			"${1}"=*) echo "${_TC_P#*=}"; return 0 ;;
+		esac
+	done
+	return 1
+}
+
+# Write keys into a GRUB state file (grubenv) in place: always exactly 1024 bytes, "# GRUB Environment Block" first.
+Tc_set_env ()
+{
+	_TC_ENV="${1}"; shift
+	_TC_TMP=/tmp/tc-grubenv.$$
+	grep -v '^#' "${_TC_ENV}" > "${_TC_TMP}" 2>/dev/null || : > "${_TC_TMP}"
+	for _TC_KV in "$@"
+	do
+		_TC_K="${_TC_KV%%=*}"
+		grep -v "^${_TC_K}=" "${_TC_TMP}" > "${_TC_TMP}.n" || true
+		echo "${_TC_KV}" >> "${_TC_TMP}.n"
+		mv "${_TC_TMP}.n" "${_TC_TMP}"
+	done
+	{ echo '# GRUB Environment Block'; cat "${_TC_TMP}"; } > "${_TC_TMP}.b"
+	_TC_LEN=$(wc -c < "${_TC_TMP}.b")
+	[ "${_TC_LEN}" -le 1024 ] || return 1
+	head -c $((1024 - _TC_LEN)) /dev/zero | tr '\0' '#' >> "${_TC_TMP}.b"
+	dd if="${_TC_TMP}.b" of="${_TC_ENV}" bs=1024 count=1 conv=notrunc 2>/dev/null
+	sync
+	rm -f "${_TC_TMP}" "${_TC_TMP}.b"
+}
+
+Tc_get_env ()
+{
+	grep "^${2}=" "${1}" 2>/dev/null | head -n 1 | cut -d = -f 2-
+}
+
+Tc_stop ()
+{
+	echo "${1}" > /dev/console
+	echo "" > /dev/console
+	echo "This PC is not started from it. Write the stick again from the current download, or ask IT." > /dev/console
+	sleep 120
+	poweroff -f
+}
+
+Verify_checksums ()
+{
+	_TC_MEDIUM="${1}"
+	_TC_SLOT=$(Tc_value tc_slot) || return 0          # the install and remove modes start no slot of their own
+	_TC_ROUTE=$(Tc_value tc_route || true)
+	if [ "${_TC_ROUTE}" = desktop ]
+	then
+		_TC_PATH=$(Tc_value live-media-path || echo live)
+		_TC_DIR="${_TC_MEDIUM}/${_TC_PATH#/}"
+		_TC_IMAGE="${_TC_DIR}/filesystem.squashfs"
+	else
+		_TC_DIR="${_TC_MEDIUM}"
+		_TC_IMAGE="${_TC_MEDIUM}/live/filesystem.squashfs"
+	fi
+	mkdir -p /tmp/tc-verify-gpg
+	_TC_START=$(date +%s)
+	_TC_OUT=$(/usr/local/lib/thinclient/tc-verify-slot check "${_TC_DIR}" "${_TC_IMAGE}")
+	_TC_RC=$?
+	_TC_SECONDS=$(( $(date +%s) - _TC_START ))
+	mkdir -p /run
+	printf 'slot=%s\nresult=%s\nseconds=%s\n' "${_TC_SLOT}" "${_TC_OUT}" "${_TC_SECONDS}" > /run/thinclient-verify
+	echo "Image check, slot ${_TC_SLOT}: ${_TC_OUT} (${_TC_SECONDS} s)" > /dev/console
+	case "${_TC_RC}" in
+		0|10|11) return 0 ;;
+	esac
+	echo "The system in slot ${_TC_SLOT} was not started: ${_TC_OUT#refused }." > /dev/console
+
+	# Where the boot state lives: the stick's TC_EFI, or the desktop's TC_DATA (the medium itself).
+	if [ "${_TC_ROUTE}" = desktop ]
+	then
+		mount -o remount,rw "${_TC_MEDIUM}" 2>/dev/null
+		_TC_ENV="${_TC_MEDIUM}/grubenv"
+		_TC_OTHER_DIR="${_TC_MEDIUM}/live"; [ "${_TC_SLOT}" = A ] && _TC_OTHER_DIR="${_TC_MEDIUM}/live-b"
+		_TC_OTHER_IMAGE="${_TC_OTHER_DIR}/filesystem.squashfs"
+	else
+		mkdir -p /run/tc-efi /run/tc-other
+		mount -t vfat /dev/disk/by-label/TC_EFI /run/tc-efi 2>/dev/null || Tc_stop "The stick's boot partition was not found."
+		_TC_ENV=/run/tc-efi/EFI/debian/grubenv
+		_TC_OTHER=B; [ "${_TC_SLOT}" = B ] && _TC_OTHER=A
+		mount -o ro /dev/disk/by-label/TC_${_TC_OTHER} /run/tc-other 2>/dev/null
+		_TC_OTHER_DIR=/run/tc-other
+		_TC_OTHER_IMAGE=/run/tc-other/live/filesystem.squashfs
+	fi
+	_TC_OTHER=B; [ "${_TC_SLOT}" = B ] && _TC_OTHER=A
+
+	if [ "$(Tc_get_env "${_TC_ENV}" trial)" = "${_TC_SLOT}" ]
+	then
+		# A slot an update just wrote: give it up now (the good slot is still marked good).
+		Tc_set_env "${_TC_ENV}" trial= tries=0
+		echo "Going back to the version before." > /dev/console
+	elif /usr/local/lib/thinclient/tc-verify-slot check "${_TC_OTHER_DIR}" "${_TC_OTHER_IMAGE}" > /run/thinclient-verify-other
+	then
+		Tc_set_env "${_TC_ENV}" slot="${_TC_OTHER}" trial= tries=0
+		echo "Starting the other version on this stick ($(cut -d ' ' -f 2 /run/thinclient-verify-other))." > /dev/console
+	else
+		sync
+		Tc_stop "Neither version on this stick passed its check."
+	fi
+	sync
+	umount /run/tc-efi /run/tc-other 2>/dev/null
+	sleep 5
+	reboot -f
+}

@@ -206,6 +206,29 @@ Windows, the refusals, removing, and the installed PC's menu with Windows and an
 Windows Boot Manager, Windows reading TC_INSTALL read-only, a stick in use getting partition 6, and real PCs. To open
 the stick's menu in a virtual PC, press F4 (or Esc) repeatedly as it starts; Shift works on a real keyboard.
 
+### An old BIOS PC (P221)
+
+For a PC that starts the old way (BIOS, an MBR disk; for example Windows 7 on a PC from around 2010). Who: IT or the
+administrator. It needs at least 4 GB of memory.
+
+1. In the PC's BIOS setup (often F10, F2 or Del at power-on), put USB first in the boot order, save.
+2. Plug in a current stick and start the PC. The thin client starts from the stick, as on any PC; the stick stays in.
+   The PC's own system is untouched: hold Shift while the stick starts and choose "This PC's own system", or take the
+   stick out.
+3. The first start shows a code: approve it as for any new stick (step 8 of "A USB stick that joins the private
+   network"). Record the PC with the device record, with "BIOS" in its notes.
+4. Check the support report after the first start: `start: BIOS`, `vault lock:` (a TPM 2.0 seal or the hardware IDs),
+   and the image check in `system:` ("verified" or "unverified" at the first start, "verified" after it).
+
+When it goes wrong:
+- **The PC does not start from the stick** (it goes to its own system, or "no bootable device"): check the boot
+  order; some old BIOSes list a USB stick as a hard disk ("USB HDD"). Some want an active partition entry: make that
+  PC's stick with `--pmbr-active` (stick_in_container.sh) and try again. Do not use such a stick on UEFI PCs.
+- **"Image check … was not started"** on the screen and the PC turns off: the stick was changed or damaged. Write
+  it again from the current download, and tell the administrator (a stick changed by someone is an incident).
+- **A black screen after the start** on old graphics: set `boot.software_render` in the deployment profile for that
+  stick's image (the screen is then drawn without the graphics chip).
+
 ### Office desktop without a stick (P195)
 
 The owner, 7 December 2026: set the thin client up on the office's Windows desktops themselves, so no stick is
@@ -492,6 +515,9 @@ itself the same way; by hand, run `install.cmd` from a stick of the previous ver
 - The published folder holds `latest.json`, its signature and the version folders only, and `latest.json` lists the
   checksums of the files in the version folder.
 - The previous version is still published.
+- The stick was made with `--signed-list` (the release's signed list), so its first start says "Image check, slot A:
+  verified" on the console and in the support report (P221).
+- A stick in a BIOS virtual PC (`qemu_stick_test.sh --bios --cpu Penryn`) starts the kiosk (P221).
 
 ## Record
 

@@ -8003,3 +8003,35 @@ check themselves in keep their existing workflows.
 - **Where:** `tcsettings.chromium_policy`; tests `tests/test_thinclient.py`, `tests/test_thinclient_consent.py`;
   register THINCLIENT-1 and THINCLIENT-3; guide `docs/guides/thin-clients.md` sections 4 and 5; SOP
   `docs/sop/thin-client-image.md` (the try step); the module README. AI-assisted by Claude Code.
+
+### Thin client: the stick also starts old BIOS PCs, and the system image is checked at every start (P221, 11 December 2026)
+
+- **Owner (11 December 2026):** an old office PC (Windows 7 on an MBR disk, 8 GB, Core 2 Duo E7500, TPM 1.2 switched
+  off) did not start from the stick: "its decent enough to run our kiosk so i want to take advantage of it". Offered
+  network boot again or a stick that also starts the BIOS way: "i like your idea". On the stick's protection: "can you
+  chk signatures when our thinclients start regardless its on bios or efi". The list with both: "yes add all four, go".
+- **Decision:** every stick carries GRUB's BIOS loader as well (partition 7 `TC_BIOS`, in the gap before partition 1,
+  so partitions 1 to 6 keep their numbers), reading the same menu and boot state; one image for every PC. A BIOS PC
+  runs from the stick; the stick does not install onto MBR disks. Every start, UEFI and BIOS, checks the slot's system
+  against the signed list the slot keeps (written by every update, and by `build_stick.sh --signed-list` into a new
+  stick's first slot) with the update keys built into the image; a slot that fails is not started (a trial gives way
+  at once, a good slot to the other one when it checks out, else the PC turns off).
+- **Why:** old PCs that run the kiosk well are kept in use without a boot server (network boot stays retired: it needs
+  a server on every branch's network and an approval at every start). Secure Boot checks the boot loader and the
+  kernel only, so before this nothing checked the start-up image or the system image at start, on any PC.
+- **Accepted by the owner (a known exception):** BIOS PCs start without Secure Boot, and on a PC without a TPM 2.0 the
+  stick's saved state is bound to the PC's hardware IDs, which is weaker than a TPM seal. The image check is the
+  partial cover; its checker is on the stick too, so a determined attacker with the stick in hand can replace both.
+  A seal that records what started (TPM 2.0 measured boot) is a later item.
+- **How:** GRUB's BIOS loader is written into the image by hand, as `grub-bios-setup` does on a real disk (the start
+  code's pointer to core.img at 0x5c, "the drive the BIOS started" at 0x64, the floppy check at 0x66; diskboot's list
+  of sectors), so the stick is still made without loop devices. The protective MBR's entry stays inactive, as the UEFI
+  specification wants; `--pmbr-active` makes a stick for an old BIOS that needs it. The check replaces live-boot's own
+  media check (`Verify_checksums`, which restarts the PC when it passes and is never used here).
+- **Alternatives:** network boot (retired 7 December 2026; see that entry); `grub-bios-setup` with a loop device
+  (needs a privileged container); dm-verity over the system image (no start-up cost, checked as it is read; needs a
+  hash tree in every update and a change to how live-boot mounts the image; a later option if the start-up cost
+  matters); a second stick image for BIOS PCs (two downloads, against "one stick image").
+- **Where (SOP, guide):** `docs/sop/thin-client-image.md` ("An old BIOS PC", the checks), `docs/guides/thin-clients.md`
+  (section 4, section 5), register THINCLIENT-11, `integrations/thinclient/README.md`.
+
