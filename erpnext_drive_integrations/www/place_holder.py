@@ -10,7 +10,9 @@ no_cache = 1
 def get_context(context):
     if frappe.session.user == 'Guest':
         frappe.local.response['type'] = 'redirect'
-        frappe.local.response['location'] = get_oauth2_authorize_url('authentik', '/place_holder')
+        # P219: a thin client's mark (?thinclient=1) survives the sign-in, so the Desk sees it on its first start.
+        back = '/place_holder?thinclient=1' if frappe.form_dict.get('thinclient') == '1' else '/place_holder'
+        frappe.local.response['location'] = get_oauth2_authorize_url('authentik', back)
         raise frappe.Redirect
     fullname = frappe.utils.get_fullname() or frappe.session.user
     parts = fullname.split()
@@ -75,6 +77,10 @@ def get_context(context):
     # P189: each application only for the roles the admin named in Desk App Access (no row: everyone).
     from erpnext_drive_integrations.portal import app_access
     context.portal_apps = app_access.visible(apps)
+    # P219: the Web app on thin clients. The page shows its button only in a browser the thin client marked; who may
+    # use it is set in Desk App Access (application Web), and its settings come with it.
+    from erpnext_drive_integrations.portal import web_app
+    context.web_app = web_app.for_desk(bool(app_access.visible([{'id': 'web'}])))
     # About (P111): our application under the name the business system installs it, with the version it carries.
     import erpnext_drive_integrations as ours
     context.app_name = 'erpnext_drive_integrations'

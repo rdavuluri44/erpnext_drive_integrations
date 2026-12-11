@@ -2126,6 +2126,19 @@ re-checked on the test site from main before that release, and again for the fin
   a second file of the same name becomes "name (2)"; the page's own token location (`oc_oAuth.user:`) is unchanged.
 - **Tests:** `tests/test_downloads_to_drive.py`.
 
+### DRIVE-7d Files listed and read for a thin client's web browser (P219)
+
+- **What and why:** the Desk's "Add a file from Drive" (the Web app on thin clients) asks our Drive page script
+  (`integrations/drive/workspace.js`, `webFiles` and `webFile`) for the person's spaces, a folder's contents and a
+  file's bytes, with the person's own sign-in token, reading only. It relies on Graph `/graph/v1.0/me/drives`
+  (`driveType` `personal` and `project`, a disabled space marked by `root.deleted`), WebDAV `PROPFIND` with `Depth: 1`
+  under `/dav/spaces/<id>/<path>` (`d:resourcetype`, `d:getcontentlength`, `oc:size`, `oc:name`; the folder itself is
+  one of the answers and is left out by its address) and `GET` of a file. Downloads use DRIVE-7a unchanged.
+- **Upgrade:** **re-check** on the test site with a made-up person on a thin client (or a browser marked with
+  `?thinclient=1` and a stand-in helper): Personal and a project space are listed, a folder opens, a file is read and
+  a file over the limit is refused with `too-large`.
+- **Tests:** `tests/test_desk_web_app.py`.
+
 ### DRIVE-7b A Drive file resolved and read as a stream for our own link page (P181, P182)
 
 - **What and why:** our link page hands a Drive file to a visitor through the business system, so Drive's address
