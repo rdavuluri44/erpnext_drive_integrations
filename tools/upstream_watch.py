@@ -119,6 +119,46 @@ def osv_hit(vuln, version):
     return verdict
 
 
+def nvd_hit(cve, product, version):
+    """Evaluate NVD's own CPE ranges for our product ourselves (P62, 11 December 2026). NVD's `virtualMatchString`
+    search also returns CVEs whose ranges end long before our version: on 11 December it gave nginx 1.30.9 a dozen
+    CVEs fixed in 0.x, 1.10.1 or 1.22.0, and the digest called them "upgrade now". A vulnerable match of `product`
+    (`cpe:2.3:a:vendor:name`) either names one version or gives start and end bounds; the bounds of other products
+    (for example nginx_ingress_controller beside nginx) are ignored.
+    True: one of them contains our version. False: each was read and none does. None: none could be read, or the
+    CVE names no match of our product (reported as "check by hand", never dropped)."""
+    ours = vkey(version)
+    if not ours:
+        return None
+    verdict = None
+    for conf in cve.get('configurations', []):
+        for node in conf.get('nodes', []):
+            for match in node.get('cpeMatch', []):
+                criteria = match.get('criteria', '')
+                if not (match.get('vulnerable') and criteria.startswith(product + ':')):
+                    continue
+                named = (criteria.split(':') + ['*'] * 6)[5]
+                if named not in ('*', '-', ''):
+                    key = vkey(named)
+                    if not key:
+                        return None
+                    if key == ours:
+                        return True
+                    verdict = False
+                    continue
+                bounds = [(match.get(k), op) for k, op in (('versionStartIncluding', '>='), ('versionStartExcluding', '>'),
+                                                           ('versionEndIncluding', '<='), ('versionEndExcluding', '<'))]
+                bounds = [(vkey(v), op) for v, op in bounds if v]
+                if any(not key for key, _ in bounds):
+                    return None
+                inside = all({'>=': ours >= key, '>': ours > key, '<=': ours <= key, '<': ours < key}[op]
+                             for key, op in bounds)  # no bounds at all: every version
+                if inside:
+                    return True
+                verdict = False
+    return verdict
+
+
 def clean(text, limit=200):
     """Public text goes into the digest as data: one line, no HTML, bounded."""
     return re.sub(r'\s+', ' ', str(text or '')).strip()[:limit].replace('<', '&lt;')
@@ -420,7 +460,8 @@ def check(watch, c, today, kev, licences, licence_due, policy=None):
                             if m.get('vulnerable') and m.get('versionEndExcluding')
                             and m.get('criteria', '').startswith(c['nvd'] + ':')}, key=vkey)
             text = next((d['value'] for d in cve.get('descriptions', []) if d.get('lang') == 'en'), '')
-            advisory([cve['id']], text, severity, True, ', '.join(fixed),
+            # P62 (11 December 2026): NVD's ranges are read here, not trusted from its search (nvd_hit)
+            advisory([cve['id']], text, severity, nvd_hit(cve, c['nvd'], version.lstrip('v')), ', '.join(fixed),
                      'https://nvd.nist.gov/vuln/detail/' + cve['id'], 'NVD', exploited=bool(cve.get('cisaExploitAdd')))
 
     def branch():

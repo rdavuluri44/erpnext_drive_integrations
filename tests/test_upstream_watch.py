@@ -101,7 +101,13 @@ def answers(extra_release=False):
             'id': 'CVE-2026-0100', 'descriptions': [{'lang': 'en', 'value': 'Database flaw'}],
             'metrics': {'cvssMetricV31': [{'cvssData': {'baseSeverity': 'MEDIUM'}}]},
             'configurations': [{'nodes': [{'cpeMatch': [{'vulnerable': True, 'versionEndExcluding': '16.3',
-                                                         'criteria': 'cpe:2.3:a:postgresql:postgresql:*'}]}]}]}}]},
+                                                         'criteria': 'cpe:2.3:a:postgresql:postgresql:*'}]}]}]}},
+            # P62: NVD's search also returns flaws whose own ranges end before our version; never reported
+            {'cve': {'id': 'CVE-2009-0101', 'descriptions': [{'lang': 'en', 'value': 'Fixed long ago'}],
+                     'metrics': {'cvssMetricV31': [{'cvssData': {'baseSeverity': 'HIGH'}}]},
+                     'configurations': [{'nodes': [{'cpeMatch': [
+                         {'vulnerable': True, 'versionEndExcluding': '9.0',
+                          'criteria': 'cpe:2.3:a:postgresql:postgresql:*:*:*:*:*:*:*:*'}]}]}]}}]},
         '/repos/': {'license': {'spdx_id': 'MIT'}},
     }
 
@@ -155,6 +161,31 @@ class UpstreamWatchTests(unittest.TestCase):
                  ('1.0', 'every version', None), ('1.0', '', None), (None, '< 2', None)]
         for version, text, expected in cases:
             self.assertIs(uw.in_range(version, text), expected, (version, text))
+        # P62 (11 December 2026): NVD's own ranges decide, not its search (nginx 1.30.9 was given CVEs fixed in 1.10.1,
+        # 1.22.0 and 0.x).
+        def cve(*matches):
+            return {'configurations': [{'nodes': [{'cpeMatch': list(matches)}]}]}
+        nginx = 'cpe:2.3:a:f5:nginx'
+
+        def m(criteria='*', **bounds):
+            return {'vulnerable': True, 'criteria': nginx + ':' + criteria + ':*:*:*:*:*:*:*', **bounds}
+        nvd_cases = [
+            (cve(m(versionStartIncluding='1.3.9', versionEndExcluding='1.10.1'), m('1.11.0')), False),
+            (cve(m(versionStartIncluding='1.1.3', versionEndIncluding='1.22.0'), m('1.23.0'), m('1.23.1')), False),
+            (cve(*(m('0.1.%d' % n) for n in range(10))), False),
+            (cve(m(versionStartIncluding='1.29.0', versionEndExcluding='1.30.10')), True),
+            (cve(m(versionEndIncluding='1.30.9')), True),
+            (cve(m('1.30.9')), True),
+            (cve(m()), True),  # no bounds: every version
+            (cve(m(versionEndExcluding='1.10.1'), m(versionEndExcluding='every')), None),  # a bound that cannot be read
+            (cve({'vulnerable': True, 'criteria': 'cpe:2.3:a:f5:nginx_ingress_controller:*:*:*:*:*:*:*:*',
+                  'versionStartIncluding': '1.0', 'versionEndIncluding': '9.9'}), None),  # another product only
+            (cve({'vulnerable': False, 'criteria': nginx + ':*:*:*:*:*:*:*:*'}), None),  # not the vulnerable part
+            ({}, None),
+        ]
+        for vuln, expected in nvd_cases:
+            self.assertIs(uw.nvd_hit(vuln, nginx, '1.30.9'), expected, vuln)
+        self.assertIsNone(uw.nvd_hit(cve(m()), nginx, ''))
         self.assertIs(uw.by_fix('16.56.0', ['15.127.1', '16.60.1']), True)
         self.assertIs(uw.by_fix('1.21.2', ['1.10.0']), False)
         self.assertIs(uw.by_fix('3.4.2', ['v2.20.11']), False)
@@ -197,6 +228,7 @@ class UpstreamWatchTests(unittest.TestCase):
         self.assertIn('PostgreSQL 16.2: newer release in our line: 16.3', text)
         self.assertIn('newer release line: 18', text)
         self.assertIn('CVE-2026-0100: Database flaw', text)
+        self.assertNotIn('CVE-2009-0101', text)  # P62: its own range ends at 9.0, before our 16.2
         self.assertIn('fixed in: 16.3', text)
         self.assertIn('Used in: deployment/stacks/db.compose.json', text)
         self.assertIn('4 newer commits on develop', text)
