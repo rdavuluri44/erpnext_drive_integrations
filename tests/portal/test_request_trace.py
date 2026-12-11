@@ -154,6 +154,39 @@ class Trace(unittest.TestCase):
                 report.execute({})
         self.assertEqual(frappe.local.response['code'], 'person_needed')
 
+    def test_the_person_gets_the_real_role_word_without_site_words(self):
+        # S4's service.role_word itself (not a stand-in), with no site: a System Manager is "Admin"; a project manager
+        # gets no word (only a site gives one, and a site would: see the last check); a disabled account gets none,
+        # even as System Manager (app_start's words from is_manager would give "Admin").
+        roles = {'boss@x': ['System Manager'], 'pm@x': ['Field Attendance Approver'], 'gone@x': ['System Manager']}
+        enabled = {'boss@x': 1, 'pm@x': 1, 'gone@x': 0}
+        members = [Bag(user='pm@x', team_role='Approver', verifier=None)]
+
+        def get_value(doctype, name, field=None, *args, **kwargs):
+            if doctype == 'User':
+                return enabled.get(name) if field == 'enabled' else name.split('@')[0].title()
+            if doctype == 'Field Site':
+                return 1
+            return None
+
+        def get_all(doctype, filters=None, fields=None, pluck=None, **_):
+            assert doctype == 'Field Site Member', doctype
+            return ['S1'] if pluck == 'parent' else members
+        utils = sys.modules['frappe.utils']
+        with mock.patch.dict(sys.modules), mock.patch.multiple(frappe, create=True, get_all=get_all,
+                                                               get_roles=lambda user=None: roles.get(user, [])):
+            for module, name in ((frappe, '_'), (utils, 'getdate'), (utils, 'nowdate'), (utils, 'cint')):
+                if not hasattr(module, name):  # what the real service module imports beyond this fake
+                    patch = mock.patch.object(module, name, lambda *a, **k: None, create=True)
+                    patch.start()
+                    self.addCleanup(patch.stop)
+            for key in [k for k in sys.modules if k.startswith('erpnext_drive_integrations.custom_hr')]:
+                sys.modules.pop(key)
+            frappe.db = Bag(get_value=get_value)
+            from erpnext_drive_integrations.custom_hr import service
+            self.assertEqual([trace.person(u)['role_word'] for u in ('boss@x', 'pm@x', 'gone@x')], ['Admin', None, None])
+            self.assertEqual(service.role_word('pm@x', 'S1'), 'Project Manager', 'a site would give the PM a word')
+
     def test_the_hooks_and_the_record_type(self):
         from erpnext_drive_integrations.portal import hooks
         self.assertIn('erpnext_drive_integrations.portal.trace.after_request', hooks.after_request)

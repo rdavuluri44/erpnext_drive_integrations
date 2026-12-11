@@ -185,13 +185,12 @@ def lookup(user=None, phone=None, limit=None, device=None):
 
 
 def person(user):
-    """The chosen person's own name and role word (custom_hr/app_start's words; the site words are left out here)."""
-    from erpnext_drive_integrations.custom_hr import app_start
-    from erpnext_drive_integrations.custom_hr.access import is_manager
-    words = app_start.role_words(frappe.get_roles(user), is_manager(user))
+    """The chosen person's own name and role word (S4's service.role_word without a site: Admin or HR Head, else
+    none; none for a disabled account)."""
+    from erpnext_drive_integrations.custom_hr.service import role_word
     name = frappe.db.get_value('Employee', {'user_id': user}, 'employee_name') or \
         frappe.db.get_value('User', user, 'full_name') or user
-    return {'user': user, 'full_name': name, 'role_word': words[0] if words else None}
+    return {'user': user, 'full_name': name, 'role_word': role_word(user)}
 
 
 def heading(found):

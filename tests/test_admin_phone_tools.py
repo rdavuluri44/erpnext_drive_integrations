@@ -37,6 +37,7 @@ def _with_names(rows, field='captured_by', site=None, cache=None, site_of=None):
 
 service.with_names = _with_names
 service.sole_site = lambda user, cache=None: None
+service.role_word = lambda user, site=None, cache=None: WORDS.get(user)  # the request trace's person (S9)
 from erpnext_drive_integrations.custom_hr import access, admin_tools, app_settings, signin_service  # noqa: E402
 
 fake = gates.fake
