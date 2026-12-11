@@ -58,9 +58,10 @@ def run():
     try:
         company = frappe.get_all('Company', pluck='name', limit=1)[0]
         gender = frappe.get_all('Gender', pluck='name', limit=1)[0]
-        # Workers need a department and teams never cross departments (later rules): the company's first one.
-        department = frappe.get_all('Department', filters={'company': company, 'is_group': 0}, pluck='name',
-                                    limit=1)[0]
+        # P220 follow-up: P159's team rule refuses a worker without a department (no_department); the supervisors and
+        # engineers mark for this one.
+        department = frappe.get_doc(dict(doctype='Department', department_name='FACE QUEUE ' + token,
+                                         company=company)).insert(ignore_permissions=True).name
         a = user('a', ['Field Supervisor', 'Field Attendance Approver'])
         b = user('b', ['Field Supervisor'])
         boss = user('boss', ['Field Attendance Approver'])

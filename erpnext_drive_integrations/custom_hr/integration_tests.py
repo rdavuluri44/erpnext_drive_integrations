@@ -26,13 +26,16 @@ def run():
         d=frappe.get_doc(dict(doctype='User',email=name,first_name='FIELD TEST '+label,enabled=1,user_type='System User',send_welcome_email=0,roles=[{'role':r} for r in roles]))
         d.flags.no_welcome_mail=True;d.insert(ignore_permissions=True);test_users.append(name);return name
     def worker(label,**kw):
-        values=dict(doctype='Employee',first_name='FIELD TEST '+label,gender=gender,date_of_birth='1990-01-01',date_of_joining=add_days(nowdate(),-10),company=company,status='Active',custom_field_attendance_required=1,custom_field_initial_site=site.name,custom_field_initial_supervisor=a,custom_field_machine_required=1)
+        values=dict(doctype='Employee',first_name='FIELD TEST '+label,gender=gender,department=department,date_of_birth='1990-01-01',date_of_joining=add_days(nowdate(),-10),company=company,status='Active',custom_field_attendance_required=1,custom_field_initial_site=site.name,custom_field_initial_supervisor=a,custom_field_machine_required=1)
         values.update(kw)
         return frappe.get_doc(values).insert(ignore_permissions=True)
     frappe.set_user('Administrator')
     try:
         company=frappe.get_all('Company',pluck='name',limit=1)[0]
         gender=frappe.get_all('Gender',pluck='name',limit=1)[0]
+        # P220 follow-up: P159's team rule refuses a worker without a department (no_department); the supervisors and
+        # engineers mark for this one.
+        department=frappe.get_doc(dict(doctype='Department',department_name='FIELD TEST '+token,company=company)).insert(ignore_permissions=True).name
         a=user('a',['Field Supervisor','Field Attendance Approver'])
         b=user('b',['Field Supervisor']);c=user('c',['Field Supervisor'])
         boss=user('boss',['Field Attendance Approver'])
@@ -42,7 +45,7 @@ def run():
         night=frappe.get_doc(dict(doctype='Shift Type',name=token+' Night',start_time='20:00:00',end_time='08:00:00',enable_auto_attendance=0)).insert(ignore_permissions=True)
         project=frappe.get_doc(dict(doctype='Project',project_name=token,company=company,status='Open')).insert(ignore_permissions=True)
         site=frappe.get_doc(dict(doctype='Field Site',site_name=token,company=company,project=project.name,day_shift=day.name,night_shift=night.name,enabled=1,maximum_accuracy_m=200,
-            members=[{'user':u,'team_role':r,'enabled':1} for u,r in [(a,'Supervisor'),(b,'Supervisor'),(c,'Supervisor'),(boss,'Approver')]])).insert(ignore_permissions=True)
+            members=[{'user':u,'team_role':r,'enabled':1,'department':department if r=='Supervisor' else None} for u,r in [(a,'Supervisor'),(b,'Supervisor'),(c,'Supervisor'),(boss,'Approver')]])).insert(ignore_permissions=True)
         # Owner, 1 December 2026: a site's project manager cannot also be its supervisor or engineer.
         site.append('members',{'user':a,'team_role':'Approver','enabled':1})
         denied('the same person cannot be the project manager and a supervisor of a site',lambda:site.save(ignore_permissions=True))
@@ -301,8 +304,8 @@ def run():
         site.reload()
         site.approval_required = 1
         site.engineer_verification = 1  # the engineer's check is a site setting, off by default
-        site.append('members', dict(user=engineer, team_role='Verifier', enabled=1))
-        site.append('members', dict(user=peer, team_role='Verifier', enabled=1))
+        site.append('members', dict(user=engineer, team_role='Verifier', enabled=1, department=department))
+        site.append('members', dict(user=peer, team_role='Verifier', enabled=1, department=department))
         for member in site.members:
             if member.user == b and member.team_role == 'Supervisor':
                 member.verifier = engineer
