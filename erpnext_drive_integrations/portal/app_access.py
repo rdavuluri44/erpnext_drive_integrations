@@ -7,7 +7,7 @@ never lock the admin out. Nothing here is a security boundary: each application 
 import frappe
 
 # The ids the Desk uses for these applications, by the name in the Select of the rule table.
-IDS = {'Mail': 'mail', 'Chat': 'chat', 'Drive': 'drive', 'DMS': 'dms', 'Cameras': 'cameras'}
+IDS = {'Mail': 'mail', 'Chat': 'chat', 'Drive': 'drive', 'DMS': 'dms', 'Cameras': 'cameras', 'Web': 'web'}  # Web: thin clients only (P219)
 ALWAYS = {'System Manager'}
 
 

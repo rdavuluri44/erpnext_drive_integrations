@@ -64,7 +64,7 @@ class Screens(unittest.TestCase):
         self.assertEqual(rule['istable'], 1)
         self.assertEqual({f['fieldname'] for f in rule['fields']}, {'app', 'role'})
         options = [f for f in rule['fields'] if f['fieldname'] == 'app'][0]['options'].split(chr(10))
-        self.assertEqual(options, ['Mail', 'Chat', 'Drive', 'DMS', 'Cameras'])
+        self.assertEqual(options, ['Mail', 'Chat', 'Drive', 'DMS', 'Cameras', 'Web'])
 
     def test_the_desk_uses_it(self):
         page = (ROOT / 'erpnext_drive_integrations/www/place_holder.py').read_text()
