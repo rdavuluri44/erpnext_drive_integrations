@@ -34,6 +34,6 @@ docker run --rm --network host -e TC_TOOLS_MIRROR="$mirror" "${mounts[@]}" "$IMA
     rm -f /etc/apt/sources.list.d/debian.sources
     echo "deb [check-valid-until=no] $TC_TOOLS_MIRROR trixie main" > /etc/apt/sources.list
     apt-get -q update >/dev/null
-    apt-get -q install -y --no-install-recommends gdisk dosfstools mtools e2fsprogs shim-signed grub-efi-amd64-signed \
-      grub-common grub-pc-bin ca-certificates >/dev/null
+    apt-get -q install -y --no-install-recommends gdisk dosfstools mtools e2fsprogs shim-signed systemd-boot-efi-amd64-signed \
+      grub-common grub-pc-bin python3-minimal ca-certificates >/dev/null
     /module/build_stick.sh --out /out --version "'"$version"'" "$@"' _ "${rest[@]}"
