@@ -217,6 +217,16 @@ partition entry (not for UEFI PCs). `qemu_stick_test.sh --bios --cpu Penryn` tri
 Nothing secret is readable on the stick: the saved Wi-Fi networks are in the vault, which only the PC it was made in
 opens (owner, 8 December 2026; until then the password was typed at each start).
 
+**The vault's seal to what started (P224, owner, 12 December 2026).** On a PC with a TPM 2.0 that systemd-boot starts,
+the vault is sealed to PCRs 4, 7 and 9 (the boot programs and kernel, the Secure Boot state, the start-up files and
+command line), not PCR 7 alone, so a stick changed outside an update does not open its saved state and asks for an
+approval instead. `lib/thinclient/tcseal.py` predicts each coming start from the PC's TPM event log;
+`thinclient-stick update` and `boot` seal the next start before it can come (and hold when they cannot),
+`thinclient-stick good` re-seals and removes unused seals, `thinclient-stick seal` does it by hand. Code that changes
+the boot programs, the systemd-boot entries or a slot's kernel or initrd on the EFI partition calls `seal_refresh()`
+before the restart. The support report's `vault lock:` line names what changed when the vault did not open
+(`/run/thinclient/seal-failed`). GRUB starts keep the PCR 7 seal; PCs without a TPM 2.0 keep the fingerprint.
+
 ## One download: the stick, its install drive and its install mode (P218, owner, 10 December 2026)
 
 "take out any working usb.key and use it to install efi image on any new pc ... even when a pc has an installed

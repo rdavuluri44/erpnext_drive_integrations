@@ -16,8 +16,9 @@ state, so it would need an approval at every start: there the node and the suppo
 
 The vault (owner, 7 December 2026: "because the stick isn't encrypted = why not do it now?"): the stick's partition
 TC_VAULT holds the node's state, encrypted with LUKS2. At the first start on a PC it is made with a random key that
-exists only in memory, the key is sealed to that PC's TPM 2.0 (PCR 7, the Secure Boot state) and the random key is
-then removed, so only that PC's TPM opens it. A stolen stick, or a copy, opens nowhere else: no node, no join.
+exists only in memory, the key is sealed to that PC's TPM 2.0 (PCR 7, the Secure Boot state; P224: on a PC that
+systemd-boot started, PCRs 4, 7 and 9, so also to the boot programs, kernel, start-up files and command line, see
+tcseal) and the random key is then removed, so only that PC's TPM opens it. A stolen stick, or a copy, opens nowhere else: no node, no join.
 A stick moved to another PC (its TPM cannot open the vault) gets a new, empty vault sealed to that PC: the old node
 state is useless there anyway. It then asks to join without a key; the kiosk shows "This stick needs an
 administrator's approval" and a code, and an administrator approves it with one command on the control server
@@ -37,6 +38,9 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+import tcseal  # noqa: E402  P224: the seal to what started
+
 CONF = os.environ.get('THINCLIENT_TAILNET_CONF', '/etc/thinclient/tailnet.json')
 DATA = os.environ.get('THINCLIENT_DATA', '/run/thinclient-data')
 RUN = os.environ.get('THINCLIENT_RUN', '/run/thinclient')
@@ -46,7 +50,7 @@ VAULT_FILE = 'vault.img'   # P195: an office desktop without a stick keeps its v
 VAULT = os.environ.get('THINCLIENT_VAULT', '/run/thinclient-vault')
 VAULT_NAME = 'tcvault'
 TPM_DEVICE = os.environ.get('THINCLIENT_TPM', '/dev/tpmrm0')
-TPM_PCRS = '7'
+SEAL = 'seal'   # P224: the step that seals the new vault (tcseal.seal_new), in place of a command
 UNLOCK_TRIES = 3   # a busy TPM or a passing error must not cost a new approval
 UNLOCK_WAIT = 5    # seconds between tries
 ARGON2_MEMORY_KIB = 262144   # 256 MiB for the fingerprint vault's argon2id
@@ -301,8 +305,7 @@ def make_vault(mapper, use_tpm=True):
         keyfile = write_secret(os.urandom(48))
         steps = [[CRYPTSETUP, 'luksFormat', '--batch-mode', '--type', 'luks2', '--pbkdf', 'pbkdf2',
                   '--pbkdf-force-iterations', '1000', '--key-file', keyfile, target()],
-                 [CRYPTENROLL, '--unlock-key-file=' + keyfile, '--tpm2-device=auto', '--tpm2-pcrs=' + TPM_PCRS,
-                  '--wipe-slot=password', target()],
+                 SEAL,
                  [CRYPTSETUP, 'open', '--token-only', target(), VAULT_NAME]]
     else:
         if not data_mounted():
@@ -323,17 +326,29 @@ def make_vault(mapper, use_tpm=True):
     steps.append(['mke2fs', '-q', '-t', 'ext4', '-L', 'TC_VAULTFS', mapper])
     try:
         for step in steps:
-            done = run(step)
-            if done.returncode:
+            if step == SEAL:
+                # P224: sealed to PCRs 4, 7 and 9 when systemd-boot started this PC and its event log adds up; else
+                # to PCR 7 (the Secure Boot state), as before.
+                try:
+                    tcseal.seal_new(target(), keyfile, DATA, log)
+                    continue
+                except (tcseal.SealError, OSError, ValueError) as exc:
+                    log('making the vault failed at the seal: ' + str(exc)[-200:])
+                    failed = CRYPTENROLL
+            else:
+                done = run(step)
+                if not done.returncode:
+                    continue
                 log('making the vault failed at ' + os.path.basename(step[0]) + ': '
                     + done.stderr.decode(errors='replace')[-200:].replace('\n', ' '))
-                run([CRYPTSETUP, 'close', VAULT_NAME])
-                if tpm and os.path.basename(step[0]) == os.path.basename(CRYPTENROLL):
-                    log('the TPM did not take the seal: binding to the hardware fingerprint instead')
-                    forget(keyfile)
-                    run(['wipefs', '-a', target()])
-                    return make_vault(mapper, use_tpm=False)
-                return 'locked'
+                failed = step[0]
+            run([CRYPTSETUP, 'close', VAULT_NAME])
+            if tpm and os.path.basename(failed) == os.path.basename(CRYPTENROLL):
+                log('the TPM did not take the seal: binding to the hardware fingerprint instead')
+                forget(keyfile)
+                run(['wipefs', '-a', target()])
+                return make_vault(mapper, use_tpm=False)
+            return 'locked'
     finally:
         forget(keyfile)
     if not tpm:
@@ -401,6 +416,12 @@ def open_vault():
     elif not unlock_with_retries(mapper):
         log('the stick vault does not open in this PC (another PC, a changed Secure Boot state, or repaired hardware): '
             'a new vault is made for this PC, and joining waits for an administrator\'s approval')
+        # P224: what changed since the vault was sealed, for the support report (the seal's records are on TC_DATA)
+        changed = tcseal.changed_pcrs(DATA)
+        if changed:
+            log('what changed since the vault was sealed: ' + tcseal.reason_text(changed))
+            with open(os.path.join(RUN, 'seal-failed'), 'w', encoding='utf-8') as handle:
+                handle.write(tcseal.reason_text(changed) + '\n')
         run(['wipefs', '-a', target()])
         try:
             os.remove(salt_file())
@@ -417,8 +438,18 @@ def open_vault():
     # P221: what holds the vault, for the support report: the TPM 2.0 seal, or the hardware fingerprint (no TPM 2.0,
     # as on an old BIOS PC).
     with open(os.path.join(RUN, 'vault-lock'), 'w', encoding='utf-8') as handle:
-        handle.write(('fingerprint' if os.path.exists(salt_file()) else 'tpm') + '\n')
+        handle.write(('fingerprint' if os.path.exists(salt_file()) else seal_kind()) + '\n')
     return 'open'
+
+
+def seal_kind():
+    """P224: 'tpm-boot' when a TPM token of the vault is sealed to what started (PCRs 4 and 9 among its PCRs), else
+    'tpm' (the Secure Boot state, PCR 7, only)."""
+    try:
+        tokens = tcseal.tpm_tokens(target())
+    except (tcseal.SealError, OSError, ValueError):
+        return 'tpm'
+    return 'tpm-boot' if any({4, 9} <= set(pcrs) for _, pcrs in tokens.values()) else 'tpm'
 
 
 def hostname(prefix):

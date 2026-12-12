@@ -16,6 +16,8 @@ option since 10 December 2026, owner: "capability for admin to push live upgrade
   thinclient-stick boot     (a stick or a desktop) take the good slot's boot files (shim, grub, the menu) when they
                             are newer: the menu is tried at the next starts and falls back by itself; shim and grub
                             only when this PC's firmware would start them (P222)
+  thinclient-stick seal     seal the vault to this start and to every start that can come next (P224; "good",
+                            "update" and "boot" do it themselves)
 
 The stick's boot partition keeps grub's small state file (EFI/debian/grubenv): slot (good), trial (a slot just
 written), tries (starts left), version_a, version_b. Nothing secret is on the stick.
@@ -56,6 +58,9 @@ import sys
 import tempfile
 import time
 import urllib.request
+
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+import tcseal  # noqa: E402  P224: the vault's seal to what started
 
 CONF = os.environ.get('THINCLIENT_UPDATE_CONF', '/etc/thinclient/update.json')
 KEYRING = os.environ.get('THINCLIENT_UPDATE_KEYRING', '/etc/thinclient/update-keyring.gpg')
@@ -215,6 +220,10 @@ def good():
             menu()
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:   # never stops the good mark
             print(f'boot menu settings not written: {exc}', file=sys.stderr)
+    try:   # P224: this start was good; seal the vault to it and to every start that can come next
+        seal_refresh()
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, tcseal.SealError) as exc:
+        print(f'vault seal not brought up to date: {exc}', file=sys.stderr)
     return 0
 
 
@@ -325,6 +334,14 @@ def update(conf=None):
             state.update(trial=idle, tries='2')
             state[f'version_{idle.lower()}'] = version
             write_state(state_path(efi), state)
+        if not sealed_for_next('update'):
+            with mounted(state_label()) as efi:
+                state = read_state(state_path(efi))
+                state.update(trial='', tries='0')
+                write_state(state_path(efi), state)
+            print(f'update held: version {version} is in slot {idle}, but the vault could not be sealed for its start; '
+                  'tried again at the next update check', file=sys.stderr)
+            return 5
         print(f'version {version} written to slot {idle}; it starts at the next restart')
     return 0
 
@@ -863,7 +880,7 @@ def authenticode_sha256(blob):
     optional = pe + 24
     magic = struct.unpack_from('<H', blob, optional)[0]
     checksum = optional + 64
-    directory = optional + (144 if magic == 0x20b else 128) + 8 * 4   # the certificate table entry
+    directory = optional + (112 if magic == 0x20b else 96) + 8 * 4   # the certificate table entry (data directory 4)
     cert_offset, cert_size = struct.unpack_from('<II', blob, directory)
     headers = struct.unpack_from('<I', blob, optional + 60)[0]
     digest = hashlib.sha256()
@@ -1075,8 +1092,99 @@ def boot():
             state = read_state(state_path(folder))
             state.update(boot_trial=version, boot_tries='2')
             write_state(state_path(folder), state)
+        if not sealed_for_next('boot files'):
+            shutil.rmtree(nxt)
+            with mounted(state_label()) as folder:
+                state = read_state(state_path(folder))
+                state.update(boot_trial='', boot_tries='0')
+                write_state(state_path(folder), state)
+            print(f'boot files {version} held: the vault could not be sealed for their start; tried again later',
+                  file=sys.stderr)
+            return 5
     print(f'boot files {version} written; tried at the next start' + (' (menu only)' if reason else ''))
     return 0
+
+
+# ---------- the vault's seal to what started (P224) ----------
+#
+# The vault is sealed to PCRs 4, 7 and 9 when systemd-boot (P223) starts this PC: the boot programs and the kernel,
+# the Secure Boot state, and the initrd with the kernel command line (tcseal explains). So every start that can come
+# next needs its own seal before it comes: after an update wrote a slot (its trial), after new boot files were
+# staged, and after a good start (promote may have swapped shim and systemd-boot; old starts are no longer possible).
+# Contract for the systemd-boot code (P223): call seal_refresh() after any change to the boot programs, the
+# systemd-boot entries, or a slot's kernel or initrd on the EFI partition, before the PC restarts into it.
+
+SEAL_ENTRIES = 'loader/entries'
+SEAL_SKIP = ('tc-z0-grub', 'tc-m')   # the way back to GRUB (never sealed: GRUB measures differently), install/remove
+VAULT_PART = os.environ.get('THINCLIENT_VAULT_PART', '/dev/disk/by-partlabel/TC_VAULT')
+VAULT_FILE = 'vault.img'
+
+
+def vault_target():
+    """The vault: the stick's TC_VAULT partition, or the desktop's vault file on TC_DATA. '' when there is none."""
+    if desktop():
+        path = os.path.join(DATA, VAULT_FILE)
+        return path if os.path.isfile(path) else ''
+    return VAULT_PART if os.path.exists(VAULT_PART) else ''
+
+
+def seal_starts(esp, kind):
+    """Every start that can come next, for the seal: each systemd-boot entry (tc-z*, not the way back to GRUB) with
+    the boot programs in place, and also with the new ones of a boot set on trial (EFI/thinclient/boot/next)."""
+    binaries = STICK_BINARY if kind == 'stick' else DESKTOP_BINARY
+    programs = [('', os.path.join(esp, binaries['shimx64.efi']), os.path.join(esp, binaries['grubx64.efi']))]
+    nxt = os.path.join(esp, SETS, 'next')
+    if os.path.isfile(os.path.join(nxt, 'shimx64.efi')) and os.path.isfile(os.path.join(nxt, 'grubx64.efi')):
+        programs.append((' with new boot programs', os.path.join(nxt, 'shimx64.efi'), os.path.join(nxt, 'grubx64.efi')))
+    roots = [esp] + ([DATA] if kind == 'desktop' else [])   # a desktop's entries are on TC_DATA (XBOOTLDR)
+    starts = []
+    for root in roots:
+        folder = os.path.join(root, SEAL_ENTRIES)
+        if not os.path.isdir(folder):
+            continue
+        for name in sorted(os.listdir(folder)):
+            if not name.endswith('.conf') or not name.startswith('tc-z') or name.startswith(SEAL_SKIP):
+                continue
+            kernel, initrds, cmdline = tcseal.entry(root, os.path.join(folder, name))
+            initrd = hashlib.sha256()
+            for path in initrds:   # systemd-boot hands the kernel all initrd lines as one
+                with open(path, 'rb') as handle:
+                    initrd.update(handle.read())
+            for label, shim, loader in programs:
+                starts.append((name[:-5] + label, tcseal.file_hash(shim, pe=True), tcseal.file_hash(loader, pe=True),
+                               tcseal.file_hash(kernel, pe=True), initrd.digest(), cmdline))
+    return starts
+
+
+def seal_refresh():
+    """Seal the vault to this start and to every start that can come next; remove seals no start can use. Nothing
+    happens on a PC that systemd-boot did not start (PCR 7 stays the seal there), or without a vault."""
+    target = vault_target()
+    if not target or not my_slot():
+        return 'no vault'
+    kind, why = tcseal.mode()
+    if kind != 'strong':
+        return 'kept the Secure Boot seal (PCR 7): ' + why
+    with boot_esp() as (esp, esp_kind):
+        starts = seal_starts(esp, esp_kind)
+    with mounted('TC_DATA') as data:
+        return tcseal.refresh(target, data, starts, print)
+
+
+def seal():
+    """thinclient-stick seal: bring the vault's seal up to date now (what the good mark does last)."""
+    print(seal_refresh())
+    return 0
+
+
+def sealed_for_next(what):
+    """After an update or new boot files were staged: True when every coming start has its seal (or none is needed)."""
+    try:
+        seal_refresh()
+        return True
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, tcseal.SealError) as exc:
+        print(f'vault seal for the {what} not made: {exc}', file=sys.stderr)
+        return False
 
 
 def promote():
@@ -1172,7 +1280,8 @@ def status():
 
 
 def main(argv):
-    commands = {'good': good, 'update': update, 'status': status, 'install': install, 'menu': menu, 'boot': boot}
+    commands = {'good': good, 'update': update, 'status': status, 'install': install, 'menu': menu, 'boot': boot,
+                'seal': seal}
     if len(argv) == 2 and argv[1] in commands:
         return commands[argv[1]]()
     print(__doc__.split('\n\n')[0], file=sys.stderr)

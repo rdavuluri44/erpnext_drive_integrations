@@ -256,6 +256,31 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
   PC's hardware IDs instead of a TPM seal, which is weaker. The owner accepted both for BIOS PCs (11 December 2026,
   "yes add all four, go"); a seal that records what started, on PCs with a TPM 2.0, is a later item. The support
   report says how each PC started (`start:`) and what holds its vault (`vault lock:`).
+- **The vault is sealed to what started the PC** (P224, owner, 12 December 2026, on the remaining start-up gaps: "If
+  you want them addressed now, do B and C together ... do this"). Before, the vault was sealed to the TPM's PCR 7 (the
+  Secure Boot state) only, so a stick whose start-up files had been changed still opened its saved state and joined as
+  ours. Now, on a PC with a TPM 2.0 that systemd-boot starts (P223), it is sealed to PCRs 4, 7 and 9: the boot programs
+  and the kernel (shim, systemd-boot, the kernel, each by its signed-file hash), the Secure Boot state, and the
+  start-up files with the kernel's command line (measured by the kernel itself). A changed stick then does not open
+  its saved state: it starts as a new PC and shows an approval code, which nobody approves (see the SOP, step 14).
+  - **What is not in the seal:** the firmware's own PCRs 0 to 3, so a BIOS update of the PC costs nothing; and PCR 5
+    (the partition table and systemd-boot's loader.conf, which change at every trial). A Secure Boot database update
+    still costs one approval, as before (SOP step 13).
+  - **Updates keep the approval:** before the PC restarts into anything new, the stick predicts what that start will
+    measure (from the PC's own TPM event log, with the new files' hashes) and adds a seal for it: after an update
+    writes its slot (the trial and the fall-back both open), after new boot files are staged (a seal without PCR 7
+    when shim itself changes, since a new shim brings its own Secure Boot entries), and at every good start, which
+    also drops the seals no start can use any more. When a seal cannot be made, the update or the boot files are held
+    and tried again later, so an update never forces an approval.
+  - **Installers do not re-seal** (accepted with P224): an upgrade made with `install.cmd`, the Linux installer or the
+    stick's own Upgrade replaces the boot files from outside the running thin client, so its first start after the
+    upgrade shows one approval code on a PC sealed this way.
+  - **When the vault does not open,** the PC never stops on a blank screen: as before, it makes a new vault, starts as
+    a new PC and shows the approval page. Saved Wi-Fi networks were in the vault and are chosen again (they stay
+    secrets, so they are not kept outside it). The support report's `vault lock:` line names what changed.
+  - **Unchanged:** a PC that GRUB starts (BIOS, or a stick not yet moved to systemd-boot) keeps the PCR 7 seal, and a PC
+    without a TPM 2.0 the hardware fingerprint (the BIOS exception above). A vault sealed before P224 moves to the new
+    seal at its first good start under systemd-boot.
 - **The system image is checked at every start, on UEFI and BIOS** (P221, owner, 11 December 2026: "can you chk
   signatures when our thinclients start regardless its on bios or efi"). Secure Boot checks only the boot loader and
   the kernel; nothing checked the start-up image or the system image at start. Now each slot keeps the signed list of

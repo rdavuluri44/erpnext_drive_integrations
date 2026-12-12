@@ -135,7 +135,9 @@ def bluetooth():
 EFI = os.environ.get('THINCLIENT_EFI_DIR', '/sys/firmware/efi')
 RUN = os.environ.get('THINCLIENT_RUN', '/run/thinclient')
 LOCKS = {   # P221: what binds the stick's saved state to this PC (thinclient-tailnet writes vault-lock)
-    'tpm': 'sealed to this PC\'s TPM 2.0',
+    'tpm': 'sealed to this PC\'s TPM 2.0 and its Secure Boot state (PCR 7)',
+    'tpm-boot': 'sealed to this PC\'s TPM 2.0 and to what started: the boot programs and kernel, the Secure Boot '
+                'state, the start-up files and the command line (PCRs 4, 7 and 9; P224)',
     'fingerprint': 'bound to this PC\'s hardware IDs (no TPM 2.0: weaker; a copied stick can be opened by someone '
                    'who reads those IDs)',
 }
@@ -165,6 +167,12 @@ def vault_lock():
     text = LOCKS.get(lock, lock or 'unknown')
     if os.path.exists(os.path.join(RUN, 'weak-pc')):
         text += '; WEAK PC: fewer than two hardware IDs tell it apart'
+    try:   # P224: the saved state did not open at this start; what changed since it was sealed
+        with open(os.path.join(RUN, 'seal-failed'), encoding='utf-8') as handle:
+            text += '; THE SAVED STATE DID NOT OPEN at this start (a new one was made and the PC asked for approval). ' \
+                    'Changed since it was sealed: ' + handle.read().strip()
+    except OSError:
+        pass
     return text
 
 

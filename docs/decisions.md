@@ -7835,6 +7835,44 @@ check themselves in keep their existing workflows.
   off included, a new grub or MokManager must be signed by the new shim's own key before it goes in, since the same
   stick may later start a UEFI PC; the firmware's db and dbx are checked only where Secure Boot is on.
 
+### Thin client: the vault is sealed to what started the PC (P224, 12 December 2026)
+
+- **Owner (12 December 2026):** after the open GRUB advisories and the gap that the start-up image's own check sits on
+  the stick, offered "accept and wait" or "systemd-boot and the TPM seal now": "If you want them addressed now, do B
+  and C together ... do this".
+- **Decision:** on a PC with a TPM 2.0 started by systemd-boot (P223), the stick's vault is sealed to PCRs 4, 7 and 9
+  (SHA-256): the boot programs and kernel, the Secure Boot state, and the start-up files with the command line. Before
+  every restart into something new (an update's trial, new boot files) and at every good start, the stick predicts the
+  coming start's values from the PC's own TPM event log and adds a seal for it; seals no start can use are removed.
+  A failed unlock starts the PC as a new one with an approval code, as before, and the support report names the PCRs
+  that changed.
+- **Why:** Secure Boot checks the boot programs and the kernel, not the start-up files that hold the system image's
+  check (P221). With the seal, a stick whose start-up files, kernel or boot programs were changed outside an update
+  does not open its saved state, so it cannot join as one of ours; it can only ask for an approval nobody expects.
+- **PCR choice:** 4 (shim, systemd-boot and the kernel, each by Authenticode hash), 7 (Secure Boot state and the
+  authorities that approved each program), 9 (the kernel's EFI stub measures the command line and the initrd there,
+  and nothing else on these PCs). Left out: 0 to 3 (the PC's firmware: a BIOS update would lock the PC out) and 5
+  (the partition table and loader.conf, rewritten at every trial; systemd-boot 257 measures loader.conf there). 12
+  holds the same command line as 9. Measured on the test VM (OVMF with Secure Boot, swtpm, Debian's signed shim 16.1,
+  systemd-boot 257.13 and kernel 6.12): replaying the event log gives every PCR; the command line is measured in
+  UTF-16 with its closing NUL.
+- **How:** `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcseal.py` (parse and replay the event log,
+  predict, enroll with `systemd-cryptenroll --tpm2-pcrs=4:sha256=…+7:sha256=…+9:sha256=…`, keep a record of what each
+  seal is for on TC_DATA); `thinclient-tailnet` seals a new vault this way; `thinclient-stick` re-seals after `update`
+  and `boot` (holding them when the seal cannot be made) and at `good`, and has a `seal` command. A new shim's seal
+  leaves PCR 7 out (a new shim may be approved by another key and brings its own SBAT level), and the next good start
+  seals with PCR 7 again. Debian 13 does not ship `systemd-pcrlock`, so the prediction is ours (about 150 lines).
+  P224 also fixed P222's Authenticode hash (the certificate table entry was 32 bytes off, so its dbx check never
+  matched).
+- **Accepted with it:** an upgrade made by an installer (Windows, Linux, the stick's own Upgrade) changes the boot
+  files without re-sealing, so it costs one approval on PCs sealed this way; a Secure Boot database update costs one,
+  as before. The BIOS exception is unchanged (no TPM 2.0: the hardware fingerprint). GRUB keeps the PCR 7 seal.
+- **Alternatives:** `systemd-pcrlock` (not in Debian 13); a signed PCR policy (`--tpm2-public-key`, for unified
+  kernel images, which we do not build); sealing PCR 0 to 7 (locks a PC out at every firmware update); keeping PCR 7
+  alone (a changed stick still joins).
+- **Where (SOP, guide):** `docs/sop/thin-client-image.md` step 14, `docs/guides/thin-clients.md` section 4,
+  `integrations/thinclient/README.md`.
+
 ### Thin client: updates bring the boot files too, and new sticks have 2.5 GiB slots (P222, 11 December 2026)
 
 - **Owner (11 December 2026):** "we built so many iterations literally we're stuck in this eternal build loop. now that
