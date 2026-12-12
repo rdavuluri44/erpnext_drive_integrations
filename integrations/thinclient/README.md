@@ -261,8 +261,11 @@ using script"; "we'll not have a separate efi folder for download now. i'll get 
   files) beside the three system files; a stick keeps it in the slot it writes, and once that version has started well
   (`thinclient-stick-install.timer`, five minutes after a start) `thinclient-stick install` writes the bundle and the
   slot's system files onto TC_INSTALL: `install.cmd` and `SHA256SUMS` are taken away first and put back last, after
-  every file was checked, and attribute 60 is lifted only while it writes. A stick made before P218 gets partition 6
-  added in the room after its last partition (the GPT's backup header first moved to the disk's end; no other
+  every file was checked. It is written with attribute 60 set (Linux ignores it), so a start never writes the
+  stick's partition table (P221 fix, 12 December 2026: lifting the attribute with `sgdisk` at every start gave a stick
+  larger than its image a new protective MBR, and an old BIOS PC refused the stick from then on: "1962: No operating
+  system found"). A stick made before P218 gets partition 6 added in the room after its last partition (the GPT's
+  backup header first moved to the disk's end, then the stick's first sector put back as it was written; no other
   partition is touched); a stick with no room says so in its log and keeps working without it (write it once from a
   new image). Images before P218 ignore `install.tar`. A trial that fails never reaches TC_INSTALL; a desktop has no
   TC_INSTALL and does not fetch it.

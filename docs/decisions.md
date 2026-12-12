@@ -8217,7 +8217,10 @@ check themselves in keep their existing workflows.
     has started well, `thinclient-stick install` (a timer, five minutes after a start, only from the good slot with no
     trial) writes the bundle and the slot's system files onto TC_INSTALL. `install.cmd` and `SHA256SUMS` are removed
     first and written last, after every file is checked against the list, so a half-written drive is refused by the
-    installers. Attribute 60 is lifted only while it writes. A stick from before P218 gets partition 6 only in the
+    installers. Attribute 60 is lifted only while it writes (replaced 12 December 2026 by the P221 fix: the drive is
+    written with the attribute set, which Linux ignores, so no start writes the partition table; `sgdisk -A` at every
+    start had given sticks larger than their image a new protective MBR, which an old BIOS PC refused). A stick from
+    before P218 gets partition 6 only in the
     unallocated room after its last partition (`sgdisk -e`, then `sgdisk -n` with exact sectors); with no room it logs
     "install drive skipped" and goes on. Nothing here can change how a stick starts. Images before P218 ignore the new
     entry; a desktop does not fetch it.

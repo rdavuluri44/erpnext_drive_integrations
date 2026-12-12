@@ -3094,9 +3094,12 @@ Chromium, cage, CUPS and BlueZ as packaged there, and the dnsmasq in the same De
 
 - **What and why (P218, owner, 10 December 2026):** every stick carries the install bundle on partition 6, TC_INSTALL
   (FAT32, GPT type basic data). It relies on Windows honouring GPT attribute 60 (read-only) on a removable disk so the
-  drive is shown read-only, and on Linux ignoring it (our own refresh writes it; the attribute is lifted and set again
-  around the write, with `sgdisk -A`). It relies on `sgdisk -e` moving the backup GPT header to the disk's end and on
-  `sgdisk -n` with explicit sectors to add partition 6 to a stick in use without touching the others, and on
+  drive is shown read-only, and on Linux ignoring it (our own refresh writes it with the attribute set; until the P221
+  fix of 12 December 2026 it was lifted and set again with `sgdisk -A`, which also wrote a new protective MBR on a
+  stick larger than its image at every start, and an old BIOS PC then refused the stick). It relies on `sgdisk -e`
+  moving the backup GPT header to the disk's end and on `sgdisk -n` with explicit sectors to add partition 6 to a
+  stick in use without touching the others (the stick's first sector is put back as written afterwards, since
+  `sgdisk` writes a new protective MBR), and on
   `partx -a` making the new partition known while the stick is in use. The install mode relies on live-boot mounting
   the started system's partition at `/run/live/medium` (to tell the stick from the PC's disks) and on systemd's
   `systemd.unit=` and `ConditionKernelCommandLine=` (to start only the install program).

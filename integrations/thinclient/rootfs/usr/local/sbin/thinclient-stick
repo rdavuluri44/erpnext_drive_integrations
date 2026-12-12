@@ -30,9 +30,11 @@ The stick's TC_INSTALL partition (P218, owner 10 December 2026: "make this stick
 and linux and install efi boot image by using script") is the install bundle Windows and Linux see as a drive. It is
 refreshed only from a slot that has started well (the timer runs after "good"), so a trial that fails never reaches
 it. While it is written its install.cmd and SHA256SUMS are taken away first and put back last, after every file was
-checked: a half-written drive is refused by the installers instead of used. GPT attribute 60 (read-only, which Windows
-honours) is lifted while it is written and set again after. None of this touches the other partitions, and a failure
-only leaves the drive as it was or incomplete: the thin client never starts from it.
+checked: a half-written drive is refused by the installers instead of used. GPT attribute 60 (read-only) is for Windows;
+Linux ignores it, so the drive is written with it set and the partition table is never written at a start (P221 fix,
+12 December 2026: sgdisk rewrote the protective MBR of a stick larger than its image at every start, and an old
+BIOS PC that had started the stick refused it from then on). None of this touches the other partitions, and a
+failure only leaves the drive as it was or incomplete: the thin client never starts from it.
 
 An update is trusted only when its list of files (latest.json) carries a signature that gpgv accepts with the
 keyring built into this system (/etc/thinclient/update-keyring.gpg), and every file matches its listed SHA-256. It
@@ -531,9 +533,10 @@ def add_install(disk, want_mb, need_mb):
               'stick again from a new image to get it', file=sys.stderr)
         return None
     size_mb = min(want_mb, room_mb - 1)
-    run(['sgdisk', '-e', disk])
-    run(['sgdisk', '-n', f'{INSTALL_PART}:{start}:+{size_mb}M', '-t', f'{INSTALL_PART}:0700',
-         '-c', f'{INSTALL_PART}:{INSTALL_LABEL}', '-A', f'{INSTALL_PART}:set:60', disk])
+    with start_sector_kept(disk):
+        run(['sgdisk', '-e', disk])
+        run(['sgdisk', '-n', f'{INSTALL_PART}:{start}:+{size_mb}M', '-t', f'{INSTALL_PART}:0700',
+             '-c', f'{INSTALL_PART}:{INSTALL_LABEL}', '-A', f'{INSTALL_PART}:set:60', disk])
     run(['partx', '-a', '--nr', str(INSTALL_PART), disk], check=False)   # the stick is in use: tell the kernel of this one
     run(['udevadm', 'settle'], check=False)
     found = find_install(disk)
@@ -636,37 +639,46 @@ def install():
         found = find_install(disk) or add_install(disk, need_mb * 5 // 4 + 64, need_mb)
         if not found:
             return 0
-        device, number, fstype = found
-        with drive_writable(disk, number):
-            if fstype != 'vfat':   # ours by its name on the stick we started from, and holding nothing yet
-                run(['mkfs.vfat', '-F', '32', '-n', INSTALL_LABEL, device])
-            with mounted_device(device) as drive:
-                current = ''
-                with contextlib.suppress(OSError):
-                    with open(os.path.join(drive, 'version'), encoding='utf-8') as handle:
-                        current = handle.read().strip()
-                if current == version and all(os.path.isfile(os.path.join(drive, n)) for n in INSTALL_LAST):
-                    return 0
-                if shutil.disk_usage(drive).free + used(drive) < need:
-                    print(f'install drive skipped: {need // 1048576} MB needed, the drive is smaller', file=sys.stderr)
-                    return 4
-                problem = fill_install(drive, slot_dir, members)
-                if problem:
-                    print(f'install drive left incomplete: {problem}', file=sys.stderr)
-                    return 3
-                print(f'install drive brought to version {version}')
+        device, _number, fstype = found
+        # Written with attribute 60 set (Linux ignores it): no sgdisk here, so the stick's partition table and its
+        # protective MBR stay as they were written (P221 fix).
+        if fstype != 'vfat':   # ours by its name on the stick we started from, and holding nothing yet
+            run(['mkfs.vfat', '-F', '32', '-n', INSTALL_LABEL, device])
+        with mounted_device(device) as drive:
+            current = ''
+            with contextlib.suppress(OSError):
+                with open(os.path.join(drive, 'version'), encoding='utf-8') as handle:
+                    current = handle.read().strip()
+            if current == version and all(os.path.isfile(os.path.join(drive, n)) for n in INSTALL_LAST):
+                return 0
+            if shutil.disk_usage(drive).free + used(drive) < need:
+                print(f'install drive skipped: {need // 1048576} MB needed, the drive is smaller', file=sys.stderr)
+                return 4
+            problem = fill_install(drive, slot_dir, members)
+            if problem:
+                print(f'install drive left incomplete: {problem}', file=sys.stderr)
+                return 3
+            print(f'install drive brought to version {version}')
     return 0
 
 
 @contextlib.contextmanager
-def drive_writable(disk, number):
-    """GPT attribute 60 (read-only) lifted while the drive is written, set again after, whatever happens."""
-    run(['sgdisk', '-A', f'{number}:clear:60', disk])
+def start_sector_kept(disk):
+    """The stick's first sector (GRUB's BIOS start code, the protective MBR's entry with its size, its CHS values and
+    its boot flag) put back as it was written after sgdisk changed the GPT: sgdisk writes a new protective MBR when the
+    disk is larger than the GPT says (a stick larger than its image), and an old BIOS that started the stick may refuse
+    the new one ("No operating system found"). The GPT itself does not depend on it."""
+    with open(disk, 'rb') as handle:
+        before = handle.read(512)
     try:
         yield
     finally:
-        run(['sgdisk', '-A', f'{number}:set:60', disk], check=False)
-        run(['partx', '-u', '--nr', str(number), disk], check=False)
+        with open(disk, 'r+b') as handle:
+            if len(before) == 512 and before[510:] == b'\x55\xaa' and handle.read(512) != before:
+                handle.seek(0)
+                handle.write(before)
+                handle.flush()
+                os.fsync(handle.fileno())
 
 
 @contextlib.contextmanager
