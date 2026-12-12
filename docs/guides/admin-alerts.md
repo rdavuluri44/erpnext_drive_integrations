@@ -73,7 +73,7 @@ and a daily summary. The admin (by default the System Manager role) reads it and
 | Inbox, report method, mail, daily summary | `erpnext_drive_integrations/admin_alerts/` (`api.report`, daily `api.daily_digest`), doctype **System Alert** |
 | Page | `erpnext_drive_integrations/www/admin_alerts.py`, `.html` |
 | Sender | `tools/send_alert.py` (`send`, `run`) |
-| Wired checks | `tools/render_host_checks.py`, `integrations/monitoring/*.service`, `deployment/drift-check.service.example`, `deployment/upstream-watch.service.example`, `integrations/onlyoffice/editor-safety.service.example` |
+| Wired checks | `tools/render_host_checks.py`, `integrations/monitoring/*.service`, `deployment/drift-check.service.example`, `deployment/upstream-watch.service.example`, `integrations/onlyoffice/editor-safety.service.example`, `integrations/headscale/systemd/headscale-duplicate-nodes.service` (P227) |
 | Tests | `tests/admin_alerts/`, `tests/test_send_alert.py` |
 | Upstream register | PROXY-7 |
 

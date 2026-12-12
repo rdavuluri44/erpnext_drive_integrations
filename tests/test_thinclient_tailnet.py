@@ -287,7 +287,7 @@ class Vault(unittest.TestCase):
         calls, run = self.fake(is_luks=False)
         with mock.patch.object(self.mod.subprocess, 'run', side_effect=run), \
                 mock.patch.object(self.mod, 'data_mounted', return_value=True), \
-                mock.patch.object(self.mod, 'fingerprint', return_value=(b'x' * 32, ['cpu', 'disk_serial'])):
+                mock.patch.object(self.mod, 'fingerprint', return_value=(b'x' * 32, ['cpu', 'disk_serial', 'nic_mac'])):
             self.assertEqual(self.mod.open_vault(), 'open')
         self.assertFalse(any(c[0].endswith('systemd-cryptenroll') for c in calls), 'no TPM step without a TPM')
         fmt = [c for c in calls if 'luksFormat' in c][0]
@@ -304,7 +304,7 @@ class Vault(unittest.TestCase):
             calls.append(list(args))
             code = 1 if args[0].endswith('systemd-cryptenroll') or args[1:2] == ['isLuks'] else 0
             return mock.Mock(returncode=code, stdout=b'', stderr=b'refused')
-        with mock.patch.object(self.mod.subprocess, 'run', side_effect=run),                 mock.patch.object(self.mod, 'data_mounted', return_value=True),                 mock.patch.object(self.mod, 'fingerprint', return_value=(b'x' * 32, ['cpu', 'nic_mac'])):
+        with mock.patch.object(self.mod.subprocess, 'run', side_effect=run),                 mock.patch.object(self.mod, 'data_mounted', return_value=True),                 mock.patch.object(self.mod, 'fingerprint', return_value=(b'x' * 32, ['disk_serial', 'nic_mac'])):
             self.assertEqual(self.mod.open_vault(), 'open')
         self.assertTrue(any(c[1:3] == ['open', '--key-file'] for c in calls), 'opened with the fingerprint key')
         self.assertTrue((self.data / 'vault-salt').exists())
@@ -327,7 +327,7 @@ class Vault(unittest.TestCase):
     def test_the_fingerprint_vault_uses_argon2id(self):
         self.tpm.unlink()
         calls, run = self.fake(is_luks=False)
-        with mock.patch.object(self.mod.subprocess, 'run', side_effect=run),                 mock.patch.object(self.mod, 'data_mounted', return_value=True),                 mock.patch.object(self.mod, 'fingerprint', return_value=(b'x' * 32, ['cpu', 'disk_serial'])):
+        with mock.patch.object(self.mod.subprocess, 'run', side_effect=run),                 mock.patch.object(self.mod, 'data_mounted', return_value=True),                 mock.patch.object(self.mod, 'fingerprint', return_value=(b'x' * 32, ['disk_serial', 'nic_mac'])):
             self.mod.open_vault()
         fmt = [c for c in calls if 'luksFormat' in c][0]
         self.assertEqual(fmt[fmt.index('--pbkdf') + 1], 'argon2id')
@@ -352,10 +352,73 @@ class Vault(unittest.TestCase):
             return mock.Mock(returncode=code, stdout=b'', stderr=b'')
         with mock.patch.object(self.mod.subprocess, 'run', side_effect=run) as sub, \
                 mock.patch.object(self.mod, 'data_mounted', return_value=True), \
-                mock.patch.object(self.mod, 'fingerprint', return_value=(b'y' * 32, ['cpu', 'nic_mac'])):
+                mock.patch.object(self.mod, 'fingerprint', return_value=(b'y' * 32, ['product_uuid', 'nic_mac'])):
             self.assertEqual(self.mod.open_vault(), 'open')
         self.assertTrue(any(c.args[0][0] == 'wipefs' for c in sub.call_args_list))
         self.assertNotEqual((self.data / 'vault-salt').read_bytes(), b's' * 32, 'a new salt for the new PC')
+
+    def test_a_weak_pc_keeps_no_vault_and_waits_for_approval(self):
+        # P227 (owner, 12 December 2026): fewer than two IDs that tell the PC apart: no vault, approval at every start
+        self.tpm.unlink()
+        calls, run = self.fake(is_luks=False)
+        with mock.patch.object(self.mod.subprocess, 'run', side_effect=run), \
+                mock.patch.object(self.mod, 'data_mounted', return_value=True), \
+                mock.patch.object(self.mod, 'fingerprint', return_value=(b'w' * 32, ['cpu', 'nic_mac'])):
+            self.assertEqual(self.mod.open_vault(), 'weak')
+        self.assertFalse(any('luksFormat' in c for c in calls), 'no vault is made on a weak PC')
+        self.assertFalse((self.data / 'vault-salt').exists())
+        self.assertTrue((self.run / 'weak-pc').exists(), 'the node name carries -weak')
+        self.assertEqual((self.run / 'vault-lock').read_text(encoding='utf-8').strip(), 'weak')
+        self.mod.set_vault_status('weak')
+        self.assertIsNone(self.mod.state_dir(), 'the node state stays in memory')
+
+    def test_a_weak_pc_wipes_the_vault_it_already_had(self):
+        # P227: a vault bound to one or two IDs would open wherever those IDs are copied, so it is wiped
+        self.tpm.unlink()
+        (self.data / 'vault-salt').write_bytes(b's' * 32)
+        calls, run = self.fake(is_luks=True)
+        with mock.patch.object(self.mod.subprocess, 'run', side_effect=run), \
+                mock.patch.object(self.mod, 'data_mounted', return_value=True), \
+                mock.patch.object(self.mod, 'fingerprint', return_value=(b'w' * 32, ['product_uuid', 'cpu'])):
+            self.assertEqual(self.mod.open_vault(), 'weak')
+        self.assertTrue(any(c[0] == 'wipefs' for c in calls))
+        self.assertFalse(any(c[1:3] == ['open', '--key-file'] for c in calls), 'the weak vault is never opened')
+        self.assertFalse(any('luksFormat' in c for c in calls), 'and no new one is made')
+        self.assertFalse((self.data / 'vault-salt').exists())
+
+    def test_a_weak_pc_with_a_tpm_still_seals_to_the_tpm(self):
+        # P227 concerns the fingerprint only: a TPM 2.0 seal does not depend on the PC's IDs
+        calls, run = self.fake(is_luks=False)
+        with mock.patch.object(self.mod.subprocess, 'run', side_effect=run), \
+                mock.patch.object(self.mod, 'fingerprint', return_value=(b'w' * 32, ['cpu'])):
+            self.assertEqual(self.mod.open_vault(), 'open')
+        self.assertTrue(any(c[0].endswith('systemd-cryptenroll') for c in calls))
+
+    def test_a_weak_pc_whose_tpm_refuses_the_seal_keeps_no_vault(self):
+        calls = []
+
+        def run(args, **kwargs):
+            calls.append(list(args))
+            code = 1 if args[0].endswith('systemd-cryptenroll') or args[1:2] == ['isLuks'] else 0
+            return mock.Mock(returncode=code, stdout=b'', stderr=b'refused')
+        with mock.patch.object(self.mod.subprocess, 'run', side_effect=run), \
+                mock.patch.object(self.mod, 'data_mounted', return_value=True), \
+                mock.patch.object(self.mod, 'fingerprint', return_value=(b'w' * 32, ['nic_mac'])):
+            self.assertEqual(self.mod.open_vault(), 'weak')
+        self.assertFalse((self.data / 'vault-salt').exists())
+
+    def test_a_weak_pc_joins_only_after_an_approval(self):
+        self.mod.set_vault_status('weak')
+
+        def fake_run(args, **kwargs):
+            out = json.dumps({'BackendState': 'NeedsLogin'}).encode() if 'status' in args else b''
+            return mock.Mock(returncode=0, stdout=out, stderr=b'')
+        with mock.patch.object(self.mod.subprocess, 'run', side_effect=fake_run), \
+                mock.patch.object(self.mod, 'firewall'), \
+                mock.patch.object(self.mod, 'key_file', return_value=''), \
+                mock.patch.object(self.mod, 'wait_for_approval', return_value=False) as wait:
+            self.assertEqual(self.mod.cmd_up(), 1)
+        self.assertTrue(wait.called)
 
     def test_a_locked_vault_does_not_join(self):
         self.mod.set_vault_status('locked')
@@ -451,8 +514,13 @@ class Fingerprint(unittest.TestCase):
         (self.root / 'data' / 'vault-salt').write_bytes(b's' * 32)
         with mock.patch.object(self.mod, 'fingerprint', return_value=(b'z' * 32, ['cpu'])):
             self.assertTrue(self.mod.weak_pc())
+        # P227: the CPU's identifier is shared by every PC of a model, so it does not count
         with mock.patch.object(self.mod, 'fingerprint', return_value=(b'z' * 32, ['cpu', 'nic_mac'])):
+            self.assertTrue(self.mod.weak_pc())
+        with mock.patch.object(self.mod, 'fingerprint', return_value=(b'z' * 32, ['cpu', 'disk_serial', 'nic_mac'])):
             self.assertFalse(self.mod.weak_pc())
+        with mock.patch.object(self.mod, 'fingerprint', return_value=(b'z' * 32, ['product_uuid', 'board_serial'])):
+            self.assertFalse(self.mod.weak_ids())
         (self.root / 'run' / 'weak-pc').write_text('', encoding='utf-8')
         self.assertTrue(self.mod.weak_suffix() == '-weak')
 

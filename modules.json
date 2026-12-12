@@ -1325,12 +1325,14 @@
       "paths": [
         "integrations/headscale/**",
         "tests/test_headscale_module.py",
-        "tests/test_headscale_expiry.py"
+        "tests/test_headscale_expiry.py",
+        "tests/test_headscale_duplicates.py"
       ],
       "depends_on": [],
       "tests": [
         "tests/test_headscale_module.py",
-        "tests/test_headscale_expiry.py"
+        "tests/test_headscale_expiry.py",
+        "tests/test_headscale_duplicates.py"
       ],
       "upstream": [
         {

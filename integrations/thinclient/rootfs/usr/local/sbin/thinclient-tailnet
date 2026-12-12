@@ -26,7 +26,10 @@ path. the first join of a new stick still uses its single-use key. A PC without 
 fingerprint instead (owner, 7 December 2026): SHA-256 over its labelled, stable IDs (DMI product UUID, board serial,
 CPU identifier, the serial of its first internal disk, the permanent address of its first wired card; never RAM),
 weak placeholder values left out, and a key derived from it with HKDF and a random salt kept on the data partition.
-A PC with fewer than two strong IDs still binds, flagged "-weak" in its node name.
+A weak PC (P227; owner, 12 December 2026: "go, narrow P227 to a and b"), one with fewer than two IDs that tell it
+apart from another PC of the same model, keeps no vault at all: its node state stays in memory, so it asks for an
+administrator's approval at every start, and a vault such a PC already had is wiped. Before, it still bound, flagged
+"-weak": a copy of its stick could then be opened by anyone who read its one or two IDs.
 """
 import hashlib
 import hmac
@@ -119,7 +122,8 @@ def mounted(folder):
 
 
 def vault_status():
-    """open, locked or none (a stick made before the vault, or no stick), as `prepare` left it."""
+    """open, locked, weak (P227: a weak PC keeps no vault) or none (a stick made before the vault, or no stick), as
+    `prepare` left it."""
     try:
         with open(os.path.join(RUN, 'vault-status'), encoding='utf-8') as handle:
             return handle.read().strip() or 'none'
@@ -153,6 +157,9 @@ SYSROOT = os.environ.get('THINCLIENT_SYSROOT', '')   # tests point this at a fak
 SALT_NAME = 'vault-salt'          # on the data partition: random, not secret; the key needs the PC's own IDs too
 HKDF_INFO = b'thinclient-vault-v1'
 FINGERPRINT_ORDER = ('product_uuid', 'board_serial', 'cpu', 'disk_serial', 'nic_mac')   # fixed; RAM is never used
+# P227: the IDs that tell one PC from another of the same model. The CPU's identifier is in the fingerprint, but every
+# PC of one model shares it, so it does not count towards the two a PC needs to keep a vault.
+DISTINCT_IDS = ('product_uuid', 'board_serial', 'disk_serial', 'nic_mac')
 WEAK_TEXTS = {'to be filled by o.e.m.', 'default string', 'not specified', 'not applicable', 'none', 'n/a',
               'system serial number', 'system product name', 'base board serial number', '0123456789', 'unknown',
               'chassis serial number', 'oem', 'o.e.m.', 'invalid'}
@@ -305,6 +312,8 @@ def make_vault(mapper, use_tpm=True):
                   '--wipe-slot=password', target()],
                  [CRYPTSETUP, 'open', '--token-only', target(), VAULT_NAME]]
     else:
+        if weak_ids():
+            return 'weak'   # P227: no vault on a weak PC
         if not data_mounted():
             log('no TPM 2.0 and no data partition for the salt: the vault cannot be bound to this PC')
             return 'locked'
@@ -371,11 +380,28 @@ def unlock_with_retries(mapper):
     return False
 
 
+def weak_ids():
+    """P227: fewer than two IDs that tell this PC apart from another of the same model (DISTINCT_IDS)."""
+    return len([k for k in fingerprint()[1] if k in DISTINCT_IDS]) < 2
+
+
 def weak_pc():
-    """Fewer than two strong IDs: the binding still works, but the PC is flagged for the administrator."""
+    """A fingerprint-bound vault on a weak PC (P227: such a PC no longer keeps one; see no_vault_on_weak_pc)."""
     if not os.path.exists(salt_file()):
         return False   # sealed to a TPM: the fingerprint is not used
-    return len(fingerprint()[1]) < 2
+    return weak_ids()
+
+
+def no_vault_on_weak_pc():
+    """P227 (owner, 12 December 2026): a weak PC keeps no vault. Its node state stays in memory, so every start asks for
+    an administrator's approval; the support report and the node name ("-weak") say why."""
+    log('WEAK PC: fewer than two of its hardware IDs tell it apart from another PC, so no vault is kept: the node '
+        'state stays in memory and every start waits for an administrator\'s approval')
+    os.makedirs(RUN, mode=0o755, exist_ok=True)
+    open(os.path.join(RUN, 'weak-pc'), 'w').close()
+    with open(os.path.join(RUN, 'vault-lock'), 'w', encoding='utf-8') as handle:
+        handle.write('weak\n')
+    return 'weak'
 
 
 def vault_target():
@@ -391,13 +417,27 @@ def vault_target():
 
 def open_vault():
     """Open the stick's vault for this PC, making it at the first start; another PC gets a new one and then waits for
-    an administrator's approval. Returns the status it sets: open, locked or none."""
+    an administrator's approval. Returns the status it sets: open, locked, weak (P227: no vault, approval at every
+    start) or none."""
     if not target():
         return 'none'
     mapper = '/dev/mapper/' + VAULT_NAME
     if run([CRYPTSETUP, 'isLuks', target()]).returncode != 0:
-        if make_vault(mapper) != 'made':
+        made = make_vault(mapper)
+        if made == 'weak':
+            return no_vault_on_weak_pc()
+        if made != 'made':
             return 'locked'
+    elif os.path.exists(salt_file()) and weak_ids():
+        # P227: a vault bound to a weak PC's one or two IDs is wiped: a copy of the stick would open it elsewhere
+        log('the stick vault is bound to a weak PC\'s hardware IDs: it is wiped and no vault is kept')
+        run([CRYPTSETUP, 'close', VAULT_NAME])
+        run(['wipefs', '-a', target()])
+        try:
+            os.remove(salt_file())
+        except OSError:
+            pass
+        return no_vault_on_weak_pc()
     elif not unlock_with_retries(mapper):
         log('the stick vault does not open in this PC (another PC, a changed Secure Boot state, or repaired hardware): '
             'a new vault is made for this PC, and joining waits for an administrator\'s approval')
@@ -411,9 +451,6 @@ def open_vault():
     if not mounted(VAULT) and run(['mount', '-o', 'rw,nosuid,nodev,noexec', mapper, VAULT]).returncode:
         log('the stick vault opened but could not be mounted')
         return 'locked'
-    if weak_pc():
-        log('WEAK PC: fewer than two of its hardware IDs tell it apart; the administrator sees "-weak" in its name')
-        open(os.path.join(RUN, 'weak-pc'), 'w').close()
     # P221: what holds the vault, for the support report: the TPM 2.0 seal, or the hardware fingerprint (no TPM 2.0,
     # as on an old BIOS PC).
     with open(os.path.join(RUN, 'vault-lock'), 'w', encoding='utf-8') as handle:
@@ -664,6 +701,8 @@ def cmd_daemon():
     if folder:
         args.append(f'--statedir={folder}')
     log('node state: ' + ('kept in the stick vault' if vault_status() == 'open' else
+                          'in memory: a weak PC keeps no vault, so it is approved at every start (P227)'
+                          if vault_status() == 'weak' else
                           'kept on the stick (made before the vault)' if folder else 'in memory'))
     os.execv(TAILSCALED, args)
 

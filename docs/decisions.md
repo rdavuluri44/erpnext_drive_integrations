@@ -8731,6 +8731,34 @@ check themselves in keep their existing workflows.
   `desk_app_access_rule.json`, `portal/app_access.py`, `integrations/drive/workspace.js`; register DRIVE-7d; tests
   `tests/test_desk_web_app.py`. AI-assisted by Claude Code.
 
+### Copied sticks: weak PCs keep no vault, and one node on two machines is an alert (P227, 12 December 2026)
+
+- **Correction:** we said on 12 December that on a PC without a TPM 2.0 a copied stick "could even join as the
+  original". It cannot on another PC: the vault's key is made from the PC's own hardware IDs (7 December 2026), so in
+  another PC it does not open and the copy waits for an administrator's approval like a new stick. A copy joins as the
+  original only where someone read that PC's IDs and fakes them, and on a weak PC that is easy.
+- **Decision (owner, 12 December 2026: "go, narrow P227 to a and b"):**
+  - **(a)** the production control server alerts the administrator, through the one alert inbox, when one node is
+    connected from two machines at once. Headscale v0.29.8 keeps both connections and shows "connected (2
+    connections)" on its own debug page; a job reads it every minute and alerts after `HEADSCALE_DUPLICATE_MINUTES`
+    (5, 2 to 60) so a reconnecting PC is not caught. It names the node and changes nothing; the administrator removes
+    it (SOP).
+  - **(b)** a weak PC (fewer than two IDs that tell it from another of its model; the CPU's identifier no longer
+    counts) keeps no vault: approval at every start, logged in the support report. Replaces "a weak PC still binds,
+    flagged `-weak`" (7 December 2026).
+- **Set aside:** the settings server refusing requests whose hardware fingerprint differs from the one recorded at
+  approval (the design first proposed). The settings and updates are public signed files on the internet route and
+  reports arrive through the sign-in gate's pass-through, so the server cannot tell which node asks; and a fingerprint
+  header can be faked exactly as the vault key can. It would only repeat the vault's protection.
+- **Limit:** with the original switched off, a perfect copy cannot be told apart by any network check. On PCs with a
+  TPM 2.0 the seal (P224) stops it; on PCs without one, (b) means a weak PC has nothing to copy, and the vault of a
+  normal PC opens only with its own IDs.
+- **Where:** `integrations/headscale/duplicate_nodes.py`, `systemd/headscale-duplicate-nodes.*`;
+  `integrations/thinclient/rootfs/usr/local/sbin/thinclient-tailnet` (`DISTINCT_IDS`, `weak_ids`,
+  `no_vault_on_weak_pc`), `thinclient-support-report`; `qemu_stick_test.sh --pc-ids`; guide
+  `docs/guides/thin-clients.md`, SOP `docs/sop/thin-client-image.md`, register HEADSCALE-2; tests
+  `tests/test_headscale_duplicates.py`, `tests/test_thinclient_tailnet.py`. AI-assisted by Claude Code.
+
 ### The Desk calls the thin client's download helper only on thin clients (P190, 11 December 2026)
 
 - **Why:** the Desk's P190 block asked `127.0.0.1:8765` for downloads on every computer. On an office PC there is no
