@@ -7895,3 +7895,59 @@ check themselves in keep their existing workflows.
   (`sbsigntool`), the `thinclient-stick-boot` units; `integrations/headscale/settings-nginx.conf`; SOP
   `docs/sop/thin-client-image.md` (roll out), guide `docs/guides/thin-clients.md`, the module README, register
   THINCLIENT-12, `docs/open-source.json`; tests `tests/test_thinclient_boot_files.py`. AI-assisted by Claude Code.
+
+### Thin client: a PC that already has it gets one choice, Upgrade, Remove or Cancel, from the stick, Windows and Linux (P218, 11 December 2026)
+
+- **Owner (11 December 2026):** "if i boot pc with this key and if that pc happens to have thinclient already, it can
+  compare the two and give a choice if the use wants to upgrade or remove the installed image and bring the
+  bootloader back to bootable state"; "when usb.key is run within windows or linux, it gives the same functionality";
+  "yes add it to the list", then "yes add all four, go" for the single-shot build.
+- **Decision:**
+  - **One screen in three places.** Started from the stick (both hidden-menu lines list a PC's existing setup), in
+    Windows (`install.cmd`) and in Linux (`linux/install-thinclient.sh`): "Installed: X · This stick (bundle): Y",
+    1 Upgrade, 2 Remove, 3 Cancel. Upgrade needs only the number (it keeps everything and falls back by itself); Remove
+    needs REMOVE typed; INSTALL stays typed for a new setup. `-Action Upgrade|Remove` (Windows) and `--upgrade` /
+    `--remove` (Linux) choose without asking; the stick passes its choice that way.
+  - **Upgrade** is the one already used by `install.cmd` (10 December 2026), now also in Linux and from the stick: the
+    new system into the slot not in use, each file checked, the boot files and the menu replaced, the boot entry put
+    first (made again if it was lost), the trial written last. The vault stays, so the PC's approval and saved Wi-Fi.
+    A setup that stopped part-way can only be removed; the same version offers nothing to upgrade.
+  - **Finding a setup from the stick:** every installer keeps a copy of its record on the PC's EFI partition
+    (`\EFI\thinclient-record\install.json`, with `origin`: stick, linux or windows); before this only setups from the
+    stick did. For setups made before: our boot files plus the TC_DATA ID in our menu, and for one made inside Windows,
+    Windows' own record read read-only (ntfs3) when C: is not BitLocker-locked. The disk and partition are the ones the
+    stick sees now; firmware entry numbers are taken only from Linux and stick records (Windows names its entries
+    otherwise; the scripts then find ours by its loader, `\EFI\thinclient\shimx64.efi`).
+  - **BitLocker:** the stick changes nothing on such a PC and sends the person to `install.cmd`, which suspends
+    BitLocker for one restart, as for a new setup.
+  - **A Windows setup removed from the stick** cannot grow C: or set Fast startup back (Windows is not running): its
+    space stays unallocated, and Windows' record is renamed `install.json.removed-from-stick` when the volume can be
+    written (ntfs3 refuses a hibernated or unclean one). `uninstall-thinclient.ps1` in Windows, or `install.cmd`
+    before anything else, then finishes: the task and Windows' copy of the entry removed, C: grown back to its old
+    size, Fast startup as it was.
+  - **TC_DATA is 4096 MB on a new desktop setup** (P222: room for two versions as the system grows; before 2048 MB).
+    Without a size given by hand, a disk or C: without room for it gets 2048 MB with a note. An upgrade makes a smaller
+    TC_DATA 4096 MB where that is safe: in Windows when it sits right after C: and C: can give the room, through C:
+    (its files copied and checked, TC_DATA deleted and made again larger, the files back and checked, the menu
+    naming the new partition at once; stages `regrow-copied`, `regrow-deleted`, `regrow-made` in the record, so a
+    stop part-way is picked up by running `install.cmd` again, and the uninstaller wipes a copy left on C:); in Linux
+    and from the stick only an ext4 TC_DATA into unallocated space right after it, at the same start and partition ID.
+    Otherwise it keeps its size and says so.
+- **Why:** one tool, wherever the person stands, for the three things that happen to a PC that already has the thin
+  client; the stick could already remove only its own setups, and Linux refused a second run. Upgrading keeps the
+  approval, so no administrator is needed for a new version.
+- **Replaces:** the stick's "Remove" for stick setups only and its refusal "the thin client is already on this disk";
+  `install.cmd` upgrading without asking; the Linux installer's refusal "already set up ... Run uninstall first"; the
+  2048 MB TC_DATA default on desktops.
+- **Costs and limits:**
+  - Growing TC_DATA in Windows moves its files through C: for a moment (C: needs that much free); a power cut between
+    the stages leaves the PC starting Windows only until `install.cmd` is run again (the files wait on C:).
+  - A Windows setup removed from the stick needs Windows afterwards to get C:'s space back.
+  - Not tried on a real Windows PC: the PowerShell is parse-checked and its logic test-read; the Linux and stick paths
+    are tried in the virtual PC (see the pull request).
+- **Where:** `integrations/thinclient/rootfs/usr/local/sbin/thinclient-install`, `linux/install-thinclient.sh`
+  (`--upgrade`, `--remove`, `--record`), `linux/uninstall-thinclient.sh`, `windows/install-thinclient.ps1` (`-Action`),
+  `windows/uninstall-thinclient.ps1`, the Windows and Linux READMEs, the module README; SOP
+  `docs/sop/thin-client-image.md` ("Set a PC up from a stick", "Upgrade a PC that already has the thin client", "A
+  Linux PC"), guide `docs/guides/thin-clients.md`; tests `tests/test_thinclient_install.py` (`AlreadyOnThePC`,
+  `RecordHelpers`), `tests/test_thinclient_desktop.py`. AI-assisted by Claude Code.

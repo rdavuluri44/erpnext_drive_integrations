@@ -8,7 +8,8 @@ linux/README.txt. A PC without a system, or with unallocated space, can also be 
 Shift while the stick starts and choose "Install on this PC".
 
 What it does
-- Takes 2 GB from the end of C: for one partition (TC_DATA). Nothing on C: is changed.
+- Takes 4 GB from the end of C: for one partition (TC_DATA; 2 GB when C: cannot give 4 GB, with a note). Nothing on
+  C: is changed.
 - Puts the signed boot files on the EFI partition and a boot entry first, named in the bundle's boot-name file
   (the deployment's own name). A menu offers that name (starts after a few seconds), "Windows" and any other system
   the PC has (found at each start).
@@ -31,9 +32,15 @@ Set up
 3. Take the stick out and restart. The thin client starts. Give the code on the screen to the administrator.
 
 Upgrade a PC that already has the thin client
-- Run install.cmd from a current stick's TC_INSTALL drive as administrator, as above. It does not refuse: it copies the new version next to
-  the one in use, replaces the boot files and the menu, and the next start tries the new version. If it does not
-  start twice, the PC goes back to the version before by itself. No new approval: the PC keeps its vault.
+- Run install.cmd from a current stick's TC_INSTALL drive as administrator, as above. It shows
+  "Installed: X . This bundle: Y" and 1 Upgrade, 2 Remove, 3 Cancel.
+- Upgrade copies the new version next to the one in use, replaces the boot files and the menu, and the next start
+  tries the new version. If it does not start twice, the PC goes back to the version before by itself. No new
+  approval: the PC keeps its vault. A TC_DATA smaller than 4 GB is made 4 GB first when C: can give the room (its
+  files wait on C: for a moment; if it stops part-way, run install.cmd again and choose Upgrade).
+- Remove asks for REMOVE typed and runs uninstall-thinclient.ps1 (below).
+- Removed with the stick instead (start the PC from the stick, hold Shift, "Remove from this PC")? Then C: and Fast
+  startup were left as they were: run .\uninstall-thinclient.ps1 (or install.cmd) in Windows afterwards to finish.
 - PCs set up with this bundle or later also take new versions over the network by themselves, like the sticks.
 
 Undo

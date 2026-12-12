@@ -55,9 +55,14 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
 - **A PC that does not start:** the table in the SOP, by what the screen shows.
 - **Setting a PC up** (P218): plug any current stick into the running PC and run the installer from its TC_INSTALL
   drive (Windows: `install.cmd`; Linux: `linux/install-thinclient.sh`), or start the PC from the stick, hold Shift,
-  and choose "Install on this PC" (a blank disk, or unallocated space next to an EFI partition). Removing: the
-  uninstaller inside the PC's system, or the stick's "Remove from this PC" for a setup made from the stick. The new
-  PC shows a code; an administrator approves it. The installed PC's menu lists every system it has.
+  and choose "Install on this PC" (a blank disk, or unallocated space next to an EFI partition). The new PC shows a
+  code; an administrator approves it. The installed PC's menu lists every system it has.
+- **A PC that already has the thin client** (P218, owner 11 December 2026): the same three ways (the stick started
+  with Shift, `install.cmd` in Windows, `linux/install-thinclient.sh` in Linux) show one screen, "Installed: <version> ·
+  This stick (or bundle): <version>", with 1 Upgrade (keeps the PC's approval and saved Wi-Fi), 2 Remove (REMOVE typed;
+  the PC's own system starts first again) and 3 Cancel. On a PC with BitLocker the stick changes nothing and sends the
+  person to `install.cmd` in Windows. A Windows setup removed from the stick leaves its space unallocated: running
+  `uninstall-thinclient.ps1` (or `install.cmd`) in Windows afterwards gives it back to C: and puts Fast startup back.
 
 ## 4. The rules (logic)
 
@@ -195,6 +200,34 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
     to an EFI partition, and never shrinks, resizes or moves a partition; a PC with no room or with BitLocker is sent to
     the installer inside its own system (Windows shrinks C: and suspends BitLocker for one restart). It reuses the Linux
     installer (`--from-stick`), which keeps the record on the PC's EFI partition for the stick's "Remove".
+  - **One screen for a PC that already has the thin client** (owner, 11 December 2026: "if i boot pc with this key and
+    if that pc happens to have thinclient already, it can compare the two and give a choice if the use wants to upgrade
+    or remove the installed image and bring the bootloader back to bootable state" and "when usb.key is run within
+    windows or linux, it gives the same functionality"; before: the stick removed only setups made from a stick, the
+    Linux installer refused a second run, and `install.cmd` upgraded without asking). Started from the stick, inside
+    Windows or inside Linux: "Installed: X · This stick: Y", 1 Upgrade, 2 Remove, 3 Cancel. Upgrade writes the new
+    system into the slot not in use, checks it, replaces the boot files and the menu, puts the boot entry first (makes
+    it again if it was lost) and writes the trial last, so until then the PC starts the version it had; the vault stays,
+    so no new approval. Remove asks for REMOVE typed and runs the uninstaller. A setup that stopped part-way can only be
+    removed; the same version offers nothing to upgrade.
+  - **Every installer keeps a copy of its record on the PC's EFI partition** (`\EFI\thinclient-record\install.json`,
+    with where it came from: stick, linux, windows), and the stick finds every setup by it. A setup made before has no
+    copy: the stick finds it by our boot files and the TC_DATA ID in our menu, and for one made inside Windows reads
+    Windows' own record read-only when C: is not BitLocker-locked (to find the version, and to mark it). Firmware entry
+    numbers are taken only from Linux and stick records; for a Windows setup the entry is found by its loader.
+  - **A Windows setup removed from the stick** (no Windows running, so no C: to grow): its boot entry, boot files, menu
+    and TC_DATA (wiped) go; the space stays unallocated and Fast startup as it is; Windows' record is renamed
+    `install.json.removed-from-stick` when the volume can be written (not hibernated, not BitLocker-locked). In
+    Windows, `uninstall-thinclient.ps1` (or `install.cmd`, before anything else) then finishes: the task and Windows'
+    copy of the entry removed, C: grown back to its old size, Fast startup as it was.
+  - **TC_DATA is 4096 MB on a new desktop setup** (P222, owner 11 December 2026: room for two versions as the system
+    grows; before: 2048 MB). A disk or C: without room for it, with the size not given by hand, gets 2048 MB, and the
+    installer says so. An upgrade makes a smaller TC_DATA 4096 MB where it can: in Windows when it sits right after C:
+    and C: can give the room (its files are copied to C: and checked, TC_DATA is deleted, C: shrinks, TC_DATA is made
+    again larger, the files go back and are checked, and the menu names the new partition at once; each stage is in the
+    record, so running `install.cmd` again picks up a stop part-way, and the uninstaller wipes a copy left on C:); in
+    Linux and from the stick only an ext4 TC_DATA with unallocated space right after it, at the same start and ID.
+    Otherwise it keeps its size and the installer says so.
   - **Remove wipes TC_DATA** (owner's coordinator, 11 December 2026, after the virtual PC showed the old TC_DATA's
     contents still on the disk after a remove; before: the partition was only deleted). Every remove path (the stick's
     "Remove from this PC", the Linux and the Windows uninstaller) wipes TC_DATA before deleting it and says how much it
@@ -329,16 +362,25 @@ sticks and desktops), `tests/test_thinclient_desktop.py` (the desktop menu and i
 **Refusals of the stick's install mode** (each changes nothing): "This stick has no TC_INSTALL partition" (write it
 again from a new image); "The stick's TC_INSTALL drive is incomplete" (it is being refreshed: start the stick, wait);
 a disk listed with "this PC uses BitLocker", "only N MB unallocated", "not GPT-partitioned", "no EFI partition on this
-disk" or "the thin client is already on this disk"; "is no longer blank: not touched"; "No setup made from a stick was
-found on this PC" (remove it inside its own system). The Linux script's own refusals follow ("--from-stick needs
---disk", "is the stick this runs from", "already has a partition labelled TC_DATA", "the thin client was set up here
-from a stick").
+disk" or "the thin client is already on this disk"; "is no longer blank: not touched"; "The thin client was not found on this
+PC". For a PC that already has it: "This PC uses BitLocker: nothing is changed from the stick" (use `install.cmd` in
+Windows); "Its TC_DATA partition was not found" (remove it inside its own system); "Nothing to upgrade" (the same
+version); "A setup that stopped part-way is not upgraded: choose Remove". The Linux script's own refusals follow ("--from-stick needs
+--disk", "is the stick this runs from", "already has a partition labelled TC_DATA", "--upgrade: no thin client set up on
+this PC", "A setup that stopped part-way is not upgraded", "does not start at the recorded sector: not touched", "The
+partition at the recorded place is '...', not TC_DATA", "TC_DATA has no room for a second version" (remove it and set
+it up again: a new setup gets 4096 MB), "The copy of ... on TC_DATA does not match the bundle" (the PC still starts
+the version it had)).
 
 **Refusals the Windows installer gives** (each changes nothing): "A setup on this PC stopped part-way" (run the
 uninstall, then the install); "The record does not say where TC_DATA is" (a record from before partition offsets: same);
 "The TC_DATA partition is not at the place the record names" and "The partition at the recorded place is '...', not
 TC_DATA" (not ours: nothing is touched); "TC_DATA has no room for a second version"; "The bundle's menu has no place for
-the partition's ID: an old bundle?".
+the partition's ID: an old bundle?"; "-Action ...: the thin client is not set up on this PC". While making TC_DATA larger
+at an upgrade: "The copy of ... on C: does not match: TC_DATA is left as it was"; "The copy of ... on TC_DATA does not
+match: run install.cmd again (the files stay on C: until it does)"; "The new TC_DATA partition is not where the record
+names it: run install.cmd again". When it cannot grow, it says why and keeps the size ("does not sit right after C:",
+"C: cannot give ... MB more", "C: has too little free space to hold its files for a moment").
 
 **Downloads and the way home (P190, 5 December 2026):** a person's downloads are saved into their Drive folder
 `Downloads` (see the Desk guide); the browser shows no login box; **Alt+Home** returns to the Desk from any page (the

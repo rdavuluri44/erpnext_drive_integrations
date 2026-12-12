@@ -4,20 +4,21 @@
 #
 # Run as root from the bundle folder:   sudo bash linux/install-thinclient.sh [--dry-run] [--sums-sha256 HEX]
 #                                                                          [--disk /dev/DISK] [--partition-mb N]
-#                                                                          [--from-stick]
+#                                                                          [--from-stick] [--upgrade|--remove]
+#                                                                          [--record FILE]
 #  1. Checks (nothing changes yet): root, UEFI, the bundle against SHA256SUMS (and SHA256SUMS against the published
 #     fingerprint when --sums-sha256 is given), the EFI system partition, no Debian boot menu of another system on it,
 #     and enough UNALLOCATED space on the disk. It never shrinks, resizes or moves a partition: with no free space it
 #     stops and says how to make some.
 #  2. A record (/var/lib/thinclient/install.json) is written before the disk changes and updated at every step
 #     (started -> partition -> efi -> entry -> done). If a step fails, uninstall-thinclient.sh undoes what was made.
-#  3. Makes one FAT32 partition, label TC_DATA (default 2048 MB, 1024 to 8192), in the free space, with GPT type
-#     XBOOTLDR (P223: systemd-boot reads its entries and the system's kernel there). It holds the system files and the
-#     node's vault file. GPT attributes 62 and 63 are set (hidden, no automount), as on Windows.
-#  4. Copies Debian's Microsoft-signed shim and signed systemd-boot (as grubx64.efi, the name shim starts) to the EFI
-#     partition (/EFI/thinclient), systemd-boot's settings to /loader/loader.conf and its entries to TC_DATA, so Secure
-#     Boot stays on (P223). systemd-boot offers Windows by itself; the thin client adds a line for each other system's
-#     loader on this EFI partition at its first start. /EFI/debian/grub.cfg stays the mark of our setup.
+#  3. Makes one FAT32 partition, label TC_DATA (default 4096 MB since P222, 1024 to 8192), in the free space. It holds
+#     the system files (two versions: the one in use and the next) and the node's vault file. GPT attributes 62 and 63
+#     are set (hidden, no automount), as on Windows. Without --partition-mb, a disk with room for 2048 MB but not for
+#     4096 MB gets 2048 MB, and the script says so.
+#  4. Copies Debian's Microsoft-signed shim and signed grub to the EFI partition (/EFI/thinclient, the menu in
+#     /EFI/debian/grub.cfg), so Secure Boot stays on. The menu finds this PC's other systems by itself at each start
+#     (P218): Windows, this Linux and any other.
 #  5. Adds a firmware boot entry (named by the bundle's boot-name) first in BootOrder, the old order after it; a small boot-time service
 #     puts it first again if a system update moves it.
 # --dry-run prints every step and changes nothing. Undo everything with uninstall-thinclient.sh.
@@ -26,6 +27,17 @@
 # PC's EFI partition (/EFI/thinclient-record/install.json), where the stick's "Remove from this PC" finds it; no
 # boot-order service is made (there is no system of ours on the PC to run it); only the target disk is checked for a
 # TC_DATA partition (the stick has its own).
+# A PC that already has the thin client (P218, owner 11 December 2026: "if that pc happens to have thinclient already,
+# it can compare the two and give a choice if the use wants to upgrade or remove"): the script shows
+#     Installed: <version> · This bundle: <version>   1 Upgrade   2 Remove   3 Cancel
+# and does what is chosen. --upgrade or --remove choose without asking (the stick's install mode passes the choice it
+# asked for, and --record with the record it found on the PC). Upgrade writes the new system into the slot that is
+# not in use on TC_DATA, replaces the boot files and the menu, and makes the new version the next start's trial (if it
+# does not start twice, the version before starts again); the vault, so the PC's approval and saved Wi-Fi, stays.
+# A TC_DATA smaller than 4096 MB is grown at an upgrade when the space right after it is unallocated (ext4 only);
+# otherwise it keeps its size and the script says so. Remove asks for REMOVE typed and runs uninstall-thinclient.sh.
+# Every setup keeps a copy of its record on the PC's EFI partition (/EFI/thinclient-record/install.json), where the
+# stick finds it.
 # Written with AI assistance (Claude Code).
 set -euo pipefail
 set -E
@@ -46,21 +58,34 @@ helper=/usr/local/sbin/thinclient-bootorder
 unit=/etc/systemd/system/thinclient-bootorder.service
 esp_record_dir=EFI/thinclient-record   # P218: the record on the PC's EFI partition, for a setup made from the stick
 
-dry=0 sums_expected='' disk='' partition_mb=2048 from_stick=0
-usage() { sed -n '5,7p' "$0" | sed 's/^# \{0,1\}//'; }
+partition_default=4096   # P222 (owner, 11 December 2026): room for two versions as the system grows
+partition_floor=2048     # without --partition-mb, a disk without room for the default gets this, and is told so
+grow_to_mb=4096          # an upgrade grows a smaller TC_DATA to this when the space right after it is free
+dry=0 sums_expected='' disk='' partition_mb=$partition_default partition_given=0 from_stick=0 action='' given_record=''
+usage() { sed -n '5,8p' "$0" | sed 's/^# \{0,1\}//'; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) dry=1; shift ;;
     --sums-sha256) sums_expected=${2:-}; shift 2 || { usage; exit 2; } ;;
     --disk) disk=${2:-}; shift 2 || { usage; exit 2; } ;;
-    --partition-mb) partition_mb=${2:-}; shift 2 || { usage; exit 2; } ;;
+    --partition-mb) partition_mb=${2:-}; partition_given=1; shift 2 || { usage; exit 2; } ;;
     --from-stick) from_stick=1; shift ;;
+    --upgrade) action=upgrade; shift ;;
+    --remove) action=remove; shift ;;
+    --record) given_record=${2:-}; shift 2 || { usage; exit 2; } ;;
     -h|--help) usage; exit 0 ;;
     *) say "unknown argument: $1"; usage; exit 2 ;;
   esac
 done
-rec_esp=''
-if [ "$from_stick" = 1 ]; then state_dir=/run/thinclient-install; state=$state_dir/install.json; rec_esp=yes; fi
+# Every setup keeps a copy of its record on the EFI partition (P218, 11 December 2026: the stick finds setups made
+# inside Linux and Windows too), with where it came from.
+rec_esp=yes origin=linux
+if [ "$from_stick" = 1 ]; then state_dir=/run/thinclient-install; state=$state_dir/install.json; origin=stick; fi
+if [ -n "$given_record" ]; then
+  [ -f "$given_record" ] || { say "--record: $given_record is missing"; exit 2; }
+  [ -n "$action" ] || { say '--record goes with --upgrade or --remove'; exit 2; }
+fi
+[ -z "$action" ] || [ "$dry" = 0 ] || { say '--upgrade and --remove have no dry run'; exit 2; }
 
 changing=0      # 1 once the disk may have changed: a failure then runs the uninstall
 tc_mnt='' esp_tmp='' menu=''
@@ -97,17 +122,248 @@ write_file() {
   cat > "$1"
 }
 
+# ---- a PC that already has the thin client (P218, owner 11 December 2026): Upgrade, Remove or Cancel ----
+# ---- record and boot state helpers: begin (tested on their own by tests/test_thinclient_install.py) ----
+# rget FILE KEY: a value of our record (one "key": "value" per line); rset FILE KEY VALUE: set one, the others kept.
+rget() { sed -n 's/^ *"'"$2"'": *"\([^"]*\)".*/\1/p' "$1" | head -n1; }
+rset() {
+  local file=$1 key=$2 value=$3 out='' k v found=0 line
+  while IFS= read -r line; do
+    if [[ $line =~ ^\ *\"([A-Za-z_]+)\":\ *\"([^\"]*)\" ]]; then
+      k=${BASH_REMATCH[1]} v=${BASH_REMATCH[2]}
+      if [ "$k" = "$key" ]; then v=$value; found=1; fi
+      out+="  \"$k\": \"$v\","$'\n'
+    fi
+  done < "$file"
+  [ "$found" = 1 ] || out+="  \"$key\": \"$value\","$'\n'
+  printf '{\n%s\n}\n' "${out%,$'\n'}" > "$file.tmp"
+  mv "$file.tmp" "$file"
+}
+# grub's state file: exactly 1024 bytes, "key=value" lines after a header, padded with '#'. genv_set keeps every
+# other key (the menu's wait and default line too).
+genv_get() { head -c 1024 "$1" 2>/dev/null | sed -n "s/^$2=//p" | head -n1; }
+genv_set() {
+  local file=$1 k v i found lines=()
+  shift
+  if [ -f "$file" ]; then
+    mapfile -t lines < <(head -c 1024 "$file" | sed -n '2,$p' | grep -E '^[A-Za-z_][A-Za-z0-9_]*=' || true)
+  fi
+  while [ $# -ge 2 ]; do
+    k=$1 v=$2 found=0; shift 2
+    for i in "${!lines[@]}"; do
+      if [ "${lines[$i]%%=*}" = "$k" ]; then lines[i]="$k=$v"; found=1; fi
+    done
+    [ "$found" = 1 ] || lines+=("$k=$v")
+  done
+  { printf '# GRUB Environment Block\n'; [ "${#lines[@]}" -eq 0 ] || printf '%s\n' "${lines[@]}"; } > "$file.new"
+  [ "$(stat -c %s "$file.new")" -le 1024 ] || fail 'The boot state is too large.'
+  { cat "$file.new"; head -c 1024 /dev/zero | tr '\0' '#'; } | head -c 1024 > "$file.tmp"
+  rm -f "$file.new"
+  mv "$file.tmp" "$file"
+  sync
+}
+# ---- record and boot state helpers: end ----
+# The TC_DATA partition a record names: by its number and start sector, its label checked.
+record_part() {
+  local rec=$1 d pn st first p part='' label
+  d=$(rget "$rec" disk) pn=$(rget "$rec" partition_number) st=$(rget "$rec" partition_start)
+  [ -n "$d" ] && [ -n "$pn" ] && [ -n "$st" ] || fail 'The record does not say where TC_DATA is: not touched.'
+  first=$(sgdisk -i "$pn" "$d" 2>/dev/null | sed -n 's/^First sector: *\([0-9]*\).*/\1/p' || true)
+  [ "$first" = "$st" ] || fail "Partition $pn on $d does not start at the recorded sector $st: not touched."
+  for p in /sys/block/"$(basename "$(readlink -f "$d")")"/*/partition; do
+    if [ -f "$p" ] && [ "$(cat "$p")" = "$pn" ]; then part=/dev/$(basename "$(dirname "$p")"); fi
+  done
+  [ -n "$part" ] && [ -b "$part" ] || fail "Partition $pn on $d is not visible: not touched."
+  label=$(blkid -s LABEL -o value "$part" 2>/dev/null || true)
+  [ "$label" = TC_DATA ] || fail "The partition at the recorded place is '$label', not TC_DATA: not touched."
+  printf '%s\n' "$part"
+}
+# P222: a TC_DATA smaller than grow_to_mb grows at an upgrade, only into unallocated space right after it, and only
+# an ext4 one (a FAT32 TC_DATA was made by Windows: install.cmd there grows it). Otherwise it keeps its size.
+grow_tc_data() {
+  local rec=$1 part=$2 d pn st last ss size_mb next s want fs guid rc=0
+  d=$(rget "$rec" disk) pn=$(rget "$rec" partition_number) st=$(rget "$rec" partition_start)
+  ss=$(blockdev --getss "$d")
+  last=$(sgdisk -i "$pn" "$d" | sed -n 's/^Last sector: *\([0-9]*\).*/\1/p')
+  size_mb=$(( (last - st + 1) * ss / 1048576 ))
+  [ "$size_mb" -lt $((grow_to_mb - 64)) ] || return 0
+  fs=$(blkid -s TYPE -o value "$part" 2>/dev/null || true)
+  if [ "$fs" != ext4 ]; then
+    say "TC_DATA is $size_mb MB and keeps its size: a $fs TC_DATA was made by Windows (install.cmd there makes it $grow_to_mb MB)."
+    return 0
+  fi
+  next=$(( $(sgdisk -E "$d" | tail -n1) + 1 ))
+  while read -r s; do
+    if [ "$s" -gt "$last" ] && [ "$s" -lt "$next" ]; then next=$s; fi
+  done < <(sgdisk -p "$d" | awk '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ { print $2 }')
+  want=$(( st + grow_to_mb * 1048576 / ss - 1 ))
+  if [ "$want" -ge "$next" ]; then
+    say "TC_DATA is $size_mb MB and keeps its size: the space right after it is not free. It holds two versions of today's size."
+    return 0
+  fi
+  guid=$(sgdisk -i "$pn" "$d" | sed -n 's/^Partition unique GUID: *//p')
+  say "Growing TC_DATA from $size_mb MB to $grow_to_mb MB into the unallocated space right after it"
+  run sgdisk -d "$pn" -n "$pn:$st:$want" -t "$pn:8300" -c "$pn:TC_DATA" -u "$pn:$guid" -A "$pn:set:62" -A "$pn:set:63" "$d" >/dev/null
+  partx -u --nr "$pn" "$d" 2>/dev/null || true
+  udevadm settle 2>/dev/null || true
+  e2fsck -f -y "$part" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -le 1 ] || fail "TC_DATA's file system check ended with code $rc: not grown further; the PC still starts the version it has."
+  resize2fs "$part" >/dev/null 2>&1 || fail 'TC_DATA could not be grown (resize2fs); the PC still starts the version it has.'
+  rset "$rec" partition_mb "$grow_to_mb"
+}
+upgrade_setup() {
+  local rec=$1 part v_inst good idle dir need free uuid e order rest f want have stages moving gname
+  v_inst=$(rget "$rec" version)
+  part=$(record_part "$rec")
+  grow_tc_data "$rec" "$part"
+  tc_mnt=$(mktemp -d /run/thinclient-data.XXXXXX)
+  mount "$part" "$tc_mnt"
+  good=$(genv_get "$tc_mnt/grubenv" slot)
+  [ "$good" = B ] || good=A
+  if [ "$(genv_get "$tc_mnt/grubenv" "version_${good,,}")" = "$version" ]; then
+    say "This PC already runs version $version: nothing to do."
+    return 0
+  fi
+  idle=A; [ "$good" = B ] || idle=B
+  dir=live; [ "$idle" = A ] || dir=live-b
+  need=$(du -sbc "$bundle/live" | tail -n1 | cut -f1)
+  free=$(df -PB1 "$tc_mnt" | awk 'NR == 2 { print $4 }')
+  if [ -d "$tc_mnt/$dir" ]; then free=$(( free + $(du -sb "$tc_mnt/$dir" | cut -f1) )); fi
+  [ "$free" -ge $(( need + need / 20 )) ] ||
+    fail "TC_DATA has no room for a second version ($(( free / 1048576 )) MB free, $(( need / 1048576 )) MB needed): remove the thin client and set it up again (a new setup gets $partition_default MB)."
+  say "Copying version $version into slot $idle (/$dir); the version in use (${v_inst:-?}, slot $good) stays as the way back"
+  rm -rf "${tc_mnt:?}/$dir"
+  mkdir "$tc_mnt/$dir"
+  cp "$bundle/live/vmlinuz" "$bundle/live/initrd.img" "$bundle/live/filesystem.squashfs" "$tc_mnt/$dir/"
+  printf '%s\n' "$version" > "$tc_mnt/$dir/version"
+  sync
+  for f in vmlinuz initrd.img filesystem.squashfs; do
+    want=$(sed -n "s/^\([0-9a-fA-F]\{64\}\) [ *]live\/$f\$/\1/p" "$bundle/SHA256SUMS" | tr 'A-F' 'a-f')
+    have=$(sha256sum "$tc_mnt/$dir/$f" | cut -d' ' -f1)
+    [ -n "$want" ] && [ "$have" = "$want" ] || fail "The copy of $f on TC_DATA does not match the bundle: the PC still starts the version it has."
+  done
+  # A PC set up before the slots: its system is in /live (slot A).
+  [ -n "$(genv_get "$tc_mnt/grubenv" slot)" ] || genv_set "$tc_mnt/grubenv" slot A version_a "$v_inst"
+  uuid=$(blkid -s UUID -o value "$part")
+  [ -n "$uuid" ] || fail "Could not read the ID of $part."
+  if debian_menu_is_other; then fail 'The EFI partition has a Debian boot menu that is not ours: not touched.'; fi
+  if sdboot_is_other; then fail 'The EFI partition has systemd-boot settings that are not ours (/loader/loader.conf): not touched.'; fi
+  # P223: systemd-boot as shim's second stage, its menu written first. A PC that started GRUB until now keeps it as one
+  # more line (the way back) until systemd-boot has started it once; its first start through systemd-boot is a trial.
+  # A TC_DATA that is not FAT32 (set up inside Linux before P223) keeps GRUB: systemd-boot cannot read ext4.
+  stages='shimx64.efi mmx64.efi grubx64.efi'
+  if [ "$(blkid -s TYPE -o value "$part" 2>/dev/null)" = vfat ]; then
+    moving=no
+    grep -aq '\.sdmagic' "$esp_mnt/EFI/thinclient/grubx64.efi" 2>/dev/null || moving=yes
+    say "Writing systemd-boot's menu (its settings on the EFI partition, its lines on TC_DATA)"
+    mkdir -p "$tc_mnt/loader/entries" "$esp_mnt/loader/entries"
+    rm -f "$tc_mnt"/loader/entries/tc-*.conf
+    if [ "$moving" = yes ]; then gname="tc-z1-good-$good+2-0.conf"; else gname="tc-z1-good-$good.conf"; fi
+    sd_entry "$good" "$uuid" "$(genv_get "$tc_mnt/grubenv" "version_${good,,}")" '' > "$tc_mnt/loader/entries/$gname"
+    sd_entry "$idle" "$uuid" "$version" "$(sed -n 's/^title //p' "$bundle/efi/entries/tc-z1-good-A.conf") (new version)" \
+      > "$tc_mnt/loader/entries/tc-z2-trial-$idle+2-0.conf"
+    cp "$bundle/efi/loader.conf" "$esp_mnt/loader/loader.conf"
+    if [ "$moving" = yes ]; then
+      mkdir -p "$esp_mnt/EFI/thinclient/grub"
+      cp "$esp_mnt/EFI/thinclient/grubx64.efi" "$esp_mnt/EFI/thinclient/grub/grubx64.efi"
+      printf '# thinclient-sdboot\ntitle %s (GRUB)\nefi /EFI/thinclient/grub/grubx64.efi\n' \
+        "$(sed -n 's/^title //p' "$bundle/efi/entries/tc-z1-good-A.conf")" > "$esp_mnt/loader/entries/tc-z0-grub.conf"
+      genv_set "$tc_mnt/grubenv" sdboot trial
+    fi
+    run sgdisk -t "$(rget "$rec" partition_number):ea00" "$(rget "$rec" disk)" >/dev/null
+  else
+    stages='shimx64.efi mmx64.efi'
+    say 'TC_DATA is not FAT32 (set up inside Linux before P223): GRUB stays; systemd-boot cannot read it'
+  fi
+  say "Replacing the boot files and the menu on the EFI partition ($esp_mnt)"
+  mkdir -p "$esp_mnt/EFI/thinclient" "$esp_mnt/EFI/debian"
+  for f in $stages; do
+    cp "$bundle/efi/$f" "$esp_mnt/EFI/thinclient/$f.new"
+    mv "$esp_mnt/EFI/thinclient/$f.new" "$esp_mnt/EFI/thinclient/$f"
+  done
+  sed "s/@DATA_UUID@/$uuid/g" "$bundle/efi/grub.cfg" > "$esp_mnt/EFI/debian/grub.cfg.new"
+  mv "$esp_mnt/EFI/debian/grub.cfg.new" "$esp_mnt/EFI/debian/grub.cfg"
+  sync
+  # The firmware's boot entry: ours first (made again if a firmware reset or Windows removed it).
+  e=$(efibootmgr -v | grep -i 'EFI\\thinclient\\shimx64\.efi' | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\).*/\1/p' | head -n1 || true)
+  if [ -z "$e" ]; then
+    say 'The boot entry was gone: making it again'
+    run efibootmgr -q -c -d "$esp_disk" -p "$esp_part" -L "$entry_label" -l "$loader"
+    e=$(efibootmgr -v | grep -i 'EFI\\thinclient\\shimx64\.efi' | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\).*/\1/p' | head -n1 || true)
+    [ -n "$e" ] || fail 'efibootmgr did not make the boot entry.'
+  fi
+  order=$(efibootmgr | sed -n 's/^BootOrder: *//p' | tr -d ' ')
+  rest=$(printf '%s\n' "$order" | tr ',' '\n' | grep -vix "$e" | paste -sd, - || true)
+  run efibootmgr -q -o "$e${rest:+,$rest}" || fail 'efibootmgr could not put the thin client first in the boot order.'
+  # Last: the trial. Until this is written, the PC starts the version it had.
+  genv_set "$tc_mnt/grubenv" trial "$idle" tries 2 "version_${idle,,}" "$version"
+  umount "$tc_mnt"; rmdir "$tc_mnt"; tc_mnt=''
+  rset "$rec" upgraded_from "${v_inst:-}"
+  rset "$rec" upgraded "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  rset "$rec" version "$version"
+  rset "$rec" data_uuid "$uuid"
+  [ "$(rget "$rec" origin)" = windows ] || [ "$(rget "$rec" entry)" = "$e" ] || rset "$rec" entry "$e"
+  if [ "$(rget "$rec" record_on_esp)" = yes ] || [ "$(rget "$rec" origin)" != windows ]; then
+    rset "$rec" record_on_esp yes
+    mkdir -p "$esp_mnt/$esp_record_dir"
+    cp "$rec" "$esp_mnt/$esp_record_dir/install.json.tmp"
+    mv "$esp_mnt/$esp_record_dir/install.json.tmp" "$esp_mnt/$esp_record_dir/install.json"
+    sync
+  fi
+  say "Done. Restart the PC: it starts version $version. If it does not start twice, it goes back to the version before by itself."
+  say 'No new approval is needed: the PC keeps its vault and its saved Wi-Fi.'
+}
+existing_setup() {
+  local rec=$1 v_inst stage_was choice word
+  v_inst=$(rget "$rec" version)
+  stage_was=$(rget "$rec" stage)
+  echo
+  say 'The thin client is already on this PC.'
+  say "  Installed: ${v_inst:-unknown} · This bundle: $version"
+  if [ -n "$stage_was" ] && [ "$stage_was" != done ]; then
+    say "  Its setup stopped part-way (stage $stage_was): it can only be removed, then set up again."
+    [ "$action" != upgrade ] || fail 'A setup that stopped part-way is not upgraded: remove it first.'
+  fi
+  if [ -z "$action" ]; then
+    if [ "$dry" = 1 ]; then say 'Dry run: this would offer 1 Upgrade, 2 Remove, 3 Cancel. Nothing was changed.'; return 0; fi
+    say '  1. Upgrade (keeps the PC'"'"'s approval and its saved Wi-Fi)'
+    say '  2. Remove (the PC starts its own system as before)'
+    say '  3. Cancel'
+    read -r -p 'Type 1, 2 or 3: ' choice < /dev/tty || choice=3
+    case "$choice" in
+      1) action=upgrade ;;
+      2) action=remove ;;
+      *) say 'Cancelled. Nothing was changed.'; return 0 ;;
+    esac
+    if [ "$action" = upgrade ] && [ -n "$stage_was" ] && [ "$stage_was" != done ]; then
+      say 'A setup that stopped part-way is not upgraded: choose Remove.'; return 1
+    fi
+    if [ "$action" = remove ]; then
+      read -r -p 'Type REMOVE (capital letters) to go ahead, or press Enter to stop: ' word < /dev/tty || word=''
+      [ "$word" = REMOVE ] || { say 'Stopped. Nothing was changed.'; return 0; }
+    fi
+  fi
+  if [ "$action" = upgrade ]; then
+    upgrade_setup "$rec"
+  else
+    cleanup
+    bash "$here/uninstall-thinclient.sh" --record "$rec"
+  fi
+}
+
 # ---- 1. checks (nothing changes yet) ----
 [ "$(id -u)" -eq 0 ] || fail 'Run as root: sudo bash linux/install-thinclient.sh'
 [ -d /sys/firmware/efi ] || fail 'This PC starts in legacy BIOS mode (no /sys/firmware/efi): the thin client needs UEFI. Use a stick.'
-[ ! -e "$state" ] || fail "The thin client is already set up on this PC ($state). Run uninstall-thinclient.sh first."
+existing=''
+if [ -n "$given_record" ]; then existing=$given_record; elif [ -e "$state" ]; then existing=$state; fi
+[ -n "$existing" ] || [ -z "$action" ] || fail "--$action: no thin client set up on this PC ($state is missing)."
 case "$partition_mb" in ''|*[!0-9]*) fail '--partition-mb: a whole number from 1024 to 8192' ;; esac
 [ "$partition_mb" -ge 1024 ] && [ "$partition_mb" -le 8192 ] || fail '--partition-mb: 1024 to 8192'
 if [ -n "$sums_expected" ]; then
   printf '%s' "$sums_expected" | grep -Eqx '[0-9a-fA-F]{64}' || fail '--sums-sha256: 64 hexadecimal characters'
 fi
 for tool in sha256sum sgdisk efibootmgr mkfs.vfat partx blkid lsblk findmnt blockdev mount umount dd; do
-  command -v "$tool" >/dev/null 2>&1 || fail "$tool is missing (Debian/Ubuntu: apt install gdisk efibootmgr dosfstools util-linux)"
+  command -v "$tool" >/dev/null 2>&1 || fail "$tool is missing (Debian/Ubuntu: apt install gdisk efibootmgr dosfstools e2fsprogs util-linux)"
 done
 [ "$dry" = 1 ] && say 'Dry run: every step is shown, nothing is changed.'
 medium_disk=''
@@ -168,12 +424,30 @@ say "EFI system partition: $esp_dev (partition $esp_part of $esp_disk), mounted 
 debian_menu_is_other() { [ -f "$esp_mnt/EFI/debian/grub.cfg" ] && ! head -n1 "$esp_mnt/EFI/debian/grub.cfg" | grep -q "^$marker"; }
 # P223: another systemd-boot's settings on this EFI partition (a Linux that starts systemd-boot): not touched
 sdboot_is_other() { [ -f "$esp_mnt/loader/loader.conf" ] && ! head -n1 "$esp_mnt/loader/loader.conf" | grep -q '^# thinclient-sdboot'; }
+# P223: one of systemd-boot's lines for this PC, from the bundle's (slot A, this version): SLOT UUID VERSION TITLE
+sd_entry() {
+  local s=$1 u=$2 v=$3 title=$4
+  sed -e "s/@DATA_UUID@/$u/g" -e "s/^version .*/version $v/" "$bundle/efi/entries/tc-z1-good-A.conf" |
+    if [ "$s" = B ]; then sed -e 's| /live/| /live-b/|g' -e 's|live-media-path=/live |live-media-path=/live-b |' -e 's/tc_slot=A/tc_slot=B/'; else cat; fi |
+    if [ -n "$title" ]; then sed "s/^title .*/title $title/"; else cat; fi
+}
 if debian_menu_is_other; then
   fail 'The EFI partition already has a Debian boot menu (/EFI/debian/grub.cfg: this PC runs Debian, or another Linux using Debian'"'"'s boot files): not touched. Use a stick instead.'
 fi
-[ ! -e "$esp_mnt/$esp_record_dir" ] || fail "$esp_mnt/$esp_record_dir exists: the thin client was set up here from a stick. Remove it first (the stick's \"Remove from this PC\")."
+version=$(head -n1 "$bundle/version" | tr -cd 'A-Za-z0-9._+-')
+# A setup this system has no record of, but whose copy is on the EFI partition (made from the stick, or a record lost):
+# that copy, in memory.
+if [ -z "$existing" ] && [ -f "$esp_mnt/$esp_record_dir/install.json" ]; then
+  mkdir -p /run/thinclient-install; chmod 700 /run/thinclient-install
+  cp "$esp_mnt/$esp_record_dir/install.json" /run/thinclient-install/install.json
+  existing=/run/thinclient-install/install.json
+fi
+if [ -n "$existing" ]; then
+  existing_setup "$existing"
+  exit $?
+fi
 if sdboot_is_other; then fail 'The EFI partition already has systemd-boot settings (/loader/loader.conf: this PC starts another system with systemd-boot): not touched. Use a stick.'; fi
-[ ! -e "$esp_mnt/EFI/thinclient" ] || fail "$esp_mnt/EFI/thinclient already exists but there is no record: left from an earlier setup? Check it and remove it by hand first."
+[ ! -e "$esp_mnt/EFI/thinclient" ] || fail "$esp_mnt/EFI/thinclient already exists but there is no record: set up inside Windows (run install.cmd there to upgrade or remove it), or left from an earlier setup (check it and remove it by hand first)."
 esp_free_kb=$(df -Pk "$esp_mnt" | awk 'NR == 2 { print $4 }')
 [ "$esp_free_kb" -ge 20480 ] || fail 'The EFI partition has less than 20 MB free.'
 if [ "$from_stick" = 1 ]; then   # the stick has its own TC_DATA: only the PC's disk counts
@@ -201,6 +475,13 @@ no_room() {
 case "$first$last" in ''|*[!0-9]*) no_room 0 ;; esac
 start=$(( (first + align - 1) / align * align ))
 end=$((start + size_sectors - 1))
+floor_end=$((start + partition_floor * 1048576 / ss - 1))
+if [ "$end" -gt "$last" ] && [ "$partition_given" = 0 ] && [ "$floor_end" -le "$last" ]; then
+  say "Note: no room for $partition_mb MB, so TC_DATA gets $partition_floor MB. That holds two versions of today's size; a later, larger version may need the thin client removed and set up again with more room."
+  partition_mb=$partition_floor
+  size_sectors=$((partition_mb * 1048576 / ss))
+  end=$floor_end
+fi
 if [ "$end" -gt "$last" ]; then
   if [ "$last" -ge "$start" ]; then no_room $(( (last - start + 1) * ss / 1048576 )); else no_room 0; fi
 fi
@@ -226,12 +507,12 @@ stage=started entry='' unit_made=no
 save_record() {
   [ "$dry" = 1 ] && return 0
   mkdir -p "$state_dir"; chmod 700 "$state_dir"
-  printf '{\n  "stage": "%s",\n  "disk": "%s",\n  "partition_number": "%s",\n  "partition_start": "%s",\n  "partition_mb": "%s",\n  "esp": "%s",\n  "entry": "%s",\n  "boot_order_before": "%s",\n  "unit": "%s",\n  "installed": "%s",\n  "version": "%s",\n  "record_on_esp": "%s"\n}\n' \
+  printf '{\n  "stage": "%s",\n  "disk": "%s",\n  "partition_number": "%s",\n  "partition_start": "%s",\n  "partition_mb": "%s",\n  "esp": "%s",\n  "entry": "%s",\n  "boot_order_before": "%s",\n  "unit": "%s",\n  "installed": "%s",\n  "version": "%s",\n  "record_on_esp": "%s",\n  "origin": "%s",\n  "data_uuid": "%s"\n}\n' \
     "$stage" "$disk" "${rec_partnum:-}" "${rec_start:-}" "$partition_mb" "$esp_dev" "$entry" "$boot_order_before" \
-    "$unit_made" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$version" "$rec_esp" > "$state.tmp"
+    "$unit_made" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$version" "$rec_esp" "$origin" "${data_uuid:-}" > "$state.tmp"
   mv "$state.tmp" "$state"
   sync "$state" 2>/dev/null || sync
-  if [ "$from_stick" = 1 ]; then   # P218: a copy on the PC, where the stick's "Remove from this PC" reads it
+  if [ "$rec_esp" = yes ]; then   # P218: a copy on the PC's EFI partition, where the stick finds every setup
     mkdir -p "$esp_mnt/$esp_record_dir"
     cp "$state" "$esp_mnt/$esp_record_dir/install.json.tmp"
     mv "$esp_mnt/$esp_record_dir/install.json.tmp" "$esp_mnt/$esp_record_dir/install.json"
@@ -290,12 +571,10 @@ sdboot=on
 fi
 # The vault file: zeros here; the thin client makes it an encrypted vault at its first start, bound to this PC.
 run dd if=/dev/zero of="$tc_mnt/vault.img" bs=1M count=64 status=none
-# systemd-boot's entries (P223), with this PC's TC_DATA ID
+# systemd-boot's line for the thin client (P223), with this PC's TC_DATA ID
 run mkdir -p "$tc_mnt/loader/entries"
-for e in "$bundle"/efi/entries/*.conf; do
-  if [ "$dry" = 1 ]; then say "[dry-run] would write $(basename "$e") to TC_DATA/loader/entries"; else
-    sed "s/@DATA_UUID@/$data_uuid/g" "$e" > "$tc_mnt/loader/entries/$(basename "$e")"; fi
-done
+if [ "$dry" = 1 ]; then say '[dry-run] would write tc-z1-good-A.conf to TC_DATA/loader/entries'; else
+  sd_entry A "$data_uuid" "$version" '' > "$tc_mnt/loader/entries/tc-z1-good-A.conf"; fi
 printf '' | write_file "$tc_mnt/wifi-name"
 run sync
 if [ "$dry" = 1 ]; then tc_mnt=''; else umount "$tc_mnt"; rmdir "$tc_mnt"; tc_mnt=''; fi

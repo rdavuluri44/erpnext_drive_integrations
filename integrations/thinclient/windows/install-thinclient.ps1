@@ -22,17 +22,30 @@
   The first start shows "This stick needs an administrator's approval" and a code: the administrator approves it on the
   private network's server (approve-thinclient.sh CODE). Undo everything with .\uninstall-thinclient.ps1.
 
-  On a PC already set up (owner, 10 December 2026), the same command upgrades it in place: the new system goes into
-  the slot that is not in use (\live or \live-b on TC_DATA), the boot files and the menu are replaced, and the next
-  start tries the new version; if it does not start twice, the PC goes back to the version before by itself. The vault,
-  so the PC's approval, its saved Wi-Fi and its settings are kept. Later versions arrive over the network by themselves
-  (the update address in the signed settings), as on the sticks.
+  On a PC already set up (owner, 10 December 2026; the choice since 11 December 2026: "if that pc happens to have
+  thinclient already, it can compare the two and give a choice"), it shows
+      Installed: <version> . This bundle: <version>   1 Upgrade   2 Remove   3 Cancel
+  (-Action Upgrade or -Action Remove chooses without asking). Upgrade: the new system goes into the slot that is not
+  in use (\live or \live-b on TC_DATA), the boot files and the menu are replaced, and the next start tries the new
+  version; if it does not start twice, the PC goes back to the version before by itself. The vault, so the PC's
+  approval, its saved Wi-Fi and its settings are kept. A TC_DATA smaller than 4096 MB is made 4096 MB first when C: can
+  give the room and TC_DATA sits right after C: (P222): its files are copied to C:, TC_DATA is made again larger, and
+  the files go back; a stop part-way is picked up by running the same command again. Otherwise it keeps its size and
+  the script says so. Remove asks for REMOVE typed and runs uninstall-thinclient.ps1. Later versions arrive over the
+  network by themselves (the update address in the signed settings), as on the sticks.
+  A copy of the record is kept on the EFI partition (\EFI\thinclient-record\install.json), where the stick finds the
+  setup to upgrade or remove it. A setup removed from the stick leaves Windows' record renamed
+  install.json.removed-from-stick: this script, or uninstall-thinclient.ps1, then finishes in Windows (C: grown back,
+  Fast startup as it was, the scheduled task removed) before anything else.
 
   The menu finds TC_DATA by the partition's own ID, never by its label: a thin-client stick plugged into the PC has a
   partition labelled TC_DATA too.
 
 .PARAMETER PartitionMB
-  Size of the thin client's partition, taken from the end of C: (default 2048, 1024 to 8192).
+  Size of the thin client's partition, taken from the end of C: (default 4096 since P222, 1024 to 8192). Without it,
+  a C: that cannot give 4096 MB but can give 2048 MB gives 2048 MB, and the script says so.
+.PARAMETER Action
+  On a PC already set up: Ask (default: the choice on screen), Upgrade or Remove.
 .PARAMETER SumsSha256
   The SHA-256 of the bundle's SHA256SUMS, as published in the release record. When given, a bundle whose list differs
   is refused; without it the fingerprint is shown for the person to compare.
@@ -40,8 +53,12 @@
   Show what would be done; change nothing.
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
-param([ValidateRange(1024, 8192)][int]$PartitionMB = 2048,
-      [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$SumsSha256)
+param([ValidateRange(1024, 8192)][int]$PartitionMB = 4096,
+      [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$SumsSha256,
+      [ValidateSet('Ask', 'Upgrade', 'Remove')][string]$Action = 'Ask')
+$partitionGiven = $PSBoundParameters.ContainsKey('PartitionMB')
+$growToMB = 4096      # P222: an upgrade makes a smaller TC_DATA this large when C: can give the room
+$floorMB = 2048       # a new setup on a C: that cannot give $PartitionMB gets this, when PartitionMB was not given
 
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -49,7 +66,7 @@ $stateDir = Join-Path $env:ProgramData 'ThinClient'
 $state = Join-Path $stateDir 'install.json'
 $espType = '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}'
 # P223: TC_DATA is systemd-boot's second partition (XBOOTLDR): its entries and the system's kernel are read there.
-# Windows does not mount a partition of that type, so it is made a basic data partition for as long as we write to it.
+# Windows does not mount a partition of that type, so it is a basic data partition for as long as we write to it.
 $xbootldrType = '{bc13c2ff-59e6-4262-a352-b275fd6f7172}'
 $basicType = '{ebd0a0a2-b9e5-4433-87c0-68b6b72699c7}'
 $sdMark = '# thinclient-sdboot'
@@ -96,29 +113,179 @@ function Plain-Version($v) {
   if ($v -match '^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$') { return $v }
   return ''
 }
-# P223: one of systemd-boot's entries for this PC, from the bundle's (slot A, this version): the slot's folder, the
-# version, the title, and which boot files it starts (tc_boot); ASCII and LF, as systemd-boot reads them.
-function Sd-Entry($slot, $uuid, $v, $title, $boot) {
+# P223: one of systemd-boot's lines for this PC, from the bundle's (slot A, this version): the slot's folder, the
+# version and the title; ASCII and LF, as systemd-boot reads them.
+function Sd-Entry($slot, $uuid, $v, $title) {
   $t = [IO.File]::ReadAllText((Join-Path $here 'efi\entries\tc-z1-good-A.conf')).Replace('@DATA_UUID@', $uuid)
   if ($slot -eq 'B') {
     $t = $t.Replace(' /live/', ' /live-b/').Replace('live-media-path=/live ', 'live-media-path=/live-b ').Replace('tc_slot=A', 'tc_slot=B')
   }
-  if ($boot) { $t = $t.Replace('tc_boot=current', "tc_boot=$boot") }
   if ($v) { $t = $t -replace '(?m)^version .*$', "version $v" }
   if ($title) { $t = $t -replace '(?m)^title .*$', "title $title" }
   $t
 }
 function Write-Text($path, $text) { [IO.File]::WriteAllText($path, $text.Replace("`r`n", "`n"), [Text.Encoding]::ASCII) }
+# P223: TC_DATA as a basic data partition while we write to it ($to = $basicType), XBOOTLDR again after ($xbootldrType)
+function Set-TcDataType($r, $to) {
+  $p = Get-Partition -DiskNumber $r.disk -ErrorAction SilentlyContinue | Where-Object { $_.Offset -eq [int64]$r.partition_offset }
+  if ($p -and $p.GptType -ne $to) { Set-Partition -DiskNumber $p.DiskNumber -PartitionNumber $p.PartitionNumber -GptType $to }
+}
 function Free-Letter { 68..90 | ForEach-Object { [char]$_ } | Where-Object { -not (Test-Path "$($_):\") } | Select-Object -Last 1 }
+# The copy of the record on the EFI partition (P218, 11 December 2026), where the stick finds a setup made in Windows.
+# $esp is the EFI partition's drive (mounted with mountvol). Only what the stick needs, as text.
+function Save-EspRecord($esp, $r) {
+  $copy = [ordered]@{ origin = 'windows'; stage = [string]$r.stage; version = [string]$r.version
+                      partition_offset = [string]$r.partition_offset; partition_mb = [string]$r.partition_mb
+                      data_uuid = [string]$r.data_uuid; installed = [string]$r.installed }
+  New-Item -ItemType Directory -Force "$esp\EFI\thinclient-record" | Out-Null
+  $copy | ConvertTo-Json | Set-Content -Encoding ASCII "$esp\EFI\thinclient-record\install.json.tmp"
+  Move-Item -Force "$esp\EFI\thinclient-record\install.json.tmp" "$esp\EFI\thinclient-record\install.json"
+}
+# P222: an upgrade makes a TC_DATA smaller than $growToMB that large, when it sits right after C: and C: can give the
+# room. Windows cannot move or grow a FAT32 partition, so: its files are copied to C: and checked (regrow-copied), TC_DATA
+# is deleted (regrow-deleted), C: shrinks and TC_DATA is made again, larger, at the new end of C: (regrow-made), the
+# files go back and are checked, and the menu names the new partition at once. Each stage is in the record: a stop
+# part-way is picked up by running install.cmd again. The vault file is copied as it is, so the PC keeps its approval.
+function Save-Upgrade($r) { $r | ConvertTo-Json | Set-Content $state }
+function Grow-TcData($r) {
+  $copy = Join-Path $stateDir 'regrow'
+  $stage = [string]$r.stage
+  if ($stage -notlike 'regrow-*') {
+    $part = Get-Partition -DiskNumber $r.disk | Where-Object { $_.Offset -eq [int64]$r.partition_offset }
+    if (-not $part) { throw 'The TC_DATA partition is not at the place the record names: not touched.' }
+    $mb = [int64][math]::Floor($part.Size / 1MB)
+    if ($mb -ge ($growToMB - 64)) { return }
+    $c = Get-Partition -DriveLetter C
+    $cEnd = [int64][math]::Ceiling(($c.Offset + $c.Size) / 1MB) * 1MB
+    $delta = [int64]($growToMB - 1) * 1MB - [int64]$part.Size
+    $delta = [int64][math]::Ceiling($delta / 1MB) * 1MB
+    if ($c.DiskNumber -ne $part.DiskNumber -or $cEnd -ne $part.Offset) {
+      Say "TC_DATA is $mb MB and keeps its size: it does not sit right after C:. It holds two versions of today's size."
+      return
+    }
+    if (($c.Size - $delta) -lt (Get-PartitionSupportedSize -DriveLetter C).SizeMin) {
+      Say "TC_DATA is $mb MB and keeps its size: C: cannot give $([math]::Round($delta / 1MB)) MB more. It holds two versions of today's size."
+      return
+    }
+    $hidden = $part.IsHidden
+    if ($hidden) { Set-Partition -DiskNumber $part.DiskNumber -PartitionNumber $part.PartitionNumber -IsHidden $false }
+    $letter = Free-Letter
+    Add-PartitionAccessPath -DiskNumber $part.DiskNumber -PartitionNumber $part.PartitionNumber -AccessPath "$($letter):\"
+    try {
+      $vol = Get-Volume -DriveLetter $letter
+      if ($vol.FileSystemLabel -ne 'TC_DATA') { throw "The partition at the recorded place is '$($vol.FileSystemLabel)', not TC_DATA: not touched." }
+      $used = $vol.Size - $vol.SizeRemaining
+      if ((Get-Volume -DriveLetter C).SizeRemaining -lt ($used + $delta + 1GB)) {
+        Say "TC_DATA is $mb MB and keeps its size: C: has too little free space to hold its files for a moment."
+        return
+      }
+      Say "Making TC_DATA $growToMB MB (now $mb MB): its files go to C: for a moment ($([math]::Round($used / 1MB)) MB)"
+      if (Test-Path $copy) { Remove-Item -Recurse -Force $copy }
+      New-Item -ItemType Directory -Force $copy | Out-Null
+      Copy-Item -Recurse -Force "$($letter):\*" $copy
+      foreach ($f in Get-ChildItem -Recurse -File "$($letter):\") {
+        $rel = $f.FullName.Substring(3)
+        if ((Get-FileHash $f.FullName).Hash -ne (Get-FileHash (Join-Path $copy $rel)).Hash) { throw "The copy of $rel on C: does not match: TC_DATA is left as it was." }
+      }
+    } finally {
+      Remove-PartitionAccessPath -DiskNumber $part.DiskNumber -PartitionNumber $part.PartitionNumber -AccessPath "$($letter):\" -ErrorAction SilentlyContinue
+      if ($hidden) { Set-Partition -DiskNumber $part.DiskNumber -PartitionNumber $part.PartitionNumber -IsHidden $true -ErrorAction SilentlyContinue }
+    }
+    $r | Add-Member -Force regrow_offset ([string]([int64]$r.partition_offset - $delta))
+    $r | Add-Member -Force stage 'regrow-copied'; Save-Upgrade $r
+  }
+  if ($r.stage -eq 'regrow-copied') {
+    $part = Get-Partition -DiskNumber $r.disk | Where-Object { $_.Offset -eq [int64]$r.partition_offset }
+    if ($part) {
+      $label = (Get-Volume -Partition $part -ErrorAction SilentlyContinue).FileSystemLabel
+      if ($label -and $label -ne 'TC_DATA') { throw "The partition at the recorded place is '$label', not TC_DATA: not removed." }
+      Remove-Partition -DiskNumber $r.disk -PartitionNumber $part.PartitionNumber -Confirm:$false
+    }
+    $r | Add-Member -Force stage 'regrow-deleted'; Save-Upgrade $r
+  }
+  if ($r.stage -eq 'regrow-deleted') {
+    $newOffset = [int64]$r.regrow_offset
+    $c = Get-Partition -DriveLetter C
+    if (($c.Offset + $c.Size) -gt $newOffset) { Say 'Shrinking C: for the larger TC_DATA'; Resize-Partition -DriveLetter C -Size ($newOffset - $c.Offset) }
+    $new = Get-Partition -DiskNumber $r.disk | Where-Object { $_.Offset -eq $newOffset }
+    if (-not $new) { $new = New-Partition -DiskNumber $r.disk -Offset $newOffset -Size ([int64]($growToMB - 1) * 1MB) -AssignDriveLetter }
+    Format-Volume -Partition $new -FileSystem FAT32 -NewFileSystemLabel 'TC_DATA' -Confirm:$false | Out-Null
+    $r.partition_offset = $newOffset
+    $r | Add-Member -Force partition_size ([int64]$new.Size)
+    $r | Add-Member -Force partition_mb $growToMB
+    $r | Add-Member -Force stage 'regrow-made'; Save-Upgrade $r
+  }
+  if ($r.stage -eq 'regrow-made') {
+    $part = Get-Partition -DiskNumber $r.disk | Where-Object { $_.Offset -eq [int64]$r.partition_offset }
+    if (-not $part) { throw 'The new TC_DATA partition is not where the record names it: run install.cmd again.' }
+    $letter = (Get-Partition -DiskNumber $part.DiskNumber -PartitionNumber $part.PartitionNumber).DriveLetter
+    $added = $false
+    if (-not $letter) {
+      $letter = Free-Letter
+      Add-PartitionAccessPath -DiskNumber $part.DiskNumber -PartitionNumber $part.PartitionNumber -AccessPath "$($letter):\"
+      $added = $true
+    }
+    try {
+      Say 'Putting the files back on the larger TC_DATA'
+      Copy-Item -Recurse -Force "$copy\*" "$($letter):\"
+      foreach ($f in Get-ChildItem -Recurse -File $copy) {
+        $rel = $f.FullName.Substring($copy.Length + 1)
+        if ((Get-FileHash $f.FullName).Hash -ne (Get-FileHash "$($letter):\$rel").Hash) { throw "The copy of $rel on TC_DATA does not match: run install.cmd again (the files stay on C: until it does)." }
+      }
+      $uuid = Get-DataUuid "$($letter):"
+    } finally {
+      Remove-PartitionAccessPath -DiskNumber $part.DiskNumber -PartitionNumber $part.PartitionNumber -AccessPath "$($letter):\" -ErrorAction SilentlyContinue
+    }
+    Set-Partition -DiskNumber $part.DiskNumber -PartitionNumber $part.PartitionNumber -NoDefaultDriveLetter $true
+    try { Set-Partition -DiskNumber $part.DiskNumber -PartitionNumber $part.PartitionNumber -IsHidden $true } catch { }
+    # The menu names the new partition at once, so the PC starts the thin client even if the rest stops.
+    $esp = "$(Free-Letter):"
+    & mountvol $esp /S
+    try { Write-Menu "$esp\EFI\debian\grub.cfg" $uuid } finally { & mountvol $esp /D }
+    $r | Add-Member -Force data_uuid $uuid
+    Remove-Item -Recurse -Force $copy
+    $r | Add-Member -Force stage 'done'; Save-Upgrade $r
+    Say "TC_DATA is now $growToMB MB"
+  }
+}
+function Ask-Choice($prompt, $allowed) {
+  $answer = (Read-Host $prompt).Trim()
+  if ($allowed -contains $answer) { return $answer }
+  return ''
+}
 
 # ---- 1. checks (nothing changes yet) ----
+# A setup removed from the stick: Windows finishes its part first (C: back, Fast startup, the task), then goes on.
+if ((-not (Test-Path $state)) -and (Test-Path "$state.removed-from-stick")) {
+  Say 'The thin client was removed from this PC with the stick: finishing that in Windows first'
+  & (Join-Path $here 'uninstall-thinclient.ps1')
+}
 $upgrade = $null
 if (Test-Path $state) {
   $upgrade = Get-Content $state -Raw | ConvertFrom-Json
   $upgrade.version = Plain-Version $upgrade.version
   $was = if ($upgrade.stage) { $upgrade.stage } else { 'done' }
-  if ($was -ne 'done') { throw "A setup on this PC stopped part-way (stage $was): run uninstall-thinclient.ps1 first, then this again." }
+  $bundleVersion = Plain-Version (Get-Content (Join-Path $here 'version') -TotalCount 1)
+  Write-Host ''
+  Say 'The thin client is already on this PC.'
+  Say "  Installed: $(if ($upgrade.version) { $upgrade.version } else { 'unknown' }) $([char]0x00B7) This bundle: $bundleVersion"
+  $regrowing = ([string]$was) -like 'regrow-*'
+  if ($was -ne 'done' -and -not $regrowing) { Say "  Its setup stopped part-way (stage $was): it can only be removed, then set up again." }
+  if ($regrowing) { Say "  Its TC_DATA was being made larger when it stopped (stage $was): Upgrade picks that up." }
+  $choice = $Action
+  if ($choice -eq 'Ask') {
+    Say '  1. Upgrade (keeps the PC''s approval and its saved Wi-Fi)'
+    Say '  2. Remove (the PC starts Windows as before)'
+    Say '  3. Cancel'
+    $choice = switch (Ask-Choice 'Type 1, 2 or 3' @('1', '2', '3')) { '1' { 'Upgrade' } '2' { 'Remove' } default { 'Cancel' } }
+    if ($choice -eq 'Remove' -and (Read-Host 'Type REMOVE (capital letters) to go ahead, or press Enter to stop') -cne 'REMOVE') { $choice = 'Cancel' }
+  }
+  if ($choice -eq 'Cancel') { Say 'Stopped. Nothing was changed.'; return }
+  if ($choice -eq 'Remove') { & (Join-Path $here 'uninstall-thinclient.ps1'); return }
+  if ($was -ne 'done' -and -not $regrowing) { throw "A setup on this PC stopped part-way (stage $was): choose Remove (or run uninstall-thinclient.ps1), then set it up again." }
   if (-not $upgrade.partition_offset) { throw "The record ($state) does not say where TC_DATA is: run uninstall-thinclient.ps1 first, then this again." }
+} elseif ($Action -ne 'Ask') {
+  throw "-Action ${Action}: the thin client is not set up on this PC ($state is missing)."
 }
 $uefi = $true
 try { $secureBoot = Confirm-SecureBootUEFI } catch [System.PlatformNotSupportedException] { $uefi = $false } catch { $secureBoot = $false }
@@ -152,19 +319,24 @@ if ($bootName -cnotmatch '^[A-Za-z0-9][A-Za-z0-9 ._()+-]{0,31}$') { throw "The b
 
 if ($upgrade) {
   # ---- the upgrade: the new system into the idle slot, new boot files and menu, then a trial at the next start ----
-  if ($upgrade.version -eq $version) { Say "This PC already has version ${version}: nothing to do."; return }
-  $part = Get-Partition -DiskNumber $upgrade.disk | Where-Object { $_.Offset -eq [int64]$upgrade.partition_offset }
-  if (-not $part) { throw 'The TC_DATA partition is not at the place the record names: not touched.' }
+  if ($upgrade.version -eq $version -and -not $regrowing) { Say "This PC already has version ${version}: nothing to do."; return }
+  if (-not $regrowing) {
+    $part = Get-Partition -DiskNumber $upgrade.disk | Where-Object { $_.Offset -eq [int64]$upgrade.partition_offset }
+    if (-not $part) { throw 'The TC_DATA partition is not at the place the record names: not touched.' }
+  }
   if (-not $PSCmdlet.ShouldProcess('this PC', "upgrade the thin client from $($upgrade.version) to $version")) { return }
   $bl = Get-BitLockerVolume -MountPoint 'C:' -ErrorAction SilentlyContinue
   if ($bl -and $bl.ProtectionStatus -eq 'On') {
     Say 'BitLocker is on: suspending it for the next restart only (it resumes by itself)'
     Suspend-BitLocker -MountPoint 'C:' -RebootCount 1 | Out-Null
   }
+  Set-TcDataType $upgrade $basicType
+  try {
+  Grow-TcData $upgrade
+  $part = Get-Partition -DiskNumber $upgrade.disk | Where-Object { $_.Offset -eq [int64]$upgrade.partition_offset }
+  if (-not $part) { throw 'The TC_DATA partition is not at the place the record names: not touched.' }
   $hidden = $part.IsHidden
   if ($hidden) { Set-Partition -DiskNumber $part.DiskNumber -PartitionNumber $part.PartitionNumber -IsHidden $false }
-  $wasXbootldr = ($part.GptType -eq $xbootldrType)   # P223: Windows mounts it only as a basic data partition
-  if ($wasXbootldr) { Set-Partition -DiskNumber $part.DiskNumber -PartitionNumber $part.PartitionNumber -GptType $basicType }
   $letter = Free-Letter
   Add-PartitionAccessPath -DiskNumber $part.DiskNumber -PartitionNumber $part.PartitionNumber -AccessPath "$($letter):\"
   try {
@@ -206,14 +378,13 @@ if ($upgrade) {
       }
       # P223: systemd-boot's menu before systemd-boot goes in. A PC that started GRUB until now keeps it as one more
       # line (the way back) until systemd-boot has started it once; its first start through systemd-boot is a trial.
-      $live = [IO.File]::ReadAllBytes("$esp\EFI\thinclient\grubx64.efi")
-      $moving = -not ([Text.Encoding]::ASCII.GetString($live).Contains('.sdmagic'))
+      $moving = -not ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$esp\EFI\thinclient\grubx64.efi")).Contains('.sdmagic'))
       Say 'Writing systemd-boot''s menu (its settings on the EFI partition, its lines on TC_DATA)'
       New-Item -ItemType Directory -Force "$d\loader\entries", "$esp\loader\entries" | Out-Null
       Get-ChildItem "$d\loader\entries" -Filter 'tc-*.conf' -File | Remove-Item -Force
       $goodName = if ($moving) { "tc-z1-good-$good+2-0.conf" } else { "tc-z1-good-$good.conf" }
-      Write-Text "$d\loader\entries\$goodName" (Sd-Entry $good $uuid $boot["version_$($good.ToLower())"] $bootName '')
-      Write-Text "$d\loader\entries\tc-z2-trial-$idle+2-0.conf" (Sd-Entry $idle $uuid $version "$bootName (new version)" '')
+      Write-Text "$d\loader\entries\$goodName" (Sd-Entry $good $uuid $boot["version_$($good.ToLower())"] '')
+      Write-Text "$d\loader\entries\tc-z2-trial-$idle+2-0.conf" (Sd-Entry $idle $uuid $version "$bootName (new version)")
       Write-Text "$esp\loader\loader.conf" ([IO.File]::ReadAllText((Join-Path $here 'efi\loader.conf')))
       if ($moving) {
         New-Item -ItemType Directory -Force "$esp\EFI\thinclient\grub" | Out-Null
@@ -224,6 +395,9 @@ if ($upgrade) {
       Say 'Replacing the boot files and the menu on the EFI partition'
       Copy-Item (Join-Path $here 'efi\shimx64.efi'), (Join-Path $here 'efi\mmx64.efi'), (Join-Path $here 'efi\grubx64.efi') "$esp\EFI\thinclient\" -Force
       Write-Menu "$esp\EFI\debian\grub.cfg" $uuid
+      $upgrade | Add-Member -Force data_uuid $uuid
+      $upgrade | Add-Member -Force version $version
+      Save-EspRecord $esp $upgrade
     } finally {
       & mountvol $esp /D
     }
@@ -234,8 +408,6 @@ if ($upgrade) {
     Remove-PartitionAccessPath -DiskNumber $part.DiskNumber -PartitionNumber $part.PartitionNumber -AccessPath "$($letter):\"
     if ($hidden) { Set-Partition -DiskNumber $part.DiskNumber -PartitionNumber $part.PartitionNumber -IsHidden $true }
   }
-  # P223: TC_DATA is systemd-boot's XBOOTLDR partition from now on (also for a PC that started GRUB until now)
-  Set-Partition -DiskNumber $part.DiskNumber -PartitionNumber $part.PartitionNumber -GptType $xbootldrType
   if ($upgrade.entry) {
     & bcdedit /set $upgrade.entry description $bootName | Out-Null   # an entry made before P206 is renamed
     & bcdedit /set '{fwbootmgr}' displayorder $upgrade.entry /addfirst | Out-Null
@@ -253,6 +425,9 @@ if ($upgrade) {
   $upgrade | ConvertTo-Json | Set-Content $state
   Say "Done. Restart the PC: it starts version $version. If it does not start twice, it goes back to the version before by itself."
   Say 'No new approval is needed: the PC keeps its vault.'
+  } finally {
+    Set-TcDataType $upgrade $xbootldrType   # P223: systemd-boot's XBOOTLDR again, also after a failure
+  }
   return
 }
 
@@ -267,6 +442,11 @@ $disk = Get-Disk -Number $c.DiskNumber
 if ($disk.PartitionStyle -ne 'GPT') { throw 'The system disk is not GPT: not supported.' }
 $supported = Get-PartitionSupportedSize -DriveLetter C
 $newSize = $c.Size - [int64]$PartitionMB * 1MB
+if (($newSize -lt $supported.SizeMin) -and -not $partitionGiven -and (($c.Size - [int64]$floorMB * 1MB) -ge $supported.SizeMin) -and (($system + 160MB) -le ($floorMB * 1MB))) {
+  Say "Note: C: cannot give $PartitionMB MB, so TC_DATA gets $floorMB MB. That holds two versions of today's size; a later, larger version may need more room (free some space on C:, then run install.cmd again: an upgrade makes it $growToMB MB)."
+  $PartitionMB = $floorMB
+  $newSize = $c.Size - [int64]$PartitionMB * 1MB
+}
 if ($newSize -lt $supported.SizeMin) {
   throw "C: cannot give up $PartitionMB MB (Windows can shrink it to $([math]::Round($supported.SizeMin / 1GB, 1)) GB at most). Free some space, or run Disk Cleanup, then try again."
 }
@@ -337,7 +517,7 @@ try {
   Write-GrubEnv "$d\grubenv" ([ordered]@{ slot = 'A'; trial = ''; tries = '0'; version_a = $version; version_b = ''; sdboot = 'on' })
   # P223: systemd-boot's line for the thin client, on TC_DATA
   New-Item -ItemType Directory -Force "$d\loader\entries" | Out-Null
-  Write-Text "$d\loader\entries\tc-z1-good-A.conf" (Sd-Entry 'A' $uuid $version '' '')
+  Write-Text "$d\loader\entries\tc-z1-good-A.conf" (Sd-Entry 'A' $uuid $version '')
   # The vault file: zeros here; the thin client makes it an encrypted vault at its first start, bound to this PC.
   & fsutil file createnew "$d\vault.img" 67108864 | Out-Null
   if ($LASTEXITCODE) { throw 'Could not make the vault file on the TC_DATA partition.' }
@@ -347,7 +527,7 @@ try {
   # Hidden from Windows (GPT attribute), so nobody formats it by mistake; the thin client finds it by its ID.
   try { Set-Partition -DiskNumber $part.DiskNumber -PartitionNumber $part.PartitionNumber -IsHidden $true }
   catch { Say 'Note: the partition could not be marked hidden; it has no drive letter, which is enough.' }
-  # P223: systemd-boot's XBOOTLDR partition (its type), where systemd-boot reads the entries and the system's kernel
+  # P223: systemd-boot's XBOOTLDR partition (its type), where systemd-boot reads its lines and the system's kernel
   Set-Partition -DiskNumber $part.DiskNumber -PartitionNumber $part.PartitionNumber -GptType $xbootldrType
 
   # ---- 4. boot files on the EFI partition ----
@@ -363,9 +543,11 @@ try {
       throw 'The EFI partition already has systemd-boot settings (\loader\loader.conf): not touched. Use a stick instead.'
     }
     New-Item -ItemType Directory -Force "$e\EFI\thinclient", "$e\EFI\debian", "$e\loader\entries" | Out-Null
+    Write-Text "$e\loader\loader.conf" ([IO.File]::ReadAllText((Join-Path $here 'efi\loader.conf')))   # P223
     Copy-Item (Join-Path $here 'efi\shimx64.efi'), (Join-Path $here 'efi\mmx64.efi'), (Join-Path $here 'efi\grubx64.efi') "$e\EFI\thinclient\"
     Write-Menu "$e\EFI\debian\grub.cfg" $uuid
-    Write-Text "$e\loader\loader.conf" ([IO.File]::ReadAllText((Join-Path $here 'efi\loader.conf')))   # P223
+    Save-EspRecord $e ([pscustomobject]@{ stage = 'done'; version = $version; partition_offset = $rec.partition_offset
+                                          partition_mb = $PartitionMB; data_uuid = $uuid; installed = $rec.installed })
   } finally {
     & mountvol "$($letter):" /D
   }

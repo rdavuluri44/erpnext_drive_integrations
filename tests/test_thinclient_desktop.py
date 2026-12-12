@@ -184,8 +184,9 @@ $out -join '|'
         self.assertIn('SHA256SUMS', self.install)
         self.assertIn('Confirm-SecureBootUEFI', self.install)
         self.assertIn('Get-PartitionSupportedSize', self.install)
-        self.assertLess(self.install.index('already has a Debian boot menu'), self.install.index('Resize-Partition'),
-                        'the EFI partition is checked before C: is shrunk')
+        self.assertLess(self.install.index('already has a Debian boot menu'),
+                        self.install.index('Resize-Partition -DriveLetter C -Size $newSize'),
+                        'the EFI partition is checked before C: is shrunk for a new setup')
 
     def test_bitlocker_is_suspended_for_one_restart_only(self):
         for text in (self.install, self.uninstall):
@@ -208,7 +209,8 @@ $out -join '|'
         # Owner, 10 December 2026: "allow upgrading to the new image if it already has earlier efi image".
         self.assertNotIn('Run uninstall-thinclient.ps1 first."', self.install.split('$upgrade = $null')[1][:300])
         up = self.install[self.install.index('if ($upgrade) {'):self.install.index('$need = $system + 160MB')]
-        self.assertIn("if ($was -ne 'done')", self.install, 'a part-way setup is still undone first')
+        self.assertIn("if ($was -ne 'done' -and -not $regrowing) { throw", self.install,
+                      'a part-way setup is still undone first (a larger TC_DATA being made is picked up)')
         self.assertIn("$idle = if ($good -eq 'A') { 'B' } else { 'A' }", up)
         self.assertIn("$dir = if ($idle -eq 'A') { 'live' } else { 'live-b' }", up)
         self.assertIn("-ne 'TC_DATA'", up, 'only our own partition is written to')
@@ -231,13 +233,14 @@ $out -join '|'
         # acts-76's review, 7 December 2026: the record is written before C: shrinks, every step moves its stage, a
         # failure runs the uninstaller, and the uninstaller undoes only what the stage reached.
         rec = self.install.index("$rec = [ordered]@{ stage = 'started'")
-        self.assertLess(rec, self.install.index('Resize-Partition -DriveLetter C'), 'the record comes before the shrink')
+        self.assertLess(rec, self.install.index('Resize-Partition -DriveLetter C -Size $newSize'),
+                        'the record comes before the shrink')
         for stage in ('shrunk', 'partition', 'efi', 'entry', 'done'):
             self.assertIn(f"$rec.stage = '{stage}'", self.install)
         self.assertIn("& (Join-Path $here 'uninstall-thinclient.ps1')", self.install)
         self.assertIn('throw $failure', self.install)
         self.assertIn("$stage = if ($s.stage) { $s.stage } else { 'done' }", self.uninstall, 'old records are finished setups')
-        self.assertIn('if ($s.partition_offset)', self.uninstall)
+        self.assertIn('if ($s.partition_offset -and -not $fromStick)', self.uninstall)
         self.assertIn('if ($s.entry)', self.uninstall)
         self.assertIn('[int64]$s.c_size_before', self.uninstall, 'C: grows back only to its old size')
         self.assertIn('could not put the thin client first', self.install)
@@ -292,7 +295,16 @@ class Linux(unittest.TestCase):
         self.assertIn('cp -r "$here/linux" "$dest/linux"', text)
 
     def test_never_shrinks_resizes_or_moves_a_partition(self):
-        code = self.code(self.install) + self.code(self.uninstall)
+        # P222 (owner, 11 December 2026): an upgrade grows a smaller TC_DATA into unallocated space right after it, at
+        # the same start, and only there (grow_tc_data); nothing else is ever resized, and nothing is shrunk or moved.
+        grow = re.search(r'(?ms)^grow_tc_data\(\) \{.*?^\}$', self.install).group(0)
+        self.assertIn('run sgdisk -d "$pn" -n "$pn:$st:$want"', grow, 'the same partition, at the same start')
+        self.assertIn('-u "$pn:$guid"', grow, 'and the same partition ID')
+        self.assertIn('if [ "$want" -ge "$next" ]', grow, 'only into free space before the next partition')
+        self.assertIn('[ "$size_mb" -lt $((grow_to_mb - 64)) ] || return 0', grow, 'only ever larger')
+        self.assertIn('if [ "$fs" != ext4 ]', grow)
+        self.assertRegex(grow, r'resize2fs "\$part" >', 'resize2fs without a size: it fills the partition, never shrinks')
+        code = self.code(self.install.replace(grow, '')) + self.code(self.uninstall)
         for forbidden in ('resize2fs', 'resizepart', 'sgdisk -r', '--transpose', 'lvreduce', 'lvresize',
                           'btrfs filesystem resize', 'ntfsresize', 'parted'):
             self.assertNotIn(forbidden, code)
@@ -346,7 +358,9 @@ class Linux(unittest.TestCase):
         self.assertLess(self.install.index('stage=partition; save_record'), self.install.index('run sgdisk -n'),
                         'the partition is recorded before it is made')
         self.assertLess(self.install.index('stage=efi; save_record'), self.install.index('run mkdir -p "$esp_mnt'))
-        self.assertLess(self.install.index('stage=entry; save_record'), self.install.index('run efibootmgr -q -c'))
+        self.assertLess(self.install.index('stage=entry; save_record'),
+                        self.install.index('run efibootmgr -q -c -d "$esp_disk" -p "$esp_part" -L "$entry_label" -l "$loader"\n'
+                                           'if [ "$dry" = 1 ]'))
         self.assertIn("trap 'fail \"A command failed (line $LINENO).\"' ERR", self.install)
         self.assertIn('bash "$here/uninstall-thinclient.sh"', self.install)
         self.assertIn('exit 1', self.install)

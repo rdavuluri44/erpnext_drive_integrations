@@ -12,6 +12,11 @@
 # 11 December 2026): overwritten whole with zeros up to 8 GB (2 GB by default), else each of its files overwritten
 # and deleted and its first and last 64 MB zeroed. Its space is then left unallocated; no other partition is grown,
 # moved or touched. Afterwards delete the PC's node on the private network's server.
+# A setup made inside Windows, removed from the stick (P218, owner 11 December 2026): the stick passes a record it made
+# from what it found (origin "windows"). The firmware entry is found by its loader, TC_DATA (FAT32) is wiped and
+# deleted the same way, and its space stays unallocated: Linux never grows C:. When Windows' own record could be read
+# ("windows_ntfs"), it is renamed install.json.removed-from-stick, so uninstall-thinclient.ps1 in Windows finishes the
+# rest (C: grown back, Fast startup as it was, the scheduled task and Windows' copy of the boot entry removed).
 # Written with AI assistance (Claude Code).
 set -euo pipefail
 
@@ -215,10 +220,40 @@ if [ "$(get record_on_esp)" = yes ]; then
   fi
 fi
 
+# ---- a setup made inside Windows (removed from the stick): Windows' own record marked, so Windows finishes ----
+origin=$(get origin)
+win_ntfs=$(get windows_ntfs)
+win_marked=no
+if [ "$origin" = windows ] && [ -n "$win_ntfs" ] && [ -b "$win_ntfs" ] && [ "$dry" = 0 ]; then
+  ntfs_mnt=$(mktemp -d /run/thinclient-ntfs.XXXXXX)
+  # ntfs3 refuses to write to a volume Windows left hibernated or unclean: then nothing is written there.
+  if mount -t ntfs3 "$win_ntfs" "$ntfs_mnt" 2>/dev/null; then
+    rec_win="$ntfs_mnt/ProgramData/ThinClient/install.json"
+    if [ -f "$rec_win" ] && mv "$rec_win" "$rec_win.removed-from-stick" 2>/dev/null; then win_marked=yes; fi
+    sync; umount "$ntfs_mnt" || true
+  fi
+  rmdir "$ntfs_mnt" 2>/dev/null || true
+fi
+
 if [ "$dry" = 1 ]; then say 'Dry run finished: nothing was changed.'; exit 0; fi
 rm -f "$state" "$state_dir/uninstall-thinclient.sh"
 rmdir "$state_dir" 2>/dev/null || true
-if reached entry; then
+if [ "$origin" = windows ]; then
+  say 'Done. The PC starts Windows as before. TC_DATA'"'"'s space stays unallocated, and Fast startup is left as it is.'
+  if [ "$win_marked" = yes ]; then
+    say 'To give the space back to C: and set Fast startup back: start Windows, open the stick'"'"'s TC_INSTALL drive and'
+    say 'run uninstall-thinclient.ps1 as administrator (it finishes what Windows has to do itself).'
+  else
+    say 'To give the space back to C:: in Windows open Disk Management, right-click C: and choose "Extend Volume".'
+    say 'Windows'"'"' own record could not be reached (BitLocker, or Windows was not shut down fully): if'
+    say 'uninstall-thinclient.ps1 is run in Windows, it may say the setup is still there; it then removes what is left.'
+  fi
+  say 'Delete the PC'"'"'s node on the private network server.'
+elif [ "$origin" = linux ] && [ "$state" != /var/lib/thinclient/install.json ]; then
+  say 'Done. The PC starts its own system as before. Delete its node on the private network server.'
+  say 'This setup was made inside the PC'"'"'s Linux: there, sudo bash uninstall-thinclient.sh (from the stick'"'"'s'
+  say 'TC_INSTALL drive) clears what is left inside that Linux (its record and the boot-order service).'
+elif reached entry; then
   say 'Done. The PC starts its own system as before. Delete its node on the private network server.'
 else
   say 'Done. The part-way setup is undone; the PC is as it was.'

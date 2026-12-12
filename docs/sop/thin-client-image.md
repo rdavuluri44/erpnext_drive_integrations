@@ -170,21 +170,37 @@ usb stick image and thats it". **Any current stick is the installer.** Who: IT o
 3. **A PC with no system, or with unallocated space** (a new PC, a spare disk): start the PC from the stick and **hold
    Shift** (or press Esc) as it starts; the stick's menu shows. Choose **"Install on this PC"** (never the default: the
    thin client is). A text screen lists the PC's disks and what it would do on each:
-   - a **blank disk**: a new GPT, an EFI partition (512 MB) and `TC_DATA` (2 GB); the rest stays unallocated;
-   - a disk with an **EFI partition and 2 GB unallocated**: `TC_DATA` in that space; the EFI partition is used as it is;
-   - anything else (no room, BitLocker on any disk, an old BIOS layout, the thin client already there): listed with
-     the reason, never touched. Nothing is ever shrunk, resized or moved.
+   - a **blank disk**: a new GPT, an EFI partition (512 MB) and `TC_DATA` (4 GB; 2 GB when that is all the room, with
+     a note); the rest stays unallocated;
+   - a disk with an **EFI partition and 4 GB unallocated** (2 GB at least): `TC_DATA` in that space; the EFI partition
+     is used as it is;
+   - a disk where **the thin client already is** (whoever set it up): listed with its version and this stick's;
+     choosing it shows the choice in step 5;
+   - anything else (no room, BitLocker on any disk, an old BIOS layout): listed with the reason, never touched.
+     Nothing is ever shrunk or moved.
    Type the disk's number, read what it will do, and type **INSTALL**. It checks the files against `SHA256SUMS`, shows
    the bundle's fingerprint (compare it with the release record), writes `TC_DATA`, the boot files and the firmware
    boot entry first, and keeps its record on the PC's EFI partition (`\EFI\thinclient-record\install.json`). Take the
    stick out when it says so and press Enter: the PC restarts into the thin client.
 4. Then as for any new PC: the approval code on the screen, `approve-thinclient.sh 'CODE'`, the device record. Nothing
    of the stick's identity was copied: not its vault, node, Wi-Fi network or settings.
-5. **Remove** a setup made this way: start from the stick, hold Shift, choose **"Remove from this PC"**, pick the disk,
-   type **REMOVE**. It reads the record and undoes only what the setup made (the boot entry and the old boot order,
-   the boot files, `TC_DATA`, which is wiped first: overwritten whole with zeros up to 8 GB (2 GB by default; the time
-   depends on the disk); the space then stays unallocated). A setup made from inside Windows or Linux is listed with
-   that note and removed there, with its own uninstaller. Delete the PC's node on the private network's server.
+5. **A PC that already has the thin client** (owner, 11 December 2026), set up from a stick, inside Windows or inside
+   Linux: start from the stick, hold Shift, choose **"Remove from this PC"** (or "Install on this PC": it lists it too),
+   pick the disk. The screen shows **"Installed: X · This stick: Y"** and **1 Upgrade, 2 Remove, 3 Cancel**:
+   - **Upgrade** (type 1): the new system goes into the slot not in use and is checked, the boot files and the menu are
+     replaced, the boot entry is put first, and the trial is written last. Restart: the new version starts; **no new
+     approval**; if it does not start twice, the version before starts again. A `TC_DATA` smaller than 4 GB grows when
+     the space right after it is unallocated (only one made by the stick or by Linux); otherwise it keeps its size and
+     says so.
+   - **Remove** (type 2, then **REMOVE**): the boot entry (and the old boot order, when the record has it), the boot
+     files and menu, and `TC_DATA`, wiped first (zeros over all of it up to 8 GB; the time depends on the disk); its
+     space stays unallocated. **A Windows setup** removed this way leaves C: as it is and Fast startup as it is: start
+     Windows, open the stick's TC_INSTALL drive and run `.\uninstall-thinclient.ps1` as administrator, which gives the
+     space back to C: and sets Fast startup back (or Disk Management: right-click C:, "Extend Volume").
+   - **Refused from the stick:** a PC with BitLocker (use `install.cmd` in Windows: the same choice), a setup whose
+     `TC_DATA` is not found (remove it inside its own system), the same version (nothing to upgrade), a setup that
+     stopped part-way (only Remove).
+   Delete the PC's node on the private network's server after a Remove.
 6. **The menu on the installed PC** lists every system the PC has, found at each start (Windows, a Linux, others).
    Its wait and default line are the signed settings `boot_menu.seconds` (1 to 30, default 5) and `boot_menu.default`
    (`thinclient` or `other`); change them in the private profile and sign the settings again (below). Set them only
@@ -232,7 +248,7 @@ any other system the PC has (P218: found at each start).
 
 **Why this way:** the system file (about 470 MB) does not fit the EFI partition (100 to 260 MB). A folder on C: was
 the other choice, but C: is usually BitLocker-encrypted and nothing outside Windows can read it. So the installer
-takes 2 GB from the end of C: for **one FAT32 partition, label `TC_DATA`**. It holds the kernel, start-up image,
+takes 4 GB (2 GB before 11 December 2026, P222) from the end of C: for **one FAT32 partition, label `TC_DATA`**. It holds the kernel, start-up image,
 system image and the node's vault file, and has no drive letter. Only the small signed boot files go on the EFI
 partition. One partition is also the simplest to remove.
 
@@ -291,7 +307,13 @@ the private network's server.
 **Upgrade a desktop set up before** (owner, 10 December 2026: "allow upgrading to the new image if it already has
 earlier efi image"). Who: the owner or IT, signed in to Windows as an administrator.
 1. Plug in a current stick and run `install.cmd` from its TC_INSTALL drive as administrator, as for a new desktop. On a PC already set
-   up it does not refuse any more: it checks the bundle and the record (`C:\ProgramData\ThinClient\install.json`), then
+   up it shows **"Installed: X · This bundle: Y"** and **1 Upgrade, 2 Remove, 3 Cancel** (owner, 11 December 2026;
+   before, it upgraded without asking). Remove asks for **REMOVE** typed and runs `uninstall-thinclient.ps1`. For
+   Upgrade it checks the bundle and the record (`C:\ProgramData\ThinClient\install.json`), then
+   - makes `TC_DATA` 4 GB first when it is smaller, sits right after C: and C: can give the room (P222): its files go
+     to C: and are checked, `TC_DATA` is made again larger, the files go back and are checked, and the menu names the
+     new partition at once. If it stops part-way, run `install.cmd` again and choose Upgrade: it picks up where it
+     stopped (the files wait in `C:\ProgramData\ThinClient\regrow`). When it cannot, it says why and keeps the size;
    - gives `TC_DATA` a drive letter for a moment and checks its label;
    - copies the new system into the slot not in use (`\live-b` on a PC set up before the slots, whose system is in
      `\live`), checks each file against the bundle, and leaves the vault, the settings and the Wi-Fi note alone;
@@ -299,11 +321,15 @@ earlier efi image"). Who: the owner or IT, signed in to Windows as an administra
    - last, writes the trial into `TC_DATA\grubenv`. Until that step, the PC still starts the version it had.
 2. Restart. The new version starts; **no new approval** (the vault is kept). If it does not start twice, the PC goes
    back to the version before by itself.
-3. A setup that stopped part-way is not upgraded: run `.\uninstall-thinclient.ps1`, then `install.cmd`.
-4. If the script says TC_DATA has no room for a second version, run `.\uninstall-thinclient.ps1`, then `install.cmd`
-   with a larger partition (by hand: `.\install-thinclient.ps1 -PartitionMB 3072 -SumsSha256 <fingerprint>`). The PC
-   then needs a new approval.
-5. Record the PC, the versions before and after, and the date with the device record.
+3. A setup that stopped part-way is not upgraded: choose Remove (or run `.\uninstall-thinclient.ps1`), then
+   `install.cmd`.
+4. If the script says TC_DATA has no room for a second version, free space on C: and run `install.cmd` again (an
+   upgrade makes it 4 GB when C: can give the room), or remove it and set it up again (4 GB by default). A new setup
+   needs a new approval.
+5. **A setup removed with the stick** (no Windows running, so C: and Fast startup were left as they were): run
+   `.\uninstall-thinclient.ps1` from the stick's TC_INSTALL drive as administrator, or `install.cmd`, which does it
+   first. It gives the space back to C:, sets Fast startup back, and removes the scheduled task.
+6. Record the PC, the versions before and after, and the date with the device record.
 
 **A stick plugged into a desktop:** harmless since 10 December 2026. The menu and the system find the desktop's own
 `TC_DATA` by its ID and never use the stick's partitions. On a desktop set up before, a plugged-in stick could make the
@@ -313,8 +339,9 @@ menu stop with "error: file `/live/vmlinuz` not found": take the stick out and r
 
 The owner, 7 December 2026: "in the uefi boot, pl add instructions for linux systems too". The same bundle carries
 `linux/install-thinclient.sh`, `linux/uninstall-thinclient.sh` and `linux/README.txt`. The steps mirror Windows, with
-one difference: **the script never shrinks, resizes or moves a partition.** It makes `TC_DATA` (ext4, 2 GB by
-default) only in space that is already unallocated, because shrinking a mounted Linux file system (ext4, LVM, LUKS,
+one difference: **the script never shrinks or moves a partition.** It makes `TC_DATA` (ext4, 4 GB by default
+since P222; 2 GB when that is all the room) only in space that is already unallocated (and an upgrade grows it only
+into unallocated space right after it), because shrinking a mounted Linux file system (ext4, LVM, LUKS,
 btrfs) from a running system is not safe. A PC that runs **Debian** itself is refused (its own `EFI/debian/grub.cfg`
 is where the thin client's menu goes): use a stick there. Ubuntu, Fedora, Mint and others are fine.
 
@@ -340,6 +367,13 @@ is where the thin client's menu goes): use a stick there. Ubuntu, Fedora, Mint a
    every step (started, partition, efi, entry, done). **If a step fails**, it runs the uninstall at once and stops with
    the error. It keeps a copy of the uninstall script in `/var/lib/thinclient/`.
 5. Restart, then as for Windows: the menu, the approval code, `approve-thinclient.sh 'CODE'`, the device record.
+
+**Upgrade or remove later** (owner, 11 December 2026): run `sudo bash linux/install-thinclient.sh` again from a
+current stick's TC_INSTALL drive. It shows "Installed: X · This bundle: Y" and 1 Upgrade, 2 Remove (REMOVE typed),
+3 Cancel (`--upgrade` or `--remove` choose without asking). Upgrade writes the new version into the slot not in use,
+replaces the boot files and the menu, puts the boot entry first and writes the trial last; a `TC_DATA` smaller than
+4096 MB grows when the space right after it is unallocated. No new approval. A new setup gets 4096 MB (2048 MB when
+that is all the room, with a note).
 
 **Undo:** start Linux from the menu, then `sudo bash /var/lib/thinclient/uninstall-thinclient.sh`
 (`--dry-run` first to see what it does). It reads the record and undoes only what the setup reached: the boot entry

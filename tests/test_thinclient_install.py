@@ -397,6 +397,256 @@ class LinuxScriptFromTheStick(unittest.TestCase):
         self.assertIn(b"tr '\\0' '#'", raw)
 
 
+class AlreadyOnThePC(unittest.TestCase):
+    """P218 (owner, 11 December 2026): "if i boot pc with this key and if that pc happens to have thinclient already, it
+    can compare the two and give a choice if the use wants to upgrade or remove the installed image and bring the
+    bootloader back to bootable state" and "when usb.key is run within windows or linux, it gives the same
+    functionality". One screen, Installed vs this stick: 1 Upgrade, 2 Remove, 3 Cancel, in all three places."""
+
+    def setUp(self):
+        self.mod = load('thinclient-install', 'boot=live quiet tc_mode=remove systemd.unit=thinclient-install.target\n')
+        self.linux = (MODULE / 'linux/install-thinclient.sh').read_text(encoding='utf-8')
+        self.linux_un = (MODULE / 'linux/uninstall-thinclient.sh').read_text(encoding='utf-8')
+        self.win = (MODULE / 'windows/install-thinclient.ps1').read_text(encoding='utf-8')
+        self.win_un = (MODULE / 'windows/uninstall-thinclient.ps1').read_text(encoding='utf-8')
+
+    ESP = {'path': '/dev/sda1', 'parttype': 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b', 'fstype': 'vfat'}
+
+    def test_the_same_three_choices_everywhere(self):
+        stick = (SBIN / 'thinclient-install').read_text(encoding='utf-8')
+        for text in (stick, self.linux, self.win):
+            self.assertIn('Upgrade (keeps the PC', text)
+            self.assertIn('2. Remove (the PC starts', text)
+            self.assertIn('3. Cancel', text)
+            self.assertIn('Installed: ', text)
+        self.assertIn("This stick: {mine}", stick)
+        self.assertIn('This bundle: $version', self.linux)
+        self.assertIn('This bundle: $bundleVersion', self.win)
+        self.assertIn("-cne 'REMOVE'", self.win, 'Remove is a typed word in Windows too')
+        self.assertIn('[ "$word" = REMOVE ]', self.linux, 'and in Linux')
+
+    def test_menu_uuid_reads_only_our_menu(self):
+        ours = '# thinclient-desktop menu\nsearch --no-floppy --fs-uuid --set=tcroot 1A2B-3C4D\n'
+        self.assertEqual(self.mod.menu_uuid(ours), '1A2B-3C4D')
+        self.assertEqual(self.mod.menu_uuid('set default=0\nsearch --fs-uuid --set=tcroot 1A2B-3C4D\n'), '')
+        self.assertEqual(self.mod.grubenv('# GRUB Environment Block\nslot=B\nversion_b=v2\n####'),
+                         {'slot': 'B', 'version_b': 'v2'})
+
+    def setup_of(self, parts, base, uuid='', on_esp=True, sysfs=None, ntfs=None, tc_text=''):
+        sysfs = sysfs or {}
+
+        class Look:
+            def __init__(self, path, fstype=None):
+                self.path = path
+
+            def __enter__(self):
+                return '/look' + self.path
+
+            def __exit__(self, *exc):
+                return False
+
+        def read_text(path):
+            return tc_text if path.endswith('grubenv') else ''
+
+        def read_json(path):
+            if not ntfs or 'ProgramData' not in path:
+                return {}
+            return next((dict(v) for k, v in ntfs.items() if '/' + k in path.replace('\\', '/')), {})
+        disk = {'path': '/dev/sda', 'type': 'disk', 'pttype': 'gpt', 'children': parts}
+        with mock.patch.object(self.mod, 'Mounted', Look), mock.patch.object(self.mod, 'read_text', read_text), \
+                mock.patch.object(self.mod, 'read_json', read_json), \
+                mock.patch.object(self.mod, 'sysfs', lambda p, n: sysfs.get((os.path.basename(p), n))), \
+                mock.patch.object(self.mod, 'run', return_value=mock.Mock(stdout='512\n', returncode=0)):
+            return self.mod.describe_setup(disk, self.ESP, parts, base, uuid, on_esp)
+
+    def test_a_windows_setup_without_a_copy_is_found_by_its_menu_and_windows_record(self):
+        tc_data = {'path': '/dev/sda5', 'label': 'TC_DATA', 'fstype': 'vfat', 'uuid': '1A2B-3C4D', 'size': 2 ** 31}
+        ntfs = {'path': '/dev/sda3', 'fstype': 'ntfs'}
+        found = self.setup_of([self.ESP, ntfs, tc_data], {}, uuid='1A2B-3C4D', on_esp=False,
+                              sysfs={('sda5', 'start'): 4096, ('sda5', 'partition'): 5},
+                              ntfs={'sda3': {'version': '20261210-9fc05e7', 'disk': 0, 'entry': '{guid}',
+                                             'partition_offset': 2097152, 'c_size_before': 9}},
+                              tc_text='# GRUB Environment Block\nslot=B\nversion_a=old\nversion_b=20261211-ff38dbf\n')
+        rec = found['record']
+        self.assertEqual(found['origin'], 'windows')
+        self.assertEqual(found['version'], '20261211-ff38dbf', "the version TC_DATA's boot state runs")
+        self.assertEqual((rec['partition_number'], rec['partition_start'], rec['disk']), ('5', '4096', '/dev/sda'))
+        self.assertEqual(rec['entry'], '', "Windows' entry names are not firmware numbers: found by the loader")
+        self.assertEqual(rec['windows_ntfs'], '/dev/sda3')
+        self.assertEqual(rec['record_on_esp'], '')
+        self.assertTrue(all(isinstance(v, str) for v in rec.values()), 'the scripts read text values only')
+
+    def test_a_stick_setup_keeps_its_firmware_entry_and_the_disk_is_the_one_seen_now(self):
+        tc_data = {'path': '/dev/nvme0n1p4', 'label': 'TC_DATA', 'fstype': 'ext4', 'uuid': 'u-1', 'size': 2 ** 32}
+        found = self.setup_of([self.ESP, tc_data], {'origin': 'stick', 'disk': '/dev/sdz', 'entry': '0003',
+                                                    'boot_order_before': '0001', 'data_uuid': 'U-1', 'version': 'v1'},
+                              sysfs={('nvme0n1p4', 'start'): 8192, ('nvme0n1p4', 'partition'): 4})
+        rec = found['record']
+        self.assertEqual((rec['disk'], rec['entry'], rec['boot_order_before']), ('/dev/sda', '0003', '0001'))
+        self.assertEqual(rec['record_on_esp'], 'yes')
+        self.assertEqual(found['version'], 'v1')
+
+    def test_a_record_from_before_origins_on_the_efi_partition_is_the_sticks(self):
+        # Found in the virtual PC, 11 December 2026: a setup made by an earlier stick showed as "set up inside Linux".
+        tc_data = {'path': '/dev/sda2', 'label': 'TC_DATA', 'fstype': 'ext4', 'uuid': 'u-2', 'size': 2 ** 31}
+        found = self.setup_of([self.ESP, tc_data], {'stage': 'done', 'disk': '/dev/sda', 'partition_number': '2',
+                                                    'partition_start': '1050624', 'entry': '0004',
+                                                    'record_on_esp': 'yes', 'version': 'v0'},
+                              sysfs={('sda2', 'start'): 1050624, ('sda2', 'partition'): 2})
+        self.assertEqual(found['origin'], 'stick')
+        self.assertEqual(found['record']['entry'], '0004')
+
+    def test_bitlocker_or_no_tc_data_changes_nothing_from_the_stick(self):
+        for found in ({'disk': {'path': '/dev/sda'}, 'version': 'v1', 'origin': 'windows', 'bitlocker': True,
+                       'part': {}, 'record': {'stage': 'done'}},
+                      {'disk': {'path': '/dev/sda'}, 'version': 'v1', 'origin': 'linux', 'bitlocker': False,
+                       'part': None, 'record': {'stage': 'done'}}):
+            with mock.patch.object(self.mod, 'stick_version', return_value='v2'), \
+                    mock.patch.object(self.mod, 'describe', return_value='disk'), \
+                    mock.patch('builtins.input', return_value='1'), mock.patch.object(self.mod.subprocess, 'run') as ran:
+                self.assertEqual(self.mod.choose(found, '/b'), 1)
+            ran.assert_not_called()
+
+    def choose(self, answers, version='v1', stage='done'):
+        found = {'disk': {'path': '/dev/sda'}, 'version': version, 'origin': 'stick', 'bitlocker': False,
+                 'part': {'path': '/dev/sda4'}, 'record': {'stage': stage, 'disk': '/dev/sda', 'version': version}}
+        run_dir = tempfile.mkdtemp()
+        with mock.patch.object(self.mod, 'stick_version', return_value='v2'), \
+                mock.patch.object(self.mod, 'describe', return_value='disk'), \
+                mock.patch.object(self.mod, 'RUN', run_dir), \
+                mock.patch('builtins.input', side_effect=answers), \
+                mock.patch.object(self.mod.subprocess, 'run', return_value=mock.Mock(returncode=0)) as ran:
+            code_ = self.mod.choose(found, '/b')
+        return code_, ran, run_dir
+
+    def test_upgrade_runs_the_bundles_script_with_the_record_it_found(self):
+        code_, ran, run_dir = self.choose(['1'])
+        self.assertEqual(code_, 0)
+        command = ran.call_args[0][0]
+        self.assertEqual(command, ['bash', os.path.join('/b', 'linux', 'install-thinclient.sh'), '--from-stick',
+                                   '--disk', '/dev/sda', '--upgrade', '--record', os.path.join(run_dir, 'install.json')])
+        saved = Path(run_dir, 'install.json').read_text(encoding='utf-8')
+        self.assertIn('"stage": "done"', saved, 'one "key": "value" per line, as the scripts read it')
+
+    def test_remove_asks_for_the_typed_word(self):
+        code_, ran, _ = self.choose(['2', 'yes'])
+        self.assertEqual(code_, 1)
+        ran.assert_not_called()
+        code_, ran, run_dir = self.choose(['2', 'REMOVE'])
+        self.assertEqual(ran.call_args[0][0][1:], [os.path.join('/b', 'linux', 'uninstall-thinclient.sh'), '--record',
+                                                  os.path.join(run_dir, 'install.json')])
+
+    def test_cancel_same_version_or_part_way_upgrade_changes_nothing(self):
+        for answers, kwargs in ((['3'], {}), ([''], {}), (['1'], {'version': 'v2'}), (['1'], {'stage': 'efi'})):
+            code_, ran, _ = self.choose(answers, **kwargs)
+            self.assertEqual(code_, 1, answers)
+            ran.assert_not_called()
+
+    def test_both_menu_lines_offer_a_found_setup(self):
+        found = {'disk': {'path': '/dev/sda'}, 'version': 'v1', 'origin': 'stick', 'bitlocker': False,
+                 'part': {'path': '/dev/sda4'}, 'record': {'stage': 'done'}}
+        with mock.patch.object(self.mod, 'find_setups', return_value=[found]), \
+                mock.patch.object(self.mod, 'stick_version', return_value='v2'), \
+                mock.patch.object(self.mod, 'describe', return_value='disk'), \
+                mock.patch.object(self.mod, 'candidates', return_value=[found['disk']]), \
+                mock.patch('builtins.input', return_value='1'), \
+                mock.patch.object(self.mod, 'choose', return_value=0) as chosen, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.mod.do_install([], '/dev/sdb', '/b'), 0)
+            self.assertEqual(self.mod.do_remove([], '/dev/sdb', '/b'), 0)
+        self.assertEqual(chosen.call_count, 2)
+
+    def test_a_new_setup_gets_4096_mb_or_2048_when_that_is_the_room(self):
+        self.assertEqual(self.mod.PARTITION_MB, 4096)
+        self.assertEqual(self.mod.data_mb(5000), 4096)
+        self.assertEqual(self.mod.data_mb(3000), 2048)
+        self.assertEqual(self.mod.install_command('/b', '/dev/sda', 2048)[-2:], ['--partition-mb', '2048'])
+        self.assertIn('partition_default=4096', self.linux)
+        self.assertIn('partition_floor=2048', self.linux)
+        self.assertIn('[ "$partition_given" = 0 ]', self.linux, 'a size given by hand is kept as given')
+        self.assertIn('[int]$PartitionMB = 4096', self.win)
+        self.assertIn('-not $partitionGiven', self.win)
+
+    def test_every_installer_keeps_a_copy_of_its_record_on_the_efi_partition(self):
+        self.assertIn('rec_esp=yes origin=linux', self.linux)
+        self.assertIn('if [ "$rec_esp" = yes ]; then', self.linux)
+        self.assertIn('"origin": "%s"', self.linux)
+        self.assertIn("function Save-EspRecord($esp, $r)", self.win)
+        self.assertIn("origin = 'windows'", self.win)
+        self.assertEqual(self.win.count('Save-EspRecord $'), 2, 'at the setup and at every upgrade')
+        self.assertIn('EFI\\thinclient-record', self.win_un, 'and Windows removes it with the boot files')
+
+    def test_linux_upgrade_writes_the_idle_slot_and_the_trial_last(self):
+        up = re.search(r'(?ms)^upgrade_setup\(\) \{.*?^\}$', self.linux).group(0)
+        self.assertIn('idle=A; [ "$good" = B ] || idle=B', up)
+        self.assertIn('dir=live; [ "$idle" = A ] || dir=live-b', up)
+        self.assertNotIn('vault.img', up, 'the vault, so the approval, is kept')
+        self.assertLess(up.index('sha256sum "$tc_mnt/$dir/$f"'), up.index('Replacing the boot files'))
+        self.assertGreater(up.index('genv_set "$tc_mnt/grubenv" trial "$idle" tries 2'), up.index('grub.cfg.new'),
+                           'the trial is written last: until then the PC starts the version it had')
+        self.assertIn('--upgrade) action=upgrade', self.linux)
+        self.assertIn('--remove) action=remove', self.linux)
+
+    def test_windows_upgrade_grows_tc_data_by_copying_through_c_with_stages(self):
+        grow = re.search(r'(?ms)^function Grow-TcData\(\$r\) \{.*?^\}$', self.win).group(0)
+        stages = ['regrow-copied', 'regrow-deleted', 'regrow-made']
+        for stage in stages:
+            self.assertIn(f"Add-Member -Force stage '{stage}'; Save-Upgrade $r", grow)
+        self.assertLess(grow.index('Get-FileHash (Join-Path $copy $rel)'), grow.index('Remove-Partition'),
+                        'TC_DATA is deleted only after its files are on C: and checked')
+        self.assertIn('$cEnd -ne $part.Offset', grow, 'only a TC_DATA right after C:')
+        self.assertIn('SizeMin', grow, 'only when C: can give the room')
+        self.assertIn('Write-Menu "$esp\\EFI\\debian\\grub.cfg" $uuid', grow, 'the menu names the new partition at once')
+        self.assertIn("if ($stage -like 'regrow-*') { $stage = 'done' }", self.win_un)
+        self.assertIn('Wipe-Files $regrowCopy', self.win_un, "a copy left on C: is wiped by the uninstaller")
+
+    def test_a_windows_setup_removed_from_the_stick_is_finished_in_windows(self):
+        self.assertIn('mv "$rec_win" "$rec_win.removed-from-stick"', self.linux_un)
+        self.assertIn('mount -t ntfs3 "$win_ntfs"', self.linux_un, "ntfs3 refuses a hibernated volume: nothing written then")
+        self.assertIn('Extend Volume', self.linux_un)
+        self.assertIn('"$state.removed-from-stick"', self.win_un)
+        self.assertIn("if ((Reached 'efi') -and -not $fromStick)", self.win_un)
+        self.assertIn('if ($s.partition_offset -and -not $fromStick)', self.win_un)
+        self.assertIn('Test-Path "$state.removed-from-stick"', self.win, 'install.cmd finishes it first too')
+
+
+class RecordHelpers(unittest.TestCase):
+    """The Linux script's record and grub-state helpers, run for real."""
+
+    def run_helpers(self, script):
+        import subprocess
+        bash = bash_with_dd()
+        if not bash:
+            self.skipTest('no bash with GNU tools here')
+        text = (MODULE / 'linux/install-thinclient.sh').read_text(encoding='utf-8')
+        helpers = text[text.index('# ---- record and boot state helpers: begin'):
+                       text.index('# ---- record and boot state helpers: end')]
+        folder = Path(tempfile.mkdtemp())
+        done = subprocess.run([bash, '-c', "fail() { echo \"FAIL $*\"; exit 1; }\n" + helpers + script, 'x',
+                               folder.as_posix()], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return folder, done.stdout
+
+    def test_rset_keeps_every_other_key_and_stays_json(self):
+        folder, out = self.run_helpers(
+            'f="$1/r.json"; printf \'{\\n  "stage": "done",\\n  "version": "v1"\\n}\\n\' > "$f"\n'
+            'rset "$f" version v2; rset "$f" upgraded_from v1; rget "$f" version; rget "$f" stage\n')
+        data = json.loads((folder / 'r.json').read_text(encoding='utf-8'))
+        self.assertEqual(data, {'stage': 'done', 'version': 'v2', 'upgraded_from': 'v1'})
+        self.assertEqual(out.split(), ['v2', 'done'])
+
+    def test_genv_set_keeps_the_menu_keys_and_1024_bytes(self):
+        folder, out = self.run_helpers(
+            'f="$1/grubenv"; { printf \'# GRUB Environment Block\\nslot=A\\nmenu_seconds=5\\nversion_a=v1\\n\'; '
+            "head -c 1024 /dev/zero | tr '\\0' '#'; } | head -c 1024 > \"$f\"\n"
+            'genv_set "$f" trial B tries 2 version_b v2; genv_get "$f" menu_seconds\n')
+        raw = (folder / 'grubenv').read_bytes()
+        self.assertEqual(len(raw), 1024)
+        self.assertTrue(raw.startswith(b'# GRUB Environment Block\nslot=A\nmenu_seconds=5\nversion_a=v1\ntrial=B\n'
+                                       b'tries=2\nversion_b=v2\n#'))
+        self.assertEqual(out.strip(), '5')
+
+
 class Refresh(unittest.TestCase):
     """thinclient-stick install: TC_INSTALL follows the good slot."""
 
