@@ -6,8 +6,10 @@ update with GRUB kept as the way back until systemd-boot has started the PC once
 Written with AI assistance (Claude)."""
 import importlib.machinery
 import importlib.util
+import contextlib
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -179,6 +181,31 @@ class StickMove(unittest.TestCase):
 
     def setUp(self):
         boot_files.StickBootFiles.setUp(self)
+        # As on a real stick: a partition mounted read-write cannot be mounted read-only a second time (mount exits
+        # 32), and boot_esp() holds TC_EFI read-write, where the stick's boot state is (found on the test VM's BIOS
+        # start, 12 December 2026).
+        held = {}
+
+        @contextlib.contextmanager
+        def mounted(label, rw=True):
+            if label in held and held[label] != rw:
+                raise subprocess.CalledProcessError(32, ['mount', label])
+            outer = label in held
+            held[label] = rw
+            try:
+                yield str(self.parts[label])
+            finally:
+                if not outer:
+                    held.pop(label, None)
+
+        @contextlib.contextmanager
+        def boot_esp():
+            with mounted('TC_EFI') as folder:
+                yield folder, 'stick'
+        for name, fake in (('mounted', mounted), ('boot_esp', boot_esp)):
+            patch = mock.patch.object(self.mod, name, fake)
+            patch.start()
+            self.addCleanup(patch.stop)
         for slot, version in (('TC_A', 'v2'), ('TC_B', '')):
             (self.parts[slot] / 'vmlinuz').write_bytes(b'kernel ' + slot.encode())
             (self.parts[slot] / 'initrd.img').write_bytes(b'initrd ' + slot.encode())

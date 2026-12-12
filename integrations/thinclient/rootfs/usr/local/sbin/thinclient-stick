@@ -1107,14 +1107,14 @@ def promote():
         skip = set()
         new_stage = read_or_empty(os.path.join(nxt, 'grubx64.efi'))
         if tcsdboot.is_sdboot(new_stage) and not sdboot_live(esp, kind):   # P223: the move from GRUB
-            with mounted(state_label()) as folder:
+            with state_at(esp, kind) as folder:
                 why = sd_move(esp, kind, folder)
             if not why:
                 try:
                     sd_write(esp, kind)   # the menu is there before systemd-boot is put in
                 except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
                     why = f'its files could not be written ({exc})'
-                    with mounted(state_label()) as folder:
+                    with state_at(esp, kind) as folder:
                         state = read_state(state_path(folder))
                         state['sdboot'] = ''
                         write_state(state_path(folder), state)
@@ -1283,6 +1283,17 @@ def copy_slot_files(efi, slot):
 
 
 @contextlib.contextmanager
+def state_at(esp, kind):
+    """The folder that holds the boot state while the EFI partition is mounted by boot_esp(): on a stick that is TC_EFI
+    itself, already mounted (mounting it a second time fails); on a desktop TC_DATA."""
+    if kind == 'stick':
+        yield esp
+        return
+    with mounted(state_label()) as folder:
+        yield folder
+
+
+@contextlib.contextmanager
 def sd_entries(esp, kind):
     """The folder systemd-boot reads the thin client's lines from: TC_EFI's on a stick, TC_DATA's on a desktop."""
     if kind == 'stick':
@@ -1355,7 +1366,7 @@ def sd_sync():
             if sdboot_live(esp, kind):
                 sd_write(esp, kind)
     except Exception as error:   # noqa: BLE001 - logged; the menu keeps working lines
-        say(f'systemd-boot\'s menu not refreshed: {error}')
+        print(f'systemd-boot\'s menu not refreshed: {error}', file=sys.stderr)
         return 1
     return 0
 
@@ -1363,7 +1374,7 @@ def sd_sync():
 def sd_write(esp, kind):
     """systemd-boot's files on a mounted EFI partition (and TC_DATA on a desktop), from grubenv's state: the slots'
     files first, then the entries, then loader.conf, so a stop half-way leaves a menu that still starts."""
-    with mounted(state_label(), rw=False) as folder:
+    with state_at(esp, kind) as folder:
         state = read_state(state_path(folder))
     if kind == 'stick':
         slots, entries, _ = sd_wanted(state, kind)
@@ -1451,7 +1462,7 @@ def sd_good():
                 safe_write(os.path.join(esp, second_stage_path(kind)), grub)
             outcome = 'failed'
             print('systemd-boot did not start this PC: GRUB is shim\'s second stage again', file=sys.stderr)
-        with mounted(state_label()) as folder:
+        with state_at(esp, kind) as folder:
             state = read_state(state_path(folder))
             state['sdboot'] = outcome
             write_state(state_path(folder), state)
