@@ -415,8 +415,6 @@ def open_vault():
         if make_vault(mapper) != 'made':
             return 'locked'
     elif not unlock_with_retries(mapper):
-        log('the stick vault does not open in this PC (another PC, a changed Secure Boot state, or repaired hardware): '
-            'a new vault is made for this PC, and joining waits for an administrator\'s approval')
         # P224: what changed since the vault was sealed, for the support report (the seal's records are on TC_DATA)
         changed = tcseal.changed_pcrs(DATA)
         if changed:
@@ -430,6 +428,9 @@ def open_vault():
             log('this start is a trial and the vault does not open for it: the trial gives way to the good start; '
                 'the vault is kept')
             return 'locked'
+        log('the stick vault does not open in this PC (another PC, a changed Secure Boot state, repaired hardware, or '
+            'changed start-up files): a new vault is made for this PC, and joining waits for an administrator\'s '
+            'approval')
         run(['wipefs', '-a', target()])
         try:
             os.remove(salt_file())
