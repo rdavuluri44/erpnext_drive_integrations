@@ -15,7 +15,8 @@ number being copied from the signed build, not from the file on the server.
 - **Owner:** enters the release's SHA-256 (a security setting only the owner can change: a user listed on the
   server, see the private companion).
 - **Admin:** copies the file to the server, marks the version current, and checks the page.
-- **Whoever signs the release** (see B1): gives the version and the SHA-256 of the signed file, privately.
+- **Owner:** signs the release with the release key ([app signing](app-signing.md), P228) and gives the version and
+  the SHA-256 of the signed file, privately.
 
 ## When
 
@@ -23,8 +24,8 @@ Every new release of the app, and to go back to an earlier release.
 
 ## Steps
 
-1. Get the signed file, its version (for example `1.4.0`) and its SHA-256 from whoever signed it, by a private
-   channel. Compute the SHA-256 of the file you received yourself and compare: they must be the same.
+1. Get the signed file, its version (for example `1.4.0`) and its SHA-256 from the owner, who signed it
+   ([app signing](app-signing.md)), by a private channel. Compute the SHA-256 of the file you received yourself and compare: they must be the same.
 2. Copy the file to the site's private folder `app-release/`, named `app-<version>.apk` (for example
    `app-1.4.0.apk`). Where that folder is on each server: see the private companion. Do not remove older files: an
    older release is the way back.
@@ -38,7 +39,7 @@ Every new release of the app, and to go back to an earlier release.
 
 ## Checks
 
-- The SHA-256 on the page is the one whoever signed the release gave, character for character.
+- The SHA-256 on the page is the one the owner gave with the signed file, character for character.
 - The page shows the new version. "No release is offered at the moment" means the file is missing, is named wrongly,
   or does not match the SHA-256 (the error log says "The app release file does not match its SHA-256").
 - The earlier release files are still in the folder.

@@ -184,6 +184,12 @@
       "steps": ["build and distribute the app (no server stack)"]
     },
     {
+      "name": "App release signing (P228)",
+      "paths": ["tools/sign_app_release.sh"],
+      "stacks": [],
+      "steps": ["none on any server: the owner runs it on their own computer from a checkout of main when signing a release (SOP docs/sop/app-signing.md)"]
+    },
+    {
       "name": "Camera recorder (Frigate TrueNAS app, P46)",
       "paths": ["integrations/frigate/**"],
       "stacks": ["host"],

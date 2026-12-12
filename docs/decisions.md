@@ -2519,8 +2519,10 @@ The owner, 1 December 2026, "all as recommended":
     crash reports to our own server, and the Cockpit. **The Cockpit shows ERPNext's own number cards**, read as the
     signed-in person under their own permissions; alerts and the locked screen carry no amounts.
   - **A pilot at one site for two weeks**, then every site.
-  - **The release key:** the colleague's side signs the app; only the key's SHA-256 comes to us, before the pilot,
-    into production's attestation setting and `assetlinks.json` in the same deploy. The key itself stays with them.
+  - **The release key:** ~~the colleague's side signs the app; only the key's SHA-256 comes to us, before the pilot,
+    into production's attestation setting and `assetlinks.json` in the same deploy. The key itself stays with them.~~
+    **Replaced on 12 December 2026** by "The phone app's release key is the owner's (P228)": the owner holds the key
+    and signs; the fingerprint still goes into the attestation setting and `assetlinks.json` before the pilot.
   - **Day one:** there is no attendance system before this app, so the first registration day is day one; nobody is
     marked before their team is approved and their face confirmed, and there is no rollout or transition to plan.
 - **Why:** one app is simpler to sign, update and support; the pilot finds what the test site cannot; the signing
@@ -8743,3 +8745,36 @@ check themselves in keep their existing workflows.
   with it.
 - **Where:** `erpnext_drive_integrations/www/place_holder.html` (block "P190"), guide `docs/guides/desk-portal.md`;
   test `tests/test_desk_web_app.py` (`DownloadHelperOnlyOnThinClients`). AI-assisted by Claude Code.
+
+### The phone app's release key is the owner's (P228, 12 December 2026)
+
+- **Why:** Android installs an update only when it is signed with the same key as the installed app, so whoever holds
+  the key decides who can update the app on every phone. A key held by a developer means the app cannot be updated
+  without them, and a lost key means every phone reinstalls. Signing does not change who owns the code (that is the
+  licence and the agreement between the owner and the developer); it decides who controls the installed app.
+- **Decision (owner, 12 December 2026: "yes, lets keep it organized in one place"; "go, set up app signing"):**
+  - The release key is the owner's: RSA 4096, 30 years, made once on the owner's computer and kept only in the
+    owner's password manager, with one offline backup. It never reaches a developer's computer, a build machine, a
+    server or GitHub.
+  - **Release builds come from the private repository's automatic build**, from a commit on the public `main`, with
+    the production values from that repository's secret; never from a person's computer. Developers' computers make
+    test builds only.
+  - **The owner signs on their own computer** with `tools/sign_app_release.sh`: it checks the build's SHA-256 and that
+    its commit is on `main`, takes the key from the password manager for that run only (a private temporary folder,
+    deleted on every exit; the password goes to `apksigner` through the environment, never on the command line or
+    the screen), signs (APK signature scheme v3 for Android 9 and later, the app's minimum) and checks the result has exactly
+    one signer.
+  - The key's SHA-256 fingerprint (public) goes into the app link (`assetlinks.json`), production's attestation
+    setting and the app's `checkSignedApk`.
+- **Replaces** "The release key: the colleague's side signs the app" (1 December 2026). The first recommendation on
+  12 December, that the developer signs on their own machine and we check the signature, was corrected the same day
+  for the reason above.
+- **Consequence:** test builds on phones today are signed with the developer's key; the first release cannot update
+  them, so each phone removes the test app and installs the release once.
+- **Alternatives:** the developer keeps the key (set aside: control of the app with one person outside); Google Play
+  App Signing (Google holds the app signing key, we hold an upload key; not chosen: the app is given out from our own
+  server, not the Play Store, P143); a signing service in CI with the key as a GitHub secret (set aside: the key would
+  sit on a platform and in every runner that builds).
+- **Where:** SOP [app signing](sop/app-signing.md), [app release](sop/app-release.md); guide
+  [the phone app](guides/phone-app.md); `tools/sign_app_release.sh`, `tests/test_sign_app_release.py`; the private
+  repository's workflow "App release build (P228)". AI-assisted by Claude Code.
