@@ -176,6 +176,26 @@ The office's thin clients start from a USB stick that stays in the PC, or from a
     PC's TPM shows the approval code once. Expect a wave of codes on the desktops in the weeks Windows rolls the update
     out; check that the PC really had that update (Windows Update history), approve, and record it with the device
     record. PCs bound by fingerprint (no TPM) are not affected.
+14. **A PC asks for approval after a change to what starts it** (P224, from 12 December 2026). On a PC with a TPM 2.0
+    that systemd-boot starts, the vault is sealed to what started too: the boot programs and kernel (PCR 4), the
+    Secure Boot state (PCR 7), and the start-up files and command line (PCR 9). Updates and new boot files re-seal it
+    before the PC restarts, so they never cost an approval. A code after anything else means something changed that no
+    update made:
+    - **Read the support report first** (`thinclient-support-report`, sent with the node's name): its `vault lock:`
+      line says "THE SAVED STATE DID NOT OPEN" and names what changed since it was sealed: the boot programs or kernel,
+      the Secure Boot state, or the start-up files or command line.
+    - **The Secure Boot state alone** (a firmware or Secure Boot database update, as in step 13): approve, record it.
+    - **The boot programs, the kernel, the start-up files or the command line,** with no update in progress: treat it
+      as a stick that may have been changed. Do not approve. Take the stick back, write a fresh one, approve that, and
+      record the old one as a lost stick (step 8).
+    - **After a manual upgrade** (owner, 12 December 2026: "yes, accept one approval after manual upgrade"): a stick or
+      desktop upgraded with an installer (`install.cmd`, the Linux installer, or Upgrade from the stick's own menu)
+      shows one code at its first start after the upgrade, because an installer changes the boot files without
+      re-sealing. Check with the person who ran the upgrade that it was this PC and just now, approve the code
+      (`approve-thinclient.sh 'CODE'`), and note the upgrade in the device record. A second code on the same PC without
+      another upgrade is handled as above.
+    - **Saved Wi-Fi networks are gone** after such a code: they were in the vault, which is new. The person at the PC
+      chooses the network again on the Wi-Fi page.
 
 ### Set a PC up from a stick (P218)
 
