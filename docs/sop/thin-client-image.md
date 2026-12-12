@@ -115,6 +115,12 @@ The office's thin clients start from a USB stick that stays in the PC, or from a
    set", or why shim and grub were kept ("this PC's firmware would not start the new shim", "revoked on this PC"). A
    PC whose new menu did not start shows "did not start on this PC" and keeps its boot files: record it and tell the
    developers; nothing needs doing on the PC.
+   **The move to systemd-boot (P223):** the first version whose boot files carry systemd-boot moves a PC that starts
+   GRUB the UEFI way. After the restart that makes the boot files current, restart once more and check the journal
+   (`journalctl -u thinclient-stick-good`): "systemd-boot started this PC: GRUB's copy removed" is done;
+   "systemd-boot did not start this PC: GRUB is shim's second stage again" means the PC keeps GRUB (it starts
+   normally): record its model in the release record and tell the developers. `thinclient-stick status` shows the
+   loader ("started by sdboot" or "grub-efi"). An old BIOS PC keeps GRUB and shows "grub-pc".
 4. The other sticks fetch it about 10 minutes after a start and every 6 hours after that, and run it from their next
    restart (ask the office to restart them at the end of the day).
 5. Keep the previous version's folder; delete versions older than the previous two.
@@ -183,7 +189,8 @@ usb stick image and thats it". **Any current stick is the installer.** Who: IT o
 2. **A PC with Linux:** start Linux, plug in the stick, open a terminal in its TC_INSTALL drive and follow "A Linux
    PC" below.
 3. **A PC with no system, or with unallocated space** (a new PC, a spare disk): start the PC from the stick and **hold
-   Shift** (or press Esc) as it starts; the stick's menu shows. Choose **"Install on this PC"** (never the default: the
+   Space** (or press it repeatedly) as it starts; the stick's menu shows (P223: systemd-boot's menu; on an old BIOS PC
+   GRUB's, with Shift or Esc). Choose **"Install on this PC"** (never the default: the
    thin client is). A text screen lists the PC's disks and what it would do on each:
    - a **blank disk**: a new GPT, an EFI partition (512 MB) and `TC_DATA` (4 GB; 2 GB when that is all the room, with
      a note); the rest stays unallocated;
@@ -200,7 +207,7 @@ usb stick image and thats it". **Any current stick is the installer.** Who: IT o
 4. Then as for any new PC: the approval code on the screen, `approve-thinclient.sh 'CODE'`, the device record. Nothing
    of the stick's identity was copied: not its vault, node, Wi-Fi network or settings.
 5. **A PC that already has the thin client** (owner, 11 December 2026), set up from a stick, inside Windows or inside
-   Linux: start from the stick, hold Shift, choose **"Remove from this PC"** (or "Install on this PC": it lists it too),
+   Linux: start from the stick, hold Space (Shift on a BIOS PC), choose **"Remove from this PC"** (or "Install on this PC": it lists it too),
    pick the disk. The screen shows **"Installed: X · This stick: Y"** and **1 Upgrade, 2 Remove, 3 Cancel**:
    - **Upgrade** (type 1): the new system goes into the slot not in use and is checked, the boot files and the menu are
      replaced, the boot entry is put first, and the trial is written last. Restart: the new version starts; **no new
@@ -230,7 +237,8 @@ needed as an installer. **A drive that says it is incomplete** (the installers r
 **Tried in the virtual PC** (11 December 2026, Secure Boot on): installing on a blank disk and next to a stand-in
 Windows, the refusals, removing, and the installed PC's menu with Windows and another Linux. **Not yet tried:** a real
 Windows Boot Manager, Windows reading TC_INSTALL read-only, a stick in use getting partition 6, and real PCs. To open
-the stick's menu in a virtual PC, press F4 (or Esc) repeatedly as it starts; Shift works on a real keyboard.
+the stick's menu in a virtual PC, press F4 (or Esc) repeatedly as it starts; Shift works on a real keyboard. Since P223
+a UEFI PC shows systemd-boot's menu: press Space repeatedly as the stick starts.
 
 ### An old BIOS PC (P221)
 
@@ -354,7 +362,8 @@ menu stop with "error: file `/live/vmlinuz` not found": take the stick out and r
 
 The owner, 7 December 2026: "in the uefi boot, pl add instructions for linux systems too". The same bundle carries
 `linux/install-thinclient.sh`, `linux/uninstall-thinclient.sh` and `linux/README.txt`. The steps mirror Windows, with
-one difference: **the script never shrinks or moves a partition.** It makes `TC_DATA` (ext4, 4 GB by default
+one difference: **the script never shrinks or moves a partition.** It makes `TC_DATA` (FAT32 with systemd-boot's
+XBOOTLDR type since P223, ext4 before; 4 GB by default
 since P222; 2 GB when that is all the room) only in space that is already unallocated (and an upgrade grows it only
 into unallocated space right after it), because shrinking a mounted Linux file system (ext4, LVM, LUKS,
 btrfs) from a running system is not safe. A PC that runs **Debian** itself is refused (its own `EFI/debian/grub.cfg`
@@ -362,7 +371,7 @@ is where the thin client's menu goes): use a stick there. Ubuntu, Fedora, Mint a
 
 **On each Linux PC** (IT, with `sudo`):
 1. Back up anything important. Check the PC starts in UEFI mode (`/sys/firmware/efi` exists) and has `sgdisk`,
-   `efibootmgr` and `mkfs.ext4` (Debian or Ubuntu: `apt install gdisk efibootmgr e2fsprogs`).
+   `efibootmgr` and `mkfs.vfat` (Debian or Ubuntu: `apt install gdisk efibootmgr dosfstools e2fsprogs`).
 2. Plug in a current stick and open a terminal in its TC_INSTALL drive (or a copy of it). Run
    `sudo bash linux/install-thinclient.sh --dry-run --sums-sha256 <the value from the release record>`. It runs every
    check and prints every step it would take, and changes nothing.
@@ -373,8 +382,11 @@ is where the thin client's menu goes): use a stick there. Ubuntu, Fedora, Mint a
 4. Run it for real: `sudo bash linux/install-thinclient.sh --sums-sha256 <value>`. It:
    - makes `TC_DATA` in the free space (GPT attributes 62 and 63 set, as on Windows: hidden, no automount) and copies
      the system and an empty vault file to it;
-   - copies the boot files to `EFI/thinclient` and the menu to `EFI/debian/grub.cfg`; the menu finds the PC's own
-     Linux, Windows and any other system at each start (P218; before, the setup wrote one line for the PC's Linux);
+   - copies the boot files to `EFI/thinclient` (shim and, since P223, systemd-boot), systemd-boot's settings to
+     `loader/loader.conf` on the EFI partition and its lines to `TC_DATA`; the menu lists Windows and every other
+     system's loader on that EFI partition (P218; before, the setup wrote one line for the PC's Linux). A PC whose EFI
+     partition already has another systemd-boot's settings is refused (use a stick). A desktop set up inside Linux
+     before P223 (ext4 `TC_DATA`) keeps GRUB when it is upgraded;
    - adds the "Thin client" boot entry first, the old boot order after it (`efibootmgr`);
    - enables `thinclient-bootorder.service`, which puts the entry first again when Linux starts, if a system update
      (`grub-install`) moved it.
