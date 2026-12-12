@@ -51,10 +51,54 @@ class AlertsTest {
     fun whatCameBackToMeIsItsOwnQuieterAlert() {
         val back = signal("returned", "v" to "2", "needs" to "decide", "mark" to mark(7), "about" to "attendance")
         val (state, actions) = run(back, approval(1), remove(7))
-        assertEquals(AlertAction.Show(Slot.REJECTED, "Rejected, to correct", Strength.ALERT), actions[0])
+        // The only one: its tap opens it in Inbox by its mark, with its sort for the words there (b11).
+        assertEquals(AlertAction.Show(Slot.REJECTED, "Rejected", Strength.ALERT, item = mark(7), about = About.ATTENDANCE), actions[0])
         assertEquals(AlertAction.Remove(Slot.REJECTED), actions[2])
         assertEquals(1, state.deciding.size) // the approval is untouched
-        assertEquals("3 rejected, to correct", Alerts.rejectedWords(3))
+        assertEquals("3 rejected", Alerts.rejectedWords(3))
+        // Two came back: the tap leads to the list, and one removed leaves the other counted quietly.
+        val two = run(back, signal("returned", "v" to "2", "mark" to mark(8), "about" to "attendance"), remove(8))
+        assertEquals(AlertAction.Show(Slot.REJECTED, "2 rejected", Strength.ALERT), two.second[1])
+        assertEquals(AlertAction.Show(Slot.REJECTED, "Rejected", Strength.QUIET), two.second[2])
+    }
+
+    @Test
+    fun workGivenOrOverdueIsATasksAlertWithANormalSoundAndGoesWithItsRemoval() {
+        val given = signal("given", "v" to "2", "needs" to "work", "sound" to "normal", "mark" to mark(20), "about" to "task")
+        val overdue = signal("overdue", "v" to "2", "needs" to "work", "sound" to "normal", "mark" to mark(21), "about" to "task")
+        val (state, actions) = run(given, given, overdue, remove(20), remove(21))
+        assertEquals(AlertAction.Show(Slot.WORK, "New task for you", Strength.ALERT), actions[0])
+        assertEquals(actions[0], actions[1]) // the same task again is still one
+        assertEquals(AlertAction.Show(Slot.WORK, "2 tasks for you", Strength.ALERT), actions[2])
+        assertEquals(AlertAction.Show(Slot.WORK, "A task for you", Strength.QUIET), actions[3])
+        assertEquals(AlertAction.Remove(Slot.WORK), actions[4])
+        assertEquals(AlertState(), state)
+        assertEquals(AlertAction.Show(Slot.WORK, "Task overdue", Strength.ALERT), run(overdue).second.single())
+        // Work never rings and never leads to Inbox; it does not touch what waits for a decision.
+        assertEquals(Lead.TASKS, Slot.WORK.lead)
+        assertEquals(setOf(mark(1)), run(approval(1), given).first.deciding)
+        // Without a usable mark it still shows, and is counted once.
+        assertEquals(AlertAction.Show(Slot.WORK, "New task for you", Strength.ALERT), run(signal("given")).second.single())
+    }
+
+    @Test
+    fun eachPhoneMakerGetsItsOwnStepsFromItsNameOrItsBrand() {
+        assertEquals(Maker.SAMSUNG, Maker.of("samsung", "samsung"))
+        assertEquals(Maker.SAMSUNG, Maker.of("Samsung", null))
+        for ((maker, brand) in listOf("Xiaomi" to "Redmi", "Xiaomi" to "POCO", "Xiaomi" to "Xiaomi")) assertEquals(Maker.XIAOMI, Maker.of(maker, brand))
+        for (maker in listOf("OPPO", "realme", "OnePlus")) assertEquals(maker, Maker.OPPO, Maker.of(maker, maker))
+        for (maker in listOf("vivo", "iQOO")) assertEquals(maker, Maker.VIVO, Maker.of(maker, null))
+        for (maker in listOf("Google", "motorola", "", null, "samsungs")) assertEquals("$maker", Maker.OTHER, Maker.of(maker, maker))
+        // Samsung's own words for the two lists that stop a closed app.
+        assertTrue(Maker.SAMSUNG.steps.joinToString().contains("\"Deep sleeping apps\""))
+        assertTrue(Maker.XIAOMI.steps.joinToString().contains("Autostart"))
+        assertTrue(Maker.OPPO.steps.joinToString().contains("Auto launch"))
+        assertTrue(Maker.VIVO.steps.joinToString().contains("Background power consumption"))
+        // Every maker has steps, and none promises that alerts will then arrive.
+        for (maker in Maker.entries) {
+            assertTrue(maker.name, maker.steps.isNotEmpty())
+            assertFalse(maker.name, maker.steps.joinToString().contains("will work") || maker.steps.joinToString().contains("guarantee"))
+        }
     }
 
     @Test
@@ -89,9 +133,19 @@ class AlertsTest {
         assertEquals(AlertState(), Alerts.handle(loaded + ("mark" to mark(171).uppercase()), AlertState()).first) // capitals are not the server's form
         // The opened thing is named by the mark, never by anything else the signal carries.
         assertEquals(mark(5), action.item)
-        for (kind in listOf("approval", "verify", "returned", "reminder", "message", "mail", "notice", "test")) {
+        for (kind in listOf("approval", "verify", "returned", "given", "overdue", "reminder", "message", "mail", "notice", "test")) {
             val words = (Alerts.handle(loaded + ("kind" to kind) + ("count" to "2"), AlertState()).second as AlertAction.Show).words
             assertFalse("$kind: $words", words.contains("Example") || words.contains("150000") || words.contains("1,50,000"))
+        }
+    }
+
+    /** S6 (RV-S4), S7 (BG-S9): the wake-ups carry nothing and are never shown, counted or kept. */
+    @Test
+    fun theWakeUpsShowNothing() {
+        for (kind in listOf(Alerts.SEND_WAKE, Alerts.RECEIVER_WAKE)) {
+            val (state, action) = Alerts.handle(signal(kind, "v" to "2"), AlertState())
+            assertEquals(kind, AlertAction.Ignore, action)
+            assertEquals(AlertState(), state)
         }
     }
 
@@ -114,15 +168,17 @@ class AlertsTest {
     @Test
     fun oneWaitingThingSaysItsKindAndCanBeOpenedSeveralCannot() {
         val (_, actions) = run(approval(1, "payment"), approval(2, "leave"), remove(1))
-        assertEquals(AlertAction.Show(Slot.DECIDE, "Payment waiting", Strength.RING, item = mark(1)), actions[0])
+        // The one thing carries its sort, so Inbox can name it when it no longer waits; several carry none.
+        assertEquals(AlertAction.Show(Slot.DECIDE, "Payment waiting", Strength.RING, item = mark(1), about = About.PAYMENT), actions[0])
         // Two wait: the alert cannot know which one is meant, so it names neither.
         assertEquals(AlertAction.Show(Slot.DECIDE, "2 approvals waiting", Strength.RING), actions[1])
         assertEquals(AlertAction.Show(Slot.DECIDE, "Approval waiting", Strength.QUIET), actions[2])
         // The sort of thing comes only from the server's short code; a document type is not read, an unknown code not shown.
         assertEquals(About.MACHINERY, Alerts.about(signal("approval", "about" to "machinery")))
+        assertEquals(About.TASK, Alerts.about(signal("approval", "about" to "task")))
         assertEquals(null, Alerts.about(signal("verify", "doctype" to "Field Attendance Entry")))
         assertEquals(null, Alerts.about(signal("approval", "about" to "Pay A. Example 1,50,000.00")))
-        assertEquals(listOf("Attendance waiting", "Payment waiting", "Purchase waiting", "Leave waiting", "Petty cash waiting", "Store issue waiting", "Machinery working waiting"), About.entries.map { it.words })
+        assertEquals(listOf("Attendance waiting", "Payment waiting", "Purchase waiting", "Leave waiting", "Petty cash waiting", "Store issue waiting", "Task waiting", "Machinery working waiting"), About.entries.map { it.words })
         // The server has no code for some document types: the phone then says only that an approval waits.
         assertEquals(AlertAction.Show(Slot.DECIDE, "Approval waiting", Strength.RING, item = mark(3)), Alerts.handle(signal("approval", "v" to "2", "mark" to mark(3)), AlertState()).second)
         // A kind without a reference is said, but there is nothing to open.
@@ -192,13 +248,168 @@ class AlertsTest {
         assertEquals(waiting, Alerts.handle(signal("read", "what" to "chat"), waiting).first.copy(chats = emptySet()))
     }
 
+    /** P149, row 2.71: the owner's mail shape, `mark` = the mail account, `sound` normal or silent, no count, no `what`. */
+    @Test
+    fun mailFollowsTheOwnersSoundAndAReadWithoutWhatIsIgnored() {
+        val account = "made-up-account-1"
+        val (state, actions) = run(
+            signal("mail", "v" to "2", "mark" to account, "sound" to "normal"),
+            signal("mail", "v" to "2", "mark" to account, "sound" to "silent"),
+            signal("mail", "v" to "2", "mark" to account, "sound" to "loud"),
+            signal("mail", "v" to "2", "mark" to account),
+        )
+        assertEquals(AlertAction.Show(Slot.MAIL, "New mail", Strength.ALERT), actions[0])
+        assertEquals(AlertAction.Show(Slot.MAIL, "2 new mails", Strength.QUIET), actions[1])
+        assertEquals(AlertAction.Show(Slot.MAIL, "3 new mails", Strength.QUIET), actions[2]) // unknown sound: quiet
+        assertEquals(AlertAction.Show(Slot.MAIL, "4 new mails", Strength.QUIET), actions[3]) // none: quiet
+        // A count that does not go up (the sender's own count, equal or lower) makes no sound, also with `normal`.
+        assertEquals(AlertAction.Show(Slot.MAIL, "4 new mails", Strength.QUIET), Alerts.handle(signal("mail", "mark" to account, "sound" to "normal", "count" to "4"), state).second)
+        // Today's mail `read` carries no `what` (ML-A1 asked): ignored, the count stays.
+        assertEquals(state to AlertAction.Ignore, Alerts.handle(signal("read", "v" to "2", "mark" to account), state))
+        assertEquals(AlertAction.Remove(Slot.MAIL), Alerts.handle(signal("read", "v" to "2", "mark" to account, "what" to "mail"), state).second)
+    }
+
     @Test
     fun chatMailAndNoticesHaveTheirOwnWordsAndStrengths() {
         assertEquals(AlertAction.Show(Slot.MESSAGE, "New message", Strength.ALERT), Alerts.handle(signal("message"), AlertState()).second)
         assertEquals(AlertAction.Show(Slot.MAIL, "New mail", Strength.QUIET), Alerts.handle(signal("mail"), AlertState()).second)
         assertEquals(AlertAction.Show(Slot.NOTICE, "Notice", Strength.QUIET), Alerts.handle(signal("notice"), AlertState()).second)
         assertEquals(AlertAction.Show(Slot.DECIDE, Alerts.TEST_WORDS, Strength.RING, test = true), Alerts.handle(signal("test"), AlertState()).second)
-        assertEquals(listOf(Lead.INBOX, Lead.INBOX, Lead.CHAT, Lead.MAIL, Lead.CHAT), Slot.entries.map { it.lead })
+        assertEquals(listOf(Lead.INBOX, Lead.INBOX, Lead.CHAT, Lead.MAIL, Lead.CHAT, Lead.TASKS), Slot.entries.map { it.lead })
         assertEquals(Slot.entries.size, Slot.entries.map { it.id }.toSet().size)
+    }
+
+    /** Sir's S5 (2 Dec): a `remove` lower than the shown alert's `seq` is a late removal of an earlier alert. */
+    @Test
+    fun aLateRemovalOfAnEarlierAlertIsIgnoredAndEqualOrHigherRemoves() {
+        fun decide(seq: String?) = signal("approval", *listOfNotNull("v" to "2", "mark" to mark(1), "about" to "attendance", seq?.let { "seq" to it }).toTypedArray())
+        fun gone(seq: String?) = signal("remove", *listOfNotNull("v" to "2", "mark" to mark(1), seq?.let { "seq" to it }).toTypedArray())
+        // Shown with seq 2000; the removal of the earlier alert (seq 1000) comes late: ignored.
+        val shown = run(decide("2000")).first
+        assertEquals(mapOf(mark(1) to 2000L), shown.seqs)
+        assertEquals(shown to AlertAction.Ignore, Alerts.handle(gone("1000"), shown))
+        // Equal or higher removes, and the seq goes with the alert.
+        for (seq in listOf("2000", "2001", "9223372036854775807")) assertEquals(AlertState() to AlertAction.Remove(Slot.DECIDE), Alerts.handle(gone(seq), shown))
+        // Compared as numbers, never as text: "999" < "2000" as numbers, though not as text.
+        assertEquals(AlertAction.Ignore, Alerts.handle(gone("999"), shown).second)
+        assertEquals(AlertAction.Ignore, Alerts.handle(gone("0001999"), shown).second)
+        // A removal without seq applies as before, and so does one for an alert shown without seq.
+        assertEquals(AlertAction.Remove(Slot.DECIDE), Alerts.handle(gone(null), shown).second)
+        val old = run(decide(null)).first
+        assertEquals(emptyMap<String, Long>(), old.seqs)
+        assertEquals(AlertAction.Remove(Slot.DECIDE), Alerts.handle(gone("1"), old).second)
+        // The same for work and for what came back.
+        for (kind in listOf("given", "returned")) {
+            val s = run(signal(kind, "v" to "2", "mark" to mark(2), "seq" to "50")).first
+            assertEquals(AlertAction.Ignore, Alerts.handle(signal("remove", "mark" to mark(2), "seq" to "49"), s).second)
+            assertTrue(Alerts.handle(signal("remove", "mark" to mark(2), "seq" to "50"), s).second is AlertAction.Remove)
+        }
+    }
+
+    /** Sir (2 Dec): the phone never hides a new alert because of an earlier removal; `waiting` corrects the list. */
+    @Test
+    fun aNewAlertIsShownWhateverWasRemovedBeforeAndADamagedSeqNeverRemoves() {
+        fun decide(seq: String) = signal("approval", "v" to "2", "mark" to mark(1), "about" to "attendance", "seq" to seq)
+        val removed = run(decide("2000"), signal("remove", "mark" to mark(1), "seq" to "2000")).first
+        assertEquals(AlertState(), removed)
+        // Even an alert with a lower seq than the removal is shown: the phone keeps no removed seqs.
+        assertEquals(AlertAction.Show(Slot.DECIDE, "Attendance waiting", Strength.RING, item = mark(1), about = About.ATTENDANCE), Alerts.handle(decide("1500"), removed).second)
+        // Damaged: not digits, signed, too long, too large for 64 bits. A new alert still shows (without a seq kept);
+        // a damaged removal removes nothing.
+        val shown = run(decide("2000")).first
+        for (bad in listOf("", "12a", "-5", "+5", "1.5", " 12", "12345678901234567890", "9223372036854775808")) {
+            assertEquals(bad, Alerts.Seq.Damaged, Alerts.seq(mapOf("seq" to bad)))
+            val withBad = Alerts.handle(decide(bad), AlertState())
+            assertTrue(bad, withBad.second is AlertAction.Show)
+            assertEquals(bad, emptyMap<String, Long>(), withBad.first.seqs)
+            assertEquals(bad, shown to AlertAction.Ignore, Alerts.handle(signal("remove", "mark" to mark(1), "seq" to bad), shown))
+        }
+        assertEquals(Alerts.Seq.None, Alerts.seq(emptyMap()))
+        assertEquals(Alerts.Seq.Of(9223372036854775807L), Alerts.seq(mapOf("seq" to "9223372036854775807")))
+        // A reminder has no mark and no seq, and keeps none.
+        assertEquals(emptyMap<String, Long>(), run(signal("reminder", "count" to "2", "seq" to "5")).first.seqs)
+        // A newer alert for the same mark replaces the kept seq.
+        assertEquals(mapOf(mark(1) to 3000L), run(decide("2000"), decide("3000")).first.seqs)
+    }
+
+    /** Second review (5 Dec): an older alert that arrives late, or one without `seq`, never lowers the kept `seq`. */
+    @Test
+    fun theKeptSeqNeverGoesDownSoALateRemovalNeverTakesAWaitingDecisionsAlert() {
+        fun decide(seq: String?) = signal("approval", *listOfNotNull("v" to "2", "mark" to mark(1), "about" to "attendance", seq?.let { "seq" to it }).toTypedArray())
+        fun gone(seq: String) = signal("remove", "v" to "2", "mark" to mark(1), "seq" to seq)
+        // The older alert (2000) arrives after the newer (3000); between them one without seq, or with a damaged one.
+        for (between in listOf(listOf(decide("2000")), listOf(decide(null), decide("2000")), listOf(decide(null)), listOf(decide("x")))) {
+            val (state, actions) = run(decide("3000"), *between.toTypedArray(), gone("2000"))
+            assertEquals("$between", AlertAction.Ignore, actions.last())
+            assertEquals("$between", setOf(mark(1)), state.deciding)
+            assertEquals("$between", mapOf(mark(1) to 3000L), state.seqs)
+            // Each alert message was still shown as it came.
+            assertTrue("$between", actions.dropLast(1).all { it is AlertAction.Show })
+            // A removal not lower than the kept maximum still removes.
+            for (seq in listOf("3000", "3001")) assertEquals("$between $seq", AlertState() to AlertAction.Remove(Slot.DECIDE), Alerts.handle(gone(seq), state))
+        }
+    }
+
+    /** P183: `approve_on_phone` rings with fixed words (never the kind, a name or an amount), under the item's mark. */
+    @Test
+    fun anApprovalSentFromAComputerRingsWithFixedWordsAndIsRemovedByItsMark() {
+        val fromComputer = signal("approve_on_phone", "v" to "2", "needs" to "decide", "sound" to "ring", "mark" to mark(7), "about" to "payment", "seq" to "5")
+        val (state, actions) = run(fromComputer)
+        assertEquals(AlertAction.Show(Slot.DECIDE, Alerts.FROM_COMPUTER_WORDS, Strength.RING, item = mark(7), about = About.PAYMENT), actions.single())
+        assertEquals("An approval was sent to your phone from a computer.", Alerts.FROM_COMPUTER_WORDS)
+        assertEquals(setOf(mark(7)), state.deciding)
+        // With another approval waiting it counts like any approval; a remove by the same mark takes it away.
+        val (_, more) = run(approval(1), fromComputer, remove(7))
+        assertEquals("2 approvals waiting", (more[1] as AlertAction.Show).words)
+        assertEquals(AlertAction.Show(Slot.DECIDE, "Approval waiting", Strength.QUIET), more[2])
+        // Alone after the earlier one went: the fixed words, never "Payment waiting".
+        val (_, alone) = run(approval(1), remove(1), fromComputer)
+        assertEquals(Alerts.FROM_COMPUTER_WORDS, (alone[2] as AlertAction.Show).words)
+    }
+
+    /** P183 (5 Dec): several documents approved together: fixed words, no number, no item; the tap leads to Inbox's list. */
+    @Test
+    fun severalApprovalsSentTogetherRingOnceWithFixedWordsAndOpenTheList() {
+        val first = signal("approve_on_phone", "v" to "2", "needs" to "decide", "sound" to "ring", "mark" to mark(7), "about" to "payment", "seq" to "5")
+        val several = signal("approve_on_phone", "v" to "2", "needs" to "decide", "sound" to "ring", "mark" to mark(8), "about" to "approvals", "seq" to "6", "count" to "9")
+        val (state, actions) = run(first, several)
+        assertEquals(AlertAction.Show(Slot.DECIDE, "Several approvals wait on your phone", Strength.RING), actions[1])
+        assertEquals(Lead.INBOX, Slot.DECIDE.lead)
+        // Its mark stands for no document: not counted.
+        assertEquals(setOf(mark(7)), state.deciding)
+        val (_, later) = run(first, several, approval(1))
+        // While it is shown, another approval keeps the Several words: never one item, never a number.
+        assertEquals(AlertAction.Show(Slot.DECIDE, Alerts.SEVERAL_WORDS, Strength.RING), later[2])
+        assertEquals(AlertAction.Show(Slot.DECIDE, Alerts.SEVERAL_WORDS, Strength.RING), run(several, approval(1)).second[1])
+        assertEquals(AlertAction.Show(Slot.DECIDE, Alerts.SEVERAL_WORDS, Strength.QUIET), run(first, several, approval(1), remove(7)).second[3])
+        // Alone, and with a count in the signal: the same words, never a number from the alert.
+        val (none, only) = run(several)
+        assertEquals(AlertAction.Show(Slot.DECIDE, Alerts.SEVERAL_WORDS, Strength.RING), only.single())
+        assertEquals(emptySet<String>(), none.deciding)
+        assertEquals(mark(8), none.several)
+    }
+
+    /** Second review (5 Dec): the Several alert stays while the others wait, and goes with its own removal. */
+    @Test
+    fun theSeveralAlertStaysWhenTheFirstDocumentIsRemoved_andGoesWithItsOwnRemoval() {
+        val first = signal("approve_on_phone", "v" to "2", "mark" to mark(7), "about" to "payment")
+        val several = signal("approve_on_phone", "v" to "2", "mark" to mark(8), "about" to "approvals")
+        val (state, actions) = run(first, several, remove(7))
+        assertEquals(AlertAction.Show(Slot.DECIDE, Alerts.SEVERAL_WORDS, Strength.QUIET), actions[2])
+        assertEquals(mark(8), state.several)
+        // The reminder never says one approval, and never a number.
+        assertEquals(AlertAction.Show(Slot.DECIDE, "Reminder: several approvals are still waiting", Strength.RING), Alerts.remind(state))
+        assertEquals(Alerts.SEVERAL_REMINDER, (Alerts.remind(run(first, several).first) as AlertAction.Show).words)
+        // Its own removal (Inbox's full reading of what waits gives it): the flag clears and the alert goes.
+        val (cleared, gone) = run(first, several, remove(7), remove(8))
+        assertEquals(AlertAction.Remove(Slot.DECIDE), gone[3])
+        assertEquals(null, cleared.several)
+        assertEquals(AlertAction.Ignore, Alerts.remind(cleared))
+        // With a document still counted, the count is said again.
+        val (_, counted) = run(first, several, remove(8))
+        assertEquals(AlertAction.Show(Slot.DECIDE, "Approval waiting", Strength.QUIET), counted[2])
+        // The same alert sent twice rings once; after it went, it rings again.
+        assertEquals(AlertAction.Ignore, run(several, several).second[1])
+        assertEquals(AlertAction.Show(Slot.DECIDE, Alerts.SEVERAL_WORDS, Strength.RING), run(several, remove(8), several).second[2])
     }
 }

@@ -26,6 +26,9 @@ object Money {
         return (if (shown.signum() < 0) "-" else "") + grouped + fraction
     }
 
+    /** An amount as the person reads it (MD, 1 Dec): the rupee sign before the Indian grouping, ₹1,50,000.00; −₹ for less than zero. */
+    fun rupees(amount: BigDecimal, decimals: Int = 2): String = indian(amount, decimals).let { if (it.startsWith("-")) "-₹" + it.drop(1) else "₹$it" }
+
     /** Adds amounts exactly. */
     fun total(amounts: Iterable<BigDecimal>): BigDecimal = amounts.fold(BigDecimal.ZERO, BigDecimal::add)
 }

@@ -296,7 +296,7 @@ object MyHr {
     fun payslips(slips: List<Payslip>): List<Payslip> = slips.sortedByDescending { it.start }
 
     /** The net pay the Indian way, or null when the server's amount cannot be read: then no amount is shown at all. */
-    fun netPay(slip: Payslip): String? = slip.netPay?.let { runCatching { Money.indian(Money.parse(it)) }.getOrNull() }
+    fun netPay(slip: Payslip): String? = slip.netPay?.let { runCatching { Money.rupees(Money.parse(it)) }.getOrNull() }
 
     /** The next holidays, from today on, in date order. */
     fun upcoming(holidays: List<Holiday>, today: LocalDate, limit: Int = 5): List<Holiday> =

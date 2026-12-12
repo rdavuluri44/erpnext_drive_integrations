@@ -7217,6 +7217,40 @@ check themselves in keep their existing workflows.
   face SOP itself (`field-face-enrolment-and-consent.md`) is rewritten in #212, with the owner's review points (the
   acceptance at registration, every limit an admin setting). The server side is P135. AI-assisted by Claude Code.
 
+### Native app: sign-in, own and team attendance on the server, and the face SOP for offline attendance (P105, P95)
+
+- **Decision (developer, 30 November 2026):** the app signs in in the phone's browser with Frappe's OAuth (PKCE,
+  no secret in the app, the return as a verified app link), keeps the tokens only in the fingerprint-sealed safe,
+  renews them one at a time, and wipes everything at sign-out or when a different person signs in. "My attendance"
+  and "My team" read `custom_hr` through the signed-in connection (reading calls as GET, saves as POST with their
+  request IDs, refusals by their `code`); a real build shows them only while someone is signed in.
+- **Decision (MD, 30 November 2026, discussed with the owner):** face attendance is part of the employment contract;
+  recognition also runs on the phone, because most sites have no signal; registration and re-registration need a
+  connection; a picked name is checked by the phone and counts as a failed attempt; only cases the phone or the
+  server cannot confirm reach the project manager; supervisors who pick names unusually often are reported to HR,
+  the project manager and the admin. The face SOP (`docs/sop/field-face-enrolment-and-consent.md`) is rewritten to
+  these decisions; the agreement text is left to the owner and his lawyer.
+- **Why:** sign-in and attendance are the first parts the five-phone test needs; the field sites are mostly without
+  coverage.
+- **Consequence:** the server items are listed on #200 (sign-in client, app-link file, the gateway for the token,
+  `team_photo_required`, and the face items for on-phone recognition). No new library was added; `androidx.fragment`
+  is raised to 1.8.9 (Apache-2.0, part of AndroidX; https://developer.android.com/jetpack/androidx/releases/fragment;
+  OSV: no advisories, checked 1 December 2026), because the 1.2.5 that the fingerprint library brings crashed every
+  permission question.
+  The photo is taken by the phone's camera app until the in-app camera (face piece F-1) replaces it.
+- **The owner's review (30 November 2026), applied on 1 December:**
+  - a call is never resent under the next person's sign-in;
+  - a waiting pair is sealed only beside its own person's data;
+  - a link that is not the attempt's own leaves it in progress;
+  - no token is handed out while the app is locked;
+  - a team mark with a made-up place expects the server's refusal (P136);
+  - the face SOP: the worker ticks the acceptance box, every number is an admin setting with its default, and the
+    registration faces are never replaced;
+  - every picked name counts as a failed attempt (MD, 1 December 2026).
+- **Where:** `mobile-native/` (`core` `SignIn`, `Attendance`; `app` `Account.kt`, `ServerAttendance.kt`,
+  `PhoneSenses.kt`, `AttendanceScreen.kt`, `TeamScreen.kt`, `HttpTransport.kt`, `AppFrame.kt`, the manifest),
+  `tests/test_mobile_native.py`, `docs/sop/field-face-enrolment-and-consent.md`. AI-assisted by Claude Code.
+
 ### Business apps at phone width look like Mail, and follow the window (P153)
 
 - **Decision (owner, 1 December 2026, after a look at the test site with the browser at phone size):** in ERPNext,

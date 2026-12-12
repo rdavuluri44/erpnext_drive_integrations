@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- P135: the face files download by themselves on Wi-Fi only; on mobile data the person is asked first. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- The full page over a locked screen when an approval rings. Android 14 and newer: the person allows it
          once in the phone's settings; the Alerts screen leads there. -->
@@ -15,11 +18,40 @@
          that the phone restarted and sets the reminder again. Nothing else happens then. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- Attendance: where the phone is when the person checks in or marks the team, asked for when first needed and
+         only while the app is in use. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- The in-app camera for the selfie and the worker's photo, asked for when first needed; photos stay in memory
+         until they are sent. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <!-- Signing in on a computer (the own QR route, app hybrid/): the phone announces itself over Bluetooth so the
+         computer knows it is near. Android 12 and newer ask for "Nearby devices" when the person taps Scan; older
+         phones have it from the install. Not connectable, no scanning, no location. Remove with the route. -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+    <!-- The number-check receiver (S6): only on a phone the admin chose, and asked only on its receiver screen by a tap.
+         The app hears each new text message once and hands over only the company's number-check messages; every other
+         message stays on the phone. It never reads older messages and never sends one. -->
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
+
+    <!-- The phone's own voice (the face guide's fallback, copied from the face trial): Android 11 and newer show the
+         text-to-speech engines only when asked for. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
 
     <application
         android:name=".ErpApp"
         android:allowBackup="false"
         android:usesCleartextTraffic="false"
+        android:networkSecurityConfig="@xml/network_security"
         android:dataExtractionRules="@xml/no_backup"
         android:fullBackupContent="@xml/no_backup_old"
         android:icon="@mipmap/ic_launcher"
@@ -27,15 +59,66 @@
         android:supportsRtl="true"
         android:theme="@style/AppStart">
         <!-- The screen redraws itself on these changes and is not rebuilt, so the answer to a fingerprint question
-             always reaches the screen that asked. -->
+             always reaches the screen that asked. No task affinity (b64, L4): another app's screen can never be
+             placed in this app's task (task hijacking); the sign-in returns and the alerts still find this screen,
+             as the root of its own task. -->
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density|fontScale|locale|layoutDirection|fontWeightAdjustment|colorMode|grammaticalGender"
             android:exported="true"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- The return from the sign-in in the phone's browser: an https App Link for one host and one path
+                 (set privately for the build). The phone hands such a link only to the app that the host's own
+                 app-link file names (autoVerify); an unverified link stays in the browser. No private scheme: any
+                 app could claim one. The link is believed only as the answer to the sign-in this phone started
+                 (`core` SignIn.checkReturn). One screen (singleTask), so the return reaches the screen that asked. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="${appLinkHost}" />
+                <data android:path="${appLinkPath}" />
+            </intent-filter>
+            <!-- The chat sign-in's return (sir, C2): the same kind of verified https App Link on the same host, its own
+                 path. Believed only as the answer to the chat sign-in this phone started (`core`
+                 ChatConnect.checkReturn, app ChatAttempt); never handed to the ERP sign-in. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="${appLinkHost}" />
+                <data android:path="${chatLinkPath}" />
+            </intent-filter>
+            <!-- The mail sign-in's return (b61; plan #226): the same kind of verified https App Link on the same host, its
+                 own path. Believed only as the answer to the mail sign-in this phone started (`core` MailSignIn,
+                 app MailLink); never handed to the ERP sign-in. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="${appLinkHost}" />
+                <data android:path="${mailLinkPath}" />
+            </intent-filter>
+            <!-- The sign-up's invitation (P82, L9): a verified https App Link on the ERP host, path /erp-mobile-invite.
+                 Its token is in the fragment, which a browser never sends; the app reads only that and runs the
+                 enrolment at its own sign-in address, never one from the link, and only for a request this phone
+                 sent (core Signup.invitation). The link is never kept or shown. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="${appLinkHost}" />
+                <data android:path="/erp-mobile-invite" />
             </intent-filter>
         </activity>
         <!-- The full page when an approval rings: its own task, not in the list of recent apps, shown over the
@@ -56,13 +139,53 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
+        <!-- The number-check receiver's SMS listener (S6): off on every phone; on only while the server lists this phone as
+             a receiver (ReceiverInbox). Only the phone's telephony can reach it (BROADCAST_SMS). -->
+        <receiver
+            android:name=".SmsIn"
+            android:enabled="false"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
         <!-- Receives alert signals from Google, also while the app is closed. Not open to other apps. -->
         <service android:name=".AlertService" android:exported="false">
             <intent-filter>
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
         </service>
+        <!-- BG-1: sends what waits when a network is there, with the phone locked or the app closed. Only the phone's job
+             scheduler binds it (its permission); not direct-boot aware: nothing runs before the first unlock. -->
+        <service
+            android:name=".SendJob"
+            android:directBootAware="false"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- The phone asks Google for a delivery address only when the app asks for one, never by itself. -->
         <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
+        <!-- MediaPipe (the face finder of the in-app camera) sends usage statistics to Google through Google's data
+             transport, with no switch to turn it off (tasks-core 1.2.3). The MD decided (30 November 2026) to keep
+             MediaPipe and block that sending: without its one backend (Google's) the transport refuses every event
+             before storing it, and its upload job deletes any left from earlier builds. The messaging library (alerts)
+             uses the same transport for its delivery statistics to Google: those are blocked as well, in line with
+             "the messaging part only: no analytics" (app/build.gradle.kts); receiving alerts does not use it. -->
+        <service android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery" tools:node="remove" />
+        <!-- ONNX Runtime (Kokoro's voice, copied from the face trial, 1 Dec 2026) starts usage statistics to Microsoft
+             (mobile.events.data.microsoft.com, with the phone's Android ID) from this starter. The face trial never sent
+             them because it had no Internet permission; this app has one, so the starter is removed and the address is
+             refused in network_security.xml, as for MediaPipe (the MD's choice of 30 November for usage statistics). -->
+        <!-- Files (Drive door A): a project file that is not marked private may open in another app the person picks.
+             Not open to other apps: only a read grant for one file, for one opening, which the app takes back when the
+             person returns; the file is then deleted. Its paths name one folder of the app's private storage. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
+        </provider>
+        <provider android:name="ai.onnxruntime.TelemetryInitializer" android:authorities="${applicationId}.onnxruntime_telemetry_initializer" tools:node="remove" />
     </application>
 </manifest>

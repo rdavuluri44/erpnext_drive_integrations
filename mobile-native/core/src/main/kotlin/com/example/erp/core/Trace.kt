@@ -9,7 +9,7 @@ enum class Point(val label: String, val faultMeans: String) {
     PHONE_STORE("Phone store", "lost or stuck on the phone"),
     NETWORK("Network", "no signal, a timeout or a wrong address"),
     GATEWAY("Gateway", "not signed in, or not allowed in"),
-    SERVER("Server function", "a server rule said no, or the server failed"),
+    SERVER("Company system", "a rule of the company system said no, or it failed"),
     READ_BACK("Read-back", "stored differently from what was sent"),
     FOLLOW_UP("Follow-up", "saved correctly, but nobody was told"),
     DISPLAY("Display", "shown differently from the web"),

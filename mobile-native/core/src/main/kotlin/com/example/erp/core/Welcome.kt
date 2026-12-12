@@ -1,11 +1,19 @@
 package com.example.erp.core
 
-import java.time.LocalDateTime
-
 /**
  * Which first screen a person gets. It is decided here, from what the phone knows (its key) and what the server
  * says about this phone's access request. The person never chooses a path, so they cannot land on a wrong one.
  */
+
+/**
+ * The app's name as people see it: set privately for each build (`erpAppName`, never in this repository), else the
+ * neutral [DEFAULT]. Nothing the app does depends on it.
+ */
+object AppName {
+    const val DEFAULT = "ERP"
+
+    fun shown(raw: String?): String = raw?.trim().orEmpty().ifEmpty { DEFAULT }
+}
 
 /** What this phone knows about its own key. */
 enum class KeyState { NONE, PRESENT, LOST }
@@ -17,37 +25,38 @@ enum class KeyLoss(val sentence: String) {
     REMOVED("The key was removed because it was not used for 7 days, or an admin removed it."),
 }
 
-enum class Approval { WAITING, CONFIRMED, REFUSED }
-
-/** The server's answer about this phone's access request. */
-data class AccessRequest(
-    val sentAt: LocalDateTime,
-    val projectManager: Approval = Approval.WAITING,
-    val projectManagerAt: LocalDateTime? = null,
-    val admin: Approval = Approval.WAITING,
-    val adminAt: LocalDateTime? = null,
-    /** The approver's own words when one of them refused. */
-    val refusedBecause: String? = null,
-    val expired: Boolean = false,
-) {
-    val refused: Boolean get() = projectManager == Approval.REFUSED || admin == Approval.REFUSED
-    val approved: Boolean get() = projectManager == Approval.CONFIRMED && admin == Approval.CONFIRMED
-}
-
 sealed interface Welcome {
     /** New here: no key and no request. */
     data object RequestAccess : Welcome
 
-    /** A request is with the approvers. */
-    data class Pending(val request: AccessRequest) : Welcome
+    /** "Request access" was tapped: the form (mail, mobile, name, photo, the confirmation). */
+    data object SignUp : Welcome
 
-    /** One approver said no; the reason is shown and a new request can be sent. */
-    data class Refused(val request: AccessRequest) : Welcome
+    /** The re-key's form (P172): mail, mobile, why, the confirmation; [preset] the reason the phone already knows. */
+    data class ReKey(val preset: RekeyReason? = null) : Welcome
 
-    /** Nobody approved in the allowed days. */
-    data class Expired(val request: AccessRequest) : Welcome
+    /**
+     * Nobody is signed in: the person signs in with the app's own key and their fingerprint (P82, 3a; test builds
+     * also in the phone's browser). [why] the last sign-in ended or failed; [started] one is under way.
+     */
+    data class NeedsSignIn(val why: String? = null, val started: Boolean = false) : Welcome
 
-    /** Both approved and this phone has no key yet. */
+    /** The sign-in's return is being checked with the server. */
+    data object Working : Welcome
+
+    /** Signed in, but the app cannot go on; [retry] when asking the server again may help. */
+    data class Stuck(val sentence: String, val retry: Boolean) : Welcome
+
+    /** The server accepts only a newer app. This screen offers nothing else. */
+    data class UpdateApp(val have: String, val need: String) : Welcome
+
+    /** A request this phone sent, as the server last said; [words] what it means now. */
+    data class Asked(val signup: SignupRecord, val words: String) : Welcome
+
+    /** Approved: the invitation is in memory and the app's sign-in key is being made (P82 enrolment). */
+    data object MakeAppKey : Welcome
+
+    /** Signed in in the browser (test builds only) and this phone has no fingerprint key yet. */
     data object MakeKey : Welcome
 
     /** The daily screen: this phone has a key. */
@@ -58,24 +67,36 @@ sealed interface Welcome {
 }
 
 /**
- * The one decision. A key on the phone always wins (a stale request must never put a working person back into
- * onboarding). Without a key the newest request decides; a refusal is told before an expiry, and "approved" needs
- * both approvers, whatever order the answers arrive in.
+ * What a phone shows while nobody is signed in, in a real build (P82 sign-up; path table W1-W6, WelcomeTest). Decided
+ * here, never by the person. [signIn] is the sign-in's own screen (`SignIn.screen`); [hasKey]: this phone holds an
+ * enrolled sign-in key of the app and the name it signs in with; [signup] the request this phone sent; [enrolling]:
+ * an invitation is in memory and the key is being made; [form]: "Request access" was tapped; [words] what the server's
+ * last answer means for the request (`Signup.words`).
+ *
+ * | #  | Way in                                         | Screen                                                     |
+ * |----|------------------------------------------------|------------------------------------------------------------|
+ * | W1 | an invitation in memory                        | make the app's key (whatever else is true)                 |
+ * | W2 | an enrolled key and its name on this phone     | sign in with the fingerprint                               |
+ * | W3 | "Request access" tapped                        | the form                                                   |
+ * | W4 | no key, no request                             | Request access                                             |
+ * | W5 | a request in any state                         | its state and words; the check code while it waits         |
+ * | W6 | `enrolled`, but this phone holds no key        | closed: "ask again" ([NOT_HERE])                           |
+ * | W7 | the re-key's form opened ([rekey])             | the re-key's form, its reason preset                       |
+ * | W8 | a re-key waiting for its face check            | its words; the face check is offered (the screen)          |
+ * | W9 | a re-key whose face matched, or refused        | the re-key's own words (`Signup.words`)                    |
  */
-fun welcomeFor(key: KeyState, loss: KeyLoss?, request: AccessRequest?): Welcome = when {
-    key == KeyState.PRESENT -> Welcome.Unlock
-    request == null -> if (key == KeyState.LOST) Welcome.KeyGone(loss ?: KeyLoss.REMOVED) else Welcome.RequestAccess
-    request.refused -> Welcome.Refused(request)
-    request.expired -> Welcome.Expired(request)
-    request.approved -> Welcome.MakeKey
-    else -> Welcome.Pending(request)
+fun signedOut(
+    signIn: Welcome.NeedsSignIn, hasKey: Boolean, signup: SignupRecord?, enrolling: Boolean, form: Boolean, words: String? = null,
+    rekey: Welcome.ReKey? = null,
+): Welcome = when {
+    enrolling -> Welcome.MakeAppKey
+    hasKey -> signIn
+    form -> Welcome.SignUp
+    rekey != null -> rekey
+    signup == null -> Welcome.RequestAccess
+    signup.state == SignupState.ENROLLED -> Welcome.Asked(signup, NOT_HERE)
+    else -> Welcome.Asked(signup, words ?: Signup.words(signup))
 }
 
-/** A mobile number with the middle hidden, for showing back what was sent: "+91 90••• ••000". */
-fun hideMiddle(number: String): String {
-    val digits = number.filter { it.isDigit() }
-    if (digits.length < 7) return "•".repeat(digits.length)
-    val local = digits.takeLast(10)
-    val country = digits.dropLast(10)
-    return (if (country.isEmpty()) "" else "+$country ") + local.take(2) + "••• ••" + local.takeLast(3)
-}
+/** W6. */
+const val NOT_HERE = "The company system says your key was made, but this phone does not hold it. Ask for access again."

@@ -26,7 +26,8 @@ package com.example.erp.core
  * | P10 | a number too big for the phone, or not a number (NaN, 1e300)  | the default and a problem, never a crash             |
  * | P11 | yes or no                                                     | used                                                 |
  * | P12 | yes or no as 1 or 0 (a tick box on the desk); 2               | 1 and 0 used; 2 is the default and a problem         |
- * | P13 | a text ("yes") where yes or no belongs                        | the default and a problem                            |
+ * | P13 | "yes" or "no", as the server sends them (app_settings.py at  | used; any other text ("Yes", "true", "1") is the     |
+ * |     | 1dd261c8 normalises every yes/no setting to these words)      | default and a problem                                |
  * | P14 | one of the allowed words, with spaces around it               | used, without the spaces                             |
  * | P15 | a word that is not allowed, or in other capitals              | the default and a problem                            |
  * | P16 | a list of allowed items, one twice, a domain in capitals      | used, each once, a domain in small letters           |
@@ -50,18 +51,18 @@ package com.example.erp.core
  * | #   | Setting (server name)            | Default            | Valid       | Edge            | Out of range  | Wrong type |
  * |-----|----------------------------------|--------------------|-------------|-----------------|---------------|------------|
  * | B30 | attendance_unapproved_shown_as   | waiting            | present     | " waiting "     | approved      | 1          |
- * | B32 | leave_apply                      | yes                | no          | 0               | 2             | "no"       |
- * | B33 | own_request_fingerprint          | no                 | yes         | 1               | 2             | "yes"      |
- * | B35 | payslips                         | yes                | no          | 0               | 2             | "no"       |
- * | B36 | chat_one_to_one                  | no                 | yes         | 1               | 2             | "yes"      |
+ * | B32 | leave_apply                      | no (R2, P145)      | yes         | 1               | 2             | "nein"     |
+ * | B33 | own_request_fingerprint          | no                 | yes         | 1               | 2             | "nein"     |
+ * | B35 | payslips                         | yes                | no          | 0               | 2             | "nein"     |
+ * | B36 | chat_one_to_one                  | no                 | yes         | 1               | 2             | "nein"     |
  * | B37 | chat_announcement_posters        | HR User, Management| [HR User]   | []              | [""]          | "HR User"  |
- * | B38 | chat_pin_announcements           | yes                | no          | 0               | 2             | "no"       |
+ * | B38 | chat_pin_announcements           | yes                | no          | 0               | 2             | "nein"     |
  * | B38 | chat_pinned_rooms                | none               | [room-1]    | []              | [""]          | "room-1"   |
- * | B38 | chat_own_site_first              | yes                | no          | 0               | 2             | "no"       |
+ * | B38 | chat_own_site_first              | yes                | no          | 0               | 2             | "nein"     |
  * | B39 | chat_archive_hours               | 72                 | 24          | 1, 720          | 0, 721        | "72"       |
  * | B39 | chat_keep_days                   | 7                  | 3           | 1, 30           | 0, 31         | "7"        |
  * | B40 | chat_make_task                   | managers           | nobody      | " managers "    | everyone      | true       |
- * | B41 | mail_save_attachments            | no                 | yes         | 1               | 2             | "yes"      |
+ * | B41 | mail_save_attachments            | no                 | yes         | 1               | 2             | "nein"     |
  * | B42 | mail_company_domains             | none (all outside) | [example.com]| []             | [not a domain]| "x.com"    |
  * | B43 | modules                          | the six built ones | [chat]      | []              | [games]       | "chat"     |
  * | B44 | lock_away_minutes                | 3                  | 2           | 1, 30           | 0 → 1, 31 → 30 | "3"       |
@@ -69,8 +70,46 @@ package com.example.erp.core
  * | B46 | offline_lock_hours               | 12                 | 4           | 1, 24           | 0 → 1, 25 → 24 | "12"      |
  * | B47 | remind_hours                     | 2                  | 4           | 1, 24           | 0, 25         | "2"        |
  * | B49 | language                         | en                 | en          | " en "          | hi            | 1          |
- * | B50 | tasks_small_step_fingerprint     | no                 | yes         | 1               | 2             | "yes"      |
+ * | B50 | tasks_small_step_fingerprint     | no                 | yes         | 1               | 2             | "nein"     |
  * | B51 | tasks_count                      | overdue, today, to_confirm | [overdue] | []        | [late]        | "overdue"  |
+ * | B53 | picks_before_block               | 5                  | 3           | 1, 20           | 0, 21         | "5"        |
+ * | B55 | days_without_sync_stop           | 2                  | 1           | 1, 3            | 0, 4          | "2"        |
+ * | B23 | failed_checks_mark_by_hand       | 5                  | 3           | 1, 5            | 0, 6          | "5"        |
+ * | B57 | hand_marks_before_reregistration | 3                  | 4           | 3, 5            | 2, 6          | "3"        |
+ * | B54 | hand_mark_review_percent         | 10                 | 12          | 5, 15           | 4, 16         | "10"       |
+ * | B58 | location_max_age_minutes         | 5                  | 3           | 1, 30           | 0, 31         | "5"        |
+ * | B59 | photo_max_side_px                | 1280               | 1024        | 640, 1920       | 639, 1921     | "1280"     |
+ * | B60 | key_unused_days                  | 7                  | 14          | 1, 90           | 0 → 1, 91 → 90 | "7"       |
+ * | B61 | auto_check_out_hours             | 12                 | 10          | 1, 24           | 0, 25         | "12"       |
+ * | B62 | trace_visible_to                 | admin              | all         | " all "         | everyone      | 1          |
+ * | B63 | date_format                      | d MMM yyyy         | dd/MM/yyyy  | yyyy-MM-dd      | MM/dd/yyyy    | 1          |
+ * | B64 | time_format                      | 24h                | 12h         | " 12h "         | 12             | 24        |
+ * | B65 | same_network_rule                | no                 | yes         | 1               | 2             | "nein"     |
+ * | B66 | same_network_check_minutes       | 15                 | 20          | 15, 30          | 14, 31        | "15"       |
+ * | B67 | check_in_offline_allowed         | yes                | no          | 0               | 2             | "nein"     |
+ * | B68 | late_save_max_days               | 7                  | 3           | 1, 30           | 0, 31         | "7"        |
+ * | B69 | face_approve_on_phone            | no                 | yes         | 1               | 2             | "nein"     |
+ * | B70 | signout_on_unauthorized_client   | no                 | yes         | 1               | 2             | "nein"     |
+ * | B71 | private_network                  | no                 | yes         | 1               | 2             | "nein"     |
+ * | B72 | decision_resend_hours            | 24                 | 12          | 1, 72           | 0, 73         | "24"       |
+ *
+ * S1 (API.md at 3da0443, "Each value of `settings` and its type"): whole numbers are JSON integers, yes/no the words
+ * "yes"/"no", choices exact texts, lists arrays of texts; every key is always sent and never null, except
+ * `mail_company_domains`, left out while empty. The face decimals (`match_line`, `match_margin`, `resembles_floor`)
+ * and the server-only numbers are not read here (P4). `location_max_age_minutes`: a fresh place before every capture;
+ * `photo_max_side_px`: every photo's long side; `key_unused_days`: sign in again after that long unused (owner-only;
+ * a number outside 1 to 90 is the nearest limit); `date_format`, `time_format`: `Format`; `auto_check_out_hours` and
+ * `trace_visible_to` are the server's, shown only. `same_network_rule` and `same_network_check_minutes` (round 8): while
+ * the rule is on, the key phone sends `phone_heartbeat` that often (`Heartbeat`).
+ *
+ * The face rows are the server's own names (P155; sir, #225, 1 December 2026; API.md "What every answer to a phone
+ * carries"): they come in the face download's `limits`, not in `bootstrap.settings`, and are read with this same
+ * `parse`. ponytail: the app does not read the face download yet (#218), so the defaults hold until it does.
+ * `days_without_sync_stop` stops ALL team marking, at every site, by face and by hand (a sync is
+ * `face_sync` with `complete: true`). `failed_checks_mark_by_hand` counts per capture session, with no minutes
+ * window. `hand_mark_review_percent` is counted by the server (a week's marks are not on the phone). The older keys
+ * `face_pick_limit`, `face_watch_percent`, `face_stop_days` and `face_wipe_days` are gone; the face check of one's
+ * own check-in is per site (`check_in_sites[].own_face_required`), not a setting.
  *
  * Not settings, because the server decides them and refuses anything else: a new task always has a due date, today
  * or later (owner, 30 November 2026; #169 `check_due_for_new`), and only managers make a task from a chat message
@@ -121,10 +160,15 @@ class Whole(key: String, register: String, title: String, default: Int, val min:
     override fun show(value: Any): String = "$value $unit"
 }
 
-/** Yes or no. A tick box on the desk sends 1 or 0, which counts too. */
+/**
+ * Yes or no. The server sends the words "yes" and "no" (`app_settings.check` at 1dd261c8); a yes/no value and a tick
+ * box's 1 or 0 count too.
+ */
 class YesNo(key: String, register: String, title: String, default: Boolean) : Setting<Boolean>(key, register, title, default) {
     override fun read(raw: Any): Boolean? = when (raw) {
         is Boolean -> raw
+        "yes" -> true
+        "no" -> false
         is Int, is Long -> when ((raw as Number).toLong()) {
             1L -> true
             0L -> false
@@ -185,7 +229,7 @@ class Texts(
 }
 
 /** Where a setting's value came from. */
-enum class SettingSource(val words: String) { DEFAULT("default"), SERVER("server"), THIS_PHONE("changed on this phone (test build)") }
+enum class SettingSource(val words: String) { DEFAULT("default"), SERVER("company system"), THIS_PHONE("changed on this phone (test build)") }
 
 /** The settings and the lines that say what the server sent wrongly (each was replaced by its default). */
 class ParsedSettings(val settings: AppSettings, val problems: List<String>)
@@ -222,6 +266,26 @@ class AppSettings private constructor(private val values: Map<String, Any>, priv
     val language: String get() = this[LANGUAGE]
     val tasksSmallStepFingerprint: Boolean get() = this[TASKS_SMALL_STEP_FINGERPRINT]
     val tasksCount: List<String> get() = this[TASKS_COUNT]
+    val picksBeforeBlock: Int get() = this[PICKS_BEFORE_BLOCK]
+    val daysWithoutSyncStop: Int get() = this[DAYS_WITHOUT_SYNC_STOP]
+    val failedChecksMarkByHand: Int get() = this[FAILED_CHECKS_MARK_BY_HAND]
+    val handMarksBeforeReregistration: Int get() = this[HAND_MARKS_BEFORE_REREGISTRATION]
+    val handMarkReviewPercent: Int get() = this[HAND_MARK_REVIEW_PERCENT]
+    val locationMaxAgeMinutes: Int get() = this[LOCATION_MAX_AGE_MINUTES]
+    val photoMaxSidePx: Int get() = this[PHOTO_MAX_SIDE_PX]
+    val keyUnusedDays: Int get() = this[KEY_UNUSED_DAYS]
+    val autoCheckOutHours: Int get() = this[AUTO_CHECK_OUT_HOURS]
+    val traceVisibleTo: String get() = this[TRACE_VISIBLE_TO]
+    val dateFormat: String get() = this[DATE_FORMAT]
+    val timeFormat: String get() = this[TIME_FORMAT]
+    val checkInOfflineAllowed: Boolean get() = this[CHECK_IN_OFFLINE_ALLOWED]
+    val lateSaveMaxDays: Int get() = this[LATE_SAVE_MAX_DAYS]
+    val sameNetworkRule: Boolean get() = this[SAME_NETWORK_RULE]
+    val sameNetworkCheckMinutes: Int get() = this[SAME_NETWORK_CHECK_MINUTES]
+    val faceApproveOnPhone: Boolean get() = this[FACE_APPROVE_ON_PHONE]
+    val signoutOnUnauthorizedClient: Boolean get() = this[SIGNOUT_ON_UNAUTHORIZED_CLIENT]
+    val privateNetwork: Boolean get() = this[PRIVATE_NETWORK]
+    val decisionResendHours: Int get() = this[DECISION_RESEND_HOURS]
 
     companion object {
         /** A plain web domain: small letters, digits, dots and dashes, with a dot, no empty part. No regex (E20). */
@@ -230,13 +294,14 @@ class AppSettings private constructor(private val values: Map<String, Any>, priv
                 text.split('.').all { part -> part.isNotEmpty() && !part.startsWith('-') && !part.endsWith('-') }
 
         val ATTENDANCE_UNAPPROVED = OneOf("attendance_unapproved_shown_as", "B30", "A check-in not yet approved is shown as", "waiting", listOf("waiting", "present"))
-        val LEAVE_APPLY = YesNo("leave_apply", "B32", "Apply for leave from the app", true)
+        // Off until Release 2 (P145, walk R14): applying goes through HRMS's own Leave Application, not built yet.
+        val LEAVE_APPLY = YesNo("leave_apply", "B32", "Apply for leave from the app", false)
         val OWN_REQUEST_FINGERPRINT = YesNo("own_request_fingerprint", "B33", "Fingerprint to send or cancel one's own request", false)
         val PAYSLIPS = YesNo("payslips", "B35", "Payslips in the app", true)
         val CHAT_ONE_TO_ONE = YesNo("chat_one_to_one", "B36", "One-to-one chats", false)
 
         /** The server says per room who may post (`Room.mayPost`); the app keeps only the default, to show it. */
-        val CHAT_ANNOUNCEMENT_POSTERS = Texts("chat_announcement_posters", "B37", "Who may post in the announcements room (the server decides per room: every member, unless it says otherwise)", listOf("HR User", "Management"), what = "roles")
+        val CHAT_ANNOUNCEMENT_POSTERS = Texts("chat_announcement_posters", "B37", "Who may post in the announcements room (the company system decides per room: every member, unless it says otherwise)", listOf("HR User", "Management"), what = "roles")
         val CHAT_PIN_ANNOUNCEMENTS = YesNo("chat_pin_announcements", "B38", "The announcements room is pinned", true)
         val CHAT_PINNED_ROOMS = Texts("chat_pinned_rooms", "B38", "Other pinned rooms", emptyList(), what = "room IDs")
         val CHAT_OWN_SITE_FIRST = YesNo("chat_own_site_first", "B38", "The person's own site first", true)
@@ -260,12 +325,58 @@ class AppSettings private constructor(private val values: Map<String, Any>, priv
         val TASK_COUNT_PARTS = listOf("overdue", "today", "to_confirm")
         val TASKS_COUNT = Texts("tasks_count", "B51", "Tasks: what the number on the bar counts", TASK_COUNT_PARTS, options = TASK_COUNT_PARTS)
 
+        // Team marking by face (P155, sir, #225, 1 Dec 2026): the server's names, from the face download's `limits`.
+        val PICKS_BEFORE_BLOCK = Whole("picks_before_block", "B53", "Faces: picks of one worker's name before picking is blocked", 5, 1, 20, "picks")
+        val DAYS_WITHOUT_SYNC_STOP = Whole("days_without_sync_stop", "B55", "A phone that has not been online for this long marks nobody, by face or by hand", 2, 1, 3, "days")
+        val FAILED_CHECKS_MARK_BY_HAND = Whole("failed_checks_mark_by_hand", "B23", "Marking by hand (or picking a name) only after this many failed face checks in one capture session", 5, 1, 5, "failed checks")
+        val HAND_MARKS_BEFORE_REREGISTRATION = Whole("hand_marks_before_reregistration", "B57", "Hand marks of one worker in a rolling 7 days that open re-registration", 3, 3, 5, "hand marks")
+        val HAND_MARK_REVIEW_PERCENT = Whole("hand_mark_review_percent", "B54", "A supervisor whose hand marks pass this share of a week's marks goes on review (counted by the company system)", 10, 5, 15, "percent")
+
+        // S1 (3da0443): the server's own table, names and ranges as it sends them.
+        val LOCATION_MAX_AGE_MINUTES = Whole("location_max_age_minutes", "B58", "A place may be this old at a check-in, check-out or mark", 5, 1, 30, "minutes")
+        val PHOTO_MAX_SIDE_PX = Whole("photo_max_side_px", "B59", "The longest side of a photo sent", 1280, 640, 1920, "px")
+        val KEY_UNUSED_DAYS = Whole("key_unused_days", "B60", "Sign in again after the app was not opened for", 7, 1, 90, "days", toNearestLimit = true)
+        val AUTO_CHECK_OUT_HOURS = Whole("auto_check_out_hours", "B61", "Automatic check-out after a check-in (the company system's)", 12, 1, 24, "hours")
+        val TRACE_VISIBLE_TO = OneOf("trace_visible_to", "B62", "Who sees a task's history (the company system's)", "admin", listOf("admin", "all"))
+        val DATE_FORMATS = listOf("d MMM yyyy", "dd-MM-yyyy", "dd/MM/yyyy", "yyyy-MM-dd")
+        val DATE_FORMAT = OneOf("date_format", "B63", "How dates are written", "d MMM yyyy", DATE_FORMATS)
+        val TIME_FORMAT = OneOf("time_format", "B64", "How times are written", "24h", listOf("24h", "12h"))
+        /** The owner's switch (round 8): an own check-in without signal is kept on the phone and sent later (core `Outbox`). */
+        val CHECK_IN_OFFLINE_ALLOWED = YesNo("check_in_offline_allowed", "B67", "Own check-in without signal, kept on the phone and sent later", true)
+
+        /** A late save (contract cc5065183fe5, API.md "A late save"): kept on the phone and sent within this many days of being made. */
+        val LATE_SAVE_MAX_DAYS = Whole("late_save_max_days", "B68", "A save without signal is sent within", 7, 1, 30, "days")
+
+        // Round 8: second devices only on the key phone's network; this phone's heartbeat (`Heartbeat`).
+        val SAME_NETWORK_RULE = YesNo("same_network_rule", "B65", "Second devices only on the key phone's network", false)
+        val SAME_NETWORK_CHECK_MINUTES = Whole("same_network_check_minutes", "B66", "The key phone checks in with the company system every", 15, 15, 30, "minutes")
+
+        /**
+         * The MD's switches (b65, 9 Dec 2026; not in the contract yet: until the server sends them, the defaults hold).
+         * B69: "Yes, it is <name>" for a team photo on the phone (`FaceQueue`); the server still decides each approval.
+         * B70: a token answer `unauthorized_client` ends the sign-in (`SignIn.tokens`, S35); no: kept, as no answer.
+         */
+        val FACE_APPROVE_ON_PHONE = YesNo("face_approve_on_phone", "B69", "Project managers approve team photos on the phone", false)
+        val SIGNOUT_ON_UNAUTHORIZED_CLIENT = YesNo("signout_on_unauthorized_client", "B70", "Sign people out when the login service stops accepting this app", false)
+
+        /** B71 (b94, stage 1; our proposal, not in the owner's contract yet): the app joins the private network (core `PrivateNetwork`); no: exactly as before. */
+        val PRIVATE_NETWORK = YesNo("private_network", "B71", "Phones connect through the company's private network", false)
+
+        /** B72 (S10, owner only): how long a signed decision kept on the phone is sent again by itself (core `SignedDecision` SD7). */
+        val DECISION_RESEND_HOURS = Whole("decision_resend_hours", "B72", "Approvals kept on the phone are sent again by themselves for", 24, 1, 72, "hours")
+
         val ALL: List<Setting<*>> = listOf(
             ATTENDANCE_UNAPPROVED, LEAVE_APPLY, OWN_REQUEST_FINGERPRINT, PAYSLIPS,
             CHAT_ONE_TO_ONE, CHAT_ANNOUNCEMENT_POSTERS, CHAT_PIN_ANNOUNCEMENTS, CHAT_PINNED_ROOMS, CHAT_OWN_SITE_FIRST, CHAT_ARCHIVE_HOURS, CHAT_KEEP_DAYS, CHAT_MAKE_TASK,
             MAIL_SAVE_ATTACHMENTS, MAIL_COMPANY_DOMAINS,
             MODULES, LOCK_AWAY_MINUTES, LOCK_MISSES, OFFLINE_LOCK_HOURS, REMIND_HOURS, LANGUAGE,
             TASKS_SMALL_STEP_FINGERPRINT, TASKS_COUNT,
+            PICKS_BEFORE_BLOCK, DAYS_WITHOUT_SYNC_STOP, FAILED_CHECKS_MARK_BY_HAND, HAND_MARKS_BEFORE_REREGISTRATION, HAND_MARK_REVIEW_PERCENT,
+            LOCATION_MAX_AGE_MINUTES, PHOTO_MAX_SIDE_PX, KEY_UNUSED_DAYS, AUTO_CHECK_OUT_HOURS, TRACE_VISIBLE_TO, DATE_FORMAT, TIME_FORMAT,
+            SAME_NETWORK_RULE, SAME_NETWORK_CHECK_MINUTES,
+            CHECK_IN_OFFLINE_ALLOWED,
+            LATE_SAVE_MAX_DAYS,
+            FACE_APPROVE_ON_PHONE, SIGNOUT_ON_UNAUTHORIZED_CLIENT, PRIVATE_NETWORK, DECISION_RESEND_HOURS,
         )
 
         val DEFAULTS: AppSettings = AppSettings(ALL.associate { it.key to it.default }, emptyMap())

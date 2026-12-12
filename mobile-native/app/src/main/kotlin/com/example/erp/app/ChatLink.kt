@@ -1,0 +1,505 @@
+package com.example.erp.app
+
+import android.content.Context
+import android.os.Build
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.example.erp.core.ChatConnect
+import com.example.erp.core.ChatFacts
+import com.example.erp.core.ChatGate
+import com.example.erp.core.ChatReturned
+import com.example.erp.core.ChatSession
+import com.example.erp.core.ChatSignInConfig
+import com.example.erp.core.ChatSignInFailure
+import com.example.erp.core.ChatTrust
+import com.example.erp.core.SignIn
+import com.example.erp.core.Space
+import java.io.File
+import java.security.SecureRandom
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+
+/**
+ * What [ChatLink] drives: the chat library's client ([MatrixChat], matrix-rust-sdk 26.11.17), and a stand-in in the tests. It turns the library's rooms and timelines into core [Space]s and the screen's
+ * taps into library calls ([ChatActions]), so [ChatScreen] stays as it is. The test builds' Chat place keeps the
+ * made-up `ChatPreview` until the real client exists.
+ */
+interface ChatClient {
+    fun spaces(): List<Space>
+
+    fun actions(sign: (what: String, done: (signed: Boolean, trouble: String?) -> Unit) -> Unit): ChatActions
+
+    /**
+     * This phone's alert address (the ERP alerts' own, CF-3) registered with the chat server as its pusher, kind
+     * [ChatConnect.PUSHER_KIND], format [ChatConnect.PUSH_FORMAT]; null removes it. False: not done (tried again at the next start).
+     */
+    fun pusher(address: String?): Boolean
+
+    /**
+     * The sync stopped and the store closed: nothing of it is readable until the next [ChatLink.start]. The library
+     * shuts down off the main thread; the job ends when the store is closed (null: closed already). Nothing deletes or
+     * opens the store folder before then ([ChatStore]).
+     */
+    fun close(): Job?
+
+    /** Why chat cannot reach its server, when it is the connection's safety ([ChatConnect.trouble]); null: none. */
+    val trouble: String? get() = null
+
+    /** Counts up whenever [spaces] changed, so the screen draws again; null: the screen reads [spaces] when it is drawn. */
+    val changes: StateFlow<Long>? get() = null
+
+    /** The Chat screen came in front (true) or left: a read that failed is tried again only while it is in front. */
+    fun front(shown: Boolean) = Unit
+}
+
+/**
+ * The chat sign-in's library half for one attempt ([MatrixSignIn] in a real build): the address it made with its own
+ * PKCE verifier, then the session from the return. [close] ends it; it is used once.
+ */
+interface ChatSignInRound : AutoCloseable {
+    suspend fun address(): String
+
+    suspend fun finish(link: String): ChatSession
+}
+
+/**
+ * Everything a client is opened with, all from the safe and the app: the store folder and its key, the session, the
+ * four roots (with the phone's own store off, [ChatTrust.BUILT_IN_ROOTS_OFF]). [renewed] is the library's session
+ * delegate writing a renewed session back (false: the safe took nothing); [ended] the chat server refusing a renewal.
+ */
+class ChatOpen(
+    val dir: File, val passphrase: String, val session: ChatSession, val roots: List<ByteArray>,
+    val renewed: (ChatSession) -> Boolean, val ended: () -> Unit,
+    /** The client before this one, still shutting: the store is opened only after it closed (S1). */
+    val after: Job? = null,
+)
+
+/** The chat store on this phone: one folder in `noBackupFilesDir` (never in a backup), its key and session only in [Safe]. */
+object ChatStore {
+    const val DIR = "chat"
+    const val SESSION = "chat-session"
+    const val STORE_KEY = "chat-store-key"
+
+    private var client: ChatClient? = null
+
+    /** The last client's shutting down; the store is neither opened again nor deleted before it ended (S1, S2). */
+    private var shutting: Job? = null
+
+    /** A wipe's folder deletion waiting for that shutting down to end. */
+    private var wiping: Job? = null
+
+    /** The chat sign-in's own client on the store (B1): closed by a wipe before the folder goes. */
+    private var signingIn: AutoCloseable? = null
+
+    /** Counts the wipes (F1): a client made from what the safe held before a wipe is never held after it. */
+    internal var wipes = 0
+        private set
+
+    @Synchronized
+    internal fun signingIn(round: AutoCloseable) {
+        signingIn = round
+    }
+
+    @Synchronized
+    internal fun signingDone(round: AutoCloseable) {
+        if (signingIn === round) signingIn = null
+    }
+
+    fun dir(context: Context) = File(context.applicationContext.noBackupFilesDir, DIR)
+
+    /** The last client's shutting down while it still runs, else null. */
+    @Synchronized
+    internal fun shutting(): Job? {
+        // SF4: the lock's closing of a sign-in's client counts too, so a wipe never deletes the folder under it.
+        val open = listOfNotNull(shutting, roundClosing, wiping).filter { !it.isCompleted }
+        return if (open.size <= 1) open.firstOrNull() else closing.launch { open.joinAll() }
+    }
+
+    /** The lock's closing of a sign-in's client ([locked]), while it runs. */
+    private var roundClosing: Job? = null
+
+    /** SF3: typed text the library has not queued yet, by its composer ID; memory only, gone with the lock and every wipe. */
+    internal val unsent = java.util.concurrent.ConcurrentHashMap<String, ChatUnsent>()
+
+    @Synchronized
+    internal fun client(): ChatClient? = client
+
+    @Synchronized
+    internal fun hold(open: ChatClient) {
+        client = open
+    }
+
+    /**
+     * The app locked (C6): the client closed, and a chat sign-in under way ended (its client too; its return is then
+     * not expected). The store and the session stay.
+     */
+    @Synchronized
+    fun locked() {
+        close()
+        // The sign-in's client is taken out under this lock and closed off the main thread: no native close on the lock path.
+        val rounds = listOfNotNull(signingIn, ChatAttempt.drop()).distinct()
+        signingIn = null
+        unsent.clear()
+        if (rounds.isNotEmpty()) roundClosing = closing.launch { for (r in rounds) r.close() }
+    }
+
+    /** Where [locked] closes a sign-in's client. */
+    private val closing = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** The app locked (C6) or chat paused: the client closed; the store and what waits in it stay. */
+    @Synchronized
+    fun close() {
+        client?.close()?.let { shutting = it }
+        client = null
+    }
+
+    /**
+     * C19: sign-out, another person, the key erased or made anew, the server ending the ERP sign-in, the chat server
+     * ending the chat sign-in. The client closed, the folder deleted, the session and the store's key out of the safe.
+     * Works while locked. A folder that could not be deleted is unreadable all the same: its key is gone.
+     * S2: the folder is deleted only once the client closed its store (at once when none was open, else when its
+     * shutting down ends, off the main thread); a new store cannot be made before that ([ChatLink.storeKey]).
+     */
+    @Synchronized
+    fun forget(context: Context) {
+        wipes++
+        unsent.clear()
+        close()
+        signingIn?.close()
+        signingIn = null
+        ChatAttempt.forget()
+        Safe(context).remove(SESSION)
+        Safe(context).remove(STORE_KEY)
+        val dir = dir(context)
+        val open = shutting()
+        if (open == null) {
+            dir.deleteRecursively()
+        } else {
+            wiping = open
+            open.invokeOnCompletion {
+                synchronized(this) {
+                    dir.deleteRecursively()
+                    if (wiping === open) wiping = null
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The chat sign-in this phone started (C12-C15), in memory only: a stopped app has none, so a return then is refused.
+ * The library makes the address with its own PKCE verifier and keeps the verifier; this holds the address's state and
+ * when it began, so only the return of this phone's own attempt reaches the library (`loginWithOauthCallback`).
+ */
+object ChatAttempt {
+    /** Sir, C2: the chat client's return, `https://<ERP host>/chat-signed-in`; the chat sign-in service's values are set privately (empty: chat shut). */
+    val CONFIG get() = ChatSignInConfig(BuildConfig.CHAT_ISSUER, BuildConfig.CHAT_CLIENT_ID, "https://" + BuildConfig.APP_LINK_HOST + BuildConfig.CHAT_LINK_PATH)
+
+    private var state: String? = null
+    private var startedAt = 0L
+
+    /** The library's half of the attempt in progress (it holds the PKCE verifier); in memory only. */
+    private var round: ChatSignInRound? = null
+
+    /** A link on the chat return's own host and path: chat's to judge, never the ERP sign-in's. */
+    fun isChatReturn(link: String, config: ChatSignInConfig = CONFIG): Boolean = try {
+        val (uri, ours) = java.net.URI(link) to java.net.URI(config.returnLink)
+        uri.scheme == "https" && uri.rawAuthority == ours.rawAuthority && uri.rawPath == ours.rawPath
+    } catch (e: java.net.URISyntaxException) {
+        false
+    }
+
+    /** C12: the library's address, believed or not; a new attempt makes an older one worthless. Null: not opened. */
+    @Synchronized
+    fun begin(address: String, now: Long, config: ChatSignInConfig = CONFIG, round: ChatSignInRound? = null): String? {
+        state = ChatConnect.checkAddress(config, address)
+        startedAt = now
+        this.round?.takeIf { it !== round }?.close()
+        this.round = round.takeIf { state != null }
+        if (state == null) round?.close()
+        return address.takeIf { state != null }
+    }
+
+    /** The library's half of the attempt whose return was just let through; taken once. */
+    @Synchronized
+    internal fun take(): ChatSignInRound? = round.also { round = null }
+
+    /**
+     * C13-C15: a return. Used once: any answer but a wrong link ends the attempt, so a second copy finds none (as the
+     * ERP's S3, S4: a wrong link cannot cancel the attempt).
+     */
+    @Synchronized
+    fun returned(link: String, now: Long, config: ChatSignInConfig = CONFIG): ChatReturned =
+        ChatConnect.checkReturn(config, state, startedAt, now, link).also {
+            if (it != ChatReturned.Refused(ChatSignInFailure.WRONG_LINK)) state = null
+            if (it is ChatReturned.Refused && it.why != ChatSignInFailure.WRONG_LINK) round?.close().also { round = null }
+        }
+
+    @Synchronized
+    internal fun forget() {
+        drop()?.close()
+    }
+
+    /** The attempt ended; its round handed back unclosed, for the caller to close where it may. */
+    @Synchronized
+    internal fun drop(): ChatSignInRound? {
+        state = null
+        return round.also { round = null }
+    }
+}
+
+/**
+ * The real chat's seam (plan of 6 Dec 2026): decides by [ChatConnect.gate] whether chat runs, opens the client with
+ * what the safe holds, closes it when the app locks, keeps a renewed session in the safe, and registers and removes
+ * the phone's pusher. The rules are in `core` ChatConnect.kt (rows C1-C21).
+ * @param connect makes the client; the library's in a real build, from 16 Dec 2026.
+ * @param tell after a sign-out's wipe, off the main thread: the pusher removed and the chat token revoked, best effort,
+ *   with the session read before the wipe.
+ */
+class ChatLink(
+    context: Context,
+    private val config: ChatSignInConfig,
+    private val connect: (ChatOpen) -> ChatClient,
+    private val tell: (session: ChatSession, address: String?) -> Unit,
+    /** The library's half of a chat sign-in, on the store folder with its key, trusting only the four roots. */
+    private val round: (dir: File, key: String, roots: List<ByteArray>) -> ChatSignInRound = { _, _, _ -> error("no chat sign-in in this build") },
+    private val abis: List<String> = Build.SUPPORTED_ABIS.toList(),
+    private val rootFiles: Map<String, Int> = ROOT_FILES,
+    private val random: () -> ByteArray = { ByteArray(32).also { SecureRandom().nextBytes(it) } },
+) {
+    private val app = context.applicationContext
+    private val safe = Safe(app)
+    private var address: String? = null
+
+    /** C10: the chat server ended the chat sign-in; shown until the next chat sign-in (in memory only). */
+    var ended = false
+        private set
+
+    /** C11: a renewed session the safe could not keep; chat pauses until the app is opened again. */
+    var storageFull = false
+        private set
+
+    /** Compose state (SF2): an ending by the server, a pause or a new start redraws the Chat place at once. */
+    var gate: ChatGate by mutableStateOf(ChatGate.LOCKED)
+        private set
+
+    /** C1, C2: the bundled roots, only when they are exactly the four of [ChatTrust.ROOTS]. */
+    fun roots(): List<ByteArray>? {
+        val files = rootFiles.mapValues { (_, id) -> app.resources.openRawResource(id).use { it.readBytes() } }
+        return if (ChatTrust.holds(files)) ChatTrust.ROOTS.keys.map { files.getValue(it) } else null
+    }
+
+    /**
+     * Unlock, a start answer, or Chat opened: where chat stands, and the client opened when it may run. [open] is the
+     * fingerprint's open app; [offlineDue] the app's B46 (nothing kept is shown then, and nothing is started).
+     */
+    @Synchronized
+    fun start(modules: List<String>, chatName: String?, open: Boolean, offlineDue: Boolean): ChatGate {
+        if (!open) storageFull = false // C11: the next opening tries again
+        // S-1: read under the lock, so a wipe half done (its count raised, the session not yet out) is never seen.
+        val seen = synchronized(ChatStore) { ChatStore.wipes }
+        val text = if (open) safe.get(ChatStore.SESSION) else null
+        val session = ChatSession.parse(text)
+        val key = if (open) safe.get(ChatStore.STORE_KEY) else null
+        val roots = roots()
+        val whole = session != null && key != null
+        // C16, C20: a session that does not read, or one without its store's key, cannot open the store: chat is
+        // signed in again from the start. A key alone is a chat sign-in under way (S4, B1): it stays.
+        if (text != null && !whole) ChatStore.forget(app)
+        gate = ChatConnect.gate(ChatFacts(modules, chatName, abis, open, offlineDue, roots != null, whole, ChatConnect.ready(config), ended, storageFull))
+        if (gate != ChatGate.RUN || session == null || key == null || roots == null) {
+            ChatStore.close()
+            return gate
+        }
+        // F1: under the store's lock, and only when no wipe came since the safe was read.
+        synchronized(ChatStore) {
+            if (ChatStore.wipes != seen) return gate
+            if (ChatStore.client() == null) {
+                val client = connect(ChatOpen(ChatStore.dir(app), key, session, roots, ::renewed, ::endedByServer, ChatStore.shutting()))
+                if (ChatStore.wipes != seen) {
+                    client.close() // a wipe came while it was made
+                    return gate
+                }
+                ChatStore.hold(client)
+                address?.let { client.pusher(it) }
+            }
+        }
+        return gate
+    }
+
+    /** C6: the app locked. */
+    fun stop() {
+        storageFull = false
+        ChatStore.close()
+        gate = ChatGate.LOCKED
+    }
+
+    fun spaces(): List<Space> = if (gate == ChatGate.RUN) ChatStore.client()?.spaces().orEmpty() else emptyList()
+
+    fun changes(): StateFlow<Long>? = if (gate == ChatGate.RUN) ChatStore.client()?.changes else null
+
+    fun trouble(): String? = if (gate == ChatGate.RUN) ChatStore.client()?.trouble else null
+
+    fun front(shown: Boolean) {
+        ChatStore.client()?.front(shown)
+    }
+
+    /** What the last chat sign-in came to, when it did not sign in (one of the sentences of [ChatSignInFailure]); in memory. */
+    @Volatile var signInNote: String? = null
+        private set
+
+    private val work = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * C12, S4: a chat sign-in begins. The store's key first, then the library's address on that store, believed only
+     * by [ChatAttempt.begin]; [open] gets it for the phone's browser (false: no browser). Off the main thread; [done]
+     * after, with the address opened or not.
+     */
+    fun signIn(now: () -> Long, open: (String) -> Boolean, done: () -> Unit) {
+        signInNote = null
+        val key = storeKey()
+        val roots = roots()
+        if (key == null || roots == null) {
+            signInNote = NOT_STARTED
+            return done()
+        }
+        work.launch {
+            ChatAttempt.forget() // SF3: an earlier attempt's client is closed before a second one opens the store
+            val attempt = round(ChatStore.dir(app), key, roots)
+            val address = try {
+                attempt.address()
+            } catch (e: Exception) {
+                attempt.close()
+                signInNote = ChatConnect.trouble(e.message) ?: NOT_STARTED
+                return@launch done()
+            }
+            val opened = ChatAttempt.begin(address, now(), config, attempt)
+            signInNote = if (opened == null) ChatSignInFailure.BAD_ADDRESS.sentence else if (!open(opened)) NO_BROWSER_FOR_CHAT else null
+            if (opened != null && signInNote != null) ChatAttempt.forget()
+            done()
+        }
+    }
+
+    /**
+     * C13-C15: a link on the chat return opened the app. Used only when it is this phone's own attempt's; then the
+     * library takes the code and the session goes into the safe. [done] after, off the main thread.
+     */
+    fun returned(link: String, now: Long, done: () -> Unit) {
+        when (val answer = ChatAttempt.returned(link, now, config)) {
+            is ChatReturned.Refused -> {
+                signInNote = answer.why.sentence
+                done()
+            }
+            is ChatReturned.Use -> {
+                val attempt = ChatAttempt.take() ?: return done()
+                // SF1: locked, the session could not be kept: the return is not used at all.
+                if (!Session.isOpen) {
+                    attempt.close()
+                    signInNote = NOT_KEPT
+                    return done()
+                }
+                work.launch {
+                    var kept = false
+                    signInNote = try {
+                        kept = signedIn(attempt.finish(answer.link))
+                        if (kept) null else NOT_KEPT
+                    } catch (e: Exception) {
+                        ChatConnect.trouble(e.message) ?: ChatSignInFailure.PAGE_PROBLEM.sentence
+                    } finally {
+                        attempt.close()
+                    }
+                    // SF1: a sign-in not kept leaves nothing behind; the next try starts on a clean store.
+                    if (!kept) ChatStore.forget(app)
+                    done()
+                }
+            }
+        }
+    }
+
+    fun actions(sign: (String, (Boolean, String?) -> Unit) -> Unit): ChatActions? = if (gate == ChatGate.RUN) ChatStore.client()?.actions(sign) else null
+
+    /**
+     * C20, S4: the store's key, before the chat sign-in's client opens the store ([MatrixSignIn] is given it): made
+     * once, kept only in the safe. A folder without its key is deleted first. Null when none can be given: the app
+     * locked, storage full, or a client still open or shutting down (the folder is never deleted under it).
+     */
+    @Synchronized
+    fun storeKey(): String? {
+        if (!Session.isOpen) return null
+        safe.get(ChatStore.STORE_KEY)?.let { return it }
+        if (ChatStore.client() != null || ChatStore.shutting() != null) return null
+        ChatStore.dir(app).deleteRecursively()
+        return SignIn.secret(random()).takeIf { safe.put(ChatStore.STORE_KEY, it) }
+    }
+
+    /**
+     * C20: after a chat sign-in, the session into the safe. S4: the store's key was made before the sign-in opened
+     * the store ([storeKey]); without it nothing is kept. False when nothing was kept (the app locked, storage full,
+     * no key): chat is not signed in then.
+     */
+    @Synchronized
+    fun signedIn(session: ChatSession): Boolean {
+        if (!Session.isOpen || safe.get(ChatStore.STORE_KEY) == null) return false
+        if (!safe.put(ChatStore.SESSION, session.sealed())) return false
+        ended = false
+        storageFull = false
+        return true
+    }
+
+    /** C11: the library renewed the token; written to the safe or chat pauses. Never written anywhere else. */
+    @Synchronized
+    fun renewed(session: ChatSession): Boolean {
+        if (safe.put(ChatStore.SESSION, session.sealed())) return true
+        storageFull = true
+        gate = ChatGate.PAUSED
+        ChatStore.close()
+        return false
+    }
+
+    /** C10: the chat server refused the renewal: chat only is wiped; the rest of the app is untouched. */
+    @Synchronized
+    fun endedByServer() {
+        ChatStore.forget(app)
+        ended = true
+        gate = ChatGate.ENDED
+    }
+
+    /** C21: the phone's alert address (Google gave a new one, or the one asked at start); registered while chat runs. */
+    @Synchronized
+    fun alertsAt(address: String) {
+        this.address = address
+        ChatStore.client()?.pusher(address)
+    }
+
+    /** C21: before the sign-out's wipe; what it returns runs after the wipe, off the main thread. */
+    @Synchronized
+    fun beforeSignOut(): () -> Unit {
+        val session = ChatSession.parse(safe.get(ChatStore.SESSION))
+        val address = address
+        this.address = null
+        return { session?.let { tell(it, address) } }
+    }
+
+    companion object {
+        /** The chat sign-in could not begin here (the app locked meanwhile, the store still shutting, no answer). */
+        const val NOT_STARTED = "Chat sign-in could not start. Try again."
+
+        /** The phone has no browser that may open the chat sign-in page. */
+        const val NO_BROWSER_FOR_CHAT = "This phone has no browser to sign in to chat."
+
+        /** Signed in at the chat sign-in page, but the phone could not keep it (locked meanwhile, or storage full). */
+        const val NOT_KEPT = "Chat sign-in could not be kept on this phone. Sign in to chat again."
+
+        /** C1: the four roots in `res/raw`, by the names of [ChatTrust.ROOTS]. */
+        val ROOT_FILES = mapOf(
+            "chat_root_isrg_yr" to R.raw.chat_root_isrg_yr, "chat_root_isrg_x1" to R.raw.chat_root_isrg_x1,
+            "chat_root_isrg_x2" to R.raw.chat_root_isrg_x2, "chat_root_isrg_ye" to R.raw.chat_root_isrg_ye,
+        )
+    }
+}

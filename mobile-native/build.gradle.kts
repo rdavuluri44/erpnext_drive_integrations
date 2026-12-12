@@ -10,6 +10,6 @@ plugins {
 // One command for everything a change must pass: `gradle checkAll`.
 tasks.register("checkAll") {
     group = "verification"
-    description = "Logic tests, Android lint, app unit tests and a debug build."
-    dependsOn(":core:test", ":app:lintDebug", ":app:testDebugUnitTest", ":app:assembleDebug")
+    description = "Logic tests, Android lint, app unit tests, a debug build, a release build without test material, and the production guard's cases."
+    dependsOn(":core:test", ":app:lintDebug", ":app:testDebugUnitTest", ":app:assembleDebug", ":app:checkReleaseContents", ":app:checkProductionGuard")
 }

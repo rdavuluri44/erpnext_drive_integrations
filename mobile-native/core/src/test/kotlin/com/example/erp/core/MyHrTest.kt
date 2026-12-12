@@ -203,7 +203,7 @@ class MyHrTest {
             Payslip("SS-2", LocalDate.of(2026, 8, 1), null, null),
         )
         assertEquals(listOf("SS-3", "SS-1", "SS-2"), MyHr.payslips(slips).map { it.id })
-        assertEquals("1,50,000.00", MyHr.netPay(slips[0]))
+        assertEquals("₹1,50,000.00", MyHr.netPay(slips[0]))
         assertNull(MyHr.netPay(slips[1]))
         assertNull(MyHr.netPay(slips[2]))
         assertEquals("October 2026", MyHr.month(slips[1].start))

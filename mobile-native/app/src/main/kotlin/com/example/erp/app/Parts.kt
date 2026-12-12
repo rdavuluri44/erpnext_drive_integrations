@@ -8,17 +8,29 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -33,6 +45,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import android.media.AudioManager
+import android.os.Build
+import android.view.HapticFeedbackConstants
+import android.view.View
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -45,13 +67,13 @@ enum class StatusKind(val mark: String, val word: String) {
     OK("✓", "OK"),
     WARN("!", "Check"),
     BAD("✕", "Failed"),
-    NONE("–", "Not reached"),
+    NONE("○", "Not reached"), // an empty circle: a dash reads as a minus (walk F11)
     INFO("i", "Note"),
     WAIT("…", "Waiting"),
 }
 
 @Composable
-private fun StatusKind.color(): Color = when (this) {
+internal fun StatusKind.color(): Color = when (this) {
     StatusKind.OK -> Look.Ok
     StatusKind.WARN, StatusKind.WAIT -> Look.Warn
     StatusKind.BAD -> Look.Bad
@@ -73,18 +95,26 @@ private fun StatusKind.tint(): Color = when (this) {
  * action ("open", "tap", "see"). A message that needs the person to act is an [ActionMessage].
  */
 @Composable
-fun Status(kind: StatusKind, text: String, modifier: Modifier = Modifier) {
+fun Status(kind: StatusKind, text: String, modifier: Modifier = Modifier, style: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyLarge, weight: FontWeight = FontWeight.SemiBold) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
-        Text(kind.mark, color = kind.color(), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge)
-        Text(text, color = kind.color(), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyLarge)
+        Text(kind.mark, color = kind.color(), fontWeight = FontWeight.Bold, style = style)
+        Text(text, color = kind.color(), fontWeight = weight, style = style)
+    }
+}
+
+/** The tinted square an icon sits in at the left of a row or a card (the design's 44 dp tile, its glyph 22 dp). */
+@Composable
+fun IconTile(icon: Int, modifier: Modifier = Modifier, tint: Color = Look.Accent, ground: Color = Look.Soft, glyph: androidx.compose.ui.unit.Dp = 22.dp) {
+    Box(modifier.size(44.dp).background(ground, RoundedCornerShape(Look.Control)), contentAlignment = Alignment.Center) {
+        Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(glyph), tint = tint)
     }
 }
 
 /** A short status word in a rounded tint, always with its mark, so it never depends on colour alone. */
 @Composable
 fun Pill(kind: StatusKind, word: String, modifier: Modifier = Modifier) {
-    Surface(modifier, shape = RoundedCornerShape(50), color = kind.tint(), border = BorderStroke(Look.LineWidth, kind.color()), contentColor = kind.color()) {
-        Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+    Surface(modifier, shape = RoundedCornerShape(Look.Chip), color = kind.tint(), border = BorderStroke(Look.LineWidth, kind.color()), contentColor = kind.color()) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(kind.mark, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
             Text(word, style = MaterialTheme.typography.labelMedium)
         }
@@ -98,11 +128,75 @@ fun Pill(kind: StatusKind, word: String, modifier: Modifier = Modifier) {
 @Composable
 fun Notice(kind: StatusKind, text: String, modifier: Modifier = Modifier) {
     Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(Look.Corner), color = kind.tint(), border = BorderStroke(Look.LineWidth, kind.color()), contentColor = Look.Ink) {
-        Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+        Row(Modifier.padding(Look.Gap), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
             Text(kind.mark, color = kind.color(), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge)
             Text(text, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyMedium)
         }
     }
+}
+
+/** The words of the one question before sign-out (MD, 1 Dec 2026). */
+const val SIGN_OUT_QUESTION = "Sign out? Your private key and your data on this phone will be erased."
+
+/** The same question where the erased key is the only way to sign in, until re-key exists (second review, S4). */
+const val SIGN_OUT_QUESTION_OWN_KEY = "$SIGN_OUT_QUESTION To use a new phone, show your face to the camera and your manager will confirm."
+
+/**
+ * The one question before sign-out: "Sign out" or "Cancel". Cancel, Back or a tap beside it change nothing. The same
+ * dialog wherever sign-out is offered. It says first what waits on the phone unsent (core `Outbox`, I2), each by what
+ * it is; with [list] false (past the offline hours, rule 7: nothing kept is shown) only how many.
+ */
+@Composable
+fun SignOutDialog(onSignOut: () -> Unit, onCancel: () -> Unit, list: Boolean = true) {
+    val unsent = unsentWords(OutboxStore.of(androidx.compose.ui.platform.LocalContext.current).waiting, list)
+    AlertDialog(
+        onDismissRequest = onCancel,
+        // A build where the app's own key is the only sign-in (no browser sign-in): sign-out is a one-way door for now.
+        text = {
+            val question = if (TestParts.browserSignIn) SIGN_OUT_QUESTION else SIGN_OUT_QUESTION_OWN_KEY
+            Text(if (unsent == null) question else "$unsent\n\n$question", style = MaterialTheme.typography.bodyLarge, color = Look.Ink)
+        },
+        // The erasing choice looks different from Cancel, as the erase buttons do everywhere.
+        confirmButton = { SmallAction("Sign out", onSignOut, danger = true) },
+        dismissButton = { SmallAction("Cancel", onCancel) },
+    )
+}
+
+/**
+ * A refusal shown to the person: the bad notice, with one short "no" buzz when it first shows (MD, 1 Dec 2026).
+ * Use it wherever the server, the fingerprint or a check refused something the person did.
+ */
+@Composable
+fun RefusalNotice(text: String, modifier: Modifier = Modifier) {
+    RefusalBuzz(text)
+    Notice(StatusKind.BAD, text, modifier)
+}
+
+/**
+ * One short buzz each time [key] becomes something new; none for null. For a refusal shown some other way. Once per
+ * refusal: turning the phone or coming back to the app does not buzz the same one again.
+ */
+@Composable
+fun RefusalBuzz(key: String?) {
+    val view = LocalView.current
+    // Only a short number of the words is kept across a turn, never the words themselves (they may hold a name).
+    var buzzed by rememberSaveable { mutableStateOf<Int?>(null) }
+    LaunchedEffect(key) {
+        if (key != null && key.hashCode() != buzzed) {
+            buzzNo(view)
+            buzzed = key.hashCode()
+        }
+    }
+}
+
+/**
+ * The refusal buzz; true when the phone was asked to give it. The phone's own settings win: nothing on silent
+ * without vibration, and the phone itself skips it when touch vibration is off. It is the screen's own touch
+ * feedback, so no permission is needed. Before Android 11 there is no "reject" feel: a long press stands in.
+ */
+fun buzzNo(view: View): Boolean {
+    if (view.context.getSystemService(AudioManager::class.java)?.ringerMode == AudioManager.RINGER_MODE_SILENT) return false
+    return view.performHapticFeedback(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS)
 }
 
 /**
@@ -118,6 +212,11 @@ fun RowCard(
     modifier: Modifier = Modifier,
     pill: Pair<StatusKind, String>? = null,
     selected: Boolean = false,
+    /** The tile in the warning colours: a row that came back and needs a fix. */
+    warn: Boolean = false,
+    /** A chevron at the right (a row of a list that opens a page), and the row's least height. */
+    chevron: Boolean = false,
+    minHeight: androidx.compose.ui.unit.Dp = Look.Touch,
     onClick: (() -> Unit)? = null,
 ) {
     val pillBelow = LocalDensity.current.fontScale > 1.3f
@@ -125,10 +224,8 @@ fun RowCard(
     val border = BorderStroke(if (selected) 2.dp else Look.LineWidth, if (selected) Look.Accent else Look.Line)
     val color = if (selected) Look.Soft else Look.Surface
     val inside = @Composable {
-        Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(46.dp).background(if (selected) Look.Surface else Look.Soft, RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) {
-                Icon(painterResource(icon), contentDescription = null, tint = Look.Accent)
-            }
+        Row(Modifier.padding(Look.Gap), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (warn) IconTile(icon, tint = Look.Warn, ground = Look.WarnSoft) else IconTile(icon, ground = if (selected) Look.Surface else Look.Soft)
             // The title keeps the card's full width; the pill shares the smaller second line.
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, style = MaterialTheme.typography.titleMedium)
@@ -136,17 +233,20 @@ fun RowCard(
                     if (text.isNotEmpty()) Text(text, style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
                     if (pill != null) Pill(pill.first, pill.second)
                 } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
+                    // The pill sits at the right of the line; when the two do not fit side by side it moves under the text,
+                    // so a long pill never squeezes the text away.
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                        Text(text, Modifier.padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
                         Pill(pill.first, pill.second)
                     }
                 }
             }
+            if (chevron) Icon(painterResource(R.drawable.ic_chevron), contentDescription = null, modifier = Modifier.size(24.dp), tint = Look.Muted)
         }
     }
-    val size = modifier.fillMaxWidth().heightIn(min = Look.Touch)
-    if (onClick != null) Surface(onClick, size, shape = shape, border = border, color = color, contentColor = Look.Ink, content = inside)
-    else Surface(size, shape = shape, border = border, color = color, contentColor = Look.Ink, content = inside)
+    val size = modifier.fillMaxWidth().heightIn(min = minHeight)
+    if (onClick != null) Surface(onClick, size, shape = shape, border = border, color = color, contentColor = Look.Ink, shadowElevation = Look.Shadow, content = inside)
+    else Surface(size, shape = shape, border = border, color = color, contentColor = Look.Ink, shadowElevation = Look.Shadow, content = inside)
 }
 
 /**
@@ -163,15 +263,15 @@ fun ActionMessage(kind: StatusKind, text: String, actionLabel: String, onAct: ()
 
 @Composable
 fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(Look.Corner), border = BorderStroke(Look.LineWidth, Look.Line), color = Look.Surface, contentColor = Look.Ink) {
-        Column(Modifier.padding(Look.Gap), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
+    Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(Look.Corner), border = BorderStroke(Look.LineWidth, Look.Line), color = Look.Surface, contentColor = Look.Ink, shadowElevation = Look.Shadow) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
     }
 }
 
 /** The one main button of a screen. [forward] adds the arrow of a step that leads on. */
 @Composable
 fun MainButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, forward: Boolean = false, enabled: Boolean = true) {
-    Button(onClick, modifier.fillMaxWidth().heightIn(min = Look.Touch), enabled = enabled, shape = RoundedCornerShape(Look.Corner)) {
+    Button(onClick, modifier.fillMaxWidth().heightIn(min = Look.Touch), enabled = enabled, shape = RoundedCornerShape(Look.Touch / 2)) {
         Text(label, style = MaterialTheme.typography.labelLarge)
         if (forward) Icon(painterResource(R.drawable.ic_forward), contentDescription = null, modifier = Modifier.padding(start = 10.dp))
     }
@@ -184,7 +284,7 @@ fun OutlineButton(label: String, onClick: () -> Unit, modifier: Modifier = Modif
     OutlinedButton(
         onClick,
         modifier.fillMaxWidth().heightIn(min = Look.Touch),
-        shape = RoundedCornerShape(Look.Corner),
+        shape = RoundedCornerShape(Look.Touch / 2),
         border = BorderStroke(2.dp, ink),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = ink),
     ) {
@@ -265,10 +365,11 @@ fun Choice(label: String, chosen: Boolean, onClick: () -> Unit, modifier: Modifi
 
 /** One line with one action at its end: something to know now, without taking the screen. */
 @Composable
-fun LineBar(text: String, actionLabel: String, onAct: () -> Unit, modifier: Modifier = Modifier) {
+fun LineBar(text: String, actionLabel: String, onAct: () -> Unit, modifier: Modifier = Modifier, second: Pair<String, () -> Unit>? = null) {
     Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(Look.Corner), border = BorderStroke(2.dp, Look.Accent), color = Look.Soft, contentColor = Look.Ink) {
         Row(Modifier.padding(start = 14.dp, end = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(text, Modifier.weight(1f).padding(vertical = 8.dp), style = MaterialTheme.typography.titleMedium)
+            second?.let { (label, act) -> SmallAction(label, act) }
             SmallAction(actionLabel, onAct)
         }
     }
@@ -276,8 +377,248 @@ fun LineBar(text: String, actionLabel: String, onAct: () -> Unit, modifier: Modi
 
 /** A small action inside a card or a line: touch-high, as wide as its word. [says] is what a screen reader reads. */
 @Composable
-fun SmallAction(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, says: String? = null, enabled: Boolean = true) {
+fun SmallAction(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, says: String? = null, enabled: Boolean = true, danger: Boolean = false) {
     TextButton(onClick, modifier.heightIn(min = Look.Touch).then(if (says != null) Modifier.semantics { contentDescription = says } else Modifier), enabled = enabled) {
-        Text(label, style = MaterialTheme.typography.labelLarge, color = if (enabled) Look.Accent else Look.Muted)
+        Text(label, style = MaterialTheme.typography.labelLarge, color = if (!enabled) Look.Muted else if (danger) Look.Bad else Look.Accent)
     }
+}
+
+/**
+ * The heading of a group of cards on a page: the title at the left and, when there is one, a count at the right. Never
+ * in capitals (the design's rule for Cockpit). Read out as a heading.
+ */
+@Composable
+fun SectionHeader(title: String, modifier: Modifier = Modifier, count: String? = null, bucket: Boolean = false) {
+    // [bucket]: the design's 15 sp bold heading of a bucket in a list ("Later (1)"), 16 dp under what is above it.
+    Row(modifier.fillMaxWidth().padding(top = if (bucket) 4.dp else 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f).semantics { heading() }, style = if (bucket) MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold) else MaterialTheme.typography.titleMedium, color = Look.Ink)
+        if (count != null) Text(count, style = MaterialTheme.typography.labelMedium, color = Look.Muted)
+    }
+}
+
+/**
+ * A capsule that names where a card leads, 48 dp high as the design's tonal pill. A picture of a button only: the card
+ * around it is the one tap target.
+ */
+@Composable
+fun Capsule(label: String, modifier: Modifier = Modifier) {
+    Surface(modifier, shape = RoundedCornerShape(50), color = Look.Soft, contentColor = Look.Accent, border = BorderStroke(Look.LineWidth, Look.Accent)) {
+        Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+            Icon(painterResource(R.drawable.ic_forward), contentDescription = null, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+/**
+ * The capsule as a real button (the design's tonal pill): 48 dp high, as wide as its words, with [icon] before them
+ * where one is given. [filled]: in the accent, for the one short main action beside a page's title ("New task").
+ */
+@Composable
+fun CapsuleButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: Int? = null, filled: Boolean = false) {
+    OutlinedButton(
+        onClick, modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(50), border = BorderStroke(Look.LineWidth, Look.Accent),
+        colors = ButtonDefaults.outlinedButtonColors(containerColor = if (filled) Look.Accent else Look.Soft, contentColor = if (filled) MaterialTheme.colorScheme.onPrimary else Look.Accent),
+    ) {
+        // As large as the words beside it, also at a large font size (a size in sp, not dp).
+        if (icon != null) Icon(painterResource(icon), contentDescription = null, modifier = Modifier.padding(end = 6.dp).size(with(LocalDensity.current) { 18.sp.toDp() }))
+        Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+    }
+}
+
+/**
+ * One of a row of filters (the design's filter chips, 48 dp high): the chosen one is filled with the accent and carries
+ * the mark, so it is never told by colour alone. Read out as a tab.
+ */
+@Composable
+fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        selected = selected, onClick = onClick, modifier = modifier.heightIn(min = 48.dp).semantics { role = Role.Tab }, shape = RoundedCornerShape(50),
+        color = if (selected) Look.Accent else Look.Surface, contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else Look.Ink,
+        border = BorderStroke(Look.LineWidth, if (selected) Look.Accent else Look.Line),
+    ) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (selected) Text(StatusKind.OK.mark, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+            Text(label, style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+/**
+ * The design's segmented bar (Mine | Team; Waiting | Done | Sent): one capsule in equal parts, the chosen part filled
+ * with the accent and carrying the mark (never colour alone), each part 48 dp high and read out as a tab, its word at
+ * 15 sp. When a word would not fit its part on one line, and always from a font size of 1.3, the parts stand one
+ * above the other, so no word is broken.
+ */
+@Composable
+fun Segmented(words: List<String>, current: Int, onChoose: (Int) -> Unit, modifier: Modifier = Modifier) = androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxWidth()) {
+    val style = MaterialTheme.typography.labelMedium
+    // Side by side only while every word, with the mark beside it, fits its part on one line (measured, so it holds in
+    // every look and width); and never from a font size of 1.3.
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val room = constraints.maxWidth / words.size - with(LocalDensity.current) { 24.dp.roundToPx() }
+    val stacked = LocalDensity.current.fontScale >= 1.3f || words.any { measurer.measure("${StatusKind.OK.mark} $it", style.copy(fontWeight = FontWeight.Bold), maxLines = 1).size.width > room }
+    val shape = if (stacked) RoundedCornerShape(Look.Corner) else RoundedCornerShape(50)
+    val parts = @Composable { part: Modifier ->
+        words.forEachIndexed { index, word ->
+            val on = index == current
+            Surface(
+                selected = on, onClick = { onChoose(index) }, modifier = part.heightIn(min = 48.dp).semantics { role = Role.Tab }, shape = androidx.compose.ui.graphics.RectangleShape,
+                color = if (on) Look.Accent else Look.Surface, contentColor = if (on) MaterialTheme.colorScheme.onPrimary else Look.Ink,
+            ) {
+                Row(Modifier.padding(horizontal = 8.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+                    if (on) Text(StatusKind.OK.mark, fontWeight = FontWeight.Bold, style = style)
+                    Text(word, style = style)
+                }
+            }
+        }
+    }
+    val frame = Modifier.fillMaxWidth().clip(shape).border(Look.LineWidth, Look.Line, shape)
+    if (stacked) Column(frame) { parts(Modifier.fillMaxWidth()) }
+    else Row(frame.height(androidx.compose.foundation.layout.IntrinsicSize.Min)) { parts(Modifier.weight(1f).fillMaxHeight()) }
+}
+
+/**
+ * The calm foot of a list (the delta of 5 Dec): one muted line that says where the list stands ([note]) and, centred
+ * under it, the tonal "Read it again" pill, 48 dp high and 180 dp wide or more.
+ */
+@Composable
+fun ReadAgain(note: String?, onRead: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (note != null) Text(note, style = MaterialTheme.typography.bodyMedium, color = Look.Muted, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        CapsuleButton("Read it again", onRead, Modifier.widthIn(min = 180.dp), icon = R.drawable.ic_refresh)
+    }
+}
+
+/** One block of rows on one card (the design's grouped surface): [rows] with an inset hairline between them. */
+@Composable
+fun GroupCard(modifier: Modifier = Modifier, rows: List<@Composable () -> Unit>) {
+    Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(Look.Corner), border = BorderStroke(Look.LineWidth, Look.Line), color = Look.Surface, contentColor = Look.Ink, shadowElevation = Look.Shadow) {
+        Column {
+            rows.forEachIndexed { index, row ->
+                if (index > 0) androidx.compose.material3.HorizontalDivider(Modifier.padding(horizontal = 8.dp), thickness = Look.LineWidth, color = Look.Line)
+                row()
+            }
+        }
+    }
+}
+
+/**
+ * A row of a [GroupCard]: the icon tile, the title, one short line and a chevron; 60 dp or more, taller with large text.
+ * [count]: how many wait there, in words (AD0: "3 waiting", never a bare number), before the chevron; from a font size
+ * of 1.5 under the line, so the title is never squeezed.
+ */
+@Composable
+fun GroupRow(icon: Int, title: String, text: String, count: String? = null, onClick: () -> Unit) {
+    val countBelow = LocalDensity.current.fontScale >= 1.5f
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconTile(icon)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
+            if (count != null && countBelow) Text(count, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Look.Ink)
+        }
+        if (count != null && !countBelow) Text(count, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Look.Ink)
+        Icon(painterResource(R.drawable.ic_chevron), contentDescription = null, tint = Look.Muted)
+    }
+}
+
+/** A few words that are not a status (a task's kind, its priority) in a quiet chip on the track colour: no mark, no colour of its own. */
+@Composable
+fun Tag(text: String, modifier: Modifier = Modifier) {
+    Surface(modifier, shape = RoundedCornerShape(Look.Chip), color = Look.Track, contentColor = Look.Ink, border = BorderStroke(Look.LineWidth, Look.Line)) {
+        Text(text, Modifier.padding(horizontal = 10.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+/**
+ * The green card (design C1, the owner's shape of 5 Dec; the delta of 5 Dec: compact): the label row, with the small
+ * chips at its right on the same line ("! N urgent" and one chip per other kind with a place of its own, [chips]; they
+ * wrap under the label only when they do not fit), the big figure, one summary [line], and one pill as wide as the
+ * card ([action]). The card's own numbers: 22 dp corners, 16 dp padding, 4 dp between the rows, 12 before the pill,
+ * which is 48 dp; the card's rim is the look's own ([Look.VaultLine]). About 190 to 200 dp tall in all.
+ */
+@Composable
+fun VaultCard(label: String, figure: String, line: String, modifier: Modifier = Modifier, chip: String? = null, action: Pair<String, () -> Unit>? = null, actionIcon: Int? = null, chips: List<Pair<String, () -> Unit>> = emptyList()) {
+    val shape = RoundedCornerShape(Look.Vault)
+    Surface(modifier.fillMaxWidth(), shape = shape, color = Look.VaultTop, contentColor = Look.OnVault, border = BorderStroke(Look.LineWidth, Look.VaultLine), shadowElevation = Look.Shadow * 2) {
+        Column(Modifier.background(Brush.verticalGradient(listOf(Look.VaultTop, Look.VaultBottom))).padding(Look.Gap), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                Text(label, Modifier.padding(end = 8.dp), style = MaterialTheme.typography.labelMedium, color = Look.OnVaultMuted)
+                if (chip != null) Box(Modifier.heightIn(min = Look.Tap), contentAlignment = Alignment.Center) { VaultChip(StatusKind.WARN.mark, chip) }
+                // A chip that leads somewhere: the chip's look, a 48 dp tap target around it.
+                for ((words, go) in chips) Box(Modifier.heightIn(min = Look.Tap).clickable(onClick = go), contentAlignment = Alignment.Center) { VaultChip(null, words, R.drawable.ic_forward) }
+            }
+            Text(figure, style = MaterialTheme.typography.headlineMedium.copy(fontSize = 30.sp, lineHeight = 36.sp))
+            if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodyMedium, color = Look.OnVaultMuted)
+            if (action != null) {
+                Button(
+                    action.second, Modifier.padding(top = 8.dp).fillMaxWidth().heightIn(min = Look.Tap), shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(containerColor = Look.VaultAction, contentColor = Look.OnVaultAction),
+                ) {
+                    // As large as the words beside it, also at a large font size (a size in sp, not dp).
+                    if (actionIcon != null) Icon(painterResource(actionIcon), contentDescription = null, modifier = Modifier.padding(end = 8.dp).size(with(LocalDensity.current) { 18.sp.toDp() }))
+                    Text(action.first, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+/** The small chip on the green card: an optional bold [mark] before the [words], an optional glyph after them. */
+@Composable
+private fun VaultChip(mark: String?, words: String, icon: Int? = null) {
+    Surface(shape = RoundedCornerShape(50), color = Look.VaultChip, contentColor = Look.OnVaultChip, border = BorderStroke(Look.LineWidth, Look.OnVaultChip)) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (mark != null) Text(mark, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+            Text(words, style = MaterialTheme.typography.labelMedium)
+            if (icon != null) Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(with(LocalDensity.current) { 15.sp.toDp() }))
+        }
+    }
+}
+
+/**
+ * A white card of the page with a title, a large [figure] at its right, a line under the title and, when [progress]
+ * (0 to 1) is given, a solid 6 dp track inside the look's line, with the accent filling it in proportion. Then, without a divider (the delta
+ * of 5 Dec: the spacing separates them): the state as a pill and, when the card leads somewhere, a capsule that
+ * names the place, on one line where they fit. The whole card is one tap target. With large text the figure moves
+ * under the title, so nothing is squeezed; [rows] are drawn between the line and the footer.
+ */
+@Composable
+fun ProgressCard(
+    title: String, line: String, modifier: Modifier = Modifier, figure: String? = null, progress: Float? = null,
+    pill: Pair<StatusKind, String>? = null, action: String? = null, onClick: (() -> Unit)? = null, rows: (@Composable ColumnScope.() -> Unit)? = null,
+) {
+    val shape = RoundedCornerShape(Look.Corner)
+    val border = BorderStroke(Look.LineWidth, Look.Line)
+    val inside = @Composable {
+        Column(Modifier.padding(Look.Gap), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.padding(end = 12.dp), style = MaterialTheme.typography.titleMedium)
+                // The design's 19 sp bold figure: two over the card's title.
+                if (figure != null) Text(figure, style = MaterialTheme.typography.titleMedium.let { it.copy(fontSize = (it.fontSize.value + 2).sp, lineHeight = (it.lineHeight.value + 2).sp) }, color = Look.Accent)
+            }
+            if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
+            if (progress != null) {
+                // A solid 6 dp bar: the track is told from the card by the look's line around it (3:1), the filled part by the accent.
+                val bar = RoundedCornerShape(50)
+                Box(Modifier.fillMaxWidth().clip(bar).background(Look.Track).border(Look.LineWidth, Look.Line, bar).padding(Look.LineWidth)) {
+                    Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(6.dp).background(Look.Accent, bar))
+                }
+            }
+            rows?.invoke(this)
+            if (pill != null || (action != null && onClick != null)) {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                    if (pill != null) Pill(pill.first, pill.second, Modifier.padding(end = 8.dp)) else Box(Modifier)
+                    if (action != null && onClick != null) Capsule(action)
+                }
+            }
+        }
+    }
+    val size = modifier.fillMaxWidth().heightIn(min = Look.Touch)
+    if (onClick != null) Surface(onClick, size, shape = shape, border = border, color = Look.Surface, contentColor = Look.Ink, shadowElevation = Look.Shadow, content = inside)
+    else Surface(size, shape = shape, border = border, color = Look.Surface, contentColor = Look.Ink, shadowElevation = Look.Shadow, content = inside)
 }

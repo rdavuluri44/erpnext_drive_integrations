@@ -73,7 +73,7 @@ class DelegationTest {
         assertEquals("Delegate all approvals until 2 Dec, 09:15 to Deputy manager, D. Example", Delegations.questionAll(deputy, now, leave.until, now))
         // A delegation set before the leave says when it starts; one for money says how much.
         assertEquals("Delegate all approvals from 30 Nov, 09:15 until 2 Dec, 09:15 to Deputy manager, D. Example", Delegations.questionAll(deputy, now.plusDays(2), leave.until, now))
-        assertEquals("Delegate 1,50,000.00 to Deputy manager, D. Example: Payment", Delegations.question(deputy, Item("p", ItemKind.PAYMENT, "Payment", "Accounts", now, amount = "150000")))
+        assertEquals("Delegate ₹1,50,000.00 to Deputy manager, D. Example: Payment", Delegations.question(deputy, Item("p", ItemKind.PAYMENT, "Payment", "Accounts", now, amount = "150000")))
         // Names and titles are one short line each, without invisible characters.
         val odd = Delegations.question(deputy.copy(name = "D.\nExample\u202E"), item().copy(title = "T".repeat(300)))
         assertEquals("Delegate to D. Example: " + "T".repeat(80), odd)

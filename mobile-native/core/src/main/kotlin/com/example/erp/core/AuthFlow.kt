@@ -1,0 +1,338 @@
+package com.example.erp.core
+
+import java.net.URI
+import java.net.URISyntaxException
+import java.net.URLEncoder
+import java.util.Base64
+
+/*
+ * The sign-in service's flow API as the app uses it itself, with no browser (P82, sir's contract d6097fb, sections 2
+ * to 4): the enrolment flow that makes the app's key with an invitation, and the app's own sign-in (3a). The app is
+ * its own WebAuthn client here: it writes the client data with the origin `https://<sign-in host>` and the relying
+ * party is that host (core `WebAuthn`, `KeyScope`). These are the rules, free of Android: what each answer of the
+ * flow API means, the exact bodies the app sends, where a redirect may lead, and the refusals in plain words. The app
+ * runs them in its own session (`KeyFlow`, its own cookie jar, through `HttpTransport`).
+ *
+ * Path table (one test per row in AuthFlowTest; the whole flows against a pretend server in KeyFlowTest):
+ *
+ * | #    | Way in                                                    | What happens                                                    |
+ * |------|-----------------------------------------------------------|-----------------------------------------------------------------|
+ * | FL1  | the executor's address                                    | `/api/v3/flows/executor/<slug>/?query=<the query, URL-encoded>`;|
+ * |      |                                                           | enrolment: `query=itoken%3D<token>`; a slug that is not one: none|
+ * | FL2  | `ak-stage-authenticator-webauthn` with `registration`     | rp.id, user.id (the user handle), user.name, the challenge as   |
+ * |      |                                                           | received, the algorithms (numbers only), excludeCredentials;    |
+ * |      |                                                           | any part missing, of the wrong type or not canonical base64url: |
+ * |      |                                                           | unreadable                                                      |
+ * | FL3  | the key's answer                                          | id, rawId, type, clientDataJSON (the exact bytes), attestation- |
+ * |      |                                                           | Object, transports ["internal"], authenticatorAttachment        |
+ * |      |                                                           | "platform", clientExtensionResults {}                           |
+ * | FL4  | `ak-stage-prompt` (naming the two fields, or none)        | the same attestation object and client data again; a prompt     |
+ * |      |                                                           | naming other fields only: unreadable                            |
+ * | FL5  | `xak-flow-redirect`                                       | its `to`; without one: unreadable                               |
+ * | FL6  | `ak-stage-access-denied` with each refusal code (and      | the code's sentence and what the app does: stop and ask for a   |
+ * |      | authentik's own texts)                                    | new approval; delete the key; offer the sign-up again           |
+ * | FL7  | a stage answered again with `response_errors`             | authentik refused the answer: its words, nothing else assumed   |
+ * | FL8  | `ak-stage-identification`                                 | the person's user name as `uid_field`                           |
+ * | FL9  | `ak-stage-authenticator-validate` with a webauthn         | its challenge, rpId and allowCredentials; none: unreadable      |
+ * |      | device challenge                                          |                                                                 |
+ * | FL10 | the signature's answer                                    | webauthn {id, rawId, type, response {clientDataJSON,            |
+ * |      |                                                           | authenticatorData, signature, userHandle}}                      |
+ * | FL11 | a component the app does not know, or no answer object    | unknown: stop, nothing sent                                     |
+ * | FL12 | a redirect to the app's return address                    | handed to the sign-in's own check (core `SignIn.checkReturn`),  |
+ * |      |                                                           | never opened                                                    |
+ * | FL13 | a redirect to `/if/flow/<slug>/` on the sign-in host      | that flow through the executor, with the page's query           |
+ * | FL14 | a redirect to the ERP or the sign-in host                 | followed by the app itself, one step at a time                  |
+ * | FL15 | a redirect elsewhere (another host, http, a name before   | stop, nothing sent there                                        |
+ * |      | "@"), no Location, or a page instead of a redirect        |                                                                 |
+ * | FL16 | more than [AuthFlow.MOST_HOPS] steps                      | stop                                                            |
+ * | FL17 | `ak-stage-consent` in the provider's flow (the app never  | answered with its token, the flow run on to `xak-flow-redirect` |
+ * |      | asks for consent; sir, b1b67a5)                           | (only on the app's own sign-in, never in the enrolment)         |
+ * | FL18 | the enrolment's connection lost after step 1 (sir,        | the executor asked again in the same session: the prompt is     |
+ * |      | b1b67a5)                                                  | resent with the same bytes; a new registration makes a new key  |
+ * |      |                                                           | (the unsent one deleted); `xak-flow-redirect` after the key was |
+ * |      |                                                           | sent is enrolled; without the session: a new approval           |
+ */
+
+/** One answer of the sign-in service or the ERP to a step of the app's own sign-in: [body] when it was a JSON object. */
+data class Page(val status: Int, val location: String?, val body: Map<String, Any?>?) {
+    override fun toString(): String = "Page($status)" // a Location can hold a code: never printed
+}
+
+/** An invitation lasts at most 24 hours (sir, 8804073): authentik's "Invalid invite" means a new approval. */
+const val EXPIRED_APPROVAL = "The approval has expired. Ask your admin to approve again."
+
+/** A refusal of the flow (contract section 4), with what the app does about it. */
+enum class FlowRefusal(val sentence: String) {
+    /** `APP_KEY_INVITATION_REFUSED`: stop; the person asks their admin for a new approval. */
+    INVITATION("The sign-in service did not take this approval: it has run out, or your account already has a phone key (a new phone then needs the new-phone check, not a new sign-up). Ask your admin."),
+
+    /** `APP_KEY_REFUSED`: the local key is deleted; the service deleted its copy; the invitation is spent. */
+    KEY("The sign-in service did not accept this phone's key, so it was deleted. Ask your admin to approve your request again. If it happens again, this phone cannot hold the key."),
+
+    /** `APP_KEY_SIGNIN_REFUSED`: the sign-up is offered again. */
+    SIGN_IN("The sign-in service no longer accepts this phone's key. Ask for access again: your project manager and an admin approve a new key."),
+
+    /** `APP_KEY_PROVIDER_REFUSED`: not reached by the app (a passkey made elsewhere); said plainly if it ever is. */
+    PROVIDER("The sign-in service refused a key that was not made by this app. Ask your admin."),
+
+    /** authentik's own "Invalid invite/invite not found": an unknown or used invitation. */
+    INVITE_UNKNOWN(EXPIRED_APPROVAL),
+
+    /** authentik's "No (allowed) MFA authenticator configured.": the person has no key the rule accepts. */
+    NO_KEY("Your account has no key from this app yet. Ask for access again: your project manager and an admin approve a new key."),
+
+    /** `APP_KEY_SUSPENDED` (P173, section 8): the key is kept; the person speaks to HR or the admin. */
+    SUSPENDED("Your sign-in is suspended for now. Ask HR or your admin. Your key stays on this phone."),
+
+    /** `APP_KEY_SESSION_REFUSED`: a second device's sign-in could not be limited and was ended: sign in again. */
+    SESSION("The sign-in could not be finished and was ended. Sign in again."),
+
+    /** Any other refusal: its own words follow. */
+    OTHER("The sign-in service stopped the sign-in."),
+    ;
+
+    /** After these the person asks for access again from the start (the phone's key cannot sign in). */
+    val signUpAgain: Boolean get() = this == SIGN_IN || this == NO_KEY
+}
+
+/** What one answer of the flow API asks the app to do. */
+sealed interface Stage {
+    /** FL8. */
+    data object Identify : Stage
+
+    /** FL2: make the key. [challenge] are the bytes of the challenge exactly as received. */
+    class Register(
+        val rpId: String,
+        val userHandle: ByteArray,
+        val userName: String,
+        val challenge: ByteArray,
+        val algorithms: List<Long>,
+        val excluded: List<ByteArray>,
+    ) : Stage
+
+    /** FL4: send the attestation again. */
+    data object Prompt : Stage
+
+    /** FL9: sign. */
+    class Validate(val rpId: String, val challenge: ByteArray, val allow: List<ByteArray>) : Stage
+
+    /** FL17: a consent step of the provider's flow (sir, b1b67a5: never ask for it; run the flow through). */
+    data class Consent(val token: String?) : Stage
+
+    /** FL5. */
+    data class Redirect(val to: String) : Stage {
+        override fun toString(): String = "Redirect(…)" // may hold a code: never printed
+    }
+
+    /** FL6: [text] is the service's own words (never a person's data). */
+    data class Denied(val refusal: FlowRefusal, val text: String) : Stage
+
+    /** FL7. */
+    data class Rejected(val text: String) : Stage
+
+    /** FL2, FL4, FL5, FL9, FL11: nothing the app can act on. */
+    data class Unreadable(val component: String?) : Stage
+}
+
+/** Where one step of the app's own sign-in leads (FL12 to FL16). */
+sealed interface Hop {
+    data class Go(val address: String) : Hop {
+        override fun toString(): String = "Go(…)" // may hold a code: never printed
+    }
+
+    data class Flow(val slug: String, val query: String) : Hop
+
+    /** The return to the app, for `SignIn.checkReturn`. Never opened, never printed. */
+    class Back(val link: String) : Hop {
+        override fun toString(): String = "Back(…)"
+    }
+
+    data class Stop(val sentence: String) : Hop
+}
+
+object AuthFlow {
+    const val IDENTIFY = "ak-stage-identification"
+    const val WEBAUTHN = "ak-stage-authenticator-webauthn"
+    const val PROMPT = "ak-stage-prompt"
+    const val VALIDATE = "ak-stage-authenticator-validate"
+    const val REDIRECT = "xak-flow-redirect"
+    const val DENIED = "ak-stage-access-denied"
+    const val CONSENT = "ak-stage-consent"
+
+    /** The prompt step's two fields (contract section 2, step 3). */
+    const val ATTESTATION_FIELD = "app_key_attestation_object"
+    const val CLIENT_DATA_FIELD = "app_key_client_data"
+
+    /** FL16: more steps than any real sign-in takes. */
+    const val MOST_HOPS = 16
+
+    const val NOT_BACK = "The sign-in did not come back to the app. Try again; if it stays, ask your admin."
+    const val ELSEWHERE = "The sign-in tried to lead somewhere this app does not go, so it was stopped. Ask your admin."
+    const val TOO_MANY = "The sign-in went round in circles, so it was stopped. Try again; if it stays, ask your admin."
+    const val UNKNOWN_STEP = "The sign-in service asked for a step this app does not know, so it was stopped. Update the app, or ask your admin."
+
+    /** FL1. Null for a slug that is not a plain flow name. */
+    fun executor(signInBase: String, slug: String, query: String): String? {
+        if (slug.length !in 1..100 || !slug.all { it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '_' }) return null
+        return signInBase + "/api/v3/flows/executor/" + slug + "/?query=" + URLEncoder.encode(query, "UTF-8")
+    }
+
+    /** FL1: the enrolment's query. */
+    fun invitationQuery(invitation: Invitation): String = "itoken=" + invitation.token
+
+    private fun bytes(value: Any?): ByteArray? {
+        val text = value as? String ?: return null
+        val decoded = try {
+            Base64.getUrlDecoder().decode(text)
+        } catch (e: IllegalArgumentException) {
+            return null
+        }
+        // Only the canonical form: the challenge goes back exactly as it came (contract: "as received").
+        return decoded.takeIf { WebAuthn.b64url(it) == text }
+    }
+
+    private fun ids(value: Any?): List<ByteArray>? {
+        val list = (value ?: emptyList<Any>()) as? List<*> ?: return null
+        return list.map { (it as? Map<*, *>)?.let { m -> bytes(m["id"]) } ?: return null }
+    }
+
+    private fun errors(body: Map<String, Any?>): String? {
+        val all = body["response_errors"] as? Map<*, *> ?: return null
+        val words = all.values.flatMap { v -> (v as? List<*> ?: listOf(v)).map { e -> ((e as? Map<*, *>)?.get("string") as? String) ?: e.toString() } }
+        return words.joinToString("; ").take(300).ifEmpty { null }
+    }
+
+    /** FL6: the refusal behind an `error_message`. */
+    fun refusal(message: String): FlowRefusal = when {
+        message.startsWith("APP_KEY_INVITATION_REFUSED") -> FlowRefusal.INVITATION
+        message.startsWith("APP_KEY_REFUSED") -> FlowRefusal.KEY
+        message.startsWith("APP_KEY_SIGNIN_REFUSED") -> FlowRefusal.SIGN_IN
+        message.startsWith("APP_KEY_PROVIDER_REFUSED") -> FlowRefusal.PROVIDER
+        message.startsWith("APP_KEY_SUSPENDED") -> FlowRefusal.SUSPENDED
+        message.startsWith("APP_KEY_SESSION_REFUSED") -> FlowRefusal.SESSION
+        message.startsWith("Invalid invite") -> FlowRefusal.INVITE_UNKNOWN
+        message.startsWith("No (allowed) MFA authenticator configured") -> FlowRefusal.NO_KEY
+        else -> FlowRefusal.OTHER
+    }
+
+    /** FL2, FL4 to FL9, FL11: one answer of the flow API, as plain values (a JSON object as a Map, a list as a List). */
+    fun stage(body: Map<String, Any?>?): Stage {
+        if (body == null) return Stage.Unreadable(null)
+        val component = body["component"] as? String
+        errors(body)?.let { return Stage.Rejected(it) }
+        return when (component) {
+            IDENTIFY -> Stage.Identify
+            WEBAUTHN -> register(body["registration"] as? Map<*, *>) ?: Stage.Unreadable(component)
+            PROMPT -> {
+                val keys = (body["fields"] as? List<*>)?.mapNotNull { ((it as? Map<*, *>)?.get("field_key")) as? String }.orEmpty()
+                // As sir's reference: a prompt that lists its fields must list both; one that lists none is the step.
+                if (keys.isEmpty() || (ATTESTATION_FIELD in keys && CLIENT_DATA_FIELD in keys)) Stage.Prompt else Stage.Unreadable(component)
+            }
+            VALIDATE -> validate(body["device_challenges"] as? List<*>) ?: Stage.Unreadable(component)
+            CONSENT -> Stage.Consent((body["token"] as? String)?.takeIf { it.isNotEmpty() })
+            REDIRECT -> (body["to"] as? String)?.takeIf { it.isNotEmpty() }?.let { Stage.Redirect(it) } ?: Stage.Unreadable(component)
+            DENIED -> {
+                val text = (body["error_message"] as? String).orEmpty().take(300)
+                Stage.Denied(refusal(text), text)
+            }
+            else -> Stage.Unreadable(component)
+        }
+    }
+
+    private fun register(options: Map<*, *>?): Stage.Register? {
+        options ?: return null
+        val rp = (options["rp"] as? Map<*, *>)?.get("id") as? String ?: return null
+        val user = options["user"] as? Map<*, *> ?: return null
+        val handle = bytes(user["id"])?.takeIf { it.size in 1..64 } ?: return null
+        val name = (user["name"] as? String)?.takeIf { it.isNotBlank() && it.length <= 254 } ?: return null
+        val challenge = bytes(options["challenge"]) ?: return null
+        // Numbers only (the contract's JSON): an algorithm sent as text is not one.
+        val algorithms = (options["pubKeyCredParams"] as? List<*>)?.mapNotNull { ((it as? Map<*, *>)?.get("alg") as? Number)?.toLong() } ?: return null
+        val excluded = ids(options["excludeCredentials"]) ?: return null
+        return Stage.Register(rp, handle, name, challenge, algorithms, excluded)
+    }
+
+    private fun validate(challenges: List<*>?): Stage.Validate? {
+        val webauthn = challenges?.mapNotNull { it as? Map<*, *> }?.firstOrNull { it["device_class"] == "webauthn" } ?: return null
+        val options = webauthn["challenge"] as? Map<*, *> ?: return null
+        val rp = options["rpId"] as? String ?: return null
+        val challenge = bytes(options["challenge"]) ?: return null
+        val allow = ids(options["allowCredentials"]) ?: return null
+        return Stage.Validate(rp, challenge, allow)
+    }
+
+    /** FL8. */
+    fun identify(userName: String): Map<String, Any?> = mapOf("component" to IDENTIFY, "uid_field" to userName)
+
+    /** FL17: the consent step answered with its own token, as authentik's page does. */
+    fun consent(token: String?): Map<String, Any?> = if (token == null) mapOf("component" to CONSENT) else mapOf("component" to CONSENT, "token" to token)
+
+    /** FL3. Null for a key whose client data the app did not write (never on this route). */
+    fun registration(created: Created): Map<String, Any?>? {
+        val clientData = created.clientDataJson ?: return null
+        val id = WebAuthn.b64url(created.credentialId)
+        return mapOf(
+            "component" to WEBAUTHN,
+            "response" to mapOf(
+                "id" to id, "rawId" to id, "type" to "public-key",
+                "response" to mapOf("clientDataJSON" to WebAuthn.b64url(clientData), "attestationObject" to WebAuthn.b64url(created.attestationObject), "transports" to listOf("internal")),
+                "authenticatorAttachment" to "platform", "clientExtensionResults" to emptyMap<String, Any?>(),
+            ),
+        )
+    }
+
+    /** FL4: the very same bytes again. */
+    fun prompt(created: Created): Map<String, Any?>? {
+        val clientData = created.clientDataJson ?: return null
+        return mapOf("component" to PROMPT, ATTESTATION_FIELD to WebAuthn.b64url(created.attestationObject), CLIENT_DATA_FIELD to WebAuthn.b64url(clientData))
+    }
+
+    /** FL10. K16c (sir): the `userHandle` is always the enrolment's `user.id`; none is never sent. */
+    fun signature(asserted: Asserted): Map<String, Any?>? {
+        val clientData = asserted.clientDataJson ?: return null
+        if (asserted.userHandle.isEmpty()) return null
+        val id = WebAuthn.b64url(asserted.credentialId)
+        return mapOf(
+            "component" to VALIDATE,
+            "webauthn" to mapOf(
+                "id" to id, "rawId" to id, "type" to "public-key",
+                "response" to mapOf(
+                    "clientDataJSON" to WebAuthn.b64url(clientData), "authenticatorData" to WebAuthn.b64url(asserted.authenticatorData),
+                    "signature" to WebAuthn.b64url(asserted.signature), "userHandle" to WebAuthn.b64url(asserted.userHandle),
+                ),
+            ),
+        )
+    }
+
+    /**
+     * FL12 to FL15: where an answer at [from] leads. [bases] are the two places the app goes itself (the ERP and the
+     * sign-in service, each `scheme://host[:port]`); [signInBase] is the one whose `/if/flow/` pages are flows.
+     */
+    fun next(from: String, page: Page, returnAddress: String, bases: List<String>, signInBase: String): Hop {
+        if (page.status !in 300..399 || page.location == null) return Hop.Stop(NOT_BACK)
+        val to = try {
+            URI(from).resolve(page.location.trim())
+        } catch (e: URISyntaxException) {
+            return Hop.Stop(ELSEWHERE)
+        } catch (e: IllegalArgumentException) {
+            return Hop.Stop(ELSEWHERE)
+        }
+        val address = to.toString()
+        if (address.startsWith("$returnAddress?")) return Hop.Back(address)
+        if (to.rawUserInfo != null || to.rawFragment != null || bases.none { same(to, it) }) return Hop.Stop(ELSEWHERE)
+        val path = to.rawPath.orEmpty()
+        if (same(to, signInBase) && path.startsWith("/if/flow/")) {
+            val slug = path.removePrefix("/if/flow/").removeSuffix("/")
+            if ('/' in slug || !path.endsWith("/")) return Hop.Stop(ELSEWHERE)
+            return Hop.Flow(slug, to.rawQuery.orEmpty())
+        }
+        return Hop.Go(address)
+    }
+
+    private fun same(to: URI, base: String): Boolean = try {
+        val b = URI(base)
+        b.scheme == to.scheme && b.rawAuthority == to.rawAuthority
+    } catch (e: URISyntaxException) {
+        false
+    }
+}

@@ -18,6 +18,16 @@ class SaverTest {
 
     private fun marks(result: SaveResult) = result.trace.marks.associate { it.point to it.ok }
 
+    /** P216 (S9): the app paused by the server (`client_revoked`): a server failure with its own sentence, marked paused. */
+    @Test
+    fun aPausedAppIsKeptWithItsOwnSentence() {
+        val result = save(Reply.Answer(503, SignIn.PAUSED, mapOf("code" to SignIn.CLIENT_REVOKED)))
+        assertEquals(Outcome.SERVER_FAILED, result.outcome)
+        assertEquals(SignIn.PAUSED, result.sentence)
+        assertEquals(true, result.paused)
+        assertEquals("any other server failure is not paused", false, save(Reply.Answer(503)).paused)
+    }
+
     @Test
     fun savedAndReadBackTheSameIsACompleteGreenTrace() {
         val seen = mutableListOf<String>()
@@ -65,14 +75,21 @@ class SaverTest {
         val broken = save(Reply.Answer(500, message = "Traceback (most recent call last) ..."))
         assertEquals(Outcome.SERVER_FAILED, broken.outcome)
         assertFalse(broken.sentence.contains("Traceback")) // never a raw server error on screen
+        // A failure on the server may come after the work was done: never "nothing was saved".
+        assertEquals(NO_ANSWER, broken.sentence)
 
         val silent = save(Reply.Answer(417))
-        assertEquals("The server did not accept this, and gave no reason.", silent.sentence)
+        assertEquals("The company system did not accept this, and gave no reason.", silent.sentence)
 
         val offline = save(Reply.NoConnection("UnknownHostException", tookMs = 30))
         assertEquals(Outcome.NO_CONNECTION, offline.outcome)
         assertEquals(Point.NETWORK, offline.trace.fault?.point)
         assertNull(offline.trace.marks.firstOrNull { it.point == Point.GATEWAY })
+        assertEquals("No connection. Nothing was sent. Try again when you have signal.", offline.sentence)
+        // The request went out whole and its answer was lost: it may have been done, and a retry is the same request.
+        val lost = save(Reply.NoConnection("SocketTimeoutException", sent = true))
+        assertEquals(Outcome.NO_CONNECTION, lost.outcome)
+        assertEquals(NO_ANSWER, lost.sentence)
     }
 
     @Test
@@ -105,7 +122,7 @@ class SaverTest {
         )
         for (message in technical) {
             val refused = save(Reply.Answer(417, message = message))
-            assertEquals(message, "The server did not accept this, and gave no reason.", refused.sentence)
+            assertEquals(message, "The company system did not accept this, and gave no reason.", refused.sentence)
             val notAllowed = save(Reply.Answer(403, message = message))
             assertEquals(message, "You are not allowed to do this.", notAllowed.sentence)
         }
@@ -149,5 +166,39 @@ class SaverTest {
         assertEquals(Outcome.SAVED, result.outcome)
         assertNull(result.trace.fault)
         assertNull(result.trace.marks.firstOrNull { it.point == Point.READ_BACK })
+    }
+
+    @Test
+    fun aConnectionRefusedAsNotSafeIsNeverNoSignalAndTheOutboxKeepsTheWork() {
+        val result = save(Reply.Unsafe("SSLHandshakeException"))
+        assertEquals(Outcome.SERVER_FAILED, result.outcome)
+        assertEquals("This app cannot connect safely. Update the app.", result.sentence)
+        assertEquals(Point.NETWORK, result.trace.fault?.point)
+        assertEquals(Why.UNSAFE, HrRead.why(Reply.Unsafe("SSLPeerUnverifiedException")))
+        assertEquals(UNSAFE, Why.UNSAFE.sentence)
+        assertEquals(UNSAFE, (Tasks.opened(Reply.Unsafe("x"), emptyMap()) as Opened.Failed).sentence)
+        assertEquals(TaskResult.Lost(UNSAFE), Tasks.written(result, null, null) { "Saved." })
+        assertTrue(result.unsafe)
+        assertFalse(save(Reply.NoConnection("x", sent = true)).unsafe)
+    }
+
+    @Test
+    fun aWrongPhoneClockHasItsOwnSentenceAndEveryReaderSaysNotSafeNeverNoSignal() {
+        val clock = Reply.Unsafe("SSLHandshakeException", clock = true)
+        val other = Reply.Unsafe("SSLHandshakeException")
+        assertEquals("This phone's date or time is wrong, so it cannot connect safely. Set the date and time to automatic.", clock.sentence)
+        assertEquals(UNSAFE, other.sentence)
+        val saved = save(clock)
+        assertEquals(CLOCK_WRONG, saved.sentence)
+        assertTrue(saved.unsafe)
+        assertEquals(TaskResult.Lost(CLOCK_WRONG), Tasks.written(saved, null, null) { "Saved." })
+        assertEquals(Why.CLOCK_WRONG, HrRead.why(clock))
+        for (reply in listOf(clock, other)) {
+            assertEquals(Identified.Refused(null, reply.sentence), FaceIdentify.read(reply, picked = false))
+            assertEquals(Identified.Refused(null, reply.sentence), FaceIdentify.read(reply, picked = true))
+            assertEquals(CueAnswer(null, AttendanceRefusal(reply.sentence, After.BACK)), Attendance.cueAnswer(reply))
+            assertEquals(Enrolled.TryAgain(reply.sentence), FaceRegistration.answered(reply))
+            assertEquals((Tasks.opened(reply, emptyMap()) as Opened.Failed).sentence, reply.sentence)
+        }
     }
 }

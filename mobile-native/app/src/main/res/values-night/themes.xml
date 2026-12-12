@@ -4,5 +4,5 @@
     <style name="AppStart" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/start_ground</item>
     </style>
-    <color name="start_ground">#0F141A</color>
+    <color name="start_ground">#0E1117</color>
 </resources>

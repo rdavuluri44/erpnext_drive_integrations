@@ -21,12 +21,12 @@ import com.example.erp.core.Item
 import com.example.erp.core.Reviews
 
 /**
- * An attendance approval, worker by worker: every worker is a card; all are approved unless marked "Reject", and a
- * rejected worker needs a reason. One button counts both sides and one fingerprint signs them. Rejecting all at
- * once is the same step with one reason for all, and it too covers only the entries that are the person's to
- * review. Put inside the item's own scrolling page.
+ * An attendance approval, worker by worker: every worker is a card; all are approved unless marked "Reject". A
+ * rejection needs no reason and is final: the site's project manager reviews it (P155, P156, P159). One button counts both sides and
+ * one fingerprint signs them. Rejecting all at once is the same step, and it too covers only the entries that are
+ * the person's to review. Put inside the item's own scrolling page.
  *
- * @param onReview the entries to approve, and the entries to reject each with its reason.
+ * @param onReview the entries to approve, and the entries to reject (their reason empty).
  */
 @Composable
 fun ReviewPart(
@@ -45,8 +45,6 @@ fun ReviewPart(
     var marked by remember(version) { mutableStateOf(mapOf<String, String?>()) }
     var notes by remember(version) { mutableStateOf(mapOf<String, String>()) }
     var allOut by remember(version) { mutableStateOf(false) }
-    var allReason by remember(version) { mutableStateOf<String?>(null) }
-    var allNote by remember(version) { mutableStateOf("") }
     var photo by remember(item.id) { mutableStateOf<String?>(null) }
     val unusual = entries.count { it.unusual != null }
     var narrowed by remember(item.id) { mutableStateOf(false) }
@@ -84,30 +82,24 @@ fun ReviewPart(
         allOut -> {
             Panel {
                 Text("Reject all ${mine.size}", style = MaterialTheme.typography.titleMedium, color = Look.Ink)
-                Text("One reason for all of them (needed). They go back to be corrected.", style = MaterialTheme.typography.bodyLarge, color = Look.Muted)
-                QuickReasons(reasons, allReason) { allReason = it }
-                ReasonField(allNote, { allNote = it.take(Inbox.MAX_REASON) }, "More in your own words (optional)")
+                Text("A rejection is final. The project manager reviews them.", style = MaterialTheme.typography.bodyLarge, color = Look.Muted)
             }
-            val reason = allReason
-            if (reason == null) Text("Choose why.", style = MaterialTheme.typography.bodyLarge, color = Look.Muted)
-            else MainButton(Reviews.words(item, 0, mine.size) + " with your fingerprint", { onReview(emptyList(), mine.associateWith { Inbox.reason(reason, allNote).orEmpty() }) })
-            OutlineButton("Do not reject all", { allOut = false; allReason = null; allNote = "" })
+            MainButton(Reviews.words(item, 0, mine.size) + " with your fingerprint", { onReview(emptyList(), mine.associateWith { "" }) })
+            OutlineButton("Do not reject all", { allOut = false })
         }
         else -> {
             // Approving is offered only after the person says they have seen what they sign.
             if (approve > 0) SwitchRow("I have looked at everything above", "Needed before you can approve.", seen, onSeen)
             when {
-                !Reviews.ready(item, marked) -> Text("Choose why for each worker you reject.", style = MaterialTheme.typography.bodyLarge, color = Look.Muted)
                 approve > 0 && !seen -> Unit
                 else -> MainButton(Reviews.words(item, approve, reject) + " with your fingerprint", {
                     onReview(
                         mine.filter { it !in marked },
-                        // The reason sent is the chosen one, with the person's own words after it when they wrote some.
-                        mine.filter { it in marked }.associateWith { Inbox.reason(marked[it], notes[it].orEmpty()).orEmpty() },
+                        mine.filter { it in marked }.associateWith { "" },
                     )
                 })
             }
-            OutlineButton("Reject all ${mine.size} with one reason", { allOut = true; marked = emptyMap() }, danger = true)
+            OutlineButton("Reject all ${mine.size}", { allOut = true; marked = emptyMap() }, danger = true)
         }
     }
     if (onDelegate != null) OutlineButton("Delegate", onDelegate)
@@ -144,8 +136,9 @@ private fun WorkerCard(
         notMine != null -> Notice(StatusKind.INFO, notMine)
         !canMark -> Unit
         else -> {
-            SwitchRow("Reject ${entry.name}", if (rejected) "Goes back to be corrected." else "Will be approved.", rejected, onReject)
-            if (rejected) {
+            SwitchRow("Reject ${entry.name}", if (rejected) "Rejected. The project manager reviews it." else "Will be approved.", rejected, onReject)
+            // Attendance asks for no reason (P155); other kinds keep theirs.
+            if (rejected && reasons.isNotEmpty()) {
                 Text("Why (needed)", style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
                 QuickReasons(reasons, reason, onReason)
                 ReasonField(note, onNote, "More in your own words (optional)")

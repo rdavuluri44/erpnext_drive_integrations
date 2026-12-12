@@ -28,7 +28,9 @@ class AppSettingsTest {
 
     private fun yesNo(setting: YesNo) {
         val other = !setting.default
-        fiveWays(setting, other to other, listOf((if (other) 1 else 0) to other, (if (other) 0 else 1) to setting.default), listOf(2, -1), if (other) "yes" else "no")
+        fiveWays(setting, other to other, listOf((if (other) 1 else 0) to other, (if (other) 0 else 1) to setting.default), listOf(2, -1), "nein")
+        // The server's own words (app_settings.py at 1dd261c8).
+        assertEquals("${setting.key} as the server sends it", other to false, one(setting, if (other) "yes" else "no"))
     }
 
     private fun whole(setting: Whole, valid: Int) =
@@ -121,8 +123,10 @@ class AppSettingsTest {
     }
 
     @Test
-    fun p13YesNoWrongType() {
-        for (raw in listOf<Any>("yes", "true", "1", listOf(true))) assertEquals("$raw", false to true, one(AppSettings.OWN_REQUEST_FINGERPRINT, raw))
+    fun p13YesNoAsTheServersWordsOnly() {
+        assertEquals(true to false, one(AppSettings.OWN_REQUEST_FINGERPRINT, "yes"))
+        assertEquals(false to false, one(AppSettings.PAYSLIPS, "no"))
+        for (raw in listOf<Any>("Yes", " yes", "true", "1", "", listOf(true))) assertEquals("$raw", false to true, one(AppSettings.OWN_REQUEST_FINGERPRINT, raw))
     }
 
     @Test
@@ -313,6 +317,30 @@ class AppSettingsTest {
     @Test
     fun b51TasksCount() = fiveWays(AppSettings.TASKS_COUNT, listOf("overdue") to listOf("overdue"), listOf(emptyList<String>() to emptyList()), listOf(listOf("late")), "overdue")
 
+    @Test
+    fun b53PicksBeforeBlock() = whole(AppSettings.PICKS_BEFORE_BLOCK, 3)
+
+    @Test
+    fun b55DaysWithoutSyncStop() {
+        whole(AppSettings.DAYS_WITHOUT_SYNC_STOP, 1)
+        assertEquals(2, AppSettings.DAYS_WITHOUT_SYNC_STOP.default)
+        // The app's older face keys are gone: the server's names only (P155).
+        assertEquals(emptyList<String>(), AppSettings.ALL.map { it.key }.filter { it in setOf("face_pick_limit", "face_watch_percent", "face_stop_days", "face_wipe_days") })
+    }
+
+    @Test
+    fun b23FailedChecksMarkByHand() = whole(AppSettings.FAILED_CHECKS_MARK_BY_HAND, 3)
+
+    @Test
+    fun b57HandMarksBeforeReregistration() = whole(AppSettings.HAND_MARKS_BEFORE_REREGISTRATION, 4)
+
+    @Test
+    fun b54HandMarkReviewPercent() {
+        whole(AppSettings.HAND_MARK_REVIEW_PERCENT, 12)
+        // Sir's numbers of 1 December 2026 (P155): 5 picks, 2 days without a sync, 5 failed checks, 3 hand marks, 10 %.
+        assertEquals(listOf(5, 2, 5, 3, 10), listOf(d.picksBeforeBlock, d.daysWithoutSyncStop, d.failedChecksMarkByHand, d.handMarksBeforeReregistration, d.handMarkReviewPercent))
+    }
+
     /** A new task's due date is the server's rule, not a setting (B52 was removed). */
     @Test
     fun theDueDateOfANewTaskIsNotASetting() = assertEquals(emptyList<String>(), AppSettings.ALL.map { it.key }.filter { "due" in it })
@@ -335,5 +363,75 @@ class AppSettingsTest {
             val name = setting.register.lowercase() + setting.key.split('_').joinToString("") { part -> part.replaceFirstChar { it.uppercaseChar() } }
             assertTrue("no test $name", name in tested)
         }
+    }
+
+    /** S1 (3da0443): the server's table, each setting with its five ways. */
+    @Test
+    fun b58LocationMaxAgeMinutes() = whole(AppSettings.LOCATION_MAX_AGE_MINUTES, 3)
+
+    @Test
+    fun b59PhotoMaxSidePx() = whole(AppSettings.PHOTO_MAX_SIDE_PX, 1024)
+
+    @Test
+    fun b60KeyUnusedDays() = lock(AppSettings.KEY_UNUSED_DAYS, 14)
+
+    @Test
+    fun b61AutoCheckOutHours() = whole(AppSettings.AUTO_CHECK_OUT_HOURS, 10)
+
+    @Test
+    fun b62TraceVisibleTo() = fiveWays(AppSettings.TRACE_VISIBLE_TO, "all" to "all", listOf(" all " to "all"), listOf("everyone", "All"), 1)
+
+    @Test
+    fun b63DateFormat() = fiveWays(AppSettings.DATE_FORMAT, "dd/MM/yyyy" to "dd/MM/yyyy", listOf("yyyy-MM-dd" to "yyyy-MM-dd"), listOf("MM/dd/yyyy", "d MMMM yyyy"), 1)
+
+    @Test
+    fun b65SameNetworkRule() = yesNo(AppSettings.SAME_NETWORK_RULE)
+
+    @Test
+    fun b66SameNetworkCheckMinutes() = whole(AppSettings.SAME_NETWORK_CHECK_MINUTES, 20)
+
+    @Test
+    fun b67CheckInOfflineAllowed() = yesNo(AppSettings.CHECK_IN_OFFLINE_ALLOWED)
+
+    @Test
+    fun b68LateSaveMaxDays() = whole(AppSettings.LATE_SAVE_MAX_DAYS, 3)
+
+    @Test
+    fun b69FaceApproveOnPhone() = yesNo(AppSettings.FACE_APPROVE_ON_PHONE)
+
+    @Test
+    fun b70SignoutOnUnauthorizedClient() = yesNo(AppSettings.SIGNOUT_ON_UNAUTHORIZED_CLIENT)
+
+    @Test
+    fun b71PrivateNetwork() = yesNo(AppSettings.PRIVATE_NETWORK)
+
+    /** S10: the resend window of a signed decision, from the start answer (never hard-coded once the server sends it). */
+    @Test
+    fun b72DecisionResendHours() = whole(AppSettings.DECISION_RESEND_HOURS, 12)
+
+    @Test
+    fun b64TimeFormat() = fiveWays(AppSettings.TIME_FORMAT, "12h" to "12h", listOf(" 12h " to "12h"), listOf("12", "am/pm"), 24)
+
+    /** S1: every key as API.md's table sends it (the defaults, by their types): read without a single problem. */
+    @Test
+    fun s1_theServersWholeTableIsReadWithoutAProblem() {
+        val parsed = AppSettings.parse(mapOf(
+            "modules" to listOf("cockpit", "tasks", "inbox", "chat", "mail", "hr"), "lock_away_minutes" to 3, "lock_misses" to 5, "offline_lock_hours" to 12,
+            "remind_hours" to 2, "language" to "en", "attendance_unapproved_shown_as" to "waiting", "own_request_fingerprint" to "no", "leave_apply" to "yes",
+            "payslips" to "yes", "tasks_small_step_fingerprint" to "no", "tasks_count" to listOf("overdue", "today", "to_confirm"), "chat_one_to_one" to "no",
+            "chat_announcement_posters" to listOf("HR User"), "chat_pin_announcements" to "yes", "chat_pinned_rooms" to emptyList<String>(), "chat_own_site_first" to "yes",
+            "chat_archive_hours" to 72, "chat_keep_days" to 7, "chat_make_task" to "managers", "mail_save_attachments" to "no", "auto_check_out_hours" to 12,
+            "location_max_age_minutes" to 5, "photo_max_side_px" to 1280, "key_unused_days" to 7, "trace_visible_to" to "admin", "date_format" to "d MMM yyyy",
+            "time_format" to "24h", "check_in_offline_allowed" to "yes", "late_save_max_days" to 7, "match_line" to 0.45, "match_margin" to 0.05, "resembles_floor" to 0.3, "reregistration_attempts" to 3, "reregistration_days" to 7,
+            "reregistration_min_hours" to 1, "attempt_window_minutes" to 10, "picks_before_block" to 5, "failed_checks_mark_by_hand" to 5,
+            "hand_marks_before_reregistration" to 3, "hand_mark_review_percent" to 10, "days_without_sync_stop" to 2, "days_without_contact_wipe" to 7,
+            "attestation_list_max_days" to 3, "adaptive_templates" to 3, "identify_per_hour" to 120, "capture_per_hour" to 120, "enrol_per_hour" to 40,
+            "request_keep_days" to 90, "recheck_tries" to 3, "recheck_stale_minutes" to 5, "same_network_rule" to "no", "same_network_check_minutes" to 15,
+        ))
+        assertEquals(emptyList<String>(), parsed.problems)
+        assertEquals(5, parsed.settings.locationMaxAgeMinutes)
+        assertEquals(1280, parsed.settings.photoMaxSidePx)
+        assertEquals(7, parsed.settings.keyUnusedDays)
+        assertEquals("d MMM yyyy", parsed.settings.dateFormat)
     }
 }

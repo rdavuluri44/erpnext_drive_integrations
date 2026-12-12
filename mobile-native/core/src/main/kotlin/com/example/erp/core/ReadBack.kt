@@ -44,7 +44,7 @@ object ReadBack {
             val b = stored[field]
             when {
                 a == null && b == null -> null
-                a == null || b == null -> Difference(field, a, b, if (b == null) "missing on the server" else "not sent, but stored")
+                a == null || b == null -> Difference(field, a, b, if (b == null) "missing in the company system" else "not sent, but stored")
                 else -> try {
                     if (same(kind, a, b)) null else Difference(field, a, b, explain(kind, a, b))
                 } catch (e: RuntimeException) {

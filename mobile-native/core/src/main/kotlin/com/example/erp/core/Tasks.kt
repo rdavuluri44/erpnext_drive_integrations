@@ -93,24 +93,67 @@ import java.time.temporal.ChronoUnit
  * | R71 | O                                     | add for themselves, due yesterday     | date_needed                |
  * | R72 | O                                     | add for themselves, due today         | ok                         |
  * | R73 | D                                     | add, no title and no due date         | title_needed (date last)   |
+ * | R74 | O (whom `trace_visible_to` leaves out)| opens a task: `trail_hidden: true`     | "The history of this task  |
+ * |     |                                       | with an empty trail (1dd261c8)        | is not shown to you."      |
+ * | R75 | A (whom it names)                     | opens the same task                   | the trail's lines          |
+ *
+ * The server's answers (#218 ead47fb, which the test site runs; one test per row in TasksTest, `TasksAnswerTest`):
+ *
+ * | Row | What comes back                                           | What the app does                                     |
+ * |-----|-----------------------------------------------------------|-------------------------------------------------------|
+ * | R76 | `act`/`add` saved (HTTP 200, `ok: true`)                  | saved; `act`'s `task` is the task now; the ID is done |
+ * | R77 | the same with `repeated: true` (a resend of a saved one)  | saved once: "The server already had this request"     |
+ * | R78 | HTTP 200 `ok: false` with a rule's `code`                 | refused by the code's own sentence, never "saved"     |
+ * | R79 | HTTP 200 whose `ok` is missing or not yes/no              | cannot tell: the same request is kept for Try again   |
+ * | R80 | no answer after the request left the phone, or a 5xx     | cannot tell: Try again sends the same ID and fields   |
+ * | R81 | 409 `in_progress`                                         | still being done: Try again with the same ID          |
+ * | R82 | 417 `request_id_mismatch` / `request_id_used`             | refused; the next try is a new request                |
+ * | R83 | 417 `request_id_needed` / `request_id_invalid`            | refused: "Update the app"                             |
+ * | R84 | 401, 403                                                  | signed out; not allowed                               |
+ * | R85 | `mine`, `board`, `people` damaged (a task without a known | unreadable: nothing is shown as empty                 |
+ * |     | state, a revision that is not a number, a missing list)   |                                                       |
+ * |     | or not answered: no connection, 401, 403, 404, 5xx        | the first failure's own sentence (`unread`)           |
+ * | R86 | `task` for one the person may not see (`ok: false`        | "You may not do this to this task." No buttons        |
+ * |     | `not_allowed`), or 404                                    | ("This task no longer exists.")                       |
+ * | R87 | a `*_name` or user that is a mail address                 | never shown: "Someone"                                |
+ * | R88 | `finished` answered (`ok`, `tasks` without `can`, `total`, | the page of finished tasks, each with the day it was  |
+ * |     | `days`, `completed_on`)                                   | finished; `total` says whether there are more         |
+ * | R89 | `finished` damaged (no `total`, a task without a state,   | unreadable: nothing is shown as empty                 |
+ * |     | a `completed_on` that is not a day)                       |                                                       |
+ * | R90 | `done` with a photo as proof                              | `photo` sent as taken; the same photo on Try again is |
+ * |     |                                                           | the same request, another photo is another request    |
  *
  * The lists, the clock, the offered actions and the server's refusal codes have their own tests in `TasksTest`.
  * Restart, damaged records and two people at once are the server's (revision check, `changed`); a phone holds no
- * task between starts in step 1 (no offline store for tasks yet).
+ * task between starts (no offline store for tasks): a request without its answer is kept in memory for Try again.
  *
- * THE CALLS (#169 `api.py`, all for the signed-in person only; path
+ * THE CALLS (#218 ead47fb `team_tasks/api.py` and README, all for the signed-in person only; path
  * `/api/method/erpnext_drive_integrations.team_tasks.api.<name>`):
  * - GET `mine`: ok, level, today, counts {open, due_soon, overdue, to_confirm}, groups {overdue, today, this_week,
- *   later, to_confirm}, given_by_me. Every task carries days_late, due_soon, waits_for_check and `can`.
- * - GET `board(project, department, person)`: level, numbers, grid, by_person, tasks, scope {projects, departments}.
- * - GET `task(name)`: one task with its trail (step, by, at, reason, from_value, to_value) and `can`.
+ *   later, to_confirm}, given_by_me. Every task carries days_late, due_soon, waits_for_check, `can` and a display
+ *   name beside each user (`responsible_name`, `assigned_by_name`, `completed_by_name`, `checked_by_name`).
+ * - GET `board(project, department, person)`: level, numbers, grid, by_person, tasks, today, scope {projects, departments}.
+ * - GET `task(name)`: one task with its trail (step, by, by_name, at, reason, from_value, to_value) and `can`; the
+ *   trail only for the people `trace_visible_to` names (`all`, or the admin by default), everyone else an empty one
+ *   with `trail_hidden: true`; `trail_hidden` is always sent (sir, #225, 2 Dec), so an answer without it is damaged.
+ *   The server decides it; the app never reads the setting for this.
  * - GET `people`: the people I may give a task to (user, label, department).
+ * - GET `finished(scope, days, start, limit)`: ok, today, scope, days, start, limit, total, tasks (newest finished
+ *   first, each with `completed_on` and without `can`). The app sends `scope` (`mine`, or `team` from the Team view)
+ *   and `start`; the server's own `days` (30) and `limit` (50) stand.
  * - POST `add(title, description, kind, priority, due_date, project, department, responsible, needs_proof,
- *   needs_check, chat_room, chat_event)`: ok, name. The due date is always needed, today or later (`date_needed`;
- *   owner, 30 November 2026). With `chat_room` and `chat_event` the task is made from that chat message: managers
- *   only, one task per message (a second call answers with the first), and the task links back to the message.
- * - POST `act(name, action, reason, note, proof_file, to_user, due_date, revision)`: ok, task.
- * A refusal is an answer `{ok: false, code, message}`; the app shows its own fixed sentence for the code (and says that nothing was changed).
+ *   needs_check, chat_room, chat_event, request_id)`: ok, name. The due date is always needed, today or later
+ *   (`date_needed`; owner, 30 November 2026). With `chat_room` and `chat_event` the task is made from that chat
+ *   message: managers only, one task per message (a second call answers with the first), and it links back to it.
+ * - POST `act(name, action, reason, note, proof_file, to_user, due_date, revision, photo, request_id)`: ok, task.
+ *   `photo` (a data URL of a JPEG taken in the app, at most about 3 MB) is the proof for `done`; the server keeps the
+ *   photo's own fingerprint with the request ID, so a resend must carry the same photo (P157 review).
+ * A refusal by the rules is an answer (HTTP 200) `{ok: false, code, message}`; the app shows its own fixed sentence
+ * for the code (and says that nothing was changed). `add` and `act` take `request_id` (P157): the app always sends
+ * one, the same as `X-Request-ID`; a resend answers the first answer with `request_id` and `repeated: true`. The
+ * request-ID refusals are thrown errors, not `ok: false` (sir, #225, 2 Dec): `request_id_needed`, `request_id_invalid`,
+ * `request_id_mismatch` (other content, or argument and header differ), `request_id_used` (417), `in_progress` (409).
+ * A rule's refusal keeps nothing; the app still makes a new ID for the next try (never wrong, P157).
  */
 
 /** The six levels, from the person's designation (#169). [wire] is the server's code. */
@@ -168,10 +211,11 @@ enum class TaskAction(val wire: String, val label: String, val from: Set<TaskSta
     MOVE_DUE("move_due", "Move the due date", PENDING, null, needsReason = true),
 }
 
-/** The server's refusal codes (#169 `api.py`), each with the app's own sentence. */
+/** The server's refusal codes (#218 ead47fb `team_tasks/api.py`, the same eleven as #169), each with the app's own sentence. */
 enum class RefusalCode(val wire: String, val sentence: String) {
     NOT_ALLOWED("not_allowed", "You may not do this to this task."),
-    // A retry after a lost answer also lands here (the first try raised the revision), so it must not say "nothing was saved".
+    // The same request sent again gets its first answer (P157), but a step taken again as a new request after a lost
+    // answer lands here (the first one raised the revision), so it must not say "nothing was saved".
     CHANGED("changed", "This task changed since you opened it; your own step may already have been saved. Look at it again."),
     WRONG_STATE("wrong_state", "This task cannot take this step now."),
     REASON_NEEDED("reason_needed", "Please give the reason."),
@@ -181,9 +225,9 @@ enum class RefusalCode(val wire: String, val sentence: String) {
     DATE_NEEDED("date_needed", "Please give the due date. A new task's due date cannot be in the past."),
     TITLE_NEEDED("title_needed", "A task needs a title."),
     PLACE_NEEDED("place_needed", "A task without a person needs a project or a department, so someone sees it."),
-    BAD_VALUE("bad_value", "Something in this task is not a value the server knows."),
-    UNKNOWN_ACTION("unknown_action", "The server does not know this action."),
-    UNKNOWN("", "The server refused this."),
+    BAD_VALUE("bad_value", "Something in this task is not a value the company system knows."),
+    UNKNOWN_ACTION("unknown_action", "The company system does not know this action."),
+    UNKNOWN("", "The company system refused this."),
 }
 
 data class Refusal(val code: RefusalCode, val sentence: String = code.sentence)
@@ -213,20 +257,31 @@ data class TeamTask(
     val completionNote: String? = null,
     val trail: List<TaskStep> = emptyList(),
     val can: Set<TaskAction> = emptySet(),
+    /** `trail_hidden` (1dd261c8): the server answers the trail only to the people `trace_visible_to` names. */
+    val trailHidden: Boolean = false,
+    /** The day it was finished (`completed_on`), read from the list of finished tasks only (R88). */
+    val completedOn: LocalDate? = null,
+    /** Each user of this task and its trail with the name the server gave beside it (`*_name`, `by_name`). */
+    val names: Map<String, String> = emptyMap(),
 )
+
+/** R88: one page of `finished`, newest finished first; [total] finished tasks in all in the last [days] days. */
+data class FinishedPage(val tasks: List<TeamTask>, val total: Int, val days: Int)
 
 /** The person the rules decide for (#169 `rules.person`): level, projects and departments, the users who report to them. */
 data class TaskPerson(val user: String, val level: Level, val projects: Set<String> = emptySet(), val departments: Set<String> = emptySet(), val team: Set<String> = emptySet())
 
-/** What an action carries besides the task: the fields of #169 `act`. */
-data class TaskInput(val reason: String? = null, val note: String? = null, val hasFile: Boolean = false, val toUser: String? = null, val dueDate: LocalDate? = null)
+/** What an action carries besides the task: the fields of #169 `act`. [photo]: `done`'s proof, a data URL (R90). */
+data class TaskInput(val reason: String? = null, val note: String? = null, val hasFile: Boolean = false, val toUser: String? = null, val dueDate: LocalDate? = null, val photo: String? = null) {
+    // The photo is never written out in full (a request's key, a log): its fingerprint stands for it.
+    override fun toString(): String = "TaskInput(reason=$reason, note=$note, hasFile=$hasFile, toUser=$toUser, dueDate=$dueDate, photo=${photo?.let(Tasks::fingerprint)})"
+}
 
 /**
  * A task to add (#169 `add`). Kind and priority are left to the server's defaults (Request, Medium). The server
  * always asks for [dueDate], today or later; it is nullable here only so the rule can say that it is missing.
- * [requestId] is the one ID of this new task, and a retry after a lost answer sends the same. Main's `add` takes it
- * as `request_id` since #202 (the same ID again after a saved call answers its first answer); until the screens are connected to it,
- * they say that it may already have been added and to look before trying again, and promise nothing more.
+ * [requestId] is the one ID of this new task, sent as `request_id` (P157), and a retry after a lost answer sends the
+ * same task with the same ID: the server answers it with its first answer, so it is added once.
  * [chatRoom] and [chatEvent] are the server's `chat_room` and `chat_event`: both set when the task is made from a
  * chat message (the room's ID and the message's), both null otherwise.
  */
@@ -249,8 +304,31 @@ sealed interface TaskResult {
     /** [task] is the task as it is now (null after adding one). */
     data class Saved(val task: TeamTask?, val sentence: String) : TaskResult
     data class Refused(val refusal: Refusal) : TaskResult
+
+    /** No connection: nothing left the phone. Try again sends the same request. */
     data object NoConnection : TaskResult
+
+    /** It may have been done (the answer was lost, the server failed, or it is still being done): Try again sends the same request with the same ID. */
+    /** [kept]: kept in the outbox (a late save, b35) and sent by itself; nothing to try again here. */
+    data class Lost(val sentence: String, val kept: Boolean = false) : TaskResult
 }
+
+/** A task's own page as `task` answered it. */
+sealed interface Opened {
+    data class Task(val task: TeamTask) : Opened
+
+    /** It could not be shown: [sentence] says why; [retry] when reading it again may help. */
+    data class Failed(val sentence: String, val retry: Boolean) : Opened
+}
+
+/**
+ * What the Tasks place shows, read from `mine`, `board` (supervisors and above) and `people`: the person's level, the
+ * server's today, the lists, the person's projects and departments, whom they may give a task to, and every name.
+ */
+data class TaskBook(
+    val level: Level, val today: LocalDate, val lists: TaskLists, val projects: Set<String>, val departments: Set<String>,
+    val people: List<String>, val names: Map<String, String>,
+)
 
 /** What one person's Tasks place shows: their own, what waits for their confirmation, what they gave, and the team (null below supervisor). */
 data class TaskLists(val mine: List<TeamTask>, val toConfirm: List<TeamTask>, val givenByMe: List<TeamTask>, val team: List<TeamTask>?) {
@@ -458,10 +536,31 @@ object Tasks {
         }
     }
 
-    fun name(user: String?, names: Map<String, String>): String = user?.let { names[it] ?: it } ?: "No person yet"
+    /** R87: a user ID is a mail address, never shown (handbook 7): the server's name for it, else "Someone". */
+    fun name(user: String?, names: Map<String, String>): String =
+        user?.let { (names[it] ?: it).takeUnless { shown -> '@' in shown } ?: "Someone" } ?: "No person yet"
 
     fun rowLine(task: TeamTask, today: LocalDate, names: Map<String, String>, withPerson: Boolean): String =
-        listOfNotNull(dueLine(task, today), name(task.responsible, names).takeIf { withPerson }).joinToString(" · ")
+        // The pill already says "Due today": the line does not say it again (walk F14). A finished one says when (R88).
+        listOfNotNull(task.completedOn?.let { "Finished ${Format.date(it)}" } ?: dueLine(task, today).takeIf { it != badge(task, today).second }, name(task.responsible, names).takeIf { withPerson }).joinToString(" · ")
+
+    const val TRAIL_HIDDEN = "The history of this task is not shown to you."
+
+    /**
+     * `task`'s `trail_hidden` as the server sends it: yes/no, or "true" as the connection hands every field on (#218
+     * 1dd261c8: the trail only for the people the setting `trace_visible_to` names; everyone else an empty trail).
+     */
+    fun trailHidden(value: Any?): Boolean = value == true || value == "true"
+
+    /**
+     * What the history part says instead of its lines: the trail is not shown to this person, or there is none yet;
+     * null when there are lines to show. A hidden trail is never "Nothing yet": that would say nothing happened.
+     */
+    fun historyNote(task: TeamTask): String? = when {
+        task.trailHidden -> TRAIL_HIDDEN
+        task.trail.isEmpty() -> "Nothing yet."
+        else -> null
+    }
 
     /** One line of the trail in words. */
     fun stepLine(step: TaskStep, names: Map<String, String>, now: LocalDateTime): String {
@@ -492,6 +591,7 @@ object Tasks {
         val what = when (action) {
             TaskAction.ASSIGN -> "Give to ${Inbox.short(name(input.toUser, names))}"
             TaskAction.MOVE_DUE -> "Move the due date to ${input.dueDate?.let { Format.date(it) } ?: "?"}"
+            TaskAction.DONE -> if (input.photo != null) "${action.label} with a photo" else action.label
             else -> action.label
         }
         return "$what: ${Inbox.short(task.title)}"
@@ -513,12 +613,250 @@ object Tasks {
     }
 
     fun saved(action: TaskAction, after: TeamTask?, names: Map<String, String>): String = when (action) {
-        TaskAction.ASSIGN -> "Given to ${name(after?.responsible, names)}."
-        TaskAction.MOVE_DUE -> "The due date is now ${after?.dueDate?.let { Format.date(it) } ?: "changed"}."
+        // A saved answer whose task cannot be read says only that it was saved, never "No person yet".
+        TaskAction.ASSIGN -> after?.responsible?.let { "Given to ${name(it, names)}." } ?: "Saved."
+        TaskAction.MOVE_DUE -> after?.dueDate?.let { "The due date is now ${Format.date(it)}." } ?: "Saved."
         TaskAction.CONFIRM -> "Confirmed."
         else -> "Saved. The task is now ${after?.state?.wire ?: action.to?.wire ?: "changed"}."
     }
 
     /** A text the person typed, as it is sent: one line, limited length, null when empty. */
     fun clean(text: String): String? = Mails.oneLine(text.trim()).take(MAX_TEXT).ifEmpty { null }
+
+    // --- the server (#218 ead47fb) -----------------------------------------------------------------------------
+
+    private const val API = "erpnext_drive_integrations.team_tasks.api."
+    const val MINE = API + "mine"
+    const val BOARD = API + "board"
+    const val TASK = API + "task"
+    const val PEOPLE = API + "people"
+    const val ADD = API + "add"
+    const val ACT = API + "act"
+    const val FINISHED = API + "finished"
+
+    /** The answers' fields that are lists or objects; the connection hands them on as JSON text, to be read as plain values. */
+    val NESTED = setOf("groups", "given_by_me", "tasks", "scope", "people", "task")
+
+    /** `act`'s arguments: exactly the same for a retry, so the server's fingerprint of them matches (P157). */
+    fun actArgs(name: String, revision: Int, action: TaskAction, input: TaskInput, requestId: String): Map<String, String?> = mapOf(
+        "name" to name, "action" to action.wire, "revision" to revision.toString(), "reason" to input.reason, "note" to input.note,
+        "to_user" to input.toUser, "due_date" to input.dueDate?.toString(), "request_id" to requestId,
+    ) + listOfNotNull(input.photo?.let { "photo" to it })
+
+    /** A photo's fingerprint, standing for it wherever the photo itself must not be written (R90). */
+    fun fingerprint(photo: String): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(photo.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    /** One action is one request: the same task, version, action and input is the same request (and keeps its ID). */
+    fun actKey(name: String, revision: Int, action: TaskAction, input: TaskInput): String = listOf(name, revision, action.wire, input).joinToString("|")
+
+    /** `add`'s arguments, from the task as it was first sent. Kind and priority are the server's defaults. */
+    fun addArgs(task: NewTask): Map<String, String?> = mapOf(
+        "title" to task.title, "description" to task.description, "due_date" to task.dueDate?.toString(), "project" to task.project,
+        "department" to task.department, "responsible" to task.responsible, "needs_proof" to task.needsProof.wire,
+        "needs_check" to if (task.needsCheck) "1" else "0", "chat_room" to task.chatRoom, "chat_event" to task.chatEvent, "request_id" to task.requestId,
+    )
+
+    /**
+     * R78, R79: the server answers a refusal by its rules as HTTP 200 with `ok: false`. This connection turns it into
+     * what every other refusal is (417 with its `code`), so the one Saver never counts it as saved; a 200 whose `ok`
+     * cannot be read becomes 502: the app cannot tell whether it was done.
+     */
+    fun okFirst(inner: Transport): Transport = Transport { method, args, trackingId ->
+        val reply = inner.call(method, args, trackingId)
+        if (reply !is Reply.Answer || reply.status !in 200..299) return@Transport reply
+        when (reply.fields["ok"]) {
+            "true" -> reply
+            "false" -> reply.copy(status = 417, message = reply.fields["message"])
+            else -> reply.copy(status = 502)
+        }
+    }
+
+    /**
+     * What a write's answer means (R76-R84). [code] is the refusal's code, [task] `act`'s `task` as plain values, [saved]
+     * the sentence for a saved one. Lost and NoConnection keep the request ID; everything else ends it.
+     */
+    fun written(result: SaveResult, code: String?, task: Any?, saved: (TeamTask?) -> String): TaskResult = when (result.outcome) {
+        Outcome.SAVED, Outcome.STORED_DIFFERENTLY -> {
+            val after = readTask(task)
+            TaskResult.Saved(after, if (Requests.repeated(result.fields)) SAVED_BEFORE else saved(after))
+        }
+        // The Saver says NO_ANSWER only when the request had left the phone whole.
+        Outcome.NO_CONNECTION -> if (result.sentence == NO_ANSWER) TaskResult.Lost(NO_ANSWER) else TaskResult.NoConnection
+        // P216: paused by the server: nothing was done, so never "no answer".
+        Outcome.SERVER_FAILED -> TaskResult.Lost(if (result.unsafe || result.paused) result.sentence else NO_ANSWER)
+        Outcome.REFUSED -> when {
+            // b56 (review S3, S4): asked to slow down: nothing was done; as a lost answer, it keeps its ID and is kept on
+            // this phone as a late save (ServerTasks.later), sent by itself.
+            result.slowDown -> TaskResult.Lost(SlowDown.SLOW_DOWN)
+            code == "in_progress" -> TaskResult.Lost(Requests.sentence(code)!!)
+            Requests.sentence(code) != null -> TaskResult.Refused(Refusal(RefusalCode.UNKNOWN, Requests.sentence(code)!!))
+            else -> TaskResult.Refused(refusal(code))
+        }
+        Outcome.NOT_ALLOWED -> TaskResult.Refused(Refusal(RefusalCode.NOT_ALLOWED))
+        Outcome.NOT_SIGNED_IN -> TaskResult.Refused(Refusal(RefusalCode.UNKNOWN, result.sentence))
+    }
+
+    /** What the person reads after a saved `add`. */
+    fun added(task: NewTask, names: Map<String, String>): String =
+        if (task.responsible == null) "Added. It waits for a person." else "Added. It is in the list of ${name(task.responsible, names)}."
+
+    /** R86: `task`'s answer as the task's page, or why it cannot be shown. [fields] are the answer's, nested ones as plain values. */
+    fun opened(reply: Reply, fields: Map<String, Any?>): Opened = when {
+        reply is Reply.NoConnection -> Opened.Failed("No connection. The task could not be read.", retry = true)
+        reply is Reply.Unsafe -> Opened.Failed(reply.sentence, retry = true)
+        reply !is Reply.Answer -> Opened.Failed(UNREADABLE, retry = true)
+        reply.status == 401 || reply.status in 300..399 -> Opened.Failed("You are signed out. Sign in again.", retry = false)
+        reply.status == 403 -> Opened.Failed(RefusalCode.NOT_ALLOWED.sentence, retry = false)
+        reply.status == 404 -> Opened.Failed("This task no longer exists.", retry = false)
+        reply.status !in 200..299 -> Opened.Failed(UNREADABLE, retry = true)
+        fields["ok"] == "false" -> Opened.Failed(refusal(fields["code"] as? String).sentence, retry = false)
+        fields["ok"] != "true" -> Opened.Failed(UNREADABLE, retry = true)
+        else -> readTask(fields["task"], trail = true)?.let { Opened.Task(it) } ?: Opened.Failed(UNREADABLE, retry = true)
+    }
+
+    const val UNREADABLE = "The answer could not be read. Nothing is shown from it."
+
+    /**
+     * R85: why the lists cannot be shown, said by the first of [replies] (`mine`, `board`, `people`, each with its
+     * fields) that failed: no connection, signed out, not allowed, no Tasks on the server, a refusal, a server failure;
+     * all answered but damaged: unreadable.
+     */
+    fun unread(replies: List<Pair<Reply, Map<String, Any?>>>): String {
+        val (reply, fields) = replies.firstOrNull { (reply, fields) -> reply !is Reply.Answer || reply.status !in 200..299 || fields["ok"] != "true" } ?: return UNREADABLE
+        val status = (reply as? Reply.Answer)?.status
+        return when {
+            reply is Reply.NoConnection -> "No connection. Nothing could be read."
+            status == 403 || (fields["ok"] == "false" && fields["code"] == RefusalCode.NOT_ALLOWED.wire) -> "Tasks are not open to you. Ask your admin."
+            status == 404 -> "The company system does not have Tasks. Ask your admin."
+            else -> (opened(reply, fields) as? Opened.Failed)?.sentence ?: UNREADABLE
+        }
+    }
+
+    /** `mine`'s level: whether `board` is read too (supervisors and above); null when `mine` cannot be read. */
+    fun level(mine: Map<String, Any?>): Level? = if (mine["ok"] == "true") (mine["level"] as? String)?.let(Level::of) else null
+
+    /** R85: `mine`, `board` (null below supervisor) and `people` as one book; null when any of them cannot be read. */
+    fun book(mine: Map<String, Any?>, board: Map<String, Any?>?, people: Map<String, Any?>): TaskBook? = parsed {
+        if (mine["ok"] != "true" || people["ok"] != "true") bad()
+        val level = Level.of(mine["level"] as? String ?: bad())
+        val today = day(mine["today"]) ?: bad()
+        val groups = mine["groups"] as? Map<*, *> ?: bad()
+        val own = listOf("overdue", "today", "this_week", "later").flatMap { tasks(groups[it]) }
+        val toConfirm = tasks(groups["to_confirm"])
+        val given = tasks(mine["given_by_me"])
+        var projects = emptySet<String>()
+        var departments = emptySet<String>()
+        val team = board?.let {
+            if (it["ok"] != "true") bad()
+            val scope = it["scope"] as? Map<*, *> ?: bad()
+            projects = texts(scope["projects"]).toSet()
+            departments = texts(scope["departments"]).toSet()
+            tasks(it["tasks"])
+        }
+        val listed = (people["people"] as? List<*> ?: bad()).map { row ->
+            val map = row as? Map<*, *> ?: bad()
+            (map.text("user")?.takeIf { it.isNotEmpty() } ?: bad()) to map.text("label")
+        }
+        val lists = TaskLists(own, toConfirm, given, team)
+        val names = HashMap<String, String>()
+        // A name that is only the user ID again never replaces a real one (R87).
+        for ((user, name) in lists.all().flatMap { it.names.entries.map { e -> e.toPair() } } + listed.mapNotNull { (user, label) -> label?.let { user to it } }) {
+            if (name != user || user !in names) names[user] = name
+        }
+        TaskBook(level, today, lists, projects, departments, listed.map { it.first }, names)
+    }
+
+    /** R88, R89: one page of `finished`; null when anything in it cannot be read. */
+    fun finished(fields: Map<String, Any?>): FinishedPage? = parsed {
+        if (fields["ok"] != "true") bad()
+        val number = { key: String -> (fields[key] as? String)?.toIntOrNull() ?: bad() }
+        FinishedPage((fields["tasks"] as? List<*> ?: bad()).map { task(it, trail = false, finished = true) }, number("total"), number("days"))
+    }
+
+    /** One task as plain values; null when anything in it cannot be read (R85). [trail]: `task`'s own answer, with the trail. */
+    fun readTask(value: Any?, trail: Boolean = false): TeamTask? = parsed { task(value, trail) }
+
+    private class Unreadable : RuntimeException()
+
+    private fun bad(): Nothing = throw Unreadable()
+
+    /** Runs a reader; a damaged answer is null (unreadable), never empty or a guess. */
+    private fun <T> parsed(read: () -> T): T? = try {
+        read()
+    } catch (e: Unreadable) {
+        null
+    } catch (e: java.time.format.DateTimeParseException) {
+        null
+    }
+
+    private fun Map<*, *>.text(key: String): String? = when (val v = this[key]) {
+        null -> null
+        is String -> v
+        else -> bad()
+    }
+
+    private fun texts(value: Any?): List<String> = (value as? List<*> ?: bad()).map { it as? String ?: bad() }
+
+    private fun day(value: Any?): LocalDate? = (value as? String)?.let(LocalDate::parse)
+
+    private fun tasks(value: Any?): List<TeamTask> = (value as? List<*> ?: bad()).map { task(it, trail = false) }
+
+    /** [finished]: from `finished`, which sends no `can` (nothing can be done from that list) and sends `completed_on`. */
+    private fun task(value: Any?, trail: Boolean, finished: Boolean = false): TeamTask {
+        val m = value as? Map<*, *> ?: bad()
+        val names = HashMap<String, String>()
+        // The server's name is the full name, else the user ID itself: a real name is never replaced by an ID.
+        fun keep(user: String, name: String?) {
+            if (name != null && (name != user || user !in names)) names[user] = name
+        }
+        fun person(key: String): String? = m.text(key)?.takeIf { it.isNotEmpty() }?.also { user -> keep(user, m.text(key + "_name")) }
+        val revision = when (val v = m["revision"]) {
+            is Int -> v
+            is Long -> v.toInt()
+            else -> bad()
+        }
+        val steps = if (!trail) emptyList() else (m["trail"] as? List<*> ?: bad()).map { row ->
+            val s = row as? Map<*, *> ?: bad()
+            val by = s.text("by")?.takeIf { it.isNotEmpty() } ?: bad()
+            keep(by, s.text("by_name"))
+            TaskStep(
+                s.text("step") ?: bad(), by, LocalDateTime.parse((s.text("at") ?: bad()).replace(' ', 'T')),
+                s.text("reason"), s.text("from_value"), s.text("to_value"),
+            )
+        }
+        // `task` always answers `trail_hidden` (sir, #225, 2 Dec): without it the answer is damaged. The lists carry no trail.
+        val hidden = if (!trail) false else when (m["trail_hidden"]) {
+            true -> true
+            false -> false
+            else -> bad()
+        }
+        return TeamTask(
+            name = m.text("name")?.takeIf { it.isNotEmpty() } ?: bad(),
+            title = m.text("title") ?: bad(),
+            state = TaskState.of(m.text("state")) ?: bad(),
+            dueDate = day(m.text("due_date")),
+            project = m.text("project")?.takeIf { it.isNotEmpty() },
+            department = m.text("department")?.takeIf { it.isNotEmpty() },
+            responsible = person("responsible"),
+            assignedBy = person("assigned_by"),
+            needsProof = Proof.entries.firstOrNull { it.wire == (m.text("needs_proof") ?: "") } ?: bad(),
+            needsCheck = m["needs_check"] as? Boolean ?: bad(),
+            completedBy = person("completed_by"),
+            checkedBy = person("checked_by"),
+            revision = revision,
+            description = m.text("description")?.takeIf { it.isNotEmpty() },
+            kind = m.text("kind") ?: "Request",
+            priority = m.text("priority") ?: "Medium",
+            waitingReason = m.text("waiting_reason")?.takeIf { it.isNotEmpty() },
+            completionNote = m.text("completion_note")?.takeIf { it.isNotEmpty() },
+            trail = steps,
+            // An action the app does not know is never a button (the server may add one before the app knows it).
+            can = (if (finished) emptyList() else texts(m["can"])).mapNotNull { wire -> TaskAction.entries.firstOrNull { it.wire == wire } }.toSet(),
+            trailHidden = hidden,
+            // `completed_on` is the server's date and time ("2026-12-08 14:03:22"): its day.
+            completedOn = if (finished) LocalDate.parse((m.text("completed_on") ?: bad()).take(10)) else null,
+            names = names,
+        )
+    }
 }

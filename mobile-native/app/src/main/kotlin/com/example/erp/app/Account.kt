@@ -1,0 +1,1236 @@
+package com.example.erp.app
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.os.SystemClock
+import androidx.core.content.edit
+import com.example.erp.core.Access
+import com.example.erp.core.AppSettings
+import com.example.erp.core.Attendance
+import com.example.erp.core.Door
+import com.example.erp.core.Earlier
+import com.example.erp.core.Grant
+import com.example.erp.core.LockNumbers
+import com.example.erp.core.LockRules
+import com.example.erp.core.Outbox
+import com.example.erp.core.Outcome
+import com.example.erp.core.RefusalCodes
+import com.example.erp.core.Reply
+import com.example.erp.core.RequestProgress
+import com.example.erp.core.Requests
+import com.example.erp.core.Returned
+import com.example.erp.core.Saver
+import com.example.erp.core.SignIn
+import com.example.erp.core.SignInConfig
+import com.example.erp.core.SignInFailure
+import com.example.erp.core.SignedDecision
+import com.example.erp.core.Start
+import com.example.erp.core.TokenAnswer
+import com.example.erp.core.Tokens
+import com.example.erp.core.Tracer
+import com.example.erp.core.UseMark
+import com.example.erp.core.Transport
+import java.security.SecureRandom
+import java.time.LocalDateTime
+import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+
+/**
+ * Who is signed in on this phone, and everything that follows from it: starting the sign-in, believing (or not)
+ * the link that comes back, the tokens and their renewal, the server's start answer, and the wipe. The decisions
+ * are the rules of `core` `SignIn` (its path table names the test of every path); this class carries them out.
+ *
+ * Where things are kept:
+ * - the tokens and the server's last start answer: only in the safe, sealed under the fingerprint key. Read from
+ *   there for every call, so a locked app holds no token in memory;
+ * - a finished sign-in before the key exists ([fresh]) and the attempt in the browser: in memory only, gone with
+ *   the app's process;
+ * - who is signed in (the user ID and the name, `full_name`) and the three lock numbers: plain, because the door needs
+ *   them before the fingerprint (the lock screen says whose key it is).
+ *
+ * Every function that talks to the server blocks: call it off the main thread.
+ */
+class Account(
+    context: Context,
+    val config: SignInConfig,
+    private val appVersion: String,
+    private val lock: PhoneLock,
+    val tracer: Tracer,
+    /** What a server would have sent for the settings while nobody is signed in: nothing (a test build: the stand-in's). */
+    private val base: Map<String, Any?> = emptyMap(),
+    private val wall: () -> Long = System::currentTimeMillis,
+    /** A clock the person cannot set, for how long a sign-in may take. */
+    private val running: () -> Long = SystemClock::elapsedRealtime,
+    /**
+     * Asks Google for this phone's delivery address and waits a few seconds; null for a build without the alert
+     * service. Used at sign-out when the address is not known yet in this process.
+     */
+    private val askAddress: (() -> String?)? = null,
+    /** S34: which start of the phone this is (its boot count); -1 when the phone does not say. */
+    private val boot: () -> Int = { -1 },
+    /** B46: whether the phone sets its clock by itself (`Settings.Global.AUTO_TIME`); off, its clock is not believed. */
+    private val autoTime: () -> Boolean = { true },
+    /** The app's own API client for [config]'s server; a test plays a refusal on it. */
+    transport: (server: String, appVersion: String) -> HttpTransport = { server, version -> HttpTransport(server, version) },
+    /** How long a call waits for a renewal another call has on its way ([renew]); a test sets a short one. */
+    private val renewWaitMs: Long = RENEW_WAIT_MS,
+) {
+    private val app = context.applicationContext
+    private val prefs = app.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+    private val safe = Safe(app)
+    /** The app's own API client: it alone sends `X-App-Version` (P158, P157), never a page the app shows. */
+    private val http: HttpTransport? = if (config.ready) transport(config.server, appVersion) else null
+
+    /** The outbox (core `Outbox`): this person's items only; a waiting own check-in goes with every write (OB7). */
+    private val outbox = OutboxStore.of(app).also { store ->
+        store.user = { user }
+        http?.pendingCheckIn = store::pendingCheckIn
+        // S10 (SD5): a decision's header: the kept one for its ID, the one made in this run, or signed now once.
+        http?.signDecision = { method, id, body -> DECISIONS.header(method, id, body, user, store.clockOffsetS, store.decisionHeader(id)) }
+        // The team's marks without signal (b38, C12): sent per capture; the last ones before a role ends (G4). They go
+        // with the sign-out, another person, a key erase and `no_access` only (TeamMarks), never with a withdrawal.
+        store.senders = store.senders + (com.example.erp.core.TeamOffline.SYNC to com.example.erp.face.TeamMarks.Sender(app))
+        teamAccount = this
+        if (teamLastSync !in com.example.erp.face.PhoneFaces.beforeRoleWipe) com.example.erp.face.PhoneFaces.beforeRoleWipe += teamLastSync
+    }
+
+    private class Attempt(val state: String, val verifier: String, val startedAt: Long)
+
+    private var attempt: Attempt? = null
+
+    /** Tokens, and the start answer that came with them, that are not in the safe (yet): see the class's own words. */
+    @Volatile
+    private var fresh: Tokens? = null
+    private var freshStart: String? = null
+
+    /**
+     * Whose [fresh] pair it is: the person the start answer named, or null while no start answer came for it yet. It
+     * is sealed into the safe only beside that person's own data (owner's review, 30 Nov: the next person's pair could
+     * be sealed beside the previous person's data).
+     */
+    private var freshOwner: String? = null
+
+    /**
+     * Set when [fresh] is a pair renewed while the app was locked: the key it belongs to. Once that key is gone (erased,
+     * a fingerprint added), the pair is never used or sealed under the next key (second review, 1 Dec).
+     */
+    private var freshKey: String? = null
+
+    /**
+     * This phone's delivery address for alerts (Google's), when known: the phone's, not a person's. In memory only,
+     * never written to a file, a trace or a log.
+     */
+    @Volatile
+    private var alertAddress: String? = null
+
+    /** The sign-in and the address the server last took for this phone, so it is told once per sign-in and address. */
+    @Volatile
+    private var alertsTold: Pair<Int, String>? = null
+
+    /**
+     * Held across "is it told yet?" and the registration's send, and by sign-out's removal: a registration can never
+     * reach the server after the removal, and two threads never both send the first one.
+     */
+    private val alerts = Any()
+
+    /** The last address sent to the server for alerts, whatever its answer (it may have arrived): what sign-out removes. */
+    @Volatile
+    private var alertsSent: String? = null
+
+    /**
+     * Held only to look at or set [renewal], never across the network; never while holding this object's own lock
+     * (b59: a hung renewal held every signed call).
+     */
+    private val renewing = Any()
+
+    /**
+     * The one renewal on its way ([renew]), spending the pair whose access token is [from]. Joined on [from] alone (b59
+     * review L1): a pair belongs to one sign-in, and a waiting call checks its own sign-in again after the wait.
+     */
+    private class Renewal(val from: String) {
+        val done = java.util.concurrent.CountDownLatch(1)
+
+        /** What a call says instead of "no connection" when this renewal got none: not safe, or paused (P216). */
+        @Volatile
+        var instead: Reply? = null
+    }
+
+    private var renewal: Renewal? = null
+
+    /**
+     * Which sign-in this is: changed by a wipe, an ending and every new sign-in. A call or renewal that was on its way
+     * before the change writes and ends nothing when it comes back (review, 30 Nov: a renewal that answered after
+     * sign-out put the old person's tokens back, or ended the next person's sign-in).
+     */
+    @Volatile
+    private var generation = 0
+
+    /**
+     * `bootstrap` `granted` (Access G1 to G5): from the server's last start answer this run, in memory only; empty until
+     * one comes, and after sign-out. Read again whenever the app comes to the front ([start]) and on any alert ([regrant]).
+     */
+    @Volatile
+    var granted: List<Grant> = emptyList()
+        private set(value) {
+            field = value
+            // S6 (b88): the SMS listener follows every start answer, wipe and ending of the sign-in (ReceiverInbox).
+            ReceiverInbox.follow(app, value)
+        }
+
+    /** Goes up with every start answer that set [granted]: a reading on an alert that began before one is dropped. */
+    private var grantedBy = 0L
+
+    /** One reading on an alert at a time; alerts that come while it runs ask for none. */
+    private val regranting = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Which sign-in this is, for work that must not outlive it (the face part's contact and last sync, P135). */
+    val signInNumber: Int get() = generation
+
+    @Volatile
+    var door: Door = Door.Out()
+        private set
+
+    /** Told after every change of [door], from whichever thread made it. */
+    @Volatile
+    var onChange: () -> Unit = {}
+
+    /** Called at the end of every wipe: the sign-up's desk drops what it holds in memory ([SignupDesk]). */
+    @Volatile
+    var onWipe: (() -> Unit)? = null
+
+    private fun show(next: Door) {
+        door = next
+        onChange()
+    }
+
+    /** The ID of the person whose data this phone holds; null when it holds nobody's. Not a secret. */
+    val user: String? get() = prefs.getString(USER, null)
+
+    /**
+     * Whose key this phone holds, as the lock screen says it before unlocking (MD hand test, 1 Dec): the person's name
+     * from the start answer (`full_name`), else the sign-in address. Wiped with the rest at sign-out.
+     */
+    val shownAs: String? get() = prefs.getString(NAME, null) ?: user
+
+    /** The lock numbers kept for the door (S23); null before the first start answer. */
+    val keptLock: LockNumbers?
+        get() = if (prefs.contains(AWAY)) LockNumbers(prefs.getInt(AWAY, 0), prefs.getInt(MISSES, 0), prefs.getInt(OFFLINE, 0)) else null
+
+    /** A finished sign-in waits in memory for the key to be made. */
+    val waiting: Boolean get() = fresh != null
+
+    /**
+     * B70 for a renewal (MD, 9 Dec, A): the server's last word, kept in plain prefs (yes or no, not secret), so a renewal
+     * after a restart, before any start answer, follows it. Gone with every wipe (sign-out, another person, through
+     * [wipe]), with `account_disabled`, and at the next sign-in (a key erase signs the person in again; the exchange
+     * itself always takes the default). `no_access` keeps it, as it keeps the tokens.
+     */
+    private fun unauthorizedClientEnds(): Boolean = SettingsInUse.now.signoutOnUnauthorizedClient || prefs.getBoolean(SIGNOUT_ON_UNAUTHORIZED_CLIENT, false)
+
+    /** The settings at the door, before anyone opened the app: nobody's, with the kept lock numbers where stricter. */
+    fun doorSettings(): AppSettings = AppSettings.parse(base + LockNumbers.of(AppSettings.parse(base).settings).stricter(keptLock).asSettings()).settings
+
+    private fun id() = UUID.randomUUID().toString()
+
+    private fun secret() = SignIn.secret(ByteArray(32).also { SecureRandom().nextBytes(it) })
+
+    /**
+     * The pair in use. Nothing while the app is locked (owner's review, 30 Nov: a renewal that answered after the app
+     * locked left its pair handed out from memory); a pair waiting in memory then waits only for [settle]. Before the
+     * phone's key exists, the first sign-in's pair is the one in memory.
+     */
+    private fun tokens(): Tokens? = if (PhoneLock.hasKey(app) && !Session.isOpen) null else waitingPair() ?: Tokens.parse(safe.get(TOKENS))
+
+    /** [fresh], unless it was renewed under a key that is gone since. */
+    private fun waitingPair(): Tokens? = fresh?.takeIf { freshKey == null || freshKey == PhoneLock.keyId(app) }
+
+    /**
+     * S1, S7: a new attempt. The address for the phone's browser, or null for a build that can sign in nowhere
+     * (S29). An earlier attempt is worthless from here on.
+     */
+    @Synchronized
+    fun begin(): String? {
+        val made = Attempt(secret(), secret(), running())
+        val address = SignIn.authorise(config, made.state, made.verifier)
+        if (address == null) {
+            show(Door.Out(SignInFailure.NOT_SET_UP.sentence))
+            return null
+        }
+        attempt = made
+        show(Door.Out(started = true))
+        return address
+    }
+
+    /** The phone could not open the address (no browser): the attempt is dropped. */
+    @Synchronized
+    fun notStarted() {
+        attempt = null
+        show(Door.Out(SignInFailure.NO_BROWSER.sentence))
+    }
+
+    /**
+     * The app's own sign-in (P82, [SignupDesk]) stopped before its return: the attempt is dropped and [why] is shown
+     * (null: the person cancelled the fingerprint; nothing to say).
+     */
+    @Synchronized
+    fun stopped(why: String?) {
+        attempt = null
+        if (door !is Door.In) show(Door.Out(why))
+    }
+
+    /**
+     * Before a key is made for [user] (P82 enrolment): the data of a different person on this phone is wiped first,
+     * the lock's key too, as at a sign-in (S24). The user names are mail addresses: compared without case.
+     * Assumed, and for the server's owner to confirm: the sign-in service's user name (the registration's
+     * `user.name`) is always the ERP's user ID. Where they differ, the same person's data is wiped here.
+     */
+    @Synchronized
+    fun forgetEarlier(user: String) {
+        val kept = this.user ?: return
+        if (!kept.equals(user, ignoreCase = true)) wipe()
+    }
+
+    /** A link opened the app. Believed only as the one return of the attempt in progress (S1 to S10). */
+    fun returned(link: String) {
+        // A link for another address is not a return at all: it leaves the attempt in progress alone (review, 30 Nov:
+        // any app could end a real sign-in with a stray link).
+        if (!link.startsWith(config.returnAddress + "?")) return
+        val pending = synchronized(this) { attempt }
+        val checked = SignIn.checkReturn(config, pending?.state, pending?.startedAt ?: 0, running(), link)
+        // Not this attempt's own return (a wrong state, a damaged link): the attempt stays in progress, as for a stray
+        // link (owner's review, 30 Nov: another app could cancel a sign-in with an explicit intent).
+        if (pending != null && checked is Returned.Refused && checked.why == SignInFailure.WRONG_LINK) return
+        // Taken out only now that it is this attempt's own: one attempt, one return.
+        val made = synchronized(this) { if (attempt === pending) attempt.also { attempt = null } else null }
+        // Two returns at once: the other one took the attempt and is signing in; this one says nothing (second review).
+        if (checked is Returned.Code && pending != null && made == null) return
+        val http = http
+        if (checked !is Returned.Code || made == null || http == null) {
+            // A link nobody asked for changes nothing for a person who is signed in (S4).
+            if (made != null || door is Door.Out) show(Door.Out(((checked as? Returned.Refused)?.why ?: SignInFailure.NOT_SET_UP).sentence))
+            return
+        }
+        show(Door.Busy)
+        // B70 (MD, 9 Dec, A): a new sign-in starts from the default; the kept switch is the last sign-in's.
+        prefs.edit(commit = true) { remove(SIGNOUT_ON_UNAUTHORIZED_CLIENT) }
+        val answer = SignIn.tokens(http.form(SignIn.TOKEN, SignIn.form(SignIn.exchangeForm(config, checked.code, made.verifier)), id(), streamed = true), wall(), unauthorizedClientEnds = false)
+        if (answer !is TokenAnswer.Got) {
+            show(Door.Out(SignIn.failure(answer)?.sentence)) // S6, S28
+            return
+        }
+        // In memory until the server said who this is: nothing of a sign-in is written beside another person's data.
+        synchronized(this) {
+            generation++
+            fresh = answer.tokens
+            freshOwner = null // nobody's until the start answer names the person
+            freshKey = null
+        }
+        start()
+    }
+
+    /** Every call of the app: it carries the token, and a refusal is one renewal away from "signed out" (S11 to S15). */
+    val transport = Transport { method, args, trackingId -> signedCall(method, args, trackingId, read = false) }
+
+    /** The same for calls that only read: sent as GET (see [HttpTransport.callAs]). */
+    val reader = Transport { method, args, trackingId -> signedCall(method, args, trackingId, read = true) }
+
+    /**
+     * [transport] and [reader] bound to the sign-in numbered [made] (P135's face part): once that sign-in has ended
+     * (signed out, another person) every call answers 401 and nothing is sent under the next person's tokens.
+     */
+    fun transportFor(made: Int) = Transport { method, args, trackingId -> signedCall(method, args, trackingId, read = false, expect = made) }
+    fun readerFor(made: Int) = Transport { method, args, trackingId -> signedCall(method, args, trackingId, read = true, expect = made) }
+
+    /**
+     * The last start answer kept in the safe, as plain values: what an own check-in without signal needs (the sites, the
+     * person). Null while locked or signed out. Past the offline hours no screen shows it (the door decides).
+     */
+    fun keptStart(): Map<String, Any?>? = if (tokens() == null) null else (freshStart ?: safe.get(START))?.let(::startMap)
+
+    /** True while someone is signed in and the app shows their screens. */
+    val signedIn: Boolean get() = door is Door.In
+
+    private fun signedCall(method: String, args: Map<String, String?>, trackingId: String, read: Boolean, expect: Int? = null): Reply {
+        val reply = signedOnce(method, args, trackingId, read, expect)
+        if (read || !SignedDecision.resends(method)) return reply
+        return decided(method, args, trackingId, reply, expect)
+    }
+
+    /**
+     * S10 (core `SignedDecision`): after a signed decision's answer. SD9: `signature_used` while `request_status` says
+     * it was carried out: the same call once more gives its first answer (that answer too may be lost: kept as below);
+     * SD12: `not_received` is not final while a slow first call may still run (the server answers the same then): kept
+     * like `in_progress`; closed with [SignedDecision.USED_LOST_CODE] only once the first send is older than
+     * [SignedDecision.USED_LOST_AFTER_MS]. Not carried out yet: kept like `in_progress`, sent again by itself with the same ID and header. SD6: a lost
+     * answer, no signal or a busy server: kept in the outbox with its header, and said so ([Reply.kept]). A decision
+     * sent without a header (none was made) is not kept.
+     */
+    private fun decided(method: String, args: Map<String, String?>, trackingId: String, reply: Reply, expect: Int?): Reply {
+        val requestId = args["request_id"] ?: trackingId
+        val header = DECISIONS.made(requestId) ?: outbox.decisionHeader(requestId) ?: return reply
+        var answer = reply
+        if (reply is Reply.Answer && reply.fields["code"] == SignedDecision.USED) {
+            val status = Requests.status(signedOnce(Requests.STATUS, Requests.statusArgs(requestId), id(), read = true, expect = expect))
+            // SD12 (the outbox's own clocks, corrected as its deadlines): still not received long after the first send (the server's abandoned-call time has passed): it can
+            // never pass, so it is closed once. Sooner, a slow first call may still be running: kept like `in_progress`.
+            if (status?.state == RequestProgress.NOT_RECEIVED && outbox.usedLost(requestId)) {
+                return Reply.Answer(reply.status, SignedDecision.USED_LOST, mapOf("code" to SignedDecision.USED_LOST_CODE))
+            }
+            if (status?.state != RequestProgress.DONE) return kept(method, args, requestId, header, reply)
+            answer = signedOnce(method, args, trackingId, read = false, expect = expect)
+        }
+        return if (SignedDecision.keeps(answer)) kept(method, args, requestId, header, answer) else answer
+    }
+
+    /** SD6: [reply] kept in the outbox with its [header] and said so; as it was when the outbox cannot keep it. */
+    private fun kept(method: String, args: Map<String, String?>, requestId: String, header: String, reply: Reply): Reply {
+        if (!outbox.keepDecision(method, args, requestId, header)) return reply
+        return when (reply) {
+            is Reply.NoConnection -> reply.copy(kept = true)
+            is Reply.Answer -> reply.copy(kept = true)
+            is Reply.Unsafe -> reply
+        }
+    }
+
+    private fun signedOnce(method: String, args: Map<String, String?>, trackingId: String, read: Boolean, expect: Int? = null): Reply {
+        val http = http ?: return Reply.NoConnection("no server address is set in this build")
+        val mine = generation
+        if (expect != null && expect != mine) return Reply.Answer(401)
+        // Nothing is sent for nobody: locked, or signed out.
+        val first = usable(mine) ?: return Reply.Answer(401)
+        val reply = http.callAs(first.access, method, args, trackingId, read)
+        if (reply !is Reply.Answer || reply.status != 401) return reply
+        // DA-1 (sir, #225; PR #286): the account switched off (rule 7: deactivation): no renewal, all of it goes.
+        if (refusalCode(http, first, reply.fields["code"], read) == ACCOUNT_DISABLED) return reply.also { disabled(mine) }
+        // The server refused the token although the clock said it was good: one renewal, the call once more (S12).
+        // A renewal without an answer keeps the sign-in (S14), so the call is "no connection", never "signed out".
+        // A call of a sign-in that changed meanwhile answers as refused, never as "no connection" to try again.
+        // A renewal refused as not safe is said as such, never as "no connection" (the sign-in stays, nothing is wiped).
+        var instead: Reply? = null
+        val second = renew(first, mine) { instead = it } ?: return if (generation != mine || tokens() == null) reply else instead ?: Reply.NoConnection("the renewal got no answer")
+        // Another sign-in began meanwhile: this call was this person's and is never sent under the next one's pair
+        // (owner's review, 30 Nov: A's selfie and place under B's account).
+        if (generation != mine) return reply
+        val again = http.callAs(second.access, method, args, trackingId, read)
+        // S15: never a loop. Opus B1: the second 401's own code decides, as the first's.
+        // P216 (S9): an ending code (`refresh_reused`, a pair a grace revoked used again) ends it with its own reason.
+        if (again is Reply.Answer && again.status == 401) refusalCode(http, second, again.fields["code"], read).let { if (it == ACCOUNT_DISABLED) disabled(mine) else endedBy(mine, it) }
+        return again
+    }
+
+    /**
+     * One face file into [part] (P135; [HttpTransport.fetch]), signed like every call: a refused token is renewed
+     * once, and a file of a sign-in that changed meanwhile is never asked under the next one's pair.
+     */
+    fun fetch(method: String, args: Map<String, String?>, part: java.io.File, size: Long, progress: (Long) -> Unit, expect: Int? = null, seen: ((String?, Long) -> Unit)? = null): Fetched =
+        // b58 (core `Lanes` L6, L7): a big transfer (lane 4): one at a time, paused while waiting attendance is being sent
+        // or the server asked to wait. Not for marks that merely wait (no signal, or refused for now): those may wait for
+        // hours, and a run starts at every unlock, return and new network anyway.
+        APP_LANES.big({ outbox.sending }) { fetchNow(method, args, part, size, progress, expect, seen) }
+
+    private fun fetchNow(method: String, args: Map<String, String?>, part: java.io.File, size: Long, progress: (Long) -> Unit, expect: Int?, seen: ((String?, Long) -> Unit)?): Fetched {
+        val http = http ?: return Fetched.Lost("no server address is set in this build")
+        val mine = generation
+        if (expect != null && expect != mine) return Fetched.Refused(401, null)
+        val first = usable(mine) ?: return Fetched.Refused(401, null)
+        val got = http.fetch(first.access, method, args, part, size, id(), progress, seen)
+        if (got !is Fetched.Refused || got.status != 401) return got
+        if (got.code == ACCOUNT_DISABLED) return got.also { disabled(mine) } // DA-1, as in [signedCall] (a GET: its code comes)
+        var instead: Reply? = null
+        val second = renew(first, mine) { instead = it } ?: return if (generation != mine || tokens() == null) got else (instead as? Reply.Unsafe)?.let { Fetched.Unsafe(it.clock) } ?: Fetched.Lost("the renewal got no answer")
+        if (generation != mine) return got
+        val again = http.fetch(second.access, method, args, part, size, id(), progress, seen)
+        if (again is Fetched.Refused && again.status == 401) if (again.code == ACCOUNT_DISABLED) disabled(mine) else endedBy(mine, again.code)
+        return again
+    }
+
+    /**
+     * One picture of the signed-in person's server (cleanup 2.40: `entry_photo`), in memory only; null when there is
+     * none. The token is renewed ahead of time by the clock, like every call ([usable]), but never on a 401: a refusal
+     * is no picture, and nothing is renewed or ended for it (the screens' own calls do that). A picture of a sign-in
+     * that changed meanwhile is never handed on.
+     */
+    fun picture(method: String, args: Map<String, String?>, refused: (Reply.Answer) -> Unit = {}): ByteArray? {
+        val http = http ?: return null
+        val mine = generation
+        val first = usable(mine) ?: return null
+        return http.picture(first.access, method, args, id(), refused)?.takeIf { generation == mine }
+    }
+
+    /**
+     * DA-1: a 401 says the account is switched off. A write's 401 often comes without its body (the phone's HTTP code
+     * drops it on a streamed POST), so a write's 401 not saying `account_disabled` is followed by one GET with the same token, the
+     * start call (`require_user`), and its code decides (Opus M1). Once per refusal, never a loop; nothing else is read.
+     */
+    /** The 401's code that decides: the call's own, or for a write the start call's (b87: an ending code too, P216). */
+    private fun refusalCode(http: HttpTransport, with: Tokens, code: String?, read: Boolean): String? {
+        // Opus M-1: a write's 401 with any other code (a header's `invalid_token`) is read once as well.
+        if (read || code == ACCOUNT_DISABLED) return code
+        val probe = http.callAs(with.access, SignIn.BOOTSTRAP, emptyMap(), id(), read = true)
+        return (probe as? Reply.Answer)?.takeIf { it.status == 401 }?.fields?.get("code")
+    }
+
+    private fun usable(mine: Int): Tokens? {
+        // Read, then checked: a bound call never goes out with a later person's token.
+        val now = tokens()?.takeIf { generation == mine } ?: return null
+        // By the phone's clock only: no server has refused anything yet. ([SignIn.renewDue] is false without a
+        // renewal token, so the clock alone never reaches the ending in [renew]; an ending there keeps the faces.)
+        return if (SignIn.renewDue(now, wall())) renew(now, mine, serverSaid = false) ?: tokens()?.takeIf { generation == mine } else now
+    }
+
+    /**
+     * One renewal at a time: two calls must never both spend the same renewal token. Null: none was made. The renewal's
+     * network call holds no lock (b59): a call that finds one on its way for the same pair waits for it, at most
+     * [renewWaitMs], and then takes what is stored (the new pair, or nothing: "no answer", the sign-in stays). The
+     * renewal itself ends within its own time limit ([CallLimits]), so the next one can start after it.
+     */
+    /**
+     * [instead]: told what the call says when the renewal got no pair: refused as not safe ([Reply.Unsafe]), or the app
+     * paused by the server ([PAUSED_REPLY], P216); the sign-in stays (S14).
+     */
+    private fun renew(old: Tokens, mine: Int, serverSaid: Boolean = true, instead: (Reply) -> Unit = {}): Tokens? {
+        val http = http ?: return null
+        var refresh: String? = null
+        var now: Tokens? = null
+        val (mineToRun, other) = synchronized(renewing) {
+            // The sign-in the call belongs to has ended meanwhile: no pair of the next one is handed to it.
+            if (generation != mine) return null
+            val kept = tokens() ?: return null
+            if (kept.access != old.access) return kept // another call of this same sign-in renewed it in the meantime
+            now = kept
+            refresh = kept.refresh
+            val running = renewal?.takeIf { it.from == kept.access }
+            if (running != null || refresh == null) null to running
+            else Renewal(kept.access).also { renewal = it } to null
+        }
+        if (other != null) {
+            // Another call is renewing this pair: never a second renewal beside it (both would spend one renewal token).
+            try {
+                other.done.await(renewWaitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+            } catch (e: InterruptedException) {
+                // b59 review SF2: stopped while waiting: "no answer" as for a wait past its time (the pair only if it changed).
+                Thread.currentThread().interrupt()
+            }
+            other.instead?.let(instead)
+            // What it stored, read again as any call reads it (locked, ended, another person: nothing).
+            return tokens()?.takeIf { generation == mine && it.access != old.access }
+        }
+        if (mineToRun == null) {
+            // Nothing to renew with: the sign-in ends; the faces stay (only `account_disabled` and the server's ending
+            // codes take them, DA-1, b93).
+            ended(mine, serverSaid = serverSaid)
+            return null
+        }
+        try {
+            return renewOn(http, now!!, refresh!!, mine, mineToRun, instead)
+        } finally {
+            synchronized(renewing) { if (renewal === mineToRun) renewal = null }
+            mineToRun.done.countDown()
+        }
+    }
+
+    /** The renewal's own call and what follows from its answer; [renewal] is this one, kept until it returns. */
+    private fun renewOn(http: HttpTransport, now: Tokens, refresh: String, mine: Int, run: Renewal, instead: (Reply) -> Unit): Tokens? =
+        when (val answer = SignIn.tokens(http.form(SignIn.TOKEN, SignIn.form(SignIn.renewForm(config, refresh)), id()), wall(), before = now, unauthorizedClientEnds = unauthorizedClientEnds())) {
+            is TokenAnswer.Got -> {
+                val kept = synchronized(this) {
+                    // Signed out, ended or someone else signed in while it was on its way: the pair is nobody's now.
+                    if (generation != mine) return@synchronized false
+                    // The server has already replaced the pair. If the app locked meanwhile and the safe takes
+                    // nothing, the new pair waits in memory for the next opening instead of being lost.
+                    if (fresh != null || !safe.put(TOKENS, answer.tokens.sealed())) {
+                        // The pair renewed for the recorded person, unless a waiting sign-in's owner is still unknown.
+                        if (fresh == null) {
+                            freshOwner = user
+                            freshKey = PhoneLock.keyId(app)
+                        }
+                        fresh = answer.tokens
+                    }
+                    true
+                }
+                if (kept) answer.tokens
+                else {
+                    // Told to the server, so the pair cannot be used by anyone; without an answer it runs out.
+                    http.form(SignIn.REVOKE, SignIn.form(mapOf("token" to answer.tokens.access, "client_id" to config.clientId)), id(), bearer = answer.tokens.access)
+                    null
+                }
+            }
+            TokenAnswer.Refused -> {
+                ended(mine) // S13
+                null
+            }
+            is TokenAnswer.Ended -> {
+                // P216 (S9): the server ended this sign-in (`refresh_reused`, `sign_in_ended`, `sign_in_expired`). As S13,
+                // with the server's reason; the unsent work stays sealed on the phone for the next sign-in. b93 (MD, 11 Dec):
+                // a sign-out for safety takes the downloaded workers' faces too.
+                ended(mine, answer.why, faces = true)
+                null
+            }
+            is TokenAnswer.NoAnswer -> {
+                (answer.unsafe ?: PAUSED_REPLY.takeIf { answer.paused })?.let { run.instead = it; instead(it) }
+                // P216 (S9) `refresh_raced`: another request of this sign-in got the new pair: the stored one, read again;
+                // none stored is "no answer" as below (tried again later, never a sign-out).
+                if (answer.raced) tokens()?.takeIf { generation == mine && it.access != now.access }
+                else null // S14: the server did not say no
+            }
+        }
+
+    /**
+     * DA-1 (sir, #225; PR #286): a 401 with `account_disabled`: the account is switched off (rule 7: deactivation). As
+     * [ended], and the unsent work goes too (as `no_access`), and the person is told how much.
+     */
+    @Synchronized
+    private fun disabled(of: Int) {
+        if (of != generation) return
+        val erased = eraseOutbox()
+        // BG-1: the send copies, the token and the job go now, also while locked (the outbox's own erase may wait for it).
+        SendSafe.wipe(app)
+        grantedBy++
+        prefs.edit(commit = true) { remove(SIGNOUT_ON_UNAUTHORIZED_CLIENT) }
+        ended(of, SignInFailure.NOT_ALLOWED, faces = true)
+        if (erased > 0) show(Door.Out(SignInFailure.NOT_ALLOWED.sentence + " " + Outbox.erasedWords(erased)))
+    }
+
+    /** S-b: the unsent work goes now; while locked, at the next opening ([opened]), never uncounted. How many went now. */
+    private fun eraseOutbox(): Int = outbox.forget() ?: 0.also { prefs.edit(commit = true) { putBoolean(ERASE_DUE, true) } }
+
+    /**
+     * b93 (MD, 11 Dec 2026): a 401 after a renewal, by its code: a server's ending code ([SignIn.ENDING_CODES],
+     * `refresh_reused`, `sign_in_ended`, `sign_in_expired`) is a sign-out for safety and takes the workers' faces too; a
+     * bare 401 or another code keeps them. The unsent work stays either way.
+     */
+    private fun endedBy(of: Int, code: String?) = ended(of, SignIn.endedBy(code), faces = code in SignIn.ENDING_CODES)
+
+    /**
+     * The sign-in ended. The tokens go; the person's other data stays for when they sign in again. The workers' faces
+     * (P135: face numbers, face key, registration) go only with [faces]: the account switched off (DA-1, sir, PR #286;
+     * P172: `account_disabled`) and, since b93 (MD, 11 Dec 2026), the server's ending codes (a sign-out for safety:
+     * `refresh_reused`, `sign_in_ended`, `sign_in_expired`). [faces] uses the existing withdrawal
+     * ([com.example.erp.face.FaceKit.withdraw]): the team's unsent marks and every other unsent work stay (rule 7).
+     * A bare 401 (a gateway, a token refusal, a module without the code) keeps them.
+     * [of]: the sign-in the refusal was about; an ending of an earlier one changes nothing now.
+     */
+    @Synchronized
+    private fun ended(of: Int, why: SignInFailure = SignInFailure.ENDED, faces: Boolean = false, serverSaid: Boolean = true) {
+        if (of != generation) return
+        generation++
+        granted = emptyList()
+        fresh = null
+        freshStart = null
+        freshOwner = null
+        freshKey = null
+        safe.remove(TOKENS)
+        safe.remove(START)
+        // BG-1 (B4, Opus review of 3a36a0bd): every ending, a sign-out for safety too, takes the second safe whole (the
+        // token, every copy, the key, the job); the unsent work stays only in the fingerprint-sealed outbox.
+        SendSafe.wipe(app)
+        // b34 (rule 7, OC7): the screens' kept copies go with any ending (the server's, deactivation, too long unused).
+        KeptCopies.wipe(app)
+        forgetServerFiles(app) // DF14: the files opened from Drive go with any ending too
+        // b61: mail goes with any ending of the ERP sign-in (its pair, its session, the recent mail kept).
+        MailLink.wipe(app)
+        // Only the account's switch-off and the server's ending codes end face work on this phone (P135, DA-1, b93).
+        // Never a bare 401 or the phone's own
+        // clock (too long unused): the downloaded faces have their own proven limit and their own lock (PhoneFaces),
+        // and the next sign-in of another person wipes everything.
+        if (faces) com.example.erp.face.FaceKit.withdraw(app)
+        // The server's word (not the phone's clock: too long unused, a renewal entered by the clock alone) ends the chat
+        // on this phone: the chat store, its key and the chat session (chat plan, row 7; C19).
+        if (serverSaid) ChatStore.forget(app)
+        // S34: any ending of a sign-in clears the last use: the next sign-in starts its own count of days (second review
+        // of b5014ac8, S4; of 19c7660, B1: never signed out for good).
+        prefs.edit(commit = true) { USE_KEYS.forEach(::remove) }
+        show(Door.Out(why.sentence))
+    }
+
+    /** S34: a use now; [serverMs] the server's own time when a start answer brought it. */
+    private fun mark(serverMs: Long? = null) = UseMark(serverMs, wall(), running(), boot())
+
+    /** S34: the last use kept; null before the first. */
+    private fun lastUse(): UseMark? = if (!prefs.contains(LAST_USED_WALL)) null
+    else UseMark(
+        if (prefs.contains(LAST_USED)) prefs.getLong(LAST_USED, 0L) else null,
+        prefs.getLong(LAST_USED_WALL, 0L), prefs.getLong(LAST_USED_SINCE_BOOT, 0L), prefs.getInt(LAST_USED_BOOT, -1),
+    )
+
+    /** B46: the last start answer the server gave (its time, the boot count, the time since boot); null before one. */
+    private fun lastAnswer(): UseMark? = if (!prefs.contains(ANSWER_SINCE_BOOT)) null
+    else UseMark(
+        if (prefs.contains(ANSWER_SERVER)) prefs.getLong(ANSWER_SERVER, 0L) else null,
+        0L, prefs.getLong(ANSWER_SINCE_BOOT, 0L), prefs.getInt(ANSWER_BOOT, -1),
+    )
+
+    /** B46: past the offline hours since the last start answer, by [LockRules.offlineDue]. */
+    private fun offlineDue(now: UseMark): Boolean =
+        LockRules.offlineDue(lastAnswer(), now, lastUse()?.wallMs, autoTime(), prefs.getInt(OFFLINE, AppSettings.OFFLINE_LOCK_HOURS.default))
+
+    /** b34 (core OfflineCopies OC5, OC6): past the offline hours, by the lock's own rule and clocks: no kept copy is shown. */
+    fun copiesHidden(): Boolean = offlineDue(mark())
+
+    /**
+     * b74 (review 6): about how long until [copiesHidden] turns true, for a screen to ask again at that moment.
+     * [Long.MAX_VALUE] when it is true already or cannot turn true by the clock alone (no start answer, no server time):
+     * nothing to wait for, so a screen looks again only at its own pace (battery). Only a time to look again: the answer itself is always [copiesHidden]'s (a wrong guess here only
+     * means one more look).
+     */
+    fun copiesHiddenInMs(): Long {
+        val now = mark()
+        val answer = lastAnswer()
+        if (answer == null || offlineDue(now)) return Long.MAX_VALUE
+        val limit = LockRules.offlineMs(prefs.getInt(OFFLINE, AppSettings.OFFLINE_LOCK_HOURS.default))
+        val used = if (SignIn.sameStart(answer, now)) now.sinceBootMs - answer.sinceBootMs else now.wallMs - (answer.serverMs ?: return Long.MAX_VALUE)
+        return (limit - used).coerceAtLeast(0)
+    }
+
+    /**
+     * b34: the server's time now, counted on from the last start answer by the time since the phone started; after a
+     * restart of the phone (or before any answer) the phone's clock. Only the time a kept copy is "as of".
+     * ponytail: the phone's clock after a restart; read the server's `Date` of each answer if that ever matters.
+     */
+    fun serverNow(): Long {
+        val answer = lastAnswer()
+        val now = mark()
+        val server = answer?.serverMs
+        return if (server != null && SignIn.sameStart(answer, now)) server + (now.sinceBootMs - answer.sinceBootMs) else now.wallMs
+    }
+
+    /** S34: keep [use] as the last use. */
+    private fun keepUse(use: UseMark) {
+        prefs.edit(commit = true) {
+            use.serverMs?.let { putLong(LAST_USED, it) } ?: remove(LAST_USED)
+            putLong(LAST_USED_WALL, use.wallMs)
+            putLong(LAST_USED_SINCE_BOOT, use.sinceBootMs)
+            putInt(LAST_USED_BOOT, use.boot)
+        }
+    }
+
+    /**
+     * S34: [now] checked against the last use with [days]: too long unused signs out (as S13) and tells the server as
+     * Sign out does, off this thread; otherwise [now] is kept as the last use. True when still signed in.
+     */
+    @Synchronized
+    private fun stillUsed(now: UseMark, days: Int): Boolean {
+        val last = lastUse()
+        if (SignIn.unusedTooLong(last, now, days)) {
+            val pair = tokens()
+            val registered = alertsTold != null || prefs.getBoolean(ALERTS_TOLD, false)
+            ended(generation, SignInFailure.UNUSED, serverSaid = false)
+            val tell = tellServer(pair, null, registered)
+            kotlin.concurrent.thread { tell() }
+            return false
+        }
+        keepUse(SignIn.afterUse(last, now))
+        return true
+    }
+
+    /**
+     * Asks the server who this is and what it allows (`bootstrap`, read with GET as API.md says), at sign-in and after
+     * every opening of the app (S19 to S27). Without an answer the last one, kept in the safe, stays in use. Then a
+     * crash report kept from an earlier run goes, for the signed-in person only (P150, core CrashReport C10).
+     */
+    fun start() {
+        // The sign-in this start is for: a late answer of an earlier one (signed out, another person) changes nothing.
+        val mine = generation
+        if (tokens() == null) return
+        val callId = id()
+        val codes = RefusalCodes(reader)
+        val result = Saver(tracer, codes).save(callId, "Start", SignIn.BOOTSTRAP, emptyMap())
+        // The server ended the sign-in on the way (the door says so already), or the app locked: nothing to show.
+        if (tokens() == null) return
+        // DA-1 (sir, #225; PR #286): only a 403 with `no_access` is the account's refusal. A 403 without it (a gateway) and
+        // any other refusal (a 429 rate limit, another 4xx) keep everything: the last start stays; without one, "Please
+        // try again later" (S19b) with its "Try again" (Door.Stuck, retry): the recovery passes also ask again by
+        // themselves (MainActivity's onPass), spaced by Recovery's waits (5 s, 15 s, 60 s, then every 5 minutes).
+        val noAccess = result.outcome == Outcome.NOT_ALLOWED && codes.take(callId) == NO_ACCESS
+        when (if (result.outcome == Outcome.NOT_ALLOWED && !noAccess) Outcome.SERVER_FAILED else result.outcome) {
+            Outcome.SAVED, Outcome.STORED_DIFFERENTLY -> {
+                // A late answer of an earlier sign-in: nothing follows (no alerts, crash reports or faces for it).
+                if (!use(startText(result.fields), firstHand = true, mine = mine)) return
+                tellAlerts()
+                // BG-1 (N1): the send-only token, only from the open app and the phone's own sign-in.
+                user?.let { me -> if (door is Door.In && Session.isOpen) SendJob.issue(app, me, transport) }
+                if (door is Door.In) Crashes.send(app, transport, tracer)
+            }
+            Outcome.NOT_ALLOWED -> {
+                // b34: an account that may not use the app keeps no copies (OC7); a read of this sign-in still on its
+                // way writes none afterwards either: the sign-in's number moves first (second review of ff253f9a).
+                // The door first: a copy's write checks it under the copies' lock, so none is written after the wipe.
+                // The kept start answer goes too, so the next unlock asks the server instead of showing it (Door.In).
+                // An account refusal is a deactivation (rule 7): what it was granted and the workers' faces go at once.
+                synchronized(this) {
+                    if (generation != mine || tokens() == null) return
+                    // `no_access` (P134): the account may not use the app (rule 7: deactivation), so its unsent work goes,
+                    // and the person is told how much. After the check above, so a late refusal of an earlier sign-in
+                    // never erases the next person's outbox.
+                    val erased = eraseOutbox()
+                    // B70's kept word stays: `no_access` keeps the tokens, so a restart still follows the server's last word.
+                    generation++
+                    granted = emptyList()
+                    grantedBy++
+                    freshStart = null
+                    safe.remove(START)
+                    show(Door.Stuck(SignInFailure.NOT_ALLOWED.sentence + (if (erased > 0) " " + Outbox.erasedWords(erased) else ""), retry = false))
+                }
+                KeptCopies.wipe(app)
+                forgetServerFiles(app) // DF14
+                MailLink.wipe(app) // b61: mail goes with the account's refusal too
+                com.example.erp.face.FaceKit.withdraw(app)
+                ChatStore.forget(app) // a deactivation ends chat on this phone too (C19; review of b60, L1)
+            }
+            // No answer, or one that is not a start: what the last start said stays (S27); without one, try again (S26).
+            // S34: after a restart of the phone without the server's time, the phone's clock decides (offline).
+            else -> {
+                // B46: past the offline hours nothing kept is shown; the sign-in stays for the next answer ("Try again").
+                if ((freshStart ?: safe.get(START)) != null && offlineDue(mark())) {
+                    show(Door.Stuck(SignInFailure.OFFLINE_TOO_LONG.sentence, retry = true))
+                    return
+                }
+                if (lastUse() != null && !stillUsed(mark(), prefs.getInt(UNUSED_DAYS, AppSettings.KEY_UNUSED_DAYS.default))) return
+                if (door !is Door.In && door !is Door.Update) show(Door.Stuck(if (result.unsafe) result.sentence else SignIn.startTrouble(result.outcome, refused = result.outcome == Outcome.NOT_ALLOWED).sentence, retry = true))
+            }
+        }
+        // P135: a person with face work: the phone's own time limit lock (also without signal), its state or registration,
+        // the faces of their sites and the face files (com.example.erp.face.PhoneFaces). Its own thread.
+        // A person without face work keeps no face files (they are public models, but take hundreds of MB).
+        (door as? Door.In)?.facts?.let { if (Access.faceWork(it)) com.example.erp.face.PhoneFaces.contact(app, this) else com.example.erp.face.FaceFiles.deleteAll(app) }
+    }
+
+    /**
+     * Google gave this phone its delivery address, at start or anew (`onNewToken`). The server is told at once when
+     * someone is signed in and the app is open; otherwise at the next start answer. Blocks: off the main thread.
+     */
+    fun alertsAt(address: String) {
+        if (address.isEmpty() || address.length > 4096) return
+        alertAddress = address
+        tellAlerts()
+    }
+
+    /**
+     * Tells the server that this phone takes the signed-in person's alerts (`register_device`, one phone per person),
+     * once per sign-in and address. Through the Saver and the signed connection, with its own request ID; the trace
+     * names the fields only. Refused, locked or without an answer: tried again at the next start answer.
+     */
+    private fun tellAlerts() {
+        val address = alertAddress ?: return
+        val mine = generation
+        synchronized(alerts) {
+            // A sign-out (or another sign-in) came while this waited: nothing is sent for the sign-in that ended.
+            if (generation != mine || door !is Door.In || alertsTold == (mine to address)) return
+            alertsSent = address
+            // P157: its request ID as the argument and as the tracking number, the same value.
+            val request = id()
+            val result = Saver(tracer, transport).save(request, "Alerts on this phone", SignIn.REGISTER_PHONE, mapOf("token" to address, "platform" to "android", "request_id" to request))
+            if (result.outcome == Outcome.SAVED && generation == mine) {
+                alertsTold = mine to address
+                // Remembered beyond this process, so a sign-out knows there is a registration to remove. Not the address.
+                prefs.edit(commit = true) { putBoolean(ALERTS_TOLD, true); putString(ALERTS_FOR, told(address)) }
+            }
+        }
+        onChange() // the Alerts screen says whether this phone is registered
+    }
+
+    /**
+     * Whether the server took this phone for the signed-in person's alerts, for the address Google gave this run:
+     * told in this run, or in an earlier run of this sign-in for the same address (the server keeps it until
+     * sign-out; the phone keeps only a fingerprint of that address, never the address). False when nobody is signed
+     * in, when Google has given no address yet, or when the address changed and the server was not told yet.
+     */
+    val alertsRegistered: Boolean
+        get() {
+            if (door !is Door.In) return false
+            val address = alertAddress ?: return false
+            val told = alertsTold
+            if (told != null && told.first == generation && told.second == address) return true
+            return prefs.getString(ALERTS_FOR, null) == told(address)
+        }
+
+    /** A fingerprint of an alert address: says whether it is the one told, never what it is. */
+    private fun told(address: String): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest("alerts-told\n$address".toByteArray()).take(16).joinToString("") { "%02x".format(it) }
+
+    /**
+     * Contract round 6: `granted` read again on an alert. Only while the app is open (a locked app holds no token) and
+     * only `granted` changes; an answer of a sign-in that changed meanwhile, or none, changes nothing. Blocks.
+     */
+    fun regrant() {
+        if (!regranting.compareAndSet(false, true)) return
+        try {
+            val mine = generation
+            val since = synchronized(this) { grantedBy }
+            if (tokens() == null) return
+            val reply = reader.call(SignIn.BOOTSTRAP, emptyMap(), id())
+            if (reply !is Reply.Answer || reply.status !in 200..299) return
+            synchronized(this) {
+                val answer = startMap(startText(reply.fields))
+                // A start answer that came meanwhile is as new or newer: this one is dropped.
+                if (generation == mine && grantedBy == since && SignIn.who(answer) != null) granted = Access.granted(answer["granted"])
+            }
+        } finally {
+            regranting.set(false)
+        }
+    }
+
+    /** [regrant] off the caller's thread (an alert's), unless one is already running. */
+    fun regrantSoon() {
+        if (!regranting.get()) kotlin.concurrent.thread { regrant() }
+    }
+
+    /** "Try again" on a sign-in that got stuck. */
+    fun retry() {
+        show(Door.Busy)
+        start()
+    }
+
+    /**
+     * One start answer, fresh from the server ([firstHand]) or the one kept in the safe. [mine]: the sign-in a fresh one
+     * was asked for; an answer of an earlier one (signed out, another person since) changes nothing. False when it was
+     * dropped or ended the sign-in (too long unused): nothing more follows from it.
+     */
+    @Synchronized
+    private fun use(text: String, firstHand: Boolean, mine: Int? = null): Boolean {
+        if (firstHand && (generation != mine || tokens() == null)) return false
+        val answer = startMap(text)
+        val who = SignIn.who(answer)
+        if (firstHand && who != null) {
+            if (SignIn.earlier(user, who) == Earlier.DIFFERENT_PERSON) {
+                // S24: the earlier person's data goes, the key too, before anything of this one is written.
+                val mine = tokens()
+                wipe()
+                fresh = mine
+            }
+            prefs.edit(commit = true) {
+                putString(USER, who)
+                (answer["full_name"] as? String)?.trim()?.takeIf { it.isNotEmpty() }.let { if (it == null) remove(NAME) else putString(NAME, it) }
+            }
+            freshOwner = who
+            freshStart = text
+        }
+        // G5: only a start answer from the server counts; one kept on the phone grants nothing.
+        if (firstHand) {
+            granted = if (who != null) Access.granted(answer["granted"]) else emptyList()
+            grantedBy++
+        }
+        val now = mark(SignIn.serverTimeMs(answer["server_now_utc"] as? String))
+        // API.md "A time": an offline check-in sends the server's clock minus the phone's at the last connection.
+        if (firstHand && who != null) Attendance.clockOffset(answer, LocalDateTime.now())?.let(outbox::keepClock)
+        // B46: the offline hours count from every start answer that names the person.
+        if (firstHand && who != null) prefs.edit(commit = true) {
+            now.serverMs?.let { putLong(ANSWER_SERVER, it) } ?: remove(ANSWER_SERVER)
+            putLong(ANSWER_SINCE_BOOT, now.sinceBootMs)
+            putInt(ANSWER_BOOT, now.boot)
+        }
+        when (val start = SignIn.start(answer, appVersion, keptLock)) {
+            Start.Unreadable -> if (door !is Door.In && door !is Door.Update) show(Door.Stuck(SignInFailure.WHO_UNKNOWN.sentence, retry = true))
+            is Start.Update -> show(Door.Update(start.have, start.need))
+            is Start.Go -> {
+                if (firstHand) prefs.edit(commit = true) {
+                    putInt(AWAY, start.lock.awayMinutes)
+                    putInt(MISSES, start.lock.misses)
+                    putInt(OFFLINE, start.lock.offlineHours)
+                    putInt(UNUSED_DAYS, start.settings.settings.keyUnusedDays)
+                    putBoolean(SIGNOUT_ON_UNAUTHORIZED_CLIENT, start.settings.settings.signoutOnUnauthorizedClient)
+                }
+                // S34: every start answer is a use, judged with the server's own time (`server_now_utc`): after a restart
+                // of the phone the decision is made here (second review of b5014ac8, SF2, SF3).
+                if (firstHand && !stillUsed(now, start.settings.settings.keyUnusedDays)) return false
+                SettingsInUse.now = start.settings.settings
+                val facts = Access.facts(answer)
+                // R15: a person without face work (a PM anywhere, or a role that no longer uses it) keeps no workers' faces.
+                if (Access.faceWithdrawn(facts)) com.example.erp.face.FaceKit.withdraw(app)
+                show(Door.In(start.person, start.newerServer, start.settings.problems, facts))
+            }
+        }
+        settle()
+        return true
+    }
+
+    /** What waits in memory goes into the safe as soon as the safe is open; a locked safe takes nothing. */
+    @Synchronized
+    private fun settle() {
+        // Never before the phone has recorded whose they are: nothing of a sign-in beside another person's data. A
+        // waiting pair goes in only when the start answer named the person whose data the phone holds (owner's review).
+        val recorded = user ?: return
+        // A pair renewed under a key that is gone since is dropped, never sealed under the new key (second review).
+        if (fresh != null && waitingPair() == null) {
+            fresh = null
+            freshKey = null
+        }
+        fresh?.let { if (freshOwner == recorded && safe.put(TOKENS, it.sealed())) { fresh = null; freshKey = null } }
+        if (fresh == null) freshStart?.let { if (safe.put(START, it)) freshStart = null }
+    }
+
+    /**
+     * The fingerprint opened the app (or made its key). What waited in memory goes into the safe; then what the
+     * safe holds decides what is shown. True when someone is signed in: the caller then asks the server again
+     * with [start], off the main thread.
+     */
+    @Synchronized
+    fun opened(): Boolean {
+        settle()
+        // S-b: an erase decided while locked runs now, and the person is told how much went.
+        if (prefs.getBoolean(ERASE_DUE, false)) outbox.forget()?.let { erased ->
+            prefs.edit(commit = true) { remove(ERASE_DUE) }
+            if (erased > 0) show(Door.Out(SignInFailure.NOT_ALLOWED.sentence + " " + Outbox.erasedWords(erased)))
+        }
+        if (tokens() == null) {
+            if (door !is Door.Out) show(Door.Out())
+            return false
+        }
+        // S34 (`key_unused_days`, owner-only): within one start of the phone, decided now by the time since boot. After
+        // a restart the start answer that follows decides with the server's time (or, without one, the phone's clock).
+        val last = lastUse()
+        val now = mark()
+        val days = prefs.getInt(UNUSED_DAYS, AppSettings.KEY_UNUSED_DAYS.default)
+        if (last != null && SignIn.sameStart(last, now) && !stillUsed(now, days)) return false
+        // After a restart, provisionally by the phone's clock (second review of bf3fcd47): too long unused, nothing kept
+        // is shown; the start answer that follows decides (the server's time), or without one the phone's clock.
+        // B46: past the offline hours, the same: only a new start answer shows what is kept (start() says "Try again").
+        if ((last != null && !SignIn.sameStart(last, now) && SignIn.unusedTooLong(last, now, days)) || offlineDue(now)) {
+            show(Door.Busy)
+            return true
+        }
+        if (door !is Door.In && door !is Door.Update) {
+            val kept = freshStart ?: safe.get(START)
+            // Signed in, but nothing says as whom yet (the first start never came): the server is asked now.
+            if (kept == null) show(Door.Busy) else use(kept, firstHand = false)
+        }
+        return true
+    }
+
+    /**
+     * S16, S17: sign-out, after the person confirmed it once. The phone is wiped before this returns and the person
+     * reads only [SIGNED_OUT]. What it returns tells the server, best effort, and must run off the main thread: the
+     * alert address removed (`unregister_device`), then the token revoked. Whether it was reached is not shown (MD,
+     * 1 Dec). Alerts that still come are dropped: a phone without its key shows none, and the server moves the
+     * address to whoever signs in on this phone next.
+     * @param alertAddress this phone's delivery address for alerts. By default (null): the last one sent to the server,
+     *   read after any registration on its way has ended, else the one Google gave; unknown while a registration was
+     *   made (in this process or an earlier one): Google is asked again, briefly.
+     */
+    fun signOut(alertAddress: String? = null): () -> Unit {
+        // A pair waiting in memory is told to the server too: ending a pair is not handing it out (second review).
+        val last = tokens() ?: fresh
+        val registered = alertsTold != null || prefs.getBoolean(ALERTS_TOLD, false)
+        // Made before the wipe: it takes the send-only token with it, to end it at the server (BG-1).
+        val tell = tellServer(last, alertAddress, registered)
+        wipe()
+        show(Door.Out(SIGNED_OUT))
+        return tell
+    }
+
+    /**
+     * Best effort, never shown: the alert address removed, then the token revoked. Runs off the main thread (sign-out,
+     * and S34's sign-out after too long unused).
+     */
+    private fun tellServer(last: Tokens?, alertAddress: String?, registered: Boolean): () -> Unit {
+        val send = SendBox.token(app)
+        return tell@{
+            val http = http ?: return@tell
+            // BG-1: the send-only token ended first, with its own header alone (the server ends it at sign-out too).
+            send?.let { http.callWithSendToken(it.token, com.example.erp.core.BackgroundSend.REVOKE, emptyMap(), id()) }
+            // SF1 (second review of b5014ac8): the gateway lets these calls in only with a live access token (the revoke
+            // too: only `get_token` is open), so a pair past its life is renewed once first, and once more on a 401.
+            var pair = last
+            fun renewed(p: Tokens): Tokens? = p.refresh?.let { refresh ->
+                (SignIn.tokens(http.form(SignIn.TOKEN, SignIn.form(SignIn.renewForm(config, refresh)), id()), wall(), before = p) as? TokenAnswer.Got)?.tokens
+            }
+            fun refused(reply: Reply) = reply is Reply.Answer && reply.status == 401
+            pair?.let { p -> if (SignIn.renewDue(p, wall()) || p.expiresAt in 1..wall()) pair = renewed(p) ?: p }
+            // After any registration on its way: none can reach the server after this removal.
+            synchronized(alerts) {
+                val made = registered || alertsSent != null
+                val p = pair
+                if (p != null) {
+                    val address = alertAddress ?: alertsSent ?: this.alertAddress ?: if (made) askAddress?.invoke()?.takeIf { it.isNotEmpty() } else null
+                    // The alert address first: it needs the token that the revoke below ends.
+                    if (address != null) id().let { request ->
+                        val args = mapOf("token" to address, "request_id" to request)
+                        if (refused(http.callAs(p.access, SignIn.FORGET_PHONE, args, request))) renewed(p)?.let { again -> pair = again; http.callAs(again.access, SignIn.FORGET_PHONE, args, request) }
+                    }
+                }
+                alertsSent = null
+            }
+            pair?.let { p ->
+                val revoke = { t: Tokens -> http.form(SignIn.REVOKE, SignIn.form(mapOf("token" to t.access, "client_id" to config.clientId)), id(), bearer = t.access) }
+                if (refused(revoke(p))) renewed(p)?.let { revoke(it) }
+            }
+        }
+    }
+
+    /**
+     * Sign-out, and a different person signing in (S24). Wiped, all of it:
+     * 1. the attempt in the browser and a sign-in waiting in memory;
+     * 2. the fingerprint key, its locked data key and the count of misses, and the app's own sign-in keys (P82)
+     *    with their records (`PhoneLock.forget`, which calls `AppKey.forget`);
+     * 3. the safe, whole: the tokens, the server's last start answer (person, roles, sites, settings), the test note,
+     *    and the outbox (core `Outbox`: the saves waiting to send, after the sign-out question listed them);
+     * 4. the open app (the data key in memory is overwritten);
+     * 5. every alert on the phone, the reminder alarm and what the alerts remembered;
+     * 6. who was signed in (the user ID and the name) and the kept lock numbers, with the last use and the last
+     *    start answer of B46 (this class's plain file, cleared whole), and the sign-up's file (`SignupStore`: the
+     *    request, the sign-in key's user name and ID; P82). Not the install ID, which only uninstalling removes;
+     * 7. the Data trace list;
+     * 8. the unsent leave form, the unsent new task and the unsent attendance (own and team) with their request IDs
+     *    (photos are never written to the phone: the in-app camera keeps them in memory);
+     *    and the request IDs of Inbox decisions not yet answered for good (Inbox keeps no list on the phone);
+     *    and every project file opened from Drive (`drive-open/`) with the request IDs of links (Files keeps no list);
+     * 9. the settings in use, back to those of nobody, and a crash report not sent yet (`Crashes.forget`);
+ * 10. everything face: the people, requests, marks, failed checks, attempts and the names' made-up sounds
+ *     (`FaceKit.forget`, plan of 1 Dec); the faces downloaded for the person's sites, the phone's face key and its
+ *     registration, and the downloaded face files (P135; MD, 2 Dec);
+     * 11. the screens' kept copies for reading offline (b34, `KeptCopies`; `Safe.wipe` empties them too);
+ * 12. everything chat: the client closed, the store folder (`noBackupFilesDir/chat`) deleted, the chat session and the
+ *     store's key out of the safe (`ChatStore.forget`; chat plan of 6 Dec, C19).
+ * 13. everything mail: its pair, session and kept recent mail, in their own sealed file (`Safe.MAIL`, emptied by
+ *     `Safe.wipe` through `lock.forget`; b61, `MailLink`);
+ * 14. the second safe (BG-1): the waiting items' send copies, the send-only token, the job's answers, its key, and
+ *     the background job (`SendSafe.wipe`; PhoneLock.forget does it too).
+     * Not wiped: the two Outdoor switches of Display, which are the phone's and say nothing about a person.
+     * Whichever piece adds another kept list adds it here.
+     */
+    @Synchronized
+    private fun wipe() {
+        generation++
+        granted = emptyList()
+        attempt = null
+        fresh = null
+        freshStart = null
+        freshOwner = null
+        freshKey = null
+        alertsTold = null
+        lock.forget()
+        // BG-1: the second safe (the waiting items' send copies, the send-only token), its key and the job. PhoneLock.forget
+        // does it too; here as well, so this list stays whole whatever the lock does.
+        SendSafe.wipe(app)
+        // The face files, the names' made-up sounds and what the face screens hold (plan of 1 Dec). PhoneLock.forget
+        // does it too; here as well, so this list stays whole whatever the lock does.
+        com.example.erp.face.FaceKit.forget(app)
+        ChatStore.forget(app) // item 12; PhoneLock.forget does it too
+        prefs.edit(commit = true) { clear() }
+        SignupStore.forget(app) // the sign-up's record, and the sign-in key's name and ID (P82)
+        outbox.forgetMemory() // the outbox went with the safe (lock.forget); nothing of it stays in memory
+        onWipe?.invoke() // what the sign-up's desk holds in memory (the request, the form's copy with the photo)
+        tracer.clear()
+        TestParts.forgetDrafts()
+        forgetAttendanceDrafts()
+        InboxIds.clear()
+        forgetServerTasks()
+        forgetServerFiles(app) // the files opened from Drive and the request IDs of links (DF14)
+        Crashes.forget(app)
+        KeptCopies.wipe(app)
+        SettingsInUse.now = AppSettings.parse(base).settings
+    }
+
+    companion object {
+        /** G4 for the team's marks (b38), registered once; it uses the newest account. */
+        internal val teamLastSync = com.example.erp.face.PhoneFaces.LastSync { context, _, sameSignIn, progress ->
+            val account = teamAccount ?: return@LastSync
+            val made = account.signInNumber
+            com.example.erp.face.TeamMarks.lastSync(context, account.transportFor(made), account.readerFor(made), account.tracer, sameSignIn, progress)
+        }
+
+        @Volatile
+        private var teamAccount: Account? = null
+
+        const val FILE = "account"
+
+        /** `bootstrap`'s refusal when the account may not use the app (P134). */
+        private const val NO_ACCESS = "no_access"
+
+        /** A 401's code when the account is switched off (DA-1, sir's PR #286). */
+        private const val ACCOUNT_DISABLED = "account_disabled"
+
+        /** P216 (S9) `client_revoked`: the call's answer while the server does not take this app (kept, tried again). */
+        private val PAUSED_REPLY = Reply.Answer(503, SignIn.PAUSED, mapOf("code" to SignIn.CLIENT_REVOKED))
+
+        /**
+         * How long a call waits for a renewal another call has on its way. The renewal itself may take up to
+         * [com.example.erp.core.CallLimits.SAVE_MS] (b59 review SF1); a waiting call gives up sooner, as "no answer".
+         */
+        private const val RENEW_WAIT_MS = 25_000L
+        private const val ERASE_DUE = "outbox-erase-due"
+        private const val USER = "user"
+        private const val NAME = "name"
+        private const val AWAY = "lock-away-minutes"
+        private const val MISSES = "lock-misses"
+        private const val OFFLINE = "lock-offline-hours"
+        private const val ALERTS_TOLD = "alerts-registered"
+        private const val ALERTS_FOR = "alerts-registered-for"
+
+        /** S34: the server's `key_unused_days`, and when the app was last opened (the phone's clock). Not secrets. */
+        internal const val UNUSED_DAYS = "key-unused-days"
+        /** B70's last value from the server (plain: yes or no). */
+        internal const val SIGNOUT_ON_UNAUTHORIZED_CLIENT = "signout-on-unauthorized-client"
+        internal const val LAST_USED = "last-used"
+        internal const val LAST_USED_WALL = "last-used-phone-clock"
+        internal const val LAST_USED_SINCE_BOOT = "last-used-since-boot"
+        internal const val LAST_USED_BOOT = "last-used-boot"
+        /** B46: the last start answer the server gave. */
+        internal const val ANSWER_SERVER = "last-answer-server"
+        internal const val ANSWER_SINCE_BOOT = "last-answer-since-boot"
+        internal const val ANSWER_BOOT = "last-answer-boot"
+        private val USE_KEYS = listOf(LAST_USED, LAST_USED_WALL, LAST_USED_SINCE_BOOT, LAST_USED_BOOT, ANSWER_SERVER, ANSWER_SINCE_BOOT, ANSWER_BOOT)
+
+        /** The safe's names. The safe binds each value to its name, so one can never be read back as the other. */
+        const val TOKENS = "erp-tokens"
+        const val START = "erp-start"
+        const val SIGNED_OUT = "Your sign-out is successful. Your private key and data are erased."
+
+        /** The fields of `bootstrap` that are lists; every other field stays text (or yes/no, below). */
+        private val LISTS = setOf("roles", "sites", "check_in_sites", "role_words", "mailboxes", "granted")
+
+        // Holds only the application's context (Account, Safe and PhoneLock each take applicationContext), which
+        // lives as long as the app itself: no screen is kept alive by it.
+        @SuppressLint("StaticFieldLeak")
+        @Volatile
+        private var one: Account? = null
+
+        /** The app's one account: a sign-in in the browser outlives the screen that started it. */
+        fun of(context: Context): Account = one ?: synchronized(this) {
+            one ?: Account(
+                context,
+                SignInConfig(BuildConfig.SERVER, BuildConfig.CLIENT_ID, BuildConfig.APP_LINK_HOST, BuildConfig.APP_LINK_PATH),
+                BuildConfig.VERSION_NAME,
+                PhoneLock(context.applicationContext),
+                Tracer(),
+                TestParts.serverSettings,
+                askAddress = if (AlertCenter.connect(context.applicationContext)) ({ AlertCenter.addressNow() }) else null,
+                boot = { android.provider.Settings.Global.getInt(context.applicationContext.contentResolver, android.provider.Settings.Global.BOOT_COUNT, -1) },
+                autoTime = { android.provider.Settings.Global.getInt(context.applicationContext.contentResolver, android.provider.Settings.Global.AUTO_TIME, 0) == 1 },
+            ).also { one = it }
+        }
+
+        /** The start answer as one text for the safe: each field as the connection read it. */
+        internal fun startText(fields: Map<String, String?>): String = JSONObject().apply { for ((name, value) in fields) put(name, value ?: JSONObject.NULL) }.toString()
+
+        /**
+         * The kept text as the plain values the rules read: `settings` as a Map, `roles` and `sites` as Lists.
+         * A part that cannot be read is handed on as it is, and the rules say what they make of it.
+         */
+        internal fun startMap(text: String): Map<String, Any?> {
+            val json = try {
+                JSONObject(text)
+            } catch (e: JSONException) {
+                return emptyMap() // not a start answer: the rules answer "unreadable"
+            }
+            return json.keys().asSequence().associateWith { name ->
+                val value = if (json.isNull(name)) null else json.optString(name)
+                try {
+                    when {
+                        value == null -> null
+                        name == "settings" -> settingsMap(JSONObject(value))
+                        // The lists of `bootstrap` (API.md; P142 `role_words`, M3 `mailboxes`): kept as text, read as lists.
+                        name in LISTS -> settingsMap(JSONObject().put("list", JSONArray(value)))["list"]
+                        // `bootstrap`'s yes/no fields (API.md): `manager`, `hr` (P158), `hr_head` (P159) and `has_mailbox`.
+                        name == "manager" || name == "hr" || name == "hr_head" || name == "has_mailbox" -> value == "true" || value == "1"
+                        else -> value
+                    }
+                } catch (e: JSONException) {
+                    value
+                }
+            }
+        }
+    }
+}

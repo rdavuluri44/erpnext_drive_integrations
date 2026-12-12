@@ -1,0 +1,7 @@
+# PENDING (12 Dec 2026): this is the first build's pin (arm64-v8a and armeabi-v7a). The script now builds arm64-v8a
+# only; the pin is replaced by the arm64-only build's SHA-256 when a build machine answers again, and that change is
+# merged only after a second machine with empty caches built the same bytes (pin rule, build-aar.sh).
+# The SHA-256 of the node library that pn/build-aar.sh builds from this folder (b98, 11 Dec 2026: 23,801,158 bytes;
+# arm64-v8a libgojni.so 23,695,016 bytes, armeabi-v7a 22,616,416 bytes; two builds bit-for-bit the same). Gradle builds
+# a library in only when it matches (checkPnLibrary). Change it only together with the source, from a fresh build.
+aa9e34ea2715f213ab48012892206d349c1c2d116e7fb83361f3f32e468e2b97  pn.aar

@@ -115,3 +115,29 @@ class ImportCheck(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
+
+
+class NativePnCheck(unittest.TestCase):
+    """b98: the node library's Gradle check cannot be dropped without the repository check noticing."""
+
+    GOOD = 'val ship = providers.gradleProperty("pnShip")\ntasks.named("preBuild") { dependsOn(checkPnLibrary) }\n'
+
+    def errors(self, gradle):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'mobile-native/pn').mkdir(parents=True)
+            (root / 'mobile-native/app').mkdir(parents=True)
+            (root / 'mobile-native/pn/build-aar.sh').write_text('#!/bin/sh\n', encoding='utf-8')
+            (root / 'mobile-native/app/build.gradle.kts').write_text(gradle, encoding='utf-8')
+            return check_repository.check_native_pn(root)
+
+    def test_both_rules_present_pass(self):
+        self.assertEqual(self.errors(self.GOOD), [])
+
+    def test_a_missing_check_or_ship_switch_is_refused(self):
+        self.assertEqual(len(self.errors(self.GOOD.replace('dependsOn(checkPnLibrary)', ''))), 1)
+        self.assertEqual(len(self.errors(self.GOOD.replace('pnShip', 'pnAar'))), 1)
+
+    def test_without_the_script_nothing_is_asked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(check_repository.check_native_pn(Path(tmp)), [])

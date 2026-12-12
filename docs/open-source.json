@@ -684,8 +684,8 @@
         "mobile-app"
       ],
       "status": "adopted",
-      "note": "the phone finds the face and its points with face_landmarker.task (model float16/1, SHA-256 64184e22), pinned by commit and SHA-256 in deployment/face-models.json (phone_sources) and served read-only to field attendance phones (tools/fetch_face_addon.py, P135); licence file from the repository at release v1.2.3 (1b9800ed)",
-      "not_watched": "the model is fetched from Google's versioned model URL and pinned by SHA-256; a new version only through a pull request"
+      "note": "the phone finds the face and its points with face_landmarker.task (model float16/1, SHA-256 64184e22...0bc9ff): pinned by commit and SHA-256 in deployment/face-models.json (phone_sources) and served read-only to field attendance phones (tools/fetch_face_addon.py, P135), licence file from the repository at release v1.2.3 (1b9800ed); the native app's in-app camera runs it with tasks-vision 1.2.3, whose usage statistics to Google are blocked: the data transport's backend is removed in the manifest and Google's logging addresses are refused by the network security config, for the uploader in its native engine (MD, 30 November 2026); its engine (libmediapipe_tasks_jni.so, from tasks-core) carries its own OpenCV 5.1.0 (Apache-2.0) and other third-party code, all named in its NOTICE, which mobile-native/THIRD-PARTY-NOTICES.md holds word for word; adopted 30 November 2026",
+      "not_watched": "the model is fetched from Google's versioned model URL and pinned by SHA-256 (the app's copy is kept unchanged in mobile-native/app/src/main/assets/, MD 9 December 2026); tasks-vision is pinned by version (1.2.3) and checksum in gradle/verification-metadata.xml; a new version only through a pull request, with the statistics blocks checked again (mobile-native/README.md)"
     },
     {
       "name": "OpenCV (opencv-python-headless)",
@@ -717,10 +717,11 @@
       "repo": "https://huggingface.co/fal/AuraFace-v1",
       "licence": "Apache-2.0",
       "used_in": [
-        "custom-hr (P95)"
+        "custom-hr (P95)",
+        "mobile-native (face add-on, test build)"
       ],
       "status": "adopted",
-      "note": "face recogniser glintr100.onnx only, pinned by commit af6d057 and SHA-256 (deployment/face-models.json); trained on a commercial dataset it does not name; not a copy of InsightFace's non-commercial file of the same name (checksums differ); the repository's other files are InsightFace's and are not used",
+      "note": "face recogniser glintr100.onnx only, pinned by commit af6d057 and SHA-256 (deployment/face-models.json); trained on a commercial dataset it does not name; not a copy of InsightFace's non-commercial file of the same name (checksums differ); the repository's other files are InsightFace's and are not used; the native app runs the same file on the phone (sha256 a7933ea5...5c60, the face trial's copy; MD, 1 December 2026), never in the repository: a field test build takes it from a folder outside it (erpFaceModels)",
       "not_watched": "Hugging Face model repository without releases or a feed the daily watch reads; pinned by commit, a new version only through a pull request"
     },
     {
@@ -728,10 +729,11 @@
       "repo": "https://github.com/yakhyo/face-anti-spoofing",
       "licence": "Apache-2.0",
       "used_in": [
-        "custom-hr (P95)"
+        "custom-hr (P95)",
+        "mobile-native (face add-on, test build)"
       ],
       "status": "adopted",
-      "note": "live-face check: Silent-Face's MiniFASNet V2 and V1SE weights (Minivision, Apache-2.0) as ONNX, release 'weights' of 20 December 2025, pinned by SHA-256; training data not published; the phone app's float32 LiteRT copies are built by us from these ONNX files in deployment/face-models/minifasnet-litert/ (convert.py, SHA256SUMS, rebuild steps)",
+      "note": "live-face check: Silent-Face's MiniFASNet V2 and V1SE weights (Minivision, Apache-2.0) as ONNX, release 'weights' of 20 December 2025, pinned by SHA-256; training data not published; the phone app's float32 LiteRT copies are built by us from these ONNX files in deployment/face-models/minifasnet-litert/ (convert.py, SHA256SUMS, rebuild steps) with onnx2tf 1.28.8 (its download of sample pictures blocked), and the native app pins them by SHA-256 (MiniFASNetV2_float32.tflite 895b6c1e...a6f6, MiniFASNetV1SE_float32.tflite 4978ad69...50a2; 0 changed decisions against OpenCV DNN on 3,100 synthetic inputs per model; MD, 1 December 2026)",
       "watch": [
         "face_anti_spoofing"
       ]
@@ -763,14 +765,15 @@
       ]
     },
     {
-      "name": "LiteRT (ai-edge-litert)",
+      "name": "LiteRT",
       "repo": "https://github.com/google-ai-edge/LiteRT",
       "licence": "Apache-2.0",
       "used_in": [
-        "P95 (build): MiniFASNet ONNX to LiteRT for the phone app"
+        "P95 (build): MiniFASNet ONNX to LiteRT for the phone app",
+        "mobile-native (face add-on)"
       ],
       "status": "adopted",
-      "note": "2.4.1, the Python interpreter onnx2tf imports and the runtime of the equivalence check, pinned with hashes in deployment/face-models/minifasnet-litert/requirements.txt (build exposure: advisories and licence watched); licence read from the installed package",
+      "note": "2.4.1, the Python interpreter onnx2tf imports and the runtime of the equivalence check, pinned with hashes in deployment/face-models/minifasnet-litert/requirements.txt (build exposure: advisories and licence watched); licence read from the installed package; on the phone: com.google.ai.edge.litert:litert 1.4.2 and its litert-api 1.4.2 (Google Maven; OSV: none, 1 December 2026): runs MiniFASNet (float32) on the phone with its bundled CPU runtime, never the Google Play services runtime (that one sends usage data); the 1.x line has no other dependency, no manifest parts and no permissions, and its engine is aligned for 16 KB pages; the 2.x line was not taken because it pulls Play services' model delivery (MD, 1 December 2026: \"2 a\"); adopted 1 December 2026; the Android library is pinned by version and checksum in gradle/verification-metadata.xml, a new version only through a pull request",
       "watch": [
         "ai-edge-litert"
       ]
@@ -804,10 +807,11 @@
       "repo": "https://github.com/microsoft/onnxruntime",
       "licence": "MIT",
       "used_in": [
-        "P95 (build): MiniFASNet ONNX to LiteRT for the phone app"
+        "P95 (build): MiniFASNet ONNX to LiteRT for the phone app",
+        "mobile-native (face add-on)"
       ],
       "status": "adopted",
-      "note": "1.18.1, the reference in onnx2tf's ONNX-against-TensorFlow check, pinned with hashes in deployment/face-models/minifasnet-litert/requirements.txt (build exposure: advisories and licence watched); licence read from the installed package; its GitHub repository did not answer on 1 December 2026, releases continue on PyPI and it is watched through OSV",
+      "note": "1.18.1, the reference in onnx2tf's ONNX-against-TensorFlow check, pinned with hashes in deployment/face-models/minifasnet-litert/requirements.txt (build exposure: advisories and licence watched); licence read from the installed package; its GitHub repository did not answer on 1 December 2026, releases continue on PyPI and it is watched through OSV; on the phone: com.microsoft.onnxruntime:onnxruntime-android 1.32.0 (OSV: none, 1 December 2026): runs the Kokoro voice and AuraFace (since 1 December 2026, MD's decision \"b\": the same pinned .onnx, its numbers equal to OpenCV DNN's on the PC) on the phone; it starts usage statistics to Microsoft (mobile.events.data.microsoft.com, with the Android ID) from ai.onnxruntime.TelemetryInitializer: the provider is removed in the manifest, the address refused by the network security config and telemetry switched off in code (setTelemetry(false)); it merges ACCESS_NETWORK_STATE; adopted 1 December 2026; the Android library is pinned by version and checksum in gradle/verification-metadata.xml, a new version only through a pull request",
       "watch": [
         "onnxruntime"
       ]
@@ -817,12 +821,35 @@
       "repo": "https://huggingface.co/datasets/HuMInGameLab/ControlFace10K",
       "licence": "CC BY 4.0",
       "used_in": [
-        "custom-hr (P95)"
+        "custom-hr (P95)",
+        "mobile-native (face add-on, test build)"
       ],
       "status": "adopted",
-      "note": "3,336 synthetic people, kept as AuraFace numbers only (no picture) in the test-site crowd (custom_hr/test_crowd/); credit: ControlFace10K by HuMInGameLab; also on the phone as strangers.bin (the same 3,336 people with the phone's alignment, built by the developer, pinned by SHA-256, P135), and on every site for the margin over strangers",
+      "note": "3,336 synthetic people, kept as AuraFace numbers only (no picture) in the test-site crowd (custom_hr/test_crowd/); credit: ControlFace10K by HuMInGameLab; also on the phone as strangers.bin (the same 3,336 people with the phone's alignment, built by the developer, pinned by SHA-256, P135; the native app's copy sha256 5cab3395...1f32, MD, 1 December 2026), and on every site for the margin over strangers",
       "not_watched": "a fixed dataset, used once to make the test crowd (tools/make_face_test_crowd.py)",
-      "credit": "ControlFace10K by HuMInGameLab (synthetic faces, CC BY 4.0)"
+      "credit": "ControlFace10K by HuMInGameLab (synthetic faces, CC BY 4.0); converted to AuraFace face numbers; no pictures"
+    },
+    {
+      "name": "OpenCV for Android",
+      "repo": "https://github.com/opencv/opencv",
+      "licence": "Apache-2.0 (with BSD-3-Clause portions, incl. Berkeley SoftFloat 3c)",
+      "used_in": [
+        "mobile-native (face add-on)"
+      ],
+      "status": "adopted",
+      "note": "org.opencv:opencv 5.0.0 (Maven Central; OSV: none, 1 December 2026): the org.opencv Java library and its .so files are out of the app (MD, 1 December 2026: \"1 a\"); test builds keep them only for the comparison page, and the release check refuses them. Code ported into the release (Apache-2.0, with BSD-3 portions incl. Berkeley SoftFloat): FaceLab.kt (color_lab.cpp, clahe.cpp, softfloat.cpp) and FaceImage.kt (fundam.cpp, ptsetreg.cpp), with the upstream notices in those files and, word for word with OpenCV's COPYRIGHT file, in mobile-native/THIRD-PARTY-NOTICES.md, which the app shows under More, Licences; the other steps are written anew in Kotlin, each proven equal on synthetic inputs first. MediaPipe's engine carries its own OpenCV 5.1.0, credited under MediaPipe; adopted 1 December 2026.",
+      "not_watched": "pinned by version and checksum in gradle/verification-metadata.xml; a new version only through a pull request"
+    },
+    {
+      "name": "ZXing core (QR code reader)",
+      "repo": "https://github.com/zxing/zxing",
+      "licence": "Apache-2.0",
+      "used_in": [
+        "mobile-native (sign in on a computer, P82)"
+      ],
+      "status": "adopted",
+      "note": "com.google.zxing:core 3.5.4 (Maven Central, released 11 November 2025; jar SHA-256 71de5d89341b5fcf5dd89da7f44e84d825d0e084cdf3ec77c9abe26b0f0ceb13, SHA-1 as published; OSV and GitHub advisories: none, 5 December 2026): reads the computer's QR code for the own QR route (FIDO hybrid, P82) from the brightness of the app's own CameraX frames, QR codes only (QRCodeReader), no photo taken or saved; the core library only, pure Java, no dependencies (its POM names JUnit for its own tests only), no manifest parts and no permissions; not zxing-android-embedded, ML Kit or Play services' code scanner (MD, 5 December 2026); its tests in the app use ZXing's own encoder; adopted 5 December 2026",
+      "not_watched": "pinned by version and checksum in gradle/verification-metadata.xml; a new version only through a pull request"
     },
     {
       "name": "Android key attestation sample library",
@@ -1184,10 +1211,11 @@
       "licence": "Apache-2.0",
       "used_in": [
         "custom-hr (P135)",
-        "mobile-app"
+        "mobile-app",
+        "mobile-native (face add-on)"
       ],
       "status": "adopted",
-      "note": "the phone's optional guidance voice: model_quantized.onnx (int8, as kokoro_q8.onnx), the voices af_heart and af_bella and tokenizer.json, pinned by commit and SHA-256 in deployment/face-models.json (phone_sources) and served read-only to field attendance phones (tools/fetch_face_addon.py, P135) at 1939ad2a; the licence is stated in the model cards (this one and hexgrad/Kokoro-82M at f3ff357: \"Apache-licensed weights\"), which are served as its notice; neither repository has a separate licence file",
+      "note": "the phone's optional guidance voice: model_quantized.onnx (int8, as kokoro_q8.onnx), the voices af_heart and af_bella and tokenizer.json, pinned by commit and SHA-256 in deployment/face-models.json (phone_sources) and served read-only to field attendance phones (tools/fetch_face_addon.py, P135) at 1939ad2a; the licence is stated in the model cards (this one and hexgrad/Kokoro-82M at f3ff357: \"Apache-licensed weights\"), which are served as its notice; neither repository has a separate licence file; the native app pins the same files by SHA-256 (kokoro_q8.onnx fbae9257...1478, af_heart.bin d583ccff...0f8b, af_bella.bin f69d8362...8c55b), never in the repository (erpFaceModels), and the phone's own voice speaks when they are missing; adopted 1 December 2026",
       "not_watched": "Hugging Face model repository without releases or a feed the daily watch reads; pinned by commit",
       "also": [
         "https://huggingface.co/hexgrad/Kokoro-82M"
@@ -1200,10 +1228,11 @@
       "licence": "Apache-2.0",
       "used_in": [
         "custom-hr (P135)",
-        "mobile-app"
+        "mobile-app",
+        "mobile-native (face add-on)"
       ],
       "status": "adopted",
-      "note": "the voice's word sounds us_gold.json and us_silver.json, pinned by commit and SHA-256 in deployment/face-models.json (phone_sources) and served read-only to field attendance phones (tools/fetch_face_addon.py, P135) at fba12365, with its LICENSE",
+      "note": "the voice's word sounds us_gold.json and us_silver.json, pinned by commit and SHA-256 in deployment/face-models.json (phone_sources) and served read-only to field attendance phones (tools/fetch_face_addon.py, P135) at fba12365, with its LICENSE; only these two files (no espeak, nothing GPL), for Kokoro's sounds; the native app pins them by SHA-256, outside the repository like the voice; adopted 1 December 2026",
       "not_watched": "data files pinned by commit and SHA-256; a new version only through a pull request",
       "credit": "misaki by hexgrad (Apache-2.0)"
     },
@@ -1213,12 +1242,16 @@
       "licence": "MIT",
       "used_in": [
         "custom-hr (P135)",
-        "mobile-app"
+        "mobile-app",
+        "mobile-native (face add-on, test build)"
       ],
       "status": "borrowed",
-      "note": "the source of ict468.bin, a face shape model on MediaPipe's 468 points made by the developer from the light model (no file of the repository is it); guidance only, it decides nothing; built by us, pinned by SHA-256, with ICT FaceKit's LICENSE (da5f95a) served as its notice",
+      "note": "the source of ict468.bin, a face shape model on MediaPipe's 468 points made by the developer from the light model (no file of the repository is it); guidance only, it decides nothing; built by us, pinned by SHA-256, with ICT FaceKit's LICENSE (da5f95a) served as its notice; in the native app ict468.bin (the face's shape numbers) is for learning only, as in the face trial, and is left out of production (MD, 1 December 2026, port plan question 4)",
       "not_watched": "last change 2020; used once to derive one file",
-      "credit": "ICT FaceKit by the USC Institute for Creative Technologies (MIT)"
+      "credit": "ICT FaceKit by the USC Institute for Creative Technologies (MIT)",
+      "also": [
+        "https://github.com/ICT-VGL/ICT-FaceKit"
+      ]
     },
     {
       "name": "Debian",
@@ -1236,11 +1269,17 @@
       "repo": "https://chromium.googlesource.com/chromium/src",
       "licence": "BSD-3-Clause (and bundled third-party licences; Debian copyright file of 156.0.8078.114-1~deb13u1, read 2 December 2026)",
       "used_in": [
+        "P82",
         "P166",
         "thinclient"
       ],
-      "status": "evaluating",
-      "note": "thin clients (P166): the kiosk browser, from Debian's packages; chosen over Firefox, which cannot use a phone as the passkey on Linux (Mozilla bug 1543674)"
+      "status": "borrowed",
+      "note": "P82: test values and message layouts from its FIDO hybrid (caBLE v2) tests and source (device/fido/cable) at commit 5b8c951c (2 December 2026), read back in mobile-native core ChromiumVectorsTest; no program code. thin clients (P166): the kiosk browser, from Debian's packages; chosen over Firefox, which cannot use a phone as the passkey on Linux (Mozilla bug 1543674) (being evaluated, not built yet)",
+      "not_watched": "test values and message layouts taken for tests; no program code: from its hybrid (caBLE v2) tests and source at commit 5b8c951c (2 Dec 2026), read back in mobile-native core ChromiumVectorsTest; re-read at a change of the FIDO hybrid transport",
+      "also": [
+        "https://github.com/chromium/chromium"
+      ],
+      "credit": "Chromium (FIDO hybrid test vectors)"
     },
     {
       "name": "cage",

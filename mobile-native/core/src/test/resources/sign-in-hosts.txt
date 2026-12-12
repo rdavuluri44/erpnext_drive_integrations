@@ -1,0 +1,27 @@
+# One sign-in host per line, "ok" or "no": the relying-party rule (core WebAuthn.rpIdOk) and the build check of
+# erpSignInHost (app/build.gradle.kts) must agree on every one. Read by WebAuthnTest and tests/test_mobile_native.py.
+ok example.com
+ok sign-in.example.com
+ok a1.example
+ok xn--bcher-kva.example
+ok a.b.c.example
+ok aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+ok aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com
+no aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+no aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com
+no a-.example.com
+no -a.example.com
+no com
+no .example.com
+no example.com.
+no example..com
+no 10.0.0.1
+no example.123
+no Example.com
+no localhost
+no example.com:443
+no https://example.com
+no example.com/
+no ex ample.com
+no ex_ample.com
+no exämple.com
