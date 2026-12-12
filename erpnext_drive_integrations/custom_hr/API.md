@@ -2411,8 +2411,8 @@ gets one phone data message of kind `send_wake`, at high priority, kept by Googl
 gets it when it is back), with nothing in it but `v` and `kind`: no name, amount, place or count. On it the app runs
 its sending now. One per silence: the next only after the phone was heard again and fell silent again; one that Google
 took for none of the person's phones is tried again at the next run (every 15 minutes). An app that does not know the
-kind ignores it. High priority for a message that shows nothing is an exception to the owner's P158 rule, for the
-owner to accept (Android may lower an app that does it often).
+kind ignores it. High priority for a message that shows nothing is an exception to the owner's P158 rule, accepted
+by the owner on 11 December 2026 (Android may lower an app that does it often; watched on real phones).
 
 #### A signature per late save (BG-S6; owner, 6 December 2026)
 

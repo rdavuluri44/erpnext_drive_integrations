@@ -116,7 +116,8 @@ discussion that led to a decision is not repeated here.
   answer counts as one (RV-S3); a number another receiver has, written either way, is refused `receiver_number_taken`,
   and a save that loses a race on the unique indexes `receiver_changed_meanwhile`; the admin inbox names a receiver by
   its last four digits;
-  the wake-up stays a high-priority data message with nothing in it (RV-S4); `received_at` is read as
+  the wake-up stays a high-priority data message with nothing in it (RV-S4; accepted by the owner, 11 December 2026,
+  see below); `received_at` is read as
   `2026-12-05T06:10:00Z`, put on the site's time zone (RV-S5; it used to fail on a time with a zone); an SMS of ours on
   the other SIM of a dual-SIM receiver counts as on that receiver, since the proof is the sender's number as signed by
   the receiver's own device key (RV-S6).
@@ -124,6 +125,9 @@ discussion that led to a decision is not repeated here.
   a locked receiver phone could neither hand messages over nor check in, and Android holds a sleeping phone's own
   timer back, so receivers looked silent; a word anywhere in a text let the phone hand over the person's other
   messages, and the server read codes from anywhere in them.
+- **The wake-up's priority (owner, 11 December 2026, "yes" on #225):** `receiver_wake` goes at high priority with
+  nothing in it, an exception to the owner's P158 rule that a message that shows nothing goes at normal priority; the
+  same decision as P214's `send_wake` (see the next entry).
 - **The one verify under the token (the MD, 10 December 2026, option A; see the entry above):** `number_check_receive`
   marks a number check Matched, so it is a verify; it is allowed under the send-only token only because every hand-over
   must carry the receiver phone's own device-key signature. A copied send-only token alone can no longer mark a check
@@ -154,7 +158,10 @@ discussion that led to a decision is not repeated here.
   `send_wake_after_minutes` (admin setting, default 30, 15 to 240; owner review, 11 December 2026) gets one phone data message `send_wake` per silence, high priority, kept a day by Google, with nothing in it
   but its kind (BG-S9; `send_token.wake_job`, every 15 minutes); a wake-up Google took for none of the person's phones
   is tried again at the next run. High priority for a message that shows nothing is an exception to the owner's P158
-  rule, for the owner to accept.
+  rule (such a message goes at normal priority), accepted by the owner on 11 December 2026.
+- **The wake-up's priority (owner, 11 December 2026, "yes" on #225):** `send_wake` goes at high priority with nothing
+  in it, once per silence, an exception to the owner's P158 rule that a message that shows nothing goes at normal
+  priority; the same decision covers P213's `receiver_wake` (see the entry above).
 - **Why:** a lost answer should not move a check-in's time; a supervisor whose marks can never go should be told at
   once, not after days; Android holds a sleeping phone's own sending back for a long time.
 - **Not weakened:** the cue is still judged at arrival (a resend past its window is still `cue_expired`), so the kept
