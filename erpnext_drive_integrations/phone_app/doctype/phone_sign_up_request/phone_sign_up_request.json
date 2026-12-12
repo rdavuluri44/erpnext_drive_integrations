@@ -177,11 +177,12 @@
   },
   {
    "fieldname": "photo",
-   "fieldtype": "Attach Image",
-   "label": "Face photo (until the identity check)",
+   "fieldtype": "Data",
+   "label": "Face photo (stored name, until the identity check)",
    "read_only": 1,
    "hidden": 1,
-   "description": "Only for the project manager's identity check; deleted when the request is decided or expires."
+   "permlevel": 1,
+   "description": "P224: the random name of the photo in the site's private sign-up photo store (not a Frappe file, no address); no role reads this level. Only for the identity check, in the app; deleted when the request is decided or expires."
   },
   {
    "fieldname": "requested_at",

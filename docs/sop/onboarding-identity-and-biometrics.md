@@ -121,7 +121,9 @@ approved a phone):
   never kept.
 
 **Not kept:** no copy of the identity document, no document number, and no face photo after the identity check (a
-refusal or an expiry deletes it too). The check code is kept only as a keyed fingerprint, so nobody who can read the
+refusal or an expiry deletes it too). Until then the photo is not a file in the business system: nobody, an admin
+included, can download it; only the one who confirms sees it, in the app on their key phone, and each view is logged
+(P224). The check code is kept only as a keyed fingerprint, so nobody who can read the
 request can confirm without the phone.
 
 ### Confirmation text (draft 1, 26 November 2026)

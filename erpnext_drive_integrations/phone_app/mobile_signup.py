@@ -14,7 +14,8 @@ Then `status` as above.
 
 For signed-in people (the project manager, the admin):
 - `pending` (GET), `detail` (GET): the requests waiting for this person; one request, with the face photo for the
-  project manager who checks the identity.
+  project manager who checks the identity (on the key phone; `has_photo` marks it).
+- `photo` (GET, P224): that face photo streamed as a JPEG, for the same person on the key phone.
 - `confirm_identity`, `approve`, `confirm_rekey`, `refuse` (POST): decisions, on the version the person saw, once per
   request ID.
 - `rekey_start` (POST, P217): the new phone's re-key from its own fresh passkey sign-in; accepted at once after the
@@ -72,6 +73,14 @@ def detail(name=None):
     that check. Refusals: not_found, not_allowed."""
     signup.crash.require_feature()
     return signup.detail(name)
+
+
+@frappe.whitelist(methods=['GET'])
+def photo(name=None):
+    """P224: the request's face photo as a JPEG (no-store, nosniff), on the key phone, for whoever `detail` marks
+    `has_photo` (the one who confirms). Refusals: phone_only, not_allowed, no_photo, rate_limited."""
+    signup.crash.require_feature()
+    return signup.photo(name)
 
 
 @frappe.whitelist(methods=['POST'])

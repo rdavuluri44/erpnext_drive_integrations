@@ -230,12 +230,16 @@ short:
    old keys; the enrolment flow removes them when the new key enrols, and the ERP removes any it left (an admin alert
    if it cannot).
 
-**The face photo** serves only the identity check: kept as a private file with a random name and without the camera's
-metadata, shown only through `detail` to whoever may check the identity while the request waits for that check (the
-field is hidden in the Desk, and a `has_permission` hook on File refuses opening it as a file, to the admin too), and
-deleted at the identity check, a refusal or an expiry. It is taken out of the request's arguments before anything
-else runs and is saved last, so no error report holds it and a failed request leaves no file behind. Backups taken
-while it waited still hold it until they expire.
+**The face photo** serves only the identity check: kept without the camera's metadata, not as a Frappe File (P224:
+a File is downloadable by anyone who may read its record, an admin included) but in the site's `private/signup-photo/`
+folder under a random name (mode 0600), which no route serves; the request's `photo` field holds only that name, at
+a level no role reads. It is shown only to whoever may check the identity while the request waits for that check
+(and a re-key's confirmer), on the key phone: streamed by `photo` (no-store, nosniff), or as a data URL in `detail`
+for the apps of today; each view is rate limited and in the Access Log. It is deleted at the identity check, a
+refusal or an expiry (once committed); the sweep deletes any stored photo no request names after an hour. It is
+taken out of the request's arguments before anything else runs and is saved last, so no error report holds it and a
+failed request leaves no file behind. It is not in `bench backup --with-files`. A `has_permission` hook on File still
+refuses any sign-up File from before the patch `phone_app.patches.signup_photos_private` moved them.
 
 **What the request keeps:** the name, mail address and mobile number as entered; the person found (user, employee);
 who checked the identity, when, the type of document (never its number) and that the phone's list was checked; the

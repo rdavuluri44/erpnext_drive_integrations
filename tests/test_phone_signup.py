@@ -9,7 +9,10 @@ phone records the old keys and the enrolment removes what the enrolment flow lef
 import base64
 import io
 import json
+import os
+import shutil
 import sys
+import tempfile
 import time
 import types
 import unittest
@@ -168,6 +171,20 @@ class DB:
 
     def commit(self):
         COMMITS.append(1)
+        self.after_commit.run()
+
+
+class Callbacks:
+    def __init__(self):
+        self.calls = []
+
+    def add(self, call):
+        self.calls.append(call)
+
+    def run(self):
+        calls, self.calls = self.calls, []
+        for call in calls:
+            call()
 
 
 COMMITS = []
@@ -273,13 +290,32 @@ fake.get_request_header = lambda name: HEADERS.get(name)
 HEADERS = {}
 SENT = []
 fake.sendmail = lambda recipients=None, subject=None, message=None, **_: SENT.append((tuple(recipients), subject))
-fake.get_site_path = lambda *parts: '/nonexistent/' + '/'.join(parts)
+SITE = tempfile.mkdtemp(prefix='p221-site-')
+fake.get_site_path = lambda *parts: os.path.join(SITE, *parts)
+STORE = os.path.join(SITE, 'private', 'signup-photo')
+QUEUED = []
+fake.enqueue = lambda method, **kwargs: QUEUED.append((method, kwargs))
+
+
+def stored():
+    return sorted(os.listdir(STORE)) if os.path.isdir(STORE) else []
 fake.db.get_singles_dict = lambda doctype, cast=False: dict(SINGLES)
 SINGLES = {}
 
 from erpnext_drive_integrations.phone_app import mobile_signup, signup  # noqa: E402
 from erpnext_drive_integrations.phone_app import signup_authentik as authentik  # noqa: E402
 from erpnext_drive_integrations.phone_app import signup_rules as rules  # noqa: E402
+from erpnext_drive_integrations.custom_hr import presence  # noqa: E402
+
+
+def on_device(device):
+    """The device of this request as presence reads it (`p172_device` on Frappe's local, set by its own check)."""
+    presence.frappe.local.p172_device = device
+
+
+def tearDownModule():
+    presence.frappe.local.__dict__.pop('p172_device', None)
+    shutil.rmtree(SITE, ignore_errors=True)
 
 AAGUID = '6e3c0f7a-1b2c-4d5e-8f90-a1b2c3d4e5f6'
 OTHER_AAGUID = 'fbfc3007-154e-4ecc-8c0b-6e020557d7bd'   # Apple Passwords (an Apple-group key)
@@ -407,6 +443,10 @@ def reset():
     SINGLES.clear()
     fake.cache.store.clear()
     fake.conf.clear()
+    fake.db.after_commit, fake.db.after_rollback = Callbacks(), Callbacks()
+    shutil.rmtree(STORE, ignore_errors=True)
+    QUEUED.clear()
+    on_device('phone')
     fake.conf['cloud_signup_authentik'] = {'url': 'https://sso.example.com', 'token': TOKEN,
                                           'erp_mobile_aaguid': AAGUID}
     fake.local.response = {}
@@ -635,11 +675,16 @@ class Request(unittest.TestCase):
     def test_the_photo_is_kept_privately_without_metadata_and_never_in_the_arguments(self):
         ask()
         row = only_request()
-        files = list(TABLES['File'].values())
-        self.assertEqual(len(files), 1)
-        self.assertEqual(files[0]['is_private'], 1)
-        self.assertNotIn('ravi', files[0]['file_name'].lower())
-        self.assertTrue(row['photo'].startswith('/private/files/signup-'))
+        # P224: no Frappe File (a System Manager could download that by its address); a store of its own.
+        self.assertEqual(TABLES['File'], {})
+        self.assertRegex(row['photo'], r'^su-[0-9a-f]{32}\.jpg$', 'a random name, nothing of the person')
+        self.assertEqual(stored(), [row['photo']])
+        if os.name == 'posix':
+            self.assertEqual(os.stat(os.path.join(STORE, row['photo'])).st_mode & 0o777, 0o600)
+            self.assertEqual(os.stat(STORE).st_mode & 0o777, 0o700)
+        with open(os.path.join(STORE, row['photo']), 'rb') as kept:
+            from PIL import Image
+            self.assertFalse(Image.open(kept).getexif(), 'no camera metadata')
         self.assertNotIn('photo', fake.local.form_dict, 'taken out before anything can log it')
         self.assertNotIn('check_code', row)
         self.assertNotIn(PHOTO[:40], json.dumps(row, default=str))
@@ -796,8 +841,9 @@ class Decisions(unittest.TestCase):
         row = TABLES['Phone Sign-up Request'][self.name]
         self.assertEqual((row['identity_by'], row['id_document'], row['phone_list_seen']),
                          ('pm@example.com', 'Aadhaar', 1))
-        self.assertEqual(TABLES['File'], {}, 'the photo is gone after the identity check')
         self.assertIsNone(row['photo'])
+        fake.db.commit()
+        self.assertEqual(stored(), [], 'the photo is gone after the identity check')
         self.assertIn((['admin2@example.com', 'admin@example.com'], self.name, rules.CONFIRMED), TOLD)
         self.assertEqual(self.status()['state'], 'identity_confirmed')
         approved = self.approve()
@@ -865,7 +911,8 @@ class Decisions(unittest.TestCase):
         self.assertEqual((last['code'], last['state']), ('check_code_wrong', rules.REFUSED))
         row = TABLES['Phone Sign-up Request'][self.name]
         self.assertEqual((row['state'], row['code_misses']), (rules.REFUSED, 5), 'the fifth wrong code refuses it')
-        self.assertEqual(TABLES['File'], {})
+        fake.db.commit()
+        self.assertEqual(stored(), [])
         self.assertEqual(code_of(lambda: self.confirm())[0], 'decided')
 
     def test_the_hr_head_confirms_when_the_person_has_no_project_manager(self):
@@ -998,7 +1045,8 @@ class Decisions(unittest.TestCase):
         self.approve()
         rows = {r['name']: r['state'] for r in TABLES['Phone Sign-up Request'].values()}
         self.assertEqual(sorted(rows.values()), [rules.APPROVED, rules.EXPIRED])
-        self.assertEqual(TABLES['File'], {}, 'the other request\'s photo is gone too')
+        fake.db.commit()
+        self.assertEqual(stored(), [], 'the other request\'s photo is gone too')
         # Closed before any identity check: it reads as waiting, like a request for nobody, until its expiry.
         self.assertEqual(mobile_signup.status(signup_id=other['signup_id'], install_id=OTHER_INSTALL)['state'],
                          'pending_identity')
@@ -1008,7 +1056,7 @@ class Decisions(unittest.TestCase):
         signup.sweep()
         row = only_request()
         self.assertEqual((row['state'], row['closed_because']), (rules.EXPIRED, 'Not decided in time'))
-        self.assertEqual(TABLES['File'], {})
+        self.assertEqual(stored(), [], 'the sweep commits, so the stored photo goes')
         reset()
         self.answer = ask()
         self.name = only_request()['name']
@@ -1417,6 +1465,20 @@ class Rekey(unittest.TestCase):
         as_user(user)
         return signup.confirm_rekey(name, version(name))
 
+    def test_a_matched_re_key_shows_no_photo_once_expired_or_for_an_inactive_person_review_1(self):
+        _, name = self.passed()
+        row = TABLES['Phone Sign-up Request'][name]
+        stream = lambda: (as_user('pm@example.com'), mobile_signup.photo(name))[1]
+        self.assertEqual(stream().mimetype, 'image/jpeg')
+        self.assertTrue(signup.may_see_photo(signup.lock(name), ['confirm_rekey']))
+        row['expires_at'] = NOW[0] - timedelta(seconds=1)
+        self.assertFalse(signup.may_see_photo(signup.lock(name), ['confirm_rekey']), 'expired')
+        self.assertEqual(code_of(stream)[0], 'not_allowed')
+        row['expires_at'] = NOW[0] + timedelta(hours=1)
+        TABLES['Employee']['EMP-1']['status'] = 'Left'
+        self.assertFalse(signup.may_see_photo(signup.lock(name), ['confirm_rekey']), 'not active')
+        self.assertEqual(code_of(stream)[0], 'not_allowed')
+
     def test_answers_alike_for_anyone_and_makes_a_request_only_for_a_person_with_a_registered_face(self):
         found = self.ask()
         self.assertEqual(sorted(found), ['expires_at', 'signup_id', 'state'])
@@ -1561,8 +1623,8 @@ class Rekey(unittest.TestCase):
         as_user('pm@example.com')
         self.assertTrue(signup.detail(name)['photo'].startswith('data:image/jpeg;base64,'))
         self.confirm(name)
-        self.assertEqual([f for f in TABLES['File'].values() if f.get('attached_to_name') == name], [],
-                         'deleted at the confirmation')
+        fake.db.commit()
+        self.assertEqual(stored(), [], 'deleted at the confirmation')
 
     def test_the_live_line_cannot_be_lowered_by_the_site_config(self):
         self.faces.rules = lambda: {'match': 0.45, 'live_ok': 0.0, 'live_floor': 0.0}
@@ -1679,6 +1741,247 @@ class Rekey(unittest.TestCase):
         self.assertEqual(set(rules.CUES), {'turn_left', 'turn_right'})
 
 
+class Response:
+    """werkzeug's Response, as the stream uses it (werkzeug is not installed off a bench)."""
+    def __init__(self, body, status=200, mimetype=None):
+        self.body, self.status, self.mimetype, self.headers = body, status, mimetype, {}
+
+
+try:
+    import werkzeug.wrappers  # noqa: F401
+except ImportError:
+    _wrappers = types.ModuleType('werkzeug.wrappers')
+    _wrappers.Response = Response
+    sys.modules.setdefault('werkzeug', types.ModuleType('werkzeug'))
+    sys.modules['werkzeug.wrappers'] = _wrappers
+
+
+class PhotoStore(unittest.TestCase):
+    """P224 (#225): the sign-up photo is no Frappe File: a random name in a private store, read only through the
+    stream (or `detail`, for the apps of today) by the one who confirms, on the key phone; deleted at the decision,
+    and by the orphan purge; the patch moves the older File photos."""
+
+    def setUp(self):
+        reset()
+        self.answer = ask()
+        self.name = only_request()['name']
+
+    def stream(self, user='pm@example.com', name=None):
+        as_user(user)
+        return mobile_signup.photo(name or self.name)
+
+    def test_the_field_holds_only_a_name_at_a_level_no_role_reads(self):
+        meta = json.loads((Path(__file__).resolve().parents[1] / 'erpnext_drive_integrations/phone_app/doctype/'
+                           'phone_sign_up_request/phone_sign_up_request.json').read_text(encoding='utf-8'))
+        field = next(f for f in meta['fields'] if f['fieldname'] == 'photo')
+        self.assertEqual((field['fieldtype'], field.get('permlevel'), field.get('hidden')), ('Data', 1, 1),
+                         'not an Attach field (Frappe would make a File of it), and nobody reads the name')
+        self.assertFalse([p for p in meta['permissions'] if p.get('permlevel', 0) >= 1])
+
+    def test_only_names_of_our_own_form_become_paths(self):
+        for bad in (None, '', '../site_config.json', '/etc/passwd', 'su-' + 'a' * 32 + '.jpg/../x',
+                    'su-' + 'A' * 32 + '.jpg', 'su-' + 'a' * 31 + '.jpg', '/private/files/signup-0123456789abcdef.jpg'):
+            self.assertIsNone(signup.photo_path(bad), bad)
+        self.assertEqual(signup.photo_path(only_request()['photo']), os.path.join(STORE, only_request()['photo']))
+
+    def test_the_confirmer_streams_it_on_the_key_phone_unstored_and_logged(self):
+        answer = self.stream()
+        with open(os.path.join(STORE, only_request()['photo']), 'rb') as kept:
+            self.assertEqual(answer.body, kept.read())
+        self.assertEqual(answer.mimetype, 'image/jpeg')
+        self.assertEqual(answer.headers['Cache-Control'], 'no-store, private')
+        self.assertEqual(answer.headers['X-Content-Type-Options'], 'nosniff')
+        self.assertNotIn(self.name, answer.headers['Content-Disposition'])
+        self.assertEqual(QUEUED, [('erpnext_drive_integrations.phone_app.signup.record_photo_view',
+                                   {'queue': 'short', 'enqueue_after_commit': False, 'name': self.name,
+                                    'viewer': 'pm@example.com'})], 'each view in the Access Log, by a job')
+
+    def test_nobody_else_and_no_other_device_streams_it(self):
+        on_device('tablet')
+        self.assertEqual(code_of(self.stream)[0], 'phone_only')
+        on_device(None)
+        self.assertEqual(code_of(self.stream)[0], 'phone_only', 'a computer, an API key')
+        on_device('phone')
+        for user in ('admin@example.com', 'sup@example.com', 'ravi@example.com', 'hrhead@example.com'):
+            self.assertEqual(code_of(lambda: self.stream(user))[0], 'not_allowed', user)
+        self.assertEqual(code_of(lambda: self.stream(name='PSU-2026-99999'))[0], 'not_allowed',
+                         'the same as for a request that exists')
+        self.assertEqual(QUEUED, [], 'a refused view is no view')
+
+    def test_an_expired_request_or_an_inactive_person_shows_no_photo_before_the_sweep_review_1(self):
+        row = only_request()
+        self.assertTrue(signup.may_see_photo(signup.lock(self.name), ['confirm_identity']))
+        row['expires_at'] = NOW[0] - timedelta(seconds=1)
+        self.assertFalse(signup.may_see_photo(signup.lock(self.name), ['confirm_identity']), 'expired')
+        self.assertEqual(code_of(self.stream)[0], 'not_allowed')
+        row['expires_at'] = NOW[0] + timedelta(hours=1)
+        TABLES['User']['ravi@example.com']['enabled'] = 0
+        self.assertFalse(signup.may_see_photo(signup.lock(self.name), ['confirm_identity']), 'not active')
+        self.assertEqual(code_of(self.stream)[0], 'not_allowed')
+        self.assertEqual(QUEUED, [], 'no view')
+
+    def test_after_the_decision_nobody_streams_it_and_it_is_deleted_at_the_commit(self):
+        key = only_request()['photo']
+        as_user('pm@example.com')
+        signup.confirm_identity(self.name, check_code=self.answer['check_code'], id_document='Aadhaar',
+                                phone_list_seen=1, version=version(self.name))
+        self.assertEqual(stored(), [key], 'kept until the decision is committed (a rollback keeps the request)')
+        fake.db.commit()
+        self.assertEqual(stored(), [])
+        self.assertEqual(code_of(self.stream)[0], 'not_allowed')
+
+    def test_a_missing_copy_is_no_photo(self):
+        os.remove(os.path.join(STORE, only_request()['photo']))
+        self.assertEqual(code_of(self.stream)[0], 'no_photo')
+        as_user('pm@example.com')
+        item = signup.detail(self.name)
+        self.assertFalse(item['has_photo'])
+        self.assertNotIn('photo', item)
+
+    def test_views_are_rate_limited_per_person(self):
+        for _ in range(signup.PHOTO_VIEWS_HOUR):
+            self.stream()
+        self.assertEqual(code_of(self.stream)[0], 'rate_limited')
+        as_user('pm@example.com')
+        queued = len(QUEUED)
+        item = signup.detail(self.name)
+        self.assertEqual((item['has_photo'], 'photo' in item, len(QUEUED)), (True, False, queued),
+                         'over the count detail leaves only the photo out, and logs no view (review point 4)')
+        self.assertEqual(code_of(self.stream)[0], 'rate_limited', 'the stream still refuses')
+
+    def test_detail_keeps_the_data_url_for_todays_apps_only_on_the_key_phone(self):
+        as_user('pm@example.com')
+        item = signup.detail(self.name)
+        self.assertTrue(item['has_photo'])
+        self.assertTrue(item['photo'].startswith('data:image/jpeg;base64,'))
+        self.assertEqual(len(QUEUED), 1, 'a view: logged')
+        on_device('tablet')
+        item = signup.detail(self.name)
+        self.assertTrue(item['has_photo'])
+        self.assertNotIn('photo', item, 'off the key phone: no photo')
+        on_device('phone')
+        as_user('admin@example.com')
+        item = signup.detail(self.name)
+        self.assertFalse(item['has_photo'])
+        self.assertNotIn('photo', item, 'the admin never sees it')
+
+    def test_a_rolled_back_save_leaves_no_photo(self):
+        before = stored()
+        fake.db.after_rollback.run()
+        self.assertEqual(stored(), [], 'the write is undone with the transaction')
+        self.assertEqual(len(before), 1)
+
+    def test_a_failed_request_leaves_no_photo(self):
+        reset()
+        _make = signup._make
+
+        def broken(*args):
+            signup.write_photo(args[-1], b'\xff\xd8\xffjpeg')
+            raise RuntimeError('database gone')
+        signup._make = broken
+        try:
+            ask()
+        finally:
+            signup._make = _make
+        self.assertEqual(stored(), [])
+
+    def test_the_orphan_purge_deletes_only_old_photos_no_request_names(self):
+        named = only_request()['photo']
+        old, new = signup.photo_file_name(), signup.photo_file_name()
+        for key in (old, new):
+            signup.write_photo(key, b'\xff\xd8\xffjpeg')
+        foreign = os.path.join(STORE, 'notes.txt')
+        with open(foreign, 'w') as out:
+            out.write('not ours')
+        hour_ago = time.time() - 2 * 3600
+        for key in (named, old, 'notes.txt'):
+            os.utime(os.path.join(STORE, key), (hour_ago, hour_ago))
+        self.assertEqual(signup.remove_orphans(), 1)
+        self.assertEqual(stored(), sorted([named, new, 'notes.txt']), 'named, too new to judge, or not ours: kept')
+        NOW[0] += timedelta(minutes=5)
+        os.utime(os.path.join(STORE, new), (hour_ago, hour_ago))
+        signup.sweep()
+        self.assertEqual(stored(), sorted([named, 'notes.txt']), 'the sweep purges too')
+
+    def test_the_file_hook_stays_on(self):
+        hooks = (Path(__file__).resolve().parents[1] / 'erpnext_drive_integrations/hooks.py').read_text(encoding='utf-8')
+        self.assertIn('"erpnext_drive_integrations.phone_app.signup.file_permission"', hooks)
+        self.assertIs(signup.file_permission({'attached_to_doctype': 'Phone Sign-up Request'}), False)
+        self.assertIs(signup.file_permission({'attached_to_doctype': 'Item'}), True)
+
+
+class PhotoPatch(unittest.TestCase):
+    """The patch that moves the older requests' File photos into the store: copies first, committed, then deletes."""
+
+    def setUp(self):
+        reset()
+        self.events = []
+        fake.db.sql = lambda query, as_dict=False: [dict(r) for r in TABLES['Phone Sign-up Request'].values()]
+        fake.db.delete = lambda doctype, filters: [TABLES.get(doctype, {}).pop(n) for n in
+                                                   [r['name'] for r in fake.db.rows(doctype, filters)]]
+        self._commit, self._delete = DB.commit, Doc.delete
+        DB.commit = lambda db: (self.events.append('commit'), self._commit(db))
+        Doc.delete = lambda doc, **k: (self.events.append('delete'), self._delete(doc, **k))
+        from erpnext_drive_integrations.phone_app.patches import signup_photos_private
+        self.patch = signup_photos_private
+
+    def tearDown(self):
+        DB.commit, Doc.delete = self._commit, self._delete
+
+    def old_request(self, state, content=b'\xff\xd8\xffold'):
+        COUNTER[0] += 1
+        name = f'PSU-OLD-{COUNTER[0]}'
+        url = f'/private/files/signup-{COUNTER[0]:016x}.jpg'
+        TABLES['Phone Sign-up Request'][name] = {'name': name, 'doctype': 'Phone Sign-up Request', 'state': state,
+                                                 'photo': url}
+        TABLES['File'][f'F-{name}'] = {'name': f'F-{name}', 'doctype': 'File', 'attached_to_doctype': 'Phone Sign-up Request',
+                                       'attached_to_name': name, 'file_url': url, 'content': content}
+        TABLES.setdefault('Comment', {})[f'C-{name}'] = {'name': f'C-{name}', 'comment_type': 'Attachment',
+                                                         'reference_doctype': 'Phone Sign-up Request'}
+        return name
+
+    def test_waiting_photos_move_the_rest_are_deleted_and_a_rerun_changes_nothing(self):
+        waiting, rekey, closed = (self.old_request(rules.PENDING), self.old_request(rules.FACE_MATCHED, b'rk'),
+                                  self.old_request(rules.REFUSED))
+        TABLES['File']['F-other'] = {'name': 'F-other', 'doctype': 'File', 'attached_to_doctype': 'Item', 'attached_to_name': 'I'}
+        self.patch.execute()
+        rows = TABLES['Phone Sign-up Request']
+        for name, content in ((waiting, b'\xff\xd8\xffold'), (rekey, b'rk')):
+            self.assertRegex(rows[name]['photo'], r'^su-[0-9a-f]{32}\.jpg$')
+            with open(os.path.join(STORE, rows[name]['photo']), 'rb') as kept:
+                self.assertEqual(kept.read(), content)
+        self.assertIsNone(rows[closed]['photo'], 'a decided request\'s photo is not copied')
+        self.assertEqual(list(TABLES['File']), ['F-other'], 'every sign-up File is gone, nothing else')
+        self.assertEqual(TABLES['Comment'], {})
+        self.assertLess(self.events.index('commit'), self.events.index('delete'), 'copies committed before deletes')
+        moved = (stored(), dict(rows))
+        self.patch.execute()
+        self.assertEqual((stored(), dict(rows)), moved, 'safe to run again')
+
+    def test_a_new_phone_accepted_at_once_keeps_its_photo_inside_its_undo_window_only(self):
+        inside, past = self.old_request(rules.ENROLLED, b'in'), self.old_request(rules.APPROVED, b'past')
+        rows = TABLES['Phone Sign-up Request']
+        for name, until in ((inside, NOW[0] + timedelta(hours=1)), (past, NOW[0] - timedelta(seconds=1))):
+            rows[name].update(kind=rules.REKEY, rekey_confirmer_role=rules.AUTO, rekey_undo_until=until)
+        self.patch.execute()
+        with open(os.path.join(STORE, rows[inside]['photo']), 'rb') as kept:
+            self.assertEqual(kept.read(), b'in', 'the Undo safeguard keeps its photo')
+        self.assertIsNone(rows[past]['photo'], 'past its Undo window: not copied')
+        self.assertEqual(stored(), [rows[inside]['photo']])
+        self.assertEqual(TABLES['File'], {})
+
+    def test_a_stop_after_the_copies_loses_no_photo(self):
+        waiting = self.old_request(rules.PENDING)
+        Doc.delete = lambda doc, **k: (_ for _ in ()).throw(RuntimeError('stopped'))
+        with self.assertRaises(RuntimeError):
+            self.patch.execute()
+        key = TABLES['Phone Sign-up Request'][waiting]['photo']
+        self.assertEqual(stored(), [key])
+        Doc.delete = self._delete
+        self.patch.execute()
+        self.assertEqual((TABLES['Phone Sign-up Request'][waiting]['photo'], stored(), TABLES['File']), (key, [key], {}))
+
+
 class AutoAccept(Rekey):
     """P217 (S10, Q26): a new phone started from its own fresh passkey sign-in is accepted at once after the server's
     face check, and its confirmers may undo it. These fail if it is accepted without a fresh sign-in, for a suspended
@@ -1712,6 +2015,19 @@ class AutoAccept(Rekey):
         as_user(user)
         return mobile_signup.rekey_undo(name=name, reason=reason, request_id='ru-' + str(time.time_ns()) + 'x' * 8)
 
+    def test_the_undo_photo_streams_only_to_a_confirmer_on_the_key_phone_within_the_window(self):
+        answer, name = self.started()
+        self.face(answer)
+        stream = lambda user='pm@example.com': (as_user(user), mobile_signup.photo(name))[1]
+        self.assertEqual(stream().mimetype, 'image/jpeg', 'the recorded confirmer, in the Undo window')
+        self.assertEqual(code_of(lambda: stream('sup@example.com'))[0], 'not_allowed')
+        on_device('tablet')
+        self.assertEqual(code_of(stream)[0], 'phone_only')
+        on_device('phone')
+        NOW[0] += timedelta(hours=72, seconds=1)
+        self.assertTrue(TABLES['Phone Sign-up Request'][name]['photo'], 'not yet swept')
+        self.assertEqual(code_of(stream)[0], 'not_allowed', 'past the Undo window, before the sweep')
+
     def test_a_fresh_sign_in_and_a_match_at_the_line_accept_at_once(self):
         answer, name = self.started()
         self.assertEqual(answer['state'], 'face_needed')
@@ -1725,8 +2041,8 @@ class AutoAccept(Rekey):
         moved = [r for r in TABLES['Notification Log'].values() if r.get('subject') == signup.MOVED]
         self.assertEqual([r['for_user'] for r in moved], ['pm@example.com'])
         self.assertNotIn('Ravi', signup.MOVED, 'S7: no name in a notice')
-        self.assertTrue([f for f in TABLES['File'].values() if f.get('attached_to_name') == name],
-                        'the straight photo is kept for the Undo window')
+        self.assertIn(row['photo'], stored(), 'the straight photo is kept for the Undo window (P224: no File)')
+        self.assertEqual(TABLES['File'], {})
         fake.session.user = 'Guest'
         self.assertIn('invitation_url', mobile_signup.status(signup_id=answer['signup_id'], install_id=INSTALL))
         as_user('pm@example.com')
@@ -1830,6 +2146,8 @@ class AutoAccept(Rekey):
         mobile_signup.status(signup_id=answer['signup_id'], install_id=INSTALL)
         self.assertEqual(TABLES['Phone Sign-up Request'][name]['state'], rules.ENROLLED)
         self.assertEqual([k['pk'] for k in SERVICE[0].keys], ['new-key'], 'the old key went at enrolment (O8)')
+        key = TABLES['Phone Sign-up Request'][name]['photo']
+        self.assertIn(key, stored())
         self.assertEqual(self.undo(name)['state'], rules.UNDONE)
         row = TABLES['Phone Sign-up Request'][name]
         self.assertEqual((row['undone_by'], row['undo_reason']), ('pm@example.com', 'not this person at all'))
@@ -1837,7 +2155,8 @@ class AutoAccept(Rekey):
         self.assertEqual(self.ended, ['ravi@example.com'])
         self.assertTrue([r for r in TABLES['Notification Log'].values() if r.get('for_user') == 'hrhead@example.com'
                          and 'undone' in r.get('subject', '')])
-        self.assertEqual([f for f in TABLES['File'].values() if f.get('attached_to_name') == name], [])
+        fake.db.commit()
+        self.assertEqual((row['photo'], key in stored()), (None, False), 'the photo goes with the Undo')
         self.assertEqual(code_of(lambda: self.undo(name))[0], 'decided')
 
     def handed(self):
@@ -2049,12 +2368,11 @@ class AutoAccept(Rekey):
     def test_the_undo_forgets_the_cached_phone_key_now_and_after_the_commit_seventh_review_3_4(self):
         _, name = self.handed()
         cached = self.signed_in()
-        fake.db.after_commit.clear()
+        fake.db.after_commit.calls.clear()
         self.undo(name)
         self.assert_signed_out(cached)
         fake.cache.store[cached] = {'spki': 'cached again by a worker before the commit'}
-        for fn in list(fake.db.after_commit):
-            fn()
+        fake.db.after_commit.run()
         self.assertNotIn(cached, fake.cache.store, 'forgotten again after the commit')
 
     def test_removing_a_late_key_signs_the_person_out_everywhere_sixth_review_1(self):
@@ -2206,11 +2524,13 @@ class AutoAccept(Rekey):
         answer, name = self.started()
         self.face(answer)
         NOW[0] += timedelta(hours=71)
+        key = TABLES['Phone Sign-up Request'][name]['photo']
         signup.drop_undo_photos()
-        self.assertTrue([f for f in TABLES['File'].values() if f.get('attached_to_name') == name])
+        fake.db.commit()
+        self.assertIn(key, stored())
         NOW[0] += timedelta(hours=2)
         signup.sweep()
-        self.assertEqual([f for f in TABLES['File'].values() if f.get('attached_to_name') == name], [])
+        self.assertEqual((TABLES['Phone Sign-up Request'][name]['photo'], key in stored()), (None, False))
 
     def test_the_rules(self):
         self.assertEqual(rules.settings_from({})['rekey_auto_match_percent'], 60)
