@@ -863,7 +863,7 @@ def authenticode_sha256(blob):
     optional = pe + 24
     magic = struct.unpack_from('<H', blob, optional)[0]
     checksum = optional + 64
-    directory = optional + (144 if magic == 0x20b else 128) + 8 * 4   # the certificate table entry
+    directory = optional + (112 if magic == 0x20b else 96) + 8 * 4   # the certificate table entry (data directory 4)
     cert_offset, cert_size = struct.unpack_from('<II', blob, directory)
     headers = struct.unpack_from('<I', blob, optional + 60)[0]
     digest = hashlib.sha256()
