@@ -102,6 +102,21 @@ The office's thin clients start from a USB stick that stays in the PC, or from a
      `GNUPGHOME=/root/thinclient-update-gnupg python3 integrations/thinclient/stick_manifest.py --out <Headscale
      folder>/thinclient-updates --version <version> --gpg-key "Thin client updates (production)"`. Check that
      `https://<vpn host>/thinclient/updates/latest.json` answers with the new version.
+   - **The stick image of the release** (P225; owner, 12 December 2026: keep each release's stick image downloadable,
+     "project sites has flaky internet. make the download resumable"). With every thin-client release the stick image
+     is built again from the released version, with the signed list just published (`stick_in_container.sh
+     --signed-list`, so a new stick's first slot starts "verified"), and kept in two places:
+     - on the host, in the folder `thinclient-sticks/<version>/` next to `thinclient-updates/`: `stick.img`,
+       `stick.img.sha256` (one line, `<sha256>  stick.img`) and `version.txt`. Then the link `thinclient-sticks/latest`
+       is moved to that folder (`ln -sfn <version> latest.new && mv -T latest.new latest`, inside the folder, so it
+       switches at once). Older versions stay; remove one from the host only when its disk passes 80 percent, never
+       from the backup bucket.
+     - in the protected backup bucket on the TrueNAS (`upstream-copies`, versioned; the test VM's writer key cannot
+       delete versions), under `own-builds/thinclient-sticks/<version>/`, with the same three files.
+     The settings server serves the host folder at `http://<host's private-network address>:<settings port>/thinclient/sticks/`
+     only on the private network: the public route sends only `/thinclient/settings/` and `/thinclient/updates/` there.
+     Check that `.../thinclient/sticks/latest/version.txt` names the new version and that a range request for
+     `.../latest/stick.img` (`curl -r 0-99 -o /dev/null -w '%{http_code}'`) answers 206.
 2. **The desktops** (owner, 10 December 2026: "capability for admin to push live upgrades for windows efi image
    too"): a desktop set up with a bundle from 10 December 2026 on takes **the same published update as the sticks**,
    at the same times; it writes the idle slot's folder on its TC_DATA partition (`\live` or `\live-b`) and nothing
@@ -122,6 +137,33 @@ The office's thin clients start from a USB stick that stays in the PC, or from a
    logo, in the private repository) is built into the image as well as published with the settings, so a new or
    rewritten stick shows it from the first second. Check on the virtual PC's first screen that the logo is the
    deployment's, not ours.
+
+### Download a stick image (P225)
+
+An administrator on the private network downloads the current release's stick image from the settings server; the
+address is in the private companion. The download continues after a break: run the same command again and it fetches
+only the rest.
+
+- **Windows** (curl is built into Windows 10 and 11), in a folder with about 8 GB free:
+
+      curl.exe -C - -o stick.img http://<address>/thinclient/sticks/latest/stick.img
+      curl.exe -o stick.img.sha256 http://<address>/thinclient/sticks/latest/stick.img.sha256
+      curl.exe http://<address>/thinclient/sticks/latest/version.txt
+      certutil -hashfile stick.img SHA256
+
+  If the line breaks, run the first command again. `Start-BitsTransfer -Source <url> -Destination stick.img` also
+  continues by itself. The number `certutil` prints must equal the one in `stick.img.sha256`; if it does not, delete
+  `stick.img` and download it again.
+- **Linux:**
+
+      curl -C - -o stick.img http://<address>/thinclient/sticks/latest/stick.img
+      curl -o stick.img.sha256 http://<address>/thinclient/sticks/latest/stick.img.sha256
+      sha256sum -c stick.img.sha256
+
+- An older version: replace `latest` with the version (`version.txt` names it; the folder names are the versions).
+- Name the file after its version (for example `thinclient-stick-<version>.img`) before writing sticks with it, and
+  write it as in "A USB stick that joins the private network" below. Never copy a stick that has been used to make
+  another: it carries that PC's identity and saved state.
 
 ### A USB stick that joins the private network (P194)
 

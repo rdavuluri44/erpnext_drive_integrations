@@ -36,7 +36,12 @@ only leaves the drive as it was or incomplete: the thin client never starts from
 
 An update is trusted only when its list of files (latest.json) carries a signature that gpgv accepts with the
 keyring built into this system (/etc/thinclient/update-keyring.gpg), and every file matches its listed SHA-256. It
-is fetched slowly (update_max_kbps) so a branch's internet line is not taken.
+is fetched slowly (update_max_kbps) so a branch's internet line is not taken. A download that breaks off is continued
+where it stopped (P225; owner, 12 December 2026: "project sites has flaky internet. make the download resumable"): the
+idle slot keeps what arrived (each file as <name>.part, with .download.json naming the version and checksums it is
+for), the next try asks the server for the rest (an HTTP range), and only a file whose signed checksum matches gets
+its own name. Another version, or other checksums, clear the idle slot first, as before. A run tries up to five times
+in a row; after that it exits 5 and systemd tries again 15 minutes later (thinclient-stick-update.service).
 
 The image check at every start (P221; owner, 11 December 2026): an update keeps its signed list (latest.json and
 latest.json.sig) in the slot it wrote, and the start-up image checks the slot's system against it before using it
@@ -55,7 +60,9 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
+import http.client
 
 CONF = os.environ.get('THINCLIENT_UPDATE_CONF', '/etc/thinclient/update.json')
 KEYRING = os.environ.get('THINCLIENT_UPDATE_KEYRING', '/etc/thinclient/update-keyring.gpg')
@@ -76,6 +83,10 @@ SHA256 = re.compile(r'^[0-9a-f]{64}$')
 MENU_CONF = os.environ.get('THINCLIENT_MENU_CONF', '/etc/thinclient/boot-menu.json')
 MENU_DEFAULTS = {'seconds': 5, 'default': 'thinclient'}   # as tcsettings.DEFAULTS['boot_menu']
 LIST_NAMES = ('latest.json', 'latest.json.sig')   # P221: the signed list kept in each slot
+PARTIAL = '.download.json'   # P225: in the idle slot, what a broken-off update was fetching (version and checksums)
+PART = '.part'               # P225: a file being fetched; renamed to its own name once its checksum matched
+DOWNLOAD_TRIES = int(os.environ.get('THINCLIENT_DOWNLOAD_TRIES', '5'))      # within one run, after a break
+DOWNLOAD_PAUSE = float(os.environ.get('THINCLIENT_DOWNLOAD_PAUSE', '30'))   # seconds between those tries
 VERIFY = os.environ.get('THINCLIENT_VERIFY', '/run/thinclient-verify')
 MEDIUM = os.environ.get('THINCLIENT_MEDIUM', '/run/live/medium')   # live-boot's mount of the running slot (a stick)
 UUID = re.compile(r'^[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}$|^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$')
@@ -237,6 +248,103 @@ def fetch(url, kbps):
         yield from throttled(response, kbps)
 
 
+class Broken(Exception):
+    """The connection broke off or the server did not answer: what arrived is kept, the next try continues it."""
+
+
+def range_start(header):
+    """The first byte of a 206 answer ("bytes 100-199/200"), or None when the header is not in that shape."""
+    match = re.match(r'^bytes (\d+)-\d+/(?:\d+|\*)$', (header or '').strip())
+    return int(match.group(1)) if match else None
+
+
+def server_total(response, have):
+    """The whole file's size as the server states it (Content-Range's total, else what was had plus Content-Length),
+    or None when it does not say."""
+    match = re.match(r'^bytes \d+-\d+/(\d+)$', (response.headers.get('Content-Range') or '').strip())
+    if match:
+        return int(match.group(1))
+    length = response.headers.get('Content-Length')
+    return have + int(length) if length and length.isdigit() else None
+
+
+def download(url, part, expect, kbps):
+    """Fetch url into part, continuing what an earlier try left there (P225; owner, 12 December 2026: "project sites
+    has flaky internet. make the download resumable"). A server that answers a range request with 200 sends the whole
+    file again, so part starts over; 416 means the part is past the file's end, so it starts over too. Never more than
+    the listed size is written. Raises Broken when it could not finish after DOWNLOAD_TRIES tries, ValueError when the
+    file does not match its signed size or checksum (the part is then deleted)."""
+    size = int(expect['size'])
+    last = None
+    for attempt in range(DOWNLOAD_TRIES):
+        have = os.path.getsize(part) if os.path.exists(part) else 0
+        if have > size:
+            os.unlink(part)
+            have = 0
+        if have == size:
+            break
+        request = urllib.request.Request(url, headers={'Range': f'bytes={have}-'} if have else {})
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:   # noqa: S310 (the address is a setting)
+                status = getattr(response, 'status', None)
+                if have and (status != 206 or range_start(response.headers.get('Content-Range')) != have):
+                    have = 0   # the server sent the whole file (or another range): start over
+                total = server_total(response, have)
+                if total is not None and total != size:
+                    raise ValueError('the server has a file of another size than the signed one')
+                with open(part, 'ab' if have else 'wb') as handle:
+                    written = have
+                    try:
+                        for chunk in throttled(response, kbps):
+                            written += len(chunk)
+                            if written > size:
+                                raise ValueError('more bytes than its signed size')
+                            handle.write(chunk)
+                    finally:
+                        handle.flush()
+                        os.fsync(handle.fileno())
+            if os.path.getsize(part) == size:
+                break
+            last = 'the connection ended early'
+        except urllib.error.HTTPError as exc:
+            if exc.code == 416 and have:
+                os.unlink(part)   # stale: past the end of the file the server has now
+                last = 'the server refused the range'
+                continue
+            last = f'HTTP {exc.code}'
+        except ValueError:
+            if os.path.exists(part):
+                os.unlink(part)
+            raise
+        except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
+            last = str(exc) or exc.__class__.__name__
+        if attempt + 1 < DOWNLOAD_TRIES:
+            time.sleep(DOWNLOAD_PAUSE)
+    else:
+        have = os.path.getsize(part) if os.path.exists(part) else 0
+        raise Broken(f'{have} of {size} bytes after {DOWNLOAD_TRIES} tries ({last})')
+    if os.path.getsize(part) != size or file_sha256(part) != expect['sha256']:
+        os.unlink(part)
+        raise ValueError('does not match its signed checksum')
+
+
+def read_partial(folder):
+    try:
+        with open(os.path.join(folder, PARTIAL), encoding='utf-8') as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return {}
+
+
+def write_partial(folder, data):
+    path = os.path.join(folder, PARTIAL)
+    with open(path + '.new', 'w', encoding='utf-8') as handle:
+        json.dump(data, handle, sort_keys=True)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(path + '.new', path)
+
+
 def verify_manifest(manifest_path, signature_path):
     done = subprocess.run(['gpgv', '--keyring', KEYRING, signature_path, manifest_path], capture_output=True)
     return done.returncode == 0
@@ -295,31 +403,41 @@ def update(conf=None):
             if shutil.disk_usage(target).free + used(target) < need * 1.05:
                 print('update skipped: the idle slot is too small', file=sys.stderr)
                 return 4
-            clear(target)
-            if not desktop():
-                os.makedirs(os.path.join(target, 'live'))
             wanted = [(name, file_path(target, name), files[name]) for name in FILES]
             if bundle:   # P218: kept in the slot; TC_INSTALL is refreshed from it once this version has started well
                 wanted.append((INSTALL_TAR, os.path.join(target, INSTALL_TAR), bundle))
             if boot_set:   # P222: kept in the slot; the boot files are taken from it once this version started well
                 wanted.append((BOOT_TAR, os.path.join(target, BOOT_TAR), boot_set))
+            # P225: a download that broke off is continued, not started again, while the slot still holds the same
+            # version and the same checksums; anything else in the idle slot (an older version, another try) goes.
+            key = {'version': version, 'files': {name: expect['sha256'] for name, _, expect in wanted}}
+            partial = read_partial(target)
+            if {k: partial.get(k) for k in key} != key:
+                clear(target)
+                partial = dict(key, done=[])
+                write_partial(target, partial)
+            if not desktop():
+                os.makedirs(os.path.join(target, 'live'), exist_ok=True)
             for name, dest, expect in wanted:
-                digest, size = hashlib.sha256(), 0
-                with open(dest, 'wb') as handle:
-                    for chunk in fetch(f'{base}/{version}/{name}', kbps):
-                        handle.write(chunk)
-                        digest.update(chunk)
-                        size += len(chunk)
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                if digest.hexdigest() != expect['sha256'] or size != int(expect['size']):
+                if name in partial.get('done', []) and os.path.exists(dest):
+                    continue
+                try:
+                    download(f'{base}/{version}/{name}', dest + PART, expect, kbps)
+                except ValueError:
                     print(f'update refused: {name} does not match its signed checksum', file=sys.stderr)
                     clear(target)
                     return 3
+                except Broken as exc:
+                    print(f'update paused: {name}: {exc}; it continues at the next try', file=sys.stderr)
+                    return 5
+                os.replace(dest + PART, dest)
+                partial.setdefault('done', []).append(name)
+                write_partial(target, partial)
             for name, path in zip(LIST_NAMES, (manifest, signature)):   # P221: checked again at every start
                 shutil.copyfile(path, os.path.join(target, name))
             with open(os.path.join(target, 'version'), 'w', encoding='utf-8') as handle:
                 handle.write(version + '\n')
+            os.unlink(os.path.join(target, PARTIAL))
         with mounted(state_label()) as efi:
             state = read_state(state_path(efi))
             state.update(trial=idle, tries='2')
