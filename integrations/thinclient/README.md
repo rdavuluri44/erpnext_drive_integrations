@@ -212,7 +212,12 @@ signed list its update was checked against (`latest.json` and `latest.json.sig`)
 puts the release's list into a new stick's slot A (sign the list first, then make the stick). Results: `verified`,
 `unverified` (no list or no update key: it starts, and its first good start fetches the published list when it is for
 that version and the files match) and `refused` (not started: a trial gives way to the good slot, a good slot to the
-other one if it checks out, else the PC turns off). `--pmbr-active` makes a stick for a BIOS that wants an active
+other one if it checks out, else the PC turns off). Only the checked system image starts: any other file live-boot
+would take as a system layer (`*.squashfs`, `*.ext2/3/4`, `*.xfs`, `*.jffs2`, `*.dir`, a per-PC subfolder, a
+`*.module` file) is refused (exit 6), and start options that take a system from elsewhere stop the start (owner, 12
+December 2026). A stick made with `--signed-list` is a release stick (a `release-stick` file in TC_EFI's
+`EFI/thinclient/`, slot A and slot B; carried by updates, the install drive and both installers): there a slot without
+its list is refused (exit 5), not started `unverified`. `--pmbr-active` makes a stick for a BIOS that wants an active
 partition entry (not for UEFI PCs). `qemu_stick_test.sh --bios --cpu Penryn` tries a stick in an old BIOS PC.
 Nothing secret is readable on the stick: the saved Wi-Fi networks are in the vault, which only the PC it was made in
 opens (owner, 8 December 2026; until then the password was typed at each start).
