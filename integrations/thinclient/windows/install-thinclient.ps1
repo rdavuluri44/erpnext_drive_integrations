@@ -48,6 +48,11 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $stateDir = Join-Path $env:ProgramData 'ThinClient'
 $state = Join-Path $stateDir 'install.json'
 $espType = '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}'
+# P223: TC_DATA is systemd-boot's second partition (XBOOTLDR): its entries and the system's kernel are read there.
+# Windows does not mount a partition of that type, so it is made a basic data partition for as long as we write to it.
+$xbootldrType = '{bc13c2ff-59e6-4262-a352-b275fd6f7172}'
+$basicType = '{ebd0a0a2-b9e5-4433-87c0-68b6b72699c7}'
+$sdMark = '# thinclient-sdboot'
 $taskName = 'ThinClientBootOrder'
 $marker = '# thinclient-desktop'
 function Say($text) { Write-Host "[thin client] $text" }
@@ -91,6 +96,19 @@ function Plain-Version($v) {
   if ($v -match '^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$') { return $v }
   return ''
 }
+# P223: one of systemd-boot's entries for this PC, from the bundle's (slot A, this version): the slot's folder, the
+# version, the title, and which boot files it starts (tc_boot); ASCII and LF, as systemd-boot reads them.
+function Sd-Entry($slot, $uuid, $v, $title, $boot) {
+  $t = [IO.File]::ReadAllText((Join-Path $here 'efi\entries\tc-z1-good-A.conf')).Replace('@DATA_UUID@', $uuid)
+  if ($slot -eq 'B') {
+    $t = $t.Replace(' /live/', ' /live-b/').Replace('live-media-path=/live ', 'live-media-path=/live-b ').Replace('tc_slot=A', 'tc_slot=B')
+  }
+  if ($boot) { $t = $t.Replace('tc_boot=current', "tc_boot=$boot") }
+  if ($v) { $t = $t -replace '(?m)^version .*$', "version $v" }
+  if ($title) { $t = $t -replace '(?m)^title .*$', "title $title" }
+  $t
+}
+function Write-Text($path, $text) { [IO.File]::WriteAllText($path, $text.Replace("`r`n", "`n"), [Text.Encoding]::ASCII) }
 function Free-Letter { 68..90 | ForEach-Object { [char]$_ } | Where-Object { -not (Test-Path "$($_):\") } | Select-Object -Last 1 }
 
 # ---- 1. checks (nothing changes yet) ----
@@ -145,6 +163,8 @@ if ($upgrade) {
   }
   $hidden = $part.IsHidden
   if ($hidden) { Set-Partition -DiskNumber $part.DiskNumber -PartitionNumber $part.PartitionNumber -IsHidden $false }
+  $wasXbootldr = ($part.GptType -eq $xbootldrType)   # P223: Windows mounts it only as a basic data partition
+  if ($wasXbootldr) { Set-Partition -DiskNumber $part.DiskNumber -PartitionNumber $part.PartitionNumber -GptType $basicType }
   $letter = Free-Letter
   Add-PartitionAccessPath -DiskNumber $part.DiskNumber -PartitionNumber $part.PartitionNumber -AccessPath "$($letter):\"
   try {
@@ -181,6 +201,26 @@ if ($upgrade) {
       if ((Test-Path "$esp\EFI\debian\grub.cfg") -and -not ((Get-Content "$esp\EFI\debian\grub.cfg" -TotalCount 1) -like "$marker*")) {
         throw 'The EFI partition has a Debian boot menu that is not ours: not touched.'
       }
+      if ((Test-Path "$esp\loader\loader.conf") -and -not ((Get-Content "$esp\loader\loader.conf" -TotalCount 1) -like "$sdMark*")) {
+        throw 'The EFI partition has systemd-boot settings that are not ours (\loader\loader.conf): not touched.'
+      }
+      # P223: systemd-boot's menu before systemd-boot goes in. A PC that started GRUB until now keeps it as one more
+      # line (the way back) until systemd-boot has started it once; its first start through systemd-boot is a trial.
+      $live = [IO.File]::ReadAllBytes("$esp\EFI\thinclient\grubx64.efi")
+      $moving = -not ([Text.Encoding]::ASCII.GetString($live).Contains('.sdmagic'))
+      Say 'Writing systemd-boot''s menu (its settings on the EFI partition, its lines on TC_DATA)'
+      New-Item -ItemType Directory -Force "$d\loader\entries", "$esp\loader\entries" | Out-Null
+      Get-ChildItem "$d\loader\entries" -Filter 'tc-*.conf' -File | Remove-Item -Force
+      $goodName = if ($moving) { "tc-z1-good-$good+2-0.conf" } else { "tc-z1-good-$good.conf" }
+      Write-Text "$d\loader\entries\$goodName" (Sd-Entry $good $uuid $boot["version_$($good.ToLower())"] $bootName '')
+      Write-Text "$d\loader\entries\tc-z2-trial-$idle+2-0.conf" (Sd-Entry $idle $uuid $version "$bootName (new version)" '')
+      Write-Text "$esp\loader\loader.conf" ([IO.File]::ReadAllText((Join-Path $here 'efi\loader.conf')))
+      if ($moving) {
+        New-Item -ItemType Directory -Force "$esp\EFI\thinclient\grub" | Out-Null
+        Copy-Item "$esp\EFI\thinclient\grubx64.efi" "$esp\EFI\thinclient\grub\grubx64.efi" -Force
+        Write-Text "$esp\loader\entries\tc-z0-grub.conf" "$sdMark`ntitle $bootName (GRUB)`nefi /EFI/thinclient/grub/grubx64.efi`n"
+        $boot['sdboot'] = 'trial'
+      }
       Say 'Replacing the boot files and the menu on the EFI partition'
       Copy-Item (Join-Path $here 'efi\shimx64.efi'), (Join-Path $here 'efi\mmx64.efi'), (Join-Path $here 'efi\grubx64.efi') "$esp\EFI\thinclient\" -Force
       Write-Menu "$esp\EFI\debian\grub.cfg" $uuid
@@ -194,6 +234,8 @@ if ($upgrade) {
     Remove-PartitionAccessPath -DiskNumber $part.DiskNumber -PartitionNumber $part.PartitionNumber -AccessPath "$($letter):\"
     if ($hidden) { Set-Partition -DiskNumber $part.DiskNumber -PartitionNumber $part.PartitionNumber -IsHidden $true }
   }
+  # P223: TC_DATA is systemd-boot's XBOOTLDR partition from now on (also for a PC that started GRUB until now)
+  Set-Partition -DiskNumber $part.DiskNumber -PartitionNumber $part.PartitionNumber -GptType $xbootldrType
   if ($upgrade.entry) {
     & bcdedit /set $upgrade.entry description $bootName | Out-Null   # an entry made before P206 is renamed
     & bcdedit /set '{fwbootmgr}' displayorder $upgrade.entry /addfirst | Out-Null
@@ -292,7 +334,10 @@ try {
   # the menu and the updates keep: slot A is \live.
   $uuid = Get-DataUuid $d
   $rec.data_uuid = $uuid; Save-Record
-  Write-GrubEnv "$d\grubenv" ([ordered]@{ slot = 'A'; trial = ''; tries = '0'; version_a = $version; version_b = '' })
+  Write-GrubEnv "$d\grubenv" ([ordered]@{ slot = 'A'; trial = ''; tries = '0'; version_a = $version; version_b = ''; sdboot = 'on' })
+  # P223: systemd-boot's line for the thin client, on TC_DATA
+  New-Item -ItemType Directory -Force "$d\loader\entries" | Out-Null
+  Write-Text "$d\loader\entries\tc-z1-good-A.conf" (Sd-Entry 'A' $uuid $version '' '')
   # The vault file: zeros here; the thin client makes it an encrypted vault at its first start, bound to this PC.
   & fsutil file createnew "$d\vault.img" 67108864 | Out-Null
   if ($LASTEXITCODE) { throw 'Could not make the vault file on the TC_DATA partition.' }
@@ -302,6 +347,8 @@ try {
   # Hidden from Windows (GPT attribute), so nobody formats it by mistake; the thin client finds it by its ID.
   try { Set-Partition -DiskNumber $part.DiskNumber -PartitionNumber $part.PartitionNumber -IsHidden $true }
   catch { Say 'Note: the partition could not be marked hidden; it has no drive letter, which is enough.' }
+  # P223: systemd-boot's XBOOTLDR partition (its type), where systemd-boot reads the entries and the system's kernel
+  Set-Partition -DiskNumber $part.DiskNumber -PartitionNumber $part.PartitionNumber -GptType $xbootldrType
 
   # ---- 4. boot files on the EFI partition ----
   $letter = Free-Letter
@@ -312,9 +359,13 @@ try {
       throw 'The EFI partition already has a Debian boot menu (another Linux on this PC): not touched. Use a stick instead.'
     }
     $rec.stage = 'efi'; Save-Record
-    New-Item -ItemType Directory -Force "$e\EFI\thinclient", "$e\EFI\debian" | Out-Null
+    if ((Test-Path "$e\loader\loader.conf") -and -not ((Get-Content "$e\loader\loader.conf" -TotalCount 1) -like "$sdMark*")) {
+      throw 'The EFI partition already has systemd-boot settings (\loader\loader.conf): not touched. Use a stick instead.'
+    }
+    New-Item -ItemType Directory -Force "$e\EFI\thinclient", "$e\EFI\debian", "$e\loader\entries" | Out-Null
     Copy-Item (Join-Path $here 'efi\shimx64.efi'), (Join-Path $here 'efi\mmx64.efi'), (Join-Path $here 'efi\grubx64.efi') "$e\EFI\thinclient\"
     Write-Menu "$e\EFI\debian\grub.cfg" $uuid
+    Write-Text "$e\loader\loader.conf" ([IO.File]::ReadAllText((Join-Path $here 'efi\loader.conf')))   # P223
   } finally {
     & mountvol "$($letter):" /D
   }

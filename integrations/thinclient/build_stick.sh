@@ -76,8 +76,12 @@ here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 src="$out/$version"
 for f in vmlinuz initrd.img filesystem.squashfs stick-cmdline.txt; do [ -f "$src/$f" ] || die "$src/$f is missing (build.sh writes it)"; done
 for tool in sgdisk mkfs.vfat mmd mcopy mke2fs grub-editenv tar; do command -v "$tool" >/dev/null || die "$tool is missing"; done
-shim=/usr/lib/shim/shimx64.efi.signed; mm=/usr/lib/shim/mmx64.efi.signed; grub=/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed
-for f in "$shim" "$mm" "$grub"; do [ -e "$f" ] || die "$f is missing (apt install shim-signed grub-efi-amd64-signed)"; done
+shim=/usr/lib/shim/shimx64.efi.signed; mm=/usr/lib/shim/mmx64.efi.signed
+# P223: Debian's signed systemd-boot is shim's second stage on UEFI PCs (GRUB's UEFI loader is no longer on the stick)
+sdboot=/usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed
+for f in "$shim" "$mm" "$sdboot"; do [ -e "$f" ] || die "$f is missing (apt install shim-signed systemd-boot-efi-amd64-signed)"; done
+command -v python3 >/dev/null || die "python3 is missing (it writes systemd-boot's menu)"
+sdlib="$here/rootfs/usr/local/lib/thinclient/tcsdboot.py"
 pcgrub=/usr/lib/grub/i386-pc   # P221: GRUB's BIOS loader and modules
 for f in "$pcgrub/boot.img" "$pcgrub/diskboot.img" "$pcgrub/kernel.img"; do [ -e "$f" ] || die "$f is missing (apt install grub-pc-bin)"; done
 command -v grub-mkimage >/dev/null || die "grub-mkimage is missing (apt install grub-common)"
@@ -154,7 +158,9 @@ le 0 12 | at "$work/core.img" $((512 - 24))                            # end of 
 # The boot files as one set (P222): what this stick starts with, and what an update carries (boot.tar), so a stick in
 # use takes newer boot files (a new shim, grub or menu) without being written again. The same bytes at every build.
 mkdir -p "$work/boot"
-cp "$shim" "$work/boot/shimx64.efi"; cp "$mm" "$work/boot/mmx64.efi"; cp "$grub" "$work/boot/grubx64.efi"
+# grubx64.efi is the name shim starts as its second stage: since P223 it is systemd-boot
+cp "$shim" "$work/boot/shimx64.efi"; cp "$mm" "$work/boot/mmx64.efi"; cp "$sdboot" "$work/boot/grubx64.efi"
+printf '%s\n' "$cmdline" > "$work/boot/cmdline"; printf '%s\n' "$boot_name" > "$work/boot/name"   # P223: for systemd-boot's entries
 sed -e "s|@CMDLINE@|$cmdline|" -e "s|@NAME@|$boot_name|" "$here/templates/stick-grub.cfg" > "$work/boot/menu.cfg"
 cp "$here/templates/stick-loader.cfg" "$work/boot/loader.cfg"
 cp "$here/templates/desktop-loader.cfg" "$work/boot/desktop-loader.cfg"
@@ -165,7 +171,7 @@ printf '%s\n' "$version" > "$work/boot/version"
 mkdir -p "$work/boot/i386-pc"
 cp "$work/core.img" "$work/boot/i386-pc/core.img"
 cp "$pcgrub"/*.mod "$pcgrub"/*.lst "$work/boot/i386-pc/"
-boot_files="shimx64.efi mmx64.efi grubx64.efi menu.cfg loader.cfg desktop-loader.cfg desktop-menu.cfg version $(cd "$work/boot" && LC_ALL=C ls -1 i386-pc/* | tr '\n' ' ')"
+boot_files="shimx64.efi mmx64.efi grubx64.efi menu.cfg loader.cfg desktop-loader.cfg desktop-menu.cfg version cmdline name $(cd "$work/boot" && LC_ALL=C ls -1 i386-pc/* | tr '\n' ' ')"
 # shellcheck disable=SC2086
 ( cd "$work/boot" && LC_ALL=C sha256sum $boot_files > SHA256SUMS &&
   tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@315532800 -cf "$src/boot.tar" SHA256SUMS $boot_files )
@@ -182,8 +188,14 @@ mcopy -i "$work/p1.img" "$work/boot/loader.cfg" ::EFI/debian/grub.cfg
 mcopy -i "$work/p1.img" "$work/boot/loader.cfg" ::EFI/BOOT/grub.cfg
 for f in menu.cfg version SHA256SUMS; do mcopy -i "$work/p1.img" "$work/boot/$f" "::EFI/thinclient/boot/current/$f"; done
 rm -f "$work/grubenv"; grub-editenv "$work/grubenv" create
-grub-editenv "$work/grubenv" set slot=A trial= tries=0 version_a="$version" version_b= boot_trial= boot_tries=0
+grub-editenv "$work/grubenv" set slot=A trial= tries=0 version_a="$version" version_b= boot_trial= boot_tries=0 sdboot=on
 mcopy -i "$work/p1.img" "$work/grubenv" ::EFI/debian/grubenv
+# P223: systemd-boot's menu (loader/loader.conf, loader/entries/) and slot A's kernel and start-up image beside it
+mkdir -p "$work/sd"; python3 "$sdlib" stick "$work/sd" "$version" "$boot_name" "$work/boot/cmdline"
+mmd -i "$work/p1.img" ::loader ::loader/entries ::EFI/thinclient/slots ::EFI/thinclient/slots/A
+mcopy -i "$work/p1.img" "$work/sd/loader/loader.conf" ::loader/loader.conf
+for f in "$work/sd/loader/entries/"*.conf; do mcopy -i "$work/p1.img" "$f" "::loader/entries/$(basename "$f")"; done
+mcopy -i "$work/p1.img" "$src/vmlinuz" "$src/initrd.img" ::EFI/thinclient/slots/A/
 # P221: GRUB's BIOS modules, for what the BIOS loader does not carry itself (it loads them from its prefix).
 mmd -i "$work/p1.img" ::EFI/debian/i386-pc
 mcopy -i "$work/p1.img" "$pcgrub"/*.mod "$pcgrub"/*.lst ::EFI/debian/i386-pc/
