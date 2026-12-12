@@ -1505,7 +1505,7 @@ def desktop_xbootldr():
     if (info.get('parttype') or '').lower() == XBOOTLDR_TYPE:
         return ''
     disk = '/dev/' + run(['lsblk', '-ndo', 'PKNAME', device]).stdout.strip()
-    run(['sfdisk', '--no-reread', '--no-tell-kernel', '--part-type', disk, str(part_number(device)), XBOOTLDR_TYPE])
+    run(['sgdisk', '-t', f'{part_number(device)}:ea00', disk])   # gdisk is in the image (P218); the type only
     return ''
 
 

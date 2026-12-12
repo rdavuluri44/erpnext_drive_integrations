@@ -1369,7 +1369,18 @@
         "P221"
       ],
       "status": "evaluating",
-      "note": "thin clients (P221): GRUB's BIOS loader (i386-pc) on every stick, so old BIOS PCs start it; the Debian 13 package grub-pc-bin 2.12-9+deb13u4 from the build's snapshot, used only while the stick image is made (the UEFI way keeps Debian's signed grub)"
+      "note": "thin clients (P221): GRUB's BIOS loader (i386-pc) on every stick, so old BIOS PCs start it; the Debian 13 package grub-pc-bin 2.12-9+deb13u4 from the build's snapshot, used only while the stick image is made (since P223 the UEFI way starts systemd-boot; GRUB stays for BIOS PCs and, during a move by update, as the way back on UEFI PCs that started it)"
+    },
+    {
+      "name": "systemd-boot (Debian's signed build, systemd-boot-efi-amd64-signed)",
+      "repo": "https://github.com/systemd/systemd",
+      "licence": "LGPL-2.1-or-later (to verify from the Debian copyright file of systemd 257.13-1~deb13u1)",
+      "used_in": [
+        "thinclient",
+        "P223"
+      ],
+      "status": "evaluating",
+      "note": "thin clients (P223, owner 12 December 2026): the boot loader on UEFI PCs, started by Debian's Microsoft-signed shim as its second stage, in place of GRUB (four high GRUB advisories open in December 2026; systemd-boot reads only FAT and its own files). Debian 13 package systemd-boot-efi-amd64-signed 257.13-1~deb13u1 from the build's snapshot; relies on its Type #1 entries, boot counting and XBOOTLDR (register THINCLIENT-13). Alternative on record: GRUB (kept for BIOS PCs). Tracked through the Debian snapshot pin like shim and grub."
     },
     {
       "name": "dosfstools",

@@ -5,7 +5,7 @@ Written with AI assistance (Claude). Full steps: docs/sop/thin-client-image.md, 
 This is the TC_INSTALL drive of a thin-client stick (P218): plug the stick into a running PC and this folder shows as
 a drive. The installers run from here; nothing needs copying. Windows keeps this drive read-only. On a Linux PC see
 linux/README.txt. A PC without a system, or with unallocated space, can also be set up from the stick itself: hold
-Shift while the stick starts and choose "Install on this PC".
+Space while the stick starts and choose "Install on this PC".
 
 What it does
 - Takes 4 GB from the end of C: for one partition (TC_DATA; 2 GB when C: cannot give 4 GB, with a note). Nothing on
@@ -39,7 +39,7 @@ Upgrade a PC that already has the thin client
   approval: the PC keeps its vault. A TC_DATA smaller than 4 GB is made 4 GB first when C: can give the room (its
   files wait on C: for a moment; if it stops part-way, run install.cmd again and choose Upgrade).
 - Remove asks for REMOVE typed and runs uninstall-thinclient.ps1 (below).
-- Removed with the stick instead (start the PC from the stick, hold Shift, "Remove from this PC")? Then C: and Fast
+- Removed with the stick instead (start the PC from the stick, hold Space, "Remove from this PC")? Then C: and Fast
   startup were left as they were: run .\uninstall-thinclient.ps1 (or install.cmd) in Windows afterwards to finish.
 - PCs set up with this bundle or later also take new versions over the network by themselves, like the sticks.
 
