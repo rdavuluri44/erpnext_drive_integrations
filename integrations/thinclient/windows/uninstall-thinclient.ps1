@@ -6,6 +6,9 @@
   as administrator:
   .\uninstall-thinclient.ps1   (Windows must be started; start it from the menu's "Windows" entry).
   Afterwards delete the PC's node on the private network's server (headscale nodes delete -i <id>).
+  A setup already removed from the stick (P218, 11 December 2026: the stick renamed the record
+  install.json.removed-from-stick): only what Windows has to do itself is left, and done here: the boot entry's copy
+  in Windows' store and the scheduled task removed, C: grown back, Fast startup as it was.
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
 param()
@@ -16,11 +19,18 @@ $taskName = 'ThinClientBootOrder'
 $marker = '# thinclient-desktop'
 function Say($text) { Write-Host "[thin client] $text" }
 
+$fromStick = $false
+if ((-not (Test-Path $state)) -and (Test-Path "$state.removed-from-stick")) {
+  # Removed from the stick: the boot files, the boot entry and TC_DATA are gone already.
+  $state = "$state.removed-from-stick"; $fromStick = $true
+  Say 'The thin client was removed from this PC with the stick: finishing what Windows has to do itself'
+}
 if (-not (Test-Path $state)) { throw "No thin client set up by install-thinclient.ps1 on this PC ($state is missing)." }
 $s = Get-Content $state -Raw | ConvertFrom-Json
 # A record from before the stages is a finished setup. A setup that stopped part-way has a stage, and only what that
 # stage reached is undone: started (nothing on the disk), shrunk, partition, efi, entry, done.
 $stage = if ($s.stage) { $s.stage } else { 'done' }
+if ($stage -like 'regrow-*') { $stage = 'done' }   # a larger TC_DATA was being made (P222): the setup itself is complete
 $order = @('started', 'shrunk', 'partition', 'efi', 'entry', 'done')
 function Reached($name) { $order.IndexOf($stage) -ge $order.IndexOf($name) }
 if (-not $PSCmdlet.ShouldProcess('this PC', "remove the thin client (setup stage: $stage)")) { return }
@@ -38,16 +48,26 @@ if ($s.entry) {
 }
 Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
 
-if (Reached 'efi') {
+if ((Reached 'efi') -and -not $fromStick) {
   Say 'Removing the boot files from the EFI partition'
   $letter = (68..90 | ForEach-Object { [char]$_ } | Where-Object { -not (Test-Path "$($_):\") } | Select-Object -Last 1)
   & mountvol "$($letter):" /S
   try {
     $e = "$($letter):"
     if (Test-Path "$e\EFI\thinclient") { Remove-Item -Recurse -Force "$e\EFI\thinclient" }
+    # The copy of the record the stick reads (P218, 11 December 2026).
+    if (Test-Path "$e\EFI\thinclient-record") { Remove-Item -Recurse -Force "$e\EFI\thinclient-record" }
     if ((Test-Path "$e\EFI\debian\grub.cfg") -and ((Get-Content "$e\EFI\debian\grub.cfg" -TotalCount 1) -like "$marker*")) {
       Remove-Item -Force "$e\EFI\debian\grub.cfg"
       if (-not (Get-ChildItem "$e\EFI\debian" -Force)) { Remove-Item -Force "$e\EFI\debian" }
+    }
+    # P223: systemd-boot's settings and our lines on the EFI partition (only ours: their first line is our mark)
+    $files = @("$e\loader\loader.conf") + @(Get-ChildItem "$e\loader\entries" -Filter 'tc-*.conf' -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+    foreach ($f in $files) {
+      if ((Test-Path $f) -and ((Get-Content $f -TotalCount 1) -like '# thinclient-sdboot*')) { Remove-Item -Force $f }
+    }
+    foreach ($dir in "$e\loader\entries", "$e\loader") {
+      if ((Test-Path $dir) -and -not (Get-ChildItem $dir -Force)) { Remove-Item -Force $dir }
     }
   } finally {
     & mountvol "$($letter):" /D
@@ -100,10 +120,22 @@ function Wipe-TcData($part, [string]$label) {
   }
 }
 
-if ($s.partition_offset) {
+# A larger TC_DATA being made when the setup stopped (P222): its files wait on C:, and are wiped with it below.
+$regrowCopy = Join-Path $stateDir 'regrow'
+if (Test-Path $regrowCopy) {
+  Say "Wiping the copy of TC_DATA's files that waited on C: (a larger TC_DATA was being made)"
+  Wipe-Files $regrowCopy | Out-Null
+  Remove-Item -Recurse -Force $regrowCopy
+}
+if ($s.partition_offset -and -not $fromStick) {
   Say 'Removing the TC_DATA partition'
   $part = Get-Partition -DiskNumber $s.disk | Where-Object { $_.Offset -eq [int64]$s.partition_offset }
   if ($part) {
+    if ($part.GptType -eq '{bc13c2ff-59e6-4262-a352-b275fd6f7172}') {
+      # P223: systemd-boot's XBOOTLDR type; Windows reads the volume only as a basic data partition
+      Set-Partition -DiskNumber $s.disk -PartitionNumber $part.PartitionNumber -GptType '{ebd0a0a2-b9e5-4433-87c0-68b6b72699c7}'
+      $part = Get-Partition -DiskNumber $s.disk -PartitionNumber $part.PartitionNumber
+    }
     $label = (Get-Volume -Partition $part -ErrorAction SilentlyContinue).FileSystemLabel
     # A setup that stopped before the format leaves a partition with no label: still ours, at the recorded place.
     if ($label -and $label -ne 'TC_DATA') { throw "The partition at the recorded place is '$label', not TC_DATA: not removed." }

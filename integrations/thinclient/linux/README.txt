@@ -4,8 +4,8 @@ Written with AI assistance (Claude). Full steps: docs/sop/thin-client-image.md, 
 part "A Linux PC". For a Windows PC use the README.txt one folder up.
 
 What it does
-- Makes one 2 GB partition (TC_DATA) in UNALLOCATED space on the PC's disk. It never shrinks, moves or changes an
-  existing partition, so you must leave free space first (below).
+- Makes one 4 GB partition (TC_DATA; 2 GB when that is all the room, with a note) in UNALLOCATED space on the PC's
+  disk. It never shrinks, moves or changes an existing partition, so you must leave free space first (below).
 - Puts the signed boot files on the EFI partition and a boot entry first, named in the bundle's boot-name file
   (the deployment's own name). A menu offers that name (starts after a few seconds) and every other system the PC
   has (found at each start: this Linux, Windows, others).
@@ -22,7 +22,7 @@ Before you start: free some space
 2. Check for free space: sudo bash linux/install-thinclient.sh --dry-run
    If it says there is no unallocated space, make some:
    - Start the PC from a live USB stick (GParted Live, or an Ubuntu or Debian live stick that has GParted).
-   - In GParted, shrink a partition (usually the largest one) by at least 2048 MB. Leave the freed space
+   - In GParted, shrink a partition (usually the largest one) by at least 4096 MB (2048 MB at the least). Leave the freed space
      UNALLOCATED: do not create or format anything in it. Apply, then start the PC normally.
    - Encrypted disks (LUKS) and LVM need more care: ask IT, or use a stick instead.
    Or give a second disk that has free space with --disk /dev/sdb (or /dev/nvme1n1).
@@ -39,10 +39,17 @@ Set up
    (the SHA-256 of SHA256SUMS; read it from the release record, not from this folder. Without --sums-sha256 the
    script shows the value for you to compare.)
    Options: --disk /dev/DISK (where TC_DATA goes; default the disk Linux runs from), --partition-mb N (1024 to 8192,
-   default 2048).
+   default 4096).
    If a step fails, the script undoes what it made and stops: the PC is as before.
 4. Take the stick out and restart. The menu shows; the thin client starts after a few seconds. Give the code on the
    screen to the administrator. To start Linux, choose it in the menu (or the PC's boot menu: F12, F11 or Esc).
+
+Upgrade or remove later
+- Run sudo bash linux/install-thinclient.sh again from a current stick's TC_INSTALL drive. It shows
+  "Installed: X . This bundle: Y" and 1 Upgrade, 2 Remove, 3 Cancel (--upgrade or --remove choose without asking).
+  Upgrade puts the new version next to the one in use, replaces the boot files and the menu, and the next start tries
+  it; if it does not start twice, the version before starts again. No new approval. A TC_DATA smaller than 4 GB grows
+  when the space right after it is unallocated. Remove asks for REMOVE typed and runs the uninstall below.
 
 Undo
 - Start Linux (choose it in the menu), then:
