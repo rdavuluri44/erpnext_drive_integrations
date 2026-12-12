@@ -160,7 +160,9 @@ class WebsiteModule(unittest.TestCase):
         code = (ROOT / "erpnext_drive_integrations/www/place_holder.py").read_text()
         sso = (ROOT / "erpnext_drive_integrations/portal/sso.py").read_text()
         self.assertIn('<a href="/place_holder" id="ph-home"', page)
-        self.assertIn("get_oauth2_authorize_url('authentik', '/place_holder')", code)
+        # P219: a thin client's mark (?thinclient=1) is kept through the sign-in; otherwise the page itself.
+        self.assertIn("else '/place_holder'", code)
+        self.assertIn("get_oauth2_authorize_url('authentik', back)", code)
         self.assertIn('get_oauth2_authorize_url("authentik", "/place_holder")', sso)
 
 
