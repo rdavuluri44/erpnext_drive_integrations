@@ -168,6 +168,9 @@ if ($upgrade) {
     if (Test-Path "$d\$dir") { Remove-Item -Recurse -Force "$d\$dir" }
     New-Item -ItemType Directory -Force "$d\$dir" | Out-Null
     Copy-Item (Join-Path $here 'live\*') "$d\$dir\"
+    # P221: a release stick's bundle carries the signed list and the release-stick mark in live\ (copied above); the mark
+    # also goes on TC_DATA itself, so a slot whose list is missing is refused at the start, not started unverified.
+    if (Test-Path (Join-Path $here 'live\release-stick')) { Copy-Item (Join-Path $here 'live\release-stick') "$d\release-stick" -Force }
     Set-Content -Path "$d\$dir\version" -Value $version
     foreach ($name in 'vmlinuz', 'initrd.img', 'filesystem.squashfs') {
       if ((Get-FileHash "$d\$dir\$name").Hash -ne (Get-FileHash (Join-Path $here "live\$name")).Hash) { throw "The copy of $name on TC_DATA does not match the bundle." }
@@ -286,6 +289,7 @@ try {
   Say "Copying the system files to the TC_DATA partition ($d)"
   New-Item -ItemType Directory -Force "$d\live" | Out-Null
   Copy-Item (Join-Path $here 'live\*') "$d\live\"
+  if (Test-Path (Join-Path $here 'live\release-stick')) { Copy-Item (Join-Path $here 'live\release-stick') "$d\release-stick" -Force }   # P221
   Copy-Item (Join-Path $here 'version') "$d\version"
   Set-Content -Path "$d\live\version" -Value $version
   # The partition's own ID, for the menu (never the label: a stick plugged in has a TC_DATA too), and the boot state
