@@ -16,7 +16,7 @@
 # --pmbr-active (P221): mark the protective MBR's entry active, for an old BIOS that will not start a disk without an
 # active entry. Off by default: the UEFI specification wants it clear, and some UEFI firmware may refuse it.
 #
-# Runs as root on a Debian host with gdisk, dosfstools, mtools, e2fsprogs, shim-signed, grub-efi-amd64-signed, grub-pc-bin
+# Runs as root on a Debian host with gdisk, dosfstools, mtools, e2fsprogs, shim-signed, systemd-boot-efi-amd64-signed (P223), grub-pc-bin
 # (stick_in_container.sh runs it in a pinned Debian container). Writes DIR/VERSION/stick.img (raw, write it to the
 # stick with dd), stick.img.sha256 and install.tar (the install bundle without its system files, published with the
 # update so sticks in use refresh their TC_INSTALL; stick_manifest.py lists it). The stick image is the one download
@@ -30,8 +30,10 @@
 # update and kept in the slot, so sticks in use take new boot files once the new version has started well.
 #
 # Layout (GPT; the Wi-Fi password is never stored; the node's state is only in the vault, partition 5):
-#   1 TC_EFI   FAT32  Debian's Microsoft-signed shim and signed grub, the first menu file (grub.cfg, P222), the menu
-#                     in EFI/thinclient/boot/current/ and the small state file (grubenv)
+#   1 TC_EFI   FAT32  Debian's Microsoft-signed shim and signed systemd-boot (P223: shim's second stage, as
+#                     grubx64.efi), systemd-boot's menu (loader/) and each slot's kernel (EFI/thinclient/slots/), the
+#                     first GRUB menu file (grub.cfg, P222; read on BIOS PCs), the menu in EFI/thinclient/boot/current/
+#                     and the small state file (grubenv)
 #   2 TC_A     ext4   slot A: vmlinuz, initrd.img and filesystem.squashfs
 #   3 TC_B     ext4   slot B: empty until the first update; the idle slot an update writes into
 #   4 TC_DATA  ext4   small: the Wi-Fi name (not secret), the update log, the private-network node's state and,
@@ -52,7 +54,8 @@
 # The PC reads the system from the stick as it runs (no toram since 7 December 2026: a faster start), so the stick
 # stays in while the thin client runs; pulling it stops the thin client.
 # Slot choice: grubenv says which slot is good ("slot"); an update writes the idle slot and sets "trial" and "tries",
-# and grub falls back to the good slot when the trial slot did not report success within two starts.
+# and the loader falls back to the good slot when the trial slot did not report success within two starts (systemd-boot
+# by its own boot counting on UEFI PCs, P223; GRUB by grubenv's tries on BIOS PCs).
 set -euo pipefail
 die() { echo "build_stick.sh: $*" >&2; exit 1; }
 out='' version='' slot_mb=2560 wifi='' authkey='' seconds=5 install_mb='' signed_list='' pmbr_active=''
@@ -176,7 +179,8 @@ boot_files="shimx64.efi mmx64.efi grubx64.efi menu.cfg loader.cfg desktop-loader
 ( cd "$work/boot" && LC_ALL=C sha256sum $boot_files > SHA256SUMS &&
   tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@315532800 -cf "$src/boot.tar" SHA256SUMS $boot_files )
 
-# 1: EFI system partition. Debian's signed grub reads grub.cfg from EFI/debian; shim looks for grubx64.efi beside itself.
+# 1: EFI system partition. shim looks for grubx64.efi beside itself: systemd-boot since P223, which reads loader/.
+# GRUB's BIOS loader reads grub.cfg from EFI/debian.
 # grub.cfg is the first menu file (P222); the menu is the boot set's, in EFI/thinclient/boot/current/.
 truncate -s "$(( $(size 1) * 512 ))" "$work/p1.img"
 mkfs.vfat -F 32 -n TC_EFI "$work/p1.img" >/dev/null

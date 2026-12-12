@@ -1282,14 +1282,28 @@ def copy_slot_files(efi, slot):
                 raise RuntimeError(f'the copy of slot {slot}\'s {name} on TC_EFI did not read back as written')
 
 
+@contextlib.contextmanager
+def sd_entries(esp, kind):
+    """The folder systemd-boot reads the thin client's lines from: TC_EFI's on a stick, TC_DATA's on a desktop."""
+    if kind == 'stick':
+        yield os.path.join(esp, tcsdboot.ENTRIES)
+        return
+    with mounted('TC_DATA') as data:
+        yield os.path.join(data, tcsdboot.ENTRIES)
+
+
 def apply_plan(folder, wanted):
-    for action, file_name, text in tcsdboot.plan(folder, wanted):
-        path = os.path.join(folder, file_name)
-        if action == 'remove':
+    """The new lines first, then the old ones go: a stop half-way leaves one line too many, never one too few."""
+    actions = tcsdboot.plan(folder, wanted)
+    written = set()
+    for action, file_name, text in actions:
+        if action == 'write':
+            safe_write(os.path.join(folder, file_name), text.encode())
+            written.add(file_name)
+    for action, file_name, _ in actions:
+        if action == 'remove' and file_name not in written:
             with contextlib.suppress(FileNotFoundError):
-                os.unlink(path)
-        else:
-            safe_write(path, text.encode())
+                os.unlink(os.path.join(folder, file_name))
 
 
 def sd_wanted(state, kind, data_uuid=''):
@@ -1328,12 +1342,21 @@ def sd_conf(state, kind):
 
 
 def sd_sync():
-    """Make systemd-boot's files match grubenv's state; nothing on a PC that still starts GRUB."""
+    """Make systemd-boot's files match grubenv's state; nothing on a PC that still starts GRUB (grubenv's sdboot is
+    empty, failed or unsupported). A failure here never stops the caller: systemd-boot's menu then keeps the lines
+    it had, which still start the good slot, and the next call writes them again."""
     if not my_slot():
         return 0
-    with boot_esp() as (esp, kind):
-        if sdboot_live(esp, kind):
-            sd_write(esp, kind)
+    try:
+        with mounted(state_label(), rw=False) as folder:
+            if read_state(state_path(folder)).get('sdboot') not in ('on', 'trial'):
+                return 0
+        with boot_esp() as (esp, kind):
+            if sdboot_live(esp, kind):
+                sd_write(esp, kind)
+    except Exception as error:   # noqa: BLE001 - logged; the menu keeps working lines
+        say(f'systemd-boot\'s menu not refreshed: {error}')
+        return 1
     return 0
 
 
@@ -1353,8 +1376,8 @@ def sd_write(esp, kind):
     else:
         uuid = cmdline_value('tc_data')
         slots, entries, on_esp = sd_wanted(state, kind, uuid)
-        with mounted('TC_DATA') as data:
-            apply_plan(os.path.join(data, tcsdboot.ENTRIES), entries)
+        with sd_entries(esp, kind) as folder:
+            apply_plan(folder, entries)
         on_esp.update(tcsdboot.other_entries(esp))
         apply_plan(os.path.join(esp, tcsdboot.ENTRIES), on_esp)
     conf = sd_conf(state, kind).encode()
@@ -1406,10 +1429,15 @@ def sd_good():
         state = read_state(state_path(folder))
     if state.get('sdboot') != 'trial' or how not in ('sdboot', 'grub-efi'):
         if how == 'sdboot' and state.get('boot_trial') and cmdline_value('tc_boot') != 'next':
-            with mounted(state_label()) as folder:   # the boot-file trial's entry ran out: those files failed here
-                state = read_state(state_path(folder))
-                state.update(boot_trial='', boot_tries='0')
-                write_state(state_path(folder), state)
+            boot_id = f"tc-z3-boot-{state.get('slot') or 'A'}"
+            with boot_esp() as (esp, kind), sd_entries(esp, kind) as entries:
+                ran_out = tcsdboot.bad(entries, boot_id)
+            if ran_out:   # the boot-file trial's line has no tries left: those boot files did not start this PC
+                with mounted(state_label()) as folder:
+                    state = read_state(state_path(folder))
+                    state.update(boot_trial='', boot_tries='0')
+                    write_state(state_path(folder), state)
+                print('the new boot files did not start this PC twice: their trial is over', file=sys.stderr)
         return
     with boot_esp() as (esp, kind):
         if how == 'sdboot':
