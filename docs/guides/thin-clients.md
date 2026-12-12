@@ -176,6 +176,20 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
   into its idle slot only when the signature and every checksum match, and falls back to the good slot by itself if
   the new one does not start twice. The settings server serves the updates; nothing else is added. The first image
   with the address still has to be written onto each stick once.
+- **Updates continue after a break** (P225; owner, 12 December 2026: "project sites has flaky internet. make the
+  download resumable"; before: a broken-off download of about 1.4 GB started again from zero at the next try, so a
+  site with a flaky line might never finish one). The idle slot keeps what arrived (`<name>.part`, with
+  `.download.json` naming the version and checksums), the next try asks only for the rest (an HTTP range), and a file
+  gets its own name only once its signed checksum matches. A run tries five times in a row; then the update service
+  exits 5 and systemd continues 15 minutes later. Another version or other checksums clear the idle slot first, as
+  before; a server that ignores the range makes the file start over; more bytes than the signed size are refused.
+- **Every release's stick image can be downloaded again** (P225; owner, 12 December 2026, on keeping each release's
+  stick image on the production update server and in the TrueNAS backups; before: the only copies were the build
+  folders on the test VM and the owner's own download). With every thin-client release the stick image is built again
+  from the released version with its signed list and kept on the settings server (`thinclient-sticks/<version>/` and
+  a `latest` link to the newest) and in the protected backup bucket. The settings server serves it at
+  `/thinclient/sticks/` only on the private network; the download continues after a break (SOP "Download a stick
+  image"). Older versions stay. Copying a used stick is not a way to make a new one: it carries that PC's identity.
 - **Office desktops update themselves too** (owner, 10 December 2026: "capability for admin to push live upgrades for
   windows efi image too"; before: a desktop was updated only by running a new bundle). A desktop's partition holds two
   slots, `\live` and `\live-b`, with the stick's boot state and fall-back rule, and takes the same published update.

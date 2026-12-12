@@ -8627,3 +8627,29 @@ check themselves in keep their existing workflows.
   with it.
 - **Where:** `erpnext_drive_integrations/www/place_holder.html` (block "P190"), guide `docs/guides/desk-portal.md`;
   test `tests/test_desk_web_app.py` (`DownloadHelperOnlyOnThinClients`). AI-assisted by Claude Code.
+
+### Thin client: downloads that continue after a break, and every release's stick image kept (P225, 12 December 2026)
+
+- **Owner (12 December 2026):** asked how to get a stick image again after losing the local copy; on the
+  recommendation to keep each release's stick image on the production update server and in the TrueNAS backups:
+  "project sites has flaky internet. make the download resumable".
+- **Decision:**
+  - **Updates continue after a break.** `thinclient-stick update` keeps what arrived in the idle slot (`<name>.part`,
+    with `.download.json` naming the version and the signed checksums), asks the server for the rest with an HTTP
+    range, and renames a file only once its signed size and SHA-256 match. A run tries five times in a row, then
+    exits 5; the service restarts 15 minutes later (not after a refusal, 3, or a slot too small, 4). Partials stay in
+    the idle slot rather than on TC_DATA: a stick's TC_DATA is far too small for a system image, and a desktop's
+    slots already are folders on TC_DATA.
+  - **The release's stick image is kept and downloadable.** The release step builds the stick image from the released
+    version with its signed list, puts it on the settings server in `thinclient-sticks/<version>/` (`stick.img`,
+    `stick.img.sha256`, `version.txt`), moves `latest` to it, and copies it to the protected backup bucket. The
+    settings server serves `/thinclient/sticks/` with range support only on the private network (the public route
+    does not send that path there).
+- **Alternatives:** a download manager on the thin client (more to carry); keeping partials on TC_DATA (does not fit on
+  a stick); a public download (a stick image is ours to hand out, not the internet's).
+- **Limits:** the download address is the settings server's private-network address, so the administrator's computer
+  must be on the private network; the stick image is about 6.7 GB.
+- **Where:** `integrations/thinclient/rootfs/usr/local/sbin/thinclient-stick` (`download`, `update`),
+  `rootfs/etc/systemd/system/thinclient-stick-update.service`, `integrations/headscale/settings-nginx.conf`,
+  `settings.compose.yml`; tests `tests/test_thinclient_stick.py` (`Resume`); guide `docs/guides/thin-clients.md`, SOP
+  `docs/sop/thin-client-image.md` (3.1 and "Download a stick image"). AI-assisted by Claude Code.

@@ -12,3 +12,8 @@ ExecStart=/usr/local/sbin/thinclient-stick update
 Nice=15
 IOSchedulingClass=idle
 TimeoutStartSec=4h
+# P225: a download that broke off (exit 5) is continued 15 minutes later, where it stopped, until it is complete.
+# Not after a refusal (3: unsigned or a wrong checksum) or a slot too small (4): those wait for the next timer run.
+Restart=on-failure
+RestartPreventExitStatus=3 4
+RestartSec=15min

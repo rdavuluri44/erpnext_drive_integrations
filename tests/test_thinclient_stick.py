@@ -111,6 +111,159 @@ class Stick(unittest.TestCase):
         self.assertEqual(info['files']['vmlinuz'], {'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()})
 
 
+class RangeServer:
+    """A local web server for the resume tests (P225): it answers byte ranges (206) unless told not to, and can cut
+    a file off after a number of bytes, once per path, the way a flaky line does."""
+
+    def __init__(self, folder, ranges=True, cut=None):
+        import http.server
+        import threading
+        server_self = self
+        self.folder, self.ranges, self.cut, self.requests = Path(folder), ranges, dict(cut or {}), []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = 'HTTP/1.1'
+
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                path = server_self.folder / self.path.lstrip('/')
+                if not path.is_file():
+                    self.send_response(404)
+                    self.send_header('Content-Length', '0')
+                    self.end_headers()
+                    return
+                data = path.read_bytes()
+                header = self.headers.get('Range')
+                server_self.requests.append((self.path, header))
+                start = 0
+                if header and server_self.ranges:
+                    start = int(header.split('=')[1].split('-')[0])
+                    if start >= len(data):
+                        self.send_response(416)
+                        self.send_header('Content-Range', f'bytes */{len(data)}')
+                        self.send_header('Content-Length', '0')
+                        self.end_headers()
+                        return
+                    self.send_response(206)
+                    self.send_header('Content-Range', f'bytes {start}-{len(data) - 1}/{len(data)}')
+                else:
+                    self.send_response(200)
+                body = data[start:]
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                limit = server_self.cut.pop(self.path, None)
+                if limit is not None:
+                    self.wfile.write(body[:limit])
+                    self.wfile.flush()
+                    self.close_connection = True
+                    self.connection.shutdown(2)
+                    return
+                self.wfile.write(body)
+
+        self.httpd = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+        self.url = f'http://127.0.0.1:{self.httpd.server_address[1]}'
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+class Resume(Stick):
+    """P225 (owner, 12 December 2026: "project sites has flaky internet. make the download resumable")."""
+
+    def setUp(self):
+        super().setUp()
+        os.environ['THINCLIENT_DOWNLOAD_PAUSE'] = '0'
+        self.mod.DOWNLOAD_PAUSE = 0
+        self.mod.DOWNLOAD_TRIES = 1   # one try per run, so a cut is seen as a break the next run continues
+
+    def http(self, version='v2', **kw):
+        conf = self.serve(version)
+        server = RangeServer(self.root / 'site', **kw)
+        self.addCleanup(server.close)
+        return dict(conf, update_url=server.url), server
+
+    def run_update(self, conf):
+        with mock.patch.object(self.mod, 'verify_manifest', return_value=True):
+            return self.mod.update(conf)
+
+    def test_a_cut_download_continues_where_it_stopped(self):
+        conf, server = self.http(cut={'/v2/filesystem.squashfs': 1200})
+        self.assertEqual(self.run_update(conf), 5)
+        part = self.parts['TC_B'] / 'live/filesystem.squashfs.part'
+        self.assertEqual(part.stat().st_size, 1200)
+        self.assertEqual(self.mod.read_state(str(self.state))['trial'], '')   # nothing to start yet
+        self.assertEqual(self.run_update(conf), 0)
+        self.assertIn(('/v2/filesystem.squashfs', 'bytes=1200-'), server.requests)
+        self.assertEqual((self.parts['TC_B'] / 'live/filesystem.squashfs').read_bytes(), b's' * 5000)
+        self.assertFalse(part.exists())
+        self.assertFalse((self.parts['TC_B'] / '.download.json').exists())
+        state = self.mod.read_state(str(self.state))
+        self.assertEqual((state['trial'], state['version_b']), ('B', 'v2'))
+
+    def test_files_already_complete_are_not_fetched_again(self):
+        conf, server = self.http(cut={'/v2/filesystem.squashfs': 10})
+        self.assertEqual(self.run_update(conf), 5)
+        server.requests.clear()
+        self.assertEqual(self.run_update(conf), 0)
+        self.assertEqual([p for p, _ in server.requests], ['/latest.json', '/latest.json.sig', '/v2/filesystem.squashfs'])
+
+    def test_several_breaks_within_one_run_are_continued(self):
+        self.mod.DOWNLOAD_TRIES = 3
+        conf, server = self.http(cut={'/v2/filesystem.squashfs': 700})
+        self.assertEqual(self.run_update(conf), 0)
+        self.assertEqual((self.parts['TC_B'] / 'live/filesystem.squashfs').read_bytes(), b's' * 5000)
+
+    def test_a_server_that_ignores_ranges_makes_it_start_over(self):
+        conf, server = self.http(cut={'/v2/filesystem.squashfs': 1200})
+        self.assertEqual(self.run_update(conf), 5)
+        server.ranges = False
+        self.assertEqual(self.run_update(conf), 0)
+        self.assertEqual((self.parts['TC_B'] / 'live/filesystem.squashfs').read_bytes(), b's' * 5000)
+
+    def test_a_part_from_another_version_is_cleared(self):
+        conf, server = self.http(cut={'/v2/filesystem.squashfs': 1200})
+        self.assertEqual(self.run_update(conf), 5)
+        conf3, server3 = self.http(version='v3')
+        self.assertEqual(self.run_update(conf3), 0)
+        self.assertEqual(self.mod.read_state(str(self.state))['version_b'], 'v3')
+        self.assertFalse(list(self.parts['TC_B'].rglob('*.part')))
+        self.assertNotIn(('/v3/filesystem.squashfs', 'bytes=1200-'), server3.requests)
+
+    def test_a_part_longer_than_the_file_starts_over(self):
+        conf, server = self.http(cut={'/v2/filesystem.squashfs': 1200})
+        self.assertEqual(self.run_update(conf), 5)
+        part = self.parts['TC_B'] / 'live/filesystem.squashfs.part'
+        part.write_bytes(b's' * 6000)
+        self.assertEqual(self.run_update(conf), 0)
+        self.assertEqual((self.parts['TC_B'] / 'live/filesystem.squashfs').read_bytes(), b's' * 5000)
+
+    def test_a_tampered_part_is_refused_and_the_slot_cleared(self):
+        conf, server = self.http(cut={'/v2/filesystem.squashfs': 1200})
+        self.assertEqual(self.run_update(conf), 5)
+        part = self.parts['TC_B'] / 'live/filesystem.squashfs.part'
+        part.write_bytes(b'X' * 1200)   # what arrived was changed on the way or on the disk
+        self.assertEqual(self.run_update(conf), 3)
+        self.assertEqual(list(self.parts['TC_B'].iterdir()), [])
+        self.assertEqual(self.mod.read_state(str(self.state))['trial'], '')
+
+    def test_a_server_that_sends_more_than_the_signed_size_is_refused(self):
+        conf, server = self.http()
+        (self.root / 'site/v2/filesystem.squashfs').write_bytes(b's' * 9000)
+        self.assertEqual(self.run_update(conf), 3)
+        self.assertEqual(list(self.parts['TC_B'].iterdir()), [])
+
+    def test_the_service_tries_again_after_a_pause_but_not_after_a_refusal(self):
+        unit = (MODULE / 'rootfs/etc/systemd/system/thinclient-stick-update.service').read_text(encoding='utf-8')
+        self.assertIn('Restart=on-failure', unit)
+        self.assertIn('RestartPreventExitStatus=3 4', unit)
+        self.assertIn('RestartSec=15min', unit)
+
+
 class Desktop(unittest.TestCase):
     """The office desktop (owner, 10 December 2026: updates for the Windows option too): its slots are folders on its
     one partition, TC_DATA, and nothing else on that partition is touched."""

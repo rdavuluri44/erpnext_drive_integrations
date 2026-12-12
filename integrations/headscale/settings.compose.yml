@@ -22,6 +22,9 @@ services:
       # The sticks' updates (owner, 9 December 2026): latest.json, its signature and one folder per version, filled by
       # the operator with stick_manifest.py (docs/sop/thin-client-image.md, 3.1).
       - ${UPDATES_FOLDER:-./thinclient-updates}:/srv/thinclient-updates:ro
+      # Each release's stick image for administrators (P225, owner, 12 December 2026): one folder per version and a
+      # latest link, filled by the release step (docs/sop/thin-client-image.md); served only on the private network.
+      - ${STICKS_FOLDER:-./thinclient-sticks}:/srv/thinclient-sticks:ro
       # The thin clients' support reports (owner, 10 December 2026): the only folder this server writes to. Owned by
       # nginx's user (101) with a .incoming folder inside; root-only on the host otherwise (docs/sop/thin-client-image.md).
       - ${REPORTS_FOLDER:-./thinclient-reports}:/srv/thinclient-reports:rw
