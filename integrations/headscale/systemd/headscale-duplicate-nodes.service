@@ -1,0 +1,14 @@
+# P227 (owner, 12 December 2026): one node connected from two machines at once is a critical alert in the admin's
+# inbox (key headscale-duplicate-node). It changes nothing in Headscale; the administrator removes the node (SOP).
+[Unit]
+Description=Headscale: alert on one node connected from two machines
+After=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/headscale-thinclient.env
+StateDirectory=headscale-duplicate-nodes
+StateDirectoryMode=0700
+# Through the alert sender (docs/guides/admin-alerts.md); without /etc/cloud-alerts/config.json it just runs the check.
+ExecStart=/usr/bin/python3 /opt/cloud-alerts/send_alert.py run --if-configured --key headscale-duplicate-node --title "One private-network node is connected from two machines (a copied stick?)" --severity critical -- /usr/bin/python3 /opt/headscale/duplicate_nodes.py
+TimeoutStartSec=90s

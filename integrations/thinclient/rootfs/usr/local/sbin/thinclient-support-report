@@ -161,6 +161,8 @@ LOCKS = {   # P221: what binds the stick's saved state to this PC (thinclient-ta
     'tpm': 'sealed to this PC\'s TPM 2.0',
     'fingerprint': 'bound to this PC\'s hardware IDs (no TPM 2.0: weaker; a copied stick can be opened by someone '
                    'who reads those IDs)',
+    'weak': 'none kept: a weak PC (fewer than two hardware IDs tell it apart) keeps its node in memory and is '
+            'approved at every start (P227)',
 }
 
 
