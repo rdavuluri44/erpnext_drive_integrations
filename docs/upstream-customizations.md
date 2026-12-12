@@ -3216,6 +3216,37 @@ Chromium, cage, CUPS and BlueZ as packaged there, and the dnsmasq in the same De
   Debian's shim names `.vendor_cert` through the COFF string table (a long section name): read it from there.
 - **Tests:** `tests/test_thinclient_boot_files.py`; the virtual-PC run is in the pull request.
 
+### THINCLIENT-13 Debian's signed systemd-boot is shim's second stage on UEFI PCs, with its boot counting as our trial
+
+- **What and why (P223, owner, 12 December 2026: "do this", after four high GRUB advisories open that month):** UEFI
+  PCs start Debian's signed systemd-boot instead of grub. We rely on: shim starting whatever lies beside it as
+  `grubx64.efi` (Debian's signed systemd-boot there) and checking what that program loads through shim's own
+  verification; systemd-boot 257's Type #1 entries (`loader/entries/*.conf`: `title`, `version`, `linux`, `initrd`,
+  `options`, `efi`) and `loader/loader.conf` (`timeout`, `default` with a glob, `editor no`, `auto-entries`,
+  `auto-firmware`, `console-mode`); its order (entries with no tries left last, then by name, highest first) and its
+  default (the first entry matching the glob); its boot counting by file name (`+LEFT-DONE`, renamed at each start
+  before the kernel runs); "auto-windows" for `\EFI\Microsoft\Boot\bootmgfw.efi` on the same EFI partition; the
+  XBOOTLDR partition (type `bc13c2ff-59e6-4262-a352-b275fd6f7172`, FAT, same disk) for a desktop's entries and kernels;
+  the `.sdmagic` section and the `LoaderInfo` string to tell systemd-boot from grub; a key press at start showing a
+  hidden menu (`timeout 0`). We do not run `bootctl` or `systemd-bless-boot`: `thinclient-stick` writes and renames the
+  entries itself from the boot state it keeps (grubenv), so the BIOS way (grub, P221) and the UEFI way share one state.
+- **How:** `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcsdboot.py` (the entries, the order, the plan),
+  `rootfs/usr/local/sbin/thinclient-stick` (`sd_*`: the menu after every change of state, the move from grub with grub
+  kept as `tc-z0-grub`, `tc_loader=` read from the kernel line), `templates/stick-grub.cfg` and
+  `templates/desktop-grub.cfg` (`tc_loader=grub-$grub_platform`, `tc_loader=grub-efi`), `build_stick.sh` and
+  `build_desktop.sh` (systemd-boot as the boot set's `grubx64.efi`, the first menu), `stick_in_container.sh`
+  (`systemd-boot-efi-amd64-signed`), the Windows and Linux installers (XBOOTLDR `TC_DATA`, the entries, the move) and
+  uninstallers (only files whose first line is `# thinclient-sdboot`).
+- **Upgrade:** **re-check** at every move of `debian.snapshot` (systemd-boot-efi-amd64-signed comes from it) and before
+  taking a newer systemd-boot by update, on the stick's virtual PC with Secure Boot on: the start, a trial taken, a bad
+  trial falling back by the count, the Windows line, the move from grub and the refresh of systemd-boot by update
+  (`p223-vmtests` in the pull request). **Re-check** when Debian moves shim to Microsoft's 2023 CA, as THINCLIENT-12.
+  **Loud** if systemd-boot does not start a PC during the move (grub goes back, `sdboot=failed`, the journal says so);
+  **silent** if systemd-boot changes its order or its count (a trial would not fall back): the virtual test shows it.
+- **Retire:** none planned; grub stays for BIOS PCs (P221).
+- **Tests:** `tests/test_thinclient_sdboot.py` (with an emulation of systemd-boot's order and count); the virtual-PC
+  run is in the pull request.
+
 ## Headscale (private network control server)
 
 Added 7 December 2026 with P196, against Headscale v0.29.8 (its REST API description, `/swagger/v1/openapiv2.json`,

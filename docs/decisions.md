@@ -8573,3 +8573,29 @@ check themselves in keep their existing workflows.
   (`sbsigntool`), the `thinclient-stick-boot` units; `integrations/headscale/settings-nginx.conf`; SOP
   `docs/sop/thin-client-image.md` (roll out), guide `docs/guides/thin-clients.md`, the module README, register
   THINCLIENT-12, `docs/open-source.json`; tests `tests/test_thinclient_boot_files.py`. AI-assisted by Claude Code.
+### Thin client: UEFI PCs start systemd-boot instead of GRUB (P223, 12 December 2026)
+
+- **Owner (12 December 2026):** offered, for the four high GRUB advisories open that month, accepting them for the
+  release or replacing GRUB with Debian's signed systemd-boot on UEFI PCs together with a TPM seal (P224), the owner
+  chose both now: "do this". Before: Debian's signed GRUB was the loader on every PC since the first image.
+- **Decided:** shim starts Debian's signed systemd-boot (systemd-boot-efi-amd64-signed 257.13-1~deb13u1, put where shim
+  looks for its second stage) on every UEFI PC; GRUB stays only for old BIOS PCs (P221), where there is no Secure Boot.
+  One stick carries both. systemd-boot's menu is written by the thin client from the boot state it already keeps, and
+  its own boot counting gives the trial and the fall-back. Sticks and desktops on GRUB move by an update, with GRUB
+  kept as one more line until systemd-boot has started the PC once; a PC where systemd-boot does not start goes back
+  to GRUB by itself and keeps it. A desktop's `TC_DATA` is FAT32 with the XBOOTLDR type (the Linux installer made ext4
+  before; such a desktop keeps GRUB). The stick's hidden menu opens with Space instead of Shift.
+- **Why:** systemd-boot reads only FAT and its own small files: no other file systems, fonts, themes or network, which
+  is where the December 2026 GRUB flaws are. It is signed by Debian with the same key shim trusts, so Secure Boot stays
+  on and nothing new needs Microsoft's signature.
+- **Alternative on record:** GRUB on UEFI PCs, accepting its advisories until Debian's fix (the recommendation before
+  the owner's choice); our own patched GRUB is impossible without our key on every PC.
+- **What it does not cover:** systemd-boot itself failing to run after it is put in (the trial covers its menu and the
+  kernel's start, not a systemd-boot that shim refuses); a signed but older GRUB put back on a stick by someone with it
+  in hand (only SBAT revocation stops that); other systems on another disk are no longer in the menu (the PC's own
+  boot menu still reaches them).
+- **Where:** `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcsdboot.py`, `thinclient-stick` (`sd_*`), both
+  GRUB menus (`tc_loader=`), `build_stick.sh`, `build_desktop.sh`, `stick_in_container.sh`, the Windows and Linux
+  installers and uninstallers, `thinclient-install`; guide `docs/guides/thin-clients.md` ("UEFI PCs start
+  systemd-boot"), SOP `docs/sop/thin-client-image.md`, register THINCLIENT-13, `docs/open-source.json`; tests
+  `tests/test_thinclient_sdboot.py`. AI-assisted by Claude Code.
