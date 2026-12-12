@@ -468,8 +468,9 @@ class Crypto(unittest.TestCase):
     def test_tampering_or_another_context_fails(self):
         from cryptography.exceptions import InvalidTag
         envelope = face_crypto.seal(b'secret numbers', self.spki(self.ec), b'phone-1|7|')
+        ciphertext = face_crypto.unb64(envelope['ciphertext'])  # one bit flipped: always a change
         for change in ({'aad': face_crypto.b64(b'phone-2|7|')},
-                       {'ciphertext': face_crypto.b64(b'x' + face_crypto.unb64(envelope['ciphertext'])[1:])}):
+                       {'ciphertext': face_crypto.b64(bytes([ciphertext[0] ^ 1]) + ciphertext[1:])}):
             with self.assertRaises(InvalidTag):
                 face_crypto.open_sealed(dict(envelope, **change), self.ec)
 

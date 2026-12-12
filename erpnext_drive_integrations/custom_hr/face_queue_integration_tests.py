@@ -58,6 +58,10 @@ def run():
     try:
         company = frappe.get_all('Company', pluck='name', limit=1)[0]
         gender = frappe.get_all('Gender', pluck='name', limit=1)[0]
+        # P220 follow-up: P159's team rule refuses a worker without a department (no_department); the supervisors and
+        # engineers mark for this one.
+        department = frappe.get_doc(dict(doctype='Department', department_name='FACE QUEUE ' + token,
+                                         company=company)).insert(ignore_permissions=True).name
         a = user('a', ['Field Supervisor', 'Field Attendance Approver'])
         b = user('b', ['Field Supervisor'])
         boss = user('boss', ['Field Attendance Approver'])
@@ -73,14 +77,16 @@ def run():
         site = frappe.get_doc(dict(
             doctype='Field Site', site_name=token, company=company, project=project.name, day_shift=day.name,
             night_shift=night.name, enabled=1, maximum_accuracy_m=200,
-            members=[{'user': u, 'team_role': r, 'enabled': 1} for u, r in
+            members=[{'user': u, 'team_role': r, 'enabled': 1,
+                      'department': department if r in ('Supervisor', 'Verifier') else None} for u, r in
                      [(a, 'Supervisor'), (b, 'Supervisor'), (boss, 'Approver'), (c, 'Supervisor'),
                       (eng, 'Verifier'), (other_eng, 'Verifier')]])).insert(
             ignore_permissions=True)
 
         def worker(label, supervisor, machine=0):
             return frappe.get_doc(dict(
-                doctype='Employee', first_name='FACE QUEUE ' + label, gender=gender, date_of_birth='1990-01-01',
+                doctype='Employee', first_name='FACE QUEUE ' + label, gender=gender, department=department,
+                date_of_birth='1990-01-01',
                 date_of_joining=add_days(nowdate(), -10), company=company, status='Active',
                 custom_field_attendance_required=1, custom_field_initial_site=site.name,
                 custom_field_initial_supervisor=supervisor, custom_field_machine_required=machine)).insert(
