@@ -29,7 +29,9 @@ if [ "$1" = sign ]; then
   cp "$last" "$out"; exit 0
 fi
 if [ "$1" = verify ]; then
-  echo "Verified using v2 scheme (APK Signature Scheme v2): true"
+  echo "Verified using v2 scheme (APK Signature Scheme v2): false"
+  echo "Verified using v3 scheme (APK Signature Scheme v3): true"
+  echo "Number of signers: ${TWO_SIGNERS:+2}${TWO_SIGNERS:-1}"
   echo "Signer #1 certificate SHA-256 digest: $(printf 'ab%.0s' $(seq 32))"
   [ -n "$TWO_SIGNERS" ] && echo "Signer #2 certificate SHA-256 digest: $(printf 'cd%.0s' $(seq 32))"
   exit 0
@@ -101,6 +103,12 @@ class SignAppRelease(unittest.TestCase):
         self.record['commit'] = 'abc123'
         self.write_record()
         self.assertRefused(self.run_script(), 'not a full commit id')
+
+    def test_refuses_a_test_build_as_a_release(self):
+        self.record['production'] = False
+        self.write_record()
+        args = ('--dir', str(self.release), '--keystore', str(self.keystore), '--alias', 'release', '--out', str(self.out))
+        self.assertRefused(self.run_script(*args), 'production: false')
 
     def test_refuses_two_signers(self):
         self.assertRefused(self.run_script(TWO_SIGNERS='1'), 'not exactly one')

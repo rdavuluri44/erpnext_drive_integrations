@@ -86,6 +86,7 @@ have="$(sha256sum < "$apk" | cut -c1-64)"
 if [ "$not_release" = 1 ]; then
   echo "Not a release (--not-a-release): the main check is skipped and the file is named NOT-A-RELEASE."
 else
+  [ "$(field production)" = True ] || die "this build was made with neutral test values (production: false), not as a release"
   status="$(gh api "repos/$MAIN_REPO/compare/$commit...main" --jq .status 2>/dev/null || true)"
   case "$status" in ahead|identical) ;; *) die "commit $commit is not on $MAIN_REPO main (compare: ${status:-unknown})" ;; esac
   case "$version" in *-test*) die "version $version is a test build; a release is built with -PerpProduction=true" ;; esac
@@ -113,7 +114,7 @@ fi
 [ -n "$alias_name" ] || die "give --alias (or an \"alias\" field on the Bitwarden item)"
 export APP_SIGNING_PASSWORD
 
-# 4. Align, sign (v2 and v3), verify.
+# 4. Align, sign (schemes v2 and v3 allowed; apksigner picks what the minimum Android needs), verify.
 short="${commit:0:8}"
 name="app-$version-$short-signed.apk"; [ "$not_release" = 1 ] && name="app-$version-$short-NOT-A-RELEASE-signed.apk"
 [ -n "$out" ] || out="$(pwd)"
@@ -128,7 +129,9 @@ certs="$("$APKSIGNER" verify --verbose --print-certs "$work/signed.apk" 2>&1)" |
 digest="$(printf '%s\n' "$certs" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)"
 signers="$(printf '%s\n' "$certs" | grep -c '^Signer #[0-9]* certificate SHA-256 digest:' || true)"
 [ "$signers" = 1 ] || die "the signed file has $signers signers, not exactly one"
-printf '%s\n' "$certs" | grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true' || die "no v2 signature"
+# Android 9 and later (the app's minimum) read scheme v3; apksigner adds v2 only for older phones.
+printf '%s\n' "$certs" | grep -Eq '^Verified using v[23] scheme \(APK Signature Scheme v[23]\): true' || die "no v2 or v3 signature"
+printf '%s\n' "$certs" | grep -q '^Number of signers: 1' || die "apksigner does not report exactly one signer"
 cp "$work/signed.apk" "$signed"
 echo "Signed:            $signed"
 echo "Version:           $version (commit $commit)"

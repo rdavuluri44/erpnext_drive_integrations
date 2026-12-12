@@ -77,7 +77,8 @@ On the owner's computer, in Git Bash (Windows) or a terminal, with the Android S
    With another password manager: save the attachment to a file, sign with `--keystore <file> --alias release` (the
    password is asked without showing it), then delete the file.
 3. The script downloads the build, checks its SHA-256 and that the commit is on `main`, takes the key for this run
-   only, aligns, signs (APK signature schemes v2 and v3), checks the signature and prints:
+   only, aligns, signs (APK signature scheme v3, which every phone from Android 9 reads; apksigner adds v2 only
+   when an app supports older phones), checks the signature and prints:
    - the signed file's name (`app-<version>-<commit>-signed.apk`);
    - the **signer SHA-256**, which must be the release key's fingerprint from part A;
    - the **file SHA-256**, which goes to the download page.

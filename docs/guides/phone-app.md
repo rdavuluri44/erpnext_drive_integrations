@@ -113,7 +113,7 @@ colleague signs the app and we exchange the keys after the development", 1 Decem
   `clock_invalid`, `mock_location`, and the attendance codes in [field attendance](field-attendance.md).
 - **Release signing (P228):** `tools/sign_app_release.sh` (refuses: a file whose SHA-256 is not the build's, a
   commit not on `main`, a `-test` version, a key item without exactly one key store, a result without exactly one
-  signer or without the v2 signature); tested by `tests/test_sign_app_release.py`. The unsigned build: the private
+  signer or without a v2 or v3 signature); tested by `tests/test_sign_app_release.py`. The unsigned build: the private
   repository's workflow "App release build (P228)".
 - **Settings:**
 

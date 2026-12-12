@@ -8762,7 +8762,8 @@ check themselves in keep their existing workflows.
   - **The owner signs on their own computer** with `tools/sign_app_release.sh`: it checks the build's SHA-256 and that
     its commit is on `main`, takes the key from the password manager for that run only (a private temporary folder,
     deleted on every exit; the password goes to `apksigner` through the environment, never on the command line or
-    the screen), signs with APK signature schemes v2 and v3 and checks the result has exactly one signer.
+    the screen), signs (APK signature scheme v3 for Android 9 and later, the app's minimum) and checks the result has exactly
+    one signer.
   - The key's SHA-256 fingerprint (public) goes into the app link (`assetlinks.json`), production's attestation
     setting and the app's `checkSignedApk`.
 - **Replaces** "The release key: the colleague's side signs the app" (1 December 2026). The first recommendation on
