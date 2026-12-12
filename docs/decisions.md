@@ -8573,6 +8573,7 @@ check themselves in keep their existing workflows.
   (`sbsigntool`), the `thinclient-stick-boot` units; `integrations/headscale/settings-nginx.conf`; SOP
   `docs/sop/thin-client-image.md` (roll out), guide `docs/guides/thin-clients.md`, the module README, register
   THINCLIENT-12, `docs/open-source.json`; tests `tests/test_thinclient_boot_files.py`. AI-assisted by Claude Code.
+
 ### Thin client: UEFI PCs start systemd-boot instead of GRUB (P223, 12 December 2026)
 
 - **Owner (12 December 2026):** offered, for the four high GRUB advisories open that month, accepting them for the
