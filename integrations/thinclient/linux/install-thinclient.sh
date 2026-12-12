@@ -338,6 +338,18 @@ for tool in sha256sum sgdisk efibootmgr mkfs.ext4 partx blkid lsblk findmnt bloc
   command -v "$tool" >/dev/null 2>&1 || fail "$tool is missing (Debian/Ubuntu: apt install gdisk efibootmgr e2fsprogs util-linux)"
 done
 [ "$dry" = 1 ] && say 'Dry run: every step is shown, nothing is changed.'
+# A TC_DATA on a disk that also carries TC_INSTALL belongs to a thin-client stick (the one this runs from, or another
+# one plugged in), not to this PC: only the others mean the thin client is already set up here.
+pc_tc_data() {
+  local p pd
+  for p in $(blkid -t LABEL=TC_DATA -o device 2>/dev/null); do
+    pd=$(lsblk -ndo PKNAME "$p" 2>/dev/null || true)
+    if [ -n "$pd" ] && lsblk -nro LABEL "/dev/$pd" 2>/dev/null | grep -qx TC_INSTALL; then continue; fi
+    echo "$p"
+    return 0
+  done
+  return 1
+}
 medium_disk=''
 if [ "$from_stick" = 1 ]; then
   [ -n "$disk" ] || fail '--from-stick needs --disk /dev/DISK (the PC'"'"'s disk).'
@@ -415,7 +427,7 @@ esp_free_kb=$(df -Pk "$esp_mnt" | awk 'NR == 2 { print $4 }')
 if [ "$from_stick" = 1 ]; then   # the stick has its own TC_DATA: only the PC's disk counts
   ! lsblk -nro LABEL "$disk" 2>/dev/null | grep -qx TC_DATA || fail "$disk already has a partition labelled TC_DATA: not set up twice."
 else
-  ! blkid -L TC_DATA >/dev/null 2>&1 || fail "A partition labelled TC_DATA already exists ($(blkid -L TC_DATA)): not set up twice."
+  if found=$(pc_tc_data); then fail "A partition labelled TC_DATA already exists ($found): not set up twice."; fi
 fi
 
 # The disk for TC_DATA: --disk, else the system disk. Only unallocated space is used.

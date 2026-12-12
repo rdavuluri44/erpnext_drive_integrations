@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
 import tarfile
 import tempfile
@@ -942,3 +943,37 @@ class WindowsParametersAreNotReused(unittest.TestCase):
             for name in sorted(validated & assigned):
                 self.assertIn((path.name, name), allowed,
                               f'{path.name} assigns ${name}, a validated parameter; use another name')
+
+
+class LinuxInstallerIgnoresTheSticksOwnTcData(unittest.TestCase):
+    """Run inside a PC's own Linux from the stick's TC_INSTALL drive, the installer found the stick's TC_DATA and
+    refused as if the thin client were already set up (owner's report, 12 December 2026)."""
+
+    def setUp(self):
+        self.bash = shutil.which('bash')
+        if not self.bash:
+            self.skipTest('bash not found')
+        text = (MODULE / 'linux/install-thinclient.sh').read_text(encoding='utf-8')
+        m = re.search(r'^pc_tc_data\(\) \{\n.*?^\}\n', text, re.S | re.M)
+        self.assertIsNotNone(m, 'pc_tc_data() not found')
+        self.fn = m.group(0)
+
+    def run_with(self, parts):
+        # parts: {partition: (disk, [labels on that disk])}
+        tc = ' '.join(p for p, (d, labels) in parts.items() if 'TC_DATA' in labels and p.endswith('4'))
+        disks = {d: labels for d, labels in parts.values()}
+        lines = ['blkid() { echo "%s" | tr " " "\\n"; }' % tc,
+                 'lsblk() { case "$*" in',
+                 *['  *"-ndo PKNAME %s"*) echo %s ;;' % (p, d) for p, (d, _l) in parts.items()],
+                 *['  *"-nro LABEL /dev/%s"*) printf "%%s\\n" %s ;;' % (d, ' '.join(labels)) for d, labels in disks.items()],
+                 'esac; }', self.fn, 'pc_tc_data; echo "rc=$?"']
+        out = subprocess.run([self.bash, '-c', '\n'.join(lines)], capture_output=True, text=True)
+        return out.stdout.strip()
+
+    def test_the_sticks_own_tc_data_is_not_this_pcs(self):
+        self.assertEqual(self.run_with({'/dev/sdb4': ('sdb', ['TC_EFI', 'TC_DATA', 'TC_INSTALL'])}), 'rc=1')
+
+    def test_a_tc_data_on_the_pcs_disk_is_found(self):
+        out = self.run_with({'/dev/sdb4': ('sdb', ['TC_EFI', 'TC_DATA', 'TC_INSTALL']),
+                             '/dev/sda4': ('sda', ['EFI', 'TC_DATA'])})
+        self.assertEqual(out.splitlines(), ['/dev/sda4', 'rc=0'])
