@@ -16,6 +16,7 @@ the right one:
   tc-z1-good-<S>       the good slot
   tc-z0-grub           only while a stick or desktop moves from GRUB to systemd-boot: GRUB, the way back
   tc-m2-install, tc-m1-remove   (a stick) the install program's two lines, never the default
+  tc-m0-makestick               (a stick and a desktop, P226) "Make a new stick", never the default
 
 systemd-boot sorts entries without a sort key by name, highest first, and puts entries with no tries left last.
 "+2-0" is its boot counting: each start of the entry renames it (+1-1, then +0-2); one with +0 left is never
@@ -100,6 +101,7 @@ def stick_entries(state, cmdline, name, versions=None, grub_fallback=False):
         out['tc-z0-grub'] = (0, _efi_entry(f'{name} (GRUB)', '/EFI/thinclient/grub/grubx64.efi'))
     out['tc-m2-install'] = (0, tool('install', 'Install on this PC'))
     out['tc-m1-remove'] = (0, tool('remove', 'Remove from this PC'))
+    out['tc-m0-makestick'] = (0, tool('makestick', 'Make a new stick'))   # P226
     return out
 
 
@@ -118,11 +120,19 @@ def desktop_entries(state, cmdline, name, data_uuid, versions=None):
                    'tc_loader=sdboot').strip()
         return _entry(title, versions.get(slot, ''), f'/{folder}/vmlinuz', f'/{folder}/initrd.img', options)
 
+    def tool(mode, title):   # P226: no tc_slot, so the slot helpers, the vault and the private network stay off
+        folder = folders[good]
+        options = (f'{cmdline.get(good, "")} toram live-media=/dev/disk/by-uuid/{data_uuid} '
+                   f'live-media-path=/{folder} tc_route=desktop tc_data={data_uuid} tc_mode={mode} '
+                   'systemd.unit=thinclient-install.target vt.global_cursor_default=1').strip()
+        return _entry(title, '', f'/{folder}/vmlinuz', f'/{folder}/initrd.img', options)
+
     out = {f'tc-z1-good-{good}': (0, run(good, 'current', name))}
     if trial in ('A', 'B') and trial != good:
         out[f'tc-z2-trial-{trial}'] = (TRIES, run(trial, 'current', f'{name} (new version)'))
     if state.get('boot_trial'):
         out[f'tc-z3-boot-{good}'] = (TRIES, run(good, 'next', f'{name} (new boot files)'))
+    out['tc-m0-makestick'] = (0, tool('makestick', 'Make a new stick'))   # P226
     return out
 
 

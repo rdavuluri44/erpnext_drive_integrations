@@ -119,10 +119,11 @@ class TheStickMenu(unittest.TestCase):
         self.assertIn('set timeout_style=hidden', self.cfg)
         self.assertIn('set default=0', self.cfg)
         names = re.findall(r'^menuentry "([^"]+)"', self.cfg, re.M)
-        self.assertEqual(names, ['@NAME@', 'Install on this PC', 'Remove from this PC'], 'install is never the default')
+        self.assertEqual(names, ['@NAME@', 'Install on this PC', 'Remove from this PC', 'Make a new stick'],
+                         'install is never the default')
 
     def test_the_install_lines_start_the_good_slot_in_install_mode_without_a_slot_of_their_own(self):
-        for mode in ('install', 'remove'):
+        for mode in ('install', 'remove', 'makestick'):
             body = self.cfg.split(f'tc_mode={mode}')[0].rsplit('menuentry', 1)[1] + self.cfg.split(f'tc_mode={mode}')[1].split('}')[0]
             self.assertIn('TC_$slot', body, 'the good slot, never a trial')
             self.assertNotIn('tc_slot=', body, 'the slot helpers stay off')
@@ -139,6 +140,7 @@ class InstallMode(unittest.TestCase):
         service = (UNITS / 'thinclient-install.service').read_text(encoding='utf-8')
         self.assertIn('ConditionKernelCommandLine=|tc_mode=install', service)
         self.assertIn('ConditionKernelCommandLine=|tc_mode=remove', service)
+        self.assertIn('ConditionKernelCommandLine=|tc_mode=makestick', service)
         self.assertIn('TTYPath=/dev/tty1', service)
 
     def test_the_vault_and_the_private_network_never_start_in_install_mode(self):
@@ -147,6 +149,7 @@ class InstallMode(unittest.TestCase):
             text = (UNITS / unit).read_text(encoding='utf-8')
             self.assertIn('ConditionKernelCommandLine=!tc_mode=install', text, unit)
             self.assertIn('ConditionKernelCommandLine=!tc_mode=remove', text, unit)
+            self.assertIn('ConditionKernelCommandLine=!tc_mode=makestick', text, unit)
 
     def test_no_timer_of_ours_runs_in_install_mode(self):
         """timers.target comes with basic.target, so a timer starts in install mode unless it says otherwise; the
@@ -156,13 +159,14 @@ class InstallMode(unittest.TestCase):
         for path in timers:
             text = path.read_text(encoding='utf-8')
             skipped = ('ConditionKernelCommandLine=!tc_mode=install' in text
-                       and 'ConditionKernelCommandLine=!tc_mode=remove' in text) or \
+                       and 'ConditionKernelCommandLine=!tc_mode=remove' in text
+                       and 'ConditionKernelCommandLine=!tc_mode=makestick' in text) or \
                 'ConditionKernelCommandLine=tc_slot' in text   # the install mode starts without tc_slot
             self.assertTrue(skipped, path.name)
 
     def test_the_image_carries_the_program_and_its_tools(self):
         custom = (MODULE / 'customize.sh').read_text(encoding='utf-8')
-        self.assertIn('"$root/usr/local/sbin/thinclient-install"', custom)
+        self.assertIn('"$root/usr/local/sbin/thinclient-install" "$root/usr/local/sbin/thinclient-make-stick"', custom)
         self.assertIn('in_root systemctl enable thinclient-stick-install.timer', custom)
         for package in ('gdisk', 'efibootmgr', 'dosfstools'):
             self.assertIn(package, tc.CORE_PACKAGES)

@@ -1,9 +1,11 @@
-# The stick's install mode (P218): the text screen that installs the thin client on this PC or removes it.
+# The stick's install mode (P218): the text screen that installs the thin client on this PC or removes it; and (P226)
+# the one that makes a new stick from this thin client (tc_mode=makestick, on a stick or an office desktop).
 [Unit]
 Description=Thin client: install on this PC, or remove from it (text screen)
 After=basic.target systemd-udev-settle.service systemd-udev-trigger.service
 ConditionKernelCommandLine=|tc_mode=install
 ConditionKernelCommandLine=|tc_mode=remove
+ConditionKernelCommandLine=|tc_mode=makestick
 
 [Service]
 Type=idle

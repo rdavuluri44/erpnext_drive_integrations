@@ -158,6 +158,14 @@ le $((core_sectors - 1)) 2 | at "$work/core.img" $((512 - 4))          # blockli
 le $((0x820)) 2 | at "$work/core.img" $((512 - 2))                     # blocklist: load segment
 le 0 12 | at "$work/core.img" $((512 - 24))                            # end of the list
 
+# The start code for the protective MBR (GRUB's boot.img: core.img's first sector, "use the drive the BIOS started" and
+# the floppy check turned off). Made here so the boot set carries it too (P226: a thin client that makes a new stick
+# writes it from the set).
+cp "$pcgrub/boot.img" "$work/boot.img"
+le "$core_start" 8 | at "$work/boot.img" $((0x5c))
+printf '\377' | at "$work/boot.img" $((0x64))
+printf '\220\220' | at "$work/boot.img" $((0x66))
+
 # The boot files as one set (P222): what this stick starts with, and what an update carries (boot.tar), so a stick in
 # use takes newer boot files (a new shim, grub or menu) without being written again. The same bytes at every build.
 mkdir -p "$work/boot"
@@ -173,6 +181,7 @@ printf '%s\n' "$version" > "$work/boot/version"
 # brings a newer GRUB refreshes the BIOS way as well (thinclient-stick's bios_loader).
 mkdir -p "$work/boot/i386-pc"
 cp "$work/core.img" "$work/boot/i386-pc/core.img"
+cp "$work/boot.img" "$work/boot/i386-pc/boot.img"   # P226
 cp "$pcgrub"/*.mod "$pcgrub"/*.lst "$work/boot/i386-pc/"
 boot_files="shimx64.efi mmx64.efi grubx64.efi menu.cfg loader.cfg desktop-loader.cfg desktop-menu.cfg version cmdline name $(cd "$work/boot" && LC_ALL=C ls -1 i386-pc/* | tr '\n' ' ')"
 # shellcheck disable=SC2086
@@ -207,10 +216,6 @@ put 1
 
 # 7 (P221): core.img into the gap and the start code into the protective MBR.
 dd if="$work/core.img" of="$img" bs=512 seek="$core_start" conv=notrunc status=none
-cp "$pcgrub/boot.img" "$work/boot.img"
-le "$core_start" 8 | at "$work/boot.img" $((0x5c))
-printf '\377' | at "$work/boot.img" $((0x64))
-printf '\220\220' | at "$work/boot.img" $((0x66))
 dd if="$work/boot.img" of="$img" bs=1 count=440 conv=notrunc status=none   # the start code only: the table stays
 if [ -n "$pmbr_active" ]; then printf '\200' | at "$img" 446; fi
 
