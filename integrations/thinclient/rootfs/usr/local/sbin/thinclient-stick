@@ -76,6 +76,7 @@ SHA256 = re.compile(r'^[0-9a-f]{64}$')
 MENU_CONF = os.environ.get('THINCLIENT_MENU_CONF', '/etc/thinclient/boot-menu.json')
 MENU_DEFAULTS = {'seconds': 5, 'default': 'thinclient'}   # as tcsettings.DEFAULTS['boot_menu']
 LIST_NAMES = ('latest.json', 'latest.json.sig')   # P221: the signed list kept in each slot
+RELEASE_MARK = 'release-stick'   # P221 (owner, 12 December 2026): a slot without a signed list is refused on such a stick
 VERIFY = os.environ.get('THINCLIENT_VERIFY', '/run/thinclient-verify')
 MEDIUM = os.environ.get('THINCLIENT_MEDIUM', '/run/live/medium')   # live-boot's mount of the running slot (a stick)
 UUID = re.compile(r'^[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}$|^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$')
@@ -318,6 +319,9 @@ def update(conf=None):
                     return 3
             for name, path in zip(LIST_NAMES, (manifest, signature)):   # P221: checked again at every start
                 shutil.copyfile(path, os.path.join(target, name))
+            if release_stick():   # a release stick stays one: the slot it updates carries the mark too
+                with open(os.path.join(target, RELEASE_MARK), 'w', encoding='utf-8') as handle:
+                    handle.write(f'release stick, updated to {version}\n')
             with open(os.path.join(target, 'version'), 'w', encoding='utf-8') as handle:
                 handle.write(version + '\n')
         with mounted(state_label()) as efi:
@@ -343,6 +347,11 @@ def verify_result():
     except OSError:
         pass
     return out
+
+
+def release_stick():
+    """True when the start-up image found this stick (or desktop) marked a release stick (0031-thinclient-verify)."""
+    return verify_result().get('release') == '1'
 
 
 def slot_matches(folder, info):
@@ -593,6 +602,9 @@ def fill_install(drive, slot_dir, members):
             write_file(os.path.join(drive, name), blob)
     for name in FILES:
         write_file(os.path.join(drive, 'live', name), source=file_path(slot_dir, name))
+    for name in LIST_NAMES + (RELEASE_MARK,):   # P221: an office desktop installed from it is checked the same way
+        if os.path.isfile(os.path.join(slot_dir, name)):
+            write_file(os.path.join(drive, 'live', name), source=os.path.join(slot_dir, name))
     for line in members['SHA256SUMS'].decode('ascii', 'replace').splitlines():
         if not line.strip():
             continue

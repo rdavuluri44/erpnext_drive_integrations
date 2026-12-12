@@ -12,7 +12,10 @@
 # --signed-list DIR (P221): the release's signed list of files for this very version (latest.json and latest.json.sig
 # from stick_manifest.py, signed with the update key); it goes into slot A, so the stick's first start is checked
 # against it. Without it the first slot starts "unverified" until the running system fetches the list (thinclient-stick
-# good). Release sticks are made with it: sign the list first, then make the stick.
+# good). Release sticks are made with it: sign the list first, then make the stick. It also marks the stick a release
+# stick (owner, 12 December 2026): a file release-stick in TC_EFI's EFI/thinclient/, slot A and slot B, and the list and
+# the mark in the install bundle's live/ (an office desktop installed from it is marked the same way), so a slot whose
+# signed list is missing is refused at the start instead of started "unverified" (0031-thinclient-verify).
 # --pmbr-active (P221): mark the protective MBR's entry active, for an old BIOS that will not start a disk without an
 # active entry. Off by default: the UEFI specification wants it clear, and some UEFI firmware may refuse it.
 #
@@ -187,6 +190,10 @@ mcopy -i "$work/p1.img" "$work/grubenv" ::EFI/debian/grubenv
 # P221: GRUB's BIOS modules, for what the BIOS loader does not carry itself (it loads them from its prefix).
 mmd -i "$work/p1.img" ::EFI/debian/i386-pc
 mcopy -i "$work/p1.img" "$pcgrub"/*.mod "$pcgrub"/*.lst ::EFI/debian/i386-pc/
+if [ -n "$signed_list" ]; then   # the release-stick mark, one of three (see --signed-list)
+  printf 'release stick, made with the signed list of %s\n' "$version" > "$work/release-stick"
+  mcopy -i "$work/p1.img" "$work/release-stick" ::EFI/thinclient/release-stick
+fi
 put 1
 
 # 7 (P221): core.img into the gap and the start code into the protective MBR.
@@ -212,8 +219,10 @@ printf '%s\n' "$version" > "$work/a/version"
 cp "$src/install.tar" "$work/a/install.tar"   # the slot's own install files: TC_INSTALL is refreshed from the good slot
 cp "$src/boot.tar" "$work/a/boot.tar"         # the slot's own boot files (P222), as an update brings them
 if [ -n "$signed_list" ]; then cp "$signed_list/latest.json" "$signed_list/latest.json.sig" "$work/a/"; fi   # P221
+mkdir -p "$work/b"
+if [ -n "$signed_list" ]; then cp "$work/release-stick" "$work/a/"; cp "$work/release-stick" "$work/b/"; fi
 mkslot 2 TC_A "$work/a"
-mkslot 3 TC_B ""
+if [ -n "$signed_list" ]; then mkslot 3 TC_B "$work/b"; else mkslot 3 TC_B ""; fi
 mkdir -p "$work/d"; printf '%s\n' "$wifi" > "$work/d/wifi-name"
 if [ -n "$authkey" ]; then
   [ -s "$authkey" ] || die "--authkey-file: $authkey is empty or missing"
@@ -221,7 +230,11 @@ if [ -n "$authkey" ]; then
 fi
 mkslot 4 TC_DATA "$work/d"
 
-# 6: the install drive (P218). FAT32, so Windows reads it; filled from the bundle as it is.
+# 6: the install drive (P218). FAT32, so Windows reads it; filled from the bundle as it is. A release stick's bundle
+# carries the signed list and the mark in live/, beside the system files the installers copy.
+if [ -n "$signed_list" ]; then
+  cp "$signed_list/latest.json" "$signed_list/latest.json.sig" "$work/release-stick" "$work/install/live/"
+fi
 truncate -s "$(( $(size 6) * 512 ))" "$work/p6.img"
 mkfs.vfat -F 32 -n TC_INSTALL "$work/p6.img" >/dev/null
 mcopy -s -i "$work/p6.img" "$work/install/"* ::/

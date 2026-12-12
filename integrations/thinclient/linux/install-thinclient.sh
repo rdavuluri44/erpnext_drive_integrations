@@ -516,6 +516,12 @@ say "Copying the system files to the TC_DATA partition ($part)"
 if [ "$dry" = 1 ]; then tc_mnt='<TC_DATA mounted>'; say "[dry-run] would mount $part"; else tc_mnt=$(mktemp -d /run/thinclient-data.XXXXXX); mount "$part" "$tc_mnt"; fi
 run mkdir -p "$tc_mnt/live"
 run cp "$bundle/live/vmlinuz" "$bundle/live/initrd.img" "$bundle/live/filesystem.squashfs" "$tc_mnt/live/"
+# P221: a release stick's bundle carries the signed list and the release-stick mark in live/; with the mark, a slot whose
+# list is missing is refused at the start instead of started "unverified" (the mark also goes on TC_DATA itself).
+for f in latest.json latest.json.sig release-stick; do
+  if [ -f "$bundle/live/$f" ]; then run cp "$bundle/live/$f" "$tc_mnt/live/"; fi
+done
+if [ -f "$bundle/live/release-stick" ]; then run cp "$bundle/live/release-stick" "$tc_mnt/release-stick"; fi
 run cp "$bundle/version" "$tc_mnt/version"
 run cp "$bundle/version" "$tc_mnt/live/version"
 # The boot state the menu and the updates keep (as on the stick): slot A is /live, slot B /live-b. grub's format:
