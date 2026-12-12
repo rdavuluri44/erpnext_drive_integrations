@@ -8601,6 +8601,38 @@ check themselves in keep their existing workflows.
   systemd-boot"), SOP `docs/sop/thin-client-image.md`, register THINCLIENT-13, `docs/open-source.json`; tests
   `tests/test_thinclient_sdboot.py`. AI-assisted by Claude Code.
 
+### Thin client: "Make a new stick" from a thin client (P226, 12 December 2026)
+
+- **Owner (12 December 2026):** asked how to make new sticks if the downloaded image is lost. Offered (i) keeping each
+  release's image for download (P225), (ii) copying an existing stick, (iii) a "Make a new stick" line on any thin
+  client; the owner chose (iii): "go for it", and asked about (ii): "dont you want to stop ii from happening?" (taken up
+  with P225). Before: a stick came only
+  from the image a build makes.
+- **Decided:** a line in the stick's hidden menu and in the office desktop's menu, never the default, starts the good
+  slot's signed system in its own mode (`tc_mode=makestick`, with the install mode's target: no vault, network or
+  private network). `thinclient-make-stick` writes a fresh stick of that version onto a second, removable disk, laid
+  out as `build_stick.sh` makes one, from the slot's own files: the system and its signed list, `boot.tar`,
+  `install.tar`. Nothing of the thin client's identity is copied; the new stick asks for its own approval code. The
+  source is checked first (the image check, the boot set's and bundle's checksums, both against the signed list); the
+  disk it started from, fixed, read-only, mounted and too small disks are refused, and a thin-client stick that was in
+  when the screen started must be plugged in again; ERASE is typed; the new stick is read back. Each run is noted in
+  `make-stick.log` on TC_DATA, which the support report sends. The boot set now carries the protective MBR's start
+  code (`i386-pc/boot.img`), so the BIOS way is written from the version itself.
+- **Why:** project sites have poor internet and a stick may be needed at once; every thin client already holds what a
+  stick needs, checked by the same signed list. Writing a fresh layout rather than copying the disk keeps each stick's
+  identity its own (a copy would make two devices with one identity).
+- **Alternative on record:** a copy of a stick never started (safe, but nobody can tell a used stick from an unused
+  one); downloading the image (P225, kept as well).
+- **What it does not cover:** a thin client whose own system was changed by someone with the stick in hand writes
+  that system too, but the new stick's image check then refuses it at its start unless its signed list was replaced
+  as well (the same limit as the stick's start-time check, P221 and P224); an office desktop's slot has no install
+  bundle, so its new stick's TC_INSTALL fills at the new stick's first update.
+- **Where:** `integrations/thinclient/rootfs/usr/local/sbin/thinclient-make-stick`, `thinclient-install`,
+  `tcsdboot.py` (`tc-m0-makestick`), `templates/stick-grub.cfg`, `templates/desktop-grub.cfg`, `build_stick.sh`
+  (`i386-pc/boot.img`), the units that stay off in install mode, `thinclient-support-report`; guide
+  `docs/guides/thin-clients.md`, SOP `docs/sop/thin-client-image.md` ("Make a new stick"); tests
+  `tests/test_thinclient_make_stick.py`. AI-assisted by Claude Code.
+
 ### The Web app on thin clients, the Desk's side (P219, 10 December 2026)
 
 - **Why (owner):** thin clients need a few government sites beside the Desk. "Web" app on the Desk bar, like Mail and

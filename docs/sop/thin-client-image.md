@@ -263,6 +263,39 @@ When it goes wrong:
 - **A black screen after the start** on old graphics: set `boot.software_render` in the deployment profile for that
   stick's image (the screen is then drawn without the graphics chip).
 
+### Make a new stick (P226)
+
+When a stick is needed and the downloaded image is not at hand (lost, or no internet at a project site). Who: the
+operator (IT or the administrator). It needs a running thin client (a stick or an office desktop) and an empty USB
+stick of 8 GB or more; everything on that stick is erased.
+
+1. A stick: start the PC from it and hold Space while it starts (Shift on an old BIOS PC), then choose
+   **"Make a new stick"**. An office desktop: choose **"Make a new stick"** in its start menu.
+2. The screen shows the version and its image check. "verified": the new stick starts checked too. "unverified":
+   it starts unchecked until its first update online; carry on only if no current stick or download is at hand.
+   "Stopped: the image check refused this slot": the stick is changed or damaged; do not use it, and tell the
+   administrator (an incident).
+3. Plug in the empty stick **now** (not before: a thin-client stick that was in at the start is refused), and press
+   Enter. The screen lists the disks; the one to write has a number, every other one says why it is refused. Check
+   the model and size against the stick in your hand.
+4. Type its number, read the line "Write the new stick on: …", and type **ERASE**. Writing takes a few minutes; the
+   screen ends with "The new stick is ready: version …, image check on it: verified".
+5. Take out the stick or disk the PC started from, press Enter: the PC restarts from the new stick, which shows an
+   approval code. Approve it as for any new stick (step 8 of "A USB stick that joins the private network"), and record
+   the stick with the device record.
+
+What to record: the new stick in the device record; the support report of the thin client it was made from lists the
+run under "Sticks made from this thin client".
+
+When it goes wrong:
+- **"No disk can be written"**: each disk's reason is on the screen. "too small": use an 8 GB stick or larger; "not a
+  removable (USB) disk": the program never writes a PC's own disk; "plug it in again": take the stick out, press
+  Enter, plug it in, press Enter.
+- **"this version carries no set of boot files"** (a version from before 11 December 2026): let the thin client update
+  first, or write a stick from the image.
+- **"Stopped" while writing, or "did not read back as written":** the new stick is not usable; try another stick.
+  The run is in `make-stick.log`.
+
 ### Office desktop without a stick (P195)
 
 The owner, 7 December 2026: set the thin client up on the office's Windows desktops themselves, so no stick is

@@ -124,7 +124,8 @@ systemd -> thinclient-kiosk.service: user "kiosk" -> sway -> Chromium --kiosk on
 | `build_stick.sh`, `stick_in_container.sh` | The stick image, the one download (P218): the system, its slots and data partitions, and the install bundle on its TC_INSTALL drive. Also writes `install.tar` (the bundle without its system files) for the update address. |
 | `build_desktop.sh` | The install bundle, run by `build_stick.sh` (P218; before, a separate download). |
 | `stick_manifest.py` | The signed update list (`latest.json`): the three system files and, from P218, `install.tar`; from P222, `boot.tar`. |
-| `rootfs/usr/local/sbin/thinclient-install` | The stick's install mode (P218): "Install on this PC" and "Remove from this PC" on a text screen; on a PC that already has the thin client, Installed vs this stick and Upgrade, Remove or Cancel. |
+| `rootfs/usr/local/sbin/thinclient-install` | The stick's install mode (P218): "Install on this PC" and "Remove from this PC" on a text screen; on a PC that already has the thin client, Installed vs this stick and Upgrade, Remove or Cancel. Hands `tc_mode=makestick` to `thinclient-make-stick`. |
+| `rootfs/usr/local/sbin/thinclient-make-stick` | "Make a new stick" (P226): from a stick or an office desktop, a fresh stick of the running good version onto a second, removable disk, laid out as `build_stick.sh` makes one, with the slot's signed list and nothing of the thin client's identity; refuses the disk it started from, fixed, small, read-only and mounted disks; ERASE typed; read back; each run noted in `make-stick.log` on TC_DATA (sent by the support report). |
 | `rootfs/` | Fixed files copied into the system (kiosk, printer and status services, PAM, logind, journald, sysctl, network, initramfs). |
 
 Build output (`--out DIR`, mode 700, because the image holds the profile's private values):
@@ -289,7 +290,8 @@ using script"; "we'll not have a separate efi folder for download now. i'll get 
   moves on. A stick or desktop from before P222 has its first run move its menu into `current/` and put the loader in
   its place. New sticks have 2.5 GiB slots (`--slot-mb`, 1024 to 3072; the image must stay within 7300 MiB).
 - **Install mode:** the stick's menu is hidden; holding Space (P223; Shift or Esc on a BIOS PC) while the stick starts shows it, with
-  "Install on this PC" and "Remove from this PC" after the thin client (never the default). Both start the good slot's
+  "Install on this PC", "Remove from this PC" and (P226) "Make a new stick" after the thin client (never the default;
+  "Make a new stick" is also a line in an office desktop's menu, with `tc_mode=makestick`, see `thinclient-make-stick`). Both start the good slot's
   signed system with `tc_mode=install` or `tc_mode=remove` and `systemd.unit=thinclient-install.target`: only the basic
   system and `thinclient-install` run, on the text screen; the vault, the private network, the support screen and
   report, the kiosk and the network stay off. It lists the PC's disks (never the stick, never another thin-client

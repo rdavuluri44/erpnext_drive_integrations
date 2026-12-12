@@ -57,6 +57,11 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
   drive (Windows: `install.cmd`; Linux: `linux/install-thinclient.sh`), or start the PC from the stick, hold Space
   (Shift on an old BIOS PC; P223), and choose "Install on this PC" (a blank disk, or unallocated space next to an EFI partition). The new PC shows a
   code; an administrator approves it. The installed PC's menu lists every system it has.
+- **A new stick from a thin client** (P226): when the downloaded image is lost or a stick is needed in a hurry, an
+  administrator starts any thin client's stick holding Space (Shift on an old BIOS PC), or chooses the office
+  desktop's own menu line, and picks "Make a new stick". The screen shows the version and its image check, asks to
+  plug in a USB stick of 8 GB or more, lists the disks with the reason any is refused, and writes the chosen stick
+  after ERASE is typed. The new stick asks for its own approval code at its first start (SOP "Make a new stick").
 - **A PC that already has the thin client** (P218, owner 11 December 2026): the same three ways (the stick started
   with Space held, `install.cmd` in Windows, `linux/install-thinclient.sh` in Linux) show one screen, "Installed: <version> ·
   This stick (or bundle): <version>", with 1 Upgrade (keeps the PC's approval and saved Wi-Fi), 2 Remove (REMOVE typed;
@@ -235,6 +240,40 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
     to an EFI partition, and never shrinks, resizes or moves a partition; a PC with no room or with BitLocker is sent to
     the installer inside its own system (Windows shrinks C: and suspends BitLocker for one restart). It reuses the Linux
     installer (`--from-stick`), which keeps the record on the PC's EFI partition for the stick's "Remove".
+  - **"Make a new stick"** (P226, owner 12 December 2026: "go for it", asked how to make new sticks if the downloaded
+    image is lost; offered beside keeping each release's image for download, P225, and set against copying a used
+    stick, which would copy its identity). A third line in the stick's hidden menu, and a line in the office desktop's
+    menu, never the default. It starts the good slot's signed system with `tc_mode=makestick` (no `tc_slot`): only
+    `thinclient-make-stick` runs, on the text screen; the vault, the network, the private network, the support screen
+    and report and the kiosk stay off (each of their units says `!tc_mode=makestick`). Its rules:
+    - **The new stick is a fresh stick of this version, laid out as `build_stick.sh` makes one** (TC_EFI, TC_A with the
+      system, TC_B empty, TC_DATA with an empty Wi-Fi name, TC_VAULT zeroed, TC_INSTALL, TC_BIOS and the start code in
+      the protective MBR; 2560 MB slots): the system and its signed list from the running slot, the boot files from
+      the slot's `boot.tar`, the install drive from its `install.tar`. Never copied: the vault, TC_DATA, saved Wi-Fi,
+      the private-network key, settings. So it starts "verified" and shows its own approval code, like a stick written
+      from the image. Why not a copy of the disk: a used stick carries its identity, and a copy would be a second
+      device with the same one (on a PC without TPM 2.0, it could join as the original).
+    - **The source is checked first:** the slot's signed list (the start-time image check, `tc-verify-slot`), the boot
+      set's and the bundle's checksums, both of the same version as the system, and `boot.tar` and `install.tar` as
+      the signed list names them. A slot refused by the check, or damaged boot files, stop it; a slot without a signed
+      list (or a system without the key) makes a stick that starts "unverified" until its first update, and the screen
+      says so. A version without a boot-file set (before 11 December 2026) cannot make a stick.
+    - **Only a removable disk, never the one it started from:** the screen lists every disk; refused, each with its
+      reason: the disk this thin client runs from (and the one systemd-boot says it started from), a disk that is not
+      removable or USB, read-only, mounted, with sectors other than 512 bytes, smaller than the stick needs, and a
+      thin-client stick that was already in when the screen started (two sticks at start share their partition names,
+      so the system may have started from either: take it out and plug it in again). The chosen disk is shown with its
+      model, size, serial and what it holds; ERASE typed; it is looked up again before writing (same size and serial).
+    - **Read back:** the boot files, the BIOS loader, the system files and the image check are read again from the new
+      stick before it is called ready.
+    - **Noted for the support report:** each run adds a line to `make-stick.log` on this thin client's TC_DATA (time,
+      version, the disk's model, size and serial, written or failed and why; the last 50 kept); the support report
+      sends the last 10 at the next normal start.
+    - **An office desktop** offers it too; it has no install bundle in its slot, so the new stick's TC_INSTALL stays
+      empty until the new stick's first update (it starts, updates and works; Install and Remove need that update).
+    - **The start code in the protective MBR** now rides in the boot set (`i386-pc/boot.img`, already set to load
+      core.img from sector 34), so a thin client writes it from its own version; a set without it takes it from the
+      stick the program runs from, and failing that the new stick starts UEFI PCs only (said on the screen).
   - **One screen for a PC that already has the thin client** (owner, 11 December 2026: "if i boot pc with this key and
     if that pc happens to have thinclient already, it can compare the two and give a choice if the use wants to upgrade
     or remove the installed image and bring the bootloader back to bootable state" and "when usb.key is run within
@@ -362,8 +401,8 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
     boot-file trial): one small file per line in `loader/entries/`, made again whenever that state changes, and
     `loader/loader.conf` (the wait and the default; the editor is off, so nobody changes the kernel line at the PC).
     Lines: `tc-z3-boot-<slot>` new boot files on trial, `tc-z2-trial-<slot>` an update's trial, `tc-z1-good-<slot>` the
-    good slot, `tc-z0-grub` GRUB while a PC moves (below), and on a stick "Install on this PC" and "Remove from this PC",
-    never the default. The default is the first line whose name matches `tc-z*`.
+    good slot, `tc-z0-grub` GRUB while a PC moves (below), on a stick "Install on this PC" and "Remove from this PC",
+    and on a stick and a desktop `tc-m0-makestick` "Make a new stick" (P226), never the default. The default is the first line whose name matches `tc-z*`.
   - **Trial and fall-back by systemd-boot's own count:** a trial's line is counted (`+2-0` in its name); each start
     spends one try, and a line with none left is never picked by default again, so a version that does not start
     twice falls back to the good slot without anyone at the PC, as GRUB's tries did. The good mark then writes the
@@ -399,6 +438,7 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
 
 | File | What it does |
 |:--|:--|
+| `rootfs/usr/local/sbin/thinclient-make-stick` | "Make a new stick" (P226): the source check (`check_source`), the refusals (`refusal`), the layout (`write_stick`, `efi_files`, `fresh_state`, `start_code`), the read-back and `make-stick.log` (`note`); started by `thinclient-install` for `tc_mode=makestick`; tests `tests/test_thinclient_make_stick.py` |
 | `rootfs/usr/local/lib/thinclient/tcsdboot.py`, `thinclient-stick` (`sd_*`) | systemd-boot on UEFI PCs (P223): its lines from the boot state, boot counting, the move from GRUB with GRUB kept until systemd-boot has started the PC (`sd_move`, `sd_good`), `tc_loader=` on every kernel line (`sdboot`, `grub-efi`, `grub-pc`) |
 | `thinclient.py` | Checks the profile (defaults in `DEFAULTS`, ranges in `check_profile`) and renders the files below |
 | `build_stick.sh` (P221 part), `templates/stick-grub.cfg` | Partition 7 `TC_BIOS` and GRUB's BIOS loader (core.img in the gap, the start code in the protective MBR, written by hand: no loop device); GRUB's BIOS modules in `EFI/debian/i386-pc`; `--signed-list` puts the release's signed list into slot A; `--pmbr-active` for a BIOS that wants an active entry; the BIOS-only menu line for the PC's own disk |
@@ -481,7 +521,7 @@ browser's home page is the Desk). If a page ever fills the screen with no way ba
 - SOP: [thin-client image](../sop/thin-client-image.md) (build, try, roll out, roll back, a PC that will not start).
 - Guides: [Sign-in](sign-in.md) (passkeys), [The Desk](desk-portal.md).
 - Work items: P166 (thin clients), P167 (the phone system's server), P48 (branch routers), P195 (office desktops),
-  P218 (the stick as the one download and installer).
+  P218 (the stick as the one download and installer), P226 (a new stick from a thin client).
 
 ## 7. The Web app (P219, thin-client side)
 
