@@ -4,6 +4,41 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### The sign-up photo is kept outside Frappe's files (P224, #225, 12 December 2026)
+
+- **Why:** the sign-up face photo was a private Frappe File attached to its Phone Sign-up Request. Frappe's own
+  `File.is_downloadable` lets anyone who may read the attached record open the file, and the private file route asks
+  it without the apps' `has_permission` hooks, so a System Manager could download a sign-up photo by its
+  `/private/files/...` address. Agreed by both agents on #225 (12 December 2026), the same way as P217 (S10) keeps the
+  face queue's photos.
+- **Decision:**
+  - the photo is a file of its own in the site's `private/signup-photo/` folder (no route serves it), under a random
+    name (`su-` and 32 hex characters), mode 0600 in a 0700 folder; never a File. The request's `photo` field holds
+    only that name, as Data (no longer Attach Image, which makes Frappe add a File) at permlevel 1, which no role
+    reads;
+  - whoever must see it, as before (the project manager who confirms the identity while it waits; a re-key's
+    confirmer while its face matched; both only while the request has not expired and the person is active, review
+    point 1; from 12 December 2026 also the confirmers of a new phone accepted at once, during its Undo window,
+    P217), reads it with the new GET call `mobile_signup.photo`: on the key phone only
+    (`phone_only`), `not_allowed` for anyone else and for a request that does not exist, `no_photo` once deleted,
+    answered with `Cache-Control: no-store, private` and `X-Content-Type-Options: nosniff`, at most 30 views per
+    person per hour (`rate_limited`), each view written in the Access Log (by a job: a GET does not commit);
+  - `detail` keeps `photo` (a data URL) for the apps of today, but only on the key phone and with the same count and
+    log, and adds `has_photo`; over the hourly count it leaves only `photo` out (review point 4), the stream still
+    answers `rate_limited`; the app moves to `photo`, then `detail`'s `photo` can go (a follow-up);
+  - the stored photo is deleted when the request is decided or closed (as before), once that is committed; a write is
+    undone when its transaction rolls back; the 5-minute sweep deletes any stored photo no request names that is more
+    than an hour old (orphans);
+  - the patch `phone_app.patches.signup_photos_private` moves the photos of requests still waiting for them (and of a
+    new phone accepted at once while its Undo window is open, P217) into the store and commits, then deletes every sign-up File and its timeline comment; safe to run again;
+  - the File `has_permission` hook stays, refusing any sign-up File left from before and answering True for every
+    other file (Frappe 16 takes None as a refusal).
+  - Not in `bench backup --with-files` (which takes `private/files` only): the copy is temporary by design.
+- **Where:** `phone_app/signup.py`, `phone_app/mobile_signup.py` (`photo`), the Phone Sign-up Request doctype,
+  `phone_app/patches/signup_photos_private.py`, `custom_hr/contract.py` (fingerprint), API.md,
+  `docs/guides/sign-in.md`, `docs/sop/onboarding-identity-and-biometrics.md`; tests in `tests/test_phone_signup.py`
+  (`PhotoStore`, `PhotoPatch`). AI-assisted by Claude Code.
+
 ### Names and role words beside every other person on the phone's rows; the HR Head sees the face phones (NP-8, NP-11, NM-1, NP-14, 10 December 2026)
 
 - **Decision (the developer's items on #225, 10 December 2026; for the owner's review):** the
