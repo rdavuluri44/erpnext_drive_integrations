@@ -159,6 +159,16 @@ class Once(unittest.TestCase):
             self.assertEqual(request_log.once('submit', none, lambda: {'name': 'FAE-1'}), {'name': 'FAE-1'})
         self.assertEqual(site.log, {}, 'nothing is written down, and the answer is unchanged')
 
+    def test_without_a_request_the_id_argument_still_works(self):
+        # A background job or `bench execute`: Frappe's request is not bound, so reading a header raises.
+        Site()
+
+        def unbound(key, default=None):
+            raise RuntimeError('object is not bound')
+        frappe.get_request_header = unbound
+        self.assertEqual(request_log.once('review', RID, lambda: {'name': 'FAE-1'}, 'FAE-1'),
+                         {'name': 'FAE-1', 'request_id': RID})
+
     def test_something_that_is_not_an_id_is_refused_before_anything_runs(self):
         Site()
         for bad in ('short', 'x' * 81, 'has space ' * 3, 'semi;colon' * 3, 12345678901234567890, ['r' * 20]):

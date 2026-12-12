@@ -59,7 +59,10 @@ def _header():
     """The `X-Request-ID` header when it is an ID; None otherwise. Looked up when needed, so a job or a test's small
     fake Frappe without it still works (as handshake.app_version)."""
     read = getattr(frappe, 'get_request_header', None)
-    header = read(HEADER) if read else None
+    try:
+        header = read(HEADER) if read else None
+    except RuntimeError:  # no request at all (a background job, `bench execute`): Frappe's request is not bound
+        header = None
     return header if isinstance(header, str) and ID.fullmatch(header) else None
 
 

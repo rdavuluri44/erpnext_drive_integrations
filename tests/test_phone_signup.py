@@ -1003,7 +1003,8 @@ class Decisions(unittest.TestCase):
     def test_the_photo_is_no_file_anyone_may_open(self):
         file = types.SimpleNamespace(attached_to_doctype='Phone Sign-up Request')
         self.assertFalse(signup.file_permission(file, 'read', 'admin@example.com'))
-        self.assertIsNone(signup.file_permission(types.SimpleNamespace(attached_to_doctype='Item'), 'read', 'x'))
+        # Any other file is not refused here: Frappe 16 takes None from a has_permission hook as a refusal.
+        self.assertIs(signup.file_permission(types.SimpleNamespace(attached_to_doctype='Item'), 'read', 'x'), True)
         meta = json.loads((Path(__file__).resolve().parents[1] / 'erpnext_drive_integrations/phone_app/doctype/'
                            'phone_sign_up_request/phone_sign_up_request.json').read_text(encoding='utf-8'))
         fields = {f['fieldname']: f for f in meta['fields']}
