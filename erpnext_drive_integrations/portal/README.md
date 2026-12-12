@@ -216,6 +216,27 @@ application's script (`session.js` here; Drive, DMS and webmail in their modules
 shows "Back to home" instead. Messages are accepted only between the Desk's address and its own frames.
 `tests/test_desk_signout.py` pins both sides.
 
+### The Web app on thin clients (P219)
+
+On a thin client (the Desk opened with `?thinclient=1`; kept in `localStorage['thinclient']` and the cookie
+`cloud_thinclient`, because each sign-out clears the site's storage) the bar shows a **Web** button for people Desk App
+Access allows (application `Web`). It opens the thin client's sandboxed web window through the thin client's helper
+(`http://127.0.0.1:8768`), adds files from Drive to it, saves its downloads into the person's Drive (Personal,
+Downloads) through the Drive page with the person's own sign-in, and at sign-out offers the downloads not saved yet
+before anything else (`signoutChecks`), then ends the web session as the sign-out goes ahead (`signoutEnds`). The
+rules are in `portal/web_app.py`; the workflow, the helper's calls and the refusal codes in
+`docs/guides/thin-client-web.md`.
+
+Settings (Single doctype **Desk Web Settings**, System Manager; checked on save, refusals `web_setting_out_of_range` and
+`web_setting_not_a_number`; a stored value out of range falls back to its default):
+
+| Setting | Default | Range | Meaning |
+|---|---|---|---|
+| `downloads_check_seconds` | 4 | 2 to 60 | How often the Desk looks for new downloads while the web window is open (also on every return to the front) |
+| `handover_max_mb` | 100 | 1 to 100 | The largest Drive file a person may add to the web browser |
+
+`tests/test_desk_web_app.py`.
+
 ### Isolated test identity
 
 A marked test copy can set `cloud_test_identity_origin` to its dedicated Authentik HTTPS origin. Its

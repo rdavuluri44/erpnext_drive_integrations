@@ -87,7 +87,33 @@ for(let n=1;n<=20;n++){const tryName=n===1?name:stem+' ('+n+')'+ext,url=base+'/'
 if((await fetch(url,{method:'HEAD',headers:auth})).status===200)continue;const r=await fetch(url,{method:'PUT',headers:auth,body:d.buffer});
 if(r.ok)return done(true,{name:tryName});return done(false,{reason:'upload-'+r.status});}
 return done(false,{reason:'names-taken'});}catch(_){return done(false,{reason:'error'});}}
-addEventListener('message',e=>{if(e.origin!==DESK||e.source!==window.parent||e.data?.source!=='cloud-desk')return;const d=e.data;if(d.type==='save-download')void saveDownload(d);else if(d.type==='find'&&typeof d.text==='string')find(d.text,d.round);else if(d.type==='search'&&typeof d.text==='string')void search(d.text,d.round);else if(d.type==='notifications?')void notifications();else if(d.type==='open'&&typeof d.path==='string'&&/^\/(?!\/)[^\s\\]*$/.test(d.path))go(d.path);else if(d.type==='look'){if([0.9,1,1.15].includes(d.font))document.documentElement.style.zoom=String(d.font);mode(d.theme);}});
+/* P219: "Add a file from Drive" for the web browser of a thin client. The Desk asks this page for the person's
+   spaces, a folder's contents and a file's bytes. Every call carries the person's own sign-in, so it reaches only what
+   the person may open in Drive; a path never leaves its space, and a file larger than the Desk's limit is not read. */
+const SPACE_ID=/^[A-Za-z0-9$!._~:@%+-]{1,200}$/;
+const webPath=p=>{if(typeof p!=='string'||p.length>1000||/[\\\u0000-\u001f]/.test(p))return null;const parts=p.split('/').filter(Boolean);return parts.every(s=>s!=='.'&&s!=='..')?parts:null;};
+const webDav=(space,parts)=>'/dav/spaces/'+encodeURIComponent(space)+(parts.length?'/'+parts.map(encodeURIComponent).join('/'):'');
+const plainPath=u=>{try{return decodeURIComponent(new URL(u,location.href).pathname).replace(/\/+$/,'');}catch(_){return'';}};
+async function webFiles(d){const id=String(d.id||'').slice(0,64);const done=(ok,extra)=>reply('web-files',Object.assign({id,ok},extra));
+try{const t=token();if(!t)return done(false,{reason:'signed-out'});const auth={...ASKED,Authorization:'Bearer '+t};
+if(!d.space){const r=await fetch('/graph/v1.0/me/drives',{headers:auth});if(!r.ok)return done(false,{reason:'no-space'});const rows=(await r.json())?.value;
+const items=(Array.isArray(rows)?rows:[]).filter(s=>s&&SPACE_ID.test(String(s.id||''))&&(s.driveType==='personal'||s.driveType==='project')&&!s.root?.deleted).map(s=>({name:s.driveType==='personal'?'Personal':String(s.name||'Space').slice(0,120),folder:true,size:0,space:String(s.id),path:'',first:s.driveType==='personal'?0:1})).sort((a,b)=>(a.first-b.first)||a.name.localeCompare(b.name));
+return done(true,{items:items.slice(0,200)});}
+const parts=webPath(d.path||'');if(!SPACE_ID.test(String(d.space))||!parts)return done(false,{reason:'bad-request'});
+const url=webDav(String(d.space),parts),body='<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="'+OC+'"><d:prop><d:resourcetype/><d:getcontentlength/><oc:size/><oc:name/></d:prop></d:propfind>';
+const r=await fetch(url,{method:'PROPFIND',headers:{...auth,Depth:'1','Content-Type':'application/xml'},body});if(r.status===404)return done(false,{reason:'not-found'});if(!r.ok)return done(false,{reason:'list-'+r.status});
+const xml=new DOMParser().parseFromString(await r.text(),'application/xml'),self=plainPath(url),items=[];
+for(const node of xml.getElementsByTagNameNS('DAV:','response')){const href=node.getElementsByTagNameNS('DAV:','href')[0]?.textContent||'';if(!href||plainPath(href)===self)continue;
+let name=node.getElementsByTagNameNS(OC,'name')[0]?.textContent||'';if(!name)name=plainPath(href).split('/').pop()||'';if(!name||name.includes('/')||name==='.'||name==='..')continue;
+const folder=node.getElementsByTagNameNS('DAV:','collection').length>0,size=Number(node.getElementsByTagNameNS('DAV:','getcontentlength')[0]?.textContent||node.getElementsByTagNameNS(OC,'size')[0]?.textContent||0)||0;
+items.push({name:name.slice(0,200),folder,size,space:String(d.space),path:[...parts,name].join('/')});}
+items.sort((a,b)=>(b.folder-a.folder)||a.name.localeCompare(b.name));return done(true,{items:items.slice(0,500)});}catch(_){return done(false,{reason:'error'});}}
+async function webFile(d){const id=String(d.id||'').slice(0,64);const done=(ok,extra,moved)=>window.parent.postMessage(Object.assign({source:'cloud-session',type:'web-file',id,ok},extra),DESK,moved||[]);
+const max=Math.min(Number(d.max)||0,104857600),parts=webPath(d.path||'');if(!(max>0)||!SPACE_ID.test(String(d.space||''))||!parts||!parts.length)return done(false,{reason:'bad-request'});
+try{const t=token();if(!t)return done(false,{reason:'signed-out'});const r=await fetch(webDav(String(d.space),parts),{headers:{...ASKED,Authorization:'Bearer '+t}});if(r.status===404)return done(false,{reason:'not-found'});if(!r.ok)return done(false,{reason:'read-'+r.status});
+if(Number(r.headers.get('Content-Length')||0)>max)return done(false,{reason:'too-large'});const buffer=await r.arrayBuffer();if(buffer.byteLength>max)return done(false,{reason:'too-large'});
+return done(true,{name:parts[parts.length-1],size:buffer.byteLength,buffer},[buffer]);}catch(_){return done(false,{reason:'error'});}}
+addEventListener('message',e=>{if(e.origin!==DESK||e.source!==window.parent||e.data?.source!=='cloud-desk')return;const d=e.data;if(d.type==='save-download')void saveDownload(d);else if(d.type==='web-files')void webFiles(d);else if(d.type==='web-file')void webFile(d);else if(d.type==='find'&&typeof d.text==='string')find(d.text,d.round);else if(d.type==='search'&&typeof d.text==='string')void search(d.text,d.round);else if(d.type==='notifications?')void notifications();else if(d.type==='open'&&typeof d.path==='string'&&/^\/(?!\/)[^\s\\]*$/.test(d.path))go(d.path);else if(d.type==='look'){if([0.9,1,1.15].includes(d.font))document.documentElement.style.zoom=String(d.font);mode(d.theme);}});
 /* The Desk's mode (light, dark, automatic). Drive reads its theme when it starts, so the page is loaded again,
    once per change and never while a file is open in an editor. */
 function mode(theme){if(!['light','dark','auto'].includes(theme))return;try{if(sessionStorage.getItem('cloud-desk-mode')===theme)return;if(document.body.classList.contains('uf-editor')){window.__cloudEditorMode?.(theme==='dark'||(theme==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches));return;}sessionStorage.setItem('cloud-desk-mode',theme);const key='oc_currentThemeName',want=theme==='auto'?null:(theme==='dark'?'Dark Theme':'Light Theme'),have=localStorage.getItem(key);if(have===want)return;if(want===null)localStorage.removeItem(key);else localStorage.setItem(key,want);location.reload();}catch(_){}}
