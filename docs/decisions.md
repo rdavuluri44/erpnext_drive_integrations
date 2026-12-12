@@ -7835,6 +7835,38 @@ check themselves in keep their existing workflows.
   off included, a new grub or MokManager must be signed by the new shim's own key before it goes in, since the same
   stick may later start a UEFI PC; the firmware's db and dbx are checked only where Secure Boot is on.
 
+### Thin client: only the listed system layers start, and a release stick refuses a slot without its list (P221, 12 December 2026)
+
+- **Owner (12 December 2026):** "go 1", on the two gaps the combined build's virtual-PC tests found in the image
+  check: an extra `zz-*.squashfs` beside a verified system was still started, and deleting a slot's `latest.json` and
+  its signature made the slot start "unverified" instead of refused. Asked for: the check loads only the layers the
+  signed list names; a stick made at release refuses a slot whose list is missing; test sticks keep starting
+  "unverified".
+- **Decision:** (1) the check refuses any file live-boot would take as a system layer besides the checked image (its
+  own patterns, in the image's folder and per-PC subfolder, and `*.module` files), on every stick; start options that
+  make live-boot take a system from elsewhere stop the start. (2) `build_stick.sh --signed-list` marks the stick a
+  release stick in three places (TC_EFI, slot A, slot B; an office desktop installed from it on TC_DATA, `live/`,
+  `live-b/`); any one mark, or `tc_release=1` on the start line, makes a missing list or update key a refusal. An
+  update of a release stick marks the slot it writes; the install drive and both installers carry the list and mark.
+- **Why refuse rather than leave out:** the start-up image could drop unlisted layers from what live-boot mounts, but
+  an unlisted layer on our stick has no honest source (no update or tool writes one), so it is treated as a changed
+  stick and reported, as a changed file is. Refusing also covers what a `*.module` file or a start option would
+  select, which leaving files out would not.
+- **Why three marks and not one place:** nowhere on the stick can a mark be kept from someone who can write to it; the
+  start line is in the boot menu, which is not signed either. Three marks on three partitions turn "delete two files"
+  into a deliberate change of the stick, while a test stick made without a list keeps working. **Honest limit:**
+  whoever can write the stick can remove every mark, as they can replace the start-up image that holds the check
+  (Secure Boot checks only the boot loader and the kernel). The marks and the layer check stop accidents and the easy
+  ways; the TPM seal (P224) is what keeps a changed stick out of our network: it seals the stick's saved state to the
+  measured start chain (kernel and start-up image), so a changed one asks for approval instead of joining as ours.
+  P224 may also seal to the check's own result, which would make a deleted list count there too.
+- **Alternatives:** leave unlisted layers out instead of refusing (above); a mark inside the start-up image or the
+  system image (the same image is used for test sticks before the list is signed at release, so it cannot say which
+  kind of stick it is on); a mark only on the start line (one line in an unsigned menu file); dm-verity (checks as it
+  reads, but changes nothing about who can rewrite the stick).
+- **Where (guide, SOP):** `docs/guides/thin-clients.md` (section 4, section 5), `integrations/thinclient/README.md`,
+  `docs/sop/thin-client-image.md` (the release stick is made with `--signed-list`).
+
 ### Thin client: updates bring the boot files too, and new sticks have 2.5 GiB slots (P222, 11 December 2026)
 
 - **Owner (11 December 2026):** "we built so many iterations literally we're stuck in this eternal build loop. now that

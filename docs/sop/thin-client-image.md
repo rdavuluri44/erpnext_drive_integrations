@@ -479,7 +479,13 @@ itself the same way; by hand, run `install.cmd` from a stick of the previous ver
   checksums of the files in the version folder.
 - The previous version is still published.
 - The stick was made with `--signed-list` (the release's signed list), so its first start says "Image check, slot A:
-  verified" on the console and in the support report (P221).
+  verified" on the console and in the support report (P221), and the support report's check line shows `release=1`
+  (a release stick: a slot without its list is refused, not started unverified). A stick made without
+  `--signed-list` is a test stick only; never hand one out.
+- **When a PC says "was not started" after a release stick was handed out:** the stick was changed or damaged
+  ("a system layer the signed list does not name", "no signed list in this slot, and this stick needs one", or a
+  file that does not match). Take the stick back, do not write it again in the field; IT writes a new stick from the
+  current download and keeps the old one for a look at what changed.
 - A stick in a BIOS virtual PC (`qemu_stick_test.sh --bios --cpu Penryn`) starts the kiosk (P221).
 
 ## Record

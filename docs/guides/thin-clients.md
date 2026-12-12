@@ -266,8 +266,22 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
   the screen says so and the PC turns off (no shell). A slot without a list (a stick written before, or a slot an
   older system updated) starts "unverified", and its first good start fetches the published list and keeps it when
   it is for that very version and the slot's files match. The check costs a read of the system image (about 650 MB)
-  at each start. **Its limit:** the checker is on the stick too; on a BIOS PC, someone who knows the system could
-  replace both. It stops damage and casual changes, not a determined attacker with the stick in hand.
+  at each start. **Its limit:** the checker is on the stick too, in the start-up image, which Secure Boot does not
+  check (on UEFI or BIOS); someone who can write to the stick could replace both. It stops damage and casual changes,
+  not a determined attacker with the stick in hand; the TPM seal (P224) is what keeps such a stick out of our network.
+- **Only the listed system starts, and a release stick needs its list** (P221, owner, 12 December 2026: "go 1", after
+  the combined build's tests found both gaps). live-boot starts every system layer it finds beside the system image
+  (any `*.squashfs`, `*.ext2/3/4`, `*.xfs`, `*.jffs2` or `*.dir`, also in a per-PC subfolder, or what a `*.module`
+  file names): now any such file other than the checked image is refused, on every stick, with or without a list.
+  Start options that would take a system from elsewhere (`module=`, `plainroot`, `toram=NAME`, `persistence`,
+  `fetch=`, `findiso=`, `httpfs=`, `ftpfs=`, `iscsi=`, `netboot=`) stop the start; none of our menus uses them.
+  A stick made at release with `build_stick.sh --signed-list` is marked a **release stick** (a file `release-stick` in
+  TC_EFI's `EFI/thinclient/`, slot A and slot B; an office desktop installed from it gets the same on TC_DATA,
+  `live/` and `live-b/`; an update of a release stick marks the slot it writes). On a release stick a slot without its
+  signed list, or a system without our update key, is refused instead of started "unverified"; any one of the marks
+  is enough, so deleting a slot's list (and its own mark) no longer gets a changed system started. Test sticks (made
+  without a signed list) still start "unverified". **The marks are no lock:** whoever can write the stick can remove
+  all of them, as they can change the start-up image itself; they stop the easy way and an accident.
 - **In-memory boot with Debian's live-boot**, not mkosi: the system stays compressed in memory (decision log,
   "Thin clients: the first image").
 
@@ -279,7 +293,7 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
 |:--|:--|
 | `thinclient.py` | Checks the profile (defaults in `DEFAULTS`, ranges in `check_profile`) and renders the files below |
 | `build_stick.sh` (P221 part), `templates/stick-grub.cfg` | Partition 7 `TC_BIOS` and GRUB's BIOS loader (core.img in the gap, the start code in the protective MBR, written by hand: no loop device); GRUB's BIOS modules in `EFI/debian/i386-pc`; `--signed-list` puts the release's signed list into slot A; `--pmbr-active` for a BIOS that wants an active entry; the BIOS-only menu line for the PC's own disk |
-| `rootfs/usr/local/lib/thinclient/tc-verify-slot`, `rootfs/usr/lib/live/boot/0031-thinclient-verify`, `rootfs/etc/initramfs-tools/hooks/thinclient-verify` | The image check at every start (P221): results `verified`, `unverified` (no list; exit 10, or no key; 11) and `refused` (signature 2, a file 3, the version 4); written to `/run/thinclient-verify` and the console |
+| `rootfs/usr/local/lib/thinclient/tc-verify-slot`, `rootfs/usr/lib/live/boot/0031-thinclient-verify`, `rootfs/etc/initramfs-tools/hooks/thinclient-verify` | The image check at every start (P221): results `verified`, `unverified` (no list; exit 10, or no key; 11) and `refused` (signature 2, a file 3, the version 4, no list or key on a release stick 5, a system layer the list does not name 6); unsafe start options stop the start; written to `/run/thinclient-verify` (with `release=1` on a release stick) and the console. Release marks: `build_stick.sh --signed-list`, `thinclient-stick` (update, install drive), both installers |
 | `build.sh`, `customize.sh`, `build_in_container.sh` | The build: mmdebstrap from a pinned Debian snapshot, our files, kiosk user, masks, initramfs, squashfs |
 | `rootfs/etc/systemd/system/thinclient-kiosk.service` | cage and the browser for the user `kiosk`, restarted when it ends |
 | `templates/thinclient-browser.template` | The browser's flags; the profile wiped at every start |

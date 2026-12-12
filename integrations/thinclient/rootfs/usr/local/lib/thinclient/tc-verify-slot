@@ -1,9 +1,16 @@
 #!/bin/sh
 # Check a slot's system against its signed list of files before it is started (P221; owner, 11 December 2026).
 #
-#   tc-verify-slot check SLOTDIR SQUASHFS   exit 0 checked and matching; 10 no signed list in the slot; 11 no key in
-#                                           this system; 2 the list's signature is not ours; 3 a file does not match
-#                                           its signed checksum or size; 4 the slot's version is not the list's
+#   tc-verify-slot check SLOTDIR SQUASHFS [release]
+#       exit 0 checked and matching; 10 no signed list in the slot; 11 no key in this system; 2 the list's signature
+#       is not ours; 3 a file does not match its signed checksum or size; 4 the slot's version is not the list's;
+#       5 no signed list (or no key) on a release stick; 6 a system layer the signed list does not name
+#
+# Only the layers the signed list names are started (owner, 12 December 2026, "go 1"): live-boot mounts every
+# *.squashfs, *.ext2/3/4, *.xfs, *.jffs2 and *.dir in the image's folder and in its per-PC subfolder, or what a *.module
+# file names there; any such file other than the system image itself is refused, also on a stick without a list.
+# "release" (a stick made with build_stick.sh --signed-list, or an update of one; see 0031-thinclient-verify): a slot
+# without a signed list, or a system without our key, is refused instead of started "unverified".
 #
 # SLOTDIR holds latest.json and latest.json.sig (the list an update was checked against; written there by
 # thinclient-stick update, and into a new stick's first slot by build_stick.sh --signed-list), vmlinuz, initrd.img and
@@ -39,11 +46,35 @@ version_of() { # LIST
   tr -d ' \t\r' < "$1" | tr '\n' ' ' | sed -e 's/.*"version":"\([A-Za-z0-9._-]*\)".*/\1/'
 }
 
+# Every file live-boot would take as a system layer, besides the system image itself (live-boot's own patterns, 9990-
+# overlay.sh, live-boot 1:20250815~deb13u1): the image's folder and its subfolders (live-boot adds one named after the
+# PC's network address), and *.module files, which name the layers instead.
+extra_layers() { # IMAGE
+  dir=$(dirname "$1") base=$(basename "$1")
+  for d in "$dir" "$dir"/*/; do
+    [ -d "$d" ] || continue
+    d=${d%/}
+    for f in "$d"/*.squashfs "$d"/*.ext2 "$d"/*.ext3 "$d"/*.ext4 "$d"/*.xfs "$d"/*.jffs2 "$d"/*.dir "$d"/*.module; do
+      [ -e "$f" ] || continue
+      [ "$d" = "$dir" ] && [ "${f##*/}" = "$base" ] && continue
+      echo "${f#"$dir"/}"
+    done
+  done
+}
+
 check() {
-  slot=$1 image=$2
+  slot=$1 image=$2 release=${3:-}
   list=$slot/latest.json sig=$slot/latest.json.sig
-  [ -n "$KEYRINGS" ] || { say "unverified no update key in this system"; return 11; }
-  [ -s "$list" ] && [ -s "$sig" ] || { say "unverified no signed list in this slot"; return 10; }
+  extra=$(extra_layers "$image" | head -n 1)
+  [ -z "$extra" ] || { say "refused $extra is a system layer the signed list does not name"; return 6; }
+  if [ -z "$KEYRINGS" ]; then
+    [ "$release" = release ] && { say "refused no update key in this system, and this stick needs one"; return 5; }
+    say "unverified no update key in this system"; return 11
+  fi
+  if ! [ -s "$list" ] || ! [ -s "$sig" ]; then
+    [ "$release" = release ] && { say "refused no signed list in this slot, and this stick needs one"; return 5; }
+    say "unverified no signed list in this slot"; return 10
+  fi
   args=''
   for k in $KEYRINGS; do args="$args --keyring $k"; done
   # shellcheck disable=SC2086
@@ -71,6 +102,8 @@ check() {
 }
 
 case "${1:-}" in
-  check) [ $# -eq 3 ] || { echo "usage: tc-verify-slot check SLOTDIR SQUASHFS" >&2; exit 64; }; check "$2" "$3" ;;
-  *) echo "usage: tc-verify-slot check SLOTDIR SQUASHFS" >&2; exit 64 ;;
+  check) { [ $# -eq 3 ] || { [ $# -eq 4 ] && [ "$4" = release ]; }; } ||
+           { echo "usage: tc-verify-slot check SLOTDIR SQUASHFS [release]" >&2; exit 64; }
+         check "$2" "$3" "${4:-}" ;;
+  *) echo "usage: tc-verify-slot check SLOTDIR SQUASHFS [release]" >&2; exit 64 ;;
 esac
