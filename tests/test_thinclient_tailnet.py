@@ -212,6 +212,27 @@ class Helper(unittest.TestCase):
         self.assertFalse(any(a.startswith('--auth-key') for a in up))
 
 
+def luks_header(args, tokens):
+    """A stand-in for the vault header's TPM tokens: systemd-cryptenroll adds one (or wipes slots), luksDump shows them."""
+    name = os.path.basename(args[0])
+    if name == 'systemd-cryptenroll':
+        wipe = [a for a in args if a.startswith('--wipe-slot=') and a != '--wipe-slot=password']
+        pcrs = [a for a in args if a.startswith('--tpm2-pcrs=')]
+        if pcrs:
+            slot = max([int(s) for s in tokens] + [0]) + 1
+            tokens[str(slot)] = [int(p.split(':')[0]) for p in pcrs[0].split('=', 1)[1].split('+')]
+        elif wipe:
+            for s in wipe[0].split('=', 1)[1].split(','):
+                tokens.pop(s, None)
+        return 0, b''
+    if name == 'thinclient-stick':   # P224's giveup: not a trial start in these tests (a new vault is made)
+        return 1, b''
+    if name == 'cryptsetup' and 'luksDump' in args:
+        return 0, json.dumps({'tokens': {str(i): {'type': 'systemd-tpm2', 'keyslots': [s], 'tpm2-pcrs': p}
+                                         for i, (s, p) in enumerate(sorted(tokens.items()))}}).encode()
+    return 0, b''
+
+
 class Vault(unittest.TestCase):
     """The stick's node state is in a LUKS2 vault sealed to the PC's TPM 2.0 (owner, 7 December 2026)."""
 
@@ -231,16 +252,18 @@ class Vault(unittest.TestCase):
         self.mod.UNLOCK_WAIT = 0
 
     def fake(self, is_luks, opens=True):
-        calls = []
+        calls, tokens = [], {}
 
         def run(args, **kwargs):
             calls.append(list(args))
-            code = 0
+            code, out = 0, b''
             if args[1:2] == ['isLuks']:
                 code = 0 if is_luks else 1
             elif args[1:3] == ['open', '--token-only']:
                 code = 0 if opens else 1
-            return mock.Mock(returncode=code, stdout=b'', stderr=b'')
+            else:
+                code, out = luks_header(args, tokens)
+            return mock.Mock(returncode=code, stdout=out, stderr=b'')
         return calls, run
 
     def test_first_start_makes_the_vault_and_seals_it_to_the_tpm(self):
@@ -260,10 +283,10 @@ class Vault(unittest.TestCase):
 
     def test_another_pc_gets_a_new_vault_sealed_to_its_own_tpm(self):
         # owner, 7 December 2026: the old state is useless there; the stick then waits for an administrator
-        state = {'luks': True}
+        state, tokens = {'luks': True}, {}
 
         def run(args, **kwargs):
-            code = 0
+            code, out = luks_header(args, tokens)
             if args[1:2] == ['isLuks']:
                 code = 0 if state['luks'] else 1
             elif args[1:3] == ['open', '--token-only']:
@@ -272,7 +295,7 @@ class Vault(unittest.TestCase):
                 state['luks'] = False
             elif 'luksFormat' in args:
                 state['luks'] = 'new'
-            return mock.Mock(returncode=code, stdout=b'', stderr=b'')
+            return mock.Mock(returncode=code, stdout=out, stderr=b'')
         with mock.patch.object(self.mod.subprocess, 'run', side_effect=run) as sub:
             self.assertEqual(self.mod.open_vault(), 'open')
         seq = [c.args[0] for c in sub.call_args_list]
@@ -308,6 +331,25 @@ class Vault(unittest.TestCase):
             self.assertEqual(self.mod.open_vault(), 'open')
         self.assertTrue(any(c[1:3] == ['open', '--key-file'] for c in calls), 'opened with the fingerprint key')
         self.assertTrue((self.data / 'vault-salt').exists())
+
+    def test_a_trial_whose_vault_does_not_open_gives_way_and_keeps_the_vault(self):
+        # P224: a wrong seal for a new version must cost a restart into the good start, never the saved state
+        seq, tokens = [], {}
+
+        def run(args, **kwargs):
+            seq.append(list(args))
+            code, out = luks_header(args, tokens)
+            if args[1:2] == ['isLuks']:
+                code = 0
+            elif args[1:3] == ['open', '--token-only']:
+                code = 1
+            elif os.path.basename(args[0]) == 'thinclient-stick':
+                code = 0
+            return mock.Mock(returncode=code, stdout=out, stderr=b'')
+        with mock.patch.object(self.mod.subprocess, 'run', side_effect=run), mock.patch.object(self.mod.time, 'sleep'):
+            self.assertEqual(self.mod.open_vault(), 'locked')
+        self.assertIn([self.mod.STICK, 'giveup'], seq)
+        self.assertFalse(any(c[0] == 'wipefs' for c in seq), 'the vault is kept')
 
     def test_a_vault_that_does_not_open_at_once_is_tried_again_before_it_is_wiped(self):
         # acts-76's review, 7 December 2026: a busy TPM must not cost a new approval
@@ -349,6 +391,8 @@ class Vault(unittest.TestCase):
                 state['luks'] = False
             elif 'luksFormat' in args:
                 state['luks'] = 'new'
+            elif os.path.basename(args[0]) == 'thinclient-stick':
+                code = 1   # not a trial start
             return mock.Mock(returncode=code, stdout=b'', stderr=b'')
         with mock.patch.object(self.mod.subprocess, 'run', side_effect=run) as sub, \
                 mock.patch.object(self.mod, 'data_mounted', return_value=True), \

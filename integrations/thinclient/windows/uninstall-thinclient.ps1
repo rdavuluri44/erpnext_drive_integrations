@@ -61,6 +61,14 @@ if ((Reached 'efi') -and -not $fromStick) {
       Remove-Item -Force "$e\EFI\debian\grub.cfg"
       if (-not (Get-ChildItem "$e\EFI\debian" -Force)) { Remove-Item -Force "$e\EFI\debian" }
     }
+    # P223: systemd-boot's settings and our lines on the EFI partition (only ours: their first line is our mark)
+    $files = @("$e\loader\loader.conf") + @(Get-ChildItem "$e\loader\entries" -Filter 'tc-*.conf' -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+    foreach ($f in $files) {
+      if ((Test-Path $f) -and ((Get-Content $f -TotalCount 1) -like '# thinclient-sdboot*')) { Remove-Item -Force $f }
+    }
+    foreach ($dir in "$e\loader\entries", "$e\loader") {
+      if ((Test-Path $dir) -and -not (Get-ChildItem $dir -Force)) { Remove-Item -Force $dir }
+    }
   } finally {
     & mountvol "$($letter):" /D
   }
@@ -123,6 +131,11 @@ if ($s.partition_offset -and -not $fromStick) {
   Say 'Removing the TC_DATA partition'
   $part = Get-Partition -DiskNumber $s.disk | Where-Object { $_.Offset -eq [int64]$s.partition_offset }
   if ($part) {
+    if ($part.GptType -eq '{bc13c2ff-59e6-4262-a352-b275fd6f7172}') {
+      # P223: systemd-boot's XBOOTLDR type; Windows reads the volume only as a basic data partition
+      Set-Partition -DiskNumber $s.disk -PartitionNumber $part.PartitionNumber -GptType '{ebd0a0a2-b9e5-4433-87c0-68b6b72699c7}'
+      $part = Get-Partition -DiskNumber $s.disk -PartitionNumber $part.PartitionNumber
+    }
     $label = (Get-Volume -Partition $part -ErrorAction SilentlyContinue).FileSystemLabel
     # A setup that stopped before the format leaves a partition with no label: still ours, at the recorded place.
     if ($label -and $label -ne 'TC_DATA') { throw "The partition at the recorded place is '$label', not TC_DATA: not removed." }

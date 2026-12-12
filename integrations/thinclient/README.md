@@ -15,10 +15,10 @@ Development of this module is assisted by AI agents (see the repository README).
 ## How it works
 
 ```
-power on ──> the PC's firmware (Secure Boot on) ──> Debian's signed shim and grub, from the stick's boot partition
-                                                    (or from the desktop option's own EFI folder)
+power on ──> the PC's firmware (Secure Boot on) ──> Debian's signed shim and systemd-boot (P223; an old BIOS PC: grub),
+                                                    from the stick's boot partition (or the desktop option's EFI folder)
         ▼
-grub: the good system slot ──> Linux + live-boot reads filesystem.squashfs from the stick as it runs (the desktop: into memory)
+systemd-boot: the good system slot ──> Linux + live-boot reads filesystem.squashfs from the stick as it runs (the desktop: into memory)
         ▼
 systemd -> thinclient-kiosk.service: user "kiosk" -> sway -> Chromium --kiosk on the Desk address
            thinclient-printers: CUPS queues by fixed address (driverless IPP Everywhere)
@@ -219,11 +219,22 @@ default (in `thinclient.py`, `DEFAULTS`) and a range checked before anything is 
 
 The system starts from a USB stick that stays in the PC, so a branch needs no boot server, no router
 setting and no cable. `build_stick.sh` (in a container: `stick_in_container.sh`) turns a built version into
-`stick.img`: a GPT disk with a boot partition (Debian's Microsoft-signed shim and signed grub, so Secure Boot stays
-on), slot A (the system), slot B (empty until the first update) and a small data partition (the Wi-Fi name, which is
+`stick.img`: a GPT disk with a boot partition (Debian's Microsoft-signed shim and signed systemd-boot, so Secure Boot
+stays on; grub for old BIOS PCs, P221), slot A (the system), slot B (empty until the first update) and a small data partition (the Wi-Fi name, which is
 not a secret). The PC reads the system from the stick as it runs, so the stick stays in while the thin client runs;
-pulling it stops the thin client. grub's state file says which slot is good; an update writes the idle slot, sets a trial with two tries, and
-grub falls back to the good slot when the trial slot did not report success. `qemu_stick_test.sh` starts the stick
+pulling it stops the thin client. The state file (grubenv) says which slot is good; an update writes the idle slot,
+sets a trial with two tries, and the loader falls back to the good slot when the trial slot did not report success
+(systemd-boot by its own boot counting, grub on BIOS PCs by the state file's tries).
+
+**systemd-boot on UEFI PCs (P223, owner, 12 December 2026).** Debian's signed systemd-boot is shim's second stage on
+UEFI PCs instead of grub (four high grub advisories were open in December 2026; systemd-boot reads only FAT and its own
+files). `thinclient-stick` writes its menu (`loader/entries/`, `loader/loader.conf`) from the state file whenever the
+state changes (`tcsdboot.py`); a stick keeps each slot's kernel on TC_EFI (`EFI/thinclient/slots/`), a desktop keeps
+them on TC_DATA, which is FAT32 with the XBOOTLDR type. A stick or desktop on grub moves by an update, with grub kept as
+a menu line until systemd-boot has started the PC once; where systemd-boot does not start, grub goes back by itself
+(`sdboot` in the state file: `on`, `trial`, `failed`, `unsupported`). Every kernel line says which loader started it
+(`tc_loader=sdboot`, `grub-efi`, `grub-pc`). The hidden menu opens with Space (Shift on BIOS PCs). Register
+THINCLIENT-13. `qemu_stick_test.sh` starts the stick
 in a virtual PC with Secure Boot on. Every image has Wi-Fi (`wifi`, on by default).
 
 Limits: Secure Boot checks Debian's loader and kernel, not our system image or the start-up image. Since P221 the
@@ -244,6 +255,17 @@ other one if it checks out, else the PC turns off). `--pmbr-active` makes a stic
 partition entry (not for UEFI PCs). `qemu_stick_test.sh --bios --cpu Penryn` tries a stick in an old BIOS PC.
 Nothing secret is readable on the stick: the saved Wi-Fi networks are in the vault, which only the PC it was made in
 opens (owner, 8 December 2026; until then the password was typed at each start).
+
+**The vault's seal to what started (P224, owner, 12 December 2026).** On a PC with a TPM 2.0 that systemd-boot starts,
+the vault is sealed to PCRs 4, 7 and 9 (the boot programs and kernel, the Secure Boot state, the start-up files and
+command line), not PCR 7 alone, so a stick changed outside an update does not open its saved state and asks for an
+approval instead. `lib/thinclient/tcseal.py` predicts each coming start from the PC's TPM event log;
+`thinclient-stick update` and `boot` seal the next start before it can come (and hold when they cannot),
+`thinclient-stick good` re-seals and removes unused seals, `thinclient-stick seal` does it by hand; when the vault
+does not open on a trial start, `thinclient-stick giveup` hands back to the good start instead of a new vault. Code that changes
+the boot programs, the systemd-boot entries or a slot's kernel or initrd on the EFI partition calls `seal_refresh()`
+before the restart. The support report's `vault lock:` line names what changed when the vault did not open
+(`/run/thinclient/seal-failed`). GRUB starts keep the PCR 7 seal; PCs without a TPM 2.0 keep the fingerprint.
 
 ## One download: the stick, its install drive and its install mode (P218, owner, 10 December 2026)
 
@@ -277,7 +299,7 @@ using script"; "we'll not have a separate efi folder for download now. i'll get 
   each written beside the old file and renamed over it, shim last, the old ones kept in `prev/`; else only the menu
   moves on. A stick or desktop from before P222 has its first run move its menu into `current/` and put the loader in
   its place. New sticks have 2.5 GiB slots (`--slot-mb`, 1024 to 3072; the image must stay within 7300 MiB).
-- **Install mode:** the stick's menu is hidden; holding Shift (or pressing Esc) while the stick starts shows it, with
+- **Install mode:** the stick's menu is hidden; holding Space (P223; Shift or Esc on a BIOS PC) while the stick starts shows it, with
   "Install on this PC" and "Remove from this PC" after the thin client (never the default). Both start the good slot's
   signed system with `tc_mode=install` or `tc_mode=remove` and `systemd.unit=thinclient-install.target`: only the basic
   system and `thinclient-install` run, on the text screen; the vault, the private network, the support screen and

@@ -54,11 +54,11 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
   way back is publishing the previous version again (the SOP).
 - **A PC that does not start:** the table in the SOP, by what the screen shows.
 - **Setting a PC up** (P218): plug any current stick into the running PC and run the installer from its TC_INSTALL
-  drive (Windows: `install.cmd`; Linux: `linux/install-thinclient.sh`), or start the PC from the stick, hold Shift,
-  and choose "Install on this PC" (a blank disk, or unallocated space next to an EFI partition). The new PC shows a
+  drive (Windows: `install.cmd`; Linux: `linux/install-thinclient.sh`), or start the PC from the stick, hold Space
+  (Shift on an old BIOS PC; P223), and choose "Install on this PC" (a blank disk, or unallocated space next to an EFI partition). The new PC shows a
   code; an administrator approves it. The installed PC's menu lists every system it has.
 - **A PC that already has the thin client** (P218, owner 11 December 2026): the same three ways (the stick started
-  with Shift, `install.cmd` in Windows, `linux/install-thinclient.sh` in Linux) show one screen, "Installed: <version> ·
+  with Space held, `install.cmd` in Windows, `linux/install-thinclient.sh` in Linux) show one screen, "Installed: <version> ·
   This stick (or bundle): <version>", with 1 Upgrade (keeps the PC's approval and saved Wi-Fi), 2 Remove (REMOVE typed;
   the PC's own system starts first again) and 3 Cancel. On a PC with BitLocker the stick changes nothing and sends the
   person to `install.cmd` in Windows. A Windows setup removed from the stick leaves its space unallocated: running
@@ -229,7 +229,7 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
     well, the stick writes it and the slot's system onto TC_INSTALL, its `install.cmd` and `SHA256SUMS` last, after
     every file was checked. A stick made before P218 adds TC_INSTALL as partition 6 when there is room after its last
     partition (moving only the GPT's backup header), else logs it and goes on (such a stick is written again once).
-  - **The stick's install mode:** "Install on this PC" and "Remove from this PC" in the stick's hidden menu (Shift), never
+  - **The stick's install mode:** "Install on this PC" and "Remove from this PC" in the stick's hidden menu (Space; Shift on BIOS PCs), never
     the default. They start the same signed system with only the install program running: no vault, no network, no
     private network. It works only on a blank disk (a new GPT, an EFI partition, TC_DATA) or on unallocated space next
     to an EFI partition, and never shrinks, resizes or moves a partition; a PC with no room or with BitLocker is sent to
@@ -275,7 +275,8 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
   - **The installed PC's menu lists every system** at each start: Windows Boot Manager and other systems' loaders
     (`shimx64.efi`, `grubx64.efi`, `systemd-bootx64.efi` in `\EFI\<name>\`), replacing the one fixed "Windows" line
     (and the Linux installer's own line for the PC's Linux). Debian's Microsoft-signed shim and grub stay the loader, so
-    Secure Boot stays on; Limine and rEFInd were set aside because they are not Microsoft-signed. The wait and the
+    Secure Boot stays on (since P223 shim starts systemd-boot instead of grub on these PCs; see "UEFI PCs start
+    systemd-boot"); Limine and rEFInd were set aside because they are not Microsoft-signed. The wait and the
     default line are signed settings (`boot_menu.seconds`, 5, 1 to 30; `boot_menu.default`, `thinclient` or `other`),
     written into the desktop's boot state; while an update's trial is pending the thin client stays the default.
 - **A desktop finds its own partition by its ID, never by its label** (owner, 10 December 2026, a Windows PC stopped with
@@ -338,6 +339,39 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
   PC's hardware IDs instead of a TPM seal, which is weaker. The owner accepted both for BIOS PCs (11 December 2026,
   "yes add all four, go"); a seal that records what started, on PCs with a TPM 2.0, is a later item. The support
   report says how each PC started (`start:`) and what holds its vault (`vault lock:`).
+- **The vault is sealed to what started the PC** (P224, owner, 12 December 2026, on the remaining start-up gaps: "If
+  you want them addressed now, do B and C together ... do this"). Before, the vault was sealed to the TPM's PCR 7 (the
+  Secure Boot state) only, so a stick whose start-up files had been changed still opened its saved state and joined as
+  ours. Now, on a PC with a TPM 2.0 that systemd-boot starts (P223), it is sealed to PCRs 4, 7 and 9: the boot programs
+  and the kernel (shim, systemd-boot, the kernel, each by its signed-file hash), the Secure Boot state, and the
+  start-up files with the kernel's command line (measured by the kernel itself). A changed stick then does not open
+  its saved state: it starts as a new PC and shows an approval code, which nobody approves (see the SOP, step 14).
+  - **What is not in the seal:** the firmware's own PCRs 0 to 3, so a BIOS update of the PC costs nothing; and PCR 5
+    (the partition table and systemd-boot's loader.conf, which change at every trial). A Secure Boot database update
+    still costs one approval, as before (SOP step 13).
+  - **Updates keep the approval:** before the PC restarts into anything new, the stick predicts what that start will
+    measure (from the PC's own TPM event log, with the new files' hashes) and adds a seal for it: after an update
+    writes its slot (the trial and the fall-back both open), after new boot files are staged (a seal without PCR 7
+    when shim itself changes, since a new shim brings its own Secure Boot entries), and at every good start, which
+    also drops the seals no start can use any more. When a seal cannot be made, the update or the boot files are held
+    and tried again later, so an update never forces an approval.
+  - **A safety net for a wrong seal:** if the vault does not open on a trial start (a new version, or new boot
+    files), the trial gives way as a failed one and the PC restarts into the good start, whose seal is kept until the
+    next good start; the vault is not touched and nobody is asked for an approval (`thinclient-stick giveup`, called
+    by the vault helper). The version stays recorded, so the same update is not tried again on that PC; it shows in
+    the support report, and a later version is tried as usual. Only a start that is not a trial makes a new vault.
+  - **Installers do not re-seal** (owner, 12 December 2026: "yes, accept one approval after manual upgrade"): an
+    upgrade made with `install.cmd`, the Linux installer or the stick's own Upgrade replaces the boot files from
+    outside the running thin client, so its first start after the upgrade shows one approval code on a PC sealed this
+    way; the administrator approves it (SOP step 14). Set aside: installers that only stage the upgrade and let the
+    running thin client switch to it and re-seal (about half a day of work). Updates over the network are not
+    affected: they re-seal themselves.
+  - **When the vault does not open,** the PC never stops on a blank screen: as before, it makes a new vault, starts as
+    a new PC and shows the approval page. Saved Wi-Fi networks were in the vault and are chosen again (they stay
+    secrets, so they are not kept outside it). The support report's `vault lock:` line names what changed.
+  - **Unchanged:** a PC that GRUB starts (BIOS, or a stick not yet moved to systemd-boot) keeps the PCR 7 seal, and a PC
+    without a TPM 2.0 the hardware fingerprint (the BIOS exception above). A vault sealed before P224 moves to the new
+    seal at its first good start under systemd-boot.
 - **The system image is checked at every start, on UEFI and BIOS** (P221, owner, 11 December 2026: "can you chk
   signatures when our thinclients start regardless its on bios or efi"). Secure Boot checks only the boot loader and
   the kernel; nothing checked the start-up image or the system image at start. Now each slot keeps the signed list of
@@ -350,6 +384,45 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
   it is for that very version and the slot's files match. The check costs a read of the system image (about 650 MB)
   at each start. **Its limit:** the checker is on the stick too; on a BIOS PC, someone who knows the system could
   replace both. It stops damage and casual changes, not a determined attacker with the stick in hand.
+- **UEFI PCs start systemd-boot, not GRUB** (P223, owner, 12 December 2026: "do this", after the GRUB advisories of
+  December 2026; **replaces** GRUB as the UEFI loader, which it was from the first image to P222). Debian's
+  Microsoft-signed shim now starts Debian's signed systemd-boot (put where shim looks for its second stage,
+  `grubx64.efi`), and systemd-boot starts the thin client's kernel, which shim checks. Why: four high GRUB advisories
+  were open in December 2026 (its file systems, fonts and network code); systemd-boot reads only FAT and its own small
+  files, so they do not apply. Old BIOS PCs keep GRUB (P221), where there is no Secure Boot to protect anyway; the stick
+  carries both. The alternative on record is GRUB itself (kept, with SBAT revocations, for BIOS PCs).
+  - **systemd-boot's menu is made from the boot state the stick already keeps** (grubenv: the good slot, a trial, a
+    boot-file trial): one small file per line in `loader/entries/`, made again whenever that state changes, and
+    `loader/loader.conf` (the wait and the default; the editor is off, so nobody changes the kernel line at the PC).
+    Lines: `tc-z3-boot-<slot>` new boot files on trial, `tc-z2-trial-<slot>` an update's trial, `tc-z1-good-<slot>` the
+    good slot, `tc-z0-grub` GRUB while a PC moves (below), and on a stick "Install on this PC" and "Remove from this PC",
+    never the default. The default is the first line whose name matches `tc-z*`.
+  - **Trial and fall-back by systemd-boot's own count:** a trial's line is counted (`+2-0` in its name); each start
+    spends one try, and a line with none left is never picked by default again, so a version that does not start
+    twice falls back to the good slot without anyone at the PC, as GRUB's tries did. The good mark then writes the
+    lines again from the new state. A boot-file trial whose line has no tries left is over (`boot_trial` cleared).
+  - **Where the files are:** a stick keeps systemd-boot's files on TC_EFI, with each slot's kernel and start-up image
+    copied to `EFI/thinclient/slots/<slot>/` (systemd-boot reads only its own partition). An office desktop keeps
+    `\loader\loader.conf` on the PC's EFI partition and its lines and slots on TC_DATA, which is FAT32 with systemd-boot's
+    XBOOTLDR partition type (Windows mounts it only for as long as the installer writes to it).
+  - **The menu:** a stick's stays hidden and the thin client starts at once; **hold Space** while the stick starts to
+    see it (before: Shift, which systemd-boot cannot see). Windows is listed by systemd-boot itself ("Windows Boot
+    Manager") when it is on the same EFI partition, and on a desktop every other system's loader there gets a line.
+    A system on another disk is not listed (systemd-boot starts only from its own disk; GRUB listed those too); the
+    PC's own boot menu (F12 or similar) still reaches it.
+  - **A stick or desktop on GRUB moves by an update:** when an update's boot files carry systemd-boot and the PC still
+    starts GRUB, the good mark of the start from those boot files writes systemd-boot's menu first, keeps the GRUB in
+    use as one more line (`tc-z0-grub`, from `EFI/thinclient/grub/`), makes the first start through systemd-boot a
+    trial too, and only then puts systemd-boot in. When a start through systemd-boot reaches the good mark, GRUB's copy
+    goes (`sdboot=on` in the boot state). When GRUB is what started instead, systemd-boot did not work on this PC: GRUB
+    goes back in as shim's second stage, systemd-boot's files go, and it is not tried again there (`sdboot=failed`).
+    Boot files that carry GRUB never replace a systemd-boot in use. A desktop set up inside Linux before P223 (TC_DATA
+    in ext4, which systemd-boot cannot read) keeps GRUB (`sdboot=unsupported`). The Windows and Linux installers'
+    upgrade moves a GRUB setup the same way.
+  - **Its limit:** the trial covers systemd-boot's menu and the start of the kernel, not systemd-boot itself failing to
+    run: a systemd-boot that shim refuses or that stops at once leaves the stick unable to start, as a bad shim would.
+    The boot-file checks (Debian's key, SBAT, and on Secure Boot PCs the firmware's db and dbx) run before it goes in,
+    and the move was tried in a virtual PC with Secure Boot and Microsoft's keys before release.
 - **In-memory boot with Debian's live-boot**, not mkosi: the system stays compressed in memory (decision log,
   "Thin clients: the first image").
 
@@ -359,6 +432,7 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
 
 | File | What it does |
 |:--|:--|
+| `rootfs/usr/local/lib/thinclient/tcsdboot.py`, `thinclient-stick` (`sd_*`) | systemd-boot on UEFI PCs (P223): its lines from the boot state, boot counting, the move from GRUB with GRUB kept until systemd-boot has started the PC (`sd_move`, `sd_good`), `tc_loader=` on every kernel line (`sdboot`, `grub-efi`, `grub-pc`) |
 | `thinclient.py` | Checks the profile (defaults in `DEFAULTS`, ranges in `check_profile`) and renders the files below |
 | `build_stick.sh` (P221 part), `templates/stick-grub.cfg` | Partition 7 `TC_BIOS` and GRUB's BIOS loader (core.img in the gap, the start code in the protective MBR, written by hand: no loop device); GRUB's BIOS modules in `EFI/debian/i386-pc`; `--signed-list` puts the release's signed list into slot A; `--pmbr-active` for a BIOS that wants an active entry; the BIOS-only menu line for the PC's own disk |
 | `rootfs/usr/local/lib/thinclient/tc-verify-slot`, `rootfs/usr/lib/live/boot/0031-thinclient-verify`, `rootfs/etc/initramfs-tools/hooks/thinclient-verify` | The image check at every start (P221): results `verified`, `unverified` (no list; exit 10, or no key; 11) and `refused` (signature 2, a file 3, the version 4); written to `/run/thinclient-verify` and the console |

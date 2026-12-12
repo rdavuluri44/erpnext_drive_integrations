@@ -227,6 +227,29 @@ class StickBootFiles(unittest.TestCase):
             self.mod.boot()
         self.assertFalse((self.efi / 'EFI/thinclient/boot/next/shimx64.efi').exists())
 
+    def test_the_authenticode_hash_leaves_out_the_certificate_table_entry(self):
+        # The firmware's and dbx's hash skips the checksum, the certificate table entry (data directory 4) and the
+        # certificates. Before 12 December 2026 the entry was read 32 bytes too far (P224 found it: the hashes never
+        # matched the TPM's PCR 4 events or pesign), so a revoked file could not be matched in dbx.
+        def signed(cert):
+            head = bytearray(0x400)
+            head[:2] = b'MZ'
+            struct.pack_into('<I', head, 0x3c, 0x80)
+            head[0x80:0x84] = b'PE\0\0'
+            struct.pack_into('<HH', head, 0x84, 0x8664, 1)
+            struct.pack_into('<H', head, 0x80 + 20, 240)
+            opt = 0x80 + 24
+            struct.pack_into('<H', head, opt, 0x20b)
+            struct.pack_into('<I', head, opt + 60, 0x400)
+            struct.pack_into('<I', head, opt + 108, 16)
+            head[opt + 240:opt + 248] = b'.text\0\0\0'
+            struct.pack_into('<II', head, opt + 240 + 16, 0x200, 0x400)
+            body = b'code'.ljust(0x200, b'\0')
+            if cert:
+                struct.pack_into('<II', head, opt + 112 + 8 * 4, 0x600, len(cert))
+            return bytes(head) + body + cert
+        self.assertEqual(self.mod.authenticode_sha256(signed(b'')), self.mod.authenticode_sha256(signed(b'C' * 64)))
+
     def test_a_tampered_boot_set_is_refused(self):
         blob, files = boot_set('v2')
         tampered = blob.replace(files['menu.cfg'], files['menu.cfg'][:-2] + b'X\n')
@@ -425,9 +448,9 @@ class LoaderAndBuild(unittest.TestCase):
                         .startswith('# thinclient-stick-loader'))
 
     def test_the_menus_say_which_boot_set_started(self):
-        self.assertIn('tc_slot=$pick tc_boot=$tc_bootset; then',
+        self.assertIn('tc_slot=$pick tc_boot=$tc_bootset tc_loader=grub-$grub_platform; then',
                       (MODULE / 'templates/stick-grub.cfg').read_text(encoding='utf-8'))
-        self.assertIn('tc_data=@DATA_UUID@ tc_boot=$tc_bootset; then',
+        self.assertIn('tc_data=@DATA_UUID@ tc_boot=$tc_bootset tc_loader=grub-efi; then',
                       (MODULE / 'templates/desktop-grub.cfg').read_text(encoding='utf-8'))
 
     def test_the_stick_build_has_larger_slots_fits_8_gb_and_ships_the_boot_set(self):
