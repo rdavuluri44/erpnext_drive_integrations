@@ -6,9 +6,10 @@
  "engine": "InnoDB",
  "track_changes": 1,
  "editable_grid": 0,
- "description": "How long a sign-in of the phone app lasts (P134). An owner's security setting: System Manager only; every change is kept in the document's versions (who, what, when).",
+ "description": "How long a sign-in of the phone app lasts (P134) and how long the app request trace is kept (TR-1). An owner's security setting: System Manager only; every change is kept in the document's versions (who, what, when).",
  "field_order": [
-  "max_sign_in_days"
+  "max_sign_in_days",
+  "trace_keep_days"
  ],
  "fields": [
   {
@@ -18,6 +19,13 @@
    "default": "30",
    "reqd": 1,
    "description": "1 to 90 days, counted from the sign-in in the browser (not from the last refresh). Past it the app's refresh is refused and the person signs in again through the browser. Applies at once to the phones already signed in. The app's fingerprint lock and the 7-day removal of unused phone keys stay as they are; this is the backstop."
+  },
+  {
+   "fieldname": "trace_keep_days",
+   "fieldtype": "Int",
+   "label": "Keep the app request trace (days)",
+   "default": "14",
+   "description": "1 to 30. How long the App Request Trace (what each phone app request got, no values) is kept; older rows are removed daily."
   }
  ],
  "permissions": [
@@ -29,7 +37,7 @@
   }
  ],
  "creation": "2026-12-01 09:00:00.000000",
- "modified": "2026-12-01 09:00:00.000000",
+ "modified": "2026-12-10 09:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "sort_field": "modified",

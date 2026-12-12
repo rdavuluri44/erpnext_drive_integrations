@@ -40,6 +40,13 @@ Once a month, and whenever a person leaves or reports a lost or replaced device.
    are handled as they arrive ([admin alerts](admin-alerts-and-daily-checks.md)); here, check that office and site
    networks are still marked as usual and that no person's place list is kept longer.
 
+9. **A phone that keeps being signed out, or a sign-in ended as `refresh_reused`:** open the person's (or the
+   phone's) newest app requests: on the admin's phone, or in the Desk report **App Request Trace** (System Manager;
+   kept 14 days by default). `refresh_reused` means an old renewal token was sent again after the newer pair was
+   already in use: the sign-in was ended for safety. The person did nothing wrong; they sign in again. Again and
+   again, or with no lost signal to explain it, treat it as a copied token: [block the person now](block-a-person-now.md) and tell the owner (owner, TR-1 and
+   RT-1 on #225, P216).
+
 ## Checks
 
 - No leaver holds a key, device or session.

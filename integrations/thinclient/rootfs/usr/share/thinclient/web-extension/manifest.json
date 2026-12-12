@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Thin client Web app",
+  "description": "Keeps the Web app to one window (and one second window for a site's payment or sign-in page) on the allowed sites (P219).",
+  "version": "1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwbSsptP9Z0bg3LkQ3XcOx1SOkn4lDyVZGXHKJ7ZvMChpvmqzLMRfuhFmnJPR4FUDC2wy9T/ybq4xgtgMQUr9+eQmV+JGYktDGTTTcyZXnrN0no3saJ5PhJkCCN/WaAG8yPAlUHELqV+tmIBgO/RUYZr0MLeRMeeD+MIbEXJT25vIJxgoV0KI2FEq2nBLAn7rP78QnRyecye9ElwpzxumFfiHsPW6cHmW12zCJW024qEWkHhITdbFN/r+S67wsbtLSA/FvT4VQ6g14KogeO2ClnZjNS/Jf3HrmTL8d8Sv+m8cU/0ehoGfUF1LoM5t5DCBoaJEWtr1lNlE21PQVhmmCQIDAQAB",
+  "permissions": [
+    "storage",
+    "tabs",
+    "webNavigation"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  }
+}

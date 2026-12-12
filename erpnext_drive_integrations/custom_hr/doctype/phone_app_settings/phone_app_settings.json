@@ -45,6 +45,8 @@
   "auto_check_out_hours",
   "location_max_age_minutes",
   "late_save_max_days",
+  "face_approve_on_phone",
+  "send_wake_after_minutes",
   "section_9",
   "latest_app_version",
   "latest_app_sha256",
@@ -60,7 +62,8 @@
   "second_device_max_hours",
   "phone_request_keep_hours",
   "apple_signin_approvals",
-  "apple_pay_limit"
+  "apple_pay_limit",
+  "signout_on_unauthorized_client"
  ],
  "fields": [
   {
@@ -338,6 +341,21 @@
    "description": "Default 7; allowed 1 to 30. The server refuses an older one (too_old_to_save); decisions are never saved late."
   },
   {
+   "fieldname": "face_approve_on_phone",
+   "label": "The project manager may approve a face capture on the key phone",
+   "fieldtype": "Select",
+   "default": "no",
+   "description": "Default no; allowed yes or no. While no, a face capture can only be rejected (approvals happen only on the key phone): the server refuses every approval from any device, a computer included (approve_off). A rejection always works.",
+   "options": "yes\nno"
+  },
+  {
+   "fieldname": "send_wake_after_minutes",
+   "label": "Minutes a key phone may be silent before it is woken to send",
+   "fieldtype": "Int",
+   "default": "30",
+   "description": "Default 30; allowed 15 to 240. With a live send-only token; once per silence."
+  },
+  {
    "fieldname": "section_9",
    "label": "The app release (download page)",
    "fieldtype": "Section Break"
@@ -451,6 +469,14 @@
    "fieldtype": "Int",
    "default": "25000",
    "description": "Default 25000; allowed 0 to 1000000 (₹10,00,000). Above it, or when the amount is not one number (a payroll, a payment order), the key phone is needed."
+  },
+  {
+   "fieldname": "signout_on_unauthorized_client",
+   "label": "Sign out when the sign-in service no longer knows the app",
+   "fieldtype": "Select",
+   "default": "no",
+   "description": "Default no; allowed yes or no. Yes: a renewal answered unauthorized_client ends the sign-in on the phone, as an expired one does; the app applies it.",
+   "options": "yes\nno"
   }
  ],
  "permissions": [

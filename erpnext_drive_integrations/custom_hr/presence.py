@@ -1103,6 +1103,20 @@ def issue_cue():
     return {'cue_id': cue_id, 'cue': cue, 'expires_in_s': window}
 
 
+def cue_issued_at(cue_id):
+    """OUT-2: when the server gave this person's cue (epoch seconds), read without using it up; None when there is
+    no such cue of theirs. `check_in_proof` still takes it once and checks it."""
+    if not isinstance(cue_id, str) or not 16 <= len(cue_id) <= 64:
+        return None
+    issued = frappe.cache.get_value(_cue_key(cue_id))
+    if not isinstance(issued, dict) or issued.get('user') != frappe.session.user:
+        return None
+    try:
+        return int(issued.get('at'))
+    except (TypeError, ValueError):
+        return None
+
+
 def take_cue(cue_id):
     """The cue as the server gave it, once: a second use finds nothing."""
     if not isinstance(cue_id, str) or not 16 <= len(cue_id) <= 64:

@@ -138,9 +138,9 @@ class FollowUps(unittest.TestCase):
 
     def test_only_the_services_listed_fields_and_short(self):
         data = rules.message(TOKEN, 'approval', 'payment', MARK, extra={
-            'needs': 'decide', 'sound': 'ring', 'count': 3, 'oldest_hours': 5, 'amount': '12,000', 'name': 'Asha',
-            'google.c.a.e': '1', 'from': 'x'})['message']['data']
-        self.assertEqual(set(data) - {'v', 'kind', 'about', 'mark'}, {'needs', 'sound', 'count', 'oldest_hours'})
+            'needs': 'decide', 'sound': 'ring', 'count': 3, 'oldest_hours': 5, 'what': 'mail', 'amount': '12,000',
+            'name': 'Asha', 'google.c.a.e': '1', 'from': 'x'})['message']['data']
+        self.assertEqual(set(data) - {'v', 'kind', 'about', 'mark'}, {'needs', 'sound', 'count', 'oldest_hours', 'what'})
         long = rules.message(TOKEN, 'approval', extra={'needs': 'x' * 500})['message']['data']['needs']
         self.assertEqual(len(long), rules.EXTRA_LENGTH)
 

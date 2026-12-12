@@ -20,12 +20,14 @@ class Throw(Exception):
         self.exc = exc
 
 
-def load(user, enabled):
+def load(user, enabled, headers=True):
     frappe = types.ModuleType('frappe')
     frappe.AuthenticationError = AuthenticationError
     frappe.PermissionError = type('PermissionError', (Exception,), {})
     frappe.session = types.SimpleNamespace(user=user)
     frappe.local = types.SimpleNamespace(response={})
+    if headers:  # Frappe v16 sets `response_headers` for every request; a job has none
+        frappe.local.response_headers = {}
     frappe.db = types.SimpleNamespace(get_value=lambda doctype, name, field: enabled.get(name))
 
     def throw(message, exc=Exception):
@@ -49,8 +51,8 @@ def restore(saved):
 
 
 class AccountDisabled(unittest.TestCase):
-    def run_with(self, user, enabled):
-        access, frappe, saved = load(user, enabled)
+    def run_with(self, user, enabled, headers=True):
+        access, frappe, saved = load(user, enabled, headers)
         self.addCleanup(restore, saved)
         return access, frappe
 
@@ -77,6 +79,27 @@ class AccountDisabled(unittest.TestCase):
         access, frappe = self.run_with('ok@x', {'ok@x': 1})
         self.assertEqual(access.require_user(), 'ok@x')
         self.assertNotIn('code', frappe.local.response)
+
+    def test_da2_the_code_is_in_a_header_too_and_only_for_a_disabled_user(self):
+        # DA-2 (10 December 2026): a POST's 401 may reach the app without its body.
+        access, frappe = self.run_with('gone@x', {'gone@x': 0})
+        with self.assertRaises(AuthenticationError):
+            access.require_user()
+        self.assertEqual(access.CODE_HEADER, 'X-Unformat-Code')
+        self.assertEqual(frappe.local.response_headers, {'X-Unformat-Code': 'account_disabled'})
+        for user, enabled in (('Guest', {}), ('ok@x', {'ok@x': 1})):
+            access, frappe = self.run_with(user, enabled)
+            try:
+                access.require_user()
+            except AuthenticationError:
+                pass
+            self.assertEqual(frappe.local.response_headers, {}, user)
+
+    def test_da2_without_response_headers_the_body_code_still_works(self):
+        access, frappe = self.run_with('gone@x', {'gone@x': 0}, headers=False)
+        with self.assertRaises(AuthenticationError):
+            access.require_user()
+        self.assertEqual(frappe.local.response.get('code'), 'account_disabled')
 
     def test_the_api_note_lists_the_code(self):
         text = (ROOT / 'erpnext_drive_integrations/custom_hr/API.md').read_text(encoding='utf-8')

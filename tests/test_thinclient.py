@@ -38,9 +38,24 @@ def texts(folder):
     return {p.relative_to(folder).as_posix(): p.read_text(encoding='utf-8') for p in folder.rglob('*') if p.is_file()}
 
 
+CIDR = re.compile(r'(?<![\d.])(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})/(\d{1,2})(?![\d.])')
+
+
 def leaks(text):
     found = []
+    # A whole range that is not public (P219: the ranges the Web app's firewall refuses, 10.0.0.0/8 and the like)
+    # names no machine.
+    ranges = set()
+    for ip, bits in CIDR.findall(text):
+        try:
+            net = ipaddress.IPv4Network(f'{ip}/{bits}')
+            if not net.is_global or net.is_multicast:
+                ranges.add(ip)
+        except ValueError:
+            pass
     for ip in IPV4.findall(text):
+        if ip in ranges:
+            continue
         try:
             addr = ipaddress.IPv4Address(ip)
         except ValueError:
@@ -158,7 +173,7 @@ class RenderedFiles(unittest.TestCase):
         self.assertIn('rm -rf "$profile_dir"', launcher)
         self.assertNotIn('--kiosk-printing', flags)
         policy = json.loads(files['rootfs/etc/chromium/policies/managed/thinclient.json'])
-        self.assertEqual(policy['URLBlocklist'], ['*'])
+        self.assertEqual(policy['URLBlocklist'][0], '*')
         self.assertIn('example.com', policy['URLAllowlist'])
         self.assertIn('desk.example.com', policy['URLAllowlist'])
         other = tc.chromium_policy(tc.check_profile({'desk_url': 'https://desk.example.org/', 'allowed_hosts': ['sso.example.net']}))
@@ -172,13 +187,29 @@ class RenderedFiles(unittest.TestCase):
         self.assertFalse([u for u in policy['LocalNetworkAccessAllowedForUrls'] if not u.startswith('https://')])
         by_ip = tc.chromium_policy(tc.check_profile({'desk_url': 'https://desk.example.org/', 'allowed_hosts': ['192.0.2.7']}))
         self.assertIn('https://192.0.2.7', by_ip['LocalNetworkAccessAllowedForUrls'])
+        # P193, 11 December 2026: the Desk's frames (the Drive, the DMS) may use the same allowance; only together with
+        # the list above, which still names our sites alone.
+        self.assertIs(policy['LocalNetworkAccessPermissionsPolicyDefaultEnabled'], True)
+        self.assertIs(other['LocalNetworkAccessPermissionsPolicyDefaultEnabled'], True)
+        self.assertNotIn('LocalNetworkAccessRestrictionsTemporaryOptOut', policy)
         self.assertEqual(policy['DeveloperToolsAvailability'], 2)
         self.assertFalse(policy['PasswordManagerEnabled'])
-        self.assertEqual(policy['ExtensionInstallBlocklist'], ['*'])
+        # P194, 11 December 2026: the "no extensions" rule is replaced. Chromium 156 refuses --load-extension under
+        # ExtensionInstallBlocklist ["*"], our consent extension included; extensions placed by other programs are
+        # refused instead, and the store and the extensions page stay blocked.
+        self.assertNotIn('ExtensionInstallBlocklist', policy)
+        self.assertIs(policy['BlockExternalExtensions'], True)
+        self.assertNotIn('ExtensionAllowedTypes', policy)
+        self.assertNotIn('ExtensionDeveloperModeSettings', policy)
+        self.assertEqual(policy['ExtensionInstallAllowlist'], ['oeamfjpiepmaannnpmndjggndklooipa'])
+        self.assertIn('chrome://extensions', policy['URLBlocklist'])
+        self.assertIn('chrome://*', policy['URLBlocklist'])
         kiosk = files['rootfs/etc/systemd/system/thinclient-kiosk.service']
         self.assertIn('User=kiosk', kiosk)
-        self.assertIn('ExecStart=/usr/bin/cage -d -- /usr/local/bin/thinclient-browser', kiosk)
-        self.assertNotRegex(kiosk, r'cage[^\n]* -s\b', 'cage -s would allow switching to a console')
+        # P219: sway in place of cage, with our configuration only (no key bindings, no console switch:
+        # test_thinclient_sway checks the file).
+        self.assertIn('ExecStart=/usr/bin/sway --config /usr/share/thinclient/sway/config', kiosk)
+        self.assertNotIn('/usr/bin/cage', kiosk)
         self.assertIn('NAutoVTs=0', files['rootfs/etc/systemd/logind.conf.d/thinclient.conf'])
         self.assertIn('kernel.sysrq = 0', files['rootfs/etc/sysctl.d/90-thinclient.conf'])
         customize = (MODULE / 'customize.sh').read_text(encoding='utf-8')
@@ -188,13 +219,36 @@ class RenderedFiles(unittest.TestCase):
         self.assertIn('--shell /usr/sbin/nologin', customize)
         self.assertIn('usermod --lock', customize)
 
+    def test_the_browsers_own_pages_are_blocked_by_scheme_and_by_name(self):
+        # P194, 11 December 2026: since Chromium 147 "*" no longer covers the browser's own pages; on Chromium 156
+        # Ctrl+H, Ctrl+J, Ctrl+Shift+Delete and Ctrl+Shift+O opened them until each scheme was listed.
+        _, folder = render()
+        policy = json.loads(texts(folder)['rootfs/etc/chromium/policies/managed/thinclient.json'])
+        block, allow = policy['URLBlocklist'], policy['URLAllowlist']
+        for scheme in ('chrome://*', 'chrome-untrusted://*', 'devtools://*', 'view-source:*'):
+            self.assertIn(scheme, block)
+        for page in ('chrome://history', 'chrome://downloads', 'chrome://settings', 'chrome://bookmarks',
+                     'chrome://policy', 'chrome://flags', 'chrome://inspect', 'chrome://task-manager'):
+            self.assertIn(page, block, 'the shortcuts\' pages are also blocked by name')
+        # Printing needs print preview, its preview pane and the PDF viewer: allowed by their exact names, which
+        # win over the scheme entries because they are more specific.
+        for page in ('chrome://print', 'chrome-untrusted://print', 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai'):
+            self.assertIn(page, allow)
+            self.assertNotIn(page, block)
+        self.assertFalse([u for u in allow if u in block])
+        self.assertFalse([u for u in allow if u.startswith(('chrome://', 'chrome-untrusted://')) and u.endswith('*')],
+                         'no whole internal scheme is ever allowed')
+        self.assertFalse([u for u in allow if u.startswith(('devtools:', 'view-source:'))])
+        self.assertEqual(policy['DeveloperToolsAvailability'], 2, 'developer tools: never')
+
     def test_build_env_is_shell_quoted_and_pinned(self):
         _, folder = render()
         env = (folder / 'build.env').read_text(encoding='utf-8')
         self.assertIn('TC_SUITE=trixie', env)
         self.assertIn('snapshot.debian.org/archive/debian/20261201T000000Z trixie main non-free-firmware', env)
         self.assertIn('debian-security/20261201T000000Z trixie-security', env)
-        self.assertRegex(env, r"TC_PACKAGES='?[a-z0-9,.+-]*chromium[a-z0-9,.+-]*cage|cage[a-z0-9,.+-]*chromium")
+        self.assertRegex(env, r"TC_PACKAGES='?[a-z0-9,.+-]*sway[a-z0-9,.+-]*chromium|chromium[a-z0-9,.+-]*sway")
+        self.assertNotRegex(env, r"[',]cage[',]")
         self.assertIn('bluez', env)
         for firmware in ('firmware-realtek', 'firmware-iwlwifi', 'firmware-mediatek', 'firmware-atheros',
                          'firmware-misc-nonfree', 'bluez-firmware', 'firmware-brcm80211', 'firmware-intel-graphics',
@@ -213,7 +267,7 @@ class RenderedFiles(unittest.TestCase):
                                   'tftp_ports': [50000, 50049], 'allowed_macs': [], 'serial_log': True})
         settings, folder = render(old)
         self.assertTrue(settings['boot']['serial_log'])
-        self.assertEqual(sorted(settings['boot']), ['serial_log'])
+        self.assertEqual(sorted(settings['boot']), ['serial_log', 'software_render'])   # P219: the test image's renderer
         self.assertFalse((folder / 'server').exists(), 'no boot-server files are rendered any more')
         args = tc.kernel_args(settings, 'v')
         self.assertIn('live-media-path=/live', args)

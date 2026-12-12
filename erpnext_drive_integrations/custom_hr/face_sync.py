@@ -208,9 +208,7 @@ def _capture(item, user, phone, limits, model, touched, last_upload=False):
     passed = face_service.live_step_passed(site.name, item.get('live_step'))
     photo = service.decode_photo(item.get('photo'))
     points = face_service.points_for(item.get('photo'), photo, item.get('points'))
-    lat, lon, accuracy = service.fail_rule(
-        domain.validate_location, item.get('latitude'), item.get('longitude'), item.get('accuracy_m'),
-        site.latitude, site.longitude, float(site.radius_m or 0), float(site.maximum_accuracy_m or 200))
+    lat, lon, accuracy, away = service.team_fenced(item, site)  # P215: the site's zones and its outside rule
     offline = bool(item.get('offline', True))
     now = now_datetime()
     device_at = moment_of(item.get('device_captured_at')) if offline else None
@@ -233,7 +231,7 @@ def _capture(item, user, phone, limits, model, touched, last_upload=False):
                               site=site.name, shift=details['name'], attendance_date=details['attendance_date'],
                               captured_by=user, captured_at=captured_at, capture_id=capture_id, latitude=lat,
                               longitude=lon, accuracy_m=accuracy, gps_captured_at=gps_time, live_step_passed=passed,
-                              captured_offline=1 if offline else 0,
+                              captured_offline=1 if offline else 0, outside_zones=1 if away else 0,
                               device_captured_at=device_at,
                               clock_offset_s=int(item.get('clock_offset_s') or 0) if offline else 0,
                               claimed_employee=claim['employee'], phone_how=claim['how'], next_check_at=now,
@@ -391,9 +389,7 @@ def _removed_capture(item, claim, capture_id, user, phone, site, limits, model):
     manager may approve. It must have been taken before the removal and pass the phone's sync limit."""
     photo = service.decode_photo(item.get('photo'))
     points = face_service.points_for(item.get('photo'), photo, item.get('points'))
-    lat, lon, accuracy = service.fail_rule(
-        domain.validate_location, item.get('latitude'), item.get('longitude'), item.get('accuracy_m'),
-        site.latitude, site.longitude, float(site.radius_m or 0), float(site.maximum_accuracy_m or 200))
+    lat, lon, accuracy, away = service.team_fenced(item, site)  # P215: the site's zones and its outside rule
     offline = bool(item.get('offline', True))
     if not offline:
         refuse('You cannot record attendance at this site.', 'not_allowed', frappe.PermissionError)
@@ -414,7 +410,7 @@ def _removed_capture(item, claim, capture_id, user, phone, site, limits, model):
                               captured_by=user, captured_at=captured_at, capture_id=capture_id, latitude=lat,
                               longitude=lon, accuracy_m=accuracy, gps_captured_at=gps_time,
                               live_step_passed=face_service.live_step_passed(site.name, item.get('live_step')),
-                              captured_offline=1, device_captured_at=device_at,
+                              captured_offline=1, device_captured_at=device_at, outside_zones=1 if away else 0,
                               clock_offset_s=int(item.get('clock_offset_s') or 0),
                               claimed_employee=claim['employee'], phone_how=claim['how'], next_check_at=now,
                               phone_score=claim['picked_score'] if claim['how'] == 'picked' else claim['score']))

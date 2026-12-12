@@ -63,6 +63,7 @@ class Site:
                       'hr@x': Row(enabled=1, full_name='A Person'), 'gone@x': Row(enabled=0)}
         self.alerts, self.logged, self.sent, self.notices, self.mails, self.defaults = [], [], [], [], [], {}
         self.folder = folder
+        self.columns = {'User': {'custom_chat_name'}}  # CH-T2: the field chat_rooms adds; gone on a site without chat
         # The sign-in subject of each person's current session (portal.sso.session_subject); none: a password session.
         self.subjects = {'owner@x': 'sub-owner', 'admin@x': 'sub-admin'}
 
@@ -126,7 +127,8 @@ def install(site, owners=OWNERS, limiter=True):
         return [Row(version=r.version, settings=r.settings) for r in rows]
 
     frappe.db = types.SimpleNamespace(get_singles_dict=lambda doctype, cast=False: dict(site.singles.get(doctype, {})),
-                                      get_value=get_value, sql=sql, get_default=lambda key: site.defaults.get(key),
+                                      get_value=get_value, sql=sql,
+                                      has_column=lambda doctype, column: column in site.columns.get(doctype, ()), get_default=lambda key: site.defaults.get(key),
                                       set_default=lambda key, value: site.defaults.__setitem__(key, value))
 
     class Doc(Row):
@@ -464,6 +466,16 @@ class StartAnswer(SiteTest):
         self.assertEqual(out['app_download_url'], 'https://erp.example.com/app-download')
         self.assertEqual((out['has_mailbox'], out['mailboxes'], out['office_mailbox']), (False, [], None))
         self.assertNotIn('latest_app_version', out)  # no release offered
+        self.assertIsNone(out['chat_name'], 'no chat name yet: null')
+
+    def test_ch_t2_the_chat_name_is_sent_when_the_person_has_one_and_the_site_the_field(self):
+        start = self.fresh('app_start')
+        self.site.users['hr@x']['custom_chat_name'] = 'asha.d'
+        self.assertEqual(start.extras('hr@x')['chat_name'], 'asha.d')
+        self.site.columns['User'].clear()  # a site without chat: the field was never made
+        self.assertIsNone(start.extras('hr@x')['chat_name'])
+        from erpnext_drive_integrations.chat_rooms import sync
+        self.assertEqual(start.CHAT_NAME_FIELD, sync.CHAT_NAME_FIELD)
 
     def test_the_release_is_announced_only_while_the_page_offers_it(self):
         start = self.fresh('app_start')

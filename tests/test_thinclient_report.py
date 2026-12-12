@@ -191,6 +191,18 @@ class Report(unittest.TestCase):
         self.assertNotIn('11:22:33:44:55:66', text)
         self.assertIn('xx:xx:xx:xx:xx:xx', text)
         self.assertIn('== Bluetooth (for phone sign-in) ==', self.mod.report('thinclient-1').decode('utf-8'))
+        self.assertIn('state: blocked by software', text)   # P205: the verdict comes first
+
+    def test_the_verdict_names_what_stops_bluetooth(self):
+        v = self.mod.verdict
+        self.assertTrue(v(False, [], '').startswith('no adapter'))
+        self.assertTrue(v(True, [(True, True)], '').startswith('blocked in hardware'))
+        self.assertTrue(v(True, [(False, False), (True, False)], '').startswith('blocked by software'))
+        self.assertTrue(v(True, [(False, False)], 'Controller x\n\tPowered: yes\n').startswith('ready'))
+        self.assertTrue(v(True, [(False, False)], 'Controller x\n\tPowered: no\n').startswith('not powered'))
+
+    def test_the_report_carries_the_radio_switch_steps_lines(self):
+        self.assertIn('thinclient-bluetooth-on@*', self.mod.UNITS)
 
     def test_without_bluetooth_the_section_says_so(self):
         self.mod.SYS = str(self.root / 'empty-sys')

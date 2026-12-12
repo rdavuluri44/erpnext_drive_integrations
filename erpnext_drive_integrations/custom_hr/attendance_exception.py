@@ -370,6 +370,17 @@ def _get(name):
     return frappe.get_doc(DOCTYPE, name)
 
 
+PEOPLE = ('captured_by', 'rejected_by', 'supervisor', 'reviewed_by')
+
+
+def with_people(rows):
+    """NP-11, NM-1 (on #225, 10 December 2026): `<field>_name` and `<field>_role_word` beside each person of PEOPLE."""
+    people = {}
+    for field in PEOPLE:
+        service.with_names(rows, field, cache=people)
+    return rows
+
+
 def _row(doc, user, now):
     out = {f: doc.get(f) for f in FIELDS}
     out['kind'] = out['kind'] or rules.REJECTION
@@ -393,7 +404,7 @@ def listing(site=None, state=None, kind=None):
         filters['kind'] = kind
     now = now_datetime()
     rows = frappe.get_all(DOCTYPE, filters=filters, fields=FIELDS, order_by='opened_at asc', limit=1000)
-    return [_row(row, user, now) for row in rows if may_see(row, user)][:200]
+    return with_people([_row(row, user, now) for row in rows if may_see(row, user)][:200])
 
 
 def read(name):
@@ -403,7 +414,7 @@ def read(name):
     doc = _get(name)
     if not may_see(doc, user):
         service.stop('This attendance exception is of another project.', 'not_allowed', frappe.PermissionError)
-    out = _row(doc, user, now_datetime())
+    out = with_people([_row(doc, user, now_datetime())])[0]
     details = None
     if doc.get('entry'):
         entry = frappe.db.get_value('Field Attendance Entry', doc.entry, ENTRY_FIELDS, as_dict=True) or {}

@@ -93,6 +93,26 @@ The native Android app signs in in the phone's browser with Frappe's own OAuth (
   - the account being disabled.
 
   An authentik session that only runs out is not reported to the ERP; the maximum age is the backstop for that.
+- **A renewal token is used once; a lost answer is retried by itself (RT-1, P216; the MD's rule "automatic, no
+  human retry").** Frappe 16 never revokes the old pair at a renewal, so `mobile.guard_refresh` (before_request on
+  the token endpoint, after the age check) and `mobile.token_created` do (registry columns `parent`, `replaced`,
+  `used`, `reuses`). The old renewal token sent again gets a fresh pair, and the pair of the lost answer is revoked
+  (`refresh_grace`), while that pair was never used (neither its access nor its renewal token) and within its access
+  token's lifetime (Frappe's `expires_in`, one hour by default). There is no setting: a fixed short window would end
+  sign-ins in a long tunnel. Any other reuse revokes every pair of that native sign-in (the same browser sign-in and
+  app client; committed before the refusal) and answers **401 `refresh_reused`**; an ended sign-in answers
+  `sign_in_ended`, revoked too. An app client left out of the configuration answers `client_revoked` and nothing is
+  revoked (put back, the phones go on); only a deleted OAuth Client record ends its sign-ins. Racing renewals never
+  leave two live pairs (a first use whose old token got a grace meanwhile fails at its insert with `refresh_raced`,
+  which the app ignores when its other request holds the new pair; a grace's insert revokes the other pairs that
+  token gave). A pair a grace revoked that calls again, renewal or any other call, ends the whole sign-in at once
+  (`checked_token`, `refresh_reused`). The patch `mobile_push.patches.native_sign_in_chains` closes the renewal
+  tokens from before the rule (each sign-in keeps its newest pair). Other OAuth clients are not touched.
+- **The admin's request trace (TR-1, P216).** `trace.after_request` keeps one row per phone app request in App Request
+  Trace (time, person, device kind, call name, outcome code, HTTP status, request ID, app version; no values,
+  places, record names or tokens); the gateway's passing `check_access` is not kept. Swept daily after
+  `trace_keep_days`. Read by the admin's phone (`custom_hr.api.admin_request_trace`) and the Desk report "App
+  Request Trace" (System Manager).
 - **For the app's developer: do not rely on the id_token.** Frappe signs the `id_token` with HS256 using the
   client's secret, which Frappe generates for every client and a public app never has. The app cannot verify it, so
   it must not trust anything in it; it reads who is signed in from `bootstrap` (or `openid_profile`) with its
@@ -102,6 +122,7 @@ The native Android app signs in in the phone's browser with Frappe's own OAuth (
 
 | Setting | Where | Default | Range | What it does |
 |---|---|---|---|---|
+| Keep the app request trace (days) (`trace_keep_days`) | Native Sign-in Settings | 14 | 1 to 30, refused on save | TR-1: how long App Request Trace rows are kept; older rows are removed daily. Why 14: enough for a fault reported a week later, little kept |
 | Maximum age of a phone sign-in (days) (`max_sign_in_days`) | Native Sign-in Settings | 30 | 1 to 90, refused on save | How long a native app sign-in lasts at most, from the sign-in itself. A change applies at once to the phones already signed in. Every change is kept in the record's versions (who, what, when). Why 30: the app asks for the fingerprint at every opening and an unused phone key is removed after 7 days, so this is only a backstop; 30 days means a field person signs in through the browser about once a month, which suits sites without signal |
 
 The record type lives in the Mobile Push module (`mobile_push/doctype/native_sign_in_settings`, a Frappe module
@@ -194,6 +215,27 @@ answers, then calls `finish_logout`. Inside the Desk each application's own sign
 application's script (`session.js` here; Drive, DMS and webmail in their modules). Opened on its own, an application
 shows "Back to home" instead. Messages are accepted only between the Desk's address and its own frames.
 `tests/test_desk_signout.py` pins both sides.
+
+### The Web app on thin clients (P219)
+
+On a thin client (the Desk opened with `?thinclient=1`; kept in `localStorage['thinclient']` and the cookie
+`cloud_thinclient`, because each sign-out clears the site's storage) the bar shows a **Web** button for people Desk App
+Access allows (application `Web`). It opens the thin client's sandboxed web window through the thin client's helper
+(`http://127.0.0.1:8768`), adds files from Drive to it, saves its downloads into the person's Drive (Personal,
+Downloads) through the Drive page with the person's own sign-in, and at sign-out offers the downloads not saved yet
+before anything else (`signoutChecks`), then ends the web session as the sign-out goes ahead (`signoutEnds`). The
+rules are in `portal/web_app.py`; the workflow, the helper's calls and the refusal codes in
+`docs/guides/thin-client-web.md`.
+
+Settings (Single doctype **Desk Web Settings**, System Manager; checked on save, refusals `web_setting_out_of_range` and
+`web_setting_not_a_number`; a stored value out of range falls back to its default):
+
+| Setting | Default | Range | Meaning |
+|---|---|---|---|
+| `downloads_check_seconds` | 4 | 2 to 60 | How often the Desk looks for new downloads while the web window is open (also on every return to the front) |
+| `handover_max_mb` | 100 | 1 to 100 | The largest Drive file a person may add to the web browser |
+
+`tests/test_desk_web_app.py`.
 
 ### Isolated test identity
 

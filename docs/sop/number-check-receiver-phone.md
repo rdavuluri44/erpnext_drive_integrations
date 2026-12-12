@@ -32,12 +32,20 @@ receiver's phone or SIM changes, or the person leaves.
    phone, with the country code. Save. The state shows "Waiting for its test message". The system gives the person
    the role SMS Receiver by itself; nobody gives it by hand.
 3. The person opens the app. The receiver module shows; they allow it to read SMS when Android asks, and switch off
-   battery saving for the app as the app asks.
+   battery saving for the app as the app asks. At this first sign-in the app registers the phone's own receiver key
+   by itself (made inside the phone, it never leaves it); every message the phone hands over is signed with it. If the
+   app says the key could not be registered, the phone failed the hardware check: use another phone.
 4. In the Desk press **Show the test message** on that row, and send that text as an SMS to the number, from any
    phone.
 5. Within a minute the row shows **Confirmed**. Only now is the number given to people. If it does not: see "When
    it goes wrong".
 6. Record the receiver in the private companion (who, which number, since when).
+
+**From the admin's phone (MD-2, 10 December 2026):** steps 2 and 4 can be done in the app's admin screen instead of
+the Desk: add the person and the number with a reason, then show and send the test message. Removing a receiver there
+switches it off, with a reason; its role goes with it. A receiver added again waits for its test message again. Each
+change is in the Activity Log (subject `number-check-receiver`). The list there shows each number by its last four
+digits and marks a receiver that has gone silent.
 
 ## What each receiver does
 - Keeps the app installed, signed in and allowed to run in the background; keeps the phone charged.

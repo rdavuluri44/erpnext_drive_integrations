@@ -175,6 +175,64 @@ class Queue(More):
         self.assertEqual(q.resolve('CAP-1', work_mode='Standby')['state'], 'Resolved')
         self.assertEqual(self.recorded, [('EMP-1', ('matched', 0.71))])
 
+    def app_approval(self, device, setting):
+        from erpnext_drive_integrations.custom_hr import presence
+        self.guarded = []
+        self.patch(presence, 'guard', lambda action: self.guarded.append(action))  # the verify rule has its own tests
+        self.patch(presence, 'applies', lambda: True)  # a person's own request
+        self.patch(presence, 'request_device', lambda: device)
+        self.patch(presence, 'setting', lambda key: setting if key == 'face_approve_on_phone' else None)
+        self.doc.update(suggested_employee='EMP-1', decision='match', candidates=json.dumps(
+            [{'employee': 'EMP-1', 'score': 0.71}]))
+        decided = []
+        q = self.m.queue
+        self.patch(q, '_decide', lambda name, user: decided.append(name) or self.doc)
+        return q, decided
+
+    def test_an_approval_from_the_app_is_refused_while_the_setting_is_off_and_nothing_is_read(self):
+        # MDD-3b (10 December 2026): `approve_off` before the capture is read or written.
+        # Every device: the phone, a tablet, the Apple sign-in route, a computer (None) and a QR sign-in (owner's
+        # review, #311). Refused before the verify guard, so a computer never opens a phone request.
+        for device in ('phone', 'tablet', 'apple', None, 'qr'):
+            q, decided = self.app_approval(device, 'no')
+            self.assertEqual(self.code(lambda: q.resolve('CAP-1')), 'approve_off', device)
+            self.assertEqual((decided, self.recorded, self.doc.state, self.guarded), ([], [], 'Needs review', []),
+                             device)
+
+    def test_with_the_setting_on_the_app_approves_as_before_and_a_resend_is_carried_out(self):
+        q, decided = self.app_approval('phone', 'no')
+        self.assertEqual(self.code(lambda: q.resolve('CAP-1')), 'approve_off')
+        # A refusal keeps nothing (request_log.once: tests/test_request_ids.py "a refused save does not use its id
+        # up"); after the admin switches the setting on, the same call is carried out.
+        q, decided = self.app_approval('phone', 'yes')
+        self.assertEqual(q.resolve('CAP-1')['state'], 'Resolved')
+        self.assertEqual(self.recorded, [('EMP-1', ('matched', 0.71))])
+
+    def test_a_rejection_from_the_app_works_while_the_setting_is_off(self):
+        q, _ = self.app_approval('phone', 'no')
+        self.patch(self.m.service, 'notify', lambda *a, **k: None)
+        self.patch(self.m.exception, '_insert', lambda values: 'EXC-1')
+        self.frappe.db.get_value = lambda doctype, name, field=None, **k: 'PROJ-1' if field == 'project' else None
+        self.assertEqual(q.reject('CAP-1', 'Not the worker')['state'], 'Rejected')
+
+    def test_with_the_setting_on_a_qr_sign_in_still_meets_the_verify_rule(self):
+        # With the setting on, the verify rule (presence.require_phone) still refuses a computer for every approval.
+        from erpnext_drive_integrations.custom_hr import presence_rules
+        q, decided = self.app_approval('qr', 'yes')
+        self.assertEqual(q.resolve('CAP-1')['state'], 'Resolved', 'the guard is faked here')
+        self.assertEqual(self.guarded, ['verify'])
+        self.assertTrue(presence_rules.phone_only_refused('verify', 'qr'))
+        self.assertFalse(presence_rules.phone_only_refused('verify', 'phone'))
+
+    def test_a_request_outside_the_presence_rules_is_not_touched_by_the_setting(self):
+        q, _ = self.app_approval(None, 'no')
+        from erpnext_drive_integrations.custom_hr import presence
+        self.patch(presence, 'applies', lambda: False)
+        self.assertEqual(q.resolve('CAP-1')['state'], 'Resolved')
+
+    def test_the_code_is_known_offline(self):
+        self.assertIn('approve_off', self.m.offline.CODES)
+
     def test_an_older_capture_the_queue_matched_and_a_synced_one(self):
         q = self.m.queue
         older = Row(decision='match', candidates=[{'employee': 'EMP-3', 'score': 0.6}], source=None)
@@ -241,7 +299,8 @@ class OwnCheckIn(More):
         self.assertEqual(self.code(lambda: d.own_location(False, 17.1, 78, 10, 17, 78, 500, 200)), 'outside_fence',
                          'everyone else keeps the fence')
 
-    def check_in(self, approver, latitude=17.1, no_location=0, poor_gps=0, photo='data:image/jpeg;base64,AA'):
+    def check_in(self, approver, latitude=17.1, no_location=0, poor_gps=0, photo='data:image/jpeg;base64,AA',
+                 outside_zones=None):
         s, f = self.m.service, self.frappe
         self.patch(s, 'require_user', lambda: 'pm@x')
         f.db.get_value = lambda doctype, filters, field=None, **k: 'EMP-PM' if doctype == 'Employee' else None
@@ -250,9 +309,9 @@ class OwnCheckIn(More):
         f.get_doc = lambda *a, **k: (Doc(a[0]) if a and isinstance(a[0], dict) else
                                      Row(name='SITE-1', company='C', project='P', latitude=17, longitude=78,
                                          radius_m=500, maximum_accuracy_m=200, self_photo_optional=1,
-                                         poor_gps_site=poor_gps))
+                                         poor_gps_site=poor_gps, outside_zones=outside_zones))
         self.patch(s, 'lock_employee', lambda e: Row(name=e, company='C', employee_name='PM'))
-        self.patch(s, 'moment', lambda data, with_gps=False: (NOW, NOW) if with_gps else NOW)
+        self.patch(s, 'moment', lambda data, with_gps=False, window_s=None: (NOW, NOW) if with_gps else NOW)
         self.patch(s, 'shift_details', lambda site, shift, at=None: {'name': 'Day Shift', 'attendance_date': '2026-12-01'})
         self.patch(s, 'shift_now', lambda site, at=None: 'Day Shift')
         self.patch(s, 'mark_offline', lambda doc, data: None)
@@ -296,7 +355,24 @@ class OwnCheckIn(More):
         with self.assertRaises(Refused):
             self.check_in(approver=False)
         self.assertEqual(self.frappe.local.response.get('code'), 'outside_fence')
+        # P215: a site saved before P215 (above) keeps refusing; one the admin switched to review keeps it, marked
+        # (approve_without_review refuses such an entry: tests/test_site_zones.py).
+        self.auto.clear()
+        out = self.check_in(approver=False, outside_zones='review')
+        self.assertEqual((out['outside_fence'], out['outside_zones'], out['hr_confirmation_required']),
+                         (True, True, False))
 
+
+    def test_a_project_manager_in_a_far_zone_is_not_away(self):
+        # P215: inside any approved zone of the site (here a tunnel portal about 5 km away) is at the site.
+        portal = [{'center': (17.045, 78.0), 'radius_m': 150.0}]
+        self.patch(self.m.service, 'fence_args', lambda site: {'zones': portal, 'margin_m': 25})
+        out = self.check_in(approver=True, latitude=17.045)
+        self.assertEqual((out['outside_fence'], out['hr_confirmation_required']), (False, False))
+        self.assertEqual(self.auto, [True], 'approved by itself, as at the site')
+        self.auto.clear()
+        out = self.check_in(approver=True, latitude=17.02)
+        self.assertEqual((out['outside_fence'], out['hr_confirmation_required']), (True, True), 'between the zones')
     def test_without_a_location_it_waits_for_hr_too(self):
         # Owner, 2 December 2026 (1.10, 1.11): only at a "Poor GPS site", and with the selfie checked by face.
         out = self.check_in(approver=True, latitude=None, no_location=1, poor_gps=1, photo='data:image/jpeg;base64,AA')
@@ -366,6 +442,82 @@ class OwnCheckIn(More):
 
 
 # ---------- one person per role at a site ----------
+
+class TeamMarkZones(More):
+    """P215: a team mark (a supervisor's capture, the face queue, an offline team mark) uses the site's zones and its
+    outside rule, as an own check-in. service.team_fenced runs for real; the site's zones are given."""
+    # A plant at the site's centre and a tunnel portal about 5 km north, as a circle.
+    ZONES = [{'points': [(17.0, 78.0), (17.0, 78.002), (17.002, 78.002), (17.002, 78.0)]},
+             {'center': (17.045, 78.0), 'radius_m': 150.0}]
+
+    def fenced(self, latitude, outside_zones):
+        s = self.m.service
+        self.patch(s, 'fence_args', lambda site: {'zones': self.ZONES, 'margin_m': 25})
+        site = Row(name='SITE-1', latitude=17.001, longitude=78.001, radius_m=300, maximum_accuracy_m=200,
+                   outside_zones=outside_zones)
+        return s.team_fenced(dict(latitude=latitude, longitude=78.0, accuracy_m=10), site)
+
+    def test_inside_a_far_zone_is_inside(self):
+        for rule in ('review', 'refuse'):
+            self.assertEqual(self.fenced(17.0451, rule), (17.0451, 78.0, 10.0, False), rule)
+
+    def test_outside_every_zone_is_kept_for_review(self):
+        self.assertEqual(self.fenced(17.02, 'review'), (17.02, 78.0, 10.0, True))
+
+    def test_outside_every_zone_is_refused_under_refuse_and_at_a_site_saved_before(self):
+        self.assertEqual(self.code(lambda: self.fenced(17.02, 'refuse')), 'outside_fence')
+        self.assertEqual(self.code(lambda: self.fenced(17.02, None)), 'outside_fence', 'nothing loosens on migrate')
+
+    def test_an_entry_outside_every_zone_is_never_approved_by_itself(self):
+        s = self.m.service
+        self.frappe.db.get_value = lambda *a, **k: 0  # a site that needs no approval
+        self.patch(s, 'hand_needs_approval', lambda doc: False)
+        self.patch(self.m.domain, 'skips_approval', lambda *a: True)
+        made = []
+        self.patch(s, 'lock_employee', lambda employee: None)
+        self.patch(s, 'hr_attendance', lambda doc: made.append(doc['name']))
+        self.patch(s, 'save', lambda doc: doc)
+        entry = Doc(name='FAE-1', site='SITE-1', employee='EMP-1', captured_offline=0, revision=1)
+        self.assertTrue(s.approve_without_review(Doc(entry)), 'the same entry inside a zone approves itself')
+        self.assertFalse(s.approve_without_review(Doc(entry, outside_zones=1)))
+        self.assertEqual(made, ['FAE-1'], 'no HR attendance for the one outside every zone')
+
+    def test_a_queue_capture_outside_every_zone_carries_the_mark_to_its_entry(self):
+        s, q = self.m.service, self.m.queue
+        file = types.SimpleNamespace(get_content=lambda: b'jpeg')
+        self.patch(q, '_photo_file', lambda doc: file)
+        entries, approved = {}, []
+
+        def capture(data, actor=None, evidence=None):
+            entry = Doc(name='FAE-1', site=data['site'], employee=data['employee'], revision=1)
+            entry.set = entry.__setitem__  # Document.set
+            s.copy_evidence(entry, evidence)  # the real copy capture makes for a queue capture
+            entries[entry['name']] = entry
+            return {'name': entry['name']}
+        self.patch(s, 'capture', capture)
+        self.patch(s, 'submit_entry', lambda name, actor=None: approved.append(s.approve_without_review(entries[name])))
+        self.patch(s, 'hand_needs_approval', lambda doc: False)
+        self.patch(self.m.domain, 'skips_approval', lambda *a: True)
+        self.frappe.db.get_value = lambda *a, **k: 0
+        capture_doc = Doc(name='CAP-1', site='SITE-1', shift='Day Shift', capture_id='c' * 20, captured_by='sup@x',
+                          candidates='[]', latitude=17.02, longitude=78.0, accuracy_m=10, gps_captured_at=NOW,
+                          captured_at=NOW, captured_offline=0, device_captured_at=None, clock_offset_s=0,
+                          outside_zones=1)
+        self.assertEqual(q._record(capture_doc, 'EMP-1', matched=True), 'FAE-1')
+        self.assertEqual((entries['FAE-1']['outside_zones'], entries['FAE-1']['outside_fence']), (1, 1))
+        self.assertEqual(approved, [False], 'submitted, and left for the approver')
+
+    def test_every_team_mark_uses_it(self):
+        self.assertIn('lat,lon,accuracy,away=team_fenced(data,site)', source('service', 'capture'))
+        self.assertIn('copy_evidence(doc,evidence)', source('service', 'capture'))
+        self.assertIn('service.team_fenced(payload, site)', source('face_queue', 'add'))
+        sync = (HR / 'face_sync.py').read_text(encoding='utf-8')
+        self.assertEqual(sync.count('service.team_fenced(item, site)'), 2, 'the sync and a removed member\'s capture')
+        self.assertNotIn('domain.validate_location', sync + (HR / 'face_queue.py').read_text(encoding='utf-8'))
+        self.assertIn('outside_zones', self.m.queue.EVIDENCE)
+        meta = json.loads((HR / 'doctype/field_face_capture/field_face_capture.json').read_text(encoding='utf-8'))
+        self.assertIn('outside_zones', meta['field_order'])
+
 
 class OneRolePerSite(More):
     def test_a_project_manager_cannot_be_a_supervisor_or_engineer_of_the_site(self):

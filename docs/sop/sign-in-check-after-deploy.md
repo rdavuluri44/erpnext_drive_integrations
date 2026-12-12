@@ -30,7 +30,13 @@ promotion.
 5. Open the Desk's address again: the sign-in service asks for the passkey; nothing opens without it. Open Mail and
    chat from the Desk: they sign in again by themselves inside the Desk, with no second prompt (P139).
 6. On the phone app: sign in and sign out once.
-7. **After a rebuild or upgrade of the sign-in service only:** in its admin screens, check that both **Invite users**
+7. **Once, with the release that brings the renewal rule (P216, RT-1):** the migrate's patch
+   `native_sign_in_chains` closes every older renewal token of each phone sign-in and keeps the newest. Write in the
+   release record that two phones may have to sign in again through the browser, and why: (a) a phone whose renewal
+   answer was lost during the migrate holds an older pair, which the patch closed; (b) two installs of the app
+   authorized from the same browser sign-in on the same device kind share one sign-in, and only the newest pair is
+   kept. Neither is a copied token; tell the person to sign in again.
+8. **After a rebuild or upgrade of the sign-in service only:** in its admin screens, check that both **Invite users**
    and **Invitations** are there (24 November 2026, P49). Without them nobody can be invited.
 
 ## Checks

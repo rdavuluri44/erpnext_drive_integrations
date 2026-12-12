@@ -174,8 +174,9 @@ Switch the service off with `cloud_features: {"notifications": false}`; then not
 `mail.stalwart_events` takes the mail server's signed webhook (POST only, rate-limited, served on the private entry
 point only; refused unless signed with the current or, during a change of key, the previous key; the body is never
 stored or logged) and sends the phones of everyone who reaches the mailbox one content-free alert: the kind `mail`
-(new mail from outside) or `read` (mail changed elsewhere; always silent, at most once per mailbox per interval) and
-the mailbox's JMAP account ID as the mark. Events older than their window or seen before are dropped (an event is
+(new mail from outside) or `read` (mail changed elsewhere; always silent, at most once per mailbox per interval;
+with `what: "mail"`, ML-A1, 10 December 2026, so the phone clears its mail alert) and the mailbox's JMAP account ID
+as the mark. Events older than their window or seen before are dropped (an event is
 remembered a minute past its window; the throttles are atomic Redis SET NX EX). When every event of several batches
 is too old, the admin inbox is told (the clocks). A refusal answers 403 or 413 without raising, so the inbox alert
 and the log survive Frappe's rollback. Wrong signatures open an admin inbox alert; other trouble is logged as a fixed

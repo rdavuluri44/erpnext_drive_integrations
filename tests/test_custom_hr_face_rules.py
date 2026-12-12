@@ -513,7 +513,7 @@ class Synced(Base):
         self.patch(s, 'own_worker', lambda *a, **k: True)
         self.patch(fs, 'live_step_passed', lambda site, step: 0)
         self.patch(self.m.service, 'decode_photo', lambda photo: b'jpeg')
-        self.patch(self.m.service, 'fail_rule', lambda fn, *a: (1, 2, 5))
+        self.patch(self.m.service, 'fail_rule', lambda fn, *a, **k: (1, 2, 5, False) if k else (1, 2, 5))  # P215: team_fenced
         self.patch(self.m.service, 'shift_details', lambda site, shift, at=None: {'name': 'Day Shift',
                                                                                   'attendance_date': '2026-12-01'})
         self.patch(self.m.sync.face_queue, '_save', lambda doc: self.fail('nothing is stored'))

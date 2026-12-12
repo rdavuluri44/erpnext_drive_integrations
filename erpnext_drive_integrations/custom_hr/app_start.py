@@ -15,12 +15,22 @@
   they sign in as (which may be a shared one) and every group account it belongs to (mail_reach). `has_mailbox` is
   true when there is at least one; `office_mailbox` is the first, kept for the shape M3 asked for ("the mailbox
   address"). The app offers Mail only to people who reach one, and lists every mailbox its own JMAP session gives.
+* `chat_name` (CH-T2, 10 December 2026): the person's chat name (the User field chat_rooms adds), or null when they have
+  none or the site has no such field (no chat): the app opens Chat only with one.
 """
 from erpnext_drive_integrations.custom_hr import app_settings, mail_reach
 
 WORDS = (('admin', 'Admin'), ('hr_head', 'HR Head'), ('hr_exec', 'HR Exec'), ('project_manager', 'Project Manager'),
          ('engineer', 'Engineer'), ('supervisor', 'Supervisor'))
 DOWNLOAD_PATH = '/app-download'
+CHAT_NAME_FIELD = 'custom_chat_name'  # chat_rooms.sync's User field (not imported: a site without chat still starts)
+
+
+def chat_name(user):
+    import frappe
+    if not frappe.db.has_column('User', CHAT_NAME_FIELD):
+        return None
+    return frappe.db.get_value('User', user, CHAT_NAME_FIELD) or None
 
 
 def role_words(roles, admin=False, approver=False, engineer=False, supervisor=False):
@@ -47,7 +57,7 @@ def extras(user, employee=None, approver=False, engineer=False, supervisor=False
            'app_download_url': get_url(DOWNLOAD_PATH), 'has_mailbox': bool(boxes), 'mailboxes': boxes,
            'office_mailbox': boxes[0] if boxes else None,
            # Owner, 5 December 2026: what the admin gave this person's app beyond their roles' modules.
-           'granted': app_grants.granted(user)}
+           'granted': app_grants.granted(user), 'chat_name': chat_name(user)}
     release = app_release.current_release()
     if release:
         out['latest_app_version'] = release['version']

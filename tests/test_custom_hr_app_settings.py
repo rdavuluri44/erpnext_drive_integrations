@@ -102,6 +102,28 @@ class Ranges(unittest.TestCase):
         self.assertNotIn('field_app_roles', a.BY_KEY)
 
 
+class FaceApprovalAndSignOut(unittest.TestCase):
+    # MDD-3 (10 December 2026): two admin yes/no settings, no by default, sent to the app; not the owner's.
+    KEYS = ('face_approve_on_phone', 'signout_on_unauthorized_client')
+
+    def test_both_default_to_no_reach_the_phone_and_are_the_admins(self):
+        out = a.phone_values(a.resolve({}), {})
+        for key in self.KEYS:
+            setting = a.BY_KEY[key]
+            self.assertEqual((setting.kind, setting.default, setting.owner_only, setting.phone),
+                             ('yes_no', 'no', False, True), key)
+            self.assertEqual(out[key], 'no', key)
+        out = a.phone_values(a.resolve({'face_approve_on_phone': 1, 'signout_on_unauthorized_client': 'yes'}), {})
+        self.assertEqual([out[k] for k in self.KEYS], ['yes', 'yes'])
+
+    def test_only_yes_or_no_is_accepted_and_an_admin_may_change_them(self):
+        for key in self.KEYS:
+            with self.subTest(key=key), self.assertRaises(a.SettingError):
+                a.check(a.BY_KEY[key], 'maybe')
+        values = a.validate({'face_approve_on_phone': 'yes', 'signout_on_unauthorized_client': 'yes'}, owner=False)
+        self.assertEqual([values[k] for k in self.KEYS], ['yes', 'yes'])
+
+
 class PhoneAnswer(unittest.TestCase):
     def test_the_answer_is_flat_with_the_face_numbers_under_their_own_names(self):
         out = a.phone_values(a.resolve({}), FACE)

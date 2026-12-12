@@ -1,0 +1,696 @@
+#!/usr/bin/python3
+"""The Web app's root service (P219; owner, 10 December 2026).
+
+The "Web" app is a second browser for a short list of outside sites (the signed settings' web.sites), opened from the
+Desk bar. It runs as its own user (tcweb) in a sandbox (thinclient-web.service) that sees only its own policy, one
+handover folder and the internet. This service owns everything around it:
+
+- the session: a folder in memory (/run/thinclient-web/session, its own tmpfs) with the browser's profile and the
+  handover folder (a second, smaller tmpfs: web.handover_mb), made when the Web app is first used and wiped at the end;
+- the Web browser's unit: started, stopped, and a site opened in it;
+- the firewall rule for the user tcweb (nftables: name lookups and the outside world on web.ports only);
+- every read and write in the handover folder: a file from Drive in, the downloads out (the kiosk user never touches
+  the folder; it asks here);
+- the Web browser's own Wayland socket, with a security context (tcwayland: no screen capture, no fake input, no
+  background clipboard), and which window goes on which workspace (tcwindow's watch);
+- the end: Close, the Desk's sign-out, idle (no input in the Web window for web.idle_minutes), and every kiosk start.
+
+It listens on a unix socket (/run/thinclient/web-ctl.sock) and answers the kiosk user and root only (the socket's
+peer credentials). The Desk reaches it through thinclient-web-helper (127.0.0.1:8768).
+
+    thinclient-web-ctl serve          the service
+    thinclient-web-ctl kiosk-start    at every kiosk start (root): wipe the last session, a new token for the Desk
+    thinclient-web-ctl call VERB [JSON]   one request
+    thinclient-web-ctl seat idle SECONDS | seat active    swayidle's hooks (no key or mouse for SECONDS; back)
+
+The window side (bring the Desk or the Web window to the front) is behind tcwindow's small interface. Written with AI
+assistance (Claude).
+"""
+import errno
+import json
+import os
+import secrets
+import shutil
+import socket
+import socketserver
+import stat
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+sys.dont_write_bytecode = True
+import tcsettings  # noqa: E402
+import tcweb  # noqa: E402
+import tcwindow  # noqa: E402
+from tcweb import CtlError  # noqa: E402
+
+SESSION = os.environ.get('THINCLIENT_WEB_SESSION', '/run/thinclient-web/session')
+SETTINGS = os.environ.get('THINCLIENT_WEB_SETTINGS', tcsettings.WEB_ETC + '/web.json')
+BUILD = os.environ.get('THINCLIENT_BUILD_INFO', '/etc/thinclient/build.json')
+UNIT = 'thinclient-web.service'
+WEB_USER, KIOSK_USER = 'tcweb', 'kiosk'
+SETTLE_SECONDS = 2          # a download must not have changed for this long to count as finished
+TICK_SECONDS = 5
+SEAT_SECONDS_MAX = 600      # the idle hook says how long the seat had been idle already (swayidle's timeout)
+ROOT_ONLY = {'kiosk-start', 'wipe'}
+O_NOFOLLOW = getattr(os, 'O_NOFOLLOW', 0)
+O_NONBLOCK = getattr(os, 'O_NONBLOCK', 0)
+O_DIRECTORY = getattr(os, 'O_DIRECTORY', 0)
+DIR_FD = os.open in os.supports_dir_fd and os.listdir in os.supports_fd
+
+
+def log(text):
+    print(text, flush=True)
+
+
+def web_settings(path=SETTINGS):
+    """The Web app's settings as thinclient-settings wrote them; the defaults (no sites: off) when there are none."""
+    out = {k: v for k, v in tcsettings.DEFAULTS['web'].items() if k != 'pdf_download'}
+    try:
+        with open(path, encoding='utf-8') as handle:
+            data = json.load(handle)
+        if isinstance(data, dict):
+            out.update({k: v for k, v in data.items() if k in out})
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+class System:
+    """What only root does, in one place (a fake stands in for it in the tests)."""
+
+    def __init__(self):
+        import pwd
+        self.web = pwd.getpwnam(WEB_USER)
+        self.kiosk = pwd.getpwnam(KIOSK_USER)
+
+    def run(self, command, data=None, ok=(0,)):
+        """Run a command; True when its exit code is one of ok. Any other code is logged (the command and its error
+        only, never data)."""
+        done = subprocess.run(command, input=data, capture_output=True, text=True)
+        if done.returncode not in ok:
+            log(f"{' '.join(command[:3])}: exit {done.returncode} {(done.stderr or '').strip()[:200]}")
+        return done.returncode in ok
+
+    def mount_tmpfs(self, path, size_mb, uid=0, gid=0, mode='0755'):
+        os.makedirs(path, exist_ok=True)
+        return self.run(['mount', '-t', 'tmpfs', '-o',
+                         f'size={int(size_mb)}m,mode={mode},uid={uid},gid={gid},nosuid,nodev,noexec',
+                         'tmpfs', path])
+
+    def umount(self, path):
+        if os.path.ismount(path) and not self.run(['umount', path]):
+            self.run(['umount', '-l', path])
+
+    def start_unit(self):
+        return self.run(['systemctl', 'start', UNIT])
+
+    def stop_unit(self):
+        self.run(['systemctl', 'stop', UNIT])
+
+    def unit_active(self):
+        return subprocess.run(['systemctl', 'is-active', '--quiet', UNIT]).returncode == 0
+
+    def kill_web_user(self):
+        """Nothing of the Web user may outlive a session (its unit's whole control group is stopped first)."""
+        # pkill exits 1 when no process matched: the usual case, nothing to stop (2 and 3 are real failures).
+        return self.run(['pkill', '-KILL', '-U', str(self.web.pw_uid)], ok=(0, 1))
+
+    def firewall(self, ports):
+        return self.run(['nft', '-f', '-'], data=tcweb.firewall_rules(self.web.pw_uid, ports))
+
+    def open_url(self, url):
+        """A site in the running Web browser: a second browser process inside the sandbox's own file view hands the
+        address to the running one and ends (the extension puts it in the Web window)."""
+        done = subprocess.run(['systemctl', 'show', '-p', 'MainPID', '--value', UNIT], capture_output=True, text=True)
+        pid = (done.stdout or '').strip()
+        if not pid.isdigit() or pid == '0':
+            return False
+        env = {'HOME': tcsettings.WEB_HOME, 'XDG_RUNTIME_DIR': tcsettings.WEB_HOME + '/.run',
+               'WAYLAND_DISPLAY': tcsettings.WEB_HOME + '/.wayland/wayland-web', 'PATH': '/usr/bin:/bin'}
+        env.update(web_xdg())
+        flags = []
+        try:
+            flags = open(tcsettings.WEB_ETC + '/flags', encoding='utf-8').read().split()
+        except OSError:
+            pass
+        return self.run(['nsenter', '--target', pid, '--mount', '--setuid', str(self.web.pw_uid), '--setgid',
+                         str(self.web.pw_gid), '--', 'env', '-i'] + [f'{k}={v}' for k, v in env.items()] +
+                        ['/usr/bin/chromium'] + flags + ['--user-data-dir=' + tcsettings.WEB_HOME + '/.profile-web', url])
+
+
+def web_xdg():
+    """Chromium's own folders for the Web user, in the profile (the same as thinclient-web.service's)."""
+    profile = tcsettings.WEB_HOME + '/.profile-web'
+    return {'XDG_CONFIG_HOME': profile + '/.config', 'XDG_CACHE_HOME': profile + '/.cache',
+            'XDG_DATA_HOME': profile + '/.local'}
+
+
+class Folder:
+    """The handover folder. Every name is opened relative to the folder itself and never through a link, so a file the
+    Web browser replaced with a link to somewhere else is refused, not followed."""
+
+    def __init__(self, path, owner_uid):
+        self.path, self.owner_uid = path, owner_uid
+
+    def _fd(self):
+        return os.open(self.path, os.O_RDONLY | O_DIRECTORY | O_NOFOLLOW) if DIR_FD else None
+
+    def _close(self, fd):
+        if fd is not None:
+            os.close(fd)
+
+    def _p(self, name, fd):
+        return name if fd is not None else os.path.join(self.path, name)
+
+    def entries(self):
+        """(name, lstat) of the plain files in the folder."""
+        out = []
+        try:
+            fd = self._fd()
+        except OSError:
+            return out
+        try:
+            for name in (os.listdir(fd) if fd is not None else os.listdir(self.path)):
+                try:
+                    st = os.stat(self._p(name, fd), dir_fd=fd, follow_symlinks=False)
+                except OSError:
+                    continue
+                if stat.S_ISREG(st.st_mode) and st.st_uid == self.owner_uid:
+                    out.append((name, st))
+        finally:
+            self._close(fd)
+        return out
+
+    def open_read(self, name, ino, mtime_ns):
+        fd = self._fd()
+        try:
+            handle = os.open(self._p(name, fd), os.O_RDONLY | O_NOFOLLOW | O_NONBLOCK | getattr(os, 'O_BINARY', 0),
+                             dir_fd=fd)
+        except OSError:
+            raise CtlError('no-such-file', 'the file is no longer there', 404) from None
+        finally:
+            self._close(fd)
+        st = os.fstat(handle)
+        if not stat.S_ISREG(st.st_mode) or st.st_ino != ino or st.st_mtime_ns != mtime_ns or \
+                st.st_uid != self.owner_uid:
+            os.close(handle)
+            raise CtlError('no-such-file', 'the file changed', 404)
+        return os.fdopen(handle, 'rb'), st.st_size
+
+    def write_new(self, name, body, size, gid):
+        fd = self._fd()
+        try:
+            try:
+                handle = os.open(self._p(name, fd), os.O_WRONLY | os.O_CREAT | os.O_EXCL | O_NOFOLLOW |
+                                 getattr(os, 'O_BINARY', 0), 0o600, dir_fd=fd)
+            except FileExistsError:
+                raise CtlError('bad-name', 'a file with this name appeared meanwhile', 409) from None
+            failure = None
+            try:
+                left = size
+                with os.fdopen(handle, 'wb', closefd=False) as out:
+                    while left > 0:
+                        chunk = body.read(min(tcweb.CHUNK, left))
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        left -= len(chunk)
+                if left:
+                    failure = CtlError('bad-request', 'the file arrived incomplete', 400)
+                else:
+                    if hasattr(os, 'fchown'):
+                        os.fchown(handle, self.owner_uid, gid)
+                    st = os.fstat(handle)
+            except OSError as exc:
+                failure = (CtlError('no-room', 'the handover folder is full', 507)
+                           if exc.errno in (errno.ENOSPC, errno.EDQUOT, errno.EFBIG)
+                           else CtlError('failed', 'the file could not be written', 500))
+            finally:
+                os.close(handle)
+            if failure:
+                self.unlink(name, fd)       # nothing half-written stays
+                raise failure
+            return st
+        finally:
+            self._close(fd)
+
+    def unlink(self, name, fd=None):
+        own = fd is None
+        try:
+            fd = self._fd() if own else fd
+            os.unlink(self._p(name, fd), dir_fd=fd)
+        except OSError:
+            pass
+        finally:
+            if own:
+                self._close(fd)
+
+
+class Ctl:
+    def __init__(self, system, window, session=SESSION, settings_path=SETTINGS, web_uid=None, web_gid=None,
+                 clock=time.time):
+        self.system, self.window, self.session, self.settings_path, self.clock = (system, window, session,
+                                                                                    settings_path, clock)
+        self.web_uid = system.web.pw_uid if web_uid is None else web_uid
+        self.web_gid = system.web.pw_gid if web_gid is None else web_gid
+        self.lock = threading.RLock()
+        self.files_dir = os.path.join(session, 'files')
+        self.folder = Folder(self.files_dir, self.web_uid)
+        self.sandbox = None         # the write end that keeps the Web socket accepting (closed at the wipe)
+        # The seat's state (swayidle's hooks) belongs to the seat, not to one Web session: a session that ends or
+        # starts while nobody touches the seat must not count the seat as active (the virtual PC, 11 December 2026:
+        # a session opened without input never ended by idle).
+        self.seat_idle = False
+        self._reset()
+
+    def _reset(self):
+        self.ledger = {}            # id -> {'name', 'ino', 'mtime_ns', 'kind' ('in' or 'download'), 'size', 'time',
+        #                             'saved'}
+        self.counter = 0
+        self.browser = False        # the Web browser was started and has not been stopped by us
+        self.ending = None          # {'reason': 'close' or 'idle', 'deadline': time or None}
+        self.last_input = self.clock()
+
+    # ---------- the session ----------
+
+    def settings(self):
+        return web_settings(self.settings_path)
+
+    def has_session(self):
+        return os.path.isdir(self.files_dir)
+
+    def ensure_session(self):
+        if self.has_session():
+            return
+        w = self.settings()
+        sys_ = self.system
+        if not sys_.mount_tmpfs(self.session, w['memory_max_mb']):
+            raise CtlError('failed', 'the Web app could not prepare its folder', 500)
+        for sub, mode in (('profile', 0o700), ('run', 0o700)):
+            path = os.path.join(self.session, sub)
+            os.makedirs(path, mode=mode, exist_ok=True)
+            self._own(path, self.web_uid, self.web_gid, mode)
+        # The Web browser's Wayland socket (with its security context) is made here, in a folder only root writes and
+        # only the Web user's group reads.
+        wl = os.path.join(self.session, 'wayland')
+        os.makedirs(wl, exist_ok=True)
+        self._own(wl, 0, self.web_gid, 0o750)
+        if not sys_.mount_tmpfs(self.files_dir, w['handover_mb'], self.web_uid, self.web_gid, '0700') or \
+                not sys_.firewall(w['ports']):
+            self.wipe(show_desk=False)      # never a half-made session, and never the browser without its firewall
+            raise CtlError('failed', 'the Web app could not prepare its folder or its firewall rule', 500)
+        try:
+            self.sandbox = self.window.sandbox_socket(os.path.join(wl, 'wayland-web'), self.web_gid)
+        except tcwindow.NotAvailable as exc:
+            log(f'the Web window could not be prepared: {exc}')
+            self.wipe(show_desk=False)      # never the Web browser on the Desk's own Wayland socket
+            raise CtlError('failed', 'the Web window could not be prepared', 500)
+        self.last_input = self.clock()
+
+    def _own(self, path, uid, gid, mode):
+        if hasattr(os, 'chown') and uid is not None:
+            try:
+                os.chown(path, uid, gid)
+            except OSError:
+                pass
+        os.chmod(path, mode)
+
+    def wipe(self, show_desk=True):
+        """Everything of the session goes: the browser (its whole control group), any process of the Web user, both
+        folders in memory, the record of the files. Nothing is kept anywhere."""
+        with self.lock:
+            # First the Web socket: sway stops accepting on it and lets go of its file, which otherwise keeps the
+            # session's folder busy (seen in the virtual PC, 11 December 2026: "umount: target is busy").
+            if self.sandbox is not None:
+                try:
+                    os.close(self.sandbox)
+                except OSError:
+                    pass
+                self.sandbox = None
+            self.system.stop_unit()
+            self.system.kill_web_user()
+            self.system.umount(self.files_dir)
+            self.system.umount(self.session)
+            shutil.rmtree(self.session, ignore_errors=True)
+            self._reset()
+            if show_desk:
+                self.window.show_desk()
+
+    def rotate_token(self, path=None):
+        """A new token for the Desk at every kiosk start (only the kiosk user can read it; the kiosk's extension gives it
+        to the Desk's page)."""
+        path = path or tcweb.TOKEN
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + '.new'
+        with open(tmp, 'w', encoding='ascii') as handle:
+            handle.write(secrets.token_urlsafe(32) + '\n')
+        os.chmod(tmp, 0o600)
+        kiosk = getattr(self.system, 'kiosk', None)
+        if kiosk is not None and hasattr(os, 'geteuid') and os.geteuid() == 0:
+            os.chown(tmp, kiosk.pw_uid, kiosk.pw_gid)
+        os.replace(tmp, path)
+
+    def _write_env(self, url):
+        path = os.path.join(self.session, 'env')
+        with open(path + '.new', 'w', encoding='utf-8') as handle:
+            handle.write(f'TCWEB_START={url}\n')
+        os.chmod(path + '.new', 0o644)
+        os.replace(path + '.new', path)
+
+    # ---------- files ----------
+
+    def scan(self):
+        """Bring the record up to date with the folder: new finished downloads get an id; files gone are dropped."""
+        now = self.clock()
+        seen = set()
+        by_key = {(e['name'], e['ino']): i for i, e in self.ledger.items()}
+        for name, st in self.folder.entries():
+            if tcweb.PARTIAL.search(name):
+                continue
+            key = (name, st.st_ino)
+            if key in by_key and self.ledger[by_key[key]]['mtime_ns'] == st.st_mtime_ns:
+                seen.add(by_key[key])
+                continue                # (a file changed after it was listed is another download: a new id)
+            if now - st.st_mtime < SETTLE_SECONDS:
+                continue                # still being written
+            self.counter += 1
+            fid = f'd{self.counter}'
+            self.ledger[fid] = {'name': name, 'ino': st.st_ino, 'mtime_ns': st.st_mtime_ns, 'kind': 'download',
+                                'size': st.st_size, 'time': int(st.st_mtime), 'saved': False}
+            seen.add(fid)
+        for fid in [i for i in self.ledger if i not in seen]:
+            del self.ledger[fid]
+
+    def downloads(self):
+        with self.lock:
+            if not self.has_session():
+                return []
+            self.scan()
+            return [{'id': i, 'name': e['name'], 'size': e['size'], 'saved': e['saved'], 'time': e['time']}
+                    for i, e in self.ledger.items() if e['kind'] == 'download']
+
+    def unsaved(self):
+        return [{'id': d['id'], 'name': d['name'], 'size': d['size']} for d in self.downloads() if not d['saved']]
+
+    def _download(self, fid):
+        self.scan()
+        entry = self.ledger.get(fid) if isinstance(fid, str) else None
+        if not entry or entry['kind'] != 'download':
+            raise CtlError('no-such-file', 'no such download', 404)
+        return entry
+
+    def open_download(self, fid):
+        with self.lock:
+            if not self.has_session():
+                raise CtlError('no-such-file', 'no such download', 404)
+            entry = self._download(fid)
+            return self.folder.open_read(entry['name'], entry['ino'], entry['mtime_ns'])
+
+    def mark_saved(self, fid):
+        with self.lock:
+            if not self.has_session():
+                raise CtlError('no-such-file', 'no such download', 404)
+            self._download(fid)['saved'] = True
+            return {'id': fid, 'saved': True}
+
+    def delete_unsaved(self):
+        with self.lock:
+            gone = []
+            for d in self.unsaved():
+                self.folder.unlink(d['name'])
+                gone.append(d['id'])
+            if self.has_session():
+                self.scan()
+            return {'deleted': len(gone)}
+
+    def handover(self, name, body, size):
+        """A file from Drive into the Web browser's folder: never over a file already there, never a link."""
+        clean = tcweb.safe_name(name)
+        if clean is None:
+            raise CtlError('bad-name', 'not a file name the Web app accepts', 400)
+        if not isinstance(size, int) or size < 0:
+            raise CtlError('bad-request', 'the size is missing', 400)
+        if size > tcweb.HANDOVER_MAX:
+            raise CtlError('too-large', 'files over 100 MB cannot be handed to the Web app', 413)
+        with self.lock:
+            self.ensure_session()
+            self.scan()
+            taken = {n for n, _st in self.folder.entries()}
+            final = tcweb.unique_name(clean, taken)
+            st = self.folder.write_new(final, body, size, self.web_gid)
+            self.counter += 1
+            fid = f'h{self.counter}'
+            self.ledger[fid] = {'name': final, 'ino': st.st_ino, 'mtime_ns': st.st_mtime_ns, 'kind': 'in',
+                                'size': st.st_size, 'time': int(self.clock()), 'saved': True}
+            return {'id': fid, 'name': final, 'size': st.st_size}
+
+    # ---------- the window and the browser ----------
+
+    def sites(self):
+        # icon: an inline data:image address or null (the Desk shows the first letter)
+        return [{'id': s.get('id'), 'name': s.get('name'), 'url': s.get('url'), 'icon': s.get('icon') or None}
+                for s in self.settings()['sites']]
+
+    def available(self):
+        return bool(self.window.supports_web and self.settings()['sites'])
+
+    def status(self):
+        with self.lock:
+            return {'available': self.available(), 'open': self.browser, 'sites': self.sites(),
+                    'unsaved': self.unsaved() if self.has_session() else [],
+                    'ending': self.ending['reason'] if self.ending else None}
+
+    def show(self, site=None):
+        """The Desk's "Web" button or a site's tile: start the Web browser (on the tiles page or the site) if it is not
+        running, open the site in it if it is, and bring it to the front."""
+        if not self.available():
+            raise CtlError('not-available', 'the Web app is not available on this thin client', 409)
+        url = tcsettings.WEB_TILES
+        if site:
+            match = [s for s in self.settings()['sites'] if s['id'] == site]
+            if not match:
+                raise CtlError('unknown-site', 'no such site', 404)
+            url = match[0]['url']
+        with self.lock:
+            self.ensure_session()
+            self.ending = None
+            self.last_input = self.clock()
+            if self.browser and self.system.unit_active():
+                if site:
+                    self.system.open_url(url)
+            else:
+                self._write_env(url)
+                if not self.system.start_unit():
+                    raise CtlError('failed', 'the Web browser did not start', 500)
+                self.browser = True
+            self.window.show_web()
+            return {'open': True}
+
+    def close(self):
+        """The Web bar's "Close": the browser ends at once and the Desk comes to the front. The session is wiped as soon
+        as every download is saved (the Desk saves them); until then the downloads wait for the Desk (its sign-out
+        asks about them) or for the idle time."""
+        with self.lock:
+            if self.browser:
+                self.system.stop_unit()
+                self.browser = False
+            self.window.show_desk()
+            if self.has_session():
+                self.ending = {'reason': 'close', 'deadline': None}
+                self.tick()
+            return {'open': False}
+
+    def end(self):
+        """The Desk's sign-out (after it asked about unsaved downloads): everything is wiped."""
+        self.wipe()
+        return {'open': False}
+
+    def seat(self, idle, seconds=0):
+        """swayidle's hooks: the seat went idle (no key or mouse anywhere for `seconds`), or someone is back. The idle
+        time is counted from the last input, not from when the hook ran."""
+        if not isinstance(seconds, int) or isinstance(seconds, bool):
+            seconds = 0
+        seconds = max(0, min(seconds, SEAT_SECONDS_MAX))
+        with self.lock:
+            now = self.clock()
+            if idle and not self.seat_idle and self.browser and self.window.web_focused():
+                self.last_input = min(self.last_input, now - seconds) if seconds else self.last_input
+            self.seat_idle = bool(idle)
+            if not idle and self.window.web_focused():
+                self.last_input = now
+            return {}
+
+    def tick(self):
+        """Every few seconds: the idle time, a browser that ended by itself, and an end waiting for the Desk to save."""
+        with self.lock:
+            if not self.has_session():
+                return
+            now = self.clock()
+            if self.browser and not self.system.unit_active():
+                self.browser = False           # the last window was closed, or the browser stopped
+                self.window.show_desk()
+                if not self.ending:
+                    self.ending = {'reason': 'close', 'deadline': None}
+            if self.browser and self.window.web_focused() and not self.seat_idle:
+                self.last_input = now
+            idle = self.settings()
+            if (not self.ending or self.ending['reason'] != 'idle') and \
+                    now - self.last_input >= idle['idle_minutes'] * 60:
+                if self.browser:
+                    self.system.stop_unit()
+                    self.browser = False
+                    self.window.show_desk()
+                self.ending = {'reason': 'idle', 'deadline': now + idle['save_seconds']}
+            if self.ending:
+                if not self.unsaved():
+                    self.wipe(show_desk=False)
+                elif self.ending['reason'] == 'idle' and now >= self.ending['deadline']:
+                    log('idle: the Web session is wiped; unsaved downloads are deleted')
+                    self.wipe(show_desk=False)
+
+    # ---------- requests ----------
+
+    def dispatch(self, uid, header, body):
+        """One request from the control socket. Returns (answer, stream or None)."""
+        verb, args = header.get('verb'), header.get('args') or {}
+        if not isinstance(args, dict):
+            raise CtlError('bad-request', 'args must be an object', 400)
+        if verb in ROOT_ONLY and uid != 0:
+            raise CtlError('not-allowed', 'root only', 403)
+        if verb == 'status':
+            return self.status(), None
+        if verb == 'show':
+            return self.show(args.get('site') or None), None
+        if verb == 'handover':
+            return self.handover(args.get('name'), body, header.get('size')), None
+        if verb == 'downloads':
+            return {'downloads': self.downloads()}, None
+        if verb == 'download':
+            stream, size = self.open_download(args.get('id'))
+            return {'size': size}, stream
+        if verb == 'saved':
+            return self.mark_saved(args.get('id')), None
+        if verb == 'delete-unsaved':
+            return self.delete_unsaved(), None
+        if verb == 'end':
+            return self.end(), None
+        if verb == 'close':
+            return self.close(), None
+        if verb == 'desk':
+            self.window.show_desk()
+            return {}, None
+        if verb == 'seat':
+            return self.seat(args.get('idle'), args.get('seconds', 0)), None
+        if verb in ('kiosk-start', 'wipe'):
+            self.wipe()
+            if verb == 'kiosk-start':
+                self.rotate_token()
+            return {}, None
+        raise CtlError('unknown', 'unknown request', 404)
+
+
+# ---------- the socket ----------
+
+def peer_uid(sock):
+    creds = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i'))
+    return struct.unpack('3i', creds)[1]
+
+
+def make_handler(ctl, allowed_uids):
+    class Handler(socketserver.StreamRequestHandler):
+        def handle(self):
+            try:
+                uid = peer_uid(self.request)
+                if uid not in allowed_uids:
+                    raise CtlError('not-allowed', 'only the kiosk user and root', 403)
+                header = tcweb.read_header(self.rfile)
+                answer, stream = ctl.dispatch(uid, header, self.rfile)
+            except CtlError as exc:
+                tcweb.send_header(self.request, {'ok': False, 'status': exc.status, **exc.body()})
+                return
+            except Exception as exc:   # a failure must answer, never hang the Desk
+                log(f'request failed: {type(exc).__name__}')
+                tcweb.send_header(self.request, {'ok': False, 'status': 500, 'error': 'failed',
+                                                 'message': 'the Web app could not do this'})
+                return
+            tcweb.send_header(self.request, {'ok': True, **answer})
+            if stream is not None:
+                with stream:
+                    shutil.copyfileobj(stream, self.wfile, tcweb.CHUNK)
+    return Handler
+
+
+if hasattr(socketserver, 'UnixStreamServer'):    # (the tests also run where there are no unix sockets)
+    class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+        daemon_threads = True
+
+
+def serve(ctl, system):
+    os.makedirs(os.path.dirname(tcweb.SOCK), exist_ok=True)
+    try:
+        os.unlink(tcweb.SOCK)
+    except FileNotFoundError:
+        pass
+    ctl.wipe()                  # nothing from before this start (a session left by a crash is gone)
+    if not os.path.exists(tcweb.TOKEN):
+        ctl.rotate_token()
+    server = Server(tcweb.SOCK, make_handler(ctl, {0, system.kiosk.pw_uid}))
+    os.chown(tcweb.SOCK, 0, system.kiosk.pw_gid)
+    os.chmod(tcweb.SOCK, 0o660)
+
+    def ticks():
+        while True:
+            time.sleep(TICK_SECONDS)
+            try:
+                ctl.tick()
+            except Exception as exc:
+                log(f'tick failed: {type(exc).__name__}')
+
+    threading.Thread(target=ticks, daemon=True).start()
+    # Every new window to its workspace, by the user its program runs as (tcwindow; nothing to do with cage).
+    threading.Thread(target=ctl.window.watch, args=(system.web.pw_uid, system.kiosk.pw_uid, threading.Event()),
+                     daemon=True).start()
+    log('the Web app is ready' if ctl.available() else 'the Web app is off (no sites, or a compositor without it)')
+    server.serve_forever()
+
+
+def main(argv):
+    command = argv[1] if len(argv) > 1 else ''
+    if command == 'serve':
+        system = System()
+        serve(Ctl(system, tcwindow.from_file(BUILD)), system)
+        return 0
+    if command == 'kiosk-start':
+        try:
+            tcweb.Client().call('kiosk-start')
+        except CtlError:        # the service is not running: wipe directly
+            system = System()
+            ctl = Ctl(system, tcwindow.Compositor())
+            ctl.wipe(show_desk=False)
+            ctl.rotate_token()
+        return 0
+    if command == 'seat' and len(argv) > 2 and argv[2] in ('idle', 'active'):
+        seconds = int(argv[3]) if len(argv) > 3 and argv[3].isdigit() else 0
+        try:
+            tcweb.Client().call('seat', {'idle': argv[2] == 'idle', 'seconds': seconds})
+        except CtlError:
+            pass                # no service: nothing to count
+        return 0
+    if command == 'call' and len(argv) > 2:
+        try:
+            answer, _stream = tcweb.Client().call(argv[2], json.loads(argv[3]) if len(argv) > 3 else {})
+        except (CtlError, ValueError) as exc:
+            print(json.dumps({'error': getattr(exc, 'code', 'bad-request'), 'message': str(exc)}))
+            return 1
+        print(json.dumps(answer))
+        return 0
+    print(__doc__)
+    return 2
+
+
+if __name__ == '__main__':
+    raise SystemExit(main(sys.argv))

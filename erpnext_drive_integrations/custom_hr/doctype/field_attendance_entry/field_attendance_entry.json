@@ -26,6 +26,7 @@
     "accuracy_m",
     "location_missing",
     "outside_fence",
+    "outside_zones",
     "hr_confirmation_required",
     "hr_confirmed_by",
     "hr_confirmed_at",
@@ -304,7 +305,16 @@
       "default": "0",
       "read_only": 1,
       "no_copy": 1,
-      "description": "A project manager's own check-in away from the site (official work; owner, 1 December 2026): accepted, and HR or the admin confirms it."
+      "description": "Outside the site's fence: a project manager's own check-in away from the site (official work; owner, 1 December 2026: accepted, HR or the admin confirms it), or (P215, with outside_zones) a check-in or team mark outside every approved zone, kept for the approver's review."
+    },
+    {
+      "fieldname": "outside_zones",
+      "label": "Checked in outside every zone of the site",
+      "fieldtype": "Check",
+      "default": "0",
+      "read_only": 1,
+      "no_copy": 1,
+      "description": "P215: the location was outside every approved zone of the site and the site keeps such check-ins for the approver's review (its setting \"A check-in outside every zone\"); never approved without review."
     },
     {
       "fieldname": "hr_confirmation_required",

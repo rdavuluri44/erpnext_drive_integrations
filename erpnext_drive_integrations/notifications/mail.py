@@ -196,8 +196,10 @@ def _send(found, limits):
         if kind == mail_rules.READ and not _once('read:' + mailbox, limits['mail_read_every_seconds']):
             continue
         recently = kind == mail_rules.NEW_MAIL and not _once('sounded:' + mailbox, limits['mail_sound_every_seconds'])
-        sender.send(users, kind, marks={user: mailbox for user in users},
-                    extra={'sound': mail_rules.sound(kind, in_day, quiet, recently)}, include_actor=True)
+        extra = {'sound': mail_rules.sound(kind, in_day, quiet, recently)}
+        if kind == mail_rules.READ:
+            extra['what'] = 'mail'  # ML-A1: the phone clears its mail alert for this mark (a mail read elsewhere)
+        sender.send(users, kind, marks={user: mailbox for user in users}, extra=extra, include_actor=True)
         sent += 1
     return sent
 

@@ -6,6 +6,7 @@ app_email = "postmaster@example.com"
 app_license = "MIT"
 before_request = ["erpnext_drive_integrations.portal.guard.refuse_rpc_cmd", "erpnext_drive_integrations.portal.sso.before_request",
                   "erpnext_drive_integrations.portal.mobile.refuse_expired_refresh",  # P134: maximum sign-in age
+                  "erpnext_drive_integrations.portal.mobile.guard_refresh",  # RT-1: renewal grace and reuse
                   "erpnext_drive_integrations.portal.mobile.renew_stale_browser_sign_in"]
 on_login = "erpnext_drive_integrations.portal.sso.on_login"
 on_session_creation = "erpnext_drive_integrations.portal.sso.on_session_creation"
@@ -16,7 +17,8 @@ override_whitelisted_methods = {
 app_include_js = ['/assets/erpnext_drive_integrations/push-client.js?v=20261106-push2', '/assets/erpnext_drive_integrations/session.js?v=20261119-marker']
 web_include_js = ['/assets/erpnext_drive_integrations/push-client.js?v=20261106-push2', '/assets/erpnext_drive_integrations/session.js?v=20261119-marker']
 
-after_request = ['erpnext_drive_integrations.portal.sso.after_request']
+after_request = ['erpnext_drive_integrations.portal.sso.after_request',
+                 'erpnext_drive_integrations.portal.trace.after_request']  # TR-1: the admin's trace
 
 boot_session = []
 
@@ -31,7 +33,8 @@ fixtures = [{"dt": "Role", "filters": [["name", "=", "Mailbox Administrator"]]}]
 # Native phone-app OAuth session binding
 auth_hooks = ["erpnext_drive_integrations.portal.mobile.validate"]
 doc_events.update({"OAuth Authorization Code": {"after_insert": "erpnext_drive_integrations.portal.mobile.code_created"}, "OAuth Bearer Token": {"after_insert": "erpnext_drive_integrations.portal.mobile.token_created"}})
-scheduler_events = {"cron": {"* * * * *": ["erpnext_drive_integrations.portal.mobile.cleanup", "erpnext_drive_integrations.portal.push.cleanup"]}}
+scheduler_events = {"cron": {"* * * * *": ["erpnext_drive_integrations.portal.mobile.cleanup", "erpnext_drive_integrations.portal.push.cleanup"]},
+                    "daily": ["erpnext_drive_integrations.portal.trace.sweep"]}  # TR-1: the trace's keep time
 
 doc_events.update({"Notification Log":{"after_insert":"erpnext_drive_integrations.portal.push.notification_created"},"Workflow Action":{"after_insert":"erpnext_drive_integrations.portal.push.workflow_created"}})
 

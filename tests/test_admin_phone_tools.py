@@ -23,6 +23,21 @@ sys.modules['erpnext_drive_integrations.custom_hr.face_phone'] = face_phone
 import erpnext_drive_integrations.custom_hr as custom_hr  # noqa: E402
 
 custom_hr.face_phone = face_phone
+# The real service needs the whole Frappe too: its with_names (tested in test_custom_hr_no_location) is stood in for.
+WORDS = {'hr@x': 'Admin', 'pm@x': None}
+service = types.ModuleType('erpnext_drive_integrations.custom_hr.service')
+
+
+def _with_names(rows, field='captured_by', site=None, cache=None, site_of=None):
+    for row in rows:
+        row[field + '_name'] = {'hr@x': 'Hari Admin', 'pm@x': 'Priya Person'}.get(row.get(field))
+        row[field + '_role_word'] = WORDS.get(row.get(field))
+    return rows
+
+
+service.with_names = _with_names
+service.sole_site = lambda user, cache=None: None
+service.role_word = lambda user, site=None, cache=None: WORDS.get(user)  # the request trace's person (S9)
 from erpnext_drive_integrations.custom_hr import access, admin_tools, app_settings, signin_service  # noqa: E402
 
 fake = gates.fake
@@ -40,6 +55,7 @@ class AdminTools(gates.Site):
         super().setUp()
         self.records, self.alerts, self.admins = [], [], {ADMIN, ADMIN2}
         self.revoked, self.enrolled = [], {ADMIN, ADMIN2}
+        self.roles = {}  # user -> ERPNext roles besides the admin's (access.is_manager is patched)
         self.phones = {k: dict(v) for k, v in PHONES.items()}
         self.suspend_error = self.end_error = self.revoke_error = self.tablets_error = None
         self.tablets = [{'user': PERSON, 'since': '2026-12-05T06:10:00Z', 'reason': 'kill-switch'}]
@@ -53,6 +69,9 @@ class AdminTools(gates.Site):
             mock.patch.object(fake.db, 'get_value', side_effect=self.get_value),
             mock.patch.object(fake, 'get_all', side_effect=self.get_all, create=True),
             mock.patch.object(fake, 'log_error', create=True),
+            mock.patch.dict(sys.modules, {'erpnext_drive_integrations.custom_hr.service': service}),
+            mock.patch.object(custom_hr, 'service', service, create=True),
+            mock.patch.object(fake, 'get_roles', side_effect=lambda user=None: self.roles.get(user, []), create=True),
             mock.patch.object(face_phone, 'revoke', side_effect=self.revoke),
             mock.patch.object(signin_service, 'suspend_key', side_effect=self.suspend),
             mock.patch.object(signin_service, 'end_other_sessions', side_effect=self.end_other),
@@ -70,11 +89,17 @@ class AdminTools(gates.Site):
             return fake.db.employees.get(filters.get('user_id')) if isinstance(filters, dict) else None
         if doctype == 'User':
             return {'hr@x': 'Hari Admin', 'boss@x': 'Bina Boss', 'pm@x': 'Priya User'}.get(filters) if field == 'full_name' else 1
+        if doctype == admin_tools.PHONE:
+            return self.phones.get(filters, {}).get(field)
         return None
 
     def get_all(self, doctype, filters=None, fields=None, **kw):
         if doctype == 'Has Role':
             return sorted(self.admins | {'Administrator'})
+        if doctype == 'App Request Trace':
+            self.trace_query = (filters, fields, kw)
+            return [dict(creation='2026-12-10 09:00:00', user=PERSON, device='phone', method='x.y', code='ok',
+                         http_status=200, request_id='r' * 20, app_version='1.2.3')]
         if doctype == admin_tools.PHONE:
             rows = [r for r in self.phones.values() if not filters or (
                 r['user'] == filters.get('user') and r['state'] != 'Revoked' or 'user' not in filters)]
@@ -210,7 +235,7 @@ class AdminTools(gates.Site):
 
     # ---------- the lists ----------
     def test_the_lists_are_for_the_admin_on_the_key_phone_only(self):
-        for call in (admin_tools.face_phone_list, admin_tools.blocked_tablets):
+        for call in (admin_tools.face_phone_list, admin_tools.blocked_tablets, admin_tools.request_trace):
             for claim in ('qr', 'tablet', 'apple', None):
                 self.as_admin(claim)
                 self.assertEqual(self.code(call), 'phone_only', (call.__name__, claim))
@@ -218,6 +243,43 @@ class AdminTools(gates.Site):
             self.as_admin()
             self.assertEqual(self.code(call), 'not_allowed')
             self.admins.add(ADMIN)
+
+    def test_the_hr_head_gets_the_face_phone_list_too(self):
+        # NP-14 (on #225, 10 December 2026): HR Manager already removes and lifts (face_phone.revoke, lift); HR User does not.
+        self.admins.discard(ADMIN)
+        self.roles[ADMIN] = ['HR User']
+        self.as_admin()
+        self.assertEqual(self.code(admin_tools.face_phone_list), 'not_allowed')
+        self.roles[ADMIN] = ['HR User', 'HR Manager']
+        self.as_admin()
+        self.assertEqual(admin_tools.face_phone_list()['count'], 2)
+        self.as_admin('tablet')
+        self.assertEqual(self.code(admin_tools.face_phone_list), 'phone_only', 'the HR Head too: the key phone only')
+        self.assertEqual(self.code(admin_tools.blocked_tablets), 'phone_only')
+        self.as_admin()
+        self.assertEqual(self.code(admin_tools.blocked_tablets), 'not_allowed', 'the tablets list stays the admin\'s')
+
+    def test_the_request_trace_for_a_person_or_a_phone(self):
+        # TR-1: one person's (or one phone's) newest outcomes, capped; that person's own name and role word only.
+        self.as_admin()
+        answer = admin_tools.request_trace(PERSON)
+        self.assertEqual(answer['person'], {'user': PERSON, 'full_name': 'Priya Person', 'role_word': None})
+        self.assertEqual(answer['items'], [{'at': '2026-12-10 09:00:00', 'device': 'phone', 'call': 'x.y', 'code': 'ok',
+                                            'http_status': 200, 'request_id': 'r' * 20, 'app_version': '1.2.3'}])
+        self.assertEqual((answer['count'], answer['limit'], answer['keep_days']), (1, 50, 14))
+        self.assertEqual(self.trace_query[0], {'user': PERSON})
+        self.assertEqual(self.trace_query[2], {'order_by': 'creation desc', 'limit': 50})
+        answer = admin_tools.request_trace(None, 'FP-1', '200')  # that person's phone sign-ins
+        self.assertEqual((answer['phone'], answer['device'], answer['limit']), ('FP-1', 'phone', 200))
+        self.assertEqual(self.trace_query[0], {'user': PERSON, 'device': 'phone'})
+        admin_tools.request_trace(PERSON, None, None, 'tablet')
+        self.assertEqual(self.trace_query[0], {'user': PERSON, 'device': 'tablet'})
+        for args, code in (((), 'person_needed'), (('nobody@x',), 'not_found'), ((None, 'FP-9'), 'not_found'),
+                           ((ADMIN, 'FP-1'), 'phone_mismatch'), ((PERSON, None, 201), 'limit_invalid'),
+                           ((PERSON, None, 'x'), 'limit_invalid'), ((PERSON, None, True), 'limit_invalid'),
+                           ((PERSON, None, None, 'laptop'), 'device_invalid'), ((None, 'FP-1', None, 'tablet'), 'device_invalid')):
+            self.as_admin()
+            self.assertEqual(self.code(admin_tools.request_trace, *args), code, args)
 
     def test_the_face_phone_list_has_what_revoke_and_lift_need(self):
         self.as_admin()
@@ -233,6 +295,9 @@ class AdminTools(gates.Site):
         for key in ('lifted_by', 'lifted_at', 'lift_reason', 'revoked_at'):
             self.assertIn(key, second)
         self.assertNotIn('device_id', first)
+        # NM-1: every person a row shows, by name and role word.
+        self.assertEqual((second['revoked_by_name'], second['revoked_by_role_word'], second['lifted_by_name'],
+                          first['user_role_word']), ('Hari Admin', 'Admin', None, None))
 
     def test_the_blocked_tablets_list(self):
         self.as_admin()

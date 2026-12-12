@@ -24,6 +24,9 @@ DEFAULTS = {
     'max_points': 500,          # per boundary; also bounds the edge-crossing check
     'token_hours': 24,          # how long a delegation token lasts
     'lock_hours': 24,           # after a boundary is set, only the admin may change it within this time
+    'idle_hours': 24,           # an open recording with no new point this long ends by itself (NP-2)
+    'tries_per_invitation': 5,  # recordings one invitation may start: a refused walk is walked again, not without end
+    'max_zones': 20,            # P215: zones of one site, proposed and approved (bounds the check-in's search)
 }
 LIMITS = {
     'point_accuracy_m': (3.0, 50.0),
@@ -33,6 +36,9 @@ LIMITS = {
     'max_points': (3, 2000),
     'token_hours': (1, 72),
     'lock_hours': (0, 168),
+    'idle_hours': (6, 168),
+    'tries_per_invitation': (1, 20),
+    'max_zones': (1, 100),
 }
 EARTH_M = 6371000.0
 
@@ -235,3 +241,35 @@ def contains(boundary, latitude, longitude, margin_m=0.0):
         return True, 0.0
     outside = min(_distance_to_segment(q, xy[i], xy[(i + 1) % n]) for i in range(n))
     return outside <= float(margin_m), outside
+
+
+def circle(latitude, longitude, radius_m, values):
+    """P215: a circle zone (centre and radius) as (latitude, longitude, radius_m, area_m2), or a refusal with a code.
+    Its area must fit one site, as a walked boundary's."""
+    try:
+        lat, lon, radius = float(latitude), float(longitude), float(radius_m)
+    except (TypeError, ValueError):
+        raise RuleError('A circle zone needs a centre (latitude, longitude) and a radius in metres.', 'circle_invalid')
+    if not all(math.isfinite(x) for x in (lat, lon, radius)) or not -90 <= lat <= 90 or not -180 <= lon <= 180 \
+            or radius <= 0:
+        raise RuleError('A circle zone needs a real centre and a radius above zero.', 'circle_invalid')
+    area = math.pi * radius * radius
+    if area < values['min_area_m2']:
+        raise RuleError('The circle is too small for a zone.', 'area_too_small')
+    if area > values['max_area_m2']:
+        raise RuleError('The circle is larger than one zone may be.', 'area_too_large')
+    return lat, lon, radius, area
+
+
+def inside_any(zones, latitude, longitude, margin_m=0.0):
+    """P215: True when the point is inside any of the zones, or within margin_m of one's edge. A zone is
+    {'points': [(lat, lon), ...]} (a walked polygon) or {'center': (lat, lon), 'radius_m': r} (a circle)."""
+    from erpnext_drive_integrations.custom_hr.domain import distance_metres
+    for zone in zones:
+        if zone.get('points'):
+            if len(zone['points']) >= 3 and contains(zone['points'], latitude, longitude, margin_m)[0]:
+                return True
+        elif zone.get('center') and distance_metres(float(latitude), float(longitude), *map(float, zone['center'])) \
+                <= float(zone['radius_m']) + float(margin_m):
+            return True
+    return False

@@ -1,0 +1,114 @@
+#!/usr/bin/python3
+"""Switch the PC's Bluetooth radio on at start, so phone sign-in can use it (P205, owner, 10 December 2026).
+
+  thinclient-bluetooth-on [rfkillN]    lift the software block on that Bluetooth radio switch (all of them when no
+                                       name is given), then ask BlueZ to power the adapter on
+
+Why: on the Lenovo laptop the report showed the adapter, its driver and its firmware all fine, but both Bluetooth radio
+switches soft-blocked: the laptop keeps the switch state Windows left (Bluetooth off, or airplane mode), so BlueZ could
+not power it ("Failed to set mode: Blocked through rfkill") and the browser's "Turn on Bluetooth?" could not either. The
+image already lifts the same block for Wi-Fi (thinclient-wifi). A hard block (a key, a switch or the firmware's setup)
+cannot be lifted by software; it is said so in the journal and in the support report.
+
+Started by udev for each Bluetooth radio switch as it appears (/etc/udev/rules.d/71-thinclient-bluetooth-on.rules ->
+thinclient-bluetooth-on@rfkillN.service), so a switch made late (the adapter's own, after its firmware loads) is
+covered too. Only in images built with Bluetooth on. Lifting the block on a laptop's own switch also switches
+Bluetooth on for the PC's other system (its firmware keeps the state).
+"""
+import os
+import re
+import subprocess
+import sys
+import time
+
+SYS = os.environ.get('THINCLIENT_SYS', '/sys')
+BLUETOOTHCTL = os.environ.get('THINCLIENT_BLUETOOTHCTL', '/usr/bin/bluetoothctl')
+SYSTEMCTL = os.environ.get('THINCLIENT_SYSTEMCTL', '/usr/bin/systemctl')
+POWER_TRIES = 5
+POWER_WAIT = 2
+
+
+def read(path):
+    try:
+        with open(path, encoding='utf-8', errors='replace') as handle:
+            return handle.read().strip()
+    except OSError:
+        return ''
+
+
+def switches(name=None):
+    """The Bluetooth radio switches (rfkill) by name; only `name` when given."""
+    base = os.path.join(SYS, 'class/rfkill')
+    found = sorted(os.listdir(base)) if os.path.isdir(base) else []
+    return [r for r in found if re.fullmatch(r'rfkill\d+', r) and (name is None or r == name)
+            and read(os.path.join(base, r, 'type')) == 'bluetooth']
+
+
+def unblock(name=None):
+    """Lift the software block on each Bluetooth switch; one line per switch saying what was done or why not."""
+    lines = []
+    for r in switches(name):
+        base = os.path.join(SYS, 'class/rfkill', r)
+        label = f'{r} ({read(os.path.join(base, "name")) or "?"})'
+        if read(os.path.join(base, 'soft')) == '1':
+            try:
+                with open(os.path.join(base, 'soft'), 'w', encoding='ascii') as handle:
+                    handle.write('0')
+            except OSError as error:
+                lines.append(f'{label}: could not lift the software block ({error.strerror or error})')
+                continue
+            if read(os.path.join(base, 'soft')) == '1':
+                lines.append(f'{label}: software block still on after lifting it')
+                continue
+            lines.append(f'{label}: software block lifted')
+        else:
+            lines.append(f'{label}: no software block')
+        if read(os.path.join(base, 'hard')) == '1':
+            lines.append(f'{label}: blocked in hardware (a key, a switch or the firmware setup); software cannot lift it')
+    return lines
+
+
+def run(*command, timeout=10):
+    try:
+        done = subprocess.run(list(command), capture_output=True, text=True, timeout=timeout)
+        return done.returncode, done.stdout
+    except (OSError, subprocess.SubprocessError):
+        return 1, ''
+
+
+def powered():
+    code, out = run(BLUETOOTHCTL, '--timeout', '5', 'show')
+    return code == 0 and re.search(r'^\s*Powered:\s*yes\s*$', out, re.M) is not None
+
+
+def power_on(sleep=time.sleep):
+    """Ask BlueZ to power the adapter on (it stays off when it was blocked as it started); a few tries while BlueZ
+    takes the change in. Nothing when BlueZ is not running: it powers the adapter on itself when it starts."""
+    if run(SYSTEMCTL, 'is-active', '--quiet', 'bluetooth.service')[0] != 0:
+        return 'BlueZ not running yet: it switches the adapter on when it starts'
+    for _ in range(POWER_TRIES):
+        if powered():
+            return 'adapter powered on'
+        run(BLUETOOTHCTL, '--timeout', '5', 'power', 'on')
+        sleep(POWER_WAIT)
+    return 'adapter powered on' if powered() else 'BlueZ did not power the adapter on'
+
+
+def main(argv):
+    name = argv[1] if len(argv) > 1 and re.fullmatch(r'rfkill\d+', argv[1]) else None
+    if len(argv) > 1 and name is None:
+        print(f'not a radio switch name: {argv[1]!r}', file=sys.stderr)
+        return 2
+    lines = unblock(name)
+    if not lines:
+        print('no Bluetooth radio switch' + (f' named {name}' if name else ''))
+        return 0
+    for line in lines:
+        print(line)
+    if any(line.endswith('software block lifted') or line.endswith('no software block') for line in lines):
+        print(power_on())
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

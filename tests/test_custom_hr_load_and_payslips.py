@@ -29,7 +29,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'tests'))  # the bench has a top-level `tests` package of its own, which wins over ours
 from test_custom_hr_face_rules import NOW, Base, Doc, Refused  # noqa: E402
 
-QA = 'attendance-qa.example.invalid'
+QA = 'attendance-qa.example.net'
 UNTIL = 'custom_hr_face_test_stand_in_until'
 
 
@@ -426,6 +426,23 @@ class LoadAccounts(Harness):
         self.assertEqual(out, {'accounts_closed': 1, 'stand_in_phones_ended': 5})
         self.assertEqual(removed, [(f'fake-load-supervisor01@{QA}', 'api_secret')])
         self.assertIn(('User', f'fake-load-supervisor01@{QA}', {'api_key': None, 'enabled': 0}), self.frappe.set_values)
+
+    def test_remove_keys_closes_accounts_of_the_old_domain_on_a_test_copy_only(self):
+        load = self.m.load
+        sys.modules['frappe.utils.password'].remove_encrypted_password = lambda *a, **k: None
+        old = 'fake-load-supervisor01@attendance-qa.example.invalid'
+        asked = []
+
+        def get_all(doctype, filters=None, pluck=None, **kw):
+            asked.append(filters['name'][1])
+            return [old] if filters['name'][1].endswith('.invalid') else []
+        self.frappe.get_all = get_all
+        self.patch(load.face_phone, 'end_stand_in_phones', lambda: 0)
+        self.assertEqual(load.remove_keys()['accounts_closed'], 0, 'not a test copy: the new domain only')
+        self.assertEqual(asked, [f'fake-load-supervisor%@{QA}'])
+        self.test_site(until=None)
+        self.assertEqual(load.remove_keys()['accounts_closed'], 1)
+        self.assertIn(('User', old, {'api_key': None, 'enabled': 0}), self.frappe.set_values)
 
 
 # ---------- 13 and 26. pay records ----------

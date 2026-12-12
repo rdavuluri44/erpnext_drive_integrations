@@ -38,6 +38,8 @@ RESTART = {                # what each group of changed files needs
                 ['systemctl', 'try-restart', 'thinclient-vnc.service']],
     'support': [['systemctl', 'try-restart', 'thinclient-vnc.service']],
     'report': [['systemctl', 'daemon-reload'], ['systemctl', 'try-restart', 'thinclient-support-report.timer']],
+    # P219: the Web app reads its files at its next start; an open Web window is never restarted under the person.
+    'web': [['systemctl', 'daemon-reload']],
     'update': [],
     'bootmenu': [['/usr/local/sbin/thinclient-stick', 'menu']],   # P218: the desktop's menu wait and default line
 }
@@ -117,11 +119,22 @@ def fetch(url):
         return None
 
 
+def load(data, signature):
+    """A signed pair, checked. Settings a newer version added are left out and named in the log, which the support
+    report carries (P222, 11 December 2026: before, the whole file was refused, so new settings waited for every thin
+    client to update first)."""
+    ignored = []
+    s = tcsettings.load_signed(data, signature, KEYRING, RUN, ignored)
+    if ignored:
+        log(f"serial {s['serial']}: left out settings this version does not know: " + ', '.join(sorted(ignored)))
+    return s
+
+
 def last_good(folder):
     """The kept copy, checked again (signature and settings), or None."""
     try:
         with open(os.path.join(folder, 'settings.json'), 'rb') as a, open(os.path.join(folder, 'settings.json.sig'), 'rb') as b:
-            return tcsettings.load_signed(a.read(), b.read(), KEYRING, RUN)
+            return load(a.read(), b.read())
     except (OSError, tcsettings.SettingsError):
         return None
 
@@ -206,7 +219,7 @@ def step(source, folder, current, restart=True):
     if pair is None:
         return current
     try:
-        candidate = tcsettings.load_signed(pair[0], pair[1], KEYRING, RUN)
+        candidate = load(pair[0], pair[1])
     except tcsettings.SettingsError as exc:
         log(str(exc).splitlines()[0] + '; the last good copy stays')
         return current

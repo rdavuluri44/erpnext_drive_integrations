@@ -97,6 +97,10 @@ Follow [field project setup](../sop/field-project-setup.md) in order. In short:
   match (`match_not_confirmed`).
 - **A made-up location is refused** for team marks as for one's own check-in (owner, 30 November 2026; P136).
 - **Marks of someone removed since** reach the project manager, marked (owner, 1 December 2026, G4).
+- **The supervisor is told early when a phone's marks can never go** (TM-W1, 10 December 2026, the MD's yes): when
+  the phone failed the hardware check in a way no phone can turn around (unlocked, modified, no hardware key, or a
+  revoked key), the answer says `marks_final`, and the app tells the supervisor at once to mark those people another way (by hand
+  on another phone, or by the project manager), instead of waiting.
 - **The face engine:** AuraFace with MiniFASNet (owner and management, 29 November 2026; ~~SFace~~, 26 November),
   accepted with a recorded exception to "actively maintained" (owner, 30 November 2026), to be reviewed before real
   production use or by 28 February 2027. Live-person step on the phone, a site setting (owner, 30 November 2026).
@@ -129,6 +133,11 @@ Follow [field project setup](../sop/field-project-setup.md) in order. In short:
   verifies or flags (`Flag` with a remark), never returns.
 - **The engineer's check is a site setting**, off by default (owner, 30 November 2026); nobody checks their own marks.
 - **The face queue**: the project manager approves only the server's suggestion or rejects (owner, 1 December 2026).
+  Approvals follow the admin setting `face_approve_on_phone` (no by default). **While it is no, a face capture can
+  only be rejected (approvals happen only on the key phone):** the app shows only the rejection, and the server
+  refuses every approval, from any device, a computer and a QR sign-in included, with `approve_off`, before any phone
+  request is opened. A rejection always works (MDD-3, MDD-3b, 10 December 2026, until the project manager may see the
+  capture's photo, NP-9, P217).
 - **A rejected day is not counted**; HR records a corrected day in HR's own screen while the exception is open
   (owner, 1 December 2026).
 - **The approval screen** (owner, 1 December 2026): team setup, team change, a project manager's away check-in, the
@@ -157,6 +166,12 @@ Follow [field project setup](../sop/field-project-setup.md) in order. In short:
   arrival. Approving, rejecting, verifying and paying are never kept for later. Why: a person in the field often has
   no signal; the write should not be lost, and its real time is kept beside its arrival. Replaces: a correction had
   to be sent at once.
+- **An online check-in keeps the time it was taken** (OUT-2, 10 December 2026, the MD's yes): every online check-in
+  that sends the time it was taken (a resend after a lost answer, or a first send) keeps it, with the phone's clock
+  difference (not signed); the server takes that time only within the check-in step's window: never before the step
+  was given, never more than `check_in_cue_seconds` before arrival, never after its arrival. Why:
+  the person checked in when they did; a lost answer should not move the time. Limit: past the step's window the
+  check-in is still refused (`cue_expired`) and the person checks in again.
 - **A project manager's own check-in** inside the fence needs no approval (owner, 25 November 2026); outside the
   fence, or without a location (at a Poor GPS site only), it is accepted and the HR Head confirms it (owner,
   1 December 2026), the check-out too. A check-out inside the fence after a confirmed away check-in waits for nobody
@@ -213,7 +228,7 @@ Follow [field project setup](../sop/field-project-setup.md) in order. In short:
 - **Refusal codes** (the full tables are API.md's "How a call refuses" and "Face refusal codes"): `not_allowed`,
   `own_record`, `own_request`, `no_team`, `other_department`, `already_marked`, `shift_moves_off`, `pm_also_marks`,
   `self_added`, `face_not_registered`, `face_needed`, `mark_by_hand_not_open`, `match_not_confirmed`,
-  `phone_sync_too_old`, `own_face_not_matched`, `no_suggestion`, `not_suggested`, `worker_has_no_site`,
+  `phone_sync_too_old`, `own_face_not_matched`, `no_suggestion`, `not_suggested`, `approve_off`, `worker_has_no_site`,
   `no_manual_removal`, `return_off`, `mock_location`, `outside_fence`, `location_inaccurate`, `location_old`,
   `already_checked_in`, `rejected_final`, `changed`, `version_needed`, `request_id_used`, `in_progress`, `engine_off`,
   `limit_reached`.
@@ -236,6 +251,7 @@ Follow [field project setup](../sop/field-project-setup.md) in order. In short:
 | Field Site | Engineer checks attendance before the project manager | off | on, off |
 | Field Approval Settings | team setup / team change / away check-in / supervisor review / no-location review approver | Either / Either / HR Head / Either / Either | Project manager, HR Head, Either |
 | Phone App Settings | `late_save_max_days` | 7 | 1 to 30 |
+| Phone App Settings | `face_approve_on_phone` (the project manager may approve a face capture on the key phone; while no, a capture can only be rejected; admin) | no | yes, no |
 | Field Attendance Exception Settings | `reminder_days` | 3 | 1 to 14 |
 | Field Attendance Exception Settings | `no_location_review_count` | 3 | 1 to 7 |
 | Field Face Settings | `match_line` (owner) | 0.45 | 0.38 to 0.70 |

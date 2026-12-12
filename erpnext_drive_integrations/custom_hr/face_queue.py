@@ -30,7 +30,7 @@ from erpnext_drive_integrations.custom_hr.access import (refuse_project_manager,
 QUEUE = 'Field Face Capture'
 RETENTION_DAYS = rules.RETENTION_DAYS
 EVIDENCE = ('latitude', 'longitude', 'accuracy_m', 'gps_captured_at', 'captured_at', 'captured_offline',
-            'device_captured_at', 'clock_offset_s')
+            'device_captured_at', 'clock_offset_s', 'outside_zones')
 
 
 def _save(doc):
@@ -169,15 +169,13 @@ def add(payload):
         return _summary(frappe.get_doc(QUEUE, known.name))
     passed = face_service.live_step_passed(site.name, payload.get('live_step'))
     photo = service.decode_photo(payload.get('photo'))
-    lat, lon, accuracy = service.fail_rule(
-        domain.validate_location, payload.get('latitude'), payload.get('longitude'), payload.get('accuracy_m'),
-        site.latitude, site.longitude, float(site.radius_m or 0), float(site.maximum_accuracy_m or 200))
+    lat, lon, accuracy, away = service.team_fenced(payload, site)  # P215: the site's zones and its outside rule
     captured_at, gps_time = service.moment(payload, with_gps=True)
     details = service.shift_details(site, payload.get('shift'), captured_at)
     doc = frappe.get_doc(dict(doctype=QUEUE, state='Needs review', site=site.name, shift=details['name'],
                               attendance_date=details['attendance_date'], captured_by=user, captured_at=captured_at,
                               capture_id=capture_id, latitude=lat, longitude=lon, accuracy_m=accuracy,
-                              gps_captured_at=gps_time, live_step_passed=passed))
+                              gps_captured_at=gps_time, live_step_passed=passed, outside_zones=1 if away else 0))
     service.mark_offline(doc, payload)
     _save(doc)
     keep_photo(doc, photo)
@@ -262,6 +260,13 @@ def resolve(name, employee=None, work_mode='Not applicable', asset=None, remarks
     The work mode and the machine complete what a rule needed (a machine allocation)."""
     # P172: verify only on the key phone, after the day's check-in; nobody away today.
     from erpnext_drive_integrations.custom_hr import presence
+    # MDD-3b: while the admin setting `face_approve_on_phone` is not `yes`, a face capture can only be rejected, from
+    # any device (approvals happen only on the key phone, and only while the setting is `yes`). Checked before the
+    # verify guard, so a computer is answered `approve_off` at once and no phone request is opened (owner's review,
+    # #311), and before the capture is read, so a refusal keeps nothing and a resend after the switch is carried out.
+    if presence.applies() and presence.setting('face_approve_on_phone') != 'yes':
+        face_service.refuse('Approving a face capture is switched off. Reject it with a reason; the supervisor marks '
+                            'the worker again.', 'approve_off', frappe.PermissionError)
     presence.guard('verify')
     user = require_user()
     doc = _decide(name, user)

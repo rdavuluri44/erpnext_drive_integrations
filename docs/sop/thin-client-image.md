@@ -46,17 +46,32 @@ The office's thin clients start from a USB stick that stays in the PC, or from a
    Check `df` first; the build needs about 4 GB while it runs.
 3. Note the version it prints (`<date>-<commit>`), the sizes from `build-info.json`, and compare `packages.txt` with
    the previous version's (the `chromium` line must show the fixed version).
+4. **The compositor (P219):** look up `sway`, `swayidle`, `swaybg` and `wlroots` at
+   security-tracker.debian.org (source packages) and OSV (`Debian:13`) for the versions in `packages.txt`, and write
+   "advisories checked" with the date and versions in the release record. A high or critical issue open in what the
+   image ships waits for the owner's written decision. `packages.txt` must not list `xwayland` or `cage` (the build
+   stops if Xwayland is installed).
 
 ### 2. Try it
 
 1. Make the stick image of the version (`stick_in_container.sh --out <folder>/out --version <version>`; for a try, no
    `--authkey-file`; optional `--menu-seconds N` for installed desktops' menu, `--install-mb N` for TC_INSTALL). It
    prints the **install bundle's fingerprint** (the SHA-256 of `SHA256SUMS`): write it in the release record, build the same commit once more with the **test profile** (reserved addresses, `boot.serial_log`
-   true; see the private companion) if the profile differs, and run
+   true, and `boot.software_render` true so sway draws with the processor in the virtual PC, which has no GPU; see the private companion) if the profile differs, and run
    `sudo integrations/thinclient/qemu_stick_test.sh --out <folder>/out --version <version>`. It starts a virtual PC
    with UEFI Secure Boot on (Microsoft keys enrolled, as a real PC ships); `--no-secure-boot` repeats it without.
 2. Pass when `summary.txt` shows the stick starting as a USB disk, the system loaded into memory, the kiosk started and
-   both printer queues listed, and `screen.png` shows the browser full-screen with no other window.
+   both printer queues listed, and `screen.png` shows the browser full-screen with no other window (and no bar).
+   `boot.software_render` is never set in a profile for real thin clients: the check refuses it without
+   `boot.serial_log`.
+   On the first PC with a new Chromium, also press Ctrl+H and Ctrl+J: each must show "This page is blocked"
+   (the browser's own pages, P194), and Ctrl+P must show the print preview with the page in it. Ctrl+N must open
+   no second window (it may flash and close), and the Desk's print view must still open. Our own extension must
+   load: a page outside the allowed hosts goes back to the Desk instead of "This page is blocked", and with
+   `boot.serial_log` the start-up shows no "Loading of unpacked extensions is disabled" line.
+   On a real thin client with the sign-in gate (the virtual PC is not on the private network), sign in and open the
+   Drive and the DMS from the Desk: both show their own pages, not "trouble connecting to the login service" or "The
+   connection is blocked … local network" (P193, 11 December 2026).
 3. Record the boot time, the sizes and the memory line (`thinclient report`) in the release record.
 4. Delete the test output and the build's large files once the version is published (the test VM's disk cleanup
    starts at 80 percent).
@@ -495,10 +510,16 @@ replaces that node's last one. It holds no password, no Wi-Fi network name, no s
 (masked). If the node has not joined yet at the four-minute mark, the report waits for it up to 10 minutes.
 
 **Phone sign-in finds no Bluetooth** (the browser asks "Turn on Bluetooth?" and cannot): read the report's Bluetooth
-section. "adapter: none" with a wireless USB device listed and a failed firmware line: the image lacks that chip's
-firmware (a work item). "radio switch: bluetooth ... soft on": switched off by software (the PC's own Bluetooth
-setting or airplane mode in Windows, kept by the firmware); "hard on": a key or the firmware setup blocks it.
-"Powered: no" with no block: BlueZ did not switch it on. Meanwhile a USB Bluetooth adapter works.
+section, starting with its `state:` line.
+- "no adapter", with a wireless USB device listed and a failed firmware line: the image lacks that chip's firmware (a
+  work item).
+- "blocked in hardware" ("hard on"): a key (often Fn plus the airplane key), a switch, or Bluetooth turned off in the
+  PC's firmware setup. Lift it there; software cannot.
+- "blocked by software" ("soft on"): since P205 the start step lifts this by itself; when it stays, read the
+  `thinclient-bluetooth-on@rfkillN` lines in the services section and open a work item with the report.
+- "not powered": no block, but BlueZ did not switch the adapter on. Restart the thin client once; if it stays, open a
+  work item with the report.
+Meanwhile a USB Bluetooth adapter works.
 
 **Set up on the server** (operator, once, at the release that brings it):
 1. Make the folder next to `thinclient-settings/`: `thinclient-reports/` with a `.incoming/` folder inside, both owned
@@ -512,6 +533,32 @@ setting or airplane mode in Windows, kept by the firmware); "hard on": a key or 
 the one `headscale nodes list` shows. A thin client that has not joined, or has no gate in its settings, sends none.
 
 **Turn it off:** set `support.report_minutes` to 0 in the profile and sign the settings again.
+
+### The Web app's sites (P219)
+
+**Who:** the operator, after the owner's written approval of each site or domain. **When:** a site is added, changed
+or removed.
+
+1. **Only approved domains.** The owner approves every domain by name (the first list: the income tax, GST and e-way
+   bill portals with their subdomains). Other addresses the three sites need (their login, captcha and payment pages)
+   are added with the owner's approval, by an over-the-air settings update (steps 3 and 4). Record the approval in the
+   private records with the date.
+2. **Every thin client has an image with P219 first.** An image built before P219 refuses a settings file with a `web`
+   group and keeps its last good copy; check the fleet's image versions before signing a file with sites.
+3. **Edit `web.sites` in the private profile** (`id`, `name`, `url`, `hosts`, optional `icon` as a `data:image/...`
+   address), run `thinclient.py check`, then sign and publish the settings file as in "The signed settings file". The
+   check refuses addresses, private names and the Desk's own domains.
+4. **Check on one thin client:** the Desk shows "Web"; the tile opens the site; a page outside the list shows "blocked
+   by administrator" and goes back. A changed list applies at the next start of the Web app, never to an open Web
+   window.
+5. **Removing a site:** take it out of `web.sites` and sign again; to switch the Web app off, empty the list.
+6. **Tell the users what stays on a normal PC** (owner, 11 December 2026): filing with a digital signature (DSC). A USB
+   token and its signer program cannot work on a thin client; thin clients file with Aadhaar OTP or EVC. Files reach
+   a thin client through Drive (the department's space), never from an SMB share or the office network.
+
+If it goes wrong: a thin client that keeps an old list has an older image or did not accept the file (the support
+report shows the refusal); a site that breaks inside the Web app (a payment page in a frame, a third-party captcha)
+needs another domain, which goes back to step 1.
 
 ### Roll back
 
@@ -545,11 +592,13 @@ every message, including the kiosk's own errors. Photograph the screen where it 
 |---|---|---|
 | The PC's own "no boot device" message, or Windows starts instead | The stick is not first in the firmware's boot order (or is damaged); on a desktop, the "Thin client" boot entry is missing | Put the USB device first in the firmware; on a desktop, restart once (the startup task `ThinClientBootOrder` puts the entry first again); write the stick again if it is damaged. |
 | Kernel messages, then "Unable to find a live file system" or a busybox prompt `(initramfs)` | The start-up image did not find the system slot (a USB or disk driver missing, the stick damaged or the slot empty) | Try another USB port (a USB 2.0 port is often better); grub falls back to the good slot after two failed tries on its own; write the stick again. A PC model whose stick or disk is not seen needs a driver in `STICK_MODULES`: tell the owner. |
-| A black screen with a mouse pointer, or the browser restarting | The browser cannot start (graphics) | Try `display_scale` or another PC; a test boot with `boot.serial_log` true shows the reason on a serial cable. |
+| A black screen with a mouse pointer, or the browser restarting | The browser or sway cannot start (graphics) | Try `display_scale` or another PC; a test boot with `boot.serial_log` true shows the reason on a serial cable (sway's "Could not initialize renderer" means the graphics driver: tell the owner, with the PC model). |
 | The browser's "This site can't be reached" | Network, DNS or time | Check the office network; wait a minute (the clock); the address is in the private profile. |
 | The browser's "blocked by administrator" page | The page is not in `allowed_hosts` | Add the host to the private profile and build a new image. |
+| "This page is blocked" after Ctrl+H, Ctrl+J or another browser shortcut | Intended: the browser's own pages are blocked (P194, 11 December 2026) | Nothing to do; Alt+F4 closes the blocked page's window (if it was the only one, the kiosk starts again on the Desk). If printing shows "Loading preview" for ever, tell the owner: the print pages may have been renamed in a new Chromium. |
 | "error: file `/live/vmlinuz` not found" on a desktop | A desktop set up before 10 December 2026 found a plugged-in stick's TC_DATA | Take the stick out and restart; then upgrade the desktop ("Upgrade a desktop set up before"). |
-| A page's own "trouble connecting to the login service" (the Drive) | An image before 10 December 2026 with the sign-in gate on: the browser blocked the page's call to the gate's private address | Update the thin client (the update or a new stick). |
+| A page's own "trouble connecting to the login service" (the Drive) | An image before 10 December 2026 with the sign-in gate on: the browser blocked the page's call to the gate's private address. On an image of 10 or 11 December: the same, for the Drive shown in the Desk's frame | Update the thin client (the update or a new stick). |
+| "The connection is blocked because it was initiated by a public page to connect to devices or servers on your local network" (the DMS in the Desk) | An image before the P193 fix of 11 December 2026: the Desk's frame was not allowed to reach the gate's private address | Update the thin client (the update or a new stick). |
 | A printer "has not answered yet" | The printer was asleep or off at start-up | Switch it on; the PC tries again every `printer_retry_seconds`. If it never works, check the printer's address (DHCP reservation) and that IPP is on in its settings. |
 
 If several PCs fail after an update, **roll back first**, then look for the cause.

@@ -634,6 +634,11 @@ def registrations_to_confirm(site=None):
                       'request_reason': request.reason if request else None,
                       'failed_photos_score': row.failed_photos_score,
                       'may_decide': row.pending_enrolled_by != user})
+    # NP-8, NM-1 (on #225, 10 December 2026): who registered and who asked, by name and role word, never by user ID.
+    from erpnext_drive_integrations.custom_hr import service
+    people = {}
+    for field in ('registered_by', 'requested_by'):
+        service.with_names(found, field, cache=people)
     return {'registrations': found}
 
 

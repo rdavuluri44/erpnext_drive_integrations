@@ -62,7 +62,7 @@ class ActingForTheSupervisor(unittest.TestCase):
 
     def test_place_and_time_are_validated_once_when_the_capture_arrives(self):
         add = function(QUEUE, 'add')
-        for check in ('domain.validate_location', 'service.moment(payload, with_gps=True)', 'service.decode_photo',
+        for check in ('service.team_fenced(payload, site)', 'service.moment(payload, with_gps=True)', 'service.decode_photo',
                       'service.shift_details'):
             self.assertIn(check, add)
         capture = function(SERVICE, 'capture')

@@ -1,0 +1,12 @@
+# Lift the software block on one Bluetooth radio switch and power the adapter on (P205, 10 December 2026). Started by
+# udev for each Bluetooth radio switch (/etc/udev/rules.d/71-thinclient-bluetooth-on.rules); %i is its name (rfkillN).
+[Unit]
+Description=Thin client: switch Bluetooth radio %i on
+DefaultDependencies=no
+After=local-fs.target
+ConditionPathExists=/usr/bin/bluetoothctl
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/thinclient-bluetooth-on %i
+TimeoutStartSec=30

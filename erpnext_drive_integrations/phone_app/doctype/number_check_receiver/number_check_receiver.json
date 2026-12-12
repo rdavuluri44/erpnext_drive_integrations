@@ -4,7 +4,7 @@
  "module": "Phone App",
  "engine": "InnoDB",
  "creation": "2026-12-05 21:00:00.000000",
- "modified": "2026-12-05 21:00:00.000000",
+ "modified": "2026-12-10 21:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "autoname": "hash",
@@ -29,7 +29,11 @@
   "hidden_section",
   "alerted",
   "test_seed",
-  "test_digest"
+  "test_digest",
+  "device_key_jwk",
+  "device_key_at",
+  "device_key_sha256",
+  "device_key_serials"
  ],
  "fields": [
   {
@@ -128,6 +132,35 @@
    "label": "Test digest",
    "hidden": 1,
    "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "device_key_jwk",
+   "fieldtype": "Small Text",
+   "label": "Device key (public)",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "device_key_at",
+   "fieldtype": "Datetime",
+   "label": "Device key registered at",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "device_key_sha256",
+   "fieldtype": "Data",
+   "label": "Device key SHA-256",
+   "hidden": 1,
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "device_key_serials",
+   "fieldtype": "Small Text",
+   "label": "Device key chain serials",
+   "hidden": 1,
    "read_only": 1
   }
  ],

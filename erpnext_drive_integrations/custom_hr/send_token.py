@@ -14,7 +14,8 @@ person, but only for the calls in `CALLS`:
 * `self_check_out` with `offline: true` only (BG-S1, as the check-in);
 * `face_sync`; the late saves `self_correct`, `team_tasks.add` (only a task for the person themselves) and
   `team_tasks.act` (only `start`, `wait` and `done` on a task the person is responsible for: BG-S4);
-  `phone_heartbeat`; `request_status` (only for the person's own request IDs of these calls); `send_token_revoke`.
+  `phone_heartbeat`; `request_status` (only for the person's own request IDs of these calls); `send_token_revoke`;
+  a number-check receiver's `number_check_receive` and `number_check_receiver_beat` (RV-S1).
 
 **A signature per late save (BG-S6).** Under the token, `self_correct`, `self_check_out`, `team_tasks.add` and
 `team_tasks.act` each carry `late_signed` (base64url of the UTF-8 JSON document the phone signed when the entry was
@@ -27,7 +28,10 @@ the same checks as the offline check-in's (`presence_rules.signed_document`, `ve
 request whichever credential sends it (BG-S5).
 
 Every other call, a REST document route, a page, a request that also carries a cookie session, a bearer token or an
-API key, and every verify, approve and pay inside an allowed call, is refused `send_only`. The token is never a
+API key, and every verify, approve and pay inside an allowed call, is refused `send_only`, with one exception:
+`number_check_receive` marks a number check Matched, which is a verify. It is allowed because every hand-over, under
+the token and under the session alike, must carry the receiver phone's own device-key signature over the message (MD,
+10 December 2026, option A; `number_check.check_signed_receive`): a copied token alone marks nothing. The token is never a
 normal session and never an OAuth token: Frappe does not know it, and only `authenticate` here reads it.
 
 **What it is tied to.** The person, the key phone's sign-in it was issued from (the phone app's sign-in in the
@@ -47,6 +51,13 @@ issued under is no longer the enrolled one), `expired`.
 sign-in), `send_token_invalid` (unknown, ended or expired: the app asks for a new one at its next unlocked
 sign-in), `key_check_unavailable` (the sign-in service could not say which key is enrolled; try again later),
 `phone_only` (issue: not the key phone's app sign-in), and the signature's codes above.
+
+**A wake-up to send (BG-S9, 10 December 2026).** Every 15 minutes (`wake_job`), a person with a live token whose key
+phone has not been heard for the admin setting `send_wake_after_minutes` (Phone App Settings, default 30, 15 to
+240; no request, no heartbeat) gets one data message of kind
+`send_wake`, at high priority, with nothing in it but its kind: no name, amount, place or count. On it the app runs its
+sending now (what it holds goes out under the token) instead of waiting for Android's next window. One per silence:
+the next comes only after the phone was heard again and fell silent again.
 
 Docs: `docs/guides/device-and-presence.md` ("Sending while the phone is locked"), `custom_hr/API.md`.
 """
@@ -86,6 +97,12 @@ CALLS = {
     _P + 'custom_hr.api.phone_heartbeat': None,
     _P + 'custom_hr.api.request_status': None,
     _P + 'custom_hr.api.send_token_revoke': None,
+    # RV-S1 (10 December 2026): a receiver phone hands over the SMS it got and checks in while it is locked. Both
+    # still need the admin's designation and the key phone (`number_check._receiver`). `number_check_receive` is a
+    # verify (it marks a check Matched); it also needs the receiver phone's device-key signature over the message (MD,
+    # 10 December 2026, option A), so a copied token alone marks nothing. The key is registered with the session only.
+    _P + 'phone_app.api.number_check_receive': 'number_check_receive',
+    _P + 'phone_app.api.number_check_receiver_beat': None,
 }
 LOGGED = frozenset(name for name in CALLS.values() if name)
 
@@ -487,6 +504,35 @@ def employee_changed(doc, method=None):
     """Employee, on_update: an Employee no longer Active ends their user's send-only tokens."""
     if doc.get('user_id') and doc.get('status') and doc.get('status') != 'Active':
         end(doc.get('user_id'), USER_DISABLED)
+
+
+WAKE_MARK = 'unformat:send_wake:'
+
+
+def wake_job():
+    """Every 15 minutes (BG-S9): one content-free `send_wake` to each person whose key phone holds a live send-only
+    token and has not been heard for `send_wake_after_minutes`, once per silence (tried again while Google takes it for none
+    of their phones). Answers how many people were woken."""
+    from erpnext_drive_integrations.custom_hr import app_settings, presence
+    from erpnext_drive_integrations.mobile_push import rules as push_rules
+    from erpnext_drive_integrations.notifications import service
+    sender = service._sender()
+    if not sender:
+        return 0
+    now = int(time.time())
+    silent = int(app_settings.value('send_wake_after_minutes')) * 60  # range-checked when read (15 to 240)
+    woken = 0
+    for user in sorted(set(frappe.get_all(DOCTYPE, filters={'status': LIVE}, pluck='user'))):
+        beat = presence.phone_beat(user)
+        heard = int(beat['at']) if beat else 0
+        if now - heard < silent or frappe.cache.get_value(WAKE_MARK + user) == heard:
+            continue
+        # One person at a time, so the mark is written only when Google took the message for a phone of theirs: a
+        # wake-up that did not go is tried again at the next run of the same silence.
+        if sender.deliver([user], push_rules.SEND_WAKE):
+            frappe.cache.set_value(WAKE_MARK + user, heard, expires_in_sec=2 * 86400)
+            woken += 1
+    return woken
 
 
 def expire_job():

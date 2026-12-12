@@ -73,13 +73,13 @@
       "title": "Thin clients",
       "summary": "A Debian 13 system that a PC loads into memory from a USB stick or from its own desktop-option partition and that shows one full-screen browser on the Desk: the image build, the kiosk, printers by fixed address, the stick and the Windows desktop option, and the private-network node with the support screen. Network boot was built and tried out, then retired (7 December 2026).",
       "readme": "integrations/thinclient/README.md",
-      "paths": ["integrations/thinclient/**", "tests/test_thinclient.py", "tests/test_thinclient_downloads.py", "tests/test_thinclient_wifi.py", "tests/test_thinclient_stick.py", "tests/test_thinclient_verify.py", "tests/test_thinclient_tailnet.py", "tests/test_thinclient_desktop.py", "tests/test_thinclient_consent.py", "tests/test_thinclient_settings.py", "tests/test_thinclient_start_screen.py", "tests/test_thinclient_report.py", "tests/test_thinclient_install.py", "tests/test_thinclient_boot_files.py"],
+      "paths": ["integrations/thinclient/**", "tests/test_thinclient.py", "tests/test_thinclient_downloads.py", "tests/test_thinclient_wifi.py", "tests/test_thinclient_stick.py", "tests/test_thinclient_tailnet.py", "tests/test_thinclient_desktop.py", "tests/test_thinclient_consent.py", "tests/test_thinclient_settings.py", "tests/test_thinclient_start_screen.py", "tests/test_thinclient_report.py", "tests/test_thinclient_bluetooth.py", "tests/test_thinclient_install.py", "tests/test_thinclient_web.py", "tests/test_thinclient_sway.py", "tests/test_thinclient_verify.py", "tests/test_thinclient_boot_files.py"],
       "depends_on": [],
-      "tests": ["tests/test_thinclient.py", "tests/test_thinclient_downloads.py", "tests/test_thinclient_wifi.py", "tests/test_thinclient_stick.py", "tests/test_thinclient_verify.py", "tests/test_thinclient_tailnet.py", "tests/test_thinclient_desktop.py", "tests/test_thinclient_consent.py", "tests/test_thinclient_settings.py", "tests/test_thinclient_start_screen.py", "tests/test_thinclient_report.py", "tests/test_thinclient_install.py", "tests/test_thinclient_boot_files.py"],
+      "tests": ["tests/test_thinclient.py", "tests/test_thinclient_downloads.py", "tests/test_thinclient_wifi.py", "tests/test_thinclient_stick.py", "tests/test_thinclient_tailnet.py", "tests/test_thinclient_desktop.py", "tests/test_thinclient_consent.py", "tests/test_thinclient_settings.py", "tests/test_thinclient_start_screen.py", "tests/test_thinclient_report.py", "tests/test_thinclient_bluetooth.py", "tests/test_thinclient_install.py", "tests/test_thinclient_web.py", "tests/test_thinclient_sway.py", "tests/test_thinclient_verify.py", "tests/test_thinclient_boot_files.py"],
       "upstream": [
         {"name": "Debian", "license": "free software (DFSG), per package", "url": "https://www.debian.org"},
         {"name": "Chromium", "license": "BSD-3-Clause and bundled licences", "url": "https://chromium.googlesource.com/chromium/src"},
-        {"name": "cage", "license": "MIT", "url": "https://github.com/cage-kiosk/cage"},
+        {"name": "sway", "license": "MIT", "url": "https://github.com/swaywm/sway"},
         {"name": "live-boot", "license": "GPL-3.0-or-later", "url": "https://salsa.debian.org/live-team/live-boot"},
         {"name": "mmdebstrap", "license": "MIT", "url": "https://gitlab.mister-muffin.de/josch/mmdebstrap"},
         {"name": "CUPS", "license": "Apache-2.0 with GPL-2.0/LGPL-2.0 exception", "url": "https://github.com/OpenPrinting/cups"},
@@ -193,6 +193,7 @@
         "tests/test_two_level_menu.py",
         "tests/portal/**",
         "tests/test_desk_top_bar.py",
+        "tests/test_desk_web_app.py",
         "tests/test_desk_pane_menus.py",
         "tests/test_desk_status_icons.py",
         "tools/about_components.py",
@@ -213,6 +214,7 @@
         "tests/portal/test_mobile.py",
         "tests/portal/test_native_app.py",
         "tests/test_desk_top_bar.py",
+        "tests/test_desk_web_app.py",
         "tests/test_narrow_layout.py",
         "tests/test_loading_cover.py",
         "tests/test_slash_search.py",
@@ -276,6 +278,7 @@
         "tests/test_custom_hr_app_settings_site.py",
         "tests/test_custom_hr_face_recheck.py",
         "tests/test_custom_hr_load_and_payslips.py",
+        "tests/test_test_account_domain.py",
         "tests/test_custom_hr_no_location.py",
         "tests/test_work_from_home.py",
         "tools/load_test_field.py",
@@ -288,7 +291,7 @@
         "tests/test_phone_requests.py",
         "tests/test_phone_request_panel.py",
         "tests/test_presence_gates.py",
-        "tests/test_site_boundary.py", "tests/test_app_grants.py", "tests/test_check_in_photo_digest.py"
+        "tests/test_site_boundary.py", "tests/test_site_boundary_walk.py", "tests/test_site_zones.py", "tests/test_app_grants.py", "tests/test_check_in_photo_digest.py"
       ],
       "depends_on": [
         "erp-addon-shell"
@@ -324,6 +327,7 @@
         "tests/test_custom_hr_app_settings_site.py",
         "tests/test_custom_hr_face_recheck.py",
         "tests/test_custom_hr_load_and_payslips.py",
+        "tests/test_test_account_domain.py",
         "tests/test_custom_hr_no_location.py",
         "tests/test_presence_rules.py",
         "tests/test_kill_switch.py",
@@ -332,7 +336,7 @@
         "tests/test_phone_requests.py",
         "tests/test_presence_gates.py",
         "tests/test_work_from_home.py",
-        "tests/test_site_boundary.py", "tests/test_app_grants.py"
+        "tests/test_site_boundary.py", "tests/test_site_boundary_walk.py", "tests/test_site_zones.py", "tests/test_app_grants.py"
       ],
       "upstream": [
         {

@@ -1,0 +1,33 @@
+{
+  "doctype": "DocType",
+  "name": "Desk Web Settings",
+  "module": "Cloud Integrations",
+  "issingle": 1,
+  "custom": 0,
+  "field_order": ["help", "downloads_check_seconds", "handover_max_mb"],
+  "fields": [
+    {
+      "fieldname": "help",
+      "fieldtype": "HTML",
+      "options": "<p>The Web app on thin clients: a separate browser window with the allowed government sites. The sites themselves are set in the thin clients' signed settings. Who sees the Web button is set in Desk App Access (application Web).</p>"
+    },
+    {
+      "fieldname": "downloads_check_seconds",
+      "fieldtype": "Int",
+      "label": "Look for new downloads every (seconds)",
+      "default": "4",
+      "description": "2 to 60. Downloads from the sites are saved to the person's Drive, Personal, folder Downloads. The Desk also looks each time it comes to the front and at sign-out."
+    },
+    {
+      "fieldname": "handover_max_mb",
+      "fieldtype": "Int",
+      "label": "Largest Drive file to add to the web browser (MB)",
+      "default": "100",
+      "description": "1 to 100. The thin client takes at most 100 MB per file."
+    }
+  ],
+  "permissions": [
+    {"role": "System Manager", "read": 1, "write": 1, "create": 1}
+  ],
+  "track_changes": 1
+}

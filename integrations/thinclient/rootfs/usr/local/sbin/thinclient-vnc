@@ -7,7 +7,8 @@ sock_path=$1
 # The kiosk user's own runtime folder (a system unit's %U is the service manager's UID, not User=).
 XDG_RUNTIME_DIR=/run/user/$(id -u)
 export XDG_RUNTIME_DIR
-# The kiosk's Wayland screen (cage), in the kiosk user's runtime folder.
+# The kiosk's Wayland screen (sway's main socket; wayvnc is not sandboxed, so sway gives it screen capture and input),
+# in the kiosk user's runtime folder. The Web browser's own socket is elsewhere (the Web session's folder).
 sock=''
 for _ in $(seq 1 30); do
   for s in "$XDG_RUNTIME_DIR"/wayland-*; do

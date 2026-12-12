@@ -81,13 +81,15 @@ OpenCV (opencv-python-headless), YuNet (OpenCV Zoo), AuraFace v1, MiniFASNet ONN
 HuMInGameLab (synthetic faces, CC BY 4.0), Android key attestation sample library by The Android Open Source
 Project (Apache-2.0), Synapse, Matrix Authentication Service, Sygnal, Firebase Cloud Messaging (Google
 service), Element Web, LiveKit server, lk-jwt-service, Element Call, Kokoro-82M by hexgrad (Apache-2.0), ONNX
-by onnx-community, misaki by hexgrad (Apache-2.0) and ICT FaceKit by the USC Institute for Creative
-Technologies (MIT). Used before: Raven (removed from the ERP image in P108 (owner, 27 November 2026); Matrix
+by onnx-community, misaki by hexgrad (Apache-2.0), ICT FaceKit by the USC Institute for Creative Technologies
+(MIT) and sway. Used before: Raven (removed from the ERP image in P108 (owner, 27 November 2026); Matrix
 replaces it as the internal chat (P73)), Collabora Online (used until November 2026, replaced by ONLYOFFICE
-Docs, P42), iPXE (thin clients (P166): the network boot loader served over TFTP by the branch router. Built
-and tried out in a virtual office network, then retired on 7 December 2026: the USB stick and the desktop
-option boot the thin client without a boot server), dnsmasq (thin clients (P166): proxy-DHCP and TFTP on the
-boot server for the network boot; never a normal DHCP server. Built and tried out in the virtual office
+Docs, P42), cage (thin clients (P166): the Wayland kiosk compositor that showed one full-screen browser;
+retired 11 December 2026 (P219): it shows one window only, so the Web app needs sway, and its Debian package
+pulls in Xwayland), iPXE (thin clients (P166): the network boot loader served over TFTP by the branch router.
+Built and tried out in a virtual office network, then retired on 7 December 2026: the USB stick and the
+desktop option boot the thin client without a boot server), dnsmasq (thin clients (P166): proxy-DHCP and TFTP
+on the boot server for the network boot; never a normal DHCP server. Built and tried out in the virtual office
 network on the test VM, then retired on 7 December 2026 with network boot). Thank you to their communities.
 Each remains under its own licence; the full list with licences, where each is used, how we track it and what
 we are evaluating is in [docs/open-source.md](docs/open-source.md) (see also LICENSES.md).

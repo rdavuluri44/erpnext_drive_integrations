@@ -132,6 +132,8 @@ Employee Profile's document and change reviews, and the face phone's lift and un
 | `second_device_max_hours` | 4 | 1–4 | owner |
 | `apple_signin_approvals` | yes | yes, no | owner |
 | `apple_pay_limit` | 25000 | 0–1000000 (rupees) | admin |
+| `signout_on_unauthorized_client` | no | yes, no | admin |
+| `send_wake_after_minutes` | 30 | 15–240 | admin |
 
 **Site config:** `cloud_apple_exception_group`, `cloud_signup_authentik`.
 
@@ -155,8 +157,9 @@ heartbeat proves only the phone's sign-in; one public address proves the same in
 
 **Workflow.** The admin, on their key phone after the day's check-in, can block one person at once, with a reason
 ([SOP](../sop/block-a-person-now.md)), and has four read-only lists to act from: face phones (revoke, lift), blocked
-tablets (allow again), the SMS receivers of the number check, and the sign-up requests (with whether the number was
-verified). Setup: nothing beyond the sign-in service's own setup; the lists need `cloud_signup_authentik` to be
+tablets (allow again), the SMS receivers of the number check (add and switch off, with a reason: MD-2, 10 December
+2026; numbers by their last four digits and a silent mark: NP-16), and the sign-up requests (with whether the number
+was verified). Setup: nothing beyond the sign-in service's own setup; the lists need `cloud_signup_authentik` to be
 readable for tablets.
 
 **Logic.** *Block* does three things and reports each: the person's face phones are revoked (as `face_phone_revoke`),
@@ -166,17 +169,23 @@ every application, as the kill switch does, but the phone too). One failing step
 says `done`, `nothing_to_do` or `failed` with a code for each, and a failure is alerted as critical. Never for
 oneself. Another admin is blocked only while a second admin with an enrolled phone key is left (`last_admin`), and a
 sign-in service that cannot be read refuses rather than guess. Lifting stays as before. The lists are for the admin
-only and from the key phone only (an Apple sign-in never counts), capped at 500, no names in any push. A tablet list
+only (the face phones list also for the HR Head, who already removes and lifts a face phone; NP-14, 10 December
+2026) and from the key phone only (an Apple sign-in never counts), capped at 500, no names in any push. A tablet list
 that cannot be read is a refusal (`signin_service_error`), never an empty list. No operational setting: who may do
 it and the three steps are the product's rule.
 
-**Code.** `custom_hr/admin_tools.py` (`block_person`, `face_phone_list`, `blocked_tablets`),
+**Code.** `custom_hr/admin_tools.py` (`block_person`, `face_phone_list`, `blocked_tablets`, `request_trace`),
 `custom_hr/signin_service.py` (`blocked_tablets`, reading `attributes.app_keys_tablet_blocked`: `since`, `reason`),
-`phone_app/number_check.py` (`receiver_listing`), `phone_app/signup.py` (`number_verified` on each `pending` item).
-Calls: `person_block` (POST), `admin_face_phones`, `admin_blocked_tablets`, `admin_number_check_receivers` (GET);
+`phone_app/number_check.py` (`receiver_listing`, `receiver_add`, `receiver_remove`), `phone_app/signup.py`
+(`number_verified` on each `pending` item).
+Calls: `person_block`, `number_check_receiver_add`, `number_check_receiver_remove` (POST), `admin_face_phones`,
+`admin_blocked_tablets`, `admin_number_check_receivers`, `admin_request_trace` (GET; TR-1, P216: one person's newest app request outcomes, or that person's phone sign-ins, `portal/trace.py`, also
+the Desk report "App Request Trace"; the person shown carries their name and role word, S4's `service.role_word` without
+a site: Admin, HR Head or none, none for a disabled account);
 what each takes and answers: [API.md](../../erpnext_drive_integrations/custom_hr/API.md). Refusal codes:
 `phone_only`, `not_allowed`, `own_request`, `reason_needed`, `not_found`, `last_admin`, `signin_service_error`, and
-those of every approval (`no_check_in`, `away_today`, `key_suspended`). Tests: `tests/test_admin_phone_tools.py`,
+those of every approval (`no_check_in`, `away_today`, `key_suspended`); for the trace also `person_needed`,
+`phone_mismatch`, `device_invalid`, `limit_invalid`. Tests: `tests/test_admin_phone_tools.py`, `tests/portal/test_request_trace.py`,
 `tests/test_number_check.py` (`TheAdminsPhone`).
 
 **Setup checklist.** (1) The admin is enrolled on a phone key and checks in. (2) The sign-in service can be asked
@@ -208,10 +217,16 @@ late save, so a token never outlives the entries it may send.
   check-in; an online check-out needs the unlocked app), `face_sync`, the late saves (`self_correct`; task `add` only
   for the person themselves; task `act` only `start`, `wait` and `done` on the person's own task, BG-S4, owner,
   6 December 2026: confirming, reopening, cancelling, giving to someone else and moving the date are a checker's or a
-  manager's acts, taken with the app unlocked), `phone_heartbeat`, `request_status` for those calls only, and its own
-  revoke.
+  manager's acts, taken with the app unlocked), `phone_heartbeat`, `request_status` for those calls only, its own
+  revoke, and a number-check receiver's two calls (`number_check_receive`, `number_check_receiver_beat`; RV-S1,
+  10 December 2026: a locked receiver phone keeps handing messages over; who is a receiver is decided as before).
   Every other call, Frappe's own routes, pages, and the token beside any other sign-in are refused `send_only`;
-  inside an allowed call, every verify, approve and pay is refused `send_only`. Every check those calls make applies
+  inside an allowed call, every verify, approve and pay is refused `send_only`, with one exception: the receiver's
+  hand-over (`number_check_receive`) marks a number check Matched, and is allowed because each one must carry the
+  receiver phone's own device-key signature (the MD, 10 December 2026, option A), so a copied token alone marks
+  nothing; its check-in (`number_check_receiver_beat`) is signed by the same key, so a copied token cannot keep a
+  dead receiver looking alive either. The receiver phone registers that key, made in its hardware without user
+  authentication, with the full session only; a key Google lists as revoked is removed by the daily sweep. Every check those calls make applies
   unchanged: the offline check-in is still signed by the key, which needed the fingerprint when it was made.
 - *A signature per late save (BG-S6; owner, 6 December 2026, on the developer's proposal):* a token is a secret that
   lives for days; copied out of a broken phone it could make new writes. So every late save sent with it
@@ -222,6 +237,12 @@ late save, so a token never outlives the entries it may send.
   with one that does not verify or match, nothing is done. The token alone can then only send the heartbeat, ask
   `request_status` and revoke itself; `face_sync` captures are not signed by the person's key (they are tied to the
   attested face phone and re-checked on the server), as before. Without the token nothing changes.
+- *A wake-up to send (BG-S9, 10 December 2026, the MD's yes):* a key phone with a live token that has not been heard
+  for `send_wake_after_minutes` (admin setting, default 30, 15 to 240) gets one data message with nothing in it but its kind (`send_wake`, high priority, kept by Google
+  for a day), so it sends what it holds as soon as it is back in signal instead of waiting for Android's next
+  window. One per silence (tried again while it reached none of the person's phones); no name, amount, place or
+  count in it. High priority for a message that shows nothing is an exception to the owner's P158 rule, for the owner
+  to accept.
 - *One request, whichever credential (BG-S5):* a request ID belongs to the person and the call, not to the credential:
   sent under the token and again with the session after an unlock, it gets the first answer.
 - *What ends it:* a new token, the app's revoke, the end of the phone app's sign-in it came from (sign-out, the

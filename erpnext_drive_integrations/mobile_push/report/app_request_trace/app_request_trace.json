@@ -1,0 +1,17 @@
+{
+  "doctype": "Report",
+  "name": "App Request Trace",
+  "report_name": "App Request Trace",
+  "module": "Mobile Push",
+  "is_standard": "Yes",
+  "report_type": "Script Report",
+  "ref_doctype": "App Request Trace",
+  "roles": [
+    {
+      "role": "System Manager"
+    }
+  ],
+  "disabled": 0,
+  "add_total_row": 0,
+  "prepared_report": 0
+}

@@ -24,6 +24,7 @@ MARKING_ROLES = ('Supervisor', 'Verifier')
 FIELDS = ['name', 'site', 'employee', 'employee_name', 'department', 'new_department', 'kind', 'current_supervisor', 'new_supervisor',
           'machine_required', 'state', 'remarks', 'requested_by', 'requested_at', 'decided_by', 'decided_at',
           'decision_remarks', 'revision']
+PEOPLE = ('current_supervisor', 'new_supervisor', 'requested_by', 'decided_by')
 ITEM_OF = {rules.SETUP: 'team_setup', rules.CHANGE: 'team_change'}
 
 
@@ -274,9 +275,13 @@ def requests(site=None, state=None):
         filters['site'] = site
     rows = frappe.get_all(REQUEST, filters=filters, fields=FIELDS, order_by='requested_at asc', limit=200)
     everything = is_manager(user) or is_hr_head(user)
-    return [summary(row, user) for row in rows
-            if everything or row.requested_by == user or is_project_manager(row.site, user)
-            or is_hr_exec(row.site, user)]
+    found = [summary(row, user) for row in rows
+             if everything or row.requested_by == user or is_project_manager(row.site, user)
+             or is_hr_exec(row.site, user)]
+    people = {}
+    for field in PEOPLE:  # NM-1 (on #225, 10 December 2026): `<field>_name` and `<field>_role_word` beside each
+        service.with_names(found, field, cache=people)
+    return found
 
 
 def decide(name, decision, remarks='', version=None):

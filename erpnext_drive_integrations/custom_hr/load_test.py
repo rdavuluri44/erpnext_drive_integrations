@@ -31,6 +31,8 @@ QA_SITE = 'Mobile Attendance QA'  # the private seed tool's site label (tools/se
 KEYS_DIR = '/var/lib/cloud-integration'  # bind-mounted from <runtime>/mounts/erp_configurator_1 (erp.compose.json)
 KEYS_FILE = 'p144-load-keys.json'
 MAX_ACCOUNTS = 60
+# P220: the domain before; remove_keys also closes load accounts left there, on a marked test copy only.
+OLD_QA_DOMAIN = 'attendance-qa.example.invalid'
 
 
 def _require_test():
@@ -135,6 +137,8 @@ def remove_keys():
     no stand-in phone keeps its face part."""
     from frappe.utils.password import remove_encrypted_password
     users = frappe.get_all('User', filters={'name': ['like', f'{PREFIX}%@{face_phone.QA_DOMAIN}']}, pluck='name')
+    if face_phone.test_copy():  # P220: load accounts left at the old domain, on a marked test copy only
+        users += frappe.get_all('User', filters={'name': ['like', f'{PREFIX}%@{OLD_QA_DOMAIN}']}, pluck='name')
     for user in users:
         frappe.db.set_value('User', user, {'api_key': None, 'enabled': 0}, update_modified=False)
         remove_encrypted_password('User', user, 'api_secret')

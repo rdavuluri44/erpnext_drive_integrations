@@ -74,7 +74,7 @@ class Decision(unittest.TestCase):
         self.assertIn("'Attendance rejected: the day is not counted'", review)
         self.assertIn("notify(doc.captured_by,", review)
         self.assertNotIn("decision == 'Reject'", body(SERVICE, 'review_remarks'))
-        self.assertIn('review_entry(name,decision,remarks,revision)', body(SERVICE, 'review_many'), 'one rule for both')
+        self.assertIn('review_entry(name,decision,remarks,revision,batch=True)', body(SERVICE, 'review_many'), 'one rule for both')
 
     def test_a_rejected_entry_is_never_recorded_again(self):
         capture = body(SERVICE, 'capture')

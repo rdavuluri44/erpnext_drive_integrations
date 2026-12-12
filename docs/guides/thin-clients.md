@@ -70,6 +70,29 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
   decision log). Alpine is the alternative on record.
 - **Kiosk only**, "browser in kiosk mode, nothing else" (owner, 2 December 2026): no shell, no console, no login
   prompt, an unprivileged user without a password, the browser's profile wiped at every start.
+- **The browser's own pages are blocked too** (P194, owner's go of 11 December 2026). Since Chromium 147 the
+  policy's `*` no longer covers them, and on the kiosk's Chromium 156 Ctrl+H, Ctrl+J, Ctrl+Shift+Delete and
+  Ctrl+Shift+O opened history, downloads, "clear browsing data" and bookmarks; `chrome://settings`, `policy` and
+  `flags` opened too. Each internal scheme is now blocked (`chrome://*`, `chrome-untrusted://*`, `devtools://*`,
+  `view-source:*`) and the pages the shortcuts and the menu open are also listed by name, in case a later Chromium
+  narrows the scheme entries. Only print preview, its preview pane and the PDF viewer stay open (printing needs them).
+  The preview pane (`chrome-untrusted://print`) is now allowed by name: before, `*` refused it and print preview
+  stayed on "Loading preview" (seen on the test VM).
+  Developer tools stay off (`DeveloperToolsAvailability` 2). Not a page, and still there: Shift+Esc shows the
+  browser's task manager (a list only; "End task" is off by policy).
+- **No second ordinary browser window** (P194, owner, 11 December 2026: "block it"). Ctrl+N opened a normal window
+  with an address bar. The consent extension now closes a new normal window that no page opened (Chromium 156
+  reports Ctrl+N's window as "normal" with no opener tab). The Desk's own windows stay: `window.open` with a size
+  (print view, sign-in) opens a "popup" window that its page opened, and a link or `window.open` without a size
+  opens in the same window. Ctrl+Shift+N opens nothing (private windows are off by policy). Under sway the Ctrl+N
+  window is a hidden one (0x0, behind the Desk); the rule closes it too (checked in the test container).
+- **Our own extensions load again** (P194, owner's go of 11 December 2026: "go, remove the no-extn rule"). The
+  kiosk's policy had `ExtensionInstallBlocklist ["*"]`, and Chromium 156 then refuses every `--load-extension`, our
+  consent extension included ("Loading of unpacked extensions is disabled by the administrator"): the consent prompt,
+  the return to the Desk from a refused page and the Ctrl+N rule could not run. That entry is replaced by
+  `BlockExternalExtensions`. No other extension can arrive: there is no store, the extensions page is blocked,
+  Chromium refuses extension files from websites, the profile is empty at every start, and extensions placed by
+  other programs are refused. Replaces the "no extensions" rule of 2 December 2026.
 - ~~At the office the PCs start from the **phone system's server**; a **proxy-DHCP** answers only the boot request and
   the **ISP's router stays untouched** (owner, 2 December 2026). Branches use their router's boot server (P48).~~
   (2 December 2026), **replaced on 7 December 2026: network boot was built, tried out and retired.** An image was built
@@ -113,6 +136,18 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
   signature, the last good copy kept; a rebuild is needed only for software, the settings address or the signing key.
   The per-device network key is never in the file or the image. A stick keeps its node's state, so the key is used once and removed; a lost or retired
   stick's node is removed by an administrator.
+- **A thin client takes a settings file written for a newer version** (P222, owner, 11 December 2026: "we're stuck in
+  this eternal build loop"; before: a name the thin client did not know made it refuse the whole file, so new settings
+  such as the Web app's sites waited until every thin client had updated). Names it does not know, at the top, inside a
+  group or in a printer, are left out and listed in its log line "left out settings this version does not know: …",
+  which the support report carries. Every value it does know is checked as before, and a known group of the wrong type
+  is still refused. The signing tool (`sign_settings.py`) and the profile check stay strict, so a typing mistake is
+  still caught before signing.
+- **A spare key for the updates and one for the settings** (P222, owner, 11 December 2026). The image's two keyrings
+  hold the key in use and a spare (`update_spare_keyring_b64`, `settings.spare_keyring_b64`); the spares' private
+  halves are kept offline by the owner (password manager), never on a server. A file signed by either is accepted. If
+  a key in use is lost or leaks, the spare signs the update that puts new keys in the image, and no stick is
+  rewritten; that update also takes the old key out.
 - **Wi-Fi is chosen from a list and typed once** (owner, 8 December 2026; replaces "typed at every start, kept in
   memory only", 6 December 2026). The page lists the networks in range after switching the card on, and names a card
   that cannot be used instead of an empty list. An accepted network is kept in the stick's vault: sealed to the PC's
@@ -251,6 +286,13 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
   "We're having trouble connecting to the login service"). With the sign-in gate (P193) the sign-in host has a
   private-network address on a thin client, and Chromium blocks a public page's call to a private address unless a
   policy allows that page. The browser policy allows exactly the allowed hosts; no other site.
+- **The Desk's frames may use that allowance too** (owner's laptop, 11 December 2026: in the Desk, the Drive showed
+  "We're having trouble connecting to the login service" and the DMS "The connection is blocked because it was
+  initiated by a public page…"; before: only a page shown on its own could call the gate). The Drive and the DMS run
+  in frames of the Desk, and Chromium 156 lets a frame use the allowance only when its parent passes it on. The policy
+  `LocalNetworkAccessPermissionsPolicyDefaultEnabled` makes frames of the listed sites count as allowed; a site not on
+  the list stays blocked, in a frame or not. Chromium's switch that turns the check off for every site
+  (`LocalNetworkAccessRestrictionsTemporaryOptOut`) is not used.
 - **A support report reaches the server, through the gate only** (owner, 10 December 2026: "the Wi-Fi start log sent to
   the settings server", because the HP's note was on its stick, out of reach). It holds the thin client's own state
   and log lines, never a password or a Wi-Fi network name; the server takes it only from the gate's address and never
@@ -261,7 +303,14 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
   radio switches (switched off by software or blocked by a key or the firmware), the drivers loaded, whether BlueZ
   has the adapter powered, the wireless USB devices, and the kernel's and BlueZ's own lines; every Bluetooth address
   is masked. A run waits up to 10 minutes, trying every 30 seconds, for the node to join or for a failed send to go
-  through, then leaves it to the timer.
+  through, then leaves it to the timer. The section starts with one line, `state:`: ready, not powered, blocked by
+  software, blocked in hardware, or no adapter.
+- **Bluetooth is switched on at start** (P205, owner, 10 December 2026, after the report above found the cause on a
+  laptop: the adapter, driver and firmware were fine, but both Bluetooth radio switches were switched off by software,
+  as its Windows had left them, so phone sign-in could not turn Bluetooth on). In images with `bluetooth` on, each
+  Bluetooth radio switch is switched on as it appears (`thinclient-bluetooth-on`, started by udev per switch), then
+  BlueZ is asked to power the adapter. A block by a key, a switch or the firmware setup cannot be lifted by software
+  and is said so. On a laptop this also leaves Bluetooth on for its other system (the firmware keeps the state).
 - **One browser through the start; the start screen stays and sweeps the other way each time** (P207, owner, 10
   December 2026: "after the wifi key is entered, the screen flickers"; "now the splash screen comes and goes 2-3 times.
   pl make it stay always but reverse the animation 2nd time, that is 1st time its left to right, 2nd time its right to
@@ -355,7 +404,7 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
 | `build_stick.sh` (P221 part), `templates/stick-grub.cfg` | Partition 7 `TC_BIOS` and GRUB's BIOS loader (core.img in the gap, the start code in the protective MBR, written by hand: no loop device); GRUB's BIOS modules in `EFI/debian/i386-pc`; `--signed-list` puts the release's signed list into slot A; `--pmbr-active` for a BIOS that wants an active entry; the BIOS-only menu line for the PC's own disk |
 | `rootfs/usr/local/lib/thinclient/tc-verify-slot`, `rootfs/usr/lib/live/boot/0031-thinclient-verify`, `rootfs/etc/initramfs-tools/hooks/thinclient-verify` | The image check at every start (P221): results `verified`, `unverified` (no list; exit 10, or no key; 11) and `refused` (signature 2, a file 3, the version 4); written to `/run/thinclient-verify` and the console |
 | `build.sh`, `customize.sh`, `build_in_container.sh` | The build: mmdebstrap from a pinned Debian snapshot, our files, kiosk user, masks, initramfs, squashfs |
-| `rootfs/etc/systemd/system/thinclient-kiosk.service` | cage and the browser for the user `kiosk`, restarted when it ends |
+| `rootfs/etc/systemd/system/thinclient-kiosk.service` | sway (P219, in place of cage) and the browser for the user `kiosk`, restarted when it ends |
 | `templates/thinclient-browser.template` | The browser's flags; the profile wiped at every start |
 | `rootfs/usr/local/sbin/thinclient-printers` (+ timer) | The printer queues from the profile; placeholders that refuse jobs until a printer answers |
 | `rootfs/usr/local/sbin/thinclient-wifi` (+ `thinclient-wifi.service`, `thinclient-wifi-restore.service`) | The Wi-Fi page: the card switched on, the list of networks from iwd over D-Bus, one password, the network kept in the vault and put back at the next start; reasons for a card that cannot be used |
@@ -368,7 +417,7 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
 | `integrations/headscale/approve-thinclient.sh`, `expire_thinclients.py` | On the control server: approve a waiting stick by its code; thin-client nodes expire after `HEADSCALE_THINCLIENT_EXPIRY_DAYS` (30, 1 to 365) (P194) |
 | `rootfs/usr/local/sbin/thinclient-vnc-gate` (+ `thinclient-vnc.service`) | The consent gate on the private-network address only: asks the person, logs, then joins the connection to wayvnc (P194) |
 | `rootfs/usr/local/sbin/thinclient-vnc` | wayvnc as the kiosk user on a private socket, started by the gate only after consent |
-| `rootfs/usr/share/thinclient/consent-extension/`, `thinclient-consent-host` | The prompt and banner over the page (our extension, the only one allowed), and its native-messaging link to the gate |
+| `rootfs/usr/share/thinclient/consent-extension/`, `thinclient-consent-host` | The prompt and banner over the page, the return to the Desk from a refused page and the Ctrl+N rule (our extension, loaded from the image; no other can arrive), and its native-messaging link to the gate |
 | `rootfs/usr/local/lib/thinclient/tcsettings.py`, `rootfs/usr/local/sbin/thinclient-settings` (+ two services) | The signed settings file: checks, signature (gpgv), last good copy, serial, what each setting becomes on the PC |
 | `sign_settings.py` | Makes and signs the settings file from the profile |
 | `rootfs/usr/local/sbin/thinclient-stick` (+ `thinclient-stick-update`, `thinclient-stick-good`, `thinclient-stick-install`, `thinclient-stick-boot` timers), `templates/stick-loader.cfg`, `templates/desktop-loader.cfg` | The update for sticks and, since 10 December 2026, desktops: fetch the signed list, write the idle slot (a stick's partition, a desktop's `\live` or `\live-b` folder), trial, mark good; `install`: TC_INSTALL from the good slot, partition 6 added to an older stick (P218); `menu`: the desktop menu's wait and default line into its `grubenv` (P218) |
@@ -433,3 +482,121 @@ browser's home page is the Desk). If a page ever fills the screen with no way ba
 - Guides: [Sign-in](sign-in.md) (passkeys), [The Desk](desk-portal.md).
 - Work items: P166 (thin clients), P167 (the phone system's server), P48 (branch routers), P195 (office desktops),
   P218 (the stick as the one download and installer).
+
+## 7. The Web app (P219, thin-client side)
+
+The "Web" app is a second, separate browser on the thin client for a short list of outside sites (government portals
+and, once approved, their payment pages), opened from the Desk bar. The Desk side (the button, the sign-out notice,
+Drive's "Use in the web browser") has its own guide; this part is what the thin client does. The module README
+("The Web app") has the picture and every call.
+
+**Workflow**
+
+- **Setting it up:** the owner approves the sites by name; the operator puts them in the private profile's
+  `web.sites` and signs the settings file (SOP [thin-client image](../sop/thin-client-image.md), "The Web app's
+  sites"). Every thin client needs an image with P219 first: an older image refuses a file with sites and keeps its
+  last good one.
+- **Daily use:** anyone signed in on a thin client presses "Web" on the Desk bar. The screen switches to the Web
+  workspace: the Web window opens on the tiles page (or the site the Desk asked for), with a bar on top that has
+  "← Desk" and "Close". "← Desk" switches back and leaves the Web window as it is; "Web" on the Desk bar switches to it
+  again. A file from Drive ("Use in the web
+  browser") lands in the Web app's folder, where the site's upload dialog finds it; a download from a site is saved to
+  the person's Drive (Personal, Downloads) by the Desk.
+- **Ending:** "Close" stops the Web browser; the session is wiped once every download is saved. Signing out of the Desk
+  asks about unsaved downloads, then wipes. No input in the Web window for `web.idle_minutes`: the Desk gets
+  `web.save_seconds` to save, then everything is wiped. A browser restart without the sign-out button deletes unsaved
+  downloads at the next start.
+
+**Logic** (each line says who decided it and when; "design" means the P219 design, not an owner decision)
+
+- Who: every user of a thin client (owner, 10 December 2026; a role setting may come later, not in P219).
+- Off by default: no sites in the signed settings means no "Web" button, and the kiosk is exactly as before: the Desk
+  alone, no bar (design). An image built before P219 (cage) has no Web app either.
+- The compositor is sway, in place of cage (owner, 11 December 2026; labwc was the alternative). cage shows one window
+  only, so it could not show the Desk and the Web app side by side.
+- The Web browser never carries the Desk's session: its sites can never be the Desk's own domains, its allowed hosts
+  or the sign-in hosts (refused by the settings check), and it runs as its own user with its own policy and profile
+  (design).
+- It reaches the internet only: name lookups through the local resolver and `web.ports`; never this machine, the
+  office networks or the private network (its firewall rule; the sandbox's address filter is a second layer) (design).
+- Thin clients never reach SMB shares or the office network: files reach them through Drive, where people already have
+  their department's space (owner, 11 December 2026).
+- One window, never a tab; a site may open one second window, only to an allowed address (payment pages); it shows on
+  the Web workspace beside the first, and closing it goes back to the first (owner, 10 December 2026). A page cannot go
+  full screen, so the bar stays reachable (design).
+- Any other new window or tab is closed at once: one that no page opened (Ctrl+N, Ctrl+Shift+N, Ctrl+T), from whichever
+  window is in front, the site's second window included; only the windows a site opens itself stay, within the rule
+  above (owner, 11 December 2026: "block it"). An address the Desk asks for from outside loads in the first window.
+- Our own extensions (the Web browser's window rules, the kiosk's consent prompt and the Desk's token) load from the
+  image's folders; no extension comes from outside the image (`BlockExternalExtensions`), and the Web Store and the
+  extensions page are behind the URL filter. There is no "block every extension" entry, because Chromium then refuses
+  our own extensions too (owner, 11 December 2026; with P194's pull request #325).
+- PDFs are downloaded (and saved to Drive), not opened (owner, 10 December 2026; `web.pdf_download`).
+- Saved downloads stay in the folder until Close or the wipe, so a site can take a file back (owner, 10 December 2026).
+- Unsaved downloads are deleted at the next start after a browser restart without the sign-out button (owner,
+  10 December 2026).
+- Idle: no key or mouse in the Web window for `web.idle_minutes` (15) ends the Web session after the Desk has saved
+  the downloads (owner, 10 December 2026). The time counts from the last input.
+- No extra keyboard shortcut: the bar's "← Desk" and the Desk bar's "Web" switch (owner, 10 December 2026). sway has no
+  key bindings at all: no key switches workspaces, reloads sway, ends it or switches to another console (design).
+- Copy and paste works both ways (owner, 10 December 2026).
+- The Web browser connects through its own Wayland socket with a security context, so it cannot take screenshots, type
+  into the Desk or read the clipboard in the background; part of the first version (owner, 10 December 2026).
+- Digital signature (DSC) filing stays on a normal PC: a USB token and its signer program cannot work on a thin client
+  (no programs are installed, and the Web browser cannot reach this machine). Thin clients file with Aadhaar OTP or EVC
+  (owner, 11 December 2026).
+- The initial sites are the income tax, GST and e-way bill portals with their subdomains (owner, 10 December 2026).
+  Other addresses the three sites need (their login, captcha and payment pages) are added with the owner's approval,
+  by an over-the-air settings update.
+
+**Code**
+
+| Where | What it enforces |
+|:--|:--|
+| `rootfs/usr/local/lib/thinclient/tcsettings.py` (`web`, `web_errors`, `web_policy`, `web_flags`, `desk_start_url`) | The settings and their ranges; the Web browser's policy and flags; the `thinclient=1` mark on the Desk's start address |
+| `rootfs/usr/local/sbin/thinclient-web-ctl` (+ `thinclient-web-ctl.service`, root) | The session in memory, the handover folder (no links followed, never overwritten, 100 MB per file), the firewall rule, starting and stopping the Web browser, Close, idle, the wipe at every kiosk start, the token |
+| `rootfs/usr/local/sbin/thinclient-web-helper` (+ `thinclient-web-helper.service`, user kiosk) | The Desk's calls on 127.0.0.1:8768: Host, Origin, the caller's user, the token |
+| `rootfs/usr/local/lib/thinclient/tcweb.py` | File names, the nftables rule, the caller lookup in `/proc/net/tcp`, the control socket |
+| `rootfs/usr/local/lib/thinclient/tcwindow.py` | The window interface (`show_desk`, `show_web`, `web_running`, `web_focused`, `sandbox_socket`, `watch`): sway over its IPC socket; every new window placed by the user its program runs as (the Web user's on the Web workspace and never full screen, the kiosk's on the Desk, anything else closed); cage (older images): not available |
+| `rootfs/usr/local/lib/thinclient/tcwayland.py` | The Web browser's own Wayland socket, registered with sway's security context (`wp_security_context_manager_v1`), accepting only while the session lives |
+| `rootfs/usr/share/thinclient/sway/config`, `thinclient-kiosk.service` | sway: no key bindings, no console switch (`srvrkeys:none`), no Xwayland, no sway messages; the Desk's workspace first; the Web bar invisible until the Web workspace; swayidle's hooks |
+| `rootfs/usr/local/sbin/thinclient-web-bar` | The bar's "← Desk" and "Close" (swaybar's click events) |
+| `rootfs/usr/local/sbin/thinclient-vnc-gate` | A support request brings the Desk to the front first, so the consent prompt is seen |
+| `rootfs/etc/systemd/system/thinclient-web.service`, `rootfs/usr/local/bin/thinclient-web-browser` | The sandbox (user `tcweb`, its own policy folder, only the session's folders, no home, no printers, no settings) |
+| `rootfs/usr/share/thinclient/web-extension/` | One window, one second window to an allowed address, blocked pages go back |
+| `rootfs/usr/share/thinclient/consent-extension/` (`web-token.js`), `thinclient-consent-host` | The token to the Desk's page only |
+| `templates/thinclient-browser.template`, `thinclient-kiosk.service` (`kiosk-start`) | The Desk's start address with `thinclient=1`; the wipe at every kiosk start |
+
+Refusal codes of the helper: `not-allowed` (403: wrong host, origin, user or token), `not-available` (409),
+`unknown-site`, `no-such-file`, `unknown` (404), `bad-name`, `bad-request` (400), `too-large` (413, over 100 MB),
+`no-room` (507, the folder is full), `not-running` (503), `failed` (500).
+
+Settings (in the signed file; who changes them: the operator, with the owner's approval for sites):
+`web.sites` (`[]`, 0 to 20 sites, 1 to 20 hosts each, 100 in all), `web.idle_minutes` (15, 5 to 240),
+`web.save_seconds` (60, 10 to 300), `web.handover_mb` (256, 32 to 1024), `web.memory_max_mb` (1200, 400 to 3000),
+`web.ports` (`[80, 443]`, 1 to 10 ports), `web.pdf_download` (`true`).
+
+**Setup checklist**
+
+1. An image with P219 on every thin client (check the versions).
+2. The owner's written approval of each domain.
+3. `web.sites` in the private profile, `thinclient.py check`, sign and publish (SOP).
+4. On one thin client: the "Web" button, each tile, a blocked page, a download saved to Drive, a file from Drive in an
+   upload dialog, Close, sign-out with an unsaved download.
+
+**What needs testing on the test VM (the virtual PC; not covered by the unit tests):** sway under the kiosk unit
+(logind seat, `XDG_RUNTIME_DIR`, the IPC socket at `/run/thinclient-sway/ipc.sock`), and with
+`boot.software_render` in the virtual PC; Ctrl+Alt+F1 to F12 doing nothing; switching with the buttons; the bar
+hidden on the Desk and shown on the Web workspace; the Web window placed and kept out of full screen; the
+security-context socket (in the Web browser no screenshot, no fake input; the support screen's wayvnc still works);
+a second window beside the first; swayidle's hooks; a support request while on the Web workspace; that systemd builds the sandbox as written (bind mounts into `/home/tcweb`, the hidden
+paths, `DeviceAllow`, `IPAddressDeny` with the nftables rule); the firewall in practice (`sudo -u tcweb curl` to this
+machine, the office network, the private network, and public HTTPS); Chromium 156's behaviour (its own policy folder
+only, `--app` without a title bar, `--class` as the window name, `LoopbackNetworkBlockedForUrls` with `*`, blob and
+data downloads under the block list, the file dialog showing only `Files`, the extension's window rules,
+`nsenter` handing a site to the running browser); downloads saved while the Desk window is hidden (timer throttling);
+memory on a 4 GB PC for `web.memory_max_mb`; the sites themselves with real logins (owner's go). On real thin
+clients: sway's renderer on their graphics (the virtual PC uses the processor), and two screens.
+
+Tests: `tests/test_thinclient_web.py`, `tests/test_thinclient_sway.py`.
+

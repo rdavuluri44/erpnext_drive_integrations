@@ -48,7 +48,10 @@ ROLE_GONE = 'The role no longer uses face attendance.'
 TEST_STAND_IN = 'custom_hr_face_test_stand_in_until'  # site config: when the stand-in ends (the site's local time)
 TEST_STAND_IN_OLD = 'custom_hr_face_test_stand_in'  # the first form (true/false); it switches nothing on any more
 STAND_IN_MAX_HOURS = 8
-QA_DOMAIN = 'attendance-qa.example.invalid'  # the made-up accounts of the private seed tool (no real person)
+# The made-up accounts of the private seed tool and the load test (no real person). P220: on `example.net`, a reserved
+# name (RFC 2606) that Frappe 16.63.1 accepts for a new User (User.validate_email_domain refuses `.invalid` outside
+# tests) and that the runtime render leaves alone (tools/render_runtime.py rewrites the placeholder `.com` domain only).
+QA_DOMAIN = 'attendance-qa.example.net'
 STAND_IN_CODE = 'test_stand_in'
 STAND_IN_GONE = 'The test stand-in for the hardware check is off; a made-up phone keeps nothing.'
 LOAD_WORKER_NUMBER = 'P144-LOAD-'  # the employee number load_test gives its made-up workers (they have no login)
@@ -402,6 +405,7 @@ def register(device_id, chain):
         frappe.local.response['attestation_code'] = code
         if verdict.ok:
             refuse(f'This phone’s key cannot receive face data ({why}). Update the app.', 'phone_key_unsupported')
+        _final_if(code)
         refuse('This phone did not pass the hardware check (a locked, unmodified phone running our app is needed). '
                'It gets no face data.', 'phone_not_attested')
     key_sha256 = hashlib.sha256(verdict.public_key_der).hexdigest()
@@ -472,6 +476,22 @@ def role_withdrawn(doc):
             and bool(doc.get('revoked_at')))
 
 
+MARKS_FINAL = 'marks_final'
+# TM-W1: the hardware check's verdicts that this phone can never turn around (an unlocked or modified phone, no
+# hardware key, a revoked key). Not: not_yet_valid, expired, patch_level (a clock or an update mends them),
+# untrusted_root, package_mismatch, signature_mismatch, challenge_mismatch (the app or the site's settings mend them).
+FINAL_CODES = frozenset({'device_unlocked', 'boot_state', 'root_of_trust_missing', 'security_level', 'revoked'})
+
+
+def _final_if(code):
+    """TM-W1 (10 December 2026): `marks_final: true` beside a `phone_not_attested` whose verdict is in FINAL_CODES:
+    the team marks this phone keeps will never be accepted from it, so the app tells the supervisor at once to mark
+    another way. Every other refusal (a removal HR can lift, a role that can come back, a busy server) may pass later."""
+    response = getattr(getattr(frappe, 'local', None), 'response', None)
+    if code in FINAL_CODES and isinstance(response, dict):
+        response[MARKS_FINAL] = True
+
+
 def require_allowed(doc):
     if stand_in_phone(doc) and not test_stand_in_for(doc.get('user')):
         refuse('This phone’s face part was removed. It deletes its face data now.', 'phone_revoked',
@@ -480,6 +500,8 @@ def require_allowed(doc):
         refuse('This phone’s face part was removed. It deletes its face data now.', 'phone_revoked',
                frappe.PermissionError)
     if doc.state != 'Active':
+        if doc.state == 'Refused':
+            _final_if(doc.get('attestation_code'))
         refuse('This phone did not pass the hardware check. It gets no face data.', 'phone_not_attested',
                frappe.PermissionError)
     if not doc.face_granted:

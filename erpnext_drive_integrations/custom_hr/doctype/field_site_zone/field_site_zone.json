@@ -1,0 +1,146 @@
+{
+  "doctype": "DocType",
+  "name": "Field Site Zone",
+  "module": "Custom HR",
+  "engine": "InnoDB",
+  "description": "P215: one zone of a site (a walked polygon or a circle). Changed only through custom_hr/site_zones.py; kept as history, never deleted.",
+  "field_order": [
+    "site",
+    "zone_label",
+    "shape",
+    "status",
+    "center_latitude",
+    "center_longitude",
+    "radius_m",
+    "area_m2",
+    "proposed_by",
+    "proposed_on",
+    "session",
+    "decided_by",
+    "decided_on",
+    "decision_remarks",
+    "points"
+  ],
+  "fields": [
+    {
+      "fieldname": "site",
+      "label": "Site",
+      "fieldtype": "Link",
+      "options": "Field Site",
+      "reqd": 1,
+      "in_list_view": 1,
+      "search_index": 1
+    },
+    {
+      "fieldname": "zone_label",
+      "label": "Zone",
+      "fieldtype": "Data",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "shape",
+      "label": "Shape",
+      "fieldtype": "Select",
+      "options": "Polygon\nCircle",
+      "reqd": 1
+    },
+    {
+      "fieldname": "status",
+      "label": "Status",
+      "fieldtype": "Select",
+      "options": "Proposed\nApproved\nRejected\nRetired",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "center_latitude",
+      "label": "Centre latitude",
+      "fieldtype": "Float",
+      "read_only": 1,
+      "precision": "8"
+    },
+    {
+      "fieldname": "center_longitude",
+      "label": "Centre longitude",
+      "fieldtype": "Float",
+      "read_only": 1,
+      "precision": "8"
+    },
+    {
+      "fieldname": "radius_m",
+      "label": "Radius (m)",
+      "fieldtype": "Float",
+      "read_only": 1
+    },
+    {
+      "fieldname": "area_m2",
+      "label": "Area (m²)",
+      "fieldtype": "Float",
+      "read_only": 1
+    },
+    {
+      "fieldname": "proposed_by",
+      "label": "Proposed by",
+      "fieldtype": "Link",
+      "options": "User",
+      "read_only": 1
+    },
+    {
+      "fieldname": "proposed_on",
+      "label": "Proposed on",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "session",
+      "label": "Recording",
+      "fieldtype": "Link",
+      "options": "Field Site Boundary Session",
+      "read_only": 1
+    },
+    {
+      "fieldname": "decided_by",
+      "label": "Decided by",
+      "fieldtype": "Link",
+      "options": "User",
+      "read_only": 1
+    },
+    {
+      "fieldname": "decided_on",
+      "label": "Decided on",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "decision_remarks",
+      "label": "Decision remarks",
+      "fieldtype": "Small Text",
+      "read_only": 1
+    },
+    {
+      "fieldname": "points",
+      "label": "Zone points",
+      "fieldtype": "Table",
+      "options": "Field Site Boundary Point"
+    }
+  ],
+  "track_changes": 1,
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 0,
+      "create": 0,
+      "report": 1,
+      "export": 1
+    },
+    {
+      "role": "Field Attendance Approver",
+      "read": 1
+    }
+  ],
+  "autoname": "hash",
+  "sort_field": "modified",
+  "sort_order": "DESC"
+}

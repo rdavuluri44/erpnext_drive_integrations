@@ -126,6 +126,13 @@ SETTINGS = (
     # Late saves (owner, 6 December 2026, OUT-1 item 3; late_save.py): a write kept on the phone without signal.
     Setting('late_save_max_days', 7, 'number', 'Days a save kept on the phone without signal may be sent later',
             'the server refuses an older one (too_old_to_save); decisions are never saved late', 1, 30),
+    # MDD-3, MDD-3b (10 December 2026): while this is no, a face capture can only be rejected (approve_off).
+    Setting('face_approve_on_phone', 'no', 'yes_no', 'The project manager may approve a face capture on the key phone',
+            'while no, a face capture can only be rejected (approvals happen only on the key phone): the server '
+            'refuses every approval from any device, a computer included (approve_off); a rejection always works'),
+    # BG-S9 (owner review, 11 December 2026): the wake-up to send (send_token.wake_job, every 15 minutes).
+    Setting('send_wake_after_minutes', 30, 'number', 'Minutes a key phone may be silent before it is woken to send',
+            'with a live send-only token; once per silence', 15, 240, phone=False),
     Setting('photo_max_side_px', 1280, 'number', 'Longest side of a photo, in pixels', 'sent from the phone', 640, 1920,
             owner_only=True),
     Setting('key_unused_days', 7, 'number', 'Days a phone key may stay unused', 'then the phone signs in again; the '
@@ -168,6 +175,10 @@ SETTINGS = (
     Setting('apple_signin_approvals', 'yes', 'yes_no', 'Apple sign-in approvals (until the iPhone app)',
             'members of the Apple exception group verify, approve and pay from their Apple sign-in; turn it off the '
             'day the iPhone app ships', owner_only=True, phone=False),
+    Setting('signout_on_unauthorized_client', 'no', 'yes_no',
+            'Sign out when the sign-in service no longer knows the app',
+            'yes: a renewal answered unauthorized_client ends the sign-in on the phone, as an expired one does; the '
+            'app applies it'),
 )
 BY_KEY = {s.key: s for s in SETTINGS}
 DEFAULTS = {s.key: s.default for s in SETTINGS}

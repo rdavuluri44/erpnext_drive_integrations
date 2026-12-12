@@ -19,7 +19,8 @@ def token_hash(token):
 NEVER = ('doctype', 'docname', 'site', 'site_label')
 # The only extra fields a message may carry (the notification service's), each short (P123 review, 30 November
 # 2026): a new field is added here on purpose, never passed through by accident.
-EXTRA = ('needs', 'sound', 'count', 'oldest_hours')
+# `what` (ML-A1, 10 December 2026): on a `read`, which kind of alert was read elsewhere (`mail`).
+EXTRA = ('needs', 'sound', 'count', 'oldest_hours', 'what')
 EXTRA_LENGTH = 32
 # Kinds the phone shows nothing for (P158; owner, 1 December 2026): `remove` takes an alert away or quietly lowers its
 # count. They go at normal priority. Android lets an app wake the phone with high priority only for messages that
@@ -27,6 +28,11 @@ EXTRA_LENGTH = 32
 # entry and a reminder (which rings again) stay high.
 # `read` (P149) quietly refreshes the mail count.
 QUIET_KINDS = ('remove', 'read')
+# BG-S9 (10 December 2026): `send_wake` carries nothing but its kind, at high priority, so a sleeping key phone that
+# holds unsent work runs its sending at once (custom_hr/send_token.wake_job). Google keeps it for a day, so a phone
+# that comes back into signal within it is woken then. Every other kind is kept an hour.
+SEND_WAKE = 'send_wake'
+TTL = {SEND_WAKE: '86400s'}
 
 
 def priority(kind):
@@ -54,7 +60,7 @@ def message(token, kind, about=None, mark=None, extra=None, seq=None):
     for field, value in (extra or {}).items():
         if str(field) in EXTRA and str(field) not in NEVER:
             data.setdefault(str(field), str(value)[:EXTRA_LENGTH])
-    android = {'priority': priority(kind), 'ttl': '3600s'}
+    android = {'priority': priority(kind), 'ttl': TTL.get(kind, '3600s')}
     if kind not in QUIET_KINDS:
         android['collapse_key'] = f"{kind}:{about or ''}"
     # A removal is never collapsed: each one names its own alert (its mark), and at normal priority a sleeping phone

@@ -105,7 +105,7 @@ keys after the development").
   `face_phone_register`, `face_phone_status`, `face_download`, `face_sync`, `face_reregistration_request`,
   `face_standing`, `face_addon_manifest`, `face_addon_file`, the team tasks and Inbox calls, the notification and push
   calls. Answers and codes: `custom_hr/API.md`.
-- **Codes the app handles:** `no_access` (403), `account_disabled` (401, a disabled user; the app wipes the faces it holds only on this code, never on a 401 without it), `sign_in_expired` (401), `in_progress` (409), `request_id_used`,
+- **Codes the app handles:** `no_access` (403), `account_disabled` (401, a disabled user, in the body and in the header `X-Unformat-Code`; the app wipes the faces it holds only on this code, never on a 401 without it), `sign_in_expired` (401), `refresh_reused` (401, P216: an old renewal token was used again after its newer pair; the sign-in was ended for safety, the person signs in again), `refresh_raced` (401, P216: another renewal of the same token won; ignored when the app's other request holds the new pair), `client_revoked` (401, P216: the app may not sign in now; nothing was ended, the app tries again later), `in_progress` (409), `request_id_used`,
   `limit_reached` (429), `phone_not_registered`, `phone_not_attested`, `phone_revoked`, `phone_key_unsupported`,
   `face_part_not_granted`, `attestation_list_stale`, `challenge_expired`, `phone_sync_too_old`, `offline_too_old`,
   `clock_invalid`, `mock_location`, and the attendance codes in [field attendance](field-attendance.md).

@@ -45,7 +45,7 @@ def run():
         raise AssertionError(label + ' was not rejected')
 
     def user(label, roles):
-        name = f'{token}-{label}@example.invalid'
+        name = f'{token}-{label}@example.net'  # P220: Frappe refuses `.invalid` outside tests
         doc = frappe.get_doc(dict(doctype='User', email=name, first_name='FACE QUEUE ' + label, enabled=1,
                                   user_type='System User', send_welcome_email=0, roles=[{'role': r} for r in roles]))
         doc.flags.no_welcome_mail = True
@@ -58,6 +58,10 @@ def run():
     try:
         company = frappe.get_all('Company', pluck='name', limit=1)[0]
         gender = frappe.get_all('Gender', pluck='name', limit=1)[0]
+        # P220 follow-up: P159's team rule refuses a worker without a department (no_department); the supervisors and
+        # engineers mark for this one.
+        department = frappe.get_doc(dict(doctype='Department', department_name='FACE QUEUE ' + token,
+                                         company=company)).insert(ignore_permissions=True).name
         a = user('a', ['Field Supervisor', 'Field Attendance Approver'])
         b = user('b', ['Field Supervisor'])
         boss = user('boss', ['Field Attendance Approver'])
@@ -73,14 +77,16 @@ def run():
         site = frappe.get_doc(dict(
             doctype='Field Site', site_name=token, company=company, project=project.name, day_shift=day.name,
             night_shift=night.name, enabled=1, maximum_accuracy_m=200,
-            members=[{'user': u, 'team_role': r, 'enabled': 1} for u, r in
+            members=[{'user': u, 'team_role': r, 'enabled': 1,
+                      'department': department if r in ('Supervisor', 'Verifier') else None} for u, r in
                      [(a, 'Supervisor'), (b, 'Supervisor'), (boss, 'Approver'), (c, 'Supervisor'),
                       (eng, 'Verifier'), (other_eng, 'Verifier')]])).insert(
             ignore_permissions=True)
 
         def worker(label, supervisor, machine=0):
             return frappe.get_doc(dict(
-                doctype='Employee', first_name='FACE QUEUE ' + label, gender=gender, date_of_birth='1990-01-01',
+                doctype='Employee', first_name='FACE QUEUE ' + label, gender=gender, department=department,
+                date_of_birth='1990-01-01',
                 date_of_joining=add_days(nowdate(), -10), company=company, status='Active',
                 custom_field_attendance_required=1, custom_field_initial_site=site.name,
                 custom_field_initial_supervisor=supervisor, custom_field_machine_required=machine)).insert(
@@ -184,6 +190,21 @@ def run():
         frappe.set_user(boss)
         denied('another worker than the suggested one is refused',
                lambda: face_queue.resolve(waiting.name, plain.name, work_mode='Standby'))
+        # MDD-3b: from the app, with the admin setting off, the approval is refused and nothing kept. The setting is
+        # held at "no" for this check whatever the test site holds, so the check always runs (never skipped). The
+        # verify rule (key phone, check-in) is left out here: it has its own live checks.
+        from erpnext_drive_integrations.custom_hr import presence
+        kept = presence.guard, presence.applies, presence.request_device, presence.setting
+        presence.guard, presence.applies, presence.request_device = (lambda action: None), (lambda: True), (lambda: 'phone')
+        presence.setting = lambda key: 'no' if key == 'face_approve_on_phone' else kept[3](key)
+        try:
+            frappe.local.response.pop('code', None)
+            denied('an approval from the app is refused while the setting is off',
+                   lambda: face_queue.resolve(waiting.name, operator.name, work_mode='Standby'))
+            check('the refusal says approve_off and the capture still waits',
+                  frappe.local.response.get('code') == 'approve_off' and item(waiting.name).state == 'Needs review')
+        finally:
+            presence.guard, presence.applies, presence.request_device, presence.setting = kept
         completed = face_queue.resolve(waiting.name, operator.name, work_mode='Standby')
         check('the project manager completes it with the allocation', completed['state'] == 'Resolved'
               and frappe.db.get_value('Field Attendance Entry', completed['entry'], 'work_mode') == 'Standby')

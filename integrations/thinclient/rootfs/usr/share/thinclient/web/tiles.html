@@ -1,0 +1,23 @@
+<!doctype html>
+<!-- The Web app's first page (P219): one large tile per site from the signed settings (config.js, written by
+     thinclient-settings). A tile opens its site in this window. The page is part of the image and is the only local
+     page the Web browser may open. Written with AI assistance (Claude). -->
+<meta charset="utf-8">
+<title>Web</title>
+<style>
+  html,body{margin:0;min-height:100%;background:#f3f4f6;font:20px sans-serif;color:#222}
+  h1{font-size:26px;font-weight:600;margin:6vh 0 4vh;text-align:center}
+  .tiles{display:flex;flex-wrap:wrap;gap:28px;justify-content:center;padding:0 6vw 6vh}
+  a.tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;width:220px;height:170px;
+         background:#fff;border-radius:14px;box-shadow:0 2px 10px rgba(0,0,0,.12);color:inherit;text-decoration:none}
+  a.tile:hover,a.tile:focus{box-shadow:0 4px 18px rgba(0,0,0,.22);outline:none}
+  .icon{width:64px;height:64px;border-radius:12px;display:flex;align-items:center;justify-content:center;
+        background:#1f6feb;color:#fff;font-size:34px;font-weight:700;overflow:hidden}
+  .icon img{width:100%;height:100%;object-fit:contain;background:#fff}
+  .name{text-align:center;padding:0 10px}
+  .empty{text-align:center;color:#666}
+</style>
+<h1>Web</h1>
+<div class="tiles" id="tiles"></div>
+<script src="config.js"></script>
+<script src="tiles.js"></script>

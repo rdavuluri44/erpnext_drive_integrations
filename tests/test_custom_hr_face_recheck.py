@@ -100,7 +100,7 @@ class Arrival(Harness):
         self.patch(fs, 'points_for', lambda *a: [[1.0, 2.0]] * 5)
         self.patch(fs, 'registered', lambda e: True)
         self.patch(svc, 'decode_photo', lambda photo: b'jpeg')
-        self.patch(svc, 'fail_rule', lambda fn, *a: (1, 2, 5))
+        self.patch(svc, 'fail_rule', lambda fn, *a, **k: (1, 2, 5, False) if k else (1, 2, 5))  # P215: team_fenced
         self.patch(svc, 'shift_details', lambda site, shift, at=None: {'name': 'Day Shift',
                                                                        'attendance_date': '2026-12-01'})
         self.patch(self.m.queue, 'keep_photo', lambda doc, photo: doc.__setitem__('photo', '/private/face.jpg'))

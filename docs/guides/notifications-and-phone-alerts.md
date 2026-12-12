@@ -102,7 +102,7 @@ Firebase Cloud Messaging (FCM) as data-only messages; the app writes every word 
 **Message fields** (each at most 32 characters; anything else is dropped): the kind (`approval`, `verify`,
 `returned`, `reminder`, `remove`), `needs` (`decide`, `work`, `inform`), `sound` (`ring`, `normal`, `silent`),
 `about` (`attendance`, `payment`, `purchase`, `leave`, `petty_cash`, `store`, `task`), the mark, and for a reminder
-`count` and `oldest_hours`. **The mark** is the first 32 hex characters of an HMAC-SHA-256 over the person, the
+`count` and `oldest_hours`; on a mail `read`, `what` (`mail`; ML-A1, 10 December 2026). **The mark** is the first 32 hex characters of an HMAC-SHA-256 over the person, the
 document type and the ID, keyed with the site's own encryption key.
 
 **Settings** (Notification Service Settings; checked on save):

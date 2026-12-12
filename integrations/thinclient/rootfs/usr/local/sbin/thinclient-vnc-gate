@@ -207,6 +207,15 @@ def start_share(socket_path):
     return None
 
 
+def show_desk():
+    """P219: the consent prompt shows in the Desk's window. A person on the Web app's workspace is brought back to the
+    Desk first, so the request is seen (thinclient-web-ctl; nothing happens where the Web app is off)."""
+    try:
+        subprocess.run(['/usr/local/sbin/thinclient-web-ctl', 'call', 'desk'], capture_output=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def connect_share(socket_path):
     local = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     local.connect(socket_path)
@@ -215,8 +224,9 @@ def connect_share(socket_path):
 
 class Gate:
     def __init__(self, screen, settings, device, whois_fn=whois, share_fn=start_share, record_fn=record,
-                 socket_path=None, connect_fn=connect_share):
+                 socket_path=None, connect_fn=connect_share, desk_fn=show_desk):
         self.screen, self.settings, self.device = screen, settings, device
+        self.desk = desk_fn
         self.whois, self.share, self.record, self.connect = whois_fn, share_fn, record_fn, connect_fn
         self.busy = threading.Lock()
         self.socket_path = socket_path or os.path.join(RUN, 'vnc-share.sock')
@@ -229,6 +239,8 @@ class Gate:
         try:
             who = self.whois(peer_ip)
             label = who['node'] + (f" ({who['user']})" if who.get('user') else '')
+            if self.screen.present():
+                self.desk()
             answer = self.screen.ask(label, self.device, self.settings['consent_timeout_seconds'])
             entry = self.record({'node': who['node'], 'user': who.get('user', ''), 'address': peer_ip,
                                  'device': self.device, 'answer': answer})

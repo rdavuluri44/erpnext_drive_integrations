@@ -1,0 +1,4 @@
+# Switch each Bluetooth radio on as it appears (P205, 10 December 2026): a laptop keeps the radio switch state its
+# other system left (Bluetooth off, airplane mode), and phone sign-in then finds Bluetooth it cannot turn on.
+# Only in images built with Bluetooth on (customize.sh removes this file otherwise).
+ACTION=="add", SUBSYSTEM=="rfkill", ATTR{type}=="bluetooth", TAG+="systemd", ENV{SYSTEMD_WANTS}+="thinclient-bluetooth-on@%k.service"

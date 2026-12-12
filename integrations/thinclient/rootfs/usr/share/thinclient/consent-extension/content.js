@@ -48,3 +48,12 @@
   chrome.runtime.onMessage.addListener((msg) => show(msg));
   chrome.runtime.sendMessage({type: 'hello'}, (msg) => { void chrome.runtime.lastError; show(msg); });
 })();
+
+// P219: the Web app's token, for the Desk's own page (the background gives it to the Desk's origin only). It reaches
+// the page through web-token.js, which runs in the page's own world and sets window.thinclientWebToken.
+chrome.runtime.sendMessage({type: 'web-token'}, (reply) => {
+  void chrome.runtime.lastError;
+  if (reply && typeof reply.token === 'string') {
+    window.postMessage({type: 'thinclient-web-token', token: reply.token}, location.origin);
+  }
+});

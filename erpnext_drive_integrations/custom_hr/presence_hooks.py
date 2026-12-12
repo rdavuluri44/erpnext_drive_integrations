@@ -25,7 +25,9 @@ doc_events = {
 }
 # AP3 (owner, 2 December 2026): the day's Apple-sign-in approvals to the owner, every day.
 # BG-1b: send-only tokens past their time are marked ended (a use is refused at its expiry anyway).
-scheduler_events = {"daily": [P + "apple_daily_digest"], "hourly": [S + "expire_job"]}
+# BG-S9: a silent key phone with a live send-only token is woken once to send what it holds.
+scheduler_events = {"daily": [P + "apple_daily_digest"], "hourly": [S + "expire_job"],
+                    "cron": {"*/15 * * * *": [S + "wake_job"]}}
 # After Frappe has signed the caller in: first a send-only token (BG-1b: the request runs as its person for the few
 # calls it covers, and anything else carrying it is refused), then a suspended person, and a second device's idle
 # time, cap and network rule.

@@ -96,8 +96,11 @@ class TheSource(unittest.TestCase):
         start = functions['start']
         self.assertIn('_valid_token(token, site, user) if token else (None if admin else _own_invitation(site, user))',
                       start)
-        self.assertIn("invitation.status, invitation.used_session = 'Used', session.name", start, 'single use')
-        for name in ('issue_token', 'cancel_token', 'start'):
+        # NP-2 (10 December 2026): single use, but used up only by the accepted recording, so a refused walk is
+        # walked again with the same invitation.
+        self.assertNotIn("'Used'", start)
+        self.assertIn("invitation.status, invitation.used_session = 'Used', doc.name", functions['close'], 'single use')
+        for name in ('issue_token', 'cancel_token', 'close'):
             self.assertIn('_tell(', functions[name], name)
 
 

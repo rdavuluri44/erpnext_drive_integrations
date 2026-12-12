@@ -3,6 +3,7 @@ file keeps the last good copy; a changed Desk address reaches a running thin cli
 out-of-range value is refused; an older file never replaces a newer one; the image carries only the address and the
 key. tcsettings, thinclient-settings, thinclient.py and sign_settings.py are used for real; the signatures are real
 (gpg with a throwaway key); only the network fetch and systemctl are replaced. Written with AI assistance (Claude)."""
+import base64
 import importlib.machinery
 import importlib.util
 import json
@@ -76,6 +77,24 @@ class Checks(unittest.TestCase):
                          {'url': 'http://192.0.2.10:8090/thinclient/settings/settings.json'})
         with self.assertRaises(tc.ProfileError):   # an address without the key that signs it
             tc.check_profile({'settings': {'url': 'https://settings.example.com/settings.json'}})
+
+    def test_the_spare_keys_go_into_the_same_keyrings(self):
+        # P222, 11 December 2026: a spare public key for the updates and one for the settings; the image's keyring
+        # holds both, so a signature by either is accepted.
+        main, spare = base64.b64encode(b'key in use').decode(), base64.b64encode(b'spare key').decode()
+        s = tc.check_profile({'update_url': 'https://updates.example.com/thinclient/',
+                              'update_keyring_b64': main, 'update_spare_keyring_b64': spare,
+                              'settings': {'url': 'https://settings.example.com/settings.json',
+                                           'keyring_b64': main, 'spare_keyring_b64': spare}})
+        env = dict(line.split('=', 1) for line in tc.build_env(s, '20261211-test').splitlines())
+        self.assertEqual(base64.b64decode(env['TC_UPDATE_KEYRING_B64']), b'key in usespare key')
+        self.assertEqual(base64.b64decode(env['TC_SETTINGS_KEYRING_B64']), b'key in usespare key')
+        self.assertEqual(tc.keyring_with_spare(main, ''), main, 'no spare: the keyring is unchanged')
+        for bad in ({'update_spare_keyring_b64': spare},
+                    {'settings': {'spare_keyring_b64': spare}},
+                    {'update_keyring_b64': main, 'update_spare_keyring_b64': 'not base64!'}):
+            with self.subTest(bad=bad), self.assertRaises(tc.ProfileError):
+                tc.check_profile(bad)
 
     def test_the_image_has_the_signature_checker(self):
         # The first build with a signed settings file had no gpgv (only apt's method of that name): every signature
@@ -193,6 +212,71 @@ class Signed(unittest.TestCase):
         self.served = {'data': raw, 'sig': Path(src + '.sig').read_bytes()}
         still, _ = self.step(good)
         self.assertEqual(still['serial'], 10, 'a signed file with a value out of range is not applied')
+
+    def serve_raw(self, settings, key='thin client settings (test)', home=None):
+        raw = json.dumps(settings).encode()
+        src = os.path.join(self.tmp, f'raw-{len(raw)}-{key[:4]}.json')
+        Path(src).write_bytes(raw)
+        subprocess.run(['gpg', '--batch', '--yes', '--local-user', key, '--detach-sign', '--output', src + '.sig', src],
+                       env=dict(os.environ, GNUPGHOME=home or self.home), check=True, capture_output=True)
+        self.served = {'data': raw, 'sig': Path(src + '.sig').read_bytes()}
+
+    def test_a_file_for_a_newer_version_is_applied_without_its_new_parts(self):
+        # P222, 11 December 2026: a thin client takes a signed file written for a newer version: the parts it does not
+        # know are left out and named in the log (and so in the support report); before, the whole file was refused.
+        self.serve_raw({'serial': 7, 'desk_url': 'https://desk.example.org/', 'web2': {'sites': []},
+                        'support': {'report_minutes': 30, 'future_switch': True},
+                        'printers': [{'name': 'Office', 'address': '192.0.2.9', 'tray': 2}]})
+        with mock.patch.object(self.svc, 'log') as log:
+            current, _ = self.step(None)
+        self.assertEqual(current['serial'], 7)
+        self.assertEqual(self.desk(), 'https://desk.example.org/')
+        self.assertEqual(current['support']['report_minutes'], 30)
+        self.assertNotIn('web2', current)
+        self.assertNotIn('future_switch', current['support'])
+        self.assertNotIn('tray', current['printers'][0])
+        lines = [c.args[0] for c in log.call_args_list]
+        self.assertIn('serial 7: left out settings this version does not know: printers[0].tray, support.future_switch, '
+                      'web2', lines)
+
+    def test_an_old_style_file_still_applies_and_names_nothing(self):
+        self.serve_raw({'serial': 6, 'desk_url': 'https://desk.example.org/', 'boot_server': ''})
+        with mock.patch.object(self.svc, 'log') as log:
+            current, _ = self.step(None)
+        self.assertEqual(current['serial'], 6)
+        self.assertFalse([c for c in log.call_args_list if 'left out' in c.args[0]])
+
+    def test_a_known_value_out_of_range_is_still_refused_beside_unknown_parts(self):
+        self.serve_raw({'serial': 8, 'desk_url': 'https://desk.example.org/', 'web2': {},
+                        'settings_interval_minutes': 0})
+        self.assertIsNone(self.step(None)[0])
+        self.serve_raw({'serial': 9, 'desk_url': 'https://desk.example.org/', 'support': 'not an object'})
+        self.assertIsNone(self.step(None)[0], 'a known group of the wrong type is still refused')
+
+    def test_the_signing_tool_and_the_profile_stay_strict(self):
+        with self.assertRaises(tcsettings.SettingsError):
+            tcsettings.check({'web2': {}})
+        with self.assertRaises(tcsettings.SettingsError):
+            tcsettings.check({'support': {'future_switch': True}})
+
+    def test_a_file_signed_with_the_spare_key_is_accepted(self):
+        # P222: the image's keyring holds the key in use and a spare (thinclient.keyring_with_spare); either signs.
+        spare_home = os.path.join(self.tmp, 'spare-gnupg')
+        spare = make_key(spare_home, 'thin client settings (spare)')
+        both = os.path.join(self.tmp, 'both.gpg')
+        Path(both).write_bytes(base64.b64decode(tc.keyring_with_spare(
+            base64.b64encode(Path(self.keyring).read_bytes()).decode(),
+            base64.b64encode(Path(spare).read_bytes()).decode())))
+        stranger_home = os.path.join(self.tmp, 'stranger-gnupg')
+        make_key(stranger_home, 'someone else')
+        with mock.patch.object(self.svc, 'KEYRING', both):
+            self.serve_raw({'serial': 12, 'desk_url': 'https://desk.example.org/'})
+            self.assertEqual(self.step(None)[0]['serial'], 12, 'the key in use still signs')
+            self.serve_raw({'serial': 13, 'desk_url': 'https://desk.example.org/'}, 'thin client settings (spare)',
+                           spare_home)
+            self.assertEqual(self.step(None)[0]['serial'], 13, 'the spare signs too')
+            self.serve_raw({'serial': 14, 'desk_url': 'https://desk.example.org/'}, 'someone else', stranger_home)
+            self.assertIsNone(self.step(None)[0], 'a key in neither place is refused')
 
     def test_an_older_file_never_replaces_a_newer_one(self):
         self.publish(20)

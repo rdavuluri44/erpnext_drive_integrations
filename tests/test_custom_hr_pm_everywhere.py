@@ -96,6 +96,52 @@ class ProjectManagerEverywhere(More):
         f.roles['hr@x'] = {'HR Manager'}
         self.assertIsNone(self.code(lambda: fs.require_registrar('EMP-1', 'hr@x')), 'HR registers as before')
 
+    def test_marks_are_final_only_for_a_hardware_verdict_no_phone_can_turn_around(self):
+        # TM-W1 (10 December 2026): `marks_final` beside `phone_not_attested`, so the supervisor is told at once, only
+        # for an unlocked or modified phone, no hardware key or a revoked key.
+        p, f = self.m.phone, self.frappe
+        final = lambda doc: (self.code(lambda: p.require_allowed(doc)), f.local.response.get('marks_final'))
+        self.patch(p, 'stand_in_phone', lambda doc: False)
+
+        def phone(code=None, **v):
+            return SimpleNamespace(**dict(dict(state='Active', face_granted=1), **v),
+                                   get=lambda k, d=None: code if k == 'attestation_code' else d)
+        for code in sorted(p.FINAL_CODES):
+            self.assertEqual(final(phone(code, state='Refused')), ('phone_not_attested', True), code)
+        for code in ('not_yet_valid', 'expired', 'patch_level', 'untrusted_root', 'package_mismatch',
+                     'signature_mismatch', 'challenge_mismatch', 'key_unsupported', None):
+            self.assertEqual(final(phone(code, state='Refused')), ('phone_not_attested', None), code)
+        self.assertEqual(final(phone(state='Revoked')), ('phone_revoked', None), 'HR can lift a removal')
+        self.assertEqual(final(phone(face_granted=0)), ('face_part_not_granted', None), 'a role can come back')
+        self.assertEqual(final(phone()), (None, None), 'an allowed phone is not refused')
+        # register: the verdict's own code decides.
+        from erpnext_drive_integrations.custom_hr import attestation
+        self.pm_at('pm@x')
+        for name, value in (('require_user', lambda: 'sup@x'), ('_device_id', lambda value: value),
+                            ('needs_face_part', lambda user: True), ('revoked_for', lambda **k: False),
+                            ('_chain', lambda chain: [b'leaf']), ('_take_challenge', lambda user, device: b'c'),
+                            ('test_stand_in_for', lambda user: False), ('_attestation_config', lambda: {}),
+                            ('current_revocations', lambda: set()), ('_phone', lambda user, device: None)):
+            self.patch(p, name, value)
+        for name, value in (('enqueue', lambda *a, **k: None),
+                            ('get_doc', lambda values: Doc(dict(values, attested_at=None, modified=None, is_new=lambda: True)))):
+            had = getattr(f, name, None)
+            setattr(f, name, value)
+            self.addCleanup(lambda name=name, had=had: setattr(f, name, had) if had else delattr(f, name))
+        for code in ('device_unlocked', 'boot_state', 'root_of_trust_missing', 'security_level', 'revoked',
+                     'not_yet_valid', 'expired', 'patch_level', 'untrusted_root', 'package_mismatch',
+                     'signature_mismatch', 'challenge_mismatch'):
+            verdict = SimpleNamespace(ok=False, code=code, security_level=None, verified_boot_state=None,
+                                      device_locked=False, os_patch_level=None, package=None)
+            self.patch(attestation, 'verify', lambda certificates, verdict=verdict, **k: verdict)
+            self.assertEqual((self.code(lambda: p.register('DEV-1', [])), f.local.response.get('marks_final')),
+                             ('phone_not_attested', True if code in p.FINAL_CODES else None), code)
+        self.patch(p, 'needs_face_part', lambda user: False)
+        self.assertEqual((self.code(lambda: p.register('DEV-1', [])), f.local.response.get('marks_final')),
+                         ('face_part_not_granted', None))
+        self.assertEqual((self.code(lambda: p.challenge('DEV-1')), f.local.response.get('marks_final')),
+                         ('face_part_not_granted', None))
+
     def test_no_face_files(self):
         p = self.m.phone
         self.pm_at('both@x')
@@ -171,7 +217,9 @@ class RemovedSupervisor(More):
         self.saved, self.told = [], []
         self.patch(s, 'decode_photo', lambda photo: b'jpeg')
         self.patch(fs, 'points_for', lambda *a: None)
-        self.patch(s, 'fail_rule', lambda rule, *a: (17, 78, 10) if rule.__name__ == 'validate_location' else rule(*a))
+        # P215: a team mark's place goes through domain.team_location (the site's zones and its outside rule).
+        self.patch(s, 'fail_rule', lambda rule, *a, **k: (17, 78, 10, False) if rule.__name__ == 'team_location'
+                   else rule(*a, **k))
         self.patch(fs, 'checked', lambda rule, *a: (captured_at, None, False) if rule.__name__ == 'offline_time' else None)
         self.patch(sync, 'removal_bound', lambda site, user, phone: bound)
         self.patch(s, 'shift_details', lambda site, shift, at=None: {'name': 'Day Shift', 'attendance_date': '2026-12-01'})
@@ -246,7 +294,7 @@ class RemovedSupervisor(More):
 # ---------- Q5: a project manager's check-out away from the site ----------
 
 class OwnCheckOut(More):
-    def check_out(self, approver, latitude=17.1, no_location=0, entry=None, poor_gps=0):
+    def check_out(self, approver, latitude=17.1, no_location=0, entry=None, poor_gps=0, outside_zones=None):
         s, f = self.m.service, self.frappe
         self.doc = entry or Doc(name='FAE-9', entry_type='Self', captured_by='pm@x', employee='EMP-PM', site='SITE-1',
                                 check_out_time=None, attendance_status='Present', state='Approved',
@@ -255,7 +303,7 @@ class OwnCheckOut(More):
         self.patch(s, 'require_user', lambda: 'pm@x')
         self.patch(s, 'lock_entry_for_submission', lambda name: self.doc)  # the employee, then the entry
         f.get_doc = lambda *a, **k: Row(name='SITE-1', latitude=17, longitude=78, radius_m=500, maximum_accuracy_m=200,
-                                        poor_gps_site=poor_gps)
+                                        poor_gps_site=poor_gps, outside_zones=outside_zones)
         self.patch(s, 'has_membership', lambda site, user, role, user_role: approver)
         self.patch(s, 'moment', lambda data, with_gps=False: (NOW, NOW) if with_gps else NOW)
         self.patch(s, 'save', lambda doc: doc)
@@ -295,6 +343,18 @@ class OwnCheckOut(More):
         self.assertEqual((out['outside_fence'], out['hr_confirmation_required']), (False, False))
         self.assertEqual(self.told, [])
         self.assertEqual(self.code(lambda: self.check_out(approver=False)), 'outside_fence')
+
+    def test_zones_at_the_check_out(self):
+        # P215: a tunnel portal about 5 km away is one of the site's approved zones.
+        portal = [{'points': [(17.0, 78.0), (17.0, 78.002), (17.002, 78.002), (17.002, 78.0)]},
+                  {'center': (17.045, 78.0), 'radius_m': 150.0}]
+        self.patch(self.m.service, 'fence_args', lambda site: {'zones': portal, 'margin_m': 25})
+        out = self.check_out(approver=True, latitude=17.045)
+        self.assertEqual((out['outside_fence'], out['hr_confirmation_required']), (False, False),
+                         'a project manager in a far zone is at the site')
+        self.assertIsNotNone(self.check_out(approver=False, latitude=17.045)['check_out_time'])
+        self.assertEqual(self.code(lambda: self.check_out(approver=False, latitude=17.02, outside_zones='review')),
+                         'outside_fence', 'a check-out outside every zone is refused, also at a review site')
 
     def confirm(self, user, decision='Approve', doc=None):
         s, f = self.m.service, self.frappe

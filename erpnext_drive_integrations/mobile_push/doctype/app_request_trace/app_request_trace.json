@@ -1,0 +1,93 @@
+{
+  "doctype": "DocType",
+  "name": "App Request Trace",
+  "module": "Mobile Push",
+  "engine": "InnoDB",
+  "description": "TR-1: what each phone app request got (call, outcome code, request ID, app version). Written by the server only; no values sent or answered, no place, no token. Kept for the days set in Native Sign-in Settings (default 14).",
+  "field_order": [
+    "user",
+    "device",
+    "method",
+    "code",
+    "http_status",
+    "request_id",
+    "app_version"
+  ],
+  "fields": [
+    {
+      "fieldname": "user",
+      "label": "User",
+      "fieldtype": "Link",
+      "options": "User",
+      "reqd": 1,
+      "read_only": 1,
+      "search_index": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "device",
+      "label": "Device",
+      "fieldtype": "Data",
+      "length": 10,
+      "read_only": 1,
+      "in_list_view": 1,
+      "description": "The sign-in's device kind (phone, tablet, qr, apple), when known."
+    },
+    {
+      "fieldname": "method",
+      "label": "Call",
+      "fieldtype": "Data",
+      "length": 140,
+      "reqd": 1,
+      "read_only": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "code",
+      "label": "Outcome",
+      "fieldtype": "Data",
+      "length": 40,
+      "read_only": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "http_status",
+      "label": "HTTP status",
+      "fieldtype": "Int",
+      "read_only": 1
+    },
+    {
+      "fieldname": "request_id",
+      "label": "Request ID",
+      "fieldtype": "Data",
+      "length": 90,
+      "read_only": 1
+    },
+    {
+      "fieldname": "app_version",
+      "label": "App version",
+      "fieldtype": "Data",
+      "length": 40,
+      "read_only": 1
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 0,
+      "create": 0,
+      "delete": 0,
+      "report": 1
+    }
+  ],
+  "autoname": "hash",
+  "in_create": 1,
+  "sort_field": "creation",
+  "sort_order": "DESC",
+  "creation": "2026-12-10 09:00:00.000000",
+  "modified": "2026-12-10 09:00:00.000000",
+  "modified_by": "Administrator",
+  "owner": "Administrator",
+  "states": []
+}

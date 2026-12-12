@@ -13,6 +13,9 @@ HR_EXEC = 'HR Exec'
 SUPERVISOR = 'Field Supervisor'
 APPROVER = 'Field Attendance Approver'
 VERIFIER = 'Field Attendance Verifier'
+# DA-2 (10 December 2026): the refusal code as a response header too, under the app headers' prefix (as the send-only
+# token's `X-Unformat-Send-Token`): a POST's 401 may reach the app without its body.
+CODE_HEADER = 'X-Unformat-Code'
 
 
 def is_manager(user=None):
@@ -64,12 +67,18 @@ def is_owner(user=None):
 def require_user():
     """The signed-in user, or 401. A user who is disabled gets the code `account_disabled` beside the sentence (owner,
     7 December 2026, DA-1 on #225): the phone app wipes the faces it holds only on this code, never on a 401 that may
-    be a bad or expired token. Not signed in (Guest) stays a 401 without a code."""
+    be a bad or expired token. Not signed in (Guest) stays a 401 without a code.
+
+    DA-2: the same code also in the header `CODE_HEADER`. Frappe (v16) adds `frappe.local.response_headers` to every
+    answer, an error's too (`frappe.app.process_response`); a job or a test without them sets only the body's code."""
     user = frappe.session.user
     if user == 'Guest':
         frappe.throw(_('Please sign in again.'), frappe.AuthenticationError)
     if not frappe.db.get_value('User', user, 'enabled'):
         frappe.local.response['code'] = 'account_disabled'
+        headers = getattr(frappe.local, 'response_headers', None)
+        if headers is not None:
+            headers[CODE_HEADER] = 'account_disabled'
         frappe.throw(_('Please sign in again.'), frappe.AuthenticationError)
     return user
 

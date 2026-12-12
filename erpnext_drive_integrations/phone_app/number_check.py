@@ -33,8 +33,22 @@ check cannot start (`number_check_not_configured`).
 `not_allowed`, `reason_needed`, `already_verified` and P172's (`phone_only`, `no_check_in`, `away_today`,
 `key_suspended`); for the receiver's two calls `not_allowed` (not a designated receiver, or not its key phone); for the admin's
 `receiver_test` `not_allowed`, `not_found`, `receiver_confirmed`; when a receiver is saved `receiver_user_invalid`,
-`receiver_number_invalid`, `receiver_no_phone`, `receiver_not_android`, `receiver_limit`.
+`receiver_number_invalid`, `receiver_no_phone`, `receiver_not_android`, `receiver_limit`; for the admin's phone calls
+`receiver_add` and `receiver_remove` (MD-2) also `phone_only`, `reason_needed`, `not_found` and the approval's
+(`no_check_in`, `away_today`, `key_suspended`).
+
+**The receiver's points (RV-S1..6, 10 December 2026):** the receiver's two calls are accepted with the send-only token
+(`custom_hr/send_token.py`), so a locked receiver phone still hands messages over and checks in; only a text that
+begins with the word, a space and the code is read (`rules.leading_code`, at most 500 characters), and only that code
+is looked up; `watch` wakes a receiver that missed a check-in (a high-priority data message, `rules.WAKE`), and the
+check-in it answers with counts as one, so a phone that Android holds asleep is not reported silent while it answers;
+`received_at` is read as `2026-12-05T06:10:00Z` (UTC, put on the site's time zone) or as the site's own time; an SMS
+of ours that reached the other SIM of a dual-SIM receiver phone counts as on that receiver (the proof is still the
+sender's number, as signed by the receiver's own device key, so nothing is gained by it). Every hand-over is signed by
+the receiver phone's device key (MD, 10 December 2026, option A: `check_signed_receive`, `receiver_key_register`).
 """
+import hashlib
+import json
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
@@ -55,9 +69,12 @@ ALERT_KEY = 'number_check_receiver_alert'   # set while the admin's alert "no re
 ALERT = 'number-check-receiver'
 WAKE_JOB = 'erpnext_drive_integrations.phone_app.number_check.wake'
 RECEIVER_FIELDS = ['name', 'user', 'number', 'enabled', 'state', 'last_heard', 'battery_pct', 'charging',
-                   'last_used_at', 'alerted', 'test_seed', 'test_digest']
+                   'last_used_at', 'alerted', 'test_seed', 'test_digest', 'device_key_jwk']
+KEY_FIELDS = ('device_key_jwk', 'device_key_at', 'device_key_sha256', 'device_key_serials')
 SERVICE_FIELDS = ('state', 'confirmed_at', 'last_heard', 'battery_pct', 'charging', 'last_used_at', 'alerted',
-                  'test_seed', 'test_digest')
+                  'test_seed', 'test_digest') + KEY_FIELDS
+BEAT_WINDOW_SECONDS = 900   # a signed check-in's `sent_at` may differ from the server clock by this much at most
+KEY_CHALLENGE_SECONDS = 600
 
 
 def refuse(message, code, exc=None):
@@ -281,6 +298,11 @@ def check_receiver(doc):
     if before:
         for field in SERVICE_FIELDS:
             doc.set(field, before.get(field))
+    if not before or not doc.enabled or before.user != doc.user:
+        # Option A: only the phone registers a key (receiver_key_register, as the service); a new record, even one
+        # re-inserted after a delete, has none, and a key belongs to one person's receiver while it is on.
+        for field in KEY_FIELDS:
+            doc.set(field, None)
     doc.number = shown(doc.number) or doc.number
     platforms = {str(p or '').lower() for p in frappe.get_all('Mobile Device', filters={'user': doc.user, 'enabled': 1},
                                                             pluck='platform')}
@@ -290,7 +312,11 @@ def check_receiver(doc):
                                        len(others) if doc.enabled else -1, limit)
     if problems:
         refuse(problems[0][0], problems[0][1], frappe.ValidationError)
-    if not before or before.user != doc.user or not rules.same_number(before.number, doc.number) or not doc.test_digest:
+    if any(rules.same_number(r['number'], doc.number) for r in frappe.get_all(RECEIVER, fields=['name', 'number'])
+           if r['name'] != doc.name):   # on or off; 9000033333 and +919000033333 are one number
+        refuse('Another receiver has this number.', 'receiver_number_taken', frappe.ValidationError)
+    if (not before or before.user != doc.user or not rules.same_number(before.number, doc.number)
+            or not doc.test_digest or getattr(doc.flags, 'receiver_retest', False)):
         _new_test(doc)
 
 
@@ -320,15 +346,96 @@ def receiver_listing():
         refuse('Only the admin sees the receivers.', 'not_allowed', frappe.PermissionError)
     admin_tools.require_phone()
     rows = frappe.get_all(RECEIVER, fields=RECEIVER_FIELDS, order_by='creation asc', limit=admin_tools.LIST_CAP)
+    minutes, now = signup.settings()['number_check_receiver_beat_minutes'], now_datetime()
     items = []
     for row in rows:
+        # NP-16 (10 December 2026): the number as its last four digits only; `silent` when it is on and has not
+        # checked in within `silent_after_s` (or never), as `watch` tells the admin.
         items.append({'name': row['name'], 'user': row.get('user'), 'full_name': admin_tools.full_name(row.get('user')),
-                      'number': shown(row.get('number')), 'enabled': bool(row.get('enabled')),
+                      'number': rules.mask(row.get('number')), 'enabled': bool(row.get('enabled')),
+                      'silent': bool(row.get('enabled')) and rules.receiver_problem(_heard_at(row), now, minutes)
+                      is not None,
                       'state': row.get('state'), 'battery_pct': row.get('battery_pct'),
                       'charging': None if row.get('charging') is None else bool(row.get('charging')),
                       'last_heard': admin_tools.text(row.get('last_heard')),
                       'last_used_at': admin_tools.text(row.get('last_used_at'))})
-    return {'items': items, 'count': len(items), 'limit': signup.settings()['number_check_receivers_max']}
+    return {'items': items, 'count': len(items), 'limit': signup.settings()['number_check_receivers_max'],
+            'silent_after_s': rules.silent_after(minutes) * 60}
+
+
+def _admin_change(reason):
+    """MD-2: the admin's receiver changes from the phone follow the admin's other changes there (`person_block`,
+    `tablet_allow`): an approval under the key-phone rule, the admin on their key phone, with a reason."""
+    from erpnext_drive_integrations.custom_hr import admin_tools, presence
+    from erpnext_drive_integrations.custom_hr import presence_rules
+    presence.guard(presence_rules.APPROVE)
+    crash.require_feature()
+    actor = crash.require_user()
+    if not signup.holds_role(actor, signup.ADMIN_ROLE):
+        refuse('Only the admin sets up receivers.', 'not_allowed', frappe.PermissionError)
+    admin_tools.require_phone()
+    why = str(reason or '').strip()
+    if presence_rules.reason_problem(why):
+        refuse('Give the reason in 5 to 1,000 characters.', 'reason_needed', frappe.ValidationError)
+    return actor, why
+
+
+def _record(actor, text, why):
+    """The Activity Log (subject `number-check-receiver`), as the admin's other phone changes; never stops them."""
+    try:
+        frappe.get_doc({'doctype': 'Activity Log', 'subject': f'{ALERT}: {text}'[:140], 'content': f'{text}. {why}'[:2000],
+                        'operation': '', 'status': 'Success', 'user': actor}).insert(ignore_permissions=True)
+    except Exception:  # noqa: BLE001
+        frappe.log_error(title=f'{ALERT} not recorded')
+
+
+def _answer(code, doc):
+    return {'code': code, 'receiver': doc.name, 'number': rules.mask(doc.number), 'enabled': bool(doc.enabled),
+            'state': rules.RECEIVER_STATE.get(doc.state, 'testing')}
+
+
+def receiver_add(user, number, reason):
+    """MD-2 (10 December 2026): the admin designates a receiver from the phone, as in the Desk: the person, the
+    number of the SIM in their own Android phone. The record's own checks apply (`check_receiver`). A person who has a
+    receiver already gets it back on with this number. Either way it waits for its test message again
+    (`receiver_test`), since the SIM may have moved meanwhile."""
+    actor, why = _admin_change(reason)
+    user = str(user or '').strip()
+    name = user and frappe.db.get_value(RECEIVER, {'user': user}, 'name')
+    try:
+        if name:
+            doc = frappe.get_doc(RECEIVER, name, for_update=True)
+            doc.number, doc.enabled = number, 1
+            doc.flags.receiver_retest = True
+            doc.save(ignore_permissions=True)
+        else:
+            doc = frappe.get_doc({'doctype': RECEIVER, 'user': user, 'number': number, 'enabled': 1})
+            doc.insert(ignore_permissions=True)
+    except (frappe.UniqueValidationError, frappe.DuplicateEntryError):
+        # Another change saved this person or this number between the check and the write (the unique indexes).
+        # The database's own text, with the number in it, is never shown.
+        try:
+            refuse('Another change to the receivers was saved just now. Open the list again.',
+                   'receiver_changed_meanwhile', frappe.ValidationError)
+        except Exception as refusal:  # noqa: BLE001 - the refusal itself, raised again
+            raise refusal from None   # the database's own text is not chained either
+    _record(actor, f'{doc.name} on for {user}', why)
+    return _answer('done', doc)
+
+
+def receiver_remove(receiver, reason):
+    """MD-2: the admin takes a receiver out of use from the phone: it is switched off (the role goes with it, its
+    checks keep their link), as the Desk's switch does. One that is off already: `nothing_to_do`."""
+    actor, why = _admin_change(reason)
+    if not receiver or not frappe.db.exists(RECEIVER, receiver):
+        refuse('This receiver was not found.', 'not_found', frappe.DoesNotExistError)
+    doc = frappe.get_doc(RECEIVER, receiver, for_update=True)
+    if not doc.enabled:
+        return _answer('nothing_to_do', doc)
+    doc.enabled = 0
+    doc.save(ignore_permissions=True)
+    _record(actor, f'{doc.name} off', why)
+    return _answer('done', doc)
 
 
 def _receiver():
@@ -347,10 +454,167 @@ def _receiver():
     return rows[0]
 
 
-def _when(value):
+def _key_challenge_key(user):
+    return 'phone_app:receiver-key-challenge:' + hashlib.sha256(str(user).encode()).hexdigest()
+
+
+def receiver_key_challenge():
+    """Option A (MD, 10 December 2026): a one-time challenge for the receiver phone's device key, valid
+    KEY_CHALLENGE_SECONDS, for the receiver's own person on their key phone (a full session: the send-only token does
+    not reach it)."""
+    from erpnext_drive_integrations.custom_hr import face_crypto
+    row = _receiver()
+    value = secrets.token_bytes(32)
+    frappe.cache.set_value(_key_challenge_key(row['user']), face_crypto.b64(value), expires_in_sec=KEY_CHALLENGE_SECONDS)
+    return {'challenge': face_crypto.b64(value), 'expires_in_s': KEY_CHALLENGE_SECONDS}
+
+
+def _key_chain(chain):
+    from erpnext_drive_integrations.custom_hr import face_crypto
+    if isinstance(chain, str):
+        try:
+            chain = json.loads(chain)
+        except ValueError:
+            chain = None
+    if not isinstance(chain, list) or not 1 <= len(chain) <= 10:
+        refuse('Send the key’s certificate chain, leaf first.', 'receiver_key_not_attested', frappe.ValidationError)
+    out = []
+    for item in chain:
+        try:
+            raw = face_crypto.unb64(item) if isinstance(item, str) else None
+        except ValueError:
+            raw = None
+        if not raw or len(raw) > 16384:
+            refuse('A certificate of the chain is not valid.', 'receiver_key_not_attested', frappe.ValidationError)
+        out.append(raw)
+    return out
+
+
+def _jwk(public_key_der):
+    """The attested key as a JWK; only an EC P-256 key."""
+    import base64
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.serialization import load_der_public_key
     try:
-        return get_datetime(value) if value not in (None, '') else None
+        key = load_der_public_key(public_key_der)
     except (TypeError, ValueError):
+        key = None
+    if not isinstance(key, ec.EllipticCurvePublicKey) or key.curve.name != 'secp256r1':
+        refuse('The receiver phone’s key must be an EC P-256 key. Update the app.', 'receiver_key_unsupported',
+               frappe.ValidationError)
+    numbers = key.public_numbers()
+    part = lambda n: base64.urlsafe_b64encode(n.to_bytes(32, 'big')).rstrip(b'=').decode()
+    return {'kty': 'EC', 'crv': 'P-256', 'x': part(numbers.x), 'y': part(numbers.y)}
+
+
+def receiver_key_register(chain):
+    """Option A: the receiver phone's device key, made in its hardware (no user authentication, so it signs while
+    the phone is locked), with its attestation chain. Checked as a face phone's (`attestation.verify`, the same
+    configuration, Google's revocation list no older than the setting); kept as a JWK with the time. Registering again
+    replaces the key. In the Activity Log, without the number."""
+    from erpnext_drive_integrations.custom_hr import attestation, face_crypto, face_phone
+    row = _receiver()
+    certificates = _key_chain(chain)
+    key = _key_challenge_key(row['user'])
+    value = frappe.cache.get_value(key)
+    frappe.cache.delete_value(key)   # used once, whatever the outcome
+    if not value:
+        refuse('The check expired. Start the receiver key check again.', 'challenge_expired', frappe.ValidationError)
+    config = face_phone._attestation_config()
+    revoked = face_phone.current_revocations()
+    if revoked is None:
+        refuse('Phones cannot be checked now: the list of revoked phone keys is missing or too old. The admin is '
+               'told; try again later.', 'attestation_list_stale')
+    try:
+        verdict = attestation.verify(certificates, challenge=face_crypto.unb64(value), revoked=revoked, **config)
+    except ValueError:   # a mistake in the configuration, not a phone to refuse
+        frappe.log_error(title='Number check: receiver key attestation configuration refused')
+        refuse('Receiver phones cannot be checked: the app’s identity is configured wrongly on this site.',
+               'attestation_not_configured')
+    if not verdict.ok:
+        frappe.local.response['attestation_code'] = verdict.code
+        refuse('This phone did not pass the hardware check (a locked, unmodified phone running our app is needed).',
+               'receiver_key_not_attested', frappe.ValidationError)
+    jwk = _jwk(verdict.public_key_der)
+    key_sha256 = hashlib.sha256(verdict.public_key_der).hexdigest()
+    frappe.db.set_value(RECEIVER, row['name'], {
+        'device_key_jwk': json.dumps(jwk, sort_keys=True), 'device_key_at': now_datetime(),
+        'device_key_sha256': key_sha256, 'device_key_serials': json.dumps(face_phone.chain_serials(certificates))},
+        update_modified=False)
+    _record(row['user'], f'{row["name"]} device key registered', 'The receiver phone registered its device key')
+    if frappe.db.get_global(_key_alert(row['name'])):   # the sweep's alert closes by itself
+        frappe.db.set_global(_key_alert(row['name']), '')
+        _alert(_key_alert(row['name']), 'warning', True, KEY_ALERT_TITLE, 'The receiver phone registered a new key.')
+    return {'ok': True, 'receiver': row['name']}
+
+
+def check_signed_receive(sender, text, received_at, request_id, signature):
+    """Option A: every hand-over is signed by the receiver phone's own device key, under the send-only token and
+    under a full session: a copied token alone marks nothing. Refused before anything is kept: receiver_key_needed (no
+    key registered), receiver_signature_needed, receiver_signature_bad (not this key's, or over other bytes)."""
+    from erpnext_drive_integrations.custom_hr import presence_rules, request_log
+    row = _receiver()
+    if not request_log.clean(request_id):   # the ID is signed with the message: without it a copy could be sent again
+        refuse('Missing request identifier. Update the app.', 'request_id_needed', frappe.ValidationError)
+    jwk = row.get('device_key_jwk')
+    if not jwk:
+        refuse('This receiver phone has not registered its key yet. Open the app while signed in.',
+               'receiver_key_needed', frappe.PermissionError)
+    if not signature:
+        refuse('The message must be signed by this phone. Update the app.', 'receiver_signature_needed',
+               frappe.PermissionError)
+    _verify(jwk, rules.SIGNED_KIND, lambda: rules.signed_receive(sender, text, received_at, request_id), signature)
+
+
+def _verify(jwk, kind, document, signature):
+    from erpnext_drive_integrations.custom_hr import presence_rules
+    try:   # the bytes too: a lone surrogate cannot be UTF-8 (UnicodeEncodeError is a ValueError)
+        good = presence_rules.verify_signature(json.loads(jwk), kind, document(), signature)
+    except (presence_rules.RuleError, TypeError, ValueError):
+        good = False
+    if not good:
+        refuse('The message was not signed by this phone.', 'receiver_signature_bad', frappe.PermissionError)
+
+
+KEY_ALERT_TITLE = 'A number check receiver phone’s key was revoked'
+
+
+def _key_alert(name):
+    return f'{ALERT}-key-{str(name).lower()}'[:80]
+
+
+def key_sweep():
+    """Daily (option A): a receiver key whose attestation chain Google lists as revoked is removed; the phone must
+    register a new one before it hands anything over again. With no current list nothing is removed (the admin is
+    alerted by face_phone.current_revocations)."""
+    from erpnext_drive_integrations.custom_hr import face_phone
+    revoked = face_phone.current_revocations()
+    if not revoked:
+        return 0
+    done = 0
+    for row in frappe.get_all(RECEIVER, fields=['name', 'device_key_serials']):
+        if set(json.loads(row.get('device_key_serials') or '[]')) & set(revoked):
+            frappe.db.set_value(RECEIVER, row['name'], {field: None for field in KEY_FIELDS}, update_modified=False)
+            _record('Administrator', f'{row["name"]} device key removed', 'Google revoked the receiver phone’s key')
+            frappe.db.set_global(_key_alert(row['name']), '1')
+            _alert(_key_alert(row['name']), 'warning', False, KEY_ALERT_TITLE,
+                   'Google revoked the key of a receiver phone. It hands nothing over until it registers a new key: '
+                   'open the app on that phone while signed in; if it cannot, use another phone. See the SOP '
+                   '"The number check\'s receiver phones".')
+            done += 1
+    return done
+
+
+def _when(value):
+    """`received_at` as the site's own time (RV-S5): `2026-12-05T06:10:00Z` (UTC) is put on the site's time zone; a
+    time without a zone is read as written. None for nothing or anything unreadable."""
+    from erpnext_drive_integrations.custom_hr import late_save
+    from erpnext_drive_integrations.custom_hr.domain import RuleError
+    if value in (None, ''):
+        return None
+    try:
+        return late_save.parse(value, late_save._zone())
+    except (RuleError, TypeError, ValueError):
         return None
 
 
@@ -385,7 +649,7 @@ def heard(row, battery_pct=None, charging=None):
         values['charging'] = 1 if plugged else 0
     if row.get('alerted'):
         values['alerted'] = ''
-        _alert(_one(row), 'warning', True, ONE_TITLE, f'The receiver phone {shown(row["number"])} is checking in again.')
+        _alert(_one(row), 'warning', True, ONE_TITLE, f'The receiver phone {rules.mask(row["number"])} is checking in again.')
     frappe.db.set_value(RECEIVER, row['name'], values, update_modified=False)
     if row.get('state') == rules.CONFIRMED and frappe.db.get_global(ALERT_KEY):
         frappe.db.set_global(ALERT_KEY, '')
@@ -406,37 +670,74 @@ def _confirm(row, text):
 
 def receive_from_phone(sender, text, received_at=None):
     """One SMS a receiver's phone got: the sender and the text as they arrived, and when (`received_at`, so a
-    message handed over late, after a gap in the phone's connection, counts from when it arrived). A message
-    without our fixed word is dropped unread (the app should not have sent it). The answer is `{ok: true}` for
-    every message, matched or not."""
+    message handed over late, after a gap in the phone's connection, counts from when it arrived). A message that
+    does not begin with our word, a space and a code is dropped unread (the app should not have sent it), and only
+    that code is looked up (RV-S2). The answer is `{ok: true}` for every message, matched or not."""
     row = _receiver()
     heard(row)
-    if rules.has_word(text) and not _confirm(row, text):
-        receive(sender, text, _when(received_at), receiver=row['name'])
+    code = rules.leading_code(text)
+    if code and not _confirm(row, code):
+        receive(sender, code, _when(received_at), receiver=row['name'])
     return dict(RECEIVED)
 
 
-def beat(battery_pct=None, charging=None):
-    """A receiver phone's check-in, with its battery level when the app sends it. Answers how often to check in
-    (`every_s`), after how long a silence the admin is told (`silent_after_s`), the word a message must carry to
-    be handed over (`word`), and whether this receiver is in use yet (`state`: `testing` or `confirmed`)."""
+def beat(battery_pct=None, charging=None, request_id=None, sent_at=None, signature=None):
+    """A receiver phone's check-in, with its battery level when the app sends it, signed by the phone's device key
+    (option A: a copied token alone cannot keep a dead receiver alive) over `rules.signed_beat`, with its own
+    `request_id` and `sent_at` (UTC, within BEAT_WINDOW_SECONDS of the server's clock). A repeat of a request ID
+    counts once. Answers how often to check in (`every_s`), after how long a silence the admin is told
+    (`silent_after_s`), the word a message must carry to be handed over (`word`), and whether this receiver is in use
+    yet (`state`: `testing` or `confirmed`)."""
+    from erpnext_drive_integrations.custom_hr import request_log
     row = _receiver()
-    heard(row, battery_pct, charging)
+    if not request_log.clean(request_id):
+        refuse('Missing request identifier. Update the app.', 'request_id_needed', frappe.ValidationError)
+    if not row.get('device_key_jwk'):
+        refuse('This receiver phone has not registered its key yet. Open the app while signed in.',
+               'receiver_key_needed', frappe.PermissionError)
+    if not signature:
+        refuse('The check-in must be signed by this phone. Update the app.', 'receiver_signature_needed',
+               frappe.PermissionError)
+    _verify(row['device_key_jwk'], rules.BEAT_KIND, lambda: rules.signed_beat(battery_pct, charging, request_id, sent_at),
+            signature)
+    at = _when(sent_at)
+    if at is None or abs((now_datetime() - at).total_seconds()) > BEAT_WINDOW_SECONDS:
+        refuse('The phone’s clock is wrong. Set the phone’s date and time to automatic.', 'receiver_clock_wrong',
+               frappe.ValidationError)
+    seen = 'phone_app:receiver-beat:' + hashlib.sha256(f'{row["name"]}|{request_id}'.encode()).hexdigest()
+    if not frappe.cache.get_value(seen):
+        frappe.cache.set_value(seen, 1, expires_in_sec=2 * BEAT_WINDOW_SECONDS)
+        heard(row, battery_pct, charging)
     minutes = signup.settings()['number_check_receiver_beat_minutes']
     state = frappe.db.get_value(RECEIVER, row['name'], 'state')
     return {'ok': True, 'every_s': minutes * 60, 'silent_after_s': rules.silent_after(minutes) * 60,
             'word': rules.WORD, 'state': rules.RECEIVER_STATE.get(state, 'testing')}
 
 
-def wake():
+def wake(users=None):
     """Background job, when a check starts: every receiver that is on gets one silent data message, so its app is
-    awake when the SMS lands. It carries nothing about the check."""
+    awake when the SMS lands. It carries nothing about the check. `users` (from `watch`): only these receivers'
+    people."""
     notices, _rules = _notices()
     sender = notices and notices._sender()
-    users = sorted({row['user'] for row in receivers()})
+    users = sorted({row['user'] for row in receivers() if users is None or row['user'] in users})
     if not sender or not users:
         return 0
     return sender.deliver(users, rules.WAKE)
+
+
+WAKES_UNHEARD = 3
+WAKES_KEY = 'number_check_receiver_wakes:'
+
+
+def _woken(row, now, minutes):
+    if _heard_at(row):
+        return (now - _heard_at(row)).total_seconds() >= minutes * 60 * 1.5
+    count = int(frappe.db.get_global(WAKES_KEY + row['name']) or 0)
+    if count >= WAKES_UNHEARD:
+        return False
+    frappe.db.set_global(WAKES_KEY + row['name'], str(count + 1))
+    return True
 
 
 def watch():
@@ -450,6 +751,11 @@ def watch():
         return None
     minutes = signup.settings()['number_check_receiver_beat_minutes']
     now, found, live = now_datetime(), {}, False
+    # RV-S3: a receiver late by half a check-in is woken; the check-in it answers with counts as one (`heard`). One
+    # never heard from is woken at most WAKES_UNHEARD times; its first check-in ends that for good.
+    quiet = sorted({row['user'] for row in rows if _woken(row, now, minutes)})
+    if quiet:
+        frappe.enqueue(WAKE_JOB, queue='short', enqueue_after_commit=False, users=quiet)
     for row in rows:
         problem = rules.receiver_problem(_heard_at(row), now, minutes)
         live = live or (not problem and row.get('state') == rules.CONFIRMED)
@@ -459,7 +765,7 @@ def watch():
         if not row.get('alerted'):
             frappe.db.set_value(RECEIVER, row['name'], 'alerted', problem, update_modified=False)
             _alert(_one(row), 'warning', False, ONE_TITLE, rules.RECEIVER_PROBLEMS[problem].format(
-                number=shown(row['number']), minutes=rules.silent_after(minutes),
+                number=rules.mask(row['number']), minutes=rules.silent_after(minutes),
                 battery=rules.battery_text(rules.battery(row.get('battery_pct')), row.get('charging'))))
     if not live:
         found[ALERT] = rules.NONE_ALIVE

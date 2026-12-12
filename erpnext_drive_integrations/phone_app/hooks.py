@@ -6,6 +6,8 @@ cloud_features."""
 scheduler_events = {
     "hourly": ["erpnext_drive_integrations.phone_app.crash.check_rising",
                "erpnext_drive_integrations.phone_app.number_check.sweep"],
+    # Option A (10 December 2026): a receiver key Google lists as revoked is removed.
+    "daily": ["erpnext_drive_integrations.phone_app.number_check.key_sweep"],
     # P184: the receiver phone's missed check-ins (owner, 5 December 2026).
     "cron": {"*/5 * * * *": ["erpnext_drive_integrations.phone_app.number_check.watch"]},
 }

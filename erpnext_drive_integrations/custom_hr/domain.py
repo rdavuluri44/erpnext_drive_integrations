@@ -34,14 +34,19 @@ def distance_metres(lat1, lon1, lat2, lon2):
 
 
 def validate_location(latitude, longitude, accuracy, site_lat, site_lon, radius, maximum_accuracy,
-                      boundary=None, margin_m=0.0):
+                      boundary=None, margin_m=0.0, zones=None):
     """Inside the site's fence and accurate enough. P177: when the site has a walked boundary (three or more
     points), the fence is that polygon plus margin_m; otherwise the point and radius as before. Callers that pass no
-    boundary keep today's rule unchanged (site_boundary_service.fence_args gives both values for a site)."""
+    boundary keep today's rule unchanged (site_boundary_service.fence_args gives both values for a site).
+    P215: with `zones` (the site's approved zones, its walked boundary among them), inside any zone is inside."""
     lat, lon, acc = coordinates(latitude, longitude, accuracy)
     if acc > maximum_accuracy:
         raise RuleError('GPS is not accurate enough. Move outdoors and fetch the location again.', 'location_inaccurate')
-    if boundary and len(boundary) >= 3:
+    if zones:
+        from erpnext_drive_integrations.custom_hr.site_boundary import inside_any
+        if not inside_any(zones, lat, lon, margin_m):
+            raise RuleError('You are outside this site’s permitted attendance area.', 'outside_fence')
+    elif boundary and len(boundary) >= 3:
         from erpnext_drive_integrations.custom_hr.site_boundary import contains
         if not contains(boundary, lat, lon, margin_m)[0]:
             raise RuleError('You are outside this site’s permitted attendance area.', 'outside_fence')
@@ -154,14 +159,30 @@ CLOCK_TOLERANCE = timedelta(minutes=2)
 AUTO_CHECKOUT = timedelta(hours=12)
 
 
-def corrected_time(now, offline=False, device_time=None, clock_offset_s=0):
+def kept_online_time(now, device_time=None, clock_offset_s=0, window_s=None):
+    """OUT-2 (10 December 2026): an online own check-in sent again after its first send never arrived keeps the time
+    the phone took it (`device_captured_at`, signed with the check-in, plus `clock_offset_s`), but only within the
+    window its server cue already proves (`window_s`: the cue was given at most that long before this arrival, and
+    the photo was taken after it): never earlier than now minus the window, never later than now. Without a window or
+    a time it is now, as before."""
+    if not window_s or not isinstance(device_time, datetime):
+        return now
+    offset = clock_offset_s if isinstance(clock_offset_s, (int, float)) and not isinstance(clock_offset_s, bool) \
+        and math.isfinite(clock_offset_s) else 0
+    kept = device_time + timedelta(seconds=max(min(offset, OFFLINE_LIMIT.total_seconds()),
+                                               -OFFLINE_LIMIT.total_seconds()))
+    return min(max(kept, now - timedelta(seconds=int(window_s))), now)
+
+
+def corrected_time(now, offline=False, device_time=None, clock_offset_s=0, window_s=None):
     """When a capture happened, on the server's clock.
 
-    Online, it happened now and the phone's clock is not used. Offline, the phone sends its own clock reading and
+    Online, it happened now and the phone's clock is not used (but see `kept_online_time`: with `window_s`, the time
+    it was taken within the cue's window). Offline, the phone sends its own clock reading and
     the difference to the server clock it measured at its last connection (server minus phone, in seconds); the
     corrected time must lie within the last day and not in the future."""
     if not offline:
-        return now
+        return kept_online_time(now, device_time, clock_offset_s, window_s)
     if isinstance(clock_offset_s, bool) or not isinstance(clock_offset_s, (int, float)) or \
             not math.isfinite(clock_offset_s) or abs(clock_offset_s) > OFFLINE_LIMIT.total_seconds():
         raise RuleError('The phone clock difference is invalid. Connect once and try again.', 'clock_invalid')
@@ -175,11 +196,11 @@ def corrected_time(now, offline=False, device_time=None, clock_offset_s=0):
     return captured_at
 
 
-def capture_time(now, gps_time, offline=False, device_time=None, clock_offset_s=0, freshness=None):
+def capture_time(now, gps_time, offline=False, device_time=None, clock_offset_s=0, freshness=None, window_s=None):
     """(captured_at, gps_time) on the server's clock; the location must have been fetched within `freshness` (five
     minutes unless the setting in force says otherwise, P141) of the capture (the phone's GPS time gets the same clock
     correction as its capture time). `freshness` may be a callable of the capture time."""
-    captured_at = corrected_time(now, offline, device_time, clock_offset_s)
+    captured_at = corrected_time(now, offline, device_time, clock_offset_s, window_s)
     if callable(freshness):
         freshness = freshness(captured_at)
     freshness = freshness or GPS_FRESHNESS
@@ -302,17 +323,65 @@ def refuse_made_up(reported):
 
 
 def own_location(no_location, latitude, longitude, accuracy, site_lat, site_lon, radius, maximum_accuracy,
-                 boundary=None, margin_m=0.0):
+                 boundary=None, margin_m=0.0, zones=None):
     """(latitude, longitude, accuracy, missing) for the person's own check-in or check-out. With a location: inside
     the fence and accurate enough, as always. Where the phone gets no location at all (deep in a tunnel) the app
     says so, and the entry carries no place and the mark `missing`; coordinates sent with it are not kept."""
     if no_location:
         return None, None, None, True
     return (*validate_location(latitude, longitude, accuracy, site_lat, site_lon, radius, maximum_accuracy,
-                               boundary, margin_m), False)
+                               boundary, margin_m, zones), False)
 
 
-def approver_own_location(no_location, latitude, longitude, accuracy, site_lat, site_lon, radius, maximum_accuracy):
+OUTSIDE_REVIEW, OUTSIDE_REFUSE = 'review', 'refuse'
+
+
+ZONE_DISTANCE_KM = (30.0, 1.0, 200.0)  # a site's zone_max_distance_km: default, lowest, highest (P215)
+
+
+def zone_distance_ok(value):
+    """True when a site's `zone_max_distance_km` is a number from 1 to 200."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(number) and ZONE_DISTANCE_KM[1] <= number <= ZONE_DISTANCE_KM[2]
+
+
+def outside_setting(value):
+    """A site's `outside_zones` (P215): `review` or `refuse`. Anything else, also no value (a site saved before P215),
+    is `refuse`: nothing loosens on migrate; a new site starts at `review` (guards.FieldSiteBase)."""
+    return value if value in (OUTSIDE_REVIEW, OUTSIDE_REFUSE) else OUTSIDE_REFUSE
+
+
+def own_location_zoned(no_location, latitude, longitude, accuracy, site_lat, site_lon, radius, maximum_accuracy,
+                       outside=OUTSIDE_REFUSE, **fence):
+    """(latitude, longitude, accuracy, missing, outside_zones) for one's own check-in or correction (P215). Inside
+    the fence as `own_location`; outside it, the site's admin setting decides: `refuse` (`outside_fence`, as before)
+    or `review` (kept with the mark `outside_zones`, for the site's approver; the location must still be a real one,
+    accurate enough)."""
+    try:
+        return (*own_location(no_location, latitude, longitude, accuracy, site_lat, site_lon, radius,
+                              maximum_accuracy, **fence), False)
+    except RuleError as error:
+        if error.code != 'outside_fence' or outside != OUTSIDE_REVIEW:
+            raise
+    # No fence (radius 0, no zones): only the location's own checks.
+    return (*own_location(False, latitude, longitude, accuracy, site_lat, site_lon, 0, maximum_accuracy), True)
+
+
+def team_location(latitude, longitude, accuracy, site_lat, site_lon, radius, maximum_accuracy, outside=OUTSIDE_REFUSE,
+                  **fence):
+    """(latitude, longitude, accuracy, outside_zones) for a team mark (a supervisor's capture, the face queue, an
+    offline team mark; P215): the same zones and the same per-site outside rule as one's own check-in, always with a
+    location."""
+    lat, lon, acc, _, away = own_location_zoned(False, latitude, longitude, accuracy, site_lat, site_lon, radius,
+                                                maximum_accuracy, outside, **fence)
+    return lat, lon, acc, away
+
+
+def approver_own_location(no_location, latitude, longitude, accuracy, site_lat, site_lon, radius, maximum_accuracy,
+                          zones=None, margin_m=0.0, boundary=None):
     """(latitude, longitude, accuracy, missing, outside) for a site approver's (project manager's) own check-in at
     their own site (owner, 1 December 2026: they go out on official work, so the fence does not stop them). Without a
     location, or outside the fence, it is accepted and marked; the location must still be a real one, accurate
@@ -322,7 +391,11 @@ def approver_own_location(no_location, latitude, longitude, accuracy, site_lat, 
     lat, lon, acc = coordinates(latitude, longitude, accuracy)
     if acc > maximum_accuracy:
         raise RuleError('GPS is not accurate enough. Move outdoors and fetch the location again.', 'location_inaccurate')
-    outside = radius > 0 and distance_metres(lat, lon, float(site_lat), float(site_lon)) > radius
+    if zones:  # P215: inside any approved zone of the site is not away from it
+        from erpnext_drive_integrations.custom_hr.site_boundary import inside_any
+        outside = not inside_any(zones, lat, lon, margin_m)
+    else:
+        outside = radius > 0 and distance_metres(lat, lon, float(site_lat), float(site_lon)) > radius
     return lat, lon, acc, False, bool(outside)
 
 

@@ -159,6 +159,16 @@ class Once(unittest.TestCase):
             self.assertEqual(request_log.once('submit', none, lambda: {'name': 'FAE-1'}), {'name': 'FAE-1'})
         self.assertEqual(site.log, {}, 'nothing is written down, and the answer is unchanged')
 
+    def test_without_a_request_the_id_argument_still_works(self):
+        # A background job or `bench execute`: Frappe's request is not bound, so reading a header raises.
+        Site()
+
+        def unbound(key, default=None):
+            raise RuntimeError('object is not bound')
+        frappe.get_request_header = unbound
+        self.assertEqual(request_log.once('review', RID, lambda: {'name': 'FAE-1'}, 'FAE-1'),
+                         {'name': 'FAE-1', 'request_id': RID})
+
     def test_something_that_is_not_an_id_is_refused_before_anything_runs(self):
         Site()
         for bad in ('short', 'x' * 81, 'has space ' * 3, 'semi;colon' * 3, 12345678901234567890, ['r' * 20]):
@@ -311,6 +321,52 @@ class Status(unittest.TestCase):
         for bad in (None, '', 'short'):
             with self.assertRaises(Refused):
                 request_log.status(bad)
+
+
+class Abandoned(unittest.TestCase):
+    """RS-1 (10 December 2026): a row written down whose answer never came answers `in_progress` only while its call
+    may still run (ABANDONED_AFTER, 10 minutes); after that `not_received`, and the app's resend with the same ID
+    removes the row and is carried out once. `status` itself (a GET) writes nothing."""
+
+    def setUp(self):
+        self.site = Site(user='sup@x')
+        frappe.utils = types.SimpleNamespace(get_datetime=lambda v: datetime.fromisoformat(str(v)),
+                                             now_datetime=lambda: datetime(2026, 12, 1, 12, 0, 0))
+        self.addCleanup(delattr, frappe, 'utils')
+
+    def left(self, minutes_ago, user='sup@x'):
+        self.site.log['R0'] = Row(request_id=RID, user=user, method='self_check_in', outcome=None, name='R0',
+                                  creation=f'2026-12-01 11:{60 - minutes_ago:02d}:00')
+
+    def test_nine_minutes_is_still_running(self):
+        self.left(9)
+        answer = request_log.status(RID)
+        self.assertEqual((answer['state'], answer['received']), ('in_progress', True))
+        self.assertIn('R0', self.site.log, 'a call that may still run keeps its row')
+
+    def test_eleven_minutes_is_not_received_and_the_resend_removes_the_row_and_runs_once(self):
+        self.left(11)
+        self.assertEqual(request_log.status(RID), {'request_id': RID, 'received': False, 'state': 'not_received',
+                                                   'keep_days': 90, 'found': []})
+        self.assertIn('R0', self.site.log, 'status writes nothing')
+        carried = []
+        out = request_log.once('self_check_in', RID, lambda: carried.append(1) or {'name': 'FAE-1'})
+        self.assertNotIn('R0', self.site.log, 'the resend removed the abandoned row')
+        self.assertEqual((out, carried), ({'name': 'FAE-1', 'request_id': RID}, [1]), 'the resend runs once')
+        again = request_log.once('self_check_in', RID, lambda: self.fail('carried out twice'))
+        self.assertTrue(again['repeated'])
+        self.assertEqual(request_log.status(RID)['state'], 'done')
+
+    def test_someone_else_s_abandoned_id_still_answers_not_received_and_is_left_alone(self):
+        self.left(11, user='other@x')
+        self.assertEqual(request_log.status(RID)['state'], 'not_received')
+        self.assertIn('R0', self.site.log, 'nobody removes another person\'s row')
+
+    def test_a_record_made_by_the_call_still_answers_done(self):
+        self.left(11)
+        self.site.entries['FAE-1'] = Row(name='FAE-1', request_id=RID, captured_by='sup@x', state='Draft', revision=1,
+                                         creation='2026-12-01 11:49:00')
+        self.assertEqual(request_log.status(RID)['state'], 'done')
 
 
 class Surface(unittest.TestCase):
@@ -494,7 +550,9 @@ class Review(unittest.TestCase):
         self.addCleanup(delattr, frappe, 'utils')
         site.log['R0'] = Row(request_id=RID, user='pm@x', method='review', outcome=None, name='R0',
                              creation='2026-12-01 11:00:00')
-        self.assertEqual(request_log.status(RID)['state'], 'in_progress', 'L1: no answer yet is not "done"')
+        # RS-1 (10 December 2026): an hour without its answer is abandoned: `status` says so and writes nothing.
+        self.assertEqual(request_log.status(RID)['state'], 'not_received', 'L1: no answer yet is not "done"')
+        self.assertIn('R0', site.log, 'a GET removes nothing; the resend does')
         self.assertEqual(request_log.once('review', RID, lambda: {'name': 'FAE-1', 'state': 'Approved'}),
                          {'name': 'FAE-1', 'state': 'Approved', 'request_id': RID})
         self.assertNotIn('R0', site.log, 'the abandoned row is gone')

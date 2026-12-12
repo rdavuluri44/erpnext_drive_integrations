@@ -1,0 +1,58 @@
+#!/usr/bin/python3
+"""The Web bar's buttons (P219; owner, 10 and 11 December 2026): sway's bar "web" runs this as the kiosk user
+(status_command in /usr/share/thinclient/sway/config). The bar is shown on the Web workspace only.
+
+It prints two blocks in the i3bar protocol with click events on: "← Desk" (the Desk comes to the front; the Web
+window stays as it is) and "Close" (the Web browser ends; its downloads wait for the Desk to save them, see
+thinclient-web-ctl). A click is passed to thinclient-web-ctl over its socket. Nothing else: no keys, no menu.
+Written with AI assistance (Claude).
+"""
+import json
+import os
+import sys
+
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+sys.dont_write_bytecode = True
+import tcweb  # noqa: E402
+
+BUTTON = {'color': '#1f2933', 'background': '#e4e7eb', 'border': '#9aa5b1', 'separator': False,
+          'separator_block_width': 12, 'align': 'center', 'markup': 'none'}
+BLOCKS = [dict(BUTTON, name='desk', full_text='  ← Desk  ', min_width='  ← Desk  '),
+          dict(BUTTON, name='close', full_text='  Close  ', min_width='  Close  ')]
+VERBS = {'desk': 'desk', 'close': 'close'}
+
+
+def header():
+    return json.dumps({'version': 1, 'click_events': True}) + '\n[\n' + json.dumps(BLOCKS) + ',\n'
+
+
+def click(line, call=None):
+    """One line of sway's click stream ("[" first, then one JSON object per line, after the first with a leading
+    comma). Returns the verb sent, or None."""
+    text = line.strip().lstrip(',').strip()
+    if not text or text == '[':
+        return None
+    try:
+        event = json.loads(text)
+    except ValueError:
+        return None
+    verb = VERBS.get(event.get('name')) if isinstance(event, dict) else None
+    if verb is None or event.get('button', 1) != 1:
+        return None
+    try:
+        (call or (lambda v: tcweb.Client().call(v)))(verb)
+    except tcweb.CtlError as exc:
+        print(f'thinclient-web-bar: {verb}: {exc.code}', file=sys.stderr, flush=True)
+    return verb
+
+
+def main():
+    sys.stdout.write(header())
+    sys.stdout.flush()
+    for line in sys.stdin:
+        click(line)
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

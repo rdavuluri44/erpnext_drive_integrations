@@ -23,6 +23,11 @@ details only after the app lock, from ERPNext, as the signed-in person.
 - `Native Sign-in Settings` (single DocType, System Manager only; P134): the maximum age of a phone app sign-in,
   30 days by default, 1 to 90, checked on save, changes kept in its versions. It lives here because the portal is
   not a Frappe module folder; the rule and its default are in `portal/mobile.py`, which enforces it (portal README).
+  Since P216 also the trace's keep time (`trace_keep_days`, 14 days, 1 to 30; TR-1); its default is written by the
+  patch `patches/sign_in_defaults.py`. `patches/native_sign_in_chains.py` (RT-1) closes the phone renewal tokens
+  issued before the renewal rule (portal README).
+- `App Request Trace` (DocType, System Manager read only; TR-1, P216) and the Script Report of the same name: what
+  each phone app request got, written by `portal/trace.py` (portal README). Here for the same reason as the settings.
 - `Mobile Device` (DocType, System Manager only): one row per phone: person, platform, push address (hidden),
   on/off, registered. **One phone per person**: registering a new phone removes the older one; the same push
   address signed in by someone else moves to them; a disabled user's phones are removed.
@@ -39,7 +44,8 @@ details only after the app lock, from ERPNext, as the signed-in person.
   missed alert still shows in the app.
 - `api.py`: a removed phone is deleted for good (no copy of its address in Deleted Document), and each person may
   call each of the two calls 30 times an hour; with `cloud_features.mobile_push: false` the calls are refused too.
-- A message carries only the notification service's own extra fields (`needs`, `sound`, `count`, `oldest_hours`),
+- A message carries only the notification service's own extra fields (`needs`, `sound`, `count`, `oldest_hours`,
+  and `what` on a mail `read`, ML-A1),
   each at most 32 characters; anything else is dropped. Beside a mark it also carries `seq` (S5, 2 December 2026:
   the order of the messages for that mark, digits; `send` and `deliver` take each person's in `seqs`), so the phone
   can ignore a removal older than the alert it shows.
@@ -49,6 +55,10 @@ details only after the app lock, from ERPNext, as the signed-in person.
   the phone at high priority only for messages that show something, and lowers an app that does it for messages
   that show nothing. `rules.QUIET_KINDS` lists the quiet kinds; `rules.message` and `rules.priority` are part of the
   app's contract fingerprint (`custom_hr/contract.py`).
+- **`send_wake` (BG-S9, 10 December 2026):** the one kind with a longer life (`rules.TTL`, a day instead of an
+  hour), carrying nothing but its kind, at high priority, so a silent key phone with unsent work sends it as soon as
+  it is back in signal (`custom_hr/send_token.wake_job`). Like `receiver_wake` it shows nothing; if Android lowers
+  the app for it, it is the first kind to move to `QUIET_KINDS`.
 - `events.clean_up` (daily): phone records switched off, or not seen for 90 days, are deleted for good; a phone in
   use registers again at its next sign-in.
 - `rules.py`: the rules without Frappe.

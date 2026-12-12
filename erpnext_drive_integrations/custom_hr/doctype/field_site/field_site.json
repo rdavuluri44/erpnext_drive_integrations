@@ -18,6 +18,9 @@
     "team_photo_required",
     "face_live_step_required",
     "poor_gps_site",
+    "zone_approver",
+    "outside_zones",
+    "zone_max_distance_km",
     "engineer_verification",
     "members",
     "assets"
@@ -112,6 +115,28 @@
       "fieldtype": "Check",
       "default": "0",
       "description": "Off (the default): a person checking in or out themselves must send a location; without one it is refused (location_needed). On (a tunnel, a deep basement): a check-in without a location is accepted, always with the site's selfie checked against the person's own registered face with the live check, whatever Face check at own check-in says, and always goes to an approver. Owner, 2 December 2026."
+    },
+    {
+      "fieldname": "zone_approver",
+      "label": "Who approves a new zone",
+      "fieldtype": "Select",
+      "options": "project_manager\nadmin",
+      "default": "project_manager",
+      "description": "P215: project_manager (the site's project managers) or admin. The admin may always decide; a zone proposed by someone who may approve it is approved at once."
+    },
+    {
+      "fieldname": "outside_zones",
+      "label": "A check-in outside every zone",
+      "fieldtype": "Select",
+      "options": "\nreview\nrefuse",
+      "description": "P215: review (kept, marked and sent to the site's approver) or refuse (refused as outside the fence). Empty (a site saved before P215) means refuse; a new site starts at review."
+    },
+    {
+      "fieldname": "zone_max_distance_km",
+      "label": "Largest distance of a zone from the site (km)",
+      "fieldtype": "Float",
+      "default": "30",
+      "description": "P215: a new zone's centre lies within this distance of the site's point (1 to 200 km)."
     },
     {
       "fieldname": "engineer_verification",

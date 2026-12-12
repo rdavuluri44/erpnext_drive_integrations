@@ -33,7 +33,8 @@ DATA = os.environ.get('THINCLIENT_DATA', '/run/thinclient-data')
 NOTE = 'wifi-start.log'
 MAX_BYTES = 200 * 1024        # the server takes at most 256 KB
 UNITS = ('thinclient-wifi-restore', 'thinclient-wifi', 'thinclient-vault', 'thinclient-tailnet', 'thinclient-settings',
-         'thinclient-kiosk', 'thinclient-stick-update', 'thinclient-stick-good', 'thinclient-report')
+         'thinclient-kiosk', 'thinclient-stick-update', 'thinclient-stick-good', 'thinclient-report',
+         'thinclient-bluetooth-on@*')
 NODE = re.compile(r'^[a-z][a-z0-9-]{0,62}$')
 WAIT_SECONDS = 600            # how long one run waits for the node to join, or for a send that failed to go through
 RETRY_SECONDS = 30
@@ -81,6 +82,20 @@ def masked(text):
     return ADDRESS.sub('xx:xx:xx:xx:xx:xx', text)
 
 
+def verdict(adapter, switches, shown):
+    """One line a support person reads first (P205): ready, or what stops phone sign-in from using Bluetooth.
+    switches: (soft, hard) per Bluetooth radio switch; shown: `bluetoothctl show`."""
+    if not adapter:
+        return 'no adapter: the kernel made none (a missing driver or firmware, or no Bluetooth in this PC)'
+    if any(hard for _, hard in switches):
+        return 'blocked in hardware: a key, a switch or the firmware setup; software cannot lift it'
+    if any(soft for soft, _ in switches):
+        return 'blocked by software: the start step did not lift it (see thinclient-bluetooth-on below)'
+    if re.search(r'^\s*Powered:\s*yes\s*$', shown, re.M):
+        return 'ready: the adapter is on'
+    return 'not powered: no block, but BlueZ has not switched the adapter on'
+
+
 def bluetooth():
     """What a support person needs to tell why phone sign-in finds no Bluetooth (P205): the PC's model, each Bluetooth
     adapter the kernel made and its driver, the radio switches (rfkill: soft = switched off by software, hard = by a
@@ -88,6 +103,15 @@ def bluetooth():
     wireless USB devices (a chip whose driver did not start), and the kernel's and BlueZ's own lines about it.
     Never a serial number; every Bluetooth address is masked."""
     out = []
+    shown = run(['bluetoothctl', '--timeout', '5', 'show']).strip()
+    switches = []
+    rfkill = os.path.join(SYS, 'class/rfkill')
+    for r in sorted(os.listdir(rfkill)) if os.path.isdir(rfkill) else []:
+        base = os.path.join(rfkill, r)
+        if read_text(os.path.join(base, 'type')) == 'bluetooth':
+            switches.append((read_text(os.path.join(base, 'soft')) == '1', read_text(os.path.join(base, 'hard')) == '1'))
+    out.append('state: ' + verdict(os.path.isdir(os.path.join(SYS, 'class/bluetooth')) and any(
+        re.fullmatch(r'hci\d+', a) for a in os.listdir(os.path.join(SYS, 'class/bluetooth'))), switches, shown))
     dmi = os.path.join(SYS, 'class/dmi/id')
     model = ' '.join(v for v in (read_text(os.path.join(dmi, f)) for f in ('sys_vendor', 'product_name',
                                                                          'product_version')) if v)
@@ -119,7 +143,6 @@ def bluetooth():
                        f'{read_text(os.path.join(parent, "idProduct"))} {read_text(os.path.join(parent, "product"))}'
                        f' (interface {d}, driver '
                        f'{os.path.basename(os.path.realpath(os.path.join(usb, d, "driver"))) if os.path.exists(os.path.join(usb, d, "driver")) else "(none)"})')
-    shown = run(['bluetoothctl', '--timeout', '5', 'show']).strip()
     out.append('BlueZ: ' + (' | '.join(line.strip() for line in shown.splitlines()
                                        if re.match(r'\s*(Controller|Powered|PowerState|Discoverable|Pairable)\b',
                                                    line)) or '(no answer)'))

@@ -1,0 +1,60 @@
+# The thin client's sway configuration (P219; sway chosen by the owner, 11 December 2026). thinclient-kiosk.service
+# starts sway with this file only (sway -c): sway's own default configuration and /etc/sway are never read.
+#
+# Two workspaces: "desk" (the kiosk browser, full screen, as with cage before) and "web" (the Web app's browser, with
+# the bar "web" that holds "<- Desk" and "Close"). thinclient-web-ctl switches between them over sway's IPC socket
+# (tcwindow.py); the person switches with the Desk's "Web" button and the bar's buttons.
+#
+# There are no key bindings at all: no key switches workspaces, reloads this file or ends sway, and no mode exists.
+# Written with AI assistance (Claude).
+
+# No X11 programs (the image has no Xwayland); no sway messages or dialogs on the screen.
+xwayland disable
+swaynag_command -
+
+# Windows: no borders or title bars; a window cannot pull itself to the front; the mouse never moves the focus;
+# windows cannot be dragged or floated by the person.
+default_border none
+default_floating_border none
+focus_on_window_activation none
+focus_follows_mouse no
+mouse_warping none
+floating_modifier none
+tiling_drag disable
+
+# The first workspace on every screen is the Desk's.
+workspace desk output *
+
+# Keyboard: the layout comes from the signed settings (XKB_DEFAULT_LAYOUT and _VARIANT in /etc/thinclient/kiosk.env).
+# srvrkeys:none: Ctrl+Alt+F1 to F12 are plain function keys, never a switch to another console (sway switches
+# consoles on the XF86Switch_VT keys only; sway/input/keyboard.c).
+input type:keyboard xkb_options srvrkeys:none
+
+# The Web bar: invisible until the Web workspace is shown (thinclient-web-ctl: "bar web mode dock"), hidden again on
+# the Desk. No workspace buttons, no tray; its two buttons come from thinclient-web-bar.
+bar {
+    id web
+    mode invisible
+    hidden_state hide
+    modifier none
+    position top
+    workspace_buttons no
+    binding_mode_indicator no
+    tray_output none
+    font pango:DejaVu Sans 13
+    height 40
+    status_padding 6
+    status_command /usr/local/sbin/thinclient-web-bar
+    colors {
+        background #f5f7fa
+        statusline #1f2933
+        separator #f5f7fa
+    }
+}
+
+# Idle: no key or mouse anywhere for 30 seconds tells thinclient-web-ctl, which counts the Web app's idle time
+# (web.idle_minutes) from the last input.
+exec swayidle timeout 30 '/usr/local/sbin/thinclient-web-ctl seat idle 30' resume '/usr/local/sbin/thinclient-web-ctl seat active'
+
+# The kiosk browser, as before. When it ends, sway ends, and thinclient-kiosk.service starts both again.
+exec sh -c '/usr/local/bin/thinclient-browser; swaymsg exit'

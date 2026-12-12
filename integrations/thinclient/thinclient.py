@@ -52,6 +52,10 @@ DEFAULTS = {
     'update_url': '',               # the stick's update address (https folder with latest.json); '' = no updates
     'update_max_kbps': 512,         # how fast the stick fetches an update (0: no limit), so a branch line is not taken
     'update_keyring_b64': '',       # the public key(s), base64 of a gpg keyring, that sign latest.json
+    # P222 (owner, 11 December 2026): a spare public key, its private half kept offline. Built into the same keyring, so
+    # an update signed with it is accepted; if the key above is lost or leaks, the spare signs the update that changes
+    # the keys, and no stick needs rewriting.
+    'update_spare_keyring_b64': '',
     'stick': False,                 # the image starts from a USB stick (P166): disk drivers in the start-up image
     # Wi-Fi drivers, firmware and the start-up password page. On by default (owner, 7 December 2026): a PC without a
     # cable showed a blank screen on a stick built without it.
@@ -105,6 +109,7 @@ DEFAULTS = {
     'settings': {
         'url': '',                   # the signed settings file's address (http or https; the signature is the check)
         'keyring_b64': '',           # base64 of the gpg keyring with the public key that signs it
+        'spare_keyring_b64': '',     # P222: a spare public key, private half offline; built into the same keyring
     },
     'support': {
         'consent_timeout_seconds': 30,   # an unanswered support request is refused after this
@@ -132,7 +137,13 @@ DEFAULTS = {
     },
     'boot': {
         'serial_log': False,        # also show the kernel and journal on the serial port (a virtual PC's test)
+        # P219: sway draws with the processor (wlroots' pixman renderer), for a virtual PC without a GPU. Test images
+        # only: it needs serial_log on too; real thin clients pick their renderer themselves (a PC without a working
+        # GPU driver falls back to pixman by itself).
+        'software_render': False,
     },
+    # P219: the "Web" app (sites, idle time, sizes, ports); defaults and ranges in tcsettings. No sites = off.
+    'web': copy.deepcopy(tcsettings.DEFAULTS['web']),
 }
 
 # The packages every image has (fixed: what the thin client is). The profile can only add firmware and a short
@@ -140,7 +151,8 @@ DEFAULTS = {
 CORE_PACKAGES = [
     'linux-image-amd64', 'live-boot', 'initramfs-tools', 'busybox', 'wget', 'tzdata',
     'systemd-sysv', 'systemd-resolved', 'systemd-timesyncd', 'udev', 'dbus', 'libpam-systemd',
-    'ca-certificates', 'cage', 'chromium', 'libegl-mesa0', 'libgl1-mesa-dri', 'xkb-data',
+    'ca-certificates', 'sway', 'chromium', 'libegl-mesa0', 'libgl1-mesa-dri', 'xkb-data',
+    'swayidle',   # P219 (owner, 11 December 2026): sway replaces cage; swayidle counts the Web app's idle time
     'fonts-dejavu-core', 'fonts-liberation',
     'cups', 'cups-client', 'cups-filters', 'zstd',
     'python3',   # the download helper (P190)
@@ -159,6 +171,7 @@ CORE_PACKAGES = [
 TAILSCALE = {'version': '1.104.4', 'sha256': '624ea093d47d62cf56f17b8332d74b8decda4a1faa610ebc60a1de334b2b3dc9',
              'base': 'https://pkgs.tailscale.com/stable'}
 TAILNET_RESERVED_PORTS = {41641}
+COMPOSITOR = 'sway'   # the kiosk's compositor (thinclient-kiosk.service; owner, 11 December 2026: sway replaces cage)
 HOSTNAME_PREFIX = re.compile(r'^[a-z][a-z0-9-]{0,30}$')
 BLUETOOTH_PACKAGES = ['bluez']
 WIFI_PACKAGES = ['iwd', 'wireless-regdb']
@@ -215,7 +228,7 @@ def merged(profile):
     for key, value in profile.items():
         if key == '_comment':
             continue
-        if key in ('debian', 'boot', 'tailnet', 'settings', 'support', 'start_screen', 'boot_menu'):
+        if key in ('debian', 'boot', 'tailnet', 'settings', 'support', 'start_screen', 'boot_menu', 'web'):
             if not isinstance(value, dict):
                 raise ProfileError(key + ' must be an object')
             if key == 'boot':   # network boot is retired: its old keys are ignored, not an error
@@ -272,13 +285,11 @@ def check_profile(profile):
     if not isinstance(s['update_max_kbps'], int) or isinstance(s['update_max_kbps'], bool) \
             or not 0 <= s['update_max_kbps'] <= 1000000:
         errors.append('update_max_kbps must be a whole number from 0 to 1000000')
-    if s['update_keyring_b64']:
-        try:
-            ok = isinstance(s['update_keyring_b64'], str) and len(base64.b64decode(s['update_keyring_b64'], validate=True)) <= 65536
-        except (ValueError, binascii.Error):
-            ok = False
-        if not ok:
-            errors.append('update_keyring_b64 must be base64 of a keyring up to 64 KB')
+    for name in ('update_keyring_b64', 'update_spare_keyring_b64'):
+        if s[name] and not _keyring_ok(s[name]):
+            errors.append(name + ' must be base64 of a keyring up to 64 KB')
+    if s['update_spare_keyring_b64'] and not s['update_keyring_b64']:
+        errors.append('update_spare_keyring_b64 needs update_keyring_b64 (the spare is kept beside the key in use)')
     if _count(errors, 'allowed_hosts', s['allowed_hosts']):
         for h in s['allowed_hosts']:
             if not isinstance(h, str) or not HOST_PATTERN.match(h.lower()):
@@ -355,7 +366,7 @@ def check_profile(profile):
         for pkg in s['extra_packages']:
             if not isinstance(pkg, str) or not PACKAGE.match(pkg):
                 errors.append(f'extra_packages: {pkg!r} is not a Debian package name')
-            elif pkg in ('openssh-server', 'xterm', 'foot', 'getty', 'sudo', 'dropbear'):
+            elif pkg in ('openssh-server', 'xterm', 'foot', 'getty', 'sudo', 'dropbear', 'xwayland'):
                 errors.append(f'extra_packages: {pkg} would give a way into the machine; not allowed')
     if s['compression'] not in COMPRESSION:
         errors.append('compression: one of ' + ', '.join(COMPRESSION))
@@ -387,13 +398,11 @@ def check_profile(profile):
             errors.append('settings.url must be a plain http(s):// address of the signed settings file')
         if not st['keyring_b64']:
             errors.append('settings.url needs settings.keyring_b64 (the public key that signs the settings)')
-    if st['keyring_b64']:
-        try:
-            ok = isinstance(st['keyring_b64'], str) and len(base64.b64decode(st['keyring_b64'], validate=True)) <= 65536
-        except (ValueError, binascii.Error):
-            ok = False
-        if not ok:
-            errors.append('settings.keyring_b64 must be base64 of a keyring up to 64 KB')
+    for name in ('keyring_b64', 'spare_keyring_b64'):
+        if st[name] and not _keyring_ok(st[name]):
+            errors.append(f'settings.{name} must be base64 of a keyring up to 64 KB')
+    if st['spare_keyring_b64'] and not st['keyring_b64']:
+        errors.append('settings.spare_keyring_b64 needs settings.keyring_b64 (the spare is kept beside the key in use)')
     try:   # the operational part goes through the same checks as on the thin client
         tcsettings.check(operational(s))
     except tcsettings.SettingsError as exc:
@@ -401,6 +410,10 @@ def check_profile(profile):
 
     if not isinstance(s['boot']['serial_log'], bool):
         errors.append('boot.serial_log must be true or false')
+    if not isinstance(s['boot']['software_render'], bool):
+        errors.append('boot.software_render must be true or false')
+    elif s['boot']['software_render'] and s['boot']['serial_log'] is not True:
+        errors.append('boot.software_render is for a virtual PC\'s test image only: turn boot.serial_log on with it')
 
     if errors:
         raise ProfileError('the thin-client profile has problems:\n  ' + '\n  '.join(errors))
@@ -451,6 +464,20 @@ def kernel_args(s, version, messages=False, stick=True):
     return ' '.join(args)
 
 
+def _keyring_ok(value):
+    try:
+        return isinstance(value, str) and len(base64.b64decode(value, validate=True)) <= 65536
+    except (ValueError, binascii.Error):
+        return False
+
+
+def keyring_with_spare(main, spare):
+    """Base64 of one gpg keyring holding the key in use and the spare (P222): gpgv accepts a signature by either."""
+    if not spare:
+        return main
+    return base64.b64encode(base64.b64decode(main) + base64.b64decode(spare)).decode('ascii')
+
+
 def operational(s):
     """The operational part of a profile: what the signed settings file carries (P194)."""
     return {
@@ -465,6 +492,7 @@ def operational(s):
                          'grid': s['start_screen']['grid'], 'seconds': s['start_screen']['seconds'],
                          'repeat': s['start_screen']['repeat']},
         'boot_menu': dict(s['boot_menu']),
+        'web': copy.deepcopy(s['web']),
     }
 
 
@@ -521,8 +549,8 @@ def build_env(s, version):
         'TC_TIMEZONE': s['timezone'],
         'TC_BLUETOOTH': 'yes' if s['bluetooth'] else 'no',
         'TC_WIFI': 'yes' if s['wifi'] else 'no',
-        'TC_UPDATE_KEYRING_B64': s['update_keyring_b64'],
-        'TC_SETTINGS_KEYRING_B64': s['settings']['keyring_b64'],
+        'TC_UPDATE_KEYRING_B64': keyring_with_spare(s['update_keyring_b64'], s['update_spare_keyring_b64']),
+        'TC_SETTINGS_KEYRING_B64': keyring_with_spare(s['settings']['keyring_b64'], s['settings']['spare_keyring_b64']),
         'TC_LANGUAGE': s['language'],
         'TC_TIME_WAIT': s['time_wait_seconds'],
         'TC_TAILSCALE_URL': f"{TAILSCALE['base']}/tailscale_{TAILSCALE['version']}_amd64.tgz",
@@ -543,7 +571,11 @@ def rootfs_files(s):
     not in the image: thinclient-settings writes them at start from the signed file."""
     files = {
         'usr/local/bin/thinclient-browser': kiosk_launcher(s),
-        'etc/thinclient/build.json': json.dumps({'wifi': s['wifi'], 'stick': s['stick']}, indent=2) + '\n',
+        # compositor (P219): which window interface the Web app uses (tcwindow.py).
+        'etc/thinclient/build.json': json.dumps({'wifi': s['wifi'], 'stick': s['stick'], 'compositor': COMPOSITOR},
+                                                indent=2) + '\n',
+        # P219: sway's renderer in a virtual PC's test image only (boot.software_render); empty on every other image.
+        'etc/thinclient/kiosk-test.env': 'WLR_RENDERER=pixman\n' if s['boot']['software_render'] else '',
         # Sign-in and HTTPS need a right clock; an old PC's own clock may be wrong. Wait briefly, never for ever.
         'etc/systemd/system/systemd-time-wait-sync.service.d/thinclient.conf':
             f"[Service]\nTimeoutStartSec={max(s['time_wait_seconds'], 1)}s\n",
@@ -585,6 +617,14 @@ def leave_out_defaults(out):
     # The desktop's boot menu (P218, 10 December 2026): only when it is not the default.
     if out.get('boot_menu') == tcsettings.DEFAULTS['boot_menu']:
         del out['boot_menu']
+    # The Web app (P219, 10 December 2026): only the keys that are not at their defaults, and no group at all while
+    # every key holds its default (no sites: the Web app is off), so images built before it still take the file.
+    if 'web' in out:
+        web = {k: v for k, v in out['web'].items() if v != tcsettings.DEFAULTS['web'][k]}
+        if web:
+            out['web'] = web
+        else:
+            del out['web']
     # The same for the sign-in gate (P193, 9 December 2026): its keys go in only when they are set.
     if not out['tailnet']['signin_address'] and not out['tailnet']['signin_hosts']:
         out['tailnet'] = {k: v for k, v in out['tailnet'].items() if k not in ('signin_address', 'signin_hosts')}

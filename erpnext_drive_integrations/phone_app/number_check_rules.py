@@ -15,6 +15,7 @@ or authority. `number_check.py` applies these rules on a site.
 """
 import hashlib
 import hmac
+import json
 import re
 
 from erpnext_drive_integrations.phone_app import signup_rules
@@ -239,9 +240,45 @@ def alive(last_heard, now, beat_minutes):
     return last_heard is not None and (now - last_heard).total_seconds() <= silent_after(beat_minutes) * 60
 
 
+# RV-S2 (10 December 2026): only a text that begins with the word, one space and a code is ours (as `message` writes
+# it), in any case, at most TEXT_MAX characters. Any other SMS on the receiver phone is not read.
+LEADING = re.compile(rf'{WORD} ([{ALPHABET}]{{{CODE_LENGTH}}})(?![A-Za-z0-9])', re.IGNORECASE | re.ASCII)
+
+
+def leading_code(text):
+    """The code an SMS of ours begins with (upper case), or None when the text is not one of ours."""
+    if not isinstance(text, str) or len(text) > TEXT_MAX:
+        return None
+    found = LEADING.match(text)
+    return found.group(1).upper() if found else None
+
+
+SIGNED_KIND = 'number_check_receive'   # presence_rules.message's prefix: `unformat-number_check_receive-v1\n`
+BEAT_KIND = 'number_check_receiver_beat'   # `unformat-number_check_receiver_beat-v1\n`
+
+
+def _canonical(fields):
+    return json.dumps(fields, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
+
+
+def signed_beat(battery_pct, charging, request_id, sent_at):
+    """The exact bytes a receiver phone signs for one check-in: the same rule as `signed_receive`, over
+    `battery_pct`, `charging`, `request_id`, `sent_at` exactly as sent."""
+    return _canonical({'battery_pct': battery_pct, 'charging': charging, 'request_id': request_id, 'sent_at': sent_at})
+
+
+def signed_receive(sender, text, received_at, request_id):
+    """The exact bytes a receiver phone signs with its device key for one hand-over (MD, 10 December 2026, option
+    A): UTF-8 JSON of the four fields exactly as sent (an absent one is null), keys sorted, no spaces, `/` not escaped,
+    non-ASCII as itself (not `\\u` escapes). Only `"`, `\\` and U+0000 to U+001F are escaped (`\\b \\f \\n \\r \\t`,
+    else `\\u00xx` in lower case); every other character, DEL, C1, U+2028, U+2029 and `< > & = '` among them, stays as
+    itself."""
+    return _canonical({'received_at': received_at, 'request_id': request_id, 'sender': sender, 'text': text})
+
+
 def has_word(text):
-    """Whether an SMS is one of ours: it carries the fixed word, in any case."""
-    return isinstance(text, str) and WORD.lower() in text.lower()
+    """Whether an SMS is one of ours: it begins with the fixed word, a space and a code (`leading_code`)."""
+    return leading_code(text) is not None
 
 
 def battery(value):

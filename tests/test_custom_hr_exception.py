@@ -395,6 +395,32 @@ class DecisionCodes(Base):
         self.assertNotIn('code', self.frappe.local.response, 'never at the top of a batch')
 
 
+    def test_an_entry_outside_every_zone_is_not_approved_in_a_batch(self):
+        # P215: it is opened and approved on its own; the batch skips it with its code and changes nothing of it.
+        s = self.m.service
+        self.frappe.session.user = 'pm@x'
+        self.entry('FAE-1', outside_zones=1)
+        self.entry('FAE-2')
+        results = s.review_many(['FAE-1', 'FAE-2'], 'Approve')
+        self.assertEqual([(r['name'], r['ok'], r['code'], r.get('skipped')) for r in results],
+                         [('FAE-1', False, 'review_one_by_one', True), ('FAE-2', True, 'done', None)])
+        self.assertEqual(self.entries['FAE-1']['state'], 'Submitted')
+        self.assertEqual(s.review_entry('FAE-1', 'Approve')['state'], 'Approved', 'on its own it is approved')
+        self.assertEqual([(r['ok'], r['code'], r.get('skipped')) for r in s.review_many(['FAE-1'], 'Approve')],
+                         [(True, 'done', None)], 'a repeat still gets the repeat answer')
+
+    def test_a_non_approver_in_a_batch_is_refused_not_skipped(self):
+        s = self.m.service
+        self.frappe.session.user = 'sup2@x'
+        self.entry('FAE-1', outside_zones=1)
+        result, = s.review_many(['FAE-1'], 'Approve')
+        # The approver rule answers first, as for any entry (P158: code `refused`, rule `not_approver`); the skip,
+        # which would tell the entry is outside every zone, is never reached.
+        self.assertEqual((result['ok'], result['code'], result['rule'], result.get('skipped')),
+                         (False, 'refused', 'not_approver', None), result)
+        self.assertEqual(self.entries['FAE-1']['state'], 'Submitted')
+
+
 class RejectWithoutReason(Base):
     def test_a_rejection_without_a_remark_is_accepted(self):
         answer = self.rejected(remarks='   ')

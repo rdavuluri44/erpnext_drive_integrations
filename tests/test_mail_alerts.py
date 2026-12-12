@@ -377,8 +377,11 @@ class Endpoint(unittest.TestCase):
     def test_a_change_refreshes_silently_once_per_interval(self):
         self.post([event(rules.CALL, ident='1', accountId=1, command='Email/set')])
         self.post([event(rules.CALL, ident='2', accountId=1, command='Email/set')])
+        read = {'sound': 'silent', 'what': 'mail'}  # ML-A1: the phone clears its mail alert
         self.assertEqual([(k, u, x) for k, u, _, x in self.sent()],
-                         [('read', ['alex@example.com'], {'sound': 'silent'}), ('read', self.users, {'sound': 'silent'})])
+                         [('read', ['alex@example.com'], read), ('read', self.users, read)])
+        message = push_rules.message('t' * 120, 'read', None, 'd', read)['message']['data']
+        self.assertEqual((message['kind'], message['what']), ('read', 'mail'), 'the field reaches the phone')
 
     def test_sound_at_most_once_a_minute_per_mailbox(self):
         self.post([event(rules.INGEST, ident='1', accountId=3)])

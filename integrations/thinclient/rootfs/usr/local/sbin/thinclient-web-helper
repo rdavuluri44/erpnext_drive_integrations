@@ -1,0 +1,230 @@
+#!/usr/bin/python3
+"""The Web app's helper for the Desk (P219): http://127.0.0.1:8768, JSON, this machine only.
+
+The Desk page (in the kiosk browser) calls it to show the Web app, hand a file from Drive to it, collect its downloads
+for the person's Drive and end it. It runs as the kiosk user and passes each request to the Web app's root service
+(thinclient-web-ctl) over its unix socket; it never touches the Web app's files itself.
+
+A request is answered only when all of these hold:
+- it came to 127.0.0.1:8768 (the Host header too, against DNS rebinding);
+- its Origin is the Desk's own (/etc/thinclient/desk-origin, from the signed settings); the browser's cross-site
+  rules (CORS) allow that origin only;
+- the connecting socket belongs to the kiosk user (looked up in /proc/net/tcp; the Web browser's user cannot reach
+  127.0.0.1 at all, its firewall rule refuses it);
+- it carries X-Thinclient-Web-Token, the token made at this kiosk start (only the kiosk user can read it; the kiosk's
+  own extension gives it to the Desk's page as window.thinclientWebToken).
+
+    GET  /web/status                  {available, open, sites: [{id, name, url, icon}], unsaved: [{id, name, size}], ending}
+    POST /web/show                    {"site": id} or nothing: start or bring the Web window to the front
+    POST /web/handover?name=NAME      the file's bytes (at most 100 MB) into the Web app's folder
+    GET  /web/downloads               [{id, name, size, saved, time}]
+    GET  /web/downloads/ID            the file's bytes
+    POST /web/downloads/ID/saved      the Desk saved it to Drive
+    POST /web/delete-unsaved          the person chose to delete what is not saved
+    POST /web/end                     the Desk's sign-out: everything is wiped
+Errors are {"error": code, "message": text}. Written with AI assistance (Claude).
+"""
+import hmac
+import json
+import os
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
+
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+sys.dont_write_bytecode = True
+import tcweb  # noqa: E402
+from tcweb import CtlError  # noqa: E402
+
+ORIGIN_FILE = os.environ.get('THINCLIENT_DESK_ORIGIN_FILE', '/etc/thinclient/desk-origin')
+PROC_TCP = os.environ.get('THINCLIENT_PROC_TCP', '/proc/net/tcp')
+PORT = int(os.environ.get('THINCLIENT_WEB_PORT', str(tcweb.PORT)))
+TOKEN_HEADER = 'X-Thinclient-Web-Token'
+
+
+def desk_origin():
+    try:
+        return open(ORIGIN_FILE, encoding='utf-8').read().strip()
+    except OSError:
+        return ''
+
+
+def own_uid():
+    return os.getuid() if hasattr(os, 'getuid') else 0
+
+
+def peer_uid(client, server_port):
+    try:
+        with open(PROC_TCP, encoding='ascii') as handle:
+            return tcweb.tcp_peer_uid(handle.read(), client, server_port)
+    except OSError:
+        return None
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = 'thinclient-web-helper'
+    protocol_version = 'HTTP/1.1'
+    ctl = None                  # the control socket's client (tcweb.Client; the tests give their own)
+    peer_uid = staticmethod(peer_uid)
+    token_path = None
+
+    def log_message(self, *args):   # nothing in the log: file names are the person's business
+        pass
+
+    # ---------- answers ----------
+
+    def _send(self, status, body=b'', ctype='application/json', length=None):
+        self.send_response(status)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(body) if length is None else length))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        origin = self.headers.get('Origin')
+        if origin and origin == desk_origin():
+            self.send_header('Access-Control-Allow-Origin', origin)
+            self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+            self.send_header('Access-Control-Allow-Headers', TOKEN_HEADER + ', Content-Type')
+            self.send_header('Access-Control-Allow-Private-Network', 'true')
+            self.send_header('Access-Control-Max-Age', '600')
+            self.send_header('Vary', 'Origin')
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+
+    def _json(self, status, data):
+        self._send(status, json.dumps(data).encode('utf-8'))
+
+    def _error(self, exc):
+        self.close_connection = True
+        self._json(exc.status, exc.body())
+
+    # ---------- who is asking ----------
+
+    def _check(self, preflight=False):
+        if self.headers.get('Host') != f'127.0.0.1:{self.server.server_address[1]}':
+            raise CtlError('not-allowed', 'wrong host', 403)
+        want = desk_origin()
+        if not want or self.headers.get('Origin') != want:
+            raise CtlError('not-allowed', 'only the Desk may ask', 403)
+        if self.peer_uid(self.client_address, self.server.server_address[1]) != own_uid():
+            raise CtlError('not-allowed', 'only the kiosk browser may ask', 403)
+        if preflight:
+            return
+        token = tcweb.read_token(self.token_path)
+        given = self.headers.get(TOKEN_HEADER) or ''
+        if not token or not hmac.compare_digest(given.encode('utf-8', 'replace'), token.encode('ascii')):
+            raise CtlError('not-allowed', 'the token is missing or old; reload the Desk', 403)
+
+    def _body_json(self):
+        length = self._length()
+        if length > 4096:
+            raise CtlError('bad-request', 'the request is too large', 413)
+        raw = self.rfile.read(length) if length else b''
+        if not raw.strip():
+            return {}
+        try:
+            data = json.loads(raw.decode('utf-8'))
+        except (UnicodeDecodeError, ValueError):
+            raise CtlError('bad-request', 'the request is not JSON', 400) from None
+        if not isinstance(data, dict):
+            raise CtlError('bad-request', 'the request is not an object', 400)
+        return data
+
+    def _length(self):
+        try:
+            length = int(self.headers.get('Content-Length') or 0)
+        except ValueError:
+            raise CtlError('bad-request', 'Content-Length is not a number', 400) from None
+        if length < 0:
+            raise CtlError('bad-request', 'Content-Length is not a number', 400)
+        return length
+
+    # ---------- the requests ----------
+
+    def do_OPTIONS(self):
+        try:
+            self._check(preflight=True)
+        except CtlError as exc:
+            return self._error(exc)
+        self._send(204)
+
+    def do_GET(self):
+        try:
+            self._check()
+            path = urlsplit(self.path).path
+            if path == '/web/status':
+                answer, _ = self.ctl.call('status')
+                return self._json(200, {k: answer.get(k) for k in ('available', 'open', 'sites', 'unsaved',
+                                                                    'ending')})
+            if path == '/web/downloads':
+                answer, _ = self.ctl.call('downloads')
+                return self._json(200, answer['downloads'])
+            parts = path.split('/')
+            if len(parts) == 4 and parts[:3] == ['', 'web', 'downloads'] and parts[3]:
+                answer, stream = self.ctl.call('download', {'id': parts[3]})
+                try:
+                    self._send(200, ctype='application/octet-stream', length=answer['size'])
+                    left = answer['size']
+                    while left > 0:
+                        chunk = stream.read(min(tcweb.CHUNK, left)) if stream else b''
+                        if not chunk:
+                            self.close_connection = True
+                            break
+                        self.wfile.write(chunk)
+                        left -= len(chunk)
+                finally:
+                    if stream:
+                        stream.close()
+                return None
+            raise CtlError('unknown', 'unknown request', 404)
+        except CtlError as exc:
+            return self._error(exc)
+
+    def do_POST(self):
+        try:
+            self._check()
+            split = urlsplit(self.path)
+            path, parts = split.path, split.path.split('/')
+            if path == '/web/handover':
+                name = (parse_qs(split.query).get('name') or [''])[0]
+                length = self._length()
+                if tcweb.safe_name(name) is None:
+                    raise CtlError('bad-name', 'not a file name the Web app accepts', 400)
+                if length > tcweb.HANDOVER_MAX:
+                    raise CtlError('too-large', 'files over 100 MB cannot be handed to the Web app', 413)
+                answer, _ = self.ctl.call('handover', {'name': name}, body=self.rfile, size=length)
+                return self._json(200, {k: answer[k] for k in ('id', 'name', 'size')})
+            if path == '/web/show':
+                site = self._body_json().get('site')
+                if site is not None and not isinstance(site, str):
+                    raise CtlError('bad-request', 'site must be a site id', 400)
+                answer, _ = self.ctl.call('show', {'site': site} if site else {})
+                return self._json(200, {'open': True})
+            self._body_json()   # read and drop any body, so the connection can be reused
+            if len(parts) == 5 and parts[:3] == ['', 'web', 'downloads'] and parts[3] and parts[4] == 'saved':
+                answer, _ = self.ctl.call('saved', {'id': parts[3]})
+                return self._json(200, {'id': parts[3], 'saved': True})
+            if path == '/web/delete-unsaved':
+                answer, _ = self.ctl.call('delete-unsaved')
+                return self._json(200, {'deleted': answer.get('deleted', 0)})
+            if path == '/web/end':
+                self.ctl.call('end')
+                return self._json(200, {'open': False})
+            raise CtlError('unknown', 'unknown request', 404)
+        except CtlError as exc:
+            return self._error(exc)
+
+
+def main():
+    Handler.ctl = tcweb.Client()
+    server = ThreadingHTTPServer(('127.0.0.1', PORT), Handler)
+    server.daemon_threads = True
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

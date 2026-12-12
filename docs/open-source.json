@@ -1250,8 +1250,30 @@
         "P166",
         "thinclient"
       ],
+      "status": "retired",
+      "note": "thin clients (P166): the Wayland kiosk compositor that showed one full-screen browser; retired 11 December 2026 (P219): it shows one window only, so the Web app needs sway, and its Debian package pulls in Xwayland"
+    },
+    {
+      "name": "sway",
+      "repo": "https://github.com/swaywm/sway",
+      "licence": "MIT (LICENSE file at tag 1.10.1, read 11 December 2026)",
+      "used_in": [
+        "P219",
+        "thinclient"
+      ],
+      "status": "adopted",
+      "not_watched": "a Debian 13 package (1.10.1-2) from the thin-client image's pinned snapshot, not an image or a lock entry: its Debian security tracker and OSV entries are read whenever the snapshot moves (thin-client image SOP; register THINCLIENT-10)",
+      "note": "thin clients (P219; chosen by the owner 11 December 2026): the kiosk's Wayland compositor in place of cage; the Desk and the Web app on two workspaces, the Web browser on a socket with a security context, no key bindings, no Xwayland. With swaybar (part of sway), swayidle 1.8.0-1 and swaybg 1.2.1-1 (both MIT, LICENSE files read 11 December 2026)"
+    },
+    {
+      "name": "labwc",
+      "repo": "https://github.com/labwc/labwc",
+      "licence": "GPL-2.0 (LICENSE file read 11 December 2026; whether \"only\" or \"or later\" was not checked)",
+      "used_in": [
+        "P219"
+      ],
       "status": "evaluating",
-      "note": "thin clients (P166): the Wayland kiosk compositor that shows one full-screen browser"
+      "note": "thin clients (P219): the alternative on record to sway, set aside 11 December 2026: its Debian 13 package (0.8.3-1) depends on Xwayland, and it needs waybar and wlrctl for the bar and the switching. Not installed"
     },
     {
       "name": "wayvnc",
@@ -1262,7 +1284,7 @@
         "thinclient"
       ],
       "status": "evaluating",
-      "note": "thin clients (P194): VNC server for wlroots compositors (cage), the administrator's support screen, on the private network only; the Debian 13 package from the image's snapshot"
+      "note": "thin clients (P194): VNC server for wlroots compositors (sway), the administrator's support screen, on the private network only; the Debian 13 package from the image's snapshot"
     },
     {
       "name": "iPXE",

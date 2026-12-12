@@ -24,7 +24,10 @@ server's size.
 ## Steps
 
 1. Check that nobody else is using the test ERP (the shared test site; ask the other sessions first).
-2. Make sure the made-up QA accounts and site exist (the private seed tool).
+2. Make sure the made-up QA accounts and site exist (the private seed tool). Their addresses end in
+   `@attendance-qa.example.net` (P220); the stand-in ignores every other account, and `make_accounts` makes
+   `fake-load-supervisorNN@attendance-qa.example.net`. Accounts left at the old `attendance-qa.example.invalid` domain: `remove_keys`
+   closes the load accounts among them (test copy only); remove the seed's old accounts by hand, if any.
 3. Switch the stand-in on until a time at most 8 hours ahead, in the test site's config:
    `custom_hr_face_test_stand_in_until: "<date> <time>"` (the site's local time). A later time does nothing; the
    stand-in also ends at the next deploy. It has no effect unless the site is a marked test copy (tier `test`,

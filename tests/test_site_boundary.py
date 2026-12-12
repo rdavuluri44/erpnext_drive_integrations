@@ -60,7 +60,11 @@ class Geometry(unittest.TestCase):
     def test_settings_have_defaults_and_refuse_out_of_range(self):
         self.assertEqual(site_boundary.settings()['token_hours'], 24)
         self.assertEqual(site_boundary.settings({'margin_m': 40})['margin_m'], 40)
-        for bad in ({'margin_m': 500}, {'token_hours': 0}, {'token_hours': 73}, {'nope': 1},
+        self.assertEqual(site_boundary.settings()['idle_hours'], 24, 'NP-2: an idle recording ends after a day')
+        self.assertEqual(site_boundary.settings()['tries_per_invitation'], 5)
+        self.assertEqual(site_boundary.settings({'tries_per_invitation': 20})['tries_per_invitation'], 20)
+        for bad in ({'margin_m': 500}, {'token_hours': 0}, {'token_hours': 73}, {'nope': 1}, {'idle_hours': 5},
+                    {'idle_hours': 169}, {'tries_per_invitation': 0}, {'tries_per_invitation': 21},
                     {'min_area_m2': 2_000_000, 'max_area_m2': 1_000_000}):
             with self.subTest(bad=bad), self.assertRaises(RuleError):
                 site_boundary.settings(bad)

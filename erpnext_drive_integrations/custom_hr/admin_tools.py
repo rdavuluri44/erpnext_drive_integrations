@@ -12,6 +12,9 @@ otherwise; an Apple sign-in never counts). The lists change nothing, hold no sec
   (subject `block-person`) and the admin alerted (no names). Lifting is as before: `face_phone_lift` and
   `presence_incident_decide` (Lift) or the sign-in service's lift.
 * `face_phone_list`, `blocked_tablets`: the lists the admin's screens call revoke, lift and `tablet_allow` from.
+  `face_phone_list` also answers the HR Head (HR Manager), who already removes and lifts face phones (NP-14); each
+  person on it comes with a name and role word (NM-1).
+* `request_trace` (TR-1): what one person's or one phone's latest app requests got (portal/trace.py).
 
 Each step's outcome is `done`, `nothing_to_do` or `failed` (with a `code`). Refusals: `phone_only`, `not_allowed`,
 `own_request`, `reason_needed`, `not_found`, `last_admin`, `signin_service_error` (a list that could not be read, or
@@ -57,8 +60,13 @@ def full_name(user):
 
 
 def face_phone_list():
-    """Every Field Face Phone record, newest contact first (capped), for the admin's revoke and lift screens."""
-    require_admin()
+    """Every Field Face Phone record, newest contact first (capped), for the revoke and lift screens of the admin
+    and of the HR Head (NP-14 on #225, 10 December 2026: HR Manager already removes and lifts, face_phone.revoke)."""
+    from erpnext_drive_integrations.custom_hr import access
+    require_phone()
+    user = frappe.session.user
+    if not (access.is_manager(user) or 'HR Manager' in frappe.get_roles(user)):
+        presence.refuse(_('Only HR or the admin can see the face phones.'), 'not_allowed', frappe.PermissionError)
     rows = frappe.get_all(PHONE, fields=[
         'name', 'user', 'state', 'face_granted', 'attested_at', 'last_contact', 'revoked_at', 'revoked_by',
         'revoked_reason', 'revoked_kind', 'revocation_lifted', 'lifted_by', 'lifted_at', 'lift_reason'],
@@ -73,6 +81,11 @@ def face_phone_list():
             'revoked_reason': row.get('revoked_reason'), 'revoked_kind': row.get('revoked_kind'),
             'lifted': bool(row.get('revocation_lifted')), 'lifted_by': row.get('lifted_by'),
             'lifted_at': text(row.get('lifted_at')), 'lift_reason': row.get('lift_reason')})
+    from erpnext_drive_integrations.custom_hr import service
+    people = {}
+    for field in ('user', 'revoked_by', 'lifted_by'):  # NM-1: `<field>_name` and `<field>_role_word` beside each,
+        # with the words of the person's one site (none when they belong to several or none)
+        service.with_names(items, field, cache=people, site_of=service.sole_site)
     return {'items': items, 'count': len(items)}
 
 
@@ -89,6 +102,17 @@ def blocked_tablets():
     items = [{'user': row['user'], 'full_name': full_name(row['user']), 'since': text(row.get('since')),
               'reason': row.get('reason')} for row in rows[:LIST_CAP]]
     return {'items': items, 'count': len(items)}
+
+
+def request_trace(user=None, phone=None, limit=None, device=None):
+    """TR-1: the newest app request outcomes of one person, or of a phone's person's phone sign-ins
+    (portal/trace.lookup). Read only."""
+    from erpnext_drive_integrations.portal import trace
+    require_admin()
+    try:
+        return trace.lookup(user, phone, limit, device)
+    except trace.Refused as refused:
+        presence.refuse(str(refused), refused.code, frappe.ValidationError)
 
 
 def _other_enrolled_admin(target):

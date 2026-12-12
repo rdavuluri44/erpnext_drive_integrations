@@ -26,7 +26,8 @@ What the phone app needs from the server that is not attendance (P150; owner, 1 
 - `number_check_rules.py` (the rules without Frappe) and `number_check.py` (on the site): the mobile number check by
   reverse SMS (P184). Its calls for the app are in `api.py` (`number_check_start`, `number_check_status`,
   `number_checks_pending`, `number_check_in_person`, a receiver phone's `number_check_receive` and
-  `number_check_receiver_beat`, and the admin's `number_check_receiver_test`), part of the contract fingerprint.
+  `number_check_receiver_beat`, and the admin's `number_check_receiver_test`, `admin_number_check_receivers`,
+  `number_check_receiver_add` and `number_check_receiver_remove`), part of the contract fingerprint.
 - `doctype/`: **App Crash Report**, **App Crash Settings**, **Cockpit Settings** and its row **Cockpit Card**;
   **Phone Sign-up Request** and **Phone Sign-up Settings**; **Phone Number Check**.
 - `hooks.py`: the hourly "rising" check, the daily clean-up, and making the default cards at migrate. The sign-up sweep
@@ -307,7 +308,10 @@ fallback is the SOP [number check in person](../../docs/sop/number-check-in-pers
   Receiver** (Desk, System Manager): a person, the number of the SIM in their own key phone, on or off. At most
   `number_check_receivers_max` are on. The service writes the rest (state, check-in, battery, last use). The role
   **SMS Receiver** (made at migrate; it gives nothing in the Desk) is given and taken by the service as the list
-  changes (`sync_role`), never by hand.
+  changes (`sync_role`), never by hand. The admin also adds and removes (switches off) a receiver from the key phone
+  (MD-2, 10 December 2026: `number_check_receiver_add`, `number_check_receiver_remove`; an approval, with a reason,
+  in the Activity Log). A receiver added again waits for its test message again. The phone's list shows the number
+  as its last four digits only and a `silent` mark (NP-16).
 - **Vendors use the same receivers:** a vendor's check from the public page (`vendor_check.start`) goes to any
   confirmed receiver, chosen as for staff; there is no separate tick for outsiders (owner, 6 December 2026). With
   no confirmed receiver the page answers `number_check_not_configured`.
@@ -320,16 +324,28 @@ fallback is the SOP [number check in person](../../docs/sop/number-check-in-pers
   those in good shape (charging, or 15 percent and more), then not the one this person's last check went to, then
   the one used longest ago. When none is checking in, the one heard last. No confirmed receiver:
   `number_check_not_configured`. The check keeps `receiver` and `sent_to`; a code counts only when it is handed
-  over by that receiver. Starting a check queues `wake`: one silent data message (`receiver_wake`) to every
-  receiver that is on.
-- **A receiver's phone** hands each SMS that carries the fixed word (`VERIFY`) to `number_check_receive`
-  (`sender`, `text`, optionally `received_at`) and is answered `{ok: true}` for every message; the server decides
-  the match, drops a message without the word unread, and the phone keeps no code. Only a person with a receiver
-  that is on, from our app on their key phone (P172's device): anything else is `not_allowed`.
+  over by that receiver. Starting a check queues `wake`: one silent data message (`receiver_wake`, high priority) to
+  every receiver that is on.
+- **A receiver's phone** hands each SMS that begins with the fixed word (`VERIFY`), a space and a code (at most 500
+  characters; RV-S2) to `number_check_receive` (`sender`, `text`, optionally `received_at` as
+  `2026-12-05T06:10:00Z`) and is answered `{ok: true}` for every message; the server decides the match, drops any
+  other message unread, looks up only the code after the word, and the phone keeps no code. Only a person with a
+  receiver that is on, from our app on their key phone (P172's device): anything else is `not_allowed`. The two
+  receiver calls also take the send-only token (RV-S1), so a locked phone keeps working. Every hand-over carries
+  `request_id` and the receiver phone's device-key `signature` over `rules.signed_receive` (MD, 10 December 2026,
+  option A; `receiver_key_needed`, `receiver_signature_needed`, `receiver_signature_bad`), so a copied token alone
+  marks nothing; the phone registers that key with the full session (`number_check_receiver_key_challenge`,
+  `number_check_receiver_key_register`, attested as a face phone's, kept with its SHA-256 and chain serials; a Desk
+  insert never carries one, switching off or another person removes it, and the daily `key_sweep` removes one Google
+  revoked). The check-in is signed by the same key over `rules.signed_beat` (`request_id`, `sent_at` within 15
+  minutes). An
+  SMS of ours on the other SIM of a dual-SIM receiver counts as on that receiver: harmless, the proof is the sender's
+  number as signed by the receiver's own device key (RV-S6).
 - **The check-in and the alerts:** the phone calls `number_check_receiver_beat` (optionally `battery_pct`,
   `charging`) every `number_check_receiver_beat_minutes`; a handed-over message counts too. `number_check.watch`
-  (every five minutes) tells the admin inbox (source `phone-app`) once per receiver that missed three check-ins or
-  never checked in (a warning, key `number-check-receiver-<its name>`, with the number and its last battery), and
+  (every five minutes) first wakes every receiver late by 1.5 check-ins (`receiver_wake`; the check-in it answers
+  with counts, RV-S3; one never heard from at most three times), then tells the admin inbox (source `phone-app`) once per receiver that missed three check-ins or
+  never checked in (a warning, key `number-check-receiver-<its name>`, with the number's last four digits and its last battery), and
   once, as critical, when no confirmed receiver is checking in (key `number-check-receiver`). The next check-in
   resolves them. SOP: [the receiver phones](../../docs/sop/number-check-receiver-phone.md).
 - **The record** Phone Number Check keeps the person, the number on record, the state, the times, the sender seen

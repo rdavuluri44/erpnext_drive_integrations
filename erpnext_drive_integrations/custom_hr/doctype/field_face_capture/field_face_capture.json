@@ -18,6 +18,7 @@
     "latitude",
     "longitude",
     "accuracy_m",
+    "outside_zones",
     "gps_captured_at",
     "live_step_passed",
     "captured_offline",
@@ -132,6 +133,15 @@
       "label": "GPS accuracy (m)",
       "fieldtype": "Float",
       "read_only": 1
+    },
+    {
+      "fieldname": "outside_zones",
+      "label": "Taken outside every zone of the site",
+      "fieldtype": "Check",
+      "default": "0",
+      "read_only": 1,
+      "no_copy": 1,
+      "description": "P215: the location was outside every approved zone of a site that keeps such marks for review; the attendance entry made from it carries the mark and is never approved without review."
     },
     {
       "fieldname": "gps_captured_at",

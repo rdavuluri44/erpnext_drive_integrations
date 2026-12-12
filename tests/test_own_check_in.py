@@ -54,6 +54,31 @@ class Shift(unittest.TestCase):
         self.assertEqual(code_of(lambda: domain.choose_shift(at(9), [])), 'no_shift')
 
 
+class KeptOnlineTime(unittest.TestCase):
+    """OUT-2 (10 December 2026): an online own check-in sent again after its first send never arrived keeps the time
+    the phone took it, but only inside the window its server cue already proves."""
+
+    def test_the_phones_time_inside_the_cue_window_and_never_outside(self):
+        from datetime import datetime, timedelta
+        now = datetime(2026, 12, 10, 9, 0, 30)
+        taken = now - timedelta(seconds=25)
+        self.assertEqual(domain.kept_online_time(now, taken, 0, 30), taken)
+        self.assertEqual(domain.kept_online_time(now, taken - timedelta(seconds=5), 5, 30), taken, 'with the offset')
+        self.assertEqual(domain.kept_online_time(now, now - timedelta(hours=2), 0, 30), now - timedelta(seconds=30),
+                         'never before the cue could have been given')
+        self.assertEqual(domain.kept_online_time(now, now + timedelta(hours=2), 0, 30), now, 'never after it arrived')
+        self.assertEqual(domain.kept_online_time(now, taken, 10 ** 9, 30), now)
+        for offset in (True, 'x', float('nan'), None):
+            self.assertEqual(domain.kept_online_time(now, taken, offset, 30), taken, offset)
+        self.assertEqual(domain.kept_online_time(now, taken, 0, None), now, 'without a cue window: now, as before')
+        self.assertEqual(domain.kept_online_time(now, None, 0, 30), now, 'without a time: now, as before')
+        self.assertEqual(domain.corrected_time(now, False, taken, 0, 30), taken)
+        self.assertEqual(domain.corrected_time(now, False, taken, 0), now, 'callers without a window are unchanged')
+        gps = taken - timedelta(minutes=4)
+        self.assertEqual(domain.capture_time(now, gps, False, taken, 0, timedelta(minutes=5), 30), (taken, gps),
+                         'the location is judged against the time it was taken')
+
+
 class Selfie(unittest.TestCase):
     def test_a_selfie_unless_the_site_makes_it_optional(self):
         self.assertEqual(code_of(lambda: domain.own_photo_needed(False, False)), 'photo_needed')
@@ -174,7 +199,7 @@ class Service(unittest.TestCase):
     def test_a_correction_is_the_same_entry_back_to_the_approvers(self):
         body = self.body('self_correct')
         for rule in ('domain.may_correct', 'check_revision(doc,', "doc.state='Submitted'", 'doc.revision+=1',
-                     'notify_approvers(', 'add_comment(', 'domain.own_location', 'domain.own_photo_needed'):
+                     'notify_approvers(', 'add_comment(', 'own_fenced(data,site)', 'domain.own_photo_needed'):
             self.assertIn(rule, body, rule)
         self.assertNotIn('approve_without_review', body, 'a corrected entry is never approved without an approver')
         self.assertNotIn('check_in_time=', body, 'the check-in time stays the first one')
