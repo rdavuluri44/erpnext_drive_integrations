@@ -172,9 +172,13 @@ The office's thin clients start from a USB stick that stays in the PC, or from a
     - **The Secure Boot state alone** (a firmware or Secure Boot database update, as in step 13): approve, record it.
     - **The boot programs, the kernel, the start-up files or the command line,** with no update in progress: treat it
       as a stick that may have been changed. Do not approve. Take the stick back, write a fresh one, approve that, and
-      record the old one as a lost stick (step 8). The exception is a stick or desktop that was upgraded with an
-      installer (`install.cmd`, the Linux installer, or Upgrade from the stick's own menu): those change the boot files
-      without re-sealing (see the guide), so one code after such an upgrade is expected; approve it.
+      record the old one as a lost stick (step 8).
+    - **After a manual upgrade** (owner, 12 December 2026: "yes, accept one approval after manual upgrade"): a stick or
+      desktop upgraded with an installer (`install.cmd`, the Linux installer, or Upgrade from the stick's own menu)
+      shows one code at its first start after the upgrade, because an installer changes the boot files without
+      re-sealing. Check with the person who ran the upgrade that it was this PC and just now, approve the code
+      (`approve-thinclient.sh 'CODE'`), and note the upgrade in the device record. A second code on the same PC without
+      another upgrade is handled as above.
     - **Saved Wi-Fi networks are gone** after such a code: they were in the vault, which is new. The person at the PC
       chooses the network again on the Wi-Fi page.
 

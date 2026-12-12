@@ -7867,9 +7867,11 @@ check themselves in keep their existing workflows.
   until the next good start; only a start that is not a trial makes a new vault and asks for an approval.
   P224 also fixed P222's Authenticode hash (the certificate table entry was 32 bytes off, so its dbx check never
   matched).
-- **Accepted with it:** an upgrade made by an installer (Windows, Linux, the stick's own Upgrade) changes the boot
-  files without re-sealing, so it costs one approval on PCs sealed this way; a Secure Boot database update costs one,
-  as before. The BIOS exception is unchanged (no TPM 2.0: the hardware fingerprint). GRUB keeps the PCR 7 seal.
+- **Accepted with it (owner, 12 December 2026: "yes, accept one approval after manual upgrade"):** an upgrade made by
+  an installer (Windows, Linux, the stick's own Upgrade) changes the boot files without re-sealing, so it costs one
+  approval on PCs sealed this way; the administrator approves it (SOP step 14). Alternative set aside: installers
+  that only stage the upgrade, which the running thin client then switches to and re-seals (about half a day of
+  work). A Secure Boot database update costs one approval, as before. The BIOS exception is unchanged (no TPM 2.0: the hardware fingerprint). GRUB keeps the PCR 7 seal.
 - **Alternatives:** `systemd-pcrlock` (not in Debian 13); a signed PCR policy (`--tpm2-public-key`, for unified
   kernel images, which we do not build); sealing PCR 0 to 7 (locks a PC out at every firmware update); keeping PCR 7
   alone (a changed stick still joins).

@@ -311,9 +311,12 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
     next good start; the vault is not touched and nobody is asked for an approval (`thinclient-stick giveup`, called
     by the vault helper). The version stays recorded, so the same update is not tried again on that PC; it shows in
     the support report, and a later version is tried as usual. Only a start that is not a trial makes a new vault.
-  - **Installers do not re-seal** (accepted with P224): an upgrade made with `install.cmd`, the Linux installer or the
-    stick's own Upgrade replaces the boot files from outside the running thin client, so its first start after the
-    upgrade shows one approval code on a PC sealed this way.
+  - **Installers do not re-seal** (owner, 12 December 2026: "yes, accept one approval after manual upgrade"): an
+    upgrade made with `install.cmd`, the Linux installer or the stick's own Upgrade replaces the boot files from
+    outside the running thin client, so its first start after the upgrade shows one approval code on a PC sealed this
+    way; the administrator approves it (SOP step 14). Set aside: installers that only stage the upgrade and let the
+    running thin client switch to it and re-seal (about half a day of work). Updates over the network are not
+    affected: they re-seal themselves.
   - **When the vault does not open,** the PC never stops on a blank screen: as before, it makes a new vault, starts as
     a new PC and shows the approval page. Saved Wi-Fi networks were in the vault and are chosen again (they stay
     secrets, so they are not kept outside it). The support report's `vault lock:` line names what changed.
