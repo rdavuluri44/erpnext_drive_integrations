@@ -338,6 +338,26 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
   PC's hardware IDs instead of a TPM seal, which is weaker. The owner accepted both for BIOS PCs (11 December 2026,
   "yes add all four, go"); a seal that records what started, on PCs with a TPM 2.0, is a later item. The support
   report says how each PC started (`start:`) and what holds its vault (`vault lock:`).
+- **A weak PC keeps no vault; a node connected from two machines is an alert** (P227; owner, 12 December 2026: "go,
+  narrow P227 to a and b").
+  - **A copied stick on another PC already gets nothing:** without a TPM 2.0 the vault's key is made from the PC's own
+    IDs, so in another PC it does not open and the copy waits for approval like a new stick. A copy opens only where
+    those IDs are read and faked.
+  - **Weak PCs:** a PC with fewer than two IDs that tell it from another PC of its model (product UUID, board serial,
+    internal disk serial, wired card address; the CPU's identifier no longer counts, every PC of a model shares it)
+    keeps no vault. Its node stays in memory, so **every start shows the approval code**, and a Wi-Fi network is not
+    saved (a cable is the easier way for such a PC). Its node name ends in `-weak`; the support report says
+    `vault lock: none kept`. A vault it had is wiped at its next start. Replaces "a weak PC still binds, flagged
+    `-weak`" (7 December 2026): its one or two IDs were too easy to fake.
+  - **The control server alerts on one node connected from two machines at once** (a copy whose IDs were faked, used
+    while the original is on): `headscale-duplicate-nodes` reads Headscale's own connection page every minute and,
+    when one node has held two or more connections for `HEADSCALE_DUPLICATE_MINUTES` (default 5, 2 to 60; the
+    shortest that does not catch a PC whose network dropped and came back), raises a critical alert in the admin's
+    inbox naming the node. It removes nothing: the administrator checks and removes the node (SOP).
+  - **Set aside:** the settings server checking a fingerprint the thin client would send. Settings and updates are
+    public signed files reached over the internet, so the server cannot tell which node asks, and a copier who can
+    fake the IDs to open the vault fakes them in a header too. When the original is off, nothing on the network can
+    tell a perfect copy from it: the TPM seal (P224) is the protection there, on PCs with a TPM 2.0.
 - **The system image is checked at every start, on UEFI and BIOS** (P221, owner, 11 December 2026: "can you chk
   signatures when our thinclients start regardless its on bios or efi"). Secure Boot checks only the boot loader and
   the kernel; nothing checked the start-up image or the system image at start. Now each slot keeps the signed list of
@@ -374,6 +394,7 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
 | `build_stick.sh`, `stick_in_container.sh`, `stick_manifest.py`, `templates/stick-grub.cfg` | The stick image, the one download (P218): partition 6 TC_INSTALL with the bundle, `install.tar` for the update list, the hidden menu with "Install on this PC" and "Remove from this PC" |
 | `rootfs/usr/local/sbin/thinclient-install` (+ `thinclient-install.target`, `.service`) | The stick's install mode on a text screen (P218): lists the disks and what it would do, asks for the disk and the word INSTALL or REMOVE, runs the bundle's Linux scripts; the vault and private-network services carry `ConditionKernelCommandLine=!tc_mode=...` |
 | `integrations/headscale/approve-thinclient.sh`, `expire_thinclients.py` | On the control server: approve a waiting stick by its code; thin-client nodes expire after `HEADSCALE_THINCLIENT_EXPIRY_DAYS` (30, 1 to 365) (P194) |
+| `integrations/headscale/duplicate_nodes.py` (+ `systemd/headscale-duplicate-nodes.*`) | On the control server, every minute: a critical alert when one node holds two or more connections for `HEADSCALE_DUPLICATE_MINUTES` (5, 2 to 60), naming the node; changes nothing (P227) |
 | `rootfs/usr/local/sbin/thinclient-vnc-gate` (+ `thinclient-vnc.service`) | The consent gate on the private-network address only: asks the person, logs, then joins the connection to wayvnc (P194) |
 | `rootfs/usr/local/sbin/thinclient-vnc` | wayvnc as the kiosk user on a private socket, started by the gate only after consent |
 | `rootfs/usr/share/thinclient/consent-extension/`, `thinclient-consent-host` | The prompt and banner over the page, the return to the Desk from a refused page and the Ctrl+N rule (our extension, loaded from the image; no other can arrive), and its native-messaging link to the gate |

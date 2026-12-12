@@ -3248,6 +3248,20 @@ read from the trial server that day).
   remove, make a key; and read the release notes for changes to these paths and fields (Headscale has changed its
   register flow and its tag fields before). **Silent:** a renamed node field empties a column without an error.
 - **Tests:** `tests/test_private_network.py` (a fake server with these shapes).
+### HEADSCALE-2 The duplicate-connection alert reads Headscale's debug page (P227)
+
+- **What and why:** one node connected from two machines at once means a copied stick in use (owner, 12 December
+  2026). Headscale has no API for a node's connections; its debug page `/debug/batcher` on the metrics address
+  (`metrics_listen_addr: 127.0.0.1:9090`, inside the container only) lists `Node <id>:\tconnected (<n> connections)`.
+  Seen on v0.29.8: a second machine with the same node key gets a second connection beside the first, not a
+  replacement; a closed connection drops at once.
+- **How:** `integrations/headscale/duplicate_nodes.py` reads the page with `nsenter` into the container's network
+  (nothing published) and parses those lines; `headscale nodes list -o json` for the node's name.
+- **Upgrade:** **re-check** at every Headscale upgrade on the test control server: two clients with one node's state
+  show "2 connections" and the job alerts; the page and its wording are not a stable interface. **Silent:** a changed
+  line format gives "0 nodes connected" and no alert, so the job also fails (exit 1) when the page lacks its title.
+- **Tests:** `tests/test_headscale_duplicates.py` (the page as v0.29.8 serves it).
+
 ## FusionPBX and FreeSWITCH (office phone system)
 
 ### PBX-1 FusionPBX's installer, pinned and changed on the VM (P167)

@@ -19,6 +19,16 @@ stands up the server and its policy.
   node without an expiry one of now + `HEADSCALE_THINCLIENT_EXPIRY_DAYS` (Headscale gives a node joined with a key
   none). Install: copy the script to `/opt/headscale/`, the two units to `/etc/systemd/system/`, then
   `systemctl enable --now headscale-thinclient-expiry.timer`.
+- `duplicate_nodes.py` and `systemd/headscale-duplicate-nodes.*` (P227): every minute, reads Headscale's own
+  connection page (`/debug/batcher` on the metrics address `127.0.0.1:9090`, inside the container's network only,
+  reached with `nsenter`; never published) and raises a critical alert (`headscale-duplicate-node`) through the alert
+  sender when one node has held two or more connections for `HEADSCALE_DUPLICATE_MINUTES`: one identity in use on two
+  machines, a copied stick. It prints node ids and names only and changes nothing in Headscale; the administrator
+  removes the node (SOP "Thin client images and sticks", "A node connected from two machines"). Install: copy the
+  script to `/opt/headscale/`, the two units to `/etc/systemd/system/`, then
+  `systemctl enable --now headscale-duplicate-nodes.timer` (the alert sender must be installed first:
+  `docs/guides/admin-alerts.md`). It relies on the page's wording in Headscale v0.29.8: re-check at every upgrade
+  (register HEADSCALE-2).
 
 - `settings.compose.yml` and `settings-nginx.conf`: a small read-only web server for the thin clients (P194). It serves
   only the signed settings file, its signature and the start-screen logo under `/thinclient/settings/`, and the
@@ -51,6 +61,7 @@ the sign-in service (authentik) client for the optional sign-in section.
 | `prefixes.v4` | config | `100.100.0.0/16` | a range inside 100.64.0.0/10 that the company's existing private network does not use |
 | `node.ephemeral.inactivity_timeout` | config | 30m | a removed phone's node is deleted after this idle time |
 | `HEADSCALE_THINCLIENT_EXPIRY_DAYS` | `/etc/headscale-thinclient.env`, read by `expire_thinclients.py` | 30 | 1 to 365 days; a thin-client node must join again with a fresh single-use key after this (owner, 7 December 2026) |
+| `HEADSCALE_DUPLICATE_MINUTES` | `/etc/headscale-thinclient.env`, read by `duplicate_nodes.py` | 5 | 2 to 60 minutes one node must hold two or more connections before the alert; shorter than 2 would alert on a PC whose network dropped and came back (P227) |
 
 ## Reuse
 

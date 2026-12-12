@@ -158,9 +158,19 @@ The office's thin clients start from a USB stick that stays in the PC, or from a
     its DMI product UUID, board serial, CPU identifier, the serial of its first internal disk and the permanent address
     of its first wired card (never its memory, so adding RAM changes nothing). Placeholder values a maker left
     ("To be filled by O.E.M.", "Default string", all zeros) are left out. It joins and restarts like a PC with a TPM.
-11. **A weak PC:** when fewer than two of those IDs are real, the PC still binds but its node name ends in `-weak`
-    (`headscale nodes list`). Check at set-up whether the maker left the IDs empty; record it with the device record.
-    Such a PC is easier to imitate: give it the same care as a lost stick when anything about it looks wrong.
+11. **A weak PC** (P227; owner, 12 December 2026: "go, narrow P227 to a and b"): when fewer than two of the IDs that
+    tell one PC from another of its model are real (product UUID, board serial, internal disk serial, wired card
+    address; the CPU's identifier does not count, every PC of a model shares it), the PC **keeps no vault**. Its node
+    name ends in `-weak`, the support report says `vault lock: none kept: a weak PC`, and **every start shows the
+    approval code**: approve it as in step 8 only when you know the PC is the one at its place and someone is at it.
+    A Wi-Fi network is not saved either (it lives in the vault): give such a PC a cable where you can.
+    Each start makes a new node: delete the PC's older `-weak` nodes that are offline (`headscale nodes list`, then
+    `headscale nodes delete -i <id>`). A vault such a PC had before is wiped at its next start.
+    - **At set-up:** check whether the maker left the IDs empty (a `-weak` name at the first approval); record it
+      with the device record. If the PC is to stay a thin client, prefer one with a TPM 2.0 or with real IDs: a
+      weak PC needs an administrator at every start.
+    - **Before (7 to 12 December 2026):** a weak PC still bound its vault to its one or two IDs, flagged `-weak`. A
+      copy of its stick opened wherever those IDs were faked; that is why it now keeps none.
 12. **A repair that changes the board, the disk or the wired card** (or a firmware update that changes the Secure Boot
     state on a PC with a TPM): the vault no longer opens, so the PC shows the approval page and code as in step 8.
     Approve it once the repair is confirmed; the stick binds to the repaired PC. The vault is tried three times, five
@@ -170,6 +180,26 @@ The office's thin clients start from a USB stick that stays in the PC, or from a
     PC's TPM shows the approval code once. Expect a wave of codes on the desktops in the weeks Windows rolls the update
     out; check that the PC really had that update (Windows Update history), approve, and record it with the device
     record. PCs bound by fingerprint (no TPM) are not affected.
+
+### A node connected from two machines (P227)
+
+The control server's job `headscale-duplicate-nodes` (every minute) raises a **critical alert** in the admin's inbox,
+"One private-network node is connected from two machines (a copied stick?)", naming the node's id and name, when one
+node has held two or more connections for `HEADSCALE_DUPLICATE_MINUTES` (default 5). One identity is then in use on
+two machines: usually a copied stick or a copied desktop TC_DATA, on a PC whose vault the copier could open.
+
+1. **Who:** the administrator (System Manager by default), the same day; at once when the alert was mailed.
+2. **Check:** `headscale nodes list` for the node; ask the site who uses that thin client and whether a second one was
+   set up from its stick, or the stick was copied or lent. A PC that lost its network and came back can hold two
+   connections for a minute or two; the job waits 5 minutes for that reason, so a lasting alert is not that.
+3. **Act:** remove the node (`headscale nodes delete -i <id>`). Both machines lose the private network and show the
+   approval code at their next start. Approve only the PC you can confirm (step 8 above): the code on its screen,
+   read to you by the person at that PC. Treat the other as a lost stick: find it, wipe it, record it.
+4. **Record:** the alert, what was found and the node removed, with the device record and in the private records.
+   The alert resolves by itself at the job's next run once the node has one connection or none.
+5. **Goes wrong:** the job cannot read Headscale's connection page (it exits 1, a failed check in the inbox): check
+   the container runs and its `metrics_listen_addr` is `127.0.0.1:9090` (Headscale README). The job never removes or
+   expires a node itself.
 
 ### Set a PC up from a stick (P218)
 

@@ -333,7 +333,11 @@ switch** (owner: "i decided against switchable"). They are off until the profile
   its hardware fingerprint instead: SHA-256 over its labelled, stable IDs in a fixed order (DMI product UUID, board
   serial, CPU identifier, the first internal disk's serial, the first wired card's permanent address; never RAM),
   placeholder values left out, and a key derived with HKDF-SHA256 from it and a random salt kept on the data partition
-  (`vault-salt`, not secret). A PC with fewer than two strong IDs still binds and is flagged `-weak` in its node name.
+  (`vault-salt`, not secret). **A weak PC keeps no vault** (P227, 12 December 2026): one with fewer than two IDs that
+  tell it from another PC of its model (product UUID, board serial, disk serial, wired card address; the CPU's
+  identifier does not count) keeps its node in memory, is flagged `-weak` in its node name and asks for an
+  administrator's approval at every start; a vault it had before is wiped. Before, it still bound to its one or two
+  IDs, so a copy of its stick opened wherever those were faked.
   The fingerprint vault uses LUKS2's default key stretching (argon2id), so each guess at the IDs is slow. It **binds the
   stick to a PC; it is not a secret**: anyone holding the PC can read its IDs, so a stick stolen together with its PC
   opens. A vault that does not open is tried three times, five seconds apart, before it is wiped, so a busy TPM or a
