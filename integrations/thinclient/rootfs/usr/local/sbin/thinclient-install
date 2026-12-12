@@ -491,8 +491,8 @@ def do_install(devices, medium, bundle):
         say(f'  - TC_DATA ({size} MB) in the unallocated space; the EFI partition is used as it is')
     if size < PARTITION_MB:
         say(f'    ({size} MB holds two versions of today\'s size; a later, larger version may need it set up again)')
-    say('  - the signed boot files in \\EFI\\thinclient, the menu in \\EFI\\debian\\grub.cfg')
-    say('  - a boot entry, first in the boot order; the menu lists the PC\'s other systems')
+    say('  - the signed boot files in \\EFI\\thinclient (systemd-boot), its settings in \\loader\\loader.conf')
+    say('  - a boot entry, first in the boot order; the menu lists Windows and the PC\'s other systems')
     say('  Nothing of this stick is copied but the system itself: the PC is approved by an administrator at its first start.')
     say()
     if not confirm(GO['install']):

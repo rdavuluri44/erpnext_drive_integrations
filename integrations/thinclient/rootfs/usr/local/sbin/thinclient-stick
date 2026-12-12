@@ -57,6 +57,9 @@ import tempfile
 import time
 import urllib.request
 
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+import tcsdboot  # noqa: E402  (P223: systemd-boot's menu)
+
 CONF = os.environ.get('THINCLIENT_UPDATE_CONF', '/etc/thinclient/update.json')
 KEYRING = os.environ.get('THINCLIENT_UPDATE_KEYRING', '/etc/thinclient/update-keyring.gpg')
 CMDLINE = os.environ.get('THINCLIENT_CMDLINE', '/proc/cmdline')
@@ -200,6 +203,10 @@ def good():
         backfill_list(slot)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:   # never stops the good mark
         print(f'signed list not kept: {exc}', file=sys.stderr)
+    try:
+        sd_good()   # P223: before promote, which may start a move to systemd-boot in this very start
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:   # never stops the good mark
+        print(f'systemd-boot check not done: {exc}', file=sys.stderr)
     if cmdline_value('tc_boot') == 'next':   # P222: this start came from new boot files, and it worked
         try:
             promote()
@@ -215,6 +222,10 @@ def good():
             menu()
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:   # never stops the good mark
             print(f'boot menu settings not written: {exc}', file=sys.stderr)
+    try:
+        sd_sync()   # P223: systemd-boot's entries follow the new state (the trial's entry goes, the good one stays)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:   # never stops the good mark
+        print(f'systemd-boot entries not written: {exc}', file=sys.stderr)
     return 0
 
 
@@ -326,6 +337,7 @@ def update(conf=None):
             state[f'version_{idle.lower()}'] = version
             write_state(state_path(efi), state)
         print(f'version {version} written to slot {idle}; it starts at the next restart')
+    sd_sync()   # P223: the trial's entry (and, on a stick, its kernel copied to TC_EFI)
     return 0
 
 
@@ -450,6 +462,7 @@ def menu():
             new.setdefault('slot', my_slot())
             write_state(path, new)
             print(f"boot menu: {wanted['seconds']} s, default {wanted['default']}")
+    sd_sync()   # P223: systemd-boot's wait and default line (loader.conf)
     return 0
 
 
@@ -703,6 +716,7 @@ BOOT_TAR = 'boot.tar'
 BOOT_MAX = 64 * 1024 * 1024
 BOOT_NAMES = ('SHA256SUMS', 'shimx64.efi', 'mmx64.efi', 'grubx64.efi', 'menu.cfg', 'loader.cfg', 'desktop-loader.cfg',
               'desktop-menu.cfg', 'version')
+BOOT_OPTIONAL = ('cmdline', 'name')   # P223: the version's own command line and boot name, for systemd-boot's menu
 BIOS_MODULES = 'EFI/debian/i386-pc'   # P221: where core.img's prefix (/EFI/debian) finds grub's BIOS modules
 BIOS_NAME = re.compile(r'^i386-pc/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')   # P221's BIOS loader, when the set carries one
 BINARIES = ('mmx64.efi', 'grubx64.efi', 'shimx64.efi')   # the order they are swapped in: shim, the first stage, last
@@ -739,7 +753,7 @@ def boot_members(path):
             name = member.name[2:] if member.name.startswith('./') else member.name
             if member.isdir():
                 continue
-            if not member.isfile() or (name not in BOOT_NAMES and not BIOS_NAME.match(name)):
+            if not member.isfile() or (name not in BOOT_NAMES and name not in BOOT_OPTIONAL and not BIOS_NAME.match(name)):
                 raise ValueError(f'the boot set holds an unexpected entry: {member.name!r}')
             out[name] = archive.extractfile(member).read()
     for name in BOOT_NAMES:
@@ -1076,6 +1090,7 @@ def boot():
             state.update(boot_trial=version, boot_tries='2')
             write_state(state_path(folder), state)
     print(f'boot files {version} written; tried at the next start' + (' (menu only)' if reason else ''))
+    sd_sync()   # P223: on systemd-boot, the trial is one more entry (tc_boot=next)
     return 0
 
 
@@ -1089,8 +1104,31 @@ def promote():
             return
         binaries = STICK_BINARY if kind == 'stick' else DESKTOP_BINARY
         loader_paths = STICK_LOADER if kind == 'stick' else DESKTOP_LOADER
+        skip = set()
+        new_stage = read_or_empty(os.path.join(nxt, 'grubx64.efi'))
+        if tcsdboot.is_sdboot(new_stage) and not sdboot_live(esp, kind):   # P223: the move from GRUB
+            with mounted(state_label()) as folder:
+                why = sd_move(esp, kind, folder)
+            if not why:
+                try:
+                    sd_write(esp, kind)   # the menu is there before systemd-boot is put in
+                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+                    why = f'its files could not be written ({exc})'
+                    with mounted(state_label()) as folder:
+                        state = read_state(state_path(folder))
+                        state['sdboot'] = ''
+                        write_state(state_path(folder), state)
+            if why:
+                skip.add('grubx64.efi')
+                print(f'boot files: GRUB stays shim\'s second stage: {why}', file=sys.stderr)
+            else:
+                print('boot files: systemd-boot goes in as shim\'s second stage; its first start is a trial')
+        elif not tcsdboot.is_sdboot(new_stage) and sdboot_live(esp, kind):
+            skip.add('grubx64.efi')   # an older set that carries GRUB never replaces systemd-boot
         kept = {}
         for name in BINARIES:
+            if name in skip:
+                continue
             blob = read_or_empty(os.path.join(nxt, name))
             target = os.path.join(esp, binaries[name])
             old = read_or_empty(target)
@@ -1158,6 +1196,275 @@ def bios_loader(set_dir, kind):
                 raise RuntimeError('the BIOS loader did not read back as written')
 
 
+# ---------- systemd-boot on UEFI PCs (P223) ----------
+#
+# Owner, 12 December 2026: "do this", for systemd-boot and the TPM seal together, after Debian 13's GRUB had 14 open
+# advisories (4 high: a theme file, an XFS disk, command handling, DNS). On a PC that starts the UEFI way, shim now
+# starts Debian's signed systemd-boot, which reads only its own small files; GRUB stays for old BIOS PCs (P221).
+#   - A stick: systemd-boot's files on TC_EFI (loader/loader.conf, loader/entries/), each slot's kernel and start-up
+#     image copied there (EFI/thinclient/slots/A, B), as systemd-boot starts only from its own partition.
+#   - A desktop: loader/loader.conf on the PC's EFI partition; the entries and the slots on TC_DATA, which is
+#     systemd-boot's second partition (XBOOTLDR: FAT32 with that partition type, on the same disk).
+#   - The state stays grubenv's (the good slot, a trial, a boot-file trial): the entries are made from it each time it
+#     changes (tcsdboot). A trial's entry is boot-counted, so a slot that does not start twice falls back by itself.
+#   - A stick or desktop on GRUB moves to systemd-boot when an update's boot files carry it (promote): its first start
+#     through systemd-boot is a trial, with GRUB kept as one more entry (tc-z0-grub). When that start reaches "good",
+#     GRUB's copy is removed; when GRUB is what started instead (tc_loader=grub-efi), systemd-boot did not work on
+#     this PC, GRUB is put back as shim's second stage and stays (sdboot=failed in grubenv).
+# A desktop whose TC_DATA is not FAT32 (set up inside Linux before P223) keeps GRUB: systemd-boot cannot read it.
+
+SD_SLOTS = tcsdboot.SLOT_DIR
+GRUB_KEPT = 'EFI/thinclient/grub/grubx64.efi'
+XBOOTLDR_TYPE = 'bc13c2ff-59e6-4262-a352-b275fd6f7172'
+
+
+def loader_running():
+    """How this start came: 'sdboot', 'grub-efi', 'grub-pc' or '' (a menu from before P223)."""
+    return cmdline_value('tc_loader')
+
+
+def second_stage_path(kind):
+    return (STICK_BINARY if kind == 'stick' else DESKTOP_BINARY)['grubx64.efi']
+
+
+def sdboot_live(esp, kind):
+    return tcsdboot.is_sdboot(read_or_empty(os.path.join(esp, second_stage_path(kind))))
+
+
+@contextlib.contextmanager
+def slot_reader(slot):
+    """A slot's folder to read: the running one where live-boot keeps it (a stick), else mounted read-only."""
+    if desktop():
+        with mounted('TC_DATA', rw=False) as data:
+            yield os.path.join(data, DESKTOP_DIRS[slot])
+        return
+    if slot == my_slot() and os.path.ismount(MEDIUM):
+        yield MEDIUM
+        return
+    with mounted(f'TC_{slot}', rw=False) as folder:
+        yield folder
+
+
+def slot_info(slot):
+    """(version, the version's own command line, boot name) of a slot, from its boot set when it carries one."""
+    version, line, name = '', '', ''
+    try:
+        with slot_reader(slot) as folder:
+            version = read_or_empty(os.path.join(folder, 'version')).decode('ascii', 'replace').strip()
+            bundle = os.path.join(folder, BOOT_TAR)
+            if os.path.isfile(bundle):
+                members = boot_members(bundle)
+                line = members.get('cmdline', b'').decode('utf-8', 'replace').strip()
+                name = members.get('name', b'').decode('utf-8', 'replace').strip()
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        pass
+    if not line:
+        with open(CMDLINE, encoding='utf-8') as handle:
+            line = handle.read()
+    return version, tcsdboot.base_cmdline(line), name or 'Unformat'
+
+
+def copy_slot_files(efi, slot):
+    """A stick: the slot's kernel and start-up image onto TC_EFI, where systemd-boot can read them; each file written
+    beside the old one and renamed over it, then read back."""
+    target = os.path.join(efi, SD_SLOTS, slot)
+    with slot_reader(slot) as folder:
+        for name in ('vmlinuz', 'initrd.img'):
+            source = os.path.join(folder, name)
+            if not os.path.isfile(source):
+                raise RuntimeError(f'slot {slot} has no {name}')
+            dest = os.path.join(target, name)
+            if os.path.isfile(dest) and file_sha256(dest) == file_sha256(source):
+                continue
+            with open(source, 'rb') as handle:
+                safe_write(dest, handle.read())
+            if file_sha256(dest) != file_sha256(source):
+                raise RuntimeError(f'the copy of slot {slot}\'s {name} on TC_EFI did not read back as written')
+
+
+@contextlib.contextmanager
+def sd_entries(esp, kind):
+    """The folder systemd-boot reads the thin client's lines from: TC_EFI's on a stick, TC_DATA's on a desktop."""
+    if kind == 'stick':
+        yield os.path.join(esp, tcsdboot.ENTRIES)
+        return
+    with mounted('TC_DATA') as data:
+        yield os.path.join(data, tcsdboot.ENTRIES)
+
+
+def apply_plan(folder, wanted):
+    """The new lines first, then the old ones go: a stop half-way leaves one line too many, never one too few."""
+    actions = tcsdboot.plan(folder, wanted)
+    written = set()
+    for action, file_name, text in actions:
+        if action == 'write':
+            safe_write(os.path.join(folder, file_name), text.encode())
+            written.add(file_name)
+    for action, file_name, _ in actions:
+        if action == 'remove' and file_name not in written:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(os.path.join(folder, file_name))
+
+
+def sd_wanted(state, kind, data_uuid=''):
+    good = state.get('slot') or 'A'
+    trial = state.get('trial') or ''
+    slots = [good] + ([trial] if trial in ('A', 'B') and trial != good else [])
+    versions, lines, name = {}, {}, 'Unformat'
+    for slot in slots:
+        version, line, slot_name = slot_info(slot)
+        versions[slot], lines[slot] = version, line
+        if slot == good:
+            name = slot_name
+    fallback = state.get('sdboot') == 'trial'
+    if kind == 'stick':
+        entries = tcsdboot.stick_entries(state, lines, name, versions, grub_fallback=fallback)
+        if fallback:   # the first start through systemd-boot is a trial too
+            good_id = f'tc-z1-good-{good}'
+            entries[good_id] = (tcsdboot.TRIES, entries[good_id][1])
+        return slots, entries, {}
+    entries = tcsdboot.desktop_entries(state, lines, name, data_uuid, versions)
+    if fallback:
+        good_id = f'tc-z1-good-{good}'
+        entries[good_id] = (tcsdboot.TRIES, entries[good_id][1])
+    return slots, entries, ({'tc-z0-grub': (0, tcsdboot._efi_entry(f'{name} (GRUB)', '/' + GRUB_KEPT))}
+                            if fallback else {})
+
+
+def sd_conf(state, kind):
+    if kind == 'stick':
+        return tcsdboot.loader_conf(0)
+    wanted = menu_settings()
+    default = tcsdboot.DEFAULT
+    if wanted['default'] == 'other' and not state.get('trial') and not state.get('boot_trial'):
+        default = 'auto-windows'
+    return tcsdboot.loader_conf(wanted['seconds'], default)
+
+
+def sd_sync():
+    """Make systemd-boot's files match grubenv's state; nothing on a PC that still starts GRUB (grubenv's sdboot is
+    empty, failed or unsupported). A failure here never stops the caller: systemd-boot's menu then keeps the lines
+    it had, which still start the good slot, and the next call writes them again."""
+    if not my_slot():
+        return 0
+    try:
+        with mounted(state_label(), rw=False) as folder:
+            if read_state(state_path(folder)).get('sdboot') not in ('on', 'trial'):
+                return 0
+        with boot_esp() as (esp, kind):
+            if sdboot_live(esp, kind):
+                sd_write(esp, kind)
+    except Exception as error:   # noqa: BLE001 - logged; the menu keeps working lines
+        say(f'systemd-boot\'s menu not refreshed: {error}')
+        return 1
+    return 0
+
+
+def sd_write(esp, kind):
+    """systemd-boot's files on a mounted EFI partition (and TC_DATA on a desktop), from grubenv's state: the slots'
+    files first, then the entries, then loader.conf, so a stop half-way leaves a menu that still starts."""
+    with mounted(state_label(), rw=False) as folder:
+        state = read_state(state_path(folder))
+    if kind == 'stick':
+        slots, entries, _ = sd_wanted(state, kind)
+        for slot in slots:
+            copy_slot_files(esp, slot)
+        apply_plan(os.path.join(esp, tcsdboot.ENTRIES), entries)
+        for slot in ('A', 'B'):   # a slot no entry names: its copies are not needed (TC_EFI is small)
+            if slot not in slots:
+                shutil.rmtree(os.path.join(esp, SD_SLOTS, slot), ignore_errors=True)
+    else:
+        uuid = cmdline_value('tc_data')
+        slots, entries, on_esp = sd_wanted(state, kind, uuid)
+        with sd_entries(esp, kind) as folder:
+            apply_plan(folder, entries)
+        on_esp.update(tcsdboot.other_entries(esp))
+        apply_plan(os.path.join(esp, tcsdboot.ENTRIES), on_esp)
+    conf = sd_conf(state, kind).encode()
+    path = os.path.join(esp, tcsdboot.LOADER_CONF)
+    if read_or_empty(path) != conf:
+        safe_write(path, conf)
+    subprocess.run(['sync'])
+
+
+def desktop_xbootldr():
+    """A desktop: make TC_DATA systemd-boot's XBOOTLDR partition (its type; FAT32 only). '' when done, else why not."""
+    device = os.path.realpath(data_device())
+    info = lsblk(device)
+    if (info.get('fstype') or '').lower() != 'vfat':
+        return 'TC_DATA is not FAT32 (set up inside Linux before P223): systemd-boot cannot read it'
+    if (info.get('parttype') or '').lower() == XBOOTLDR_TYPE:
+        return ''
+    disk = '/dev/' + run(['lsblk', '-ndo', 'PKNAME', device]).stdout.strip()
+    run(['sfdisk', '--no-reread', '--no-tell-kernel', '--part-type', disk, str(part_number(device)), XBOOTLDR_TYPE])
+    return ''
+
+
+def sd_move(esp, kind, state_folder):
+    """promote(): the new boot files carry systemd-boot and this PC still starts GRUB. Prepare systemd-boot's files,
+    keep the GRUB in use as the way back, and mark the first start through systemd-boot as a trial. Returns '' when
+    systemd-boot may go in as shim's second stage, else why not."""
+    state = read_state(state_path(state_folder))
+    if state.get('sdboot') in ('failed', 'unsupported'):
+        return f"systemd-boot {state['sdboot']} on this PC before: GRUB stays"
+    if kind == 'desktop':
+        why = desktop_xbootldr()
+        if why:
+            state['sdboot'] = 'unsupported'
+            write_state(state_path(state_folder), state)
+            return why
+    grub = read_or_empty(os.path.join(esp, second_stage_path(kind)))
+    if grub and not tcsdboot.is_sdboot(grub):
+        safe_write(os.path.join(esp, GRUB_KEPT), grub)
+    state['sdboot'] = 'trial'
+    write_state(state_path(state_folder), state)
+    return ''
+
+
+def sd_good():
+    """good(): finish a move to systemd-boot. Through systemd-boot: it works on this PC (GRUB's copy goes). Through
+    GRUB (UEFI): systemd-boot did not start here, GRUB goes back in as shim's second stage."""
+    how = loader_running()
+    with mounted(state_label()) as folder:
+        state = read_state(state_path(folder))
+    if state.get('sdboot') != 'trial' or how not in ('sdboot', 'grub-efi'):
+        if how == 'sdboot' and state.get('boot_trial') and cmdline_value('tc_boot') != 'next':
+            boot_id = f"tc-z3-boot-{state.get('slot') or 'A'}"
+            with boot_esp() as (esp, kind), sd_entries(esp, kind) as entries:
+                ran_out = tcsdboot.bad(entries, boot_id)
+            if ran_out:   # the boot-file trial's line has no tries left: those boot files did not start this PC
+                with mounted(state_label()) as folder:
+                    state = read_state(state_path(folder))
+                    state.update(boot_trial='', boot_tries='0')
+                    write_state(state_path(folder), state)
+                print('the new boot files did not start this PC twice: their trial is over', file=sys.stderr)
+        return
+    with boot_esp() as (esp, kind):
+        if how == 'sdboot':
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(os.path.join(esp, GRUB_KEPT))
+            outcome = 'on'
+            print('systemd-boot started this PC: GRUB\'s copy removed')
+        else:
+            grub = read_or_empty(os.path.join(esp, GRUB_KEPT))
+            if grub:
+                safe_write(os.path.join(esp, second_stage_path(kind)), grub)
+            outcome = 'failed'
+            print('systemd-boot did not start this PC: GRUB is shim\'s second stage again', file=sys.stderr)
+        with mounted(state_label()) as folder:
+            state = read_state(state_path(folder))
+            state['sdboot'] = outcome
+            write_state(state_path(folder), state)
+        if outcome == 'failed':
+            for folder_path in [os.path.join(esp, tcsdboot.ENTRIES)]:
+                apply_plan(folder_path, {})
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(os.path.join(esp, tcsdboot.LOADER_CONF))
+            shutil.rmtree(os.path.join(esp, SD_SLOTS), ignore_errors=True)
+    if outcome == 'on':
+        sd_sync()
+
+
 def status():
     slot = my_slot()
     print('not started from a stick or a desktop slot' if not slot else
@@ -1165,6 +1472,7 @@ def status():
     if slot:
         with mounted(state_label(), rw=False) as efi:
             print(read_state(state_path(efi)))
+        print(f"started by {loader_running() or 'a menu from before P223'}")
         check = verify_result()
         print('image check at start: ' + (f"{check.get('result', '')} ({check.get('seconds', '?')} s)" if check
                                           else 'did not run (a system from before P221)'))
