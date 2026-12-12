@@ -243,6 +243,48 @@ class Tokens(unittest.TestCase):
         self.assertIn('start-up files', tcseal.reason_text([9]))
 
 
+class StickGlue(unittest.TestCase):
+    """thinclient-stick's seal_refresh(): nothing to do without an opened vault; the entries it seals."""
+
+    def setUp(self):
+        import importlib.machinery
+        import importlib.util
+        path = ROOT / 'integrations/thinclient/rootfs/usr/local/sbin/thinclient-stick'
+        loader = importlib.machinery.SourceFileLoader('thinclient_stick_glue', str(path))
+        spec = importlib.util.spec_from_loader('thinclient_stick_glue', loader)
+        self.stick = importlib.util.module_from_spec(spec)
+        loader.exec_module(self.stick)
+
+    def test_no_vault_opened_means_nothing_to_seal(self):
+        with tempfile.TemporaryDirectory() as run:
+            with mock.patch.object(self.stick, 'VAULT_OPEN', os.path.join(run, 'vault-lock')), \
+                    mock.patch.object(self.stick, 'my_slot', return_value='A'):
+                self.assertEqual(self.stick.seal_refresh(), 'no vault')
+
+    def test_every_tc_z_entry_is_sealed_but_not_the_way_back_to_grub(self):
+        with tempfile.TemporaryDirectory() as esp:
+            root = Path(esp)
+            for rel in ('EFI/BOOT/BOOTX64.EFI', 'EFI/BOOT/grubx64.efi'):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_bytes(pe(rel.encode()))
+            for slot in 'AB':
+                folder = root / f'EFI/thinclient/slots/{slot}'
+                folder.mkdir(parents=True)
+                (folder / 'vmlinuz').write_bytes(pe(b'kernel ' + slot.encode()))
+                (folder / 'initrd.img').write_bytes(b'initrd ' + slot.encode())
+            entries = root / 'loader/entries'
+            entries.mkdir(parents=True)
+            for name, slot in (('tc-z1-good-A.conf', 'A'), ('tc-z2-trial-B+2-0.conf', 'B'), ('tc-z0-grub.conf', 'A'),
+                               ('tc-m2-install.conf', 'A')):
+                (entries / name).write_text(f'# thinclient-sdboot\ntitle x\nlinux /EFI/thinclient/slots/{slot}/vmlinuz\n'
+                                            f'initrd /EFI/thinclient/slots/{slot}/initrd.img\noptions tc_slot={slot}\n',
+                                            encoding='utf-8')
+            starts = self.stick.seal_starts(esp, 'stick')
+        self.assertEqual([s[0] for s in starts], ['tc-z1-good-A', 'tc-z2-trial-B+2-0'])
+        self.assertEqual(starts[1][4], hashlib.sha256(b'initrd B').digest())
+        self.assertEqual(starts[1][5], 'initrd=\\EFI\\thinclient\\slots\\B\\initrd.img tc_slot=B')
+
+
 class Mode(unittest.TestCase):
     def test_grub_or_no_loader_info_keeps_pcr_7(self):
         with tempfile.TemporaryDirectory() as efivars, mock.patch.object(tcseal, 'EFIVARS', efivars):

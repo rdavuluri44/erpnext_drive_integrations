@@ -1136,8 +1136,14 @@ VAULT_PART = os.environ.get('THINCLIENT_VAULT_PART', '/dev/disk/by-partlabel/TC_
 VAULT_FILE = 'vault.img'
 
 
+VAULT_OPEN = os.path.join(os.environ.get('THINCLIENT_RUN', '/run/thinclient'), 'vault-lock')   # thinclient-tailnet
+
+
 def vault_target():
-    """The vault: the stick's TC_VAULT partition, or the desktop's vault file on TC_DATA. '' when there is none."""
+    """The vault: the stick's TC_VAULT partition, or the desktop's vault file on TC_DATA. '' when there is none, or
+    when no vault was opened at this start (no private network set up, or it is not made yet): nothing to seal."""
+    if not os.path.exists(VAULT_OPEN):
+        return ''
     if desktop():
         path = os.path.join(DATA, VAULT_FILE)
         return path if os.path.isfile(path) else ''
