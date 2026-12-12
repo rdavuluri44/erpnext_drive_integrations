@@ -248,8 +248,8 @@ late save, so a token never outlives the entries it may send.
   for `send_wake_after_minutes` (admin setting, default 30, 15 to 240) gets one data message with nothing in it but its kind (`send_wake`, high priority, kept by Google
   for a day), so it sends what it holds as soon as it is back in signal instead of waiting for Android's next
   window. One per silence (tried again while it reached none of the person's phones); no name, amount, place or
-  count in it. High priority for a message that shows nothing is an exception to the owner's P158 rule, for the owner
-  to accept.
+  count in it. High priority for a message that shows nothing is an exception to the owner's P158 rule, accepted by
+  the owner on 11 December 2026 (#225; the same for `receiver_wake`).
 - *One request, whichever credential (BG-S5):* a request ID belongs to the person and the call, not to the credential:
   sent under the token and again with the session after an unlock, it gets the first answer.
 - *What ends it:* a new token, the app's revoke, the end of the phone app's sign-in it came from (sign-out, the
