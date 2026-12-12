@@ -65,6 +65,7 @@ private companion.
 | B9 | Register the native app with a site: its OAuth client ID, app ID and signing-key fingerprint into the private profile (P134) | owner (fingerprint), operator | first sign-in on a site, new signing key | designed | [native app link](native-app-link.md) | yes |
 | B10 | Diskless thin clients: build, try and roll out an image; roll back; a PC that will not start (P166) | operator, owner go | security fix, profile change, monthly | designed | [thin-client image](thin-client-image.md) (draft) | yes |
 | B11 | The "thin client only" group: adding and removing a person (P193) | admin, owner decides | owner names a person; thin client on their desk | designed | [thin-client-only group](thin-client-only-group.md) | yes |
+| B12 | Sign a phone app release with the owner's key: making the key once, building the release from `main`, signing on the owner's computer, the yearly backup check (P228) | owner | once; each release; yearly | designed | [app signing](app-signing.md) | yes |
 
 ### C. Attendance and HR
 

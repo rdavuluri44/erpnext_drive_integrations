@@ -1298,11 +1298,14 @@
       "readme": "mobile-native/README.md",
       "paths": [
         "mobile-native/**",
-        "tests/test_mobile_native.py"
+        "tests/test_mobile_native.py",
+        "tools/sign_app_release.sh",
+        "tests/test_sign_app_release.py"
       ],
       "depends_on": [],
       "tests": [
-        "tests/test_mobile_native.py"
+        "tests/test_mobile_native.py",
+        "tests/test_sign_app_release.py"
       ],
       "upstream": [
         {

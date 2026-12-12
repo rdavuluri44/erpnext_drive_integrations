@@ -10,16 +10,18 @@ this guide covers what the server and the people around the app must know. Field
 **One app** (owner and management, 1 December 2026: "its only one app. not two") for every employee: what a person's
 roles allow on the web, they can do in the app (owner, 22 November 2026). The face part is an add-on download for the
 people who mark attendance or register faces. Used by every employee; built by the developer (the colleague's team);
-set up by the admin; signed by the colleague (owner, 1 December 2026: "my colleague signs the app and we exchange the
-keys after the development").
+set up by the admin; signed by the owner with the owner's release key (owner, 12 December 2026, P228; replaces "my
+colleague signs the app and we exchange the keys after the development", 1 December 2026).
 
 ## 2. Setting it up from scratch
 
 1. **The sign-in client and the app link** ([native app link](../sop/native-app-link.md)): the private profile names
    the app's client ID, package (`in.unformat.erp`) and signing-key fingerprints; the migrate makes the OAuth client
    by code and the server answers `/.well-known/assetlinks.json`.
-2. **The release key:** the colleague signs the app; only the key's SHA-256 comes to us, before the pilot, into
-   production's attestation setting and `assetlinks.json` in the same deploy (owner, 1 December 2026).
+2. **The release key** ([app signing](../sop/app-signing.md), P228): the owner makes it once and keeps it in their
+   password manager; its SHA-256 goes, before the pilot, into production's attestation setting and `assetlinks.json`
+   in the same deploy. Release builds come from the private repository's build from `main`; the owner signs them on
+   their own computer with `tools/sign_app_release.sh`. Developers' computers make test builds only.
 3. **The minimum version** (`mobile_minimum_app_version`), raised when a release needs it.
 4. **Phones that mark attendance:** [field phones](../sop/field-phones.md).
 5. **The test site:** the test client, made-up accounts per role and the debug key's fingerprint (private
@@ -109,6 +111,10 @@ keys after the development").
   `limit_reached` (429), `phone_not_registered`, `phone_not_attested`, `phone_revoked`, `phone_key_unsupported`,
   `face_part_not_granted`, `attestation_list_stale`, `challenge_expired`, `phone_sync_too_old`, `offline_too_old`,
   `clock_invalid`, `mock_location`, and the attendance codes in [field attendance](field-attendance.md).
+- **Release signing (P228):** `tools/sign_app_release.sh` (refuses: a file whose SHA-256 is not the build's, a
+  commit not on `main`, a `-test` version, a key item without exactly one key store, a result without exactly one
+  signer or without the v2 signature); tested by `tests/test_sign_app_release.py`. The unsigned build: the private
+  repository's workflow "App release build (P228)".
 - **Settings:**
 
 | Where | Setting | Default | Range |
@@ -120,7 +126,7 @@ keys after the development").
 
 ## 6. SOPs and related guides
 
-- SOPs: [native app link](../sop/native-app-link.md), [field phones](../sop/field-phones.md),
+- SOPs: [app signing](../sop/app-signing.md), [app release](../sop/app-release.md), [native app link](../sop/native-app-link.md), [field phones](../sop/field-phones.md),
   [own check-in](../sop/own-check-in.md), [team capture](../sop/team-capture.md),
   [onboarding](../sop/onboarding-identity-and-biometrics.md), [leavers](../sop/leaver-offboarding.md), and "how we use
   the system" (the developer's, being rewritten on #212).
