@@ -110,9 +110,12 @@
     },
     {
       "fieldname": "photo",
-      "label": "Photograph",
-      "fieldtype": "Attach Image",
-      "read_only": 1
+      "label": "Photograph (stored name)",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "hidden": 1,
+      "permlevel": 1,
+      "description": "P217 (S10): the random name of the photograph in the site's private face queue store (not a Frappe file, no address); no role reads this level. The project manager opens the photo in the app (face_queue_photo)."
     },
     {
       "fieldname": "latitude",

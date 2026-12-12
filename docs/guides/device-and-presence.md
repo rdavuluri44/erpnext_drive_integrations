@@ -90,6 +90,9 @@ and the owner gets the day's list every morning (the admin alert inbox and mail)
 | Apple-group members approve from their Apple sign-in until the iPhone app, recorded; an owner switch ends it; payments only up to a limit (default ₹25,000), each one told to the person's devices, the day's list to the owner (AP1 to AP3, owner, 2 December 2026). An Apple Passwords key syncs to the person's iPad and Mac: the rule means "the person's Apple devices". | Owner, 2 December 2026 (the risk accepted for the Apple group on 30 November 2026). |
 | Second devices: one at a time; idle 15–60 minutes (default 30) and a hard cap of 4 hours, enforced by the business system (the sign-in service has no idle time). | Owner, 2 December 2026. |
 | A face is registered only under the agreement in force (version 5, 2026-12-5). | Owner, 7 December 2026 (agreement version 5 approved; version 4 of 2 December before it). |
+| Every verify, approve and pay from the key phone's app is signed by the phone key (`X-Signed-Decision`, kind `decision`, over the person, the call, the request ID, the body's digest and the time; once, within `decision_signature_seconds`). Switching it off (`decision_signature`) is refused outside a test site. An Apple-exception sign-in cannot sign: its decisions go unsigned only while `apple_signin_approvals` is on, each in the owner's daily summary (O2). The phone's web pages cannot sign and stay refused (`decision_web_view_unsigned` = no, O3): signed approvals are on in production only when no decision is made from a web view, so every decision screen is native before production. | Owner, 11 December 2026 (P217, S10, MDD-2; O1 agreed: off only on a test site; O2 and O3 answered on #225). |
+| A decision approved with the fingerprint that failed on the network is sent again by the app by itself, with no second fingerprint: the same request with the same signature counts up to `decision_resend_hours` (24) after the fingerprint, once; a carried-out one gets its first answer. A payment too; only a Payment Entry made and paid online in the same request is not resent (its name, the payout's key, may change), and the person does it again. | MD, 11 December 2026 (money decision). |
+| A save kept on the phone goes out on the signature the phone key made when it was saved: one fingerprint, not two (a correction needs no check-in signature of its own). The owner switches each kind off (`late_signature_kinds`: `correction`, `check_out`, `tasks`). | Owner, 11 December 2026 (P217, S10, BG-S11, BG-S12, O4). |
 | What the phone already made is sent while it is locked or the app is closed, with a send-only token from the key phone's app sign-in; nothing is shown, read or decided that way. | Owner, 6 December 2026 (the developer's BG-1b on #225), replacing "send only when the app is open and unlocked". See "Sending while the phone is locked". |
 
 ## 5. In the code
@@ -103,6 +106,10 @@ and the owner gets the day's list every morning (the admin alert inbox and mail)
   `app-keys-commands`, answered `passing` only; a suspension confirmed on the person);
 - `custom_hr/service.py` (`self_capture`, `self_correct`), `custom_hr/api.py` (`check_in_cue`, `phone_heartbeat`,
   `presence_incidents`, `presence_incident_decide`);
+- signed decisions (P217, S10): `presence.require_signed_decision` and `once_only` (called by `guard` for verify,
+  approve and pay), `presence_rules.decision_problem` and `body_digest`; settings `decision_signature`,
+  `decision_signature_seconds`, `decision_resend_hours`, `decision_web_view_unsigned` in `app_settings.py`; tests
+  `tests/test_presence_gates.py` (`SignedDecisions`), `tests/test_custom_hr_app_settings.py`;
 - `notifications/entry_points.py`: the paying routes that may queue work (bulk submit, `run_doc_method`, REST
   document methods, Data Import).
 
@@ -265,7 +272,8 @@ signature: `send_token.late_signature_problem` with `presence_rules.LATE_KINDS` 
 `send_token_issue`, `send_token_revoke` (POST); the header `X-Unformat-Send-Token`; what each takes and answers:
 [API.md](../../erpnext_drive_integrations/custom_hr/API.md), "Sending while the phone is locked". Refusal codes:
 `send_only`, `send_token_invalid`, `phone_only`, `key_suspended`, `key_check_unavailable`, `signature_needed`,
-`signature_invalid`, `signature_mismatch`. Setting: `late_save_max_days` (admin; 7; 1 to 30). Tests:
+`signature_invalid`, `signature_mismatch`, `late_signature_off`. Settings: `late_save_max_days` (admin; 7; 1 to 30),
+`late_signature_kinds` (owner; all three kinds). Tests:
 `tests/test_send_token.py`, `tests/test_late_saves.py` and `tests/test_team_tasks.py` (`SendOnlyToken`).
 
 **Setup checklist.** (1) The phone app's sign-in works (the native client). (2) The sign-in service can be asked for

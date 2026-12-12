@@ -358,6 +358,7 @@ def send(name):
 def reject(name, reason):
     # P172: approve only on the key phone, after the day's check-in; nobody away today.
     from erpnext_drive_integrations.custom_hr import presence
+    presence.decides(DOCTYPE, name)
     presence.guard('approve')
     doc = _staff_doc(name)
     check_role(DOCTYPE, "approver_roles")
@@ -401,6 +402,7 @@ def find_duplicates(doc):
 def approve(name, confirm_duplicates=0):
     # P172: approve only on the key phone, after the day's check-in; nobody away today.
     from erpnext_drive_integrations.custom_hr import presence
+    presence.decides(DOCTYPE, name)
     presence.guard('approve')
     doc = _staff_doc(name)
     check_role(DOCTYPE, "approver_roles")

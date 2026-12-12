@@ -23,7 +23,7 @@ class PhoneAppSettings(Document):
         previous.update(version)
         roles = set(frappe.get_all('Role', pluck='name'))
         try:
-            values = app_settings.validate(stored, previous, is_owner(), roles, held)
+            values = app_settings.validate(stored, previous, is_owner(), roles, held, app_settings.test_tier())
             seen = set()
             for row in self.get(app_settings.MODULE_RULES) or []:
                 role, modules = app_settings.module_rule(row.role, row.modules, roles)

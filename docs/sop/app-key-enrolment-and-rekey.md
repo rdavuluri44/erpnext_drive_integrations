@@ -3,8 +3,9 @@
 **Purpose:** give each person one sign-in key, on their own phone, that only they can use, and make a new key only
 when it is really them (P172, decision of 2 December 2026).
 
-**Who:** the person; the project manager of their site (confirms identity); HR or the project manager as the
-witness at enrolment; the admin (approves a new person).
+**Who:** the person; the project manager of their site (confirms identity, and is told of a new phone with the
+right to undo it); HR or the project manager as the witness at enrolment; the admin (approves a new person); HR
+(reviews an undone new phone).
 
 **When:** a new person's first sign-in; a new phone; the phone's key destroyed because a fingerprint was added; a
 lost key.
@@ -24,11 +25,33 @@ language, the identity document checked, who confirmed and who approved, and whe
 
 ## Re-keying (a fingerprint was added, a new phone, a lost key)
 
+Since P217 (S10, owner's answers of 11 December 2026 on #225) a new phone is **accepted at once** when the person
+signed in on it with a qualifying passkey and the server's live face match passes; otherwise the project manager
+confirms it, as before.
+
 1. The phone must be online; a re-key is never decided on the phone alone.
-2. The person does the live face check in the app: the server asks for one random cue (blink, turn left or right)
-   and compares the face with the photo registered at enrolment.
-3. The project manager receives the request and confirms it in the app.
-4. Only then is the new key made, with the person's fingerprint.
+2. The person signs in on the new phone with their passkey: a synced passkey on the new phone, or a QR sign-in
+   through the old phone. The sign-in must be fresh (10 minutes by default, owner setting).
+3. The person does the live face check in the app: the server asks for one random cue (turn left or right) and
+   compares the face with the photo registered at enrolment. The match is made on the server, never on the phone.
+4. **Accepted at once** when the face matches at the automatic line (the re-key line + 5 by default, owner setting)
+   and the sign-in counts (`rekey_auto_passkey`: a synced passkey or a QR sign-in by default; owner setting). The
+   person is told by mail; the project manager gets a notice in the app (no name in it) with **Undo**.
+5. **Sent to the project manager** instead when any of these holds: the face is below the automatic line; the way the
+   person signed in is unknown (the sign-in service sent no passkey mark; the request records "unknown"); the
+   person's new phone was undone in the last 30 days (owner setting); automatic accepts are switched off. The project
+   manager confirms it in the app, as before.
+6. The new key is made with the person's fingerprint. The old phone's key is removed when the new one is enrolled.
+
+**Undo (project manager, line manager or HR Head, within 72 hours by default, owner setting):** open the notice, press
+Undo and give the reason. The new key is deleted, every session of the person ends (also at the sign-in service) and
+the send-only token ends; HR is alerted and reviews it with the person. Suspending the person stays HR's own choice.
+The old phone's key does not come back: the person asks for a new phone again. Within the next 30 days the person's
+next new phone always waits for the project manager.
+
+**After an Undo** the system keeps watching the person's account for a day after the invitation's end: a key that
+appears late is removed and the admin is alerted. A later new phone of the person proves its own key by itself; the
+person does nothing extra.
 
 ## What we check
 - The face match is against the registered photo only, never against later self-updates.
@@ -39,6 +62,8 @@ language, the identity document checked, who confirmed and who approved, and whe
 - **Face not recognised** (helmet, mask, injury, poor light): try again in good light without the helmet; if it
   still fails, the project manager and HR register the face again in person, as at enrolment.
 - **Project manager not available:** the person's line manager or HR confirms instead, and the record says who.
+- **A new phone accepted at once that the person did not ask for:** whoever got the notice presses Undo at once;
+  HR then reviews it with the person.
 - **Suspected sharing** (several re-keys, a fingerprint added again and again): HR reviews the record with the
   person; sharing a phone or fingerprint is a disciplinary matter.
 
@@ -63,6 +88,10 @@ sign-in until the ERP Mobile iPhone app exists (owner, 2 December 2026). This is
 app ships; each such approval is recorded as "apple-signin".
 
 **Accountability:** everything done with a person's key is that person's. The agreement says so.
+
+**Record of a re-key (kept by the system):** the face scores and cue, how the person signed in (synced, QR through the
+old phone, or unknown), who confirmed (or "accepted at once"), any Undo with its reason, and the straight photo,
+kept privately for the Undo window only, then deleted.
 
 Related: [second devices](second-devices.md), [face enrolment and consent](field-face-enrolment-and-consent.md),
 [face attendance agreement](face-attendance-agreement.md). Private details (names, sites) are in the private

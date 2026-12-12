@@ -166,6 +166,7 @@ def send(name):
 def approve(name):
     # P172: approve only on the key phone, after the day's check-in; nobody away today.
     from erpnext_drive_integrations.custom_hr import presence
+    presence.decides(DOCTYPE, name)
     presence.guard('approve')
     doc = frappe.get_doc(DOCTYPE, name)
     doc.check_permission("write")

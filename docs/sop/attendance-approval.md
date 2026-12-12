@@ -96,6 +96,12 @@ reports. Entries from earlier shifts stay in the list until decided.
    only be rejected. Approved captures then appear in Approvals. A rejection opens an attendance exception for HR
    and the admin, and the supervisor is told to mark the worker again (by face, or by hand after the failed
    checks). A rejected capture keeps its photograph for 30 days, then only the record and your reason remain.
+   - **On the phone** (P217, S10; while the admin setting "approve face captures on the phone" is on): tap the
+     capture and **open its photo first**; Approve is refused ("Open the photo first, then approve") until you have.
+     The photo is shown on your key phone only, never kept on it, and each view is recorded with who and when.
+   - **Decisions only on the app's own screens** (owner, 11 December 2026, O3): approve, reject, verify and pay from
+     the app's own screens on your key phone, each with your fingerprint. A web page opened on the phone cannot do
+     it; use the app. Signed approvals are on in production only when every decision screen is in the app.
 
 ## A project manager's own check-in or check-out away from the site (the HR Head)
 

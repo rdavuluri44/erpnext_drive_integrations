@@ -584,6 +584,8 @@ class Review(unittest.TestCase):
         jobs |= {('load_test.py', name) for name in ('make_accounts', '_make', 'remove_keys')}
         # P172: the presence rules' background jobs, queued with enqueue_after_commit=False, never run in a request.
         jobs |= {('presence.py', name) for name in ('end_sessions_job', 'record_incident_job')}
+        # P217 (S10): the live check of commit and rollback callbacks, `bench execute` on a test site, never a request.
+        jobs |= {('signed_decision_integration_tests.py', 'run')}
         import ast
         for path in files:
             if path.exists():

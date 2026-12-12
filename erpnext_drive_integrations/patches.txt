@@ -7,5 +7,7 @@ erpnext_drive_integrations.custom_hr.patches.site_approval_required
 erpnext_drive_integrations.notifications.patches.mail_alert_defaults
 erpnext_drive_integrations.custom_hr.patches.hr_confirm_waiting #2026-12-02 S4: also make the missing items
 erpnext_drive_integrations.custom_hr.patches.photo_check_in_everywhere
+erpnext_drive_integrations.custom_hr.patches.face_queue_photos_private
+erpnext_drive_integrations.custom_hr.patches.revision_never_empty
 erpnext_drive_integrations.mobile_push.patches.sign_in_defaults
 erpnext_drive_integrations.mobile_push.patches.native_sign_in_chains

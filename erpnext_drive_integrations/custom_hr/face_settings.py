@@ -75,6 +75,8 @@ SETTINGS = (
     Setting('identify_per_hour', 120, 10, 600, 'Face checks an hour per person', 'face_identify'),
     Setting('capture_per_hour', 120, 10, 600, 'Offline captures an hour per person', 'face_capture and face_sync'),
     Setting('enrol_per_hour', 40, 5, 200, 'Registrations an hour per person', 'face_enrol'),
+    Setting('queue_photo_per_hour', 120, 10, 600, 'Capture photos opened an hour per person', 'face_queue_photo: the '
+            'project manager opening a waiting capture\'s photo (P217, S10)'),
     # P157 (owner, 1 December 2026; the developer's S-I2): how long a request ID and its first answer are kept. Never
     # under 90 days, so a phone that was offline for a long time still gets the first answer to a resend.
     Setting('request_keep_days', 90, 90, 365, 'Days a request ID is kept', 'a save sent again with the same ID within '
@@ -227,16 +229,18 @@ def limit(key):
     return lambda: value(key)
 
 
-def limited(key, method=None, id_of=None, header=True):
+def limited(key, method=None, id_of=None, header=True, methods=('POST',)):
     """Frappe's rate limit per person and hour (POST), with the setting's number read at every call, and the code
     `limit_reached` beside the refusal, as on every face refusal (P125, P135). With `method` and `id_of` (P157), a
-    resend that will only get its kept first answer (request_log.is_repeat) is not counted."""
+    resend that will only get its kept first answer (request_log.is_repeat) is not counted. `methods`: the HTTP methods
+    counted (`GET` for a read such as face_queue_photo)."""
     def decorate(fn):
         import functools
 
         import frappe
         from frappe.rate_limiter import rate_limit
-        inner = rate_limit(limit=limit(key), seconds=60 * 60, methods=['POST'], ip_based=False, user_based=True)(fn)
+        inner = rate_limit(limit=limit(key), seconds=60 * 60, methods=list(methods), ip_based=False,
+                           user_based=True)(fn)
 
         @functools.wraps(fn)
         def wrapper(*args, **kwargs):

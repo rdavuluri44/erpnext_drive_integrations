@@ -139,6 +139,14 @@ class Client:
         found = (person.get('attributes') or {}).get('app_keys') or {}
         return {str(k) for k in found} if isinstance(found, (dict, list)) else set()
 
+    def app_key_record(self, user_pk, key_pk):
+        """The sign-in service's record of one accepted key of the person (`attributes.app_keys[<key pk>]`: its kind
+        and `public_key_spki`), or None (fifth review, 1: the new phone proves it holds that key)."""
+        person = self.call('GET', f'core/users/{urllib.parse.quote(str(user_pk), safe="")}/') or {}
+        found = (person.get('attributes') or {}).get('app_keys') or {}
+        record = found.get(str(key_pk)) if isinstance(found, dict) else None
+        return record if isinstance(record, dict) else None
+
     def delete_key(self, pk):
         self.call('DELETE', f'authenticators/admin/webauthn/{urllib.parse.quote(str(pk), safe="")}/',
                   ok=(204, 404))

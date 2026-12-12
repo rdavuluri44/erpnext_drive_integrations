@@ -40,7 +40,7 @@ fake.clear_messages = lambda: None
 NOW = [datetime(2026, 12, 2, 10, 0, 0)]
 utils = types.ModuleType('frappe.utils')
 utils.now_datetime = lambda: NOW[0]
-utils.add_to_date = lambda value, hours=0, **_: value + timedelta(hours=hours)
+utils.add_to_date = lambda value, hours=0, minutes=0, days=0, **_: value + timedelta(days=days, hours=hours, minutes=minutes)
 utils.add_days = lambda value, days: value + timedelta(days=days)
 utils.get_datetime = lambda value: value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
 utils.cint = lambda value: int(value or 0) if str(value or '0').lstrip('-').isdigit() else (1 if value is True else 0)
@@ -74,6 +74,9 @@ class Cache:
 
     def get(self, key):
         return self.store.get(key)
+
+    def delete_value(self, key):
+        self.store.pop(key, None)
 
     def pipeline(self):
         cache, ops = self, []
@@ -110,6 +113,10 @@ def _match(row, filters):
             if op == 'is' and (value == 'set') != bool(have):
                 return False
             if op == '>=' and (have is None or have < value):
+                return False
+            if op == '>' and (have is None or have <= value):
+                return False
+            if op == '<' and (have is None or have >= value):
                 return False
         elif have != want:
             return False
@@ -149,6 +156,12 @@ class DB:
 
     def savepoint(self, name):
         pass
+
+    class Hooks(list):
+        def add(self, fn):
+            self.append(fn)
+
+    after_commit = Hooks()
 
     def rollback(self, save_point=None):
         pass
@@ -219,6 +232,7 @@ class Doc:
                 for row in TABLES.get(self.doctype, {}).values():
                     assert row.get('signup_hash') != self._d.get('signup_hash'), 'signup_hash is unique'
         self._d['modified'] = NOW[0] + timedelta(microseconds=COUNTER[0])
+        self._d.setdefault('creation', self._d['modified'])
         self._store()
         return self
 
@@ -285,7 +299,7 @@ class FakeService:
     """The sign-in service: flows, invitations, users and keys, with every call recorded."""
 
     def __init__(self):
-        self.calls, self.invitations, self.users, self.keys = [], {}, {}, []
+        self.calls, self.invitations, self.users, self.keys, self.sessions = [], {}, {}, [], []
         self.fail, self.made = None, 0
 
     def send(self, method, url, headers, body, timeout):
@@ -318,7 +332,9 @@ class FakeService:
             user = next((u for u in self.users.values() if str(u['pk']) == pk), None)
             if not user:
                 return 404, b''
-            accepted = {k['pk']: {'signed': True} for k in self.keys if k.get('accepted') and str(k['user']['pk']) == pk}
+            accepted = {k['pk']: dict({'signed': True}, **({'kind': k.get('kind'), 'public_key_spki': k['spki']}
+                                                            if k.get('spki') else {}))
+                        for k in self.keys if k.get('accepted') and str(k['user']['pk']) == pk}
             return 200, json.dumps(dict(user, attributes={'app_keys': accepted})).encode()
         if path.startswith('authenticators/admin/all/') and method == 'GET':
             pk = path.split('user=')[1].split('&')[0]
@@ -328,6 +344,14 @@ class FakeService:
             pk = path.split('/')[3]
             key = next((k for k in self.keys if str(k['pk']) == pk), None)
             return (200, json.dumps(key).encode()) if key else (404, b'')
+        if path.startswith('core/authenticated_sessions/?') and method == 'GET':
+            # Every row, whatever the filter: the ERP must itself keep to the person's own sessions.
+            return 200, json.dumps({'results': self.sessions}).encode()
+        if path.startswith('core/authenticated_sessions/') and method == 'DELETE':
+            uuid = path.split('/')[2]
+            before = len(self.sessions)
+            self.sessions = [r for r in self.sessions if r['uuid'] != uuid]
+            return (204 if len(self.sessions) < before else 404), b''
         if path.startswith('authenticators/admin/webauthn/') and method == 'DELETE':
             pk = path.split('/')[3]
             before = len(self.keys)
@@ -335,8 +359,29 @@ class FakeService:
             return (204 if len(self.keys) < before else 404), b''
         return 404, b''
 
-    def key(self, pk, user_pk, aaguid=AAGUID, accepted=True):
-        self.keys.append({'pk': pk, 'user': {'pk': user_pk}, 'aaguid': aaguid, 'accepted': accepted})
+    def key(self, pk, user_pk, aaguid=AAGUID, accepted=True, spki=None, kind='phone'):
+        self.keys.append({'pk': pk, 'user': {'pk': user_pk}, 'aaguid': aaguid, 'accepted': accepted, 'spki': spki,
+                          'kind': kind})
+
+
+def phone_key():
+    # A new phone's own EC P-256 key, as the sign-in service keeps its public half (SubjectPublicKeyInfo).
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    private = ec.generate_private_key(ec.SECP256R1())
+    spki = base64.b64encode(private.public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)).decode()
+    return private, spki
+
+
+def key_proof(private, signup_id, key_pk):
+    # API.md, `status`: the new phone signs {signup_id, key_pk} with the key it enrolled (kind new-phone-key).
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    raw = json.dumps({'signup_id': signup_id, 'key_pk': key_pk}).encode()
+    signature = private.sign(b'unformat-new-phone-key-v1\n' + raw, ec.ECDSA(hashes.SHA256()))
+    text = lambda data: base64.urlsafe_b64encode(data).decode().rstrip('=')
+    return text(raw) + '.' + text(signature)
 
 
 TOKEN = 'token-for-tests-0123456789abcdef'
@@ -408,6 +453,7 @@ def reset():
 
 INSTALL = 'install-' + 'a' * 40
 OTHER_INSTALL = 'install-' + 'b' * 40
+THIRD_INSTALL = 'install-' + 'c' * 40
 
 
 def ask(email='ravi@example.com', mobile='9876543210', install=INSTALL, request_id=None, **more):
@@ -1631,6 +1677,643 @@ class Rekey(unittest.TestCase):
                                                                    'erp_signup_request': 'PSU-1'})
         self.assertTrue(rules.fixed_data('a@x', 'a@x', 'PSU-1', rekey=True)['rekey'])
         self.assertEqual(set(rules.CUES), {'turn_left', 'turn_right'})
+
+
+class AutoAccept(Rekey):
+    """P217 (S10, Q26): a new phone started from its own fresh passkey sign-in is accepted at once after the server's
+    face check, and its confirmers may undo it. These fail if it is accepted without a fresh sign-in, for a suspended
+    person, an admin or someone who never had a key; below the automatic line or with a passkey that does not count
+    (O5); without someone to undo it; if the photo outlives the Undo window (O9); or if Undo leaves the new key, the
+    sessions or the send-only token (O7), or works for someone else, late or without a reason."""
+
+    def setUp(self):
+        super().setUp()
+        from unittest import mock
+        from erpnext_drive_integrations.custom_hr import presence
+        self.signin = [int(time.time()) - 60, ['hybrid']]
+        self.ended = []
+        for patch in (mock.patch.object(signup, '_sign_in', side_effect=lambda: tuple(self.signin)),
+                      mock.patch.object(presence, 'end_all_sessions', side_effect=self.ended.append)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.mock = mock
+
+    def start(self, install=INSTALL, reason='new_phone', request_id=None):
+        as_user('ravi@example.com')
+        return mobile_signup.rekey_start(reason=reason, install_id=install,
+                                         request_id=request_id or ('rs-' + str(time.time_ns()) + 'x' * 8))
+
+    def started(self, **kw):
+        answer = self.start(**kw)
+        row = next(r for r in self.rekeys() if r['signup_hash'] == rules.signup_hash(answer['signup_id']))
+        return answer, row['name']
+
+    def undo(self, name, user='pm@example.com', reason='not this person at all'):
+        as_user(user)
+        return mobile_signup.rekey_undo(name=name, reason=reason, request_id='ru-' + str(time.time_ns()) + 'x' * 8)
+
+    def test_a_fresh_sign_in_and_a_match_at_the_line_accept_at_once(self):
+        answer, name = self.started()
+        self.assertEqual(answer['state'], 'face_needed')
+        row = TABLES['Phone Sign-up Request'][name]
+        self.assertEqual((row['rekey_signed_in'], json.loads(row['signin_amr'])), (1, ['hybrid']))
+        self.assertEqual(self.face(answer)['state'], 'approved')
+        row = TABLES['Phone Sign-up Request'][name]
+        self.assertEqual((row['state'], row['rekey_confirmer_role'], row['rekey_confirmed_by']),
+                         (rules.APPROVED, 'auto', None))
+        self.assertEqual(row['rekey_undo_until'], NOW[0] + timedelta(hours=72))
+        moved = [r for r in TABLES['Notification Log'].values() if r.get('subject') == signup.MOVED]
+        self.assertEqual([r['for_user'] for r in moved], ['pm@example.com'])
+        self.assertNotIn('Ravi', signup.MOVED, 'S7: no name in a notice')
+        self.assertTrue([f for f in TABLES['File'].values() if f.get('attached_to_name') == name],
+                        'the straight photo is kept for the Undo window')
+        fake.session.user = 'Guest'
+        self.assertIn('invitation_url', mobile_signup.status(signup_id=answer['signup_id'], install_id=INSTALL))
+        as_user('pm@example.com')
+        item = signup.detail(name)
+        self.assertEqual(item['actions'], ['undo'])
+        self.assertTrue(item['photo'].startswith('data:image/jpeg;base64,'))
+        self.assertIn(name, [i['name'] for i in signup.pending()['items']])
+
+    def test_a_stale_sign_in_and_the_wrong_people_are_refused_before_anything_is_made(self):
+        TABLES['Phone Sign-up Settings'] = {'Phone Sign-up Settings': {'requests_per_install_day': 20}}
+        self.signin[0] = int(time.time()) - 11 * 60
+        self.assertEqual(code_of(self.start)[0], 'signin_too_old')
+        self.signin[0] = int(time.time()) - 60
+        from erpnext_drive_integrations.custom_hr import presence
+        with self.mock.patch.object(presence, 'suspended', return_value=True):
+            self.assertEqual(code_of(self.start)[0], 'key_suspended')
+        ROLES['ravi@example.com'] = ['System Manager']
+        self.assertEqual(code_of(self.start)[0], 'signin_admin_account')
+        ROLES['ravi@example.com'] = []
+        TABLES['Employee']['EMP-1']['status'] = 'Left'
+        self.assertEqual(code_of(self.start)[0], 'person_inactive')
+        TABLES['Employee']['EMP-1']['status'] = 'Active'
+        TABLES['Phone Sign-up Request'].pop('PSU-FIRST')
+        self.assertEqual(code_of(self.start)[0], 'not_allowed', 'never had a key')
+        self.assertEqual(self.rekeys(), [])
+        with self.mock.patch.object(signup, '_sign_in', return_value=None):
+            self.assertEqual(code_of(self.start)[0], 'signin_too_old')
+        as_user('Guest')
+        self.assertEqual(code_of(lambda: mobile_signup.rekey_start(reason='new_phone', install_id=INSTALL,
+                                                                   request_id='rs-' + 'g' * 20))[0], 'not_signed_in')
+
+    def test_switched_off_it_is_refused_and_the_open_re_key_stays(self):
+        SINGLES['rekey_auto'] = 0
+        TABLES['Phone Sign-up Settings'] = {'Phone Sign-up Settings': {'rekey_auto': 0}}
+        self.assertEqual(code_of(self.start)[0], 'rekey_auto_off')
+
+    def test_below_the_automatic_line_it_waits_for_the_project_manager(self):
+        # 0.58: above the re-key line (0.55), below the automatic line (0.60).
+        self.faces.templates['EMP-1']['registration'] = [[0.58, (1 - 0.58 ** 2) ** 0.5, 0.0]]
+        answer, name = self.started()
+        self.assertEqual(self.face(answer)['state'], 'face_mismatch_review')
+        row = TABLES['Phone Sign-up Request'][name]
+        self.assertEqual(row['state'], rules.FACE_MATCHED)
+        self.assertIn((['pm@example.com'], name, rules.FACE_MATCHED), TOLD)
+        self.assertEqual(self.confirm(name)['confirmer_role'], 'project_manager')
+
+    def test_a_synced_passkey_or_a_qr_sign_in_counts_and_the_way_is_recorded_O5(self):
+        # The owner, 11 December 2026 on #225: both. The face match on the server is always needed (other tests).
+        self.signin[1] = ['hwk', 'mfa']  # a synced passkey on the new phone: no cross-device mark
+        answer, name = self.started()
+        self.assertEqual(self.face(answer)['state'], 'approved')
+        self.assertEqual(TABLES['Phone Sign-up Request'][name]['rekey_signin_way'], rules.SIGNIN_SYNCED)
+        TABLES['Phone Sign-up Settings'] = {'Phone Sign-up Settings': {'rekey_auto_passkey': 1}}
+        self.signin[1] = ['hwk', 'mfa']
+        answer, name = self.started(install=OTHER_INSTALL)
+        self.assertEqual(self.face(answer, install=OTHER_INSTALL)['state'], 'face_matched', '1: the QR sign-in only')
+
+    def test_a_sign_in_without_amr_is_recorded_unknown_and_goes_to_the_project_manager_O5(self):
+        self.signin[1] = []
+        answer, name = self.started()
+        self.assertEqual(self.face(answer)['state'], 'face_matched')
+        row = TABLES['Phone Sign-up Request'][name]
+        self.assertEqual((row['state'], row['rekey_signin_way']), (rules.FACE_MATCHED, rules.SIGNIN_UNKNOWN))
+
+    def test_a_password_or_one_time_code_sign_in_is_unknown_and_goes_to_the_project_manager_O5(self):
+        for amr, install in ((['pwd'], INSTALL), (['otp', 'mfa'], OTHER_INSTALL)):
+            self.signin[1] = amr
+            answer, name = self.started(install=install)
+            self.assertEqual(self.face(answer, install=install)['state'], 'face_matched', amr)
+            row = TABLES['Phone Sign-up Request'][name]
+            self.assertEqual((row['state'], row['rekey_signin_way']), (rules.FACE_MATCHED, rules.SIGNIN_UNKNOWN), amr)
+
+    def test_a_qr_sign_in_through_the_old_phone_is_recorded_hybrid_O5(self):
+        answer, name = self.started()  # the default sign-in here carries `hybrid`
+        self.assertEqual(self.face(answer)['state'], 'approved')
+        self.assertEqual(TABLES['Phone Sign-up Request'][name]['rekey_signin_way'], rules.SIGNIN_HYBRID)
+
+    def test_nobody_to_undo_it_no_accept_at_once(self):
+        TABLES['Field Site Member'].pop('m1')
+        for user in ('hrhead@example.com',):
+            ROLES[user] = []
+        TABLES['Has Role'] = {}
+        answer, name = self.started()
+        self.assertEqual(self.face(answer)['state'], 'face_matched')
+        self.assertEqual(TABLES['Phone Sign-up Request'][name]['state'], rules.FACE_MATCHED)
+
+    def test_a_sign_in_service_that_refuses_leaves_it_to_the_project_manager(self):
+        SERVICE[0].fail = 'core/users'
+        answer, name = self.started()
+        self.assertEqual(self.face(answer)['state'], 'face_matched')
+        self.assertEqual(TABLES['Phone Sign-up Request'][name]['state'], rules.FACE_MATCHED)
+        self.assertNotIn('code', fake.local.response)
+
+    def test_undo_removes_the_new_key_ends_the_sessions_and_tells_hr_O7(self):
+        answer, name = self.started()
+        self.face(answer)
+        fake.session.user = 'Guest'
+        mobile_signup.status(signup_id=answer['signup_id'], install_id=INSTALL)
+        SERVICE[0].key('new-key', 7)
+        NOW[0] += timedelta(minutes=1)
+        mobile_signup.status(signup_id=answer['signup_id'], install_id=INSTALL)
+        self.assertEqual(TABLES['Phone Sign-up Request'][name]['state'], rules.ENROLLED)
+        self.assertEqual([k['pk'] for k in SERVICE[0].keys], ['new-key'], 'the old key went at enrolment (O8)')
+        self.assertEqual(self.undo(name)['state'], rules.UNDONE)
+        row = TABLES['Phone Sign-up Request'][name]
+        self.assertEqual((row['undone_by'], row['undo_reason']), ('pm@example.com', 'not this person at all'))
+        self.assertEqual(SERVICE[0].keys, [], 'the new key is deleted; the old one does not come back')
+        self.assertEqual(self.ended, ['ravi@example.com'])
+        self.assertTrue([r for r in TABLES['Notification Log'].values() if r.get('for_user') == 'hrhead@example.com'
+                         and 'undone' in r.get('subject', '')])
+        self.assertEqual([f for f in TABLES['File'].values() if f.get('attached_to_name') == name], [])
+        self.assertEqual(code_of(lambda: self.undo(name))[0], 'decided')
+
+    def handed(self):
+        answer, name = self.started()
+        self.face(answer)
+        fake.session.user = 'Guest'
+        mobile_signup.status(signup_id=answer['signup_id'], install_id=INSTALL)
+        return answer, name
+
+    def test_undo_removes_a_key_enrolled_while_the_request_still_says_approved_B1(self):
+        _, name = self.handed()
+        SERVICE[0].key('new-key', 7)  # the new phone enrolled; the ERP has not looked yet
+        self.assertEqual(TABLES['Phone Sign-up Request'][name]['state'], rules.APPROVED)
+        out = self.undo(name)
+        self.assertEqual((out['state'], out['keys_removed']), (rules.UNDONE, 1))
+        self.assertEqual([k['pk'] for k in SERVICE[0].keys], ['old-key'],
+                         'the enrolled new key does not survive the Undo; a key from before the approval stays')
+        self.assertEqual(SERVICE[0].invitations, {})
+
+    def test_undo_changes_nothing_when_the_keys_cannot_be_listed(self):
+        _, name = self.handed()
+        SERVICE[0].key('new-key', 7)
+        SERVICE[0].fail = 'authenticators'
+        self.assertEqual(code_of(lambda: self.undo(name))[0], 'signin_service_error')
+        self.assertEqual(TABLES['Phone Sign-up Request'][name]['state'], rules.APPROVED)
+        self.assertEqual(self.ended, [])
+
+    def test_undo_ends_the_persons_sessions_at_the_sign_in_service_M4(self):
+        _, name = self.handed()
+        SERVICE[0].sessions = [{'uuid': 'sess-ravi-1', 'user': 7}, {'uuid': 'sess-ravi-2', 'user': {'pk': 7}},
+                               {'uuid': 'sess-asha-1', 'user': 8}]
+        out = self.undo(name)
+        self.assertTrue(out['signin_sessions_ended'])
+        self.assertEqual(SERVICE[0].sessions, [{'uuid': 'sess-asha-1', 'user': 8}], "never another person's")
+
+    def alerts(self):
+        raised = []
+        self.mock.patch.object(signup, 'alert', side_effect=lambda key, title, detail, resolved=False:
+                               raised.append((title, detail))).start()
+        self.addCleanup(self.mock.patch.stopall)
+        return raised
+
+    def test_an_enrolment_that_finishes_after_the_undo_keeps_no_key_M2(self):
+        raised = self.alerts()
+        _, name = self.handed()
+        self.undo(name)  # no key yet: the enrolment is still under way
+        undone = [d for t, d in raised if 'was undone' in t]
+        self.assertTrue(undone and 'keeps looking' in undone[0] and 'The new key was removed' not in undone[0],
+                        'the Undo alert does not claim the key is gone while one can still come')
+        SERVICE[0].key('late-key', 7)  # the passkey is made afterwards, in the flow already open
+        signup.sweep()
+        self.assertEqual([k['pk'] for k in SERVICE[0].keys], ['old-key'])
+        self.assertTrue([t for t, _ in raised if 'after a new phone was undone' in t])
+        expires = TABLES['Phone Sign-up Request'][name]['invitation_expires_at']
+        NOW[0] = expires + timedelta(hours=24, seconds=1)
+        SERVICE[0].key('much-later-key', 7)
+        signup.sweep()
+        self.assertIn('much-later-key', [k['pk'] for k in SERVICE[0].keys], 'only within the watch')
+        found = rules.SETTING['rekey_undo_watch_hours']
+        self.assertEqual((found['default'], found['low'], found['high'], found.get('owner_only')), (24, 1, 72, True))
+
+    def undone_and_watched(self):
+        TABLES['Phone Sign-up Settings'] = {'Phone Sign-up Settings': {'requests_per_install_day': 20,
+                                                                       'requests_per_person_day': 10}}
+        _, name = self.handed()
+        self.undo(name)
+        return name
+
+    def later(self, key, **row):
+        # Another request of the same person, with the key it enrolled.
+        COUNTER[0] += 1
+        name = f'PSU-2026-{COUNTER[0]:05d}'
+        TABLES['Phone Sign-up Request'][name] = dict(dict(
+            name=name, doctype='Phone Sign-up Request', kind=rules.REKEY, account='ravi@example.com',
+            state=rules.ENROLLED, new_key=key, creation=NOW[0] + timedelta(minutes=1)), **row)
+        SERVICE[0].key(key, 7)
+        return name
+
+    def test_a_later_auto_waiting_or_earlier_request_never_ends_the_watch_fourth_review_1(self):
+        undone = self.undone_and_watched()
+        at = TABLES['Phone Sign-up Request'][undone]['undone_at']
+        self.later('auto-key', rekey_confirmer_role=rules.AUTO, rekey_confirmed_at=at + timedelta(minutes=1))
+        self.later('wait-key', state=rules.FACE_MATCHED, new_key=None)
+        self.later('early-key', rekey_confirmer_role='Project manager', rekey_confirmed_at=at - timedelta(minutes=1))
+        signup.sweep()
+        keys = [k['pk'] for k in SERVICE[0].keys]
+        for key in ('auto-key', 'wait-key', 'early-key'):
+            self.assertNotIn(key, keys, key)
+
+    def confirmed_later(self):
+        # The person's next new phone, confirmed by the project manager after the Undo, inside its watch; its phone has
+        # fetched the invitation.
+        answer, again = self.started(install=OTHER_INSTALL)
+        self.assertEqual(self.face(answer, install=OTHER_INSTALL)['state'], 'face_matched')  # waits (S8)
+        NOW[0] += timedelta(minutes=2)
+        as_user('pm@example.com')
+        signup.confirm_rekey(again, TABLES['Phone Sign-up Request'][again]['modified'])
+        fake.session.user = 'Guest'
+        mobile_signup.status(signup_id=answer['signup_id'], install_id=OTHER_INSTALL)
+        return answer, again
+
+    def prove(self, answer, private, key_pk):
+        fake.session.user = 'Guest'
+        return mobile_signup.status(signup_id=answer['signup_id'], install_id=OTHER_INSTALL, key_pk=key_pk,
+                                    key_proof=key_proof(private, answer['signup_id'], key_pk))
+
+    def test_a_late_key_is_never_taken_for_the_waiting_new_phones_own_fifth_review_1(self):
+        undone = self.undone_and_watched()
+        answer, again = self.confirmed_later()
+        late, late_spki = phone_key()
+        SERVICE[0].key('late-key', 7, spki=late_spki)  # the undone phone's flow finishes while B waits
+        signup.check_enrolment(signup.lock(again))
+        row = TABLES['Phone Sign-up Request'][again]
+        self.assertEqual((row['state'], row.get('new_key')), (rules.APPROVED, None), 'an unproven key is not B\'s')
+        own, own_spki = phone_key()
+        SERVICE[0].key('own-key', 7, spki=own_spki)
+        # Neither the late key's proof made with another key, nor its own proof for a key of another phone, counts.
+        self.assertEqual(code_of(lambda: self.prove(answer, own, 'late-key'))[0], 'key_proof_invalid')
+        bad = key_proof(own, 'another-signup-id', 'own-key')
+        self.assertEqual(code_of(lambda: mobile_signup.status(signup_id=answer['signup_id'], install_id=OTHER_INSTALL,
+                                                              key_pk='own-key', key_proof=bad))[0],
+                         'key_proof_invalid')
+        self.assertEqual(code_of(lambda: self.prove(answer, own, 'old-key'))[0], 'key_proof_invalid')
+        self.assertEqual(self.prove(answer, own, 'own-key')['state'], 'enrolled')
+        row = TABLES['Phone Sign-up Request'][again]
+        self.assertEqual((row['state'], row['new_key']), (rules.ENROLLED, 'own-key'))
+        NOW[0] += timedelta(minutes=1)
+        signup.sweep()
+        keys = [k['pk'] for k in SERVICE[0].keys]
+        self.assertIn('own-key', keys)
+        self.assertNotIn('late-key', keys, 'once B enrolled its proven key, the late one goes at once')
+        self.assertEqual(TABLES['Phone Sign-up Request'][undone]['state'], rules.UNDONE)
+
+    def test_two_new_keys_in_an_open_watch_keep_only_the_proven_one_fifth_review_2(self):
+        raised = self.alerts()
+        undone = self.undone_and_watched()
+        answer, again = self.confirmed_later()
+        late, late_spki = phone_key()
+        own, own_spki = phone_key()
+        SERVICE[0].key('late-key', 7, spki=late_spki)
+        SERVICE[0].key('own-key', 7, spki=own_spki)
+        # Past the undone phone's watch: it goes on while the confirmed phone still waits for its enrolment.
+        expires = TABLES['Phone Sign-up Request'][undone]['invitation_expires_at']
+        NOW[0] = max(NOW[0], expires + timedelta(hours=24, seconds=1))
+        TABLES['Phone Sign-up Request'][again]['invitation_expires_at'] = NOW[0] + timedelta(hours=2)
+        self.assertTrue(signup.undone_watch_open(signup.lock(again)))
+        self.assertEqual(self.prove(answer, own, 'own-key')['state'], 'enrolled')
+        self.assertEqual([k['pk'] for k in SERVICE[0].keys], ['own-key'], 'the late key goes; the old phone\'s '
+                         'key is removed by the enrolment as for every new phone')
+        self.assertTrue([t for t, _ in raised if 'after a new phone was undone' in t])
+        self.assertFalse(signup.undone_watch_open(signup.lock(again)), 'the watch ends once B has enrolled')
+
+    def test_while_the_confirmed_phone_waits_an_unproven_key_is_left_its_minutes_fifth_review_3(self):
+        self.undone_and_watched()
+        answer, again = self.confirmed_later()
+        own, own_spki = phone_key()
+        SERVICE[0].key('own-key', 7, spki=own_spki)  # enrolled; its phone has not sent the proof yet
+        signup.sweep()
+        self.assertIn('own-key', [k['pk'] for k in SERVICE[0].keys], 'its phone may still prove it')
+        NOW[0] += timedelta(minutes=14)
+        signup.sweep()
+        self.assertIn('own-key', [k['pk'] for k in SERVICE[0].keys])
+        NOW[0] += timedelta(minutes=2)  # rekey_prove_minutes (15) passed without a proof
+        signup.sweep()
+        self.assertNotIn('own-key', [k['pk'] for k in SERVICE[0].keys])
+        # Sixth review, 2: the request does not stay Approved for nothing; the app shows it expired and asks again.
+        row = TABLES['Phone Sign-up Request'][again]
+        self.assertEqual((row['state'], row['closed_because']),
+                         (rules.EXPIRED, 'The new phone did not prove its key in time'))
+        fake.session.user = 'Guest'
+        self.assertEqual(mobile_signup.status(signup_id=answer['signup_id'], install_id=OTHER_INSTALL)['state'],
+                         'expired')
+        found = rules.SETTING['rekey_prove_minutes']
+        self.assertEqual((found['default'], found['low'], found['high'], found.get('owner_only')), (15, 5, 60, True))
+
+    def signed_in(self):
+        # The person is signed in everywhere, with their phone key cached (sixth review, 1).
+        from erpnext_drive_integrations.custom_hr import signin_service
+        cached = signin_service._key_cache('ravi@example.com')
+        fake.cache.store[cached] = {'spki': 'cached'}
+        SERVICE[0].sessions = [{'uuid': 'sess-ravi-1', 'user': 7}, {'uuid': 'sess-asha-1', 'user': 8}]
+        self.ended.clear()
+        return cached
+
+    def assert_signed_out(self, cached):
+        self.assertNotIn(cached, fake.cache.store, 'the cached phone key is forgotten')
+        self.assertEqual(self.ended, ['ravi@example.com'], 'ERP sessions, app tokens and the send-only token end')
+        self.assertEqual(SERVICE[0].sessions, [{'uuid': 'sess-asha-1', 'user': 8}], 'and the sign-in service\'s')
+
+    def test_a_proof_that_lands_while_the_watch_runs_keeps_its_key_and_request_seventh_review_2(self):
+        self.undone_and_watched()
+        answer, again = self.confirmed_later()
+        own, own_spki = phone_key()
+        SERVICE[0].key('own-key', 7, spki=own_spki)
+        signup.sweep()  # first seen now, after the link
+        NOW[0] += timedelta(minutes=16)  # past rekey_prove_minutes
+        real = signup.confirmed_after_undo
+
+        def read_then_proved(doc):
+            rows = [dict(row) for row in real(doc)]  # what the watch read: still waiting, no key
+            TABLES['Phone Sign-up Request'][again]['new_key'] = 'own-key'  # the proof is saved just then
+            return rows
+        with self.mock.patch.object(signup, 'confirmed_after_undo', side_effect=read_then_proved), \
+                self.mock.patch.object(signup, 'check_enrolment', return_value=False):
+            signup.watch_undone()
+        self.assertIn('own-key', [k['pk'] for k in SERVICE[0].keys], 'the proven key is read under the lock')
+        self.assertEqual(TABLES['Phone Sign-up Request'][again]['state'], rules.APPROVED, 'not closed as expired')
+
+    def test_the_undo_forgets_the_cached_phone_key_now_and_after_the_commit_seventh_review_3_4(self):
+        _, name = self.handed()
+        cached = self.signed_in()
+        fake.db.after_commit.clear()
+        self.undo(name)
+        self.assert_signed_out(cached)
+        fake.cache.store[cached] = {'spki': 'cached again by a worker before the commit'}
+        for fn in list(fake.db.after_commit):
+            fn()
+        self.assertNotIn(cached, fake.cache.store, 'forgotten again after the commit')
+
+    def test_removing_a_late_key_signs_the_person_out_everywhere_sixth_review_1(self):
+        self.undone_and_watched()
+        cached = self.signed_in()
+        SERVICE[0].key('late-key', 7)
+        signup.sweep()
+        self.assertNotIn('late-key', [k['pk'] for k in SERVICE[0].keys])
+        self.assert_signed_out(cached)
+
+    def test_removing_other_keys_at_a_proven_enrolment_signs_the_person_out_sixth_review_1(self):
+        self.undone_and_watched()
+        answer, again = self.confirmed_later()
+        late, late_spki = phone_key()
+        own, own_spki = phone_key()
+        SERVICE[0].key('late-key', 7, spki=late_spki)
+        SERVICE[0].key('own-key', 7, spki=own_spki)
+        cached = self.signed_in()
+        self.assertEqual(self.prove(answer, own, 'own-key')['state'], 'enrolled')
+        self.assertEqual([k['pk'] for k in SERVICE[0].keys], ['own-key'])
+        self.assert_signed_out(cached)
+
+    def test_a_key_seen_before_the_waiting_phone_got_its_link_goes_at_once_sixth_review_1(self):
+        self.undone_and_watched()
+        answer, again = self.started(install=OTHER_INSTALL)
+        self.face(answer, install=OTHER_INSTALL)
+        NOW[0] += timedelta(minutes=2)
+        as_user('pm@example.com')
+        signup.confirm_rekey(again, TABLES['Phone Sign-up Request'][again]['modified'])
+        SERVICE[0].key('early-key', 7)  # before the confirmed phone even fetched its link
+        signup.sweep()
+        self.assertNotIn('early-key', [k['pk'] for k in SERVICE[0].keys], 'no link yet: it cannot be that phone\'s')
+        SERVICE[0].key('seen-key', 7)
+        signup.first_seen('seen-key')  # seen by the ERP before the link went out
+        NOW[0] += timedelta(minutes=1)
+        fake.session.user = 'Guest'
+        mobile_signup.status(signup_id=answer['signup_id'], install_id=OTHER_INSTALL)  # the link is handed now
+        signup.sweep()
+        self.assertNotIn('seen-key', [k['pk'] for k in SERVICE[0].keys])
+        self.assertEqual(TABLES['Phone Sign-up Request'][again]['state'], rules.APPROVED, 'the phone may still enrol')
+
+    def test_a_key_waiting_for_its_proof_is_held_only_during_a_watch_sixth_review_1(self):
+        self.assertFalse(signup.key_on_hold('ravi@example.com', 'any-key'), 'no undone new phone: nothing held')
+        undone = self.undone_and_watched()
+        answer, again = self.confirmed_later()
+        own, own_spki = phone_key()
+        SERVICE[0].key('own-key', 7, spki=own_spki)
+        self.assertTrue(signup.key_on_hold('ravi@example.com', 'own-key'))
+        self.assertFalse(signup.key_on_hold('ravi@example.com', 'old-key'), 'a key from before the approval')
+        self.prove(answer, own, 'own-key')
+        self.assertFalse(signup.key_on_hold('ravi@example.com', 'own-key'), 'proven')
+        self.assertTrue(signup.key_on_hold('ravi@example.com', 'late-key'))
+        with self.mock.patch.object(signup, 'watches_of', side_effect=RuntimeError('down')):
+            self.assertTrue(signup.key_on_hold('ravi@example.com', 'own-key'), 'not checkable: held')
+        self.assertEqual(TABLES['Phone Sign-up Request'][undone]['state'], rules.UNDONE)
+
+    def test_a_key_not_yet_listed_or_a_sign_in_service_failure_asks_the_app_to_wait_sixth_review_2(self):
+        self.undone_and_watched()
+        answer, again = self.confirmed_later()
+        own, own_spki = phone_key()
+        self.assertEqual(code_of(lambda: self.prove(answer, own, 'own-key'))[0], 'key_proof_wait',
+                         'the sign-in service does not list the key yet')
+        SERVICE[0].key('own-key', 7, spki=own_spki)
+        SERVICE[0].fail = 'core/users'
+        self.assertEqual(code_of(lambda: self.prove(answer, own, 'own-key'))[0], 'key_proof_wait')
+        SERVICE[0].fail = None
+        self.assertEqual(self.prove(answer, own, 'own-key')['state'], 'enrolled', 'the app\'s own resend')
+
+    def test_a_proof_for_an_old_key_or_a_key_of_another_kind_is_refused_sixth_review_3(self):
+        self.undone_and_watched()
+        answer, again = self.confirmed_later()
+        old, old_spki = phone_key()
+        next(k for k in SERVICE[0].keys if k['pk'] == 'old-key')['spki'] = old_spki  # a real key, rightly signed
+        self.assertEqual(code_of(lambda: self.prove(answer, old, 'old-key'))[0], 'key_proof_invalid')
+        other, other_spki = phone_key()
+        SERVICE[0].key('other-key', 7, spki=other_spki, kind='computer')
+        self.assertEqual(code_of(lambda: self.prove(answer, other, 'other-key'))[0], 'key_proof_invalid')
+        self.assertIsNone(TABLES['Phone Sign-up Request'][again].get('new_key'))
+
+    def test_a_proof_outside_the_approved_state_changes_nothing_sixth_review_3(self):
+        self.undone_and_watched()
+        answer, again = self.started(install=OTHER_INSTALL)
+        self.face(answer, install=OTHER_INSTALL)  # waits for the project manager: no link, no key of its own yet
+        own, own_spki = phone_key()
+        SERVICE[0].key('own-key', 7, spki=own_spki)
+        self.assertEqual(self.prove(answer, own, 'own-key')['state'], 'face_matched')
+        self.assertIsNone(TABLES['Phone Sign-up Request'][again].get('new_key'), 'not recorded before the approval')
+
+    def test_an_undo_without_an_invitation_is_watched_from_the_undo_sixth_review_3(self):
+        undone = datetime(2026, 12, 2, 9, 0)
+        doc = types.SimpleNamespace(get={'undone_at': undone}.get)
+        self.assertEqual(signup.watch_until(doc, {'rekey_undo_watch_hours': 24}), undone + timedelta(hours=24))
+
+    def test_no_session_listed_is_not_taken_as_ended_Q2(self):
+        raised = self.alerts()
+        _, name = self.handed()
+        SERVICE[0].sessions = [{'uuid': 'sess-asha-1', 'user': 8}]  # nobody of this person
+        self.assertFalse(self.undo(name)['signin_sessions_ended'])
+        self.assertTrue([t for t, _ in raised if 'listed no session' in t])
+
+    def test_undo_is_done_and_says_so_when_the_sign_in_service_sessions_cannot_end(self):
+        _, name = self.handed()
+        SERVICE[0].sessions = [{'uuid': 'sess-ravi-1', 'user': 7}]
+        SERVICE[0].fail = 'authenticated_sessions'
+        out = self.undo(name)
+        self.assertEqual((out['state'], out['signin_sessions_ended']), (rules.UNDONE, False))
+        self.assertEqual(self.ended, ['ravi@example.com'], 'the ERP sessions end whatever the sign-in service says')
+
+    def test_after_an_undo_the_next_new_phone_waits_for_the_project_manager_S8(self):
+        TABLES['Phone Sign-up Settings'] = {'Phone Sign-up Settings': {'requests_per_install_day': 20,
+                                                                       'requests_per_person_day': 10}}
+        _, name = self.handed()
+        self.undo(name)
+        answer, again = self.started(install=OTHER_INSTALL)
+        self.assertEqual(self.face(answer, install=OTHER_INSTALL)['state'], 'face_matched')
+        self.assertEqual(TABLES['Phone Sign-up Request'][again]['state'], rules.FACE_MATCHED)
+        NOW[0] += timedelta(days=31)
+        answer, later = self.started(install=THIRD_INSTALL)
+        self.assertEqual(self.face(answer, install=THIRD_INSTALL)['state'], 'approved')
+        found = rules.SETTING['rekey_auto_cooldown_days']
+        self.assertEqual((found['default'], found['low'], found['high'], found.get('owner_only')), (30, 1, 365, True))
+        self.assertEqual(rules.auto_problem(True, 1, 0.6, True, True), 'undone_recently')
+
+    def test_undo_before_enrolment_removes_the_invitation(self):
+        answer, name = self.started()
+        self.face(answer)
+        fake.session.user = 'Guest'
+        mobile_signup.status(signup_id=answer['signup_id'], install_id=INSTALL)
+        self.assertTrue(SERVICE[0].invitations)
+        self.undo(name)
+        self.assertEqual(SERVICE[0].invitations, {})
+
+    def test_undo_only_by_a_recorded_confirmer_in_time_with_a_reason(self):
+        answer, name = self.started()
+        self.face(answer)
+        self.assertEqual(code_of(lambda: self.undo(name, user='sup@example.com'))[0], 'not_allowed')
+        self.assertEqual(code_of(lambda: self.undo(name, user='ravi@example.com'))[0], 'own_request')
+        self.assertEqual(code_of(lambda: self.undo(name, reason='   no '))[0], 'reason_needed')
+        NOW[0] += timedelta(hours=72, seconds=1)
+        self.assertEqual(code_of(lambda: self.undo(name))[0], 'undo_window_over')
+        self.assertEqual(TABLES['Phone Sign-up Request'][name]['state'], rules.APPROVED)
+
+    def test_a_confirmed_re_key_cannot_be_undone(self):
+        _, name = self.passed()
+        self.confirm(name)
+        self.assertEqual(code_of(lambda: self.undo(name))[0], 'not_allowed')
+
+    def test_the_photo_goes_at_the_end_of_the_undo_window_O9(self):
+        answer, name = self.started()
+        self.face(answer)
+        NOW[0] += timedelta(hours=71)
+        signup.drop_undo_photos()
+        self.assertTrue([f for f in TABLES['File'].values() if f.get('attached_to_name') == name])
+        NOW[0] += timedelta(hours=2)
+        signup.sweep()
+        self.assertEqual([f for f in TABLES['File'].values() if f.get('attached_to_name') == name], [])
+
+    def test_the_rules(self):
+        self.assertEqual(rules.settings_from({})['rekey_auto_match_percent'], 60)
+        self.assertEqual(rules.settings_from({'rekey_match_percent': 70})['rekey_auto_match_percent'], 75)
+        self.assertEqual(rules.settings_from({'rekey_match_percent': 95})['rekey_auto_match_percent'], 100)
+        self.assertEqual(rules.settings_from({'rekey_match_percent': 70, 'rekey_auto_match_percent': 60})
+                         ['rekey_auto_match_percent'], 70, 'never below the re-key line, at use')
+        with self.assertRaises(ValueError):
+            rules.rekey_auto_allowed(60, 70)
+        rules.rekey_auto_allowed(None, 70)
+        for key, spec in (('rekey_undo_hours', (72, 1, 168)), ('rekey_auto', (1, 0, 1)),
+                          ('rekey_signin_minutes', (10, 1, 30)), ('rekey_auto_passkey', (2, 1, 2)),
+                          ('rekey_auto_match_percent', (60, 50, 100))):
+            found = rules.SETTING[key]
+            self.assertEqual((found['default'], found['low'], found['high'], found.get('owner_only')), spec + (True,))
+        self.assertTrue(rules.passkey_counts(1, ['hybrid']))
+        self.assertFalse(rules.passkey_counts(1, ['pwd']))
+        self.assertFalse(rules.passkey_counts(1, None))
+        self.assertTrue(rules.passkey_counts(2, ['hybrid']))
+        self.assertTrue(rules.passkey_counts(2, ['swk', 'mfa']))
+        self.assertFalse(rules.passkey_counts(2, ['pwd', 'mfa']), 'a password shows no passkey')
+        self.assertFalse(rules.passkey_counts(2, []), 'no amr: never at once (O5)')
+        self.assertFalse(rules.passkey_counts(2, None))
+        self.assertEqual([rules.signin_way(a) for a in (['hybrid', 'mfa'], ['hwk'], ['swk', 'user'], ['mfa'],
+                                                        ['pwd'], ['otp'], ['pwd', 'hwk'], ['other'], [], None,
+                                                        ['hybrid', 'pwd'], ['otp', 'hybrid'])],
+                         ['hybrid', 'synced', 'synced', 'unknown', 'unknown', 'unknown', 'unknown', 'unknown',
+                          'unknown', 'unknown', 'unknown', 'unknown'])
+        self.assertFalse(rules.passkey_counts(1, ['hybrid', 'pwd']), 'a knowledge factor beats hybrid')
+        self.assertEqual(rules.auto_problem(False, 1, 0.6, True), 'auto_off')
+        self.assertEqual(rules.auto_problem(True, 1, 0.6, False), 'passkey')
+        self.assertEqual(rules.auto_problem(True, 0.59, 0.6, True), 'face')
+        self.assertIsNone(rules.auto_problem(True, 0.6, 0.6, True))
+        self.assertTrue(rules.signin_fresh(940, 1000, 1))
+        self.assertFalse(rules.signin_fresh(939, 1000, 1))
+        self.assertFalse(rules.signin_fresh(1100, 1000, 1), 'a sign-in from the future is no sign-in')
+        self.assertIn(rules.UNDONE, rules.CLOSED)
+
+
+class SignInRecord(unittest.TestCase):
+    """The real `_sign_in` (P217, S10): the new phone's passkey sign-in is read from the sign-in registry's own record
+    (a temporary SQLite registry here, made by portal.sso itself). These fail if a missing, revoked or ended record,
+    or someone else's, counts as a sign-in, or if its time or its `amr` are not the record's."""
+
+    def setUp(self):
+        import tempfile
+        if 'frappe.utils.oauth' not in sys.modules:
+            oauth = types.ModuleType('frappe.utils.oauth')
+            for name in ('get_oauth2_authorize_url', 'get_oauth2_flow', 'get_oauth_keys', 'get_oauth2_providers',
+                         'get_redirect_uri', 'login_oauth_user', 'consume_oauth_state', 'create_oauth_state'):
+                setattr(oauth, name, None)
+            sys.modules['frappe.utils.oauth'] = oauth
+        from erpnext_drive_integrations.portal import mobile, sso
+        self.sso, self.mobile = sso, mobile
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        kept = sso.STATE_PATH
+        sso.STATE_PATH = str(Path(folder.name) / 'sessions.sqlite3')
+        self.addCleanup(setattr, sso, 'STATE_PATH', kept)
+        sso.init_state()
+        fake.local.site = 'site1'
+        fake.session.user, fake.session.sid = 'ravi@example.com', 'sid-ravi'
+        fake.local.cloud_native_binding = None
+        self.addCleanup(setattr, fake.local, 'cloud_native_binding', None)
+        with sso.registry() as db:
+            db.execute('INSERT INTO browsers(id,user,revoked,created) VALUES(?,?,0,?)', ('br-1', 'ravi@example.com', 900))
+            db.execute('INSERT INTO sessions(site,hash,browser,oidc_sid,user,created,auth_time,amr) VALUES(?,?,?,?,?,?,?,?)',
+                       ('site1', sso.digest('sid-ravi'), 'br-1', 'oidc-1', 'ravi@example.com', 990, 950,
+                        '["hybrid"]'))
+
+    def sql(self, statement, *args):
+        with self.sso.registry() as db:
+            db.execute(statement, args)
+
+    def test_a_browser_session_gives_its_own_sign_in(self):
+        self.assertEqual(signup._sign_in(), (950, ['hybrid']))
+        self.sql('UPDATE sessions SET auth_time=NULL, amr=NULL')
+        self.assertEqual(signup._sign_in(), (990, []), 'no auth_time: the session\'s start; no amr: nothing counts')
+
+    def test_the_apps_token_gives_the_browser_sign_in_it_came_from(self):
+        fake.local.cloud_native_binding = {'browser': 'br-1', 'oidc_sid': 'oidc-1', 'signed_in': 100, 'created': 100}
+        fake.session.sid = 'a-token-request'
+        self.assertEqual(signup._sign_in(), (950, ['hybrid']))
+        fake.local.cloud_native_binding = {'browser': 'br-1', 'oidc_sid': 'oidc-other', 'signed_in': 100,
+                                           'created': 100}
+        self.assertIsNone(signup._sign_in(), 'a token whose sign-in has no record proves nothing')
+
+    def test_no_record_a_revoked_one_or_someone_elses_is_no_sign_in(self):
+        fake.session.sid = 'sid-unknown'
+        self.assertIsNone(signup._sign_in())
+        fake.session.sid = 'sid-ravi'
+        self.sql('UPDATE browsers SET revoked=1')
+        self.assertIsNone(signup._sign_in())
+        self.sql('UPDATE browsers SET revoked=0')
+        self.sql('INSERT INTO revoked_oidc(sid,created) VALUES(?,?)', 'oidc-1', 1000)
+        self.assertIsNone(signup._sign_in(), 'the sign-in service logged it out')
+        self.sql('DELETE FROM revoked_oidc')
+        fake.session.user = 'asha@example.com'
+        self.assertIsNone(signup._sign_in(), "another person's record")
+        fake.session.user = 'ravi@example.com'
+        fake.local.cloud_native_binding = {'browser': 'br-1', 'oidc_sid': 'oidc-1', 'signed_in': 100, 'created': 100}
+        self.sql('UPDATE browsers SET revoked=1')
+        self.assertIsNone(signup._sign_in(), "a token from a revoked browser's sign-in")
 
 
 class Settings(unittest.TestCase):

@@ -8009,6 +8009,122 @@ check themselves in keep their existing workflows.
   `thinclient-tailnet`, `tcsettings.py`, `thinclient.py` (`leave_out_defaults`), `sign_settings.py`; tests
   `test_thinclient_start_screen.py`; guide `docs/guides/thin-clients.md`, the module README. AI-assisted by Claude Code.
 
+### Phone key for every decision, one fingerprint for a kept save, a new phone at once, the capture photo (P217, S10, 11 December 2026)
+
+- **Why (owner, P217; the developer's S10 design on #225):** a decision proven only by the session can be replayed by
+  whoever holds the session; a save kept without signal needed two fingerprints; a person on a new phone waited for
+  the project manager even with a fresh passkey sign-in and a matching face; the project manager approved a capture
+  from a file address any approver could open.
+- **Decision (owner's agent on #225, principle agreed: one signature scheme, the phone key already enrolled, a new kind
+  per use):**
+  - every verify, approve and pay from the key phone's app carries `X-Signed-Decision`, kind `decision`, over the
+    person, the call, the request ID, the body's SHA-256 and the time, used once within `decision_signature_seconds`
+    (120, owner only, 30 to 600); `decision_signature` = no only on a test site (O1); **the owner's answers (11
+    December 2026 on #225):** O2, an Apple-exception sign-in's verify, approve or pay may go unsigned only while the
+    owner's `apple_signin_approvals` is on, each recorded for the owner's daily summary as before (no setting of its
+    own; `decision_apple_unsigned` is gone); O3, web pages on the phone stay refused (`decision_web_view_unsigned` =
+    no): signed approvals are on in production only when no decision is made from a web view, so every decision
+    screen is native before production;
+  - a late save's own signature (`late-<call>`) is its proof, from the send-only token or the open app (BG-S11, O4);
+    with the open app's session and the call's own signature, late fields are ignored (BG-S12); the owner switches
+    each kind off (`late_signature_kinds`: correction, check_out, tasks; refused `late_signature_off`);
+  - `rekey_start` from a fresh passkey sign-in on the new phone (`rekey_signin_minutes`, 10), the server's own cue and
+    face match, accepted at once at `rekey_auto_match_percent` (`rekey_match_percent` + 5 by default, never below it,
+    at most 100; O6) with a sign-in that counts under `rekey_auto_passkey` (O5, the owner's answer: both, 2 by default: a
+    synced passkey on the new phone or a QR sign-in through the old phone, `amr` `hybrid`; 1: the QR sign-in only;
+    synced only when the `amr` shows a passkey (`hwk`, `swk`, `webauthn`, `passkey`) and no `pwd` or `otp`; any other
+    or no `amr` goes to the project manager, the stricter choice; the way used is kept in `rekey_signin_way`; the owner's side checks what
+    the sign-in service passes as `amr`);
+    otherwise the project manager confirms as before; `rekey_undo` within `rekey_undo_hours` (72, 1 to 168; O6)
+    removes the new key and ends the sessions and the send-only token, HR is told and decides on any suspension (O7);
+    the old key goes at enrolment (O8); the straight photo is kept privately for the Undo window, then deleted (O9);
+    `rekey_auto` switches the whole path off; after the second review (B1, M4, S7, S8): the Undo removes every key
+    not there at the approval, also one enrolled while the request still said Approved, and ends the person's
+    sessions at the sign-in service too; the bell notice names nobody; within `rekey_auto_cooldown_days` (30, owner
+    only) of an Undo the next new phone waits for the project manager;
+  - `face_queue_photo` streams a waiting capture's photo to its project manager on the key phone (no file address, no
+    signed link, `no-store`; O11), each view in the Access Log and on the capture, rate limited
+    (`queue_photo_per_hour`, 120); `face_queue_resolve` refuses `photo_not_seen` before a view (O10), while
+    approving on the phone is on (M3); after the recheck (B2) the photo is no Frappe File at all: it lies in the
+    site's private folder `face-queue/` under a random name (`fq-<32 hex>`), which `photo` keeps hidden at a level no
+    role reads; no route serves the folder, so neither a file's owner nor a reader of the capture opens it (Frappe's
+    `File.is_downloadable` lets both); the patch `face_queue_photos_private` moves earlier capture photos the same way
+    and deletes their File records and Attachment comments; a photo no capture names (a worker stopped before its
+    commit) is deleted by the daily purge once a day old (`remove_orphans`); the hook rule on File (False for a queue photo, True for every other file, since Frappe 16 takes None as a refusal) stays as an extra
+    layer; the photo
+    goes with its own type, JPEG, PNG or WebP only (S9);
+  - a signature's one-use mark lasts twice `decision_signature_seconds`, the resend time and a minute (M5), and is
+    released when the decision is refused and rolled back (Frappe's commit empties `after_rollback`; checked on the
+    test ERPNext by `signed_decision_integration_tests`), so the app's automatic resend needs no second fingerprint
+    (S10);
+  - **MD's decision (11 December 2026, money):** a verify, approve or pay approved with the fingerprint that failed
+    on the network or the like is sent again by the app by itself, with no second fingerprint. The same request ID
+    with the same signed body is accepted up to `decision_resend_hours` (24, owner only, 1 to 72) after the
+    fingerprint, once: a carried-out request gets its first answer (`request_log`), another request ID is
+    `signature_mismatch` (the request ID is signed), and a second use is `signature_used`. After the third review: a
+    resend older than `decision_signature_seconds` must name the revision of what it decides (`version` or `revision`,
+    compared with the document's `revision` field, or its `modified` when it has none), still current, else
+    `stale_decision` (never over newer server data); after the fourth review a late resend of a call that names no
+    document is refused `decision_too_old` ("Open it again and decide again"), never accepted on any string; the
+    calls that decide one document name it (`presence.decides`, the table in API.md, which a test reads); after the
+    fifth review the value is compared as a moment (the lists' `rules.stamp` form and Frappe's alike; a revision number as plain text) and a face
+    decision against what its list handed out (`face_queue_pending` `version`, `registrations_to_confirm` `version`); the payment apps'
+    paying calls run under `request_log.once`, so a pay carried out whose answer was lost gets its first answer; a pay
+    without an outside payout is released after a rollback; one with a RazorpayX payout keeps its mark (the app does
+    not pay yet, the payment apps are not cleared, PAYMENT-2) unless the owner's `pay_resend_after_rollback` (no) is
+    yes and RazorpayX still keys the payout by the Payment Entry's name (`X-Payout-Idempotency`, checked in its source
+    at run time, PAYMENT-3); a Payment Entry made in the same request (inserted, or inserted then submitted) always
+    keeps it (`keep_mark_for`), since a rollback gives its name back to the naming series;
+  - after the fourth and fifth reviews: the watch of an undone new phone never ends early. While it is open, a new
+    phone of the person is enrolled only with the key it proved (`prove_key`: `status` with `key_pk` and
+    `key_proof`, a signature by that key over its `signup_id` and the key's pk, kind `new-phone-key`, checked against
+    the public key the sign-in service keeps), so a late key of the undone phone is never taken for it; any other new
+    key is removed at that enrolment, or by the watch: at once when no confirmed phone waits or the key was first seen
+    before the waiting phone's link, else after `rekey_prove_minutes` (15, owner only, 5 to 60) unproven, when the
+    waiting request closes as expired (sixth review). Meanwhile such a key signs nothing (`key_on_hold`, read by the
+    phone key check), and every removal forgets the cached phone key and ends the person's sessions everywhere
+    (`end_access`, as the Undo; the cached key is forgotten again after the commit, and a held key counts as no
+    enrolled key for the last-admin check, seventh review). A key the sign-in service does not list yet is answered `key_proof_wait`, which the
+    app resends by itself. Spared are only the proven keys of a later new phone
+    that a person confirmed after the Undo (never the automatic accept, never one still waiting or approved before
+    it), and the watch goes on past its hours while such a phone, confirmed inside it, has not enrolled or expired.
+    An Undo is never stale: a late automatic resend of it goes through (fifth review, Q);
+  - from the app side (b95): every Field Attendance Entry, Field Team Request and Field Attendance Exception carries a
+    revision (patch `revision_never_empty` gives the empty ones 1); the site walk's close is not a decision (it
+    carries its own boundary signature) and is never asked for `X-Signed-Decision`; `decision_resend_hours` and
+    `decision_signature_seconds` are sent in the app's `settings`, so the app never assumes 24 hours;
+  - after the recheck (M2): the sweep keeps checking an undone new phone until its invitation's end and
+    `rekey_undo_watch_hours` (24, owner only, 1 to 72), removes any key enrolled meanwhile and alerts the admin; the
+    Undo's alert says so instead of "removed" (Q2): when the sign-in service lists no session to end, the Undo answers
+    `signin_sessions_ended: false` and alerts the admin.
+- **Replaces:** decisions proven by the session alone; the check-in signature next to a late correction's; "every new
+  phone waits for the project manager"; the photo address in `face_queue_pending`.
+- **Limits:** the `amr` mark `hybrid` is reported by the browser to the sign-in service and is not signed by the
+  passkey, so it says how the sign-in was made, not that the old phone was there (the server's live face match is
+  what proves the person); ending the sign-in service's
+  sessions needs the ERP token's permission to view and delete authenticated sessions there; older apps send no
+  `X-Signed-Decision`: the minimum app version is raised when this is released; until
+  the sign-in service sends an `amr` that shows a passkey, every new phone goes to the project manager (O5); approving a capture
+  also needs S1's `face_approve_on_phone` (absent, it stays off); the capture photos are not in `bench backup
+  --with-files` (they live for the queue only); the provider's idempotency key's lifetime is not documented by
+  RazorpayX; the vendor's own two-factor `auth_id` lasts 25 minutes, so a payout resent later is refused by the vendor
+  and done again by the person; a payout that went out before a rollback that is never resent leaves the Payment
+  Entry unpaid in the ERP until the provider's webhook or the person.
+- **Where:** `custom_hr/presence.py` (`require_signed_decision`, `once_only`, `check_in_proof`),
+  `custom_hr/presence_rules.py` (`decision_problem`, `body_digest`), `custom_hr/app_settings.py`,
+  `custom_hr/send_token.py` (`late_document`, `late_kind`), `custom_hr/api.py` (`self_correct`, `face_queue_photo`),
+  `custom_hr/service.py`, `custom_hr/face_queue.py` (`photo`, `photo_seen`, `record_photo_view`),
+  `custom_hr/face_settings.py`, `custom_hr/patches/face_queue_photos_private.py`, `custom_hr/face_sync.py`,
+  `custom_hr/signin_service.py` (`end_all_signin_sessions`), `presence.keep_mark_for`,
+  `phone_app/signup.py` (`rekey_start`, `rekey_undo`, `_accept_at_once`, `watch_undone`),
+  `phone_app/signup_rules.py`, `phone_app/mobile_signup.py`, `portal/sso.py` (`claim_amr`), `custom_hr/contract.py`;
+  tests `test_presence_gates.py`, `test_late_saves.py`, `test_team_tasks.py`, `test_phone_signup.py`,
+  `test_face_queue_photo.py`, `test_custom_hr_app_settings.py`, `custom_hr/signed_decision_integration_tests.py`
+  (on a site); guides `docs/guides/device-and-presence.md`,
+  `docs/guides/sign-in.md`, `docs/guides/field-attendance.md`; SOPs `docs/sop/app-key-enrolment-and-rekey.md`
+  (re-keying: accepted at once, Undo, the watch) and `docs/sop/attendance-approval.md` step 7 (open the photo first;
+  decisions only on the app's own screens) and `docs/sop/field-phones.md` step A.4 (O3); `custom_hr/API.md`. AI-assisted by Claude Code.
+
 ### Face captures approved only on the key phone and only when the admin allows it (MDD-3, MDD-3b, 10 December 2026)
 
 - **Why:** the phone app hides the approve button of a matched team capture until the project manager may see the

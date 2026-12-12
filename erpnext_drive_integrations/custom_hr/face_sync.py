@@ -761,12 +761,12 @@ def _decide(doc, engine=None):
     kept = json.loads(doc.phone_claim or '{}')
     claim = kept.get('claim') or {}
     points = json.loads(doc.phone_points) if doc.phone_points else None
-    file = face_queue._photo_file(doc)
-    if not claim or not file:
+    content = face_queue.photo_content(doc)
+    if not claim or not content:
         raise ValueError('The capture lacks what the re-check needs.')
     limits = _kept_limits(kept)
     frappe.flags.app_version = kept.get('app_version')  # read by handshake.app_version() in a job
-    server, probe = _server_view(file.get_content(), _model(engine), claim['employee'], limits, points)
+    server, probe = _server_view(content, _model(engine), claim['employee'], limits, points)
     if doc.reason == REMOVED or _no_longer_marks(doc):
         result = _decide_removed(doc, claim, server)
     else:

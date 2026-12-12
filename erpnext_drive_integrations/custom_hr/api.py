@@ -372,14 +372,22 @@ def self_correct(payload):
     from erpnext_drive_integrations.custom_hr import send_token
     # BG-S6: sent with the send-only token, signed by the phone key when it was saved (`late_signed`,
     # `late_signature`); the signature is never part of the request's content, whichever credential sends it (BG-S5).
-    send_token.check_late_signature('self_correct', payload, payload.get(send_token.LATE_SIGNED),
-                                    payload.get(send_token.LATE_SIGNATURE))
+    # P217 (S10), BG-S11 and O4: a correction kept without signal (`offline`, `made_at`) that carries no own signature
+    # is proven by its late signature alone, from either credential: one fingerprint, not two.
+    late = None
+    if (not payload.get('signed') and payload.get(send_token.LATE_SIGNED) and payload.get('offline')
+            and late_save.sent(payload.get('made_at'))):
+        late = send_token.late_document('self_correct', payload, payload.get(send_token.LATE_SIGNED),
+                                        payload.get(send_token.LATE_SIGNATURE))
+    else:
+        send_token.check_late_signature('self_correct', payload, payload.get(send_token.LATE_SIGNED),
+                                        payload.get(send_token.LATE_SIGNATURE))
     send_token.without_signature(payload)
     made = late_save.stamp('self_correct', payload.get('request_id'), payload.get('made_at'),
                            payload.get('clock_offset_s'))
     return request_log.once('self_correct', payload.get('request_id'),
-                            lambda: service.self_correct(payload, made=made), payload.get('name'), content=payload,
-                            made_on_phone_at=made)
+                            lambda: service.self_correct(payload, made=made, late=late), payload.get('name'),
+                            content=payload, made_on_phone_at=made)
 
 
 @frappe.whitelist(methods=['POST'])
@@ -634,6 +642,16 @@ def face_queue_pending(site):
 def face_queue_mine(site):
     from erpnext_drive_integrations.custom_hr import face_queue
     return face_queue.mine(site)
+
+
+@frappe.whitelist(methods=['GET'])
+@face_settings.limited('queue_photo_per_hour', methods=('GET',))
+def face_queue_photo(name):
+    """P217 (S10, O10, O11): a waiting capture's photo, streamed to the site's project manager on the key phone, who
+    must open it before approving (`face_queue_resolve` refuses `photo_not_seen`). Refusals: phone_only, approve_off,
+    not_allowed, no_photo, limit_reached."""
+    from erpnext_drive_integrations.custom_hr import face_queue
+    return face_queue.photo(name)
 
 
 @frappe.whitelist(methods=['POST'])

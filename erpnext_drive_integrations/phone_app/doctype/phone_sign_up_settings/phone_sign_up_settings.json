@@ -30,6 +30,14 @@
   "rekeys_before_hr_alert",
   "rekey_window_days",
   "rekey_fallback_hours",
+  "rekey_auto",
+  "rekey_auto_match_percent",
+  "rekey_undo_hours",
+  "rekey_signin_minutes",
+  "rekey_auto_passkey",
+  "rekey_auto_cooldown_days",
+  "rekey_undo_watch_hours",
+  "rekey_prove_minutes",
   "link_refetch_minutes",
   "number_check_section",
   "number_check_code_minutes",
@@ -254,6 +262,69 @@
    "default": "60",
    "reqd": 1,
    "description": "10 to 1440; default 60."
+  },
+  {
+   "fieldname": "rekey_auto",
+   "fieldtype": "Int",
+   "label": "Re-key: accept a new phone at once after a fresh passkey sign-in and a face match (1 yes, 0 no)",
+   "default": "1",
+   "reqd": 1,
+   "description": "0 to 1; default 1. Owner only. With 0 every re-key waits for the project manager."
+  },
+  {
+   "fieldname": "rekey_auto_match_percent",
+   "fieldtype": "Int",
+   "label": "Re-key: face line for the automatic accept (hundredths)",
+   "default": "60",
+   "description": "50 to 100; empty: the re-key line + 5 (60 at the default). Never below the re-key line. Owner only. Below it, the re-key waits for the project manager."
+  },
+  {
+   "fieldname": "rekey_undo_hours",
+   "fieldtype": "Int",
+   "label": "Re-key: hours in which an automatic accept may be undone",
+   "default": "72",
+   "reqd": 1,
+   "description": "1 to 168; default 72. Owner only."
+  },
+  {
+   "fieldname": "rekey_signin_minutes",
+   "fieldtype": "Int",
+   "label": "Re-key: minutes a passkey sign-in on the new phone stays fresh",
+   "default": "10",
+   "reqd": 1,
+   "description": "1 to 30; default 10. Owner only."
+  },
+  {
+   "fieldname": "rekey_auto_passkey",
+   "fieldtype": "Int",
+   "label": "Re-key: passkey that counts for the automatic accept (O5)",
+   "default": "2",
+   "reqd": 1,
+   "description": "1 or 2; default 2 (the owner, 11 December 2026: both). 2: a synced passkey on the new phone or a sign-in through the old phone's QR code (the ID token's amr \"hybrid\"); 1: only the QR sign-in. A sign-in whose amr shows no passkey (none, pwd, otp, unrecognised) goes to the project manager. The live face match on the server is always required. Owner only."
+  },
+  {
+   "fieldname": "rekey_auto_cooldown_days",
+   "fieldtype": "Int",
+   "label": "Re-key: days after an Undo in which a new phone always waits for the project manager",
+   "default": "30",
+   "reqd": 1,
+   "description": "1 to 365; default 30. Owner only."
+  },
+  {
+   "fieldname": "rekey_undo_watch_hours",
+   "fieldtype": "Int",
+   "label": "Re-key: hours after the invitation's end in which an undone new phone is still watched for a late key",
+   "default": "24",
+   "reqd": 1,
+   "description": "1 to 72; default 24. Owner only."
+  },
+  {
+   "fieldname": "rekey_prove_minutes",
+   "fieldtype": "Int",
+   "label": "Re-key: minutes a new key may wait for its phone's proof while an undone new phone is watched",
+   "default": "15",
+   "reqd": 1,
+   "description": "5 to 60; default 15. Owner only."
   }
  ],
  "permissions": [

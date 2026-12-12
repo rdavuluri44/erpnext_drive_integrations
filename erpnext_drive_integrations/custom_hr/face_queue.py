@@ -16,9 +16,21 @@ project (a print or a screen, or a face not surely live, is never matched automa
 
 The queue's own copy of the photograph is removed as soon as the capture is recorded (the attendance entry keeps
 its copy); rejected captures keep theirs for RETENTION_DAYS days and then lose it.
+
+**Where the photograph is kept** (P217, S10, the second review's B2): not as a Frappe File. A File is opened by its
+owner and by anyone who may read the record it is attached to (Frappe's own `File.has_permission`, which the private
+file route asks directly, without the apps' hooks), and its address shows in the attachments, the timeline and file
+lists. The photograph is a file of its own in the site's `private/face-queue/` folder, which no route serves, under a
+random name (`PHOTO_KEY`); the capture's `photo` field holds only that name, at a level no role reads, and
+`face_queue_photo` streams it to the deciding project manager. Not in `bench backup --with-files` (which takes
+`private/files` only): the queue's copy is temporary evidence. The patch `custom_hr.patches.face_queue_photos_private`
+moved the older captures' File photos here.
 """
+import hashlib
 import json
+import os
 import re
+import secrets
 
 import frappe
 from frappe.utils import add_days, cint, now_datetime
@@ -44,25 +56,71 @@ def _lock(name):
     return frappe.get_doc(QUEUE, name)
 
 
+PHOTO_FOLDER = ('private', 'face-queue')
+PHOTO_KEY = re.compile(r'fq-[0-9a-f]{32}\.(jpg|png|webp)')
+EXTENSIONS = {'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp'}
+
+
 def _photo_names(doc):
-    """Every File record of this capture. Frappe adds a second record for the photo field when the capture is saved
-    (found in the first live run on the test site), so there are usually two."""
+    """Every File record of this capture: only captures from before the photographs left Frappe's files have them
+    (the patch moves them), and whatever is left is removed with the photograph."""
     return frappe.get_all('File', filters={'attached_to_doctype': QUEUE, 'attached_to_name': doc.name},
                           pluck='name', order_by='creation asc')
 
 
-def _photo_file(doc):
-    names = _photo_names(doc)
-    return frappe.get_doc('File', names[0]) if names else None
+def photo_path(key):
+    """The stored photograph's path, for a key of our own form only (never a path from anywhere else)."""
+    if not isinstance(key, str) or not PHOTO_KEY.fullmatch(key):
+        return None
+    return frappe.get_site_path(*PHOTO_FOLDER, key)
+
+
+def store_photo(content):
+    """Write the photograph under a new random name; answer the name. Removed again when the transaction is rolled
+    back (a file on disk is not)."""
+    kind = image_type(content) or 'image/jpeg'
+    key = f'fq-{secrets.token_hex(16)}.{EXTENSIONS[kind]}'
+    path = photo_path(key)
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, 'wb') as out:
+        out.write(content)
+    after_rollback = getattr(frappe.db, 'after_rollback', None)
+    if after_rollback is not None and hasattr(after_rollback, 'add'):
+        after_rollback.add(lambda: _remove_stored(key))
+    return key
+
+
+def _remove_stored(key, only_unused=False):
+    """Delete a stored photograph; with `only_unused`, only when no capture names it any more."""
+    path = photo_path(key)
+    if not path or (only_unused and frappe.db.exists(QUEUE, {'photo': key})):
+        return
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+
+
+def photo_content(doc):
+    """The capture's photograph, as bytes, or None."""
+    path = photo_path(doc.get('photo'))
+    if not path or not os.path.isfile(path):
+        return None
+    with open(path, 'rb') as stored:
+        return stored.read()
 
 
 def _drop_photo(doc):
-    """Remove every record of the queue's own copy of the photograph (the attendance entry, when there is one, keeps
-    its own records; Frappe deletes the stored file only when no other record still points to it)."""
+    """Remove the queue's own copy of the photograph (the attendance entry, when there is one, keeps its own): the
+    stored file once the removal is committed and no capture names it, and any File record left from before."""
     for name in _photo_names(doc):
         file = frappe.get_doc('File', name)
         file.flags.field_service = True
         file.delete(ignore_permissions=True)
+    key = doc.get('photo')
+    if photo_path(key):
+        frappe.db.after_commit.add(lambda: _remove_stored(key, only_unused=True))
     doc.photo = None
 
 
@@ -85,9 +143,9 @@ def suggestion(doc):
 
 
 def keep_photo(doc, photo):
-    """The queue's private copy of the photograph (the queue and the sync, P135)."""
-    from frappe.utils.file_manager import save_file
-    doc.photo = save_file(f'face-{doc.name}.jpg', photo, QUEUE, doc.name, is_private=1).file_url
+    """The queue's private copy of the photograph (the queue and the sync, P135), kept outside Frappe's files."""
+    doc.photo = store_photo(photo)
+    frappe.db.set_value(QUEUE, doc.name, 'photo', doc.photo, update_modified=False)
 
 
 def tell_approvers(doc, user):
@@ -134,11 +192,11 @@ def _choice(doc, employee, matched=False):
 def _record(doc, employee, work_mode='Not applicable', asset=None, remarks='', matched=False, choice=None):
     """Record and submit the capture for `employee` in the capturing supervisor's name. Raises on any rule.
     `choice` is (chosen_by, score) when the caller knows it (a synced capture, P135)."""
-    file = _photo_file(doc)
-    if not file:
+    content = photo_content(doc)
+    if not content:
         frappe.throw('The photograph of this capture is no longer available.')
     evidence = {field: doc.get(field) for field in EVIDENCE}
-    evidence['photo'] = file.get_content()
+    evidence['photo'] = content
     # G4 (owner, 1 December 2026): marked offline by someone who no longer marks at this site; recorded in their
     # name, as the project manager decided, and marked so (`captured_by_removed`).
     evidence['removed_member'] = doc.get('reason') == 'supervisor_removed'
@@ -204,13 +262,18 @@ def add(payload):
 
 def _rows(filters, limit):
     fields = ['name', 'state', 'site', 'shift', 'attendance_date', 'captured_by', 'captured_at', 'captured_offline',
-              'accuracy_m', 'photo', 'decision', 'candidates', 'note', 'employee', 'entry', 'remarks',
+              'accuracy_m', 'decision', 'candidates', 'note', 'employee', 'entry', 'remarks',
               # A capture synced from a field attendance phone (P135): what the phone said and why it is here.
               'source', 'claimed_employee', 'phone_how', 'phone_score', 'server_score', 'result', 'reason', 'hr_told',
               'alignment']
-    rows = frappe.get_all(QUEUE, filters=filters, fields=fields + ['suggested_employee'], order_by='captured_at asc',
-                          limit=limit)
+    rows = frappe.get_all(QUEUE, filters=filters, fields=fields + ['suggested_employee', 'photo', 'modified'],
+                          order_by='captured_at asc', limit=limit)
     for row in rows:
+        # P217 (S10): no file address; the photo is streamed by `face_queue_photo` to the deciding project manager.
+        row.has_photo = bool(row.pop('photo', None))
+        # Fifth review, 4: what a late resend of `resolve` or `reject` sends back as `version`.
+        modified = row.pop('modified', None)
+        row.version = str(modified) if modified else None
         row.candidates = json.loads(row.candidates or '[]')
         # Owner, 1 December 2026: the project manager approves the server's suggestion or rejects; nothing else.
         row.suggested_employee = suggestion(row)
@@ -267,9 +330,14 @@ def resolve(name, employee=None, work_mode='Not applicable', asset=None, remarks
     if presence.applies() and presence.setting('face_approve_on_phone') != 'yes':
         face_service.refuse('Approving a face capture is switched off. Reject it with a reason; the supervisor marks '
                             'the worker again.', 'approve_off', frappe.PermissionError)
+    presence.decides(QUEUE, name)
     presence.guard('verify')
     user = require_user()
     doc = _decide(name, user)
+    # P217 (S10), O10: the project manager approves only a capture whose photo they opened on the phone; while
+    # approving on the phone is off (or S1 is not on this site) the photo cannot be opened, so it is not asked (M3).
+    if presence.applies() and approve_on_phone() and not photo_seen(doc.name, user):
+        face_service.refuse('Open the photo first, then approve.', 'photo_not_seen', frappe.PermissionError)
     suggested = suggestion(doc)
     if not suggested:
         face_service.refuse('The server suggested no worker for this capture. Reject it; the supervisor marks the '
@@ -295,6 +363,7 @@ def resolve(name, employee=None, work_mode='Not applicable', asset=None, remarks
 def reject(name, reason):
     # P172: verify only on the key phone, after the day's check-in; nobody away today.
     from erpnext_drive_integrations.custom_hr import presence
+    presence.decides(QUEUE, name)
     presence.guard('verify')
     user = require_user()
     doc = _decide(name, user)
@@ -322,3 +391,110 @@ def purge_rejected():
         doc = frappe.get_doc(QUEUE, name)
         _drop_photo(doc)
         _save(doc)
+    remove_orphans()
+
+
+def remove_orphans(older_than_hours=24):
+    """Daily, with the purge: a stored photograph no capture names (a worker stopped between writing it and its
+    commit, so no rollback removed it) is deleted once it is a day old (a newer one may belong to a running save)."""
+    folder = frappe.get_site_path(*PHOTO_FOLDER)
+    if not os.path.isdir(folder):
+        return 0
+    cutoff = now_datetime().timestamp() - older_than_hours * 3600
+    removed = 0
+    for key in os.listdir(folder):
+        path = photo_path(key)
+        if path and os.path.getmtime(path) < cutoff and not frappe.db.exists(QUEUE, {'photo': key}):
+            _remove_stored(key)
+            removed += 1
+    return removed
+
+
+# ---------- the photo for the project manager (P217, S10; owner's answers O10, O11 on #225) ----------
+
+PHOTO_SEEN = 'p217:queue-photo-seen'
+PHOTO_COMMENT = 'Photo opened on the key phone by '
+
+
+def approve_on_phone():
+    """S1's `face_approve_on_phone`. Before S1 is on this site (no such setting), approving stays off."""
+    from erpnext_drive_integrations.custom_hr import app_settings, presence
+    return 'face_approve_on_phone' in app_settings.BY_KEY and presence.setting('face_approve_on_phone') == 'yes'
+
+
+def _seen_key(name, user):
+    return f'{PHOTO_SEEN}:{name}:{hashlib.sha256(str(user).encode()).hexdigest()[:24]}'
+
+
+def photo_seen(name, user):
+    """Whether this person opened this capture's photo: the mark set at the view, or the view's comment (written by a
+    job, so it also holds after the cache was emptied)."""
+    if frappe.cache().get_value(_seen_key(name, user)):
+        return True
+    return bool(frappe.db.exists('Comment', {'reference_doctype': QUEUE, 'reference_name': name,
+                                             'comment_type': 'Info', 'comment_email': user,
+                                             'content': PHOTO_COMMENT + user}))
+
+
+def photo(name):
+    """The capture's photo, streamed (never a file address, never a signed link: O11) to the one who decides it: on
+    the key phone (`phone_only`), while approving on the phone is on (`approve_off`), the site's project manager, not
+    the one who took it, and only while it waits (`not_allowed`, the same for a capture that does not exist);
+    `no_photo` when its copy is gone. Each view is marked (resolve's `photo_not_seen`) and written as a comment on the
+    capture and in the Access Log, by a job (a GET does not commit)."""
+    from erpnext_drive_integrations.custom_hr import admin_tools, teams
+    user = require_user()
+    admin_tools.require_phone()
+    if not approve_on_phone():
+        face_service.refuse('Approving a face capture is switched off. Reject it with a reason; the supervisor marks '
+                            'the worker again.', 'approve_off', frappe.PermissionError)
+    doc = frappe.get_doc(QUEUE, name) if isinstance(name, str) and frappe.db.exists(QUEUE, name) else None
+    if (doc is None or doc.state != 'Needs review' or doc.captured_by == user
+            or not teams.is_project_manager(doc.site, user)):
+        face_service.refuse('You cannot open this photo.', 'not_allowed', frappe.PermissionError)
+    content = photo_content(doc)
+    if not content:
+        face_service.refuse('This capture has no photo any more.', 'no_photo', frappe.DoesNotExistError)
+    kind = image_type(content)
+    if not kind:
+        face_service.refuse('This capture\'s photo cannot be shown.', 'no_photo', frappe.DoesNotExistError)
+    frappe.cache().set_value(_seen_key(doc.name, user), 1, expires_in_sec=int(RETENTION_DAYS) * 86400)
+    frappe.enqueue('erpnext_drive_integrations.custom_hr.face_queue.record_photo_view', queue='short',
+                   enqueue_after_commit=False, name=doc.name, viewer=user)
+    from werkzeug.wrappers import Response
+    response = Response(content, status=200, mimetype=kind)
+    response.headers['Content-Disposition'] = f'inline; filename="{doc.name}.{kind.rsplit("/", 1)[1]}"'
+    response.headers['Cache-Control'] = 'no-store, private'
+    response.headers['Pragma'] = 'no-cache'
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    return response
+
+
+def image_type(content):
+    """The photo's type by its first bytes (S9): JPEG, PNG or WebP; None for anything else."""
+    head = bytes(content[:12]) if content else b''
+    if head.startswith(b'\xff\xd8\xff'):
+        return 'image/jpeg'
+    if head.startswith(b'\x89PNG\r\n\x1a\n'):
+        return 'image/png'
+    if head[:4] == b'RIFF' and head[8:12] == b'WEBP':
+        return 'image/webp'
+    return None
+
+
+def file_permission(doc, ptype=None, user=None):
+    """The `has_permission` hook of File (B2): a queued capture's photo is never opened as a file, by anyone
+    (Frappe's built-in Administrator account aside, which no hook can stop); `face_queue_photo` streams it to its
+    project manager. Every other file: True, which only means "not refused here": Frappe 16 takes any falsy answer of
+    a has_permission hook, None included, as a refusal (permissions.has_controller_permissions), and a hook can never
+    grant what the roles, shares and File's own check do not."""
+    attached = doc.get('attached_to_doctype') if isinstance(doc, dict) else getattr(doc, 'attached_to_doctype', None)
+    return attached != QUEUE
+
+
+def record_photo_view(name, viewer):
+    """The job of a photo view: a comment on the capture (who opened it) and the Access Log."""
+    frappe.get_doc({'doctype': 'Comment', 'comment_type': 'Info', 'reference_doctype': QUEUE, 'reference_name': name,
+                    'comment_email': viewer, 'content': PHOTO_COMMENT + viewer}).insert(ignore_permissions=True)
+    from frappe.core.doctype.access_log.access_log import make_access_log
+    make_access_log(doctype=QUEUE, document=name, method='face_queue_photo', file_type='jpg')

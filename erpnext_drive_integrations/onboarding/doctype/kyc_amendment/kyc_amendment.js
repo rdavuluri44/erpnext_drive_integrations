@@ -2,7 +2,7 @@
 frappe.ui.form.on("KYC Amendment", {
 	refresh(frm) {
 		if (frm.is_new()) return;
-		const call = (method) => frappe.call({ method: `erpnext_drive_integrations.onboarding.amendment.${method}`, args: { name: frm.doc.name }, freeze: true });
+		const call = (method) => frappe.call({ method: `erpnext_drive_integrations.onboarding.amendment.${method}`, args: { name: frm.doc.name, modified: frm.doc.modified }, freeze: true });
 		const st = frm.doc.status;
 		frm.page.set_indicator(__(st), { Draft: "gray", Sent: "blue", Approved: "green", Rejected: "red" }[st] || "orange");
 		if (st === "Draft") {

@@ -63,6 +63,13 @@
   "phone_request_keep_hours",
   "apple_signin_approvals",
   "apple_pay_limit",
+  "section_11",
+  "decision_signature",
+  "decision_signature_seconds",
+  "decision_resend_hours",
+  "pay_resend_after_rollback",
+  "decision_web_view_unsigned",
+  "late_signature_kinds",
   "signout_on_unauthorized_client"
  ],
  "fields": [
@@ -455,6 +462,15 @@
    "description": "Default 24; allowed 1 to 72. After it the request is closed; the item still waits in the Inbox."
   },
   {
+   "fieldname": "pay_resend_after_rollback",
+   "label": "Resend a payout after a server failure",
+   "fieldtype": "Select",
+   "options": "yes\nno",
+   "default": "no",
+   "description": "Default no; allowed yes or no. Yes: a pay whose RazorpayX payout may have gone out before the server failed may be sent again by the app, and the provider answers it with the first payout (only while RazorpayX keys a payout by the Payment Entry's name). No: such a pay is done again by the person. Security setting (owner only).",
+   "permlevel": 1
+  },
+  {
    "fieldname": "apple_signin_approvals",
    "label": "Apple sign-in approvals (until the iPhone app)",
    "fieldtype": "Select",
@@ -469,6 +485,53 @@
    "fieldtype": "Int",
    "default": "25000",
    "description": "Default 25000; allowed 0 to 1000000 (₹10,00,000). Above it, or when the amount is not one number (a payroll, a payment order), the key phone is needed."
+  },
+  {
+   "fieldname": "section_11",
+   "label": "Signed approvals (P217; security settings: the owner only)",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "decision_signature",
+   "label": "Approvals signed by the phone key",
+   "fieldtype": "Select",
+   "options": "yes\nno",
+   "default": "yes",
+   "description": "Default yes; allowed yes or no. Every verify, approve and pay from the app carries the phone key's signature over that very request (one fingerprint). No is accepted only on a test site, while app builds roll out. Security setting (owner only).",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "decision_signature_seconds",
+   "label": "Seconds a decision's signature stays valid",
+   "fieldtype": "Int",
+   "default": "120",
+   "description": "Default 120; allowed 30 to 600. From the fingerprint to the request's arrival, after the phone's clock difference. Security setting (owner only).",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "decision_resend_hours",
+   "label": "Hours the app may resend a signed decision",
+   "fieldtype": "Int",
+   "default": "24",
+   "description": "Default 24; allowed 1 to 72. After a lost answer or no signal the app sends the same request again with the same signature, without a second fingerprint; accepted this long after the fingerprint, only for that request, and only if it was not carried out (a carried-out one gets its first answer). Security setting (owner only).",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "decision_web_view_unsigned",
+   "label": "Approvals from a web page on the phone without a signature (O3)",
+   "fieldtype": "Select",
+   "options": "yes\nno",
+   "default": "no",
+   "description": "Default no; allowed yes or no. A web page cannot sign. No (the owner, 11 December 2026): only the app's own screens verify, approve and pay; signed approvals are on in production only when no decision is made from a web view, so every decision screen is native before production. Yes: a web page on the key phone still may, unsigned. Security setting (owner only).",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "late_signature_kinds",
+   "label": "Saves kept on the phone that may go out on their late signature alone",
+   "fieldtype": "Small Text",
+   "default": "correction\ncheck_out\ntasks",
+   "description": "Default correction, check_out, tasks; allowed correction, check_out, tasks. Each is sent while the phone is locked, or as a correction without a second fingerprint, on the signature the phone key made when it was saved; one left out waits for the open app. Empty means the default. Security setting (owner only).",
+   "permlevel": 1
   },
   {
    "fieldname": "signout_on_unauthorized_client",

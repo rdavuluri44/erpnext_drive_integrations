@@ -348,7 +348,7 @@ class Job(Harness):
 
     def test_the_decision_uses_the_kept_rules_clamped_and_one_engine(self):
         f, sync, fs, q = self.frappe, self.m.sync, self.m.fs, self.m.queue
-        self.patch(q, '_photo_file', lambda d: Row(get_content=lambda: b'jpeg'))
+        self.patch(q, 'photo_content', lambda d: b'jpeg')
         built = []
         self.patch(fs, 'engine', lambda: built.append(1) or 'MODEL')
         views, decided = [], []
@@ -382,7 +382,7 @@ class Job(Harness):
         self.assertEqual((limits['live_floor'], limits['live_ok']), (current['live_floor'], current['live_ok']))
 
     def test_without_its_photo_the_capture_fails_and_is_tried_again(self):
-        self.patch(self.m.queue, '_photo_file', lambda d: None)
+        self.patch(self.m.queue, 'photo_content', lambda d: None)
         with self.assertRaises(ValueError):
             self.m.sync._decide(self.capture())
 

@@ -886,6 +886,19 @@ class SendOnlyToken(unittest.TestCase):
         out = api.act(self.task, 'start', request_id='tok-sig-00000000003', **self.sign(no_time))
         self.assertEqual(out['code'], 'signature_mismatch')
 
+    def test_tasks_left_out_of_late_signature_kinds_are_refused(self):
+        # P217 (S10): the owner's switch; nothing is done, and the open app may still send it.
+        from unittest import mock
+        from erpnext_drive_integrations.custom_hr import app_settings
+        real = app_settings.value
+        with mock.patch.object(app_settings, 'value', side_effect=lambda key: ['correction', 'check_out']
+                               if key == 'late_signature_kinds' else real(key)):
+            out = self.signed_act('start', 'tok-off-00000000001')
+            self.assertEqual((out['ok'], out['code']), (False, 'late_signature_off'))
+            self.assertEqual(SITE.store['Team Task'][self.task]['state'], rules.OPEN)
+            self.token = None
+            self.assertTrue(self.signed_act('start', 'tok-off-00000000001')['ok'], 'BG-S12: late fields ignored')
+
     def test_the_same_request_is_the_same_whichever_credential_sends_it(self):
         made_at = self.ago(hours=2)
         signed = self.sign(self.act_document('start', 'tok-same-0000000001', made_at))

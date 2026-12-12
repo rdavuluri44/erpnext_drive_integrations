@@ -126,6 +126,8 @@ def _other_enrolled_admin(target):
         try:
             signin_service.phone_public_key(user)
             return True
+        except signin_service.KeyHeld:
+            continue  # seventh review: a key waiting for its proof after an undone new phone is no enrolled key
         except signin_service.Unavailable as error:
             if any(t in str(error) for t in ('no single phone key', 'could not be read', 'does not know this person')):
                 continue   # that admin has no enrolled key

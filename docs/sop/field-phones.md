@@ -33,6 +33,11 @@ When a person starts marking, gets a new phone, loses one, or leaves the role.
    at** (owner, 1 December 2026); the HR Head and the admin get every site's. When the person's sites change, the
    phone's faces follow at its next download.
 
+4. **Decisions only on the app's own screens** (owner, 11 December 2026 on #225, O3): every verify, approve and pay
+   made on the phone is signed by the person's phone key with their fingerprint, from the app's own screens. A web
+   page opened on the phone (the browser, or a page inside the app that is not one of its own screens) cannot sign
+   and is refused. Signed approvals are switched on in production only when every decision screen is in the app.
+
 ### B. A lost or stolen phone
 
 1. The person tells their project manager and HR **at once**.

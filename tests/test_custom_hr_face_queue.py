@@ -105,7 +105,8 @@ class WhoDecides(unittest.TestCase):
         by_name = {name: args for args, name in
                    re.findall(r'@frappe\.whitelist\(([^\n]*)\)\n(?:@(?:rate_limit|face_settings\.limited)[^\n]*\n)?def (face_capture|face_queue_\w+)\(', API)}
         self.assertEqual(set(by_name), {'face_capture', 'face_queue_pending', 'face_queue_mine', 'face_queue_resolve',
-                                        'face_queue_reject'})
+                                        'face_queue_reject', 'face_queue_photo'})
+        self.assertIn("methods=['GET']", by_name['face_queue_photo'])
         for name in ('face_capture', 'face_queue_resolve', 'face_queue_reject'):
             self.assertIn("methods=['POST']", by_name[name], name)
 
@@ -129,7 +130,12 @@ class Photographs(unittest.TestCase):
 
     def test_photograph_is_private_and_removed_once_recorded(self):
         self.assertIn('keep_photo(doc, photo)', function(QUEUE, 'add'))
-        self.assertIn('is_private=1', function(QUEUE, 'keep_photo'))
+        # P217 (S10, B2): kept outside Frappe's files, under a random name, never as a File anyone could open.
+        keep = function(QUEUE, 'keep_photo')
+        self.assertIn('store_photo(photo)', keep)
+        self.assertNotIn('save_file', QUEUE)
+        self.assertIn('secrets.token_hex(16)', function(QUEUE, 'store_photo'))
+        self.assertIn("PHOTO_FOLDER = ('private', 'face-queue')", QUEUE)
         for name in ('add', 'resolve', 'purge_rejected'):
             self.assertIn('_drop_photo(doc)', function(QUEUE, name), name)
         self.assertNotIn('_drop_photo', function(QUEUE, 'reject'), 'a rejected capture keeps its evidence for a while')
@@ -153,7 +159,7 @@ class WebPage(unittest.TestCase):
                      "api('face_queue_reject'", 'async function faceQueue()'):
             self.assertIn(part, script)
         page = (APP / 'www/field_team.html').read_text(encoding='utf-8')
-        self.assertIn('field.js?v=020', page, 'a changed script needs a new version in the page')
+        self.assertIn('field.js?v=021', page, 'a changed script needs a new version in the page')
         # P158: bootstrap's flags say real memberships; the page still offers a manager every screen at a
         # managed site, as before.
         self.assertIn('if(s.managed){s.supervisor=true;s.approver=true;}', script)

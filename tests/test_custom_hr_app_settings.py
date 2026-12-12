@@ -79,6 +79,35 @@ class Ranges(unittest.TestCase):
         with self.assertRaises(a.SettingError):
             a.validate({'lock_away_minutes': ''}, {'lock_away_minutes': 10})
 
+    def test_signed_approvals_are_switched_off_only_on_a_test_site(self):
+        # P217 (S10), O1: decision_signature is the owner's, and `no` is saved only on a test site.
+        for key in ('decision_signature', 'decision_signature_seconds', 'decision_web_view_unsigned'):
+            self.assertIn(key, a.OWNER_ONLY)
+        self.assertEqual([a.DEFAULTS[k] for k in ('decision_signature', 'decision_signature_seconds',
+                                                  'decision_web_view_unsigned')], ['yes', 120, 'no'])
+        # O2 (owner, 11 December 2026): no switch of its own; an Apple sign-in follows apple_signin_approvals.
+        self.assertNotIn('decision_apple_unsigned', a.DEFAULTS)
+        with self.assertRaises(a.SettingError) as caught:
+            a.validate({'decision_signature': 'no'}, {}, owner=True)
+        self.assertEqual(caught.exception.code, 'test_site_only')
+        self.assertEqual(a.validate({'decision_signature': 'no'}, {}, owner=True, test_tier=True)['decision_signature'],
+                         'no')
+        with self.assertRaises(a.SettingError) as caught:
+            a.validate({'decision_signature': 'no'}, {}, owner=False, test_tier=True)
+        self.assertEqual(caught.exception.code, 'owner_only')
+        for bad in (29, 601):
+            with self.assertRaises(a.SettingError):
+                a.check(a.BY_KEY['decision_signature_seconds'], bad)
+        # MD, 11 December 2026: the app's own resend of a signed decision, the owner's number.
+        self.assertIn('decision_resend_hours', a.OWNER_ONLY)
+        self.assertEqual(a.DEFAULTS['decision_resend_hours'], 24)
+        for bad in (0, 73):
+            with self.assertRaises(a.SettingError):
+                a.check(a.BY_KEY['decision_resend_hours'], bad)
+        # Third review, 3: a payout resent after a server failure only with the owner's yes.
+        self.assertIn('pay_resend_after_rollback', a.OWNER_ONLY)
+        self.assertEqual(a.DEFAULTS['pay_resend_after_rollback'], 'no')
+
     def test_a_bad_stored_value_falls_back_key_by_key(self):
         found, bad = a.resolve_leniently({'lock_misses': 99, 'remind_hours': 4, 'latest_app_version': '1.4.0'})
         self.assertEqual((found['lock_misses'], found['remind_hours']), (5, 4))
@@ -142,6 +171,13 @@ class PhoneAnswer(unittest.TestCase):
         # The release reaches the app as bootstrap's own field, only while the page offers it (app_start).
         self.assertNotIn('latest_app_version', out)
         self.assertNotIn('latest_app_sha256', out)
+
+    def test_the_app_reads_its_resend_window_from_the_settings_b95(self):
+        from erpnext_drive_integrations.custom_hr import face_settings
+        stored = {s.key: (1 if s.default == 'yes' else 0) if s.kind == 'yes_no' else s.default for s in a.SETTINGS}
+        face = face_settings.resolve({s.key: str(s.default) for s in face_settings.SETTINGS})
+        out = a.phone_values(a.resolve(dict(stored, decision_resend_hours='48')), face, roles_that_exist=set())
+        self.assertEqual((out['decision_resend_hours'], out['decision_signature_seconds']), (48, 120))
 
     def test_every_value_has_the_type_api_md_gives_it(self):
         # S1 on #225 (2 December 2026): the app read yes/no as true/1 and would have fallen back to every default. The
