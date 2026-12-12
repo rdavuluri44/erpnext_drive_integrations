@@ -8177,6 +8177,7 @@ check themselves in keep their existing workflows.
   `custom_hr/contract.py`; API.md, the custom-hr, notifications and mobile-push READMEs,
   `docs/guides/notifications-and-phone-alerts.md`; tests `tests/test_custom_hr_app_settings_site.py`,
   `tests/test_mail_alerts.py`, `tests/test_mobile_push.py`, `tests/test_native_bootstrap.py`. AI-assisted by Claude Code.
+
 ### The Web app on thin clients, the Desk's side (P219, 10 December 2026)
 
 - **Why (owner):** thin clients need a few government sites beside the Desk. "Web" app on the Desk bar, like Mail and
