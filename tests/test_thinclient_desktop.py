@@ -318,7 +318,9 @@ class Linux(unittest.TestCase):
         self.assertIn('sgdisk -n "$partnum:$start:$end"', self.install)
         self.assertIn('-c "$partnum:TC_DATA"', self.install)
         self.assertIn('-A "$partnum:set:62" -A "$partnum:set:63"', self.install, 'hidden and no automount, as on Windows')
-        self.assertIn('mkfs.ext4 -F -q -L TC_DATA', self.install)
+        # P223: FAT32 with systemd-boot's XBOOTLDR type, where systemd-boot reads its lines and the system's kernel
+        self.assertIn('mkfs.vfat -F 32 -n TC_DATA', self.install)
+        self.assertIn('-t "$partnum:ea00"', self.install)
         self.assertIn('if [ "$end" -gt "$last" ]', self.install)
 
     def test_dry_run_changes_nothing(self):
@@ -328,7 +330,7 @@ class Linux(unittest.TestCase):
         self.assertIn('[ "$dry" = 1 ] && return 0', self.install, 'no record in a dry run')
         self.assertIn('[ "$dry" = 1 ] || changing=1', self.install, 'a dry run never runs the uninstall')
         # Every change goes through run (printed, not done, in a dry run); none is called bare.
-        for text, changes in ((self.install, ('sgdisk -n', 'mkfs.ext4', 'efibootmgr -q -c', 'efibootmgr -q -o',
+        for text, changes in ((self.install, ('sgdisk -n', 'mkfs.vfat', 'efibootmgr -q -c', 'efibootmgr -q -o',
                                               'systemctl enable', 'cp "$menu"')),
                               (self.uninstall, ('sgdisk -d', 'efibootmgr -q -b', 'efibootmgr -q -o',
                                                 'rm -rf "$esp_mnt/EFI/thinclient"'))):

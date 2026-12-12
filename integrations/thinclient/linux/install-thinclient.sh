@@ -12,7 +12,7 @@
 #     stops and says how to make some.
 #  2. A record (/var/lib/thinclient/install.json) is written before the disk changes and updated at every step
 #     (started -> partition -> efi -> entry -> done). If a step fails, uninstall-thinclient.sh undoes what was made.
-#  3. Makes one ext4 partition, label TC_DATA (default 4096 MB since P222, 1024 to 8192), in the free space. It holds
+#  3. Makes one FAT32 partition, label TC_DATA (default 4096 MB since P222, 1024 to 8192), in the free space. It holds
 #     the system files (two versions: the one in use and the next) and the node's vault file. GPT attributes 62 and 63
 #     are set (hidden, no automount), as on Windows. Without --partition-mb, a disk with room for 2048 MB but not for
 #     4096 MB gets 2048 MB, and the script says so.
@@ -212,7 +212,7 @@ grow_tc_data() {
   rset "$rec" partition_mb "$grow_to_mb"
 }
 upgrade_setup() {
-  local rec=$1 part v_inst good idle dir need free uuid e order rest f want have
+  local rec=$1 part v_inst good idle dir need free uuid e order rest f want have stages moving gname
   v_inst=$(rget "$rec" version)
   part=$(record_part "$rec")
   grow_tc_data "$rec" "$part"
@@ -247,9 +247,37 @@ upgrade_setup() {
   uuid=$(blkid -s UUID -o value "$part")
   [ -n "$uuid" ] || fail "Could not read the ID of $part."
   if debian_menu_is_other; then fail 'The EFI partition has a Debian boot menu that is not ours: not touched.'; fi
+  if sdboot_is_other; then fail 'The EFI partition has systemd-boot settings that are not ours (/loader/loader.conf): not touched.'; fi
+  # P223: systemd-boot as shim's second stage, its menu written first. A PC that started GRUB until now keeps it as one
+  # more line (the way back) until systemd-boot has started it once; its first start through systemd-boot is a trial.
+  # A TC_DATA that is not FAT32 (set up inside Linux before P223) keeps GRUB: systemd-boot cannot read ext4.
+  stages='shimx64.efi mmx64.efi grubx64.efi'
+  if [ "$(blkid -s TYPE -o value "$part" 2>/dev/null)" = vfat ]; then
+    moving=no
+    grep -aq '\.sdmagic' "$esp_mnt/EFI/thinclient/grubx64.efi" 2>/dev/null || moving=yes
+    say "Writing systemd-boot's menu (its settings on the EFI partition, its lines on TC_DATA)"
+    mkdir -p "$tc_mnt/loader/entries" "$esp_mnt/loader/entries"
+    rm -f "$tc_mnt"/loader/entries/tc-*.conf
+    if [ "$moving" = yes ]; then gname="tc-z1-good-$good+2-0.conf"; else gname="tc-z1-good-$good.conf"; fi
+    sd_entry "$good" "$uuid" "$(genv_get "$tc_mnt/grubenv" "version_${good,,}")" '' > "$tc_mnt/loader/entries/$gname"
+    sd_entry "$idle" "$uuid" "$version" "$(sed -n 's/^title //p' "$bundle/efi/entries/tc-z1-good-A.conf") (new version)" \
+      > "$tc_mnt/loader/entries/tc-z2-trial-$idle+2-0.conf"
+    cp "$bundle/efi/loader.conf" "$esp_mnt/loader/loader.conf"
+    if [ "$moving" = yes ]; then
+      mkdir -p "$esp_mnt/EFI/thinclient/grub"
+      cp "$esp_mnt/EFI/thinclient/grubx64.efi" "$esp_mnt/EFI/thinclient/grub/grubx64.efi"
+      printf '# thinclient-sdboot\ntitle %s (GRUB)\nefi /EFI/thinclient/grub/grubx64.efi\n' \
+        "$(sed -n 's/^title //p' "$bundle/efi/entries/tc-z1-good-A.conf")" > "$esp_mnt/loader/entries/tc-z0-grub.conf"
+      genv_set "$tc_mnt/grubenv" sdboot trial
+    fi
+    run sgdisk -t "$(rget "$rec" partition_number):ea00" "$(rget "$rec" disk)" >/dev/null
+  else
+    stages='shimx64.efi mmx64.efi'
+    say 'TC_DATA is not FAT32 (set up inside Linux before P223): GRUB stays; systemd-boot cannot read it'
+  fi
   say "Replacing the boot files and the menu on the EFI partition ($esp_mnt)"
   mkdir -p "$esp_mnt/EFI/thinclient" "$esp_mnt/EFI/debian"
-  for f in shimx64.efi mmx64.efi grubx64.efi; do
+  for f in $stages; do
     cp "$bundle/efi/$f" "$esp_mnt/EFI/thinclient/$f.new"
     mv "$esp_mnt/EFI/thinclient/$f.new" "$esp_mnt/EFI/thinclient/$f"
   done
@@ -334,8 +362,8 @@ case "$partition_mb" in ''|*[!0-9]*) fail '--partition-mb: a whole number from 1
 if [ -n "$sums_expected" ]; then
   printf '%s' "$sums_expected" | grep -Eqx '[0-9a-fA-F]{64}' || fail '--sums-sha256: 64 hexadecimal characters'
 fi
-for tool in sha256sum sgdisk efibootmgr mkfs.ext4 partx blkid lsblk findmnt blockdev mount umount dd; do
-  command -v "$tool" >/dev/null 2>&1 || fail "$tool is missing (Debian/Ubuntu: apt install gdisk efibootmgr e2fsprogs util-linux)"
+for tool in sha256sum sgdisk efibootmgr mkfs.vfat partx blkid lsblk findmnt blockdev mount umount dd; do
+  command -v "$tool" >/dev/null 2>&1 || fail "$tool is missing (Debian/Ubuntu: apt install gdisk efibootmgr dosfstools e2fsprogs util-linux)"
 done
 [ "$dry" = 1 ] && say 'Dry run: every step is shown, nothing is changed.'
 medium_disk=''
@@ -350,8 +378,8 @@ fi
 sb=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c 2>/dev/null | tr -d ' ' || true)
 if [ "$sb" = 1 ]; then say 'Secure Boot is on (the signed shim is used)'; else say 'Secure Boot is off'; fi
 
-for f in SHA256SUMS version efi/shimx64.efi efi/mmx64.efi efi/grubx64.efi efi/grub.cfg live/vmlinuz live/initrd.img \
-         live/filesystem.squashfs; do
+for f in SHA256SUMS version efi/shimx64.efi efi/mmx64.efi efi/grubx64.efi efi/grub.cfg efi/loader.conf \
+         efi/entries/tc-z1-good-A.conf live/vmlinuz live/initrd.img live/filesystem.squashfs; do
   [ -f "$bundle/$f" ] || fail "Missing from the bundle: $f (run the script from the bundle folder: sudo bash linux/install-thinclient.sh)"
   [ "$f" = SHA256SUMS ] && continue
   grep -Eq "^[0-9a-fA-F]{64} [ *]$f\$" "$bundle/SHA256SUMS" || fail "SHA256SUMS does not list $f: not a complete bundle."
@@ -394,6 +422,15 @@ esp_disk=/dev/$(lsblk -ndo PKNAME "$esp_dev")
 esp_part=$(cat "/sys/class/block/$(basename "$(readlink -f "$esp_dev")")/partition")
 say "EFI system partition: $esp_dev (partition $esp_part of $esp_disk), mounted at $esp_mnt"
 debian_menu_is_other() { [ -f "$esp_mnt/EFI/debian/grub.cfg" ] && ! head -n1 "$esp_mnt/EFI/debian/grub.cfg" | grep -q "^$marker"; }
+# P223: another systemd-boot's settings on this EFI partition (a Linux that starts systemd-boot): not touched
+sdboot_is_other() { [ -f "$esp_mnt/loader/loader.conf" ] && ! head -n1 "$esp_mnt/loader/loader.conf" | grep -q '^# thinclient-sdboot'; }
+# P223: one of systemd-boot's lines for this PC, from the bundle's (slot A, this version): SLOT UUID VERSION TITLE
+sd_entry() {
+  local s=$1 u=$2 v=$3 title=$4
+  sed -e "s/@DATA_UUID@/$u/g" -e "s/^version .*/version $v/" "$bundle/efi/entries/tc-z1-good-A.conf" |
+    if [ "$s" = B ]; then sed -e 's| /live/| /live-b/|g' -e 's|live-media-path=/live |live-media-path=/live-b |' -e 's/tc_slot=A/tc_slot=B/'; else cat; fi |
+    if [ -n "$title" ]; then sed "s/^title .*/title $title/"; else cat; fi
+}
 if debian_menu_is_other; then
   fail 'The EFI partition already has a Debian boot menu (/EFI/debian/grub.cfg: this PC runs Debian, or another Linux using Debian'"'"'s boot files): not touched. Use a stick instead.'
 fi
@@ -409,6 +446,7 @@ if [ -n "$existing" ]; then
   existing_setup "$existing"
   exit $?
 fi
+if sdboot_is_other; then fail 'The EFI partition already has systemd-boot settings (/loader/loader.conf: this PC starts another system with systemd-boot): not touched. Use a stick.'; fi
 [ ! -e "$esp_mnt/EFI/thinclient" ] || fail "$esp_mnt/EFI/thinclient already exists but there is no record: set up inside Windows (run install.cmd there to upgrade or remove it), or left from an earlier setup (check it and remove it by hand first)."
 esp_free_kb=$(df -Pk "$esp_mnt" | awk 'NR == 2 { print $4 }')
 [ "$esp_free_kb" -ge 20480 ] || fail 'The EFI partition has less than 20 MB free.'
@@ -489,7 +527,7 @@ run cp "$here/uninstall-thinclient.sh" "$state_dir/uninstall-thinclient.sh"
 # ---- 2. the thin client's partition, only in unallocated space ----
 say "Making the TC_DATA partition ($partition_mb MB) in the free space of $disk"
 rec_partnum=$partnum rec_start=$start stage=partition; save_record
-run sgdisk -n "$partnum:$start:$end" -t "$partnum:8300" -c "$partnum:TC_DATA" -A "$partnum:set:62" -A "$partnum:set:63" "$disk"
+run sgdisk -n "$partnum:$start:$end" -t "$partnum:ea00" -c "$partnum:TC_DATA" -A "$partnum:set:62" -A "$partnum:set:63" "$disk"
 run partx -a --nr "$partnum" "$disk" 2>/dev/null || true   # the disk is in use: tell the kernel of this one partition
 part=''
 if [ "$dry" = 1 ]; then
@@ -505,11 +543,11 @@ else
   done
   [ -n "$part" ] || fail "The new partition $partnum on $disk did not appear (partx)."
 fi
-run mkfs.ext4 -F -q -L TC_DATA "$part"
+run mkfs.vfat -F 32 -n TC_DATA "$part" >/dev/null
 # The menu finds TC_DATA by this ID, never by the label: a thin-client stick plugged in has a TC_DATA too.
-if [ "$dry" = 1 ]; then data_uuid='00000000-0000-0000-0000-000000000000'; else
+if [ "$dry" = 1 ]; then data_uuid='0000-0000'; else
   data_uuid=$(blkid -s UUID -o value "$part")
-  printf '%s' "$data_uuid" | grep -Eq '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$' || fail "Could not read the ID of $part."
+  printf '%s' "$data_uuid" | grep -Eq '^[0-9A-F]{4}-[0-9A-F]{4}$' || fail "Could not read the ID of $part."
 fi
 sed -i "s/@DATA_UUID@/$data_uuid/g" "$menu"
 say "Copying the system files to the TC_DATA partition ($part)"
@@ -527,11 +565,16 @@ trial=
 tries=0
 version_a=%s
 version_b=
+sdboot=on
 ' "$version"
     head -c 1024 /dev/zero | tr '\0' '#'; } | head -c 1024 > "$tc_mnt/grubenv"
 fi
 # The vault file: zeros here; the thin client makes it an encrypted vault at its first start, bound to this PC.
 run dd if=/dev/zero of="$tc_mnt/vault.img" bs=1M count=64 status=none
+# systemd-boot's line for the thin client (P223), with this PC's TC_DATA ID
+run mkdir -p "$tc_mnt/loader/entries"
+if [ "$dry" = 1 ]; then say '[dry-run] would write tc-z1-good-A.conf to TC_DATA/loader/entries'; else
+  sd_entry A "$data_uuid" "$version" '' > "$tc_mnt/loader/entries/tc-z1-good-A.conf"; fi
 printf '' | write_file "$tc_mnt/wifi-name"
 run sync
 if [ "$dry" = 1 ]; then tc_mnt=''; else umount "$tc_mnt"; rmdir "$tc_mnt"; tc_mnt=''; fi
@@ -543,6 +586,8 @@ say "Copying the boot files to $esp_mnt/EFI/thinclient and the menu to $esp_mnt/
 run mkdir -p "$esp_mnt/EFI/thinclient" "$esp_mnt/EFI/debian"
 run cp "$bundle/efi/shimx64.efi" "$bundle/efi/mmx64.efi" "$bundle/efi/grubx64.efi" "$esp_mnt/EFI/thinclient/"
 run cp "$menu" "$esp_mnt/EFI/debian/grub.cfg"
+run mkdir -p "$esp_mnt/loader/entries"
+run cp "$bundle/efi/loader.conf" "$esp_mnt/loader/loader.conf"   # P223: systemd-boot's wait and default
 if [ "$dry" = 1 ]; then say '[dry-run] the menu (grub.cfg) would be:'; sed 's/^/    /' "$menu"; fi
 rm -f "$menu"; menu=''
 run sync

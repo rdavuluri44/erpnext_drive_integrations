@@ -15,10 +15,10 @@ Development of this module is assisted by AI agents (see the repository README).
 ## How it works
 
 ```
-power on ──> the PC's firmware (Secure Boot on) ──> Debian's signed shim and grub, from the stick's boot partition
-                                                    (or from the desktop option's own EFI folder)
+power on ──> the PC's firmware (Secure Boot on) ──> Debian's signed shim and systemd-boot (P223; an old BIOS PC: grub),
+                                                    from the stick's boot partition (or the desktop option's EFI folder)
         ▼
-grub: the good system slot ──> Linux + live-boot reads filesystem.squashfs from the stick as it runs (the desktop: into memory)
+systemd-boot: the good system slot ──> Linux + live-boot reads filesystem.squashfs from the stick as it runs (the desktop: into memory)
         ▼
 systemd -> thinclient-kiosk.service: user "kiosk" -> sway -> Chromium --kiosk on the Desk address
            thinclient-printers: CUPS queues by fixed address (driverless IPP Everywhere)
@@ -124,7 +124,8 @@ systemd -> thinclient-kiosk.service: user "kiosk" -> sway -> Chromium --kiosk on
 | `build_stick.sh`, `stick_in_container.sh` | The stick image, the one download (P218): the system, its slots and data partitions, and the install bundle on its TC_INSTALL drive. Also writes `install.tar` (the bundle without its system files) for the update address. |
 | `build_desktop.sh` | The install bundle, run by `build_stick.sh` (P218; before, a separate download). |
 | `stick_manifest.py` | The signed update list (`latest.json`): the three system files and, from P218, `install.tar`; from P222, `boot.tar`. |
-| `rootfs/usr/local/sbin/thinclient-install` | The stick's install mode (P218): "Install on this PC" and "Remove from this PC" on a text screen; on a PC that already has the thin client, Installed vs this stick and Upgrade, Remove or Cancel. |
+| `rootfs/usr/local/sbin/thinclient-install` | The stick's install mode (P218): "Install on this PC" and "Remove from this PC" on a text screen; on a PC that already has the thin client, Installed vs this stick and Upgrade, Remove or Cancel. Hands `tc_mode=makestick` to `thinclient-make-stick`. |
+| `rootfs/usr/local/sbin/thinclient-make-stick` | "Make a new stick" (P226): from a stick or an office desktop, a fresh stick of the running good version onto a second, removable disk, laid out as `build_stick.sh` makes one, with the slot's signed list and nothing of the thin client's identity; refuses the disk it started from, fixed, small, read-only and mounted disks; ERASE typed; read back; each run noted in `make-stick.log` on TC_DATA (sent by the support report). |
 | `rootfs/` | Fixed files copied into the system (kiosk, printer and status services, PAM, logind, journald, sysctl, network, initramfs). |
 
 Build output (`--out DIR`, mode 700, because the image holds the profile's private values):
@@ -219,11 +220,22 @@ default (in `thinclient.py`, `DEFAULTS`) and a range checked before anything is 
 
 The system starts from a USB stick that stays in the PC, so a branch needs no boot server, no router
 setting and no cable. `build_stick.sh` (in a container: `stick_in_container.sh`) turns a built version into
-`stick.img`: a GPT disk with a boot partition (Debian's Microsoft-signed shim and signed grub, so Secure Boot stays
-on), slot A (the system), slot B (empty until the first update) and a small data partition (the Wi-Fi name, which is
+`stick.img`: a GPT disk with a boot partition (Debian's Microsoft-signed shim and signed systemd-boot, so Secure Boot
+stays on; grub for old BIOS PCs, P221), slot A (the system), slot B (empty until the first update) and a small data partition (the Wi-Fi name, which is
 not a secret). The PC reads the system from the stick as it runs, so the stick stays in while the thin client runs;
-pulling it stops the thin client. grub's state file says which slot is good; an update writes the idle slot, sets a trial with two tries, and
-grub falls back to the good slot when the trial slot did not report success. `qemu_stick_test.sh` starts the stick
+pulling it stops the thin client. The state file (grubenv) says which slot is good; an update writes the idle slot,
+sets a trial with two tries, and the loader falls back to the good slot when the trial slot did not report success
+(systemd-boot by its own boot counting, grub on BIOS PCs by the state file's tries).
+
+**systemd-boot on UEFI PCs (P223, owner, 12 December 2026).** Debian's signed systemd-boot is shim's second stage on
+UEFI PCs instead of grub (four high grub advisories were open in December 2026; systemd-boot reads only FAT and its own
+files). `thinclient-stick` writes its menu (`loader/entries/`, `loader/loader.conf`) from the state file whenever the
+state changes (`tcsdboot.py`); a stick keeps each slot's kernel on TC_EFI (`EFI/thinclient/slots/`), a desktop keeps
+them on TC_DATA, which is FAT32 with the XBOOTLDR type. A stick or desktop on grub moves by an update, with grub kept as
+a menu line until systemd-boot has started the PC once; where systemd-boot does not start, grub goes back by itself
+(`sdboot` in the state file: `on`, `trial`, `failed`, `unsupported`). Every kernel line says which loader started it
+(`tc_loader=sdboot`, `grub-efi`, `grub-pc`). The hidden menu opens with Space (Shift on BIOS PCs). Register
+THINCLIENT-13. `qemu_stick_test.sh` starts the stick
 in a virtual PC with Secure Boot on. Every image has Wi-Fi (`wifi`, on by default).
 
 Limits: Secure Boot checks Debian's loader and kernel, not our system image or the start-up image. Since P221 the
@@ -277,8 +289,9 @@ using script"; "we'll not have a separate efi folder for download now. i'll get 
   each written beside the old file and renamed over it, shim last, the old ones kept in `prev/`; else only the menu
   moves on. A stick or desktop from before P222 has its first run move its menu into `current/` and put the loader in
   its place. New sticks have 2.5 GiB slots (`--slot-mb`, 1024 to 3072; the image must stay within 7300 MiB).
-- **Install mode:** the stick's menu is hidden; holding Shift (or pressing Esc) while the stick starts shows it, with
-  "Install on this PC" and "Remove from this PC" after the thin client (never the default). Both start the good slot's
+- **Install mode:** the stick's menu is hidden; holding Space (P223; Shift or Esc on a BIOS PC) while the stick starts shows it, with
+  "Install on this PC", "Remove from this PC" and (P226) "Make a new stick" after the thin client (never the default;
+  "Make a new stick" is also a line in an office desktop's menu, with `tc_mode=makestick`, see `thinclient-make-stick`). Both start the good slot's
   signed system with `tc_mode=install` or `tc_mode=remove` and `systemd.unit=thinclient-install.target`: only the basic
   system and `thinclient-install` run, on the text screen; the vault, the private network, the support screen and
   report, the kiosk and the network stay off. It lists the PC's disks (never the stick, never another thin-client

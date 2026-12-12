@@ -16,7 +16,7 @@
 # --pmbr-active (P221): mark the protective MBR's entry active, for an old BIOS that will not start a disk without an
 # active entry. Off by default: the UEFI specification wants it clear, and some UEFI firmware may refuse it.
 #
-# Runs as root on a Debian host with gdisk, dosfstools, mtools, e2fsprogs, shim-signed, grub-efi-amd64-signed, grub-pc-bin
+# Runs as root on a Debian host with gdisk, dosfstools, mtools, e2fsprogs, shim-signed, systemd-boot-efi-amd64-signed (P223), grub-pc-bin
 # (stick_in_container.sh runs it in a pinned Debian container). Writes DIR/VERSION/stick.img (raw, write it to the
 # stick with dd), stick.img.sha256 and install.tar (the install bundle without its system files, published with the
 # update so sticks in use refresh their TC_INSTALL; stick_manifest.py lists it). The stick image is the one download
@@ -30,8 +30,10 @@
 # update and kept in the slot, so sticks in use take new boot files once the new version has started well.
 #
 # Layout (GPT; the Wi-Fi password is never stored; the node's state is only in the vault, partition 5):
-#   1 TC_EFI   FAT32  Debian's Microsoft-signed shim and signed grub, the first menu file (grub.cfg, P222), the menu
-#                     in EFI/thinclient/boot/current/ and the small state file (grubenv)
+#   1 TC_EFI   FAT32  Debian's Microsoft-signed shim and signed systemd-boot (P223: shim's second stage, as
+#                     grubx64.efi), systemd-boot's menu (loader/) and each slot's kernel (EFI/thinclient/slots/), the
+#                     first GRUB menu file (grub.cfg, P222; read on BIOS PCs), the menu in EFI/thinclient/boot/current/
+#                     and the small state file (grubenv)
 #   2 TC_A     ext4   slot A: vmlinuz, initrd.img and filesystem.squashfs
 #   3 TC_B     ext4   slot B: empty until the first update; the idle slot an update writes into
 #   4 TC_DATA  ext4   small: the Wi-Fi name (not secret), the update log, the private-network node's state and,
@@ -52,7 +54,8 @@
 # The PC reads the system from the stick as it runs (no toram since 7 December 2026: a faster start), so the stick
 # stays in while the thin client runs; pulling it stops the thin client.
 # Slot choice: grubenv says which slot is good ("slot"); an update writes the idle slot and sets "trial" and "tries",
-# and grub falls back to the good slot when the trial slot did not report success within two starts.
+# and the loader falls back to the good slot when the trial slot did not report success within two starts (systemd-boot
+# by its own boot counting on UEFI PCs, P223; GRUB by grubenv's tries on BIOS PCs).
 set -euo pipefail
 die() { echo "build_stick.sh: $*" >&2; exit 1; }
 out='' version='' slot_mb=2560 wifi='' authkey='' seconds=5 install_mb='' signed_list='' pmbr_active=''
@@ -76,8 +79,12 @@ here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 src="$out/$version"
 for f in vmlinuz initrd.img filesystem.squashfs stick-cmdline.txt; do [ -f "$src/$f" ] || die "$src/$f is missing (build.sh writes it)"; done
 for tool in sgdisk mkfs.vfat mmd mcopy mke2fs grub-editenv tar; do command -v "$tool" >/dev/null || die "$tool is missing"; done
-shim=/usr/lib/shim/shimx64.efi.signed; mm=/usr/lib/shim/mmx64.efi.signed; grub=/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed
-for f in "$shim" "$mm" "$grub"; do [ -e "$f" ] || die "$f is missing (apt install shim-signed grub-efi-amd64-signed)"; done
+shim=/usr/lib/shim/shimx64.efi.signed; mm=/usr/lib/shim/mmx64.efi.signed
+# P223: Debian's signed systemd-boot is shim's second stage on UEFI PCs (GRUB's UEFI loader is no longer on the stick)
+sdboot=/usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed
+for f in "$shim" "$mm" "$sdboot"; do [ -e "$f" ] || die "$f is missing (apt install shim-signed systemd-boot-efi-amd64-signed)"; done
+command -v python3 >/dev/null || die "python3 is missing (it writes systemd-boot's menu)"
+sdlib="$here/rootfs/usr/local/lib/thinclient/tcsdboot.py"
 pcgrub=/usr/lib/grub/i386-pc   # P221: GRUB's BIOS loader and modules
 for f in "$pcgrub/boot.img" "$pcgrub/diskboot.img" "$pcgrub/kernel.img"; do [ -e "$f" ] || die "$f is missing (apt install grub-pc-bin)"; done
 command -v grub-mkimage >/dev/null || die "grub-mkimage is missing (apt install grub-common)"
@@ -151,10 +158,20 @@ le $((core_sectors - 1)) 2 | at "$work/core.img" $((512 - 4))          # blockli
 le $((0x820)) 2 | at "$work/core.img" $((512 - 2))                     # blocklist: load segment
 le 0 12 | at "$work/core.img" $((512 - 24))                            # end of the list
 
+# The start code for the protective MBR (GRUB's boot.img: core.img's first sector, "use the drive the BIOS started" and
+# the floppy check turned off). Made here so the boot set carries it too (P226: a thin client that makes a new stick
+# writes it from the set).
+cp "$pcgrub/boot.img" "$work/boot.img"
+le "$core_start" 8 | at "$work/boot.img" $((0x5c))
+printf '\377' | at "$work/boot.img" $((0x64))
+printf '\220\220' | at "$work/boot.img" $((0x66))
+
 # The boot files as one set (P222): what this stick starts with, and what an update carries (boot.tar), so a stick in
 # use takes newer boot files (a new shim, grub or menu) without being written again. The same bytes at every build.
 mkdir -p "$work/boot"
-cp "$shim" "$work/boot/shimx64.efi"; cp "$mm" "$work/boot/mmx64.efi"; cp "$grub" "$work/boot/grubx64.efi"
+# grubx64.efi is the name shim starts as its second stage: since P223 it is systemd-boot
+cp "$shim" "$work/boot/shimx64.efi"; cp "$mm" "$work/boot/mmx64.efi"; cp "$sdboot" "$work/boot/grubx64.efi"
+printf '%s\n' "$cmdline" > "$work/boot/cmdline"; printf '%s\n' "$boot_name" > "$work/boot/name"   # P223: for systemd-boot's entries
 sed -e "s|@CMDLINE@|$cmdline|" -e "s|@NAME@|$boot_name|" "$here/templates/stick-grub.cfg" > "$work/boot/menu.cfg"
 cp "$here/templates/stick-loader.cfg" "$work/boot/loader.cfg"
 cp "$here/templates/desktop-loader.cfg" "$work/boot/desktop-loader.cfg"
@@ -164,13 +181,15 @@ printf '%s\n' "$version" > "$work/boot/version"
 # brings a newer GRUB refreshes the BIOS way as well (thinclient-stick's bios_loader).
 mkdir -p "$work/boot/i386-pc"
 cp "$work/core.img" "$work/boot/i386-pc/core.img"
+cp "$work/boot.img" "$work/boot/i386-pc/boot.img"   # P226
 cp "$pcgrub"/*.mod "$pcgrub"/*.lst "$work/boot/i386-pc/"
-boot_files="shimx64.efi mmx64.efi grubx64.efi menu.cfg loader.cfg desktop-loader.cfg desktop-menu.cfg version $(cd "$work/boot" && LC_ALL=C ls -1 i386-pc/* | tr '\n' ' ')"
+boot_files="shimx64.efi mmx64.efi grubx64.efi menu.cfg loader.cfg desktop-loader.cfg desktop-menu.cfg version cmdline name $(cd "$work/boot" && LC_ALL=C ls -1 i386-pc/* | tr '\n' ' ')"
 # shellcheck disable=SC2086
 ( cd "$work/boot" && LC_ALL=C sha256sum $boot_files > SHA256SUMS &&
   tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@315532800 -cf "$src/boot.tar" SHA256SUMS $boot_files )
 
-# 1: EFI system partition. Debian's signed grub reads grub.cfg from EFI/debian; shim looks for grubx64.efi beside itself.
+# 1: EFI system partition. shim looks for grubx64.efi beside itself: systemd-boot since P223, which reads loader/.
+# GRUB's BIOS loader reads grub.cfg from EFI/debian.
 # grub.cfg is the first menu file (P222); the menu is the boot set's, in EFI/thinclient/boot/current/.
 truncate -s "$(( $(size 1) * 512 ))" "$work/p1.img"
 mkfs.vfat -F 32 -n TC_EFI "$work/p1.img" >/dev/null
@@ -182,8 +201,14 @@ mcopy -i "$work/p1.img" "$work/boot/loader.cfg" ::EFI/debian/grub.cfg
 mcopy -i "$work/p1.img" "$work/boot/loader.cfg" ::EFI/BOOT/grub.cfg
 for f in menu.cfg version SHA256SUMS; do mcopy -i "$work/p1.img" "$work/boot/$f" "::EFI/thinclient/boot/current/$f"; done
 rm -f "$work/grubenv"; grub-editenv "$work/grubenv" create
-grub-editenv "$work/grubenv" set slot=A trial= tries=0 version_a="$version" version_b= boot_trial= boot_tries=0
+grub-editenv "$work/grubenv" set slot=A trial= tries=0 version_a="$version" version_b= boot_trial= boot_tries=0 sdboot=on
 mcopy -i "$work/p1.img" "$work/grubenv" ::EFI/debian/grubenv
+# P223: systemd-boot's menu (loader/loader.conf, loader/entries/) and slot A's kernel and start-up image beside it
+mkdir -p "$work/sd"; python3 "$sdlib" stick "$work/sd" "$version" "$boot_name" "$work/boot/cmdline"
+mmd -i "$work/p1.img" ::loader ::loader/entries ::EFI/thinclient/slots ::EFI/thinclient/slots/A
+mcopy -i "$work/p1.img" "$work/sd/loader/loader.conf" ::loader/loader.conf
+for f in "$work/sd/loader/entries/"*.conf; do mcopy -i "$work/p1.img" "$f" "::loader/entries/$(basename "$f")"; done
+mcopy -i "$work/p1.img" "$src/vmlinuz" "$src/initrd.img" ::EFI/thinclient/slots/A/
 # P221: GRUB's BIOS modules, for what the BIOS loader does not carry itself (it loads them from its prefix).
 mmd -i "$work/p1.img" ::EFI/debian/i386-pc
 mcopy -i "$work/p1.img" "$pcgrub"/*.mod "$pcgrub"/*.lst ::EFI/debian/i386-pc/
@@ -191,10 +216,6 @@ put 1
 
 # 7 (P221): core.img into the gap and the start code into the protective MBR.
 dd if="$work/core.img" of="$img" bs=512 seek="$core_start" conv=notrunc status=none
-cp "$pcgrub/boot.img" "$work/boot.img"
-le "$core_start" 8 | at "$work/boot.img" $((0x5c))
-printf '\377' | at "$work/boot.img" $((0x64))
-printf '\220\220' | at "$work/boot.img" $((0x66))
 dd if="$work/boot.img" of="$img" bs=1 count=440 conv=notrunc status=none   # the start code only: the table stays
 if [ -n "$pmbr_active" ]; then printf '\200' | at "$img" 446; fi
 

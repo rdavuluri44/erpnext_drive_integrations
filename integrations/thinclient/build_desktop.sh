@@ -32,12 +32,15 @@ case "$seconds" in ''|*[!0-9]*) die "--menu-seconds: a whole number from 1 to 30
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 src="$out/$version"
 for f in vmlinuz initrd.img filesystem.squashfs stick-cmdline.txt; do [ -f "$src/$f" ] || die "$src/$f is missing (build.sh writes it)"; done
-shim=/usr/lib/shim/shimx64.efi.signed; mm=/usr/lib/shim/mmx64.efi.signed; grub=/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed
-for f in "$shim" "$mm" "$grub"; do [ -e "$f" ] || die "$f is missing (apt install shim-signed grub-efi-amd64-signed)"; done
+shim=/usr/lib/shim/shimx64.efi.signed; mm=/usr/lib/shim/mmx64.efi.signed
+# P223: shim's second stage (grubx64.efi, the name shim starts) is Debian's signed systemd-boot
+sdboot=/usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed
+for f in "$shim" "$mm" "$sdboot"; do [ -e "$f" ] || die "$f is missing (apt install shim-signed systemd-boot-efi-amd64-signed)"; done
+command -v python3 >/dev/null || die "python3 is missing (it writes systemd-boot's menu)"
 
 dest=${dest:-$src/desktop}
 rm -rf "$dest"; mkdir -p "$dest/efi" "$dest/live"
-cp "$shim" "$dest/efi/shimx64.efi"; cp "$mm" "$dest/efi/mmx64.efi"; cp "$grub" "$dest/efi/grubx64.efi"
+cp "$shim" "$dest/efi/shimx64.efi"; cp "$mm" "$dest/efi/mmx64.efi"; cp "$sdboot" "$dest/efi/grubx64.efi"
 # The menu names its own slot folder (live-media-path=/live or /live-b), so the stick's folder is taken out here.
 cmdline=$(sed -e 's/ *live-media-path=[^ ]*//g' "$src/stick-cmdline.txt")
 # The boot menu's name (brand_name in the profile, P206); a build made before it has none: ours.
@@ -47,6 +50,12 @@ sed -e "s|@CMDLINE@|$cmdline|" -e "s|@SECONDS@|$seconds|" -e "s|@NAME@|$boot_nam
   > "$dest/efi/grub.cfg"
 # @DATA_UUID@ stays in the bundle's menu: the installer writes in the ID of the partition it made (or found).
 grep -q '@DATA_UUID@' "$dest/efi/grub.cfg" || die "the menu template has no @DATA_UUID@"
+# P223: systemd-boot's menu for the desktop: efi/loader.conf (to the EFI partition's \loader\) and efi/entries/ (to
+# TC_DATA's \loader\entries\, systemd-boot's XBOOTLDR partition); the installers put in this PC's TC_DATA ID.
+printf '%s\n' "$cmdline" > "$dest/efi/cmdline"
+TC_MENU_SECONDS=$seconds python3 "$here/rootfs/usr/local/lib/thinclient/tcsdboot.py" desktop "$dest/efi/sd" "$version" "$boot_name" "$dest/efi/cmdline"
+mv "$dest/efi/sd/loader/loader.conf" "$dest/efi/loader.conf"; mv "$dest/efi/sd/loader/entries" "$dest/efi/entries"; rm -rf "$dest/efi/sd" "$dest/efi/cmdline"
+grep -q '@DATA_UUID@' "$dest/efi/entries/tc-z1-good-A.conf" || die "systemd-boot's entry has no @DATA_UUID@"
 cp "$src/vmlinuz" "$src/initrd.img" "$src/filesystem.squashfs" "$dest/live/"
 cp "$here/windows/install-thinclient.ps1" "$here/windows/uninstall-thinclient.ps1" "$here/windows/README.txt" "$dest/"
 cp -r "$here/linux" "$dest/linux"   # the Linux PC's install and uninstall scripts and README (run from the bundle folder)

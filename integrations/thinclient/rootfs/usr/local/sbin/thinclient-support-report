@@ -31,6 +31,7 @@ TAILNET = os.environ.get('THINCLIENT_TAILNET_CONF', '/etc/thinclient/tailnet.jso
 SUPPORT = os.environ.get('THINCLIENT_SUPPORT_CONF', '/etc/thinclient/support.json')
 DATA = os.environ.get('THINCLIENT_DATA', '/run/thinclient-data')
 NOTE = 'wifi-start.log'
+MAKE_STICK_NOTE = 'make-stick.log'   # P226: each "Make a new stick" (time, version, the disk, the result)
 MAX_BYTES = 200 * 1024        # the server takes at most 256 KB
 UNITS = ('thinclient-wifi-restore', 'thinclient-wifi', 'thinclient-vault', 'thinclient-tailnet', 'thinclient-settings',
          'thinclient-kiosk', 'thinclient-stick-update', 'thinclient-stick-good', 'thinclient-report',
@@ -209,6 +210,12 @@ def report(name):
             parts.append(handle.read().strip() or '(empty)')
     except OSError:
         parts.append('(not there: no TC_DATA mounted, or no start wrote it yet)')
+    parts.append('\n== Sticks made from this thin client (make-stick.log, P226) ==')
+    try:
+        with open(os.path.join(DATA, MAKE_STICK_NOTE), encoding='utf-8', errors='replace') as handle:
+            parts.append('\n'.join(handle.read().strip().splitlines()[-10:]) or '(empty)')
+    except OSError:
+        parts.append('(none)')
     parts.append('\n== Bluetooth (for phone sign-in) ==')
     parts.append(bluetooth())
     parts.append('\n== this start: the thin client\'s own services ==')

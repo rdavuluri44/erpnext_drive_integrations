@@ -29,7 +29,9 @@ A PC that already has the thin client (P218, owner 11 December 2026: "if that pc
 
 The bundle comes from this stick's TC_INSTALL partition, mounted read-only, checked by the script against its
 SHA256SUMS. The stick's vault, TC_DATA, node state and Wi-Fi name are never opened or copied: an installed PC is
-approved by an administrator like any new PC. Written with AI assistance (Claude Code).
+approved by an administrator like any new PC.
+Make a new stick (P226, tc_mode=makestick): handed to thinclient-make-stick, which writes a fresh stick from this thin
+client's own version onto a second, removable disk. Written with AI assistance (Claude Code).
 """
 import json
 import os
@@ -52,12 +54,13 @@ MARKER = '# thinclient-desktop'                          # the first line of our
 RECORD = 'EFI/thinclient-record/install.json'
 STICK_LABELS = {'TC_EFI', 'TC_A', 'TC_B', 'TC_VAULT', 'TC_INSTALL'}   # a thin-client stick: never a target
 GO = {'install': 'INSTALL', 'remove': 'REMOVE'}
+MAKE_STICK = os.environ.get('THINCLIENT_MAKE_STICK', '/usr/local/sbin/thinclient-make-stick')   # P226
 
 
 def mode():
     try:
         with open(CMDLINE, encoding='utf-8') as handle:
-            match = re.search(r'(?:^| )tc_mode=(install|remove)(?: |$)', handle.read().strip())
+            match = re.search(r'(?:^| )tc_mode=(install|remove|makestick)(?: |$)', handle.read().strip())
     except OSError:
         return ''
     return match.group(1) if match else ''
@@ -491,8 +494,8 @@ def do_install(devices, medium, bundle):
         say(f'  - TC_DATA ({size} MB) in the unallocated space; the EFI partition is used as it is')
     if size < PARTITION_MB:
         say(f'    ({size} MB holds two versions of today\'s size; a later, larger version may need it set up again)')
-    say('  - the signed boot files in \\EFI\\thinclient, the menu in \\EFI\\debian\\grub.cfg')
-    say('  - a boot entry, first in the boot order; the menu lists the PC\'s other systems')
+    say('  - the signed boot files in \\EFI\\thinclient (systemd-boot), its settings in \\loader\\loader.conf')
+    say('  - a boot entry, first in the boot order; the menu lists Windows and the PC\'s other systems')
     say('  Nothing of this stick is copied but the system itself: the PC is approved by an administrator at its first start.')
     say()
     if not confirm(GO['install']):
@@ -527,8 +530,16 @@ def do_remove(devices, medium, bundle):
 def main():
     which = mode()
     if not which:
-        say('thinclient-install runs only in the stick\'s install mode (tc_mode=install or remove).')
+        say('thinclient-install runs only in the stick\'s install mode (tc_mode=install, remove or makestick).')
         return 2
+    if which == 'makestick':   # P226: its own program; no TC_INSTALL needed (an office desktop has none)
+        code = subprocess.run([MAKE_STICK]).returncode
+        say()
+        say('Done.' if code == 0 else 'Not done (see above).')
+        ask('Take out the stick or disk this started from (keep the new stick in to try it), then press Enter to '
+            'restart the PC. ')
+        subprocess.run(['systemctl', 'reboot'])
+        return code
     say('\033[2J\033[H' + ('Install the thin client on this PC (or upgrade or remove it)' if which == 'install' else
                            'Remove or upgrade the thin client on this PC'))
     say('=' * 60)

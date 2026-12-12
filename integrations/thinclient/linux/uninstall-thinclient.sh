@@ -160,6 +160,13 @@ if reached efi; then
     run rm -f "$esp_mnt/EFI/debian/grub.cfg"
     if [ -z "$(ls -A "$esp_mnt/EFI/debian" 2>/dev/null)" ]; then run rmdir "$esp_mnt/EFI/debian"; fi
   fi
+  # P223: systemd-boot's settings and our entries on the EFI partition (only ours: their first line is our mark)
+  for f in "$esp_mnt/loader/loader.conf" "$esp_mnt"/loader/entries/tc-*.conf; do
+    if [ -f "$f" ] && head -n1 "$f" | grep -q '^# thinclient-sdboot'; then run rm -f "$f"; fi
+  done
+  for d in "$esp_mnt/loader/entries" "$esp_mnt/loader"; do
+    if [ -d "$d" ] && [ -z "$(ls -A "$d" 2>/dev/null)" ]; then run rmdir "$d"; fi
+  done
   run sync
 fi
 

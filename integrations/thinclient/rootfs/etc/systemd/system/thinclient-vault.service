@@ -15,6 +15,7 @@ ConditionPathExists=/etc/thinclient/tailnet.json
 # Never in the stick's install mode (P218): it must not open the stick's vault or use its identity.
 ConditionKernelCommandLine=!tc_mode=install
 ConditionKernelCommandLine=!tc_mode=remove
+ConditionKernelCommandLine=!tc_mode=makestick
 
 [Service]
 Type=oneshot
