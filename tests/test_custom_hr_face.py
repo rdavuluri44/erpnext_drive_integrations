@@ -97,8 +97,12 @@ class LiveStepReport(unittest.TestCase):
         self.assertRegex(sync, r"@frappe\.whitelist\(methods=\['POST'\]\)\n@face_settings\.limited\('capture_per_hour', "
                                r"'face_sync', [^\n]+\)\ndef face_sync\(")
         limited = (HR / 'face_settings.py').read_text(encoding='utf-8')
-        self.assertIn("rate_limit(limit=limit(key), seconds=60 * 60, methods=['POST'], ip_based=False, user_based=True)",
-                      limited)
+        self.assertIn("rate_limit(limit=limit(key), seconds=60 * 60, methods=list(methods), ip_based=False,\n"
+                      "                           user_based=True)", limited)
+        self.assertIn("methods=('POST',)):", limited, 'POST only unless a call says otherwise')
+        # P217 (S10): the capture photo is a GET, counted as a GET.
+        self.assertRegex(api, r"@frappe\.whitelist\(methods=\['GET'\]\)\n@face_settings\.limited\('queue_photo_per_hour', "
+                              r"methods=\('GET',\)\)\ndef face_queue_photo\(")
         self.assertIn("frappe.local.response['code'] = 'limit_reached'", limited)
 
 

@@ -227,6 +227,14 @@ class AdminTools(gates.Site):
         self.assertEqual(self.code(admin_tools.block_person, ADMIN2, 'account taken over'), 'last_admin')
         self.assertEqual((self.revoked, self.calls, self.records), ([], [], []))
 
+    def test_a_key_waiting_for_its_proof_is_no_enrolled_admin_key_seventh_review_1(self):
+        # P217 (S10): the second admin's only key waits for its proof after an undone new phone: it signs nothing,
+        # so it never counts as the other admin who could still unlock everyone.
+        self.as_admin()
+        with mock.patch.object(signin_service, 'phone_public_key', side_effect=signin_service.KeyHeld('held')):
+            self.assertEqual(self.code(admin_tools.block_person, ADMIN2, 'account taken over'), 'last_admin')
+        self.assertEqual(self.calls, [])
+
     def test_a_sign_in_service_that_cannot_be_read_does_not_open_the_last_admin_gate(self):
         self.as_admin()
         with mock.patch.object(signin_service, 'phone_public_key', side_effect=signin_service.Unavailable('down')):

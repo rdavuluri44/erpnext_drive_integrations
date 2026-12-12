@@ -451,6 +451,7 @@ def review(name, cause=None, action_taken=None, state=None, revision=None, atten
     opened, when they send it."""
     # P172: approve only on the key phone, after the day's check-in; nobody away today.
     from erpnext_drive_integrations.custom_hr import presence
+    presence.decides(DOCTYPE, name)
     presence.guard('approve')
     user = require_reviewer()
     _get(name)

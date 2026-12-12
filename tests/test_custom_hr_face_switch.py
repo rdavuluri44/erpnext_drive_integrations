@@ -86,7 +86,7 @@ class EveryCallIsMapped(unittest.TestCase):
                    'face_people': 'people', 'face_capture': 'add',
                    'face_queue_pending': 'pending', 'face_queue_mine': 'mine', 'face_queue_resolve': 'resolve',
                    'face_queue_reject': 'reject', 'face_registrations_pending': 'registrations_to_confirm',
-                   'face_registration_decide': 'confirm_registration'}
+                   'face_registration_decide': 'confirm_registration', 'face_queue_photo': 'photo'}
         tree = ast.parse(SOURCES['api'])
         endpoints = {n.name for n in tree.body if isinstance(n, ast.FunctionDef) and n.name.startswith('face_')}
         self.assertEqual(endpoints, set(targets) | {'face_withdraw', 'face_agreement'},

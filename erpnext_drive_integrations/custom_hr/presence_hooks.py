@@ -14,6 +14,8 @@ doc_events = {
           "before_submit": P + "on_submit", "on_submit": P + "on_submit"},
     # Work queued for a background job is checked in the request that queues it.
     "Submission Queue": {"before_insert": P + "on_queue"},
+    # P217 (third review, 5): a Payment Entry made in this request, for a submit later in the same request.
+    "Payment Entry": {"after_insert": P + "note_new_entry"},
     "Auto Repeat": {"validate": P + "on_auto_repeat"},
     "Data Import": {"validate": P + "on_data_import"},
     # The admin's list of promoters exempt from check-in: every change logged and shown to the admin.

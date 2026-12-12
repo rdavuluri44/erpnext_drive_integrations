@@ -29,6 +29,7 @@
     "identify_per_hour",
     "capture_per_hour",
     "enrol_per_hour",
+    "queue_photo_per_hour",
     "section_6",
     "request_keep_days",
     "recheck_tries",
@@ -213,6 +214,14 @@
       "reqd": 1,
       "default": "40",
       "description": "Default 40; allowed 5 to 200. Face_enrol."
+    },
+    {
+      "fieldname": "queue_photo_per_hour",
+      "label": "Capture photos opened an hour per person",
+      "fieldtype": "Int",
+      "reqd": 1,
+      "default": "120",
+      "description": "Default 120; allowed 10 to 600. Face_queue_photo: the project manager opening a waiting capture's photo (P217, S10)."
     },
     {
       "fieldname": "section_6",

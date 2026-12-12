@@ -1656,6 +1656,16 @@ Made against: payment_integration_utils `71ab8cc`, razorpayx_integration `047864
 - **PAYMENT-2:** **to verify:** the test-copy quarantine (FRAPPE-19) names no payout
   or payment doctype, so it is not known whether a restored test copy could
   start outgoing payment actions. **Re-check** before the payment apps are used.
+- **PAYMENT-3 (P217, S10):** a pay whose payout may have gone out before a rollback is resent by the app only
+  while razorpayx_integration keys every payout by the Payment Entry's name: `RazorpayXPayout.
+  _set_idempotency_key_header` sets `self.payout_headers["X-Payout-Idempotency"] =
+  to_hyphenated(self.source_docname)`, and `PayoutWithPaymentEntry` sends `"source_docname": self.doc.name`
+  (checked 11 December 2026 against the installed app). **Re-check, enforced (a tripwire; the owner's default
+  `pay_resend_after_rollback` = no is the real protection):** `presence.payout_key_is_entry_name` reads that source
+  at run time (the header setter, `_make_payout` calling it and sending `headers=self.payout_headers`, both pay kinds
+  calling `_make_payout`, `source_docname`) and keeps every pay's mark when any of it changed, whatever
+  `pay_resend_after_rollback` says; `signed_decision_integration_tests.run` fails on the site when it no longer holds. Tests:
+  `tests/test_presence_gates.py` (`PayoutKey`).
 - **INDIA-PAYROLL-1:** only the install list and the test-data scrambler
   (FRAPPE-24). **Re-check** FRAPPE-24.
 

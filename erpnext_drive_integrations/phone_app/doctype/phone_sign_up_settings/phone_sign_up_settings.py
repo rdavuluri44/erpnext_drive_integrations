@@ -25,6 +25,11 @@ class PhoneSignupSettings(Document):  # Frappe's class name: the DocType name wi
                 self.set(spec['key'], signup_rules.checked_setting(spec['key'], self.get(spec['key'])))
             except ValueError as error:
                 frappe.throw(str(error))
+        # P217 (S10): the automatic accept's line is never below the re-key line.
+        try:
+            signup_rules.rekey_auto_allowed(self.get('rekey_auto_match_percent'), self.get('rekey_match_percent'))
+        except ValueError as error:
+            frappe.throw(str(error))
         # P172: the re-key's line stays stricter than the crowd search's (Field Face Settings) by 0.05 at least.
         try:
             from erpnext_drive_integrations.custom_hr import face_settings

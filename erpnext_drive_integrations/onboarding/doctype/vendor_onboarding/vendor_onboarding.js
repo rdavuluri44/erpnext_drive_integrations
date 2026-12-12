@@ -15,7 +15,7 @@ frappe.ui.form.on("Vendor Onboarding", {
 		["gst_legal_name", "gst_status"].forEach((f) => frm.set_df_property(f, "description", auto + " " + __("from the GSTIN")));
 		if (frm.is_new()) return;
 		const call = (method, args) =>
-			frappe.call({ method: `erpnext_drive_integrations.onboarding.vendor.${method}`, args: { name: frm.doc.name, ...args }, freeze: true });
+			frappe.call({ method: `erpnext_drive_integrations.onboarding.vendor.${method}`, args: { name: frm.doc.name, modified: frm.doc.modified, ...args }, freeze: true });
 		const st = frm.doc.status;
 		frm.page.set_indicator(__(st), { Draft: "gray", Sent: "blue", "Submitted by vendor": "orange", Approved: "green", Rejected: "red" }[st]);
 

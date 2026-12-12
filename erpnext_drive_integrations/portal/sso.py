@@ -84,7 +84,7 @@ def init_state():
         # P172: the device the sign-in service says the session is on (`unformat_device`), and a second device's last
         # use and address (idle time, hard cap, the network rule).
         for column in ('sub TEXT', 'device TEXT', 'last_seen INTEGER', 'last_address TEXT', 'apple_group INTEGER',
-                       'auth_time INTEGER'):
+                       'auth_time INTEGER', 'amr TEXT'):
             add_column(db, 'sessions', column)
         # P172: the key phone's last heartbeat (the network rule): where the server saw it, and what it said.
         db.execute('''CREATE TABLE IF NOT EXISTS phone_beats (site TEXT NOT NULL, user TEXT NOT NULL,
@@ -246,10 +246,11 @@ def on_session_creation(login_manager):
         row = (frappe.local.site, digest(frappe.session.sid), bid, claims["sid"], login_manager.user, now)
         try:
             # P172: the device comes only from the verified ID token's claim; anything but the four names is none.
+            # P217 (S10, O5): how the sign-in was made (the verified ID token's `amr`), for the new phone's re-key.
             db.execute("INSERT OR REPLACE INTO sessions(site,hash,browser,oidc_sid,user,created,sub,device,last_seen,"
-                       "apple_group,auth_time) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                       "apple_group,auth_time,amr) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                        row + (str(claims.get("sub") or "") or None, claim_device(claims), now,
-                              int(apple_member(claims)), auth_time(claims, now)))
+                              int(apple_member(claims)), auth_time(claims, now), claim_amr(claims)))
         except sqlite3.OperationalError as error:
             # Before the migrate that adds the columns (init_state): the session without them, as before; such a
             # session proves no sign-in subject (session_subject answers None), so it is never the owner, and no
@@ -312,6 +313,15 @@ def auth_time(claims, now):
     except (TypeError, ValueError):
         value = 0
     return min(value, now) if value > 0 else now
+
+
+def claim_amr(claims):
+    """P217: the verified ID token's `amr` (how the sign-in was made), as JSON text of its short words, or None."""
+    value = (claims or {}).get("amr")
+    if not isinstance(value, list):
+        return None
+    words = [w for w in value if isinstance(w, str) and 0 < len(w) <= 32][:10]
+    return json.dumps(words) if words else None
 
 
 APPLE_GROUP_KEY = "cloud_apple_exception_group"

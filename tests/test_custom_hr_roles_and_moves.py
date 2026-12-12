@@ -187,6 +187,7 @@ class Queue(More):
         decided = []
         q = self.m.queue
         self.patch(q, '_decide', lambda name, user: decided.append(name) or self.doc)
+        self.patch(q, 'photo_seen', lambda name, user: True)  # S10 O10 has its own tests
         return q, decided
 
     def test_an_approval_from_the_app_is_refused_while_the_setting_is_off_and_nothing_is_read(self):
@@ -484,8 +485,7 @@ class TeamMarkZones(More):
 
     def test_a_queue_capture_outside_every_zone_carries_the_mark_to_its_entry(self):
         s, q = self.m.service, self.m.queue
-        file = types.SimpleNamespace(get_content=lambda: b'jpeg')
-        self.patch(q, '_photo_file', lambda doc: file)
+        self.patch(q, 'photo_content', lambda doc: b'jpeg')  # P217 (S10, B2): the photo is no File any more
         entries, approved = {}, []
 
         def capture(data, actor=None, evidence=None):

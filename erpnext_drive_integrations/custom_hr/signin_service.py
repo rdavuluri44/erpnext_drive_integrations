@@ -14,6 +14,9 @@ are the sign-in service's `integrations/authentik/app-keys/CONTRACT.md` section 
 * **The phone key's public key** (8.3): `GET /api/v3/core/users/<pk>/`, `attributes.app_keys[<key pk>]` with
   `kind` `phone`: `public_key_spki` (DER, standard base64), kept in the cache for `KEY_CACHE_SECONDS` and forgotten
   on a suspension or a lift.
+* **Every session of the person** (P217, S10, an undone new phone): `end_all_signin_sessions(user)` lists
+  `GET /api/v3/core/authenticated_sessions/?user__username=` and deletes each of the person's rows
+  (`DELETE .../authenticated_sessions/<uuid>/`); authentik's own API, not yet in CONTRACT.md section 8.
 
 The person is found by user name (`GET /api/v3/core/users/?username=`), their mail address in small letters (P82,
 `signup.username`). No token, key or link is ever put into an error or a log line.
@@ -32,6 +35,11 @@ REASON_MAX = 280
 
 class Unavailable(Exception):
     """The sign-in service is not set up here or could not do it. The message names no secret."""
+
+
+class KeyHeld(Unavailable):
+    """The person's only phone key waits for its proof after an undone new phone (P217, S10): it signs nothing and
+    counts as no enrolled key."""
 
 
 def config():
@@ -150,6 +158,31 @@ def end_other_sessions(user, reason='kill-switch'):
     return command(user, 'end_other_sessions', reason)
 
 
+def end_all_signin_sessions(user):
+    """P217 (S10, M4): every session of the person at the sign-in service ends (an undone new phone), through the
+    sign-in service's own sessions list (`core/authenticated_sessions/`, authentik's API): each listed session of this
+    person is deleted, a row of anyone else is never touched. Unavailable when it cannot be read or a delete fails;
+    the ERP token needs the sign-in service's permission to view and delete authenticated sessions."""
+    from erpnext_drive_integrations.phone_app import signup_authentik
+    pk = person_pk(user)
+    try:
+        service = client()
+        rows = service.pages('core/authenticated_sessions/?' + urllib.parse.urlencode({'user__username':
+                                                                                        username(user)}))
+        ended = 0
+        for row in rows:
+            owner = row.get('user')
+            owner = owner.get('pk') if isinstance(owner, dict) else owner
+            if owner != pk or not row.get('uuid'):
+                continue
+            service.call('DELETE', f'core/authenticated_sessions/{urllib.parse.quote(str(row["uuid"]), safe="")}/',
+                         ok=(200, 204, 404))
+            ended += 1
+    except signup_authentik.SigninServiceError as error:
+        raise Unavailable(str(error)) from None
+    return ended
+
+
 def allow_tablet(user, reason):
     """The admin allows the person's tablet again after a kill switch (the sign-in service's `allow_tablet`)."""
     return command(user, 'allow_tablet', reason)
@@ -190,10 +223,15 @@ def phone_public_key(user):
         return found
     _, found = person(user)
     records = ((found.get('attributes') or {}).get('app_keys') or {})
-    phones = [r for r in (records.values() if isinstance(records, dict) else []) if isinstance(r, dict)
+    phones = [(pk, r) for pk, r in (records.items() if isinstance(records, dict) else []) if isinstance(r, dict)
               and r.get('kind') == 'phone' and r.get('public_key_spki')]
     if len(phones) != 1:
         raise Unavailable('The sign-in service gives no single phone key for this person.')
+    from erpnext_drive_integrations.phone_app import signup
+    if signup.key_on_hold(user, phones[0][0]):
+        # P217 (S10, sixth review): a new key nobody proved while an undone new phone is watched signs nothing.
+        raise KeyHeld('This phone key is waiting for its proof after a new phone was undone.')
+    phones = [record for _, record in phones]
     try:
         base64.b64decode(phones[0]['public_key_spki'], validate=True)
     except (ValueError, TypeError):

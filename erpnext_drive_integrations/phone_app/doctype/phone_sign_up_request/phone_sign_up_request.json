@@ -73,6 +73,13 @@
   "rekey_confirmer_role",
   "rekey_confirmed_at",
   "fallback_told_at",
+  "rekey_signed_in",
+  "signin_amr",
+  "rekey_signin_way",
+  "rekey_undo_until",
+  "undone_by",
+  "undone_at",
+  "undo_reason",
   "closed_section",
   "refused_by",
   "refused_at",
@@ -91,7 +98,7 @@
    "fieldname": "state",
    "fieldtype": "Select",
    "label": "State",
-   "options": "Pending identity\nIdentity confirmed\nFace check\nFace matched\nApproved\nEnrolled\nRefused\nExpired",
+   "options": "Pending identity\nIdentity confirmed\nFace check\nFace matched\nApproved\nEnrolled\nRefused\nExpired\nUndone",
    "default": "Pending identity",
    "read_only": 1,
    "in_list_view": 1,
@@ -515,6 +522,50 @@
    "label": "Check code (keyed hash)",
    "read_only": 1,
    "hidden": 1
+  },
+  {
+   "fieldname": "rekey_signed_in",
+   "fieldtype": "Check",
+   "label": "Started from a fresh passkey sign-in on the new phone",
+   "read_only": 1
+  },
+  {
+   "fieldname": "signin_amr",
+   "fieldtype": "Data",
+   "label": "How the passkey sign-in was made (amr)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "rekey_signin_way",
+   "fieldtype": "Select",
+   "options": "\nsynced\nhybrid\nunknown",
+   "label": "Which sign-in the new phone used (synced passkey, QR through the old phone, unknown)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "rekey_undo_until",
+   "fieldtype": "Datetime",
+   "label": "Accepted at once: may be undone until",
+   "read_only": 1
+  },
+  {
+   "fieldname": "undone_by",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "Undone by",
+   "read_only": 1
+  },
+  {
+   "fieldname": "undone_at",
+   "fieldtype": "Datetime",
+   "label": "Undone at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "undo_reason",
+   "fieldtype": "Small Text",
+   "label": "Why it was undone",
+   "read_only": 1
   }
  ],
  "permissions": [

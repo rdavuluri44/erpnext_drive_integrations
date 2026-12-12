@@ -291,6 +291,7 @@ def decide(name, decision, remarks='', version=None):
     when approved, the site and the supervisor's user, as `request`; review L4)."""
     # P172: approve only on the key phone, after the day's check-in; nobody away today.
     from erpnext_drive_integrations.custom_hr import presence
+    presence.decides(REQUEST, name)
     presence.guard('approve')
     from erpnext_drive_integrations.custom_hr import service
     user = require_user()

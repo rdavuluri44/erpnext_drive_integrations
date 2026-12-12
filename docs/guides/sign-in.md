@@ -130,6 +130,22 @@ it takes two people besides the person.
    person). The ERP Mobile keys the person had at the approval (or the confirmation) are the old keys: the enrolment
    flow removes them when the new key enrols, and the business system removes any left (an admin alert when it
    cannot).
+7. **A new phone accepted at once** (P217, S10; owner, 11 December 2026, Q26): the person signs in on the new phone
+   with their passkey (for example by QR from the old phone or a computer) and starts at once (`rekey_start`, at most
+   `rekey_signin_minutes` after the sign-in). The cue and the two photos are as in 6, matched by the business system
+   (never the phone). With a match at `rekey_auto_match_percent` and a sign-in that counts under
+   `rekey_auto_passkey`, the new phone is accepted without waiting: the person is told by mail, the project managers
+   in their bell. Otherwise it waits for the project manager as in 6 (`face_mismatch_review`). For `rekey_undo_hours`
+   (72) those told can **Undo** it with a reason: every new key goes (also one enrolled a moment before), the person's
+   sessions end in the ERP and at the sign-in service, and their send-only token; HR is told (and decides on any
+   suspension). A key whose enrolment was already under way still gets removed: the ERP keeps looking until the
+   invitation's end and `rekey_undo_watch_hours` (24), and tells the admin if it finds one. Meanwhile a next new
+   phone of the person enrols only with the key the app proves is its own (the app does this by itself); other new
+   keys are removed. For
+   `rekey_auto_cooldown_days` (30) after an Undo, the person's next new phone waits for the project
+   manager. The `amr` mark `hybrid` is what the browser reported to the sign-in service, not something the passkey
+   signs: it says how the sign-in was made, not that the old phone was there. The straight photo is kept privately for that window, then deleted.
+   The old key is removed when the new one enrols.
 
 The steps for people are in the SOP [onboarding to UNformat ERP](../sop/onboarding-identity-and-biometrics.md); the
 calls in `custom_hr/API.md`, "Phone sign-up".
@@ -239,6 +255,12 @@ activity.
 | `rekey_window_days` | 90 | 7 to 365 |
 | `rekey_fallback_hours` (owner only) | 24 | 1 to 72 |
 | `link_refetch_minutes` (owner only) | 10 | 1 to 30 |
+| `rekey_auto` (owner only) | 1 (on) | 0 to 1 |
+| `rekey_auto_match_percent` (owner only) | `rekey_match_percent` + 5 (60) | 50 to 100, never below `rekey_match_percent` |
+| `rekey_undo_hours` (owner only) | 72 | 1 to 168 |
+| `rekey_signin_minutes` (owner only) | 10 | 1 to 30 |
+| `rekey_auto_passkey` (owner only; O5, the owner: both) | 2 (a synced passkey or a QR sign-in through the old phone, `amr` `hybrid`; an `amr` that shows no passkey, such as `pwd`, `otp` or none: the project manager) | 1 to 2 (1: only the QR sign-in) |
+| `rekey_auto_cooldown_days` (owner only) | 30 | 1 to 365 (after an Undo, the person's next new phone waits for the project manager) |
 
 **Phone sign-up refusal codes** (with the call's sentence; the full list per call is in `custom_hr/API.md`):
 `not_available`, `install_id_invalid`, `request_id_needed`, `request_id_invalid`, `request_id_mismatch`,

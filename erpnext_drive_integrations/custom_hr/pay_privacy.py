@@ -201,6 +201,7 @@ def remove_document(document_type, employee=None):
 def review_request(doctype, name, status, reason=None):
     # P172: approve only on the key phone, after the day's check-in; nobody away today.
     from erpnext_drive_integrations.custom_hr import presence
+    presence.decides(doctype, name)
     presence.guard('approve')
     employee = frappe.db.get_value(doctype, name, 'employee') if doctype and name else None
     return strip_bank(_profile_page().review_request(doctype, name, status, reason), employee)

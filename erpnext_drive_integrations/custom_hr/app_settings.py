@@ -47,6 +47,7 @@ MODULE_RULES = 'module_rules'  # the child table: which modules a role sees
 
 MODULES = ('cockpit', 'tasks', 'inbox', 'chat', 'mail', 'hr', 'drive')
 TASK_COUNTS = ('overdue', 'today', 'to_confirm')
+LATE_SIGNATURE_KINDS = ('correction', 'check_out', 'tasks')  # P217 (S10): send_token.late_kind
 DATE_FORMATS = ('d MMM yyyy', 'dd-MM-yyyy', 'dd/MM/yyyy', 'yyyy-MM-dd')  # 26 Nov 2026, 26-11-2026, ...
 VERSION_TEXT = re.compile(r'[0-9A-Za-z][0-9A-Za-z.+-]{0,39}')
 SHA256 = re.compile(r'[0-9a-f]{64}')
@@ -175,6 +176,35 @@ SETTINGS = (
     Setting('apple_signin_approvals', 'yes', 'yes_no', 'Apple sign-in approvals (until the iPhone app)',
             'members of the Apple exception group verify, approve and pay from their Apple sign-in; turn it off the '
             'day the iPhone app ships', owner_only=True, phone=False),
+    # Signed decisions (P217, S10; MDD-2): every verify, approve and pay from the key phone's app is signed by the
+    # phone key. Off only on a test site (O1, owner's agent, 10 December 2026: the page refuses `no` elsewhere, and
+    # the server does not obey a stored `no` there). O2 (owner): an Apple sign-in follows `apple_signin_approvals`;
+    # O3 (owner): a web page on the phone stays refused.
+    Setting('decision_signature', 'yes', 'yes_no', 'Approvals signed by the phone key',
+            "every verify, approve and pay from the app carries the phone key's signature over that request; no is "
+            'allowed only on a test site, while app builds roll out', owner_only=True, phone=False),
+    Setting('decision_signature_seconds', 120, 'number', 'Seconds a decision\'s signature stays valid',
+            'from the fingerprint to its arrival, after the phone\'s clock difference', 30, 600, owner_only=True),
+    # MD, 11 December 2026: a decision approved with the fingerprint is sent again by the app after a lost answer or
+    # no signal, with no second fingerprint: its signature still counts this long after it was made, for that one
+    # request ID only (a carried-out one gets its first answer).
+    Setting('decision_resend_hours', 24, 'number', 'Hours the app may resend a signed decision',
+            'after a lost answer or no signal, the same request with the same signature, if it was not carried out',
+            1, 72, owner_only=True),  # b95: sent to the phone, so the app's resend window is never hard-coded
+    # Third review (3): a pay whose outside payout may have gone out before a rollback is resent only when the owner
+    # says so (the app does not pay yet; the payment apps are not cleared, PAYMENT-2), and only while the vendor still
+    # keys a payout by the Payment Entry's name (PAYMENT-3).
+    Setting('pay_resend_after_rollback', 'no', 'yes_no', 'Resend a payout after a server failure',
+            'yes: a pay whose RazorpayX payout may have gone out before the server failed may be sent again by the '
+            'app (the provider answers it with the first payout); no: the person pays again by hand',
+            owner_only=True, phone=False),
+    Setting('decision_web_view_unsigned', 'no', 'yes_no', 'Approvals from a web page on the phone without a '
+            'signature (O3)', "a web page cannot sign; no (the owner, 11 December 2026): only the app's own screens "
+            "verify, approve and pay; signed approvals are on in production only once every decision screen is native", owner_only=True, phone=False),
+    Setting('late_signature_kinds', list(LATE_SIGNATURE_KINDS), 'choices', 'Saves kept on the phone that may go out '
+            'on their late signature alone', 'correction, check_out, tasks: each is sent while the phone is locked, or '
+            'as a correction without a second fingerprint, on the signature the phone key made when it was saved; '
+            'one left out waits for the open app', choices=LATE_SIGNATURE_KINDS, owner_only=True),
     Setting('signout_on_unauthorized_client', 'no', 'yes_no',
             'Sign out when the sign-in service no longer knows the app',
             'yes: a renewal answered unauthorized_client ends the sign-in on the phone, as an expired one does; the '
@@ -332,7 +362,7 @@ def held_back(values, newest):
 HELD_MESSAGE = '{label}: a security setting was changed outside this page; only the owner can confirm or restore it.'
 
 
-def validate(stored, previous=None, owner=False, existing_roles=None, held=()):
+def validate(stored, previous=None, owner=False, existing_roles=None, held=(), test_tier=False):
     """For the doctype's validate(): every value in range, and the security settings changed only by the owner.
     `previous`: what applies now (the newest version's security values; an empty entry stands for the default).
     `held`: the security keys the database holds differently from that version (written around the page), refused
@@ -346,7 +376,11 @@ def validate(stored, previous=None, owner=False, existing_roles=None, held=()):
                     raise SettingError(HELD_MESSAGE.format(label=setting.label), 'owner_only_held')
                 raise SettingError(f'{setting.label} is a security setting: only the owner can change it.',
                                    'owner_only')
-    return resolve(stored, existing_roles)
+    values = resolve(stored, existing_roles)
+    if values['decision_signature'] == 'no' and not test_tier:
+        raise SettingError('Approvals signed by the phone key can be switched off only on a test site.',
+                           'test_site_only')
+    return values
 
 
 def modules_for(user_roles, default_modules, rules):
@@ -434,6 +468,14 @@ def alert(key, title, detail, state='open', severity='warning'):
         pass
     if state == 'open':
         frappe.log_error(title=title, message=detail)
+
+
+def test_tier():
+    """A marked test copy: the deployment tier `test` and site config `cloud_test_copy` (as P38's restore checks)."""
+    import os
+
+    import frappe
+    return os.environ.get('CLOUD_DEPLOYMENT_TIER') == 'test' and frappe.conf.get('cloud_test_copy') is True
 
 
 def _existing_roles():

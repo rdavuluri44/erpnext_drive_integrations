@@ -74,7 +74,7 @@ location answers `mock_location` too (P136):
 | `offline_too_old`, `time_future`, `time_needed`, `clock_invalid` | an offline time that cannot be accepted |
 | `too_old_to_save`, `time_invalid` (also `time_future`, `clock_invalid`) | a late save (see "A late save"): made longer ago than `late_save_max_days`; a `made_at` that cannot be read (owner, 6 December 2026) |
 | `online_only` | a decision sent as a late save (with `made_at`): decisions are made online only (owner, 6 December 2026; the team tasks' `confirm` and `reopen`) |
-| `send_only`, `send_token_invalid` | a request with the send-only token (header `X-Unformat-Send-Token`): a call or a use it does not cover (an online check-in or check-out, a decision, a task action other than the person's own `start`, `wait` or `done`, a task for someone else); a token that is unknown, ended or expired (owner, 6 December 2026; see "Sending while the phone is locked"); a late save sent with it also needs its signature (`signature_needed`, `signature_invalid`, `signature_mismatch`) |
+| `send_only`, `send_token_invalid` | a request with the send-only token (header `X-Unformat-Send-Token`): a call or a use it does not cover (an online check-in or check-out, a decision, a task action other than the person's own `start`, `wait` or `done`, a task for someone else); a token that is unknown, ended or expired (owner, 6 December 2026; see "Sending while the phone is locked"); a late save sent with it also needs its signature (`signature_needed`, `signature_invalid`, `signature_mismatch`), or is refused `late_signature_off` when the owner left its kind out of `late_signature_kinds`) |
 | `checkout_before_check_in`, `closed_automatically`, `no_open_check_in` | check-out |
 | `not_yours`, `not_returned`, `reason_needed` | a correction |
 | `no_employee`, `supervisor_records`, `not_your_site`, `company_mismatch` | who may check in where |
@@ -347,6 +347,9 @@ each key by its type and never falls back to its own default for a value it mere
 | `payslips` | text, `"yes"` or `"no"` | `"yes"`, `"no"` | `"yes"` |
 | `tasks_small_step_fingerprint` | text, `"yes"` or `"no"` | `"yes"`, `"no"` | `"no"` |
 | `tasks_count` | list of texts | each one of `"overdue"`, `"today"`, `"to_confirm"`; never empty | `["overdue", "today", "to_confirm"]` |
+| `late_signature_kinds` | list of texts | each one of `"correction"`, `"check_out"`, `"tasks"`; never empty (P217, S10: the saves the app may send on their late signature alone; one left out waits for the open app) | `["correction", "check_out", "tasks"]` |
+| `decision_signature_seconds` | whole number | 30 to 600 | `120` |
+| `decision_resend_hours` | whole number | 1 to 72 (P217, S10: how long after the fingerprint the app may still send a signed decision again by itself, after a lost answer or no signal; the app reads it from here and never assumes 24) | `24` |
 | `chat_one_to_one` | text, `"yes"` or `"no"` | `"yes"`, `"no"` | `"no"` |
 | `chat_announcement_posters` | list of texts | role names that exist on the site; may be empty | `["HR User"]` |
 | `chat_pin_announcements` | text, `"yes"` or `"no"` | `"yes"`, `"no"` | `"yes"` |
@@ -389,6 +392,7 @@ each key by its type and never falls back to its own default for a value it mere
 | `adaptive_templates` | whole number | 0 to 10 | `3` |
 | `identify_per_hour` | whole number | 10 to 600 | `120` |
 | `capture_per_hour` | whole number | 10 to 600 | `120` |
+| `queue_photo_per_hour` | whole number | 10 to 600 | `120` |
 | `enrol_per_hour` | whole number | 5 to 200 | `40` |
 | `request_keep_days` | whole number | 90 to 365 | `90` |
 | `recheck_tries` | whole number | 1 to 5 | `3` |
@@ -519,6 +523,14 @@ correction is refused `too_old_to_save` when made longer ago than `late_save_max
 same clock correction and must lie within `location_max_age_minutes` of the time it was made (not of its arrival;
 `location_old`). `device_captured_at` is not used for a late correction. **Sent with the send-only token** (BG-S6), it
 also carries `late_signed` and `late_signature` (see "Sending while the phone is locked").
+
+**Proven by its late signature alone** (P217, S10, BG-S11 and BG-S12; owner, 11 December 2026): a late correction
+(`offline: true` with `made_at`) that has no check-in signature (`signed`) is taken when its `late_signed` and
+`late_signature` are valid, with the send-only token or without it: the late document is then the proof the
+check-in's signature would give (the same key, the same fields). Refused as a late save with the token
+(`signature_needed`, `signature_invalid`, `signature_mismatch`); and `late_signature_off` when the owner left the kind out of
+`late_signature_kinds`: `correction`, `check_out` or `tasks`, all three by default). With the open app's session and
+the correction's own signature, the late fields are ignored, never refused (BG-S12).
 
 Answers `name`, `state` (`Submitted`), `revision`, `location_missing`. The check-in time stays the first one; the
 entry goes to the site's approvers again and is never approved without one.
@@ -1313,18 +1325,40 @@ Both take `site`. `face_queue_pending` (approvers) answers the captures that nee
 the person's own captures of the last three days. Oldest first, at most 200.
 
 Each: `name`, `state` (`Needs review`, `Matched`, `Resolved` or `Rejected`), `site`, `shift`, `attendance_date`,
-`captured_by`, `captured_at`, `captured_offline`, `accuracy_m`, `photo` (a private file address), `decision`,
+`captured_by`, `captured_at`, `captured_offline`, `accuracy_m`, `has_photo` (since 11 December 2026, P217: true
+while the capture keeps its photo; the file address `photo` is no longer sent, see `face_queue_photo`), `decision`,
 `candidates[]`, `note`, `employee`, `entry`, `remarks`, and since 1 December 2026 `suggested_employee` and
 `suggested_employee_name` (the worker the server's own face match found; null when it found none) and `can_approve`
 (true when there is a suggestion and the capture waits), and since 2 December 2026 `captured_by_name` (3.5: the full
 name of `captured_by`, or null; never a user ID or mail address). `face_queue_mine` never names the suggestion (null,
 false): the supervisor may not record that worker.
 
+### `face_queue_photo` (GET; P217, S10; owner, 11 December 2026)
+
+The capture's photo is not a Frappe File (review B2): it lies in the site's private folder `face-queue/` under a random
+name (`fq-<32 hex>.jpg|png|webp`), which no route serves, so there is no address to open and no File record, timeline
+attachment or `file_url` to list; the capture's hidden `photo` field keeps only that name, at a level no role reads.
+Photos of captures made before are moved there by the patch `face_queue_photos_private` (their File records and
+Attachment comments are deleted). The photos are not in `bench backup --with-files`; they live only while the capture
+waits. A photo no capture names (a save stopped before its commit) is deleted by the daily purge once a day old.
+
+Takes `name`. Answers the waiting capture's photo itself (its own type by its first bytes, `image/jpeg`, `image/png` or
+`image/webp`; anything else `no_photo`; inline, `Cache-Control: no-store, private`,
+`X-Content-Type-Options: nosniff`): a direct stream over the app's own session, never a file address or a signed
+link (O11). The app keeps it in memory only. Only on the key phone (`phone_only`), while approving on the phone is on
+(`face_approve_on_phone`; `approve_off`), for the site's project manager who did not take it, while it is `Needs
+review` (`not_allowed`, also for a capture that does not exist), and while its copy is kept (`no_photo`); at most
+`queue_photo_per_hour` an hour per person (120, 10 to 600; `limit_reached`). Each view is written as a comment on the
+capture and in the Access Log, and lets that person approve it: while approving on the phone is on, `face_queue_resolve`
+refuses `photo_not_seen` (403) to
+a project manager who has not opened the photo (O10).
+
 ### `face_queue_resolve` and `face_queue_reject` (POST)
 
 **The project manager approves the server's suggestion, or rejects the capture** (owner, 1 December 2026): never
 another worker by name. `face_queue_resolve` takes `name`, and optionally `employee` (when sent, it must be the
-suggested worker: otherwise 403, `not_suggested`), `work_mode`, `asset`, `remarks`; it records and submits the
+suggested worker: otherwise 403, `not_suggested`; and since 11 December 2026 only after the approver opened the
+photograph with `face_queue_photo` while approving on the phone is on: otherwise 403, `photo_not_seen`), `work_mode`, `asset`, `remarks`; it records and submits the
 attendance for the suggested worker, as the server's match (`face_chosen_by: matched`), under the same rules as
 `save_capture` and `submit`. A capture without a suggestion is refused with `no_suggestion` (417): reject it.
 While the admin setting `face_approve_on_phone` is `no` (the default; MDD-3b, 10 December 2026), a face capture can only be
@@ -1822,7 +1856,27 @@ disabled user or an employee who left count as nobody.
 
 ### `status` (POST, open)
 
-`signup_id`, `install_id`. **Answer:** `{signup_id, state, check_code, expires_at}` and, once, `invitation_url`.
+`signup_id`, `install_id`, and after the enrolment `key_pk`, `key_proof`. **Answer:** `{signup_id, state, check_code, expires_at}` and, once, `invitation_url`.
+
+**The new phone proves its key (P217, S10, fifth review).** Right after the enrolment flow made the passkey, the app
+calls `status` again with `key_pk` (the new key's pk, as the enrolment flow's `app_keys` record names it) and
+`key_proof` = `<signed>.<signature>`, built as `X-Signed-Decision` is: `signed` is the base64url (padding optional) of
+the UTF-8 JSON `{"signup_id": "<this request's signup_id>", "key_pk": "<key_pk>"}`; `signature` is the base64url
+ECDSA P-256 / SHA-256 signature (DER, or the 64-byte r||s form) by the new key over the bytes
+`unformat-new-phone-key-v1\n` followed by those JSON bytes (kind `new-phone-key`). The server checks it against the
+public key the sign-in service keeps for that key (`app_keys[key_pk].public_key_spki`, kind `phone`), records the key
+as the request's own and looks for the enrolment at once. While an earlier new phone of the person is undone and still
+watched, only a proven key is enrolled. Any other new key is removed: one first seen before this phone got its link at
+once, a later one after `rekey_prove_minutes` (15) unproven; meanwhile it signs nothing (its check-ins and decisions are
+refused as with no phone key). Each removal forgets the cached phone key and ends the person's ERP sessions, app tokens,
+send-only token and sign-in service sessions; the proper phone signs in again by itself with its own passkey. Refusals:
+`key_proof_wait`: the sign-in service does not list the key yet, or could not be reached. The app shows "Finishing the
+new phone's set-up" and sends the same proof again by itself (every 30 seconds) until it is taken or the request ends.
+`key_proof_invalid`: a wrong signature, other fields, a key from before the approval or not a phone key; the app shows
+"This phone could not be confirmed. Ask for access again." When the waiting phone's key was not proved in time, the
+request is closed `expired` ("The new phone did not prove its key in time") and the admin is alerted; the app shows the
+expired state and the person asks again. The app sends the proof on every enrolment; it is harmless when no watch is
+open. Sent with the request in any other state, it is ignored.
 
 | `state` | What it means for the app |
 |:--|:--|
@@ -2016,6 +2070,49 @@ runs on the phone alone, and the invitation is made only after the face check an
 **Several re-keys:** when a person's re-keys that passed the face check within `rekey_window_days` (90) reach
 `rekeys_before_hr_alert` (2), the HR Head is told (bell) and the admin inbox has an alert: HR reviews it with the
 person (the SOP: sharing a phone or a fingerprint is a disciplinary matter).
+
+### A new phone accepted at once (P217, S10; owner, 11 December 2026)
+
+For a person who had a key and signs in on the new phone with their passkey (a fresh sign-in, for example by QR from
+the old phone or a computer). The face match is the **server's own**, as in `rekey_face`; the phone's scores are never
+used.
+
+1. `rekey_start` (POST, signed in on the new phone): `reason`, `install_id`, `request_id`. Makes a re-key for the
+   session's own person (never for an account named in the call). **Answer:** `{signup_id, state: "face_needed",
+   expires_at}`; then `rekey_cue` and `rekey_face` as above. Needs a sign-in at most `rekey_signin_minutes` old
+   (10, owner only, 1-30), read from the sign-in service's own session record (`auth_time`), and the sign-in's
+   methods (`amr`) are kept on the request. **Refusals:** `not_available`, `not_signed_in`, `install_id_invalid`,
+   `rekey_reason_needed`, `request_id_needed`, `request_id_invalid`, `request_id_mismatch`, `rekey_auto_off` (the
+   owner switched `rekey_auto` off: the person uses `rekey_request`), `rate_limited`, `signin_too_old` (sign in again,
+   then start at once), `key_suspended`, `signin_admin_account` (an administrator's new phone is confirmed in person),
+   `person_inactive`, `not_allowed` (the account never had a key: a first key goes through the full sign-up),
+   `rekey_not_available`.
+2. `rekey_face` then accepts the new phone **at once** (no approver step) when all hold: `rekey_auto` is on, the front
+   photo matched the registered face at `rekey_auto_match_percent` (owner only, 50-100; empty means
+   `rekey_match_percent` + 5, never below `rekey_match_percent`), and the sign-in counts under `rekey_auto_passkey`
+   (O5, owner only; **2, the owner's answer, by default**: a synced passkey on the new phone, or a sign-in whose `amr`
+   names the cross-device passkey through the old phone (`hybrid`); 1: only the QR sign-in; synced means an `amr` that shows a passkey, `hwk`, `swk`, `webauthn` or `passkey`, with no
+   `pwd` or `otp`; any other `amr`, or none, never counts and goes to the project manager). The request records the way
+   used (`rekey_signin_way`: `synced`, `hybrid`, `unknown`). Its answer is then `{signup_id, state: "approved"}`, the person is told
+   by mail, and the project managers who would have confirmed it are told in their bell, with no name ("A person on
+   your team moved to a new phone: check it in the app"). Never at once within `rekey_auto_cooldown_days` (30, owner
+   only, 1-365) of an Undo of the same person's new phone. When a check does not hold, the answer is `{signup_id, state: "face_mismatch_review"}` (not a refusal) and the request
+   waits for `confirm_rekey` as above. The front photo is kept privately for the Undo window (O9), then deleted.
+3. `rekey_undo` (POST, a **signed decision**, see "a signed decision" in the refusals of every verify, approve and pay): `name`, `reason`, `request_id`. Who: the ones
+   who were told (the project managers of the person's sites, or the fallback confirmers), never the person; within
+   `rekey_undo_hours` (72, owner only, 1-168) of the acceptance. It removes the invitation, then every key of the app
+   on the person's account that was not there at the approval (also one enrolled while the request still said
+   `Approved`; nothing changes when the keys cannot be listed, `signin_service_error`), ends the person's ERP
+   sessions, app tokens and send-only token, and their sessions at the sign-in service (its
+   `core/authenticated_sessions/`; when that fails the Undo still stands, the admin is alerted, and the answer says
+   `signin_sessions_ended: false`; also when it lists no session of the person, which cannot be told from a wrong
+   answer), sets the request `Undone` (app state `undone`)
+   with `undone_by`, `undone_at` and `undo_reason`, deletes the kept photo, writes the Activity Log, and tells HR (bell
+   and admin alert) and the person (mail). Suspending the key stays HR's own choice (O7). The request's `detail`
+   shows the kept photo and `undo_until` to those who may undo. **Answer:** `{code: "done", name, state: "Undone",
+   keys_removed, signin_sessions_ended}`. **Refusals:** the signed decision's (`phone_only`, `signature_*`), `not_found`, `not_allowed`,
+   `own_request`, `decided`, `undo_window_over`, `reason_needed`, `signin_service_not_configured`,
+   `signin_service_error`, `request_id_needed`, `request_id_mismatch`, `busy`.
 
 ### How the ERP learns that the phone enrolled
 
@@ -2344,6 +2441,45 @@ decision and payment through the Desk or REST), and of every submit:
 | `no_check_in` | no check-in today, after `check_in_grace_minutes` (default 60) from the person's shift start; a check-in waiting to sync on the key phone counts when the phone sends it in the header `X-Unformat-Pending-Check-In` (`<signed>.<signature>`, the same as the check-in's own) |
 | `away_today` | the person is absent or on leave today (without approved work from home): their sessions end, the day is flagged and HR is told; the key is suspended only when HR confirms |
 | `key_suspended` | HR confirmed an incident: the key is suspended, every request is refused and signed out until HR or the admin lifts it |
+| `signature_needed`, `signature_invalid`, `signature_mismatch`, `signature_expired`, `signature_used`, `stale_decision`, `decision_too_old` | **a signed decision** (P217, S10; owner, 11 December 2026): from the key phone's app, every verify, approve or pay also carries the header `X-Signed-Decision: <signed>.<signature>`, signed by the phone's key (kind `decision`, the check-in's scheme) over `{user, method, request_id, body_sha256, signed_at}`: `method` the called method (or the request path), `body_sha256` the SHA-256 hex of the raw request body as sent, `signed_at` the phone's clock (ISO 8601). Refused when missing or not checkable (`signature_needed`, `signature_invalid`), when a signed field differs from the request (`signature_mismatch`), when `signed_at` lies more than `decision_signature_seconds` (120, owner only, 30-600) ahead of the server's clock or behind it, except the app's resend of the same request up to `decision_resend_hours` (24, owner only, 1-72) after it (MD, 11 December 2026: after a lost answer or no signal the app sends the signed request again by itself, no second fingerprint) (`signature_expired`), or when the same signature comes again while its first request is still being carried out, or after one that kept no request ID (`signature_used`; kept for twice `decision_signature_seconds`, the resend time and a minute). A resend of a carried-out request gets its first answer; a request refused after its signature passed keeps nothing, so the app's automatic resend of it passes with the same signature. A pay without an outside payout too; a pay with a RazorpayX payout keeps its mark unless the owner's `pay_resend_after_rollback` (no) is yes and RazorpayX still keys the payout by the Payment Entry's name; a Payment Entry made in the same request always keeps it. The payment apps' paying calls take `request_id` and answer a repeat with the first answer. A resend older than `decision_signature_seconds` (a late resend) must name the revision of what it decides, still current, else `stale_decision`; a late resend of a call that names no document is refused `decision_too_old` ("Open it again and decide again"). The field each call sends on a late resend is in the table below ("Late resends of signed decisions"). Owner-only switches: `decision_signature` (`yes`; `no` is refused outside a test site, `test_site_only`) and `decision_web_view_unsigned` (O3, the owner: `no`: a decision from the phone's own browser session, without the app's token, is refused `signature_needed`; signed approvals are on in production only when no decision is made from a web view, so every decision screen is native before production). An Apple-exception sign-in cannot sign: its decisions pass unsigned only while the owner's `apple_signin_approvals` is on (O2, the owner), each recorded for the owner's daily summary; otherwise `signature_needed` |
+
+#### Late resends of signed decisions
+
+(P217, S10, fourth and fifth reviews.) A signed decision sent again later than `decision_signature_seconds` is carried
+out only when it sends the revision of the document it decides and that is still the current one (`stale_decision`
+otherwise); a call that names no document is refused `decision_too_old` ("Open it again and decide again"). A
+`revision` is compared as text; `modified` and a time field as a moment (any form Frappe or the lists give, to the
+microsecond). A test reads this table and fails when a call in it stops naming its document (`presence.decides`) or
+names another document or field than the table says.
+
+| Call | Document | Compared with | Send on a late resend |
+|:--|:--|:--|:--|
+| `phone_app.signup.approve` | Phone Sign-up Request | `modified` | `version` (the request's `version`) |
+| `phone_app.signup.confirm_identity` | Phone Sign-up Request | `modified` | `version` |
+| `phone_app.signup.refuse_request` | Phone Sign-up Request | `modified` | `version` |
+| `phone_app.signup.confirm_rekey` | Phone Sign-up Request | `modified` | `version` |
+| `phone_app.signup.rekey_undo` | Phone Sign-up Request | never stale | nothing: an Undo only takes access away (fifth review, Q) |
+| `custom_hr.teams.decide` | Field Team Request | `revision` | `version` (its `revision`) |
+| `custom_hr.service.verify_entry` | Field Attendance Entry | `revision` | `revision` |
+| `custom_hr.service.hr_confirm` | Field Attendance Entry | `revision` | `revision` |
+| `custom_hr.service.review_entry` | Field Attendance Entry | `revision` | `revision` |
+| `custom_hr.attendance_exception.review` | Field Attendance Exception | `revision` | `revision` |
+| `custom_hr.face_queue.resolve` | Field Face Capture | `modified` | `version` as `face_queue_pending` gives it |
+| `custom_hr.face_queue.reject` | Field Face Capture | `modified` | `version` as `face_queue_pending` gives it |
+| `custom_hr.face_service.confirm_registration` | Field Face Enrolment | `pending_enrolled_at` | `version` as `registrations_to_confirm` gives it |
+| `custom_hr.pay_privacy.review_request` | the named request | `modified` | `modified` (as its page gives it) |
+| `onboarding.vendor.approve` | Vendor Onboarding | `modified` | `modified` (the Desk form sends it) |
+| `onboarding.vendor.reject` | Vendor Onboarding | `modified` | `modified` (the Desk form sends it) |
+| `onboarding.amendment.approve` | KYC Amendment | `modified` | `modified` (the Desk form sends it) |
+| `notifications.approvals.decide` | the named document | `modified` | `version` as the approvals list gives it |
+| `custom_hr.presence._pay_app_call` | Payment Entry | `modified` | `modified` of the Payment Entry (`docname`) |
+
+No late resend (`decision_too_old`): `custom_hr.service.review_many`, `custom_hr.pay_privacy.review_document`, the face
+lift and unblock, `block_person`, `allow_tablet`, `verify_in_person`, the private-network calls and bulk pay.
+
+The site walk's close is not a decision: `site_boundary_service.close` (BoundaryWalk.CLOSE) carries its own boundary
+signature by the phone key over the walked points (`signed`, `signature`) and is never asked for `X-Signed-Decision`.
+
 
 **A second device's session** (`tablet`, `qr`) is refused and ended on any request with `session_idle` (no use for
 `second_device_idle_minutes`), `session_expired` (`second_device_max_hours` from its sign-in) or `network_mismatch`
