@@ -30,7 +30,7 @@ Before you start: free some space
 Set up
 1. Plug in a thin-client stick: its TC_INSTALL drive is this bundle (P218). Open a terminal in that drive's folder
    (the folder that holds SHA256SUMS, efi/, live/ and linux/); a copy of the whole folder works too.
-   Or, without starting Linux at all: hold Shift while the stick starts and choose "Install on this PC" (it uses
+   Or, without starting Linux at all: hold Space while the stick starts and choose "Install on this PC" (it uses
    only unallocated space, as this script does).
 2. Try it first; this changes nothing and shows every step:
      sudo bash linux/install-thinclient.sh --dry-run --sums-sha256 <the value from the release record>
