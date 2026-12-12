@@ -261,6 +261,38 @@ class StickGlue(unittest.TestCase):
                     mock.patch.object(self.stick, 'my_slot', return_value='A'):
                 self.assertEqual(self.stick.seal_refresh(), 'no vault')
 
+    def giveup(self, state, cmdline_boot=''):
+        import contextlib
+        saved = {}
+
+        @contextlib.contextmanager
+        def mounted(label, rw=True):
+            yield '/nowhere'
+        with mock.patch.multiple(self.stick, my_slot=mock.Mock(return_value='B'), mounted=mounted,
+                                 read_state=mock.Mock(return_value=dict(state)),
+                                 write_state=mock.Mock(side_effect=lambda path, new: saved.update(new)),
+                                 sd_sync=mock.Mock(return_value=0),
+                                 cmdline_value=mock.Mock(return_value=cmdline_boot)), \
+                mock.patch.object(self.stick.subprocess, 'run') as run:
+            code = self.stick.giveup()
+        return code, saved, run
+
+    def test_a_slot_trial_gives_way_and_restarts(self):
+        code, saved, run = self.giveup({'slot': 'A', 'trial': 'B', 'tries': '1', 'version_b': 'v2'})
+        self.assertEqual(code, 0)
+        self.assertEqual((saved['trial'], saved['tries'], saved['version_b']), ('', '0', 'v2'),
+                         'the version stays recorded, so the same update is not tried again')
+        self.assertEqual(run.call_args.args[0], ['systemctl', '--no-block', 'reboot'])
+
+    def test_a_boot_file_trial_gives_way(self):
+        code, saved, _ = self.giveup({'slot': 'B', 'boot_trial': '20261213-x', 'boot_tries': '1'}, 'next')
+        self.assertEqual((code, saved['boot_trial']), (0, ''))
+
+    def test_a_good_start_is_not_a_trial(self):
+        code, saved, run = self.giveup({'slot': 'B', 'trial': ''})
+        self.assertEqual((code, saved), (1, {}))
+        run.assert_not_called()
+
     def test_every_tc_z_entry_is_sealed_but_not_the_way_back_to_grub(self):
         with tempfile.TemporaryDirectory() as esp:
             root = Path(esp)

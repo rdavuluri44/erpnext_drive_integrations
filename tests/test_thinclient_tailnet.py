@@ -225,6 +225,8 @@ def luks_header(args, tokens):
             for s in wipe[0].split('=', 1)[1].split(','):
                 tokens.pop(s, None)
         return 0, b''
+    if name == 'thinclient-stick':   # P224's giveup: not a trial start in these tests (a new vault is made)
+        return 1, b''
     if name == 'cryptsetup' and 'luksDump' in args:
         return 0, json.dumps({'tokens': {str(i): {'type': 'systemd-tpm2', 'keyslots': [s], 'tpm2-pcrs': p}
                                          for i, (s, p) in enumerate(sorted(tokens.items()))}}).encode()
@@ -330,6 +332,25 @@ class Vault(unittest.TestCase):
         self.assertTrue(any(c[1:3] == ['open', '--key-file'] for c in calls), 'opened with the fingerprint key')
         self.assertTrue((self.data / 'vault-salt').exists())
 
+    def test_a_trial_whose_vault_does_not_open_gives_way_and_keeps_the_vault(self):
+        # P224: a wrong seal for a new version must cost a restart into the good start, never the saved state
+        seq, tokens = [], {}
+
+        def run(args, **kwargs):
+            seq.append(list(args))
+            code, out = luks_header(args, tokens)
+            if args[1:2] == ['isLuks']:
+                code = 0
+            elif args[1:3] == ['open', '--token-only']:
+                code = 1
+            elif os.path.basename(args[0]) == 'thinclient-stick':
+                code = 0
+            return mock.Mock(returncode=code, stdout=out, stderr=b'')
+        with mock.patch.object(self.mod.subprocess, 'run', side_effect=run), mock.patch.object(self.mod.time, 'sleep'):
+            self.assertEqual(self.mod.open_vault(), 'locked')
+        self.assertIn([self.mod.STICK, 'giveup'], seq)
+        self.assertFalse(any(c[0] == 'wipefs' for c in seq), 'the vault is kept')
+
     def test_a_vault_that_does_not_open_at_once_is_tried_again_before_it_is_wiped(self):
         # acts-76's review, 7 December 2026: a busy TPM must not cost a new approval
         tries = {'n': 0}
@@ -370,6 +391,8 @@ class Vault(unittest.TestCase):
                 state['luks'] = False
             elif 'luksFormat' in args:
                 state['luks'] = 'new'
+            elif os.path.basename(args[0]) == 'thinclient-stick':
+                code = 1   # not a trial start
             return mock.Mock(returncode=code, stdout=b'', stderr=b'')
         with mock.patch.object(self.mod.subprocess, 'run', side_effect=run) as sub, \
                 mock.patch.object(self.mod, 'data_mounted', return_value=True), \

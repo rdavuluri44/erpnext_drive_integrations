@@ -306,6 +306,11 @@ them yet. **Network boot was built and tried out, then retired on 7 December 202
     when shim itself changes, since a new shim brings its own Secure Boot entries), and at every good start, which
     also drops the seals no start can use any more. When a seal cannot be made, the update or the boot files are held
     and tried again later, so an update never forces an approval.
+  - **A safety net for a wrong seal:** if the vault does not open on a trial start (a new version, or new boot
+    files), the trial gives way as a failed one and the PC restarts into the good start, whose seal is kept until the
+    next good start; the vault is not touched and nobody is asked for an approval (`thinclient-stick giveup`, called
+    by the vault helper). The version stays recorded, so the same update is not tried again on that PC; it shows in
+    the support report, and a later version is tried as usual. Only a start that is not a trial makes a new vault.
   - **Installers do not re-seal** (accepted with P224): an upgrade made with `install.cmd`, the Linux installer or the
     stick's own Upgrade replaces the boot files from outside the running thin client, so its first start after the
     upgrade shows one approval code on a PC sealed this way.

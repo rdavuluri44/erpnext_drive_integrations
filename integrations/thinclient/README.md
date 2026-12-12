@@ -261,7 +261,8 @@ the vault is sealed to PCRs 4, 7 and 9 (the boot programs and kernel, the Secure
 command line), not PCR 7 alone, so a stick changed outside an update does not open its saved state and asks for an
 approval instead. `lib/thinclient/tcseal.py` predicts each coming start from the PC's TPM event log;
 `thinclient-stick update` and `boot` seal the next start before it can come (and hold when they cannot),
-`thinclient-stick good` re-seals and removes unused seals, `thinclient-stick seal` does it by hand. Code that changes
+`thinclient-stick good` re-seals and removes unused seals, `thinclient-stick seal` does it by hand; when the vault
+does not open on a trial start, `thinclient-stick giveup` hands back to the good start instead of a new vault. Code that changes
 the boot programs, the systemd-boot entries or a slot's kernel or initrd on the EFI partition calls `seal_refresh()`
 before the restart. The support report's `vault lock:` line names what changed when the vault did not open
 (`/run/thinclient/seal-failed`). GRUB starts keep the PCR 7 seal; PCs without a TPM 2.0 keep the fingerprint.

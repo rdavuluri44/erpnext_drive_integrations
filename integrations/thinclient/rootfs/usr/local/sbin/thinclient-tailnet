@@ -56,6 +56,7 @@ UNLOCK_WAIT = 5    # seconds between tries
 ARGON2_MEMORY_KIB = 262144   # 256 MiB for the fingerprint vault's argon2id
 CRYPTSETUP = '/usr/sbin/cryptsetup'
 CRYPTENROLL = '/usr/bin/systemd-cryptenroll'
+STICK = os.environ.get('THINCLIENT_STICK', '/usr/local/sbin/thinclient-stick')   # P224: a trial gives way (giveup)
 SOCKET = '/run/tailscale/tailscaled.sock'
 KEY_NAMES = ('tailnet-authkey',)
 TAILSCALE = '/usr/bin/tailscale'
@@ -422,6 +423,13 @@ def open_vault():
             log('what changed since the vault was sealed: ' + tcseal.reason_text(changed))
             with open(os.path.join(RUN, 'seal-failed'), 'w', encoding='utf-8') as handle:
                 handle.write(tcseal.reason_text(changed) + '\n')
+        # P224's safety net: a trial (a new version, or new boot files) whose seal was not right must not cost the PC
+        # its saved state and an approval. The trial gives way, the PC restarts into the good start (whose seal is
+        # kept until the next good start), and the vault stays as it is.
+        if run([STICK, 'giveup']).returncode == 0:
+            log('this start is a trial and the vault does not open for it: the trial gives way to the good start; '
+                'the vault is kept')
+            return 'locked'
         run(['wipefs', '-a', target()])
         try:
             os.remove(salt_file())

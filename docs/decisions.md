@@ -7862,6 +7862,9 @@ check themselves in keep their existing workflows.
   and `boot` (holding them when the seal cannot be made) and at `good`, and has a `seal` command. A new shim's seal
   leaves PCR 7 out (a new shim may be approved by another key and brings its own SBAT level), and the next good start
   seals with PCR 7 again. Debian 13 does not ship `systemd-pcrlock`, so the prediction is ours (about 150 lines).
+  A wrong prediction must not lock thin clients out: when the vault does not open on a trial start, the trial gives
+  way as a failed one (`thinclient-stick giveup`) and the PC restarts into the good start, whose seal is always kept
+  until the next good start; only a start that is not a trial makes a new vault and asks for an approval.
   P224 also fixed P222's Authenticode hash (the certificate table entry was 32 bytes off, so its dbx check never
   matched).
 - **Accepted with it:** an upgrade made by an installer (Windows, Linux, the stick's own Upgrade) changes the boot

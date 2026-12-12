@@ -18,6 +18,8 @@ option since 10 December 2026, owner: "capability for admin to push live upgrade
                             only when this PC's firmware would start them (P222)
   thinclient-stick seal     seal the vault to this start and to every start that can come next (P224; "good",
                             "update" and "boot" do it themselves)
+  thinclient-stick giveup   (thinclient-tailnet, P224) the vault does not open for a trial: give the trial up and
+                            restart into the good start instead of making a new vault
 
 The stick's boot partition keeps grub's small state file (EFI/debian/grubenv): slot (good), trial (a slot just
 written), tries (starts left), version_a, version_b. Nothing secret is on the stick.
@@ -1199,6 +1201,32 @@ def seal():
     return 0
 
 
+def giveup():
+    """thinclient-stick giveup (P224, called by thinclient-tailnet): this start is a trial and the vault does not open
+    for it. The trial is given up as a failed one (the version or boot files stay recorded, so they are not tried
+    again), systemd-boot's entries follow, and the PC restarts into the good start, whose seal is kept. Exit 0 when the
+    restart was asked for; 1 when this start is not a trial (the caller then makes a new vault, as before)."""
+    slot = my_slot()
+    if not slot:
+        return 1
+    with mounted(state_label()) as folder:
+        state = read_state(state_path(folder))
+        if state.get('trial') == slot:
+            state.update(trial='', tries='0')
+            what = f'version {state.get("version_" + slot.lower(), "?")} in slot {slot}'
+        elif cmdline_value('tc_boot') == 'next' and state.get('boot_trial'):
+            what = f'boot files {state["boot_trial"]}'
+            state.update(boot_trial='', boot_tries='0')
+        else:
+            return 1
+        write_state(state_path(folder), state)
+    sd_sync()
+    print(f'{what}: the vault does not open for this trial; it gives way, and the PC restarts into the good start',
+          file=sys.stderr)
+    subprocess.run(['systemctl', '--no-block', 'reboot'])
+    return 0
+
+
 def sealed_for_next(what):
     """After an update or new boot files were staged: True when every coming start has its seal (or none is needed)."""
     try:
@@ -1596,7 +1624,7 @@ def status():
 
 def main(argv):
     commands = {'good': good, 'update': update, 'status': status, 'install': install, 'menu': menu, 'boot': boot,
-                'seal': seal}
+                'seal': seal, 'giveup': giveup}
     if len(argv) == 2 and argv[1] in commands:
         return commands[argv[1]]()
     print(__doc__.split('\n\n')[0], file=sys.stderr)
