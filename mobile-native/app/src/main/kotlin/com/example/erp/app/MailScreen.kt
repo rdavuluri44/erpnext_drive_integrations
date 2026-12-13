@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -62,6 +63,8 @@ fun MailScreen(
     saveAttachments: Boolean = AppSettings.DEFAULTS.mailSaveAttachments,
 ) {
     var view by rememberSaveable { mutableStateOf(View.LIST) }
+    // Saving is offered only where the setting allows it and an action was given (B41).
+    val save = actions.save.takeIf { saveAttachments }
     var folder by rememberSaveable { mutableStateOf(Folder.RECEIVED) }
     var thread by rememberSaveable { mutableStateOf<String?>(null) }
     var file by remember { mutableStateOf("") }
@@ -101,7 +104,7 @@ fun MailScreen(
     fun read(conversation: Conversation, onBack: (() -> Unit)?) = Page(Modifier.fillMaxSize()) {
         if (onBack != null) TopBar(onBack = onBack)
         Text(conversation.newest.subject, style = MaterialTheme.typography.headlineMedium, color = Look.Ink)
-        for (mail in conversation.mails) MailCard(mail, company, now, onFile = { file = it; view = View.FILE }, onOpenLink = actions.openLink)
+        for (mail in conversation.mails) MailCard(mail, company, now, onFile = if (save != null) ({ file = it; view = View.FILE }) else null, onOpenLink = actions.openLink)
         val last = conversation.newest
         MainButton("Reply", { write("Reply", last.from.address, Mails.replySubject(last.subject), Mails.quoted(last)) })
         val everyone = Mails.replyAll(last, me.address)
@@ -139,9 +142,8 @@ fun MailScreen(
                 Page(Modifier.fillMaxSize().padding(Look.Gap)) {
                     TopBar(onBack = { view = View.READ })
                     Text(file, style = MaterialTheme.typography.headlineMedium, color = Look.Ink)
-                    val save = actions.save.takeIf { saveAttachments }
-                    if (save == null) Notice(StatusKind.INFO, "Attachments open here, inside the app. Saving to the phone is switched off.")
-                    else OutlineButton("Save to the phone", { save(file) })
+                    // Reached only where saving is on (B41): with it off, the attachment's row is no button.
+                    if (save != null) OutlineButton("Save to the phone", { save(file) })
                     Text("The viewer for this kind of file is not built yet.", style = MaterialTheme.typography.bodyLarge, color = Look.Muted)
                 }
             }
@@ -193,9 +195,8 @@ private fun ConversationRow(conversation: Conversation, folder: Folder, company:
 }
 
 @Composable
-private fun MailCard(mail: Mail, company: Set<String>, now: LocalDateTime, onFile: (String) -> Unit, onOpenLink: (String) -> Unit) {
+private fun MailCard(mail: Mail, company: Set<String>, now: LocalDateTime, onFile: ((String) -> Unit)?, onOpenLink: (String) -> Unit) {
     var pictures by rememberSaveable(mail.id) { mutableStateOf(false) }
-    var asked by remember(mail.id) { mutableStateOf<String?>(null) }
     Panel {
         Text("${mail.from.name} <${mail.from.address}>", style = MaterialTheme.typography.titleMedium)
         if (Mails.outside(mail.from.address, company)) {
@@ -214,19 +215,34 @@ private fun MailCard(mail: Mail, company: Set<String>, now: LocalDateTime, onFil
                 OutlineButton("Show pictures", { pictures = true })
             }
         }
-        for (name in mail.attachments) RowCard(R.drawable.ic_clip, name, "Opens inside the app.", onClick = { onFile(name) })
-        for (link in Mails.links(mail.body)) {
+        // The viewer is not built yet: the row says so, and is a button only where the file can be saved (B41; walk F12).
+        for (name in mail.attachments) {
+            if (onFile == null) RowCard(R.drawable.ic_clip, name, "This file cannot be opened on the phone yet. Open the mail on the web to see it.")
+            else RowCard(R.drawable.ic_clip, name, "This file cannot be shown on the phone yet. You can save it to the phone.", onClick = { onFile(name) })
+        }
+        MailLinks(mail.body, onOpenLink)
+    }
+}
+
+/** The links of a mail's text: each with the host it really leads to, opened only after a yes (also the real Mail, b74). */
+@Composable
+internal fun MailLinks(body: String, onOpenLink: (String) -> Unit) {
+    var asked by remember(body) { mutableStateOf<String?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        for (link in Mails.links(body)) {
             val host = Mails.realHost(link)
             if (host == null) {
                 RowCard(R.drawable.ic_link, "A link the app cannot check", "The app cannot be sure where it leads, so it cannot be opened here.")
             } else {
                 RowCard(R.drawable.ic_link, "Link to $host", "Tap to see the full address before it opens.", onClick = { asked = link })
             }
-            if (asked == link && host != null) {
-                Notice(StatusKind.WARN, "Open this in your browser? It leads to $host. Full address: $link")
-                MainButton("Open $host", { asked = null; onOpenLink(link) })
-                OutlineButton("Do not open", { asked = null })
-            }
+            // A dialog, so the question is on screen wherever the link was (walk F13).
+            if (asked == link && host != null) AlertDialog(
+                onDismissRequest = { asked = null },
+                text = { Text("Open this in your browser? It leads to $host. Full address: $link", style = MaterialTheme.typography.bodyLarge, color = Look.Ink) },
+                confirmButton = { SmallAction("Open $host", { asked = null; onOpenLink(link) }) },
+                dismissButton = { SmallAction("Do not open", { asked = null }) },
+            )
         }
     }
 }
@@ -265,7 +281,7 @@ private fun Write(
         TopBar(onBack = onLeave)
         Text(title, style = MaterialTheme.typography.headlineMedium, color = Look.Ink)
         Field(to, onTo, "To", 3)
-        if (unusable.isNotEmpty()) Notice(StatusKind.BAD, "Not a mail address: ${unusable.joinToString(", ")}. Correct it to send.")
+        if (unusable.isNotEmpty()) Notice(StatusKind.BAD, "Not a mail address: ${unusable.joinToString(", ")}. Change it to send.")
         if (leaving.isNotEmpty()) Notice(StatusKind.WARN, "This mail goes outside the company: ${leaving.joinToString(", ")}")
         Field(subject, { onSubject(it.replace(Mails.LINE_BREAK, " ")) }, "Subject", 1)
         Field(body, onBody, "Message", 12)

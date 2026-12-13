@@ -1,0 +1,359 @@
+package com.example.erp.app
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.erp.core.Approvals
+import com.example.erp.core.Format
+import com.example.erp.core.Inbox
+import com.example.erp.core.OtherApprovals
+import com.example.erp.core.OtherDecision
+import com.example.erp.core.OtherItem
+import com.example.erp.core.OtherOpen
+import com.example.erp.core.Reply
+import com.example.erp.core.RequestProgress
+import com.example.erp.core.RequestStatus
+import com.example.erp.core.Requests
+import com.example.erp.core.Said
+import com.example.erp.core.SaveResult
+import com.example.erp.core.Saver
+import com.example.erp.core.SignedDecision
+import com.example.erp.core.ThenStep
+import com.example.erp.core.Tracer
+import com.example.erp.core.Transport
+import com.example.erp.core.WaitingItem
+import java.time.LocalDateTime
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** What `approvals` gave, by each item's mark; [complete] false when more pages wait than the app reads. */
+class OtherList(val byMark: Map<String, OtherItem>, val complete: Boolean) {
+    companion object {
+        /** Not read yet (or nothing to read): the rows show what `waiting` says, and no note. */
+        val PENDING = OtherList(emptyMap(), complete = true)
+    }
+}
+
+/** One decision's answer: the Saver's result, and a refusal's `code` and `now` (API.md `approval_decide`). */
+class OtherAnswer(val result: SaveResult, val code: String?, val now: Map<*, *>?)
+
+/**
+ * The other approvals (P118; rules and path table in core `OtherApprovals`) against the real server: [reader] (GET)
+ * for the list, one item and `request_status`; [writer] for `approval_decide`, through the one [Saver] with its trace.
+ * Every function blocks: call it off the main thread. Nothing it reads is kept beyond the screen that shows it.
+ */
+class ServerApprovals(private val reader: Transport, writer: Transport, tracer: Tracer) {
+    private val refusals = HashMap<String, Map<String, String?>>()
+
+    @Synchronized
+    private fun keep(id: String, fields: Map<String, String?>?) {
+        if (fields == null) refusals.remove(id) else refusals[id] = fields
+    }
+
+    @Synchronized
+    private fun take(id: String): Map<String, String?>? = refusals.remove(id)
+
+    // A refusal's `code` and `now` stand beside its sentence (HttpTransport hands them on); kept by the request ID.
+    private val saver = Saver(tracer) { method, args, id ->
+        writer.call(method, args, id).also { keep(id, (it as? Reply.Answer)?.takeIf { a -> a.status >= 400 }?.fields) }
+    }
+
+    private fun get(method: String, args: Map<String, String?>) = reader.call(method, args, UUID.randomUUID().toString())
+
+    /** P1, P2: every page of `approvals` (at most [OtherApprovals.MOST_PAGES]); null when any page cannot be read. */
+    fun list(): OtherList? {
+        val found = LinkedHashMap<String, OtherItem>()
+        var next: String? = null
+        repeat(OtherApprovals.MOST_PAGES) {
+            val reply = get(OtherApprovals.LIST, OtherApprovals.listArgs(next))
+            if (reply !is Reply.Answer || reply.status !in 200..299) return null
+            val f = reply.fields
+            val page = OtherApprovals.page(mapOf("items" to ServerAttendance.nested(f["items"]), "more" to f["more"], "next" to f["next"])) ?: return null
+            for (item in page.items) item.mark?.let { found[it] = item }
+            if (!page.more) return OtherList(found, complete = true)
+            next = page.next
+        }
+        return OtherList(found, complete = false)
+    }
+
+    /** P21: one item, read live. */
+    fun open(doctype: String, name: String): OtherOpen {
+        val reply = get(OtherApprovals.ONE, mapOf("doctype" to doctype, "name" to name))
+        if (reply is Reply.Unsafe) return OtherOpen.Unreadable(reply.sentence)
+        if (reply !is Reply.Answer) return OtherOpen.Unreadable(OtherApprovals.UNREADABLE)
+        if (reply.status !in 200..299) return OtherApprovals.refusal(reply.status, reply.fields["code"])
+        val map = reply.fields.mapValues { (key, value) -> if (key in NESTED) ServerAttendance.nested(value) else value }
+        return OtherApprovals.item(map)?.let { OtherOpen.Shown(it) } ?: OtherOpen.Unreadable(OtherApprovals.UNREADABLE)
+    }
+
+    /** P11 to P18: one decision with the request ID [id]. */
+    fun decide(id: String, decision: OtherDecision): OtherAnswer {
+        val result = saver.save(id, "Decide approval", OtherApprovals.DECIDE, OtherApprovals.args(decision, id))
+        val refused = take(id)
+        return OtherAnswer(result, refused?.get("code"), ServerAttendance.nested(refused?.get("now")) as? Map<*, *>)
+    }
+
+    /** P19, P20: `request_status` of [id], and the first answer of the decision sent with it when the server has one. */
+    fun status(id: String): Pair<RequestStatus?, Map<*, *>?> {
+        val reply = get(Requests.STATUS, Requests.statusArgs(id))
+        val status = Requests.status(reply)
+        return status to OtherApprovals.firstAnswer(status, ServerAttendance.nested((reply as? Reply.Answer)?.fields?.get("found")))
+    }
+
+    fun firstAnswer(id: String): Map<*, *>? = status(id).second
+
+    private companion object {
+        /** `approval`'s fields that are a list or an object; every other field is read as the text it came as. */
+        val NESTED = setOf("actions", "sent_by", "others")
+    }
+}
+
+/** A waiting row's second line from `approvals` (the amount first, the title, who, how long); null when it has none there. */
+internal fun OtherList?.line(row: WaitingItem, now: LocalDateTime): String? = this?.byMark?.get(row.mark)?.let { OtherApprovals.rowLine(it, now) }
+
+/** Under the list: the other approvals' details could not all be read; each still opens and is read live. */
+@Composable
+internal fun OtherListNote(rows: List<WaitingItem>, other: OtherList?) {
+    if (rows.none(OtherApprovals::opensHere)) return
+    when {
+        other == null -> Notice(StatusKind.NONE, "The details of payments and other approvals could not be read. Each one still opens.")
+        !other.complete -> Notice(StatusKind.INFO, "More approvals wait than the list shows in detail. Each one still opens.")
+    }
+}
+
+/**
+ * One of the other approvals (P118), opened from Inbox: read live, the server's actions as buttons after "I have
+ * looked at everything above", each signed with the fingerprint, and every answer in plain words. No "Decide later" (MD, 28 Nov): Back goes back and sends nothing.
+ */
+@Composable
+internal fun ApprovalPage(
+    server: ServerApprovals, row: WaitingItem, sign: (String, (Boolean, String?) -> Unit) -> Unit, onOpenItem: ((WaitingItem) -> Boolean)?, now: LocalDateTime,
+    sending: Boolean, onSending: (Boolean) -> Unit, onBack: () -> Unit, onDecided: () -> Unit,
+    /** P24: My attendance, to check in; null where the person has none. P25: signing out. */
+    onCheckIn: (() -> Unit)? = null, onSignOut: (() -> Unit)? = null,
+    /** PP3 (P183): drawn above the decisions once the document has loaded. */
+    above: @Composable () -> Unit = {},
+    /** PP3: the `phone_pending` version of this item; each new one (v2, then v3) switches "I have looked" off again. */
+    sentVersion: String? = null,
+) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    // P24, P25: the way on after the last refusal.
+    var step by remember(row.mark) { mutableStateOf<ThenStep?>(null) }
+    // P25: the one question before sign-out, as everywhere it is offered.
+    var confirm by remember(row.mark) { mutableStateOf(false) }
+    var readCount by remember(row.mark) { mutableIntStateOf(0) }
+    var open by remember(row.mark) { mutableStateOf<OtherOpen?>(null) }
+    var asking by remember(row.mark) { mutableStateOf(false) }
+    val busy = asking || sending
+    var trouble by remember(row.mark) { mutableStateOf<String?>(null) }
+    var said by remember(row.mark) { mutableStateOf<Pair<OtherDecision, Said>?>(null) }
+    // P18c: an earlier decision of this document whose answer was lost, and that the server never got.
+    var resumed by remember(row.mark) { mutableStateOf<String?>(null) }
+    // P18c, P24: the way on under that line (Check in, when the earlier decision was refused for no check-in).
+    var resumedStep by remember(row.mark) { mutableStateOf<ThenStep?>(null) }
+    // A fingerprint answer that comes after the page went sends nothing.
+    val shown = remember(row.mark) { AtomicBoolean(true) }
+    DisposableEffect(row.mark) { onDispose { shown.set(false); FingerprintQuestion.left(asking) } } // b77: its open question is closed
+    // b77: Back waits only while a decision is on its way; a fingerprint question that never answers never holds the page (its late answer sends nothing).
+    val back = { if (!sending) onBack() }
+    BackHandler(onBack = back)
+    LaunchedEffect(row.mark, readCount) {
+        open = null
+        resumed = null
+        resumedStep = null
+        // b80 (cleanup 3.44b a): a read that hangs ends after OfflineReads.LIMIT_MS with the no-connection words.
+        val got = OfflineReads.within({ OtherOpen.Unreadable(OtherApprovals.UNREADABLE) }) { server.open(row.doctype, row.name) }
+        // P18c: decisions on this document whose answer was lost (their request IDs are still kept, whatever version
+        // they were made on: a decision that went through changed it): each is asked about with its own ID before any
+        // button is offered again.
+        val doc = (got as? OtherOpen.Shown)?.item
+        val kept = doc?.let { InboxIds.under(OtherApprovals.keyPrefix(it.doctype, it.name)) }.orEmpty()
+        // S10 (SD6): a decision the outbox still keeps with its signature sends by itself: said so, no buttons.
+        val waiting = withContext(Dispatchers.IO) { kept.firstNotNullOfOrNull { (key, id) -> OtherApprovals.decisionOf(key)?.takeIf { keptDecision(context, id) } } }
+        if (doc != null && waiting != null) {
+            said = waiting to Said(SignedDecision.KEPT, false, keepId = true, kept = true)
+            open = got
+            return@LaunchedEffect
+        }
+        val checks = withContext(Dispatchers.IO) {
+            kept.mapNotNull { (key, id) -> OtherApprovals.decisionOf(key)?.let { d -> Triple(key, d, server.status(id)) } }
+        }
+        val found = OtherApprovals.reopened(checks.map { it.second to it.third })
+        if (doc != null && found != null) {
+            // What the server never got goes when it is of an older version, or when another one was done.
+            for ((key, d, s) in checks) {
+                if (s.first?.state == RequestProgress.NOT_RECEIVED && (found.said?.done == true || d.version != doc.version)) InboxIds.forget(key)
+            }
+            val words = found.said
+            if (words == null) {
+                // SF2: every refused request ID is spent: the same choice again must be a new request.
+                for (d in found.spent) InboxIds.forget(OtherApprovals.key(d))
+                // Only Check in is offered here: the other refusals' steps are of that day, not of now. Without My
+                // attendance nothing is added: the line above already says what happened then.
+                resumedStep = OtherApprovals.next(found.refused).takeIf { it == ThenStep.CHECK_IN }
+                resumed = if (found.refused != null || found.decision.version != doc.version) OtherApprovals.resumedAnew(found.decision.action, found.refused)
+                else OtherApprovals.resumed(found.decision.action)
+            } else {
+                if (words.done) {
+                    InboxIds.forget(OtherApprovals.key(found.decision))
+                    onDecided()
+                }
+                said = found.decision to words
+            }
+        }
+        open = got
+    }
+    val item = (open as? OtherOpen.Shown)?.item
+    // "I have looked" belongs to one version of one document.
+    var seen by remember(row.mark, item?.version, sentVersion) { mutableStateOf(false) }
+
+    /**
+     * [decision] as first sent; [again]: Try again after an answer that may have been done: `request_status` first,
+     * then exactly the same request with the same ID.
+     */
+    fun decide(decision: OtherDecision, again: Boolean) {
+        val doc = item ?: return
+        // S5: what may not be decided from the app is never sent, on any path; a new decision only as the server offers.
+        if (busy || OtherApprovals.blocked(doc) != null || (!again && decision.action !in doc.actions)) return
+        val action = decision.action
+        trouble = null
+        asking = true
+        sign(OtherApprovals.question(action, doc)) { signed, why ->
+            if (!shown.get()) return@sign
+            asking = false
+            if (!signed) {
+                trouble = why
+                return@sign
+            }
+            val key = OtherApprovals.key(decision)
+            val id = InboxIds.of(key)
+            onSending(true)
+            scope.launch {
+                try {
+                    val (answer, next) = withContext(Dispatchers.IO) {
+                        // A done first answer stands; anything else is the same call again with the same ID (the
+                        // server carries it out once, or answers its first answer).
+                        (if (again) server.firstAnswer(id)?.let { OtherApprovals.accepted(action, it) }?.let { it to null } else null)
+                            ?: server.decide(id, decision).let { OtherApprovals.said(action, it.result, it.code, it.now, now) to OtherApprovals.next(it.code) }
+                    }
+                    step = next
+                    if (!answer.keepId) InboxIds.forget(key)
+                    said = decision to answer
+                    // P15: read again and asked again.
+                    if (answer.lookAgain) readCount++
+                    if (answer.done || answer.reread) onDecided()
+                } finally {
+                    onSending(false)
+                }
+            }
+        }
+    }
+
+    // P26: the web is to look at the document; it decides nothing (P173), so no sentence sends anyone there to decide.
+    val web: @Composable () -> Unit = { onOpenItem?.let { OpenWebButton({ it(row) }, "See the document on the web") } }
+    val then: @Composable (ThenStep?) -> Unit = { next ->
+        when (next) {
+            ThenStep.CHECK_IN -> if (onCheckIn != null) MainButton("Check in", onCheckIn) else Notice(StatusKind.INFO, OtherApprovals.CHECK_IN_WHERE)
+            ThenStep.SIGN_OUT -> if (onSignOut != null) MainButton("Sign out", { confirm = true })
+            null -> Unit
+        }
+    }
+    if (confirm && onSignOut != null) SignOutDialog(onSignOut = { confirm = false; onSignOut() }, onCancel = { confirm = false })
+    Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(Look.Gap)) {
+        Column(Modifier.widthIn(max = 640.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            TopBar(onBack = back)
+            Text(Approvals.heading(row), style = MaterialTheme.typography.headlineMedium, color = Look.Ink)
+            val answer = said
+            if (answer != null && !answer.second.lookAgain) {
+                val (decision, words) = answer
+                if (words.done) Notice(StatusKind.OK, words.sentence) else if (words.kept) Notice(StatusKind.WAIT, words.sentence) else RefusalNotice(words.sentence)
+                if (!words.done) then(step)
+                if (words.keepId && !words.kept) MainButton("Try again", { said = null; decide(decision, again = true) })
+                if (words.web) web()
+                OutlineButton("Back to the list", back)
+                return@Column
+            }
+            when (val got = open) {
+                null -> Status(StatusKind.WAIT, "Reading it.")
+                is OtherOpen.Unreadable -> {
+                    // b42: read again by itself; the quiet "Try again" once the tries slowed down.
+                    AutoRecover(true) { readCount++ }
+                    Notice(StatusKind.NONE, got.sentence)
+                    QuietRetry { readCount++ }
+
+                    web()
+                }
+                is OtherOpen.Refused -> {
+                    Notice(StatusKind.INFO, got.sentence)
+                    then(got.next)
+                    if (got.web) web()
+                    OutlineButton("Back to the list", back)
+                }
+                is OtherOpen.Shown -> Shown(got.item, now, answer?.second?.sentence ?: resumed, { if (answer == null && onCheckIn != null) then(resumedStep) }, sending, trouble, seen, { seen = it }, { decide(OtherApprovals.decision(got.item, it), again = false) }, web, back, above)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Shown(
+    item: OtherItem, now: LocalDateTime, changed: String?, next: @Composable () -> Unit, sending: Boolean, trouble: String?, seen: Boolean, onSeen: (Boolean) -> Unit,
+    onAction: (String) -> Unit, web: @Composable () -> Unit, back: () -> Unit, above: @Composable () -> Unit,
+) {
+    changed?.let { Notice(StatusKind.WARN, it) }
+    above()
+    next()
+    // The amount first and named; the sender's title after it, one short line that cannot pose as the amount.
+    if (OtherApprovals.amountHidden(item)) Status(StatusKind.INFO, "Amount hidden from you")
+    else OtherApprovals.amount(item)?.let { Text("Amount: $it", style = MaterialTheme.typography.headlineMedium, color = Look.Ink) }
+    Text(Inbox.short(item.title), style = MaterialTheme.typography.titleMedium, color = Look.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Panel {
+        item.sentBy?.shown?.let { Text("From $it", style = MaterialTheme.typography.bodyLarge) }
+        item.since?.let { Text("Waiting for you since ${Format.inSentence(it, now)}", style = MaterialTheme.typography.bodyLarge) }
+        item.state?.let { Text("Now: ${Inbox.short(it)}", style = MaterialTheme.typography.bodyLarge) }
+        Text("Reference: ${Inbox.short(item.name)}", style = MaterialTheme.typography.bodyLarge)
+        OtherApprovals.othersLine(item)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Look.Muted) }
+    }
+    val why = OtherApprovals.notHere(item)
+    when {
+        sending -> Status(StatusKind.WAIT, "Sending your decision. Wait for the answer.")
+        why != null -> {
+            Notice(StatusKind.INFO, why)
+            web()
+        }
+        else -> {
+            trouble?.let { Notice(StatusKind.WARN, it) }
+            Text("The whole document, with its lines, is on the web.", style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
+            web()
+            SwitchRow("I have looked at everything above", "Needed before you can decide.", seen, onSeen)
+            if (seen) for (action in item.actions) {
+                OutlineButton("${Inbox.short(action)} with your fingerprint", { onAction(action) }, danger = Inbox.short(action).startsWith("Reject", ignoreCase = true))
+            }
+        }
+    }
+}

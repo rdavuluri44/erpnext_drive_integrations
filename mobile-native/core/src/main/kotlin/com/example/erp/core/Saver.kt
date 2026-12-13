@@ -7,11 +7,27 @@ package com.example.erp.core
  * here it is an interface, so every path is tested without a server.
  */
 sealed interface Reply {
-    /** The server (or the gateway in front of it) answered. [message] is the server's own sentence, when it sent one. */
-    data class Answer(val status: Int, val message: String? = null, val fields: Map<String, String?> = emptyMap(), val tookMs: Long = 0) : Reply
+    /** SD6 (core `SignedDecision`): a signed decision with this answer was kept on the phone and sends by itself. */
+    val kept: Boolean get() = false
 
-    /** Nothing answered: no signal, a timeout, an address that does not resolve. */
-    data class NoConnection(val reason: String, val tookMs: Long = 0) : Reply
+    /** The server (or the gateway in front of it) answered. [message] is the server's own sentence, when it sent one. */
+    data class Answer(val status: Int, val message: String? = null, val fields: Map<String, String?> = emptyMap(), val tookMs: Long = 0, override val kept: Boolean = false) : Reply
+
+    /**
+     * Nothing answered: no signal, a timeout, an address that does not resolve. [sent]: the request had left the
+     * phone whole before the answer was lost (a read timeout, a dropped connection), so it may have been done.
+     */
+    data class NoConnection(val reason: String, val tookMs: Long = 0, val sent: Boolean = false, override val kept: Boolean = false) : Reply
+
+    /**
+     * The connection was refused as not safe: the other end showed a certificate this app does not trust, or one made
+     * out to another name (a server moved to another authority, or someone in between). Nothing was sent, since the
+     * check comes before the request. Never "no signal": the offline rules and the offline copies never see it.
+     */
+    data class Unsafe(val reason: String, val tookMs: Long = 0, val clock: Boolean = false) : Reply {
+        /** [clock]: the certificate was refused only as expired or not yet valid, so most likely the phone's date is wrong. */
+        val sentence: String get() = if (clock) CLOCK_WRONG else UNSAFE
+    }
 }
 
 fun interface Transport {
@@ -21,7 +37,11 @@ fun interface Transport {
 enum class Outcome { SAVED, STORED_DIFFERENTLY, REFUSED, NOT_ALLOWED, NOT_SIGNED_IN, NO_CONNECTION, SERVER_FAILED }
 
 /** [sentence] is what the person reads: what happened and, where there is one, what to do. Never a code. */
-data class SaveResult(val outcome: Outcome, val sentence: String, val trace: Trace, val fields: Map<String, String?> = emptyMap())
+/** [unsafe]: the connection was refused as not safe ([Reply.Unsafe]); nothing was sent. */
+/** [slowDown]: a 429 (b56): nothing was done; try later; the outbox keeps the item, never clears it. */
+/** [paused] (P216 `client_revoked`): the server does not take this app for now; nothing was done; kept, tried again. */
+/** [kept] (S10, SD6): a signed decision kept on the phone that sends by itself; [sentence] says so, no Try again. */
+data class SaveResult(val outcome: Outcome, val sentence: String, val trace: Trace, val fields: Map<String, String?> = emptyMap(), val unsafe: Boolean = false, val slowDown: Boolean = false, val paused: Boolean = false, val kept: Boolean = false)
 
 class Saver(private val tracer: Tracer, private val transport: Transport) {
     /**
@@ -38,6 +58,21 @@ class Saver(private val tracer: Tracer, private val transport: Transport) {
         kinds: Map<String, ReadBack.Kind> = emptyMap(),
         readBack: ((Map<String, String?>) -> Reply)? = null,
     ): SaveResult {
+        var got: Reply? = null
+        val result = answer(id, action, method, args, kinds, readBack) { got = it }
+        // SD6: a signed decision kept on the phone says so, whatever the answer was (it sends by itself).
+        return if (got?.kept == true) result.copy(sentence = SignedDecision.KEPT, kept = true) else result
+    }
+
+    private fun answer(
+        id: String,
+        action: String,
+        method: String,
+        args: Map<String, String?>,
+        kinds: Map<String, ReadBack.Kind>,
+        readBack: ((Map<String, String?>) -> Reply)?,
+        seen: (Reply) -> Unit,
+    ): SaveResult {
         // Kept so the result still has a trace if sign-out or a wipe clears the tracker while this save waits.
         val started = tracer.start(id, action)
         // Field names only: the trace's notes never hold a value.
@@ -48,9 +83,16 @@ class Saver(private val tracer: Tracer, private val transport: Transport) {
         } catch (e: RuntimeException) {
             Reply.NoConnection(e.javaClass.simpleName)
         }
+        seen(reply)
+        if (reply is Reply.Unsafe) {
+            tracer.mark(id, Point.NETWORK, false, "not safe", reply.tookMs, detail = reply.reason)
+            // Not NO_CONNECTION: no "try when you have signal". The outbox keeps the item (SERVER_FAILED).
+            return SaveResult(Outcome.SERVER_FAILED, reply.sentence, tracer.find(started.id) ?: started, unsafe = true)
+        }
         if (reply is Reply.NoConnection) {
             tracer.mark(id, Point.NETWORK, false, "no answer", reply.tookMs, detail = reply.reason)
-            return done(started, Outcome.NO_CONNECTION, "No connection. Nothing was sent. Try again when you have signal.")
+            // "Nothing was sent" only when nothing left the phone; otherwise it may have been done (review, 1 Dec).
+            return done(started, Outcome.NO_CONNECTION, if (reply.sent) NO_ANSWER else "No connection. Nothing was sent. Try again when you have signal.")
         }
         reply as Reply.Answer
         tracer.mark(id, Point.NETWORK, true, tookMs = reply.tookMs)
@@ -68,22 +110,38 @@ class Saver(private val tracer: Tracer, private val transport: Transport) {
         tracer.mark(id, Point.GATEWAY, true)
 
         when {
-            reply.status in 200..299 -> tracer.mark(id, Point.SERVER, true, "accepted (${reply.status})")
+            // A repeat (P157) is the first answer again: done once, saved, and the trace says so.
+            reply.status in 200..299 -> tracer.mark(id, Point.SERVER, true, if (Requests.repeated(reply.fields)) "accepted earlier: the first answer, sent again (${reply.status})" else "accepted (${reply.status})")
             reply.status == 403 -> {
                 tracer.mark(id, Point.SERVER, false, "not allowed (403)", detail = reply.message)
                 return done(started, Outcome.NOT_ALLOWED, readable(reply.message) ?: "You are not allowed to do this.")
             }
+            // b56 S10: "slow down" without a code (a gateway's 429, or the phone's own hold): a refusal as before, but
+            // marked [SaveResult.slowDown], so the outbox keeps unsent work instead of dropping it.
+            reply.status == 429 && reply.fields["code"] == null -> {
+                tracer.mark(id, Point.SERVER, false, "asked to slow down (429)", detail = reply.message)
+                return SaveResult(Outcome.REFUSED, SlowDown.SLOW_DOWN, tracer.find(started.id) ?: started, slowDown = true)
+            }
             reply.status in 400..499 -> {
-                tracer.mark(id, Point.SERVER, false, "refused by a server rule (${reply.status})", detail = reply.message)
-                return done(started, Outcome.REFUSED, readable(reply.message) ?: "The server did not accept this, and gave no reason.")
+                tracer.mark(id, Point.SERVER, false, "refused by a rule of the company system (${reply.status})", detail = reply.message)
+                // A refusal about the request ID itself (P157) has the app's own plain words, never the server's.
+                // b56: a 429 with a code (a limit the server names) keeps its sentence, and is still "slow down" for the outbox.
+                return done(started, Outcome.REFUSED, Requests.sentence(reply.fields["code"]) ?: SignedDecision.sentence(reply.fields["code"]) ?: readable(reply.message) ?: "The company system did not accept this, and gave no reason.")
+                    .copy(slowDown = reply.status == 429)
+            }
+            // P216 (S9): the server does not take this app for now (`client_revoked` at the renewal): kept, tried again later.
+            reply.fields["code"] == SignIn.CLIENT_REVOKED -> {
+                tracer.mark(id, Point.SERVER, false, "this app is paused by the company system")
+                return done(started, Outcome.SERVER_FAILED, SignIn.PAUSED).copy(paused = true)
             }
             else -> {
-                tracer.mark(id, Point.SERVER, false, "the server failed (${reply.status})", detail = reply.message)
-                return done(started, Outcome.SERVER_FAILED, "The server has a problem right now. Nothing was saved. Try again in a few minutes.")
+                tracer.mark(id, Point.SERVER, false, "the company system failed (${reply.status})", detail = reply.message)
+                // A failure on the server may come after the work was done: the app cannot tell, and says so.
+                return done(started, Outcome.SERVER_FAILED, NO_ANSWER)
             }
         }
 
-        if (readBack == null || kinds.isEmpty()) return done(started, Outcome.SAVED, "Saved.", reply.fields)
+        if (readBack == null || kinds.isEmpty()) return done(started, Outcome.SAVED, if (Requests.repeated(reply.fields)) SAVED_BEFORE else "Saved.", reply.fields)
 
         val again = try {
             readBack(reply.fields)
@@ -102,12 +160,27 @@ class Saver(private val tracer: Tracer, private val transport: Transport) {
             detail = differences.joinToString("; ") { "${it.field}: sent ${it.sent}, stored ${it.stored}" }.ifEmpty { null },
         )
         return if (differences.isEmpty()) done(started, Outcome.SAVED, "Saved.", again.fields)
-        else done(started, Outcome.STORED_DIFFERENTLY, "Saved, but the server stored something different from what you entered. Please check it.", again.fields)
+        else done(started, Outcome.STORED_DIFFERENTLY, "Saved, but the company system stored something different from what you entered. Please check it.", again.fields)
     }
 
-    private fun done(started: Trace, outcome: Outcome, sentence: String, fields: Map<String, String?> = emptyMap()) =
-        SaveResult(outcome, sentence, tracer.find(started.id) ?: started, fields)
+    private fun done(started: Trace, outcome: Outcome, sentence: String, fields: Map<String, String?> = emptyMap()): SaveResult {
+        // b58 (`Lanes` L2, L5): something changed on the server: no background answer read before is handed out again.
+        if (outcome == Outcome.SAVED) Lanes.onSaved()
+        return SaveResult(outcome, sentence, tracer.find(started.id) ?: started, fields)
+    }
 }
+
+/** What a person reads when the server answered a repeat with its first answer (P157). */
+const val SAVED_BEFORE = "Saved. The company system already had this request, so it was done only once."
+
+/** What a person reads when the app refused a connection as not safe ([Reply.Unsafe]); nothing was sent. */
+const val UNSAFE = "This app cannot connect safely. Update the app."
+
+/** [UNSAFE] when the certificate was refused only for its dates: most likely the phone's clock (approved by the MD, 8 Dec). */
+const val CLOCK_WRONG = "This phone's date or time is wrong, so it cannot connect safely. Set the date and time to automatic."
+
+/** What a person reads when the request may have been done: an answer was lost, or the server failed. */
+const val NO_ANSWER = "No answer came back, so the app cannot tell whether it was done. Tap Try again: it is the same request, so it is done only once."
 
 private val TAG = Regex("<[^>]*>")
 private val SPACE = Regex("\\s+")

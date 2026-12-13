@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,7 +25,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.example.erp.core.Alerts
 import com.example.erp.core.AppSettings
@@ -62,14 +62,17 @@ class InboxActions(
     val delegateAll: (to: Receiver, until: LocalDateTime) -> DecisionResult,
 )
 
-/** An alert's shortcut into Inbox: the thing to open and the screen to start on. It decides nothing. */
-data class InboxJump(val id: String, val start: Start = Start.ITEM) {
+/**
+ * An alert's shortcut into Inbox: the thing to open and the screen to start on. It decides nothing. [about] is the
+ * sort of the thing, one of the app's own codes, for the words when the thing no longer waits.
+ */
+data class InboxJump(val id: String, val start: Start = Start.ITEM, val about: com.example.erp.core.About? = null) {
     enum class Start { ITEM, REJECT, DELEGATE }
 }
 
 private enum class InboxView(val word: String, val title: String) { WAITING("Waiting", "Waiting for me"), DECIDED("Done", "Decided by me"), SENT("Sent", "Sent by me") }
 
-private enum class Screen { LIST, ITEM, REJECT, DELEGATE, RESULT, PAST }
+private enum class Screen { LIST, ITEM, REJECT, DELEGATE, RESULT, PAST, SENT }
 
 private fun kind(tone: Tone) = when (tone) {
     Tone.GOOD -> StatusKind.OK
@@ -101,6 +104,7 @@ fun InboxScreen(
     var trouble by remember(openId) { mutableStateOf<String?>(null) }
     // A fingerprint question is open: a second tap on Approve, Reject or Delegate asks and decides nothing.
     var busy by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) { onDispose { FingerprintQuestion.left(busy) } } // b78: its open fingerprint question is closed when the page goes
     var result by remember { mutableStateOf<DecisionResult?>(null) }
     var decidedTitle by remember { mutableStateOf("") }
 
@@ -109,6 +113,7 @@ fun InboxScreen(
     // For a sheet of workers that includes every worker's version: a corrected worker must be looked at again.
     var seen by rememberSaveable(openId, item?.modified, item?.entries?.joinToString("|") { it.modified }) { mutableStateOf(false) }
     val past = decided.firstOrNull { it.item.id == openId }
+    val mine = sent.firstOrNull { it.id == openId }
     var note by remember { mutableStateOf<String?>(null) }
     val toList = { step = Screen.LIST; openId = null; result = null }
     val open = { id: String -> openId = id; step = Screen.ITEM; note = null }
@@ -219,7 +224,7 @@ fun InboxScreen(
                 item, now, online, seen, trouble, onSeen = { seen = it }, onBack = toList, onApprove = { decide(item, Decision.APPROVED, null) },
                 onReject = { trouble = null; step = Screen.REJECT },
                 onReview = { approve, reject -> review(item, approve, reject) },
-                onRemind = { actions.remind(); toList(); note = Alerts.remindNote(remindHours) },
+                onRemind = { actions.remind(); toList(); note = AlertCenter.remindNote(remindHours) },
                 remindHours = remindHours,
                 onDelegate = if (Delegations.canDelegate(item)) ({ trouble = null; step = Screen.DELEGATE }) else null,
             )
@@ -228,10 +233,14 @@ fun InboxScreen(
             BackHandler(onBack = toList)
             PastView(past, now, onBack = toList)
         }
+        step == Screen.SENT && mine != null -> {
+            BackHandler(onBack = toList)
+            SentView(mine, now, onBack = toList)
+        }
         else -> Page {
             Text("Inbox", style = MaterialTheme.typography.headlineMedium, color = Look.Ink)
             ViewSwitch(view) { view = it }
-            Text(view.title, style = MaterialTheme.typography.titleMedium, color = Look.Ink)
+            SectionHeader(view.title, bucket = true)
             if (!online) Notice(StatusKind.NONE, "No connection. This is the last copy. Deciding needs a connection.")
             note?.let { Notice(StatusKind.INFO, it) }
             delegation.running?.let { Notice(StatusKind.WAIT, Delegations.runningLine(it, now) + " End it under More, Delegation.") }
@@ -248,23 +257,20 @@ fun InboxScreen(
                     if (decided.isEmpty()) Text("You have not decided anything yet.", style = MaterialTheme.typography.bodyLarge, color = Look.Muted)
                     for (row in decided) {
                         val since = row.since?.let { " $it" }.orEmpty()
+                        // Its last state, not my first decision: a rejected one presented again and approved reads "Approved" (walk F3).
+                        val state = row.latest ?: row.decision
                         RowCard(
                             R.drawable.ic_inbox, row.item.title, "${row.decision.done} by you, ${Format.dateTime(row.at, now)}.$since",
-                            pill = (if (row.decision == Decision.APPROVED) StatusKind.OK else StatusKind.WARN) to row.decision.done,
+                            pill = (if (state == Decision.APPROVED) StatusKind.OK else StatusKind.WARN) to state.done,
                             onClick = { openId = row.item.id; step = Screen.PAST },
                         )
                     }
                 }
                 InboxView.SENT -> {
                     if (sent.isEmpty()) Text("You have not sent anything for a decision.", style = MaterialTheme.typography.bodyLarge, color = Look.Muted)
-                    // What was rejected is mine to correct, so it comes first.
+                    // What was rejected comes first: I may need to make a new request.
                     for (row in sent.sortedBy { it.state != SentState.REJECTED }) {
-                        val (pillKind, word) = when (row.state) {
-                            SentState.WAITING -> StatusKind.WAIT to "Waiting"
-                            SentState.APPROVED -> StatusKind.OK to "Approved"
-                            SentState.REJECTED -> StatusKind.BAD to "Rejected"
-                        }
-                        RowCard(R.drawable.ic_forward, row.title, Inbox.sentLine(row, now), pill = pillKind to word)
+                        RowCard(R.drawable.ic_forward, row.title, Inbox.sentLine(row, now), pill = sentPill(row.state), onClick = { openId = row.id; step = Screen.SENT })
                     }
                 }
             }
@@ -272,27 +278,37 @@ fun InboxScreen(
     }
 }
 
+/** What the person does after a rejection of what they sent (walk F3): plain, no dead end. */
+private const val REJECTED_NEXT = "Rejected. Make a new request if it is still needed."
+
+private fun sentPill(state: SentState) = when (state) {
+    SentState.WAITING -> StatusKind.WAIT to "Waiting"
+    SentState.APPROVED -> StatusKind.OK to "Approved"
+    SentState.REJECTED -> StatusKind.BAD to "Rejected"
+}
+
+/** One thing I sent (walk F12): where it is now, and after a rejection what to do. Nothing is decided here. */
+@Composable
+private fun SentView(sent: Sent, now: LocalDateTime, onBack: () -> Unit) = Page {
+    TopBar(onBack = onBack)
+    Text(sent.title, style = MaterialTheme.typography.headlineMedium, color = Look.Ink)
+    val (kind, word) = sentPill(sent.state)
+    Status(kind, word)
+    Text(Inbox.sentLine(sent, now), style = MaterialTheme.typography.bodyLarge, color = Look.Ink)
+    if (sent.state == SentState.REJECTED) Text(REJECTED_NEXT, style = MaterialTheme.typography.bodyLarge, color = Look.Muted)
+}
+
 /** Every Inbox screen is one scrolling page in one readable column, so nothing is squeezed at any size. */
 @Composable
-private fun Page(content: @Composable ColumnScope.() -> Unit) {
+private fun Page(content: @Composable ColumnScope.() -> Unit) = CockpitType {
     Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(Look.Gap)) {
         Column(Modifier.widthIn(max = 640.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
     }
 }
 
-/** The three views. Side by side when there is room; one under the other with large text. */
+/** The three views as the design's segmented bar: Waiting | Done | Sent, 48 dp high. */
 @Composable
-private fun ViewSwitch(current: InboxView, onChoose: (InboxView) -> Unit) {
-    @Composable
-    fun button(view: InboxView, modifier: Modifier) {
-        if (view == current) MainButton(view.word, { onChoose(view) }, modifier) else OutlineButton(view.word, { onChoose(view) }, modifier)
-    }
-    if (LocalDensity.current.fontScale > 1.3f) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { for (view in InboxView.entries) button(view, Modifier) }
-    } else {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for (view in InboxView.entries) button(view, Modifier.weight(1f)) }
-    }
-}
+private fun ViewSwitch(current: InboxView, onChoose: (InboxView) -> Unit) = Segmented(InboxView.entries.map { it.word }, current.ordinal, { onChoose(InboxView.entries[it]) })
 
 @Composable
 private fun WaitingRow(item: Item, now: LocalDateTime, onOpen: () -> Unit) {
@@ -310,6 +326,7 @@ private fun WaitingRow(item: Item, now: LocalDateTime, onOpen: () -> Unit) {
             deadline != null && deadline.first != Tone.PLAIN -> kind(deadline.first) to deadline.second
             else -> null
         },
+        chevron = true, minHeight = 84.dp,
         onClick = onOpen,
     )
 }
@@ -374,7 +391,7 @@ private fun ItemView(
     when {
         rejection != null -> {
             Notice(StatusKind.BAD, Inbox.rejectionLine(rejection, now))
-            Text("Correct it where you made it. Where its kind allows, it can be presented again.", style = MaterialTheme.typography.bodyLarge, color = Look.Muted)
+            Text(REJECTED_NEXT, style = MaterialTheme.typography.bodyLarge, color = Look.Muted)
         }
         item.sentByMe -> Notice(StatusKind.INFO, "You sent this. Someone else must decide it.")
         Inbox.amountUnreadable(item) -> Notice(StatusKind.BAD, "The amount is missing or cannot be read on this phone, so nothing can be decided here. Open it on the web.")
@@ -445,9 +462,9 @@ private fun Result(title: String, result: DecisionResult, now: LocalDateTime, ne
             Notice(StatusKind.WARN, "This was changed after you opened it. Nothing was decided. Look at it again.")
             MainButton("Look at it again", onLookAgain)
         }
-        DecisionResult.NotAllowed -> Notice(StatusKind.BAD, "You are not allowed to decide this. Nothing was decided.")
+        DecisionResult.NotAllowed -> RefusalNotice("You are not allowed to decide this. Nothing was decided.")
         DecisionResult.NoConnection -> Notice(StatusKind.NONE, "No connection. Nothing was decided. Try again when you have signal.")
-        is DecisionResult.Failed -> Notice(StatusKind.BAD, result.sentence)
+        is DecisionResult.Failed -> RefusalNotice(result.sentence)
     }
     if (result !is DecisionResult.Changed && next != null) {
         MainButton(if (waitingCount == 1) "Open the next one" else "Open the next one ($waitingCount more)", { onNext(next.id) }, forward = true)

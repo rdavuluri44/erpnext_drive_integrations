@@ -49,27 +49,21 @@ class ReviewTest {
     }
 
     @Test
-    fun aRejectedWorkerMustHaveAReason() {
+    fun aRejectionNeedsNoReason() {
+        // P155 (owner, 1 Dec): a rejection needs no reason; HR and the admin find the cause in the exception's review.
         assertTrue(Reviews.ready(sheet, emptyMap()))
-        assertFalse(Reviews.ready(sheet, mapOf("w2" to null)))
-        assertFalse(Reviews.ready(sheet, mapOf("w2" to " ")))
-        assertTrue(Reviews.ready(sheet, mapOf("w2" to "Not at this site")))
-        assertFalse(Reviews.ready(sheet, mapOf("w2" to "Not at this site", "w3" to null)))
+        assertTrue(Reviews.ready(sheet, mapOf("w2" to null)))
+        assertTrue(Reviews.ready(sheet, mapOf("w2" to " ")))
+        assertTrue(Reviews.ready(sheet, mapOf("w2" to null, "w3" to null)))
         // Nothing of mine in the sheet: nothing to send.
         assertFalse(Reviews.ready(sheet.copy(entries = sheet.entries.takeLast(1)), emptyMap()))
     }
 
     @Test
-    fun oneSignedStepBecomesTheServersCallsTheApprovedTogetherTheRejectedPerReason() {
-        val calls = Reviews.calls(sheet, mapOf("w2" to "Not at this site", "w4" to "Photo not clear", "w1" to "Not at this site", "w5" to "ignored"))
-        assertEquals(
-            listOf(
-                Reviews.Call(true, listOf("w3")),
-                Reviews.Call(false, listOf("w1", "w2"), "Not at this site"),
-                Reviews.Call(false, listOf("w4"), "Photo not clear"),
-            ),
-            calls,
-        )
+    fun oneSignedStepBecomesTheServersCallsTheApprovedTogetherTheRejectedTogether() {
+        val calls = Reviews.calls(sheet, mapOf("w2" to "", "w4" to "", "w1" to "", "w5" to "ignored"))
+        // No reason is sent with a rejection (P155).
+        assertEquals(listOf(Reviews.Call(true, listOf("w3")), Reviews.Call(false, listOf("w1", "w2", "w4"))), calls)
         assertEquals(listOf(Reviews.Call(true, listOf("w1", "w2", "w3", "w4"))), Reviews.calls(sheet, emptyMap()))
         // Every entry of mine is in exactly one call; what is not mine is in none.
         assertEquals(listOf("w1", "w2", "w3", "w4"), calls.flatMap { it.entries }.sorted())
@@ -78,8 +72,8 @@ class ReviewTest {
     @Test
     fun theAnswerSaysWhatHappenedToEachGroup() {
         assertEquals("4 approved.", Reviews.sentence(sheet, 4, 0, 0))
-        assertEquals("3 approved. 1 rejected and sent back to be corrected.", Reviews.sentence(sheet, 3, 1, 0))
-        assertEquals("2 approved. 1 rejected and sent back to be corrected. 1 could not be done and is still in the list.", Reviews.sentence(sheet, 2, 1, 1))
+        assertEquals("3 approved. 1 rejected. The project manager reviews it.", Reviews.sentence(sheet, 3, 1, 0))
+        assertEquals("2 approved. 2 rejected. The project manager reviews them. 1 could not be done and is still in the list.", Reviews.sentence(sheet, 2, 2, 1))
         assertEquals("2 could not be done and are still in the list.", Reviews.sentence(sheet, 0, 0, 2))
         assertEquals("3 verified.", Reviews.sentence(sheet.copy(kind = ItemKind.ATTENDANCE_VERIFY), 3, 0, 0))
         assertEquals("Nothing was done.", Reviews.sentence(sheet, 0, 0, 0))
@@ -87,11 +81,11 @@ class ReviewTest {
 
     @Test
     fun theReasonsOfferedFitWhatIsRejected() {
-        assertTrue("Photo not clear" in Reviews.reasons(ItemKind.ATTENDANCE_APPROVE))
-        assertEquals(Reviews.reasons(ItemKind.ATTENDANCE_APPROVE), Reviews.reasons(ItemKind.ATTENDANCE_VERIFY))
-        assertFalse("Photo not clear" in Reviews.reasons(ItemKind.PAYMENT))
+        // Attendance asks for no reason (P155); the other kinds keep theirs.
+        assertTrue(Reviews.reasons(ItemKind.ATTENDANCE_APPROVE).isEmpty())
+        assertTrue(Reviews.reasons(ItemKind.ATTENDANCE_VERIFY).isEmpty())
         assertTrue("Amount is wrong" in Reviews.reasons(ItemKind.PAYMENT))
         assertFalse("Amount is wrong" in Reviews.reasons(ItemKind.LEAVE))
-        for (kind in ItemKind.entries) assertTrue(kind.name, Reviews.reasons(kind).size in 3..5)
+        for (kind in ItemKind.entries - setOf(ItemKind.ATTENDANCE_APPROVE, ItemKind.ATTENDANCE_VERIFY)) assertTrue(kind.name, Reviews.reasons(kind).size in 3..5)
     }
 }

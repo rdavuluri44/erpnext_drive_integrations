@@ -17,6 +17,16 @@ import androidx.compose.ui.unit.dp
 import com.example.erp.core.Alerts
 import com.example.erp.core.AppSettings
 
+/**
+ * What the phone had alerts for at one moment ([AlertCenter.waitingMarks]): the marks Inbox lists, the count of
+ * arrivals up to then, and each mark's kept `seq`. Inbox takes it before a reading and hands back those not listed.
+ */
+data class KnownAlerts(
+    val marks: Set<String> = emptySet(), val generation: Long = 0L, val seqs: Map<String, Long> = emptyMap(),
+    /** P183: the mark of the Several alert, if it is shown; it goes when `phone_pending` reads empty. */
+    val several: String? = null,
+)
+
 /** Every tap on the Alerts screen. All are required. */
 class AlertActions(
     /** Does the one thing that unblocks alerts: asks the phone's permission, or opens the right phone setting. */
@@ -30,6 +40,12 @@ class AlertActions(
     val remind: () -> Unit,
     /** The person is looking at a place ("chat", "notice", "mail"): its alert has done its work and goes. */
     val seen: (what: String) -> Unit,
+    /** The marks this phone has alerts for that Inbox lists ([AlertCenter.waitingMarks]). Blocks: off the main thread. */
+    val waitingMarks: () -> KnownAlerts = { KnownAlerts() },
+    /** Those Inbox's reading showed are no longer waiting: their alerts go ([AlertCenter.noLongerWaiting]). Blocks. */
+    val noLongerWaiting: (KnownAlerts) -> Unit = {},
+    /** "Try again": Google is asked for the address again if it gave none, and the server is told again. */
+    val registerAgain: () -> Unit = {},
 )
 
 /** How long a test waits before it shows, so the person can lock the phone or close the app first. */
@@ -49,49 +65,54 @@ fun AlertsScreen(view: AlertsView, testBuild: Boolean, actions: AlertActions, re
         Column(Modifier.widthIn(max = 640.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Alerts", style = MaterialTheme.typography.headlineMedium, color = Look.Ink)
             val fix = view.fix
-            if (view.blocked != null && fix != null) ActionMessage(StatusKind.BAD, "Alerts are blocked: ${view.blocked}", fix.label, { actions.fix(fix) })
-            else Notice(StatusKind.OK, "Alerts can show on this phone.")
+            if (view.blocked != null && fix != null) {
+                ActionMessage(StatusKind.BAD, "Alerts are blocked: ${view.blocked}", fix.label, { actions.fix(fix) })
+                NoPage(view, fix)
+            } else Notice(StatusKind.OK, "Alerts can show on this phone.")
             if (view.blocked == null && !view.fullPage) {
                 ActionMessage(StatusKind.WARN, "The full page over a locked screen is not allowed on this phone yet. Approvals still ring, as a banner.", Fix.FULL_PAGE.label, { actions.fix(Fix.FULL_PAGE) })
+                NoPage(view, Fix.FULL_PAGE)
             }
             // While the phone is in use the phone itself shows only a banner; the full page there is the person's choice.
             if (view.blocked == null) when (view.onTop) {
-                false -> ActionMessage(StatusKind.NONE, "While you use the phone, an approval comes as a banner at the top. To get the full page then too, allow this app to show over other apps: find this app in the list that opens and switch it on.", Fix.ON_TOP.label, { actions.fix(Fix.ON_TOP) })
+                false -> {
+                    ActionMessage(StatusKind.NONE, "While you use the phone, an approval comes as a banner at the top. To get the full page then too, allow this app to show over other apps: find this app in the list that opens and switch it on.", Fix.ON_TOP.label, { actions.fix(Fix.ON_TOP) })
+                    NoPage(view, Fix.ON_TOP)
+                }
                 null -> Notice(StatusKind.NONE, "While you use this phone, an approval comes as a banner at the top. This phone cannot show the full page then.")
                 true -> Notice(StatusKind.OK, "Allowed: the full page can also show while you use the phone. Not during a call.")
             }
             if (!view.connected) Notice(StatusKind.NONE, "This build is not connected to the alert service, so nothing arrives by itself. The test below still works.")
+            // b11: whether the server took this phone for the person's alerts (never the address); only while signed in.
+            // Google gave no address at all: its own words, whoever is signed in. Either way "Try again" asks once more.
+            else if (view.noAddress) {
+                Notice(StatusKind.BAD, NO_ADDRESS)
+                OutlineButton("Try again", actions.registerAgain)
+            } else when (view.registered) {
+                true -> Notice(StatusKind.OK, REGISTERED)
+                false -> {
+                    Notice(StatusKind.NONE, NOT_REGISTERED)
+                    OutlineButton("Try again", actions.registerAgain)
+                }
+                null -> Unit
+            }
+            ClosedApp(view, actions)
+            // "Remind me" is in test builds only until the phone can ask what still waits before ringing again (4.13).
+            val reminders = if (testBuild) "Reminders come $every, at any hour, while something waits." else "While something waits, you are reminded of it."
             Text(
-                "Approvals ring at any time, unless your phone is on silent or on Do not disturb. Reminders come every 4 hours between 07:00 and 21:00. An alert never shows a name or an amount; you see those after your fingerprint.",
+                "Approvals ring at any time, unless your phone is on silent or on Do not disturb. $reminders An alert never shows a name or an amount; you see those after your fingerprint.",
                 style = MaterialTheme.typography.bodyLarge, color = Look.Muted,
             )
             MainButton("Test my alerts", { actions.signal(mapOf("kind" to "test")) })
-            Text("It rings in about $TEST_WAIT_SECONDS seconds; the phone may take up to a minute. Lock the phone now, or close the app, to see the full page a real approval shows. \"$remind\" on a real approval brings it back $every, at any hour, until nothing waits.", style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
+            val again = if (testBuild) " \"$remind\" on a real approval brings it back $every, at any hour, until nothing waits." else ""
+            Text("It rings in about $TEST_WAIT_SECONDS seconds; the phone may take up to a minute. Lock the phone now, or close the app, to see the full page a real approval shows.$again", style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
 
             Eyebrow("The kinds")
             for (kind in AlertKind.entries) RowCard(R.drawable.ic_bell, kind.title, kind.text + " Tap for the phone's own switch.", onClick = { actions.openKind(kind) })
+            if (view.fix != Fix.KIND_SETTING) NoPage(view, Fix.KIND_SETTING)
 
             if (testBuild) {
-                Eyebrow("Test signals (test builds)")
-                Text("Each arrives after about $TEST_WAIT_SECONDS seconds (the phone may take up to a minute), also when the app is closed.", style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
-                Text("While the app is open and unlocked, an approval shows a line at the top instead of the full page, and chat and mail make no banner. Leave the app or lock the phone to see the alert itself.", style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
-                Text("In test builds \"$remind\" comes back after ${if (remindHours == 1) "1 minute" else "$remindHours minutes"}. The two approvals below name things of the made-up Inbox, so Approve and Reject on the alert open them.", style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
-                // The owner's shapes of 28 November 2026: a kind, the server's mark, and a short code for the sort of thing.
-                fun approval(about: String, mark: String) = mapOf("v" to "2", "kind" to "approval", "needs" to "decide", "mark" to mark, "about" to about)
-                fun remove(mark: String) = mapOf("v" to "2", "kind" to "remove", "mark" to mark)
-                OutlineButton("Signal: an approval", { actions.signal(approval("payment", STAND_IN_PAYMENT)) })
-                OutlineButton("Signal: a second approval", { actions.signal(approval("leave", STAND_IN_LEAVE)) })
-                OutlineButton("Signal: reminder, 3 waiting, 8 hours", { actions.signal(mapOf("kind" to "reminder", "count" to "3", "oldest_hours" to "8")) })
-                OutlineButton("Signal: the second approval was decided", { actions.signal(remove(STAND_IN_LEAVE)) })
-                OutlineButton("Signal: the first approval was decided", { actions.signal(remove(STAND_IN_PAYMENT)) })
-                OutlineButton("Signal: rejected, to correct", { actions.signal(mapOf("v" to "2", "kind" to "returned", "needs" to "decide", "mark" to "000000000000000000000000000000c3")) })
-                OutlineButton("Signal: a chat message to me", { actions.signal(mapOf("kind" to "message", "room" to "direct-Project manager")) })
-                OutlineButton("Signal: a message in a team room", { actions.signal(mapOf("kind" to "message", "room" to "site-a-engineers", "prio" to "normal")) })
-                OutlineButton("Signal: the chats were read elsewhere", { actions.signal(mapOf("kind" to "read", "what" to "chat")) })
-                OutlineButton("Signal: mail", { actions.signal(mapOf("kind" to "mail", "mail" to "t4")) })
-                OutlineButton("Signal: the mail was read elsewhere", { actions.signal(mapOf("kind" to "read", "what" to "mail")) })
-                OutlineButton("Signal: with a name and an amount in it", { actions.signal(mapOf("v" to "2", "kind" to "approval", "mark" to "000000000000000000000000000000d4", "about" to "Pay A. Example 1,50,000.00", "title" to "Pay A. Example 1,50,000.00", "body" to "Pay A. Example 1,50,000.00")) })
-                OutlineButton("Remove every alert now", actions.removeAll, danger = true)
+                TestParts.AlertSignals(actions, remind, remindHours)
 
                 Eyebrow("Delivery address (test builds)")
                 val address = view.address
@@ -105,4 +126,38 @@ fun AlertsScreen(view: AlertsView, testBuild: Boolean, actions: AlertActions, re
             }
         }
     }
+}
+
+/** The Alerts screen's line when the server took this phone for the person's alerts. */
+const val REGISTERED = "This phone gets your alerts."
+
+/** ... and when it has not yet: the start answer registers it while connected. */
+const val NOT_REGISTERED = "Not registered yet: open the app while connected."
+
+/** ... and when Google gave this phone no address to deliver to (second review of b87ff11). */
+const val NO_ADDRESS = "This phone gets no alert address from Google. Alerts cannot reach it; check Google Play services."
+
+/** Under the part whose button opened no settings page ([AlertsView.noPage]); any later button clears it. */
+@Composable
+private fun NoPage(view: AlertsView, part: Fix) {
+    if (view.noPage == part) Notice(StatusKind.NONE, "This phone did not open a settings page. Open Settings, then Apps, then this app, by hand.")
+}
+
+/**
+ * b11: what the phone's maker may do to the alerts of a closed app, the steps for this maker, whether Android's battery
+ * optimisation is on for the app, and a button to the closest settings page. It says what to set, never that alerts
+ * will then arrive.
+ */
+@Composable
+private fun ClosedApp(view: AlertsView, actions: AlertActions) {
+    Eyebrow("When the app is closed")
+    Text(
+        "Some phones stop a closed app to save battery, and its alerts then come late or not at all. Set these on this phone:",
+        style = MaterialTheme.typography.bodyLarge, color = Look.Muted,
+    )
+    view.maker.steps.forEachIndexed { n, step -> Text("${n + 1}. $step", style = MaterialTheme.typography.bodyLarge, color = Look.Ink) }
+    if (view.batteryFree) Notice(StatusKind.OK, "Battery: Android's battery optimisation is off for this app.")
+    else Notice(StatusKind.WARN, "Battery: Android's battery optimisation is on for this app. It may hold back alerts while the app is closed.")
+    OutlineButton(Fix.BATTERY.label, { actions.fix(Fix.BATTERY) })
+    NoPage(view, Fix.BATTERY)
 }

@@ -6,13 +6,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -24,6 +29,7 @@ import com.example.erp.core.Palette
 import com.example.erp.core.Palettes
 import com.example.erp.core.Tracer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -64,17 +70,23 @@ class ScreensTest {
     private var lineAnswers = mutableListOf<Boolean>()
 
     // A test build starts from the stand-in server's settings, as on the phone.
-    private fun show(palette: Palette, testBuild: Boolean = true, withTraces: Boolean = true, alerts: AlertsView = AlertsView(connected = true, address = "delivery-address-for-tests"), goTo: Place? = null, goTool: Tool? = null, goItem: InboxJump? = null, line: String? = null, settings: AppSettings = STAND_IN_SETTINGS.settings) {
+    private var signOuts = 0
+
+    // The phone's own Back, as the frame hears it (walk R8).
+    private var backs: androidx.activity.OnBackPressedDispatcher? = null
+    private fun phoneBack() = compose.runOnUiThread { backs!!.onBackPressed() }
+
+    private fun show(palette: Palette, testBuild: Boolean = true, withTraces: Boolean = true, alerts: AlertsView = AlertsView(connected = true, address = "delivery-address-for-tests"), goTo: Place? = null, goTool: Tool? = null, goItem: InboxJump? = null, line: String? = null, settings: AppSettings = STAND_IN_SETTINGS.settings, signedIn: String? = null, newerServer: Boolean = false, updateNotice: String? = null) {
         val tracer = Tracer()
-        if (withTraces) sampleTraces(tracer)
+        if (withTraces) TestParts.sampleTraces(tracer)
         compose.setContent {
             var traces by androidx.compose.runtime.remember { mutableStateOf(tracer.all()) }
             var automatic by androidx.compose.runtime.remember { mutableStateOf(true) }
             var forced by androidx.compose.runtime.remember { mutableStateOf(false) }
-            var note by androidx.compose.runtime.remember { mutableStateOf<String?>(null) }
+            backs = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
             ErpTheme(if (forced) Palettes.OUTDOOR else palette) {
                 AppFrame(
-                    FrameState(if (forced) Palettes.OUTDOOR else palette, testBuild, traces, phone, "Test Phone", "0.1.0", hasLightSensor = true, automaticOutdoor = automatic, forcedOutdoor = forced, lux = 24f, safeNote = note, alerts = alerts, settings = settings),
+                    FrameState(if (forced) Palettes.OUTDOOR else palette, testBuild, traces, phone, "Test Phone", "0.1.0", hasLightSensor = true, automaticOutdoor = automatic, forcedOutdoor = forced, lux = 24f, alerts = alerts, settings = settings, signedIn = signedIn, newerServer = newerServer, updateNotice = updateNotice),
                     alertActions = AlertActions(
                         fix = { alertCalls += "fix ${it.name}" },
                         openKind = { alertCalls += "kind ${it.id}" },
@@ -82,6 +94,7 @@ class ScreensTest {
                         removeAll = { alertCalls += "remove all" },
                         remind = { alertCalls += "remind" },
                         seen = { seenCalls += it },
+                        registerAgain = { alertCalls += "register again" },
                     ),
                     goTo = goTo,
                     goTool = goTool,
@@ -89,11 +102,10 @@ class ScreensTest {
                     line = line,
                     onLine = { lineAnswers += it },
                     sign = { what, done -> signed += what; done(fingerprintMatches, if (fingerprintMatches) null else com.example.erp.core.LockRules.missWords(1)) },
-                    onAddSample = { sampleTraces(tracer); traces = tracer.all() },
+                    onAddSample = { TestParts.sampleTraces(tracer); traces = tracer.all() },
                     onAutomaticOutdoor = { automatic = it },
                     onForcedOutdoor = { forced = it },
-                    onTryConnection = { tracer.start("req_0123456789abcdef", "Connection test"); tracer.mark("req_0123456789abcdef", com.example.erp.core.Point.NETWORK, false, "no answer"); traces = tracer.all() },
-                    onSafeNote = { note = "A note saved Today, 10:42 was read back from the safe." },
+                    onSignOut = if (signedIn != null) ({ signOuts++ }) else null,
                 )
             }
         }
@@ -137,23 +149,32 @@ class ScreensTest {
         // Every made-up day on Today: each role and each situation.
         place(Place.COCKPIT).performClick()
         for (day in Day.entries) {
-            compose.onNodeWithText("Role: ${day.label}").assertIsDisplayed()
+            role(day).performClick()
+            role(day).assertIsSelected()
             checkLayout("$name / today, ${day.label}")
-            compose.onNodeWithText("Role: ${day.label}").performClick()
         }
-        compose.onNodeWithText("Role: ${Day.SUPERVISOR.label}").assertIsDisplayed()
+        role(Day.SUPERVISOR).performClick()
         // Inbox: the three views; every waiting item opens, and so do "Reject" and "Decide later"; all lead back.
         place(Place.INBOX).performClick()
         for (view in listOf("Done", "Sent", "Waiting")) {
-            tap(view)
+            inboxView(view)
             checkLayout("$name / inbox, $view")
         }
-        for (item in listOf("Purchase request: cement", "Attendance, Site A, 6 workers", "Payment to a supplier", "Purchase request: steel", "Leave, 3 days", "Advance for site expenses")) {
+        for (item in listOf("Attendance, Site A, 6 workers", "Payment to a supplier", "Purchase request: steel", "Leave, 3 days")) {
             tap(item)
             reach(compose.onNode(hasText(item) and !hasClickAction())).assertIsDisplayed()
             checkLayout("$name / inbox item $item")
             reach(compose.onNodeWithContentDescription("Back")).performClick()
         }
+        // Walk F12: what I sent opens its own page.
+        tap("Sent")
+        for (item in listOf("Purchase request: cement", "Advance for site expenses")) {
+            tap(item)
+            reach(compose.onNode(hasText(item) and !hasClickAction())).assertIsDisplayed()
+            checkLayout("$name / inbox sent $item")
+            reach(compose.onNodeWithContentDescription("Back")).performClick()
+        }
+        inboxView("Waiting")
         tap("Payment to a supplier")
         tap("Reject")
         shown("Accounts, S. Example is told. A reason is not required")
@@ -166,7 +187,13 @@ class ScreensTest {
         checkLayout("$name / inbox, a past decision")
         reach(compose.onNodeWithContentDescription("Back")).performClick()
         // Everything behind More opens its own screen and leads back to More.
-        for (tool in Tool.entries) {
+        // Faces of the team is listed under More for HR and the admin only (walk F1); a test build has neither.
+        // Away-day incidents is listed only with the server's answer for HR or a manager (P173); Verify my number and
+        // Sign out other devices only signed in (P184, P183).
+        // Sign in on a computer is reached through its own test (hybrid/ComputerSignInScreenTest.kt); Access requests
+        // only with the server's part for the admin or a project manager (AccessRequestsScreenTest.kt); Faces to check only
+        // with the server's part for a project manager (FaceChecksScreenTest.kt).
+        for (tool in Tool.entries - Tool.FACES - Tool.PRESENCE - Tool.FACE_CHECKS - Tool.NUMBER - Tool.RECEIVER - Tool.SESSIONS - Tool.COMPUTER - Tool.FILES - Tool.ACCESS - Tool.PHONES - Tool.RECEIVERS - Tool.ZONES - Tool.WALK - Tool.EXCEPTIONS) {
             tool(tool)
             reach(compose.onNode(hasText(tool.title) and !hasClickAction())).assertIsDisplayed()
             checkLayout("$name / ${tool.title}")
@@ -188,10 +215,15 @@ class ScreensTest {
         for (situation in Situation.entries) {
             compose.onNodeWithText("Situation: ${situation.label}").assertIsDisplayed()
             checkLayout("$name / welcome, ${situation.label}")
-            compose.onNodeWithContentDescription("Help").performClick()
-            shown("How it works")
-            checkLayout("$name / how it works")
-            compose.onNodeWithText("Back").performScrollTo().performClick()
+            // The sign-in's own screens carry no help: "How it works" describes the access request, which is not live.
+            val signInScreen = situation in setOf(Situation.SIGN_IN, Situation.SIGN_IN_STARTED, Situation.SIGN_IN_ENDED, Situation.SIGN_IN_NO_COUNT, Situation.WORKING, Situation.STUCK, Situation.UPDATE, Situation.FORM, Situation.FORM_PROBLEMS, Situation.REKEY_FORM)
+            assertEquals("help on ${situation.label}", if (signInScreen) 0 else 1, compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Help")).fetchSemanticsNodes().size)
+            if (!signInScreen) {
+                compose.onNodeWithContentDescription("Help").performClick()
+                shown("How it works")
+                checkLayout("$name / how it works")
+                compose.onNodeWithText("Back").performScrollTo().performClick()
+            }
             compose.onNodeWithText("Situation: ${situation.label}").performClick()
         }
         compose.onNodeWithText("Situation: ${Situation.NEW.label}").assertIsDisplayed()
@@ -227,10 +259,9 @@ class ScreensTest {
         tap("Folder: Sent")
         tap("Received")
         tap("Project manager")
-        tap("pour-checklist.pdf")
-        shown("Attachments open here, inside the app.")
-        checkLayout("$name / attachment")
-        reach(compose.onNodeWithContentDescription("Back")).performClick()
+        // Walk F12: an attachment that cannot open says so on its row and is no silent button.
+        shown("This file cannot be opened on the phone yet.")
+        assertEquals(0, compose.onAllNodes(hasText("pour-checklist.pdf") and hasClickAction()).fetchSemanticsNodes().size)
         reach(compose.onNode(hasText("Reply") and hasClickAction())).assertIsDisplayed()
     }
 
@@ -254,10 +285,11 @@ class ScreensTest {
         // The link says where it leads, asks, and "do not open" opens nothing.
         tap("Link to portal.supplier-example.net")
         shown("It leads to portal.supplier-example.net.")
-        tap("Do not open")
+        // Walk F13: the question is a dialog, on screen wherever the link was.
+        inDialog("Do not open").performClick()
         shown("Stand-in: nothing is sent.")
         tap("Link to portal.supplier-example.net")
-        tap("Open portal.supplier-example.net")
+        inDialog("Open portal.supplier-example.net").performClick()
         shown("the browser would open portal.supplier-example.net")
         reach(compose.onNodeWithContentDescription("Back")).performClick()
         // Opening read it. The company's name in front of another domain is shown as what it is.
@@ -322,28 +354,61 @@ class ScreensTest {
 
     private fun tap(label: String) = reach(compose.onNode(hasText(label) and hasClickAction())).performClick()
 
+    /** A button of the open dialog (the page behind it may have a button with the same word). */
+    private fun inDialog(label: String) = compose.onNode(hasText(label) and hasClickAction() and androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.isDialog()))
+
+    /** Every button of the open dialog is at least 48 dp tall. */
+    private fun checkTargets(where: String) {
+        val dialog = androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.isDialog())
+        val nodes = compose.onAllNodes(hasClickAction() and dialog).fetchSemanticsNodes()
+        assertTrue("$where: no buttons", nodes.isNotEmpty())
+        for (node in nodes) assertTrue("$where: a tap target is only ${node.size.height} px tall", node.size.height >= with(node.layoutInfo.density) { 48.dp.toPx() } - 1)
+    }
+
     private fun shown(text: String) = reach(compose.onNodeWithText(text, substring = true)).assertIsDisplayed()
+
+    /** One part of Inbox's segmented bar, read out as a tab (a Sent row can carry the same word as its pill). */
+    private fun inboxView(label: String) = reach(compose.onNode(hasText(label) and hasClickAction() and androidx.compose.ui.test.SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Tab))).performClick()
+
+    private fun heading(text: String) = reach(compose.onNode(hasText(text) and !hasClickAction())).assertIsDisplayed()
 
     /** Every button of the Welcome screens leads to the situation it names; none is a dead end. */
     @Test
     fun everyWelcomeButtonLeadsSomewhere() {
         show(Palettes.LIGHT)
         tool(Tool.WELCOME)
+        fun go(to: Situation) {
+            while (compose.onAllNodesWithText("Situation: ${to.label}").fetchSemanticsNodes().isEmpty()) compose.onNodeWithText("Situation:", substring = true).performClick()
+        }
         shown("Your phone becomes your key.")
         tap("Request access")
-        shown("Request sent")
-        shown("Meet them with this phone and your ID.")
-        shown("+91 90••• ••000")
-        // Cancelling asks once more, and "keep" really keeps.
-        tap("Cancel my request")
-        shown("Cancel this request?")
+        shown("Who you are")
+        shown("I confirm that the only fingerprints and face enrolled on this phone are my own")
+        tap("Open the camera") // the stand-in starts no camera and answers no photo
+        shown("Only your project manager sees it, and it is deleted after the check.")
+        tap("Confirm with fingerprint and send")
+        shown("Show this code to your project manager")
+        shown("042 517")
+        // Starting again asks once more, and "keep" really keeps.
+        tap("Start again")
+        shown("Start again?")
         tap("Keep my request")
         shown("Request sent")
-        tap("Check again") // the project manager confirmed
-        shown("Checks your request next.")
-        tap("Check again") // the admin approved
-        shown("Approved. Make your key")
-        shown("STEP 5 OF 5")
+        tap("Check now") // the project manager confirmed
+        shown("Your project manager confirmed who you are.")
+        tap("Check now") // the admin approved and the link came
+        shown("Make your sign-in key")
+        shown("The key is for name@example.com.")
+        tap("Make my key")
+        shown("Signing you in")
+        go(Situation.WAITING)
+        tap("Start again")
+        tap("Yes, start again")
+        shown("Who you are")
+        // The form's own Back (the preview's frame has one too, above it).
+        compose.onAllNodesWithContentDescription("Back").onLast().performClick()
+        shown("Your phone becomes your key.")
+        go(Situation.MAKE_LOCK)
         tap("Make my key")
         shown("Welcome back")
         shown("This phone's key belongs to name@example.com.")
@@ -351,15 +416,107 @@ class ScreensTest {
         shown("3 tries left")
         tap("Open with fingerprint") // and then with the last one
         shown("not recognised too many times in a row")
-        compose.onNodeWithText("Situation: ${Situation.GONE.label}").performClick() // round to "new here"
-        repeat(Situation.UNLOCK.ordinal) { compose.onNodeWithText("Situation:", substring = true).performClick() }
-        // From waiting, a confirmed cancel leads back to the start.
-        compose.onNodeWithText("Situation: ${Situation.UNLOCK.label}").performClick() // after a miss
-        shown("3 tries left")
-        repeat(Situation.entries.size - Situation.MISS.ordinal + Situation.WAITING.ordinal) { compose.onNodeWithText("Situation:", substring = true).performClick() }
-        tap("Cancel my request")
-        tap("Yes, cancel my request")
-        shown("Your phone becomes your key.")
+    }
+
+    /** The sign-in's screens: every button leads on, "update the app" offers nothing, and sign-out asks once more. */
+    @Test
+    fun everySignInButtonLeadsSomewhereAndUpdateOffersNothing() {
+        show(Palettes.LIGHT)
+        tool(Tool.WELCOME)
+        fun go(to: Situation) {
+            while (compose.onAllNodesWithText("Situation: ${to.label}").fetchSemanticsNodes().isEmpty()) compose.onNodeWithText("Situation:", substring = true).performClick()
+        }
+        fun buttons() = compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().size
+        go(Situation.SIGN_IN)
+        shown("Sign in with your fingerprint. This phone's key does it: no password.")
+        shown("You sign in to erp.example.com.")
+        shown("This phone's key signs in as name@example.com.")
+        // Everything else that can be tapped (the bar, the preview's own switch) is the same on every situation.
+        val around = buttons() - 1
+        tap("Sign in with fingerprint")
+        shown("Signing you in")
+        assertEquals("nothing to tap while the server is asked", around, buttons())
+        go(Situation.SIGN_IN_STARTED)
+        shown("A sign-in was started.")
+        tap("Sign in with fingerprint")
+        shown("Signing you in")
+        go(Situation.SIGN_IN_ENDED)
+        shown("The company system ended your sign-in on this phone.")
+        tap("Sign in with fingerprint")
+        shown("Signing you in")
+        go(Situation.STUCK)
+        shown("No connection, so the sign-in could not be finished.")
+        tap("Try again")
+        shown("Signing you in")
+        // Sign-out asks once, in a dialog, and "Cancel" really stays.
+        go(Situation.STUCK)
+        tap("Sign out")
+        shown(SIGN_OUT_QUESTION)
+        inDialog("Cancel").performClick()
+        absent(SIGN_OUT_QUESTION)
+        shown("Not finished")
+        tap("Sign out")
+        inDialog("Sign out").performClick()
+        shown("Sign in with your fingerprint.")
+        go(Situation.UPDATE)
+        shown("Update the app")
+        shown("version 0.1.0")
+        shown("version 0.2.0 or newer")
+        assertEquals("update offers nothing", around, buttons())
+    }
+
+    /** More, This phone: who is signed in and to which server; sign-out asks once more. */
+    @Test
+    fun thisPhoneSaysWhoIsSignedInAndSignOutAsksOnceMore() {
+        // P142: the role line, never the user ID; P143: the newer release's address as text, never a link the app opens.
+        val update = "A newer version of the app is ready (0.2.0). Download it in the phone's browser from " + "https" + "://erp.example.com/app-download"
+        show(Palettes.LIGHT, signedIn = "Person A (Supervisor), on erp.example.com", newerServer = true, updateNotice = update)
+        tool(Tool.PHONE)
+        shown("Signed in")
+        shown("Person A (Supervisor), on erp.example.com")
+        shown("The company system is newer than this app.")
+        shown(update)
+        assertEquals("the address is text, never a button", 0, compose.onAllNodes(hasText(update, substring = true) and hasClickAction()).fetchSemanticsNodes().size)
+        tap("Sign out")
+        shown(SIGN_OUT_QUESTION)
+        inDialog("Cancel").performClick()
+        assertEquals("Cancel changes nothing", 0, signOuts)
+        absent(SIGN_OUT_QUESTION)
+        shown("Person A (Supervisor), on erp.example.com")
+        // Back closes it and changes nothing.
+        tap("Sign out")
+        shown(SIGN_OUT_QUESTION)
+        (org.robolectric.shadows.ShadowDialog.getLatestDialog() as androidx.activity.ComponentDialog).onBackPressedDispatcher.onBackPressed()
+        compose.waitForIdle()
+        assertEquals("Back changes nothing", 0, signOuts)
+        absent(SIGN_OUT_QUESTION)
+        // So does a tap beside it.
+        tap("Sign out")
+        shown(SIGN_OUT_QUESTION)
+        val beside = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+        val at = android.os.SystemClock.uptimeMillis()
+        for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+            beside.dispatchTouchEvent(android.view.MotionEvent.obtain(at, at, action, -500f, -500f, 0))
+        }
+        compose.waitForIdle()
+        assertEquals("a tap beside it changes nothing", 0, signOuts)
+        absent(SIGN_OUT_QUESTION)
+        shown("Person A (Supervisor), on erp.example.com")
+        tap("Sign out")
+        compose.onNode(androidx.compose.ui.test.isDialog()).assertExists()
+        checkTargets("the sign-out dialog")
+        inDialog("Sign out").performClick()
+        assertEquals(1, signOuts)
+        absent(SIGN_OUT_QUESTION)
+    }
+
+    @Test
+    fun aTestBuildWithoutAServerSaysThatNobodyIsSignedInAndOffersNoSignOut() {
+        show(Palettes.LIGHT)
+        tool(Tool.PHONE)
+        shown("Nobody: this test build has nothing to sign in to")
+        absent("Sign out")
+        absent("The company system is newer")
     }
 
     @Test
@@ -369,23 +526,126 @@ class ScreensTest {
         fun go(to: Situation) {
             while (compose.onAllNodesWithText("Situation: ${to.label}").fetchSemanticsNodes().isEmpty()) compose.onNodeWithText("Situation:", substring = true).performClick()
         }
+        go(Situation.APPROVED)
+        shown("Approved. The app makes your sign-in key now.")
+        go(Situation.LINK_LOST)
+        shown("Ask your admin to approve your request again.")
         go(Situation.OFFLINE)
         shown("Cannot check right now: no connection.")
         go(Situation.REFUSED)
-        shown("The admin refused this request. Reason given: The mobile number does not match our records.")
-        tap("Request again")
-        shown("Your phone becomes your key.")
+        shown("refused after the identity check")
+        assertEquals("no code once it is closed", 0, compose.onAllNodesWithText("042 517").fetchSemanticsNodes().size)
+        tap("Ask again")
+        shown("Who you are")
         go(Situation.EXPIRED)
-        shown("not approved in the allowed time")
-        tap("Request again")
-        shown("Your phone becomes your key.")
+        shown("This request ran out")
+        tap("Ask again")
+        shown("Who you are")
+        go(Situation.FORM_PROBLEMS)
+        shown("Enter your work mail address, like name@example.com.")
+        shown("Take a photo of your face.")
         go(Situation.WEAK_PHONE)
         shown("No key was made.")
         assertEquals(0, compose.onAllNodesWithText("Make my key").fetchSemanticsNodes().size)
+        // B1: a new key is offered only when this phone's key can never sign in again, and given up only after a yes.
+        go(Situation.SIGN_IN_ENDED)
+        absent("Ask for a new key")
+        go(Situation.SIGN_IN_NO_COUNT)
+        shown(AppKey.NO_COUNT)
+        tap("Ask for a new key")
+        shown(NEW_KEY_QUESTION)
+        inDialog("Keep my key").performClick()
+        absent(NEW_KEY_QUESTION)
+        shown("Sign in with fingerprint")
+        tap("Ask for a new key")
+        inDialog("Give up this key").performClick()
+        // P172: a key the person had leads to the re-key, its reason known.
+        shown("Prove it's you")
+        shown("Why you need a new key")
         go(Situation.GONE)
         shown("not recognised too many times in a row")
-        tap("Request a new key")
+        shown(KEY_GONE_OLD_KEY)
+        tap("Ask for a new key")
         shown("Your phone becomes your key.")
+        shown(HAD_THE_APP)
+        tap("I had the app before")
+        shown("Prove it's you")
+        go(Situation.GONE)
+        tap("Prove it's you with your face")
+        shown("Prove it's you")
+        tap("Confirm with fingerprint and send")
+        // The re-key waits for its face check: no check code, the face check offered.
+        shown(com.example.erp.core.SignupState.FACE_NEEDED.words)
+        absent("Show this code to your project manager")
+        tap("Take the face check")
+        shown(com.example.erp.core.SignupState.FACE_MATCHED.words)
+        tap("Check now")
+    }
+
+    /** The erase warning on the sign-in screen compares user IDs only, never the shown name; the dialog needs [WelcomeFacts.newKey]. */
+    @Test
+    fun theSignInScreenWarnsOfTheEraseOnlyForADifferentPerson() {
+        val same = WelcomeFacts(account = "Person A", user = "a@example.com", keyFor = "a@example.com", now = java.time.LocalDateTime.of(2026, 12, 5, 9, 0), newKey = true)
+        var facts by mutableStateOf(same)
+        val nothing = {}
+        val actions = WelcomeActions(nothing, {}, nothing, {}, nothing, nothing, nothing, nothing, nothing, nothing, nothing, null, nothing, nothing, {}, {}, nothing, nothing)
+        compose.setContent { ErpTheme(Palettes.LIGHT) { WelcomeScreen(com.example.erp.core.Welcome.NeedsSignIn(), facts, actions) } }
+        // The same person, shown by a name that differs from the address: nothing of theirs would be erased.
+        shown("This phone's key signs in as a@example.com.")
+        absent("it is erased first")
+        // A different person whose shown name equals the key's user name: the warning is not hidden by the name.
+        facts = same.copy(account = "a@example.com", user = "b@example.com")
+        compose.waitForIdle()
+        shown("This phone holds the work of a@example.com. If someone else signs in, it is erased first.")
+        // The question is open, then the key turns out usable after all (newKey is memory only): the question goes.
+        tap("Ask for a new key")
+        shown(NEW_KEY_QUESTION)
+        facts = facts.copy(newKey = false)
+        compose.waitForIdle()
+        absent(NEW_KEY_QUESTION)
+        absent("Ask for a new key")
+        // The offer comes again: the question does not open by itself.
+        facts = facts.copy(newKey = true)
+        compose.waitForIdle()
+        absent(NEW_KEY_QUESTION)
+        shown("Ask for a new key")
+        // Shown beside the service's "no key" refusal too: it does not say the account still holds the old key; it names the re-key.
+        assertFalse(NEW_KEY_QUESTION.contains("still has the old key"))
+        assertTrue(NEW_KEY_QUESTION.contains("You then prove it's you with your face, and your project manager confirms."))
+    }
+
+    /** b63: the titles show the build's app name (private `erpAppName`), the neutral default when it is not set. */
+    @Test
+    fun theWelcomeTitlesShowTheAppName_theDefaultWhenNotSet() {
+        var facts by mutableStateOf(WelcomeFacts(account = "", now = java.time.LocalDateTime.of(2026, 12, 5, 9, 0)))
+        var front by mutableStateOf<com.example.erp.core.Welcome>(com.example.erp.core.Welcome.RequestAccess)
+        val nothing = {}
+        val actions = WelcomeActions(nothing, {}, nothing, {}, nothing, nothing, nothing, nothing, nothing, nothing, nothing, null, nothing, nothing, {}, {}, nothing, nothing)
+        compose.setContent { ErpTheme(Palettes.LIGHT) { WelcomeScreen(front, facts, actions) } }
+        compose.onNodeWithText(com.example.erp.core.AppName.DEFAULT).assertIsDisplayed()
+        facts = facts.copy(appName = com.example.erp.core.AppName.shown("Example Works"))
+        compose.waitForIdle()
+        compose.onNodeWithText("Example Works").assertIsDisplayed()
+        front = com.example.erp.core.Welcome.NeedsSignIn()
+        compose.waitForIdle()
+        compose.onNodeWithText("Example Works").assertIsDisplayed()
+        assertEquals(0, compose.onAllNodesWithText(com.example.erp.core.AppName.DEFAULT).fetchSemanticsNodes().size)
+    }
+
+    /** SF2: the administrator's sentence only when an enrolled sign-in key went with the lock's key. */
+    @Test
+    fun theKeyGoneScreenNamesTheAdministratorOnlyWhenAnEnrolledKeyWasLost() {
+        var facts by mutableStateOf(WelcomeFacts(account = "", now = java.time.LocalDateTime.of(2026, 12, 5, 9, 0)))
+        val nothing = {}
+        val actions = WelcomeActions(nothing, {}, nothing, {}, nothing, nothing, nothing, nothing, nothing, nothing, nothing, null, nothing, nothing, {}, {}, nothing, nothing)
+        compose.setContent { ErpTheme(Palettes.LIGHT) { WelcomeScreen(com.example.erp.core.Welcome.KeyGone(com.example.erp.core.KeyLoss.MISSES), facts, actions) } }
+        shown(KEY_GONE_LEAD)
+        absent("administrator")
+        absent("Prove it's you with your face")
+        facts = facts.copy(oldKey = true)
+        compose.waitForIdle()
+        shown(KEY_GONE_OLD_KEY)
+        shown("Prove it's you with your face")
     }
 
     @Test fun everyLinkLight() = walk(Palettes.LIGHT, wide = false)
@@ -407,11 +667,11 @@ class ScreensTest {
         show(Palettes.LIGHT, testBuild = true)
         tool(Tool.TRACE)
         // The row card says the state in words (a pill) and where it stopped, before anything is opened.
-        compose.onNode(hasText("Sample: check-out refused", substring = true) and hasText("Failed") and hasText("Stopped at 5. Server function") and hasClickAction()).assertIsDisplayed()
+        compose.onNode(hasText("Sample: check-out refused", substring = true) and hasText("Failed") and hasText("Stopped at 5. Company system") and hasClickAction()).assertIsDisplayed()
         compose.onNode(hasText("Sample: check-in saved", substring = true) and hasText("Saved") and hasClickAction()).performScrollTo().assertIsDisplayed()
         compose.onNode(hasText("Sample: check-out refused", substring = true) and hasClickAction()).performScrollTo().performClick()
-        compose.onNodeWithText("5. Server function: Failed").assertIsDisplayed()
-        compose.onNodeWithText("Usually means: a server rule said no, or the server failed.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("5. Company system: Failed").assertIsDisplayed()
+        compose.onNodeWithText("Usually means: a rule of the company system said no, or it failed.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("6. Read-back: Not reached").performScrollTo().assertIsDisplayed() // below the first screenful: scrolled to, as a person would
         assertEquals(1, compose.onAllNodesWithText("sample values", substring = true).fetchSemanticsNodes().size)
     }
@@ -419,7 +679,7 @@ class ScreensTest {
     @Test
     fun theRealAppShowsNoValuesAndNoSampleButton() {
         val tracer = Tracer()
-        sampleTraces(tracer)
+        TestParts.sampleTraces(tracer)
         compose.setContent {
             ErpTheme(Palettes.LIGHT) {
                 AppFrame(FrameState(Palettes.LIGHT, testBuild = false, tracer.all(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {})
@@ -434,6 +694,9 @@ class ScreensTest {
             assertEquals("${unfinished.title} is not in the real app", 0, compose.onAllNodesWithText(unfinished.title).fetchSemanticsNodes().size)
         }
         assertEquals("the Welcome stand-in is not in the real app", 0, compose.onAllNodesWithText(Tool.WELCOME.title).fetchSemanticsNodes().size)
+        // b102: no key from an administrator's invitation in a real build.
+        absent(Tool.INVITE.title)
+        absent(Group.TEST.title)
         // No made-up number on the bar of a real build (review, 30 Nov).
         assertEquals("no stand-in count on the bar", 0, compose.onAllNodesWithContentDescription(":", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size)
         tool(Tool.TRACE)
@@ -447,27 +710,9 @@ class ScreensTest {
         absent("Delivery address")
         tool(Tool.PHONE)
         assertEquals(0, compose.onAllNodesWithText("Safe", substring = true).fetchSemanticsNodes().size)
+        shown(NO_KEY_YET)
         tool(Tool.DISPLAY)
         assertEquals(0, compose.onAllNodesWithText("lux", substring = true).fetchSemanticsNodes().size)
-    }
-
-    @Test
-    fun theSafeTestCardSaysWhatIsInTheSafeAndOnlyInTestBuilds() {
-        show(Palettes.LIGHT)
-        tool(Tool.PHONE)
-        shown("Empty.")
-        tap("Save a test note in the safe")
-        shown("was read back from the safe")
-        checkLayout("safe test card")
-    }
-
-    @Test
-    fun tryingTheConnectionAddsARowThatSaysWhereItStopped() {
-        show(Palettes.LIGHT, withTraces = false)
-        tool(Tool.TRACE)
-        tap("Try the connection (test builds)")
-        compose.onNode(hasText("Connection test") and hasText("Failed") and hasText("Stopped at 3. Network") and hasClickAction()).assertIsDisplayed()
-        checkLayout("after a connection test")
     }
 
     @Test
@@ -478,24 +723,41 @@ class ScreensTest {
         assertEquals(listOf("Cockpit", "Tasks", "Inbox", "Chat", "More"), Place.entries.map { it.label })
         // More in three groups; Mail and HR are under Work, and More says how much mail is unread.
         place(Place.MORE).performClick()
-        for (group in Group.entries) shown(group.title.uppercase()) // headings are drawn in capitals (Eyebrow)
+        // Headings in words, never in capitals (the delta of 5 Dec); Admin only with a row in it (AD0).
+        for (group in Group.entries - Group.ADMIN) shown(group.title)
+        absent(Group.ADMIN.title)
         shown("2 unread. Your mail.")
         // A tap on More shows More's list, also from inside one of its screens.
         tool(Tool.DISPLAY)
         place(Place.MORE).performClick()
         compose.onNode(hasText("More") and !hasClickAction()).assertIsDisplayed()
-        for (item in Tool.entries) reach(compose.onNode(hasText(item.title) and hasClickAction())).assertIsDisplayed()
+        for (item in Tool.entries - Tool.FACES - Tool.PRESENCE - Tool.FACE_CHECKS - Tool.NUMBER - Tool.RECEIVER - Tool.SESSIONS - Tool.COMPUTER - Tool.FILES - Tool.ACCESS - Tool.PHONES - Tool.RECEIVERS - Tool.ZONES - Tool.WALK - Tool.EXCEPTIONS) reach(compose.onNode(hasText(item.title) and hasClickAction())).assertIsDisplayed()
+        // Access requests is not listed without the server's part for the admin or a project manager (state.accessRequests).
+        absent(Tool.ACCESS.title)
+        absent(Tool.EXCEPTIONS.title)
+        absent(Tool.FACES.title)
+        // Sign out other devices (P183) is listed only while someone is signed in (state.sessions).
+        absent(Tool.SESSIONS.title)
+        // Away-day incidents is not listed without the server's answer for HR or a manager (state.presence).
+        absent(Tool.PRESENCE.title)
+        // Faces to check is not listed without the server's part for a project manager (state.faceChecks, FaceChecksScreenTest.kt).
+        absent(Tool.FACE_CHECKS.title)
+        // Verify my number is not listed without the server's part (state.numberCheck).
+        absent(Tool.NUMBER.title)
+        // Receive number checks is not listed unless the admin made this phone a receiver (state.receiver, ReceiverScreenTest.kt).
+        absent(Tool.RECEIVER.title)
+        absent(Tool.COMPUTER.title)
     }
 
     @Test
     fun approvingNeedsTheEvidenceSeenAndTheFingerprintAndSaysWhatIsSigned() {
         show(Palettes.LIGHT)
         place(Place.INBOX).performClick()
-        // What came back to me is first; what is due today comes before the rest.
-        shown("REJECTED, TO CORRECT (1)")
+        // What is due today comes before the rest; what came back to me is under Sent (walk F6).
+        absent("REJECTED (")
         shown("DUE TODAY (1)")
         tap("Payment to a supplier")
-        shown("1,50,000.00")
+        shown("₹1,50,000.00")
         shown("Prepared by Accounts, S. Example")
         // No Approve until the person says they have looked at it.
         assertEquals(0, compose.onAllNodes(hasText("Approve with your fingerprint") and hasClickAction()).fetchSemanticsNodes().size)
@@ -504,7 +766,7 @@ class ScreensTest {
         fingerprintMatches = false
         tap("Approve with your fingerprint")
         shown("Not signed. 4 tries left. After 5 misses in a row the key is erased.")
-        assertEquals(listOf("Approve 1,50,000.00: Payment to a supplier"), signed)
+        assertEquals(listOf("Approve ₹1,50,000.00: Payment to a supplier"), signed)
         fingerprintMatches = true
         tap("Approve with your fingerprint")
         shown("Approved. It moves on to the next step.")
@@ -539,12 +801,19 @@ class ScreensTest {
         tap("Payment to a supplier")
         shown("Rejected by you")
         shown("Reason: Amount is wrong: Invoice says less")
-        // What was rejected back to me says by whom and why, can be presented again, and offers no decision.
+        // Walk F3: a rejected one presented again and approved shows its last state, not "Rejected".
         reach(compose.onNodeWithContentDescription("Back")).performClick()
-        tap("Waiting")
+        reach(compose.onNode(hasText("Purchase request: sand") and hasText("Approved") and hasClickAction())).assertIsDisplayed()
+        // Walk F6: what was rejected back to me is not "Waiting for me"; it is under Sent, says by whom and why, what to
+        // do next in plain words, and offers no decision.
+        inboxView("Waiting")
+        absent("Purchase request: cement")
+        absent("Advance for site expenses")
+        tap("Sent")
         tap("Purchase request: cement")
         shown("Rejected by Management, R. Example")
-        shown("Where its kind allows, it can be presented again.")
+        shown("Rejected. Make a new request if it is still needed.")
+        absent("orrect")
         assertEquals(0, compose.onAllNodes(hasText("Reject") and hasClickAction()).fetchSemanticsNodes().size)
         assertEquals(0, compose.onAllNodes(hasText("Decide later") and hasClickAction()).fetchSemanticsNodes().size)
     }
@@ -583,18 +852,19 @@ class ScreensTest {
         assertEquals(0, button("Approve 5 with your fingerprint"))
         switch("I have looked at everything above")
         assertEquals(1, button("Approve 5 with your fingerprint"))
-        // One worker is rejected: a reason is needed before anything can be sent.
+        // One worker is rejected: no reason is asked for, and the rejection is final (P155).
         switch("Reject Worker 3")
-        shown("Choose why for each worker you reject.")
-        assertEquals(0, button("Approve 4, reject 1 with your fingerprint"))
-        tap("Not at this site")
+        shown("Rejected. The project manager reviews it.")
+        absent("Choose why")
+        absent("Not at this site")
+        assertEquals(1, button("Approve 4, reject 1 with your fingerprint"))
         fingerprintMatches = false
         tap("Approve 4, reject 1 with your fingerprint")
         shown("Not signed. 4 tries left.")
         fingerprintMatches = true
         tap("Approve 4, reject 1 with your fingerprint")
         assertEquals(List(2) { "Approve 4, reject 1: Attendance, Site A, 6 workers" }, signed)
-        shown("4 approved. 1 rejected and sent back to be corrected.")
+        shown("4 approved. 1 rejected. The project manager reviews it.")
         tap("Back to the list")
         absent("Attendance, Site A, 6 workers")
     }
@@ -616,31 +886,31 @@ class ScreensTest {
         checkLayout("attendance, to look at closely")
         tap("All (6)")
         assertEquals("looked is asked again after narrowing", 0, button("Approve 5 with your fingerprint"))
-        for (n in 1..5) {
-            switch("Reject Worker $n")
-            reach(compose.onAllNodes(hasText("Was not present") and hasClickAction())[n - 1]).performClick()
-        }
+        // No reason is asked for any of them (P155).
+        for (n in 1..5) switch("Reject Worker $n")
+        absent("Was not present")
         // Nothing is approved, so "I have looked" is not asked for.
         tap("Reject 5 with your fingerprint")
         assertEquals(listOf("Reject 5: Attendance, Site A, 6 workers"), signed)
-        shown("5 rejected and sent back to be corrected.")
+        shown("5 rejected. The project manager reviews them.")
     }
 
     @Test
-    fun rejectingAllWorkersNeedsOneReasonAndCoversOnlyWhatIsMine() {
+    fun rejectingAllWorkersNeedsNoReasonAndCoversOnlyWhatIsMine() {
         show(Palettes.LIGHT)
         place(Place.INBOX).performClick()
         tap("Attendance, Site A, 6 workers")
         // Six on the sheet, five of them mine: the sixth I marked myself.
-        tap("Reject all 5 with one reason")
-        shown("Choose why.")
-        assertEquals(0, button("Reject 5 with your fingerprint"))
+        tap("Reject all 5")
+        // No reason is asked for (P155): the rejection is final and HR and the admin review it.
+        shown("A rejection is final. The project manager reviews them.")
+        absent("Choose why")
+        absent("Was not present")
         // The single switches are away while all are rejected.
         assertEquals(0, compose.onAllNodes(hasText("Reject Worker 1", substring = true)).fetchSemanticsNodes().size)
-        tap("Was not present")
         tap("Reject 5 with your fingerprint")
         assertEquals(listOf("Reject 5: Attendance, Site A, 6 workers"), signed)
-        shown("5 rejected and sent back to be corrected.")
+        shown("5 rejected. The project manager reviews them.")
     }
 
     @Test
@@ -661,7 +931,9 @@ class ScreensTest {
         tap("Approve with your fingerprint")
         shown("This was changed after you opened it. Nothing was decided.")
         tap("Look at it again")
-        shown("Changed by the sender")
+        // Walk F7: the body shows the new values, and what changed.
+        shown("Steel bars, 25.5 t, for Site B.")
+        shown("Changed after you opened it: it was 25 t.")
         assertEquals(0, compose.onAllNodes(hasText("Approve with your fingerprint") and hasClickAction()).fetchSemanticsNodes().size)
         reach(compose.onNodeWithContentDescription("Back")).performClick()
         // Someone else was faster.
@@ -670,11 +942,8 @@ class ScreensTest {
         tap("Approve 3 with your fingerprint")
         shown("Already approved by Admin, P. Example")
         tap("Back to the list")
-        // I do not decide what I sent myself.
-        tap("Advance for site expenses")
-        shown("You sent this. Someone else must decide it.")
-        assertEquals(0, compose.onAllNodes(hasText("Reject") and hasClickAction()).fetchSemanticsNodes().size)
-        reach(compose.onNodeWithContentDescription("Back")).performClick()
+        // I do not decide what I sent myself: it is not in "Waiting for me" at all (walk F6).
+        absent("Advance for site expenses")
         // Without a connection the item can be read and nothing can be decided.
         tap("Signal: on (stand-in)")
         shown("Deciding needs a connection.")
@@ -919,7 +1188,7 @@ class ScreensTest {
     @Test
     fun delegateOnAnAlertOpensTheDelegateScreenOfThatThingAndSignsNothingByItself() {
         show(Palettes.LIGHT, goTo = Place.INBOX, goItem = InboxJump("payment", InboxJump.Start.DELEGATE))
-        shown("Payment to a supplier · 1,50,000.00")
+        shown("Payment to a supplier · ₹1,50,000.00")
         shown("Only this one")
         checkLayout("delegate, from an alert")
         assertEquals(emptyList<String>(), signed)
@@ -951,14 +1220,14 @@ class ScreensTest {
     @Test
     fun thePlacesShowHowMuchWaitsAndTheNumberFollowsWhatIsDone() {
         show(Palettes.LIGHT)
-        // Made-up numbers of the stand-ins: 7 to decide or correct, 3 unread messages, 2 unread mails.
-        for (badge in listOf("Inbox: 7", "Chat: 3", "More: 2")) compose.onNodeWithContentDescription(badge, useUnmergedTree = true).assertExists()
+        // Made-up numbers of the stand-ins: the 6 that "Waiting for me" lists (walk F6), 2 unread messages, 2 unread mails.
+        for (badge in listOf("Inbox: 6", "Chat: 2", "More: 2")) compose.onNodeWithContentDescription(badge, useUnmergedTree = true).assertExists()
         place(Place.INBOX).performClick()
         tap("Leave, 3 days")
         tap("Reject")
         tap("Reject with your fingerprint")
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Inbox: 6", useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription("Inbox: 5", useUnmergedTree = true).assertExists()
     }
 
     @Test
@@ -987,6 +1256,161 @@ class ScreensTest {
         shown("Machinery working waiting")
         checkLayout("ring page, outdoor, double font")
         reach(compose.onNode(hasText("Remind me in 2 hours") and hasClickAction())).assertIsDisplayed()
+    }
+
+    /** b11: a real build has no "Remind me" yet (handbook 4.13): its full page stops the ringing instead. */
+    @Test
+    fun theFullPageOfARealBuildOffersOpenAndStopButNoReminder() {
+        val taps = mutableListOf<String>()
+        compose.setContent { ErpTheme(Palettes.LIGHT) { RingPage("Attendance waiting", remind = false, onOpen = { taps += "open" }, onRemind = { taps += "stop" }) } }
+        shown("Attendance waiting")
+        absent("Remind me")
+        absent("Approve")
+        tap("Stop")
+        tap("Open")
+        assertEquals(listOf("stop", "open"), taps)
+        checkLayout("ring page, real build")
+    }
+
+    /**
+     * Look pass S2 (the design's tokens of 6 Dec, MD "follow designer"): on a page outside Cockpit the page title is 24,
+     * a card's title 17, normal text 16, button words 15; Outdoor two more.
+     */
+    private fun theDesignsTypeSizes(palette: Palette) {
+        show(palette)
+        tool(Tool.ALERTS)
+        fun size(node: SemanticsMatcher): Float {
+            val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            reach(compose.onNode(node, useUnmergedTree = true)).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(layouts)
+            return layouts.single().layoutInput.style.fontSize.value
+        }
+        val more = if (palette == Palettes.OUTDOOR) 2f else 0f
+        assertEquals("page title", 24f + more, size(hasText("Alerts") and !hasClickAction()), 0.01f)
+        assertEquals("card title", 17f + more, size(hasText(AlertKind.APPROVALS.title)), 0.01f)
+        assertEquals("normal text", 16f + more, size(hasText("Approvals ring at any time", substring = true)), 0.01f)
+        assertEquals("button words", 15f + more, size(hasText("Test my alerts")), 0.01f)
+    }
+
+    @Test fun theDesignsTypeSizesInTheDay() = theDesignsTypeSizes(Palettes.LIGHT)
+
+    @Test fun theDesignsTypeSizesAtNight() = theDesignsTypeSizes(Palettes.DARK)
+
+    @Test fun theDesignsTypeSizesOutdoors() = theDesignsTypeSizes(Palettes.OUTDOOR)
+
+    /** Every one of Material's 15 type styles, as the theme gives it in every look, is 15 sp or more (none of its own defaults). */
+    @Test
+    fun everyTypeStyleIsAtLeast15InEveryLook() {
+        val seen = mutableMapOf<String, androidx.compose.material3.Typography>()
+        compose.setContent { for (palette in Palettes.all) ErpTheme(palette) { seen[palette.name] = androidx.compose.material3.MaterialTheme.typography } }
+        compose.waitForIdle()
+        assertEquals(Palettes.all.map { it.name }.toSet(), seen.keys)
+        for ((look, type) in seen) {
+            val styles = with(type) {
+                mapOf(
+                    "displayLarge" to displayLarge, "displayMedium" to displayMedium, "displaySmall" to displaySmall,
+                    "headlineLarge" to headlineLarge, "headlineMedium" to headlineMedium, "headlineSmall" to headlineSmall,
+                    "titleLarge" to titleLarge, "titleMedium" to titleMedium, "titleSmall" to titleSmall,
+                    "bodyLarge" to bodyLarge, "bodyMedium" to bodyMedium, "bodySmall" to bodySmall,
+                    "labelLarge" to labelLarge, "labelMedium" to labelMedium, "labelSmall" to labelSmall,
+                )
+            }
+            for ((name, style) in styles) assertTrue("$look: $name is ${style.fontSize}", style.fontSize.value >= 15f)
+        }
+    }
+
+    /** b11: whether the server took this phone for the person's alerts; never the address. */
+    @Test
+    fun aRealBuildsAlertsScreenSaysThisPhoneIsNotRegisteredYetAndNeverShowsTheAddress() {
+        show(Palettes.LIGHT, testBuild = false, alerts = AlertsView(connected = true, address = "delivery-address-for-tests", registered = false))
+        tool(Tool.ALERTS)
+        shown(NOT_REGISTERED)
+        absent(REGISTERED)
+        absent("delivery-address-for-tests")
+        // No "Remind me" in a real build yet, so the screen promises none.
+        absent("Remind me")
+        shown("While something waits, you are reminded of it.")
+        checkLayout("alerts, real build, not registered")
+    }
+
+    @Test
+    fun notRegisteredYetOffersTryAgain() {
+        show(Palettes.LIGHT, testBuild = false, alerts = AlertsView(connected = true, address = "delivery-address-for-tests", registered = false))
+        tool(Tool.ALERTS)
+        tap("Try again")
+        assertEquals(listOf("register again"), alertCalls)
+    }
+
+    /** Second review of b87ff11: Google gave no address at all: its own words, and "Try again" asks once more. */
+    @Test
+    fun aPhoneThatGetsNoAlertAddressFromGoogleSaysSoAndOffersTryAgain() {
+        show(Palettes.LIGHT, testBuild = false, alerts = AlertsView(connected = true, registered = false, noAddress = true))
+        tool(Tool.ALERTS)
+        shown(NO_ADDRESS)
+        absent(NOT_REGISTERED)
+        absent(REGISTERED)
+        tap("Try again")
+        assertEquals(listOf("register again"), alertCalls)
+        checkLayout("alerts, no address from Google")
+    }
+
+    /** A settings page that did not open is said under the part whose button it was, nowhere else. */
+    @Test
+    fun aSettingsPageThatDidNotOpenIsSaidUnderItsOwnPart() {
+        show(Palettes.LIGHT, alerts = AlertsView(connected = true, onTop = false, noPage = Fix.ON_TOP))
+        tool(Tool.ALERTS)
+        compose.onAllNodesWithText("did not open a settings page", substring = true).assertCountEquals(1)
+    }
+
+    /** The note belongs to its part: where that part is not shown, neither is the note. */
+    @Test
+    fun aSettingsPageNoteGoesWithItsPart() {
+        show(Palettes.LIGHT, alerts = AlertsView(connected = true, onTop = true, noPage = Fix.ON_TOP))
+        tool(Tool.ALERTS)
+        absent("did not open a settings page")
+    }
+
+    @Test
+    fun theAlertsScreenSaysThisPhoneGetsTheAlertsOnceRegistered() {
+        show(Palettes.LIGHT, testBuild = false, alerts = AlertsView(connected = true, registered = true))
+        tool(Tool.ALERTS)
+        shown(REGISTERED)
+        absent(NOT_REGISTERED)
+    }
+
+    /** Nobody signed in: neither line (a build without the alert service already says it is not connected). */
+    @Test
+    fun theAlertsScreenSaysNothingOfRegistrationWhileNobodyIsSignedIn() {
+        show(Palettes.LIGHT, testBuild = false, alerts = AlertsView(connected = true, registered = null))
+        tool(Tool.ALERTS)
+        absent(REGISTERED)
+        absent(NOT_REGISTERED)
+    }
+
+    /** b11: the maker's own battery rules: its steps, whether optimisation is on, and the closest settings page. */
+    @Test
+    fun theAlertsScreenGivesASamsungItsStepsForAClosedAppAndTheBatteryState() {
+        show(Palettes.LIGHT, alerts = AlertsView(connected = true, maker = com.example.erp.core.Maker.SAMSUNG, batteryFree = false))
+        tool(Tool.ALERTS)
+        shown("WHEN THE APP IS CLOSED")
+        shown("\"Deep sleeping apps\"")
+        shown("Battery: Android's battery optimisation is on for this app.")
+        absent("Autostart")
+        tap("Open this app's settings")
+        assertEquals(listOf("fix BATTERY"), alertCalls)
+        absent("did not open a settings page")
+        // Never a promise that alerts will arrive.
+        absent("will work")
+        checkLayout("alerts, Samsung, battery optimised")
+    }
+
+    @Test
+    fun theAlertsScreenGivesAXiaomiItsStepsAndSaysWhenNoSettingsPageOpened() {
+        show(Palettes.LIGHT, alerts = AlertsView(connected = true, maker = com.example.erp.core.Maker.XIAOMI, batteryFree = true, noPage = Fix.BATTERY))
+        tool(Tool.ALERTS)
+        shown("switch Autostart on")
+        shown("Battery: Android's battery optimisation is off for this app.")
+        shown("This phone did not open a settings page. Open Settings, then Apps, then this app, by hand.")
+        absent("Deep sleeping apps")
     }
 
     @Test
@@ -1037,46 +1461,209 @@ class ScreensTest {
     }
 
     @Test
-    fun inARealBuildATappedAlertCannotOpenAnUnfinishedPlace() {
+    fun inARealBuildATappedAlertCannotOpenAnUnfinishedPlaceAndSaysWhereToGoInstead() {
+        // What every tap of an alert becomes in the frame: the list entry, the in-app line's "Open" and the full page's
+        // buttons all ask for Inbox with the thing; a chat alert for Chat; a mail alert for More, Mail.
+        val asked = listOf(Triple(Place.INBOX, null, InboxJump("0123456789abcdef0123456789abcdef")), Triple(Place.INBOX, null, null), Triple(Place.CHAT, null, InboxJump("room-1")), Triple(Place.MORE, Tool.MAIL, null))
+        var goTo by mutableStateOf<Place?>(null)
+        var goTool by mutableStateOf<Tool?>(null)
+        var goItem by mutableStateOf<InboxJump?>(null)
+        var webOpened = 0
+        var webWorks = true
         compose.setContent {
             ErpTheme(Palettes.LIGHT) {
-                AppFrame(FrameState(Palettes.LIGHT, testBuild = false, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {}, goTo = Place.INBOX)
+                AppFrame(
+                    FrameState(Palettes.LIGHT, testBuild = false, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {},
+                    goTo = goTo, goTool = goTool, goItem = goItem, onWent = { goTo = null; goTool = null; goItem = null }, onOpenWeb = { webOpened++; webWorks },
+                )
             }
         }
-        compose.onNode(hasText("More") and !hasClickAction()).assertIsDisplayed()
-        absent("Waiting for me")
+        for ((place, tool, item) in asked) {
+            goTo = place; goTool = tool; goItem = item
+            compose.waitForIdle()
+            compose.onNode(hasText("More") and !hasClickAction()).assertIsDisplayed()
+            absent("Waiting for me")
+            // Never dropped without a word: one line says where it can be opened for now.
+            shown(WEB_FOR_NOW)
+            absent(NOT_FOR_YOU)
+            checkLayout("real build, the line after a tapped alert for $place")
+            tap("OK")
+            absent(WEB_FOR_NOW)
+        }
+        // "Open the web" opens the server's pages in the browser, and the line goes.
+        goTo = Place.INBOX
+        compose.waitForIdle()
+        tap("Open the web")
+        assertEquals(1, webOpened)
+        absent(WEB_FOR_NOW)
+        // No browser takes it: the line says so instead of going without a word (second review S3).
+        webWorks = false
+        goTo = Place.INBOX
+        compose.waitForIdle()
+        tap("Open the web")
+        shown(NO_BROWSER)
+        tap("OK")
+        // The line goes by itself too, like the line of an alert; a second tap shows it for the full time again.
+        goTo = Place.INBOX
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(10_000)
+        goTo = Place.INBOX
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(10_000)
+        compose.waitForIdle()
+        shown(WEB_FOR_NOW)
+        compose.mainClock.advanceTimeBy(6_000)
+        compose.waitForIdle()
+        absent(WEB_FOR_NOW)
     }
+
+    @Test
+    fun aTappedAlertForAPlaceThePersonMayNotUseSaysSoAndOffersNoWeb() {
+        var goTo by mutableStateOf<Place?>(null)
+        compose.setContent {
+            ErpTheme(Palettes.LIGHT) {
+                // A test build has Inbox, but this person's roles do not include it.
+                AppFrame(
+                    FrameState(Palettes.LIGHT, testBuild = true, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f, screens = setOf(com.example.erp.core.Screen.MORE, com.example.erp.core.Screen.ALERTS)),
+                    { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {},
+                    goTo = goTo, onWent = { goTo = null }, onOpenWeb = { true },
+                )
+            }
+        }
+        goTo = Place.INBOX
+        compose.waitForIdle()
+        shown(NOT_FOR_YOU)
+        absent(WEB_FOR_NOW)
+        absent("Open the web")
+        absent("Waiting for me")
+        tap("OK")
+        absent(NOT_FOR_YOU)
+    }
+
+    @Test
+    fun aRefusalBuzzesOnlyOnceAlsoWhenTheScreenIsMadeAgain() {
+        org.robolectric.RuntimeEnvironment.getApplication().getSystemService(android.media.AudioManager::class.java).ringerMode = android.media.AudioManager.RINGER_MODE_NORMAL
+        val restore = androidx.compose.ui.test.junit4.StateRestorationTester(compose)
+        var view: android.view.View? = null
+        restore.setContent {
+            view = androidx.compose.ui.platform.LocalView.current
+            ErpTheme(Palettes.LIGHT) { RefusalNotice("Not sent. Ask your admin.") }
+        }
+        compose.waitForIdle()
+        assertEquals(android.view.HapticFeedbackConstants.REJECT, org.robolectric.Shadows.shadowOf(view!!).lastHapticFeedbackPerformed())
+        view!!.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) // any other feel, to see whether a second buzz comes
+        restore.emulateSavedInstanceStateRestore() // the phone turned: the screen is made again
+        compose.waitForIdle()
+        shown("Not sent. Ask your admin.")
+        assertEquals("not a second buzz for the same refusal", android.view.HapticFeedbackConstants.CLOCK_TICK, org.robolectric.Shadows.shadowOf(view!!).lastHapticFeedbackPerformed())
+    }
+
+    @Test
+    fun aRefusalBuzzesOnceWhenItShowsAndNotOnASilentPhone() {
+        val audio = org.robolectric.RuntimeEnvironment.getApplication().getSystemService(android.media.AudioManager::class.java)
+        audio.ringerMode = android.media.AudioManager.RINGER_MODE_NORMAL
+        var view: android.view.View? = null
+        compose.setContent {
+            view = androidx.compose.ui.platform.LocalView.current
+            ErpTheme(Palettes.LIGHT) { RefusalNotice("Not sent. Ask your admin.") }
+        }
+        shown("Not sent. Ask your admin.")
+        assertEquals(android.view.HapticFeedbackConstants.REJECT, org.robolectric.Shadows.shadowOf(view!!).lastHapticFeedbackPerformed())
+        audio.ringerMode = android.media.AudioManager.RINGER_MODE_VIBRATE
+        assertTrue("on vibrate it still buzzes", buzzNo(view!!))
+        audio.ringerMode = android.media.AudioManager.RINGER_MODE_SILENT
+        assertFalse("silent without vibration: no buzz", buzzNo(view!!))
+        audio.ringerMode = android.media.AudioManager.RINGER_MODE_NORMAL
+    }
+
+    /** One capsule of the stand-in's strip of roles and situations. */
+    private fun role(day: Day) = reach(compose.onNode(hasText(day.label) and androidx.compose.ui.test.isSelectable()))
 
     private fun day(day: Day) {
         place(Place.COCKPIT).performClick()
-        while (compose.onAllNodesWithText("Role: ${day.label}").fetchSemanticsNodes().isEmpty()) compose.onNodeWithText("Role:", substring = true).performClick()
+        role(day).performClick()
+    }
+
+    /** The engineer's deadline in words, at a fixed time: the frame's own test runs at whatever time it is. */
+    @Test
+    fun theEngineersDeadlineSaysItsTimeToday() {
+        compose.setContent { ErpTheme(Palettes.LIGHT) { TodayPreviewScreen(onOpen = {}, now = java.time.LocalDateTime.of(2026, 11, 30, 9, 0)) } }
+        role(Day.ENGINEER).performClick()
+        // On the vault card: the count, the line of its kind with the deadline, and how many are urgent.
+        heading("12 waiting")
+        shown("12 to verify, due 23:30")
+        shown("12 urgent")
     }
 
     @Test
     fun todayShowsEachRoleItsOwnDayInCountsOnly() {
         show(Palettes.LIGHT)
-        // The supervisor: own attendance, the team, what came back. None of these screens exists yet, so none is a button.
+        // The supervisor: own attendance, the team, what came back, as the attendance stand-in has them (walk F16).
         shown("Site supervisor · Site A")
         shown("Up to date.")
-        shown("Marked 18 of 24. Not sent yet.")
-        shown("2 entries were sent back to correct.")
-        assertEquals(0, compose.onAllNodes(hasText("My team today") and hasClickAction()).fetchSemanticsNodes().size)
+        // The team's entries that came back are on the green card, with the decisions, and nowhere else on the page.
+        shown("2 rejected to correct")
+        absent("entries were rejected")
+        shown("Needs you now")
         absent("To approve")
+        // Walk F5: every card opens its place. My team today says what My team says.
+        // The card has the figure once ("1 / 3"), and a line that says what it counts.
+        val crew = compose.onNode(hasText("Crew Attendance") and hasClickAction()).fetchSemanticsNode().config.toString()
+        val marked = Regex("(\\d+) / (\\d+)").find(crew)!!.destructured.let { (done, of) -> "Marked $done of $of" }
+        assertTrue(crew, "Marked so far. " in crew && !Regex("Marked \\d").containsMatchIn(crew))
+        tap("Crew Attendance")
+        shown(marked)
+        heading("My team")
+        // Walk R8: opened from a card, the bar stays on Cockpit, and Back (on the screen or the phone's) returns to it.
+        place(Place.COCKPIT).assertIsSelected()
+        reach(compose.onNodeWithContentDescription("Back")).performClick()
+        heading("Cockpit")
+        role(Day.SUPERVISOR).assertIsSelected()
+        // The green card's chip for the rejected: My team at the sent records.
+        tap("2 rejected")
+        heading("My sent records")
+        place(Place.COCKPIT).assertIsSelected()
+        phoneBack()
+        heading("My team")
+        phoneBack()
+        heading("Cockpit")
+        tap("My attendance")
+        heading("My attendance")
+        phoneBack()
+        heading("Cockpit")
+        // Walk R4: a supervisor has no Faces screen (P159), so no Faces card at all.
+        absent("Faces missing")
+        // Walk R12: the Chat card says the bar's number.
+        val chat = compose.onNode(hasText("Chat") and hasText("unread", substring = true) and hasClickAction()).fetchSemanticsNode().config.toString()
+        assertTrue(chat, "${standInUnreadChats(java.time.LocalDateTime.now())} unread." in chat)
+        reach(compose.onNode(hasText("Chat") and hasText("unread", substring = true) and hasClickAction())).performClick()
+        place(Place.CHAT).assertIsSelected()
+        phoneBack()
+        heading("Cockpit")
+        place(Place.COCKPIT).assertIsSelected()
+        day(Day.SUPERVISOR)
         // The engineer: what has a deadline today is first and says its time; it leads to Inbox.
         day(Day.ENGINEER)
-        shown("12 entries at 2 sites. Due today, 23:30.")
-        absent("My team today")
-        tap("To verify")
+        // The deadline's words depend on the clock (after 23:30 it is past): only the count here; the words are
+        // checked at a fixed time (theEngineersDeadlineSaysItsTimeToday).
+        shown("12 to verify, ")
+        absent("Crew Attendance")
+        // The vault card's one button opens Inbox; nothing is signed by it.
+        tap("Open Inbox")
+        assertEquals(emptyList<String>(), signed)
         compose.onNode(hasText("Inbox") and !hasClickAction()).assertIsDisplayed()
         shown("Waiting for me")
         // The project manager: what waits, by count; the unread counts lead to Chat and Mail.
         day(Day.PROJECT_MANAGER)
-        shown("8 waiting, the oldest for 2 h.")
+        shown("8 to decide, the oldest 2 h")
         shown("3 sites: 1 approved, 1 verified, 1 not sent yet.")
-        reach(compose.onNode(hasText("12 unread.") and hasClickAction())).performClick()
+        // No face queue or access request card: Inbox holds neither (walk F5).
+        absent("Face queue")
+        absent("Access requests")
+        reach(compose.onNode(hasText("Mail") and hasText("${standInUnreadMails(java.time.LocalDateTime.now())} unread.") and hasClickAction())).performClick()
         shown("Folder: Received")
         day(Day.PROJECT_MANAGER)
-        reach(compose.onNode(hasText("5 unread.") and hasClickAction())).performClick()
+        reach(compose.onNode(hasText("Chat") and hasText("${standInUnreadChats(java.time.LocalDateTime.now())} unread.") and hasClickAction())).performClick()
         shown("Company chat is not private")
         // Staff see their own day and nothing of anyone else's.
         day(Day.STAFF)
@@ -1084,6 +1671,10 @@ class ScreensTest {
         shown("Leave: waiting for approval.")
         absent("To approve")
         absent("My sites today")
+        // Nothing to act on: no green card at all.
+        absent("Needs you now")
+        absent("Waiting for fingerprint")
+        absent("Correct rejected")
     }
 
     @Test
@@ -1105,12 +1696,12 @@ class ScreensTest {
         // A failed check is named and never hidden behind "nothing waiting"; "Try again" leads somewhere.
         day(Day.FAILED)
         shown("Could not check: purchases, leave.")
-        shown("Your key was not used for 5 days.")
+        absent("Up to date.")
         absent("Nothing is waiting")
         tap("Try again") // the same day again, now with every check answered
-        compose.onNodeWithText("Role: ${Day.FAILED.label}").assertIsDisplayed()
+        role(Day.FAILED).assertIsSelected()
         absent("Could not check")
-        shown("8 waiting, the oldest for 2 h.")
+        shown("8 to decide, the oldest 2 h")
     }
 
     @Test
@@ -1158,9 +1749,10 @@ class ScreensTest {
         checkLayout("settings preview")
         for (setting in AppSettings.ALL) shown(setting.title)
         // The stand-in server sent the mail domains; everything else is the default.
-        shown("Now: example.com. From: server.")
+        shown("Now: example.com. From: company system.")
         shown("Now: 3 minutes. From: default.")
-        shown("Now: 12 hours. From: default.")
+        // B46 (offline lock) and B61 (`auto_check_out_hours`) both read "12 hours" by default.
+        assertEquals(2, compose.onAllNodesWithText("Now: 12 hours. From: default.", substring = true).fetchSemanticsNodes().size)
         // One-to-one chats on: Chat offers a new chat with a colleague.
         tap(AppSettings.CHAT_ONE_TO_ONE.title)
         shown("B36. Now: yes. From: changed on this phone (test build).")
@@ -1185,6 +1777,98 @@ class ScreensTest {
         assertEquals(0, compose.onAllNodesWithText(Tool.SETTINGS.title).fetchSemanticsNodes().size)
     }
 
+    /** Piece 2: a signed-in person sees only the screens their roles allow (core Access): staff no team, a supervisor the team. */
+    @Test
+    fun aRealBuildShowsEachPersonOnlyTheScreensTheirRolesAllow() {
+        val server = ServerAttendance(com.example.erp.core.Transport { _, _, _ -> com.example.erp.core.Reply.NoConnection("test") }, com.example.erp.core.Transport { _, _, _ -> com.example.erp.core.Reply.NoConnection("test") }, Tracer())
+        fun screens(vararg answer: Pair<String, Any?>) = com.example.erp.core.Access.screens(com.example.erp.core.Access.facts(mapOf("user" to "a@example.com", *answer)), faceFiles = false, modules = AppSettings.DEFAULTS.modules.toSet())
+        val staff = screens("employee" to "E1", "check_in_sites" to listOf(mapOf("name" to "S1")))
+        val supervisor = screens("employee" to "E2", "sites" to listOf(mapOf("name" to "S1", "supervisor" to true)))
+        var shown by mutableStateOf(staff)
+        compose.setContent {
+            ErpTheme(Palettes.LIGHT) {
+                AppFrame(FrameState(Palettes.LIGHT, testBuild = false, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f, attendance = server, screens = shown), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {})
+            }
+        }
+        compose.waitForIdle()
+        // Staff: their own attendance, no team, and no data trace (admins only).
+        assertEquals(1, compose.onAllNodesWithText(Tool.ATTENDANCE.title).fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithText(Tool.TEAM.title).fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithText(Tool.TRACE.title).fetchSemanticsNodes().size)
+        // A supervisor without a check-in site: the team, not "My attendance".
+        shown = supervisor
+        compose.waitForIdle()
+        assertEquals(1, compose.onAllNodesWithText(Tool.TEAM.title).fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithText(Tool.ATTENDANCE.title).fetchSemanticsNodes().size)
+        // Nothing known about the person: only the phone's own screens.
+        shown = com.example.erp.core.Access.PHONE_ONLY
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodesWithText(Tool.TEAM.title).fetchSemanticsNodes().size)
+        assertEquals(1, compose.onAllNodesWithText(Tool.ALERTS.title).fetchSemanticsNodes().size)
+    }
+
+    /**
+     * Rule 5 (P155, P159): who may register (HR, who has no team; the list comes from `face_people`) reaches Faces of
+     * the team under More; a supervisor no longer registers; a project manager never, also one who supervises elsewhere (R12).
+     */
+    @Test
+    fun facesOfTheTeamUnderMore_forASupervisorAndHr_neverForAProjectManager() {
+        fun screens(vararg answer: Pair<String, Any?>) = com.example.erp.core.Access.screens(com.example.erp.core.Access.facts(mapOf("user" to "a@example.com", *answer)), faceFiles = true, modules = AppSettings.DEFAULTS.modules.toSet())
+        val supervisor = screens("employee" to "E2", "sites" to listOf(mapOf("name" to "S1", "supervisor" to true)))
+        // As the server sends it at P159: the yes/no fields `hr` and `hr_head`, and `may_register` on the HR Head's sites.
+        val hr = screens("employee" to "E3", "hr" to true, "hr_head" to true, "sites" to listOf(mapOf("name" to "S1", "may_register" to true)))
+        val pm = screens("employee" to "E4", "sites" to listOf(mapOf("name" to "S1", "supervisor" to true), mapOf("name" to "S2", "approver" to true)))
+        var who by mutableStateOf(supervisor)
+        var everywhere by mutableStateOf(false)
+        compose.setContent {
+            ErpTheme(Palettes.LIGHT) {
+                AppFrame(FrameState(Palettes.LIGHT, testBuild = false, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f, screens = who, faceEverywhere = everywhere), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {})
+            }
+        }
+        compose.waitForIdle()
+        // Walk F1: a supervisor reaches Faces of the team from My team, not from More's list.
+        assertEquals(0, compose.onAllNodesWithText(Tool.FACES.title).fetchSemanticsNodes().size)
+        who = hr
+        everywhere = true
+        compose.waitForIdle()
+        tap(Tool.FACES.title)
+        // Nobody signed in to a server here: the list is the server's, and the screen says so.
+        shown("Not available yet.")
+        compose.onNodeWithContentDescription("Back").performClick()
+        assertEquals("HR registers staff at the office", 1, compose.onAllNodesWithText(Tool.FACES.title).fetchSemanticsNodes().size)
+        assertEquals("HR has no Team entry", 0, compose.onAllNodesWithText(Tool.TEAM.title).fetchSemanticsNodes().size)
+        who = pm
+        everywhere = false
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodesWithText(Tool.FACES.title).fetchSemanticsNodes().size)
+        // A PM anywhere marks nobody (#218 c27242c1, G1): no My team either.
+        assertEquals(0, compose.onAllNodesWithText(Tool.TEAM.title).fetchSemanticsNodes().size)
+    }
+
+    /** A real build offers attendance only while someone is signed in, and then the server's screens, never the stand-in's. */
+    @Test
+    fun aRealBuildShowsAttendanceOnlyWhenSignedIn() {
+        val asked = mutableListOf<String>()
+        val server = ServerAttendance(com.example.erp.core.Transport { method, _, _ -> asked += method.substringAfterLast('.'); com.example.erp.core.Reply.NoConnection("test") }, com.example.erp.core.Transport { _, _, _ -> com.example.erp.core.Reply.NoConnection("test") }, Tracer())
+        var signedIn by mutableStateOf<ServerAttendance?>(null)
+        compose.setContent {
+            ErpTheme(Palettes.LIGHT) {
+                AppFrame(FrameState(Palettes.LIGHT, testBuild = false, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f, attendance = signedIn), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {})
+            }
+        }
+        assertEquals(0, compose.onAllNodesWithText(Tool.ATTENDANCE.title).fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithText(Tool.TEAM.title).fetchSemanticsNodes().size)
+        signedIn = server
+        compose.waitForIdle()
+        tap(Tool.ATTENDANCE.title)
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { asked.isNotEmpty() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("No connection", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        // The server was asked; the stand-in's play buttons are not there.
+        assertEquals("bootstrap", asked.first())
+        absent("(stand-in)")
+    }
+
     @Test
     fun theReminderUsesTheSetHours() {
         show(Palettes.LIGHT, settings = standIn.with(AppSettings.REMIND_HOURS, 4)!!)
@@ -1196,6 +1880,9 @@ class ScreensTest {
         shown("You will be reminded in 4 hours, and again every 4 hours while it waits.")
         tool(Tool.ALERTS)
         shown("\"Remind me in 4 hours\" on a real approval brings it back every 4 hours")
+        // The sentence above it says the same set hours, and no fixed times of day.
+        shown("Reminders come every 4 hours, at any hour, while something waits.")
+        absent("07:00")
     }
 
     @Test
@@ -1214,13 +1901,359 @@ class ScreensTest {
     @Test
     fun aCockpitCardDoesNotLeadToAModuleThatIsOffAndMoreSaysNoMailWhenMailIsOff() {
         show(Palettes.LIGHT, settings = standIn.with(AppSettings.MODULES, listOf("cockpit", "inbox"))!!)
-        // The supervisor's day has a Chat card; with Chat off it is still told, but leads nowhere.
-        reach(compose.onNode(hasText("3 unread.", substring = true))).assertIsDisplayed()
-        assertEquals(0, compose.onAllNodes(hasText("3 unread.", substring = true) and hasClickAction()).fetchSemanticsNodes().size)
+        // The supervisor's day has a Chat card; with Chat off it is not shown at all (walk F5, R4: a card opens its place or is not shown).
+        shown("Up to date.")
+        absent("Crew Attendance") // the hr module is off too
+        // Tasks is off: no tasks card; Inbox is on: the vault card says the bar's number.
+        absent("Tasks Today")
+        heading("${standInWaiting(java.time.LocalDateTime.now())} waiting")
+        absent("unread.")
         // No made-up mail count on More, as a number or in words.
         assertEquals(0, compose.onAllNodesWithContentDescription("More:", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size)
         place(Place.MORE).performClick()
         absent("unread")
         assertEquals(0, compose.onAllNodes(hasText(Tool.MAIL.title) and hasClickAction()).fetchSemanticsNodes().size)
+    }
+
+    /**
+     * Walk F1: My team's "Faces of the team" opens the server's Faces screen (the one More opens for HR), and Back
+     * returns to My team; the on-phone test screen is under the test builds as "Face test (this phone only)".
+     */
+    @Test
+    fun facesOfTheTeamIsNotListedForASupervisor_andTheOnPhoneTestIsUnderTestBuilds() {
+        show(Palettes.LIGHT)
+        place(Place.MORE).performClick()
+        absent(Tool.FACES.title)
+        // (My team's button itself: AttendanceScreensTest; here the phone has no face files, so My team offers none.)
+        // The on-phone test screen keeps its own data and says what it is.
+        tap(Tool.FACE_PHONE.title)
+        heading(Tool.FACE_PHONE.title)
+    }
+
+    /** Walk F8: an alert's line never moves what is under a finger. */
+    @Test
+    fun anAlertLineDoesNotMoveTheScreen() {
+        var line by mutableStateOf<String?>(null)
+        compose.setContent {
+            ErpTheme(Palettes.LIGHT) {
+                AppFrame(FrameState(Palettes.LIGHT, testBuild = true, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {}, line = line)
+            }
+        }
+        val role = compose.onNode(hasText(Day.SUPERVISOR.label) and androidx.compose.ui.test.isSelectable())
+        val before = role.fetchSemanticsNode().boundsInRoot
+        line = "An approval waits for you."
+        compose.waitForIdle()
+        shown("An approval waits for you.")
+        assertEquals(before, role.fetchSemanticsNode().boundsInRoot)
+    }
+
+    /** Walk F11: no status is marked with a dash, which reads as a minus. */
+    @Test
+    fun noStatusMarkIsADash() {
+        for (kind in StatusKind.entries) assertTrue(kind.name, kind.mark.none { it == '-' || it == '\u2013' || it == '\u2014' })
+    }
+
+    /** Walk F15: without a light sensor there is no automatic Outdoor switch, and the page says why. */
+    @Test
+    fun withoutALightSensorThereIsNoAutomaticOutdoorSwitch() {
+        compose.setContent { ErpTheme(Palettes.OUTDOOR) { DisplayScreen(Palettes.OUTDOOR, hasLightSensor = false, automatic = true, forced = true, lux = null, onAutomatic = {}, onForced = {}) } }
+        absent("Outdoor mode in bright light")
+        shown("This phone has no light sensor")
+        reach(compose.onNode(hasText("Outdoor mode now") and hasClickAction())).assertIsDisplayed()
+    }
+
+    /**
+     * Second review, blocking 1: a server-shaped supervisor (P159, `may_register` false) with the face files still marks
+     * by face: My team's face marking follows face work, not the Faces screen. (The face files cannot be inside a
+     * computer test, so the frame's decision is checked; "Mark by face" itself is AttendanceScreensTest's.)
+     */
+    @Test
+    fun aSupervisorWhoDoesNotRegisterStillMarksByFace() {
+        val site = mapOf("name" to "S1", "label" to "Site A", "supervisor" to true, "approver" to false, "verifier" to false, "hr_exec" to false,
+            "may_register" to false, "may_request_team" to false, "may_approve_team" to false, "departments" to listOf("Civil"))
+        val facts = com.example.erp.core.Access.facts(mapOf("user" to "sup@example.com", "employee" to "E2", "hr" to false, "hr_head" to false, "manager" to false,
+            "sites" to listOf(site), "check_in_sites" to emptyList<Any>(), "contract" to "a6edef44805b"))!!
+        val screens = com.example.erp.core.Access.screens(facts, faceFiles = true, modules = AppSettings.DEFAULTS.modules.toSet())
+        // The activity's own decision (MainActivity hands `markByFace(door)` to the frame).
+        val door = com.example.erp.core.Door.In(com.example.erp.core.SignedIn("sup@example.com", "Supervisor A", false, emptyList(), listOf("Site A")), facts = facts)
+        val state = FrameState(Palettes.LIGHT, testBuild = false, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f, screens = screens,
+            markByFace = markByFace(door))
+        assertEquals("nobody signed in: no face marking", false, markByFace(com.example.erp.core.Door.Busy))
+        assertEquals(false, com.example.erp.core.Screen.FACES in screens)
+        assertEquals(true, com.example.erp.core.Screen.MY_TEAM in screens)
+        assertEquals(true, teamFacesAllowed(state))
+        // An HR user who is neither the HR Head nor an HR Exec has no face files (6fb435cb).
+        val hr = com.example.erp.core.Access.facts(mapOf("user" to "hr@example.com", "hr" to true, "hr_head" to false, "sites" to emptyList<Any>()))!!
+        assertEquals(false, com.example.erp.core.Access.faceWork(hr))
+    }
+
+    /** b102: This phone says whether it holds the person's sign-in key, in plain words, in every build. */
+    @Test
+    fun thisPhoneSaysWhetherItHoldsTheSignInKey() {
+        var holds by mutableStateOf(false)
+        compose.setContent { ErpTheme(Palettes.LIGHT) { PhoneScreen(phone, "Test Phone", "0.1.0", holdsKey = holds) } }
+        shown(NO_KEY_YET)
+        absent(HOLDS_KEY)
+        holds = true
+        compose.waitForIdle()
+        shown(HOLDS_KEY)
+        absent(NO_KEY_YET)
+    }
+
+    /** b102: the test page without a login service says so and offers nothing to tap but Back. */
+    @Test
+    fun theInvitationPageWithoutALoginServiceMakesNothing() {
+        show(Palettes.LIGHT)
+        tool(Tool.INVITE)
+        shown("This build has no login service")
+        assertEquals(0, compose.onAllNodes(hasText("Make my key") and hasClickAction()).fetchSemanticsNodes().size)
+    }
+
+    /** Second review, fix 6: while the alert line shows, the screen ends above it, so it covers no bottom button. */
+    @Test
+    fun theAlertLineCoversNoBottomButton() {
+        show(Palettes.LIGHT, line = "An approval waits for you.")
+        place(Place.MORE).performClick()
+        val last = compose.onNode(hasText(Tool.SETTINGS.title) and hasClickAction())
+        reach(last)
+        val lineTop = compose.onNode(hasText("An approval waits for you.")).fetchSemanticsNode().boundsInRoot.top
+        assertTrue("the last row, scrolled to, ends above the line", last.fetchSemanticsNode().boundsInRoot.bottom <= lineTop + 0.5f)
+    }
+
+    /**
+     * Walk R2, R3: signed in to a server, Cockpit's attendance cards are the server's (the numbers My team and My sent
+     * records show), the Inbox number is the server's list, and every stand-in beside them says it is made up.
+     */
+    /** Seen on the phone, 5 Dec: the Inbox item that came back is the team's one rejected record (the same document name): one, the pill to Inbox, no chip. */
+    @Test
+    fun signedInAnEntryInInboxAndInTheSentRecordsIsCountedOnce() {
+        val reader = com.example.erp.core.Transport { method, _, _ ->
+            when (method.substringAfterLast('.')) {
+                "bootstrap" -> com.example.erp.core.Reply.Answer(200, fields = mapOf("user" to "sup@example.com", "employee" to "ME", "check_in_sites" to "[]", "sites" to """[{"name": "S1", "label": "Site One", "supervisor": true, "shifts": [], "assets": []}]"""))
+                "my_attendance" -> com.example.erp.core.Reply.Answer(200, fields = mapOf("value" to "[]"))
+                "my_records" -> com.example.erp.core.Reply.Answer(200, fields = mapOf("value" to
+                    """[{"name": "R1", "employee": "W3", "employee_name": "fake-staff3", "site": "S1", "shift": "NIGHT", "attendance_date": "2026-11-28", "state": "Returned"}]"""))
+                "waiting" -> com.example.erp.core.Reply.Answer(200, fields = mapOf("items" to
+                    """[{"mark": "0123456789abcdef0123456789abcdef", "reason": "returned", "about": "attendance", "doctype": "Field Attendance Entry", "docname": "R1", "waiting_since": "2026-11-28 21:20:00"}]"""))
+                else -> com.example.erp.core.Reply.NoConnection("test")
+            }
+        }
+        val none = com.example.erp.core.Transport { _, _, _ -> com.example.erp.core.Reply.NoConnection("test") }
+        compose.setContent {
+            ErpTheme(Palettes.LIGHT) {
+                AppFrame(FrameState(Palettes.LIGHT, testBuild = true, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f, attendance = ServerAttendance(reader, none, Tracer()), inbox = ServerInbox(reader, none, Tracer()) { null }), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {})
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("1 rejected to correct", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        heading("1 needs you")
+        absent("to decide")
+        reach(compose.onNode(hasText("Open Inbox") and hasClickAction())).assertIsDisplayed()
+        absent("Correct rejected")
+        assertEquals(0, compose.onAllNodes(hasText("1 rejected") and hasClickAction()).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun signedInTheCockpitAndTheInboxNumberAreTheServersAndStandInsSaySo() {
+        val shift = """[{"name": "NIGHT", "label": "Night", "start": "19:00", "end": "07:00", "attendance_date": "2026-12-01"}]"""
+        val workers = (1..10).joinToString(",", "[", "]") { """{"employee": "W$it", "employee_name": "fake-staff$it", "state": "Not recorded", "can_capture": true}""" }
+        val reader = com.example.erp.core.Transport { method, _, _ ->
+            when (method.substringAfterLast('.')) {
+                "bootstrap" -> com.example.erp.core.Reply.Answer(200, fields = mapOf(
+                    "user" to "sup@example.com", "employee" to "ME",
+                    "check_in_sites" to """[{"name": "S1", "label": "Mobile Attendance QA", "shifts": $shift, "shift_now": "NIGHT"}]""",
+                    "sites" to """[{"name": "S1", "label": "Mobile Attendance QA", "supervisor": true, "shifts": $shift, "shift_now": "NIGHT", "assets": []}]""",
+                ))
+                "my_attendance" -> com.example.erp.core.Reply.Answer(200, fields = mapOf("value" to "[]"))
+                "team" -> com.example.erp.core.Reply.Answer(200, fields = mapOf("workers" to workers, "total" to "10", "missing" to "10", "attendance_date" to "2026-12-01"))
+                "my_records" -> com.example.erp.core.Reply.Answer(200, fields = mapOf("value" to
+                    """[{"name": "R1", "employee": "W3", "employee_name": "fake-staff3", "site": "S1", "shift": "NIGHT", "attendance_date": "2026-11-28", "state": "Rejected"},
+                       {"name": "R2", "employee": "ME", "employee_name": "Own Person", "site": "S1", "shift": "NIGHT", "attendance_date": "2026-11-26", "state": "Rejected"}]"""))
+                "waiting" -> com.example.erp.core.Reply.Answer(200, fields = mapOf("items" to
+                    """[{"mark": "0123456789abcdef0123456789abcdef", "reason": "returned", "about": "attendance", "doctype": "Field Attendance Entry", "docname": "cqfqk7cvid", "waiting_since": "2026-11-28 21:20:00"}]"""))
+                else -> com.example.erp.core.Reply.NoConnection("test")
+            }
+        }
+        val none = com.example.erp.core.Transport { _, _, _ -> com.example.erp.core.Reply.NoConnection("test") }
+        val attendance = ServerAttendance(reader, none, Tracer())
+        val inbox = ServerInbox(reader, none, Tracer()) { null }
+        compose.setContent {
+            ErpTheme(Palettes.LIGHT) {
+                AppFrame(FrameState(Palettes.LIGHT, testBuild = true, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f, attendance = attendance, inbox = inbox), { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, {}, {}), {}, {}, {})
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Marked so far. Not sent yet.").fetchSemanticsNodes().isNotEmpty() }
+        shown("0 / 10")
+        shown("Mobile Attendance QA")
+        // The team's one rejected entry is on the green card (below); the person's own rejected check-in is in My attendance (walk R9).
+        shown("Not checked in yet.")
+        absent("Test build data")
+        absent("Faces missing")
+        // The vault card counts the server's Inbox list (the bar's number); the stand-in Tasks gives no tasks card.
+        // The server's one Inbox item came back to be corrected, and the team's one rejected entry (R1) is another document: two, each once, none "to decide".
+        heading("2 need you")
+        shown("Needs you now")
+        absent("Waiting for fingerprint")
+        // The one line: both that came back, and nothing "to decide".
+        shown("2 rejected to correct")
+        absent("to decide")
+        absent("1 entry was rejected.")
+        // One pill, to Inbox, where the item that came back is corrected; the entry only in the sent records as a small chip that leads there.
+        reach(compose.onNode(hasText("Open Inbox") and hasClickAction())).assertIsDisplayed()
+        absent("Correct rejected")
+        reach(compose.onNode(hasText("1 rejected") and hasClickAction())).assertIsDisplayed()
+        absent("urgent")
+        absent("Tasks Today")
+        absent("Site A")
+        // The bar's Inbox number is the server's one item, never the stand-in's (walk R2).
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Inbox: 1", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        // The left-over item: no record name, no "returned" (walk R1).
+        place(Place.INBOX).performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Returned: correct it").fetchSemanticsNodes().isNotEmpty() }
+        tap("Returned: correct it")
+        shown("The app cannot correct a team entry: correct it on the web.")
+        absent("cqfqk7cvid")
+        // Stand-ins beside the real screens say they are made up (walk R3).
+        place(Place.TASKS).performClick()
+        shown(MADE_UP)
+        place(Place.CHAT).performClick()
+        shown(MADE_UP)
+        tool(Tool.HR)
+        shown(MADE_UP)
+        tool(Tool.MAIL)
+        shown(MADE_UP)
+        tool(Tool.DELEGATION)
+        shown(MADE_UP)
+        // Inbox is the server's here, which has no made-up delegated item (walk R14).
+        shown("delegated one approval to you.")
+        absent("It is in Inbox.")
+        // My sent records from the green card's chip for the rejected: the team's only, and Back returns to Cockpit (walk R8, R9).
+        place(Place.COCKPIT).performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("2 rejected to correct", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        tap("1 rejected")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("My sent records").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("fake-staff3", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        absent("Own Person")
+        place(Place.COCKPIT).assertIsSelected()
+    }
+
+    /**
+     * Design stage 2, the bar at double font size: each label stays on one line and is not cut, and a place's number
+     * sits at its icon's corner, clear of the icon's centre.
+     */
+    private fun theBarHoldsAtDoubleFont(palette: Palette) {
+        show(palette)
+        for (item in Place.entries) {
+            val label = compose.onNode(hasText(item.label) and androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.isSelectable()), useUnmergedTree = true).fetchSemanticsNode()
+            val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            label.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(layouts)
+            assertEquals("${palette.name}: ${item.label} is one line", 1, layouts.single().lineCount)
+            assertFalse("${palette.name}: ${item.label} is cut", layouts.single().hasVisualOverflow)
+        }
+        for (item in listOf(Place.INBOX, Place.CHAT, Place.MORE)) {
+            val icon = compose.onNodeWithTag("bar-icon-${item.name}", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val badge = compose.onNode(androidx.compose.ui.test.hasContentDescription("${item.label}:", substring = true), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            assertFalse("${palette.name}: the number covers the centre of ${item.label}'s icon", badge.contains(icon.center))
+            // It touches the icon's top-right corner, and no more than a third of the icon.
+            val over = badge.intersect(icon)
+            assertTrue("${palette.name}: ${item.label}'s number is at its icon's corner", over.width > 0 && over.height > 0 && over.right == icon.right && over.top == icon.top)
+            assertTrue("${palette.name}: ${item.label}'s number covers too much of the icon", over.width * over.height <= icon.width * icon.height / 3)
+        }
+    }
+
+    @Test @Config(fontScale = 2.0f) fun theBarHoldsAtDoubleFontSize() = theBarHoldsAtDoubleFont(Palettes.LIGHT)
+
+    @Test @Config(fontScale = 2.0f) fun theBarHoldsOutdoorAtDoubleFontSize() = theBarHoldsAtDoubleFont(Palettes.OUTDOOR)
+
+    /** Design stage 2: the selected place is told by more than colour (a filled icon, a bold label), and is read out as selected. */
+    @Test
+    fun theSelectedPlaceIsBoldAndTheOthersAreNot() {
+        show(Palettes.LIGHT)
+        fun weight(item: Place): androidx.compose.ui.text.font.FontWeight? {
+            val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            compose.onNode(hasText(item.label) and androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.isSelectable()), useUnmergedTree = true).fetchSemanticsNode()
+                .config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(layouts)
+            return layouts.single().layoutInput.style.fontWeight
+        }
+        assertEquals(androidx.compose.ui.text.font.FontWeight.Bold, weight(Place.COCKPIT))
+        assertEquals(androidx.compose.ui.text.font.FontWeight.Medium, weight(Place.INBOX))
+        place(Place.INBOX).performClick()
+        assertEquals(androidx.compose.ui.text.font.FontWeight.Bold, weight(Place.INBOX))
+        assertEquals(androidx.compose.ui.text.font.FontWeight.Medium, weight(Place.COCKPIT))
+    }
+
+    /** Design stage 2: the vault card in each state, in counts only; and the tasks card in counts by kind. */
+    @Test
+    fun theVaultCardSaysCountsOnlyInEveryStateAndTheTasksCardLeadsToTasks() {
+        show(Palettes.DARK)
+        // The supervisor's card: the bar's Inbox number (the stand-in's list) and the team's two rejected entries, as one total.
+        shown("Needs you now")
+        heading("${standInWaiting(java.time.LocalDateTime.now()) + 2} need you")
+        shown("${standInWaiting(java.time.LocalDateTime.now())} to decide")
+        shown(" · 2 rejected to correct")
+        // The engineer: verifying alone, every one of them a fingerprint decision.
+        day(Day.ENGINEER)
+        shown("Waiting for fingerprint")
+        heading("12 waiting")
+        // Staff decide nothing: no vault card at all (design C1: only when approvals are pending); "Up to date." covers it.
+        day(Day.STAFF)
+        shown("Up to date.")
+        absent("Waiting for fingerprint")
+        absent("Nothing waits for your decision.")
+        absent("Open Inbox")
+        // Only the stand-in's capsule of that name is left.
+        assertEquals(0, compose.onAllNodes(hasText("Nothing waiting") and !androidx.compose.ui.test.isSelectable()).fetchSemanticsNodes().size)
+        // Something waits: the count, its kind, the button. Never an amount (the Inbox stand-in has payments).
+        day(Day.PROJECT_MANAGER)
+        heading("8 waiting")
+        shown("8 to decide, the oldest 2 h")
+        absent("₹")
+        absent("Sign")
+        // No connection while a count is held (the bar still shows it): the same count, said as last read, nothing newer claimed.
+        day(Day.OFFLINE)
+        val kept = standInWaiting(java.time.LocalDateTime.now())
+        heading("${kept + 2} need you")
+        shown("$kept to decide")
+        shown(" · no connection, as last read")
+        shown("Offline")
+        absent("Not known")
+        assertEquals("Inbox: $kept", compose.onAllNodesWithContentDescription("Inbox:", substring = true, useUnmergedTree = true).fetchSemanticsNodes().single().config[SemanticsProperties.ContentDescription].first())
+        assertEquals(1, compose.onAllNodes(hasText("Open Inbox") and hasClickAction()).fetchSemanticsNodes().size)
+        // The tasks card: its own title with the bar's number at its right, and one tap to Tasks; Back returns to Cockpit.
+        day(Day.SUPERVISOR)
+        shown("Online")
+        reach(compose.onNode(hasText("Tasks Today") and hasClickAction())).assertIsDisplayed()
+        tap("Open all tasks")
+        place(Place.TASKS).assertIsSelected()
+        phoneBack()
+        heading("Cockpit")
+    }
+
+    /**
+     * The first row as the owner's picture has it: the site and the date over the title "Cockpit", and the round
+     * buttons at the right. The account button opens More. The button for signing in on a computer: where the route
+     * cannot run (this test computer has no Bluetooth advertising) its tap says why.
+     */
+    @Test
+    fun theFirstRowIsTheSiteAndDateOverTheTitleWithTheRoundButtons() {
+        show(Palettes.LIGHT)
+        heading("Cockpit")
+        shown("Site supervisor · Site A")
+        shown(unbrokenDate(java.time.LocalDate.now()))
+        absent("Good ")
+        compose.onNodeWithContentDescription(COMPUTER_TITLE).performClick()
+        shown(com.example.erp.app.hybrid.HybridRoute.why(org.robolectric.RuntimeEnvironment.getApplication())!!)
+        place(Place.COCKPIT).assertIsSelected()
+        compose.onNodeWithContentDescription("Your account, $STAND_IN_PERSON").performClick()
+        place(Place.MORE).assertIsSelected()
+        heading("More")
+    }
+
+    /** Walk R12: with the keyboard open on a phone the bottom bar goes, so the screen keeps its room; a rail stays. */
+    @Test
+    fun theBottomBarGoesWhileTypingOnAPhoneOnly() {
+        assertEquals(NavigationSuiteType.None, barWhileTyping(true, NavigationSuiteType.NavigationBar))
+        assertEquals(NavigationSuiteType.None, barWhileTyping(true, NavigationSuiteType.ShortNavigationBarCompact))
+        assertEquals(NavigationSuiteType.NavigationBar, barWhileTyping(false, NavigationSuiteType.NavigationBar))
+        assertEquals(NavigationSuiteType.NavigationRail, barWhileTyping(true, NavigationSuiteType.NavigationRail))
     }
 }

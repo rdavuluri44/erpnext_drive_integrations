@@ -42,12 +42,9 @@ fun DisplayScreen(
                 },
             )
             Panel {
-                SwitchRow(
-                    "Outdoor mode in bright light",
-                    if (hasLightSensor) "Switches by itself in direct sun and back indoors." else "This phone has no light sensor, so this cannot work here. Use the switch below.",
-                    checked = automatic && hasLightSensor,
-                    onChange = { if (hasLightSensor) onAutomatic(it) },
-                )
+                // Only where the phone has a light sensor (walk F15); without one the switch below is the way.
+                if (hasLightSensor) SwitchRow("Outdoor mode in bright light", "Switches by itself in direct sun and back indoors.", checked = automatic, onChange = onAutomatic)
+                else Text("This phone has no light sensor, so Outdoor mode does not switch by itself here.", style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
                 SwitchRow("Outdoor mode now", "Keeps Outdoor mode on until you turn it off.", checked = forced, onChange = onForced)
             }
             Notice(StatusKind.INFO, "Text size and bold text follow your phone: Settings, Display, Font size. Day and night follow your phone too.")

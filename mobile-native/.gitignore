@@ -9,3 +9,5 @@ gradle/wrapper/
 *.jks
 *.keystore
 google-services.json
+# Google's face finder model app/src/main/assets/face_landmarker.task is kept in the repository (Apache-2.0, pinned by SHA-256 in Trial.kt; MD, 9 Dec 2026)
+pn/out/

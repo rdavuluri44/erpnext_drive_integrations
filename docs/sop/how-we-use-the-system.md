@@ -1,8 +1,8 @@
 # How we use the system: sign-in, UNformat ERP and attendance
 
 **Status:** the agreed way of working, written from the owner's decisions of 25 and 26 November 2026 (P82, P95,
-P96). Each part says whether it is **live** today or **decided, not built yet** · **Owner of this SOP:** HR ·
-**Last reviewed:** 26 November 2026
+P96) and of 1 December 2026 for field attendance (P155, P156, P159). Each part says whether it is **live** today or
+**decided, not built yet** · **Owner of this SOP:** HR · **Last reviewed:** 1 December 2026
 
 ## Purpose
 
@@ -18,7 +18,7 @@ them. The step-by-step procedures are linked; the reasons are in `docs/decisions
 - **Attendance** needs you there: your fingerprint and the site's location for your own check-in; your face in the
   supervisor's photograph for field teams.
 - **People confirm what software cannot:** the project manager confirms who you are and whose fingerprints are on
-  the phone; approvers confirm attendance.
+  the phone, and approves attendance.
 - **Anything unusual is shown to the admin**, and a key that is not used, or is misused, removes itself.
 
 ## The Inbox (decided 29 November 2026; being built)
@@ -72,27 +72,47 @@ into it. The phone app shows the same content in three places (see the end of th
 | Adding a fingerprint or face later | Do not, unless you accept onboarding again. | Adding one destroys the key (removing one does not). |
 | Away for a while | Nothing; onboard again when you are back. | A key not used for 7 days is removed by the server (the admin can set other periods per group). |
 | New, lost or replaced phone | Meet your project manager with the phone. | The project manager checks it in person and confirms in their app; nothing is re-issued on a message or a call. A lost phone: tell the admin at once. |
-| Your own attendance | Check in and out in the app at the site, with your fingerprint. | Checks you are inside the site's fence; no selfie. Goes to the project manager for approval. |
+| Your own attendance | Check in and out in the app at the site, with your fingerprint. | Checks you are inside the site's fence. Where the site's "Face check at own check-in" is Required, your selfie is checked against your registered face. Goes to the project manager for approval. A project manager's own check-in or check-out away from the site goes to the HR Head. |
 | Your personal work files | Keep them in the app. | They stay in place if you leave; nothing is deleted. |
 
 Procedures: [onboarding and re-onboarding](onboarding-identity-and-biometrics.md); today's
 [invitation](invite-a-user.md).
 
+## Field attendance: the roles (decided 1 December 2026; being built)
+
+There are seven roles: the **admin**, the **HR Head**, the **HR Exec**, the **project manager**, the **engineer**,
+the **supervisor** and the **worker**. There is no "Field Attendance Manager" any more: the admin is the System
+Manager. The owner's rule behind them: **the approving authority never does transactional work.** What each role
+does, approves and never does is in [field roles](field-roles.md).
+
+- **Face attendance is always on.** There is no switch that turns it off. The only face setting a site has is
+  "Face check at own check-in".
+- **Day one:** there is no attendance system before this one, so the day the workers are registered is day one.
+- **Teams are by department, and nobody moves workers.** The HR Exec asks for a worker's first team and every
+  change; the approver named on the admin's approval screen decides. Until then the worker stays where they are
+  ([teams](field-teams.md)).
+- **A worker is marked only once their team is approved and their face is confirmed.**
+
 ## Supervisor of a field team (photograph and location: live; recognition by face: decided, partly built)
+
+An **engineer may lead a team** too, like a supervisor; that team's marks go straight to the project manager.
 
 | Situation | What you do | What the system does |
 |---|---|---|
-| Marking the team | Photograph each worker, one at a time. No need to choose the worker first. | Recognises the worker among your team for that shift and records the attendance in your name. |
+| Marking the team | Photograph each worker, one at a time. No need to choose the worker first. | Recognises the worker among your site's workers and records the attendance in your name. |
+| A worker of another team of your own department | Photograph them as usual. | Records a normal face mark, flagged for the project manager. A worker of another department is refused. |
+| A worker should be in another team | Tell the HR Exec. You never move a worker, not even for one shift. | The HR Exec asks; the approver on the admin's approval screen decides. |
 | The phone asks the worker to turn the head or blink | Let them; it takes seconds. | Checks on the phone that it is a live person, not a picture or a screen. |
-| The system is not sure | Pick from the two or three closest names it shows. | Marks your choice for the project manager. |
 | No connection (most sites) | Keep photographing as usual. | Recognises the worker on your phone, without signal. When you are online again it sends everything, and the server checks every photo again; only what the phone and the server disagree on goes to the project manager. |
-| The name is wrong or the face is not recognised | Retake with the app's tips; if it still fails, pick the worker's name. | The phone checks the photo against that worker's face. A weak resemblance is accepted but counted; no resemblance, or another worker's face, goes to the project manager (and HR). Picking names often alerts HR, the project manager and the admin. |
-| A worker whose face is not registered yet, or keeps failing | Mark them by hand with a photo; ask for re-registration when the app offers it. | The project manager approves the entry, and approves the re-registration. |
+| The name is wrong or the face is not recognised | Retake with the app's tips. Only after the failed face checks of one capture session may you mark by hand or pick the worker's name. | The phone checks the photo against that worker's face. A hand mark always waits for the project manager, and the weekly limits apply. Too many hand marks open a supervisor review. ([procedure](field-face-enrolment-and-consent.md), step 8) |
+| A worker whose face is not confirmed yet | Do not mark them; they start work once their team is approved and their face confirmed. | Refuses to mark them. |
+| A worker whose face keeps failing | Ask for re-registration when the app offers it. | The HR Exec registers the worker again and the project manager confirms; the new face replaces the old one by itself. |
 | Machine workers | Give the machine or standby as today. | A recognised operator without it waits for the project manager. |
 
 **You hold your workers' face data.** So that attendance works without signal, your phone keeps the face numbers
-(face templates, never photographs) of the registered field workers, and the photos waiting to be sent. They are
-personal data of your workers:
+(face templates, never photographs) of the registered workers of your own sites only, and the photos waiting to be
+sent. Your worker list shows a face that was replaced or removed, with the date. They are personal data of your
+workers:
 - they are locked with your phone's fingerprint key and can be opened only by the app, with your fingerprint;
 - your phone must pass the hardware check (no rooted, unlocked or custom-system phone); otherwise it gets no face data;
 - they are wiped when you sign out, when your role is removed, and after some days without contact with the server
@@ -109,20 +129,42 @@ phones. ([procedure](field-face-enrolment-and-consent.md))
 - **Onboarding and recovery:** meet the person, check their ID and their phone, see that only their own fingerprints
   and face are enrolled, and confirm in your app. You are the check that software cannot do.
   ([procedure](onboarding-identity-and-biometrics.md))
-- **Face queue:** each day, clear the photographs the server could not settle: pick the worker or reject with a
-  reason. You cannot decide your own captures.
-- **Approvals:** open the evidence, then approve or return with a reason. Official attendance exists only after
-  your approval. ([procedure](attendance-approval.md))
-- **Leavers:** reassign their workers and approvals before their account closes.
+- **Approvals:** you alone approve attendance. Open the evidence, then approve or reject; there is no return, and a
+  rejection needs no reason. Official attendance exists only after your approval. Look at the flagged marks (a
+  hand mark, or a worker marked by another team's supervisor of the department) with extra care.
+  ([procedure](attendance-approval.md))
+- **Face queue:** each day, clear the photographs the server could not settle: approve the worker the server
+  suggests, or reject. You never choose a worker by name.
+- **Face registrations:** confirm every registration of your site's workers, the first included, and every
+  re-registration.
+- **Exceptions:** review every rejection's exception: the cause, the action and the outcome.
+- **Teams and supervisor reviews:** decide them where the admin's approval screen names you.
+- **Never:** you mark nobody's attendance, register no face and move no worker, at any site, whatever other roles
+  you hold.
+- **Your own check-in or check-out away from the site** (official work) is accepted, and the HR Head confirms it,
+  never you.
+- **Leavers:** before a leaving supervisor's account closes, the HR Exec asks for their workers' new teams.
   ([procedure](leaver-offboarding.md))
 
-## HR
+## HR Head and HR Exec
 
-- **Field workers without a phone:** enrol each one's face with one good phone, against their ID, after they
-  accepted the [agreement](face-attendance-agreement.md) themselves, in a language they read. They may refuse or
-  withdraw at any time. ([procedure](field-face-enrolment-and-consent.md))
-- **Exits:** record the separation in Frappe HR. That is what closes the person's access: by the admin's checklist
-  today, automatically once built (keys, devices and sessions removed, app data purged, face data deleted).
+The **HR Head** works across every project; an **HR Exec** works for one project.
+
+- **Teams:** the HR Exec asks for every worker's first team and every team change; the HR Head and the admin may ask
+  too. Nobody decides their own request. ([procedure](field-teams.md))
+- **Field workers' faces:** the HR Exec of the worker's project, the HR Head or the admin registers each face with
+  one good phone, against their ID, with a connection to the server, after telling the worker what is kept and why
+  in a language they understand. Nobody registers their own face: an HR Exec's face is registered by the HR Head or
+  the admin. The project manager of the worker's site confirms every registration. Face attendance is part of the
+  employment: there is no removal by hand and no withdrawal; the face goes only when the employee is set to Left.
+  ([procedure](field-face-enrolment-and-consent.md))
+- **A rejected day:** while its exception is open, the HR Exec or the HR Head may record the corrected attendance in
+  HR's own screen with the reason.
+- **The HR Head** confirms a project manager's own check-in or check-out away from the site (or whom the approval
+  screen names).
+- **Exits:** set the employee to Left in Frappe HR (the HR Exec of the project, the HR Head or the admin). That is
+  what closes the person's access: by the admin's checklist today, automatically once built (keys, devices and
+  sessions removed, app data purged, face data deleted).
 
 ## Admin (sign-in administrator)
 
@@ -136,6 +178,9 @@ phones. ([procedure](field-face-enrolment-and-consent.md))
   the daily look until then: unusual sign-in places, erased or expired keys, waiting onboardings, unknown
   computers, backups and monitoring. ([procedure](admin-alerts-and-daily-checks.md))
 - **Sign-in locations** of staff are personal data: only you see them, and the history is kept 90 days.
+- **Field attendance:** set up each project's site, members, settings and the approval screen
+  ([project setup](field-project-setup.md)). You approve nothing in attendance and confirm no face registration.
+  Nobody adds themselves to a site's member list: another admin does it.
 
 ## Calls in chat (decided 1 December 2026; on the test site first, P140)
 
@@ -156,8 +201,7 @@ the phone app come later.
 - **Tablets (Android and iPad):** everyone has two devices, one phone and one computer. A tablet is added only on
   request, approved by the admin, with its own key that signs in that tablet and nothing else (not a computer by
   QR, not the phone). (decided, not built)
-- **Before real sign-ins and before production:** the security review of the QR route, and the legal opinion on
-  face attendance.
+- **Before real sign-ins and before production:** the security review of the QR route.
 
 ## Keeping this page true
 

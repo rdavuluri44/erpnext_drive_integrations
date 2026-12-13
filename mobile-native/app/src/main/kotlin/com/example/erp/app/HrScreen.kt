@@ -13,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -125,7 +126,7 @@ private fun stateLine(state: LeaveState) = when (state) {
     LeaveState.APPROVED -> "Approved."
     LeaveState.REJECTED -> "Rejected."
     LeaveState.CANCELLED -> "Cancelled."
-    LeaveState.UNKNOWN -> "The server gave a state this app does not know. Nothing can be done with it here."
+    LeaveState.UNKNOWN -> "The answer has a state this app does not know. Nothing can be done with it here."
 }
 
 /**
@@ -145,8 +146,11 @@ fun HrScreen(facts: HrFacts, today: LocalDate, actions: HrActions, onLeave: () -
     var result by remember { mutableStateOf<Pair<StatusKind, String>?>(null) }
     var trouble by remember { mutableStateOf<String?>(null) }
     var sending by remember { mutableStateOf(false) }
+    // The last cancel got no answer: its button says "Try again", as its sentence does (review, 1 Dec).
+    var cancelRetry by remember { mutableStateOf(false) }
     // The fingerprint question is open: nothing is sent yet, the button is switched off and a second tap asks nothing.
     var asking by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) { onDispose { FingerprintQuestion.left(asking) } } // b78: its open question is closed
     val form = draft.form ?: LeaveForm(from = today, to = today)
     val home = { view = HrView.HOME; trouble = null; openId = null }
     val request = MyHr.mine(facts).firstOrNull { it.id == openId }
@@ -191,7 +195,7 @@ fun HrScreen(facts: HrFacts, today: LocalDate, actions: HrActions, onLeave: () -
 
     fun discard() {
         draft.discard()
-        result = StatusKind.WARN to "Discarded on this phone. The first request may already exist on the server: check My requests before you ask again."
+        result = StatusKind.WARN to "Discarded on this phone. The first request may already have arrived: check My requests before you ask again."
         trouble = null
         view = HrView.RESULT
     }
@@ -205,6 +209,7 @@ fun HrScreen(facts: HrFacts, today: LocalDate, actions: HrActions, onLeave: () -
                 val id = draft.cancelId(target.id)
                 actions.save(id, "Cancel leave request", MyHr.CANCEL, MyHr.cancelArgs(target, id), emptyMap()) { answer ->
                     sending = false
+                    cancelRetry = answer.outcome == Outcome.NO_CONNECTION || answer.outcome == Outcome.SERVER_FAILED
                     if (answer.outcome == Outcome.SAVED || answer.outcome == Outcome.STORED_DIFFERENTLY) {
                         draft.cancelled(target.id)
                         result = StatusKind.OK to "Cancelled. Your leave approver no longer has it."
@@ -228,9 +233,9 @@ fun HrScreen(facts: HrFacts, today: LocalDate, actions: HrActions, onLeave: () -
             RequestView(request, facts.me, onBack = home, onCancel = { trouble = null; view = HrView.CANCEL })
         }
         view == HrView.CANCEL && request != null && MyHr.canCancel(request, facts.me) -> {
-            val back = { trouble = null; view = HrView.REQUEST }
+            val back = { trouble = null; cancelRetry = false; view = HrView.REQUEST }
             BackHandler(onBack = back)
-            CancelView(request, facts.online, trouble, sending, fingerprint, onBack = back, onCancel = { cancel(request) })
+            CancelView(request, facts.online, trouble, sending, fingerprint, cancelRetry, onBack = back, onCancel = { cancel(request) })
         }
         view == HrView.PAYSLIPS && settings.payslips -> {
             BackHandler(onBack = home)
@@ -306,7 +311,8 @@ private fun HomeView(facts: HrFacts, today: LocalDate, settings: AppSettings, on
                 "On leave: ${count.onLeave}",
                 "Holidays: ${count.holiday}",
             )) Text(line, style = MaterialTheme.typography.bodyLarge)
-            Text("Counted up to yesterday; today counts once you check in.", style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
+            // Said only before today's check-in (walk F14).
+            if (facts.checkIns.orEmpty().none { it.date == today && it.checkIn != null }) Text("Counted up to yesterday; today counts once you check in.", style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
         }
     }
 
@@ -350,9 +356,9 @@ private fun LeaveFormView(facts: HrFacts, today: LocalDate, form: LeaveForm, tro
     val type = facts.types.orEmpty().firstOrNull { it.name == form.type }
     if (refusal != null) Notice(StatusKind.WARN, refusal.sentence)
     else Status(StatusKind.INFO, "This asks for ${MyHr.days(MyHr.count(form, type, facts.holidays.orEmpty().map { it.date }.toSet()))} of ${type?.name}.")
-    if (trouble != null) Notice(StatusKind.BAD, trouble)
+    if (trouble != null) RefusalNotice(trouble)
     when {
-        sending -> Status(StatusKind.WAIT, "Sending. It counts as sent only when the server answers.")
+        sending -> Status(StatusKind.WAIT, "Sending. It counts as sent only when the company system answers.")
         refusal != null -> Unit
         // Nothing is signed that cannot be sent now.
         !facts.online -> Notice(StatusKind.NONE, "No connection: you can send it when you have signal.")
@@ -379,9 +385,9 @@ private fun UnansweredView(facts: HrFacts, today: LocalDate, form: LeaveForm, tr
         Text("This asked for ${MyHr.days(MyHr.count(form, type, facts.holidays.orEmpty().map { it.date }.toSet()))}.", style = MaterialTheme.typography.bodyLarge)
         if (form.reason.isNotBlank()) Text(form.reason.trim(), style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
     }
-    if (trouble != null) Notice(StatusKind.BAD, trouble)
+    if (trouble != null) RefusalNotice(trouble)
     when {
-        sending -> Status(StatusKind.WAIT, "Sending. It counts as sent only when the server answers.")
+        sending -> Status(StatusKind.WAIT, "Sending. It counts as sent only when the company system answers.")
         !facts.online -> Notice(StatusKind.NONE, "No connection: you can send it when you have signal.")
         else -> MainButton(if (fingerprint) "Try again with your fingerprint" else "Try again", onRetry, enabled = !asking)
     }
@@ -408,15 +414,16 @@ private fun RequestView(request: LeaveRequest, me: String, onBack: () -> Unit, o
 }
 
 @Composable
-private fun CancelView(request: LeaveRequest, online: Boolean, trouble: String?, sending: Boolean, fingerprint: Boolean, onBack: () -> Unit, onCancel: () -> Unit) = HrPage {
+private fun CancelView(request: LeaveRequest, online: Boolean, trouble: String?, sending: Boolean, fingerprint: Boolean, retry: Boolean, onBack: () -> Unit, onCancel: () -> Unit) = HrPage {
     TopBar(onBack = onBack)
     Text("Cancel this request?", style = MaterialTheme.typography.headlineMedium, color = Look.Ink)
     Notice(StatusKind.WARN, "Your request for ${request.type}, ${MyHr.span(request.from, request.to)}, is cancelled and your leave approver no longer has it. This cannot be undone; a new request can be made.")
-    if (trouble != null) Notice(StatusKind.BAD, trouble)
+    if (trouble != null) RefusalNotice(trouble)
     when {
-        sending -> Status(StatusKind.WAIT, "Cancelling. It counts as cancelled only when the server answers.")
+        sending -> Status(StatusKind.WAIT, "Cancelling. It counts as cancelled only when the company system answers.")
         // Nothing is signed that cannot be sent now.
         !online -> Notice(StatusKind.NONE, "No connection: you can cancel it when you have signal.")
+        retry -> OutlineButton(if (fingerprint) "Try again with your fingerprint" else "Try again", onCancel, danger = true)
         else -> OutlineButton(if (fingerprint) "Yes, cancel it with your fingerprint" else "Yes, cancel it", onCancel, danger = true)
     }
     OutlineButton("Keep the request", onBack)

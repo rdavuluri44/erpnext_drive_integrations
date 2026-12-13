@@ -5,6 +5,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,6 +22,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -111,6 +115,9 @@ class ChatTaskDrafts {
     fun made(messageId: String): Boolean = messageId in made
 }
 
+/** A room the person may read and not write in, in one sentence (walk F14). */
+const val ONLY_THE_COMPANY = "Only the company posts in this room."
+
 /** The one line that company chat is not private (owner, 29 November 2026). */
 const val CHAT_NOT_PRIVATE = "Company chat is not private: the company keeps every message and can read it."
 
@@ -139,6 +146,8 @@ fun ChatScreen(
     var taskNote by remember { mutableStateOf<String?>(null) }
     var choosing by rememberSaveable { mutableStateOf(false) }
     var goRoom by remember { mutableStateOf<String?>(null) }
+    // The room was opened from the list's pinned rooms or an alert, not from its space: Back returns to the list (walk F14).
+    var fromList by rememberSaveable { mutableStateOf(false) }
     val direct = actions.startDirect.takeIf { settings.chatOneToOne }
     val space = shown.firstOrNull { it.id == spaceId }
     val room = space?.rooms?.firstOrNull { it.id == roomId }
@@ -148,8 +157,8 @@ fun ChatScreen(
     val task = thread?.messages?.firstOrNull { it.id == taskFor && mayTask(it) }
 
     val toRoom: () -> Unit = { threadId = null; writingNew = false; taskFor = null; taskNote = null }
-    val toSpace: () -> Unit = { toRoom(); roomId = null }
-    val toList: () -> Unit = { toSpace(); spaceId = null; choosing = false }
+    val toList: () -> Unit = { toRoom(); roomId = null; spaceId = null; choosing = false; fromList = false }
+    val toSpace: () -> Unit = { if (fromList) toList() else { toRoom(); roomId = null } }
     val openThread: (String) -> Unit = { id -> toRoom(); threadId = id; actions.opened(id) }
     val back: () -> Unit = {
         when {
@@ -164,14 +173,14 @@ fun ChatScreen(
     // An alert for one room leads to that room; a room that is not there leaves the list as it is.
     LaunchedEffect(asked) {
         if (asked != null) {
-            shown.firstOrNull { s -> s.rooms.any { it.id == asked } }?.let { toList(); spaceId = it.id; roomId = asked }
+            shown.firstOrNull { s -> s.rooms.any { it.id == asked } }?.let { toList(); spaceId = it.id; roomId = asked; fromList = true }
             onOpened()
         }
     }
     // A one-to-one chat that was just opened appears among the rooms; then it is shown.
     LaunchedEffect(goRoom, shown) {
         val wanted = goRoom ?: return@LaunchedEffect
-        shown.firstOrNull { s -> s.rooms.any { it.id == wanted } }?.let { toList(); spaceId = it.id; roomId = wanted; goRoom = null }
+        shown.firstOrNull { s -> s.rooms.any { it.id == wanted } }?.let { toList(); spaceId = it.id; roomId = wanted; goRoom = null; fromList = true }
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -191,7 +200,7 @@ fun ChatScreen(
                 else -> SpaceList(
                     shown, Chat.pinned(shown, settings.chatPinAnnouncements, settings.chatPinnedRooms), online, settings.chatKeepDays, now, modifier,
                     onDirect = if (direct != null) ({ taskNote = null; choosing = true }) else null,
-                    onRoom = { s, r -> toList(); spaceId = s; roomId = r },
+                    onRoom = { s, r -> toList(); spaceId = s; roomId = r; fromList = true },
                 ) { spaceId = it }
             }
         }
@@ -293,7 +302,7 @@ private fun ThreadList(spaceName: String, room: Room, now: LocalDateTime, hours:
         Eyebrow(spaceName)
         Heading(room.name)
         if (onNew != null) MainButton("Start a new conversation", onNew)
-        else Notice(StatusKind.NONE, if (room.kind == RoomKind.ANNOUNCEMENTS) "You can read the announcements. The server has not let you post in this room." else "You can read this room. The company decides who writes in it.")
+        else Notice(StatusKind.NONE, ONLY_THE_COMPANY)
         if (open.isEmpty() && archived.isEmpty()) Muted("No conversations yet.")
         for (thread in open) ThreadCard(thread, now, thread.id == selected, archived = false) { onOpen(thread.id) }
         if (archived.isNotEmpty()) {
@@ -341,22 +350,21 @@ private fun Writing(key: String, label: String, newId: () -> String, onSend: (te
     )
     if (draft.length >= Chat.MAX_LENGTH) Muted("A message holds ${Chat.MAX_LENGTH} characters at most. Send this one and go on in the next.")
     refused?.let { Status(StatusKind.BAD, "Not sent: $it") }
-    if (Chat.cleaned(draft) != null) {
-        MainButton(label, send@{
-            val text = Chat.cleaned(draft)
-            if (busy || text == null) return@send
-            busy = true
-            val result = onSend(text, clientId)
-            busy = false
-            if (result is SendResult.NotSent) {
-                refused = result.why
-            } else {
-                draft = ""
-                refused = null
-                clientId = newId()
-            }
-        }, enabled = !busy)
-    }
+    // Always there, also with the keyboard open (walk F2); switched off while there is nothing to send.
+    MainButton(label, send@{
+        val text = Chat.cleaned(draft)
+        if (busy || text == null) return@send
+        busy = true
+        val result = onSend(text, clientId)
+        busy = false
+        if (result is SendResult.NotSent) {
+            refused = result.why
+        } else {
+            draft = ""
+            refused = null
+            clientId = newId()
+        }
+    }, enabled = !busy && Chat.cleaned(draft) != null)
 }
 
 @Composable
@@ -371,6 +379,7 @@ private fun NewThread(room: Room, newId: () -> String, onBack: (() -> Unit)?, on
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ThreadView(
     room: Room, thread: ChatThread, now: LocalDateTime, hours: Int, mayMakeTask: (Message) -> Boolean, taskMade: (String) -> Boolean, note: String?, actions: ChatActions,
@@ -400,12 +409,17 @@ private fun ThreadView(
         // text there is no room for that, so the whole conversation scrolls as one page and nothing is squeezed.
         // Measured without the keyboard, so opening it never switches the layout under the person's fingers.
         val tight = LocalDensity.current.fontScale > 1.3f || maxHeight < 520.dp
+        // With the keyboard open only the title stays above the messages, so they and the writing line keep their room (walk F2).
+        val typing = WindowInsets.isImeVisible
         Column(Modifier.fillMaxSize().imePadding().then(if (tight) Modifier.verticalScroll(pageScroll) else Modifier), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (onBack != null) TopBar(onBack = onBack)
-            Eyebrow(room.name)
-            Heading(Chat.title(thread))
-            Muted(CHAT_NOT_PRIVATE)
-            if (Chat.archived(thread, now, hours)) Notice(StatusKind.INFO, "Archived: quiet for ${quiet(hours)}. A new message brings it back.")
+            if (typing) Text(Chat.title(thread), style = MaterialTheme.typography.titleMedium, color = Look.Ink, maxLines = 1)
+            else {
+                Eyebrow(room.name)
+                Heading(Chat.title(thread))
+                Muted(CHAT_NOT_PRIVATE)
+                if (Chat.archived(thread, now, hours)) Notice(StatusKind.INFO, "Archived: quiet for ${quiet(hours)}. A new message brings it back.")
+            }
             note?.let { Notice(StatusKind.INFO, it) }
             retryNote?.let { Notice(StatusKind.WARN, it) }
             Column(if (tight) Modifier.fillMaxWidth() else Modifier.weight(1f).fillMaxWidth().verticalScroll(messagesScroll), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -420,7 +434,7 @@ private fun ThreadView(
                 }
             }
             if (Chat.mayWrite(room)) Writing(thread.id, "Send", actions.newId) { text, clientId -> actions.send(room.id, thread.id, text, clientId) }
-            else Notice(StatusKind.NONE, "You can read this conversation. The company decides who writes in this room.")
+            else Notice(StatusKind.NONE, ONLY_THE_COMPANY)
         }
     }
 }
@@ -442,6 +456,7 @@ private fun TaskPage(
     val due = draft.due ?: today.plusDays(Tasks.SOON_DAYS)
     var trouble by remember(message.id) { mutableStateOf<String?>(null) }
     var busy by remember(message.id) { mutableStateOf(false) }
+    DisposableEffect(message.id) { onDispose { FingerprintQuestion.left(busy) } } // b78: its open fingerprint question is closed when the page goes
     // [again]: "Try again" on the locked page. A tap reads the draft as it is now, never as the button showed it.
     fun make(again: Boolean) {
         val current = drafts.of(message.id)
@@ -468,8 +483,8 @@ private fun TaskPage(
                         drafts.refused(message.id)
                         trouble = answer.refusal.sentence + " No task was made."
                     }
-                    // No answer (a timeout too): it may exist. The page locks it as sent until it is tried again or discarded.
-                    TaskResult.NoConnection -> {
+                    // No answer (a timeout too, or a lost answer): it may exist. The page locks it as sent until it is tried again or discarded.
+                    TaskResult.NoConnection, is TaskResult.Lost -> {
                         drafts.lost(message.id, new)
                         trouble = null
                     }
@@ -486,7 +501,7 @@ private fun TaskPage(
         }
         val sent = draft.unanswered
         if (sent != null) {
-            Notice(StatusKind.WARN, "No answer from the server, so this task may already have been made. Look in Tasks before you try again: if it is there, discard this one.")
+            Notice(StatusKind.WARN, "No answer came, so this task may already have been made. Look in Tasks before you try again: if it is there, discard this one.")
             Panel {
                 Fact("Who does it", Tasks.name(sent.responsible, people))
                 Fact("Due date", sent.dueDate?.let { Format.date(it) } ?: "No due date")

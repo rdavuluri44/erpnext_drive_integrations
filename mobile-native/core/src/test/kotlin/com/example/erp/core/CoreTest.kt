@@ -15,6 +15,8 @@ class MoneyTest {
         assertEquals("999.00", Money.indian(BigDecimal("999")))
         assertEquals("1,000.00", Money.indian(BigDecimal("1000")))
         assertEquals("1,50,000.00", Money.indian(BigDecimal("150000")))
+        assertEquals("₹1,50,000.00", Money.rupees(BigDecimal("150000")))
+        assertEquals("-₹1,000.00", Money.rupees(BigDecimal("-1000")))
         assertEquals("12,34,56,789.50", Money.indian(BigDecimal("123456789.5")))
         assertEquals("-1,50,000.25", Money.indian(BigDecimal("-150000.25")))
         assertEquals("1,00,000", Money.indian(BigDecimal("100000"), decimals = 0))
@@ -80,7 +82,7 @@ class TraceTest {
         tracer.mark(id, Point.SERVER, false, "Refused: outside the site", detail = "distance_m=180")
         val safe = tracer.find(id)!!.report()
         assertTrue(safe.contains("3. Network: ok (420 ms)"))
-        assertTrue(safe.contains("5. Server function: FAILED - Refused: outside the site"))
+        assertTrue(safe.contains("5. Company system: FAILED - Refused: outside the site"))
         assertTrue(safe.contains("6. Read-back: not reached"))
         assertFalse(safe.contains("distance_m"))
         assertTrue(tracer.find(id)!!.report(withValues = true).contains("distance_m=180"))
@@ -146,7 +148,7 @@ class ReadBackTest {
         val stored = mapOf("site" to "SITE-0002", "amount" to "150000.49", "check_in_time" to "yesterday", "captured_offline" to "0")
         val found = ReadBack.differences(sent, stored, kinds).associateBy { it.field }
         assertEquals(setOf("site", "amount", "check_in_time", "revision"), found.keys)
-        assertEquals("missing on the server", found.getValue("revision").why)
+        assertEquals("missing in the company system", found.getValue("revision").why)
         assertEquals("cannot be read as datetime", found.getValue("check_in_time").why)
     }
 
@@ -155,5 +157,55 @@ class ReadBackTest {
         val note = ReadBack.note(ReadBack.differences(sent, sent + ("site" to "SITE-0002"), kinds))
         assertEquals("differs in site (different value)", note)
         assertFalse(note.contains("SITE-0002"))
+    }
+
+    /** S2: `date_format` and `time_format` set how the app writes dates and times; anything else is the default. */
+    @Test
+    fun formatFollowsTheServersDateAndTimeFormats() {
+        val day = java.time.LocalDate.of(2026, 12, 3)
+        val evening = java.time.LocalDateTime.of(2026, 12, 3, 18, 4)
+        val now = java.time.LocalDateTime.of(2026, 12, 20, 9, 0)
+        try {
+            assertEquals("3 Dec 2026", Format.date(day))
+            assertEquals("18:04", Format.time(evening))
+            Format.use("dd/MM/yyyy", "12h")
+            assertEquals("03/12/2026", Format.date(day))
+            assertEquals("6:04 pm", Format.time(evening))
+            assertEquals("03/12, 6:04 pm", Format.dateTime(evening, now))
+            assertEquals("03/12 6:04 pm", Format.dayTime(evening))
+            assertEquals("6:04 pm", Attendance.clock(evening))
+            Format.use("yyyy-MM-dd", "24h")
+            assertEquals("2026-12-03", Format.date(day))
+            // An ISO date keeps its year in the short form: "12-03" would read as 12 March.
+            assertEquals("2026-12-03, 18:04", Format.dateTime(evening, now))
+            assertEquals("2026-12-03 18:04", Format.dayTime(evening))
+            Format.use("dd-MM-yyyy", "24h")
+            assertEquals("03-12-2026", Format.date(day))
+            // Not one of the server's: the defaults, never a crash.
+            Format.use("MM/dd/yyyy", "12h")
+            assertEquals("3 Dec 2026", Format.date(day))
+            assertEquals("18:04", Format.time(evening))
+            Format.use("d MMM yyyy", "13h")
+            assertEquals("18:04", Format.time(evening))
+        } finally {
+            Format.use("d MMM yyyy", "24h")
+        }
+    }
+
+    /** S4 (NM-1): another person as "Name (Role)"; the name alone without a word; never a user ID. */
+    @Test
+    fun s4_aPersonWithTheRoleWord() {
+        assertEquals("Meena (HR Exec)", Format.person("Meena", "HR Exec"))
+        assertEquals("Meena (HR Exec)", Format.person(" Meena ", " HR Exec "))
+        assertEquals("no role word: the name only", "Meena", Format.person("Meena", null))
+        assertEquals("Meena", Format.person("Meena", "  "))
+        assertEquals("no name: the caller keeps its words", null, Format.person(null, "HR Exec"))
+        assertEquals(null, Format.person("  ", "HR Exec"))
+        assertEquals("a mail address is no name", null, Format.person("meena@example.com", "HR Exec"))
+        assertEquals("Ravi (Project Manager)", Format.person(mapOf("decided_by_name" to "Ravi", "decided_by_role_word" to "Project Manager"), "decided_by") { error("damaged") })
+        assertEquals("absent: the name alone", "Ravi", Format.person(mapOf("decided_by_name" to "Ravi"), "decided_by") { error("damaged") })
+        // Present but not text: damaged, as the strict readers treat it; never silently absent.
+        assertThrows(IllegalStateException::class.java) { Format.person(mapOf("decided_by_name" to "Ravi", "decided_by_role_word" to 7), "decided_by") { error("damaged") } }
+        assertThrows(IllegalStateException::class.java) { Format.person(mapOf("decided_by_name" to 7), "decided_by") { error("damaged") } }
     }
 }

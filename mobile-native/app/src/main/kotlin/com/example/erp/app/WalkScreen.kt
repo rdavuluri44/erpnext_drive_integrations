@@ -1,0 +1,676 @@
+package com.example.erp.app
+
+import androidx.activity.compose.LocalActivity
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalView
+import androidx.fragment.app.FragmentActivity
+import com.example.erp.core.Attendance
+import com.example.erp.core.BoundaryWalk
+import com.example.erp.core.BoundaryWalk.Next
+import com.example.erp.core.Format
+import com.example.erp.core.Grant
+import com.example.erp.core.PlaceRead
+import com.example.erp.core.Presence
+import com.example.erp.core.Reply
+import com.example.erp.core.Saver
+import com.example.erp.core.Tracer
+import com.example.erp.core.Transport
+import com.example.erp.core.Why
+import com.example.erp.core.Zones
+import java.time.LocalDateTime
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.resume
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+
+/**
+ * The site boundary walk and the zone walk against the server (P177, S5; P215, S8; b91, cleanup 3.56 a). The rules of
+ * what is sent next are core `BoundaryWalk` (W1-W25); this only calls the server and keeps the walk on the phone.
+ * [reader] for `bootstrap` and `boundary` (GET), [writer] for the steps through the one [Saver] with its trace. The
+ * walk's calls take no request ID: `seq` makes `add_points` safe to send again, `start` names an open walk, and a
+ * close is never done twice (BoundaryWalk). [user] is the sign-in ID the close signs; [grants] the open invitations
+ * of `bootstrap` `granted`; [load] and [save] the one walk kept sealed in the safe (null: removed), so a walk goes on
+ * after the app was stopped; [sign] the app key's signature of the walk (one fingerprint).
+ */
+class ServerWalk(
+    private val reader: Transport,
+    writer: Transport,
+    tracer: Tracer,
+    val user: () -> String?,
+    val grants: () -> List<Grant.SiteBoundary>,
+    private val load: () -> String?,
+    private val save: (String?) -> Boolean,
+    val sign: (FragmentActivity?, String, (KeyOutcome<ByteArray>) -> Unit) -> Unit,
+) {
+    private val replies = ConcurrentHashMap<String, Reply>()
+    private val saver = Saver(tracer, Transport { method, args, id -> writer.call(method, args, id).also { replies[id] = it } })
+
+    /** One step, traced; the server's own reply, for the rules. */
+    fun post(label: String, method: String, args: Map<String, String?>): Reply {
+        val id = UUID.randomUUID().toString()
+        saver.save(id, label, method, args)
+        return replies.remove(id) ?: Reply.NoConnection("not sent")
+    }
+
+    fun read(method: String, args: Map<String, String?>): Reply = reader.call(method, args, UUID.randomUUID().toString())
+
+    /**
+     * b91 review 1: whether this server records a zone walk (S8: `start` and `close` take `zone`). Null when `bootstrap`
+     * could not be read: no zone walk is offered then. Elsewhere Frappe drops `zone` and the walk would replace the edge.
+     */
+    fun zoneWalks(): Boolean? = (read(ServerAttendance.BOOTSTRAP, emptyMap()) as? Reply.Answer)?.takeIf { it.status in 200..299 }?.let { Zones.zonesServer(it.fields["contract"]) }
+
+    fun kept(): String? = load()
+
+    fun keep(text: String?): Boolean = save(text)
+
+    companion object {
+        /** The name of the kept walk in the safe (wiped with it: sign-out, another person, a key erase). */
+        const val KEPT = "walk"
+    }
+}
+
+/** The fingerprint question of the walk's close (N16). */
+internal const val SIGN_WALK = "Sign the walk"
+
+internal const val WALK_NO_KEY = "This phone holds no sign-in key for you, so the walk cannot be signed. Ask your admin for a new key."
+internal const val WALK_NOT_SIGNED = "Not signed. The walk is kept; sign again to save it."
+internal const val WALK_NOT_KEPT = "This phone could not keep the walk. Keep this page open until the walk is saved."
+internal const val WALK_NO_USER = "The app does not know who is signed in, so the walk cannot be signed. Sign in again."
+internal const val WALK_REMOVED = "The walk was removed from this phone."
+internal const val WALK_ALREADY_ENDED = "This walk had already ended on the company system, so there was nothing to cancel. Open the walk again to see whether a walk can be started."
+internal const val WALK_OPEN_HERE = "A walk is still open at this site. If it is yours, cancel it and walk again."
+internal const val WALK_NO_ZONES = "This company system cannot record a zone by walking yet. Nothing was sent."
+internal const val WALK_NEW = "The walk kept on this phone had been ended by the company system, so a new walk is started."
+
+/** Between two readings of the place while recording (each reading takes a fresh fix, up to 20 s). */
+private const val READ_GAP_MS = 2_000L
+
+/**
+ * One walk at a site, at most one kept on the phone. Every answer goes through the rules of core `BoundaryWalk`; a lost
+ * or busy answer waits for the app's recovery pass ([retry]) and is sent again by itself (MD, 9 Dec: no human retry).
+ * Compose state, changed on the main thread only.
+ */
+internal class WalkRun(private val server: ServerWalk, private val scope: CoroutineScope, val site: String, val label: String, val zoneWalk: Boolean) {
+    var zone by mutableStateOf<String?>(null)
+
+    /** W26 (b92): a zone walk's optional reason, kept with the walk so a close sent again carries the same one. */
+    var reason by mutableStateOf("")
+    var points by mutableStateOf<List<BoundaryWalk.Point>>(emptyList())
+        private set
+    var kept by mutableIntStateOf(0)
+        private set
+    var next by mutableStateOf<Next?>(null)
+        private set
+    var started by mutableStateOf(false)
+        private set
+    var busy by mutableStateOf(false)
+        private set
+    var failing by mutableStateOf(false)
+        private set
+    var finishing by mutableStateOf(false)
+    var note by mutableStateOf<Pair<StatusKind, String>?>(null)
+        private set
+    var told by mutableStateOf<String?>(null)
+
+    /** b97: the close's key question is open (this page's): a page left closes it (FingerprintQuestion). */
+    var keyAsking by mutableStateOf(false)
+        private set
+    var limits = BoundaryWalk.DEFAULT_LIMITS
+        private set
+
+    /** The kept walk of another site, by its label, when one is kept; this site then cannot be walked. */
+    var otherSite by mutableStateOf<String?>(null)
+        private set
+    var signedClose by mutableStateOf(false)
+        private set
+
+    /** Follow-up 2: the kept walk cannot go on here (no zone walks on this server): it may be removed from the phone. */
+    var removable by mutableStateOf(false)
+        private set
+
+    private var session: String? = null
+
+    /** The walk the held points were sent under (null: none sent yet, a fresh walk). */
+    private var heldSession: String? = null
+    private var seq: Boolean? = null
+    private var closing: Pair<String, String>? = null
+    private var how = BoundaryWalk.CloseSend.FIRST
+    private var again: (() -> Unit)? = null
+
+    init {
+        restore()
+    }
+
+    /** Recording while the walk is on and not finished, until the server's point limit. */
+    val recording: Boolean
+        get() = started && !finishing && points.size < limits.maxPoints && when (next) {
+            is Next.Stop, is Next.Done, is Next.AskCancel, is Next.NewName -> false
+            else -> true
+        }
+
+    /** Every held point is kept by the server. */
+    val allSent: Boolean get() = session != null && kept >= points.size
+
+    fun begin() {
+        if (busy || otherSite != null) return
+        if (zoneWalk && zone.isNullOrBlank()) return
+        started = true
+        told = null
+        next = null
+        keep()
+        val open = heldSession
+        // b91 review 4 (W18, W21): a walk already signed may have been saved while the app was stopped: settled first,
+        // never by a new `start` (which would open a stray walk or call a saved one "ended").
+        if (closing != null && open != null) {
+            session = open
+            kept = points.size
+            if (zoneWalk) settleZoneClose(open) else go(Next.CheckClose(open))
+            return
+        }
+        start()
+    }
+
+    /** b91 recheck B: a kept zone close goes again only where the walk takes `zone`; otherwise nothing is sent. */
+    private fun settleZoneClose(open: String) {
+        call({ server.read(ServerAttendance.BOOTSTRAP, emptyMap()) }) { reply ->
+            when {
+                lost(reply) -> answered(reply, Next.Again) { settleZoneClose(open) }
+                // Follow-up 1: signed out is said as such, never as "no zones here".
+                signedOut(reply) != null -> go(signedOut(reply)!!)
+                (reply as? Reply.Answer)?.takeIf { it.status in 200..299 }?.fields?.get("contract")?.let(Zones::zonesServer) == true ->
+                    go(Next.CloseAgain(open, BoundaryWalk.CloseSend.UNCHECKED))
+                else -> {
+                    removable = true
+                    go(Next.Stop(WALK_NO_ZONES))
+                }
+            }
+        }
+    }
+
+    /** The open walk on the server, for a cancel offered beside a refusal. */
+    val openWalk: String? get() = session ?: heldSession
+
+    /** The app's recovery pass: what waits for an answer goes again. */
+    fun retry() {
+        if (!failing || busy) return
+        failing = false
+        again?.invoke()
+    }
+
+    /** One reading of the phone's place (W22). */
+    fun heard(read: PlaceRead) {
+        if (!recording) return
+        val fix = read as? PlaceRead.Fix ?: return run { note = StatusKind.WARN to (read as PlaceRead.Missing).why.line }
+        when (val heard = BoundaryWalk.take(fix.latitude, fix.longitude, fix.accuracyM, fix.mock, Attendance.serverTime(fix.at, 0), points.lastOrNull(), limits)) {
+            is BoundaryWalk.Heard.Left -> note = StatusKind.WARN to heard.sentence
+            BoundaryWalk.Heard.Near -> note = StatusKind.OK to "Place found, within ${fix.accuracyM.toInt()} m. Keep moving along the edge."
+            is BoundaryWalk.Heard.Kept -> {
+                points = points + heard.point
+                note = StatusKind.OK to "Point ${points.size} recorded, within ${heard.point.accuracyM.toInt()} m."
+                keep()
+                if (!busy && !failing && session != null && (next is Next.Close || next is Next.WaitForPoints)) send(kept + 1)
+            }
+        }
+    }
+
+    /** Finish: once every point is sent, the walk waits for the fingerprint ([signAndClose]). */
+    fun finish() {
+        if (points.size >= 3) finishing = true
+    }
+
+    fun signAndClose(activity: FragmentActivity?) {
+        val s = session ?: return
+        if (busy || !allSent || closing != null) return
+        // W26: a reason typed too short is said before the fingerprint, and nothing is signed or sent.
+        if (zoneWalk) Zones.optionalReasonProblem(reason)?.let { told = it; return }
+        val user = server.user() ?: return run { told = WALK_NO_USER }
+        told = null
+        val signed = BoundaryWalk.signed(user, site, s, points, Attendance.serverTime(LocalDateTime.now(), 0))
+        keyAsking = true
+        server.sign(activity, signed) { outcome ->
+            keyAsking = false
+            when (outcome) {
+                is KeyOutcome.Done -> {
+                    closing = signed to java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(outcome.value)
+                    signedClose = true
+                    how = BoundaryWalk.CloseSend.FIRST
+                    keep()
+                    close()
+                }
+                KeyOutcome.Cancelled -> told = WALK_NOT_SIGNED
+                KeyOutcome.Gone -> told = WALK_NO_KEY
+                is KeyOutcome.Trouble -> told = outcome.sentence
+                else -> told = WALK_NOT_SIGNED
+            }
+        }
+    }
+
+    /** W20: a new name for a zone walk kept open; the same signed close goes again with it. */
+    fun rename(name: String) {
+        if (busy || next !is Next.NewName) return
+        zone = Zones.label(name).takeIf { it.isNotEmpty() } ?: return
+        keep()
+        how = BoundaryWalk.CloseSend.FIRST
+        close()
+    }
+
+    /** Cancel [which] (the own walk, or another's open walk the person may end, W10). Nothing open yet: only forgotten. */
+    fun cancel(which: String? = session) {
+        if (busy) return
+        if (which == null) return done(BoundaryWalk.CANCELLED)
+        call({ server.post("Cancel a walk", BoundaryWalk.CANCEL, BoundaryWalk.cancelArgs(which)) }) { reply ->
+            // Follow-up 3: an answer that the walk was already closed promises nothing about walking again (on S8 someone
+            // else's walk may be open); the next start or the site's lists tell.
+            val ended = reply is Reply.Answer && reply.fields["code"] == "session_closed"
+            answered(reply, if (ended) Next.Done(WALK_ALREADY_ENDED) else signedOut(reply) ?: BoundaryWalk.afterCancel(reply)) { cancel(which) }
+        }
+    }
+
+    /** The kept walk of another site goes from this phone (its open walk on the server ends by itself, or is cancelled). */
+    fun dropOther() {
+        server.keep(null)
+        otherSite = null
+    }
+
+    /** Follow-up 2: the kept walk of this page goes from the phone (its open walk ends by itself on the server). */
+    fun dropKept() = done(WALK_REMOVED)
+
+    // ---- The calls.
+
+    /** One call off the main thread; [then] gets its reply on the main thread. */
+    private fun call(work: () -> Reply, then: (Reply) -> Unit) {
+        busy = true
+        scope.launch {
+            val reply = try {
+                withContext(Dispatchers.IO) { work() }
+            } finally {
+                busy = false
+            }
+            then(reply)
+        }
+    }
+
+    /** Signed out (401, or the sign-in service's redirect): said, the walk kept for the next sign-in. */
+    private fun signedOut(reply: Reply): Next? =
+        if (reply is Reply.Answer && (reply.status == 401 || reply.status in 300..399)) Next.Stop(Why.SIGNED_OUT.sentence) else null
+
+    private fun start() {
+        // A new walk (nothing held) starts without the reason of an earlier one.
+        if (points.isEmpty() && heldSession == null) reason = ""
+        // The server's contract first (`bootstrap`): only an S5 server takes `seq` and names an open walk.
+        if (seq == null) return call({ server.read(ServerAttendance.BOOTSTRAP, emptyMap()) }) { reply ->
+            if (lost(reply)) {
+                answered(reply, Next.Again, ::start)
+            } else {
+                val contract = (reply as? Reply.Answer)?.takeIf { it.status in 200..299 }?.fields?.get("contract")
+                // b91 review 1: a zone walk only where `start` takes `zone`; otherwise nothing is sent.
+                signedOut(reply)?.let { return@call go(it) }
+                if (zoneWalk && (contract == null || !Zones.zonesServer(contract))) {
+                    removable = points.isNotEmpty() || heldSession != null
+                    return@call go(Next.Stop(WALK_NO_ZONES))
+                }
+                seq = contract?.let(BoundaryWalk::takesSeq) ?: false
+                start()
+            }
+        }
+        val takes = seq == true
+        val held = points.size
+        val sentUnder = heldSession
+        call({ server.post("Start a walk", BoundaryWalk.START, BoundaryWalk.startArgs(site, zone = if (zoneWalk) zone else null)) }) { reply ->
+            val answer = reply as? Reply.Answer
+            val n = if (answer != null && answer.status in 200..299) {
+                BoundaryWalk.limits(ServerAttendance.nested(answer.fields["settings"]))?.let { limits = it }
+                if (sentUnder != null) {
+                    // The walk these points went to is no longer open (saved, cancelled or ended): never mixed into a new one.
+                    points = emptyList()
+                    closing = null
+                    signedClose = false
+                    finishing = false
+                    reason = ""
+                    told = WALK_NEW
+                } else {
+                    // Points recorded before the answer came were judged by the server's defaults: now by the walk's own limit.
+                    points = points.filter { it.accuracyM <= limits.accuracyM }
+                }
+                BoundaryWalk.afterStart(reply, takes, points.size, null)
+            } else BoundaryWalk.afterStart(reply, takes, held, sentUnder).let { told ->
+                // b91 review 2, recheck A: a server without `seq` names no open walk (S8 sends only the code), but the
+                // phone knows the one its points went to: it may be cancelled, whoever's it is (the server decides).
+                if (!takes && told is Next.Stop && told.cancel == null && sentUnder != null && answer?.fields?.get("code") == "session_open") Next.Stop(WALK_OPEN_HERE, sentUnder) else told
+            }
+            answered(reply, signedOut(reply) ?: n, ::start)
+        }
+    }
+
+    private fun send(from: Int) {
+        val s = session ?: return
+        val batch = points.drop(from - 1).take(BoundaryWalk.BATCH)
+        if (busy || batch.isEmpty()) return
+        val takes = seq == true
+        call({ server.post("Send walked points", BoundaryWalk.ADD_POINTS, BoundaryWalk.addArgs(s, batch, from, takes)) }) { reply ->
+            answered(reply, signedOut(reply) ?: BoundaryWalk.afterAdd(reply, takes, s, from, batch.size, points.size)) { send(from) }
+        }
+    }
+
+    private fun close() {
+        val s = session ?: return
+        val (signed, signature) = closing ?: return
+        if (busy) return
+        val sentAs = how
+        call({ server.post("Save a walk", BoundaryWalk.CLOSE, BoundaryWalk.closeArgs(s, signed, signature, zone = if (zoneWalk) zone else null, reason = reason)) }) { reply ->
+            val n = BoundaryWalk.afterClose(reply, s, sentAs, zoneWalk)
+            // b91 review 3: a refused close (a signature refusal leaves the walk open) offers to cancel it and walk again.
+            // Recheck C (W19): a close sent again refused `session_closed` may have been accepted the first time: no cancel.
+            // b92 follow-up: a guard refusal may come as 401 (Frappe's AuthenticationError): said by its code, not as signed
+            // out; and the signed walk is never offered to be thrown away for it (the walk stays open on the server).
+            val guarded = zoneWalk && reply is Reply.Answer && reply.fields["code"] in Zones.GUARD
+            val mayCancel = !guarded && reply is Reply.Answer && reply.status in 400..499 && !(reply.fields["code"] == "session_closed" && sentAs != BoundaryWalk.CloseSend.FIRST)
+            answered(reply, (if (guarded) null else signedOut(reply)) ?: if (n is Next.Stop && n.cancel == null && mayCancel) n.copy(cancel = s) else n, ::close)
+        }
+    }
+
+    private fun check() {
+        val s = session ?: return
+        call({ server.read(BoundaryWalk.BOUNDARY, BoundaryWalk.boundaryArgs(site)) }) { reply ->
+            val history = (reply as? Reply.Answer)?.let { ServerAttendance.nested(it.fields["history"]) }
+            answered(reply, signedOut(reply) ?: BoundaryWalk.afterCheck(reply, history, s), ::check)
+        }
+    }
+
+    /** W7, W8: a lost answer (no connection, a server failure) or `busy`. */
+    private fun lost(reply: Reply): Boolean =
+        reply is Reply.NoConnection || (reply is Reply.Answer && (reply.status in 500..599 || reply.fields["code"] == "busy"))
+
+    /**
+     * A lost answer the rules go on from (W8, W18: never a [Next.Stop], as on an older server) and `busy` wait for the
+     * recovery pass, then [retryWith] (or what [go] puts in its place) goes again by itself.
+     */
+    private fun answered(reply: Reply, n: Next, retryWith: () -> Unit) {
+        if (n == Next.Again || (lost(reply) && n !is Next.Stop)) {
+            failing = true
+            again = retryWith
+        }
+        go(n)
+    }
+
+    private fun go(n: Next) {
+        next = n
+        when (n) {
+            is Next.Send -> {
+                opened(n.session, n.from - 1)
+                if (failing) again = { send(n.from) } else send(n.from)
+            }
+            is Next.Close -> {
+                opened(n.session, points.size)
+                if (closing != null) {
+                    if (failing) again = ::close else close()
+                }
+            }
+            is Next.WaitForPoints -> opened(n.session, 0)
+            is Next.CheckClose -> if (failing) again = ::check else check()
+            is Next.CloseAgain -> {
+                how = n.how
+                if (failing) again = ::close else close()
+            }
+            is Next.Done -> done(n.sentence)
+            is Next.NewName -> {
+                finishing = true
+                keep()
+            }
+            Next.Again, is Next.Stop, is Next.AskCancel -> Unit
+        }
+    }
+
+    private fun opened(s: String, count: Int) {
+        session = s
+        heldSession = s
+        kept = count
+        keep()
+    }
+
+    private fun done(sentence: String) {
+        next = Next.Done(sentence)
+        reason = ""
+        server.keep(null)
+        points = emptyList()
+        session = null
+        heldSession = null
+        closing = null
+        signedClose = false
+        started = false
+        finishing = false
+        failing = false
+        kept = 0
+    }
+
+    // ---- The walk kept on the phone (sealed in the safe; read strictly, a damaged copy is none).
+
+    private fun keep() {
+        val json = JSONObject().put("site", site).put("label", label).put("zone_walk", zoneWalk).put("zone", zone ?: JSONObject.NULL).put("reason", reason)
+            .put("session", heldSession ?: JSONObject.NULL).put("accuracy_m", limits.accuracyM).put("max_points", limits.maxPoints)
+            .put("points", JSONArray(points.map { JSONArray().put(it.latitude).put(it.longitude).put(it.accuracyM).put(it.capturedAt) }))
+            .put("signed", closing?.first ?: JSONObject.NULL).put("signature", closing?.second ?: JSONObject.NULL)
+        if (!server.keep(json.toString())) told = WALK_NOT_KEPT
+    }
+
+    private fun restore() {
+        val text = server.kept() ?: return
+        try {
+            val json = JSONObject(text)
+            if (json.getString("site") != site) {
+                otherSite = json.getString("label")
+                return
+            }
+            // A walk of the other kind at this site is the one kept: it goes on as that kind.
+            if (json.getBoolean("zone_walk") != zoneWalk) {
+                otherSite = json.getString("label") + if (json.getBoolean("zone_walk")) " (a new zone)" else " (the edge)"
+                return
+            }
+            val rows = json.getJSONArray("points")
+            points = (0 until rows.length()).map { i ->
+                val row = rows.getJSONArray(i)
+                BoundaryWalk.Point(row.getDouble(0), row.getDouble(1), row.getDouble(2), row.getString(3))
+            }
+            zone = json.optString("zone").takeIf { !json.isNull("zone") && it.isNotEmpty() }
+            reason = json.optString("reason")
+            heldSession = json.optString("session").takeIf { !json.isNull("session") && it.isNotEmpty() }
+            limits = BoundaryWalk.Limits(json.getDouble("accuracy_m"), json.getInt("max_points"))
+            val signed = json.optString("signed").takeIf { !json.isNull("signed") }
+            val signature = json.optString("signature").takeIf { !json.isNull("signature") }
+            if (signed != null && signature != null) {
+                closing = signed to signature
+                signedClose = true
+                finishing = true
+            }
+        } catch (e: JSONException) {
+            // Damaged: nothing kept can be sent; the next walk replaces it.
+            points = emptyList()
+            heldSession = null
+        }
+    }
+}
+
+/** The invitations of `bootstrap` `granted`: each site the person was invited to walk, with its walk pages. */
+@Composable
+fun WalkInvitesScreen(server: ServerWalk, place: PlaceReader, onLeave: () -> Unit) {
+    val grants = remember { server.grants() }
+    val zones = rememberZoneWalks(server)
+    var open by remember { mutableStateOf<Pair<Grant.SiteBoundary, Boolean>?>(null) }
+    open?.let { (grant, zoneWalk) ->
+        WalkPage(server, grant.site, grant.siteLabel ?: grant.site, zoneWalk, place, onBack = { open = null })
+        return
+    }
+    AdminPage(onLeave, "Walk a site") {
+        Text(WALK_WHAT, style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
+        if (grants.isEmpty()) Notice(StatusKind.INFO, "No open invitation to walk a site.")
+        val now = LocalDateTime.now()
+        for (grant in grants) {
+            val label = grant.siteLabel ?: grant.site
+            RowCard(R.drawable.ic_fact_check, label, "Invited to walk it once. Open until ${Format.dateTime(grant.expiresAt, now)}")
+            OutlineButton("Walk the edge of $label", { open = grant to false })
+            if (zones) OutlineButton("Walk a new zone of $label", { open = grant to true })
+        }
+    }
+}
+
+/** b91 review 1: whether to offer a zone walk: only once `bootstrap` names a zone server. */
+@Composable
+internal fun rememberZoneWalks(server: ServerWalk): Boolean {
+    var zones by remember { mutableStateOf(false) }
+    LaunchedEffect(server) { zones = withContext(Dispatchers.IO) { server.zoneWalks() } == true }
+    return zones
+}
+
+internal const val WALK_WHAT = "Walk or ride along the edge with the walk page open. The phone adds a point every few metres when its place is exact enough, and sends the points by itself."
+
+/**
+ * One walk at [site] (b91): start (the edge, or with [zoneWalk] a new zone by its name), points recorded from the
+ * phone's place while this page is open, sent in order by themselves, the walk kept on the phone so it goes on after
+ * the app was stopped, finish with one fingerprint, cancel. No map (cleanup 3.56 e). [mayDecide]: the person may approve
+ * the site's zones (`zones`' `may_decide`), so a zone walk asks for its optional reason (W26); others see it waits.
+ */
+@Composable
+internal fun WalkPage(server: ServerWalk, site: String, label: String, zoneWalk: Boolean, place: PlaceReader, mayDecide: Boolean = false, onBack: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val activity = LocalActivity.current as? FragmentActivity
+    val run = remember(site, zoneWalk) { WalkRun(server, scope, site, label, zoneWalk) }
+    var name by remember { mutableStateOf(run.zone.orEmpty()) }
+    var asking by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf(false) }
+    // b97: as every page that asks: a page left (also by the app itself) closes its open question.
+    DisposableEffect(Unit) { onDispose { FingerprintQuestion.left(run.keyAsking) } }
+    AutoRecover(run.failing && !run.busy) { run.retry() }
+    if (run.recording) {
+        // Recording only while this page is open (no location in the background: cleanup 3.56): the screen stays on.
+        val view = LocalView.current
+        DisposableEffect(view) {
+            view.keepScreenOn = true
+            onDispose { view.keepScreenOn = false }
+        }
+    }
+    LaunchedEffect(run.recording) {
+        while (run.recording) {
+            val read = suspendCancellableCoroutine { going -> place.read { if (going.isActive) going.resume(it) } }
+            run.heard(read)
+            delay(READ_GAP_MS)
+        }
+    }
+    AdminPage({ if (!run.busy) onBack() }, if (zoneWalk) "Walk a new zone: $label" else "Walk the edge: $label") {
+        run.otherSite?.let { other ->
+            Notice(StatusKind.WARN, "A walk at $other is kept on this phone. Go on with it there first, or remove it from this phone.")
+            // b91 review 5: asked first, like Cancel.
+            if (removing) {
+                Notice(StatusKind.WARN, "Remove that walk from this phone? Its points are thrown away.")
+                OutlineButton("Yes, remove it", { removing = false; run.dropOther() }, danger = true)
+                OutlineButton("No, keep it", { removing = false })
+            } else OutlineButton("Remove that walk from this phone", { removing = true }, danger = true)
+            return@AdminPage
+        }
+        run.told?.let { Notice(StatusKind.WARN, it) }
+        when (val next = run.next) {
+            is Next.Done -> {
+                Notice(StatusKind.OK, next.sentence)
+                MainButton("Back", onBack)
+                return@AdminPage
+            }
+            is Next.Stop -> {
+                Notice(StatusKind.BAD, next.sentence)
+                next.cancel?.let { open -> OutlineButton("Cancel this walk", { run.cancel(open) }, danger = true) }
+                if (run.removable) {
+                    if (removing) {
+                        Notice(StatusKind.WARN, "Remove the walk from this phone? Its points are thrown away.")
+                        OutlineButton("Yes, remove it", { removing = false; run.dropKept() }, danger = true)
+                        OutlineButton("No, keep it", { removing = false })
+                    } else OutlineButton("Remove the walk from this phone", { removing = true }, danger = true)
+                }
+                OutlineButton("Back", onBack)
+                return@AdminPage
+            }
+            is Next.AskCancel -> {
+                Notice(StatusKind.WARN, BoundaryWalk.CANCEL_QUESTION)
+                OutlineButton("Cancel that walk", { run.cancel(next.session) }, danger = true)
+                OutlineButton("Back", onBack)
+                return@AdminPage
+            }
+            is Next.NewName -> {
+                Notice(StatusKind.WARN, next.sentence)
+                Field("New name of the zone", name, { name = it.take(Zones.LABEL_MAX + 10) })
+                if (run.busy) Status(StatusKind.WAIT, "Saving. Wait for the answer.")
+                else {
+                    MainButton("Save with this name", { run.rename(name) }, enabled = Zones.label(name).isNotEmpty())
+                    // b91 review 3: or give the walk up.
+                    run.openWalk?.let { open -> OutlineButton("Cancel this walk", { run.cancel(open) }, danger = true) }
+                }
+                return@AdminPage
+            }
+            else -> Unit
+        }
+        if (!run.started) {
+            Text(WALK_WHAT, style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
+            if (zoneWalk) Field("Name of the zone", name, { name = it.take(Zones.LABEL_MAX + 10); run.zone = Zones.label(name).takeIf { n -> n.isNotEmpty() } })
+            if (run.points.isNotEmpty()) {
+                Status(StatusKind.INFO, "A walk is kept on this phone: ${run.points.size} points, ${BoundaryWalk.distance(run.points)}.")
+                MainButton("Go on with the walk", run::begin)
+            } else {
+                MainButton("Start the walk", run::begin, enabled = !zoneWalk || !run.zone.isNullOrBlank())
+            }
+            return@AdminPage
+        }
+        when {
+            run.recording -> Status(StatusKind.WAIT, "Recording. Walk or ride along the edge.")
+            run.points.size >= run.limits.maxPoints -> Status(StatusKind.WARN, BoundaryWalk.FULL)
+            else -> Status(StatusKind.NONE, "Not recording.")
+        }
+        run.note?.takeIf { run.recording }?.let { (kind, words) -> Status(kind, words) }
+        Text("Points: ${run.points.size}", style = MaterialTheme.typography.bodyLarge, color = Look.Ink)
+        Text("Distance so far: ${BoundaryWalk.distance(run.points)}", style = MaterialTheme.typography.bodyLarge, color = Look.Ink)
+        when {
+            run.failing -> Status(StatusKind.NONE, "No answer yet. The points are kept on this phone and are sent by themselves.")
+            run.busy -> Status(StatusKind.WAIT, "Sending.")
+            run.points.isEmpty() -> Status(StatusKind.WAIT, "Waiting for the first point.")
+            run.allSent -> Status(StatusKind.OK, "All points are sent.")
+            else -> Status(StatusKind.WAIT, "Sent: ${run.kept.coerceAtMost(run.points.size)} of ${run.points.size}.")
+        }
+        if (!run.finishing) {
+            if (run.points.size < 3) Text("A walk needs at least 3 points before it can be finished.", style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
+            MainButton("Finish the walk", run::finish, enabled = run.points.size >= 3)
+        } else if (run.signedClose) {
+            Status(StatusKind.WAIT, "Signed. Saving the walk.")
+        } else if (run.allSent && !run.busy && !run.failing) {
+            // W26 (b92): with a reason, a walker who may approve zones has the zone in use at once; otherwise it waits.
+            if (zoneWalk && mayDecide) ReasonField(run.reason, { run.reason = Presence.limit(it) }, Zones.REASON_OPTIONAL)
+            else if (zoneWalk) Text(Zones.WAITS, style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
+            MainButton("Save with your fingerprint", { run.signAndClose(activity) })
+            OutlineButton("Record more points", { run.finishing = false })
+        } else {
+            Status(StatusKind.WAIT, "The last points are being sent. Then sign to save the walk.")
+            OutlineButton("Record more points", { run.finishing = false })
+        }
+        if (asking) {
+            Notice(StatusKind.WARN, "Cancel the walk? Every point recorded is thrown away.")
+            OutlineButton("Yes, cancel the walk", { asking = false; run.cancel() }, danger = true)
+            OutlineButton("No, go on", { asking = false })
+        } else if (!run.signedClose) {
+            OutlineButton("Cancel the walk", { asking = true }, danger = true)
+        }
+    }
+}

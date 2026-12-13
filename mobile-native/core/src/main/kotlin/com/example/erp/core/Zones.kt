@@ -1,0 +1,406 @@
+package com.example.erp.core
+
+import java.math.BigDecimal
+import java.time.LocalDateTime
+
+/*
+ * Site zones on the phone (P215, our server PR S8, API.md "Site zones"; b86). A site may have several zones, each a
+ * walked shape or a circle; a check-in inside any approved zone is at the site. The admin sets per site who approves
+ * a zone, what happens to a check-in outside every zone, and how far a zone may lie from the site (the MD's rule: every
+ * admin action also on the phone). The zone approver approves, declines or stops using a zone; the admin or the site's
+ * project manager adds a circle; the admin invites someone to walk a site. These rules only read the server's answers
+ * and build what is sent: the server decides again on every call, and behaviour follows its fields and codes, never
+ * its sentences.
+ *
+ * Path table (one test per row in ZonesTest, named by its number):
+ *
+ * | #   | Part                  | Valid row                                                     | Invalid row / edge                                 |
+ * |-----|-----------------------|---------------------------------------------------------------|----------------------------------------------------|
+ * | Z1  | `zones`' answer       | rows with name, zone_label, shape, status; the three settings; | no list, a row without name, label or status, a   |
+ * |     |                       | may_decide, max_zones; names as "Name (Role)"                  | number or flag that is none: unreadable            |
+ * | Z2  | a zone's state        | Proposed, Approved, Rejected, Retired: words and tone         | another word: "State not known", no button         |
+ * | Z3  | a zone's steps        | may_decide: Proposed: Approve, Decline, Stop using; Approved: | not may_decide, Rejected, Retired, unknown: none   |
+ * |     |                       | Stop using                                                    |                                                    |
+ * | Z4  | the settings in words | approver, outside rule, km                                    | an unknown value: "Not known"                      |
+ * | Z5  | settings to send      | only what changed; km 1 to 200 (a point for decimals)         | nothing changed, km not a number or outside: none  |
+ * | Z6  | a circle to send      | name 1 to 60 (spaces joined), latitude, longitude, radius     | otherwise not sent, its problem in words           |
+ * | Z7  | refusals              | each code of API.md its sentence                              | an unknown code: null (the saver's own sentence)   |
+ * | Z8  | the invitations       | rows with name, site, who to, until when                      | no list, a row without name or time: unreadable    |
+ * | Z9  | the people search     | 2 letters or more after trimming; rows user, name, role; more | shorter: not sent; a damaged row: unreadable       |
+ * | Z10 | a step's words        | what the fingerprint signs; the answer's state in words       | an answer without a state: "could not be read"     |
+ * | Z13 | a step's reason (S8   | approve, decline, stop using, settings: `reason` 5 to 1,000   | shorter, longer or blank: not sent, its problem in |
+ * |     | owner review, P172)   | (Presence's count), trimmed; a circle's reason optional       | words; a circle's reason typed but too short: not  |
+ * |     |                       | (with it a decider's zone is in use at once)                  | sent; the key-phone codes in Presence's words      |
+ */
+
+enum class ZoneState(val server: String?, val word: String, val tone: Tone) {
+    PROPOSED("Proposed", "Waiting for approval", Tone.WAITING),
+    APPROVED("Approved", "In use", Tone.GOOD),
+    REJECTED("Rejected", "Declined", Tone.WRONG),
+    RETIRED("Retired", "No longer used", Tone.PLAIN),
+    UNKNOWN(null, "State not known. Read the list again.", Tone.CARE),
+    ;
+
+    companion object {
+        fun of(value: String?): ZoneState = entries.firstOrNull { it.server != null && it.server == value } ?: UNKNOWN
+    }
+}
+
+/** Who approves a new zone of the site (`zone_approver`). */
+enum class ZoneApprover(val server: String, val word: String) {
+    PROJECT_MANAGER("project_manager", "Project manager"),
+    ADMIN("admin", "Admin"),
+    ;
+
+    companion object {
+        fun of(value: String?): ZoneApprover? = entries.firstOrNull { it.server == value }
+    }
+}
+
+/** What happens to a check-in outside every zone (`outside_zones`). */
+enum class OutsideRule(val server: String, val word: String) {
+    REVIEW("review", "Keep for review"),
+    REFUSE("refuse", "Refuse"),
+    ;
+
+    companion object {
+        fun of(value: String?): OutsideRule? = entries.firstOrNull { it.server == value }
+    }
+}
+
+/** One zone of `zones`. [proposedBy] and [decidedBy] are names to show, never user IDs. */
+data class Zone(
+    val name: String,
+    val label: String,
+    val circle: Boolean,
+    val state: ZoneState,
+    val radiusM: BigDecimal?,
+    val areaM2: BigDecimal?,
+    val points: Int,
+    val proposedBy: String?,
+    val proposedOn: LocalDateTime?,
+    val decidedBy: String?,
+    val decidedOn: LocalDateTime?,
+)
+
+/** The site's three settings; null: a value this app does not know. */
+data class ZoneSettings(val approver: ZoneApprover?, val outside: OutsideRule?, val maxKm: BigDecimal?)
+
+/** [walked]: the site has a walked boundary (`main_boundary`), which counts as one approved zone. */
+data class SiteZones(val site: String, val zones: List<Zone>, val settings: ZoneSettings, val mayDecide: Boolean, val maxZones: Int?, val walked: Boolean = false)
+
+/** A zone step of the approver. [decision] is what `decide_zone` takes; Stop using is `retire_zone`. */
+enum class ZoneStep(val button: String, val decision: String?) {
+    APPROVE("Approve", "approve"),
+    DECLINE("Decline", "reject"),
+    RETIRE("Stop using", null),
+}
+
+/** One open walk invitation; [to] the person's name to show. */
+data class WalkInvitation(val name: String, val site: String, val siteLabel: String, val to: String, val by: String?, val until: LocalDateTime)
+
+/** One person of the search; [user] is what the invitation takes and is never shown. */
+data class Invitee(val user: String, val shown: String)
+
+data class PeopleFound(val people: List<Invitee>, val more: Boolean)
+
+object Zones {
+    private const val API = "erpnext_drive_integrations.custom_hr.site_zones."
+    const val ZONES = API + "zones"
+    const val SETTINGS = API + "zone_settings"
+    const val CIRCLE = API + "propose_circle"
+    const val DECIDE = API + "decide_zone"
+    const val RETIRE = API + "retire_zone"
+    const val INVITATIONS = API + "invitations"
+    const val PEOPLE = API + "people"
+    private const val WALK = "erpnext_drive_integrations.custom_hr.site_boundary_service."
+    const val INVITE = WALK + "issue_token"
+    const val CANCEL_INVITE = WALK + "cancel_token"
+
+    /** The server's limits (API.md; site_zones.py). */
+    const val LABEL_MAX = 60
+    const val QUERY_MIN = 2
+    val KM_MIN = BigDecimal.ONE
+    val KM_MAX = BigDecimal(200)
+
+    const val NOT_KNOWN = "Not known"
+    const val WALKED = "The walked boundary of the site counts as one zone in use."
+    const val NONE_YET = "No zones yet. Until there is one, a check-in is measured from the site's point."
+    const val UNREADABLE = "The zones came back damaged, so they are not shown. Nothing was changed."
+    const val NOT_TOLD = "No answer came, so the app cannot tell whether it was saved. Read the list again before you do it again."
+    const val NOT_SENT = "Nothing was sent. Try again when there is signal."
+
+    /** P216 (`client_revoked`): the form stays; nothing was done. Zone steps are never sent again by themselves. */
+    const val PAUSED = "Nothing was sent. " + SignIn.PAUSED
+
+    // ---- Reading.
+
+    /** A strict reader of one nested row: a field present but of the wrong kind makes the row damaged. */
+    private class Row(private val row: Map<*, *>) {
+        var bad = false
+        fun text(key: String): String? = when (val v = row[key]) {
+            null -> null
+            is String -> v.trim().takeIf { it.isNotEmpty() }
+            else -> null.also { bad = true }
+        }
+        fun number(key: String): BigDecimal? = when (val v = row[key]) {
+            null -> null
+            is Number -> v.toString().toBigDecimalOrNull().also { if (it == null) bad = true }
+            is String -> v.trim().takeIf { it.isNotEmpty() }?.let { s -> s.toBigDecimalOrNull().also { if (it == null) bad = true } }
+            else -> null.also { bad = true }
+        }
+        fun time(key: String): LocalDateTime? = text(key)?.let { Attendance.time(it) ?: null.also { bad = true } }
+        fun person(field: String): String? = Format.person(row, field) { bad = true; return null }
+        fun list(key: String): List<*>? = when (val v = row[key]) {
+            null -> null
+            is List<*> -> v
+            else -> null.also { bad = true }
+        }
+    }
+
+    private fun flag(value: String?): Boolean? = when (value?.trim()?.lowercase()) {
+        "true", "1" -> true
+        "false", "0", null, "" -> false
+        else -> null
+    }
+
+    /** Z1, Z2: `zones`' answer ([fields] as text, [zones] and [main] the nested lists); null when anything cannot be read. */
+    fun site(fields: Map<String, String?>, zones: Any?, main: Any? = null): SiteZones? {
+        if (main != null && main !is List<*>) return null
+        val site = fields["site"]?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val rows = (zones as? List<*>)?.map { r ->
+            val row = Row(r as? Map<*, *> ?: return null)
+            val zone = Zone(
+                row.text("name") ?: return null, row.text("zone_label") ?: return null, row.text("shape") == "Circle",
+                ZoneState.of(row.text("status") ?: return null), row.number("radius_m"), row.number("area_m2"), row.list("points")?.size ?: 0,
+                row.person("proposed_by"), row.time("proposed_on"), row.person("decided_by"), row.time("decided_on"),
+            )
+            if (row.bad) return null
+            zone
+        } ?: return null
+        val km = fields["zone_max_distance_km"]?.trim()?.takeIf { it.isNotEmpty() }?.let { it.toBigDecimalOrNull() ?: return null }
+        val max = fields["max_zones"]?.trim()?.takeIf { it.isNotEmpty() }?.let { it.toBigDecimalOrNull()?.toInt() ?: return null }
+        val decide = flag(fields["may_decide"]) ?: return null
+        return SiteZones(site, rows, ZoneSettings(ZoneApprover.of(fields["zone_approver"]), OutsideRule.of(fields["outside_zones"]), km), decide, max, (main as? List<*>).orEmpty().isNotEmpty())
+    }
+
+    /** Z1: what the zone is, in a line: its kind, size and who proposed and decided it. */
+    fun line(zone: Zone, now: LocalDateTime): String = listOfNotNull(
+        if (zone.circle) zone.radiusM?.let { "Circle of ${whole(it)} m around its centre" } ?: "Circle" else "Walked, ${zone.points} ${if (zone.points == 1) "point" else "points"}",
+        zone.proposedBy?.let { who -> "Proposed by $who" + zone.proposedOn?.let { ", ${Format.dateTime(it, now)}" }.orEmpty() },
+        zone.decidedBy?.let { who -> "Decided by $who" + zone.decidedOn?.let { ", ${Format.dateTime(it, now)}" }.orEmpty() },
+    ).joinToString("\n")
+
+    private fun whole(value: BigDecimal): String = value.setScale(0, java.math.RoundingMode.HALF_UP).toPlainString()
+
+    /** Z3: the steps the server lets this person take on [zone]; never for a state this app does not know. */
+    fun steps(zone: Zone, mayDecide: Boolean): List<ZoneStep> = when {
+        !mayDecide -> emptyList()
+        zone.state == ZoneState.PROPOSED -> listOf(ZoneStep.APPROVE, ZoneStep.DECLINE, ZoneStep.RETIRE)
+        zone.state == ZoneState.APPROVED -> listOf(ZoneStep.RETIRE)
+        else -> emptyList()
+    }
+
+    /** Z4: the settings in words, one line each. */
+    fun settingsLines(settings: ZoneSettings): List<String> = listOf(
+        "Who approves a new zone: ${settings.approver?.word ?: NOT_KNOWN}",
+        "A check-in outside every zone: ${settings.outside?.let(::outsideWords) ?: NOT_KNOWN}",
+        "A zone may be up to ${settings.maxKm?.let { km(it) } ?: NOT_KNOWN} from the site",
+    )
+
+    fun outsideWords(rule: OutsideRule): String = when (rule) {
+        OutsideRule.REVIEW -> "kept, and the approver checks it"
+        OutsideRule.REFUSE -> "refused"
+    }
+
+    fun km(value: BigDecimal): String = value.stripTrailingZeros().toPlainString() + " km"
+
+    /** Z5: the km typed, or null when it is no number from 1 to 200 (a point for decimals, no thousands mark). */
+    fun kmTyped(text: String): BigDecimal? = text.trim().takeIf { Regex("[0-9]{1,3}(\\.[0-9]{1,2})?").matches(it) }?.toBigDecimal()?.takeIf { it in KM_MIN..KM_MAX }
+
+    const val KM_PROBLEM = "Type a distance from 1 to 200 km."
+
+    /**
+     * Z5, Z13: `zone_settings`' fields: only what differs from [now], with the [reason]; null when nothing changed, the
+     * km is not right or the reason has a problem ([Presence.reasonProblem]).
+     */
+    fun settingsArgs(site: String, now: ZoneSettings, approver: ZoneApprover?, outside: OutsideRule?, kmText: String, reason: String): Map<String, String?>? {
+        if (Presence.reasonProblem(reason) != null) return null
+        val km = if (kmText.isBlank()) null else kmTyped(kmText) ?: return null
+        val change = listOfNotNull(
+            approver?.takeIf { it != now.approver }?.let { "zone_approver" to it.server },
+            outside?.takeIf { it != now.outside }?.let { "outside_zones" to it.server },
+            km?.takeIf { now.maxKm == null || it.compareTo(now.maxKm) != 0 }?.let { "zone_max_distance_km" to it.toPlainString() },
+        )
+        return if (change.isEmpty()) null else mapOf("site" to site) + change + ("reason" to reason.trim())
+    }
+
+    /** Z5: what the fingerprint signs for a settings change. */
+    fun settingsQuestion(siteLabel: String, args: Map<String, String?>): String = "Change the zone settings of $siteLabel: " + listOfNotNull(
+        args["zone_approver"]?.let { "who approves: ${ZoneApprover.of(it)?.word}" },
+        args["outside_zones"]?.let { "outside every zone: ${OutsideRule.of(it)?.word?.lowercase()}" },
+        args["zone_max_distance_km"]?.let { "up to ${km(BigDecimal(it))}" },
+    ).joinToString(", ")
+
+    /** Z6: a name as the server keeps it (spaces joined); its problem, or null. */
+    fun label(text: String): String = text.split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
+
+    private fun coordinate(text: String, limit: Int): BigDecimal? =
+        text.trim().takeIf { Regex("-?[0-9]{1,3}(\\.[0-9]{1,8})?").matches(it) }?.toBigDecimal()?.takeIf { it.abs() <= BigDecimal(limit) }
+
+    /** Z13: the words beside a reason box (approve, decline, stop using, settings). */
+    const val REASON_LABEL = "Why? (at least 5 letters)"
+
+    /** Z13: the words beside the optional reason of a new zone, for a person who may approve it. */
+    const val REASON_OPTIONAL = "Why? (at least 5 letters). With a reason the zone can be in use at once; without one it waits for approval."
+
+    /**
+     * Z13: the key-phone rule's codes (`presence.guard`, `phone_only`). Frappe answers some with 401 (its
+     * AuthenticationError), so a zone step reads these before taking a 401 as signed out.
+     */
+    val GUARD = setOf("phone_only", "no_check_in", "away_today", "key_suspended", "send_only")
+
+    /** Z13: said on the circle page and the zone walk to a person who may not approve zones. */
+    const val WAITS = "The new zone waits for approval."
+
+    /** Z13: an optional reason: blank is none; typed, it follows [Presence.reasonProblem]. */
+    fun optionalReasonProblem(reason: String): String? = if (reason.isBlank()) null else Presence.reasonProblem(reason)
+
+    /** Z13: an optional reason as sent: none when blank. */
+    fun reasonField(reason: String): Map<String, String?> = if (reason.isBlank()) emptyMap() else mapOf("reason" to reason.trim())
+
+    /** Z6, Z13: the problem with a circle as typed, in words; null when it may be sent. */
+    fun circleProblem(name: String, latitude: String, longitude: String, radius: String, reason: String = ""): String? = when {
+        label(name).isEmpty() -> "Give the zone a name."
+        label(name).length > LABEL_MAX -> "The name may have at most $LABEL_MAX letters."
+        coordinate(latitude, 90) == null -> "Type the latitude as a number from -90 to 90, with a point for decimals."
+        coordinate(longitude, 180) == null -> "Type the longitude as a number from -180 to 180, with a point for decimals."
+        radius.trim().toIntOrNull()?.takeIf { it in 1..100_000 } == null -> "Type the radius in whole metres."
+        else -> optionalReasonProblem(reason)
+    }
+
+    /** Z6, Z13: `propose_circle`'s fields (`reason` only when typed), or null when [circleProblem] has one. */
+    fun circleArgs(site: String, name: String, latitude: String, longitude: String, radius: String, reason: String = ""): Map<String, String?>? {
+        if (circleProblem(name, latitude, longitude, radius, reason) != null) return null
+        return mapOf("site" to site, "label" to label(name), "latitude" to latitude.trim(), "longitude" to longitude.trim(), "radius_m" to radius.trim()) + reasonField(reason)
+    }
+
+    /** Z6: the phone's place as the circle's centre (6 decimals, about 10 cm). */
+    fun typed(value: Double): String = BigDecimal(value.toString()).setScale(6, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+
+    fun circleQuestion(siteLabel: String, args: Map<String, String?>): String = "Add the circle zone \"${args["label"]}\" at $siteLabel, ${args["radius_m"]} m around ${args["latitude"]}, ${args["longitude"]}"
+
+    /** Z10, Z13: `decide_zone` or `retire_zone`'s fields with the `reason` trimmed; null when the reason has a problem. */
+    fun stepArgs(step: ZoneStep, zone: Zone, reason: String): Map<String, String?>? {
+        if (Presence.reasonProblem(reason) != null) return null
+        return mapOf("zone" to zone.name) + (step.decision?.let { mapOf("decision" to it) } ?: emptyMap()) + ("reason" to reason.trim())
+    }
+
+    fun method(step: ZoneStep): String = if (step == ZoneStep.RETIRE) RETIRE else DECIDE
+
+    fun stepQuestion(step: ZoneStep, zone: Zone, siteLabel: String): String = "${step.button} the zone \"${zone.label}\" at $siteLabel"
+
+    /** Z10: the answer's `status` in words; one without a state the app knows: null ("could not be read"). */
+    fun answered(fields: Map<String, String?>): String? = when (ZoneState.of(fields["status"])) {
+        ZoneState.PROPOSED -> "Saved. The zone waits for approval."
+        ZoneState.APPROVED -> "Saved. The zone is in use now."
+        ZoneState.REJECTED -> "Declined. The zone is not used."
+        ZoneState.RETIRED -> "Done. The zone is no longer used; it stays in the list as history."
+        ZoneState.UNKNOWN -> null
+    }
+
+    const val ANSWER_UNREADABLE = "The answer could not be read. Read the list again to see what was saved."
+
+    /** Z7: each refusal code of API.md in plain words; an unknown one: null. */
+    fun refusal(code: String?): String? = when (code) {
+        "not_allowed" -> "You may not do this at this site. Nothing was changed."
+        "setting_invalid" -> "That setting was not taken. Nothing was changed."
+        "site_unknown" -> "This site is not known any more. Nothing was changed."
+        "circle_invalid" -> "The centre or the radius is not right. Check the numbers."
+        "area_too_small" -> "This circle is too small for a zone. Make the radius bigger."
+        "area_too_large" -> "This circle is too big for a zone. Make the radius smaller."
+        "zone_label_invalid" -> "This name cannot be used. Give a name of at most $LABEL_MAX letters."
+        "zone_label_taken" -> "This site already has a zone with this name. Choose another name."
+        "zone_limit_reached" -> "This site has as many zones as it may have. Stop using one first."
+        "zone_too_far" -> "This zone is too far from the site. The admin sets how far a zone may be."
+        "site_point_missing" -> "This site has no point or boundary yet, so a zone cannot be placed near it. Set the site's point first."
+        "zone_unknown" -> "This zone is not known any more. Read the list again."
+        "zone_not_open" -> "This zone was already decided or is no longer used. Read the list again."
+        "decision_invalid" -> "This decision is not known. Update the app."
+        // Z13 (S8 owner review, P172): a zone decision is an approval on the key phone, with a reason; the guard's codes
+        // in the same words as the other signed decisions (Away-day incidents, face registrations).
+        "reason_needed" -> Presence.REASON_SHORT
+        "phone_only", "no_check_in", "away_today", "key_suspended" -> Presence.refusal(code)
+        "send_only" -> "Open the app with your fingerprint and do it again. Nothing was changed."
+        "query_too_short" -> "Type at least $QUERY_MIN letters of the name."
+        "token_not_open" -> "This invitation has already been used, cancelled or has ended."
+        "token_already_open" -> "This person already has an open invitation for this site. Cancel it first to give a new one."
+        else -> null
+    }
+
+    /** The codes after which what is shown is out of date: the list is read again. */
+    /**
+     * The contracts that send the zone fields (S8, P215): `dc161e3d7a9a`, then `5e492f859333`, then `89bdaff6678a` (S8
+     * owner review: zone decisions on the key phone with a `reason`, `phone_only`, `reason_needed`; 11 Dec 2026), and the S4-S9
+     * joins `d0428a2c64e4`, `669353f820fe`, `ec963aa6c1ef` (b96), and S10 on the owner's main 7bb79a40 `2fcbbe845df8` (b100). A server
+     * whose contract is known and not one of these has no zones, so a missing `outside_zones` there means "not outside";
+     * an unknown or missing contract may be newer and stays strict.
+     */
+    val ZONE_CONTRACTS = setOf("dc161e3d7a9a", "5e492f859333", "89bdaff6678a", "d0428a2c64e4", "669353f820fe", "ec963aa6c1ef", "2fcbbe845df8")
+
+    fun zonesServer(contract: String?): Boolean = contract !in SignIn.KNOWN_CONTRACTS - ZONE_CONTRACTS
+
+    /** Circle centre from the phone: only as close as the server's default point accuracy (`point_accuracy_m`, 20 m). */
+    const val CENTRE_ACCURACY_M = 20.0
+
+    fun centreTooRough(accuracyM: Double): String? =
+        if (accuracyM <= CENTRE_ACCURACY_M) null
+        else "This phone's place is only known within ${accuracyM.toInt()} m, not close enough for a centre (${CENTRE_ACCURACY_M.toInt()} m). Wait for a better signal outdoors, or type the centre."
+
+    fun stale(code: String?): Boolean = code in setOf("zone_unknown", "zone_not_open", "site_unknown", "token_not_open")
+
+    // ---- Walk invitations and the people search.
+
+    /** Z8: `invitations`' list; null when anything cannot be read. */
+    fun invitations(value: Any?): List<WalkInvitation>? = (value as? List<*>)?.map { r ->
+        val row = Row(r as? Map<*, *> ?: return null)
+        val site = row.text("site") ?: return null
+        val invitation = WalkInvitation(
+            row.text("name") ?: return null, site, row.text("site_label") ?: site,
+            row.person("issued_to") ?: "Name not known", row.person("issued_by"), row.time("expires_at") ?: return null,
+        )
+        if (row.bad) return null
+        invitation
+    }
+
+    fun invitationLine(invitation: WalkInvitation, now: LocalDateTime): String = listOfNotNull(
+        "Open until ${Format.dateTime(invitation.until, now)}",
+        invitation.by?.let { "Invited by $it" },
+    ).joinToString("\n")
+
+    /** Z9: the search text to send, or null when it is shorter than [QUERY_MIN] after trimming. */
+    fun query(text: String): String? = text.split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ").takeIf { it.length >= QUERY_MIN }?.take(100)
+
+    fun peopleArgs(query: String, site: String?): Map<String, String?> = mapOf("query" to query) + (site?.let { mapOf("site" to it) } ?: emptyMap())
+
+    /** Z9: `people`' answer; null when anything cannot be read. */
+    fun people(value: Any?, more: String?): PeopleFound? {
+        val list = (value as? List<*>)?.map { r ->
+            val row = Row(r as? Map<*, *> ?: return null)
+            val user = row.text("user") ?: return null
+            val name = row.text("name")?.takeIf { '@' !in it } ?: "Name not known"
+            // The department after the role word tells people of the same name and role apart (S8, 11 Dec 2026); it may be null.
+            val word = listOfNotNull(row.text("role_word"), row.text("department")).joinToString(", ").takeIf { it.isNotEmpty() }
+            if (row.bad) return null
+            Invitee(user, Format.person(name, word) ?: name)
+        } ?: return null
+        return PeopleFound(list, flag(more) ?: return null)
+    }
+
+    const val MORE = "More people have this in their name. Type more of it to find the one you mean."
+    const val NOBODY = "Nobody found. Check the spelling, or type part of the name."
+
+    fun inviteArgs(site: String, who: Invitee): Map<String, String?> = mapOf("site" to site, "user" to who.user)
+
+    fun inviteQuestion(siteLabel: String, who: Invitee): String = "Invite ${who.shown} to walk $siteLabel once"
+}
