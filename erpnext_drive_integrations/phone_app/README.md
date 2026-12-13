@@ -291,6 +291,9 @@ origin). Without it, approving is refused with `signin_service_not_configured`.
 | `vendor_check_per_address_hour`: vendor number checks that may be started from one internet address in an hour | 20 | 5 to 200 | an office or a shared phone network may hold several vendors |
 | `vendor_check_status_per_address_hour`: status polls from one internet address in an hour | 600 | 120 to 3600 | the page polls every four seconds while it waits, up to the code's ten minutes, for several vendors at once |
 | `vendor_check_token_minutes`: minutes after the match in which the verified number may be attached to an onboarding record | 60 | 10 to 1440 | long enough to fill the first form; then the vendor verifies again |
+| `photo_views_per_hour`: views of the sign-up photo stream (`photo`) per person in an hour; over it `rate_limited` (P232) | 30 | 5 to 300 | a confirmer opens a few photos a day; a stream far beyond that is someone copying them |
+| `photo_detail_views_per_hour`: photos in `detail` (the data URL for the apps of today) per person in an hour, counted apart from the stream; over it the photo is left out of `detail` | 60 | 30 to 600 | an app that refreshes its list often never uses up the stream's count |
+| `photo_orphan_hours`: hours after which a stored sign-up photo that no request names is deleted by the sweep | 1 | 1 to 24 | younger, a save may still own it |
 
 The defaults and ranges are in one place, `signup_rules.py`. A stored value outside its range reads as the default.
 The fifteen security numbers (`invitation_valid_hours`, `check_code_tries`, `rekey_match_percent`, `rekey_turn_percent`,

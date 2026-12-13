@@ -49,7 +49,11 @@
   "vendor_check_tries_day",
   "vendor_check_per_address_hour",
   "vendor_check_status_per_address_hour",
-  "vendor_check_token_minutes"
+  "vendor_check_token_minutes",
+  "photo_section",
+  "photo_views_per_hour",
+  "photo_detail_views_per_hour",
+  "photo_orphan_hours"
  ],
  "fields": [
   {
@@ -325,6 +329,35 @@
    "default": "15",
    "reqd": 1,
    "description": "5 to 60; default 15. Owner only."
+  },
+  {
+   "fieldname": "photo_section",
+   "fieldtype": "Section Break",
+   "label": "Sign-up photo (P232)"
+  },
+  {
+   "fieldname": "photo_views_per_hour",
+   "fieldtype": "Int",
+   "label": "Sign-up photo: views of the photo stream per person in an hour",
+   "default": "30",
+   "reqd": 1,
+   "description": "5 to 300; default 30. Over it the stream answers rate_limited."
+  },
+  {
+   "fieldname": "photo_detail_views_per_hour",
+   "fieldtype": "Int",
+   "label": "Sign-up photo: photos in the request's details per person in an hour",
+   "default": "60",
+   "reqd": 1,
+   "description": "30 to 600; default 60. Counted apart from the stream, so an app that refreshes often never reaches the stream's count; over it the details leave the photo out."
+  },
+  {
+   "fieldname": "photo_orphan_hours",
+   "fieldtype": "Int",
+   "label": "Sign-up photo: hours after which a stored photo no request names is deleted",
+   "default": "1",
+   "reqd": 1,
+   "description": "1 to 24; default 1."
   }
  ],
  "permissions": [

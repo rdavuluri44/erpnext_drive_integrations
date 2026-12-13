@@ -220,6 +220,17 @@ SETTINGS = (
      'high': 3600},
     {'key': 'vendor_check_token_minutes', 'label': 'Vendor number check: minutes a verified number may be attached',
      'default': 60, 'low': 10, 'high': 1440},
+    # P232 (the P229 review, points 2 to 4): the sign-up photo. photo_views_per_hour: views of the photo stream
+    #   (`mobile_signup.photo`) per person in an hour, refused `rate_limited` over it. photo_detail_views_per_hour:
+    #   `detail`'s copy (a data URL, for the apps of today) has its own, higher count, so an app that refreshes its
+    #   list often never reaches the stream's; over it `detail` leaves the photo out. photo_orphan_hours: a stored photo
+    #   no request names is deleted once this old (younger, a save may still own it).
+    {'key': 'photo_views_per_hour', 'label': 'Sign-up photo: views of the photo stream per person in an hour',
+     'default': 30, 'low': 5, 'high': 300},
+    {'key': 'photo_detail_views_per_hour', 'label': 'Sign-up photo: photos in the request\'s details per person in an '
+     'hour', 'default': 60, 'low': 30, 'high': 600},
+    {'key': 'photo_orphan_hours', 'label': 'Sign-up photo: hours after which a stored photo no request names is '
+     'deleted', 'default': 1, 'low': 1, 'high': 24},
 )
 # The security numbers (the owner's working agreements: owner-only within their ranges): how long a link may be used,
 # how many check codes may be guessed, and the re-key's face line, head turn and face tries.

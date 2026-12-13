@@ -432,8 +432,6 @@ def decode_photo(data):
 # `phone_app.patches.signup_photos_private` moved the older requests' File photos here.
 PHOTO_FOLDER = ('private', 'signup-photo')
 PHOTO_KEY = re.compile(r'su-[0-9a-f]{32}\.jpg')
-PHOTO_VIEWS_HOUR = 30        # photo views per person per hour (the stream and `detail` together)
-ORPHAN_HOURS = 1             # a stored photo no request names is deleted once this old (a newer one may be mid-save)
 
 
 def photo_file_name():
@@ -510,13 +508,14 @@ def photo_url(doc):
     return 'data:image/jpeg;base64,' + base64.b64encode(content).decode() if content else None
 
 
-def remove_orphans(older_than_hours=ORPHAN_HOURS):
+def remove_orphans(older_than_hours=None):
     """With the sweep: a stored photo no request names (a worker stopped between writing it and its commit, or after a
     commit before the file was removed) is deleted once it is old enough that no running save can still own it."""
     folder = frappe.get_site_path(*PHOTO_FOLDER)
     if not os.path.isdir(folder):
         return 0
-    cutoff = time.time() - older_than_hours * 3600
+    hours = older_than_hours or settings()['photo_orphan_hours']  # P232
+    cutoff = time.time() - hours * 3600
     removed = 0
     for key in os.listdir(folder):
         path = photo_path(key)
@@ -1108,9 +1107,10 @@ def view(doc, user, with_photo=False):
     out['link_handed'] = bool(doc.get('link_handed_at'))
     path = photo_path(doc.get('photo'))
     out['has_photo'] = may_see_photo(doc, out['actions']) and bool(path) and os.path.isfile(path)
-    if with_photo and out['has_photo'] and _on_key_phone() and _photo_view(doc, user):
+    if (with_photo and out['has_photo'] and _on_key_phone()
+            and _photo_view(doc, user, 'photo_detail_views_per_hour', strict=False)):
         # P229: kept in `detail` for the apps of today (a data URL), with the stream's own checks; `photo` streams it.
-        # Over the hourly count `photo` is left out (review point 4); the rest of the request still answers.
+        # Over the hourly count, or when the view cannot be logged, `photo` is left out; the rest still answers.
         out['photo'] = photo_url(doc)
     out['undo_until'] = str(doc.rekey_undo_until) if doc.get('rekey_undo_until') else None
     return out
@@ -1132,13 +1132,22 @@ def _on_key_phone():
     return presence.request_device() == presence_rules.PHONE
 
 
-def _photo_view(doc, user):
-    """Every view of a photo: counted per person and written in the Access Log, by a job (a GET does not commit).
-    False, and no view, once the person is over `PHOTO_VIEWS_HOUR` this hour."""
-    if not count('signup-photo', user, 3600, PHOTO_VIEWS_HOUR):
+def _photo_view(doc, user, limit='photo_views_per_hour', strict=True):
+    """Every view of a photo: counted per person under its own setting (the stream and `detail` apart, P232) and
+    written in the Access Log through Frappe's `make_access_log`, as the viewer (a deferred insert: the row appears
+    when the scheduler flushes the queue). False, and no view, once the person is over the count this hour. When the
+    log cannot be written, the stream fails closed (`strict`, the error goes up); `detail` (not strict) logs the error
+    without the call's values and leaves the photo out, so the request still opens."""
+    if not count('signup-' + limit, user, 3600, settings()[limit]):
         return False
-    frappe.enqueue('erpnext_drive_integrations.phone_app.signup.record_photo_view', queue='short',
-                   enqueue_after_commit=False, name=doc.name, viewer=user)
+    from frappe.core.doctype.access_log.access_log import make_access_log
+    try:
+        make_access_log(doctype=DOCTYPE, document=doc.name, method='phone_signup_photo', file_type='jpg')
+    except Exception:  # noqa: BLE001 - no photo without its log; see the docstring
+        if strict:
+            raise
+        log('Phone sign-up: a photo view could not be written in the Access Log')
+        return False
     return True
 
 
@@ -1147,12 +1156,6 @@ def _open_photo(doc, user):
     if not _photo_view(doc, user):
         refuse('Too many requests. Try again later.', 'rate_limited', _rate_error())
     return doc
-
-
-def record_photo_view(name, viewer):
-    """The job of a photo view: the Access Log, as the viewer (a job runs as the user who queued it)."""
-    from frappe.core.doctype.access_log.access_log import make_access_log
-    make_access_log(doctype=DOCTYPE, document=name, method='phone_signup_photo', file_type='jpg')
 
 
 def photo(name):

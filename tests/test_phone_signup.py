@@ -16,6 +16,7 @@ import tempfile
 import time
 import types
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -295,6 +296,19 @@ fake.get_site_path = lambda *parts: os.path.join(SITE, *parts)
 STORE = os.path.join(SITE, 'private', 'signup-photo')
 QUEUED = []
 fake.enqueue = lambda method, **kwargs: QUEUED.append((method, kwargs))
+# P232: Frappe's Access Log, written by the view itself (no job of ours).
+ACCESS = []
+for _module in ('frappe.core', 'frappe.core.doctype', 'frappe.core.doctype.access_log'):
+    sys.modules.setdefault(_module, types.ModuleType(_module))
+_access_log = types.ModuleType('frappe.core.doctype.access_log.access_log')
+_access_log.make_access_log = lambda **kwargs: ACCESS.append(kwargs)
+sys.modules['frappe.core.doctype.access_log.access_log'] = _access_log
+
+
+def signup_setting(**values):
+    """Phone Sign-up Settings as the admin saved them (P232)."""
+    TABLES['DocType']['Phone Sign-up Settings'] = {'name': 'Phone Sign-up Settings'}
+    TABLES.setdefault('Phone Sign-up Settings', {}).setdefault('Phone Sign-up Settings', {}).update(values)
 
 
 def stored():
@@ -454,6 +468,7 @@ def reset():
     fake.db.after_commit, fake.db.after_rollback = Callbacks(), Callbacks()
     shutil.rmtree(STORE, ignore_errors=True)
     QUEUED.clear()
+    ACCESS.clear()
     on_device('phone')
     fake.conf['cloud_signup_authentik'] = {'url': 'https://sso.example.com', 'token': TOKEN,
                                           'erp_mobile_aaguid': AAGUID}
@@ -1803,9 +1818,9 @@ class PhotoStore(unittest.TestCase):
         self.assertEqual(answer.headers['Cache-Control'], 'no-store, private')
         self.assertEqual(answer.headers['X-Content-Type-Options'], 'nosniff')
         self.assertNotIn(self.name, answer.headers['Content-Disposition'])
-        self.assertEqual(QUEUED, [('erpnext_drive_integrations.phone_app.signup.record_photo_view',
-                                   {'queue': 'short', 'enqueue_after_commit': False, 'name': self.name,
-                                    'viewer': 'pm@example.com'})], 'each view in the Access Log, by a job')
+        self.assertEqual(ACCESS, [{'doctype': 'Phone Sign-up Request', 'document': self.name,
+                                   'method': 'phone_signup_photo', 'file_type': 'jpg'}], 'each view in the Access Log')
+        self.assertEqual(QUEUED, [], 'P232: no job of ours; Frappe stores the Access Log itself')
 
     def test_nobody_else_and_no_other_device_streams_it(self):
         on_device('tablet')
@@ -1817,7 +1832,7 @@ class PhotoStore(unittest.TestCase):
             self.assertEqual(code_of(lambda: self.stream(user))[0], 'not_allowed', user)
         self.assertEqual(code_of(lambda: self.stream(name='PSU-2026-99999'))[0], 'not_allowed',
                          'the same as for a request that exists')
-        self.assertEqual(QUEUED, [], 'a refused view is no view')
+        self.assertEqual(ACCESS, [], 'a refused view is no view')
 
     def test_an_expired_request_or_an_inactive_person_shows_no_photo_before_the_sweep_review_1(self):
         row = only_request()
@@ -1829,7 +1844,7 @@ class PhotoStore(unittest.TestCase):
         TABLES['User']['ravi@example.com']['enabled'] = 0
         self.assertFalse(signup.may_see_photo(signup.lock(self.name), ['confirm_identity']), 'not active')
         self.assertEqual(code_of(self.stream)[0], 'not_allowed')
-        self.assertEqual(QUEUED, [], 'no view')
+        self.assertEqual(ACCESS, [], 'no view')
 
     def test_after_the_decision_nobody_streams_it_and_it_is_deleted_at_the_commit(self):
         key = only_request()['photo']
@@ -1849,23 +1864,47 @@ class PhotoStore(unittest.TestCase):
         self.assertFalse(item['has_photo'])
         self.assertNotIn('photo', item)
 
-    def test_views_are_rate_limited_per_person(self):
-        for _ in range(signup.PHOTO_VIEWS_HOUR):
+    def test_views_are_rate_limited_per_person_the_stream_and_detail_apart(self):
+        values = signup.settings()
+        self.assertEqual((values['photo_views_per_hour'], values['photo_detail_views_per_hour']), (30, 60))
+        signup_setting(photo_views_per_hour=5, photo_detail_views_per_hour=30)
+        for _ in range(5):
             self.stream()
-        self.assertEqual(code_of(self.stream)[0], 'rate_limited')
+        self.assertEqual(code_of(self.stream)[0], 'rate_limited', 'the admin\'s number, not a fixed one')
         as_user('pm@example.com')
-        queued = len(QUEUED)
+        self.assertTrue(signup.detail(self.name).get('photo'), 'P232: detail has its own count; a refreshing app '
+                        'never uses up the stream\'s')
+        for _ in range(29):
+            signup.detail(self.name)
+        logged = len(ACCESS)
         item = signup.detail(self.name)
-        self.assertEqual((item['has_photo'], 'photo' in item, len(QUEUED)), (True, False, queued),
-                         'over the count detail leaves only the photo out, and logs no view (review point 4)')
+        self.assertEqual((item['has_photo'], 'photo' in item, len(ACCESS)), (True, False, logged),
+                         'over its count detail leaves only the photo out, and logs no view')
         self.assertEqual(code_of(self.stream)[0], 'rate_limited', 'the stream still refuses')
+
+    def test_a_view_the_access_log_cannot_take_detail_leaves_out_the_stream_refuses_p231(self):
+        def broken(**kwargs):
+            raise RuntimeError('the Access Log queue is down')
+        errors = []
+        with mock.patch.object(_access_log, 'make_access_log', side_effect=broken), \
+                mock.patch.object(fake, 'log_error', side_effect=lambda **kw: errors.append(kw), create=True):
+            as_user('pm@example.com')
+            item = signup.detail(self.name)
+            self.assertEqual((item['has_photo'], 'photo' in item, item['name']), (True, False, self.name),
+                             'the request still opens, without the photo')
+            self.assertEqual([e['title'] for e in errors],
+                             ['Phone sign-up: a photo view could not be written in the Access Log'])
+            self.assertNotIn('ravi', json.dumps(errors, default=str).lower(), 'no personal data in the error')
+            with self.assertRaises(RuntimeError):
+                self.stream()
+        self.assertEqual(ACCESS, [])
 
     def test_detail_keeps_the_data_url_for_todays_apps_only_on_the_key_phone(self):
         as_user('pm@example.com')
         item = signup.detail(self.name)
         self.assertTrue(item['has_photo'])
         self.assertTrue(item['photo'].startswith('data:image/jpeg;base64,'))
-        self.assertEqual(len(QUEUED), 1, 'a view: logged')
+        self.assertEqual(len(ACCESS), 1, 'a view: logged')
         on_device('tablet')
         item = signup.detail(self.name)
         self.assertTrue(item['has_photo'])
@@ -1909,6 +1948,12 @@ class PhotoStore(unittest.TestCase):
             os.utime(os.path.join(STORE, key), (hour_ago, hour_ago))
         self.assertEqual(signup.remove_orphans(), 1)
         self.assertEqual(stored(), sorted([named, new, 'notes.txt']), 'named, too new to judge, or not ours: kept')
+        signup_setting(photo_orphan_hours=3)
+        signup.write_photo(old, b'\xff\xd8\xffjpeg')
+        os.utime(os.path.join(STORE, old), (hour_ago, hour_ago))
+        self.assertEqual(signup.remove_orphans(), 0, 'P232: two hours is younger than the admin\'s three')
+        signup_setting(photo_orphan_hours=1)
+        self.assertEqual(signup.remove_orphans(), 1)
         NOW[0] += timedelta(minutes=5)
         os.utime(os.path.join(STORE, new), (hour_ago, hour_ago))
         signup.sweep()

@@ -1932,15 +1932,17 @@ is active, and for the confirmers of a new phone accepted at once during its Und
 active, when the photo is still
 kept. On the key phone it
 also carries `photo` (a data URL; kept for the apps of today, `photo` below is the way to read it), and that counts as
-a view of the photo (written in the Access Log); over the hourly count of photo views `photo` is left out and
-`has_photo` stays true. **Refusals:** `not_found`, `not_allowed`, `not_signed_in`, `not_available`.
+a view of the photo (written in the Access Log), counted apart from the stream (`photo_detail_views_per_hour`, 60,
+P232); over that count `photo` is left out and `has_photo` stays true. **Refusals:** `not_found`, `not_allowed`, `not_signed_in`, `not_available`.
 
 ### `photo` (GET), the one who confirms (P229)
 
 `name`. Answers the request's face photo itself (`image/jpeg`, `Cache-Control: no-store, private`,
 `X-Content-Type-Options: nosniff`), never a file address: only on the key phone, only for whoever `detail` gives
-`has_photo`. At most 30 views of sign-up photos per person per hour (with `detail`'s); each view is written in the
-Access Log. The photo is kept outside Frappe's files (a random name in the site's private store, no address; the
+`has_photo`. At most `photo_views_per_hour` (30, 5 to 300, P232) views of the stream per person per hour; `detail`'s
+copy has its own count, so an app that refreshes often never uses this one up. Each view is written in the Access Log
+through Frappe's deferred insert as the viewer (rows appear when the scheduler flushes the queue); when that fails the
+stream fails closed and `detail` leaves only the photo out. The photo is kept outside Frappe's files (a random name in the site's private store, no address; the
 request's `photo` field holds only that name, at a level no role reads), so nobody, an admin included, downloads it
 as a file. **Refusals:** `phone_only`, `not_allowed` (also for a request that does not exist), `no_photo` (deleted:
 decided or expired), `rate_limited`, `not_signed_in`, `not_available`.

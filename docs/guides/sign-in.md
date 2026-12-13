@@ -265,6 +265,9 @@ activity.
 | `rekey_signin_minutes` (owner only) | 10 | 1 to 30 |
 | `rekey_auto_passkey` (owner only; O5, the owner: both) | 2 (a synced passkey or a QR sign-in through the old phone, `amr` `hybrid`; an `amr` that shows no passkey, such as `pwd`, `otp` or none: the project manager) | 1 to 2 (1: only the QR sign-in) |
 | `rekey_auto_cooldown_days` (owner only) | 30 | 1 to 365 (after an Undo, the person's next new phone waits for the project manager) |
+| `photo_views_per_hour` (P232) | 30 | 5 to 300 (views of the sign-up photo stream per person in an hour) |
+| `photo_detail_views_per_hour` (P232) | 60 | 30 to 600 (photos in a request's details per person in an hour, counted apart from the stream) |
+| `photo_orphan_hours` (P232) | 1 | 1 to 24 (a stored photo no request names is deleted once this old) |
 
 **Phone sign-up refusal codes** (with the call's sentence; the full list per call is in `custom_hr/API.md`):
 `not_available`, `install_id_invalid`, `request_id_needed`, `request_id_invalid`, `request_id_mismatch`,
