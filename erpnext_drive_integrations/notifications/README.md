@@ -67,7 +67,8 @@ stays on this server, on its record, and is shown in the Inbox to the person it 
   deleted document closes its own waiting records; document types without a workflow return at once.
 - `api.waiting` (GET, for the signed-in person only): "what waits for me". How many decisions wait, since when the
   oldest waits and the nearest known deadline: in total, per kind of thing and per site. Then the things
-  themselves (`items`, oldest first): `mark`, `reason`, `about`, `doctype`, `docname`, `site`, `waiting_since`,
+  themselves (`items`, oldest first): `mark`, `reason`, `about`, `doctype`, `docname`, `site`, `state` (the state it
+  waited in, P230), `waiting_since`,
   `deadline`. With them the app opens the thing an alert's mark stands for, and sets its own list right when a
   removal was lost: an alert whose mark is not in `items` is no longer waiting. Chat and mail unread counts are
   not in it: the app asks those servers.

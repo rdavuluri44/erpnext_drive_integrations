@@ -45,6 +45,29 @@ Numbered P224 in pull request #341 at first; renumbered P229 by the owner (P224 
   `docs/guides/sign-in.md`, `docs/sop/onboarding-identity-and-biometrics.md`; tests in `tests/test_phone_signup.py`
   (`PhotoStore`, `PhotoPatch`). AI-assisted by Claude Code.
 
+### The "moved to a new phone" notice reaches the Inbox of every recorded confirmer (P230, 12 December 2026)
+
+- **Decision (owner, 12 December 2026):** a new phone accepted at once (P217, S10) is no longer a bell notice to the
+  first confirmers only. Every recorded confirmer (`identity_checkers`: project managers, line manager, HR Heads)
+  gets one Inbox item, a decision (`decide`, reason `verify`, state `Approved`), through the notification service;
+  the push is content-free as for every decision (no name, no data). The item stays open for the Undo window, also
+  after the new phone enrolled (`settle` keeps the items made at the accept while `undo_open`); the Undo closes it,
+  and the 5-minute sweep closes it when the window ends (`close_moved`, which reads only requests with an open item,
+  so a repeat sweep does nothing; each request in its own transaction, and the items of a request that no longer
+  exists are closed too). A move needs nothing unless something is wrong, so it rings once and is never reminded
+  (`notifications.rules.told_once`: a sign-up decision in the state Approved, which only a move is; a test fails if
+  anything but `tell_moved` could make one); other decisions are reminded as before. The owner's answer on #349
+  (12 December 2026): a recorded confirmer without the app (no key or no push) gets the usual decision mail once
+  instead (no personal data, the link to the sign-up check page, as every decision mail), and is not reminded either. The item opens the sign-up
+  check page, where Undo shows; in the last few minutes after the window ends (at most the 5 minutes to the next
+  sweep) it may still be listed, and Undo then answers that the time is over. The owner's answer: the admin does not
+  see or undo moves; only recorded confirmers; the admin keeps the normal route to remove a wrong phone.
+- **Why:** the bell reached only the first confirmers and was not in the app's Inbox, so a move could go unseen in
+  the 72 hours in which it can still be undone.
+- **Where:** `phone_app/signup.py` (`tell_moved`, `settle`, `close_moved`, `sweep`), `notifications/rules.py`
+  (`told_once`) and `notifications/service.py` (`remind`, the mail fallback), API.md, `docs/guides/sign-in.md`;
+  tests in `tests/test_phone_signup.py` (`AutoAccept`, `*_p230`) and `tests/test_notification_service.py`. AI-assisted by Claude Code.
+
 ### Names and role words beside every other person on the phone's rows; the HR Head sees the face phones (NP-8, NP-11, NM-1, NP-14, 10 December 2026)
 
 - **Decision (the developer's items on #225, 10 December 2026; for the owner's review):** the

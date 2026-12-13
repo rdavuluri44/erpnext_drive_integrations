@@ -225,6 +225,18 @@ def about(doctype):
     return ABOUT.get(doctype)
 
 
+# P230 (owner, 12 December 2026): a new phone accepted at once is a decision in its confirmers' Inbox (they may Undo
+# it), but it needs nothing from them unless something is wrong: it rings once (a confirmer without the app gets the
+# usual decision mail once instead, the owner's answer on #349) and is never reminded. Only a move is a sign-up
+# decision made in the state Approved (the others wait in Pending, Confirmed or Face matched; a test guards it).
+MOVED = ('Phone Sign-up Request', 'Approved')
+
+
+def told_once(row):
+    """Whether a waiting decision is a move (P230): never reminded."""
+    return (row.get('reference_doctype'), row.get('state')) == MOVED
+
+
 def mark(secret, user, doctype, name):
     """What a phone alert carries in place of the document type and ID (owner, 28 November 2026): a keyed mark
     only this server can compute. It is the same in the alert and in its removal, and different for every person,
@@ -261,7 +273,9 @@ def waiting_items(rows, mark_of):
              'doctype': row['reference_doctype'], 'docname': row['reference_name'], 'site': row.get('site') or None,
              'waiting_since': _stamp(row['waiting_since']),
              'deadline': _stamp(row['deadline']) if row.get('deadline') else None,
-             'path': desk_path(row['reference_doctype'], row['reference_name'])}
+             'path': desk_path(row['reference_doctype'], row['reference_name']),
+             # P230: the state the thing waited in, so the app words a sign-up `verify` in Approved as a move.
+             'state': row.get('state') or ''}
             for row in sorted(rows, key=lambda r: (r['waiting_since'], r['reference_doctype'], r['reference_name']))]
 
 

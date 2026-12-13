@@ -136,8 +136,10 @@ it takes two people besides the person.
    with their passkey (for example by QR from the old phone or a computer) and starts at once (`rekey_start`, at most
    `rekey_signin_minutes` after the sign-in). The cue and the two photos are as in 6, matched by the business system
    (never the phone). With a match at `rekey_auto_match_percent` and a sign-in that counts under
-   `rekey_auto_passkey`, the new phone is accepted without waiting: the person is told by mail, the project managers
-   in their bell. Otherwise it waits for the project manager as in 6 (`face_mismatch_review`). For `rekey_undo_hours`
+   `rekey_auto_passkey`, the new phone is accepted without waiting: the person is told by mail, and every recorded
+   confirmer (project managers, line manager, HR Heads; not the admin) gets it in their Inbox, with no name in the
+   push, until the Undo or the window's end (P230). A confirmer without the app gets one mail instead, with the link
+   to the sign-up check page and no personal data (the owner, 12 December 2026); nobody is reminded of a move. Otherwise it waits for the project manager as in 6 (`face_mismatch_review`). For `rekey_undo_hours`
    (72) those told can **Undo** it with a reason: every new key goes (also one enrolled a moment before), the person's
    sessions end in the ERP and at the sign-in service, and their send-only token; HR is told (and decides on any
    suspension). A key whose enrolment was already under way still gets removed: the ERP keeps looking until the

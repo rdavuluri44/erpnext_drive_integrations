@@ -989,6 +989,10 @@ URL-encoded), for a thing the app has no screen of its own for (point 4.1). An a
 `approval`, `verify` or `returned` by its state, and since 2 December 2026 `hr_confirm` while it waits for HR's
 confirmation (see `hr_confirmations`, 4.5).
 
+Since 12 December 2026 (P230) each item also carries `state`: the state the thing waited in when it was asked for
+(empty when none was recorded). A `signup` item with reason `verify` and state `Approved` is a new phone accepted at
+once (Undo in the app), not an identity check. Additive; older apps ignore it.
+
 ### `approvals` (GET) and `approval` (GET)
 
 `approvals` takes `after` (optional: the `next` of the page before) and answers `items` (oldest first, at most 100),
@@ -2110,8 +2114,10 @@ used.
    names the cross-device passkey through the old phone (`hybrid`); 1: only the QR sign-in; synced means an `amr` that shows a passkey, `hwk`, `swk`, `webauthn` or `passkey`, with no
    `pwd` or `otp`; any other `amr`, or none, never counts and goes to the project manager). The request records the way
    used (`rekey_signin_way`: `synced`, `hybrid`, `unknown`). Its answer is then `{signup_id, state: "approved"}`, the person is told
-   by mail, and the project managers who would have confirmed it are told in their bell, with no name ("A person on
-   your team moved to a new phone: check it in the app"). Never at once within `rekey_auto_cooldown_days` (30, owner
+   by mail, and every recorded confirmer (project managers, line manager, HR Heads; never the admin as such) gets an
+   Inbox item (`decide`, reason `verify`, doctype `Phone Sign-up Request`, state `Approved`; its push carries no name,
+   P230; it rings once, or for a confirmer without the app is mailed once, and is never reminded), open for the Undo window also after the enrolment and closed
+   by the Undo, a refusal or at the window's end. Never at once within `rekey_auto_cooldown_days` (30, owner
    only, 1-365) of an Undo of the same person's new phone. When a check does not hold, the answer is `{signup_id, state: "face_mismatch_review"}` (not a refusal) and the request
    waits for `confirm_rekey` as above. The front photo is kept privately for the Undo window (O9), then deleted.
 3. `rekey_undo` (POST, a **signed decision**, see "a signed decision" in the refusals of every verify, approve and pay): `name`, `reason`, `request_id`. Who: the ones

@@ -425,7 +425,15 @@ SERVICE = [None]
 _Client = authentik.Client
 authentik.Client = lambda url, token, send=None, timeout=15: _Client(url, token, send=SERVICE[0].send)
 TOLD, SETTLED = [], []
-signup.tell = lambda users, doc: TOLD.append((sorted(users), doc.name, doc.state))
+REAL_SETTLE = signup.settle
+def _told(users, doc):
+    # P230 guard: a sign-up decision is only ever asked for while the request waits (told_once in the notification
+    # service keys on the state Approved, which only the move of tell_moved may use); every test that tells fails here.
+    assert doc.state in rules.OPEN, f'a decision asked for in the state {doc.state}'
+    TOLD.append((sorted(users), doc.name, doc.state))
+
+
+signup.tell = _told
 signup.settle = lambda doc: SETTLED.append((doc.name, doc.state))
 signup._alerts = lambda: None
 signup.MIN_ANSWER_SECONDS = 0  # the padding has its own test
@@ -1985,6 +1993,27 @@ class PhotoPatch(unittest.TestCase):
         self.assertEqual((TABLES['Phone Sign-up Request'][waiting]['photo'], stored(), TABLES['File']), (key, [key], {}))
 
 
+class FakeNotices:
+    """The notification service as the sign-up uses it (P230): one open decision per person and thing; `resolve` keeps
+    the items made for the state the thing is in now."""
+    RECORD, DECIDE = 'Notification Record', 'decide'
+
+    def notify(self, users, kind, doctype, name, reason=None, state=None):
+        for user in sorted(set(users)):
+            key = f'{kind}|{doctype}|{name}|{user}'
+            if any(r['open_key'] == key for r in TABLES['Notification Record'].values()):
+                continue
+            record = f'NR-{len(TABLES["Notification Record"]) + 1}'
+            TABLES['Notification Record'][record] = {
+                'name': record, 'user': user, 'kind': kind, 'reason': reason, 'state': state or '',
+                'reference_doctype': doctype, 'reference_name': name, 'open_key': key}
+
+    def resolve(self, doctype, name, current_state=None):
+        for r in TABLES['Notification Record'].values():
+            if r['reference_name'] == name and r['open_key'] and (current_state is None or r['state'] != current_state):
+                r['open_key'] = None
+
+
 class AutoAccept(Rekey):
     """P217 (S10, Q26): a new phone started from its own fresh passkey sign-in is accepted at once after the server's
     face check, and its confirmers may undo it. These fail if it is accepted without a fresh sign-in, for a suspended
@@ -2003,6 +2032,111 @@ class AutoAccept(Rekey):
             patch.start()
             self.addCleanup(patch.stop)
         self.mock = mock
+        TABLES['Notification Record'] = {}
+        notices = FakeNotices()
+        self.notices = lambda: notices
+        for patch in (mock.patch.object(signup, '_notices', side_effect=lambda: (notices, notices)),
+                      mock.patch.object(signup, 'settle', side_effect=REAL_SETTLE)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def inbox(self, name, open_only=True):
+        return sorted((r for r in TABLES['Notification Record'].values() if r['reference_name'] == name
+                       and (r['open_key'] or not open_only)), key=lambda r: r['user'])
+
+    def test_every_recorded_confirmer_gets_one_inbox_item_the_admin_none_p230(self):
+        answer, name = self.started()
+        self.face(answer)
+        row = TABLES['Phone Sign-up Request'][name]
+        confirmers = sorted(signup.recorded_confirmers(row))
+        self.assertGreater(len(confirmers), 1, 'the project manager and the HR Head at least')
+        self.assertNotIn('admin@example.com', confirmers)
+        items = self.inbox(name)
+        self.assertEqual([r['user'] for r in items], confirmers, 'one each, nobody else, never the admin as such')
+        self.assertEqual({(r['kind'], r['reason'], r['state']) for r in items}, {('decide', 'verify', rules.APPROVED)})
+        self.assertFalse([r for r in TABLES['Notification Log'].values() if r.get('document_name') == name],
+                         'no bell notice any more')
+        fake.session.user = 'Guest'
+        mobile_signup.status(signup_id=answer['signup_id'], install_id=INSTALL)
+        SERVICE[0].key('new-key', 7)
+        NOW[0] += timedelta(minutes=1)
+        mobile_signup.status(signup_id=answer['signup_id'], install_id=INSTALL)
+        self.assertEqual(TABLES['Phone Sign-up Request'][name]['state'], rules.ENROLLED)
+        self.assertEqual(len(self.inbox(name)), len(confirmers), 'the enrolment leaves them open for the Undo')
+        signup.sweep()
+        self.assertEqual(len(self.inbox(name, open_only=False)), len(confirmers), 'no second item on a sweep')
+
+    def test_the_undo_closes_every_inbox_item_p230(self):
+        answer, name = self.started()
+        self.face(answer)
+        self.assertTrue(self.inbox(name))
+        self.undo(name)
+        self.assertEqual(self.inbox(name), [])
+
+    def test_the_end_of_the_undo_window_closes_them_once_p230(self):
+        answer, name = self.started()
+        self.face(answer)
+        fake.session.user = 'Guest'
+        mobile_signup.status(signup_id=answer['signup_id'], install_id=INSTALL)
+        SERVICE[0].key('new-key', 7)
+        NOW[0] += timedelta(minutes=1)
+        mobile_signup.status(signup_id=answer['signup_id'], install_id=INSTALL)
+        self.assertEqual(TABLES['Phone Sign-up Request'][name]['state'], rules.ENROLLED)
+        count = len(self.inbox(name))
+        NOW[0] += timedelta(hours=71)
+        signup.sweep()
+        self.assertEqual(len(self.inbox(name)), count, 'still open inside the window')
+        NOW[0] += timedelta(hours=2)
+        signup.sweep()
+        self.assertEqual(self.inbox(name), [])
+        self.assertEqual(signup.close_moved(), 0, 'a repeat sweep finds nothing to do')
+        self.assertEqual(len(self.inbox(name, open_only=False)), count, 'and makes no new item')
+
+    def test_an_admin_refusing_the_accepted_phone_closes_the_items_p230(self):
+        answer, name = self.started()
+        self.face(answer)
+        self.assertTrue(self.inbox(name))
+        as_user('admin@example.com')
+        signup.refuse_request(name, 'Not this person', version(name))
+        self.assertEqual(TABLES['Phone Sign-up Request'][name]['state'], rules.REFUSED)
+        self.assertEqual(self.inbox(name), [])
+
+    def test_approved_requests_that_cannot_be_undone_close_their_items_p230(self):
+        _, confirmed = self.passed()
+        self.notices().notify(['hrhead@example.com'], 'decide', signup.DOCTYPE, confirmed, state=rules.APPROVED)
+        self.confirm(confirmed)
+        self.assertEqual(TABLES['Phone Sign-up Request'][confirmed]['state'], rules.APPROVED)
+        self.assertEqual(self.inbox(confirmed), [], 'a re-key a person confirmed has no Undo window')
+        for state in (rules.APPROVED, rules.ENROLLED):
+            TABLES['Phone Sign-up Request']['PSU-FIRST']['state'] = state
+            self.notices().notify(['pm@example.com'], 'decide', signup.DOCTYPE, 'PSU-FIRST', state=rules.APPROVED)
+            signup.settle(signup.lock('PSU-FIRST'))
+            self.assertEqual(self.inbox('PSU-FIRST'), [], f'a first phone, {state}')
+
+    def test_the_sweep_closes_the_items_of_a_request_that_is_gone_and_one_failure_stops_nothing_p230(self):
+        answer, name = self.started()
+        self.face(answer)
+        self.notices().notify(['pm@example.com'], 'decide', signup.DOCTYPE, 'PSU-GONE', state=rules.APPROVED)
+        NOW[0] += timedelta(hours=73)
+        _, other = self.passed(install='install-2' + 'c' * 40)
+        broken = TABLES['Phone Sign-up Request'][other]
+        broken.update(state=rules.APPROVED, kind=rules.REKEY, rekey_undo_until=NOW[0] - timedelta(hours=1))
+        self.notices().notify(['pm@example.com'], 'decide', signup.DOCTYPE, other, state=rules.APPROVED)
+        real = signup.settle
+        with self.mock.patch.object(signup, 'settle',
+                                    side_effect=lambda doc: (_ for _ in ()).throw(RuntimeError('stopped'))
+                                    if doc.name == other else real(doc)):
+            self.assertEqual(signup.close_moved(), 2, 'the gone request and the ended window, not the broken one')
+        self.assertEqual((self.inbox('PSU-GONE'), self.inbox(name)), ([], []))
+        self.assertEqual(len(self.inbox(other)), 1, 'tried again at the next sweep')
+        self.assertEqual(signup.close_moved(), 1)
+        self.assertEqual(self.inbox(other), [])
+
+    def test_the_push_carries_no_name_p230(self):
+        from erpnext_drive_integrations.mobile_push import rules as push_rules
+        data = push_rules.message('token', 'decide', about='signup', mark='m-1')['message']['data']
+        self.assertFalse({'ravi', 'Ravi', 'Ravi Kumar', 'ravi@example.com'} & set(map(str, data.values())))
+        self.assertEqual(set(data), {'v', 'kind', 'about', 'mark'})
 
     def start(self, install=INSTALL, reason='new_phone', request_id=None):
         as_user('ravi@example.com')
@@ -2052,9 +2186,8 @@ class AutoAccept(Rekey):
         self.assertEqual((row['state'], row['rekey_confirmer_role'], row['rekey_confirmed_by']),
                          (rules.APPROVED, 'auto', None))
         self.assertEqual(row['rekey_undo_until'], NOW[0] + timedelta(hours=72))
-        moved = [r for r in TABLES['Notification Log'].values() if r.get('subject') == signup.MOVED]
-        self.assertEqual([r['for_user'] for r in moved], ['pm@example.com'])
-        self.assertNotIn('Ravi', signup.MOVED, 'S7: no name in a notice')
+        self.assertEqual([r['user'] for r in self.inbox(name)], sorted(signup.recorded_confirmers(row)),
+                         'P230: every recorded confirmer in the Inbox')
         self.assertIn(row['photo'], stored(), 'the straight photo is kept for the Undo window (P229: no File)')
         self.assertEqual(TABLES['File'], {})
         fake.session.user = 'Guest'
@@ -2648,6 +2781,39 @@ class SignInRecord(unittest.TestCase):
         fake.local.cloud_native_binding = {'browser': 'br-1', 'oidc_sid': 'oidc-1', 'signed_in': 100, 'created': 100}
         self.sql('UPDATE browsers SET revoked=1')
         self.assertIsNone(signup._sign_in(), "a token from a revoked browser's sign-in")
+
+
+class OnlyTheMoveIsApproved(unittest.TestCase):
+    """P230: the notification service never reminds a sign-up decision in the state Approved (`told_once`), because
+    only a move is one. This fails if any other code path could ask for such a decision: only `tell` and `tell_moved`
+    call the notification service, `tell_moved` is called once (after an accept at once, which sets Approved), and
+    `tell` runs only for waiting requests (checked at run time by every test above through the fake `tell`)."""
+
+    def test_only_tell_and_tell_moved_ask_for_decisions_and_the_move_only_after_an_accept(self):
+        import ast
+        root = Path(__file__).resolve().parents[1] / 'erpnext_drive_integrations'
+        callers = {}
+        for path in root.rglob('*.py'):
+            text = path.read_text(encoding='utf-8')
+            if 'Phone Sign-up Request' not in text and 'phone_app' not in str(path):
+                continue
+            tree = ast.parse(text)
+            for func in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)):
+                for call in (c for c in ast.walk(func) if isinstance(c, ast.Call)):
+                    name = getattr(call.func, 'attr', None) or getattr(call.func, 'id', None)
+                    if name in ('notify', 'tell_moved'):
+                        callers.setdefault(name, set()).add(f'{path.name}:{func.name}')
+        from erpnext_drive_integrations.phone_app import number_check_rules
+        self.assertNotEqual(number_check_rules.DOCTYPE, signup.DOCTYPE, 'the number check notifies its own records')
+        self.assertEqual({c for c in callers['notify'] if not c.startswith('number_check.py:')},
+                         {'signup.py:tell', 'signup.py:tell_moved'})
+        self.assertEqual(callers['tell_moved'], {'signup.py:rekey_face'})
+        source = (root / 'phone_app' / 'signup.py').read_text(encoding='utf-8')
+        face = source.split('\ndef rekey_face(')[1].split('\ndef ')[0]
+        self.assertEqual(face.count('tell_moved('), 1)
+        self.assertRegex(face, r'if accepted:\n(?:\s+.*\n)*?\s+tell_moved\(', 'only in the accepted branch')
+        self.assertIn("rules.APP_STATE[rules.APPROVED] if accepted", face)
+        self.assertNotIn(rules.APPROVED, rules.OPEN)
 
 
 class Settings(unittest.TestCase):

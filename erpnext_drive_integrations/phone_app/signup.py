@@ -179,10 +179,13 @@ def tell(users, doc):
 
 
 def settle(doc):
-    """The request left the state its Inbox items were made for: close them."""
+    """The request left the state its Inbox items were made for: close them. P230: while a new phone accepted at once
+    may still be undone, the items made at its accept (state Approved, `tell_moved`) stay open, also once it enrolled;
+    the Undo or the end of the window closes them."""
     notices, _ = _notices()
     if notices:
-        notices.resolve(DOCTYPE, doc.name, doc.state if doc.state in rules.OPEN else None)
+        current = doc.state if doc.state in rules.OPEN else rules.APPROVED if undo_open(doc) else None
+        notices.resolve(DOCTYPE, doc.name, current)
 
 
 PERSON_MAIL = {
@@ -1027,6 +1030,11 @@ def sweep():
         remove_orphans()
     except Exception:  # noqa: BLE001 - the next sweep tries again
         log('Phone sign-up: stored photos no request names could not be removed')
+    try:
+        close_moved()
+    except Exception:  # noqa: BLE001 - tried again at the next sweep (reading the open items failed)
+        frappe.db.rollback()
+        log('Phone sign-up: the Inbox items of an ended Undo window could not be closed')
     return len(names) + len(left)
 
 
@@ -1909,7 +1917,7 @@ def rekey_face(signup_id=None, install_id=None, nonce=None, photo=None, cue_phot
     if accepted:
         supersede(doc)
         tell_person(doc, 'rekey_confirmed')
-        tell_moved(_first_confirmers(found), doc)
+        tell_moved(recorded_confirmers(doc), doc)
     elif found:
         tell(_first_confirmers(found), doc)
     else:
@@ -2149,9 +2157,6 @@ def _accept_at_once(doc, values):
     return True
 
 
-MOVED = 'A person on your team moved to a new phone: check it in the app'
-
-
 def undone_recently(doc, days):
     """Whether a new phone of this person was undone within `days` (S8): then the next one waits for the project
     manager."""
@@ -2162,17 +2167,44 @@ def undone_recently(doc, days):
 
 
 def tell_moved(users, doc):
-    """The confirmers hear that a person on their team moved to a new phone, with Undo in the app (a bell notice,
-    which their phone gets as a push). No name and no other data in the text (CLAUDE rule 6): the app shows the
-    request after the fingerprint."""
-    for user in users:
+    """P230 (owner, 12 December 2026): every recorded confirmer (project managers, line manager, HR Heads; never the
+    admin as such) gets the new phone in their Inbox, a decision (`decide`, reason `verify`) whose push carries no
+    name or other data (the phone writes the text; the app shows the request after the fingerprint), with Undo in
+    the app. It stays open for the Undo window (`settle`); the Undo or the window's end (`close_moved`) closes it."""
+    notices, notice_rules = _notices()
+    if not (notices and users):
+        return
+    try:
+        notices.notify(sorted(users), notice_rules.DECIDE, DOCTYPE, doc.name, reason='verify', state=doc.state)
+    except Exception:  # noqa: BLE001 - telling never fails the accept
+        quiet()
+        log('Phone re-key: a confirmer could not be told of a new phone')
+
+
+def close_moved():
+    """With the sweep (P230): the Inbox items of new phones whose Undo window ended are closed. Only requests that
+    still have an open item are read, so a repeat sweep finds nothing to do."""
+    notices, _ = _notices()
+    if not notices:
+        return 0
+    names = set(frappe.get_all(notices.RECORD, filters={'reference_doctype': DOCTYPE, 'open_key': ['is', 'set']},
+                               pluck='reference_name'))
+    closed = 0
+    for name in sorted(names):
         try:
-            frappe.get_doc(dict(doctype='Notification Log', for_user=user, type='Alert',
-                                subject=MOVED, document_type=DOCTYPE,
-                                document_name=doc.name)).insert(ignore_permissions=True)
-        except Exception:  # noqa: BLE001 - telling never fails the accept
-            quiet()
-            log('Phone re-key: a confirmer could not be told of a new phone')
+            if not frappe.db.exists(DOCTYPE, name):
+                notices.resolve(DOCTYPE, name, None)  # the request is gone: nothing waits on it
+                closed += 1
+            else:
+                doc = frappe.get_doc(DOCTYPE, name)
+                if doc.get('rekey_undo_until') and doc.state not in rules.OPEN and not undo_open(doc):
+                    settle(doc)
+                    closed += 1
+            frappe.db.commit()
+        except Exception:  # noqa: BLE001 - one request never stops the others; tried again at the next sweep
+            frappe.db.rollback()
+            log('Phone sign-up: the Inbox items of an ended Undo window could not be closed')
+    return closed
 
 
 def rekey_undo(name, reason):

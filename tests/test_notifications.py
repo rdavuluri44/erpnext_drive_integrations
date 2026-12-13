@@ -146,18 +146,23 @@ class Marks(unittest.TestCase):
 
     def test_the_waiting_things_come_oldest_first_with_their_marks(self):
         rows = [{'reference_doctype': 'Leave Application', 'reference_name': 'L-2', 'reason': 'approval',
-                 'waiting_since': at(28, 9), 'deadline': at(29, 18), 'site': None},
+                 'waiting_since': at(28, 9), 'deadline': at(29, 18), 'site': None, 'state': 'Open'},
                 {'reference_doctype': rules.ATTENDANCE, 'reference_name': 'FAE-1', 'reason': 'verify',
                  'waiting_since': at(27, 22), 'site': 'S1'}]
         items = rules.waiting_items(rows, lambda row: 'm-' + row['reference_name'])
         self.assertEqual(items, [
             {'mark': 'm-FAE-1', 'reason': 'verify', 'about': 'attendance', 'doctype': rules.ATTENDANCE,
              'docname': 'FAE-1', 'site': 'S1', 'waiting_since': '2026-11-27 22:00:00', 'deadline': None,
-             'path': '/desk/field-attendance-entry/FAE-1'},
+             'path': '/desk/field-attendance-entry/FAE-1', 'state': ''},
             {'mark': 'm-L-2', 'reason': 'approval', 'about': 'leave', 'doctype': 'Leave Application',
              'docname': 'L-2', 'site': None, 'waiting_since': '2026-11-28 09:00:00',
-             'deadline': '2026-11-29 18:00:00', 'path': '/desk/leave-application/L-2'}])
+             'deadline': '2026-11-29 18:00:00', 'path': '/desk/leave-application/L-2', 'state': 'Open'}])
         self.assertEqual(rules.waiting_items([], None), [])
+        move = rules.waiting_items([{'reference_doctype': 'Phone Sign-up Request', 'reference_name': 'PSU-1',
+                                     'reason': 'verify', 'state': 'Approved', 'waiting_since': at(28, 9)}],
+                                   lambda row: 'm')
+        self.assertEqual((move[0]['reason'], move[0]['about'], move[0]['state']), ('verify', 'signup', 'Approved'),
+                         'P230: the app tells a move from an identity check by the state')
 
 
 class Timings(unittest.TestCase):

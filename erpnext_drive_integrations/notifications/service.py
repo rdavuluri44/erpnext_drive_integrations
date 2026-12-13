@@ -229,7 +229,8 @@ def remind():
     if not sender:
         return 0
     now, reminded = frappe.utils.now_datetime(), 0
-    rows = frappe.get_all(RECORD, filters=_open(kind=rules.DECIDE, channel=rules.PHONE), fields=FIELDS)
+    rows = [r for r in frappe.get_all(RECORD, filters=_open(kind=rules.DECIDE, channel=rules.PHONE), fields=FIELDS)
+            if not rules.told_once(r)]  # P230: a move is never reminded
     for user, summary in rules.due_reminders(now, rows, timing()).items():
         if not sender.deliver([user], rules.REMINDER, extra=summary):
             continue
