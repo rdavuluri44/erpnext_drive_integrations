@@ -379,6 +379,26 @@
           "result": "added to the list (found by the daily search once it worked again); thread open, nothing from the maintainers recorded here"
         }
       ]
+    },
+    {
+      "id": "frappe-deferred-insert-fallback",
+      "url": "https://github.com/frappe/frappe/issues/49366",
+      "kind": "issue",
+      "posted": "2026-12-13",
+      "summary": "deferred_insert's fallback when Redis is unreachable iterates a single document's keys and inserts nothing, so an Access Log row is silently lost (reproduced on v16.63.1; earlier fix #43514 closed as stale)",
+      "p_items": [
+        "P232"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-12-13T16:00:00Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2026-12-13",
+          "result": "posted; the reproduction printed 0 rows on a v16.63.1 test site"
+        }
+      ]
     }
   ]
 }

@@ -22,6 +22,7 @@ Account: `rdavuluri44`.
 | 2026-11-26 | [opencv/opencv_zoo#313](https://github.com/opencv/opencv_zoo/issues/313#issuecomment-7193191907) | SFace 2021dec: which dataset trained the published weights | P95 | waiting | 2026-12-04: nothing new |
 | 2026-11-28 | [element-hq/sygnal#326](https://github.com/element-hq/sygnal/issues/326#issuecomment-7232356852) | Sygnal image: the built-in health check calls curl, which the image lacks; a Python check as workaround | P73 | waiting | 2026-12-04: nothing new |
 | 2026-12-02 | [goauthentik/authentik#20120](https://github.com/goauthentik/authentik/issues/20120#issuecomment-7343497975) | A large expression policy deadlocks the authorization flow too (measured); our workaround: keep expressions small | P173 | waiting | 2026-12-04: added to the list (found by the daily search once it worked again); thread open, nothing from the maintainers recorded here |
+| 2026-12-13 | [frappe/frappe#49366](https://github.com/frappe/frappe/issues/49366) | deferred_insert's fallback when Redis is unreachable iterates a single document's keys and inserts nothing, so an Access Log row is silently lost (reproduced on v16.63.1; earlier fix #43514 closed as stale) | P232 | waiting | 2026-12-13: posted; the reproduction printed 0 rows on a v16.63.1 test site |
 
 ## Log
 
@@ -112,3 +113,7 @@ Next: When the image ships a check that works, remove our override (CHAT-6).
 ### goauthentik/authentik#20120: A large expression policy deadlocks the authorization flow too (measured); our workaround: keep expressions small
 
 - 2026-12-04: added to the list (found by the daily search once it worked again); thread open, nothing from the maintainers recorded here
+
+### frappe/frappe#49366: deferred_insert's fallback when Redis is unreachable iterates a single document's keys and inserts nothing, so an Access Log row is silently lost (reproduced on v16.63.1; earlier fix #43514 closed as stale)
+
+- 2026-12-13: posted; the reproduction printed 0 rows on a v16.63.1 test site
