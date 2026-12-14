@@ -561,6 +561,17 @@ class WhatEndsIt(SendToken):
         self.key = {'spki': 'KEY-TWO'}
         self.ended('rekeyed')
 
+    def test_the_persons_phone_nodes_go_with_a_suspension_a_deactivation_and_a_new_key(self):
+        # P241 (3d): the private network's phone nodes; a plain revoke or an expiry leaves them (the app leaves itself).
+        # Not the kill switch: it is pressed on the key phone, the only phone with a node (review of #360).
+        from erpnext_drive_integrations.private_network import phone
+        with mock.patch.object(phone, 'remove_nodes_later') as remove:
+            for why in ('sessions_ended', 'user_disabled', 'kill_switch', 'rekeyed', 'key_suspended', 'revoked',
+                        'expired', 'replaced'):
+                send_token.end('pm@x', why)
+        self.assertEqual([c.args for c in remove.call_args_list], [('pm@x', w) for w in (
+            'sessions_ended', 'user_disabled', 'rekeyed', 'key_suspended')])
+
     def test_a_sign_in_service_that_cannot_say_refuses_without_ending(self):
         with mock.patch.object(signin_service, 'phone_public_key', side_effect=signin_service.Unavailable('down')):
             self.refused_send('key_check_unavailable', self.raw)

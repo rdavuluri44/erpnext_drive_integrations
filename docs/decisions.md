@@ -130,6 +130,59 @@ Numbered P237 in this pull request; the owner renumbers it if taken.
   `may_record_day`), `custom_hr/api.py`, `custom_hr/app_settings.py`, the Phone App Settings doctype, API.md and the
   module README; tests `tests/test_custom_hr_exception.py`, `tests/test_presence_gates.py`,
   `tests/test_custom_hr_app_settings.py`. AI-assisted by Claude Code.
+### Phones join the private network with a single-use key from a narrow key service; built ahead, merged off (P241, #225, 14 December 2026)
+
+- **Decision (owner, 14 December 2026, on #360: "yes, go to all, as recommended"):** the server side the phone app's
+  private-network node needs is built ahead and merged **off**; the owner decides the switch-on date later. The key
+  phone's app asks `pn_join` (custom_hr API) once after sign-in and unlock; it answers a single-use, ephemeral join key
+  tagged `tag:phone`, valid for `private_network_key_minutes` (owner, default 10, 1 to 60) and never past the phone
+  sign-in's end, with the control server's address and this server's private address. Later starts reuse the node
+  kept on the phone and need no key. Built ahead from the app's developer's proposal (MD's direction of 13 December
+  2026, on #225 3a to 3h and B71).
+- **Who makes the keys (owner, 14 December 2026): only a narrow key service on the Headscale host, as P234 does for
+  thin clients; never the ERP with the full Headscale admin key.** Built: `pn_join` asks P234's approval service
+  (`cloud_thinclient_approval`, `thinclient_approval.Service.phone_key`); without that service configured, `ready()`
+  is false and `pn_join` answers `private_network_off`, so the switch plus a site config can never start minting with
+  the admin key. The service's two phone calls are not built yet (switch-on item 1); until then it refuses and the
+  phone is told `control_unavailable`. The Devices page's one-time key refuses `tag:phone` (a key made by hand would
+  have no key-id record, so its node would name nobody and never be removed).
+- **What phones reach (owner, 14 December 2026): the ERP only, no other server.** `policy.hujson` lets `tag:phone`
+  reach only `tag:erp:443` (only the ERP's node carries `tag:erp`), and `phones.server_address` is held to port 443.
+- **Off until all are set:** the Phone App Settings switch `private_network` (B71, owner only, default no; sent in
+  `bootstrap`'s `settings`, as yes only while phones can join), the phones' values in the site config,
+  `cloud_private_network.phones` (`control_url`, `server_address`: server details, absent by default), and the key
+  service. A wrong `phones` value only switches phones off; the Devices page keeps working.
+- **Who:** only the key phone's own app sign-in (`phone_only`), with the phone key's signature over the request as for
+  a decision (P217: a stolen sign-in token alone gets no key), a readable enrolled key, a key not suspended, and a
+  person with one of `private_network_roles` when it names roles (admin, default empty: every person with the app on
+  their key phone). At most `private_network_joins_per_day` keys a person a day (admin, default 6, 1 to 48), counted
+  in an atomic per-person, per-day counter in the cache (every ask counts, so calls at once cannot pass the limit
+  together), and recorded before the key is made (no record, no key). A key returned without its id is expired and
+  refused, and so is a key after any other error before it is returned. The signature counts strictly once
+  (`strict`, a narrow addition to P217's check): a join key is never kept for a repeat answer.
+- **What is kept:** the key is returned once and never stored or logged (a log line names only a status code); its id
+  goes into the Activity Log with the person (`private-network: phone key <id>`), so the Devices list (P196) names
+  the person each phone node belongs to.
+- **Removal (3d, built):** a job deletes a person's phone nodes when all their sessions end (a key suspension, an
+  away-today incident, the admin's block), when the user is disabled or the Employee leaves, and at a new phone key;
+  it runs wherever the Devices page's settings are valid, so nodes go also after phones were switched off, and a
+  delete that fails does not stop the others (the failed ones are logged). Not at the kill switch: it is pressed on
+  the key phone, the only phone with a node. An admin removes a lost phone's node in Devices, and the leavers' SOP
+  checks that no phone node names the person.
+- **Switch-on list (all before the switch goes on; the guide's section 8 has the details):** 1. the narrow key
+  service's side (its `/phone-key`, `/phone-key-expire` and removal by key id still to build, and it caps or expires keys the ERP never acknowledged, such as one made when the ERP
+  timed out; its address is the private network's (tunnel) address or https, so the join key and the service's token
+  never cross a plain local network in clear);
+  2. the key id to person record as a small system-only doctype outside the log clean-up (key id unique, user,
+  created, the key's `createdAt`); 3. a daily sweep of `tag:phone` nodes without a live phone sign-in, with an alert,
+  so removal never fails open; 4. never the key in a log line, and any error between making and returning it expires
+  it (built; checked on the test site); 5. phones reach only the ERP's 443 (built in `policy.hujson` and
+  `server_address`; at switch-on only the ERP's node gets `tag:erp`); 6. Headscale 0.29.8 field checks (`preAuthKey.id` in the answer and on nodes, the expire
+  body, no key in error text); 7. the rest (3a, 3b, 3d, 3e, 3f, 3g, PN-4, B71), marked `OWNER-AGENT` in the code.
+- **Where:** guide [private network](guides/private-network.md), section 8 "Phones join"; SOPs
+  `docs/sop/lost-phone-end-all-sessions.md` and `docs/sop/leaver-offboarding.md`; `custom_hr/API.md` (`pn_join`);
+  `erpnext_drive_integrations/private_network/` (README, `phone.py`); settings in `custom_hr/app_settings.py`;
+  tests `tests/test_private_network.py`, `tests/test_send_token.py`. AI-assisted by Claude Code.
 
 ### Thin clients: the admin approves a waiting one on a page, after the code is read out over the phone (P234, 13 December 2026)
 

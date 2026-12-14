@@ -175,6 +175,20 @@ class Service:
         return {'node_id': str(data['node_id']), 'name': str(data.get('name') or entry['name']),
                 'until': str(data.get('until') or '')}
 
+    def phone_key(self, tag, seconds, ephemeral):
+        """P241 (phones join the private network, built ahead and off): a single-use join key for one phone, made by
+        this service so the ERP never needs the control server's admin key for it. Answers (key, its id or '').
+        The service's side of `/phone-key` and `/phone-key-expire` is on P241's switch-on list (not built yet: until
+        then the service refuses and the phone is told `control_unavailable`)."""
+        data = self._post('/phone-key', {'tag': tag, 'seconds': seconds, 'ephemeral': ephemeral})
+        if not isinstance(data.get('key'), str) or not data['key']:
+            raise RuleError('The approval service sent an answer that cannot be read.', 'approval_service_error')
+        return data['key'], str(data.get('id') or '')
+
+    def expire_phone_key(self, key_id, key):
+        """P241: expire a phone's join key the ERP will not hand out (by its id; by the key only when it has none)."""
+        self._post('/phone-key-expire', {'id': key_id} if key_id else {'key': key})
+
     def reject(self, entry):
         """Tell the control server to turn the waiting request down; one it no longer has is fine."""
         try:

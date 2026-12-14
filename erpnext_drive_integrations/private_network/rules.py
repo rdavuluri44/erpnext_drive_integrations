@@ -16,6 +16,9 @@ DEFAULT_ROLE = 'System Manager'
 DEFAULT_USER = 'admin'                      # the Headscale user that owns tagged devices (the policy's tag owner)
 DEFAULT_TAGS = ('tag:thinclient', 'tag:phone', 'tag:server', 'tag:admin')
 APPROVE_TAG = 'tag:thinclient'              # an approved stick is always a thin client
+PHONE_TAG = 'tag:phone'                     # a phone's join key (P241) always carries this tag (policy.hujson)
+ERP_TAG = 'tag:erp'                         # only the ERP's node: the one server phones may reach (P241, policy.hujson)
+PHONE_RANGE = ipaddress.ip_network('100.64.0.0/10')  # the private network's addresses, as the phone app checks them
 KEY_HOURS = (1, 24, 1)                      # one-time key lifetime: minimum, maximum, default
 EXPIRY_DAYS = (1, 365, 30)                  # a thin client's time on the network before it needs approval again
 TAG = re.compile(r'tag:[a-z0-9][a-z0-9-]{0,30}')
@@ -93,6 +96,52 @@ def settings(raw, features=None):
             'tags': list(dict.fromkeys(tags)), 'key_hours': key_hours, 'thinclient_expiry_days': expiry_days}
 
 
+def server_address(value):
+    """`100.x.y.z:443` inside 100.64.0.0/10: the ERP's address on the private network, where a joined phone sends the
+    server's name (the app refuses anything else). Port 443 only, as the policy lets phones reach the ERP only on 443
+    (`tag:erp:443`, P241; owner, 14 December 2026)."""
+    match = re.fullmatch(r'([0-9.]{7,15}):(443)', value) if isinstance(value, str) else None
+    try:
+        address = ipaddress.IPv4Address(match.group(1)) if match else None
+    except ValueError:
+        address = None
+    return bool(address and address in PHONE_RANGE)
+
+
+def phones(raw):
+    """The phones' join values (P241) from `cloud_private_network.phones`, or None: phones do not join on this site.
+
+    {"control_url": "https://vpn.example.com", "server_address": "100.100.0.1:443"}
+
+    Both are server details (the deployment profile), not admin settings. `control_url` is the control server's
+    public https address the phone's node talks to (it may differ from `base_url`, which the ERP uses);
+    `server_address` is this server's address on the private network, port included."""
+    if not raw:
+        return None
+    if not isinstance(raw, dict):
+        raise SettingsError('cloud_private_network.phones must be an object.')
+    control = raw.get('control_url')
+    try:
+        parts = urllib.parse.urlsplit(control) if isinstance(control, str) else None
+        port = parts.port if parts else None
+    except ValueError:
+        parts = None
+    if not parts or parts.scheme != 'https' or not re.fullmatch(r'[a-z0-9.-]+', parts.hostname or '') or \
+            parts.username or parts.password or parts.query or parts.fragment or parts.path not in ('', '/') or \
+            parts.netloc.endswith(':') or (port is not None and not 1 <= port <= 65535):
+        raise SettingsError('cloud_private_network.phones.control_url must be a plain https address.')
+    if not server_address(raw.get('server_address')):
+        raise SettingsError('cloud_private_network.phones.server_address must be 100.x.y.z:443, inside '
+                            '100.64.0.0/10 (the ERP on the private network).')
+    return {'control_url': f'https://{parts.hostname}' + (f':{port}' if port else ''),
+            'server_address': raw['server_address']}
+
+
+def may_join(user_roles, allowed_roles):
+    """Whether a person may join from their key phone (P241): every person when the setting names no role."""
+    return not allowed_roles or bool(set(allowed_roles) & set(user_roles or ()))
+
+
 def public(config):
     """The settings the page may show: everything but the key."""
     return {k: v for k, v in (config or {}).items() if k != 'api_key'}
@@ -149,6 +198,9 @@ def device(node):
         'last_seen': str(node.get('lastSeen') or ''),
         'expiry': str(node.get('expiry') or ''),
         'weak_fingerprint': name.endswith(WEAK_SUFFIX),
+        # The single-use key the device joined with: its id only, never the key. A phone's id leads to the person
+        # it was made for (phone.people, P241).
+        'key_id': str((node.get('preAuthKey') if isinstance(node.get('preAuthKey'), dict) else {}).get('id') or ''),
     }
 
 

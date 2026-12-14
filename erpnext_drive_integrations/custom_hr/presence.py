@@ -442,7 +442,7 @@ def decision_target():
     return mobile.method_path(path) or str(path or '')
 
 
-def require_signed_decision(action, doctype=None, name=None):
+def require_signed_decision(action, doctype=None, name=None, strict=False):
     """P217 (S10), part 1: a verify, approve or pay from the key phone's app carries the phone key's signature over
     this very request (`X-Signed-Decision`): the person, the call, the request ID and the SHA-256 of the exact body,
     signed within `decision_signature_seconds` (corrected by the phone's clock difference), and used once. Checked once
@@ -455,7 +455,10 @@ def require_signed_decision(action, doctype=None, name=None):
     into the owner's daily summary, `record_apple` and `apple_daily_digest`, as before), and a web page on the phone,
     which has a cookie session instead of the app's token, stays refused (O3, `decision_web_view_unsigned` = no:
     signed decisions are on in production only once every decision screen is native). Refusals: `signature_needed`,
-    `signature_invalid`, `signature_mismatch`, `signature_expired`, `signature_used`, `key_check_unavailable`."""
+    `signature_invalid`, `signature_mismatch`, `signature_expired`, `signature_used`, `key_check_unavailable`.
+
+    `strict` (P241, `pn_join` only): the signature counts once, with no exception for a request whose answer is kept
+    (the private network's join key is never kept for a repeat answer)."""
     if action not in rules.PHONE_ONLY_ACTIONS or _local(SIGNED_DECISION_LOCAL) or not signed_decisions_on():
         return
     from erpnext_drive_integrations.portal import mobile
@@ -500,7 +503,7 @@ def require_signed_decision(action, doctype=None, name=None):
                 'signature_expired': _('The fingerprint for this was given too long ago. Do it again.'),
                 'signature_invalid': _('The phone\'s signature could not be read ({0}). Update the app.')}[code]
                .format(field), code, frappe.ValidationError)
-    once_only(signature, user, sent['request_id'], window, resend)
+    once_only(signature, user, sent['request_id'], window, resend, strict)
     if late:
         stale_check(form, doctype, name)  # a resend past the window: never over newer server data
     _set_local(SIGNED_DECISION_LOCAL, True)
@@ -606,9 +609,10 @@ def keep_pay_mark():
         _set_local(NO_RELEASE_LOCAL, True)
 
 
-def once_only(signature, user, request_id, window, resend=0):
+def once_only(signature, user, request_id, window, resend=0, strict=False):
     """A signature counts for one request: a second request with it is refused `signature_used`, unless the first one's
-    answer is kept under its request ID (a resend after a lost answer, which `request_log.once` answers)."""
+    answer is kept under its request ID (a resend after a lost answer, which `request_log.once` answers). `strict`:
+    no such exception (P241)."""
     import hashlib
     from erpnext_drive_integrations.custom_hr import request_log
     key = 'p217:decision:' + hashlib.sha256(str(signature).encode()).hexdigest()
@@ -628,7 +632,7 @@ def once_only(signature, user, request_id, window, resend=0):
         if after_rollback is not None and hasattr(after_rollback, 'add'):
             after_rollback.add(lambda: None if _local(NO_RELEASE_LOCAL) else cache.delete_value(key))
         return
-    if frappe.db.exists(request_log.LOG, {'request_id': request_id, 'user': user}):
+    if not strict and frappe.db.exists(request_log.LOG, {'request_id': request_id, 'user': user}):
         return
     refuse(_('This fingerprint was already used for another request. Do it again.'), 'signature_used',
            frappe.ValidationError)

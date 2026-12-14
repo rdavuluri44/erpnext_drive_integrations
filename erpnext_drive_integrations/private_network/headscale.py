@@ -1,7 +1,7 @@
 """The ERP's calls to the private network's control server (Headscale v0.29, REST API /api/v1), with no Frappe.
 
 Every call sends the API key as a bearer token; the key is never put in an error, a log line or an answer. Errors
-carry the HTTP status and the control server's short message only.
+carry the HTTP status only (P241: never the control server's message, which may repeat what was sent).
 """
 import datetime
 import json
@@ -35,13 +35,8 @@ class Headscale:
             with self._open(request, timeout=TIMEOUT) as answer:
                 text = answer.read().decode('utf-8', 'replace')
         except urllib.error.HTTPError as error:
-            message = ''
-            try:
-                message = str(json.loads(error.read().decode('utf-8', 'replace')).get('message') or '')[:200]
-            except (ValueError, AttributeError):
-                pass
-            raise HeadscaleError(f'The control server answered {error.code}' + (f': {message}' if message else ''),
-                                 error.code) from None
+            # The status only: the control server's own message may repeat what was sent (a key), and errors are logged.
+            raise HeadscaleError(f'The control server answered {error.code}.', error.code) from None
         except (urllib.error.URLError, OSError, ValueError):
             raise HeadscaleError('The control server could not be reached.') from None
         try:

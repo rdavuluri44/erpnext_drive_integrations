@@ -11,6 +11,7 @@
     "tag:phone": ["group:admins"],
     "tag:thinclient": ["group:admins"],
     "tag:server": ["group:admins"],
+    "tag:erp": ["group:admins"],
     "tag:buildvm": ["group:admins"],
     "tag:builddev": ["group:admins"],
     "tag:signin-gate": ["group:admins"]
@@ -21,8 +22,11 @@
     {"action": "accept", "src": ["group:admins"], "dst": ["*:*"]},
     // Administrators' devices reach every node (the admin desk's list of clients and its reach).
     {"action": "accept", "src": ["tag:admin"], "dst": ["*:*"]},
-    // Phones and thin clients reach only the servers' web ports, never each other or the admin devices.
-    {"action": "accept", "src": ["tag:phone", "tag:thinclient"], "dst": ["tag:server:443"]},
+    // Thin clients reach only the servers' web ports, never each other or the admin devices.
+    {"action": "accept", "src": ["tag:thinclient"], "dst": ["tag:server:443"]},
+    // Phones reach the ERP only, on 443 (P241; owner, 14 December 2026: "the ERP only, no other server"). Only the
+    // ERP's node carries tag:erp (beside tag:server); phones never reach another server, each other or admin devices.
+    {"action": "accept", "src": ["tag:phone"], "dst": ["tag:erp:443"]},
     // A build VM for app test builds (owner, 8 December 2026): only the developer's PC reaches it, only on SSH. The VM
     // itself reaches nothing, and the developer's PC reaches nothing else.
     {"action": "accept", "src": ["tag:builddev"], "dst": ["tag:buildvm:22"]},

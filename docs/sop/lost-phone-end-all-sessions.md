@@ -17,12 +17,13 @@ As soon as a phone is lost or stolen.
 ## Steps
 
 1. Report to the admin or project manager at once.
-2. The admin ends all sessions including the phone and removes its key.
+2. The admin ends all sessions including the phone and removes its key. Where phones join the private network
+   (P241, once switched on), the admin also opens **Devices** and removes the phone's node (the row names the person).
 3. Re-onboard (P82, P172).
 
 ## Checks
 
-No session or key is left; tablets stay blocked until allowed.
+No session or key is left, and no phone node in Devices names the person (P241); tablets stay blocked until allowed.
 
 ## Record
 

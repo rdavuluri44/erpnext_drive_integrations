@@ -376,6 +376,7 @@ each key by its type and never falls back to its own default for a value it mere
 | `same_network_rule` | text, `"yes"` or `"no"` | `"yes"`, `"no"` | `"no"` |
 | `same_network_check_minutes` | whole number | 15 to 30 | `15` |
 | `signout_on_unauthorized_client` | text, `"yes"` or `"no"` | `"yes"`, `"no"` | `"no"` |
+| `private_network` | text, `"yes"` or `"no"` | `"yes"`, `"no"` (P241, B71, owner only: yes only where phones can join, then the app on the key phone asks `pn_join` and sends its own requests through the private network; no: exactly as before) | `"no"` |
 | `match_line` | decimal number | 0.38 to 0.7 | `0.45` |
 | `match_margin` | decimal number | 0.02 to 0.2 | `0.05` |
 | `resembles_floor` | decimal number | 0.2 to 0.4 | `0.3` |
@@ -2757,6 +2758,45 @@ an away-today incident, the admin's `person_block` (`sessions_ended`), the kill 
 
 Takes nothing. Under the send-only token, ends that token; from a signed-in session (any device of the person), ends
 every live one of the person. **Answers** `ended` (how many).
+
+### `pn_join` (POST): the key phone joins the private network (P241; built ahead, off)
+
+The app carries its own private-network node (a userspace node, no VPN). Signed in and unlocked, with `private_network`
+(B71) yes in `bootstrap`'s `settings` (yes only where phones can join: the switch on, the phones' values and the narrow key service set), it
+asks once for a join key, joins, and keeps the node sealed on the phone; later starts need no key. It asks again only
+when the kept node was removed (the control server deletes a silent phone node after 30 minutes; the server removes a
+person's phone nodes at a suspension, a deactivation or a new phone key) or after a wipe.
+
+**Takes** `request_id`, and is **signed by the phone key like a decision** (P217): the header `X-Signed-Decision` over
+the method `erpnext_drive_integrations.custom_hr.api.pn_join`, the `request_id` and the SHA-256 of the exact body,
+which is the JSON `{"request_id":"<id>"}` (the app's signed-decision body, keys sorted). Only from the key phone's own
+app sign-in (as `send_token_issue`). A signature counts once: a resend after a lost answer is refused `signature_used`
+(the key is never kept for a repeat answer), so the app signs a new request. **Answers:**
+
+| Field | Meaning |
+|---|---|
+| `key` | a single-use join key, tagged `tag:phone`, given once; the server keeps only its id (Activity Log `private-network: phone key <id>`) |
+| `control_url` | the control server's address for the node, `https://name[:port]`, no path |
+| `server_address` | this server's address on the private network, `100.x.y.z:443` inside 100.64.0.0/10 (port 443 only); the app sends the server's own name there, so TLS still checks that name |
+| `expires_in` | seconds the key stays valid: `private_network_key_minutes` (owner, default 10, 1 to 60) times 60, never past the phone sign-in's own end |
+
+**Refusals** (the code beside the sentence; the app then works as before and tries again later):
+
+| Code | Status | Why |
+|---|---|---|
+| `private_network_off` | 417 | `private_network` is no, or the site has no valid phones' values (`cloud_private_network.phones`) |
+| `phone_only` | 403 | not the key phone's own app sign-in |
+| `signature_needed`, `signature_invalid`, `signature_mismatch`, `signature_expired`, `signature_used`, `decision_too_old` | 417 | the phone key's signature over this request is missing or does not hold (as for a decision) |
+| `key_check_unavailable` | 417 | the sign-in service could not say which phone key is enrolled |
+| `key_suspended` | 401 | the person's key is suspended |
+| `private_network_not_allowed` | 403 | `private_network_roles` names roles and the person has none of them |
+| `sign_in_ending` | 401 | the phone sign-in ends within a minute: sign in again |
+| `too_many_joins` | 417 | `private_network_joins_per_day` keys today already (admin, default 6, 1 to 48) |
+| `control_unavailable` | 417 | the control server could not make a key |
+| `send_only` | 403 | asked with the send-only token |
+
+An administrator lists and removes phone nodes with the Devices calls (`private_network.api.devices`, `remove`; P196),
+from the key phone: each phone node names `person`, the user its join key was made for.
 
 ### `my_sessions` (GET) and `end_other_sessions` (POST): the kill switch (P183)
 

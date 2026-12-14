@@ -72,6 +72,11 @@
   "decision_web_view_unsigned",
   "late_signature_kinds",
   "signout_on_unauthorized_client",
+  "section_12",
+  "private_network",
+  "private_network_roles",
+  "private_network_key_minutes",
+  "private_network_joins_per_day",
   "section_thinclients",
   "thinclient_waiting_minutes"
  ],
@@ -552,6 +557,41 @@
    "default": "no",
    "description": "Default no; allowed yes or no. Yes: a renewal answered unauthorized_client ends the sign-in on the phone, as an expired one does; the app applies it.",
    "options": "yes\nno"
+  },
+  {
+   "fieldname": "section_12",
+   "label": "Private network (phones)",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "private_network",
+   "label": "Phones connect through the company's private network",
+   "fieldtype": "Select",
+   "options": "yes\nno",
+   "default": "no",
+   "description": "Default no; allowed yes or no. Yes: the app on the key phone asks for a join key (pn_join) and sends its own requests through the private network; also needs the phones' values in the site config. No: exactly as before. Security setting (owner only).",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "private_network_roles",
+   "label": "Roles whose key phones may join the private network",
+   "fieldtype": "Small Text",
+   "description": "Default empty; allowed roles that exist, one per line. Empty: every person with the app on their key phone."
+  },
+  {
+   "fieldname": "private_network_key_minutes",
+   "label": "Minutes a phone's join key stays valid",
+   "fieldtype": "Int",
+   "default": "10",
+   "description": "Default 10; allowed 1 to 60. Single use; the phone joins at once. Security setting (owner only).",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "private_network_joins_per_day",
+   "label": "Join keys a person may get in a day",
+   "fieldtype": "Int",
+   "default": "6",
+   "description": "Default 6; allowed 1 to 48. A phone asks again only when the control server removed its node; more is refused (too_many_joins)."
   },
   {
    "fieldname": "section_thinclients",

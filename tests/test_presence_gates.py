@@ -1234,6 +1234,54 @@ class SignedDecisions(Site):
         self.app_request(header=value)
         self.refused('signature_used', presence.guard, 'verify')
 
+    def test_a_strict_signature_counts_once_even_with_a_kept_answer_P241(self):
+        # pn_join: its answer (a join key) is never kept, so a kept App Request under the same ID never lets it repeat.
+        value = self.header()
+        with mock.patch.object(fake.db, 'exists', side_effect=lambda doctype, filters=None: doctype == 'App Request'):
+            self.app_request(header=value)
+            presence.require_signed_decision('approve', strict=True)
+            self.app_request(header=value)
+            presence.require_signed_decision('approve')  # a decision: the kept answer lets the resend pass
+            self.app_request(header=value)
+            self.refused('signature_used', lambda: presence.require_signed_decision('approve', strict=True))
+
+    def test_pn_join_through_the_real_signed_decision_P241(self):
+        # Review of #360: the join key is made only after the real P217 check passed, and once per signature.
+        from erpnext_drive_integrations.custom_hr import app_settings, send_token
+        from erpnext_drive_integrations.private_network import phone
+        method = 'erpnext_drive_integrations.custom_hr.api.pn_join'
+        body = b'{"request_id":"rrrrrrrrrrrrrrrrrrrr"}'
+        made = []
+        maker = types.SimpleNamespace(
+            phone_key=lambda tag, seconds, ephemeral: made.append(seconds) or ('one-time-key-value', '17'),
+            expire_phone_key=lambda *a: None)
+        values = {'private_network': 'yes', 'private_network_roles': [], 'private_network_key_minutes': 10,
+                  'private_network_joins_per_day': 6}
+        config = {'phones': {'control_url': 'https://vpn.example.com', 'server_address': '100.100.0.1:443'}}
+        for patch in (mock.patch.object(app_settings, 'values', return_value=values),
+                      mock.patch.object(phone, '_config', return_value=config),
+                      mock.patch.object(phone, '_maker', return_value=maker),
+                      mock.patch.object(phone, 'count_join', return_value=1),
+                      mock.patch.object(send_token, 'in_use', return_value=False),
+                      mock.patch.object(send_token, 'key_mark', return_value='f' * 64),
+                      mock.patch.object(send_token, '_sign_in_ends_at',
+                                        return_value=NOW[0] + datetime.timedelta(days=1)),
+                      mock.patch.object(presence, 'suspended', return_value=False),
+                      mock.patch.object(fake, 'get_roles', create=True, return_value=['Employee'])):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.app_request(body=body, path='/api/method/' + method)
+        self.refused('signature_needed', phone.join)
+        self.app_request(body=body, path='/api/method/' + method, header=self.header(body=b'{}', method=method))
+        self.refused('signature_mismatch', phone.join)
+        self.assertEqual(made, [], 'no key without a valid signature')
+        value = self.header(body=body, method=method)
+        self.app_request(body=body, path='/api/method/' + method, header=value)
+        self.assertEqual(phone.join()['key'], 'one-time-key-value')
+        self.app_request(body=body, path='/api/method/' + method, header=value)
+        self.refused('signature_used', phone.join)
+        self.assertEqual(len(made), 1, 'one key per signature')
+
     def test_the_one_use_mark_outlives_every_time_the_signature_could_still_pass_M5(self):
         kept = []
         real = fake.cache.set

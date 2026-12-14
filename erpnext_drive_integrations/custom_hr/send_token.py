@@ -106,6 +106,8 @@ CALLS = {
     _P + 'phone_app.api.number_check_receiver_beat': None,
 }
 LOGGED = frozenset(name for name in CALLS.values() if name)
+# P241 (3d): the reasons that also remove the person's phone nodes from the private network.
+NODES_GO = (USER_DISABLED, KEY_SUSPENDED, SESSIONS_ENDED, REKEYED)  # not KILL_SWITCH: pressed on the key phone, the only phone with a node (review of #360)
 
 
 def call_names():
@@ -374,6 +376,10 @@ def end(user, why):
     own work (a sign-out, a suspension, the kill switch): an error is logged."""
     if not user:
         return 0
+    if why in NODES_GO:
+        # P241 (3d): the person's phone nodes on the private network go too (a job; nothing where phones do not join).
+        from erpnext_drive_integrations.private_network import phone
+        phone.remove_nodes_later(user, why)
     try:
         names = _live(user)
         for name in names:

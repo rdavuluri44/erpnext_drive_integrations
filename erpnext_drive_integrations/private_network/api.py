@@ -78,7 +78,13 @@ def devices():
         nodes = _client(settings).nodes()
     except headscale.HeadscaleError as error:
         _fail(error)
-    return {'devices': rules.devices(nodes), 'settings': rules.public(settings)}
+    rows = rules.devices(nodes)
+    # P241: a phone node names the person its join key was made for (empty for any other device).
+    from erpnext_drive_integrations.private_network import phone
+    who = phone.people([row['key_id'] for row in rows if rules.PHONE_TAG in row['tags']])
+    for row in rows:
+        row['person'] = who.get(row['key_id'], '') if rules.PHONE_TAG in row['tags'] else ''
+    return {'devices': rows, 'settings': rules.public(settings)}
 
 
 @frappe.whitelist(methods=['POST'])
@@ -164,6 +170,14 @@ def one_time_key(tag, hours, confirm):
     presence.guard('approve')
     if tag not in settings['tags']:
         frappe.throw('This tag is not offered here.')
+    if tag == rules.PHONE_TAG:
+        # P241: a phone's key comes only from the app (`pn_join`); one made here would have no key-id record, so its
+        # node would name nobody and never be removed.
+        frappe.throw('A phone joins from its app, not with a key made here.')
+    if tag == rules.ERP_TAG:
+        # P241: only the ERP's node carries tag:erp (phones reach it alone); it is given on the control server, never
+        # with a key made here, even when the site config's tags list names it.
+        frappe.throw('This tag is given only to the ERP, on the control server.')
     lifetime = rules.key_hours(hours, settings)
     if not lifetime:
         low, high, _ = rules.KEY_HOURS
