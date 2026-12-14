@@ -69,9 +69,14 @@ class Rule(More):
         self.assertIn('poor_gps_site', site['field_order'])
         self.assertEqual(site['track_changes'], 1, 'every change is logged')
         self.assertEqual([p['role'] for p in site['permissions'] if p.get('write')], ['System Manager'])
+        # Needs 10 on #225: the admin is checked on both paths (the key phone's in admin_phone.site_change) before the
+        # site is written (_save_site).
         save_site = source('api', 'save_site')
-        self.assertLess(save_site.index('require_manager()'), save_site.index("doc.poor_gps_site="))
-        self.assertIn("if 'poor_gps_site' in p:", save_site, 'a client that does not know it leaves it alone')
+        self.assertLess(save_site.index('admin_phone.site_change('), save_site.index('_save_site(payload)'))
+        self.assertLess(save_site.index('require_manager()'), save_site.rindex('_save_site(payload)'))
+        # Opus review of #362: the site is written in admin_phone.write_site (the phone's and the computer's path).
+        self.assertIn('admin_phone.write_site(', source('api', '_save_site'))
+        self.assertIn("if 'poor_gps_site' in p:", source('admin_phone', 'write_site'), 'a client that does not know it leaves it alone')
 
     def test_bootstrap_tells_the_app(self):
         boot = source('api', 'bootstrap')

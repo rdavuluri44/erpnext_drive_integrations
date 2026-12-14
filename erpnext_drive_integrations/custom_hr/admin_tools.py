@@ -115,13 +115,19 @@ def request_trace(user=None, phone=None, limit=None, device=None):
         presence.refuse(str(refused), refused.code, frappe.ValidationError)
 
 
-def _other_enrolled_admin(target):
+def _other_enrolled_admin(target, lock=False):
     """Whether a second admin, not the person being blocked, holds an enrolled phone key (the caller counts: they
-    are on their key phone). A sign-in service that cannot be read refuses, so nobody is locked out by a guess."""
+    are on their key phone). A sign-in service that cannot be read refuses, so nobody is locked out by a guess.
+    `lock` (the admin's account changes from the phone, need 8 on #225): the admins' role rows and accounts are read
+    with locks, so two such changes at the same moment run one after the other and the second sees the first."""
     from erpnext_drive_integrations.custom_hr import access, signin_service
-    names = frappe.get_all('Has Role', filters={'role': access.ADMIN_ROLE, 'parenttype': 'User'}, pluck='parent')
-    for user in sorted({n for n in names if n not in (target, 'Administrator')}):
-        if not frappe.db.get_value('User', user, 'enabled'):
+    if lock:
+        names = frappe.db.sql("SELECT parent FROM `tabHas Role` WHERE role=%s AND parenttype='User' FOR UPDATE",
+                              (access.ADMIN_ROLE,), pluck=True)
+    else:
+        names = frappe.get_all('Has Role', filters={'role': access.ADMIN_ROLE, 'parenttype': 'User'}, pluck='parent')
+    for user in sorted({n for n in names if str(n).casefold() not in (str(target).casefold(), 'administrator')}):
+        if not frappe.db.get_value('User', user, 'enabled', for_update=lock):
             continue
         try:
             signin_service.phone_public_key(user)
@@ -199,10 +205,14 @@ def block_person(user, reason):
     from erpnext_drive_integrations.custom_hr import access
     presence.guard(rules.APPROVE)
     admin = require_admin()
-    user = str(user or '').strip()
-    if not user or not frappe.db.exists('User', user):
+    # The stored name (the database matches names in any case, so `HR@X` is `hr@x`): the own-account and last-admin
+    # checks and every step run on it. P242 (owner, 14 December 2026): an admin may block an owner's account, and every
+    # owner is told at once (`tell_owners`); role and on/off changes of an owner's account keep `owner_only`.
+    sent = str(user or '').strip()
+    user = sent and frappe.db.get_value('User', {'name': sent}, 'name')
+    if not user:
         presence.refuse(_('There is no such person.'), 'not_found', frappe.DoesNotExistError)
-    if user == admin:
+    if user.casefold() == str(admin).casefold():
         presence.refuse(_('Another admin blocks you.'), 'own_request')
     reason = str(reason or '').strip()
     if rules.reason_problem(reason):
@@ -214,13 +224,52 @@ def block_person(user, reason):
              'phone_key': _step(lambda: _suspend_key(user, reason)),
              'sessions': _step(lambda: _end_sessions(user, reason))}
     failed = sorted(name for name, step in steps.items() if step['outcome'] == FAILED)
-    record(admin, user, steps, reason, failed)
+    # P242: the owners first, so the Activity Log row says when none was told.
+    told = _tell_owners_blocked() if _an_owner(user) else True
+    record(admin, user, steps, reason, failed, owners_told=told)
     return {'code': 'partly' if failed else 'done', 'user': user, 'steps': steps}
 
 
-def record(admin, user, steps, reason, failed):
-    """The Activity Log entry and the admin's alert (no names in the alert). Neither stops the block."""
+def _an_owner(user):
+    """Whether `user` is one of the owner's accounts (site config `custom_hr_owners`), in any case."""
+    from erpnext_drive_integrations.custom_hr import access
+    owners = frappe.conf.get(access.OWNERS_KEY) or []
+    return isinstance(owners, (list, tuple)) and any(
+        isinstance(e, dict) and str(e.get('user') or '').casefold() == str(user).casefold() for e in owners)
+
+
+def _tell_owners_blocked():
+    """P242 (owner, 14 December 2026): every owner hears at once that an owner's account was blocked, in their ERP
+    notifications (a push to their phone) and by mail. No name in it (the notification rule): who blocked whom and why
+    is in the Activity Log (`block-person`). It never stops the block. When no owner could be told (none named or
+    enabled, or every notice failed), a critical admin alert says so (P242 review), and the answer is False."""
+    from erpnext_drive_integrations.custom_hr import app_settings
+    told = 0
+    try:
+        told = app_settings.tell_owners(_("An owner's account was blocked"),
+                                        _("An admin blocked one of the owner's accounts from the phone just now. Who, "
+                                          "whom and why are in the Activity Log (block-person). If this was not "
+                                          "expected, act at once."))
+    except Exception:  # noqa: BLE001 - the block stands; the failure is logged
+        frappe.log_error(title="The owners could not be told of a block")
+    if not told:
+        try:
+            stamp = frappe.utils.now_datetime().strftime('%Y%m%d%H%M%S')
+            app_settings.alert(f'{RECORD}-owners-{stamp}', "An owner's account was blocked and no owner was told",
+                               'The notice to the owners could not be sent (no enabled owner, or it failed). Tell the '
+                               'owner yourself; who and why is in the Activity Log (subject "' + RECORD + '").',
+                               severity='critical')
+        except Exception:  # noqa: BLE001
+            frappe.log_error(title="The owners could not be told of a block")
+    return bool(told)
+
+
+def record(admin, user, steps, reason, failed, owners_told=True):
+    """The Activity Log entry and the admin's alert (no names in the alert). Neither stops the block. `owners_told`
+    False (an owner's account, and no owner could be told): the row says "owners not told"."""
     summary = ', '.join(f'{name}: {step["outcome"]}' for name, step in steps.items())
+    if not owners_told:
+        summary += ', owners not told'
     try:
         frappe.get_doc({'doctype': 'Activity Log', 'subject': f'{RECORD}: {user} blocked'[:140],
                         'content': f'{summary}. {reason}'[:2000], 'operation': '', 'status': 'Success',

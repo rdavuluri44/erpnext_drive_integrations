@@ -2910,7 +2910,10 @@ and `failed` names when some phone was not revoked), `phone_key` and `sessions` 
 `ended_here`). `outcome` is `done`, `nothing_to_do` or `failed`; a failed step carries `code`
 (`face_phone_not_revoked`, `signin_service_error`). One failing step never stops the others. Recorded in the
 Activity Log (subject `block-person`); a critical alert when a step failed. Lifting: `face_phone_lift`, the
-sign-in service's lift, `tablet_allow`. Refusals: `not_allowed`, `own_request`, `reason_needed`, `not_found`,
+sign-in service's lift, `tablet_allow`. `user` is matched as the database stores it, in any case (`HR@X` is
+`hr@x`), and every check and step uses the stored name. An admin may block one of the owner's accounts; every owner is
+then told at once (an ERP notification, which the phone gets as a push, and a mail; no names; P242, owner, 14 December
+2026). Refusals: `not_allowed`, `own_request`, `reason_needed`, `not_found`,
 `last_admin` (the person is an admin and no other admin with an enrolled phone key is left), `signin_service_error`
 (the sign-in service could not be read for that check), `phone_only`, `no_check_in`, `away_today`, `key_suspended`.
 
@@ -2996,6 +2999,85 @@ Both answer `code` (`done` or `nothing_to_do`), `receiver`, `number` (last four 
 
 Each item of the sign-up `pending` answer also has `number_verified` (true or false): the request's mobile number is
 the one of its account's newest verified number check (SMS or in person). False while the request has no account.
+
+### The admin's jobs from the key phone: people, settings, site setup (P242, needs 8, 9, 10 on #225)
+
+For the admin (System Manager) on their key phone (`phone_only` otherwise; others `not_allowed`), in
+`custom_hr/admin_phone.py`. Every change is an approval under the key-phone rule, as `person_block`: the day's
+check-in, the phone key's signature over the request (`X-Signed-Decision`), a `reason` (5 to 1,000 characters), a
+`request_id` (once per ID) and one Activity Log row (subject `admin-phone: ...`, with the reason). Refusals of every
+change also: `reason_needed`, `no_check_in`, `away_today`, `key_suspended` and the signature's codes.
+
+#### `admin_users` (GET)
+
+Takes `search` (optional; matches the user or the name literally: `%` and `_` are no wildcards). Answers `items` (each `user`, `full_name`, `enabled`, `roles`
+without Frappe's own, `admin` (holds System Manager), `own` (the caller)), `count`, `limit` (500) and `assignable`:
+the roles `admin_role_set` may give or take (the owner's setting `phone_admin_roles`, those that exist). Desk users
+only, without Administrator and Guest; disabled accounts included. Refusals: `not_allowed`, `phone_only`.
+
+#### `admin_role_set` (POST)
+
+Takes `user`, `role`, `action` (`add` or `remove`), `reason`, `request_id`. Answers `code` (`done`, or `nothing_to_do`
+when the person already had it or did not), `user`, `role`, `action`, `roles` (the person's roles now). Never one's
+own account (`own_request`), never Administrator or Guest (`not_allowed`), an owner's account only by the owner
+(`owner_only`); desk users only (`not_desk_user`); only an enabled role on `assignable` (`role_not_allowed`;
+Administrator, Guest, All and Desk User never, whatever the list says); never the role System Manager from the last
+admin (`last_admin`: as for `person_block`, only another enabled admin with an enrolled phone key counts; the user
+Administrator never counts and stays the fallback on the server). The name is matched as the database stores it, in
+any case (`HR@X` is `hr@x`). An account whose role profile sets its roles is refused `role_profile` (change the
+profile on a computer). Refusals also: `not_found`, `action_invalid`, `signin_service_error` (the last-admin check
+could not read the sign-in service).
+
+#### `admin_user_enable` (POST)
+
+Takes `user`, `enabled` (`0` off, `1` on), `reason`, `request_id`. Answers `code` (`done` or `nothing_to_do`), `user`,
+`enabled`. Off also ends every session of the person here at once, with their app tokens; the server then answers
+their phone `account_disabled`, and **the phone wipes its faces and unsent work** (DA-1), while `person_block` wipes
+nothing on the phone. **It does not switch off the person's account at the sign-in service: their mail and files still
+work there.** `person_block` cuts a person off completely. Never one's own account, Administrator or Guest, an owner's
+account only by the owner; never the last admin (`last_admin`, as above). Switching **on** an account that holds a role
+outside `phone_admin_roles` (System Manager, for one) is the owner's only (`owner_only`): it would give those rights
+back. Refusals also: `not_found`, `action_invalid`, `owner_only`, `signin_service_error`.
+
+`admin_role_set` and `admin_user_enable` also answer `stale_decision` (another save or lock on the account at the same
+moment) and `account_rule` with the system's own sentence (reassign a supervisor's workers first, a site's last
+approver, at least one System Manager).
+
+#### `admin_settings` (GET)
+
+Takes `page` (optional). Answers `pages` (each `page` and `items`: `key`, `label`, `value` as stored (null or empty:
+`default` applies), `default`, `range` (words), `owner_only`, `may_change`) and `owner` (the caller is the owner). The
+pages: `app` (Phone App Settings, every key of the module README's table), `face` (Field Face Settings), `signup`
+(Phone Sign-up Settings), `approvals` (Field Approval Settings: `<item>_approver`), `exceptions` (Field Attendance
+Exception Settings), `crash` (App Crash Settings), `notifications` (Notification Service Settings). The tables
+(modules by role, Cockpit figures) and the integration pages stay on the Desk. Refusals: `not_allowed`, `phone_only`,
+`page_unknown`.
+
+#### `admin_setting_set` (POST)
+
+Takes `page`, `key`, `value` (a number, text, or a list for a list setting; empty means the default), `reason`,
+`request_id`, and `before` (the value as `admin_settings` gave it, as text: empty for none, a list one item per line;
+optional for older apps): when sent and the stored value differs, refused `stale_decision`, so a change kept on the
+phone and sent again later never overwrites a newer one. The stored value is read under a row lock with the save; a
+save that meets another one at the same moment (Frappe's timestamp check, a deadlock, a lock wait that ran out) is
+`stale_decision` too, never `setting_invalid`. The page's own checks decide, as on the Desk (ranges, the rules between settings); a security setting
+(`owner_only`) is refused `owner_only` for anyone but the owner, by its name before the page is saved. On the phone
+the owner alone also changes who reviews and when: `exceptions` `no_location_review_count` and `reminder_days`, and
+`approvals` `away_check_in_approver` (marked `owner_only`; the admin still changes them on the Desk). Answers `code` `done`, `page`, `key`, `value` (as now
+stored). A change to `app` or `face` makes a new settings version, as on the Desk. Refusals also: `page_unknown`,
+`setting_unknown` (not a documented key of that page), `setting_invalid` (the page's own sentence), `not_allowed`.
+
+#### Site setup: `save_site`, `create_shifts` (POST) and `setup_options` (GET)
+
+From the admin's key phone, `save_site` (`payload` as before) and `create_shifts` also take `reason` and `request_id`
+and follow the rules above (Activity Log `admin-phone: save_site <site>` or `create_shifts`); the site's own checks
+apply as before (`pm_also_marks`, `self_added`). From a computer they work as before, without them. `setup_options`
+is a read and answers the same on the phone. A change to a site from the key phone carries the site's `modified` as
+read (from a computer when sent): `save_site` replaces the members and assets whole, so a site changed since is
+refused `stale_decision` (also when another save lands between the check and the save). Each member row keeps its own
+`enabled` (default 1), and the site keeps its `enabled` unless `enabled` is sent (a new site is on). A yes/no is on
+for `true`, `1`, `"1"`, `"true"` or `"yes"`, off for `false`, `0`, `"0"`, `"false"` or `"no"`; `null` leaves it as it
+is (a member row: on); anything else is refused `action_invalid`. All of this holds on the computer's path too.
 
 ### Approve on the phone, started on a computer (P183)
 

@@ -240,6 +240,63 @@ Numbered P238 by the agent as a proposal (P237 is the leave batch); the owner co
   `amend_doctypes`, `amend_refusal`, `deciding_roles`, `judged_amount`, `NOT_MONEY`), `notifications/api.py`, the Notification Service Settings doctype, the notifications README,
   `custom_hr/API.md`, `docs/upstream-customizations.md` (FRAPPE-35), `custom_hr/contract.py` (fingerprint renewed);
   tests `tests/test_app_approvals.py`. AI-assisted by Claude Code.
+### The admin's jobs from the key phone: people and roles, settings, site setup (P242, needs 8, 9, 10 on #225, 13 and 14 December 2026)
+
+- **Why:** every admin job must be possible from the admin's phone too (MD, 8 December 2026); the app's admin
+  screens had only a "do it on a computer" note for people, settings and sites.
+- **Decision:**
+  - People: `admin_users` (read), `admin_role_set` (one role, add or remove) and `admin_user_enable` (off or on;
+    off ends the person's sessions here). Roles only from a new owner-only setting `phone_admin_roles` (Phone App
+    Settings; default Employee, Field Supervisor, Field Attendance Approver, Field Attendance Verifier, HR User;
+    HR Manager and System Manager only if the owner adds them; Administrator, Guest, All and Desk User never; disabled roles
+    never; desk users only). Never one's own account, never Administrator or Guest, an owner's account only by the
+    owner; names matched as stored, in any case. Never the last admin (`last_admin`), counted as `person_block` does
+    (another enabled admin with an enrolled phone key) and read with locks, so two admins switching each other off at
+    once are taken in turn; Administrator stays the fallback on the server. An account whose role profile undoes the
+    change is refused (`role_profile`), not reported done. Switching an account off ends its sessions here but not
+    its sign-in service account (mail and files still work); `person_block` cuts a person off completely.
+  - Settings: `admin_settings` (read every documented key of seven pages: app, face, signup, approvals, exceptions,
+    crash, notifications) and `admin_setting_set` (one key). The page's own `validate` decides, as on the Desk; a
+    security key is refused `owner_only` first, by name, for anyone but the owner; on the phone also who reviews and
+    when (`no_location_review_count`, `reminder_days`, `away_check_in_approver`) until the owner decides otherwise.
+    Tables and integration pages stay on the Desk.
+  - Site setup: `save_site` and `create_shifts` take the key phone's path when called from it. `setup_options` is a
+    read and works the same. A change from the phone carries the site's `modified` as read (refused `stale_decision`
+    when it changed since, also when another save lands at the same moment). **The computer's path changed too**
+    (both write through `admin_phone.write_site`): it checks `modified` when sent, no longer forces the site back on
+    (the site keeps its `enabled` unless sent), honours each member's `enabled`, and reads a yes/no as `true`/`1`/
+    `"yes"` or `false`/`0`/`"no"` (anything else `action_invalid`). Harmless in practice: the web page only creates
+    sites.
+  - Settings changes carry `before` (the value as read), compared under a row lock; a change made since is
+    `stale_decision`. The three reviewer keys owner-only on the phone (`PHONE_OWNER_ONLY`) are a phone-only rule: the
+    admin still changes them on the Desk.
+  - Switching an account back on that holds a role outside `phone_admin_roles` (System Manager, at least) is the
+    owner's only (`owner_only`, owner's review of P242). Account saves refused by a rule answer `account_rule` with the
+    system's sentence; a save or lock at the same moment `stale_decision`. Switching off makes the person's phone wipe
+    its faces and unsent work (DA-1, `account_disabled`); `person_block` wipes nothing.
+  - After every account save the roles outside the list are counted again: a role profile that filled in System
+    Manager (or another role the admin may not give) is refused `owner_only` and rolled back. `account_rule` carries
+    the system's sentence without HTML.
+  - Every change: the admin (System Manager) on the key phone, after the day's check-in, signed by the phone key
+    (`presence.guard('approve')`), a reason, once per request ID and one Activity Log row (`admin-phone: ...`), as
+    `person_block` and the receivers (MD-2). Contract fingerprint renewed; additive, no minimum raised.
+- **The owner's answers (14 December 2026, "yes, go to all, as recommended"):**
+  - An admin may block an owner's account (`person_block` as before), and every owner gets an immediate notice: an
+    ERP notification (a push to the phone, no names) and a mail (`admin_tools._tell_owners_blocked`, through
+    `app_settings.tell_owners`). When no owner could be told, a critical admin alert and "owners not told" in the
+    Activity Log row. Also in the guide's block section and the SOP `docs/sop/block-a-person-now.md`.
+  - "Switch off" turns off ERP access only, not the person's sign-in: the app calls it "ERP access off" and points to
+    Block for a full cut-off.
+  - The HR Head (HR Manager) does not manage people from the phone (`admin_phone.MAY` stays System Manager), and HR
+    Manager is not in the default of `phone_admin_roles`.
+  - `apple_pay_limit` and `face_approve_on_phone` become owner-only settings, as a separate item later; not here.
+- **Still to confirm on the test site:** `access.is_owner()` reads the sign-in registry by the cookie session, so on
+  the app's token it may answer false (the owner cannot change owner-only keys from the phone; it fails closed).
+- **Where:** guide `docs/guides/device-and-presence.md` (the admin's phone: people, settings and site setup);
+  `custom_hr/admin_phone.py`, `custom_hr/api.py`, `custom_hr/app_settings.py`, the Phone App Settings doctype,
+  `custom_hr/contract.py`, API.md, the module README; tests `tests/test_admin_phone_jobs.py`,
+  `tests/test_presence_gates.py`, `tests/test_admin_phone_tools.py`; SOP `docs/sop/block-a-person-now.md`.
+  AI-assisted by Claude Code.
 
 ### Thin clients: the admin approves a waiting one on a page, after the code is read out over the phone (P234, 13 December 2026)
 

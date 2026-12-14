@@ -849,12 +849,17 @@ class WhereItIsChecked(unittest.TestCase):
         'private_network/api.py': {'approve': 'approve', 'remove': 'approve', 'expire': 'approve', 'one_time_key': 'approve'},
         # P234: the admin's page of waiting thin clients, after the admin check and the site's setup
         'private_network/waiting.py': {'approve': 'approve', 'refuse': 'approve'},
+        # Needs 8, 9, 10 on #225: the admin's people, settings and site setup changes from the key phone
+        'custom_hr/admin_phone.py': {'set_role': 'approve', 'set_enabled': 'approve', 'change_setting': 'approve',
+                                     'site_change': 'approve'},
     }
     # The whitelisted decisions that reach a guarded function above (the phone app's calls), by name.
     DELEGATES = {('custom_hr/api.py', n) for n in (
         'verify', 'review', 'hr_confirm', 'review_many', 'attendance_exception_review',
         'attendance_exception_record_day', 'team_request_decide',
-        'face_registration_decide', 'face_queue_resolve', 'face_queue_reject', 'presence_incident_decide')} | {
+        'face_registration_decide', 'face_queue_resolve', 'face_queue_reject', 'presence_incident_decide',
+        # needs 8, 9, 10 on #225 (admin_phone; save_site and create_shifts only on the key phone's path)
+        'admin_role_set', 'admin_user_enable', 'admin_setting_set', 'save_site', 'create_shifts')} | {
         ('notifications/api.py', 'approval_decide'), ('notifications/api.py', 'approval_amend')} | {
         ('phone_app/mobile_signup.py', n) for n in ('confirm_identity', 'approve', 'refuse', 'confirm_rekey')}
 

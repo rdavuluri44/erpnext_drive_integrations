@@ -536,8 +536,18 @@ def setup_options():
 
 
 @frappe.whitelist(methods=['POST'])
-def create_shifts():
+def create_shifts(reason=None,request_id=None):
+    """The two standard shifts. From the admin's key phone (need 10 on #225): an approval with `reason` and
+    `request_id`, recorded (admin_phone.site_change); from a computer as before."""
+    from erpnext_drive_integrations.custom_hr import admin_phone
+    if admin_phone.on_phone():
+        return request_log.once('create_shifts',request_id,lambda:admin_phone.site_change('create_shifts',reason,_create_shifts),
+            content=dict(reason=reason))
     require_manager()
+    return _create_shifts()
+
+
+def _create_shifts():
     for name,start,end in [('Day Shift','07:00:00','19:00:00'),('Night Shift','19:00:00','07:00:00')]:
         if not frappe.db.exists('Shift Type',name):
             frappe.get_doc(dict(doctype='Shift Type',name=name,start_time=start,end_time=end,enable_auto_attendance=0)).insert(ignore_permissions=True)
@@ -545,21 +555,22 @@ def create_shifts():
 
 
 @frappe.whitelist(methods=['POST'])
-def save_site(payload):
-    require_manager();p=data(payload)
-    doc=frappe.get_doc('Field Site',p['name']) if p.get('name') else frappe.new_doc('Field Site')
-    for f in ('site_name','company','project','day_shift','night_shift','latitude','longitude','radius_m','maximum_accuracy_m'):
-        doc.set(f,p.get(f))
-    # Only when sent: a client that does not know the setting must not switch it off by saving the site.
-    # P172: `self_photo_optional` is gone (photo self check-in everywhere); a client that still sends it is ignored.
-    if 'engineer_verification' in p:doc.engineer_verification=cint(p.get('engineer_verification'))
-    if 'team_photo_required' in p:doc.team_photo_required=cint(p.get('team_photo_required'))
-    if 'poor_gps_site' in p:doc.poor_gps_site=cint(p.get('poor_gps_site'))  # owner, 2 December 2026
-    doc.enabled=1;doc.set('members',[]);doc.set('assets',[])
-    for row in p.get('members',[]):doc.append('members',dict(user=row['user'],team_role=row['team_role'],enabled=1,verifier=row.get('verifier'),department=row.get('department')))
-    for asset in p.get('assets',[]):doc.append('assets',dict(asset=asset))
-    doc.save(ignore_permissions=True)
-    return {'name':doc.name}
+def save_site(payload,reason=None,request_id=None):
+    """Make or change a site. From the admin's key phone (need 10 on #225): an approval with `reason` and
+    `request_id`, recorded (admin_phone.site_change); from a computer as before. The site's own checks apply either
+    way (guards: `pm_also_marks`)."""
+    from erpnext_drive_integrations.custom_hr import admin_phone
+    if admin_phone.on_phone():
+        return request_log.once('save_site',request_id,lambda:admin_phone.site_change('save_site',reason,lambda:_save_site(payload,phone=True)),
+            content=dict(payload=payload,reason=reason))
+    require_manager()
+    return _save_site(payload)
+
+
+def _save_site(payload,phone=False):
+    """Make or change a site (admin_phone.write_site: the version check, `enabled` kept)."""
+    from erpnext_drive_integrations.custom_hr import admin_phone
+    return admin_phone.write_site(data(payload),phone)
 
 
 @frappe.whitelist()
@@ -866,6 +877,67 @@ def admin_blocked_tablets():
     from erpnext_drive_integrations.custom_hr import admin_tools
     require_user()
     return admin_tools.blocked_tablets()
+
+
+# The admin's jobs from the key phone (P242, needs 8, 9, 10 on #225): see admin_phone.py.
+@frappe.whitelist(methods=['GET'])
+def admin_users(search=None):
+    """For the admin's phone, read only: `items` (each `user`, `full_name`, `enabled`, `roles`, `admin`, `own`),
+    `count`, `limit` (500) and `assignable` (the roles `admin_role_set` may give or take). `search` matches the user or
+    the name. Refusals: not_allowed, phone_only."""
+    from erpnext_drive_integrations.custom_hr import admin_phone
+    require_user()
+    return admin_phone.users(search)
+
+
+@frappe.whitelist(methods=['POST'])
+def admin_role_set(user, role, action, reason, request_id=None):
+    """The admin gives (`action` add) or takes (remove) one `role` from the allowed list, with a `reason` (5 to 1,000
+    characters). Answers `code` (`done` or `nothing_to_do`), `user`, `role`, `action`, `roles`. On the admin's key
+    phone; never one's own account, Administrator or Guest; never the last admin. Refusals: not_allowed, own_request,
+    reason_needed, not_found, action_invalid, role_not_allowed, last_admin, role_profile, phone_only, no_check_in,
+    away_today, key_suspended."""
+    from erpnext_drive_integrations.custom_hr import admin_phone
+    require_user()
+    return request_log.once('admin_role_set', request_id, lambda: admin_phone.set_role(user, role, action, reason),
+                            user, reference_doctype='User',
+                            content=dict(user=user, role=role, action=action, reason=reason))
+
+
+@frappe.whitelist(methods=['POST'])
+def admin_user_enable(user, enabled, reason, request_id=None):
+    """The admin switches an account off (`enabled` 0; its sessions here end too) or on (1), with a `reason`. Answers
+    `code` (`done` or `nothing_to_do`), `user`, `enabled`. On the admin's key phone; never one's own account,
+    Administrator or Guest; never the last admin. Refusals: not_allowed, own_request, reason_needed, not_found,
+    action_invalid, last_admin, phone_only, no_check_in, away_today, key_suspended."""
+    from erpnext_drive_integrations.custom_hr import admin_phone
+    require_user()
+    return request_log.once('admin_user_enable', request_id, lambda: admin_phone.set_enabled(user, enabled, reason),
+                            user, reference_doctype='User', content=dict(user=user, enabled=enabled, reason=reason))
+
+
+@frappe.whitelist(methods=['GET'])
+def admin_settings(page=None):
+    """For the admin's phone, read only: `pages` (each `page` and `items`: `key`, `label`, `value`, `default`,
+    `range`, `owner_only`, `may_change`) and `owner`. Pages: app, face, signup, approvals, exceptions, crash,
+    notifications. Refusals: not_allowed, phone_only, page_unknown."""
+    from erpnext_drive_integrations.custom_hr import admin_phone
+    require_user()
+    return admin_phone.settings(page)
+
+
+@frappe.whitelist(methods=['POST'])
+def admin_setting_set(page, key, value=None, reason=None, request_id=None, before=None):
+    """The admin changes one setting (`page`, `key`, `value`; empty means the default), with a `reason`, through the
+    page's own checks; `before` (the value as read, as text) when sent must still be the stored one. Answers `code`
+    `done`, `page`, `key`, `value`. On the admin's key phone; a security setting by the owner only. Refusals:
+    not_allowed, reason_needed, page_unknown, setting_unknown, owner_only, setting_invalid, stale_decision, phone_only,
+    no_check_in, away_today, key_suspended."""
+    from erpnext_drive_integrations.custom_hr import admin_phone
+    require_user()
+    return request_log.once('admin_setting_set', request_id,
+                            lambda: admin_phone.change_setting(page, key, value, reason, before),
+                            content=dict(page=page, key=key, value=value, reason=reason, before=before))
 
 
 # Approve on the phone, started on a computer (P183): see phone_requests.py.

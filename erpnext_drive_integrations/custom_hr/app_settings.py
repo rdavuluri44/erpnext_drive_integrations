@@ -219,6 +219,13 @@ SETTINGS = (
     Setting('thinclient_waiting_minutes', 30, 'number', 'Minutes a waiting thin client stays on the admin\'s page',
             'from its first message; after it the entry has expired (entry_expired) and the person restarts the thin '
             'client for a new code', 5, 120, phone=False),
+    # Needs 8 on #225 (MD, 8 December 2026): the roles the admin may give or take from the key phone
+    # (admin_phone.set_role). Never System Manager by default; Frappe's own roles are never changed there. P242 (owner,
+    # 14 December 2026): HR Manager is not in the default either; the owner adds it here if wanted.
+    Setting('phone_admin_roles', ['Employee', 'Field Supervisor', 'Field Attendance Approver',
+                                  'Field Attendance Verifier', 'HR User'], 'roles',
+            'Roles the admin may give or take on the key phone', 'one per line; System Manager only if the owner adds '
+            'it here; Administrator, Guest, All and Desk User never', owner_only=True, phone=False),
     Setting('signout_on_unauthorized_client', 'no', 'yes_no',
             'Sign out when the sign-in service no longer knows the app',
             'yes: a renewal answered unauthorized_client ends the sign-in on the phone, as an expired one does; the '
@@ -572,12 +579,14 @@ HELD_SEEN = 'custom_hr_settings_held'  # the held keys the owner was last told a
 
 def tell_owners(title, detail):
     """A notice to every owner named on the server (`custom_hr_owners`): in their ERP notifications and by mail, so
-    an admin who changed a security setting around the page cannot be the only one who hears of it."""
+    an admin who changed a security setting around the page cannot be the only one who hears of it. Answers how many
+    owners were told (0: none is named, none is enabled, or every notice failed)."""
     import frappe
     from erpnext_drive_integrations.custom_hr.access import OWNERS_KEY
     owners = frappe.conf.get(OWNERS_KEY) or []
     users = sorted({e.get('user') for e in owners if isinstance(e, dict) and e.get('user')}) \
         if isinstance(owners, (list, tuple)) else []
+    told = 0
     for user in users:
         if not frappe.db.get_value('User', user, 'enabled'):
             continue
@@ -585,8 +594,10 @@ def tell_owners(title, detail):
             frappe.get_doc({'doctype': 'Notification Log', 'subject': title, 'email_content': detail,
                             'for_user': user, 'type': 'Alert'}).insert(ignore_permissions=True)
             frappe.sendmail(recipients=[user], subject=title, message=detail, delayed=True)
+            told += 1
         except Exception:  # noqa: BLE001 - the admin alert stands even when a notice fails
             frappe.log_error(title='The owner could not be told about a security setting')
+    return told
 
 
 SIGNATURE_OFF = 'decision-signature-off'

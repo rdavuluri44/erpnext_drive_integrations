@@ -175,7 +175,9 @@ record), and every session of theirs ends (in this system at once, with their ap
 every application, as the kill switch does, but the phone too). One failing step never hides the others; the answer
 says `done`, `nothing_to_do` or `failed` with a code for each, and a failure is alerted as critical. Never for
 oneself. Another admin is blocked only while a second admin with an enrolled phone key is left (`last_admin`), and a
-sign-in service that cannot be read refuses rather than guess. Lifting stays as before. The lists are for the admin
+sign-in service that cannot be read refuses rather than guess. An admin may block one of the owner's accounts; every
+owner is then told at once in their ERP notifications (a push, no names) and by mail (P242, owner, 14 December 2026);
+when no owner could be told, a critical alert says so and the Activity Log row reads "owners not told". Lifting stays as before. The lists are for the admin
 only (the face phones list also for the HR Head, who already removes and lifts a face phone; NP-14, 10 December
 2026) and from the key phone only (an Apple sign-in never counts), capped at 500, no names in any push. A tablet list
 that cannot be read is a refusal (`signin_service_error`), never an empty list. No operational setting: who may do
@@ -197,6 +199,37 @@ those of every approval (`no_check_in`, `away_today`, `key_suspended`); for the 
 
 **Setup checklist.** (1) The admin is enrolled on a phone key and checks in. (2) The sign-in service can be asked
 (`cloud_signup_authentik`). (3) At least two admins have enrolled keys, so one can be blocked if needed.
+
+## The admin's phone: people, settings and site setup (P242, needs 8, 9, 10 on #225)
+
+**Workflow.** Every admin job can be done from the admin's key phone too (MD, 8 December 2026): **People** (search a
+person, see their roles, give or take one role, switch an account off or on), **Settings** (each setting with its
+value, default and range; change one) and **Sites** (make or change a site, the standard shifts). Each change needs
+the day's check-in, the fingerprint (the phone key signs the request), a reason and is written in the Activity Log
+(subject `admin-phone: ...`). The computer's Desk pages stay as they are.
+
+**Logic.** Only roles on the owner's list `phone_admin_roles` (Phone App Settings, owner only; System Manager only if
+the owner adds it; Frappe's own roles never) are given or taken. Nobody changes their own account; Administrator and
+Guest are never changed, the owner's accounts only by the owner; the last admin with an enrolled phone key keeps the
+role and the account (`last_admin`; Administrator stays the fallback on the server). Names are matched in any case.
+Switching an account off ends its sessions here at once but **not** at the sign-in service: the person's mail and
+files still work. Their phone is then answered `account_disabled` and wipes its faces and unsent work (DA-1); *block*
+wipes nothing on the phone. To cut a person off completely use *block* above. An account holding a role outside the
+owner's list (System Manager, for one) is switched back on by the owner only. An admin may block an owner's account,
+and every owner is told at once (above); role and on/off changes of the owner's accounts stay the owner's. In the app,
+switching off is shown as "ERP access off" (P242, owner, 14 December 2026). A setting is changed through its page's own
+checks, as on the Desk; a security setting by the owner only (`owner_only`), and on the phone also who reviews and
+when (`no_location_review_count`, `reminder_days`, `away_check_in_approver`). Tables (modules by role, Cockpit
+figures) and the integration pages stay on the Desk.
+
+**Code.** `custom_hr/admin_phone.py` (`users`, `set_role`, `set_enabled`, `settings`, `change_setting`,
+`site_change`), `custom_hr/api.py` (`admin_users`, `admin_role_set`, `admin_user_enable`, `admin_settings`,
+`admin_setting_set`; `save_site` and `create_shifts` take the phone's path first), the setting in
+`custom_hr/app_settings.py`. What each takes and answers: [API.md](../../erpnext_drive_integrations/custom_hr/API.md).
+Tests: `tests/test_admin_phone_jobs.py`, `tests/test_presence_gates.py` (`WhereItIsChecked`).
+
+**Setup checklist.** (1) The owner checks `phone_admin_roles` (Phone App Settings). (2) The admin is enrolled on a
+phone key and checks in. (3) At least two enabled admins, so neither is the last.
 
 ## Sending while the phone is locked: the send-only token (owner, 6 December 2026)
 

@@ -87,6 +87,8 @@ class AdminTools(gates.Site):
             if field == 'employee_name':
                 return {'pm@x': 'Priya Person'}.get(filters.get('user_id'))
             return fake.db.employees.get(filters.get('user_id')) if isinstance(filters, dict) else None
+        if doctype == 'User' and isinstance(filters, dict):  # the stored name; the database ignores case
+            return next((u for u in (ADMIN, ADMIN2, PERSON) if u == str(filters['name']).casefold()), None)
         if doctype == 'User':
             return {'hr@x': 'Hari Admin', 'boss@x': 'Bina Boss', 'pm@x': 'Priya User'}.get(filters) if field == 'full_name' else 1
         if doctype == admin_tools.PHONE:
@@ -216,6 +218,55 @@ class AdminTools(gates.Site):
         self.assertEqual(self.code(admin_tools.block_person, 'ghost@x', 'phone lost, left'), 'not_found')
         self.assertEqual(self.code(admin_tools.block_person, '', 'phone lost, left'), 'not_found')
         self.assertEqual((self.revoked, self.calls, self.records), ([], [], []))
+
+    def test_an_owners_account_may_be_blocked_and_every_owner_is_told_at_once(self):
+        # P242 (owner, 14 December 2026): an admin may block an owner's account; every owner hears of it, no names.
+        self.as_admin()
+        before = getattr(fake.conf, 'custom_hr_owners', None)
+        fake.conf.custom_hr_owners = [{'user': 'Boss@X', 'sub': 's-1'}]
+        told = []
+        try:
+            with mock.patch.object(access, 'is_owner', side_effect=lambda user=None: False), \
+                    mock.patch.object(app_settings, 'tell_owners', side_effect=lambda title, detail: told.append((title, detail)) or 1):
+                self.assertEqual(admin_tools.block_person(PERSON, 'phone lost, person left')['code'], 'done')
+                self.assertEqual(told, [], 'not an owner: nobody told')
+                self.assertEqual(admin_tools.block_person(ADMIN2, 'account taken over')['code'], 'done')
+            self.assertEqual(len(told), 1)
+            self.assertNotIn('boss', str(told).lower())
+            self.assertNotIn('taken over', str(told), 'no reason in the notice either')
+        finally:
+            fake.conf.custom_hr_owners = before
+
+    def test_a_block_of_an_owners_account_that_reaches_no_owner_is_a_critical_alert(self):
+        # P242 review: a missing owner notice is seen beyond the Error Log: a critical alert, and the Activity Log says so.
+        self.as_admin()
+        before = getattr(fake.conf, 'custom_hr_owners', None)
+        fake.conf.custom_hr_owners = [{'user': 'Boss@X', 'sub': 's-1'}]
+        try:
+            for outcome in (lambda title, detail: 0, mock.Mock(side_effect=RuntimeError('mail down'))):
+                self.alerts.clear()
+                self.records.clear()
+                with mock.patch.object(app_settings, 'tell_owners', side_effect=outcome):
+                    self.assertEqual(admin_tools.block_person(ADMIN2, 'account taken over')['code'], 'done')
+                critical = [(k, text) for k, s, text in self.alerts if s == 'critical']
+                self.assertEqual(len(critical), 1)
+                self.assertIn('no owner was told', critical[0][1])
+                self.assertNotIn('boss', critical[0][1].lower())
+                logged = [r for r in self.records if r.get('doctype') == 'Activity Log']
+                self.assertIn('owners not told', logged[0]['content'])
+        finally:
+            fake.conf.custom_hr_owners = before
+
+    def test_a_name_in_another_case_is_the_same_account(self):
+        # Review of the admin's phone jobs (#225): `HR@X` is `hr@x` in the database, so it is the caller's own account,
+        # and `BOSS@X` is the other admin whose key the last-admin check must find missing.
+        self.as_admin()
+        self.assertEqual(self.code(admin_tools.block_person, 'HR@X', 'phone lost, left'), 'own_request')
+        self.enrolled = {ADMIN2}
+        self.assertEqual(self.code(admin_tools.block_person, 'BOSS@X', 'account taken over'), 'last_admin')
+        self.enrolled = {ADMIN, ADMIN2}
+        self.assertEqual(admin_tools.block_person('PM@X', 'phone lost, person left')['user'], PERSON)
+        self.assertEqual(self.revoked, [('FP-1', 'phone lost, person left')], 'the steps run on the stored name')
 
     def test_another_admin_is_blocked_only_while_a_second_admin_has_a_key(self):
         self.as_admin()

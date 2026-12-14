@@ -55,7 +55,8 @@ class Decision(unittest.TestCase):
         self.assertEqual((site['engineer_verification']['fieldtype'], site['engineer_verification']['default']),
                          ('Check', '0'))
         self.assertIn('engineer_verification', order)
-        self.assertIn("if 'engineer_verification' in p:", API.read_text(encoding='utf-8'), 'saved only when sent')
+        # Opus review of #362: the site is written in admin_phone.write_site, each switch only when sent.
+        self.assertIn("if 'engineer_verification' in p:", (API.parent / 'admin_phone.py').read_text(encoding='utf-8'), 'saved only when sent')
         self.assertNotIn('return_for_correction', site)
         self.assertNotIn('return_for_correction', order)
         for path in (API, SERVICE):

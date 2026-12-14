@@ -476,7 +476,8 @@ class TeamPhoto(Fixture):
         field = next(f for f in definition['fields'] if f['fieldname'] == 'team_photo_required')
         self.assertEqual((field['fieldtype'], field['default']), ('Check', '1'))
         self.assertIn('team_photo_required', definition['field_order'])
-        self.assertIn("if 'team_photo_required' in p:", (HR / 'api.py').read_text(encoding='utf-8'))
+        # Opus review of #362: the site is written in admin_phone.write_site (both paths).
+        self.assertIn("if 'team_photo_required' in p:", (HR / 'admin_phone.py').read_text(encoding='utf-8'))
         self.given([site('B', team_photo_required=0)])
         self.assertFalse(service.team_photo_required('B'), 'also by the site name')
 
