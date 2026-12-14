@@ -512,6 +512,7 @@ class EveryWrite(unittest.TestCase):
             'team_tasks/inbox.py': ('read',),
             'mobile_push/api.py': ('register_device', 'unregister_device'),
             'drive_store/api.py': ('upload_photo',),
+            'notifications/approvals.py': ('amend_once',),   # approval_amend (P238)
         }
         for path, names in calls.items():
             source = (root / path).read_text(encoding='utf-8')

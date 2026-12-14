@@ -38,3 +38,17 @@ def approval_decide(doctype, name, action, version=None, state=None, request_id=
     """Take one of the workflow's actions on the version and state the person saw, once per request ID. `version`
     and `request_id` are required (refused with `version_needed` and `request_id_needed` without them)."""
     return approval_calls.decide_once(doctype, name, action, version, state, request_id)
+
+
+@frappe.whitelist(methods=['GET'])
+def approval_document(doctype, name):
+    """The whole document behind one approval (P238): the fields its printed form shows, its tables with their lines
+    and its attachments, numbers as exact decimal text, as the signed-in person may read them."""
+    return approval_calls.document(doctype, name)
+
+
+@frappe.whitelist(methods=['POST'])
+def approval_amend(doctype, name, version=None, reason=None, request_id=None):
+    """Amend a cancelled document into a new draft, as Frappe's Amend button (P238): on the version the person saw,
+    with a reason, once per request ID; signed on the key phone like a decision."""
+    return approval_calls.amend_once(doctype, name, version, reason, request_id)

@@ -183,6 +183,63 @@ Numbered P237 in this pull request; the owner renumbers it if taken.
   `docs/sop/lost-phone-end-all-sessions.md` and `docs/sop/leaver-offboarding.md`; `custom_hr/API.md` (`pn_join`);
   `erpnext_drive_integrations/private_network/` (README, `phone.py`); settings in `custom_hr/app_settings.py`;
   tests `tests/test_private_network.py`, `tests/test_send_token.py`. AI-assisted by Claude Code.
+### Approvals: every amount, the whole document, and amend from the phone (P238, #225, 13 December 2026)
+
+Numbered P238 by the agent as a proposal (P237 is the leave batch); the owner confirms or renumbers it.
+
+- **Why (the app's need 7 on #225, 13 December 2026):** the phone app refused petty cash, store and other money
+  documents because `approval` sent an amount only for four document types; an approver could not read the lines of
+  what they approve; and a mistaken decision could only be put right on a computer.
+- **Decision:**
+  - **Every money document type sends `amount` and `currency`** from the document as it is now, as exact decimal
+    text with the field's own decimals. Default list in one place (`rules.AMOUNTS`): Payment Entry, Payment Request,
+    Journal Entry, Purchase Order, Purchase Invoice, Purchase Receipt, Supplier Quotation, Sales Order, Sales Invoice,
+    Delivery Note, Quotation, Stock Entry, Expense Claim, Employee Advance. **Any other workflow type** (the app's
+    need of 14 December 2026: it decides any workflow document and fails closed on money) is judged from its fields
+    (`rules.judged_amount`): failing closed (Opus review, 14 December 2026): a type listed as carrying no money is not money (`money: false`; default `rules.NOT_MONEY`: Task, whose only Currency fields are computed costing and billing totals, and Leave Application, Shift Request, Attendance Request and Appraisal, which have none; an admin adds one with the line `Document Type: -` in `approval_amounts`; such a line for a built-in money type or a paying type is refused on save, and a stored one is ignored); otherwise it is money when it has any Currency field in its header or its lines, read-only or not, or is a paying type (Payment Entry, Payment Order, Payroll Entry, Salary Slip); with no Currency field anywhere it is not money. The amount of such a money type is shown only when exactly one header Currency field is named `grand_total`, `base_grand_total`, `total`, `paid_amount` or `amount`, in the currency its field's `options` names (a currency field, or a link path such as `Company:company:default_currency` for `base_grand_total` or `Account:paid_from:account_currency`; nothing resolvable gives no currency, never the company's by guess, and the app does not decide); otherwise `amount` is `null`, the app does not decide, and the admin names the field in `approval_amounts`. **An admin extends it** in Notification
+    Service Settings, `approval_amounts` (one `Document Type: amount_field, currency_field` per line, at most 100;
+    checked on save: a business-app type, a Currency or Float field, a link to Currency; a currency field the person
+    may not read gives no currency, never the company's in its place; a stored line
+    that cannot be read is logged and the defaults apply). Each item also says `money`, so the app can tell "no
+    amount expected" from "amount missing" (a field the approver may not read: they cannot judge it on the web
+    either, and the phone does not let them decide).
+  - **The whole document** (`approval_document`): the header fields the printed form shows, every table with its
+    lines (at most 500 per table, then `more`) and the attachments, for the same documents as `approval`, read as
+    the signed-in person with Frappe's field-level read permissions. A call of our own rather than Frappe's
+    `frappe.client.get`, because the standard answer carries numbers as floating-point JSON, while money must reach
+    the app as exact decimal text, and needs a second call for the attachments. Each Currency value carries its own
+    currency from the field's `options` (null when the person may not read the currency field, never another); a
+    text is cut at 2000 characters and lines stop before 3.5 MB (`truncated`, `more`; app review, 14 December 2026).
+  - **A mistaken decision is put right by cancel and amend, never by delete** (`approval_amend`): the document is
+    cancelled through its workflow (`approval_decide`), then amended into a new draft as Frappe's Amend button does
+    (every field kept, the lines' links included; name, `cancel_reason` and the workflow state cleared,
+    `amendment_date` today),
+    as the person (Frappe's Amend and Create permissions, and the owner's rule below), on the key phone after the day's check-in,
+    signed like a decision, on the version seen, with a reason (Activity Log and a comment on the draft) and a
+    request ID. One amendment per cancelled document (a locking read, and a taken `-1` name, answer
+    `already_amended`; the draft is named only to someone who may read it). Only the types in `approval_amend_doctypes` (default: Purchase
+    Order, Purchase Invoice, Purchase Receipt, Material Request, Stock Entry, Expense Claim, Employee Advance, Leave
+    Application; `none` turns it off). **Payments (every paying type of the presence gates, `presence.PAY_DOCTYPES`: Payment Entry, Payment Order, Payroll Entry, Salary Slip; and Journal Entry, Payment Request; any capitals) are refused in that
+    list on save, and a stored list naming one turns amending off,** until the owner decides (OWNER-AGENT,
+    `rules.AMEND_NOT_YET`; owner, 14 December 2026: payments stay refused, Payroll Entry and Salary Slip included).
+  - **Who may amend (owner, 14 December 2026: "the person or his colleague in his dept and in his project can also
+    do it", then "yes, go to all, as recommended"):** the person who made the cancelled document; or a colleague in the maker's department (each from their active Employee record) who is also in every project the document names (any Link to Project, in its header or its lines; listed in the project's Users table; no project named: the department alone) and who may create that document type anyway; never anyone who approved it or an earlier version it was amended from (moved its workflow state, or is named in Frappe HR's `leave_approver` or `expense_approver`) or would approve it (holds a role of any of its workflow's transitions other than those marked "Sends for approval" or "Withdraws the request"). The draft names the amender as its maker (its
+    owner) and keeps `amended_from`, so neither they nor the first maker approves it. Refused `amend_approver` (an
+    approver) or `amend_not_maker_colleague` (anyone else) (`rules.amend_refusal`, `approvals._who_amends`).
+  - **For the owner to decide (OWNER-AGENT):** the default amount fields (Stock Entry `total_amount` is empty for
+    Manufacture and Repack, so such entries show no amount; Journal Entry `total_debit`); whether payments may be
+    amended from the phone; the default amend list; whether the whole-document view should leave out "print hide"
+    fields as it does now.
+- **Replaces:** an amount only for Payment Entry, Purchase Order, Purchase Invoice and Expense Claim (P118, 28 November
+  2026).
+- **Alternatives set aside:** the standard document API for the page (floats for money, two calls); undoing a
+  decision (Frappe has no undo of a submitted document; cancel and amend is its rule).
+- **Where:** guide `docs/guides/notifications-and-phone-alerts.md` (rules, settings, code); SOP
+  `docs/sop/workflow-approvals.md` (step 10); `erpnext_drive_integrations/notifications/approvals.py` (`document`,
+  `amend_once`, `check_settings`, `amount_table`), `notifications/rules.py` (`AMOUNTS`, `amounts`, `AMEND_DOCTYPES`,
+  `amend_doctypes`, `amend_refusal`, `deciding_roles`, `judged_amount`, `NOT_MONEY`), `notifications/api.py`, the Notification Service Settings doctype, the notifications README,
+  `custom_hr/API.md`, `docs/upstream-customizations.md` (FRAPPE-35), `custom_hr/contract.py` (fingerprint renewed);
+  tests `tests/test_app_approvals.py`. AI-assisted by Claude Code.
 
 ### Thin clients: the admin approves a waiting one on a page, after the code is read out over the phone (P234, 13 December 2026)
 

@@ -1075,7 +1075,8 @@ the list. `approval` takes `doctype` and `name` and answers one item. Each item:
 | `version` | the document's `modified`, to send back with the decision |
 | `sent_by` | `{user, name}`: who made the document |
 | `since` | since when it waits for this person (`null` when it does not wait for them) |
-| `amount`, `currency` | the amount as decimal text (`"12500.50"`) and its currency, **read from the document as it is now** (Payment Entry `paid_amount`; Purchase Order and Purchase Invoice `grand_total`; Expense Claim `total_claimed_amount`; the company's currency when the document has none); `null` for other types, and when the person may not read that field (field-level permissions) |
+| `amount`, `currency` | the amount as decimal text (`"12500.50"`, the field's own decimals) and its currency, **read from the document as it is now**: since 13 December 2026 (P238) for every money document type (Payment Entry `paid_amount`; Payment Request, Purchase Order, Purchase Invoice, Purchase Receipt, Supplier Quotation, Sales Order, Sales Invoice, Delivery Note and Quotation `grand_total`; Journal Entry `total_debit`; Stock Entry `total_amount`; Expense Claim `total_claimed_amount`; Employee Advance `advance_amount`; plus the admin's lines in Notification Service Settings, `approval_amounts`); any other workflow document type (14 December 2026) is judged from its own fields: failing closed (Opus review, 14 December 2026): a type listed as carrying no money is not money (`money: false`; default `rules.NOT_MONEY`: Task, whose only Currency fields are computed costing and billing totals, and Leave Application, Shift Request, Attendance Request and Appraisal, which have none; an admin adds one with the line `Document Type: -` in `approval_amounts`; such a line for a built-in money type or a paying type is refused on save, and a stored one is ignored); otherwise it is money when it has any Currency field in its header or its lines, read-only or not, or is a paying type (Payment Entry, Payment Order, Payroll Entry, Salary Slip); with no Currency field anywhere it is not money. The amount of such a money type is shown only when exactly one header Currency field is named `grand_total`, `base_grand_total`, `total`, `paid_amount` or `amount`, in the currency its field's `options` names (a currency field, or a link path such as `Company:company:default_currency` for `base_grand_total` or `Account:paid_from:account_currency`; nothing resolvable gives no currency, never the company's by guess, and the app does not decide); otherwise `amount` is `null`, the app does not decide, and the admin names the field in `approval_amounts`; the company's currency when the type has no currency field or it is empty; `amount` `null` for other types and when the person may not read that field (field-level permissions); `currency` `null` (with the amount) when the person may not read the currency field, never the company's in its place, so the app does not decide |
+| `money` | (P238) sent on every row: true for a money document type, false for one without money (so the app may decide it without an amount): an `amount` of `null` with `money` true means it is missing (a field the person may not read, one the type lacks, or no single field to read), and the app does not decide on it |
 | `actions` | the workflow's actions this person may take now, in the workflow's order (`[]` on their own document) |
 | `own` | true when it is the person's own document |
 | `others` | `{user, name}` of the others it waits for; only for a person who may decide it themselves |
@@ -1111,6 +1112,73 @@ locked while it is decided, so a second approver waits for the first.
 
 Refusals carry only their own sentence: messages Frappe collected on the way are cleared, and ERPNext's sentence in
 `refused` is plain text.
+
+### `approval_document` (GET; P238, 13 December 2026)
+
+The whole document behind one approval, for the app's "Show the whole document" page. Takes `doctype` and `name`;
+the same documents as `approval` (refused the same: `not_allowed`, `no_workflow`, `own_screen`, `not_found`), read
+as the signed-in person with Frappe's own field-level read permissions applied to the header and the lines (a field
+they may not read is left out). Answers:
+
+| Field | Meaning |
+|:--|:--|
+| `doctype`, `name`, `title`, `state`, `docstatus` (0, 1, 2), `version` | as in `approval`; `version` is the `modified` to send back |
+| `amount`, `currency`, `money` | as in `approval` |
+| `amended_from` | the cancelled document this one amends, or `null` |
+| `fields` | the header: `[{field, label, type, value}]` in the form's order, only fields the printed form shows (not hidden, not "print hide", no layout or password fields) and only those with a value. A Currency field also has `currency` (see below); a text cut short has `truncated: true` |
+| `tables` | each table (items, taxes, ...): `{field, label, type, columns: [{field, label, type}], rows: [{<field>: value}], currencies: [{<field>: currency}], truncated: [{row, field}], more}`; a row leaves out its empty fields; `currencies` runs beside `rows` (same index) and names the currency of each Currency value in that row; `truncated` lists the cells cut short (`row` is the index in `rows`); at most 500 rows, and fewer when the answer would pass its size (below); `more` true when lines were left out |
+| `attachments` | `[{name, file_name, file_url, size, private}]`, oldest first; the app downloads `file_url` with its own sign-in (Frappe checks the person may read the file) |
+
+Values: Currency, Float and Percent as **exact decimal text** with the field's own decimals (`"62.50"`, `"1.500"`,
+`"-3.00"`); Check as `true`/`false`; Int as a whole number; everything else (links, dates, text) as text.
+
+**Each Currency value carries its own currency** (since 14 December 2026), read as Frappe's form reads the field's
+`options`: a field of the line or of the document (`currency`, `paid_to_account_currency`, a journal line's
+`account_currency`), or `Company:company:default_currency` (the `base_*` fields); the company's currency when the
+options or the named field are empty. It is `null` when the person may not read the currency field: never another
+currency in its place, so the app does not decide on that amount. The answer's own `currency` belongs to `amount`
+only.
+
+**Size:** a text value is cut at 2000 characters (`truncated`), a table at 500 lines, and lines stop being added
+before the answer passes 3.5 MB (`more`), so the answer stays under 4 MB. The app says when something was cut and
+offers the Desk link for the rest.
+
+### `approval_amend` (POST; P238, 13 December 2026)
+
+Puts a mistaken decision right from the phone: the document was cancelled through its workflow (`approval_decide`
+with the workflow's cancel action), and this call amends it into a new draft, as Frappe's **Amend** button does
+(every field kept, the lines' links to their orders and receipts included; the name, `cancel_reason` and the
+workflow state cleared; `amended_from` set; `amendment_date` today; the next `-1` name; the workflow's first state;
+the Desk's client scripts do not run here).
+Never a
+delete. Takes `doctype`, `name` (the cancelled document), `version` (its `modified` as the person saw it; required),
+`reason` (at least 5 characters; the first 500 kept) and `request_id` (required). Like a decision it is made only on
+the key phone after the day's check-in and carries the phone key's signature (`X-Signed-Decision`, as
+`approval_decide`; the device, check-in and signature refusals are those of `approval_decide`; from a computer or
+tablet it is refused `phone_only` before the document is looked at, and no phone request is made). Who may amend:
+the document type's own permissions (Frappe's **Amend** and **Create**), and the owner's rule (14 December 2026): the person who made the cancelled document; or a colleague in the maker's department (each from their active Employee record) who is also in every project the document names (any Link to Project, in its header or its lines; listed in the project's Users table; no project named: the department alone) and who may create that document type anyway; never anyone who approved it or an earlier version it was amended from (moved its workflow state, or is named in Frappe HR's `leave_approver` or `expense_approver`) or would approve it (holds a role of any of its workflow's transitions other than those marked "Sends for approval" or "Withdraws the request"). The amended draft belongs to the
+person who amended it (its owner; `amended_from` kept), and neither they nor the first document's people may approve it (nobody decides their own
+document). Only the document types in Notification Service Settings, `approval_amend_doctypes` (default: Purchase
+Order, Purchase Invoice, Purchase Receipt, Material Request, Stock Entry, Expense Claim, Employee Advance, Leave
+Application; Payment Entry, Payment Order, Payroll Entry, Salary Slip, Journal Entry and Payment Request are refused on save until the owner decides; names are compared without regard to capitals). The reason is written in the Activity Log and as a comment on the new draft.
+
+Answers `code: done`, `doctype`, `name` (the new draft), `amended_from`, `state` (the workflow's first state) and
+`version` (the draft's). A repeat with the same `request_id` answers the first answer with `repeated: true`.
+
+| Code | When |
+|:--|:--|
+| `not_cancelled` | the document is not cancelled: cancel it through its workflow first |
+| `already_amended` | it was amended before (also when two amend it at the same moment; a taken name without an earlier amendment is `refused` with ERPNext's sentence); the answer's `amended` names that draft only when the person may read it |
+| `amend_off` (403) | this document type is not amended from the phone (the admin's list) |
+| `not_allowed` (403) | the person may not amend or create this document type, or may not read the document |
+| `amend_approver` (403) | the person approved this document or would approve it (approvers never transact): its maker or a colleague of theirs amends it |
+| `amend_not_maker_colleague` (403) | the person is neither its maker nor a colleague in the maker's department and in the document's project |
+| `changed` (`TimestampMismatchError`) | the document changed since it was opened; also carries `now` |
+| `busy` (409) | someone else is acting on it at this moment |
+| `refused` | ERPNext refused the new draft; the sentence is ERPNext's own, as plain text |
+| `reason_needed`, `version_needed`, `request_id_needed` | the call came without them |
+| `request_id_mismatch` | this `request_id` was used for another document |
+| `no_workflow`, `own_screen`, `not_found` | as in `approval`: only the business apps' documents under a workflow |
 
 ### Attendance review (point 4.3), confirmed
 
@@ -2574,7 +2642,7 @@ password session, an API key or another OAuth client is no device.
 
 **Refusals of every verify, approve and pay** (attendance `verify`, `review`, `review_many`, `hr_confirm`,
 `attendance_exception_review`, `attendance_exception_record_day`, `face_registration_decide`, `face_queue_resolve` and `face_queue_reject`,
-`team_request_decide`, `approval_decide`, the phone sign-up decisions, `presence_incident_decide`, and every workflow
+`team_request_decide`, `approval_decide`, `approval_amend`, the phone sign-up decisions, `presence_incident_decide`, and every workflow
 decision and payment through the Desk or REST), and of every submit:
 
 | Code | When |
@@ -2616,6 +2684,7 @@ names another document or field than the table says.
 | `onboarding.vendor.reject` | Vendor Onboarding | `modified` | `modified` (the Desk form sends it) |
 | `onboarding.amendment.approve` | KYC Amendment | `modified` | `modified` (the Desk form sends it) |
 | `notifications.approvals.decide` | the named document | `modified` | `version` as the approvals list gives it |
+| `notifications.approvals.amend` | the named (cancelled) document | `modified` | `version` as `approval_document` gives it |
 | `custom_hr.presence._pay_app_call` | Payment Entry | `modified` | `modified` of the Payment Entry (`docname`) |
 
 No late resend (`decision_too_old`): `custom_hr.service.review_many`, `custom_hr.pay_privacy.review_document`, the face

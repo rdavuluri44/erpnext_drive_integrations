@@ -41,6 +41,9 @@ PHONE_ONLY_ACTIONS = (VERIFY, APPROVE, PAY)
 PHONE_ONLY = 'phone_only'
 PHONE_ONLY_TEXT = {VERIFY: 'Verify this on your phone.', APPROVE: 'Approve this on your phone.',
                    PAY: 'Make this payment on your phone.'}
+# Payment documents: submitting one pays (owner: "pay only on the phone"). Also the types never amended from the phone
+# until the owner decides (notifications.rules.AMEND_NOT_YET).
+PAY_DOCTYPES = ('Payment Entry', 'Payment Order', 'Payroll Entry', 'Salary Slip')
 
 
 class RuleError(ValueError):

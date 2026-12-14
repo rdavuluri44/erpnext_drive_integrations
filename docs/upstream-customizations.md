@@ -933,6 +933,32 @@ Made against: v16.60.2 (`2df0425`).
   repeat with the same request ID answers the first answer with `repeated`; after the first migrate, the log lists
   the transitions ticked "Sends for approval" and HR Settings shows both "prevent self approval" boxes ticked, and
   unticking one is refused.
+- **P238 (13 December 2026) also relies on:** `Document.apply_fieldlevel_read_permissions` (blanks what the person
+  may not read, in the header and the table rows, as `frappe.client.get` does), `frappe.get_meta(...).fields` with
+  `hidden`, `print_hide`, `fieldtype`, `options` (a Currency field's currency: a field name or
+  `Company:company:default_currency`, as the form reads it), `label`, `Document.precision` on table rows, the `File` record's
+  `attached_to_doctype` / `attached_to_name` / `file_url` / `is_private` / `is_folder`; for the amend:
+  `frappe.copy_doc(doc)` keeping every field (the `no_copy` ones too, such as the item rows' `po_detail`,
+  `purchase_order` and `material_request` links), then doing what the Desk's amend does (`cancel_reason` and the
+  workflow state cleared, `amendment_date` set to `frappe.utils.today()`, `amended_from` set; the Desk's client
+  scripts do not run), `frappe.DuplicateEntryError` when the `-1` name is taken (`already_amended` when the earlier
+  amendment is then found, else `refused`), `frappe.db.get_value(..., for_update=True)`, `amended_from` naming the draft
+  `<name>-1` (Frappe's `_get_amended_name`), the workflow's first state set by `validate_workflow` on a draft without
+  a state, `frappe.has_permission(doctype, 'amend', doc)` and `'create'`, `Document.add_comment`, and the Activity Log
+  doctype's `reference_doctype` / `reference_name`. **Upgrade: re-check** on the test site: `approval_document` of a
+  Purchase Order with a field at a higher permission level leaves that field out in the header and the lines, and
+  numbers come as decimal text; cancel a Purchase Order through its workflow, then `approval_amend` makes `<name>-1`
+  in the workflow's first state with `amended_from` set and a comment, the Activity Log has the row, and a second
+  amend answers `already_amended`; amend a Purchase Order-linked Purchase Invoice once from the Desk and once from the
+  phone and compare `po_detail` and `purchase_order` on the rows (they must match); amend a Leave Application and an Expense Claim from the phone and check they validate as from the Desk; check that `amended_from` is indexed on each amendable table (`SHOW INDEX`). **Loud** if a name moves (the call
+  fails); **silent** if the Desk's amend starts clearing other fields than the three above (compare as just
+  described). **Who amends (owner, 14 December 2026)** also relies on: the Employee's `user_id`, `status` and
+  `department`; ERPNext's `Project User` table (`parent`, `user`) and every Link to Project of a document and its
+  lines; the workflow's `Comment` rows (`comment_type` `Workflow`, their `owner` is who moved the state); Workflow
+  Transition `allowed`; `frappe.get_roles`; Frappe HR's `leave_approver` and `expense_approver`. **Re-check:** a
+  colleague in the maker's department and project amends a cancelled Purchase Order, one outside the project and a
+  holder of an approving role are refused, and one who moved its workflow state is refused. **Loud** if a field or
+  table name moves (the call fails); **silent** if the workflow stops writing its Comment rows.
 - **Tests:** `tests/test_app_approvals.py`, `tests/test_notification_service.py` (offline; Frappe's side only on the
   test site).
 

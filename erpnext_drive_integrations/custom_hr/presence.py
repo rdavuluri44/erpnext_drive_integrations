@@ -46,7 +46,7 @@ EXEMPTION = 'Promoter Exemption'
 OPEN, SUSPENDED, CLEARED, LIFTED = 'Open', 'Suspended', 'Cleared', 'Lifted'
 # Payment documents: submitting one pays (owner: "pay only on the phone"). A Journal Entry pays when it is a bank or
 # cash entry.
-PAY_DOCTYPES = ('Payment Entry', 'Payment Order', 'Payroll Entry', 'Salary Slip')
+PAY_DOCTYPES = rules.PAY_DOCTYPES
 PAYING_JOURNALS = ('Bank Entry', 'Cash Entry')
 # Document methods that pay (called through run_doc_method or REST v2), per document type.
 PAY_METHODS = {'Payroll Entry': ('submit_salary_slips', 'make_bank_entry', 'make_payment_entry'),

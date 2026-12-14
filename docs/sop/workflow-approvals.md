@@ -76,10 +76,26 @@ would let them approve their own.
    payment apps). A workflow on one of our own modules' documents (attendance, face registrations, team assignments,
    tasks) is not decided in the app and does not change their own rules.
 
+10. **Amounts and amending from the phone** (P238). The phone shows the amount of every money document type (payments,
+    journal entries, purchases, sales, stock entries, expense claims, employee advances). For a money document type
+    of your own (a custom petty cash form, for example), add a line in **Notification Service Settings**, "More money
+    document types": `Petty Cash Voucher: total, currency` (the currency field, a link to Currency, may be left out). The approver roles
+    must be able to read that field (on the web too): a person who cannot read the amount cannot judge it, and the
+    phone does not let them decide. A **mistaken decision is put right** by cancelling the document through its
+    workflow and then amending it (the phone's "Amend", or the Desk's): the amended copy is a new draft that goes
+    through the approval again. Give the **Amend** permission only to the roles that should put mistakes right; list
+    in "Amended from the phone" the document types the phone may amend (one per line; `none` turns it off). **Who
+    amends** (owner, 14 December 2026): the person who made it, or a colleague in their department (Employee record)
+    and in the document's project (the project's Users table; no project: the department alone); never anyone who
+    approved or would approve it. Keep each person's department and each project's Users table current. Payments
+    (Payment Entry, Payment Order, Payroll Entry, Salary Slip, Journal Entry, Payment Request) cannot be listed until the owner decides.
+
 ## What is recorded, and where
 
 - The workflow and its marks are in ERPNext (Workflow, Workflow Transition); changes are in the document's version
   history. Each decision is in the document's timeline (the workflow's comment, with who acted).
+- An amendment from the phone is in the Activity Log (who, which document, the new draft, the reason) and as a
+  comment on the new draft (P238).
 - Refusals are not recorded as documents: the person sees the sentence. A pattern of refusals is a sign of a missing
   or wrong mark: check the workflow.
 

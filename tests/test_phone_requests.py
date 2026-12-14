@@ -188,6 +188,17 @@ class PhoneRequests(gates.Site):
         self.assertEqual(self.rows, {})
         self.assertEqual(self.sender.sent, [])
 
+    def test_an_amend_on_a_computer_makes_no_phone_request_and_tells_nothing(self):
+        # P238: the amend's guard names no document, so whether one exists cannot be learnt from a computer.
+        from erpnext_drive_integrations.notifications import approvals
+        for name in ('PO-1', 'PO-404'):
+            self.sign_in('qr', sid=f'sid-{name}')
+            fake.local.response = {}
+            with self.assertRaises(Exception):
+                approvals.amend('Purchase Order', name, '2026-12-02 10:05:00.000000', 'Wrong supplier')
+            self.assertEqual(fake.local.response.get('code'), 'phone_only', name)
+        self.assertEqual((self.rows, self.sender.sent), ({}, []))
+
     def test_a_submit_on_a_computer_is_untouched(self):
         self.sign_in('qr')
         presence.guard('submit', 'Purchase Order', 'PO-1')
