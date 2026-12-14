@@ -41,6 +41,46 @@ discussion that led to a decision is not repeated here.
   `inside_rules.part_args`, `part_end`, `drive_files.part`, `rules.SETTINGS`), File Link Settings, the module
   README; `docs/upstream-customizations.md` DRIVE-7e; tests `tests/test_chat_files.py` (`InParts`,
   `DriveAndChatAtTheWire`). AI-assisted by Claude Code.
+### Leave from the phone, and paging for one's own check-ins and the team sheet (P237 with P145, #225, 13 December 2026)
+
+Numbered P237 in this pull request; the owner renumbers it if taken.
+
+- **Decision (the developer's server needs 1 to 3 on #225, S-A; ready-made for the owner's agent):**
+  - **Leave:** three calls, `leave_apply`, `leave_cancel` and `my_leave`, on Frappe HR's own Leave Application as the
+    signed-in person (P145's choice: Frappe HR's document under the person's own permissions). They add only what the
+    standard document calls cannot give the phone: the employee is always the caller's own active Employee record,
+    another person's request is refused (`not_yours`) whatever roles the caller holds, a resend never makes two
+    (`request_log.once`, P157; no extra field on Leave Application; the request's content leaves out `made_at` and `clock_offset_s`, so the same request sent at once and again later as a late save is a repeat, not a mismatch), a request kept without signal is a late save
+    (`late_save.stamp`, as `self_correct`), and the admin's `leave_apply` setting is enforced on the server
+    (`leave_apply_off`). A leave approver sent must be one of the person's approvers on record (P174's
+    `approvers_on_record`, never the person; `leave_approver_invalid`); none sent, the Employee's own when it is on record, else none (Frappe HR decides). The request ID's
+    row names the leave it made (`request_log.once` takes the reference as a function of the answer). A name that does
+    not exist and another person's get the same `not_yours`. Withdrawing discards an Open draft (Frappe HR's own way; its `on_discard` sets `Cancelled`; writing `status`
+    would do nothing for an ordinary employee, it is at permission level 1), never deletes; with no approver sent,
+    Frappe HR's own default (the department's first approver when the Employee names none) when it is on record;
+    Frappe HR's own refusals answer `leave_refused` with its sentence and a permission refusal `not_allowed`; `modified` guards against
+    a change meanwhile (`leave_changed`).
+  - **Safest defaults where the owner decides (marked `OWNER-AGENT` in the code):** the person does not cancel an
+    approved or submitted leave (`leave_decided`; the leave approver or HR does, with Frappe HR's Cancel and the key
+    phone); the Desk stays looser on the leave approver (Frappe HR's own check only); asking and withdrawing need no key phone and are not among the send-only token's calls (the open app
+    sends them), as on the web, where a leave request is made on any signed-in device.
+  - **Paging:** `my_attendance` takes `month` (`YYYY-MM`, that month's check-ins, at most 500); `team` uses its
+    `offset` (500 workers a page, ordered by name, then Employee ID, so pages never overlap) and answers `offset` and
+    `next_offset`. Both additive: without the new argument the answer is as before.
+- **Why:** the MD's rule for the app (13 December 2026): nothing may need the web because of a missing call or a size
+  limit. Leave was the one daily HR job the app could not do; check-ins older than the newest 100 and workers past 500
+  could not be reached.
+- **Where:** `custom_hr/leave.py`, `custom_hr/api.py` (`leave_apply`, `leave_cancel`, `my_leave`, `my_attendance`,
+  `team`), `custom_hr/API.md` ("The person's own leave", `my_attendance`, `team`), the custom_hr README,
+  `docs/guides/phone-app.md`, register entry HRMS-8; tests in `tests/test_custom_hr_leave.py`; the contract
+  fingerprint renewed. AI-assisted by Claude Code.
+- **Owner, 14 December 2026 (#359):** "Approvers on the computer screens: yes, people pick only their approvers on
+  record on the computer screens too; a separate item later, does not hold this PR." So the Desk's looser approver
+  choice above is temporary: the same rule comes to the computer screens as its own item.
+- **To check on the test ERP:** an Employee with no approver or HR role withdraws an Open request (`discard` with
+  level-0 write only) and it shows `Cancelled`; Frappe HR v16's `on_discard` sets `Cancelled` (else the call answers
+  `leave_refused`); a withdrawal racing the approver's submit is refused (the record is read locked); with no approver
+  sent, a person whose approvers are on the department gets the department's first.
 
 ### Thin clients: the admin approves a waiting one on a page, after the code is read out over the phone (P234, 13 December 2026)
 

@@ -1,7 +1,7 @@
 import frappe
 from frappe.utils import now_datetime, nowdate, cint
 from erpnext_drive_integrations.custom_hr.access import require_user, require_site, require_manager, site_ids, site_access, is_manager, is_hr_or_admin, entry_access, self_sites, supervised_users, can_verify, approval_access, member_site_ids, engineer_at, is_hr
-from erpnext_drive_integrations.custom_hr import app_start, attendance_exception, contract, domain, face_settings, handshake, late_save, request_log, service, teams
+from erpnext_drive_integrations.custom_hr import app_start, attendance_exception, contract, domain, face_settings, handshake, late_save, leave, request_log, service, teams
 
 
 def data(value):
@@ -91,6 +91,7 @@ def bootstrap():
 @frappe.whitelist(methods=['GET','POST'])
 def team(site,shift,search='',offset=0):
     user=require_user()
+    offset=max(0,cint(offset))  # S-A (#225): the next 500 workers from here, by name
     # P159: the HR Exec of the project, the HR Head and the admin ask for team changes (teams.request); nobody moves
     # a worker directly. They and the project manager see the whole site's team.
     may_move=teams.may_request(site,user)
@@ -115,7 +116,7 @@ def team(site,shift,search='',offset=0):
     rows=frappe.db.sql("""SELECT a.employee,a.machine_required,e.employee_name,e.designation,e.department,
         COALESCE(x.supervisor,a.supervisor) AS supervisor,a.supervisor AS team_supervisor,
         COALESCE(NULLIF(a.locked_by,''),NULLIF(x.locked_by,'')) AS locked_by,
-        f.name AS entry,f.state,f.captured_by,f.responsible_supervisor,f.revision """+join+' ORDER BY e.employee_name LIMIT 500',values,as_dict=True)
+        f.name AS entry,f.state,f.captured_by,f.responsible_supervisor,f.revision """+join+' ORDER BY e.employee_name, a.employee LIMIT 500 OFFSET '+str(offset),values,as_dict=True)
     can_capture=site_access(site,'Supervisor',user)
     marks_here=(can_capture or site_access(site,'Verifier',user)) and not teams.project_manager_anywhere(user)
     waiting=set(frappe.get_all('Field Team Request',filters={'employee':['in',[r.employee for r in rows] or ['']],
@@ -149,7 +150,9 @@ def team(site,shift,search='',offset=0):
         row.can_transfer = may_move  # P159: asks for a team change; it waits for approval
         row.pop('responsible_supervisor', None)
         row.pop('captured_by',None)
-    return dict(workers=rows,total=counts.total,truncated=counts.total>500,attendance_date=details['attendance_date'],missing=cint(counts.missing))
+    more=cint(counts.total)>offset+len(rows)
+    return dict(workers=rows,total=counts.total,truncated=more,offset=offset,next_offset=offset+len(rows) if more else None,
+                attendance_date=details['attendance_date'],missing=cint(counts.missing))
 
 
 @frappe.whitelist(methods=['GET','POST'])
@@ -412,14 +415,52 @@ def request_status(request_id):
 
 
 @frappe.whitelist(methods=['GET'])
-def my_attendance():
-    """The person's own check-ins (newest first), for My HR."""
+def my_attendance(month=None):
+    """The person's own check-ins (newest first), for My HR: the newest 100, or with `month` (`YYYY-MM`, S-A on #225)
+    every check-in of that month (at most 500)."""
     user=require_user()
+    filters={'entry_type':'Self'}
+    if month not in (None,''):
+        try:
+            filters['attendance_date']=['between',list(leave.month_range(month))]
+        except leave.Invalid as error:
+            leave.stop(error)
     employee=frappe.db.get_value('Employee',{'user_id':user,'status':'Active'},'name')
     if not employee:return []
-    return frappe.get_all('Field Attendance Entry',filters={'employee':employee,'entry_type':'Self'},
+    filters['employee']=employee
+    return frappe.get_all('Field Attendance Entry',filters=filters,
         fields=['name','site','shift','attendance_date','state','check_in_time','auto_checkout_at','check_out_time','checkout_method','captured_offline','location_missing','revision',
-                'review_remarks','attendance'],order_by='attendance_date desc, check_in_time desc',limit=100)
+                'review_remarks','attendance'],order_by='attendance_date desc, check_in_time desc',limit=500 if 'attendance_date' in filters else 100)
+
+
+# Leave from the phone (P145; S-A on #225): the person's own Leave Application, as them (leave.py).
+@frappe.whitelist(methods=['POST'])
+def leave_apply(payload):
+    """Ask for leave: a draft Leave Application with status Open for the person's own employee record, once per
+    `request_id`; a request kept without signal carries `made_at` and `clock_offset_s` (late_save)."""
+    payload=with_payload_id(payload)
+    user=require_user()
+    made=late_save.stamp('leave_apply',payload.get('request_id'),payload.get('made_at'),payload.get('clock_offset_s'))
+    return request_log.once('leave_apply',payload.get('request_id'),lambda:leave.apply(payload,user),
+                            lambda answer:answer.get('name'),reference_doctype=leave.LEAVE,
+                            # The request itself, not when it was made: a resend kept later (another made_at) is a repeat.
+                            content={k:v for k,v in payload.items() if k not in ('made_at','clock_offset_s')},
+                            made_on_phone_at=made)
+
+
+@frappe.whitelist(methods=['POST'])
+def leave_cancel(name,modified=None,request_id=None,made_at=None,clock_offset_s=None):
+    """Withdraw one's own request while it is still an Open draft (status Cancelled); `modified`: the version read."""
+    user=require_user()
+    made=late_save.stamp('leave_cancel',request_id,made_at,clock_offset_s)
+    return request_log.once('leave_cancel',request_id,lambda:leave.cancel(name,modified,user),name,
+                            reference_doctype=leave.LEAVE,content=dict(name=name,modified=modified),made_on_phone_at=made)
+
+
+@frappe.whitelist(methods=['GET'])
+def my_leave(start=0,limit=50):
+    """The person's own leave requests, newest first, in pages (`start`, `limit` up to 100)."""
+    return leave.mine(require_user(),start,limit)
 
 
 @frappe.whitelist(methods=['POST'])

@@ -236,8 +236,8 @@ decision call sent with `made_at` is refused `online_only` where the call takes 
 `made_at` are made now.
 
 Calls that take a late save: `self_correct` (its place is judged against the time it was made, see there), and the
-team tasks' `add` and `act` (all actions except the checker's `confirm` and `reopen`; team tasks README). **Leave from
-the phone** (P145, Release 2, not built yet) will use the same helper (`late_save.when` / `late_save.stamp`).
+team tasks' `add` and `act` (all actions except the checker's `confirm` and `reopen`; team tasks README), and leave
+from the phone, `leave_apply` and `leave_cancel` (P145, P237; see "The person's own leave").
 
 **Identifiers the client makes:** `request_id` and `capture_id` are 16 to 80 characters from `A-Z a-z 0-9 _ -`.
 
@@ -627,24 +627,86 @@ No settings: the decision names none, and each rule is the owner's.
 
 ### `my_attendance` (GET)
 
-Takes nothing. Answers the person's own check-ins, newest first, at most 100; an empty list when no employee record
-is linked. Each: `name`, `site`, `shift`, `attendance_date`, `state`, `check_in_time`, `auto_checkout_at` (when the
+Takes nothing, or `month` (`YYYY-MM`; P237, S-A on #225, 13 December 2026). Without it: the person's own check-ins,
+newest first, at most 100, as before. With it: every own check-in of that month, newest first (at most 500), so older
+months can be read one by one; a month that cannot be read is refused `month_invalid`. An empty list when no employee
+record is linked. Each: `name`, `site`, `shift`, `attendance_date`, `state`, `check_in_time`, `auto_checkout_at` (when the
 automatic check-out is due, fixed at check-in; AT-1, 10 December 2026), `check_out_time`,
 `checkout_method`, `captured_offline`, `location_missing`, `revision` (send it to `self_correct`), `review_remarks`,
 `attendance` (the HR Attendance, once approved).
+
+## The person's own leave
+
+P145 and P237 (S-A on #225, 13 December 2026). Frappe HR's own **Leave Application**, as the signed-in person: their
+permissions and Frappe HR's own rules (balance, overlap, blocked days, the leave approver, the "Work from home" part
+of P174) decide again on every save, as on the web. These calls add only that the employee is always the caller's own
+active Employee record (never a value sent), that a resend never makes two (`request_id`, P157), and the late save.
+They are for the person's own requests only, whatever roles the caller holds; another person's is refused
+`not_yours` (403). HR decides other people's leave through the approvals. Refusals of Frappe HR itself (no balance,
+overlap, a blocked day, no permission) come back as Frappe's own errors with their sentence.
+
+### `leave_apply` (POST)
+
+Takes `payload`:
+
+| Field | Needed | What |
+|---|---|---|
+| `leave_type` | yes | a Leave Type of the site (`leave_type_needed` when empty) |
+| `from_date`, `to_date` | yes | `YYYY-MM-DD` (`leave_dates_needed`; the last before the first: `leave_dates_invalid`) |
+| `half_day` | no | `1` or `0`; `half_day_date` for a leave longer than one day (one day of leave: that day) |
+| `description` | no | the reason, at most 2,000 characters |
+| `leave_approver` | no | only one of the person's leave approvers on record (the Employee's own, else their department's; never the person; none when the person set them themselves), else `leave_approver_invalid`; left out: the Employee's own leave approver when it is one on record, else none (Frappe HR decides) |
+| `work_from_home`, `wfh_from_date`, `wfh_to_date` | no | P174's "Work from home" part (never for supervisors; rules in "Work from home") |
+| `request_id` | yes from the phone app | P157: a resend answers the first answer with `repeated: true`; the same ID with other content is refused `request_id_mismatch` (`made_at` and `clock_offset_s` are not part of the content: the same request kept and sent later is a repeat) |
+| `made_at`, `clock_offset_s` | for a late save | see "A late save" (`too_old_to_save`, `time_future`, `time_invalid`, `clock_invalid`) |
+
+Every other field sent (`employee`, `company`, `status`, `docstatus`, ...) is ignored. `leave_cancel` takes `name` only as plain text. Makes a draft with status
+`Open`, which is how Frappe HR sends it to the leave approver. Answers `name`, `status` (`Open`), `docstatus` (0),
+`modified`, `leave_approver`, `total_leave_days`, `request_id`; the request ID's row names the leave it made.
+Refused: `leave_apply_off` (403; the admin's `leave_apply` is `"no"`), `no_employee` (403), `leave_invalid` (a field
+that cannot be read, a reason too long), `leave_approver_invalid`; Frappe HR's own refusals of the save (overlap,
+balance, blocked days, its other rules) `leave_refused` (417) with Frappe HR's sentence, a permission refusal
+`not_allowed` (403). With none sent, the leave approver is Frappe HR's own default as its web form fills it (the
+Employee's leave approver, else the department's first) when it is one on record.
+
+### `leave_cancel` (POST)
+
+Takes `name`, `modified` (the version the person read; recommended), `request_id`, and for a late save `made_at`,
+`clock_offset_s`. Withdraws the person's own request while it is still a draft with status `Open`: its status becomes
+`Cancelled`: discarded as the person, Frappe HR's own way to withdraw a draft (docstatus 2; Frappe HR's `on_discard`
+sets the status), so an ordinary employee can do it (`status` itself is at permission level 1); nothing is deleted.
+`modified` is compared as a moment (any form of the same time), on the record read locked, so a submit meanwhile is
+never withdrawn. A refusal that already names its code (work from home's `wfh_*`) and a passing one (read-only mode,
+a locked document `DocumentLockedError`, a rate limit; for `leave_apply` too) come unchanged, to be tried again. Answers as `leave_apply`, with `already: true` when it was
+withdrawn or cancelled already (a resend after a lost answer is no error). Refused: `not_yours` (403; also for a
+name that does not exist, so the call never tells whether one does),
+`leave_changed` (it changed since `modified`; read it again), `leave_refused` (Frappe HR did not withdraw it),
+`not_allowed`, `leave_decided` (approved, rejected or submitted: the
+leave approver or HR cancels it; Frappe HR's own Cancel needs the key phone, see "Device and presence security").
+
+### `my_leave` (GET)
+
+Takes `start` (default 0) and `limit` (default 50, at most 100). Answers `requests[]` (the person's own Leave
+Applications, newest first, then by name so pages stay stable, read as the person), `start`, `limit` and `more` (true when the page is full: ask again
+with `start` + `limit`). Each: `name`, `employee`, `leave_type`, `from_date`, `to_date`, `total_leave_days`,
+`half_day`, `half_day_date`, `description`, `status`, `docstatus`, `leave_approver`, `posting_date`, `modified` (send it
+to `leave_cancel`), and where the site has them `custom_work_from_home`, `custom_wfh_from_date`, `custom_wfh_to_date`,
+`custom_wfh_status`.
 
 ## Team attendance
 
 ### `team` (any)
 
-Takes `site`, `shift`, and optionally `search` (part of a name or an Employee ID). `offset` is accepted but not used.
+Takes `site`, `shift`, and optionally `search` (part of a name or an Employee ID) and `offset` (P237, S-A on #225:
+the first worker of the page, default 0; the next page is `next_offset`).
 
 Who: anyone with a team role at the site, and the project's HR Exec, the HR Head and the admin (P159: they ask for
 team changes). A supervisor or engineer sees their own workers and, since P159, every worker of the departments they
 mark for (`other_team`); an approver, the HR Exec, the HR Head and the admin see all.
 
-Answers `workers[]` (at most 500, by name), `total`, `truncated` (true when more than 500), `attendance_date`,
-`missing` (workers with no entry, a draft or a returned one).
+Answers `workers[]` (at most 500 from `offset`, by name, then Employee ID), `total`, `truncated` (true when workers
+after this page remain), `offset`, `next_offset` (the `offset` of the next page, or null), `attendance_date`,
+`missing` (workers with no entry, a draft or a returned one; of the whole team, not the page).
 
 Each worker: `employee`, `employee_name`, `designation`, `machine_required`, `supervisor`, `locked` (HR or the
 admin reserved this assignment; before 1 December 2026 an approver did), `assignment_source` (`Approver` for a

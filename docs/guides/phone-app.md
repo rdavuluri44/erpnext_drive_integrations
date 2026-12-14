@@ -94,6 +94,11 @@ keys after the development").
   Settings on App Crash Settings (`docs/sop/phone-app-settings.md` step 5).
 - **Cockpit's figures are ERPNext's own Number Cards, read as the person** (owner, 1 December 2026, S7): our call only
   lists which cards a role sees (Cockpit Settings); a Custom card calls only a method the admin listed.
+- **Leave from the phone, own requests only** (P145, P237; S-A on #225, 13 December 2026): the person asks for leave,
+  reads their own requests and withdraws one still Open, on Frappe HR's own Leave Application as themselves; the
+  employee is always their own, a resend never makes two (`request_id`), a request made without signal goes later
+  (late save); an approved leave is cancelled by the leave approver or HR. Own check-ins are read by month and the
+  team sheet in pages of 500, so nothing needs the web because of a size limit.
 
 ## 5. In the code
 
@@ -103,8 +108,8 @@ keys after the development").
   `portal/mobile.py` (the OAuth client, the app link, the token gate), `mobile_push/` (alerts).
 - **Calls the app makes:** `bootstrap`, `request_status`, the field attendance calls, `face_phone_challenge`,
   `face_phone_register`, `face_phone_status`, `face_download`, `face_sync`, `face_reregistration_request`,
-  `face_standing`, `face_addon_manifest`, `face_addon_file`, the team tasks and Inbox calls, the notification and push
-  calls. Answers and codes: `custom_hr/API.md`.
+  `face_standing`, `face_addon_manifest`, `face_addon_file`, `leave_apply`, `leave_cancel`, `my_leave`, the team tasks
+  and Inbox calls, the notification and push calls. Answers and codes: `custom_hr/API.md`.
 - **Codes the app handles:** `no_access` (403), `account_disabled` (401, a disabled user, in the body and in the header `X-Unformat-Code`; the app wipes the faces it holds only on this code, never on a 401 without it), `sign_in_expired` (401), `refresh_reused` (401, P216: an old renewal token was used again after its newer pair; the sign-in was ended for safety, the person signs in again), `refresh_raced` (401, P216: another renewal of the same token won; ignored when the app's other request holds the new pair), `client_revoked` (401, P216: the app may not sign in now; nothing was ended, the app tries again later), `in_progress` (409), `request_id_used`,
   `limit_reached` (429), `phone_not_registered`, `phone_not_attested`, `phone_revoked`, `phone_key_unsupported`,
   `face_part_not_granted`, `attestation_list_stale`, `challenge_expired`, `phone_sync_too_old`, `offline_too_old`,

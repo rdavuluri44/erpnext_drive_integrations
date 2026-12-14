@@ -378,8 +378,8 @@ engineer assignment changes.
   could not send (no signal) and send it later with `made_at` (its own clock) and `clock_offset_s`. `late_save.py`
   corrects the time and refuses one older than `late_save_max_days` (default 7, 1 to 30; `too_old_to_save`) or in
   the future (`time_future`); the corrected time is kept on the `App Request` row as `made_on_phone_at`, beside its
-  arrival. Taken by `self_correct` and the team tasks' `add` and `act`; never by a decision (online only). Leave from
-  the phone (P145) will use the same helper. Details: `API.md`, "A late save".
+  arrival. Taken by `self_correct`, the team tasks' `add` and `act`, and leave from the phone (`leave_apply`,
+  `leave_cancel`; P145); never by a decision (online only). Details: `API.md`, "A late save".
 - **Every save happens once (P157; owner, 1 December 2026, "like how Razorpay works"):** every write the phone app
   makes goes through the same log: attendance (`save_capture` and `face_capture` by their `capture_id`,
   `self_check_in`, `self_correct`, `self_check_out`, `submit`, `verify`, `review`, `review_many`, `hr_confirm`,
@@ -444,6 +444,22 @@ in [`API.md`](API.md), "Work from home" and `self_check_in`.
   `validate`; Field Attendance Entry `before_insert`, `after_insert`); the custom fields are made by `setup.install`.
   Register entry: `docs/upstream-customizations.md`, HRMS-7.
 - No settings: the decision names none and each rule is the owner's.
+
+### Leave from the phone, and paging (P145, P237; S-A on #225, 13 December 2026)
+
+- **The person's own leave** (`leave.py`; calls `leave_apply`, `leave_cancel`, `my_leave`): Frappe HR's own Leave
+  Application, as the signed-in person, so their permissions and Frappe HR's rules decide on every save. The employee
+  is always the caller's own active Employee record; another person's request is refused (`not_yours`), and a leave approver sent must be one on record
+  (`leave_approver_invalid`). A request is
+  kept once per `request_id` (P157) and may be a late save (`made_at`). Withdrawing sets an Open draft's status to
+  `Cancelled`; an approved or submitted leave is cancelled by the leave approver or HR (`leave_decided`). The admin's
+  `leave_apply` ("no") switches new requests off (`leave_apply_off`).
+- **Paging:** `my_attendance` takes `month` (`YYYY-MM`: that month's check-ins); `team` takes `offset` and answers
+  `next_offset` (500 workers a page, ordered by name, then Employee ID). Both are additive: older callers get the
+  same answer as before.
+- What Frappe HR's roles must allow on the site (the Employee role creates, reads and writes its own Leave
+  Application through the Employee user permission) is checked on the test site; details in `API.md`, "The person's
+  own leave".
 
 ### Face attendance for field teams (P95, in progress)
 

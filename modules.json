@@ -283,6 +283,7 @@
         "tests/test_test_account_domain.py",
         "tests/test_custom_hr_no_location.py",
         "tests/test_work_from_home.py",
+        "tests/test_custom_hr_leave.py",
         "tools/load_test_field.py",
         "tools/fetch_face_addon.py",
         "tests/attestation/**",
@@ -339,6 +340,7 @@
         "tests/test_phone_requests.py",
         "tests/test_presence_gates.py",
         "tests/test_work_from_home.py",
+        "tests/test_custom_hr_leave.py",
         "tests/test_site_boundary.py", "tests/test_site_boundary_walk.py", "tests/test_site_zones.py", "tests/test_app_grants.py"
       ],
       "upstream": [

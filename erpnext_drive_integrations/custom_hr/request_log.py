@@ -242,6 +242,8 @@ def once(method, request_id, action, reference=None, reference_doctype=None, con
 
     `part` keeps the call under `<request_id>:<part>` (a pick under its attempt's ID, `face_identify`).
 
+    `reference` may be a function of the answer, for a call whose record is named only once it is made.
+
     `made_on_phone_at` (owner, 6 December 2026, OUT-1 item 3): a late save's own time, on the server's clock
     (`late_save.when`), kept beside the row's `creation` (when it arrived)."""
     request_id = clean(given(request_id, header))
@@ -276,6 +278,8 @@ def once(method, request_id, action, reference=None, reference_doctype=None, con
         in_progress()
     result = action()
     values = {'outcome': json.dumps(result, default=str)}
+    if callable(reference):  # the record the call made, named only by its answer (leave_apply)
+        reference = reference(result)
     if reference:
         # The record the call was about: an attendance entry, or what the caller names (P159: a team request).
         values.update(reference_doctype=reference_doctype or ENTRY, reference_name=reference)
