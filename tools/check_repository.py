@@ -17,7 +17,7 @@ def check(root, deny=()):
             continue
         if p.suffix not in {'.py','.js','.json','.ts','.tsx','.html','.md','.yml','.yaml','.toml','.svg','.txt','.sh'} and p.name not in {'Dockerfile','.env.example','.gitignore'}:
             continue
-        text=p.read_text();count+=1
+        text=p.read_text(encoding='utf-8');count+=1
         for term in deny:
             if term and term.lower() in text.lower():errors.append(f'{p.relative_to(root)}: disallowed publication text')
         if re.search(r'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----',text):errors.append(f'{p.relative_to(root)}: private key')
@@ -27,8 +27,24 @@ def check(root, deny=()):
             if p.suffix=='.json':json.loads(text)
         except (SyntaxError,ValueError) as exc:errors.append(f'{p.relative_to(root)}: {exc}')
     errors+=check_imports(root,sorted(sources))
+    errors+=check_native_pn(root)
     if errors:raise ValueError('\n'.join(errors))
     return count
+
+
+# b98: the native app's node library (mobile-native/pn) is built in only after Gradle checked it --------------------------
+def check_native_pn(root):
+    """With the library's build script present, the app's build must check the library before every build and build
+    it in only when asked (-PpnShip=true)."""
+    root=pathlib.Path(root);script=root/'mobile-native/pn/build-aar.sh';gradle=root/'mobile-native/app/build.gradle.kts'
+    if not script.is_file():return []
+    text=gradle.read_text(encoding='utf-8') if gradle.is_file() else ''
+    errors=[]
+    if not re.search(r'tasks\.named\("preBuild"\)\s*\{\s*dependsOn\(checkPnLibrary\)\s*\}',text):
+        errors.append('mobile-native/app/build.gradle.kts: preBuild must depend on checkPnLibrary (the node library\'s SHA-256 check)')
+    if 'gradleProperty("pnShip")' not in text:
+        errors.append('mobile-native/app/build.gradle.kts: the node library must be built in only with -PpnShip=true')
+    return errors
 
 
 # P68: imports of this repository's own modules -------------------------------------------------------------------

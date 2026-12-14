@@ -38,6 +38,23 @@ object LockRules {
     /** Away from the app this long (another app, screen off), and the fingerprint is asked again. */
     fun awayMs(minutes: Int = AppSettings.DEFAULTS.lockAwayMinutes): Long = minutes.coerceIn(FEWEST_AWAY_MINUTES, MOST_AWAY_MINUTES) * 60_000L
 
+    /** Without a connection the app opens for this long after the last start answer (B46). */
+    fun offlineMs(hours: Int = AppSettings.DEFAULTS.offlineLockHours): Long = hours.coerceIn(FEWEST_OFFLINE_HOURS, MOST_OFFLINE_HOURS) * 3_600_000L
+
+    /**
+     * B46: past the offline hours, nothing kept is shown until a new start answer (second review of 77597a1b, S1).
+     * [answer] is the last start answer the server gave (null: none kept). Within one start of the phone the time since
+     * boot decides. After a restart the phone's clock is believed only with automatic time on, not earlier than the last
+     * use ([lastUseWall]) and within the hours of the server's own time at that answer; any doubt counts as due.
+     */
+    fun offlineDue(answer: UseMark?, now: UseMark, lastUseWall: Long?, autoTime: Boolean, hours: Int = AppSettings.DEFAULTS.offlineLockHours): Boolean {
+        val limit = offlineMs(hours)
+        if (answer == null) return true
+        if (SignIn.sameStart(answer, now)) return now.sinceBootMs - answer.sinceBootMs > limit
+        val server = answer.serverMs ?: return true
+        return !autoTime || (lastUseWall != null && now.wallMs < lastUseWall) || now.wallMs - server > limit
+    }
+
     /**
      * [leftAt] and [now] come from a clock that only runs forward and cannot be set by the person (time since the
      * phone started). A clock that went backwards means the phone restarted: locked.

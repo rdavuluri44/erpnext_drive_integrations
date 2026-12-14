@@ -1,0 +1,287 @@
+package com.example.erp.app
+
+import com.example.erp.core.HrRead
+import com.example.erp.core.OfflineCopies
+import com.example.erp.core.Reply
+import com.example.erp.core.Requests
+import com.example.erp.core.Tasks
+import com.example.erp.core.Transport
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/** The app's store of the copies (core OfflineCopies OC rows) against a pretend server: sealed, per user, capped, wiped. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class KeptCopiesTest {
+    private val app: android.content.Context get() = RuntimeEnvironment.getApplication()
+
+    @Volatile
+    private var connected = true
+
+    @Volatile
+    private var who: String? = "ravi@example.com"
+
+    @Volatile
+    private var signIn = 1
+
+    @Volatile
+    private var hidden = false
+
+    /** The account may use the app ([Account.signedIn]). */
+    @Volatile
+    private var allowed = true
+
+    private var mine: Reply = Reply.Answer(200, fields = mapOf("ok" to "true", "today" to "2026-12-06", "server_now" to "2026-12-06 10:42:00"))
+    private val calls = CopyOnWriteArrayList<String>()
+
+    private val server = Transport { method, _, _ ->
+        calls += method
+        if (!connected) Reply.NoConnection("no route") else when (method) {
+            Tasks.MINE -> mine
+            HrRead.LIST -> Reply.Answer(200, fields = mapOf("value" to """[{"name": "SS-1", "net_pay": 45000.5}]"""))
+            Requests.STATUS -> Reply.Answer(200, fields = mapOf("state" to "done"))
+            else -> Reply.Answer(403, fields = mapOf("code" to "not_allowed"))
+        }
+    }
+
+    @Volatile
+    private var clock = AS_OF
+
+    private val store by lazy { KeptCopies(app, { who }, { signIn }, { allowed }, { hidden }, { clock }) }
+    private val reader by lazy { store.around(server) }
+
+    private fun read(method: String = Tasks.MINE, args: Map<String, String?> = emptyMap(), good: Boolean = true): KeptRead<Reply> =
+        runBlocking { OfflineReads.read({ _: Reply -> good }) { reader.call(method, args, "t") } }
+
+    private fun prefs() = app.getSharedPreferences(Safe.COPIES, android.content.Context.MODE_PRIVATE)
+
+    @Before
+    fun open() {
+        Safe.wipe(app)
+        Session.open(ByteArray(32) { 7 })
+    }
+
+    @After
+    fun close() {
+        Session.lock()
+        Safe.wipe(app)
+    }
+
+    @Test
+    fun oc1_oc3_aGoodReadIsKeptSealedAndShownWithoutAConnectionWithItsTime() {
+        assertNull(read().asOf)
+        connected = false
+        val offline = read()
+        assertEquals(AS_OF, offline.asOf)
+        assertEquals("2026-12-06", (offline.value as Reply.Answer).fields["today"])
+        // OC11: never the server's clock.
+        assertFalse("server_now" in offline.value.fields)
+        // Sealed: the file names nobody, holds nothing readable, and opens only with the data key.
+        val raw = prefs().all.toString()
+        assertFalse(raw, raw.contains("2026-12-06") || raw.contains("ravi") || raw.contains("today"))
+        Session.lock()
+        Session.open(ByteArray(32) { 8 })
+        assertNull(read().asOf)
+    }
+
+    @Test
+    fun oc2_anUnreadableOrPartReadIsNotKept() {
+        assertNull(read(good = false).asOf)
+        connected = false
+        assertTrue(read().value is Reply.NoConnection)
+        // A refusal is never kept either.
+        connected = true
+        assertTrue(read(Tasks.BOARD).value is Reply.Answer)
+        connected = false
+        assertTrue(read(Tasks.BOARD).value is Reply.NoConnection)
+    }
+
+    @Test
+    fun oc2_outsideAScreensReadNothingIsKeptOrShown() {
+        reader.call(Tasks.MINE, emptyMap(), "t")
+        connected = false
+        assertNull(read().asOf)
+        connected = true
+        read()
+        connected = false
+        assertTrue(reader.call(Tasks.MINE, emptyMap(), "t") is Reply.NoConnection)
+    }
+
+    @Test
+    fun oc4_aRefusalIsShownAsItselfNeverAsTheCopy() {
+        read()
+        mine = Reply.Answer(403, fields = mapOf("code" to "not_allowed"))
+        val refused = read()
+        assertNull(refused.asOf)
+        assertEquals(403, (refused.value as Reply.Answer).status)
+        mine = Reply.Answer(401)
+        assertEquals(401, (read().value as Reply.Answer).status)
+    }
+
+    @Test
+    fun oc5_oc6_pastTheOfflineHoursNothingIsShownUntilTheServerAnswersAgain() {
+        read()
+        connected = false
+        hidden = true
+        assertTrue(read().value is Reply.NoConnection)
+        hidden = false // a fresh start answer: the hours count again
+        assertEquals(AS_OF, read().asOf)
+    }
+
+    @Test
+    fun oc7_theCopiesAreWipedWithTheSafeAndOnTheirOwn() {
+        read()
+        Safe.wipe(app) // sign-out, another person and the key's erase all empty the safe
+        assertTrue(prefs().all.isEmpty())
+        connected = false
+        assertNull(read().asOf)
+        connected = true
+        read()
+        KeptCopies.wipe(app) // the server's ending, a refused account
+        connected = false
+        assertNull(read().asOf)
+    }
+
+    @Test
+    fun oc7_aReadOfAnEarlierSignInIsNeverWritten() {
+        val late = Transport { method, args, id -> server.call(method, args, id).also { signIn++ } }
+        runBlocking { OfflineReads.read({ _: Reply -> true }) { store.around(late).call(Tasks.MINE, emptyMap(), "t") } }
+        connected = false
+        assertNull(read().asOf)
+    }
+
+    /** Second review of ff253f9a: a wipe that comes while a copy is being written waits for it, then takes it. */
+    @Test
+    fun oc7_aWipeDuringAWriteLeavesNothing() {
+        var asked = 0
+        var wiping: Thread? = null
+        // The second question (the write's own check of the sign-in) is where the wipe comes, on another thread.
+        val racing = KeptCopies(app, { who }, {
+            signIn.also { if (++asked == 2) wiping = kotlin.concurrent.thread { KeptCopies.wipe(app) }.also { it.join(1_000) } }
+        }, { allowed }, { hidden }, { clock })
+        runBlocking { OfflineReads.read({ _: Reply -> true }) { racing.around(server).call(Tasks.MINE, emptyMap(), "t") } }
+        wiping!!.join()
+        assertTrue(prefs().all.isEmpty())
+    }
+
+    /** Second review of ff253f9a: the sign-in ends between the write's check and its write: the copy goes after all. */
+    @Test
+    fun oc7_aSignInThatEndsDuringTheWriteLeavesNothing() {
+        var asked = 0
+        val ending = KeptCopies(app, { who }, { if (++asked <= 2) 1 else 2 }, { allowed }, { hidden }, { clock })
+        runBlocking { OfflineReads.read({ _: Reply -> true }) { ending.around(server).call(Tasks.MINE, emptyMap(), "t") } }
+        assertTrue(prefs().all.isEmpty())
+    }
+
+    /** Re-check of 4e26dd2c: an account that may not use the app (refused, ended) has nothing written. */
+    @Test
+    fun oc7_nothingIsWrittenWhileTheAccountMayNotUseTheApp() {
+        allowed = false
+        read()
+        assertTrue(prefs().all.isEmpty())
+    }
+
+    /** Second review of ff253f9a: refused now (403) or no longer there (404): the kept copy goes, also from the list. */
+    @Test
+    fun oc4_aRefusalOrAMissingAnswerTakesTheKeptCopy() {
+        for (status in listOf(403, 404)) {
+            connected = true
+            mine = Reply.Answer(200, fields = mapOf("ok" to "true"))
+            read()
+            mine = Reply.Answer(status)
+            read()
+            connected = false
+            assertNull("$status", read().asOf)
+        }
+        assertEquals(setOf("copies-index"), prefs().all.keys)
+    }
+
+    /** Second review of ff253f9a: anything in the copies' file outside their list goes at the first write of a start. */
+    @Test
+    fun oc9_aCopyOutsideTheListGoesAtTheFirstWrite() {
+        read() // a copy and its list
+        assertTrue(Safe(app, Safe.COPIES).put("copy-stray", "{}")) // outside the list (an older write cut short)
+        // The app starts again: its first write takes the stray.
+        val again = KeptCopies(app, { who }, { signIn }, { allowed }, { hidden }, { clock })
+        runBlocking { OfflineReads.read({ _: Reply -> true }) { again.around(server).call(Tasks.MINE, mapOf("n" to "2"), "t") } }
+        assertEquals(3, prefs().all.size) // two copies and their list
+        assertFalse(prefs().contains("copy-stray"))
+    }
+
+    @Test
+    fun oc8_anotherUsersCopyIsNeverShown() {
+        read()
+        connected = false
+        who = "sita@example.com"
+        assertNull(read().asOf)
+        who = "RAVI@example.com"
+        assertEquals(AS_OF, read().asOf)
+        who = null
+        assertTrue(read().value is Reply.NoConnection)
+    }
+
+    @Test
+    fun oc9_aCopyTooLargeIsNotKeptAndTheOldestGoPastTheTotal() {
+        read()
+        mine = Reply.Answer(200, fields = mapOf("ok" to "true", "big" to "x".repeat(OfflineCopies.COPY_MAX)))
+        read()
+        connected = false
+        // The newer answer was too large: neither it nor the older copy is shown.
+        assertNull(read().asOf)
+        connected = true
+        // Past the total the oldest go: each task page below is about a ninth of it.
+        val page = "y".repeat(OfflineCopies.TOTAL_MAX / 9)
+        mine = Reply.Answer(200, fields = mapOf("ok" to "true", "page" to page))
+        for (n in 1..12) {
+            clock = AS_OF + n
+            read(Tasks.MINE, mapOf("n" to "$n"))
+        }
+        connected = false
+        assertNull(read(Tasks.MINE, mapOf("n" to "1")).asOf)
+        assertEquals(AS_OF + 12, read(Tasks.MINE, mapOf("n" to "12")).asOf)
+        val total = prefs().all.values.sumOf { (it as String).length }
+        assertTrue("$total", total < OfflineCopies.TOTAL_MAX * 3 / 2) // sealed in base64: a third larger than the text
+    }
+
+    @Test
+    fun oc10_payslipsAndRequestStatesAreNeverKept() {
+        read(HrRead.LIST, mapOf("doctype" to "Salary Slip"))
+        read(Requests.STATUS, mapOf("request_id" to "r1"))
+        assertTrue(prefs().all.isEmpty())
+        connected = false
+        assertTrue(read(HrRead.LIST, mapOf("doctype" to "Salary Slip")).value is Reply.NoConnection)
+        assertTrue(read(Requests.STATUS, mapOf("request_id" to "r1")).value is Reply.NoConnection)
+    }
+
+    @Test
+    fun aCopyIsNoSyncWithTheServer() {
+        // T26, X8 (b38): the sync limit counts only from a complete `face_sync` (PhoneFaces.syncFresh), never from a
+        // start answer; a kept one is shown as a copy, which My team treats as no connection.
+        val boot = Reply.Answer(200, fields = mapOf("user" to "ravi@example.com", "employee" to "E1", "sites" to "[]"))
+        val attendance = ServerAttendance(store.around { method, _, _ -> if (!connected) Reply.NoConnection("x") else if (method == ServerAttendance.BOOTSTRAP) boot else Reply.Answer(200, fields = mapOf("value" to "[]")) }, server, com.example.erp.core.Tracer())
+        val live = runBlocking { OfflineReads.read({ f: com.example.erp.core.TeamFacts -> f.online }) { attendance.team() } }
+        assertNull(live.asOf)
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMinutes(5))
+        connected = false
+        val kept = runBlocking { OfflineReads.read({ f: com.example.erp.core.TeamFacts -> f.online }) { attendance.team() } }
+        assertEquals(AS_OF, kept.asOf)
+        // The copy gives My team its sites and workers without signal (b38: marking from the faces held on the phone).
+        assertEquals(live.value.sites, kept.value.sites)
+        assertEquals(live.value.user, kept.value.user)
+    }
+
+    private companion object {
+        const val AS_OF = 1_765_000_000_000L
+    }
+}

@@ -1331,11 +1331,13 @@
       "readme": "mobile-native/README.md",
       "paths": [
         "mobile-native/**",
-        "tests/test_mobile_native.py"
+        "tests/test_mobile_native.py",
+        "tests/test_notices.py"
       ],
       "depends_on": [],
       "tests": [
-        "tests/test_mobile_native.py"
+        "tests/test_mobile_native.py",
+        "tests/test_notices.py"
       ],
       "upstream": [
         {

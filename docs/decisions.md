@@ -3769,7 +3769,8 @@ ERPNext screens that submitted documents directly, and the face files limited to
 - **A phone that has not synced for `days_without_sync_stop` days marks nobody**, by face or by hand: default 2,
   range 1 to 3 (was 3, 1 to 14), owner-only; the server refuses a synced capture taken more than that after the
   phone's previous complete sync (`phone_sync_too_old`). The wipe after `days_without_contact_wipe` (7) must still not
-  come before it.
+  come before it. (Superseded on 6 December 2026: after those days the phone hides and locks, it does not wipe; see
+  "No wipe after days without contact: the phone hides and locks".)
 - **Own check-in by face:** Field Site **Face check at own check-in** (`own_checkin_face`: Not required, the default,
   or Required). Required, a selfie is always needed and must match the person's own registered face on the server
   (`face_not_registered`, `own_face_not_matched`); a missing engine refuses (`engine_off`) rather than letting an
@@ -7653,6 +7654,54 @@ check themselves in keep their existing workflows.
 - **Where:** `docs/sop/face-attendance-agreement.md`, `docs/sop/how-we-use-the-system.md` (supervisor section). The
   face SOP itself (`field-face-enrolment-and-consent.md`) is rewritten in #212, with the owner's review points (the
   acceptance at registration, every limit an admin setting). The server side is P135. AI-assisted by Claude Code.
+
+### Native app: sign-in, own and team attendance on the server, and the face SOP for offline attendance (P105, P95)
+
+- **Decision (developer, 30 November 2026):** the app signs in in the phone's browser with Frappe's OAuth (PKCE,
+  no secret in the app, the return as a verified app link), keeps the tokens only in the fingerprint-sealed safe,
+  renews them one at a time, and wipes everything at sign-out or when a different person signs in. "My attendance"
+  and "My team" read `custom_hr` through the signed-in connection (reading calls as GET, saves as POST with their
+  request IDs, refusals by their `code`); a real build shows them only while someone is signed in.
+- **Decision (MD, 30 November 2026, discussed with the owner):** face attendance is part of the employment contract;
+  recognition also runs on the phone, because most sites have no signal; registration and re-registration need a
+  connection; a picked name is checked by the phone and counts as a failed attempt; only cases the phone or the
+  server cannot confirm reach the project manager; supervisors who pick names unusually often are reported to HR,
+  the project manager and the admin. The face SOP (`docs/sop/field-face-enrolment-and-consent.md`) is rewritten to
+  these decisions; the agreement text is the owner's.
+- **Why:** sign-in and attendance are the first parts the five-phone test needs; the field sites are mostly without
+  coverage.
+- **Consequence:** the server items are listed on #200 (sign-in client, app-link file, the gateway for the token,
+  `team_photo_required`, and the face items for on-phone recognition). `androidx.fragment`
+  is raised to 1.8.9 (Apache-2.0, part of AndroidX; https://developer.android.com/jetpack/androidx/releases/fragment;
+  OSV: no advisories, checked 1 December 2026), because the 1.2.5 that the fingerprint library brings crashed every
+  permission question.
+  The photo is taken by the phone's camera app until the in-app camera (face piece F-1) replaces it.
+- **The owner's review (30 November 2026), applied on 1 December:**
+  - a call is never resent under the next person's sign-in;
+  - a waiting pair is sealed only beside its own person's data;
+  - a link that is not the attempt's own leaves it in progress;
+  - no token is handed out while the app is locked;
+  - a team mark with a made-up place expects the server's refusal (P136);
+  - the face SOP: the worker ticks the acceptance box, every number is an admin setting with its default, and the
+    registration faces are never replaced;
+  - every picked name counts as a failed attempt (MD, 1 December 2026).
+- **What the branch brings now (13 December 2026):** besides sign-in and attendance, the pull request also brings
+  chat, mail, project files through the ERP (Drive), tasks, signed decisions, signing in on a computer with the
+  phone's QR route (switched off until the live test), the private-network node (built separately and off: not in
+  the app unless built with `-PpnShip=true`), the SMS number check, and sending finished entries in the background
+  with a send-only token. Release phones sign in through the app's own passkey route (`TestParts.browserSignIn =
+  false`); signing in in the phone's browser is kept only in test builds. A phone that has not synced for **2 days**
+  (admin setting, 1 to 3) marks nobody until it syncs again; after 7 days without contact its face data is hidden and
+  locked, not wiped (owner, 6 December 2026). Libraries added, each with its licence and advisories in
+  `docs/open-source.json` and its SHA-256 in `verification-metadata.xml`: CameraX 1.5.3, MediaPipe Tasks Vision
+  1.2.3, ONNX Runtime 1.32.0, LiteRT 1.4.2, ZXing core 3.5.4 and matrix-rust-sdk's `sdk-android` 26.11.17.
+- **The private-network node before it ships:** it is not in any build today. Before it is ever shipped it is
+  rebuilt with Go 1.27.5 and `golang.org/x/net` 0.64.0 (fixes GO-2026-7037, GO-2026-7038, GO-2026-7039,
+  GO-2026-7049, GO-2026-7051 and GO-2026-7052 in the Go 1.27.4 and `x/net` 0.62.0 it was built with), its SHA-256
+  in `pn/pn-aar.sha256` is pinned again, and the app's notices gain the Tailscale modules it carries.
+- **Where:** `mobile-native/` (`core` `SignIn`, `Attendance`; `app` `Account.kt`, `ServerAttendance.kt`,
+  `PhoneSenses.kt`, `AttendanceScreen.kt`, `TeamScreen.kt`, `HttpTransport.kt`, `AppFrame.kt`, the manifest),
+  `tests/test_mobile_native.py`, `docs/sop/field-face-enrolment-and-consent.md`. AI-assisted by Claude Code.
 
 ### Business apps at phone width look like Mail, and follow the window (P153)
 

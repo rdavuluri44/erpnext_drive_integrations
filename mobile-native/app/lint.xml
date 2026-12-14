@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Lint's one narrow exception. OpenCV is out of the app; test builds keep it only for the comparison page
+     (build.gradle.kts), and its C++ library is aligned for 4 KB pages. Only that library is excused from the 16 KB
+     check; every other library stays checked, and checkReleaseContents proves the release has no OpenCV and only
+     16 KB-aligned 64-bit libraries. -->
+<lint>
+    <issue id="Aligned16KB">
+        <ignore regexp="org\.opencv:opencv:" />
+    </issue>
+</lint>

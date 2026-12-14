@@ -4,9 +4,9 @@ package com.example.erp.core
  * Reviewing an attendance approval worker by worker (the developer's decisions of 28 November 2026; the earlier
  * app and the server already work per worker).
  *
- * All workers are to be approved unless the person marks one for rejection. A rejected worker must have a reason
- * (elsewhere a reason is optional): whoever marked the attendance has to know what was wrong with which worker.
- * The rest are approved in the same signed step. A rejected entry goes back to be corrected; nothing is final.
+ * All workers are to be approved unless the person marks one for rejection. The rest are approved in the same
+ * signed step. A rejection is final and needs no reason; there is no return for correction, and every rejection opens
+ * an exception that the site's project manager reviews (the MD and the owner, 1 December 2026; P155, P156, P159).
  */
 data class Entry(
     val id: String,
@@ -24,7 +24,8 @@ data class Entry(
 object Reviews {
     /** The reasons offered for a rejection fit what is being rejected. */
     fun reasons(kind: ItemKind): List<String> = when (kind) {
-        ItemKind.ATTENDANCE_VERIFY, ItemKind.ATTENDANCE_APPROVE -> listOf("Wrong worker", "Photo not clear", "Wrong time", "Not at this site", "Was not present")
+        // Attendance: no reason (P155); the project manager finds the cause in the exception's review (P156, P159).
+        ItemKind.ATTENDANCE_VERIFY, ItemKind.ATTENDANCE_APPROVE -> emptyList()
         ItemKind.PURCHASE -> listOf("Quantity is wrong", "Price is wrong", "A document is missing", "Not needed now")
         ItemKind.PAYMENT -> listOf("Amount is wrong", "A document is missing", "Wrong party", "Already paid")
         ItemKind.LEAVE -> listOf("Dates do not fit", "Nobody to cover", "Not enough leave left")
@@ -58,21 +59,19 @@ object Reviews {
     /** What the fingerprint question says: the touch signs exactly these numbers for this sheet. */
     fun question(item: Item, approve: Int, reject: Int): String = words(item, approve, reject) + ": " + Inbox.short(item.title)
 
-    /** There is something to send, and every rejected worker has a reason. */
-    fun ready(item: Item, rejected: Map<String, String?>): Boolean {
-        val mine = mine(item).map { it.id }.toSet()
-        return mine.isNotEmpty() && rejected.filterKeys { it in mine }.values.all { !it.isNullOrBlank() }
-    }
+    /** There is something to send. A rejection needs no reason (P155). */
+    @Suppress("UNUSED_PARAMETER")
+    fun ready(item: Item, rejected: Map<String, String?>): Boolean = mine(item).isNotEmpty()
 
-    /** One call to the server: one decision, one reason, some entries. The server takes them that way. */
+    /** One call to the server: one decision, some entries. The server takes them that way. */
     data class Call(val approve: Boolean, val entries: List<String>, val reason: String? = null)
 
-    /** The signed step as the server's calls: the approved ones together, the rejected ones together per reason. */
+    /** The signed step as the server's calls: the approved ones together, the rejected ones together (no reason). */
     fun calls(item: Item, rejected: Map<String, String>): List<Call> {
         val mine = mine(item).map { it.id }
         val approved = mine.filter { it !in rejected }
-        val byReason = mine.filter { it in rejected }.groupBy { rejected.getValue(it) }
-        return listOfNotNull(Call(true, approved).takeIf { approved.isNotEmpty() }) + byReason.map { (reason, entries) -> Call(false, entries, reason) }
+        val out = mine.filter { it in rejected }
+        return listOfNotNull(Call(true, approved).takeIf { approved.isNotEmpty() }, Call(false, out).takeIf { out.isNotEmpty() })
     }
 
     /** What happened, said per group; what could not be done is said too and stays in the list. */
@@ -80,7 +79,7 @@ object Reviews {
         val done = if (item.kind == ItemKind.ATTENDANCE_VERIFY) "verified" else "approved"
         return listOfNotNull(
             "$approved $done.".takeIf { approved > 0 },
-            "$rejected rejected and sent back to be corrected.".takeIf { rejected > 0 },
+            "$rejected rejected. The project manager reviews ${if (rejected == 1) "it" else "them"}.".takeIf { rejected > 0 },
             "$failed could not be done and ${if (failed == 1) "is" else "are"} still in the list.".takeIf { failed > 0 },
         ).joinToString(" ").ifEmpty { "Nothing was done." }
     }
