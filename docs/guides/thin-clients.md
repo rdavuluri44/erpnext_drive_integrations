@@ -980,6 +980,11 @@ the single update; its name is **Universal Client** ("no, lets call it Universal
   (`sign_settings.py`, SOP "The signed settings file"). The same run now also signs the company's **enrolment bundle**
   (`enrol.json`) and prints the company's **enrolment code**; both are published with the settings. The run writes the
   sheet (`enrolment.txt`, and `enrol-qr.svg` with zxing-cpp installed) that the person setting up PCs uses.
+- **The admin reads the code in the ERP** (owner, 14 December 2026: the code should be visible to admins, not only
+  in a root-only file on the server). With `cloud_thinclient_enrolment` (`server`, `code`) in the site's deployment
+  profile, the admin's page **Thin clients waiting** shows "Setting up a Universal Client": the settings server's
+  address and the code, and whether the published `enrol.json` has that code (`matches`, `differs`, `unreadable`).
+  The menu entry appears with this block alone too.
 - **A new PC (or a new stick):** IT, or anyone at the PC, starts it. After the start screen (our neutral look) and, on
   a PC without a cable, the Wi-Fi page, it shows **"Set up this Universal Client"**. They type the company's server
   address and the enrolment code from the sheet, or hold the sheet's QR code in front of a USB camera. The PC checks
@@ -1069,6 +1074,15 @@ the single update; its name is **Universal Client** ("no, lets call it Universal
 | `enrolled` | This device already belongs to a company. | Erase it first (P233) to move it to another company. |
 | `no-place` | This device has nowhere to keep its enrolment. | Report it (support report): the vault could not be opened. |
 
+**The ERP's side** (`erpnext_drive_integrations/private_network/thinclient_enrolment.py`: `config`, `published`,
+`fingerprint`; the page `www/thinclient_approvals.py` (`enrolment`) and `www/thinclient-approvals.html`; tests
+`tests/test_thinclient_enrolment_erp.py`, which also check that the ERP and the thin client give the same code for the
+same keyring). The code is read from the site config, never from the server, so whoever answers at the address cannot
+make the page show another code; the server is only asked whether its published bundle agrees (5 seconds at most, no
+redirects). Site config (deployment profile, not an admin setting): `cloud_thinclient_enrolment` with `server` (the
+settings server's address, as the person types it) and `code` (as `sign_settings.py` prints it); `enabled: false` or
+no block shows nothing.
+
 **Settings:** `universal` in the image profile (`false`; README). No new setting in the signed file: the code length,
 the address of the bundle (`/thinclient/settings/enrol.json`), the page's port (8769; 8768 is the Web app's helper, P219) and the limits (bundle 96 KB,
 logo 2 MB, camera frame 3 MB, fetch 20 seconds) are fixed in `tcenrol.py` and `thinclient-enrol`, because a company
@@ -1083,6 +1097,8 @@ changing them would break its own enrolment.
    `tailnet.login_server`; `sign_settings.py` run with the current tool; `enrol.json` and `enrol.json.sig` published
    beside `settings.json`; the settings server's configuration with the `enrol.json` route (this pull request).
 3. The sheet printed for whoever sets up PCs (server address, code, QR code); the code checked once on one PC.
+   `cloud_thinclient_enrolment` in the ERP site's deployment profile, and "Thin clients waiting" says the published
+   enrolment has this code.
 4. One PC enrolled and approved end to end before the rest.
 
 ### Tried in the virtual PC (13 December 2026)

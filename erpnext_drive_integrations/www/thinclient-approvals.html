@@ -3,6 +3,11 @@
 <header class="pn-head"><h1>Thin clients waiting</h1><p class="pn-note">A thin client that is new, moved to another PC, or whose time on the private network ran out waits here for your approval. Approve only while the person at the PC is on the phone with you.</p></header>
 <main class="pn-main">
 {% if not configured %}<section class="pn-card"><p class="pn-hint">Approving thin clients here is not set up on this site. Use the typed-code command on the control server (SOP "Approving a thin client").</p></section>{% endif %}
+{% if enrolment or enrolment_error %}<section class="pn-card" aria-labelledby="te-title"><h2 id="te-title">Setting up a Universal Client</h2>
+{% if enrolment %}<p class="pn-hint">On "Set up this Universal Client", the person types these two, from you or from the company's sheet. The code is not a secret: it only tells the PC which key to trust, and you still approve the PC below.</p>
+<p>Server address: <strong id="te-server">{{ enrolment.server|e }}</strong><br>Enrolment code: <strong id="te-code" style="font-family:monospace">{{ enrolment.code|e }}</strong></p>
+{% if published %}<p class="pn-hint" id="te-published" data-status="{{ published[0]|e }}">{{ published[1]|e }}</p>{% endif %}
+{% else %}<p class="pn-hint">The enrolment in this site's settings cannot be read: {{ enrolment_error|e }}</p>{% endif %}</section>{% endif %}
 <section class="pn-card" aria-labelledby="tw-title"><div class="pn-row"><h2 id="tw-title">Waiting</h2><button type="button" id="tw-refresh">Refresh</button></div>
 <p class="pn-hint">Ask the person to read the code on the thin client's screen. Find the same code here, type its last {{ typed|e }} characters as they spell them, and press Approve. A thin client nobody expected: press Refuse, and check for a lost stick. An entry leaves this list after {{ minutes|e }} minutes.</p>
 <div class="pn-table-wrap"><table class="pn-table"><thead><tr><th>Thin client</th><th>Code</th><th>Asked</th><th>From</th><th>Left</th><th>Last {{ typed|e }} of the code</th><th></th></tr></thead><tbody id="tw-rows"><tr><td colspan="7" class="pn-hint">Loading…</td></tr></tbody></table></div></section>

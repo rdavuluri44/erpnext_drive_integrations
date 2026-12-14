@@ -93,6 +93,24 @@ Site settings (`site_config.json`, written by the deployment profile), never in 
 | `token` | none (required) | 32 to 200 characters of `A-Z a-z 0-9 . _ ~ -` (secret; never shown, logged or returned) | operator |
 | `thinclient_waiting_minutes` (Phone App Settings) | 30 | 5 to 120 | admin |
 
+**The company's Universal Client enrolment (P235)** is shown on the same page to the admin, from its own block:
+
+```json
+"cloud_thinclient_enrolment": {
+  "server": "vpn.example.com",
+  "code": "XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
+}
+```
+
+| Setting | Default | Range | Who changes it |
+|---|---|---|---|
+| (whole block) | absent: not shown | `enabled: false` turns it off | operator |
+| `server` | none (required) | the settings server's address: a host name, optionally `:port`, https only | operator |
+| `code` | none (required) | the enrolment code `sign_settings.py` prints (24 characters with its check character; not a secret) | operator |
+
+The page reads `https://<server>/thinclient/settings/enrol.json` (5 seconds at most, no redirects) and says whether its
+keyring has this code. The code itself always comes from this block.
+
 The API key: `headscale apikeys create --expiration 90d` on the control server, kept in the password manager and the
 deployment profile; rotate it before it expires (`docs/sop/private-network-devices.md`).
 
