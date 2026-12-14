@@ -237,7 +237,7 @@ class Site(SiteBase):
     def test_decisions_take_no_late_save(self):
         source = (HR / 'api.py').read_text(encoding='utf-8')
         for decision in ('verify', 'review', 'review_many', 'hr_confirm', 'team_request_decide', 'approval_decide',
-                         'attendance_exception_review'):
+                         'attendance_exception_review', 'attendance_exception_record_day'):
             if f'def {decision}(' in source:
                 body = source.split(f'def {decision}(')[1].split('\n@frappe.whitelist')[0]
                 self.assertNotIn('late_save', body, decision)

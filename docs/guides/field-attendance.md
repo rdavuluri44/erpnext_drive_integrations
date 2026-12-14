@@ -143,7 +143,9 @@ Follow [field project setup](../sop/field-project-setup.md) in order. In short:
   the approval is refused `photo_not_seen` until the project manager opened it. The web page no longer shows it. The
   photo is not a file in the ERP's file list: it is kept apart under a random name and deleted with the capture.
 - **A rejected day is not counted**; HR records a corrected day in HR's own screen while the exception is open
-  (owner, 1 December 2026).
+  (owner, 1 December 2026). From the key phone too, only while the owner's setting `exception_record_day_on_phone` is
+  yes (no by default; P243). A rejected face capture's photo opens on the exception page for its reviewer while
+  the exception is open.
 - **The approval screen** (owner, 1 December 2026): team setup, team change, a project manager's away check-in, the
   supervisor review, and (2 December 2026) the no-location review; project manager, HR Head or either; never "none", never one's own, every change logged
   ("PERFECT").
@@ -222,7 +224,9 @@ Follow [field project setup](../sop/field-project-setup.md) in order. In short:
   `save_capture`, `submit`, `my_records`, `entry`, `entry_photo`; engineer `verifications`, `verify`; project manager
   `approvals`, `review`, `review_many`; HR `hr_confirmations`, `hr_confirm`; teams `team_request`, `team_requests`,
   `team_request_decide`, `approval_settings`; exceptions `attendance_exceptions`, `attendance_exception_detail`,
-  `attendance_exception_review`; faces `face_enrol`, `face_identify`, `face_people`, `face_registrations_pending`,
+  `attendance_exception_review`, `attendance_exception_photo` (a rejected capture's photo for the reviewer, batch
+  S-D), `attendance_exception_record_day` (HR records the worked day from the key phone, only while the owner's setting
+  `exception_record_day_on_phone` is yes); faces `face_enrol`, `face_identify`, `face_people`, `face_registrations_pending`,
   `face_registration_decide`, `face_agreement`, `face_capture`, `face_queue_pending`, `face_queue_resolve`,
   `face_queue_reject`, `face_queue_photo`; phones in [the phone app guide](phone-app.md).
 - **Work from home (P174):** `work_from_home.py` and `wfh_rules.py`, Frappe HR's Leave Application and Attendance

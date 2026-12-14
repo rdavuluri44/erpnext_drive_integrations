@@ -46,6 +46,7 @@
   "location_max_age_minutes",
   "late_save_max_days",
   "face_approve_on_phone",
+  "exception_record_day_on_phone",
   "send_wake_after_minutes",
   "section_9",
   "latest_app_version",
@@ -355,6 +356,15 @@
    "fieldtype": "Select",
    "default": "no",
    "description": "Default no; allowed yes or no. While no, a face capture can only be rejected (approvals happen only on the key phone): the server refuses every approval from any device, a computer included (approve_off). A rejection always works.",
+   "options": "yes\nno"
+  },
+  {
+   "fieldname": "exception_record_day_on_phone",
+   "label": "HR may record an exception's worked day on the key phone",
+   "fieldtype": "Select",
+   "default": "no",
+   "permlevel": 1,
+   "description": "Default no; allowed yes or no. Owner only. While no, attendance_exception_record_day is refused (record_day_off) and HR records the day in its Attendance screen; the project manager links it in the review as before.",
    "options": "yes\nno"
   },
   {

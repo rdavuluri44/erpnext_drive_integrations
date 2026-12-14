@@ -154,6 +154,28 @@ class FaceApprovalAndSignOut(unittest.TestCase):
         self.assertEqual([values[k] for k in self.KEYS], ['yes', 'yes'])
 
 
+class RecordDayOnPhone(unittest.TestCase):
+    # P243 (R18): HR records an exception's worked day on the key phone only when the owner says yes (turning it
+    # on reverses the owner's rule of 1 December 2026, so it is the owner's, not the admin's).
+    def test_no_by_default_sent_to_the_phone_and_the_owners(self):
+        setting = a.BY_KEY['exception_record_day_on_phone']
+        self.assertEqual((setting.kind, setting.default, setting.owner_only, setting.phone),
+                         ('yes_no', 'no', True, True))
+        self.assertEqual(a.phone_values(a.resolve({}), {})['exception_record_day_on_phone'], 'no')
+        # The owner, 14 December 2026: merged off; the stored field starts at no too.
+        fields = json.loads((ROOT / 'erpnext_drive_integrations/custom_hr/doctype/phone_app_settings/'
+                                    'phone_app_settings.json').read_text(encoding='utf-8'))['fields']
+        [field] = [f for f in fields if f['fieldname'] == 'exception_record_day_on_phone']
+        self.assertEqual(field['default'], 'no')
+        self.assertEqual(a.validate({'exception_record_day_on_phone': 'yes'}, owner=True)
+                         ['exception_record_day_on_phone'], 'yes')
+        with self.assertRaises(a.SettingError) as refused:
+            a.validate({'exception_record_day_on_phone': 'yes'}, owner=False)
+        self.assertEqual(refused.exception.code, 'owner_only', 'the admin cannot turn it on')
+        with self.assertRaises(a.SettingError):
+            a.check(setting, 'maybe')
+
+
 class PhoneAnswer(unittest.TestCase):
     def test_the_answer_is_flat_with_the_face_numbers_under_their_own_names(self):
         out = a.phone_values(a.resolve({}), FACE)

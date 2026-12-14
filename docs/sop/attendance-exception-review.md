@@ -53,7 +53,8 @@ really gets no fix, a phone setting, or a person avoiding the fence. It is revie
 1. Open it: Desk, **Field Attendance Exception** (filter by kind, site, cause or state), or the Inbox item, or the
    app.
 2. Set **State** to **Under review** when you start (saving a cause or a note does this by itself).
-3. For a **rejection**, look at the rejected entry (the link on the exception): the photograph, the place and its
+3. For a **rejection**, look at the rejected entry (the link on the exception; for a rejected face capture, the
+   capture's photo on the exception page in the app, on the key phone, while the exception is open): the photograph, the place and its
    accuracy, the times, whether it was captured offline, how the worker was chosen (face match, picked, by hand)
    and the face score, the engineer's flag if any, and the project manager's remark if they wrote one (a rejection
    needs no reason). For a **supervisor review**, look at the supervisor's team marks in those seven days: which
@@ -72,7 +73,10 @@ really gets no fix, a phone setting, or a person avoiding the fence. It is revie
      (employee, the same date, status, and the reason in its remarks), while the exception is still open; a project
      manager never records it. The project manager then links it on the exception (**Attendance recorded by HR**)
      and writes **Why it was recorded** (at most 500 characters). The system checks that it is the same employee and
-     date and not cancelled; it never creates attendance itself.
+     date and not cancelled; it never creates attendance itself. **On the phone** (P243, only while the owner's
+     setting `exception_record_day_on_phone` is yes; no by default): the HR Exec or HR Head may instead record the
+     day (Present or Half Day) or link one already recorded on the exception page in the app, with the reason, on the
+     key phone; it is linked at once and the project manager still reviews and closes.
    - **If an approved day was wrong** (the worker was not there, or the hours were wrong; owner, 1 December 2026,
      "as recommended"; to be in place before the pilot, P24): **HR cancels** the day's HR attendance in HR's own
      **Attendance** screen, with the reason in its remarks, and records it through an attendance exception for that

@@ -10,6 +10,7 @@ are faked. The live part runs on the test
 site in custom_hr/integration_tests.py.
 """
 import json
+import re
 import sys
 import types
 import unittest
@@ -879,9 +880,45 @@ class AttendanceAfterRejection(Base):
         self.assertLess(guard.index('allows_hr_attendance('), guard.index('frappe.throw('))
 
     def test_nothing_creates_attendance(self):
+        # P243: every call in the module that names Attendance (as an argument, or as a record's doctype) only
+        # reads it, except one get_doc in `record_day`, behind the owner's switch, inserted and submitted as the
+        # signed-in person (never past permissions).
+        import ast
         source = (HR / 'attendance_exception.py').read_text(encoding='utf-8')
-        self.assertNotIn("doctype='Attendance'", source)
-        self.assertNotIn("'doctype': 'Attendance'", source)
+
+        def names_attendance(call):
+            for arg in list(call.args) + [k.value for k in call.keywords]:
+                if isinstance(arg, ast.Constant) and arg.value == 'Attendance':
+                    return True
+                if isinstance(arg, ast.Dict) and any(isinstance(v, ast.Constant) and v.value == 'Attendance'
+                                                     for v in arg.values):
+                    return True
+            return False
+
+        tree = ast.parse(source)
+        for node in tree.body:  # no module-level name for the doctype, which a call could use instead of the text
+            if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(node.value, ast.Constant):
+                self.assertNotEqual(node.value.value, 'Attendance', ast.unparse(node))
+        hr_table = re.compile(r'(?<!Field )\bAttendance\b(?! Entry| Exception)')
+        for call in (n for n in ast.walk(tree) if isinstance(n, ast.Call) and ast.unparse(n.func) == 'frappe.db.sql'):
+            for text in (n.value for n in ast.walk(call) if isinstance(n, ast.Constant) and isinstance(n.value, str)):
+                self.assertIsNone(hr_table.search(text), text)
+        made = []
+        for function in (n for n in tree.body if isinstance(n, ast.FunctionDef)):
+            for call in (n for n in ast.walk(function) if isinstance(n, ast.Call) and names_attendance(n)):
+                how = ast.unparse(call.func)
+                if how == 'frappe.db.get_value':
+                    continue
+                self.assertEqual((function.name, how), ('record_day', 'frappe.get_doc'))
+                made.append(function)
+        self.assertEqual(len(made), 1)
+        body = ast.get_source_segment(source, made[0])
+        self.assertLess(body.index('record_day_on()'), body.index("'doctype': 'Attendance'"))
+        made_part = body.split("'doctype': 'Attendance'", 1)[1].split('attendance_record = attendance.name', 1)[0]
+        self.assertIn('attendance.insert()', made_part)
+        self.assertIn('attendance.submit()', made_part)
+        self.assertNotIn('ignore_permissions', made_part)
+        self.assertNotIn('attendance.flags', body)
 
     def test_the_desk_form_checks_the_link_too(self):
         doc = self.exceptions[self.name]
@@ -895,6 +932,260 @@ class AttendanceAfterRejection(Base):
         good.is_new = lambda: False
         self.m.exc.desk_review(good)
         self.assertEqual(good.attendance_record, 'ATT-1')
+
+
+class RecordDay(Base):
+    """P243 (R18): HR records the exception's worked day from the key phone, only while the admin switch is on, as
+    the signed-in person; or links one already recorded. These fail if the switch is ignored, if a project manager or
+    someone outside HR may do it, if a refused call leaves an Attendance or a link, or if no Activity Log is written."""
+
+    def setUp(self):
+        super().setUp()
+        self.name = self.rejected()['exception']
+        self.on, self.made, self.logged = True, [], []
+        self.patch(self.m.exc, 'record_day_on', lambda: self.on)
+        self.attendance = {'ATT-1': Row(employee='EMP-1', attendance_date=date(2026, 11, 30), docstatus=1)}
+        f, base = self.frappe, self.frappe.get_doc
+        test = self
+
+        class Attendance(Row):
+            def insert(self, **kw):
+                test.assertNotIn('ignore_permissions', kw, 'as the signed-in person')
+                self['name'] = f'ATT-NEW{len(test.made) + 1}'
+                test.made.append(self)
+                test.attendance[self['name']] = Row(employee=self['employee'],
+                                                    attendance_date=self['attendance_date'], docstatus=0)
+                return self
+
+            def submit(self):
+                test.attendance[self['name']]['docstatus'] = 1
+
+        def get_doc(arg, name=None):
+            if isinstance(arg, dict) and arg.get('doctype') == 'Attendance':
+                return Attendance(arg)
+            if isinstance(arg, dict) and arg.get('doctype') == 'Activity Log':
+                return types.SimpleNamespace(insert=lambda **kw: self.logged.append(arg))
+            return base(arg, name)
+
+        self.patch(f, 'get_doc', get_doc)
+        base_value = f.db.get_value
+        self.employee_locks = []
+        self.patch(self.m.service, 'lock_employee', self.employee_locks.append)
+
+        def get_value(doctype, filters=None, fields=None, as_dict=False, **kw):
+            if doctype == EXCEPTION and isinstance(filters, str):
+                self.assertTrue(kw.get('for_update'), 'the link is read again under the lock')
+                return self.exceptions[filters].get(fields)
+            if doctype == 'Attendance' and isinstance(filters, dict):
+                self.assertTrue(kw.get('for_update'), 'the check for that day locks')
+                self.assertEqual(self.employee_locks[-1:], ['EMP-1'], 'the employee is locked before the check')
+                name = next((n for n, a in self.attendance.items() if a['employee'] == filters['employee']
+                             and a['attendance_date'] == filters['attendance_date'] and a['docstatus'] < 2), None)
+                return Row(name=name, docstatus=self.attendance[name]['docstatus']) if name else None
+            return base_value(doctype, filters, fields, as_dict, **kw)
+
+        self.patch(f.db, 'get_value', get_value)
+        self.attendance = {'ATT-1': Row(employee='EMP-1', attendance_date=date(2026, 11, 29), docstatus=1)}
+        f.session.user = 'hrx@x'
+
+    def record(self, status='Present', reason='The site log shows the worker on duty', **kw):
+        return self.m.exc.record_day(self.name, status, reason, kw.get('revision', 1), kw.get('attendance_record'))
+
+    def test_hr_records_the_day_and_it_is_linked(self):
+        answer = self.record(revision=1)
+        self.assertEqual([(a['employee'], a['attendance_date'], a['status']) for a in self.made],
+                         [('EMP-1', date(2026, 11, 30), 'Present')])
+        self.assertEqual(self.attendance['ATT-NEW1']['docstatus'], 1, 'submitted')
+        self.assertEqual((answer['attendance_record'], answer['correction_reason'], answer['revision']),
+                         ('ATT-NEW1', 'The site log shows the worker on duty', 2))
+        self.assertEqual(answer['state'], 'Open', 'the project manager still reviews it')
+        self.assertEqual(self.logged[0]['reference_name'], self.name)
+        self.assertEqual(self.logged[0]['user'], 'hrx@x')
+
+    def test_hr_links_a_day_already_recorded(self):
+        self.frappe.session.user = 'hr@x'
+        self.attendance['ATT-1']['attendance_date'] = date(2026, 11, 30)
+        self.assertEqual(self.record(status=None, attendance_record='ATT-1')['attendance_record'], 'ATT-1')
+        self.assertEqual(self.made, [])
+
+    def test_a_day_already_recorded_is_offered_never_made_twice(self):
+        self.attendance['ATT-1']['attendance_date'] = date(2026, 11, 30)
+        self.assertEqual(self.code(self.record), 'attendance_exists')
+        self.assertEqual((self.frappe.local.response.get('attendance_record'),
+                          self.frappe.local.response.get('attendance_docstatus')), ('ATT-1', 1))
+        self.attendance['ATT-1']['docstatus'] = 0
+        with self.assertRaises(Refused) as refused:
+            self.record()
+        self.assertIn('Submit it in HR', str(refused.exception))
+        self.assertEqual((self.frappe.local.response.get('code'),
+                          self.frappe.local.response.get('attendance_docstatus')), ('attendance_exists', 0))
+        self.attendance['ATT-1']['docstatus'] = 2
+        self.assertEqual(self.record()['attendance_record'], 'ATT-NEW1', 'a cancelled one does not count')
+        self.assertEqual(len(self.made), 1)
+
+    def test_a_draft_is_not_linked(self):
+        self.attendance['ATT-1'].update(attendance_date=date(2026, 11, 30), docstatus=0)
+        self.assertEqual(self.code(lambda: self.record(status=None, attendance_record='ATT-1')),
+                         'attendance_not_submitted')
+        self.assertIsNone(self.exceptions[self.name].get('attendance_record'))
+
+    def test_concerned_hr_another_kind_or_a_capture_exception_is_refused(self):
+        doc = self.exceptions[self.name]
+        doc['captured_by'] = 'hrx@x'
+        self.assertEqual(self.code(self.record), 'not_allowed', 'the HR Exec who marked it')
+        doc['captured_by'] = 'sup@x'
+        doc['kind'] = 'Supervisor review'
+        self.assertEqual(self.code(self.record), 'not_allowed', 'not a rejection')
+        doc['kind'] = 'Rejection'
+        doc['face_capture'] = 'FFC-1'
+        self.assertEqual(self.code(self.record), 'not_allowed', 'the worker is only the server\'s suggestion')
+        doc['employee'] = None
+        self.assertEqual(self.code(self.record), 'not_allowed', 'no worker named')
+        self.assertEqual(self.made, [])
+
+    def test_the_switch_off_refuses_before_anything(self):
+        self.on = False
+        self.assertEqual(self.code(self.record), 'record_day_off')
+        self.assertEqual((self.made, self.exceptions[self.name].get('attendance_record')), ([], None))
+
+    def test_only_hr_of_the_site_never_a_project_manager(self):
+        for user in ('pm@x', 'pmhr@x', 'admin@x', 'sup@x', 'clerk@x'):
+            self.frappe.session.user = user
+            self.assertEqual(self.code(self.record), 'not_allowed', user)
+        self.assertEqual(self.made, [])
+
+    def test_refusals_keep_nothing(self):
+        cases = ((dict(status='Absent'), 'status_unknown'), (dict(reason='  '), 'correction_reason_needed'),
+                 (dict(reason='x' * 501), 'correction_reason_too_long'), (dict(revision=7), 'changed'),
+                 (dict(status=None, attendance_record='ATT-9'), 'attendance_not_found'),
+                 (dict(revision=None), 'version_needed'), (dict(attendance_record='ATT-1'), 'status_or_record'))
+        for kw, code in cases:
+            self.assertEqual(self.code(lambda: self.record(**kw)), code, kw)
+        self.assertEqual((self.made, self.exceptions[self.name].get('attendance_record')), ([], None))
+        self.record()
+        self.assertEqual(self.code(lambda: self.record(revision=2)), 'already_linked', 'read again under the lock')
+        self.exceptions[self.name]['state'] = 'Closed'
+        self.exceptions[self.name]['attendance_record'] = None
+        self.assertEqual(self.code(self.record), 'not_allowed', 'a closed exception allows nothing more')
+
+    def test_the_detail_tells_the_app(self):
+        self.assertTrue(self.m.exc.read(self.name)['can_record_day'])
+        self.frappe.session.user = 'pm@x'
+        self.assertFalse(self.m.exc.read(self.name)['can_record_day'])
+        self.frappe.session.user = 'hrx@x'
+        self.on = False
+        self.assertFalse(self.m.exc.read(self.name)['can_record_day'])
+
+
+class CapturePhoto(Base):
+    """P243 (R17): a rejected face capture's photo, for whoever may review its open exception, on the key phone;
+    never cached, every view in the Access Log; nothing once the exception is closed."""
+
+    JPEG = b'\xff\xd8\xff\xe0' + b'jpeg'
+
+    def setUp(self):
+        super().setUp()
+        from erpnext_drive_integrations.custom_hr import admin_tools, face_queue
+        self.fq, f = face_queue, self.frappe
+        self.exceptions['EXC-9'] = Record(name='EXC-9', kind='Rejection', face_capture='FFC-1', site='SITE-1',
+                                          state='Open', employee='EMP-1', captured_by='sup@x', revision=1,
+                                          rejected_by='pm@x', _store=self.exceptions)
+        self.capture = Row(name='FFC-1', state='Rejected', photo='fq-x.jpg')
+        self.phone, self.content, self.views = True, self.JPEG, []
+        self.patch(admin_tools, 'require_phone', lambda: None if self.phone else self.m.service.stop(
+            'Only your phone can do this.', 'phone_only', PermissionError))
+        self.patch(face_queue, 'photo_content', lambda doc: self.content if doc is self.capture else None)
+        base_get, base_exists = f.get_doc, f.db.exists
+        self.patch(f, 'get_doc', lambda arg, name=None: self.capture if arg == face_queue.QUEUE and name == 'FFC-1'
+                   else base_get(arg, name))
+        self.patch(f.db, 'exists', lambda doctype, name=None: name == 'FFC-1' if doctype == face_queue.QUEUE
+                   else base_exists(doctype, name))
+        access = types.ModuleType('frappe.core.doctype.access_log.access_log')
+        access.make_access_log = lambda **kw: self.views.append((kw, f.session.user))
+        wrappers = types.ModuleType('werkzeug.wrappers')
+
+        class Response:
+            def __init__(self, body, status=200, mimetype=None):
+                self.body, self.status, self.mimetype, self.headers = body, status, mimetype, {}
+
+        wrappers.Response = Response
+        modules = {'frappe.core': types.ModuleType('frappe.core'),
+                   'frappe.core.doctype': types.ModuleType('frappe.core.doctype'),
+                   'frappe.core.doctype.access_log': types.ModuleType('frappe.core.doctype.access_log'),
+                   'frappe.core.doctype.access_log.access_log': access,
+                   'werkzeug': types.ModuleType('werkzeug'), 'werkzeug.wrappers': wrappers}
+        self.saved_modules = {k: sys.modules.get(k) for k in modules}
+        sys.modules.update(modules)
+        f.session.user = 'pm@x'
+
+    def tearDown(self):
+        for key, module in self.saved_modules.items():
+            if module is None:
+                sys.modules.pop(key, None)
+            else:
+                sys.modules[key] = module
+        super().tearDown()
+
+    def photo(self, name='EXC-9'):
+        return self.m.exc.capture_photo(name)
+
+    def test_the_reviewer_gets_it_streamed_and_logged(self):
+        answer = self.photo()
+        self.assertEqual((answer.body, answer.mimetype), (self.JPEG, 'image/jpeg'))
+        self.assertEqual(answer.headers['Cache-Control'], 'no-store, private')
+        self.assertEqual(answer.headers['X-Content-Type-Options'], 'nosniff')
+        self.assertTrue(answer.headers['Content-Disposition'].startswith('inline'))
+        self.assertEqual(self.views, [(dict(doctype=EXCEPTION, document='EXC-9', method='attendance_exception_photo',
+                                            file_type='jpeg'), 'pm@x')])
+
+    def test_nobody_else_and_never_when_closed(self):
+        self.phone = False
+        self.assertEqual(self.code(self.photo), 'phone_only')
+        self.phone = True
+        for user in ('hr@x', 'hrx@x', 'sup@x', 'clerk@x', 'admin@x'):
+            self.frappe.session.user = user
+            self.assertEqual(self.code(self.photo), 'not_allowed', user)
+        self.frappe.roles['wk@x'] = {'Field Attendance Approver'}
+        self.employees['EMP-1'] = 'wk@x'
+        self.frappe.session.user = 'wk@x'
+        self.assertEqual(self.code(self.photo), 'not_allowed', 'the worker, even as a project manager')
+        self.employees['EMP-1'] = None
+        self.frappe.session.user = 'pm@x'
+        self.exceptions['EXC-9']['site'] = 'SITE-2'
+        self.assertEqual(self.code(self.photo), 'not_allowed', 'another site\'s exception')
+        self.exceptions['EXC-9']['site'] = 'SITE-1'
+        self.frappe.session.user = 'pm@x'
+        self.assertEqual(self.code(lambda: self.photo('nope')), 'not_allowed')
+        self.capture['state'] = 'Needs review'
+        self.assertEqual(self.code(self.photo), 'not_allowed', 'a waiting capture: face_queue_photo')
+        self.capture['state'] = 'Rejected'
+        self.exceptions['EXC-9']['state'] = 'Closed'
+        self.assertEqual(self.code(self.photo), 'not_allowed')
+        self.assertEqual(self.views, [])
+
+    def test_the_project_manager_who_rejected_it_may_open_it(self):
+        self.assertEqual(self.exceptions['EXC-9']['rejected_by'], 'pm@x')
+        self.assertEqual(self.photo().body, self.JPEG)
+
+    def test_no_photo_without_its_access_log(self):
+        def broken(**kw):
+            raise RuntimeError('queue down')
+
+        sys.modules['frappe.core.doctype.access_log.access_log'].make_access_log = broken
+        with self.assertRaises(RuntimeError):
+            self.photo()
+
+    def test_no_photo_once_its_copy_is_gone(self):
+        for content in (None, b'not an image'):
+            self.content = content
+            self.assertEqual(self.code(self.photo), 'no_photo')
+        self.assertEqual(self.views, [])
+
+    def test_the_call_counts_views_under_the_face_queue_setting(self):
+        api = (HR / 'api.py').read_text(encoding='utf-8')
+        call = api.split('def attendance_exception_photo(', 1)[0].rsplit('@frappe.whitelist', 1)[1]
+        self.assertIn("(methods=['GET'])", call)
+        self.assertIn("@face_settings.limited('queue_photo_per_hour', methods=('GET',))", call)
 
 
 class EngineerCheck(Base):

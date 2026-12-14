@@ -183,7 +183,11 @@ does not repeat (SOP: [attendance exception review](../../docs/sop/attendance-ex
   in its own **Attendance** screen with the reason, and links it on the exception (`attendance_record`, with a
   `correction_reason` of at most 500 characters), in the Desk form or through `attendance_exception_review`. The
   link must be for the rejected entry's employee and date and not cancelled. Nothing creates attendance
-  automatically. Recording attendance by hand for a field worker is otherwise blocked (`guards.validate_attendance`);
+  automatically. P243 (R18): while the owner-only setting `exception_record_day_on_phone` is yes (no by default), HR
+  may do the same from the key phone (`attendance_exception_record_day`, a signed decision): a new Attendance
+  (Present or Half Day) inserted and submitted as the signed-in person under Frappe HR's own rules, or one already
+  recorded (submitted only), linked with the reason; written in the Activity Log; the project manager still reviews
+  and closes. Not for a rejected face capture's exception (its worker is only the server's suggestion). Recording attendance by hand for a field worker is otherwise blocked (`guards.validate_attendance`);
   it is allowed to a reviewer for the employee and date of an open rejection exception
   (`attendance_exception.allows_hr_attendance`).
 
@@ -214,10 +218,13 @@ does not repeat (SOP: [attendance exception review](../../docs/sop/attendance-ex
 - **Reminder:** a daily job (`attendance_exception.remind`) reminds the reviewers, and updates the admin's alert, of
   an exception still open the set number of days after the rejection, and again every so many days.
 - **The rejected entry:** a reviewer may open an entry that has an exception (`entry`, `entry_photo`, and in the Desk:
-  HR Manager reads Field Attendance Entry, narrowed by the permission hook to such entries).
+  HR Manager reads Field Attendance Entry, narrowed by the permission hook to such entries). **A rejected face
+  capture's photo** (P243, R17): `attendance_exception_photo` streams it on the key phone to whoever may review
+  the exception, while it is not closed, as `face_queue_photo` does (no-store, nosniff, `queue_photo_per_hour`,
+  every view in the Access Log through Frappe's deferred insert).
 - **Desk:** the list **Field Attendance Exception** (`/app/field-attendance-exception`), filtered by site, cause
-  and state. **Phone app:** `attendance_exceptions`, `attendance_exception_detail` and
-  `attendance_exception_review` (see [API.md](API.md)); each person on an exception comes with a name and the role
+  and state. **Phone app:** `attendance_exceptions`, `attendance_exception_detail`, `attendance_exception_review`,
+  `attendance_exception_photo` and `attendance_exception_record_day` (see [API.md](API.md)); each person on an exception comes with a name and the role
   word at the site (`<field>_name`, `<field>_role_word`; NP-11, NM-1), never only a user ID.
 
 **Settings** (Single doctype **Field Attendance Exception Settings**, `/app/field-attendance-exception-settings`;
@@ -901,6 +908,7 @@ list.
 | `auto_check_out_hours` | 12 | 1 to 24 | Hours after a check-in before the automatic check-out: the server checks out at this time; fixed for each entry at its check-in. |
 | `location_max_age_minutes` | 5 | 1 to 30 | Minutes a location may be old at a capture: the server refuses an older one. |
 | `late_save_max_days` | 7 | 1 to 30 | Days a save kept on the phone without signal may be sent later: the server refuses an older one (`too_old_to_save`); decisions are never saved late (owner, 6 December 2026). Also the longest life of the phone's send-only token (BG-1b, "Sending while the phone is locked" below). |
+| `exception_record_day_on_phone` | no | yes or no | **Owner only.** P243 (R18): yes: HR (the site's HR Exec or the HR Head) may record or link an exception's worked day on the key phone (`attendance_exception_record_day`). No: refused with `record_day_off`; HR records the day in its Attendance screen and the project manager links it, as before. OWNER-AGENT: off until the owner turns it on. |
 | `face_approve_on_phone` | no | yes or no | MDD-3 (10 December 2026): yes: the project manager may approve a face capture on the key phone. **No: a face capture can only be rejected (approvals happen only on the key phone)**; the app offers only the rejection, and `face_queue_resolve` refuses every approval from any device, a computer included, with `approve_off`, before any phone request is opened. A rejection always works. |
 | `send_wake_after_minutes` | 30 | 15 to 240 | Minutes a key phone may be silent before it is woken to send: with a live send-only token; once per silence (BG-S9; the job runs every 15 minutes). |
 | `photo_max_side_px` (owner) | 1280 | 640 to 1920 | Longest side of a photo, in pixels: sent from the phone. |

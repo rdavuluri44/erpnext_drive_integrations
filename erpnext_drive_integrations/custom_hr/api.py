@@ -353,6 +353,25 @@ def attendance_exception_review(name, cause=None, action_taken=None, state=None,
                                          correction_reason=correction_reason))
 
 
+@frappe.whitelist(methods=['GET'])
+@face_settings.limited('queue_photo_per_hour', methods=('GET',))
+def attendance_exception_photo(name):
+    """R17 (P243): the rejected face capture's photo of an open exception, streamed to someone who may review it,
+    on the key phone. Refusals: phone_only, not_allowed, no_photo, limit_reached."""
+    return attendance_exception.capture_photo(name)
+
+
+@frappe.whitelist(methods=['POST'])
+def attendance_exception_record_day(name, status=None, reason=None, revision=None, attendance_record=None,
+                                    request_id=None):
+    """R18 (P243): HR records (or links) the exception's worked day from the key phone, while the owner-only
+    setting `exception_record_day_on_phone` is yes. Kept once per `request_id`."""
+    return request_log.once('attendance_exception_record_day', request_id,
+                            lambda: attendance_exception.record_day(name, status, reason, revision, attendance_record),
+                            content=dict(name=name, status=status, reason=reason, revision=revision,
+                                         attendance_record=attendance_record))
+
+
 @frappe.whitelist(methods=['POST'])
 def self_check_in(payload):
     """Kept once per `request_id` (P157): a resend answers the full first answer with `repeated: true`. With a

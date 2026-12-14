@@ -131,6 +131,12 @@ SETTINGS = (
     Setting('face_approve_on_phone', 'no', 'yes_no', 'The project manager may approve a face capture on the key phone',
             'while no, a face capture can only be rejected (approvals happen only on the key phone): the server '
             'refuses every approval from any device, a computer included (approve_off); a rejection always works'),
+    # P243 (R18): HR records an exception's worked day from the key phone (attendance_exception.record_day).
+    # OWNER-AGENT: off by default and the owner's (owner, 1 December 2026: HR records attendance in its own Attendance
+    # screen; turning this on reverses that rule).
+    Setting('exception_record_day_on_phone', 'no', 'yes_no', 'HR may record an exception\'s worked day on the key phone',
+            'while no, attendance_exception_record_day is refused (record_day_off) and HR records the day in its '
+            'Attendance screen; the project manager links it in the review as before', owner_only=True),
     # BG-S9 (owner review, 11 December 2026): the wake-up to send (send_token.wake_job, every 15 minutes).
     Setting('send_wake_after_minutes', 30, 'number', 'Minutes a key phone may be silent before it is woken to send',
             'with a live send-only token; once per silence', 15, 240, phone=False),

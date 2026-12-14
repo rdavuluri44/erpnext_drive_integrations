@@ -138,7 +138,7 @@ phone app makes is carried out once per ID, the same way:
 | `face_identify` | `attempt_id`; a pick (with `employee`) under `<attempt_id>:pick`, so it may reuse the attempt ID of the face check before it. A pick without `attempt_id` is refused (`attempt_id_needed`); a check without one writes nothing | not read, not compared |
 | `drive_store.api.upload_photo` | `client_id` in `payload` | not read, not compared |
 | `self_check_in`, `self_correct`, `self_check_out` | `request_id` in `payload` | used when `request_id` is missing; refused when different |
-| `submit`, `verify`, `review`, `review_many`, `hr_confirm`, `attendance_exception_review` | `request_id` | used when missing; refused when different |
+| `submit`, `verify`, `review`, `review_many`, `hr_confirm`, `attendance_exception_review`, `attendance_exception_record_day` | `request_id` | used when missing; refused when different |
 | `face_enrol`, `face_registration_decide`, `face_queue_resolve`, `face_queue_reject` | `request_id` | used when missing; refused when different |
 | `face_api.face_sync`, `face_reregistration_request`, `face_phone_register`, `face_phone_revoke`, `face_phone_lift`, `face_unblock` | `request_id` | used when missing; refused when different |
 | `team_tasks.api.add`, `team_tasks.api.act`, `team_tasks.inbox.read` | `request_id` | used when missing; refused when different |
@@ -364,6 +364,7 @@ each key by its type and never falls back to its own default for a value it mere
 | `location_max_age_minutes` | whole number | 1 to 30 | `5` |
 | `late_save_max_days` | whole number | 1 to 30 | `7` |
 | `face_approve_on_phone` | text, `"yes"` or `"no"` | `"yes"`, `"no"` | `"no"` |
+| `exception_record_day_on_phone` | text, `"yes"` or `"no"` | `"yes"`, `"no"` | `"no"` |
 | `photo_max_side_px` | whole number | 640 to 1920 | `1280` |
 | `key_unused_days` | whole number | 1 to 90 | `7` |
 | `trace_visible_to` | text | `"admin"`, `"all"` | `"admin"` |
@@ -1164,8 +1165,62 @@ rejected entry as it is now: `state`, `attendance_status`, `shift`, `entry_type`
 `verified_by`, `verification_method`, `verification_flagged`, `verification_remarks`, and `has_photo` (the
 photograph itself through `entry_photo`); `null` for a supervisor review or a rejected capture. And
 `capture_details` for a rejected face capture: `state`, `shift`, `captured_at`, `captured_offline`, `decision`,
-`note`, `suggested_employee`, `remarks`, `source`, `phone_how`, `server_score`, `reason`, `has_photo`; `null`
-otherwise. An unknown name: 404, code `not_found`.
+`note`, `suggested_employee`, `remarks`, `source`, `phone_how`, `server_score`, `reason`, `has_photo` (the
+photograph itself through `attendance_exception_photo`, for a person whose `can_review` is true); `null`
+otherwise. And `can_record_day` (P243): this person may call `attendance_exception_record_day` now. An unknown
+name: 404, code `not_found`.
+
+### `attendance_exception_photo` (GET)
+
+(P243, R17.) Takes `name` (the exception). Streams the photograph of the **rejected face capture** the exception
+names, as `face_queue_photo` does (JPEG, PNG or WebP by its first bytes; inline, `Cache-Control: no-store, private`,
+`Pragma: no-cache`, `X-Content-Type-Options: nosniff`; never a file address or a signed link; the app keeps it in
+memory only). Only on the key phone (`phone_only`), for a person who may review this exception (its `can_review`: for
+a rejection the site's project manager, never the people it is about), while the exception is not closed and the
+capture is `Rejected` (`not_allowed` (403), also for an exception that does not exist or names no capture), and while
+the capture keeps its copy (rejected captures keep it for the face queue's retention days; `no_photo`). At most
+`queue_photo_per_hour` an hour per person (the face queue's setting, counted apart for this call; `limit_reached`).
+Every view is written in the Access Log through Frappe's deferred insert (`make_access_log`, method
+`attendance_exception_photo`, as the viewer, as P229/P232): a failure to queue it means no photo; a view can be
+missing from the log if the server or Redis's cache stops before the queue is flushed (every 15 minutes). A rejected **entry's** photo stays with `entry_photo`.
+
+### `attendance_exception_record_day` (POST)
+
+(P243, R18.) HR records the worked day of a rejection's exception from the key phone, while the owner-only
+setting `exception_record_day_on_phone` is `yes` (`no` by default; then `record_day_off` and HR
+records the day in its own Attendance screen as before). A rejected **face capture's** exception is refused
+(`not_allowed`): its worker is only the server's suggestion and no field records that HR confirmed it (OWNER-AGENT). Takes `name`, `reason` (why the day is recorded after the rejection, at most 500
+characters), `revision` (the exception's revision the person opened; required, `version_needed`), `request_id`, and either `status` (`Present` or
+`Half Day`) to make a new HR Attendance for the exception's employee and date, inserted and submitted **as the
+signed-in person** (Frappe HR's own permissions and Attendance rules decide, and the field attendance guard allows it
+only to the site's HR Exec or the HR Head while the rejection's exception is open), or `attendance_record` to link
+one HR already recorded (only a submitted one). The exception and the employee are locked first, so two HR people at
+once make one record: the second is answered `already_linked` or `attendance_exists`. On MariaDB 11.8 with snapshot
+isolation the second of two calls at the same moment may first get a deadlock error (Frappe's `QueryDeadlockError`);
+the app resends it by itself with the same `request_id` and signature, and then gets `already_linked` or
+`attendance_exists`. Either is linked to the exception under the rules of `attendance_exception_review`'s link;
+the exception's state stays for the project manager's review. A signed decision (`approve`) on the key phone; the
+Activity Log keeps who linked which record and why (subject `attendance-exception-day: <name>`).
+
+Answers `name`, `attendance_record`, `correction_reason`, `state`, `revision` (the new one), and `request_id`.
+
+| Code | Why |
+|---|---|
+| `record_day_off` (403) | the owner-only setting `exception_record_day_on_phone` is `no` |
+| `not_allowed` (403) | not the site's HR Exec or the HR Head; a project manager or a person the exception is about; not a rejection, a rejected face capture, no worker named, or closed |
+| `not_found` (404) | no such exception |
+| `changed` (`TimestampMismatchError`) | `revision` is not the exception's revision now |
+| `version_needed` | no `revision` sent |
+| `status_or_record` | both `status` and `attendance_record` sent: one or the other |
+| `already_linked` | the exception already has its attendance record |
+| `attendance_exists` | that employee and date already have an Attendance that is not cancelled; its name is beside the code as `attendance_record` and its state as `attendance_docstatus` (1 submitted: the app can offer to link it; 0 a draft: it is submitted in HR's Attendance screen first, then linked) |
+| `attendance_not_submitted` | the Attendance to link is a draft; only a submitted one is linked |
+| `status_unknown` | `status` is not `Present` or `Half Day` |
+| `correction_reason_needed`, `correction_reason_too_long` | a reason is needed, at most 500 characters |
+| `attendance_not_found`, `attendance_cancelled`, `attendance_mismatch` | the linked Attendance does not exist, is cancelled, or is not for the exception's employee and date |
+
+Frappe HR's own refusals of the new Attendance (for example a day already recorded, or no permission to create or
+submit an Attendance) come back as Frappe's errors, and nothing is kept.
 
 ### `attendance_exception_review` (POST)
 
@@ -1176,8 +1231,9 @@ characters). A value that is not sent keeps what is there; an empty one clears i
 
 **A rejected day is not counted** (owner, 1 December 2026). When HR finds that the worker did work, HR records the
 attendance in its own Attendance screen with the reason (allowed by hand for a field worker only to a reviewer,
-for the employee and date of an open rejection exception), and links it here. The server creates no attendance. The
-record must be for the same employee and date as the rejected entry and not cancelled. Without
+for the employee and date of an open rejection exception), and links it here. This call creates no attendance. The
+record must be for the same employee and date as the rejected entry and not cancelled. (Since P243, HR may also
+record it from the key phone, `attendance_exception_record_day`, while the owner allows it.) Without
 `state`, an `Open` exception moves to `Under review` and any other keeps its state.
 
 Answers `name`, `kind`, `state`, `cause`, `action_taken`, `attendance_record`, `correction_reason`, `reviewed_by`,
@@ -2516,7 +2572,7 @@ code) or `apple`. The phone app's tokens carry the device of the sign-in they ca
 password session, an API key or another OAuth client is no device.
 
 **Refusals of every verify, approve and pay** (attendance `verify`, `review`, `review_many`, `hr_confirm`,
-`attendance_exception_review`, `face_registration_decide`, `face_queue_resolve` and `face_queue_reject`,
+`attendance_exception_review`, `attendance_exception_record_day`, `face_registration_decide`, `face_queue_resolve` and `face_queue_reject`,
 `team_request_decide`, `approval_decide`, the phone sign-up decisions, `presence_incident_decide`, and every workflow
 decision and payment through the Desk or REST), and of every submit:
 
@@ -2550,6 +2606,7 @@ names another document or field than the table says.
 | `custom_hr.service.hr_confirm` | Field Attendance Entry | `revision` | `revision` |
 | `custom_hr.service.review_entry` | Field Attendance Entry | `revision` | `revision` |
 | `custom_hr.attendance_exception.review` | Field Attendance Exception | `revision` | `revision` |
+| `custom_hr.attendance_exception.record_day` | Field Attendance Exception | `revision` | `revision` |
 | `custom_hr.face_queue.resolve` | Field Face Capture | `modified` | `version` as `face_queue_pending` gives it |
 | `custom_hr.face_queue.reject` | Field Face Capture | `modified` | `version` as `face_queue_pending` gives it |
 | `custom_hr.face_service.confirm_registration` | Field Face Enrolment | `pending_enrolled_at` | `version` as `registrations_to_confirm` gives it |

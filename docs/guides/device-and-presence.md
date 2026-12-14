@@ -114,7 +114,7 @@ and the owner gets the day's list every morning (the admin alert inbox and mail)
   document methods, Data Import).
 
 **Where verify, approve and pay are checked:** the attendance calls (`verify`, `review`, `review_many`,
-`hr_confirm`, `attendance_exception_review`), face registration confirm, the face queue, team requests, the phone
+`hr_confirm`, `attendance_exception_review`, `attendance_exception_record_day`), face registration confirm, the face queue, team requests, the phone
 sign-up decisions, P118's `approval_decide`, the incident decision; every save that moves a workflow state by a
 decision and every submit of a payment document (Payment Entry, Payment Order, Payroll Entry, Salary Slip, a bank or
 cash Journal Entry), whatever route saves it (Desk, `frappe.client`, REST v1 and v2, `run_doc_method`, the workflow's
