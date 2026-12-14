@@ -100,6 +100,21 @@ def read_file(space_id, path, preview=None):
     return b'small:' + FILES[(space_id, path)][:8]
 
 
+def open_part(space_id, path, start, end, etag):
+    """Drive's ranged GET with `If-Match`, as `drive_files._open_part` reads it: 404 without the file, 412 for
+    another version, else exactly bytes `start` to `end`."""
+    links.CALLS.append(('GET-PART', space_id, path, start, end))
+    if links.DRIVE_DOWN[0]:
+        raise drive.DriveError('Drive could not be reached (ConnectionError).')
+    if (space_id, path) not in FILES:
+        raise drive.DriveError(f'Drive answered 404 for GET /dav/spaces/{space_id}/{path}.')
+    content = FILES[(space_id, path)]
+    if etag != f'etag-{len(content)}':
+        raise drive.DriveError(f'Drive answered 412 for GET /dav/spaces/{space_id}/{path}.')
+    for at in range(start, end + 1, 65536):
+        yield content[at:min(at + 65536, end + 1)]
+
+
 class Upload:
     """The uploaded part of a multipart request, as werkzeug hands it over."""
 
@@ -174,6 +189,7 @@ class Site(unittest.TestCase):
         for patch in (mock.patch.object(links.request_log, 'once', links.once),
                       mock.patch.object(drive_files, '_propfind', links.propfind),
                       mock.patch.object(drive_files, '_open', links.open_file),
+                      mock.patch.object(drive_files, '_open_part', open_part),
                       mock.patch.object(drive_files, '_put', put),
                       mock.patch.object(drive_files, '_folders', folders),
                       mock.patch.object(drive, 'create_space', create_space),
@@ -292,7 +308,8 @@ class ProjectSpace(Site):
         content = FILES[(SPACE, PLAN)]
         self.assertEqual(answer, {'project': 'PROJ-1', 'path': PLAN, 'name': 'plan.pdf', 'size': len(content),
                                   'modified': '', 'type': 'application/pdf', 'version': f'etag-{len(content)}',
-                                  'image': False, 'sensitive': False, 'too_large': False})
+                                  'image': False, 'sensitive': False, 'too_large': False,
+                                  'part_bytes': 4 * 1024 * 1024, 'too_large_for_parts': False})
         self.assertTrue(api.details(project='PROJ-1', path=links.PAYSLIP)['sensitive'])
         self.assertTrue(api.details(project='PROJ-1', path='North Yard/2026-12-01/yard.jpg')['image'])
 
@@ -339,6 +356,139 @@ class ProjectSpace(Site):
         base.as_user(PM)
         api.fetch(project='PROJ-1', path=PLAN)     # another person has their own count
         self.assertEqual(len(self.sent), 11)
+
+
+class InParts(Site):
+    """A large file of a project's Drive space, fetched in parts (P244, #225 need 11): every part checks the person's
+    folders and the version, and the parts add up to the file."""
+
+    BIG = 'North Yard/survey.mp4'
+    MB = 1024 * 1024
+
+    def setUp(self):
+        super().setUp()
+        self.content = bytes(range(256)) * (10 * 1024 + 7)          # 2.5 MB and a bit
+        FILES[(SPACE, self.BIG)] = self.content
+        links.set_settings(max_file_mb=1, part_mb=1)
+        base.as_user(SUP)
+
+    def part(self, start, version=None, user=SUP, path=None):
+        base.as_user(user)
+        return api.fetch(project='PROJ-1', path=path or self.BIG, start=start,
+                         version=version or f'etag-{len(self.content)}')
+
+    def test_a_file_too_large_to_fetch_whole_comes_in_parts_that_add_up_to_it(self):
+        info = api.details(project='PROJ-1', path=self.BIG)
+        self.assertEqual((info['too_large'], info['too_large_for_parts'], info['part_bytes']), (True, False, self.MB))
+        got, start, parts = b'', 0, 0
+        while start < info['size']:
+            response = self.part(str(start), info['version'])
+            self.assertEqual(response.headers['X-Part-SHA256'], links.sha(response.content))
+            self.assertEqual((response.headers['X-Part-Start'], response.headers['X-File-Size'],
+                              response.headers['X-File-Version']), (str(start), str(len(self.content)),
+                                                                    info['version']))
+            self.assertNotIn('X-File-SHA256', response.headers, 'a part never claims to be the whole file')
+            got += response.content
+            start += response.size
+            parts += 1
+        self.assertEqual((got, parts), (self.content, 3))
+        import hashlib
+        self.assertIn('SHA1:' + hashlib.sha1(self.content).hexdigest(), response.headers['X-File-Checksum'],
+                      'Drive\'s own checksum of the whole file, to check the parts put together')
+        self.assertEqual(len(self.sent[-1][2]), len(self.content) - 2 * self.MB, 'the last part is shorter')
+        resumed = self.part(self.MB)                                    # after a lost signal: from where it stopped
+        self.assertEqual(resumed.content, self.content[self.MB:2 * self.MB])
+
+    def test_every_part_checks_the_persons_folders_and_a_bad_part_is_refused(self):
+        cases = ((OTHER_SUP, self.BIG, 0, None, 'no_access'),
+                 (ACCOUNTS, self.BIG, 0, None, 'no_access'),
+                 (SUP, 'North Yard/../South Gate/gate.pdf', 0, None, 'path_invalid'),
+                 (SUP, 'North Yard/none.mp4', 0, 'etag-1', 'file_not_found'),
+                 (SUP, self.BIG, '-1', None, 'part_invalid'),
+                 (SUP, self.BIG, '1e3', None, 'part_invalid'),
+                 (SUP, self.BIG, True, None, 'part_invalid'),
+                 (SUP, self.BIG, len(self.content), None, 'part_invalid'),     # past the end
+                 (SUP, self.BIG, 0, 'etag "x"', 'part_invalid'),
+                 (SUP, self.BIG, 0, 'etag-1', 'file_changed'))
+        for user, path, start, version, code in cases:
+            self.assertEqual(base.code_of(lambda: self.part(start, version, user, path))[0], code,
+                             (user, path, start, version))
+        base.as_user(SUP)
+        self.assertEqual(base.code_of(lambda: api.fetch(project='PROJ-1', path=self.BIG, start=0))[0],
+                         'part_invalid', 'no version, no part')
+        self.assertEqual(self.sent, [], 'nothing was handed over')
+        self.assertEqual([c for c in links.CALLS if c[0] == 'GET-PART'], [], 'Drive was not asked for a byte')
+
+    def test_a_file_changed_between_two_parts_is_refused_and_starts_again(self):
+        first = self.part(0)
+        FILES[(SPACE, self.BIG)] = self.content + b'more'
+        self.assertEqual(base.code_of(lambda: self.part(first.size))[0], 'file_changed')
+        with mock.patch.object(drive_files, '_propfind', lambda space_id, path: links.propfind(space_id, path)
+                               .replace(f'etag-{len(self.content) + 4}'.encode(), f'etag-{len(self.content)}'.encode())):
+            self.assertEqual(base.code_of(lambda: self.part(first.size))[0], 'file_changed',
+                             'changed between the look and the read: Drive\'s If-Match refuses it')
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_file_above_the_parts_limit_is_not_fetched_and_drive_down_is_said(self):
+        links.set_settings(part_file_mb=2)
+        self.assertTrue(api.details(project='PROJ-1', path=self.BIG)['too_large_for_parts'])
+        self.assertEqual(base.code_of(lambda: self.part(0))[0], 'file_too_large')
+        links.set_settings(part_file_mb=1000)
+        with mock.patch.object(drive_files, '_open_part', side_effect=drive.DriveError('Drive answered 500 for GET.')):
+            self.assertEqual(base.code_of(lambda: self.part(0))[0], 'drive_unavailable')
+        self.assertEqual(self.sent, [])
+
+    def test_parts_are_limited_by_person_and_hour_apart_from_whole_files(self):
+        links.set_settings(parts_per_person_hour=10)
+        for _ in range(10):
+            self.part(0)
+        self.assertEqual(base.code_of(lambda: self.part(0))[0], 'rate_limited')
+        api.fetch(project='PROJ-1', path=PLAN)                     # a whole small file still opens
+        self.part(0, user=PM)                                       # another person has their own count
+        self.assertEqual(len(self.sent), 12)
+
+    def test_opening_a_file_in_parts_counts_against_the_files_an_hour_and_a_resumed_part_does_not(self):
+        links.set_settings(fetches_per_person_hour=10)       # the lowest the setting allows
+        for _ in range(10):
+            self.part(0)                                    # each first part is an opening
+        self.assertEqual(base.code_of(lambda: self.part(0))[0], 'rate_limited', 'a small file in one part too')
+        self.assertEqual(base.code_of(lambda: api.fetch(project='PROJ-1', path=PLAN))[0], 'rate_limited',
+                         'whole files and openings in parts share the one limit')
+        self.part(self.MB)                                  # resuming the version opened this hour still goes on
+        self.part(2 * self.MB)
+        self.assertEqual(len(self.sent), 12)
+        self.part(self.MB, user=PM)                         # a first part from the middle is an opening too
+        for _ in range(9):
+            self.part(0, user=PM)
+        self.assertEqual(base.code_of(lambda: self.part(0, user=PM))[0], 'rate_limited')
+        self.assertEqual(len(self.sent), 22)
+
+    def test_a_log_that_cannot_be_written_fails_the_fetch_and_the_next_try_writes_it(self):
+        log = sys.modules['frappe.core.doctype.access_log.access_log']
+        with mock.patch.object(log, 'make_access_log', side_effect=RuntimeError('the log is down')):
+            for call in (lambda: self.part(0), lambda: api.fetch(project='PROJ-1', path=PLAN)):
+                self.assertEqual(base.code_of(call)[0], 'log_unavailable', 'a code the app retries on')
+        self.assertEqual((self.sent, base.ACCESS), ([], []), 'nothing handed over without its log')
+        self.part(0)
+        api.fetch(project='PROJ-1', path=PLAN)
+        self.assertEqual([row['page'] for row in base.ACCESS], [self.BIG, PLAN], 'the retry writes the row')
+
+    def test_the_access_log_has_one_row_per_person_and_file_version_an_hour(self):
+        for start in (0, self.MB, 2 * self.MB, 0):
+            self.part(start)
+        api.fetch(project='PROJ-1', path=PLAN)
+        api.fetch(project='PROJ-1', path=PLAN)
+        self.part(0, user=PM)
+        self.assertEqual(base.ACCESS, [
+            {'doctype': 'Project', 'document': 'PROJ-1', 'method': 'file_links.fetch', 'file_type': 'mp4',
+             'page': self.BIG},
+            {'doctype': 'Project', 'document': 'PROJ-1', 'method': 'file_links.fetch', 'file_type': 'pdf',
+             'page': PLAN},
+            {'doctype': 'Project', 'document': 'PROJ-1', 'method': 'file_links.fetch', 'file_type': 'mp4',
+             'page': self.BIG}])
+        refused = len(base.ACCESS)
+        base.code_of(lambda: self.part(0, user=OTHER_SUP))
+        self.assertEqual(len(base.ACCESS), refused, 'a refused part is no opening')
 
 
 class SendingALink(Site):
@@ -685,6 +835,39 @@ class DriveAndChatAtTheWire(unittest.TestCase):
         self.assertNotIn('drive.internal', str(caught.exception))
         self.assertNotIn(links.DRIVE_TOKEN, str(caught.exception))
 
+    def test_a_part_is_asked_of_drive_by_range_and_version_and_only_that_part_is_passed_on(self):
+        outer = self
+
+        class Ranged:
+            def __init__(self, status, content_range, body):
+                self.status_code, self.headers, self.body = status, {'Content-Range': content_range}, body
+
+            def iter_content(self, size):
+                yield self.body
+
+            def close(self):
+                outer.closed = True
+
+        answers = [Ranged(206, 'bytes 10-19/100', b'x' * 10), Ranged(200, '', b'x' * 100),
+                   Ranged(206, 'bytes 0-99/100', b'x' * 100), Ranged(206, 'bytes 10-19/100', b'x' * 9)]
+        with mock.patch.object(drive, '_call', lambda method, url, auth, **more: (
+                self.requests.append((method, url, more['headers'])), answers.pop(0))[1]), \
+                mock.patch.object(drive, '_auth', lambda: 'Bearer x'):
+            self.assertEqual(b''.join(drive_files.part(SPACE, 'a/b.mp4', 10, 19, 'etag-7')), b'x' * 10)
+            self.assertEqual(self.requests[-1][2], {'Range': 'bytes=10-19', 'If-Match': '"etag-7"'})
+            for _ in range(3):        # a whole file, another range, a short part: never passed on as the part
+                with self.assertRaises(drive.DriveError):
+                    b''.join(drive_files.part(SPACE, 'a/b.mp4', 10, 19, 'etag-7'))
+        self.assertTrue(self.closed)
+
+    def test_drives_412_and_404_for_a_part_become_a_changed_and_a_missing_file(self):
+        for status, error in ((412, drive_files.FileChanged), (404, drive_files.FileGone)):
+            answer = types.SimpleNamespace(status_code=status, headers={}, content=b'', close=lambda: None)
+            with mock.patch.object(drive.requests, 'request', lambda *args, **more: answer), \
+                    mock.patch.object(drive, '_auth', lambda: 'Bearer x'):
+                with self.assertRaises(error, msg=status):
+                    b''.join(drive_files.part(SPACE, 'a/b.mp4', 0, 9, 'etag-7'))
+
     def test_the_bot_reads_one_persons_place_and_the_rooms_address(self):
         chat = bot()
         self.assertEqual(chat.membership(ROOM_SITE, member(SUP)), 'join')
@@ -705,7 +888,9 @@ class SwitchedOff(Site):
             fake.conf['cloud_features'] = features
             base.as_user(SUP)
             for call in (api.places, lambda: api.details(project='PROJ-1', path=PLAN),
-                         lambda: api.fetch(project='PROJ-1', path=PLAN), send_link, lambda: send_upload(),
+                         lambda: api.fetch(project='PROJ-1', path=PLAN),
+                         lambda: api.fetch(project='PROJ-1', path=PLAN, start=0, version='etag-1'),
+                         send_link, lambda: send_upload(),
                          lambda: api.chat_file(link=answer['link']),
                          lambda: api.chat_file(link=answer['link'], preview=1)):
                 self.assertEqual(base.code_of(call), ('not_available', 'PermissionError'), features)
@@ -764,7 +949,8 @@ class Wiring(unittest.TestCase):
             self.assertIn(f'`{code}`', readme, code)
             self.assertIn(f'`{code}`', guide, code)
             self.assertIn(code, api_source, code)
-        for key in ('fetches_per_person_hour', 'chat_files_per_person_day', 'chat_upload_mb', 'chat_refused_types'):
+        for key in ('fetches_per_person_hour', 'chat_files_per_person_day', 'chat_upload_mb', 'chat_refused_types',
+                    'part_file_mb', 'part_mb', 'parts_per_person_hour'):
             self.assertIn(f'| `{key}` |', readme, key)
             self.assertIn(f'| `{key}` |', guide, key)
         self.assertIn(inside_rules.MESSAGE_KEY, readme)

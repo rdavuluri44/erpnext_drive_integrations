@@ -4,6 +4,44 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Drive files on the phone: a large file in parts (P244, #225 need 11, 13 December 2026)
+
+- **Decision (P244; the MD's need 11 on #225: everything works fully in the phone app; for the owner's review):** a file of
+  a project's Drive space that is too large to fetch whole (`max_file_mb`), or any file over a weak signal, reaches
+  the phone in parts. The existing `file_links.api.fetch` takes two more arguments, `start` (a byte offset) and
+  `version` (the `version` of `details`), and then answers one part of `part_mb` (shorter at the end) with
+  `X-Part-Start`, `X-Part-SHA256`, `X-File-Size`, `X-File-Version` and `X-File-Checksum` (Drive's own checksums of
+  the whole file). Without `start` it answers the whole file as before. `details` also answers `part_bytes` and
+  `too_large_for_parts`.
+- **Kept as the whole-file download:** every part checks the person's own site folders again (the photo store's
+  rule), the feature switch and the sign-in; the answer is always a download with `Cache-Control: no-store` and
+  `X-Content-Type-Options: nosniff`; Drive's address and token are in no answer. Drive is asked for exactly that
+  range of that version (`Range`, `If-Match`), so a file changed between parts is refused (`file_changed`) and the
+  app starts again; an answer from Drive that is not exactly the part is never passed on (DRIVE-7e).
+- **New settings (agent defaults, admin, in File Link Settings):** `part_file_mb` 1000 (1 to 10000; only one part
+  passes through the server at a time, so it may be above `max_file_mb`), `part_mb` 4 (1 to 32; about a minute at
+  0.5 Mbit/s), `parts_per_person_hour` 600 (10 to 10000; 2.4 GB a person an hour). Opening a file in parts (a part
+  at `start` 0, or the first part of a file version this hour) also counts against `fetches_per_person_hour`, as a
+  whole fetch does, so a small file in one part never goes around that limit; a resumed download does not count
+  again (second review, 13 December 2026).
+- **Access Log:** the first opening of a file version by a person in an hour, whole or in parts, is written in
+  Frappe's Access Log (deferred insert, as P232); a log that cannot be written fails the call, and the opening is
+  marked only after the row is written, so the next try writes it. Before this the
+  whole-file `fetch` wrote no Access Log.
+- **OWNER-AGENT (safest defaults built, the owner may change them):** the three numbers; one Access Log row per person,
+  file version and hour rather than one per part; a part argument on `fetch` rather than an HTTP `Range` header (an
+  argument is named in the call's contract and plain to test); a PDF preview of office files for the phone (R28) is
+  left for later and not built; `file_links/api.py` is not in the mobile contract's modules (as before), so the
+  fingerprint does not change.
+- **Alternatives:** a new call beside `fetch` (two calls with the same rules); Drive's own ranged download with the
+  app's token (project spaces are not the person's in Drive); a whole-file SHA-256 per part (the server would read
+  the whole file for every part).
+- **Where:** guide `docs/guides/files-and-links.md` ("A large file in parts", the rules, the settings);
+  `erpnext_drive_integrations/file_links/` (`api.fetch`, `inside.fetch_part`, `inside._opened`,
+  `inside_rules.part_args`, `part_end`, `drive_files.part`, `rules.SETTINGS`), File Link Settings, the module
+  README; `docs/upstream-customizations.md` DRIVE-7e; tests `tests/test_chat_files.py` (`InParts`,
+  `DriveAndChatAtTheWire`). AI-assisted by Claude Code.
+
 ### Thin clients: the admin approves a waiting one on a page, after the code is read out over the phone (P234, 13 December 2026)
 
 - **Decision (owner, 13 December 2026):** "mobile phones are personal but thinclients are shared ... adding a usb.key

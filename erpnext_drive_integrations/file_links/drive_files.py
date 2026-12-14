@@ -5,6 +5,7 @@ These two functions are what a module needs to keep a link instead of a copy:
 
 * `resolve(space_id, path)`: the file's space, path, Drive id, name, size, Drive's own checksum and version mark;
 * `stream(space_id, path)`: its bytes in pieces, never the whole file in memory.
+* `part(space_id, path, start, end, etag)`: one part of one version of it (a large file for the phone, #225).
 
 `fingerprint` reads a file through once and answers its SHA-256 and size (Drive's own checksums are SHA-1, MD5 and
 Adler-32, so the SHA-256 is ours). Nothing is kept on this server.
@@ -12,7 +13,7 @@ Adler-32, so the SHA-256 is ours). Nothing is kept on this server.
 `store(space_id, path, source)` keeps a new file (a file uploaded into a chat room, P181) and never writes over one
 that is there.
 
-All HTTP goes through `_propfind`, `_open`, `_put` and `_folders`, which use the photo store's Drive account and its
+All HTTP goes through `_propfind`, `_open`, `_open_part`, `_put` and `_folders`, which use the photo store's Drive account and its
 `_call` (`drive_store/drive.py`): the same account, token renewal and errors without a credential. A test stands in
 for them. Drive's address and token never leave this file.
 """
@@ -36,6 +37,10 @@ class TooLarge(drive.DriveError):
     """The file is larger than the caller allows."""
 
 
+class FileChanged(drive.DriveError):
+    """Drive holds another version of the file than the one asked for."""
+
+
 # ---------- the two Drive calls (a test stands in for these) ----------
 
 def _propfind(space_id, path):
@@ -48,6 +53,23 @@ def _open(space_id, path):
     """The file's bytes in pieces (WebDAV GET, read as a stream)."""
     response = drive._call('GET', drive._dav(space_id, path), drive._auth(), stream=True)
     try:
+        yield from response.iter_content(CHUNK)
+    except drive.requests.RequestException as error:
+        raise drive.DriveError(f'Drive stopped answering while the file was read ({type(error).__name__}).') from None
+    finally:
+        response.close()
+
+
+def _open_part(space_id, path, start, end, etag):
+    """Bytes `start` to `end` of the file, only while Drive holds version `etag` (WebDAV GET with `Range` and
+    `If-Match`, read as a stream). Drive must answer 206 with exactly that range: a whole file is never passed on as
+    a part."""
+    response = drive._call('GET', drive._dav(space_id, path), drive._auth(), stream=True,
+                           headers={'Range': f'bytes={start}-{end}', 'If-Match': f'"{etag}"'})
+    try:
+        if (response.status_code != 206
+                or response.headers.get('Content-Range', '').split('/')[0] != f'bytes {start}-{end}'):
+            raise drive.DriveError('Drive did not answer the part that was asked for.')
         yield from response.iter_content(CHUNK)
     except drive.requests.RequestException as error:
         raise drive.DriveError(f'Drive stopped answering while the file was read ({type(error).__name__}).') from None
@@ -116,6 +138,28 @@ def stream(space_id, path, limit_bytes=None):
         if _gone(error):
             raise FileGone('Drive has no file at this place.') from None
         raise
+
+
+def part(space_id, path, start, end, etag):
+    """Bytes `start` to `end` (both included) of version `etag` of the file, in pieces. Raises `FileChanged` when
+    Drive holds another version, `FileGone` or `drive.DriveError` as `resolve`, and `drive.DriveError` when Drive
+    answers more or less than the part."""
+    path = drive.clean_path(path)
+    want, read = end - start + 1, 0
+    try:
+        for piece in _open_part(space_id, path, start, end, etag):
+            read += len(piece)
+            if read > want:
+                raise drive.DriveError('Drive answered more than the part.')
+            yield piece
+    except drive.DriveError as error:
+        if ' 412 ' in str(error):
+            raise FileChanged('Drive holds another version of this file.') from None
+        if _gone(error):
+            raise FileGone('Drive has no file at this place.') from None
+        raise
+    if read != want:
+        raise drive.DriveError('Drive answered less than the part.')
 
 
 class FileThere(drive.DriveError):

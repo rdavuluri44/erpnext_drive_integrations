@@ -11,7 +11,7 @@ The calls for files attached to ERP records (P20) are in `erp_files.py`.
 
 Files for signed-in people (P181, P73, P74; `inside.py`, `inside_rules.py`):
 
-- `places`, `details`, `fetch`: a project's Drive space in the app (a folder is listed by the photo store's
+- `places`, `details`, `fetch`: a project's Drive space in the app (`fetch` also in parts, for a large file) (a folder is listed by the photo store's
   `drive_store.api.files`).
 - `chat_link`, `chat_upload`: a file sent in a chat room is kept in Drive and the message keeps a link.
 - `chat_file`: that file, for a person who is in the room.
@@ -85,17 +85,37 @@ def places():
 
 @frappe.whitelist(methods=['GET'])
 def details(project=None, path=None):
-    """Answers {project, path, name, size, modified, type, version, image, sensitive, too_large} for one file in one
-    of my own site folders. `version` changes when the file does; `too_large` says `fetch` will refuse it.
-    Refusals: not_available, not_signed_in, no_access, path_invalid, file_not_found, drive_unavailable."""
+    """Answers {project, path, name, size, modified, type, version, image, sensitive, too_large, part_bytes,
+    too_large_for_parts} for one file in one of my own site folders. `version` changes when the file does;
+    `too_large` says `fetch` will refuse the whole file, `too_large_for_parts` that it refuses its parts too;
+    `part_bytes` is the length of one part. Refusals: not_available, not_signed_in, no_access, path_invalid,
+    file_not_found, drive_unavailable."""
     return inside.details(project, path)
 
 
 @frappe.whitelist(methods=['GET'])
-def fetch(project=None, path=None):
-    """The file itself, as a download (`application/octet-stream`, with `X-File-SHA256`). Refusals: those of
-    `details`, rate_limited, file_too_large."""
-    return _send(inside.fetch(project, path))
+def fetch(project=None, path=None, start=None, version=None):
+    """The file itself, as a download (`application/octet-stream`, with `X-File-SHA256`). With `start` (a byte
+    offset) and `version` (as `details` answered it), one part of it instead, for a large file over a weak signal:
+    bytes `start` to the end of the part (`part_bytes` long, shorter at the file's end), with `X-Part-Start`,
+    `X-Part-SHA256` (the part's), `X-File-Size`, `X-File-Version` and `X-File-Checksum` (Drive's own checksums of the
+    whole file, for example `SHA1:... MD5:... ADLER32:...`); the next part starts at `start` + `Content-Length`.
+    Refusals: those of `details`, rate_limited, file_too_large, log_unavailable; with `start`: part_invalid,
+    file_changed."""
+    if start is None:
+        return _send(inside.fetch(project, path))
+    answer = inside.fetch_part(project, path, start, version)
+    try:
+        response = _send(answer, 'X-Part-SHA256')
+        headers = getattr(response, 'headers', None)
+        if headers is not None:
+            for name, value in (('X-Part-Start', answer['start']), ('X-File-Size', answer['total']),
+                                ('X-File-Version', answer['version']), ('X-File-Checksum', answer['checksum'])):
+                headers[name] = str(value)
+    except BaseException:
+        answer['file'].close()   # no answer will close the temporary file
+        raise
+    return response
 
 
 @frappe.whitelist(methods=['POST'])
@@ -154,13 +174,13 @@ def _upload():
     return files.get('file') if files else None
 
 
-def _send(answer):
+def _send(answer, digest_header='X-File-SHA256'):
     """A file as the answer: always a download, never shown on this site's address (`public._file_response`)."""
     from erpnext_drive_integrations.file_links import public
     response = public._file_response(answer['file'], answer['name'], answer['size'])
     headers = getattr(response, 'headers', None)
     if headers is not None:
-        headers['X-File-SHA256'] = answer['sha256']
+        headers[digest_header] = answer['sha256']
     return response
 
 

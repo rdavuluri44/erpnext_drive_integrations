@@ -118,6 +118,22 @@ the person may open (`places`), lists a folder (the photo store's `files`), read
 and fetches it (`fetch`). Only the folders of the person's own sites open. A person's own files and the spaces
 they are a member of are read by the app at Drive itself, with its own token.
 
+**Built (server side): a large file in parts (P244, #225 need 11, 13 December 2026).** A file too large to fetch whole
+(`max_file_mb`), or any file over a weak signal, comes to the phone in parts:
+1. The app reads `details`: the file's `size`, `version` and the length of one part (`part_bytes`).
+2. It calls `fetch` with `start` = 0 and `version`, then with `start` at the end of what it holds, until the file is
+   complete, and checks each part against its `X-Part-SHA256` and the whole against Drive's own checksum
+   (`X-File-Checksum`).
+3. After a lost signal it goes on from the first byte it does not hold; nothing is fetched twice.
+4. Each part checks the person's site folders again, and Drive hands over exactly that range of that version. A
+   file changed in between is refused (`file_changed`): the app starts again. A file above `part_file_mb` is
+   refused (`file_too_large`). Parts are counted per person and hour (`parts_per_person_hour`); opening a file in parts also counts as
+   one file opened (`fetches_per_person_hour`), a resumed download does not. A very large file can take more than
+   an hour: with `part_mb` 1, a 1000 MB file needs 1000 parts, above the default 600 an hour; the app waits and
+   goes on in the next hour.
+5. The first opening of a file version by a person in an hour, whole or in parts, is written in the Access Log.
+A PDF preview of office files is not built (OWNER-AGENT: later).
+
 **Built: a file in a mail being written (P17).**
 1. In a mail client, the person picks a Drive file they may read and names the mail's recipients (`mail_links`).
 2. An ordinary file gets one link for the mail's recipients. A sensitive file, or one the sender asks a code for,
@@ -203,6 +219,9 @@ Planned exceptions: without signal a file waits encrypted on the phone for at mo
 | The exact version is opened; a changed file is refused unless the sender said "always the latest" | agent default, 5 December | built |
 | Drive accepts the app's own sign-in token; the business system only opens project spaces, by the photo store's rule | owner, 5 December | the business system's calls are built; Drive's side is planned |
 | Programs and scripts are not taken into chat | agent default, 5 December | built (`chat_refused_types`) |
+| A large file of a project's space reaches the phone in parts (`fetch` with `start` and `version`); each part checks the person's folders and the version again; 4 MB parts, files up to 1000 MB, 600 parts a person an hour by default (settings) | MD's need 11 on #225 (everything works in the phone app); numbers: agent default, 13 December (OWNER-AGENT: the numbers, and whether the cap stays above `max_file_mb`) | built (server side) |
+| Opening a project-space file through the business system is written in the Access Log, once per person, file version and hour | agent default, 13 December (OWNER-AGENT: once an hour, or every part) | built |
+| A PDF preview of office files for the phone | MD's plan (R28) | OWNER-AGENT: later; not built |
 | ~~Chat server keeps chat photos~~ (29 November) | replaced 4 December | |
 | ~~Mail links only over 200 KB~~ (24 November) | replaced 4 December | |
 | Videos at most 60 seconds, 720p | P106 | planned in the phone app; the server checks only the size (`chat_upload_mb`) |
@@ -246,7 +265,8 @@ Planned exceptions: without signal a file waits encrypted on the phone for at mo
 **Calls.** Signed in (`erpnext_drive_integrations.file_links.api`): `make` (POST, with a request ID), `mine`
 (GET), `revoke` (POST, with a request ID), `record` (GET). Open, POST only
 (`erpnext_drive_integrations.file_links.public`): `look`, `send_code`, `download`. Signed in, for a project's
-space and files in chat (the same `api`): `places` (GET), `details` (GET), `fetch` (GET), `chat_link` (POST, with
+space and files in chat (the same `api`): `places` (GET), `details` (GET), `fetch` (GET; with `start` and `version`
+one part of the file), `chat_link` (POST, with
 a request ID), `chat_upload` (POST, multipart, with a request ID), `chat_file` (GET); a folder is listed by the
 photo store's `drive_store.api.files`. Mail (signed in, `api`): `mail_links` and `mail_full_copy` (POST, with a
 request ID). ERP records (signed in, `erpnext_drive_integrations.file_links.erp_files`): `attach` (POST, through
@@ -261,7 +281,9 @@ calls (answered as `{ok: false, code, message}`): `not_available`, `rate_limited
 `link_revoked`, `link_locked`, `download_limit`, `code_needed`, `code_expired`, `wrong_code`, `code_not_needed`,
 `mail_failed`, `file_changed`, `file_gone`, `file_too_large`, `drive_unavailable`. A project's space and files in
 chat, besides the signed-in ones: `room_invalid`, `room_unknown`, `not_a_member`, `no_chat_name`,
-`chat_unavailable`, `file_needed`, `file_empty`, `name_invalid`, `type_refused`, `not_an_image`, `not_found`; and
+`chat_unavailable`, `file_needed`, `file_empty`, `name_invalid`, `type_refused`, `not_an_image`, `not_found`,
+`part_invalid` and `file_changed` (`fetch` in parts), `log_unavailable` (`fetch`: the Access Log could not be
+written; the app tries again); and
 `chat_file` answers `link_ended`, `link_revoked`, `file_changed`, `file_gone`, `file_too_large` and
 `drive_unavailable` as `{ok: false, code, message}`, so the refusal stays on the download record. Mail and ERP
 records, besides those of the signed-in calls: `recipients_needed`, `too_many_recipients`, `too_many_files`,
@@ -288,6 +310,9 @@ records, besides those of the signed-in calls: `recipients_needed`, `too_many_re
 | `fetches_per_person_hour` | 120 | 10 to 2000 | admin |
 | `chat_files_per_person_day` | 200 | 1 to 5000 | admin |
 | `chat_upload_mb` | 25 | 1 to 500 | admin |
+| `part_file_mb` | 1000 | 1 to 10000 | admin |
+| `part_mb` | 4 | 1 to 32 | admin |
+| `parts_per_person_hour` | 600 | 10 to 10000 | admin |
 | `maker_roles` | System Manager, HR Manager, Accounts Manager | 1 to 20 existing roles | admin |
 | `sensitive_words` | ID, salary and bank words (see the README) | at most 100 lines | admin |
 | `notice` | the recording notice | one line, at most 500 characters | admin, with the lawyer |

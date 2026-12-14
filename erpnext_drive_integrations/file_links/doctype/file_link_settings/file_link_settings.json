@@ -4,7 +4,7 @@
  "module": "File Links",
  "engine": "InnoDB",
  "creation": "2026-12-05 20:00:00.000000",
- "modified": "2026-12-05 23:00:00.000000",
+ "modified": "2026-12-13 12:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "issingle": 1,
@@ -12,7 +12,7 @@
  "sort_field": "modified",
  "sort_order": "DESC",
  "states": [],
- "description": "The settings of our own link page (P182): how long a link lasts, how many downloads it allows, the one-time code, the rate limits, the largest file, who may make links, which files are sensitive and the notice on the page. Admin only; limits checked on save; the one-time code's minutes and tries are changed only by the owner; every change is kept in the versions (who, what, when). Also the limits of files for signed-in people (P181): files opened through the business system in an hour, files sent into chat in a day, the largest upload into chat and the file endings chat does not take. Also the settings of files in mail and on ERP records (P17, P20): the limits of one mail, the largest attached file, the record types kept in Drive, our own mail domains and the legal reasons for a full copy.",
+ "description": "The settings of our own link page (P182): how long a link lasts, how many downloads it allows, the one-time code, the rate limits, the largest file, who may make links, which files are sensitive and the notice on the page. Admin only; limits checked on save; the one-time code's minutes and tries are changed only by the owner; every change is kept in the versions (who, what, when). Also the limits of files for signed-in people (P181): files opened through the business system in an hour, files sent into chat in a day, the largest upload into chat and the file endings chat does not take; and the largest file, the part size and the parts an hour when the phone app fetches a large file in parts. Also the settings of files in mail and on ERP records (P17, P20): the limits of one mail, the largest attached file, the record types kept in Drive, our own mail domains and the legal reasons for a full copy.",
  "permissions": [
   {
    "role": "System Manager",
@@ -38,6 +38,9 @@
   "fetches_per_person_hour",
   "chat_files_per_person_day",
   "chat_upload_mb",
+  "part_file_mb",
+  "part_mb",
+  "parts_per_person_hour",
   "lists_section",
   "maker_roles",
   "sensitive_words",
@@ -181,6 +184,30 @@
    "label": "Largest file uploaded into chat through the business system, in MB",
    "default": "25",
    "reqd": 1
+  },
+  {
+   "fieldname": "part_file_mb",
+   "fieldtype": "Int",
+   "label": "Largest file the phone app fetches in parts, in MB",
+   "default": "1000",
+   "reqd": 1,
+   "description": "1 to 10000; default 1000. A large file of a project's Drive space reaches the phone in parts over a weak signal; only one part passes through the server at a time."
+  },
+  {
+   "fieldname": "part_mb",
+   "fieldtype": "Int",
+   "label": "Size of one part the phone app fetches, in MB",
+   "default": "4",
+   "reqd": 1,
+   "description": "1 to 32; default 4."
+  },
+  {
+   "fieldname": "parts_per_person_hour",
+   "fieldtype": "Int",
+   "label": "Parts of files one signed-in person fetches in an hour",
+   "default": "600",
+   "reqd": 1,
+   "description": "10 to 10000; default 600."
   },
   {
    "fieldname": "lists_section",
