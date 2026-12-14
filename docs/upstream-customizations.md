@@ -1966,6 +1966,37 @@ every authentik upgrade.**
   `docs/guides/sign-in.md`. The profiles (with the deployment's name and the live flow names) are in the private
   companion.
 
+### AUTHENTIK-20 The gateway's bare 400 on its return address becomes a page that starts the sign-in again (P252)
+
+- **What and why (owner, 14 December 2026):** the embedded proxy outpost (the sign-in gateway in front of the ERP)
+  sets its session cookie when a sign-in starts, with `Max-Age` = the provider's `access_token_validity` + 1 second
+  (`minutes=5` on production, `configuration.json`, "Workspace ERPNext gateway"). When the sign-in page waits longer
+  (the passkey prompt left open), the browser drops the cookie, and the gateway answers its return address
+  `/outpost.goauthentik.io/callback` with an empty 400 ("auth callback without a valid session cookie"); the browser
+  shows "HTTP ERROR 400" and the person is stuck. The same empty 400 comes when another request of the same site
+  deleted the pending cookie, or when two tabs signed in at once. On that one address only, the proxy replaces the 400
+  with our page `signin-restart.html` (Traefik `errors` middleware, the page served from the ERP's assets). Its
+  script goes to the page the person asked for (the `redirect` claim of the gateway's state token, read but never
+  trusted, used only when it is on the same site and not one of the gateway's own addresses; otherwise `/app`). The
+  sign-in service's own session exists already, so the person lands there without a second passkey. At most 2
+  automatic restarts a minute per tab (session storage), then a "Sign in again" button; without session storage only
+  the button.
+- **Relies on:** the gateway's return address being `/outpost.goauthentik.io/callback`, its failure being a 400 (not a
+  redirect or another status), and its state being a JWT with a `redirect` claim (made against authentik 2026.8.7). If
+  the claim goes, the page still works and opens the Desk.
+- **Upgrade:** **re-check** on an authentik upgrade: on the test site, open
+  `/outpost.goauthentik.io/callback?X-authentik-auth-callback=true&state=x&code=x` without the gateway's cookie; the
+  page must show and lead into a fresh sign-in (`tests/test_signin_restart.py` checks the routes and the page's
+  rules). **Silent** if the gateway changes the status or the address: the old empty 400 is back.
+- **Workaround to retire** once upstream restarts the sign-in itself: goauthentik/authentik
+  [#26447](https://github.com/goauthentik/authentik/issues/26447),
+  [#26642](https://github.com/goauthentik/authentik/issues/26642),
+  [#27723](https://github.com/goauthentik/authentik/issues/27723). The thin client also sends such a tab back to the
+  Desk from its own extension (THINCLIENT-3, P252), for an ERP that does not carry this page yet.
+- **Files:** `deployment/config/proxy/identity-apps.yaml` (`erp-public-auth-callback`, `public-signin-restart`),
+  `tools/prepare_ingress.py` (`outpost-return`, `signin-restart`), `erpnext_drive_integrations/public/signin-restart.html`
+  and `.js`, `docs/guides/sign-in.md`.
+
 ## ownCloud oCIS and ownCloud Web (Drive)
 
 Made against: oCIS 8.2.3, ownCloud Web 12.5.0. Being moved to 9.0 (P126): checked from the source of

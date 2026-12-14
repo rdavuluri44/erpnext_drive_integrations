@@ -177,6 +177,8 @@
         "tests/test_portal_deep_link.py",
         "erpnext_drive_integrations/portal/*",
         "erpnext_drive_integrations/public/session.js",
+        "erpnext_drive_integrations/public/signin-restart.*",
+        "tests/test_signin_restart.py",
         "erpnext_drive_integrations/public/push-client.js",
         "erpnext_drive_integrations/public/push-worker.js",
         "erpnext_drive_integrations/public/two-level-menu-*.js",
@@ -210,6 +212,7 @@
       "tests": [
         "tests/test_app_menu_link.py",
         "tests/test_logout_and_signin.py",
+        "tests/test_signin_restart.py",
         "tests/test_desk_signout.py",
         "tests/test_portal_deep_link.py",
         "tests/portal/test_mobile.py",
