@@ -1994,7 +1994,7 @@ every authentik upgrade.**
   [#27723](https://github.com/goauthentik/authentik/issues/27723). The thin client also sends such a tab back to the
   Desk from its own extension (THINCLIENT-3, P252), for an ERP that does not carry this page yet.
 - **Files:** `deployment/config/proxy/identity-apps.yaml` (`erp-public-auth-callback`, `public-signin-restart`),
-  `tools/prepare_ingress.py` (`outpost-callback`, `signin-restart`), `erpnext_drive_integrations/public/signin-restart.html`
+  `tools/prepare_ingress.py` (`outpost-return`, `signin-restart`), `erpnext_drive_integrations/public/signin-restart.html`
   and `.js`, `docs/guides/sign-in.md`.
 
 ## ownCloud oCIS and ownCloud Web (Drive)

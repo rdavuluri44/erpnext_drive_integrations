@@ -148,7 +148,7 @@ def prepare(source, profile):
     # P252: the gateway's return address, as production's erp-public-auth-callback (identity-apps.yaml). A return after
     # the gateway's cookie expired gets an empty 400; the page signin-restart.html starts the sign-in again.
     middlewares['signin-restart']={'errors':{'status':['400'],'service':prefix+'-erp','query':SIGNIN_RESTART_PAGE}}
-    route('outpost-callback',hosts['erp'],erp_outpost,310,'Path(`/outpost.goauthentik.io/callback`)',
+    route('outpost-return',hosts['erp'],erp_outpost,310,'Path(`/outpost.goauthentik.io/callback`)',
           middleware=['signin-restart'])
     # These app endpoints perform their own signed OIDC / CSRF / token checks.
     # Only the exact public bootstrap/static endpoints bypass the outpost.

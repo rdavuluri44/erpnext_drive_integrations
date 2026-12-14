@@ -234,7 +234,7 @@ activity.
 - `portal/guard.py`: the `cmd=` refusal;
 - `public/signin-restart.html` and `signin-restart.js` (P252): the page shown instead of the gateway's empty 400 on
   its return address, through the proxy routes `erp-public-auth-callback` and `public-signin-restart` in
-  `deployment/config/proxy/identity-apps.yaml` (production) and `outpost-callback` in `tools/prepare_ingress.py` (test);
+  `deployment/config/proxy/identity-apps.yaml` (production) and `outpost-return` in `tools/prepare_ingress.py` (test);
 - `portal/combined.py`: user creation on a combined site;
 - `integrations/authentik/`: the blueprint, providers list, first administrator and invitations;
 - `deployment/stacks/identity.compose.json`.

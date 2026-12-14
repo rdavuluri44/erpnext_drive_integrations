@@ -50,7 +50,7 @@ class Routes(unittest.TestCase):
                         {'hosts': hosts, 'ingress_prefix': 'isolated', 'tier': 'test',
                          'erp_test_identity_origin': 'https://test-sso.example.net'}):
             http = ingress(ROOT, profile)['http']
-            callback = http['routers']['isolated-outpost-callback']
+            callback = http['routers']['isolated-outpost-return']
             self.assertEqual(callback['rule'], 'Host(`test.example.net`) && Path(`/outpost.goauthentik.io/callback`)')
             self.assertEqual(callback['service'], http['routers']['isolated-outpost']['service'])
             self.assertGreater(callback['priority'], http['routers']['isolated-outpost']['priority'])
