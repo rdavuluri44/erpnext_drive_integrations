@@ -21,4 +21,19 @@ def get_context(context):
     context.configured = bool(frappe.conf.get('cloud_thinclient_approval'))
     context.minutes = app_settings.value('thinclient_waiting_minutes')
     context.typed = rules.TYPED
+    context.enrolment, context.enrolment_error, context.published = enrolment()
     return context
+
+
+def enrolment():
+    """P235: the company's Universal Client enrolment (server and code) for the admin, and whether the published
+    enrolment has that code. (settings or None, the config's error or '', (status, sentence) or None)."""
+    from erpnext_drive_integrations.private_network import thinclient_enrolment as enrol
+    try:
+        settings = enrol.config(frappe.conf.get('cloud_thinclient_enrolment'))
+    except enrol.ConfigError as exc:
+        return None, str(exc), None
+    if not settings:
+        return None, '', None
+    status = enrol.published(settings)
+    return settings, '', (status, enrol.PUBLISHED[status])

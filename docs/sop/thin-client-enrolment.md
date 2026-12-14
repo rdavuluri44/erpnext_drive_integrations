@@ -41,6 +41,11 @@ changes. A person checks the code once and keeps the sheet, because no code can 
 3. The sheet: `enrolment.txt` (server, code and the QR code's text) and, when zxing-cpp is installed
    (`apt install zxing-cpp-tools`), `enrol-qr.svg`. Print the server, the code and the QR code on one page. To print it
    again later without signing: `sign_settings.py --profile <profile> --show-enrolment --out <folder>`.
+   - So the ERP's admin can read them too (owner, 14 December 2026): the operator puts the server and the code into
+     the ERP site's deployment profile (`cloud_thinclient_enrolment`: `server`, `code`, exactly as step 1 printed them)
+     and deploys. The admin's page **Thin clients waiting** then shows "Setting up a Universal Client" with both, and
+     says whether the published `enrol.json` has that code. If it says "another code", stop: do not set up PCs until
+     the code in the profile and the published enrolment agree (sign and publish again, or correct the profile).
 
 ### B. A new PC (IT or the person at the PC)
 

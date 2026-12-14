@@ -9468,3 +9468,26 @@ check themselves in keep their existing workflows.
   `qemu_stick_test.sh`, `integrations/headscale/settings-nginx.conf`; tests `tests/test_thinclient_stick_xz.py`,
   `tests/test_headscale_module.py`; guide `docs/guides/thin-clients.md`, SOP `docs/sop/thin-client-image.md`
   (1, "Download a stick image and write a stick"). AI-assisted by Claude Code.
+
+### Universal Client: the enrolment code on the admin's "Thin clients waiting" page (P235 with P234, 14 December 2026)
+
+- **Why (owner, 14 December 2026, relayed):** the enrolment code should be visible to admins, for example on the
+  ERP's "Thin clients waiting" page, not only in a root-only file on the server. The code is a public fingerprint, not a
+  secret. The P235 entry of 13 December already named this page as the place that "can follow".
+- **Decision (proposed in the pull request):**
+  - **Site config `cloud_thinclient_enrolment`** (`server`, `code`; deployment profile, as `cloud_thinclient_approval`)
+    names the company's settings server and its code, exactly as `sign_settings.py` prints them. The admin's page shows
+    them in "Setting up a Universal Client"; the Desk's menu entry appears with this block alone too.
+  - **The code comes from the config, never from the server**, so whoever answers at the address cannot make the page
+    show another company's code. The page also reads the published `enrol.json` (5 seconds, no redirects) and says
+    whether its keyring has the code: `matches`, `differs` (stop setting up PCs) or `unreadable`.
+  - The ERP's code check and fingerprint are the thin client's (`tcenrol`), copied in `thinclient_enrolment.py`; a
+    test checks both give the same code for the same keyring.
+- **Alternatives set aside:** computing the code from the bundle the server serves (the server would then choose the
+  code the admin reads out); a QR code on the page (the sheet already carries one, and the owner kept thin-client
+  approval to the admin by phone); an admin setting in Phone App Settings (it is a deployment value tied to the
+  company's key, not an operational choice).
+- **Where:** `erpnext_drive_integrations/private_network/thinclient_enrolment.py`, `www/thinclient_approvals.py`,
+  `www/thinclient-approvals.html`, `private_network/desk.py`, the private-network README; tests
+  `tests/test_thinclient_enrolment_erp.py`; guide `docs/guides/thin-clients.md` (section 8), SOP
+  `docs/sop/thin-client-enrolment.md` (A, step 3). AI-assisted by Claude Code.
