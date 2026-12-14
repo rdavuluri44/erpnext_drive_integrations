@@ -399,6 +399,41 @@ class Versions(SiteTest):
         self.assertEqual(self.a.location_max_age(NOW + timedelta(hours=3)), timedelta(minutes=2))  # now is stricter
 
 
+class SignatureException(SiteTest):
+    """P217 (S10), the owner's exception (owner, 14 December 2026: "ok"): phone-key signatures may be switched off on
+    a production site, by the owner only, logged as a settings version, with a standing notice in the alert inbox.
+    These fail if an admin can switch it off or back on, if a `no` written around the page is obeyed, or if the notice
+    is missing while it is off or stays open after it is on again."""
+
+    def test_the_owner_switches_it_off_on_production_and_the_notice_stands(self):
+        self.assertFalse(self.a.test_tier())  # a production site
+        with self.assertRaises(Refused):
+            self.save_page('Phone App Settings', {'decision_signature': 'no'}, 'admin@x')
+        self.assertEqual(self.site.alerts, [])
+        self.save_page('Phone App Settings', {'decision_signature': 'no'}, 'owner@x')
+        self.assertEqual(self.a.values()['decision_signature'], 'no')
+        self.assertEqual(self.site.alerts, [('decision-signature-off', 'open', 'warning')])  # at once, not in an hour
+        newest = json.loads(max(self.site.versions, key=lambda r: r.version).settings)
+        self.assertEqual(newest['app']['decision_signature'], 'no')  # logged as a numbered settings version
+        self.assertTrue(self.a.check_settings()['signature_off'])  # and kept standing hourly
+        self.assertEqual(self.site.alerts[1], ('decision-signature-off', 'open', 'warning'))
+        self.save_page('Phone App Settings', {'remind_hours': 4}, 'admin@x')  # the admin's other settings still save
+        with self.assertRaises(Refused):  # but not ending the owner's exception
+            self.save_page('Phone App Settings', {'decision_signature': 'yes'}, 'admin@x')
+        self.save_page('Phone App Settings', {'decision_signature': 'yes'}, 'owner@x')
+        self.assertEqual(self.site.alerts[-1], ('decision-signature-off', 'resolved', 'warning'))
+        self.assertFalse(self.a.check_settings()['signature_off'])
+
+    def test_a_no_written_around_the_page_is_not_obeyed(self):
+        self.save_page('Phone App Settings', {'remind_hours': 4}, 'admin@x')
+        self.site.singles['Phone App Settings']['decision_signature'] = 'no'  # a script wrote it
+        self.a.forget_newest()
+        self.assertEqual(self.a.values()['decision_signature'], 'yes')
+        report = self.a.check_settings()
+        self.assertEqual((report['held'], report['signature_off']), (['decision_signature'], False))
+        self.assertIn(('phone-app-settings-held', 'open', 'critical'), self.site.alerts)
+
+
 class AroundThePage(SiteTest):
     def test_a_security_value_written_without_the_page_is_not_used_and_alerted_hourly(self):
         self.save_page('Phone App Settings', {'lock_misses': 5}, 'admin@x')

@@ -499,7 +499,7 @@
    "fieldtype": "Select",
    "options": "yes\nno",
    "default": "yes",
-   "description": "Default yes; allowed yes or no. Every verify, approve and pay from the app carries the phone key's signature over that very request (one fingerprint). No is accepted only on a test site, while app builds roll out. Security setting (owner only).",
+   "description": "Default yes; allowed yes or no. Every verify, approve and pay from the app carries the phone key's signature over that very request (one fingerprint). No is the owner's exception until the app that signs ships: decisions are then accepted without the signature, and the admin alert inbox shows a standing notice while it is no. Security setting (owner only).",
    "permlevel": 1
   },
   {

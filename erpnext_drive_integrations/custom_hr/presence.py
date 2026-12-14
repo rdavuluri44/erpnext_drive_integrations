@@ -427,10 +427,11 @@ SIGNED_DECISION_LOCAL = 'p217_signed'
 
 def signed_decisions_on():
     """MDD-2: every verify, approve and pay is signed by the phone key. The owner's switch `decision_signature` turns
-    it off only on a test site (O1, owner's agent, 10 December 2026): on any other tier a stored `no` is not obeyed
-    (and its page refuses to save it)."""
-    from erpnext_drive_integrations.custom_hr import app_settings
-    return setting('decision_signature') != 'no' or not app_settings.test_tier()
+    it off on any site under the owner's exception (owner, 14 December 2026: "ok", until the app that signs ships;
+    it replaced O1, which allowed it only on a test site). Only the owner's own save counts: a `no` written around
+    the page is held at the newest settings version (app_settings.values), and while it is off the admin alert inbox
+    shows a standing notice (app_settings.signature_notice)."""
+    return setting('decision_signature') != 'no'
 
 
 def decision_target():

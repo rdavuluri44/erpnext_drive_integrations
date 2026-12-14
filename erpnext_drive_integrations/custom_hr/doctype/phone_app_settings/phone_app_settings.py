@@ -21,9 +21,13 @@ class PhoneAppSettings(Document):
         held = [k for k, v in version.items()
                 if app_settings.effective(app_settings.BY_KEY[k], previous.get(k)) != v]
         previous.update(version)
+        # P217 (S10): the switch as it applied before this save, so on_update raises or closes its standing notice
+        # at once when it changes (the hourly check keeps it standing).
+        self.flags.signature_was = app_settings.effective(app_settings.BY_KEY['decision_signature'],
+                                                          previous.get('decision_signature'))
         roles = set(frappe.get_all('Role', pluck='name'))
         try:
-            values = app_settings.validate(stored, previous, is_owner(), roles, held, app_settings.test_tier())
+            values = app_settings.validate(stored, previous, is_owner(), roles, held)
             seen = set()
             for row in self.get(app_settings.MODULE_RULES) or []:
                 role, modules = app_settings.module_rule(row.role, row.modules, roles)
@@ -39,3 +43,7 @@ class PhoneAppSettings(Document):
 
     def on_update(self):
         app_settings.record_version(self.doctype)
+        was = (self.flags or {}).get('signature_was')
+        if was is not None and was != self.get('decision_signature'):
+            app_settings.forget_newest()
+            app_settings.signature_notice()

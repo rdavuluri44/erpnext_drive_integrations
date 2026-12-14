@@ -79,21 +79,22 @@ class Ranges(unittest.TestCase):
         with self.assertRaises(a.SettingError):
             a.validate({'lock_away_minutes': ''}, {'lock_away_minutes': 10})
 
-    def test_signed_approvals_are_switched_off_only_on_a_test_site(self):
-        # P217 (S10), O1: decision_signature is the owner's, and `no` is saved only on a test site.
+    def test_signed_approvals_are_switched_off_by_the_owner_only(self):
+        # P217 (S10): decision_signature is the owner's. O1 (`no` only on a test site) was replaced by the owner's
+        # exception (owner, 14 December 2026: "ok"): the owner may save `no` on any site until the signing app ships.
         for key in ('decision_signature', 'decision_signature_seconds', 'decision_web_view_unsigned'):
             self.assertIn(key, a.OWNER_ONLY)
         self.assertEqual([a.DEFAULTS[k] for k in ('decision_signature', 'decision_signature_seconds',
                                                   'decision_web_view_unsigned')], ['yes', 120, 'no'])
         # O2 (owner, 11 December 2026): no switch of its own; an Apple sign-in follows apple_signin_approvals.
         self.assertNotIn('decision_apple_unsigned', a.DEFAULTS)
+        self.assertEqual(a.validate({'decision_signature': 'no'}, {}, owner=True)['decision_signature'], 'no')
         with self.assertRaises(a.SettingError) as caught:
-            a.validate({'decision_signature': 'no'}, {}, owner=True)
-        self.assertEqual(caught.exception.code, 'test_site_only')
-        self.assertEqual(a.validate({'decision_signature': 'no'}, {}, owner=True, test_tier=True)['decision_signature'],
-                         'no')
+            a.validate({'decision_signature': 'no'}, {}, owner=False)
+        self.assertEqual(caught.exception.code, 'owner_only')
+        # Back on is the owner's too (an admin cannot end the owner's exception early, or start it).
         with self.assertRaises(a.SettingError) as caught:
-            a.validate({'decision_signature': 'no'}, {}, owner=False, test_tier=True)
+            a.validate({'decision_signature': 'yes'}, {'decision_signature': 'no'}, owner=False)
         self.assertEqual(caught.exception.code, 'owner_only')
         for bad in (29, 601):
             with self.assertRaises(a.SettingError):

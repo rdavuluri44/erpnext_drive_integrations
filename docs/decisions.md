@@ -8215,7 +8215,8 @@ check themselves in keep their existing workflows.
   per use):**
   - every verify, approve and pay from the key phone's app carries `X-Signed-Decision`, kind `decision`, over the
     person, the call, the request ID, the body's SHA-256 and the time, used once within `decision_signature_seconds`
-    (120, owner only, 30 to 600); `decision_signature` = no only on a test site (O1); **the owner's answers (11
+    (120, owner only, 30 to 600); `decision_signature` = no only on a test site (O1; **replaced 14 December 2026** by the
+    owner's exception below, "Phone-key signatures off on production until the app that signs ships"); **the owner's answers (11
     December 2026 on #225):** O2, an Apple-exception sign-in's verify, approve or pay may go unsigned only while the
     owner's `apple_signin_approvals` is on, each recorded for the owner's daily summary as before (no setting of its
     own; `decision_apple_unsigned` is gone); O3, web pages on the phone stay refused (`decision_web_view_unsigned` =
@@ -9500,3 +9501,32 @@ check themselves in keep their existing workflows.
   `deployment/stacks/mounts.json`, `tools/runtime_mounts.py`, `tools/prepare_runtime.py`; register OFFICE-9; tests
   `tests/test_onlyoffice_visiblecells.py`, `tests/onlyoffice_visiblecells.test.js`; guide `docs/guides/visible-cells.md`
   (linked from `docs/guides/office-editor.md`). AI-assisted by Claude Code.
+### Phone-key signatures off on production until the app that signs ships (P217, the owner's exception, 14 December 2026)
+
+- **Owner (14 December 2026):** asked "release the ERP side today with S10's signature check off until the app is
+  out?", answered "ok". Recorded in the private records as the owner's exception.
+- **Why:** the thin clients got P231 (the Web window below the Desk bar) on 13 December without its Desk side, which is
+  on main together with S10 (P217). S10 refuses every verify, approve and pay that does not carry the phone key's
+  signature, and the phone app that signs them is not released yet; releasing main as it was would stop every phone
+  approval.
+- **Decision (replaces O1, "`decision_signature` = no only on a test site", 10 December 2026, for the time of the
+  exception):**
+  - the owner may switch `decision_signature` to no on any site, production included; it stays an owner-only security
+    setting (an admin can neither switch it off nor back on), every change is a numbered settings version and in the
+    page's version history, and a no written around the page (a script, a database write) is not obeyed (held at the
+    newest version and alerted hourly as before);
+  - while it is no, the admin alert inbox shows a standing notice, "Phone-key signatures are switched off" (key
+    `decision-signature-off`, warning): raised at once when the owner saves no, kept by the hourly settings check, and
+    closed when it is yes again;
+  - while it is no, phone decisions are proven by the session only, as on production before S10: no weaker than
+    production before this release. The refusal `test_site_only` is retired;
+  - **correction:** the owner switches it back to yes in the release that ships the app that signs, and the
+    production allowance is removed then (O1 or a stricter rule comes back).
+- **Alternatives:** release the Desk side of P231 alone without S10 (a separate branch off the released revision: more
+  to test and a second line of code to carry); keep the Web sites out of the thin clients' settings until the app ships
+  (the thin clients' Web app would wait for days).
+- **Where:** `custom_hr/app_settings.py` (`validate`, `signature_notice`, `check_settings`), `custom_hr/presence.py`
+  (`signed_decisions_on`), `custom_hr/doctype/phone_app_settings/` (the field's description, the notice at save);
+  tests `tests/test_custom_hr_app_settings.py`, `tests/test_custom_hr_app_settings_site.py` (`SignatureException`),
+  `tests/test_presence_gates.py`; guide `docs/guides/device-and-presence.md`, `custom_hr/README.md`, `custom_hr/API.md`.
+  AI-assisted by Claude Code.

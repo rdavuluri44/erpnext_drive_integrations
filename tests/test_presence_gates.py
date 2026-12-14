@@ -1189,8 +1189,8 @@ DECIDED = ('Field Team Request', 'Field Attendance Entry')
 class SignedDecisions(Site):
     """P217 (S10), part 1: a verify, approve or pay from the key phone's app carries the phone key's signature over that
     very request. These fail if an unsigned, changed, moved, late, reused or wrongly kinded signature passes; if a
-    web page or an Apple sign-in passes while their owner-only switch has its stricter default; or if the switch
-    `decision_signature = no` is obeyed outside a test site."""
+    web page or an Apple sign-in passes while their owner-only switch has its stricter default; or if an unsigned
+    decision is refused while the owner's switch `decision_signature` is no (the owner's exception, any site)."""
 
     METHOD = 'erpnext_drive_integrations.custom_hr.api.verify'
 
@@ -1711,14 +1711,21 @@ class SignedDecisions(Site):
                     recorded.assert_called_once()  # in the owner's daily summary (apple_daily_digest)
             self.forget_device()
 
-    def test_switched_off_only_on_a_test_site_O1(self):
+    def test_switched_off_by_the_owners_exception_on_any_site(self):
+        # O1 (no only on a test site) replaced by the owner's exception (owner, 14 December 2026: "ok"): the setting
+        # as it applies (the owner's own save; a write around the page is held, app_settings.values) is obeyed on
+        # every tier, and an unsigned decision passes while it is no.
         from erpnext_drive_integrations.custom_hr import app_settings
-        SETTINGS['decision_signature'] = 'no'
         self.app_request()
-        self.refused('signature_needed', presence.guard, 'verify')  # production: a stored no is not obeyed
-        with mock.patch.object(app_settings, 'test_tier', return_value=True):
-            self.app_request()
-            presence.guard('verify')
+        self.refused('signature_needed', presence.guard, 'verify')  # the default: signed
+        SETTINGS['decision_signature'] = 'no'
+        for tier in (False, True):
+            with mock.patch.object(app_settings, 'test_tier', return_value=tier):
+                self.app_request()
+                presence.guard('verify')
+        SETTINGS['decision_signature'] = 'yes'
+        self.app_request()
+        self.refused('signature_needed', presence.guard, 'verify')
         with mock.patch.dict('os.environ', {'CLOUD_DEPLOYMENT_TIER': 'test'}):
             fake.conf = Bag(cloud_sso_enforced=True, cloud_test_copy=True)
             self.assertTrue(app_settings.test_tier())

@@ -177,12 +177,16 @@ SETTINGS = (
             'members of the Apple exception group verify, approve and pay from their Apple sign-in; turn it off the '
             'day the iPhone app ships', owner_only=True, phone=False),
     # Signed decisions (P217, S10; MDD-2): every verify, approve and pay from the key phone's app is signed by the
-    # phone key. Off only on a test site (O1, owner's agent, 10 December 2026: the page refuses `no` elsewhere, and
-    # the server does not obey a stored `no` there). O2 (owner): an Apple sign-in follows `apple_signin_approvals`;
-    # O3 (owner): a web page on the phone stays refused.
+    # phone key. O1 (owner's agent, 10 December 2026) allowed `no` only on a test site; replaced by the owner's
+    # exception (owner, 14 December 2026: "ok"): the owner may switch it off on any site until the app that signs
+    # ships, and while it is off the admin alert inbox shows a standing notice (`signature_notice`). Only the owner
+    # changes it (owner_only), every change is a settings version, and a `no` written around the page is not obeyed
+    # (held at the newest version). O2 (owner): an Apple sign-in follows `apple_signin_approvals`; O3 (owner): a web
+    # page on the phone stays refused while signatures are on.
     Setting('decision_signature', 'yes', 'yes_no', 'Approvals signed by the phone key',
-            "every verify, approve and pay from the app carries the phone key's signature over that request; no is "
-            'allowed only on a test site, while app builds roll out', owner_only=True, phone=False),
+            "every verify, approve and pay from the app carries the phone key's signature over that request; no "
+            "(the owner's exception, until the app that signs ships) accepts them without it, and the admin alert "
+            'inbox shows a standing notice while it is no', owner_only=True, phone=False),
     Setting('decision_signature_seconds', 120, 'number', 'Seconds a decision\'s signature stays valid',
             'from the fingerprint to its arrival, after the phone\'s clock difference', 30, 600, owner_only=True),
     # MD, 11 December 2026: a decision approved with the fingerprint is sent again by the app after a lost answer or
@@ -366,7 +370,7 @@ def held_back(values, newest):
 HELD_MESSAGE = '{label}: a security setting was changed outside this page; only the owner can confirm or restore it.'
 
 
-def validate(stored, previous=None, owner=False, existing_roles=None, held=(), test_tier=False):
+def validate(stored, previous=None, owner=False, existing_roles=None, held=()):
     """For the doctype's validate(): every value in range, and the security settings changed only by the owner.
     `previous`: what applies now (the newest version's security values; an empty entry stands for the default).
     `held`: the security keys the database holds differently from that version (written around the page), refused
@@ -380,11 +384,7 @@ def validate(stored, previous=None, owner=False, existing_roles=None, held=(), t
                     raise SettingError(HELD_MESSAGE.format(label=setting.label), 'owner_only_held')
                 raise SettingError(f'{setting.label} is a security setting: only the owner can change it.',
                                    'owner_only')
-    values = resolve(stored, existing_roles)
-    if values['decision_signature'] == 'no' and not test_tier:
-        raise SettingError('Approvals signed by the phone key can be switched off only on a test site.',
-                           'test_site_only')
-    return values
+    return resolve(stored, existing_roles)
 
 
 def modules_for(user_roles, default_modules, rules):
@@ -567,16 +567,35 @@ def tell_owners(title, detail):
             frappe.log_error(title='The owner could not be told about a security setting')
 
 
+SIGNATURE_OFF = 'decision-signature-off'
+SIGNATURE_OFF_TITLE = 'Phone-key signatures are switched off'
+SIGNATURE_OFF_DETAIL = ("Approvals signed by the phone key (decision_signature) is no, under the owner's exception: "
+                        'verify, approve and pay from the app are accepted without the phone key\'s signature, as '
+                        'before signed approvals. This stays until the app that signs ships; only the owner can switch '
+                        'it back on, in Phone App Settings.')
+
+
+def signature_notice(current_values=None):
+    """P217 (S10), the owner's exception (14 December 2026): while `decision_signature` is no, a standing notice in
+    the admin alert inbox (one entry, kept open; closed when it is yes again). Hourly from `check_settings`, and at
+    once from the page's save when the switch changes. True while it is off."""
+    off = (current_values if current_values is not None else values()).get('decision_signature') == 'no'
+    alert(SIGNATURE_OFF, SIGNATURE_OFF_TITLE, SIGNATURE_OFF_DETAIL if off else 'Back to normal: signed again.',
+          'open' if off else 'resolved', 'warning')
+    return off
+
+
 def check_settings():
     """Hourly: tell the admin, once, about a setting written around its page (a security value held at the newest
     version, or a value out of range), and close the alert when all is well again. The face numbers too. A held
     security value is critical, and the owners are told as well (once per change of what is held). Also: server
-    scripts switched on (they can write a page around its checks)."""
+    scripts switched on (they can write a page around its checks), and the standing notice while phone-key
+    signatures are switched off (`signature_notice`)."""
     import frappe
     from erpnext_drive_integrations.custom_hr import face_settings
     forget_newest()
     app, face = {}, {}
-    values(report=app)
+    signature_off = signature_notice(values(report=app))
     face_settings.values(report=face)
     held = app['held'] + face['held']
     scripts = bool(frappe.conf.get('server_script_enabled'))
@@ -602,7 +621,7 @@ def check_settings():
                         'These security settings differ from the newest settings version and are not used: ' + now
                         + '. Only you can confirm or restore them, on their settings page.')
         frappe.db.set_default(HELD_SEEN, now)
-    return {'held': held, 'bad': app['bad'], 'server_scripts': scripts}
+    return {'held': held, 'bad': app['bad'], 'server_scripts': scripts, 'signature_off': signature_off}
 
 
 def version_values(part):
