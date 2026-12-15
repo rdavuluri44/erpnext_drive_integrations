@@ -2,6 +2,13 @@
   "_comment": "P59: which stacks, setup steps, live settings and restarts each repository file reaches when it changes (tools/promotion_plan.py, tools/drift_check.py). Every tracked file must match at least one rule (tested); all matching rules apply. Globs as in modules.json: ** any path, * within one folder. 'stacks' are the stacks in deployment/stacks plus 'proxy' (route files on the production proxy), 'host' (tools installed on a server), 'test' (the test site only) and 'mobile'. Markdown files reach no stack. 'not_covered' names what the test site cannot validate: record a browser and protocol check right after promotion (AGENTS.md).",
   "rules": [
     {
+      "name": "VM guest TRIM timer (P255)",
+      "paths": ["deployment/vm-guest/**"],
+      "stacks": [],
+      "live": ["in every VM guest on the NAS (the test VM and the other VMs there): install deployment/vm-guest/fstrim.timer.d/daily-before-snapshots.conf as /etc/systemd/system/fstrim.timer.d/daily-before-snapshots.conf, then systemctl daemon-reload && systemctl restart fstrim.timer; systemctl list-timers fstrim.timer shows the next run at 01:30"],
+      "not_covered": "The test VM covers it; each other VM guest is checked with systemctl list-timers fstrim.timer after the install."
+    },
+    {
       "name": "Field face capture record (P158 6(b))",
       "paths": ["erpnext_drive_integrations/custom_hr/doctype/field_face_capture/**", "erpnext_drive_integrations/custom_hr/doctype/field_face_attempt/**", "erpnext_drive_integrations/custom_hr/doctype/field_face_settings/**"],
       "stacks": ["erp"],

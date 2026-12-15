@@ -34,7 +34,13 @@ Follow `docs/test-rebuild-runbook.md` for the commands. In order:
    address) and the worker on test (`tools/test_refresh_worker.py`); after a verified first restore, activate the
    refresh with `tools/activate_test_refresh.py`.
 9. **Optional real form mails from test:** `test_form_smtp` with a dedicated sending account.
-10. **Check at the end:** the TEST SITE marker shows in every app; a tester can sign in; `tools/verify_test_queues.py`,
+10. **VM guests on the NAS hand freed space back every night** (P255): install
+    `deployment/vm-guest/fstrim.timer.d/daily-before-snapshots.conf` as
+    `/etc/systemd/system/fstrim.timer.d/daily-before-snapshots.conf` in every VM guest (the test VM and the other
+    VMs on the NAS), then `systemctl daemon-reload && systemctl restart fstrim.timer`. `systemctl list-timers
+    fstrim.timer` then shows the next run at 01:30. The guest disks must show discard (`lsblk --discard`: a
+    non-zero `DISC-GRAN`). Install the NAS pool-space check as well ([monitoring](operations-monitoring-and-alerts.md)).
+11. **Check at the end:** the TEST SITE marker shows in every app; a tester can sign in; `tools/verify_test_queues.py`,
     `tools/verify_test_collaboration.py` and `tools/verify_test_processing.py` pass.
 
 ## 3. The workflow
@@ -56,6 +62,9 @@ Follow `docs/test-rebuild-runbook.md` for the commands. In order:
 **Exceptions:**
 - **Someone entered real data on test:** it is overwritten at the next refresh and never flows back.
 - **Mail on test is empty:** by design, mail is never exported.
+- **The NAS pool fills up and the test VM is paused** (15 December 2026): free space on the NAS (old snapshots
+  first), then resume the VMs. The pool-space alert from the test VM cannot arrive while the test VM is paused;
+  TrueNAS's own capacity mail to its admin user is the backup.
 - **A refresh or restore fails:** the worker refuses to touch services; read its status, fix the cause in the
   repository, run it again.
 
@@ -92,6 +101,10 @@ Follow `docs/test-rebuild-runbook.md` for the commands. In order:
   must never change production.
 - **A short production pause for refreshes.** Decision log, 18 November 2026: the export once exceeded its
   100-second consistency limit.
+- **The VM guests run TRIM daily at 01:30, before TrueNAS's 02:00 nightly snapshots.** Decision log, 15 December
+  2026, "NAS pool space in the alert inbox, and daily TRIM in the VMs (P255)": Ubuntu's weekly run at a random time
+  let snapshots keep blocks the guest had already deleted, and the VM pool filled up. Replaces Ubuntu's default
+  weekly `fstrim.timer`.
 - **Contributors get their own deploy-only key, never the owner's key.** Decision log, "Contributor access to the
   test site: own key, deploy-only, never the owner's key" (P54, P67). Until it exists, a maintainer reviews and
   installs the branch. The deploy button for the developer group (P54) is blocked.
@@ -105,6 +118,7 @@ Follow `docs/test-rebuild-runbook.md` for the commands. In order:
 | Desk button | `erpnext_drive_integrations/portal/test_refresh.py`, `public/test-refresh.*` |
 | Isolation | `tools/test_egress.py`, `tools/prepare_test_profiles.py`, `tools/test_host_aliases.py` |
 | Code reset | `.github/workflows/test-pr-close.yml` |
+| VM guest TRIM | `deployment/vm-guest/fstrim.timer.d/daily-before-snapshots.conf` (a drop-in for the distribution's `fstrim.timer`) |
 | Checks | `tools/verify_test_queues.py`, `tools/verify_test_collaboration.py`, `tools/verify_test_processing.py`; tests in `docs/modules/test-refresh.md` |
 
 **Settings:**
@@ -126,7 +140,7 @@ Follow `docs/test-rebuild-runbook.md` for the commands. In order:
   (G9). Still without an SOP: the clean-up of throwaway servers (H6). The commands are in
   `docs/test-rebuild-runbook.md` and `docs/modules/test-refresh.md`.
 - Guides: [building and deploying](operations-build-and-deploy.md), [release and promotion](operations-release-and-promotion.md).
-- Work items: P38, P54, P63, P65, P67, P71.
+- Work items: P38, P54, P63, P65, P67, P71, P255.
 
 ## The one mail a test copy may send for the link page (owner, 6 December 2026)
 

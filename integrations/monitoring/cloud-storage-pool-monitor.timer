@@ -1,0 +1,10 @@
+[Unit]
+Description=Check how full the TrueNAS pools are every five minutes (P255)
+
+[Timer]
+OnCalendar=*-*-* *:0/5:00
+AccuracySec=1s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -10085,3 +10085,29 @@ check themselves in keep their existing workflows.
   `deployment/stacks/mounts.json`, `tools/runtime_mounts.py`, `tools/prepare_runtime.py`; register OFFICE-9; tests
   `tests/test_onlyoffice_visiblecells.py`, `tests/onlyoffice_visiblecells.test.js`; guide `docs/guides/visible-cells.md`
   (linked from `docs/guides/office-editor.md`). AI-assisted by Claude Code.
+
+### NAS pool space in the alert inbox, and daily TRIM in the VMs (P255, 15 December 2026)
+
+- **Owner (15 December 2026):** "go" for P255, after the VM pool on the NAS filled up (0 B free) and TrueNAS paused
+  the test VM and the other VMs until old snapshots were deleted.
+- **Why:** TrueNAS's own capacity alert mailed only the NAS's own admin user; nothing reached the admin's alert
+  inbox. The guests had discard available, but Ubuntu's `fstrim.timer` ran weekly at a random time, so the nightly
+  snapshots kept blocks the guests had already deleted.
+- **Decision:**
+  - **A pool-space check reports to the alert inbox** (key `storage-pool`): `integrations/monitoring/truenas_pool_probe.py`,
+    every five minutes from the test VM, through the alert sender. It reads `pool.query` with the upstream watch's
+    read-only NAS key (P130) and the same pinned websocket client (`tools/truenas_versions.py`). A warning at 80%
+    used, critical at 90%: defaults in the probe, settable in `/etc/cloud-monitoring/storage-pools.json` (warning 50
+    to 95, critical above the warning and at most 98). A check that cannot run (no key, NAS unreachable) is a warning.
+  - **TrueNAS's own capacity alert and its mail stay on as the backup:** the check runs in a VM on the pool it
+    watches, so a full pool pauses the check too.
+  - **TRIM daily at 01:30 in every VM guest on the NAS,** before TrueNAS's 02:00 snapshots, with a drop-in for the
+    distribution's `fstrim.timer` (`deployment/vm-guest/fstrim.timer.d/`). Replaces the weekly default.
+- **Alternatives:** read the pools over SSH as the NAS admin (it would put an administrator credential on the test VM); rely on
+  TrueNAS's mail only (it never reached the inbox); run the check on production (it would hold a NAS key on
+  production; the test VM already holds the read-only one); online discard (`discard` mount option) instead of a
+  daily `fstrim` (a cost on every delete, and the daily run already lands before the snapshot).
+- **Where:** `integrations/monitoring/truenas_pool_probe.py`, `cloud-storage-pool-monitor.service`/`.timer`,
+  `integrations/monitoring/README.md`; `deployment/vm-guest/fstrim.timer.d/daily-before-snapshots.conf`; tests
+  `tests/test_truenas_pool_probe.py`; guides `docs/guides/operations-monitoring-and-alerts.md`,
+  `docs/guides/operations-test-site.md`. AI-assisted by Claude Code.

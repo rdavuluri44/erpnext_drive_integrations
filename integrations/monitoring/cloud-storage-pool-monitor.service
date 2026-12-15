@@ -1,0 +1,25 @@
+[Unit]
+Description=Check how full the TrueNAS pools are (P255)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# P255: TrueNAS's own capacity alert mails only the NAS's admin user; this check reports to the ERP alert inbox
+# (erpnext_drive_integrations/admin_alerts/README.md, "Installing the sender"). Exit 1 (a pool at or above the
+# warning line) and 2 (the check could not run) are warnings; 3 (a pool at or above the critical line) is critical.
+# Without /etc/cloud-alerts/config.json it just runs the check.
+ExecStart=/usr/bin/python3 /opt/cloud-alerts/send_alert.py run --if-configured --key storage-pool --title "A TrueNAS pool is filling up, or its check cannot run" --severity warning --critical-exit 3 -- /usr/bin/python3 /opt/cloud-monitoring/truenas_pool_probe.py --config /etc/cloud-monitoring/storage-pools.json --profile /etc/upstream-watch/profile.json --key-file ${CREDENTIALS_DIRECTORY}/upstream-watch.truenas-api-key
+# The read-only TrueNAS API key the upstream watch uses (P130): the root-only file
+# /etc/credstore/upstream-watch.truenas-api-key. ImportCredential skips a missing file, so the probe still runs and
+# reports "no TrueNAS API key file" to the inbox instead of the unit failing silently.
+ImportCredential=upstream-watch.truenas-api-key
+DynamicUser=yes
+# The dynamic user reads the sender token through the cloud-alerts group (token file 0640 root:cloud-alerts).
+SupplementaryGroups=cloud-alerts
+# Room for the NAS answer (30 s) and the sender after the check (10 s to the inbox, then the direct mail).
+TimeoutStartSec=90s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
