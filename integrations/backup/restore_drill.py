@@ -129,7 +129,10 @@ def drill(profile):
         root = scratch / 'backup'
         report['files_restored'] = sum(1 for p in root.rglob('*') if p.is_file())
         for dump in sorted((root / 'staging' / 'databases').glob('*.sql')):
-            kind = profile['database_kinds'][dump.stem]
+            kind = profile['database_kinds'].get(dump.stem)
+            if kind is None:  # a database the backup added but the drill profile does not know: name it, go on
+                report['databases'][dump.stem] = {'bytes': dump.stat().st_size, 'import_exit': 'no kind in the drill profile'}
+                continue
             image = profile['images'][kind]
             if not DIGEST.fullmatch(image): raise ValueError('Drill database images must be pinned')
             entry = {'kind': kind, 'bytes': dump.stat().st_size, 'attempts': 0}

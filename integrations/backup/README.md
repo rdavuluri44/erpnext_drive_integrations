@@ -10,6 +10,9 @@ configuration) against loss of the server. Backups go to an S3 bucket on the
 owner's TrueNAS (RustFS, on the RAID10 `tank` pool) over the tailnet. The
 restore drill runs on the test host and imports every database dump into a
 throwaway container, so "backup succeeded" is checked by an actual restore.
+Every dump needs its kind (`mariadb` or `postgres`) in the drill profile's
+`database_kinds`. A dump the profile does not know fails the drill by name
+("no kind in the drill profile"), and the other databases are still checked.
 
 ## Contents
 
