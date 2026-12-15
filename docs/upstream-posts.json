@@ -379,6 +379,35 @@
           "result": "added to the list (found by the daily search once it worked again); thread open, nothing from the maintainers recorded here"
         }
       ]
+    },
+    {
+      "id": "onlyoffice-visible-cells-plugin",
+      "url": "https://github.com/ONLYOFFICE/onlyoffice.github.io/pull/788",
+      "kind": "pull_request",
+      "posted": "2026-12-14",
+      "summary": "Our \"Visible cells\" spreadsheet plugin (Alt+; selects visible cells; paste and fill into visible rows only), offered to ONLYOFFICE's plugin marketplace; asks upstream about the undocumented multi-area selection and a plugin shortcut API",
+      "p_items": [
+        "P253",
+        "P272"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-12-16T20:30:00Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2026-12-14",
+          "result": "opened (owner: \"when you succeed, share it on onlyoffice git\"); AI assistance disclosed"
+        },
+        {
+          "date": "2026-12-15",
+          "result": "maintainer review: asks for the CLA, removal of the keyboard part and of \"Select visible cells\" (internal API), ClearContents() instead of Clear(), and the publisher name"
+        },
+        {
+          "date": "2026-12-16",
+          "result": "made the three code changes (commit 025476a on the PR branch; description and title updated) and replied: https://github.com/ONLYOFFICE/onlyoffice.github.io/pull/788#issuecomment-7747170815 ; CLA and publisher name left for the account owner. Later the same day the owner decided to leave the marketplace offer as it is (no further changes or replies from us); our installed plugin keeps its keyboard part and took the ClearContents() fix (P272)"
+        }
+      ]
     }
   ]
 }
