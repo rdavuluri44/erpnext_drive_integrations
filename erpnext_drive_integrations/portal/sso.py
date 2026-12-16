@@ -24,6 +24,10 @@ LANDING = "https://www.example.com/"
 # authentik may reuse a login from the last FRESH_WINDOW seconds.
 FRESH_WINDOW = 600
 EVENT = "http://schemas.openid.net/event/backchannel-logout"
+# P284: the ERP's own OAuth authorize (Frappe), the only address `/login` sends straight on to the sign-in service,
+# and only for the phone app's client (portal/native_app.py, `cloud_native_app`).
+OAUTH_AUTHORIZE_PATH = "/api/method/frappe.integrations.oauth2.authorize"
+SIGNIN_USERNAME_MAX = 150  # authentik's own limit for a username
 # P49: the one claim that says "approved for the workspace". The sign-in provider's scope mapping must send
 # exactly this name (integrations/authentik/configuration.json, tested). A deployment whose provider sends
 # another name sets it in site config as cloud_approved_claim.
@@ -194,6 +198,83 @@ def callback(code, state):
     ensure_app_user(email, info, claims)
     frappe.flags.cloud_oidc_claims = claims
     login_oauth_user(info, provider="authentik", state=create_oauth_state(redirect_to))
+    remember_signin_username(email, info)
+
+
+def signin_username(info):
+    """P284: the person's sign-in username, the verified userinfo's `preferred_username` (authentik sends the
+    username there); None when it is missing, empty, too long or not plain printable text."""
+    name = info.get("preferred_username") if isinstance(info, dict) else None
+    if (isinstance(name, str) and 0 < len(name) <= SIGNIN_USERNAME_MAX and name == name.strip()
+            and name.isprintable()):
+        return name
+    return None
+
+
+def remember_signin_username(email, info):
+    """P284: keep the sign-in username on the person's linked sign-in account (User Social Login, provider
+    `authentik`, the same subject). Frappe stores only the subject for this provider, and only once; this runs at
+    every verified sign-in, so a renamed sign-in account is followed. The phone app reads it as bootstrap's
+    `signin_user` to tell the ERP user and the phone key's sign-in user apart from a different person.
+
+    The callback is a GET, and Frappe commits at the end of a request only for POST, PUT, DELETE and PATCH
+    (`frappe.app.sync_database`), so the write is committed here (found by the developer's test of #407). A failure is
+    logged and never stops the sign-in: the app reads a missing name as null."""
+    name = signin_username(info)
+    sub = info.get("sub") if isinstance(info, dict) else None
+    if not name or not isinstance(sub, str) or not sub:
+        return
+    from .signin_name import PROVIDER
+    filters = {"parent": email, "parenttype": "User", "provider": PROVIDER, "userid": sub}
+    try:
+        if frappe.db.get_value("User Social Login", filters, "username") != name:
+            frappe.db.set_value("User Social Login", filters, "username", name, update_modified=False)
+            frappe.db.commit()
+    except Exception:
+        frappe.db.rollback()
+        frappe.log_error(title="P284: the sign-in username was not kept")
+
+
+def native_client_id():
+    """P284: the phone app's OAuth client ID while native sign-in is on (`cloud_native_mobile_enabled` and a valid
+    `cloud_native_app`), else None."""
+    if not frappe.conf.get("cloud_native_mobile_enabled"):
+        return None
+    from .native_app import CONFIG_KEY, ConfigError, read
+    try:
+        app = read(frappe.conf.get(CONFIG_KEY))
+    except ConfigError:
+        return None
+    return app["client_id"] if app else None
+
+
+def native_app_authorize_target(target, client_id, host_name):
+    """P284: a `/login` `redirect-to` that is the ERP's own OAuth authorize for the phone app's client, as a relative
+    address, or None for anything else.
+
+    Frappe's authorize sends a signed-out caller to `/login?redirect-to=<the request's full address>`. Accepted:
+    exactly `OAUTH_AUTHORIZE_PATH`, relative or on this site's own https host, no user info or fragment, exactly one
+    `client_id` equal to the phone app's and exactly one `response_type=code`. The query is returned unchanged, byte
+    for byte, so `state`, `code_challenge` and `redirect_uri` come back to the authorize as the app sent them."""
+    if not (isinstance(target, str) and target and isinstance(client_id, str) and client_id):
+        return None
+    if any(ch in target for ch in "\\\r\n\t ") or not target.isprintable():
+        return None
+    parts = urlsplit(target)
+    if parts.fragment or "@" in parts.netloc:
+        return None
+    if parts.scheme or parts.netloc:
+        own = urlsplit(str(host_name or ""))
+        if parts.scheme != "https" or own.scheme != "https" or not own.netloc or parts.netloc != own.netloc:
+            return None
+    if parts.path != OAUTH_AUTHORIZE_PATH or not parts.query:
+        return None
+    pairs = parse_qsl(parts.query, keep_blank_values=True)
+    if [v for k, v in pairs if k == "client_id"] != [client_id]:
+        return None
+    if [v for k, v in pairs if k == "response_type"] != ["code"]:
+        return None
+    return parts.path + "?" + parts.query
 
 
 def ensure_app_user(email, info, claims):
@@ -499,6 +580,15 @@ def before_request():
                 redirect("/login?logged_out=1")
         if frappe.request.cookies.get(PENDING_COOKIE):
             redirect(FINISH)
+        # P284: the phone app's sign-in. Frappe's OAuth authorize sends a signed-out phone here, where the page waits
+        # for a tap and the sign-in never comes back to the app. For exactly the phone app's own authorize address it
+        # goes straight on to the sign-in service, which comes back to that same address (its state, PKCE and return
+        # link untouched). Every other /login is unchanged: a signed-out browser still waits for a person's choice.
+        if frappe.session.user == "Guest" and not frappe.form_dict.get("logged_out"):
+            target = native_app_authorize_target(frappe.form_dict.get("redirect-to"), native_client_id(),
+                                                 frappe.conf.get("host_name"))
+            if target:
+                redirect(get_oauth2_authorize_url("authentik", target))
         # A participating app may reuse an active browser SSO session. A logged-out
         # browser always stays at the login page until a person chooses sign-in.
         if (frappe.conf.get("cloud_combined_site")

@@ -4,6 +4,31 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### The phone app's sign-in comes back to the app; its sign-in username in bootstrap (P284, 16 December 2026)
+
+- **Decision:** the owner's go, 16 December 2026, on the proposal agreed with the developer on #225 (question Q1 /
+  handbook 4.2a and item 8). (1) A GET `/login` by a signed-out person whose `redirect-to` is the business system's
+  own OAuth authorize (`/api/method/frappe.integrations.oauth2.authorize`) for the phone app's client
+  (`cloud_native_app`, while `cloud_native_mobile_enabled` is on) goes straight on to the sign-in service with that
+  same address: relative or on the site's own https host, no user info or fragment, exactly one `client_id` equal to
+  the app's and `response_type=code`; the query passed on unchanged, so `state`, `code_challenge` and `redirect_uri`
+  come back to the authorize as the app sent them. Every other `/login` is unchanged (`logged_out=1`, the sign-out
+  landing, other clients and addresses, a person already signed in). The app keeps the standard authorize address.
+  (2) At every verified sign-in through the sign-in service the business system keeps the person's sign-in username
+  (`preferred_username`, plain text up to 150 characters, of the same subject) on their linked sign-in account (User
+  Social Login, provider `authentik`; Frappe itself stores only the subject for this provider), and `bootstrap`
+  answers it as `signin_user` (null until that person's next sign-in). Additive; the contract fingerprint is renewed,
+  no minimum app version raised.
+- **Why:** on 16 December 2026 the first phone key was made on the test Samsung and signed in, but the sign-in never
+  came back to the app: Frappe's authorize sends a signed-out caller to `/login`, which waits for a tap. The rule that
+  a signed-out browser never resumes a session by itself stays: the phone app's sign-in is the person's own choice in
+  the app, and the sign-in service still asks for the phone key. Without the username the app could not tell the ERP
+  user ID from its key's sign-in user and would wipe a real person's phone data as "a different person".
+- **Where:** `portal/sso.py` (`native_app_authorize_target`, `native_client_id`, `before_request`,
+  `remember_signin_username` in the callback), `portal/signin_name.py`, `custom_hr/api.py` (`bootstrap`),
+  `custom_hr/contract.py`, `custom_hr/API.md`; register FRAPPE-1 and FRAPPE-2; guide [sign-in](guides/sign-in.md);
+  tests `tests/test_app_signin_return.py`.
+
 ### Virus scanning: one shared ClamAV for Drive, mail, chat and documents (P273, 16 December 2026)
 
 - **Decision:** P273 (owner, 15 December 2026: "virus & malware chk on all files landing from email and chat

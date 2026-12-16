@@ -264,7 +264,12 @@ Made against: v16.60.2 (`2df0425`).
   long-lived session). Loud if signatures change; **silent, and possibly a
   security regression,** if the meaning of the OAuth state changes. Read the diff
   of `frappe/utils/oauth.py` and `frappe/integrations/oauth2_logins.py`.
-- **Tests:** `tests/test_logout_and_signin.py`, `tests/test_signin_settings.py`
+- **P284 (16 December 2026):** after Frappe's own `login_oauth_user`, the callback writes the sign-in username
+  (`preferred_username`) into the person's `User Social Login` row (provider `authentik`, same `userid`); relies on
+  Frappe keeping that row with `userid` = the subject and leaving `username` empty for this provider. The callback is a
+  GET, which Frappe does not commit (`frappe.app.sync_database`), so the write is committed at once. **Re-check** on
+  an upgrade: a phone sign-in on test, then `bootstrap`'s `signin_user`.
+- **Tests:** `tests/test_logout_and_signin.py`, `tests/test_signin_settings.py`, `tests/test_app_signin_return.py`
   (fake Frappe, not real Frappe).
 
 ### FRAPPE-2 Request rewriting: portal redirects, logout, injected session script
@@ -275,7 +280,12 @@ Made against: v16.60.2 (`2df0425`).
   `</head>`) and sets `Clear-Site-Data` and `Cache-Control: no-store`.
 - **How:** `erpnext_drive_integrations/portal/sso.py`, `portal/hooks.py`.
 - **Upgrade:** **re-check:** **silent** if Desk, login or logout routes change.
-- **Tests:** `tests/test_portal_deep_link.py`, `tests/test_logout_and_signin.py`.
+- **P284 (16 December 2026):** a signed-out GET `/login` whose `redirect-to` is Frappe's OAuth authorize for the phone
+  app's client goes straight on to the sign-in service. Relies on Frappe's `frappe.integrations.oauth2.authorize`
+  sending a signed-out caller to `/login?redirect-to=<the request's full address>`. **Re-check** on an upgrade: a
+  signed-out phone sign-in on test comes back to the app; **silent** (the app waits on the sign-in page) if Frappe
+  changes that redirect or the authorize path.
+- **Tests:** `tests/test_portal_deep_link.py`, `tests/test_logout_and_signin.py`, `tests/test_app_signin_return.py`.
 
 ### FRAPPE-3 Legacy `?cmd=` calls refused on every path
 

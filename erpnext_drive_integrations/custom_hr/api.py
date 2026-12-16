@@ -74,7 +74,10 @@ def bootstrap():
             no_location_face_required=bool(doc.get('poor_gps_site')),
             work_from_home_today=wfh_today,
             shifts=service.site_shifts(doc)))
-    return dict(user=user,full_name=frappe.db.get_value('User',user,'full_name'),manager=manager,hr=hr,
+    # P284: the person's sign-in username (the phone key's user name at the sign-in service), so the app tells the
+    # same person from a different one; None until their next sign-in through the sign-in service.
+    from erpnext_drive_integrations.portal.signin_name import signin_user
+    return dict(user=user,signin_user=signin_user(user),full_name=frappe.db.get_value('User',user,'full_name'),manager=manager,hr=hr,
         hr_head=teams.is_hr_head(user),
         sites=sites,check_in_sites=check_in_sites,server_now=str(now_datetime()),employee=employee,
         # P158: the deployed release, the clock in UTC with the site's time zone, and the restore marker.
