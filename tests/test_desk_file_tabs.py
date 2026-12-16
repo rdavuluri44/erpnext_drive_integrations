@@ -24,7 +24,8 @@ SCRIPT = re.search(r'<script>\{% raw %\}(.*?)\{% endraw %\}</script>', PAGE, re.
 MODEL = SCRIPT[SCRIPT.index('/* P277-MODEL-BEGIN */'):SCRIPT.index('/* P277-MODEL-END */')]
 GLUE = SCRIPT[SCRIPT.index('/* P277-MODEL-END */'):SCRIPT.index('/* P236 (owner, 13 December 2026)')]
 DRIVE = (ROOT / 'integrations/drive/workspace.js').read_text(encoding='utf-8')
-DRIVE_TABS = DRIVE[DRIVE.index('/* P277 (owner, 16 December 2026)'):]
+_AT = DRIVE.index('/* P277 (owner, 16 December 2026)')
+DRIVE_TABS = DRIVE[_AT:DRIVE.index('\n})();', _AT) + 6]  # this block only (other blocks may follow)
 EDITOR = (ROOT / 'integrations/onlyoffice/editor-wopi.ejs').read_text(encoding='utf-8')
 
 A = '/external-onlyoffice/personal/admin/Budget%202027.xlsx?fileId=a%24b%211&contextRouteName=files-spaces-generic'
