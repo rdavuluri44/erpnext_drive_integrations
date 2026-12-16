@@ -1194,6 +1194,9 @@ Settings (in the signed file; who changes them: the operator, with the owner's a
    keeps the full width and the place opens in the Desk; the support report shows the window and link lines.
 
 **Tried in the virtual PC for P231 (12 December 2026):** see the pull request and the private release record.
+**Tried in the virtual PC for P276 (16 December 2026):** the owner's photos reproduced on the published version (the
+Desk 640 pixels wide on the left, the ordinary window tiled on the right) and not on the update; the cases and their
+results are in the pull request.
 
 **What needs testing on the test VM (the virtual PC; not covered by the unit tests):** sway under the kiosk unit
 (logind seat, `XDG_RUNTIME_DIR`, the IPC socket at `/run/thinclient-sway/ipc.sock`), and with

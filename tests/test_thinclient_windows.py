@@ -247,11 +247,17 @@ class LinkLog(unittest.TestCase):
     def test_the_support_report_has_the_window_and_link_log(self):
         report = load('p276_report', RFS / 'usr/local/sbin/thinclient-support-report')
         calls = []
-        report.run = lambda command: (calls.append(command), 'line\n')[1]
+        window_lines = ''.join(f'2026-12-16T12:{i:02d} window: new desk browser window {i}\n' for i in range(160))
+        report.run = lambda command: (calls.append(command),
+                                      window_lines if 'thinclient-web-ctl.service' in command else 'line\n')[1]
         text = report.report('thinclient-1').decode('utf-8')
         self.assertIn("== The Web app's windows and links (P276) ==", text)
-        self.assertIn(['journalctl', '-b', '--no-pager', '-o', 'short-iso', '-n', '150', '-u',
-                       'thinclient-web-ctl.service', '--grep', '^(window|link): '], calls)
+        self.assertIn(['journalctl', '-b', '--no-pager', '-o', 'short-iso', '-u', 'thinclient-web-ctl.service',
+                       '--grep', '^(window|link): '], calls)
+        # the last 150, oldest first
+        section = text.split("== The Web app's windows and links (P276) ==", 1)[1]
+        self.assertNotIn('window 9\n', section)
+        self.assertLess(section.index('window 10\n'), section.index('window 159\n'))
         self.assertIn(['journalctl', '-b', '--no-pager', '-o', 'short-iso', '-n', '50', '-t', 'thinclient-links'],
                       calls)
 
