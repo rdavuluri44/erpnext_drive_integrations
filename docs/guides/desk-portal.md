@@ -236,6 +236,7 @@ Screen readers also hear two labels that are not shown: "Open files" (the ▦ ta
   the editor's server; the server then writes the file to Drive within seconds, as when any file is closed.
 - The tab row exists only while Drive is the application in front.
 - Sign-out asks every open file's page for unsaved work and signs each one out, as for every application.
+- Drive's notifications reach the Inbox as before: while no page is left for browsing, the first file's page answers.
 - How many files can be open: see "Memory" below.
 
 **Memory:** every open file holds a Drive page and an editor. Measured on the test site (see the pull request of P277):

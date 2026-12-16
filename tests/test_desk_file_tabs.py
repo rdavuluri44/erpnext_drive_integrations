@@ -388,6 +388,10 @@ class DeskGlue(unittest.TestCase):
         self.assertIn("for(const f of[...frames.values(),...openFileFrames()])sendLook(f);", SCRIPT)
         self.assertIn("else if(!isBrowser&&d.type==='logout'){if(leaving){leaving.delete(e.source);", GLUE)
 
+    def test_drives_notifications_still_reach_the_inbox_while_its_page_holds_a_file(self):
+        self.assertIn("if(!frames.has('drive')&&openFileFrames().length)tell(openFileFrames()[0],'notifications?');", SCRIPT)
+        self.assertIn("else if(!isBrowser&&d.type==='notifications'){answers.notes.set('drive',clean(d.items));appCount('drive',d);}", GLUE)
+
     def test_only_drives_own_pages_are_listened_to(self):
         self.assertIn("if(e.origin!==DRIVE_AT||e.data?.source!=='cloud-session')return;const b=browser(),ref=[b,...model.frames()].find(f=>f&&f.contentWindow===e.source);if(!ref)return;", GLUE)
         self.assertIn("frame.setAttribute('sandbox',SANDBOX)", GLUE)

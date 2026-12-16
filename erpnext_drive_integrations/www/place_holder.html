@@ -167,7 +167,7 @@ let erpHome=null;
 const erpId=()=>erpHome||(erpHome=(manifest.get('erpnext')||apps.find(a=>a.url.startsWith('/desk/'))||{}).id||'');
 /* Notifications, asked the same two ways. The bell is gone (owner, 29 November 2026): they are collected for the
    Inbox, which becomes the Desk's home (P121). */
-async function refreshNotes(){for(const f of frames.values())tell(f,'notifications?');try{const d=await call('erpnext_drive_integrations.portal.desk.notifications');answers.notes.set(erpId(),clean((d.items||[]).map(i=>({title:i.title,detail:i.time?String(i.time).slice(0,16):'',path:i.path}))));}catch(_){}}
+async function refreshNotes(){for(const f of frames.values())tell(f,'notifications?');if(!frames.has('drive')&&openFileFrames().length)tell(openFileFrames()[0],'notifications?');try{const d=await call('erpnext_drive_integrations.portal.desk.notifications');answers.notes.set(erpId(),clean((d.items||[]).map(i=>({title:i.title,detail:i.time?String(i.time).slice(0,16):'',path:i.path}))));}catch(_){}}
 setInterval(()=>{if(!document.hidden)void refreshNotes();},60000);void refreshNotes();
 /* P180 (owner, 4 December 2026: "change other icons to new style by removing color"): one plain outline per
    application, drawn with DOM calls. An application without one here keeps its own picture, in grey. */
@@ -309,6 +309,7 @@ addEventListener('message',e=>{if(e.origin!==DRIVE_AT||e.data?.source!=='cloud-s
  else if(d.type==='file')run(model.report(ref,isBrowser,!isBrowser&&!!b,{open:d.open===true,path:typeof d.path==='string'?d.path:'',at:typeof d.at==='string'&&inside(app,d.at)?d.at:'',saving:d.saving===true}));
  else if(d.type==='open-file'&&typeof d.path==='string')run(model.ask(ref,isBrowser,d.path,d.link===true));
  else if(d.type==='file-tab'&&(d.step===1||d.step===-1)){if(front==='drive'&&!ref.hidden)run(model.step(d.step));}
+ else if(!isBrowser&&d.type==='notifications'){answers.notes.set('drive',clean(d.items));appCount('drive',d);}
  else if(!isBrowser&&d.type==='unsaved'){if(asking&&d.value===true)asking.add(e.source);}
  else if(!isBrowser&&d.type==='logout'){if(leaving){leaving.delete(e.source);if(!leaving.size)finish();}else finish();}});
 document.addEventListener('keydown',e=>{if(!e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||(e.key!=='PageUp'&&e.key!=='PageDown'))return;if(front!=='drive'||model.list().length<2)return;e.preventDefault();run(model.step(e.key==='PageUp'?-1:1));});
