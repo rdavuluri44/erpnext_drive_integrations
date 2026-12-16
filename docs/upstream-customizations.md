@@ -2119,6 +2119,26 @@ re-checked on the test site from main before that release, and again for the fin
   route names and the `fileId` query; **silent** if `__vue_app__` or the router go (files then open in place as
   before P277, one replacing the other). Test: `tests/test_desk_file_tabs.py` (node, with a stand-in router).
 
+- **The Open dialog over the editor (P275, owner, 16 December 2026; made against oCIS 9.0.0-rc.3, Web of that
+  release):** Drive's "Open" in the editor's file menu shows Drive's own file list in embed mode inside a modal
+  (`.oc-modal.open-with-app-modal`, an iframe of the Files app with `embed=true&embed-target=file` and
+  `embed-file-types=<the editor's kinds>`, Drive's Cancel button `.files-embed-actions [data-testid="button-cancel"]`;
+  a pick opens the editor route in a new tab). The last block of `workspace.js`:
+  - in the page holding the dialog, a style of ours sizes `.open-with-app-modal` to 87% of the width and height
+    (Drive's own: 80% by 60%) and lets its body and iframe fill it; Esc there presses the iframe's Cancel;
+  - inside the dialog's list (same origin, recognised by `embed=true` and `embed-target=file`), Esc presses Cancel
+    unless one of Drive's own menus or windows is open there (`.oc-modal`, `.tippy-box`, `.oc-drop`);
+  - a section of ours, `#uf-recent`, after `#web-nav-sidebar .oc-sidebar-nav`: the ten files changed last, from
+    Drive's search (`REPORT /remote.php/dav/spaces/` with `oc:search-files`, KQL `mtime:"last 7 days"`, then
+    `"last 30 days"`, `"this year"`, `"last year"` until ten are found; folders, kinds not in `embed-file-types` and
+    the file open behind the dialog (`fileId` of the parent page) left out), with the token Web keeps under
+    `oc_oAuth.user:*`; a click opens `/f/<file id>` in a new tab and presses Cancel. Drive's search has no
+    "changed by" and no record of opens.
+  **Upgrade: re-check** on the test site: the dialog's size, Esc in the list and on the dialog, Esc with the list's
+  New menu open, the recent list and a click on it. **Silent** if a class, the test id, the embed parameters or the
+  KQL `mtime` values change (the dialog keeps Drive's own size, Esc does nothing, or the list is not shown).
+  Test: `tests/test_drive_open_dialog.py` (static).
+
 ### DRIVE-2 Mail attachment picker
 
 - **What:** `integrations/drive/mail-picker.js` ("for ownCloud Web 12.5.0"): Web's embed
@@ -2480,12 +2500,26 @@ on the pinned image 26 November 2026).
     with `state: "frozen"` and its first unfrozen cell); the fix uses the documented `ApiFreezePanes` (`Unfreeze`,
     `FreezeRows`, `FreezeColumns`, `FreezeAt`) and `Select`. Listens for `asc_onActiveSheetChanged`. **Silent** if it
     goes: the sheet opens as before (row 1 out of reach);
+  - **not documented, P275 (16 December 2026), sheet keys:** the plugin listens for Alt+↑, Alt+↓, Alt+PageUp and
+    Alt+PageDown in the editor's window before ONLYOFFICE does. Sheets are switched with `asc_getWorksheetsCount`,
+    `asc_getActiveWorksheetIndex`, `asc_isWorksheetHidden` and `asc_showWorksheet`; a filter heading cell is found
+    with the documented `ApiWorksheet.GetAutoFilter().GetRange()` and `GetActiveCell()` / `GetSelection()`, and for
+    formatted tables with `asc_getCellInfo().asc_getFormatTableInfo()` (`asc_getTableRange`, `asc_getFirstRow`,
+    `asc_getFilterButton`); one of the editor's own windows open is seen by `.asc-window.modal`. ONLYOFFICE's own
+    Alt+↓ (filter, data-validation list, pick from list) and Alt+PageUp / Alt+PageDown (switch sheets) are replaced by
+    ours except on a filter heading cell. ONLYOFFICE shows its key tips when Alt is released with no other key seen
+    in between; after a key of ours (and after Alt+;, and after Alt+↓ on a filter heading, which still goes on to
+    ONLYOFFICE) the plugin swallows that release of Alt (keyup). Checked on
+    10.0.0 build 169: Alt+PageDown switched to the next sheet before;
+    Ctrl+PageUp / Ctrl+PageDown do not reach the page in Chrome (the browser's own tab keys). **Silent** if it goes:
+    the keys keep ONLYOFFICE's own behaviour;
   - **plugin updates and the editor's caches (found 16 December 2026):** the editor serves `sdkjs-plugins/` under
     its versioned path with `Cache-Control: immutable` (one year) and its service worker caches the same files. A
     browser that already opened a spreadsheet keeps the plugin files it had until the editor's version changes or
     the browser's site data are cleared; an in-place update of this folder does not reach it.
 - **Upgrade:** **re-check** on the test site with the guide's checklist (filtered test sheet: Alt+;, paste, Ctrl+D,
-  Delete, undo, copy to another sheet; P272: the filter window's keys and a file frozen with its view at row 2).
+  Delete, undo, copy to another sheet; P272: the filter window's keys and a file frozen with its view at row 2; P275:
+  Alt+↑ / Alt+↓ between sheets, Alt+↓ on a filter heading, Alt+PageUp / Alt+PageDown and their message).
   Retire the filter keys once ONLYOFFICE's filter window has them itself (the upstream request and pull request
   are in the upstream posts list). Retire the plugin once ONLYOFFICE has "select visible cells" and a paste that
   skips hidden rows of its own.

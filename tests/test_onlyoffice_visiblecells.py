@@ -81,10 +81,12 @@ class VisibleCellsPlugin(unittest.TestCase):
     def test_p272_scripts_loaded_after_their_logic(self):
         page = (PLUGIN / 'index.html').read_text(encoding='utf-8')
         order = re.findall(r'src="scripts/([^"]+)"', page)
-        self.assertEqual(order, ['core.js', 'filterkeys.js', 'frozenview.js', 'code.js'])
+        self.assertEqual(order, ['core.js', 'filterkeys.js', 'frozenview.js', 'sheetkeys.js', 'code.js'])
         code = (PLUGIN / 'scripts/code.js').read_text(encoding='utf-8')
         self.assertIn('VisibleCellsFilterKeys.attach(editor)', code)
         self.assertIn('watchFrozenView(editor)', code)
+        # P275: Alt+Up / Alt+Down between sheets, Alt+PageUp / Alt+PageDown to the page
+        self.assertIn('VisibleCellsSheetKeys.attach(editor', code)
 
     def test_register_entry(self):
         register = (ROOT / 'docs/upstream-customizations.md').read_text(encoding='utf-8')

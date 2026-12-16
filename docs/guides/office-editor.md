@@ -35,6 +35,15 @@ saves and recovers stuck files.
 4. Changes reach Drive every 2 to 3 minutes while the file is open, and within seconds of closing it.
 5. In a filtered spreadsheet, **Alt+;** selects only the visible cells, and Ctrl+V or Ctrl+D on that selection writes
    only into the visible rows (our plugin, P253): [visible cells](visible-cells.md).
+6. **Open another file from the editor:** Drive's ⋮ → **Open** shows Drive's file list over the editor (P275). It
+   covers about three quarters of the screen. Its left pane lists **Files changed recently**: the ten files the
+   person can reach in Drive that changed last, newest first, only kinds the editor opens, and not the file already
+   open; the list is left out when there are none. A click on one, or on a file in the list, opens it in a new tab;
+   **Esc** or **Cancel** closes the window (Esc first closes one of Drive's own menus if one is open in it).
+7. **Keys in spreadsheets** (P275; the same on a PC and a thin client): Alt+↑ / Alt+↓ previous and next sheet
+   (Alt+↓ on a filter heading cell still opens the filter); Alt+PageUp / Alt+PageDown no longer switch sheets (they
+   are kept for the file tabs, P277); Ctrl+PageUp / Ctrl+PageDown unchanged. Details:
+   [visible cells](visible-cells.md).
 
 **Exceptions:**
 - **Before uploading a spreadsheet, clear its filters** ([spreadsheet upload](../sop/spreadsheet-upload.md)).
@@ -83,18 +92,26 @@ saves and recovers stuck files.
   spreadsheets and left of the language and zoom controls in documents and presentations; the top right keeps the
   ⋮ and the ✕ on every screen size.
 
+- **The Open dialog is large, closes with Esc and lists files changed recently** (owner, 16 December 2026, "agreed,
+  go"; P275, first version of P268). The size: about 75% of the screen (87% of its width and height; before, Drive's
+  own 80% by 60%). "Changed", not "opened": Drive keeps no record of who opened a file, and its search has no
+  "changed by" either, so the list holds the files the person can reach (own, shared and spaces) that changed last,
+  by whoever. It is read from Drive's own search (`mtime:"last 7 days"`, widened to 30 days, this year and last year
+  until ten are found). Opening uses Drive's own link `/f/<file id>` in a new tab, as a pick in the dialog does.
+- **Sheet keys** (owner, 16 December 2026, P275): see [visible cells](visible-cells.md).
+
 ## 5. In the code
 
 | Part | Where |
 |:--|:--|
 | Patched start page and the unchanged original | `integrations/onlyoffice/editor-wopi.ejs`, `editor-wopi.original.ejs`, `upstream.json` |
 | Stack and editor config | `deployment/stacks/editor-onlyoffice.compose.json`, `deployment/config/onlyoffice-local-production-linux.json` |
-| Drive's side while the editor is open | `integrations/drive/workspace.js` |
+| Drive's side while the editor is open | `integrations/drive/workspace.js` (the Open dialog: its last block, P275) |
 | File safety | `tools/editor_safety.py` (`forgotten`, `rescue`, `unstick KEY [--yes]`, `watch`), examples in `integrations/onlyoffice/` |
 | Repair of unreadable sheet views | `sheetview_sanitize.py` |
 | Upgrade helper | `tools/refresh_editor_original.py` |
 | Date-filter re-check | `tools/onlyoffice_filter_check.py`, record `integrations/onlyoffice/filter-view-check.json` |
-| Tests | `tests/test_onlyoffice_editor.py`, `test_onlyoffice_private_views.py`, `test_onlyoffice_sheetview_filter.py`, `test_editor_safety.py` |
+| Tests | `tests/test_onlyoffice_editor.py`, `test_onlyoffice_private_views.py`, `test_onlyoffice_sheetview_filter.py`, `test_editor_safety.py`, `test_drive_open_dialog.py` |
 | Date-filter correction | `integrations/onlyoffice/patch_sdkjs.py`, run before the editor starts |
 | Upstream register | OFFICE-1 to OFFICE-8 |
 
@@ -106,6 +123,8 @@ saves and recovers stuck files.
 | Private views per sheet | at most 20 (`MAX_VIEWS`) | start page |
 | Retry of a refused view | every 4 s, at most 10 per sheet and visit | start page |
 | Light/dark answer wait | 0.8 s, then light | start page |
+| Open dialog: files changed recently | 10, newest first; search windows 7 days, 30 days, this year, last year; up to 500 results each | `workspace.js` (fixed) |
+| Open dialog size | 87% of the width and height | `workspace.js` (fixed) |
 | Editor stop time | 5 minutes | stack |
 | Safety watch | every 5 minutes; disk alarm at 80 %; cache alarm at 2048 MB | `editor-safety.example.json` |
 | Cache expiry | ONLYOFFICE's own: folders older than one day, hourly | image default (not changed) |
@@ -123,4 +142,4 @@ document or a Drive file.
   [planned-reboot.md](../sop/planned-reboot.md),
   [spreadsheet-upload.md](../sop/spreadsheet-upload.md).
 - Guides: [drive-and-work-photos.md](drive-and-work-photos.md), [admin-alerts.md](admin-alerts.md).
-- Work items: P42, P61, P80, P117.
+- Work items: P42, P61, P80, P117, P275.

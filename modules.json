@@ -575,7 +575,8 @@
         "deployment/native-clients-lock.json",
         "tools/prepare_native_drive_clients.py",
         "tests/test_mail_picker.py",
-        "tests/test_downloads_to_drive.py"
+        "tests/test_downloads_to_drive.py",
+        "tests/test_drive_open_dialog.py"
       ],
       "depends_on": [
         "authentik-identity"
@@ -583,7 +584,8 @@
       "tests": [
         "tests/test_rebuild_templates.py",
         "tests/test_mail_picker.py",
-        "tests/test_downloads_to_drive.py"
+        "tests/test_downloads_to_drive.py",
+        "tests/test_drive_open_dialog.py"
       ],
       "upstream": [
         {

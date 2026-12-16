@@ -285,3 +285,57 @@ window.__ufOpenFile=p=>{if(!on||typeof p!=='string')return false;say('open-file'
  return open0.apply(window,arguments);};}
 let queued=false;new MutationObserver(()=>{if(!queued){queued=true;requestAnimationFrame(()=>{queued=false;report();});}}).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['disabled','class']});addEventListener('popstate',()=>report());report();
 })();
+/* P275 (owner, 16 December 2026, "agreed, go"): the Open dialog over the editor (Drive's "Open" in the file menu, its
+   modal `.open-with-app-modal` holding Drive's file list in embed mode) covers about 75% of the screen (87% of its
+   width and height); Esc closes it as Cancel does (Cancel stays); its left pane lists "Files changed recently": the
+   ten files the person can reach in Drive that changed last, newest first, of the kinds the editor opens, from
+   Drive's own search (Drive keeps no record of opens). Hidden when there are none. A click opens the file as
+   Drive's own link /f/<file id> does, in a new tab, as a pick in the dialog does; the dialog closes. */
+(()=>{'use strict';if(window.__ufOpenDialog)return;window.__ufOpenDialog=true;
+const ASKED={'X-Requested-With':'XMLHttpRequest'},MAX=10,WINDOWS=['last 7 days','last 30 days','this year','last year'],OC='http://owncloud.org/ns';
+const q=new URLSearchParams(location.search),PICKER=q.get('embed')==='true'&&q.get('embed-target')==='file';
+const cancelIn=doc=>doc?.querySelector('.files-embed-actions [data-testid="button-cancel"]');
+const otherLayer=doc=>[...doc.querySelectorAll('.oc-modal,.tippy-box,.oc-drop')].some(n=>n.offsetParent!==null||getComputedStyle(n).position==='fixed'&&n.getBoundingClientRect().width>0);
+if(!PICKER){
+ /* the page that holds the dialog: its size, and Esc while the keyboard is outside Drive's list */
+ const css=document.createElement('style');css.id='uf-open-dialog-style';
+ css.textContent='.oc-modal.open-with-app-modal{width:87vw!important;max-width:87vw!important;height:87vh!important;max-height:87vh!important;display:flex!important;flex-direction:column}'+
+  '.oc-modal.open-with-app-modal .oc-modal-body{flex:1 1 auto;min-height:0;max-height:none!important;height:auto!important;display:flex;flex-direction:column}'+
+  '.oc-modal.open-with-app-modal .oc-modal-body-message{flex:1 1 auto;min-height:0;height:100%!important;margin:0}'+
+  '.oc-modal.open-with-app-modal .oc-modal-body-message>div,.oc-modal.open-with-app-modal iframe{height:100%!important}';
+ const add=()=>{if(!document.getElementById(css.id))document.head.appendChild(css);};if(document.head)add();else document.addEventListener('DOMContentLoaded',add);
+ document.addEventListener('keydown',e=>{if(e.key!=='Escape'||e.defaultPrevented)return;const m=document.querySelector('.open-with-app-modal');if(!m)return;
+  let c=null;try{c=cancelIn(m.querySelector('iframe')?.contentDocument);}catch(_){}if(c){e.preventDefault();e.stopPropagation();c.click();}},true);
+ return;}
+/* inside the dialog: Esc as Cancel, unless one of Drive's own menus or windows is open in the list (Esc closes that first) */
+document.addEventListener('keydown',e=>{if(e.key!=='Escape'||e.defaultPrevented||otherLayer(document))return;const c=cancelIn(document);if(c){e.preventDefault();e.stopPropagation();c.click();}},true);
+/* the kinds of file the editor opens: the dialog's own list (extensions and content types) */
+const kinds=(q.get('embed-file-types')||'').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
+const opens=(name,type)=>!kinds.length||kinds.includes((name.split('.').pop()||'').toLowerCase())||kinds.includes((type||'').toLowerCase());
+const token=()=>{try{for(const s of[localStorage,sessionStorage]){const k=Object.keys(s).find(x=>x.startsWith('oc_oAuth.user:'));if(k){const u=JSON.parse(s.getItem(k)||'null');return u?.access_token&&!(u.expires_at&&u.expires_at*1000<Date.now()+5000)?u.access_token:'';}}}catch(_){}return '';};
+let openId='';try{openId=new URLSearchParams(window.parent.location.search).get('fileId')||'';}catch(_){}
+async function changed(){const t=token();if(!t)return[];const found=new Map();
+ for(const w of WINDOWS){const body='<?xml version="1.0"?><oc:search-files xmlns:oc="'+OC+'" xmlns:d="DAV:"><d:prop><oc:fileid/><oc:name/><d:getlastmodified/><d:getcontenttype/><d:resourcetype/></d:prop><oc:search><oc:pattern>mtime:"'+w+'"</oc:pattern><oc:limit>500</oc:limit></oc:search></oc:search-files>';
+  const r=await fetch('/remote.php/dav/spaces/',{method:'REPORT',headers:{...ASKED,Authorization:'Bearer '+t,'Content-Type':'application/xml'},body});if(!r.ok)break;
+  const xml=new DOMParser().parseFromString(await r.text(),'application/xml');
+  for(const res of xml.getElementsByTagNameNS('DAV:','response')){const v=(ns,n)=>res.getElementsByTagNameNS(ns,n)[0]?.textContent||'';
+   if(res.getElementsByTagNameNS('DAV:','collection').length)continue;const id=v(OC,'fileid'),name=v(OC,'name'),when=Date.parse(v('DAV:','getlastmodified'))||0;
+   let where=name;try{where=decodeURIComponent(v('DAV:','href').replace(/^\/remote\.php\/dav\/spaces\/[^/]+\//,''));}catch(_){}
+   if(id&&name&&id!==openId&&opens(name,v('DAV:','getcontenttype')))found.set(id,{id,name,when,where});}
+  if(found.size>=MAX)break;}
+ return [...found.values()].sort((a,b)=>b.when-a.when).slice(0,MAX);}
+const css=document.createElement('style');
+css.textContent='#uf-recent{margin:0 0 8px;padding:0 8px;min-height:0;overflow-y:auto;flex:0 1 auto}#uf-recent h3{margin:4px 8px 6px;font-size:13px;font-weight:600;color:var(--oc-color-text-muted,#5f6368)}'+
+ '#uf-recent ul{list-style:none;margin:0;padding:0}#uf-recent button{display:block;width:100%;text-align:left;border:0;background:none;padding:5px 8px;border-radius:5px;font:inherit;font-size:13px;color:var(--oc-color-text-default,inherit);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'+
+ '#uf-recent button:hover,#uf-recent button:focus-visible{background:var(--oc-color-background-hover,#e8eaed);outline:none}';
+let list=null,asked=false;
+const place=()=>{const pane=document.getElementById('web-nav-sidebar'),nav=pane?.querySelector('.oc-sidebar-nav');if(!nav)return;
+ if(!asked){asked=true;changed().then(files=>{list=files;place();}).catch(()=>{list=[];});return;}
+ if(!list||!list.length||document.getElementById('uf-recent'))return;
+ if(!css.isConnected)document.head.appendChild(css);
+ const box=document.createElement('section');box.id='uf-recent';const h=document.createElement('h3');h.textContent='Files changed recently';box.append(h);const ul=document.createElement('ul');
+ for(const f of list){const li=document.createElement('li'),b=document.createElement('button');b.type='button';b.textContent=f.name;b.title=f.where;
+  b.addEventListener('click',()=>{window.open(location.origin+'/f/'+encodeURIComponent(f.id),'_blank');cancelIn(document)?.click();});li.append(b);ul.append(li);}
+ box.append(ul);nav.after(box);};
+let busy=false;new MutationObserver(()=>{if(!busy){busy=true;requestAnimationFrame(()=>{busy=false;place();});}}).observe(document.documentElement,{childList:true,subtree:true});place();
+})();

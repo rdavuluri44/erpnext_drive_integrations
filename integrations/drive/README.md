@@ -59,6 +59,11 @@ Personal space, folder Downloads (`save-download`), and for the Desk's "Add a fi
 spaces and folders (`web-files`) and reads one file up to the Desk's limit (`web-file`), always with the person's own
 sign-in and reading only; see `docs/guides/thin-client-web.md`.
 
+The Open dialog over the editor (Drive's ⋮ → Open, P275): the workspace adapter makes it cover about 75% of the
+screen (87% of the width and height), lets Esc close it like its Cancel button, and lists the person's ten files
+changed recently in its left pane (Drive's own search, newest first, opened through `/f/<file id>` in a new tab);
+see `docs/guides/office-editor.md`.
+
 The workspace adapter hides duplicate Drive chrome in editors, retains filename/actions, slims TXT/Markdown headers and checks exact editor origins before processing messages. The attachment bridge never transfers an OIDC token to Mail. The native Office hostname remains required for WOPI/editing even without an Office launcher.
 
 Preview sizes: oCIS makes thumbnails only in the sizes listed in `THUMBNAILS_RESOLUTIONS` and serves the next larger one for any other request. The stack setting `CI_DRIVE_OCIS_THUMBNAILS_RESOLUTIONS` keeps the upstream default list and adds `256x256` for the photo store's previews (P74); without it a 256 px request returns a 1080 px image.
@@ -68,6 +73,7 @@ Per-owner worker credentials and application data remain private. Editing-format
 ## Tests
 
 - `tests/test_rebuild_templates.py`
+- `tests/test_drive_open_dialog.py` (the Open dialog over the editor, P275)
 
 Run all suites offline with `python tools/run_unit_tests.py` in the matching ERP Python environment.
 

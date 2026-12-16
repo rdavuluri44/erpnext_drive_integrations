@@ -185,3 +185,117 @@ test('frozen view: the view is read by shape from the editor settings', () => {
     assert.deepEqual(frozen.readView(editor), { frozen: false });
     assert.equal(frozen.readView({}), null);
 });
+
+// ---- P275: sheet and file keys (scripts/sheetkeys.js) ----
+const sheets = require('../integrations/onlyoffice/plugins/visiblecells/scripts/sheetkeys.js');
+const alt = (key, extra) => Object.assign({ key, altKey: true, ctrlKey: false, metaKey: false, shiftKey: false }, extra);
+const plain = { editing: false, onFilterHeading: () => false };
+
+test('sheet keys: Alt+Up and Alt+Down go to the previous and next sheet', () => {
+    assert.equal(sheets.decide(alt('ArrowUp'), plain), 'previousSheet');
+    assert.equal(sheets.decide(alt('ArrowDown'), plain), 'nextSheet');
+    assert.equal(sheets.decide(alt('', { keyCode: 40 }), plain), 'nextSheet');
+});
+
+test('sheet keys: Alt+Down on a filter heading cell is left to the filter', () => {
+    const heading = { editing: false, onFilterHeading: () => true };
+    assert.equal(sheets.decide(alt('ArrowDown'), heading), 'filter');
+    // Alt+Up has no exception
+    assert.equal(sheets.decide(alt('ArrowUp'), heading), 'previousSheet');
+});
+
+test('sheet keys: Alt+PageUp and Alt+PageDown never switch sheets, they go to the page', () => {
+    assert.equal(sheets.decide(alt('PageUp'), plain), 'previousFile');
+    assert.equal(sheets.decide(alt('PageDown'), plain), 'nextFile');
+    // also while a cell is typed in: the sheet never switches with these keys
+    assert.equal(sheets.decide(alt('PageDown'), { editing: true }), 'nextFile');
+});
+
+test('sheet keys: other keys are left to ONLYOFFICE', () => {
+    // Ctrl+PageUp / Ctrl+PageDown unchanged
+    assert.equal(sheets.decide({ key: 'PageUp', ctrlKey: true }, plain), null);
+    assert.equal(sheets.decide({ key: 'PageDown', ctrlKey: true }, plain), null);
+    assert.equal(sheets.decide(alt('PageDown', { ctrlKey: true }), plain), null);
+    assert.equal(sheets.decide(alt('ArrowDown', { shiftKey: true }), plain), null);
+    assert.equal(sheets.decide({ key: 'ArrowDown' }, plain), null);
+    assert.equal(sheets.decide(alt('ArrowLeft'), plain), null);
+    // a cell being typed in, or another editor window: Alt+Up / Alt+Down are ONLYOFFICE's
+    assert.equal(sheets.decide(alt('ArrowUp'), { editing: true }), null);
+    assert.equal(sheets.decide(alt('ArrowDown'), { editing: true, onFilterHeading: () => false }), null);
+});
+
+test('sheet keys: hidden sheets are skipped, the ends stop', () => {
+    const hidden = (i) => i === 1;
+    assert.equal(sheets.nextSheet(0, 4, 1, hidden), 2);
+    assert.equal(sheets.nextSheet(2, 4, -1, hidden), 0);
+    assert.equal(sheets.nextSheet(3, 4, 1, hidden), -1);
+    assert.equal(sheets.nextSheet(0, 4, -1, hidden), -1);
+    assert.equal(sheets.nextSheet(0, 2, 1, hidden), -1);
+});
+
+test('sheet keys: the filter heading row', () => {
+    assert.deepEqual(sheets.parseRange('A1:D41'), { r1: 1, r2: 41, c1: 1, c2: 4 });
+    assert.deepEqual(sheets.parseRange("'Sheet 1'!$B$3"), { r1: 3, r2: 3, c1: 2, c2: 2 });
+    assert.equal(sheets.parseRange('nonsense'), null);
+    assert.equal(sheets.inHeading({ r: 1, c: 2 }, 'A1:D41'), true);
+    assert.equal(sheets.inHeading({ r: 2, c: 2 }, 'A1:D41'), false);
+    assert.equal(sheets.inHeading({ r: 1, c: 5 }, 'A1:D41'), false);
+    assert.equal(sheets.inHeading({ r: 3, c: 2 }, 'B3:C9'), true);
+    assert.equal(sheets.inHeading(null, 'A1:D41'), false);
+    assert.equal(sheets.inHeading({ r: 1, c: 1 }, ''), false);
+});
+
+test('sheet keys: the message to the page', () => {
+    const posted = [];
+    const listeners = {};
+    const editor = {
+        document: { querySelector: () => null, querySelectorAll: () => [] },
+        top: { postMessage: (data, origin) => posted.push([data, origin]) },
+        addEventListener: (type, fn) => { listeners[type] = fn; },
+        removeEventListener: () => {},
+        Asc: { editor: {} }
+    };
+    sheets.attach(editor, () => false);
+    let stopped = 0;
+    const event = Object.assign(alt('PageDown'), { target: { tagName: 'TEXTAREA', id: 'area_id' },
+        preventDefault: () => { stopped++; }, stopImmediatePropagation: () => { stopped++; } });
+    listeners.keydown(event);
+    assert.deepEqual(posted, [[{ source: 'cloud-editor-keys', type: 'file-tab', step: 1 }, '*']]);
+    assert.equal(stopped, 2);
+});
+
+test('sheet keys: the release of Alt after a key of ours is kept from the editor (no key tips)', () => {
+    const listeners = { keydown: [], keyup: [] };
+    const editor = {
+        document: { querySelector: () => null, querySelectorAll: () => [] },
+        top: { postMessage: () => {} },
+        addEventListener: (type, fn) => { listeners[type].push(fn); },
+        removeEventListener: () => {},
+        Asc: { editor: {} }
+    };
+    sheets.attach(editor, () => false);
+    const fire = (type, ev) => {
+        const e = Object.assign({ stopped: false, target: { tagName: 'TEXTAREA', id: 'area_id' },
+            preventDefault() {}, stopImmediatePropagation() { this.stopped = true; } }, ev);
+        for (const fn of listeners[type]) { fn(e); if (e.stopped) break; }
+        return e.stopped;
+    };
+    // Alt, Alt+PageDown (ours), release Alt: the release is swallowed
+    fire('keydown', { key: 'Alt', altKey: true });
+    assert.equal(fire('keydown', alt('PageDown')), true);
+    assert.equal(fire('keyup', { key: 'Alt' }), true);
+    // Alt pressed and released alone: the editor sees the release (its own key tips)
+    fire('keydown', { key: 'Alt', altKey: true });
+    assert.equal(fire('keyup', { key: 'Alt' }), false);
+    // Alt+Down on a filter heading: the key goes on to ONLYOFFICE (its filter), the release of Alt does not
+    editor.Asc.editor = { getJsApi: () => ({ GetActiveSheet: () => ({
+        GetActiveCell: () => ({ GetAddress: () => 'B1' }),
+        GetAutoFilter: () => ({ GetRange: () => ({ GetAddress: () => 'A1:D9' }) }) }) }) };
+    fire('keydown', { key: 'Alt', altKey: true });
+    assert.equal(fire('keydown', alt('ArrowDown')), false);
+    assert.equal(fire('keyup', { key: 'Alt' }), true);
+    // Alt; from code.js marks it too
+    fire('keydown', { key: 'Alt', altKey: true });
+    sheets.markAltHandled(editor);
+    assert.equal(fire('keyup', { key: 'Alt' }), true);
+});
