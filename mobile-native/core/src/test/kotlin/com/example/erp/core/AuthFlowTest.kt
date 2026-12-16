@@ -63,11 +63,92 @@ class AuthFlowTest {
         assertEquals(listOf(-7L, -257L), stage.algorithms)
         assertArrayEquals(held, stage.excluded.single())
         assertTrue("no excludeCredentials is none", (AuthFlow.stage(registration("excludeCredentials" to null)) as Stage.Register).excluded.isEmpty())
-        assertEquals("an algorithm as text is not one", emptyList<Long>(), (AuthFlow.stage(registration("pubKeyCredParams" to listOf(mapOf("alg" to "-7")))) as Stage.Register).algorithms)
-        for (bad in listOf("challenge" to b64(challenge) + "=", "challenge" to 12, "user" to mapOf("id" to b64(handle)), "rp" to null,
-            "excludeCredentials" to listOf(mapOf("id" to "a+b")), "pubKeyCredParams" to "ES256", "user" to mapOf("id" to "", "name" to "x"))) {
-            assertEquals(bad.first, Stage.Unreadable("ak-stage-authenticator-webauthn"), AuthFlow.stage(registration(bad)))
+        assertEquals("an algorithm as text is ignored", listOf(-7L), (AuthFlow.stage(registration("pubKeyCredParams" to listOf(mapOf("alg" to "-7"), mapOf("alg" to -7)))) as Stage.Register).algorithms)
+        assertEquals("an empty list is WebAuthn's default", emptyList<Long>(), (AuthFlow.stage(registration("pubKeyCredParams" to emptyList<Any>())) as Stage.Register).algorithms)
+        for (bad in listOf("challenge" to 12, "user" to mapOf("id" to b64(handle)), "rp" to null,
+            "excludeCredentials" to listOf(mapOf("id" to "a+b-")), "pubKeyCredParams" to "ES256", "user" to mapOf("id" to "", "name" to "x"))) {
+            assertEquals(bad.first, "ak-stage-authenticator-webauthn", (AuthFlow.stage(registration(bad)) as Stage.Unreadable).component)
         }
+    }
+
+    /** authentik 2026.8 (stages/authenticator_webauthn/stage.py) through py_webauthn 3's options_to_json_dict, as sent. */
+    private fun authentik(vararg change: Pair<String, Any?>): Map<String, Any?> = mapOf(
+        "component" to "ak-stage-authenticator-webauthn",
+        "pending_user" to "name", "pending_user_avatar" to "data:", "flow_info" to mapOf("title" to "Sign-up", "layout" to "stacked"),
+        "registration" to mapOf(
+            "rp" to mapOf("name" to "Sign-in", "id" to host),
+            // user.uid: a SHA-256 hex digest, as UTF-8: 64 bytes.
+            "user" to mapOf("id" to b64(uid.toByteArray(Charsets.UTF_8)), "name" to "name", "displayName" to "Name"),
+            "challenge" to b64(ByteArray(64) { it.toByte() }),
+            "pubKeyCredParams" to listOf(-8, -7, -36, -37, -38, -39, -257, -258, -259).map { mapOf("type" to "public-key", "alg" to it) },
+            "timeout" to 60000,
+            "excludeCredentials" to listOf(mapOf("id" to b64(held), "type" to "public-key", "transports" to listOf("internal"))),
+            "authenticatorSelection" to mapOf("authenticatorAttachment" to "platform", "residentKey" to "preferred", "requireResidentKey" to false, "userVerification" to "required"),
+            "attestation" to "direct", "hints" to listOf("client-device"),
+        ) + change.toMap(),
+    )
+    private val uid = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+
+    private fun readAuthentik(vararg change: Pair<String, Any?>) = AuthFlow.stage(authentik(*change))
+
+    @Test
+    fun fl2_authentiksRealRegistrationIsRead() {
+        val stage = readAuthentik() as Stage.Register
+        assertArrayEquals("the uid's 64 bytes", uid.toByteArray(Charsets.UTF_8), stage.userHandle)
+        assertEquals(64, stage.challenge.size)
+        assertEquals(b64(ByteArray(64) { it.toByte() }), stage.challengeText)
+        assertEquals(listOf(-8L, -7L, -36L, -37L, -38L, -39L, -257L, -258L, -259L), stage.algorithms)
+        assertArrayEquals("extra fields of an excluded key ignored", held, stage.excluded.single())
+        assertTrue("no excludeCredentials at all", (readAuthentik("excludeCredentials" to null) as Stage.Register).excluded.isEmpty())
+    }
+
+    @Test
+    fun fl2_userIdAndKeyIdsAreReadInAnyBase64() {
+        val std = java.util.Base64.getEncoder()
+        val odd = ByteArray(62) { (250 - it).toByte() } // has '+' / '/' in standard base64 and padding
+        for (form in listOf(b64(odd), b64(odd) + "=", std.encodeToString(odd), std.withoutPadding().encodeToString(odd))) {
+            val user = mapOf("id" to form, "name" to "name")
+            assertArrayEquals(form, odd, (readAuthentik("user" to user) as Stage.Register).userHandle)
+            assertArrayEquals(form, odd, (readAuthentik("excludeCredentials" to listOf(mapOf("id" to form, "type" to "public-key"))) as Stage.Register).excluded.single())
+        }
+        assertArrayEquals("64 bytes is WebAuthn's most", ByteArray(64) { 1 }, (readAuthentik("user" to mapOf("id" to b64(ByteArray(64) { 1 }), "name" to "n")) as Stage.Register).userHandle)
+    }
+
+    @Test
+    fun fl2_theChallengeIsSentBackAsReceived() {
+        val bytes = ByteArray(32) { (it * 7).toByte() }
+        val padded = b64(bytes) + "="
+        val stage = readAuthentik("challenge" to padded) as Stage.Register
+        assertArrayEquals(bytes, stage.challenge)
+        assertEquals(padded, stage.challengeText)
+        val json = String(WebAuthn.clientData(WebAuthn.CREATE, stage.challenge, "${WEB}$host", stage.challengeText), Charsets.UTF_8)
+        assertTrue("exactly as received", json.contains("\"challenge\":\"$padded\""))
+        assertEquals("unpadded unchanged", b64(bytes), (readAuthentik("challenge" to b64(bytes)) as Stage.Register).challengeText)
+    }
+
+    @Test
+    fun fl2_eachRefusalNamesItsFieldAndShapeOnly() {
+        val secret = b64(ByteArray(65) { 7 })
+        val cases = listOf(
+            arrayOf<Any?>("user", mapOf("id" to secret, "name" to "n"), "registration.user.id: 87 chars, padding no, alphabet base64url"),
+            arrayOf<Any?>("user", mapOf("id" to "a+b-", "name" to "n"), "registration.user.id: 4 chars, padding no, alphabet mixed"),
+            arrayOf<Any?>("user", mapOf("id" to "AAA=A", "name" to "n"), "registration.user.id: 5 chars, padding no, alphabet other"),
+            arrayOf<Any?>("user", mapOf("id" to "AAAAA===", "name" to "n"), "registration.user.id: 8 chars, padding yes, alphabet base64url"),
+            arrayOf<Any?>("user", mapOf("id" to b64(handle), "name" to " "), "registration.user.name: 1 chars, padding no, alphabet other"),
+            arrayOf<Any?>("challenge", "a+b/c+d/e+f/g+h/i+j/k+l/", "registration.challenge: 24 chars, padding no, alphabet base64"),
+            arrayOf<Any?>("challenge", null, "registration.challenge: missing"),
+            arrayOf<Any?>("pubKeyCredParams", listOf(mapOf("alg" to "-7"), mapOf("alg" to -7.5)), "registration.pubKeyCredParams: a list of 2"),
+            arrayOf<Any?>("excludeCredentials", listOf(mapOf("id" to b64(held)), mapOf("type" to "public-key")), "registration.excludeCredentials[1].id: missing"),
+            arrayOf<Any?>("excludeCredentials", mapOf("id" to b64(held)), "registration.excludeCredentials: an object"),
+            arrayOf<Any?>("rp", mapOf("name" to "Sign-in"), "registration.rp.id: missing"),
+        )
+        for ((field, value, why) in cases) {
+            val stage = readAuthentik(field as String to value) as Stage.Unreadable
+            assertEquals(why.toString(), why, stage.why)
+            assertTrue("never a value", !stage.why!!.contains(secret) && !stage.why!!.contains("a+b"))
+        }
+        assertEquals("registration: missing", (AuthFlow.stage(mapOf("component" to "ak-stage-authenticator-webauthn")) as Stage.Unreadable).why)
+        assertNull("other steps carry none", (AuthFlow.stage(mapOf("component" to "ak-stage-captcha")) as Stage.Unreadable).why)
     }
 
     @Test
@@ -227,6 +308,28 @@ class AuthFlowTest {
     }
 
     @Test
+    fun fl19_aBodyless302IsFollowedOnlyToTheSameExecutor() {
+        val base = "${WEB}$host"
+        val at = "$base/api/v3/flows/executor/erp-mobile-enrollment/?query=itoken%3Dabc"
+        // authentik's stage_ok: redirect_with_qs to the executor, relative, the same query.
+        assertEquals(at, AuthFlow.executorRedirect(at, "/api/v3/flows/executor/erp-mobile-enrollment/?query=itoken%3Dabc", base))
+        assertEquals(at, AuthFlow.executorRedirect(at, at, base))
+        for (bad in listOf(null, "/if/user/", "/api/v3/flows/executor/other/?query=x", "${WEB}evil.example.com/api/v3/flows/executor/erp-mobile-enrollment/",
+            "${PLAIN}$host/api/v3/flows/executor/erp-mobile-enrollment/", "${WEB}$host:8443/api/v3/flows/executor/erp-mobile-enrollment/",
+            "${WEB}x@$host/api/v3/flows/executor/erp-mobile-enrollment/", "/api/v3/flows/executor/erp-mobile-enrollment/#f", "${WEB}[bad",
+            "", "   ", "//evil.example/api/v3/flows/executor/erp-mobile-enrollment/",
+            "/api/v3/flows/executor/%2e%2e/", "/api/v3/flows/executor/erp-mobile-enrollment%2F", "/api/v3/flows/executor/erp%2Fmobile-enrollment/",
+            "${WEB}$host/api/v3/flows/executor/x/../erp-mobile-enrollment/", "${WEB}$host/api/v3/flows/executor/erp-mobile-enrollment/../erp-mobile-enrollment/",
+            "${WEB}${host.uppercase()}/api/v3/flows/executor/erp-mobile-enrollment/", "/api/v3/flows/executor\\erp-mobile-enrollment/",
+            "${WEB}$host:443/api/v3/flows/executor/erp-mobile-enrollment/")) {
+            assertNull(bad, AuthFlow.executorRedirect(at, bad, base))
+        }
+        assertEquals("a relative ../ that resolves back to the same path is followed", "$base/api/v3/flows/executor/erp-mobile-enrollment/",
+            AuthFlow.executorRedirect(at, "../erp-mobile-enrollment/", base))
+        assertNull("only from an executor", AuthFlow.executorRedirect("$base/if/flow/x/", "/if/flow/x/", base))
+    }
+
+    @Test
     fun fl18_theSameSessionsStagesAfterALostConnectionAreReadAsUsual() {
         // The executor asked again answers the stage it is at: each is read as the first time (the app acts in KeyFlow).
         assertEquals(Stage.Prompt, AuthFlow.stage(mapOf("component" to "ak-stage-prompt", "fields" to listOf(mapOf("field_key" to "app_key_attestation_object"), mapOf("field_key" to "app_key_client_data")))))
@@ -244,7 +347,7 @@ class AuthFlowTest {
         val response = (AuthFlow.signature(asserted)!!["webauthn"] as Map<String, Any?>)["response"] as Map<String, Any?>
         assertEquals("exactly as received", sent, response["userHandle"])
         assertNull("never sent without one", AuthFlow.signature(Asserted(held, asserted.clientDataJson, asserted.authenticatorData, byteArrayOf(8), ByteArray(0))))
-        // A user.id that is not canonical base64url cannot round-trip exactly: the registration is unreadable, no key made.
-        assertEquals(Stage.Unreadable("ak-stage-authenticator-webauthn"), AuthFlow.stage(registration("user" to mapOf("id" to "$sent=", "name" to "x"))))
+        // A padded user.id is read too; its bytes are the handle, sent back in the canonical form (authentik never pads).
+        assertArrayEquals(made.userHandle, (AuthFlow.stage(registration("user" to mapOf("id" to "$sent=", "name" to "x"))) as Stage.Register).userHandle)
     }
 }

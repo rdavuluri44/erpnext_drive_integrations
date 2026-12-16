@@ -140,6 +140,21 @@ class WebAuthnTest {
     }
 
     @Test
+    fun fl2TheChallengeTextMustBeTheChallenge() {
+        val text = WebAuthn.b64url(challenge)
+        for (good in listOf(text, "$text==")) {
+            val json = String(CreateRequest.own(scope, rp, web, challenge, user, es256, none, good)!!.clientData.json!!, Charsets.UTF_8)
+            assertTrue(good, json.contains("\"challenge\":\"$good\""))
+        }
+        val other = WebAuthn.b64url(ByteArray(16) { 9 })
+        val std = java.util.Base64.getEncoder().encodeToString(ByteArray(16) { (250 - it).toByte() })
+        for (bad in listOf(other, "", "$text=", text.dropLast(1), "$text!", std)) {
+            assertNull(bad, CreateRequest.own(scope, rp, web, challenge, user, es256, none, bad))
+        }
+        assertNull("standard base64 of the right bytes is not base64url", CreateRequest.own(scope, rp, web, ByteArray(16) { (250 - it).toByte() }, user, es256, none, std))
+    }
+
+    @Test
     fun pk3ChallengeIs16To1024Bytes() {
         assertNull(create(chall = ByteArray(15)))
         assertNotNull(create(chall = ByteArray(16)))

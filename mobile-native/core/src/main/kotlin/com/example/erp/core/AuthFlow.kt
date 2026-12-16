@@ -19,10 +19,13 @@ import java.util.Base64
  * |------|-----------------------------------------------------------|-----------------------------------------------------------------|
  * | FL1  | the executor's address                                    | `/api/v3/flows/executor/<slug>/?query=<the query, URL-encoded>`;|
  * |      |                                                           | enrolment: `query=itoken%3D<token>`; a slug that is not one: none|
- * | FL2  | `ak-stage-authenticator-webauthn` with `registration`     | rp.id, user.id (the user handle), user.name, the challenge as   |
- * |      |                                                           | received, the algorithms (numbers only), excludeCredentials;    |
- * |      |                                                           | any part missing, of the wrong type or not canonical base64url: |
- * |      |                                                           | unreadable                                                      |
+ * | FL2  | `ak-stage-authenticator-webauthn` with `registration`     | rp.id, user.id (the user handle, 1 to 64 bytes), user.name, the |
+ * |      |                                                           | challenge (base64url, padded or not; its text sent back as      |
+ * |      |                                                           | received), the number algorithms (others ignored; at least one  |
+ * |      |                                                           | if any were listed), excludeCredentials (extra fields ignored); |
+ * |      |                                                           | user.id and the ids: base64url or base64, padded or not; any    |
+ * |      |                                                           | part missing or of the wrong type: unreadable, with the field   |
+ * |      |                                                           | and its shape only (never its value) in [Stage.Unreadable.why]  |
  * | FL3  | the key's answer                                          | id, rawId, type, clientDataJSON (the exact bytes), attestation- |
  * |      |                                                           | Object, transports ["internal"], authenticatorAttachment        |
  * |      |                                                           | "platform", clientExtensionResults {}                           |
@@ -47,6 +50,9 @@ import java.util.Base64
  * | FL16 | more than [AuthFlow.MOST_HOPS] steps                      | stop                                                            |
  * | FL17 | `ak-stage-consent` in the provider's flow (the app never  | answered with its token, the flow run on to `xak-flow-redirect` |
  * |      | asks for consent; the owner, b1b67a5)                           | (only on the app's own sign-in, never in the enrolment)         |
+ * | FL19 | a 3xx with no body from the executor (authentik's `stage_ok`    | followed with a GET only to the same executor path on the      |
+ * |      | answers a passed stage with a plain 302 to the executor)  | sign-in host (same scheme and authority, no user info, no       |
+ * |      |                                                           | fragment), within [AuthFlow.MOST_HOPS]; anywhere else: stop     |
  * | FL18 | the enrolment's connection lost after step 1 (the owner,        | the executor asked again in the same session: the prompt is     |
  * |      | b1b67a5)                                                  | resent with the same bytes; a new registration makes a new key  |
  * |      |                                                           | (the unsent one deleted); `xak-flow-redirect` after the key was |
@@ -100,11 +106,12 @@ sealed interface Stage {
     /** FL8. */
     data object Identify : Stage
 
-    /** FL2: make the key. [challenge] are the bytes of the challenge exactly as received. */
+    /** FL2: make the key. [challengeText] is the challenge exactly as received, [challenge] its bytes. */
     class Register(
         val rpId: String,
         val userHandle: ByteArray,
         val userName: String,
+        val challengeText: String,
         val challenge: ByteArray,
         val algorithms: List<Long>,
         val excluded: List<ByteArray>,
@@ -130,8 +137,8 @@ sealed interface Stage {
     /** FL7. */
     data class Rejected(val text: String) : Stage
 
-    /** FL2, FL4, FL5, FL9, FL11: nothing the app can act on. */
-    data class Unreadable(val component: String?) : Stage
+    /** FL2, FL4, FL5, FL9, FL11: nothing the app can act on. [why]: the field that failed and its shape, never a value (FL2). */
+    data class Unreadable(val component: String?, val why: String? = null) : Stage
 }
 
 /** Where one step of the app's own sign-in leads (FL12 to FL16). */
@@ -180,20 +187,51 @@ object AuthFlow {
     /** FL1: the enrolment's query. */
     fun invitationQuery(invitation: Invitation): String = "itoken=" + invitation.token
 
+    /** FL9's challenge: only the canonical form, as the app writes it back re-encoded there. */
     private fun bytes(value: Any?): ByteArray? {
         val text = value as? String ?: return null
-        val decoded = try {
-            Base64.getUrlDecoder().decode(text)
-        } catch (e: IllegalArgumentException) {
-            return null
-        }
-        // Only the canonical form: the challenge goes back exactly as it came (contract: "as received").
-        return decoded.takeIf { WebAuthn.b64url(it) == text }
+        return decode(text, urlOnly = true)?.takeIf { WebAuthn.b64url(it) == text }
     }
 
+    /** base64url, or standard base64 unless [urlOnly], with or without (correct) padding; never the two alphabets mixed. */
+    private fun decode(text: String, urlOnly: Boolean = false): ByteArray? {
+        val kind = alphabet(text)
+        if (kind != "base64url" && (urlOnly || kind != "base64")) return null
+        val body = text.trimEnd('=')
+        val pad = text.length - body.length
+        if (pad > 0 && (pad > 2 || text.length % 4 != 0)) return null
+        return try {
+            Base64.getUrlDecoder().decode(body.replace('+', '-').replace('/', '_'))
+        } catch (e: IllegalArgumentException) {
+            null
+        }
+    }
+
+    private fun alphabet(text: String): String {
+        val body = text.trimEnd('=')
+        val url = body.any { it == '-' || it == '_' }
+        val std = body.any { it == '+' || it == '/' }
+        return when {
+            body.any { !(it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it in "-_+/") } -> "other"
+            url && std -> "mixed"
+            std -> "base64"
+            else -> "base64url"
+        }
+    }
+
+    /** FL2: what a field looked like, for the one log line: its kind and length, never its value. */
+    private fun shape(value: Any?): String = when (value) {
+        null -> "missing"
+        is String -> "${value.length} chars, padding ${if (value.endsWith('=')) "yes" else "no"}, alphabet ${alphabet(value)}"
+        is List<*> -> "a list of ${value.size}"
+        is Map<*, *> -> "an object"
+        else -> "a ${value.javaClass.simpleName}"
+    }
+
+    /** The ids of excludeCredentials / allowCredentials (they only go to the key): any base64, extra fields ignored. */
     private fun ids(value: Any?): List<ByteArray>? {
         val list = (value ?: emptyList<Any>()) as? List<*> ?: return null
-        return list.map { (it as? Map<*, *>)?.let { m -> bytes(m["id"]) } ?: return null }
+        return list.map { (it as? Map<*, *>)?.let { m -> (m["id"] as? String)?.let { decode(it) } } ?: return null }
     }
 
     private fun errors(body: Map<String, Any?>): String? {
@@ -222,7 +260,7 @@ object AuthFlow {
         errors(body)?.let { return Stage.Rejected(it) }
         return when (component) {
             IDENTIFY -> Stage.Identify
-            WEBAUTHN -> register(body["registration"] as? Map<*, *>) ?: Stage.Unreadable(component)
+            WEBAUTHN -> register(body["registration"])
             PROMPT -> {
                 val keys = (body["fields"] as? List<*>)?.mapNotNull { ((it as? Map<*, *>)?.get("field_key")) as? String }.orEmpty()
                 // As the owner's reference: a prompt that lists its fields must list both; one that lists none is the step.
@@ -239,17 +277,34 @@ object AuthFlow {
         }
     }
 
-    private fun register(options: Map<*, *>?): Stage.Register? {
-        options ?: return null
-        val rp = (options["rp"] as? Map<*, *>)?.get("id") as? String ?: return null
-        val user = options["user"] as? Map<*, *> ?: return null
-        val handle = bytes(user["id"])?.takeIf { it.size in 1..64 } ?: return null
-        val name = (user["name"] as? String)?.takeIf { it.isNotBlank() && it.length <= 254 } ?: return null
-        val challenge = bytes(options["challenge"]) ?: return null
-        // Numbers only (the contract's JSON): an algorithm sent as text is not one.
-        val algorithms = (options["pubKeyCredParams"] as? List<*>)?.mapNotNull { ((it as? Map<*, *>)?.get("alg") as? Number)?.toLong() } ?: return null
-        val excluded = ids(options["excludeCredentials"]) ?: return null
-        return Stage.Register(rp, handle, name, challenge, algorithms, excluded)
+    /**
+     * FL2. authentik (2026.8, stages/authenticator_webauthn/stage.py) sends py_webauthn's `options_to_json_dict`:
+     * unpadded base64url everywhere, user.id = the user's `uid` (a SHA-256 hex digest) as UTF-8, so exactly 64 bytes.
+     * user.id stays at most 64 bytes: WebAuthn's limit (L3 5.4.3), which the platform enforces as well.
+     */
+    private fun register(registration: Any?): Stage {
+        fun bad(field: String, value: Any?) = Stage.Unreadable(WEBAUTHN, "registration${if (field.isEmpty()) "" else "."}$field: ${shape(value)}")
+        val options = registration as? Map<*, *> ?: return bad("", registration)
+        val rpId = (options["rp"] as? Map<*, *>)?.get("id")
+        val rp = rpId as? String ?: return bad("rp.id", rpId)
+        val user = options["user"] as? Map<*, *> ?: return bad("user", options["user"])
+        val handle = (user["id"] as? String)?.let { decode(it) }?.takeIf { it.size in 1..64 } ?: return bad("user.id", user["id"])
+        val name = (user["name"] as? String)?.takeIf { it.isNotBlank() && it.length <= 254 } ?: return bad("user.name", user["name"])
+        // The challenge goes back in the client data exactly as it came (contract: "as received"), so its text is kept.
+        val challengeText = options["challenge"] as? String
+        val challenge = challengeText?.let { decode(it, urlOnly = true) } ?: return bad("challenge", options["challenge"])
+        // Whole numbers only (the contract's JSON): an algorithm sent as text is not one. An empty list is WebAuthn's
+        // default (ES256 and RS256); a list with entries but no number among them is unreadable.
+        val params = options["pubKeyCredParams"] as? List<*> ?: return bad("pubKeyCredParams", options["pubKeyCredParams"])
+        val algorithms = params.mapNotNull { p -> when (val alg = (p as? Map<*, *>)?.get("alg")) { is Int -> alg.toLong(); is Long -> alg; else -> null } }
+        if (params.isNotEmpty() && algorithms.isEmpty()) return bad("pubKeyCredParams", params)
+        val excludedRaw = options["excludeCredentials"] ?: emptyList<Any>()
+        val excludedList = excludedRaw as? List<*> ?: return bad("excludeCredentials", excludedRaw)
+        val excluded = excludedList.mapIndexed { i, entry ->
+            val id = (entry as? Map<*, *>)?.get("id")
+            (id as? String)?.let { decode(it) }?.takeIf { it.isNotEmpty() } ?: return bad("excludeCredentials[$i].id", id)
+        }
+        return Stage.Register(rp, handle, name, challengeText, challenge, algorithms, excluded)
     }
 
     private fun validate(challenges: List<*>?): Stage.Validate? {
@@ -327,6 +382,29 @@ object AuthFlow {
             return Hop.Flow(slug, to.rawQuery.orEmpty())
         }
         return Hop.Go(address)
+    }
+
+    /**
+     * FL19: where a bodyless 3xx of the executor at [from] may lead: the same executor path on the sign-in host, or null.
+     * authentik 2026.8 (flows/views/executor.py, `stage_ok`) answers a stage that passed, such as the invitation, with
+     * `redirect_with_qs("authentik_api:flow-executor", ...)`, a plain 302 that a browser's fetch follows by itself.
+     */
+    fun executorRedirect(from: String, location: String?, signInBase: String): String? {
+        if (location.isNullOrBlank()) return null
+        val to = try {
+            URI(from).resolve(location.trim())
+        } catch (e: URISyntaxException) {
+            return null
+        } catch (e: IllegalArgumentException) {
+            return null
+        }
+        val path = try {
+            URI(from).rawPath
+        } catch (e: URISyntaxException) {
+            return null
+        }
+        if (to.rawUserInfo != null || to.rawFragment != null || !same(to, signInBase) || to.rawPath != path || !path.startsWith("/api/v3/flows/executor/")) return null
+        return to.toString()
     }
 
     private fun same(to: URI, base: String): Boolean = try {

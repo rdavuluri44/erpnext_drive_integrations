@@ -2,6 +2,7 @@ package com.example.erp.app
 
 import android.content.Context
 import com.example.erp.core.Asserted
+import com.example.erp.core.AuthFlow
 import com.example.erp.core.CreateRequest
 import com.example.erp.core.Created
 import com.example.erp.core.Door
@@ -43,6 +44,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
 
 
 /** Addresses are written from parts, so no host stands in the source as a link (repository rule). */
@@ -219,6 +221,10 @@ class SignUpTest {
     private var promptFails = 0
     private var keyFails = 0
     private var finishedAnyway = false
+    /** As authentik's `stage_ok`: a passed stage answers a plain 302 to the executor itself (FL19); [elsewhere] instead of it. */
+    private var stageOk = false
+    private var invitationPassed = false
+    private var elsewhere: String? = null
     private var consent = false
     private var consented = false
     private var alreadyRegistered = false
@@ -283,8 +289,10 @@ class SignUpTest {
             return Answer(200, """{"component": "xak-flow-redirect", "to": "/application/o/authorize/?client_id=erp"}""")
         }
         if (slug == Signup.FLOW) {
+            val again = Answer(302, body = "", headers = listOf("Location: " + (elsewhere ?: request.target)))
             if (request.method == "GET") {
                 assertEquals("itoken=$token", request.param("query"))
+                if (stageOk && !invitationPassed) return again.also { invitationPassed = true }
                 // The same session opened again: authentik answers the step it is at.
                 if (sentKey != null && finishedAnyway) return Answer(200, """{"component": "xak-flow-redirect", "to": "/if/user/"}""")
                 if (sentKey != null && promptFails < 0) return Answer(200, """{"component": "ak-stage-access-denied", "error_message": "Invalid invite/invite not found"}""")
@@ -299,6 +307,7 @@ class SignUpTest {
                         return Answer(502, "<html>Bad gateway</html>")
                     }
                     sentKey = body.getJSONObject("response")
+                    if (stageOk) return again
                     Answer(200, """{"component": "ak-stage-prompt", "fields": [{"field_key": "app_key_attestation_object"}, {"field_key": "app_key_client_data"}]}""")
                 }
                 "ak-stage-prompt" -> {
@@ -309,6 +318,7 @@ class SignUpTest {
                     val inner = sentKey!!.getJSONObject("response")
                     assertEquals("the same attestation again", inner.getString("attestationObject"), body.getString("app_key_attestation_object"))
                     assertEquals(inner.getString("clientDataJSON"), body.getString("app_key_client_data"))
+                    if (stageOk) return again.also { finishedAnyway = true }
                     enrolRefusal?.let { Answer(200, """{"component": "ak-stage-access-denied", "error_message": "$it: the key did not pass"}""") }
                         ?: Answer(200, """{"component": "xak-flow-redirect", "to": "/if/user/"}""")
                 }
@@ -466,6 +476,33 @@ class SignUpTest {
         // Nothing of the invitation or the code was kept.
         val kept = app.getSharedPreferences(SignupStore.FILE, Context.MODE_PRIVATE).all.values.joinToString()
         assertFalse(kept.contains(token) || kept.contains("code-1"))
+    }
+
+    @Test
+    fun fl19_authentiksPlain302sToTheExecutorAreFollowedToTheEnd() {
+        stageOk = true
+        desk.send(form, keys, size = 640 to 480)
+        statusState = "approved"
+        handLink = true
+        desk.poll(keys)
+        assertTrue("the invitation's 302, then the key's, then the prompt's: each followed", invitationPassed && finishedAnyway)
+        assertNotNull(sentKey)
+        assertTrue(desk.hasKey)
+        assertTrue(account.door is Door.In)
+    }
+
+    @Test
+    fun fl19_a302AwayFromTheExecutorStopsAndIsNotFollowed() {
+        stageOk = true
+        elsewhere = "/if/user/"
+        desk.send(form, keys, size = 640 to 480)
+        statusState = "approved"
+        handLink = true
+        desk.poll(keys)
+        assertEquals(AuthFlow.UNKNOWN_STEP, desk.words)
+        assertTrue("never opened", sso.requests.none { it.path == "/if/user/" })
+        assertNull("no key was made", sentKey)
+        assertEquals("unknown step: branch=redirect-off-executor status=302 body=no", ShadowLog.getLogsForTag("KeyFlow").single().msg)
     }
 
     @Test

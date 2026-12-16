@@ -120,9 +120,12 @@ object WebAuthn {
         return rpIdOk(host) && rpIdOk(rpId) && (host == rpId || host.endsWith(".$rpId"))
     }
 
-    /** PK6: the client data the app writes itself, serialised exactly as WebAuthn Level 3 section 5.8.1.1 says. */
-    fun clientData(type: String, challenge: ByteArray, origin: String): ByteArray =
-        ("{\"type\":" + ccd(type) + ",\"challenge\":" + ccd(b64url(challenge)) + ",\"origin\":" + ccd(origin) + ",\"crossOrigin\":false}")
+    /**
+     * PK6: the client data the app writes itself, serialised exactly as WebAuthn Level 3 section 5.8.1.1 says.
+     * [challengeText]: the challenge's text as the server sent it (FL2: sent back as received, never re-encoded).
+     */
+    fun clientData(type: String, challenge: ByteArray, origin: String, challengeText: String = b64url(challenge)): ByteArray =
+        ("{\"type\":" + ccd(type) + ",\"challenge\":" + ccd(challengeText) + ",\"origin\":" + ccd(origin) + ",\"crossOrigin\":false}")
             .toByteArray(Charsets.UTF_8)
 
     /** CCDToString (WebAuthn Level 3 section 5.8.1.2). */
@@ -210,9 +213,16 @@ class KeyScope private constructor(val rpId: String, val aaguid: ByteArray) {
 class ClientData private constructor(val json: ByteArray?, val hash: ByteArray) {
     companion object {
         /** PK2, PK3, PK6: the app writes it (it signs in for itself). */
-        internal fun own(type: String, rpId: String, origin: String, challenge: ByteArray): ClientData? {
+        internal fun own(type: String, rpId: String, origin: String, challenge: ByteArray, challengeText: String = WebAuthn.b64url(challenge)): ClientData? {
             if (!WebAuthn.ownOriginOk(origin, rpId) || challenge.size !in 16..1024) return null
-            return WebAuthn.clientData(type, challenge, origin).let { ClientData(it, WebAuthn.sha256(it)) }
+            // FL2: the text sent back must be the challenge itself (base64url, padded or not).
+            val same = try {
+                java.util.Base64.getUrlDecoder().decode(challengeText).contentEquals(challenge)
+            } catch (e: IllegalArgumentException) {
+                false
+            }
+            if (!same) return null
+            return WebAuthn.clientData(type, challenge, origin, challengeText).let { ClientData(it, WebAuthn.sha256(it)) }
         }
 
         /** PK2, PK7: a caller Android verified hands its hash and its origin, which must be the relying party's. */
@@ -252,8 +262,8 @@ class CreateRequest private constructor(
          */
         fun own(
             scope: KeyScope, rpId: String, origin: String, challenge: ByteArray, userHandle: ByteArray,
-            algorithms: List<Long>, excluded: List<ByteArray>,
-        ): CreateRequest? = of(scope, rpId, userHandle, algorithms, excluded, enrolment = true) { ClientData.own(WebAuthn.CREATE, rpId, origin, challenge) }
+            algorithms: List<Long>, excluded: List<ByteArray>, challengeText: String = WebAuthn.b64url(challenge),
+        ): CreateRequest? = of(scope, rpId, userHandle, algorithms, excluded, enrolment = true) { ClientData.own(WebAuthn.CREATE, rpId, origin, challenge, challengeText) }
 
         /** A caller Android verified handed the client data's hash and its origin (PK7). */
         fun supplied(
