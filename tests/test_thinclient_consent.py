@@ -204,7 +204,7 @@ const ev = () => ({addListener: () => {}});
 const chrome = {
   runtime: {connectNative: () => ({onMessage: ev(), onDisconnect: ev(), postMessage: () => {}}), onMessage: ev(),
             getURL: (x) => x, id: 'x', lastError: undefined},
-  tabs: {query: () => {}, sendMessage: () => {}, update: () => {}},
+  tabs: {query: () => {}, sendMessage: () => {}, update: () => {}, onCreated: ev(), onUpdated: ev()},
   webNavigation: {onErrorOccurred: ev()},
   webRequest: {onCompleted: ev()},
   windows: {onCreated: {addListener: (f) => { created = f; }},
@@ -285,7 +285,8 @@ const ev = () => ({addListener: () => {}});
 const chrome = {
   runtime: {connectNative: () => ({onMessage: ev(), onDisconnect: ev(), postMessage: () => {}}), onMessage: ev(),
             getURL: (x) => x, id: 'x', lastError: undefined},
-  tabs: {query: () => {}, sendMessage: () => {}, update: (id, props, cb) => { updates.push([id, props.url]); if (cb) cb(); }},
+  tabs: {query: () => {}, sendMessage: () => {}, update: (id, props, cb) => { updates.push([id, props.url]); if (cb) cb(); },
+         onCreated: ev(), onUpdated: ev()},
   webNavigation: {onErrorOccurred: ev()},
   webRequest: {onCompleted: {addListener: (f, flt) => { completed = f; filter = flt; }}},
   windows: {onCreated: ev(), getAll: () => {}, remove: () => {}},

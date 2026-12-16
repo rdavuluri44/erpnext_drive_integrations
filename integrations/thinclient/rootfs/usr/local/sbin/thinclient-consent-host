@@ -5,7 +5,11 @@ kiosk user's group may open it) and passes messages both ways: requests, answers
 
 P258: it also carries the update notice's questions to thinclient-profile-ctl (/run/thinclient/profile-ctl.sock, the
 kiosk user's group): "update-status", "update-later" and "update-restart", and gives back its answers ("update",
-"update-restart")."""
+"update-restart").
+
+P276: it writes the kiosk extension's link log ("link: ...", which window went where) to the system log under
+"thinclient-links", for the support report: only a fixed event name and the Desk's host, never an address or a page's
+contents."""
 import json
 import os
 import socket
@@ -23,6 +27,8 @@ SOCK = os.environ.get('THINCLIENT_CONSENT_SOCK', '/run/thinclient/consent.sock')
 # extension asks for it for the Desk's page only.
 WEB_TOKEN = os.environ.get('THINCLIENT_WEB_TOKEN', '/run/thinclient/web-token')
 PROFILE_SOCK = os.environ.get('THINCLIENT_PROFILE_SOCK', '/run/thinclient/profile-ctl.sock')
+LINK_EVENTS = {'desk-link-moved-into-the-desk': 'an address of the Desk opened in a new window was loaded in the Desk'}
+HOST = __import__('re').compile(r'^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$')
 UPDATE_VERBS = {'update-status': 'update', 'update-later': 'update-later', 'update-restart': 'update-restart'}
 
 
@@ -41,6 +47,24 @@ def update_answer(msg, call=None):
     keep = ('ready', 'version', 'text', 'show', 'pending', 'restart', 'later_seconds')
     out = {k: answer[k] for k in keep if k in answer}
     return dict(out, type='update-restart', ok=True) if kind == 'update-restart' else dict(out, type='update')
+
+
+def link_line(msg):
+    """P276: the log line for the extension's link event, or None when it is not one we know."""
+    text = LINK_EVENTS.get(msg.get('event'))
+    if not text:
+        return None
+    host = msg.get('host')
+    return f'link: {text}' + (f' ({host})' if isinstance(host, str) and HOST.match(host) else '')
+
+
+def write_log(line):
+    try:
+        import syslog
+        syslog.openlog('thinclient-links')
+        syslog.syslog(syslog.LOG_INFO, line)
+    except (ImportError, OSError):
+        pass
 
 
 def web_token():
@@ -104,6 +128,10 @@ def main():
             return 0
         if isinstance(msg, dict) and msg.get('type') in UPDATE_VERBS:     # P258
             write_native(out, update_answer(msg), lock)
+        elif isinstance(msg, dict) and msg.get('type') == 'log':      # P276
+            line = link_line(msg)
+            if line:
+                write_log(line)
         elif isinstance(msg, dict) and msg.get('type') == 'web-token':
             write_native(out, {'type': 'web-token', 'token': web_token()}, lock)
         elif isinstance(msg, dict) and msg.get('type') in ('answer', 'end') and joined.get('gate'):

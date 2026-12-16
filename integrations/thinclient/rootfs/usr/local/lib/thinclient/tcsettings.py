@@ -662,14 +662,29 @@ def web_flags(s):
             '--load-extension=' + WEB_EXTENSION_DIR]
 
 
+def desk_host(s):
+    """The Desk's host name (lower case), or '' when there is no Desk."""
+    return (urlsplit(s['desk_url']).hostname or '').lower() if s['desk_url'] else ''
+
+
+def desk_origin(s):
+    """The Desk's origin ("https://" and its host, with any port), or '' when there is no Desk."""
+    return '{0.scheme}://{0.netloc}'.format(urlsplit(s['desk_url'])) if s['desk_url'] else ''
+
+
 def web_policy(s):
     """The Web browser's own policy (P219): only the sites' hosts, no way to this machine or the office network
     (the firewall is the real wall), no printing, downloads into the handover folder, nothing kept."""
     allow = ['https://' + h for h in web_hosts(s)]
     content = ['https://[*.]' + h for h in web_hosts(s)]
+    # P276 (owner, 16 December 2026): our own ERP (the Desk's host) never opens in the Web browser, even when a site's
+    # hosts cover it (a company website at the same domain): the more specific host wins over a site's allowed domain.
+    # The Web extension then hands the address to the Desk (thinclient-web-ctl).
+    desk = desk_host(s)
     return {
         # Since Chromium 147 "*" no longer covers chrome:// pages; they are listed on their own.
-        'URLBlocklist': ['*', 'chrome://*', 'chrome-untrusted://*', 'devtools://*', 'view-source:*', 'file://*'],
+        'URLBlocklist': ['*', 'chrome://*', 'chrome-untrusted://*', 'devtools://*', 'view-source:*', 'file://*'] +
+                        ([desk] if desk else []),
         # P257: the tab strip is our extension's own page; with "*" refused it must be allowed by name.
         'URLAllowlist': allow + ['file://' + WEB_PAGES_DIR, 'about:blank', 'chrome-extension://' + WEB_EXTENSION_ID],
         'LocalNetworkAccessBlockedForUrls': ['*'],
@@ -821,7 +836,7 @@ def files(s, build=None):
             'web'),
         # P257: the sites themselves too, for the tab strip (names, icons, which site an address belongs to)
         WEB_EXTENSION_DIR.lstrip('/') + '/sites.json': (json.dumps(
-            {'hosts': web_hosts(s), 'tiles': WEB_TILES, 'strip': WEB_STRIP,
+            {'hosts': web_hosts(s), 'tiles': WEB_TILES, 'strip': WEB_STRIP, 'desk': desk_origin(s),
              'sites': [{k: site[k] for k in ('id', 'name', 'url', 'hosts', 'icon')} for site in s['web']['sites']]})
             + '\n', 'web'),
         # P236: the personal profile reads these at its next start (a running one keeps its settings).

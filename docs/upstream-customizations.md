@@ -3387,6 +3387,16 @@ Chromium, cage, CUPS and BlueZ as packaged there, and the dnsmasq in the same De
     sway refusing any change but `scratchpad show` to a hidden scratchpad window ("Can't change floating on hidden
     scratchpad container"), so hidden sites get no command; `floating_minimum_size 75 x 20`, so the tab strip can be
     its row high (sway's default smallest floating window is 75 by 50).
+  - (P276, owner, 16 December 2026) sway tiling every new window beside the window already on the workspace until it
+    is placed, and ending a window's full screen when another window gets the keyboard (a full-screen window that was
+    floating goes back to its floating place); `window` events `floating` and `move`; each node's `type`
+    (`floating_con` for a floating window) in the tree. So a kiosk window other than the Desk floats under the Desk bar
+    before it is made full screen, and after every window event any window tiled beside the Desk is placed again
+    (`tcwindow.Sway.keep_desk_alone`). Chromium, for its part, opens a page's link to a new window from an app window
+    (`--app`) in an ordinary window with tabs and an address bar (the Desk's and the Web browser's), hands a second
+    process's address to the running browser of the same profile (the Desk address handed over by
+    `thinclient-web-ctl`), honours an extension's `commands` (Alt+PageUp / Alt+PageDown) in app windows, and lets the
+    more specific host in `URLBlocklist` (the Desk's) win over a site's allowed domain.
 - **Known limits:** sway 1.10.1 has no window criteria for the security context, so windows are placed by the user
   their process runs as (`tcwindow.Sway.place`), after they appear; a window is moved within a moment, not before it
   maps. The Debian 13 wlroots carries CVE-2026-121604 (an out-of-bounds read in its Xwayland window manager, fixed in
@@ -3404,13 +3414,15 @@ Chromium, cage, CUPS and BlueZ as packaged there, and the dnsmasq in the same De
   run through its socket find no screencopy or virtual-keyboard global (`wayland-info`), while the support screen's
   wayvnc still works; a Web window asking for full screen is put back. Read sway's release notes for changes to
   `is_privileged`, the IPC tree's `pid`, `srvrkeys` handling, floating and scratchpad commands, and how floating windows
-  are drawn over full-screen ones. **Silent:** a sway that showed a
+  are drawn over full-screen ones. (P276) A page the Desk opens in a new window, then "Web": the Desk bar keeps the
+  screen's full width, nothing is tiled beside the Desk; Alt+PageUp / Alt+PageDown switch the Web browser's tabs; a link
+  to the Desk's address from a Web page opens in the Desk. **Silent:** a sway that showed a
   privileged global to sandboxed clients would let the Web browser capture or drive the Desk with no error: the
   `wayland-info` check is the only guard. Advisories: security-tracker.debian.org (sway, swayidle, swaybg, wlroots) and
   OSV (`Debian:13`), recorded in the release record.
 - **Tests:** `tests/test_thinclient_sway.py` (the configuration has no bindings, the unit, the packages, the IPC and
   Wayland wire protocols against fakes, window placement, the bar; P257 `TabStrip`); `tests/test_thinclient_web.py`
-  (the socket's life in the session, idle from the last input).
+  (the socket's life in the session, idle from the last input); `tests/test_thinclient_windows.py` (P276).
 
 ### THINCLIENT-11 The stick's BIOS loader is written by hand, and the image check takes over live-boot's media check
 

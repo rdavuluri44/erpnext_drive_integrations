@@ -7,11 +7,17 @@
 // only when its address is on the allowed list; it belongs to the site that opened it. Never a tab. Anything else that
 // opens (Ctrl+N, Ctrl+T, a window to a site not on the list, a third window) is closed at once.
 //
+// P276 (owner, 16 December 2026): the second window is never an ordinary browser window with tabs and an address bar
+// of Chromium's own: a page's link to a new window from an app window opens one, and its tab is moved into a window
+// of its own without tabs. An address of the Desk (our own ERP) never opens here (the policy refuses its host): the
+// strip's title asks thinclient-web-ctl to open it in the Desk. Alt+PageUp / Alt+PageDown move to the previous / next
+// tab of the strip (the tiles first, then the sites in their order, round).
+//
 // The state (which window is which site, the site in front, the last request to open a site) is kept in session
 // storage, in memory: the strip draws itself from it, and the worker may be stopped and started again at any time.
 // The browser's policy is the wall for where a page may go; this extension decides only which windows stay.
 // Written with AI assistance (Claude).
-let cfg = {hosts: [], tiles: '', sites: [], strip: ''};
+let cfg = {hosts: [], tiles: '', sites: [], strip: '', desk: ''};
 const loaded = fetch(chrome.runtime.getURL('sites.json')).then((r) => r.json())
   .then((d) => { cfg = Object.assign(cfg, d || {}); }).catch(() => {});
 
@@ -48,7 +54,8 @@ function known(site) { return (cfg.sites || []).some((s) => s.id === site); }
 // st.tabs: [{site, win, tab}] in the order they were opened (win null while the site's window is on its way);
 // st.active: the site in front ('' : the tiles); st.second: {win, tab, site}; st.open: {site, seq}, the last request
 // to open a site, which tcwindow reads from the strip's title and hands to thinclient-web-ctl.
-let st = {strip: null, tabs: [], active: '', second: null, open: null, seq: 0};
+// st.desk: {seq, path}, the last address of the Desk a page here tried to open (P276), for thinclient-web-ctl.
+let st = {strip: null, tabs: [], active: '', second: null, open: null, seq: 0, desk: null, dseq: 0};
 const waiting = new Set();   // new tabs whose address is not known yet
 
 function save() { chrome.storage.session.set({st}); }
@@ -113,6 +120,40 @@ function requestOpen(site) {
   save();
 }
 
+// P276: an address of the Desk goes to the Desk (through the strip's title); never opened here.
+function deskPath(url) {
+  if (!cfg.desk || !url) return '';
+  try {
+    const u = new URL(url);
+    if (u.origin !== cfg.desk) return '';
+    const path = u.pathname + u.search + u.hash;
+    return path.length <= 2000 ? path : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+let lastDesk = {path: '', at: 0};
+function toDesk(url) {
+  const path = deskPath(url);
+  if (!path) return false;
+  // one request per address: a refused page is reported both as its new address and as its error
+  const now = Date.now();
+  if (lastDesk.path === path && now - lastDesk.at < 5000) return true;
+  lastDesk = {path, at: now};
+  st.dseq = (st.dseq || 0) + 1;
+  st.desk = {seq: st.dseq, path};
+  save();
+  return true;
+}
+
+// P276: Alt+PageUp / Alt+PageDown: the previous / next tab of the strip (the tiles, then the open sites), round.
+function step(by) {
+  const order = [''].concat(st.tabs.map((t) => t.site));
+  const at = Math.max(0, order.indexOf(st.active || ''));
+  activate(order[(at + by + order.length) % order.length]);
+}
+
 function closeSite(site) {
   const there = st.tabs.find((t) => t.site === site);
   if (!there) return;
@@ -145,6 +186,7 @@ function adopt(tab, url, type) {
 function decide(tab, url) {
   if (st.strip && (tab.id === st.strip.tab)) return;
   if (st.tabs.some((t) => t.tab === tab.id) || (st.second && tab.id === st.second.tab)) return;
+  if (toDesk(url)) { closeTab(tab.id); return; }   // P276: our own ERP opens in the Desk
   if (url && url.startsWith(stripUrl())) {
     if (!st.strip) { st.strip = {win: tab.windowId, tab: tab.id}; save(); } else closeTab(tab.id);   // one strip
     return;
@@ -167,12 +209,13 @@ function decide(tab, url) {
   const site = opener ? opener.site : st.active;
   chrome.windows.get(tab.windowId, {populate: true}, (w) => {
     if (chrome.runtime.lastError || !w) return;
-    if (!entryOf(w.id) && !(st.strip && w.id === st.strip.win) && w.tabs.length === 1) {
+    if (!entryOf(w.id) && !(st.strip && w.id === st.strip.win) && w.tabs.length === 1 && w.type !== 'normal') {
       st.second = {win: w.id, tab: tab.id, site};
       save();
       return;
     }
-    // A tab inside an existing window: it moves into a window of its own (never a tab).
+    // A tab inside an existing window, or alone in an ordinary browser window (tabs and an address bar; P276): it moves
+    // into a window of its own without them (never a tab).
     chrome.windows.create({tabId: tab.id, type: 'popup', focused: true}, (nw) => {
       if (chrome.runtime.lastError || !nw) { closeTab(tab.id); return; }
       st.second = {win: nw.id, tab: tab.id, site};
@@ -184,6 +227,11 @@ function decide(tab, url) {
 chrome.tabs.onCreated.addListener((tab) => ready.then(() => decide(tab, tab.pendingUrl || tab.url)));
 chrome.tabs.onUpdated.addListener((tabId, change, tab) => ready.then(() => {
   if (waiting.has(tabId) && change.url) decide(tab, change.url);
+  else if (change.url && tabId !== (st.strip && st.strip.tab) && toDesk(change.url)) {
+    // P276: a site's page went to an address of the Desk: it opens in the Desk; the page here goes back
+    chrome.tabs.goBack(tabId, () => void chrome.runtime.lastError);
+    return;
+  }
   // The second window may only stay on the allowed sites.
   if (st.second && tabId === st.second.tab && change.url && change.url !== 'about:blank' && !allowed(change.url)) {
     closeTab(tabId);
@@ -238,6 +286,7 @@ chrome.webNavigation.onErrorOccurred.addListener((e) => ready.then(() => {
     return;
   }
   if (e.error !== 'net::ERR_BLOCKED_BY_ADMINISTRATOR') return;
+  toDesk(e.url);      // P276: refused because it is the Desk's: it opens in the Desk
   const entry = st.tabs.find((t) => t.tab === e.tabId);
   if (!entry) { closeTab(e.tabId); return; }
   const now = Date.now();
@@ -249,4 +298,10 @@ chrome.webNavigation.onErrorOccurred.addListener((e) => ready.then(() => {
     const site = (cfg.sites || []).find((s) => s.id === entry.site);
     if (chrome.runtime.lastError && site) chrome.tabs.update(e.tabId, {url: site.url});
   });
+}));
+
+// P276: Alt+PageUp / Alt+PageDown, in any of the Web browser's windows (the strip or a site's).
+chrome.commands.onCommand.addListener((command) => ready.then(() => {
+  if (command === 'previous-tab') step(-1);
+  else if (command === 'next-tab') step(1);
 }));

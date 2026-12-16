@@ -1046,6 +1046,12 @@ Drive's "Use in the web browser") has its own guide; this part is what the thin 
   from Drive"); while a Desk menu or dialog is open the Web window is hidden. A file from Drive ("Use in the web
   browser") lands in the Web app's folder, where the site's upload dialog finds it; a download from a site is saved to
   the person's Drive (Personal, Downloads) by the Desk.
+- **Keys and windows (P276):** Alt+PageUp / Alt+PageDown move to the previous / next tab of the strip (the tiles,
+  then the open sites in their order, round). The Desk bar always keeps the screen's full width: nothing is ever placed
+  beside the Desk. A window a site opens (a payment or sign-in page) shows under the strip, in its site's tab, without
+  tabs or an address bar of Chromium's own. A link to our own ERP, from a site or from a Desk application's "open in
+  new tab", opens in the Desk (the Desk loads that place; any app open there starts again), never in a second window
+  and never in the Web browser.
 - **Ending:** there is no Close. Signing out of the Desk asks about unsaved downloads, then wipes. If the Web browser
   ends by itself (its last window closed, Ctrl+W), the session is wiped once every download is saved, and the next
   "Web" starts a new one. No input in the Web window for `web.idle_minutes`: the Desk gets
@@ -1106,7 +1112,29 @@ Drive's "Use in the web browser") has its own guide; this part is what the thin 
   the downloads (owner, 10 December 2026). The time counts from the last input.
 - No extra keyboard shortcut: the Desk bar switches (owner, 10 December 2026; the Web bar's "← Desk" is gone since
   P231). sway has no key bindings at all: no key switches workspaces, reloads sway, ends it or switches to another
-  console (design).
+  console (design). **Changed** by P276 (owner, 16 December 2026, "agreed, go"): Alt+PageUp / Alt+PageDown move
+  between the Web browser's tabs, the same keys the Desk's editor uses for its file tabs (P275, P277). They are the Web
+  extension's own keys (Chromium `commands`), so sway still has no binding and the Desk keeps the keys for itself.
+- The Desk bar always keeps its full width, whatever app runs; any window the Web browser opens stays under the Desk
+  bar in our tab strip, never tiled beside the Desk; the kiosk's own windows never tile either (owner, 16 December
+  2026, P276, after photos of a thin client on 20261215: the Desk bar on the left half, and an ordinary browser window
+  with tabs, an address bar and the Desk's Drive tiled on the right). **Cause found:** a Desk application opened a
+  place in a new window; Chromium opens a new window from the Desk's app window as an ordinary browser window; tcwindow
+  made it full screen, and sway ends a full screen as soon as another window gets the keyboard (the Web window shown):
+  the window then fell back to sway's default, tiled beside the Desk. Now it floats under the Desk bar before it goes
+  full screen, and any window found tiled beside the Desk is placed again after every window event (design, P276).
+- Links to our own ERP open in the Desk, never in the Web browser (owner, 16 December 2026, P276). The kiosk's
+  extension loads an address of the Desk (the Desk page or a page of the business system) that opened in an ordinary
+  new window in the Desk's own window, through the Desk's deep links, and closes that window; pop-ups (print view,
+  sign-in) and other addresses keep their own window (design: they are not places in the Desk). The Web browser's
+  policy refuses the Desk's host; the Web extension hands such an address to the Desk (through the strip's title,
+  thinclient-web-ctl, and the kiosk browser) and the Web window is hidden. The Desk reloads to show the place (design:
+  the Desk opens deep links only as it loads; opening them in place needs a change on the Desk, left for later).
+- A site's second window is never an ordinary browser window: a link to a new window from a site's app window opens
+  one with tabs and an address bar, and its tab is moved into a window without them (design, P276).
+- The support report has the Web app's window and link log: each new and closed window with who opened it (the Desk,
+  a page the Desk opened, the strip, a site's window) and its host, every window placed again, every address handed to
+  the Desk; never a window's title, an address's path or a page's contents (owner, 16 December 2026, P276).
 - Copy and paste works both ways (owner, 10 December 2026).
 - The Web browser connects through its own Wayland socket with a security context, so it cannot take screenshots, type
   into the Desk or read the clipboard in the background; part of the first version (owner, 10 December 2026).
@@ -1135,6 +1163,12 @@ Drive's "Use in the web browser") has its own guide; this part is what the thin 
 | `rootfs/usr/share/thinclient/web-extension/` (`background.js`, `tabs.html`, `tabs.js`, `tabs.css`) | P257: the tab strip (the Web browser's first window: Sites and one tab per open site, its title `tcweb-tabs ACTIVE HEIGHT OPEN` for tcwindow); one app window per open site, one second window to an allowed address per site, any other window closed, blocked pages go back; closing the strip ends the Web browser |
 | `rootfs/usr/local/lib/thinclient/tcwindow.py` (P257: `activate`, `expect`, `is_open`, `reset_tabs`, `on_open`, `STRIP_APP`, `STRIP_TITLE`, `STRIP_MIN` 24 and `STRIP_MAX` 200 screen pixels) | The strip under the Desk bar (its row high while a site is in front), the site in front under the row, the other sites in the scratchpad; the strip believed only from its own window (its app id); a new site window belongs to the site just opened, or to the site with the same app id, or to the site in front |
 | `rootfs/usr/local/sbin/thinclient-web-ctl` (P257: `open_site`, `open_from_strip`), `rootfs/usr/local/bin/thinclient-web-browser` | The Web browser starts on the strip (`#open=SITE` for the Desk's site); a site's window is `chromium --app=<its address>`; an open site comes to the front instead of opening again |
+| `rootfs/usr/local/lib/thinclient/tcwindow.py` (P276: `keep_desk_alone`, `_under_bar`, `refuse_fullscreen`, `label`, `app_host`, `desk_path`, `take_desk_link`, `on_desk`, `DESK_PATH_MAX` 2000) | The Desk is the only tiled window; a kiosk window other than the Desk floats under the Desk bar before its full screen and when it leaves it; a Web window found tiled is placed again; "window: ..." log lines (who, host only); the strip title's fifth word `SEQ:PATH` (base64url) hands an address of the Desk over once |
+| `rootfs/usr/local/sbin/thinclient-web-ctl` (P276: `open_in_desk`, `System.open_in_desk`, `desk_origin`) | An address of the Desk from the Web browser: only a path on the Desk's origin (`/etc/thinclient/desk-origin`); the Web window hidden; the kiosk browser (as the kiosk user, without `--kiosk`) hands it to the running Desk browser; "link: ..." log lines |
+| `rootfs/usr/share/thinclient/web-extension/` (P276: `manifest.json` `commands`, `background.js` `step`, `toDesk`, `deskPath`; `tabs.js` the title's fifth word) | Alt+PageUp / Alt+PageDown between the strip's tabs; a site's second window moved out of an ordinary window; an address of the Desk handed over (`sites.json` `desk`), at most once per address in 5 seconds |
+| `rootfs/usr/share/thinclient/consent-extension/background.js` (P276: `deskTarget`, `toDesk`), `thinclient-consent-host` (`link_line`) | An address of the Desk in an ordinary new kiosk window loads in the Desk's own window (`?thinclient=1`, `#open:` for a page of the business system) and the window closes; the event goes to the system log as `thinclient-links` (a fixed text and the Desk's host only) |
+| `rootfs/usr/local/lib/thinclient/tcsettings.py` (P276: `desk_host`, `desk_origin`, `web_policy`) | The Desk's host in the Web browser's `URLBlocklist`; the Desk's origin in the Web extension's `sites.json` |
+| `rootfs/usr/local/sbin/thinclient-support-report` (P276) | The section "The Web app's windows and links": the last 150 `window:`/`link:` lines of thinclient-web-ctl and the last 50 `thinclient-links` lines |
 | `rootfs/usr/share/thinclient/consent-extension/` (`web-token.js`), `thinclient-consent-host` | The token to the Desk's page only |
 | `templates/thinclient-browser.template`, `thinclient-kiosk.service` (`kiosk-start`) | The Desk's start address with `thinclient=1`; the wipe at every kiosk start |
 
@@ -1156,6 +1190,8 @@ Settings (in the signed file; who changes them: the operator, with the owner's a
    upload dialog, another app and "Web" again (the page kept), sign-out with an unsaved download.
 5. P257: three sites open as tabs, switched with the tabs (a typed text stays), one closed with its × and opened again
    from the Desk's menu, sign-out (every tab gone).
+6. P276: Alt+PageUp / Alt+PageDown switch the tabs; a Desk application's "open in new tab", then "Web": the Desk bar
+   keeps the full width and the place opens in the Desk; the support report shows the window and link lines.
 
 **Tried in the virtual PC for P231 (12 December 2026):** see the pull request and the private release record.
 

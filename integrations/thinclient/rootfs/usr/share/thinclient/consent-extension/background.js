@@ -136,8 +136,65 @@ function closeKeyboardWindow(id, tries) {
       if (tries > 0) setTimeout(() => closeKeyboardWindow(id, tries - 1), 300);
       return;
     }
+    if (tabs.some((t) => deskTarget(t.pendingUrl || t.url))) return;   // P276: goes to the Desk (below)
     if (tabs.some((t) => t.openerTabId !== undefined)) return;
     chrome.windows.remove(id, () => void chrome.runtime.lastError);
   });
 }
 chrome.windows.onCreated.addListener((w) => { if (w.type === 'normal') closeKeyboardWindow(w.id, 3); });
+
+// P276 (owner, 16 December 2026): links to our own ERP open in the Desk. Chromium opens a page's link to a new window
+// from the Desk's app window in an ordinary browser window (tabs and an address bar); one that shows the Desk or a
+// page of the business system (an application's "open in new tab", a pasted address, an address the Web app handed
+// over) is loaded in the Desk's own window instead, through the Desk's deep links, and its window closes. Pop-up
+// windows (print view, sign-in) and other addresses keep their own window. Each move is logged (the host only).
+function deskTarget(url) {
+  if (!desk || !deskOrigin || !url) return '';
+  let u;
+  let d;
+  try { u = new URL(url); d = new URL(desk); } catch (e) { return ''; }
+  if (u.origin !== deskOrigin) return '';
+  const withMarker = (base, search) => {
+    const q = new URLSearchParams(search);
+    q.set('thinclient', '1');   // a new query: the Desk loads again (a new fragment alone would not)
+    return base + '?' + q.toString();
+  };
+  if (u.pathname === d.pathname || u.pathname === '/' || u.pathname === '/place_holder') {
+    return withMarker(u.origin + u.pathname, u.search) + u.hash;
+  }
+  if (/^\/(desk\/|insights(?=[\/?]|$))[^\s\\]*$/.test(u.pathname + u.search)) {
+    return withMarker(d.origin + d.pathname, '') + '#open:' + u.pathname + u.search;
+  }
+  return '';
+}
+
+function linkLog(event) {
+  if (port) port.postMessage({type: 'log', event, host: deskOrigin.replace(/^https:\/\//, '')});
+}
+
+const moving = new Set();
+function toDesk(tab, url) {
+  const target = deskTarget(url);
+  if (!target || moving.has(tab.id)) return;
+  chrome.windows.getAll({populate: true}, (all) => {
+    if (chrome.runtime.lastError || !all) return;
+    // The Desk's own window: the kiosk's first (its lowest id), which shows the Desk.
+    const deskWin = all.filter((w) => (w.tabs || []).some((t) => (t.url || '').startsWith(deskOrigin)))
+      .sort((a, b) => a.id - b.id)[0];
+    const win = all.find((w) => w.id === tab.windowId);
+    if (!deskWin || !win || deskWin.id === win.id || win.type !== 'normal') return;
+    const deskTab = deskWin.tabs.find((t) => (t.url || '').startsWith(deskOrigin)) || deskWin.tabs[0];
+    moving.add(tab.id);
+    chrome.tabs.update(deskTab.id, {url: target}, () => {
+      void chrome.runtime.lastError;
+      if ((win.tabs || []).length <= 1) chrome.windows.remove(win.id, () => void chrome.runtime.lastError);
+      else chrome.tabs.remove(tab.id, () => void chrome.runtime.lastError);
+      setTimeout(() => moving.delete(tab.id), 10000);
+      linkLog('desk-link-moved-into-the-desk');
+    });
+  });
+}
+chrome.tabs.onCreated.addListener((tab) => deskReady.then(() => toDesk(tab, tab.pendingUrl || tab.url)));
+chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
+  if (change.url) deskReady.then(() => toDesk(tab, change.url));
+});

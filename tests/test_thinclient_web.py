@@ -950,7 +950,7 @@ const [script, scenario] = process.argv.slice(2);
 const code = fs.readFileSync(script, 'utf8');
 const STRIP = 'chrome-extension://x/tabs.html';
 const SITES = {hosts: ['tax.example.org', 'pay.example.net', 'sales.example.net'],
-  tiles: 'file:///usr/share/thinclient/web/tiles.html', strip: STRIP,
+  tiles: 'file:///usr/share/thinclient/web/tiles.html', strip: STRIP, desk: 'https://erp.example.com',
   sites: [{id: 'tax', name: 'Tax', url: 'https://www.tax.example.org/login', hosts: ['tax.example.org']},
           {id: 'gst', name: 'GST', url: 'https://sales.example.net/', hosts: ['sales.example.net']}]};
 
@@ -978,7 +978,7 @@ function world(store, tabs, types) {
       update: (id, o, cb) => { cb && cb(); },
       create: (o, cb) => { const id = 100 + W.size; const t = T.get(o.tabId); const old = W.get(t.windowId);
         old.tabs = old.tabs.filter((x) => x !== t.id); W.set(id, {id, type: 'popup', tabs: [t.id]}); t.windowId = id; cb && cb({id}); }},
-    webNavigation: {onErrorOccurred: ev()}};
+    webNavigation: {onErrorOccurred: ev()}, commands: {onCommand: ev()}};
   const add = (t, type) => { T.set(t.id, t); if (!W.has(t.windowId)) W.set(t.windowId, {id: t.windowId, type: type || 'normal', tabs: []});
     W.get(t.windowId).tabs.push(t.id); };
   tabs.forEach((t) => add(t, (types || {})[t.windowId]));
@@ -1041,6 +1041,38 @@ const summary = (st) => ({tabs: st.tabs.map((t) => [t.site, t.win]), active: st.
     w.open({id: 3, windowId: 3, url: ''});
     await settle();
     out.removed = w.removed; out.windows = [...w.W.keys()]; out.tabs = summary(w.store.st).tabs;
+  } else if (scenario === 'p276') {
+    const st = {strip: {win: 1, tab: 1}, tabs: [{site: 'tax', win: 2, tab: 2}, {site: 'gst', win: 3, tab: 3}],
+                active: 'tax', second: null, open: null, seq: 0};
+    const w = world({st}, [STRIPTAB, {id: 2, windowId: 2, url: 'https://www.tax.example.org/x'},
+                           {id: 3, windowId: 3, url: 'https://sales.example.net/'}], {1: 'app', 2: 'app', 3: 'app'});
+    await settle();
+    const key = async (k) => { w.chrome.commands.onCommand.fire(k); await settle(); return w.store.st.active; };
+    out.keys = [await key('next-tab'), await key('next-tab'), await key('next-tab'), await key('previous-tab'),
+                await key('previous-tab')];
+    // a site's link to a new window from its app window comes in an ordinary window (tabs, address bar): moved
+    w.open({id: 4, windowId: 4, openerTabId: 3, url: 'https://sales.example.net/pay'}, 'normal');
+    await settle();
+    out.second = w.store.st.second;
+    out.secondType = w.W.get(w.store.st.second.win).type;
+    // a link to our own ERP in a new window: closed here, handed to the Desk
+    w.open({id: 5, windowId: 5, openerTabId: 2, url: 'https://erp.example.com/place_holder#drive:/files/a'}, 'normal');
+    await settle();
+    out.desk = w.store.st.desk;
+    out.closed5 = w.removed.includes(5);
+    // a site's page refused because it is the Desk's: handed over once (reported as its address and its error)
+    const t2 = w.T.get(2);
+    w.chrome.tabs.onUpdated.fire(2, {url: 'https://erp.example.com/desk/sales-invoice/X?a=1'}, t2);
+    w.chrome.webNavigation.onErrorOccurred.fire({frameId: 0, tabId: 2, url: 'https://erp.example.com/desk/sales-invoice/X?a=1',
+                                                 error: 'net::ERR_BLOCKED_BY_ADMINISTRATOR'});
+    await settle();
+    out.desk2 = w.store.st.desk;
+    out.tabsAfter = summary(w.store.st).tabs;
+    // another host is not the Desk
+    w.chrome.webNavigation.onErrorOccurred.fire({frameId: 0, tabId: 2, url: 'https://erp.example.com.evil.example/x',
+                                                 error: 'net::ERR_BLOCKED_BY_ADMINISTRATOR'});
+    await settle();
+    out.desk3 = w.store.st.desk;
   } else {
     // Ctrl+W in the strip: every window goes, so the Web browser ends (thinclient-web-ctl wipes the session).
     const st = {strip: {win: 1, tab: 1}, tabs: [{site: 'tax', win: 2, tab: 2}], active: 'tax', second: null, open: null, seq: 0};
@@ -1099,6 +1131,20 @@ class WebExtensionWindows(unittest.TestCase):
         self.assertEqual(out['removed'], [3])
         self.assertEqual(sorted(out['windows']), [1, 2])
         self.assertEqual(out['tabs'], [['tax', 2]])
+
+    def test_p276_keys_ordinary_windows_and_links_to_the_desk(self):
+        out = self.run_scenario('p276')
+        # Alt+PageDown / Alt+PageUp: tiles, tax, gst, round (from tax: gst, tiles, tax; back: tiles, gst)
+        self.assertEqual(out['keys'], ['gst', '', 'tax', '', 'gst'])
+        # the site's second window is never an ordinary window with tabs and an address bar
+        self.assertEqual(out['second']['site'], 'gst')
+        self.assertEqual(out['secondType'], 'popup')
+        # our own ERP opens in the Desk, never here
+        self.assertEqual(out['desk'], {'seq': 1, 'path': '/place_holder#drive:/files/a'})
+        self.assertTrue(out['closed5'])
+        self.assertEqual(out['desk2'], {'seq': 2, 'path': '/desk/sales-invoice/X?a=1'})
+        self.assertEqual(out['tabsAfter'], [['tax', 2], ['gst', 3]])
+        self.assertEqual(out['desk3'], out['desk2'])
 
     def test_closing_the_strip_ends_the_web_browser(self):
         self.assertEqual(self.run_scenario('strip-closed')['windows'], [])

@@ -6,6 +6,8 @@
 //   "tcweb-tabs ACTIVE HEIGHT OPEN"
 // ACTIVE: the site in front, or "-" (the tiles); HEIGHT: the row's height in screen pixels (site windows go under it);
 // OPEN: "SITE:SEQ", the last request to open a site (thinclient-web-ctl opens its window once per SEQ), or "-".
+// P276: then DESK: "SEQ:PATH" (PATH in base64url), the last address of the Desk a page here tried to open
+// (thinclient-web-ctl opens it in the Desk, once per SEQ), or "-".
 // tcwindow believes this title only from this window (found by its app id, which a site cannot take).
 // Written with AI assistance (Claude).
 (() => {
@@ -36,8 +38,16 @@
   function title() {
     const h = Math.max(1, Math.ceil(row.getBoundingClientRect().height * (window.devicePixelRatio || 1)));
     const open = st.open && siteOf(st.open.site) ? `${st.open.site}:${st.open.seq}` : '-';
-    const text = `tcweb-tabs ${st.active || '-'} ${h} ${open}`;
+    const desk = st.desk && st.desk.path ? `${st.desk.seq}:${b64url(st.desk.path)}` : '-';
+    const text = `tcweb-tabs ${st.active || '-'} ${h} ${open} ${desk}`;
     if (document.title !== text) document.title = text;
+  }
+
+  function b64url(text) {
+    const bytes = new TextEncoder().encode(text);
+    let bin = '';
+    for (const b of bytes) bin += String.fromCharCode(b);
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
 
   function render() {

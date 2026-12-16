@@ -16,6 +16,10 @@ handover folder and the internet. This service owns everything around it:
   hidden as the Desk asks (P231: "Web" on the Desk bar shows it, any other app hides it; its pages stay); since P257 a
   tab strip (the Web browser's first window) and one window per open site, each opened here (chromium --app=SITE),
   only the site in front shown under the strip, the others kept with their pages;
+- P276 (owner, 16 December 2026): an address of the Desk (our own ERP) never opens in the Web browser (its policy
+  refuses the Desk's host); when a Web page tries, the Web extension asks for it through the strip's title, and it
+  opens in the Desk instead: the Web window is hidden and the address is handed to the kiosk browser, whose extension
+  loads it in the Desk's own window;
 - the end: the Desk's sign-out, idle (no input in the Web window for web.idle_minutes), the Web browser ending by
   itself (its last window closed), and every kiosk start. There is no Close button (owner, 12 December 2026).
 
@@ -58,6 +62,8 @@ UNIT = 'thinclient-web.service'
 WEB_USER, KIOSK_USER = 'tcweb', 'kiosk'
 SETTLE_SECONDS = 2          # a download must not have changed for this long to count as finished
 TICK_SECONDS = 5
+DESK_ORIGIN = os.environ.get('THINCLIENT_DESK_ORIGIN', '/etc/thinclient/desk-origin')    # thinclient-settings
+KIOSK_FLAGS = os.environ.get('THINCLIENT_KIOSK_FLAGS', '/etc/thinclient/browser-flags')
 SEAT_SECONDS_MAX = 600      # the idle hook says how long the seat had been idle already (swayidle's timeout)
 ROOT_ONLY = {'kiosk-start', 'wipe'}
 O_NOFOLLOW = getattr(os, 'O_NOFOLLOW', 0)
@@ -146,6 +152,44 @@ class System:
                          str(self.web.pw_gid), '--', 'env', '-i'] + [f'{k}={v}' for k, v in env.items()] +
                         ['/usr/bin/chromium'] + flags + ['--user-data-dir=' + tcsettings.WEB_HOME + '/.profile-web',
                                                          '--app=' + url])
+
+
+    def open_in_desk(self, url):
+        """P276: an address of the Desk in the kiosk browser: a second browser process as the kiosk user hands it to the
+        running one and ends; the kiosk's extension loads it in the Desk's own window and closes the window it came
+        in."""
+        home = self.kiosk.pw_dir
+        runtime = f'/run/user/{self.kiosk.pw_uid}'
+        display = tcwindow.wayland_display(runtime)
+        if not display:
+            log('link: the Desk address was not opened (no Wayland display)')
+            return False
+        try:
+            flags = [f for f in open(KIOSK_FLAGS, encoding='utf-8').read().split() if f != '--kiosk']
+        except OSError:
+            flags = ['--ozone-platform=wayland']
+        env = {'HOME': home, 'XDG_RUNTIME_DIR': runtime, 'WAYLAND_DISPLAY': os.path.basename(display),
+               'PATH': '/usr/bin:/bin'}
+        try:
+            done = subprocess.run(['/usr/bin/chromium'] + flags + ['--user-data-dir=' + home + '/.browser', url],
+                                  env=env, user=self.kiosk.pw_uid, group=self.kiosk.pw_gid, extra_groups=[],
+                                  cwd=home, capture_output=True, timeout=30)
+        except (OSError, subprocess.SubprocessError) as exc:
+            log(f'link: the Desk address was not opened ({type(exc).__name__})')
+            return False
+        if done.returncode != 0:
+            log(f'link: the Desk address was not opened (exit {done.returncode})')
+        return done.returncode == 0
+
+
+def desk_origin(path=DESK_ORIGIN):
+    """The Desk's origin ("https://" and its host, with any port) from the signed settings, or '' when there is no Desk."""
+    try:
+        with open(path, encoding='utf-8') as handle:
+            origin = handle.read().strip()
+    except OSError:
+        return ''
+    return origin if origin.startswith('https://') and '/' not in origin[len('https://'):] else ''
 
 
 def web_xdg():
@@ -274,6 +318,9 @@ class Ctl:
         self._reset()
         # P257: the tab strip asks for a site (a tile, or the Desk's site at the start): its window is opened here
         self.window.on_open = self.open_from_strip
+        # P276: a Web page tried to open an address of the Desk: it opens in the Desk
+        self.window.on_desk = self.open_in_desk
+        self.desk_origin = desk_origin
 
     def _reset(self):
         self.ledger = {}            # id -> {'name', 'ino', 'mtime_ns', 'kind' ('in' or 'download'), 'size', 'time',
@@ -497,6 +544,19 @@ class Ctl:
         with self.lock:
             if self.browser and self.system.unit_active():
                 self.system.open_url(url)
+
+    def open_in_desk(self, path):
+        """P276: an address of the Desk (a path on the Desk's own site, checked by tcwindow) that a Web page tried to
+        open: the Web window is hidden and the address opens in the Desk. Logged with the host only."""
+        origin = self.desk_origin()
+        if not origin or not isinstance(path, str) or not path.startswith('/') or path.startswith('//'):
+            log('link: a Desk address from the Web browser was refused (no Desk, or not an address of the Desk)')
+            return False
+        log(f"link: a Web page asked for an address of the Desk ({origin.split('://', 1)[1]}): it opens in the Desk")
+        self.window.show_desk()
+        thread = threading.Thread(target=self.system.open_in_desk, args=(origin + path,), daemon=True)
+        thread.start()
+        return True
 
     def show(self, site=None, top=None):
         """The Desk's "Web" button or a site in its menu: start the Web browser (on the tab strip, with the site as its

@@ -633,6 +633,34 @@ SMB share or the office network.
   the same app id (a site's second window), or else to the site in front; a click on the strip while a site is in
   front leaves the keyboard with the site. Without a strip window every Web window is placed as before P257. sway's
   `floating_minimum_size 75 x 20` lets the strip be its row high.
+- **Nothing beside the Desk; links to the Desk go to the Desk; tab keys; the window log** (P276; owner, 16 December
+  2026, after photos of the Desk bar on the left half of the screen and an ordinary browser window with the Desk's
+  Drive on the right). The cause: Chromium opens a page's link to a new window from the Desk's app window as an
+  ordinary browser window; the watch made it full screen, sway ended that full screen when the Web window got the
+  keyboard, and the window fell back to sway's default: tiled beside the Desk. Now:
+  - a kiosk window other than the Desk floats under the Desk bar (the screen's width) before it is made full screen,
+    and goes back there when its full screen ends; after every window event (`new`, `fullscreen_mode`, `floating`,
+    `move`) and when the watch connects, any window tiled beside the Desk is placed again
+    (`tcwindow.Sway.keep_desk_alone`: a Web window as the Web app is, a kiosk window under the bar, anything else
+    closed), so the Desk is the only tiled window and the Desk bar keeps its full width;
+  - the kiosk's extension loads an address of the Desk that opened in an ordinary new window (the Desk page itself, or
+    a page of the business system under `/desk/` or `/insights`) in the Desk's own window, through the Desk's deep
+    links with `?thinclient=1` (so the Desk loads again and opens that place), and closes the window; pop-ups (print
+    view, sign-in) and other addresses keep their windows;
+  - the Web browser's policy refuses the Desk's host (`URLBlocklist`, more specific than a site's domain); the Web
+    extension hands such an address over through a fifth word of the strip's title, `SEQ:PATH` (base64url, at most 2000
+    characters, once per SEQ); `thinclient-web-ctl` accepts only a path on the Desk's origin, hides the Web window and
+    hands `origin + path` to the running kiosk browser (a second `chromium` as the kiosk user, without `--kiosk`), whose
+    extension loads it in the Desk;
+  - a site's second window that Chromium opened as an ordinary window (tabs, address bar) is moved into a window
+    without them;
+  - Alt+PageUp / Alt+PageDown are the Web extension's `commands`: the previous / next tab of the strip (the tiles, then
+    the open sites, round); sway keeps no binding;
+  - `thinclient-web-ctl` logs every new and closed window (`window: new desk browser window`, `window: new web app
+    window of site tax (www.tax.example.org)`, ...), every window placed again and every address handed to the Desk
+    (`link: ...`); the consent host logs the kiosk extension's moves as `thinclient-links`. Only who opened a window
+    and a host: never a title, a path or a page's contents. The support report has them in "The Web app's windows and
+    links (P276)".
 - **The Web browser's Wayland socket** (`tcwayland.py`): `thinclient-web-ctl` makes `wayland-web` in the session folder
   (root, group `tcweb`) and registers it with sway's `wp_security_context_manager_v1`. sway then hides from the Web
   browser screen capture, fake keyboard and pointer input, the background clipboard (data-control), the list of other

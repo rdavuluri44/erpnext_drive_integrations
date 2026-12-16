@@ -266,6 +266,13 @@ def report(name):
     parts.append(bluetooth())
     parts.append('\n== Wi-Fi adapters (P248) ==')
     parts.append(wifi_adapters())
+    # P276 (owner, 16 December 2026): which windows opened and where links went (who opened a window, the host only;
+    # never a title, an address's path or a page's contents), to trace a window that ended up in the wrong place.
+    parts.append('\n== The Web app\'s windows and links (P276) ==')
+    parts.append(run(['journalctl', '-b', '--no-pager', '-o', 'short-iso', '-n', '150', '-u',
+                      'thinclient-web-ctl.service', '--grep', '^(window|link): ']).strip() or '(none)')
+    parts.append(run(['journalctl', '-b', '--no-pager', '-o', 'short-iso', '-n', '50', '-t', 'thinclient-links']
+                     ).strip() or '(none)')
     parts.append('\n== this start: the thin client\'s own services ==')
     command = ['journalctl', '-b', '--no-pager', '-o', 'short-iso', '-n', '600']
     for unit in UNITS:

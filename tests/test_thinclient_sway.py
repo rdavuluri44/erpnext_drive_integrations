@@ -338,10 +338,13 @@ class Window(unittest.TestCase):
         self.assertEqual(self.sway.place({'id': 5, 'pid': DESK_PID, 'app_id': 'chrome-desk'}, WEB_UID, KIOSK_UID),
                          '[con_id=5] move container to workspace desk; [con_id=5] floating disable; '
                          '[con_id=5] fullscreen disable')
-        # a page the Desk opened in a new (normal) window: full screen, so it shows no browser bars
+        # a page the Desk opened in a new (normal) window: under the Desk bar (P276: where it stays when its full screen
+        # ends), then full screen, so it shows no browser bars
         self.screen(tiled=[view(5, DESK_PID, 'chrome-desk'), view(6, DESK_PID, 'thinclient-desk')])
         self.assertEqual(self.sway.place({'id': 6, 'pid': DESK_PID}, WEB_UID, KIOSK_UID),
-                         '[con_id=6] move container to workspace desk; [con_id=6] fullscreen enable')
+                         '[con_id=6] move container to workspace desk; [con_id=6] floating enable; '
+                         '[con_id=6] resize set width 1280 px height 756 px; [con_id=6] move position 0 44; '
+                         '[con_id=6] fullscreen enable')
         # without the Web app the Desk is a full-screen kiosk window: left as it is
         self.screen(tiled=[view(5, DESK_PID, 'thinclient-desk', fullscreen=1)])
         self.assertEqual(self.sway.place({'id': 5, 'pid': DESK_PID, 'app_id': 'thinclient-desk'}, WEB_UID, KIOSK_UID),

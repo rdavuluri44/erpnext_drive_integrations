@@ -10623,3 +10623,41 @@ check themselves in keep their existing workflows.
   `tests/test_thinclient_install.py`; SOP `docs/sop/thin-client-remove-other-system.md`; guide
   `docs/guides/thin-clients.md` §11. AI-assisted by Claude Code.
 
+### Thin client: nothing beside the Desk; links to the Desk open in the Desk; Alt+PageUp/PageDown between Web tabs — P276 (owner, 16 December 2026)
+
+- **Why:** the owner's photos of a thin client on the published 20261215 version: the Desk bar shrank to the left half
+  of the screen while the browser was open, and an ordinary browser window (its own tabs and address bar) showing the
+  Desk's Drive was tiled beside the Desk. The support report had no window or link log to say what opened it.
+- **Cause (from the code, checked on the virtual PC; see the pull request):** a Desk application opened a place in a new
+  window. Chromium opens a page's link to a new window from an app window (the Desk runs as one with the Web app) as an
+  ordinary browser window. tcwindow made it full screen; sway ends a full screen as soon as another window gets the
+  keyboard (the Web window shown), and the window fell back to sway's default: tiled beside the Desk, which shrank. The
+  Web browser could not have loaded the Desk (its sites can never be our domains), so the window was the kiosk's own.
+- **Decision (owner's "agreed, go", 16 December 2026):**
+  1. The Desk bar always keeps its full width: the Desk is the only window ever tiled. A kiosk window other than the
+     Desk floats under the Desk bar before it is made full screen and goes back there when its full screen ends; after
+     every window event any window found tiled beside the Desk is placed again (a Web window as the Web app is).
+  2. Any window the Web browser opens stays under the Desk bar in our tab strip, never tiled; a site's second window
+     opened as an ordinary window is moved into one without tabs or an address bar.
+  3. Links to our own ERP open in the Desk: the kiosk's extension loads an address of the Desk (the Desk page or a page
+     of the business system) that opened in an ordinary new window in the Desk's own window through its deep links, and
+     closes that window; the Web browser's policy refuses the Desk's host, and the Web extension hands such an address
+     to the Desk (strip title, thinclient-web-ctl, the kiosk browser).
+  4. Alt+PageUp / Alt+PageDown move to the previous / next tab of the Web browser's strip (the tiles, then the sites,
+     round), as the Web extension's own keys: sway still has no key binding. Replaces "no extra keyboard shortcut"
+     (10 December 2026) for these two keys.
+  5. The support report includes the Web app's window and link log: who opened each window and its host, every window
+     placed again, every address handed to the Desk; never a title, a path or a page's contents.
+- **Alternatives set aside:** a sway rule floating every new window (it would float the Desk too, and sway has no
+  criteria for who a window belongs to); a sway key binding for Alt+PageUp/PageDown (it would take the keys from the
+  Desk, whose editor uses them for its file tabs, P275/P277); opening a Desk address in place without reloading the
+  Desk (needs a change on the Desk page, an ERP release; the Desk reloads to the place for now); keeping the second
+  window as an ordinary window (the photos' look).
+- **Where:** `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcwindow.py` (`keep_desk_alone`, `_under_bar`,
+  `refuse_fullscreen`, `label`, `desk_path`, `STRIP_TITLE`), `rootfs/usr/local/sbin/thinclient-web-ctl`
+  (`open_in_desk`), `rootfs/usr/share/thinclient/web-extension/` (`manifest.json` `commands`, `background.js`,
+  `tabs.js`), `rootfs/usr/share/thinclient/consent-extension/background.js` (`deskTarget`, `toDesk`),
+  `rootfs/usr/local/sbin/thinclient-consent-host` (`link_line`), `rootfs/usr/local/lib/thinclient/tcsettings.py`
+  (`web_policy`, `desk_host`, `desk_origin`), `rootfs/usr/local/sbin/thinclient-support-report`; register
+  THINCLIENT-10; tests `tests/test_thinclient_windows.py`; guide `docs/guides/thin-clients.md` (the Web app). No
+  manual step: no SOP. AI-assisted by Claude Code.
