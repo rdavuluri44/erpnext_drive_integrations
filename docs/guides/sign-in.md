@@ -78,6 +78,13 @@ Desk and every application behind it (the business system, Drive, the DMS, mail,
   exchanges for a token.
 - The token is bound to the browser session it came from. When that session ends, or the account is disabled, the
   token stops working.
+- The app's start address is the business system's own OAuth authorize. A signed-out phone is sent there to `/login`,
+  and for exactly that address (the phone app's own client) `/login` goes straight on to the sign-in service, which
+  comes back to the same address, so the sign-in returns to the app without a tap on the sign-in page (P284). Every
+  other `/login` still waits for the person to choose sign-in.
+- At every sign-in through the sign-in service, the business system keeps the person's sign-in username on their
+  linked sign-in account; the app reads it in its start answer as `signin_user` and compares it with its phone key's
+  user name (P284).
 
 **Signing out:**
 - Sign out from the Desk's person button, which ends every application's session and the sign-in service's session
@@ -188,6 +195,8 @@ activity.
 | Mail and chat sign in again by themselves inside the Desk after a sign-out. | Owner, 1 December 2026 (P139). | "After a sign-out, Mail and chat sign in again by themselves inside the Desk (P139)" |
 | A phone app's token works only while the browser sign-in it came from is alive; PKCE S256 is required; only listed apps get this route. | Agent design, accepted with the native app (P50); the switch was renamed when Raven left (P108, 27 November 2026). | "Removing Raven: the phone sign-in keeps working under a neutral name…" |
 | A phone app's renewal token is used once. A lost answer is retried by the phone by itself and gets a fresh pair while the lost pair was never used and within its access token's lifetime; any other reuse ends that sign-in (`refresh_reused`); never for an ended sign-in; an app client left out of the configuration is only refused (`client_revoked`). | Owner, question 18 on #225 (RT-1, P216, 10 and 11 December 2026), with the MD's rule "automatic, no human retry": a lost answer in a tunnel must not force a sign-in through the browser, and a copied token must not renew unseen (Frappe 16 never revokes the old pair). | "A lost renewal answer is retried by itself; any other reuse of a renewal token ends that sign-in; the admin's request trace (P216)" |
+| A signed-out `/login` goes straight on to the sign-in service only when it was reached from the business system's own OAuth authorize for the phone app's client (`cloud_native_app`, while `cloud_native_mobile_enabled` is on): exactly that path, relative or on the site's own https host, one `client_id` equal to the app's, `response_type=code`, and the address passed on unchanged (its `state`, `code_challenge` and `redirect_uri` untouched). Everything else, `logged_out=1` included, still shows the sign-in page. | Owner's go, 16 December 2026 (P284), agreed with the developer on #225 (question Q1 / 4.2a): the first phone key signed in on the test Samsung but the sign-in never came back to the app, because `/login` waited for a tap. The rule that a signed-out browser never resumes a session on its own stays: the phone app's sign-in is the person's own choice in the app. | "The phone app's sign-in comes back to the app; its sign-in username in bootstrap (P284)" |
+| The business system keeps each person's sign-in username (`preferred_username`, plain text up to 150 characters, of the same sign-in subject) on their linked sign-in account at every verified sign-in, and bootstrap returns it as `signin_user` (null until the next sign-in). | The same (P284, #225 item 8): the app compares it with its phone key's user name, so it wipes its data only for a really different person. | the same |
 | Frappe's old `?cmd=` call is refused on every address. | Security audit, 11 November 2026: it reached guest methods without passing the sign-in service. | — (code note in `portal/guard.py`) |
 | The sign-in service runs a patched version (2026.8.7): a failing policy closes the door instead of being skipped. | Agent, accepted by the owner, 26 November 2026 (P83): a critical flaw let someone skip the passkey gate. | "Upgrade authentik to 2026.8.7 for its security fixes (P83)" |
 | Sign-ins from unusual places alert the admin (not blocked at first); locations kept 90 days, seen only by the admin. | Owner, 26 November 2026 (P82). **Decided, not built.** | "Sign-ins from unusual places alert the admin (P82)" |
@@ -216,6 +225,8 @@ activity.
   passkey", "Replace your passkeys"), `hide_application_line` (default on); set by the operator in the private profile;
 - `erpnext_drive_integrations/portal/sso.py`: the sign-in callback, browser binding, global sign-out and landing page;
 - `portal/mobile.py`: the phone app route;
+- `portal/sso.py` `native_app_authorize_target`, `native_client_id`, `remember_signin_username` and
+  `portal/signin_name.py` `signin_user`: the phone app's sign-in coming back to the app and its sign-in username (P284);
 - `phone_app/mobile_signup.py`, `signup.py`, `signup_rules.py`, `signup_authentik.py`: the phone sign-up (P82), with
   the records **Phone Sign-up Request** and **Phone Sign-up Settings**;
 - `portal/guard.py`: the `cmd=` refusal;
