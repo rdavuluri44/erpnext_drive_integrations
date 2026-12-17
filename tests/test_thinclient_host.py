@@ -274,10 +274,18 @@ class Seats(unittest.TestCase):
     def test_extra_devices_go_to_desk_1_and_builtin_ones_too(self):
         devs = [dev('keyboard', ''), dev('mouse', '1-1'), dev('keyboard', '1-2'), dev('keyboard', '1-3'),
                 dev('mouse', '1-4'), dev('mouse', '1-5')]
-        seats = tchost.assign_seats(devs, 2)
+        seats = tchost.assign_seats(devs, 2, builtin_seat=True)    # a laptop: its own keyboard is desk 1's
         self.assertEqual(seats[tchost.device_key(devs[0])], 1)
         self.assertEqual(seats[tchost.device_key(devs[2])], 2)
         self.assertEqual(seats[tchost.device_key(devs[3])], 1, 'every desk has a keyboard: desk 1')
+        seats = tchost.assign_seats(devs, 2)                        # a desktop: the PS/2 one does not count
+        self.assertEqual([seats[tchost.device_key(d)] for d in devs[:4]], [1, 1, 1, 2])
+
+    def test_a_pcs_own_ps2_devices_do_not_push_the_first_hub_to_desk_2(self):
+        devs = [dev('keyboard', '', 'AT Translated Set 2 keyboard'), dev('mouse', '', 'PS/2 mouse'),
+                dev('keyboard', '1-2.1'), dev('mouse', '1-2.2'), dev('keyboard', '1-3.1'), dev('mouse', '1-3.2')]
+        seats = tchost.assign_seats(devs, 2)
+        self.assertEqual([seats[tchost.device_key(d)] for d in devs], [1, 1, 1, 1, 2, 2])
 
     def test_pins_and_kept_desks_win(self):
         devs = [dev('keyboard', '1-2.1'), dev('mouse', '1-2.2'), dev('keyboard', '1-3.1'), dev('mouse', '1-3.2')]
@@ -412,6 +420,21 @@ class DeskVM(unittest.TestCase):
             self.assertEqual(tchost.desks_free(os.path.join(tmp, 'mbr.img'), 512), (None, None))
 
 
+class NewPartition(unittest.TestCase):
+    def test_a_partition_added_to_a_disk_in_use_is_found_by_where_it_starts(self):
+        # partx adds it without its GPT name (virtual PC, 18 December 2026): found by its start sector instead.
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, start in (('vda1', '2048'), ('vda8', '13125632')):
+                write(os.path.join(tmp, 'vda', name, 'start'), start)
+            old = host_cli.tcown.SYS_BLOCK
+            try:
+                host_cli.tcown.SYS_BLOCK = tmp
+                self.assertEqual(host_cli.partition_at('/dev/vda', 13125632), '/dev/vda8')
+                self.assertEqual(host_cli.partition_at('/dev/vda', 99), '')
+            finally:
+                host_cli.tcown.SYS_BLOCK = old
+
+
 class Screen(unittest.TestCase):
     def test_agreed_texts_exactly(self):
         self.assertEqual(tchost.TEXT_STARTING.format(n=2), 'Desk 2 is starting…')
@@ -458,6 +481,7 @@ class Channel(unittest.TestCase):
 
     def test_every_desk_says_ready(self):
         self.assertEqual(tchost.parse_agent_line('{"ready": true}', 3), ('ready', True))
+        self.assertEqual(tchost.parse_agent_line('{"stopping": true}', 2), ('stopping', True))
         self.assertIsNone(tchost.parse_agent_line('{"ready": 1}', 3))
         self.assertIsNone(tchost.parse_agent_line('not json', 1))
         self.assertIsNone(tchost.parse_agent_line('x' * (tchost.AGENT_LINE_MAX + 1), 1))
@@ -510,6 +534,10 @@ class Priorities(unittest.TestCase):
         self.assertEqual(d['Service']['ExecStart'], '/usr/local/sbin/thinclient-host desk %i')
         self.assertEqual(d['Unit']['StartLimitBurst'], '3')
         self.assertNotIn('Install', d, 'started by the host service only')
+        self.assertNotIn('ProtectHome', d['Service'], "it would hide /run/user, the host screen's Wayland socket")
+        screen = (UNITS / 'thinclient-host-screen.service').read_text(encoding='utf-8')
+        self.assertIn('Environment=WLR_RENDERER_ALLOW_SOFTWARE=1', screen)
+        self.assertNotIn('kiosk-test.env', screen, 'the processor-only renderer drives one graphics card only')
 
     def test_firewall_keeps_desks_off_the_pc(self):
         rules = tchost.firewall_rules([991, 992])

@@ -21,5 +21,6 @@ Restart=on-failure
 RestartSec=5
 UMask=0077
 PrivateTmp=yes
-ProtectHome=yes
+# No ProtectHome=: it hides /run/user, where the host screen's Wayland socket is (QEMU's window could not open; found on
+# the virtual PC, 18 December 2026).
 NoNewPrivileges=yes

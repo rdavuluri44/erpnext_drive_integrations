@@ -96,6 +96,7 @@ DESK_CPU_WEIGHTS = {1: 1000, 2: 400, 3: 200, 4: 100}       # the slices' CPUWeig
 DESK_OOM = {1: -600, 2: -300, 3: -100, 4: 0}               # the build VM's is 1000: it is ended first
 READY_SECONDS = 600           # a desk that has not shown its first page by then "could not start"
 WAKE_KEYS = True              # a key or button on an asleep desk's seat starts it again
+STOPPING_SECONDS = 180       # a desk that said "stopping" and ended within this went to sleep; otherwise it restarts
 POWER_OFF_GRACE_SECONDS = 60  # every desk asleep for this long, nothing busy: the PC powers off (P251, as a desk did)
 AGENT_LINE_MAX = 65536        # one message between a desk and the host
 GRAB_TOGGLE = 'ctrl-scrolllock'   # QEMU's key to hand a grabbed device back (cannot be switched off); the host screen
@@ -711,14 +712,15 @@ def pinned_desk(port, pins, desks):
     return best
 
 
-def assign_seats(devices, desks, pins=(), previous=None):
+def assign_seats(devices, desks, pins=(), previous=None, builtin_seat=False):
     """{device_key: desk} for keyboards, mice, Bluetooth adapters and USB sound. In order: a pin (host.seats); the
     desk a device had (it keeps it while it stays plugged in); devices not on USB and the PC's own Bluetooth go to
     desk 1; a group (one hub, or one receiver) that already has a desk brings its other devices there; then the complete
     groups (a keyboard and a mouse on one hub or receiver), in port order, each take the first desk that has neither;
     then a loose keyboard, mouse, Bluetooth adapter or sound
     device takes the first desk without one of its kind (desk 1 counts as having the PC's own sound); anything left
-    goes to desk 1."""
+    goes to desk 1. builtin_seat: the PC has a built-in panel (a laptop), so its own keyboard and touchpad are desk 1's
+    seat; on a desktop they are not counted (many show a PS/2 keyboard that is not there)."""
     previous = previous or {}
     out = {}
     order = sorted(devices, key=lambda d: (_natural(d['usb']), d['kind'], d.get('name', '')))
@@ -733,7 +735,9 @@ def assign_seats(devices, desks, pins=(), previous=None):
             out[key] = 1
 
     def kinds_of(desk):
-        have = {d['kind'] for d in devices if out.get(device_key(d)) == desk}
+        # A desktop's own (not USB) keyboard and mouse do not count: many show a PS/2 keyboard that is not there
+        # (virtual PC, 18 December 2026: the first USB hub went to desk 2 because desk 1 seemed to have a seat).
+        have = {d['kind'] for d in devices if out.get(device_key(d)) == desk and (d['usb'] or builtin_seat)}
         if desk == 1:
             have.add('sound')
         return have
@@ -766,8 +770,9 @@ def assign_seats(devices, desks, pins=(), previous=None):
 # ---------- the channel between a desk and the host ----------
 
 def parse_agent_line(line, desk):
-    """One message from desk N, as (kind, value) or None when it is not one the host takes: its version (hello) and that
-    its first page is up (ready). Nothing else: the host has its own settings and update address."""
+    """One message from desk N, as (kind, value) or None when it is not one the host takes: its version (hello), that
+    its first page is up (ready), that it is shutting down by itself (stopping). Nothing else: the host has its own
+    settings and update address."""
     if len(line) > AGENT_LINE_MAX:
         return None
     try:
@@ -779,6 +784,8 @@ def parse_agent_line(line, desk):
     kind, value = next(iter(msg.items()))
     if kind == 'ready' and value is True:
         return 'ready', True
+    if kind == 'stopping' and value is True:     # the desk is shutting down by itself (P251: idle at its sign-in page)
+        return 'stopping', True
     if kind == 'hello' and isinstance(value, dict):
         version = value.get('version')
         return 'hello', version if isinstance(version, str) and len(version) <= 64 else ''
@@ -872,13 +879,15 @@ def report(mode, reason, facts, cfg, desks=None, states=None, seats=None, output
 def slices_text(cgroup='/sys/fs/cgroup'):
     """The priorities as the kernel holds them (cgroup v2): each VM slice's cpu.weight, io.weight and memory.low."""
     out = []
-    names = [SLICE + '/' + DESK_SLICE.format(n) for n in range(1, DESKS_LIMIT + 1)] + [SLICE + '/' + BUILD_SLICE]
+    # systemd nests slices by the dashes in their names: thinclient.slice/thinclient-host.slice/thinclient-host-desk1.slice
+    parent = 'thinclient.slice/' + SLICE
+    names = [parent + '/' + DESK_SLICE.format(n) for n in range(1, DESKS_LIMIT + 1)] + [parent + '/' + BUILD_SLICE]
     for name in names:
         base = os.path.join(cgroup, name)
         if not os.path.isdir(base):
             continue
-        values = {k: _read(os.path.join(base, k), '?').split('\n')[0] for k in ('cpu.weight', 'io.weight',
-                                                                                  'memory.low')}
+        values = {k: _read(os.path.join(base, k), '?').split('\n')[0].replace('default ', '')
+                  for k in ('cpu.weight', 'io.weight', 'memory.low')}
         out.append(f"slice {name.split('/')[-1]}: cpu.weight {values['cpu.weight']}, io.weight "
                    f"{values['io.weight']}, memory.low {values['memory.low']}")
     return '\n'.join(out) or 'slices: none active'

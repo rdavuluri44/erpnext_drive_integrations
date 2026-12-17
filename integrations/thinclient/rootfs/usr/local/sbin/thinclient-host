@@ -135,7 +135,10 @@ def make_desks_partition(f):
     run(['udevadm', 'settle', '--timeout=10'], quiet=True)
     part = ''
     for _ in range(20):
-        part = tcown.partitions(os.path.basename(disk)).get(tchost.DESKS_LABEL, '')
+        # A partition added to a disk in use has no name in the kernel until the next start (partx adds it without
+        # its GPT name; found on the virtual PC, 18 December 2026): by its name, else by where it starts.
+        part = tcown.partitions(os.path.basename(disk)).get(tchost.DESKS_LABEL, '') or \
+            partition_at(disk, f['free_at'] * sector // 512)
         if part and os.path.exists(part):
             break
         time.sleep(0.5)
@@ -145,10 +148,29 @@ def make_desks_partition(f):
     return part
 
 
+def partition_at(disk, start_512):
+    """The partition of disk that starts at start_512 (the kernel counts 512-byte sectors), '' when none does."""
+    name = os.path.basename(disk)
+    base = os.path.realpath(os.path.join(tcown.SYS_BLOCK, name))
+    try:
+        entries = os.listdir(base)
+    except OSError:
+        return ''
+    for entry in sorted(entries):
+        if entry.startswith(name) and entry != name and tchost._read(os.path.join(base, entry, 'start')) == str(start_512):
+            return os.path.join('/dev', entry)
+    return ''
+
+
 def mount_desks(part):
     os.makedirs(tchost.DESKS_MOUNT, mode=0o700, exist_ok=True)
     if tcown.mount_source(tchost.DESKS_MOUNT):
         return
+    kind = run(['blkid', '-p', '-o', 'value', '-s', 'TYPE', part], quiet=True)
+    if kind is not None and not kind.stdout.strip():
+        # Our own TC_DESKS without a file system (a first start stopped between the table and mke2fs): make it now.
+        log(f'{tchost.DESKS_LABEL} has no file system yet: making it')
+        run(['mke2fs', '-q', '-F', '-t', 'ext4', '-L', tchost.DESKS_LABEL, part], check=True)
     run(['fsck.ext4', '-p', part], quiet=True)
     run(['mount', '-o', 'nodev,nosuid,noexec', part, tchost.DESKS_MOUNT], check=True)
     os.chmod(tchost.DESKS_MOUNT, 0o700)
@@ -363,6 +385,8 @@ class Host:
         self.screen_mark = None
         self.pids = {}            # desk -> QEMU's process id as systemd last said
         self.hello = set()
+        self.stopping = {}        # desk -> when it said it was shutting down by itself
+        self.laptop = any(o['internal'] for o in tchost.outputs())   # a built-in panel: its own keyboard is desk 1's
         self.uids = {}
         for desk in range(1, tchost.DESKS_LIMIT + 1):
             try:
@@ -374,10 +398,12 @@ class Host:
     def unit_state(self, desk):
         """(ActiveState, Result) of desk N's unit. A new QEMU (systemd restarted it after a failure) is a new desk: its
         control socket, channel and passed devices are taken up again and it shows "starting" until its page is up."""
-        done = run(['systemctl', 'show', '-p', 'ActiveState,Result,MainPID', '--value', tchost.DESK_UNIT.format(desk)],
-                   quiet=True)
-        values = [v.strip() for v in (done.stdout.split('\n') if done else [])] + ['', '', '']
-        pid = values[2]
+        done = run(['systemctl', 'show', '-p', 'ActiveState', '-p', 'Result', '-p', 'MainPID',
+                    tchost.DESK_UNIT.format(desk)], quiet=True)
+        # key=value lines (systemd prints them in its own order, not the order asked: found on the virtual PC)
+        props = dict(line.split('=', 1) for line in (done.stdout.splitlines() if done else []) if '=' in line)
+        values = [props.get('ActiveState', '').strip(), props.get('Result', '').strip()]
+        pid = props.get('MainPID', '').strip()
         if pid and pid != '0' and self.pids.get(desk) not in (None, pid):
             log(f'desk {desk}: QEMU started again (pid {pid})')
             self.drop_qmp(desk)
@@ -482,9 +508,15 @@ class Host:
             log('new host settings kept (the number of desks and their memory apply at the next start)')
         self.cfg = got
 
+    def screen_up(self):
+        """The host screen runs and its sway has said where its socket is: a desk's window can open (before that,
+        QEMU's screen fails to start: found on the virtual PC, 18 December 2026)."""
+        return units_active(['thinclient-host-screen.service']) and \
+            os.path.exists(os.path.join(tchost.WAYLAND_DIR, 'ready.json'))
+
     # -- one round --
     def round(self):
-        if not self.host_round():
+        if not self.host_round() or not self.screen_up():
             self.report_text_maybe()
             return
         self.screen_restarted()
@@ -500,6 +532,14 @@ class Host:
                         log(f'desk {desk}: could not start ({result or active})')
                     self.failed.add(desk)
                     self.set_state(desk, 'failed')
+                    continue
+                if time.monotonic() - self.stopping.get(desk, -1e9) > tchost.STOPPING_SECONDS:
+                    # It ended without saying it was shutting down (its window closed with the host screen, QEMU
+                    # ended): it starts again (found on the virtual PC, 18 December 2026).
+                    log(f'desk {desk}: ended without shutting down: starting it again')
+                    self.drop_qmp(desk)
+                    self.close_agent(desk)
+                    self.start(desk)
                     continue
                 # The desk powered itself off (P251: idle at its sign-in page): asleep until a key on its seat.
                 log(f'desk {desk}: went to sleep')
@@ -566,7 +606,7 @@ class Host:
     # -- seats --
     def pass_devices(self):
         devices = tchost.input_devices() + tchost.usb_devices()
-        seats = tchost.assign_seats(devices, self.desks, self.cfg['seats'], self.seats)
+        seats = tchost.assign_seats(devices, self.desks, self.cfg['seats'], self.seats, self.laptop)
         if seats != self.seats:
             self.seats = seats
             tchost.write_json(os.path.join(RUN, 'seats.json'), seats)
@@ -672,6 +712,9 @@ class Host:
             self.failed.discard(desk)
             self.set_state(desk, 'running')
             log(f'desk {desk}: its first page is up')
+        elif kind == 'stopping':
+            self.stopping[desk] = time.monotonic()
+            log(f'desk {desk}: shutting down by itself')
         elif kind == 'hello' and desk not in self.hello:
             self.hello.add(desk)
             log(f'desk {desk}: its channel is up (version {value or "?"})')

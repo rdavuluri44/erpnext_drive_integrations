@@ -14,6 +14,7 @@ Written with AI assistance (Claude Code).
 """
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -80,6 +81,19 @@ def cmd_run():
     if not desk:
         return 0
     fd = None
+
+    def stopping(_sig, _frame):
+        # The desk is shutting down by itself (P251 at its sign-in page, or a person's restart ends in a power-off):
+        # the host then lets it sleep instead of starting it again.
+        try:
+            out = os.open(PORT, os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC)
+            os.write(out, tchost.agent_message('stopping', True))
+            os.close(out)
+        except OSError:
+            pass
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, stopping)
     last_sent = {}
     while True:
         if fd is None:

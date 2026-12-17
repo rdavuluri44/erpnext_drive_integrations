@@ -2119,11 +2119,13 @@ table ("agreed, go"); and "The PC joins too": the PC itself stays a thin client 
   node and vault), its own hardware IDs (product UUID, serials, network address) derived from a secret kept on TC_DESKS
   (root only), so its vault (bound to its IDs: a VM has no TPM) and its private-network name are its own. Inside, the
   stick's update, good mark, boot files and install drive never run (the desk's kernel line has no `tc_slot`). The
-  desk tells the host only its version and that its first page is up.
+  desk tells the host only its version, that its first page is up, and that it is shutting down by itself (then the
+  host lets it sleep until a key on its seat); a desk that ends without saying so is started again at once.
 - **Input:** each keyboard and mouse is passed whole to one desk's VM (QEMU input-linux: the VM grabs the device; the
   host screen ignores all input). Default seats: a hub or receiver with a keyboard and a mouse is one seat and takes a
   desk first, in port order; loose keyboards and mice then fill the desks in port order, one of each per desk; a laptop's
-  own keyboard (not USB) and anything left go to desk 1. A device keeps its desk while it stays plugged in. Touchpads
+  own keyboard (not USB) and anything left go to desk 1. A desktop's own PS/2 keyboard and mouse (often shown though
+  nothing is plugged in) go to desk 1 but do not count as its seat, so the first USB hub still goes to desk 1. A device keeps its desk while it stays plugged in. Touchpads
   and touch screens are not passed in this version.
 - **Bluetooth and sound** (phone sign-in): the PC's own Bluetooth (a fixed USB port) goes to desk 1; a USB Bluetooth
   adapter goes to the desk whose seat it is on (on its hub), else to the first desk without one. USB sound goes the

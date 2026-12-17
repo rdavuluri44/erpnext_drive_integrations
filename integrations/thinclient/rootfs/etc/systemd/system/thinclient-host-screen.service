@@ -27,8 +27,10 @@ StandardOutput=journal
 StandardError=journal
 UtmpIdentifier=tty1
 UtmpMode=user
-# A virtual PC's test image only (boot.software_render): sway draws with the processor.
-EnvironmentFile=-/etc/thinclient/kiosk-test.env
+# GL rendering always, never the processor-only renderer (pixman): with it wlroots drives one graphics card only, and a
+# PC with a second card would show nothing on it (found on the virtual PC, 18 December 2026). Where the PC has no GL
+# driver (a virtual PC), Mesa's software GL is allowed; a real PC uses its graphics chip.
+Environment=WLR_RENDERER_ALLOW_SOFTWARE=1
 RuntimeDirectory=thinclient-host-screen
 RuntimeDirectoryMode=0700
 Environment=SWAYSOCK=/run/thinclient-host-screen/ipc.sock
