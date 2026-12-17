@@ -131,7 +131,44 @@ def worker_site(employee):
     if site or not employee:
         return site
     from erpnext_drive_integrations.custom_hr import teams
-    return teams.setup_site(employee)
+    # P285: a staff member (supervisor, engineer, HR Exec, project manager) is no deployed worker; their face belongs
+    # to the site where they serve, so its HR Exec registers it and its project manager confirms it.
+    return teams.setup_site(employee) or staff_site(employee)
+
+
+# P285 (owner's go, 16 December 2026): face check-in is for everyone (K6/D3, 2 December 2026), so the site's staff
+# members are registered like its workers. The team roles of a site's members (Field Site Member `team_role`).
+STAFF_TEAM_ROLES = ('Supervisor', 'Verifier', 'HR Exec', 'Approver')
+
+
+def staff_rows(sites=None, user=None):
+    """Enabled staff memberships of enabled sites, each with the member's active Employee: by site (`sites`) or by
+    person (`user`). Sorted by site, so a member of several sites always gets the same one."""
+    if not sites and not user:
+        return []
+    where, values = [], {'roles': STAFF_TEAM_ROLES}
+    if sites:
+        where.append('m.parent IN %(sites)s')
+        values['sites'] = tuple(sites)
+    if user:
+        where.append('m.user = %(user)s')
+        values['user'] = user
+    return frappe.db.sql(f'''SELECT e.name AS employee, m.parent AS site FROM `tabField Site Member` m
+        JOIN `tabField Site` s ON s.name = m.parent JOIN `tabEmployee` e ON e.user_id = m.user
+        WHERE m.parenttype = 'Field Site' AND m.enabled = 1 AND s.enabled = 1 AND m.team_role IN %(roles)s
+        AND e.status = 'Active' AND {' AND '.join(where)} ORDER BY m.parent, e.name''', values, as_dict=True)
+
+
+def staff_site(employee):
+    """The site where this staff member serves (the first by name when several), or None (P285)."""
+    user = frappe.db.get_value('Employee', employee, 'user_id')
+    rows = staff_rows(user=user) if user else []
+    return rows[0].site if rows else None
+
+
+def staff_of(site):
+    """The active staff members of this site's project, by Employee (P285)."""
+    return sorted({row.employee for row in staff_rows(sites=project_sites(site))})
 
 
 def worker_supervisor(employee):
@@ -171,15 +208,30 @@ def require_registrar(employee, user):
     # A project manager at any site registers no face at any site, whatever other roles they hold (owner,
     # 1 December 2026, G1).
     refuse_project_manager(user)
+    gap = registrar_gap(user, worker_user, worker_site(employee))
+    if gap:
+        refuse(gap, 'not_allowed', frappe.PermissionError)
+
+
+def registrar_gap(user, worker_user, site):
+    """Why this registrar, who is no project manager, may not register this person's face at this site, or None.
+    Shared by `require_registrar` and the people list's `may_enrol` for staff (P285), so the two never differ."""
     if is_manager(user) or is_hr_head(user):
-        return
+        return None
     # An HR person's own face (an HR Exec's, say) is registered by the HR Head or the admin, never by a fellow HR
     # Exec (review of P159, L11).
     if worker_user and HR_ROLES & set(frappe.get_roles(worker_user)):
-        refuse('An HR person’s face is registered by the HR Head or the admin.', 'not_allowed', frappe.PermissionError)
-    if not may_register(user, worker_site(employee)):
-        refuse('Only the HR Exec of the worker’s project, the HR Head or the admin registers a face.', 'not_allowed',
-               frappe.PermissionError)
+        return 'An HR person’s face is registered by the HR Head or the admin.'
+    if not may_register(user, site):
+        return 'Only the HR Exec of the worker’s project, the HR Head or the admin registers a face.'
+    return None
+
+
+def may_register_person(user, worker_user, site):
+    """`require_registrar` as a yes or no, for the people list (P285)."""
+    from erpnext_drive_integrations.custom_hr.access import project_manager_anywhere
+    return bool(worker_user != user and not project_manager_anywhere(user)
+                and registrar_gap(user, worker_user, site) is None)
 
 
 def may_remove(user):
@@ -1114,10 +1166,14 @@ def people(site):
     if not (manager or site_access(site, None, user) or supervised_users(site, user)):
         refuse('You do not have access to this site.', 'not_allowed', frappe.PermissionError)
     employees = roster_for(site)
-    if not employees:
+    # P285: the registrars (the admin, the HR Head, the project's HR Exec) also see the project's staff members, never
+    # themselves; a staff member who is also a deployed worker is listed once, as a worker.
+    staff = [e for e in staff_of(site) if e not in set(employees)] if manager else []
+    if not employees and not staff:
         return {'workers': []}
     model_id = str(engine().model_id)
-    enrolments = frappe.get_all(ENROLMENT, filters={'employee': ['in', employees]},
+    everyone = employees + staff
+    enrolments = frappe.get_all(ENROLMENT, filters={'employee': ['in', everyone]},
                                 fields=['employee', 'model_id', 'angle_count', 'awaiting_confirmation',
                                         'face_replaced_at'])
     replaced = {row.employee: row.face_replaced_at for row in enrolments if row.get('face_replaced_at')}
@@ -1127,8 +1183,16 @@ def people(site):
     assignments = {row.employee: row for row in frappe.get_all(
         'Field Worker Assignment', filters={'employee': ['in', employees]}, fields=['employee', 'site', 'supervisor'])}
     workers = []
-    for row in frappe.get_all('Employee', filters={'name': ['in', employees]}, fields=['name', 'employee_name', 'designation'],
-                              order_by='employee_name asc'):
+    staff_set = set(staff)
+    for row in frappe.get_all('Employee', filters={'name': ['in', everyone]},
+                              fields=['name', 'employee_name', 'designation', 'user_id'], order_by='employee_name asc'):
+        if row.name in staff_set:
+            person = getattr(row, 'user_id', None)
+            if person == user:
+                continue  # nobody sees their own face in the list (R7); nobody registers it
+            here = worker_site(row.name)
+            workers.append(staff_entry(row, here, state, waiting, replaced, may_register_person(user, person, here)))
+            continue
         where = assignments.get(row.name)
         allowed = manager or bool(where and may_enrol(user, where.site, where.supervisor))
         if not allowed:
@@ -1144,6 +1208,17 @@ def people(site):
                         'face_event_at': str(replaced[row.name]) if row.name in replaced else None,
                         'may_enrol': bool(where and may_register(user, where.site, where.supervisor))})
     return {'workers': workers, 'removed': removed_faces(site, user, manager)}
+
+
+def staff_entry(row, site, state, waiting, replaced, may_register_them):
+    """A staff member in the people list (P285): the same fields as a worker, with `staff` true."""
+    face_now = state.get(row.name, 'not enrolled')
+    return {'employee': row.name, 'employee_name': row.employee_name, 'designation': row.designation, 'site': site,
+            'face': face_now, 'face_state': face_offline.face_state(face_now, row.name in waiting),
+            'awaiting_confirmation': row.name in waiting,
+            'face_event': 'replaced' if row.name in replaced else None,
+            'face_event_at': str(replaced[row.name]) if row.name in replaced else None,
+            'may_enrol': bool(may_register_them), 'staff': True}
 
 
 REMOVED_SHOWN_DAYS = 30  # how long a removed face stays in the people list, for the supervisor to learn of it

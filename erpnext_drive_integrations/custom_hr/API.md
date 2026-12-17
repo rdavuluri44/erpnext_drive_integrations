@@ -1578,6 +1578,13 @@ project whose face was removed in the last 30 days because they left (`employee`
 `face_state` `none`, `face_event` `removed`, `code` `employment_ended`, `face_event_at`), for the same people who see
 them. No reason text beyond the code. This is the phone's employee list, per site.
 
+Since P285 (16 December 2026) the registrars (the admin, the HR Head, the project's HR Exec) also get the project's
+**staff members** in `workers[]` (enabled Supervisor, Verifier, HR Exec and Approver members of its enabled sites with
+an active Employee), with the same fields plus `staff: true`, and `site` the site where they serve. The person asking
+is never listed. `may_enrol` for a staff member follows `face_enrol`'s own rule (never their own face, never by a
+project manager, an HR person's face by the HR Head or the admin only). A staff member who is also a deployed worker
+is listed once, as a worker. Older apps ignore `staff` and show them as workers.
+
 ### `face_registrations_pending` (GET)
 
 Takes `site` (optional). Who: the project manager (approver) of the workers' sites: each sees the registrations of

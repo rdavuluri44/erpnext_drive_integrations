@@ -110,6 +110,15 @@ Follow [field project setup](../sop/field-project-setup.md) in order. In short:
   re-registering a face => HR Exec => pm ONLY"), every kind, the first included (P156: a worker starts work only
   after the confirmation). Kept on 2 December 2026 (5.8): no engineer registers at a remote site; the HR Exec
   registers the worker there once they arrive, and the worker starts after the confirmation.
+- **Staff faces are registered the same way** (P285, owner's go, 16 December 2026; face check-in for everyone, K6/D3,
+  2 December 2026): the people list (`face_people`) shows the registrars (the HR Exec of the project, the HR Head, the
+  admin) the project's staff members too (enabled Supervisor, Verifier, HR Exec and Approver members of its enabled
+  sites, with an active Employee), marked `staff`, never the person asking. A staff member's face belongs to the site
+  where they serve (the first by name when several): its HR Exec registers it and its project manager confirms it,
+  as for a worker. An HR person's face is still registered by the HR Head or the admin; nobody registers their own.
+  Code: `face_service.staff_of`, `staff_site` (used by `worker_site` when the person has no team), `staff_entry`,
+  `registrar_gap` (shared by `require_registrar` and the list's `may_enrol`). Found on the test site on 16 December
+  2026: before, no supervisor or engineer could ever be registered.
 - **Who asks for a re-registration** (owner, 2 December 2026, 5.9): the worker's own team (supervisor, assigned
   engineer, an engineer who leads the team) and, flagged for the project manager, a supervisor or engineer of another
   team of the worker's department at the site; never across departments. The team screen offers the request only on
