@@ -1,0 +1,3 @@
+JAVA_HOME=/opt/jdk-17
+ANDROID_HOME=/data/android-sdk
+PATH=/usr/local/bin:/usr/bin:/bin:/data/android-sdk/cmdline-tools/latest/bin:/data/android-sdk/platform-tools

@@ -1912,6 +1912,132 @@ Tests: `tests/test_thinclient_admin_ssh.py`, `tests/test_thinclient_tailnet.py` 
    an admin's, it is refused; `journalctl -u thinclient-ssh` on the thin client shows both.
 4. A node registered before P287 under the bare prefix: rename it on the control server.
 
+## 14. The build VM: thin clients as build machines, for the admin only (P279)
+
+The owner, 16 December 2026: "i want the vm to run even in thinclient session ... this way the admin can make use of
+total fleet of thinclients for build purposes when needed"; then "set switchon as default. admin is the only person
+using this anyway. setup strict mechanism only admin can access it. also setup that if not under use, the vm will not
+hold the resources. all of it goes to thinclient". 17 December 2026: built with P281 (desk-1, desk-2 and on, then the
+build VM last) for one update.
+
+### Workflow
+
+- **The person at the PC:** nothing changes, nothing is shown. While a build runs the PC may be a little slower; the
+  person always comes first, and the PC does not power itself off while the VM runs (the monitor still goes dark).
+- **The thin client, by itself:** on a PC installed on its own disk with virtualization, once an admin key is in the
+  signed settings, it makes `TC_BUILD` in the disk's free space (exactly `builds.disk_gb`, no other partition touched)
+  and downloads the VM's own system once from the update server (signed like an update), at the lowest priority. Then
+  only a socket waits.
+- **The admin, once per fleet:** gives the admin's build machine a private-network key with `tag:admin-builder` and
+  puts its SSH public key in `admin.ssh_keys` (the same list as P287's SSH; SOP `docs/sop/private-network-devices.md`);
+  applies the private network's rules (`integrations/headscale/policy.hujson`) with the owner's word; publishes the VM's
+  system (`integrations/thinclient/buildvm/`, signed with the update key) at `<update_url>/builder/`.
+- **The admin, once per VM (optional):** to reach a VM directly as `builder-<6 hex>`, makes a single-use `tag:builder`
+  key on Headscale and hands it over by SSH: `ssh root@<thin client> thinclient-buildvm join < keyfile`. Once inside a
+  VM, runs `builder-android-sdk` once to fetch Google's Android SDK after accepting Google's licences there.
+- **The admin, for a build:** connects from the build machine to `THIN-CLIENT:2222` over the private network (for
+  example `ssh -p 2222 build@thinclient-1a2b3c`), or straight to `builder-<6 hex>` once that VM runs. The first
+  connection starts the VM (up to four minutes); the build runs over SSH. When nothing is connected through port 2222
+  and the VM does no work for `builds.idle_stop_minutes`, it shuts down by itself.
+- **Switching it off:** `builds.enabled: false` (every thin client), or a thin client in `builds.skip_machines`, or a list
+  in `builds.machines`; the next settings round stops a running VM. Without any `admin.ssh_keys` nothing is offered.
+- **When it does not start:** the support report's "Build VM (P279)" section says why (the first condition that fails).
+
+### Logic
+
+- The build VM may run any time, at the lowest priority with a capped share (owner: "anytime with low priority"). No
+  wake-on-LAN (owner: "lets drop WOL"). Below every desk (owner, 16 December 2026: "1st priority to desk-1, 2nd to
+  desk-2 and build.vm gets least priority on resources"): its service and its download sit in
+  `thinclient-host-build.slice`, which P281's host layer ships and places after the desks.
+- On by default (owner: "set switchon as default"), and still only where every condition holds, checked in this order:
+  on for this thin client; started from this PC's own disk, never a stick or a USB disk; `/dev/kvm`; QEMU; `TC_BUILD` on
+  the same disk and at least `builds.disk_gb`; at least one admin key (`admin.ssh_keys`); at least 1024 MB for the VM;
+  the VM's system on `TC_BUILD`.
+- `TC_BUILD` is made only when it is the first thing missing, and only in free space: one GPT entry of exactly
+  `builds.disk_gb` in the disk's largest free space; nothing else is moved, resized or written, and a partition with
+  any filesystem is never formatted (17 December 2026; replaces "made later, by hand" of 16 December).
+- The VM's system is fetched only when every other condition holds, so a PC that cannot run it never downloads it:
+  the list signed by the thin client's own update key, every file by its SHA-256 (17 December 2026; replaces "the image
+  comes later").
+- One list of admin keys (17 December 2026, at the merge with P287): the build VM takes `admin.ssh_keys`; a leaver's key
+  is removed once. `builds.admin_keys` (draft of 16 December) was never released and is gone.
+- The VM's own private-network machine (17 December 2026): `tag:builder`, never the thin client's identity, from a
+  single-use key the admin hands over by SSH. Not in the signed settings: that file is the same for every thin client
+  and may travel over plain HTTP, and keys are never admin settings (the owner's rule). The key stays root-only on
+  `TC_BUILD` until the VM's next start, goes to the VM once and is then deleted from the thin client. Only
+  `tag:admin-builder` reaches `tag:builder:22`; a build VM reaches nothing.
+- Nothing held while not in use (owner: "if not under use, the vm will not hold the resources"): only a socket waits;
+  the VM starts with a connection and stops after `builds.idle_stop_minutes` without a connection through port 2222 or
+  work (under 10 % of one processor thread); its memory and processor time go back to the thin client. Direct
+  connections to `builder-<6 hex>` are not counted: they hold the VM only while it works.
+- The admin only (owner: "setup strict mechanism only admin can access it"): the port listens on the private-network
+  interface only (never the office network, never this machine's own addresses); the private network's rule lets only
+  `tag:admin-builder` reach it (administrators reach every node already); SSH by key only, only the admin's keys, user
+  `build` only, no root, no sudo; the kiosk's user and every other user cannot reach the VM's SSH forward, its control
+  socket, its keys, its join key or its disk.
+- The VM is a separate machine: no shared folder, outbound-only network, its traffic never reaches the thin client, the
+  office networks or the private network through the thin client.
+- Google's Android SDK is never in our image (its licence does not allow passing it on); the admin fetches it inside
+  the VM and accepts its licences there.
+- No screen text (owner's rule of 15 December 2026): reasons, starts, stops and connections' sources go to the journal
+  and the support report only. Admin screens come later, each agreed as a table first.
+
+### Code
+
+| Where | What it does |
+|:--|:--|
+| `rootfs/usr/local/lib/thinclient/tcbuildvm.py` | Settings in force (`settings`, `admin_keys`), `decide` (the order above), `qualifies`, `wants_partition`, `shares`, `largest_gap`/`largest_free` (GPT, read only), `plan_partition`, `partition_commands`, `partition_number`, `image_info`, `builder_list_ok`, `file_matches`, `stale_versions`, `data_bytes`, `qemu_command`, `join_record`, `firewall_rules`, `input_rules`, `idle_step`, `report` |
+| `rootfs/usr/local/sbin/thinclient-buildvm` (`check`, `fetch`, `run`, `started`, `proxy`, `idle`, `stop`, `status`, `join`) | The check at start (and `TC_BUILD` made, the fetch started); the signed download; the VM's start (ceilings, firewall, keys, name, join, data disk, QEMU); the join copy deleted once QEMU runs; one proxy per connection; the idle stop; the clean shutdown (QMP); the report section; the admin's join key |
+| `rootfs/etc/systemd/system/thinclient-buildvm-check.service` | Enabled: the check at every start (and on a settings change) |
+| `thinclient-buildvm-fetch.service`, `thinclient-buildvm-fetch.timer` | The download, at the lowest priority; daily (timer enabled) |
+| `thinclient-buildvm-proxy.socket`, `thinclient-buildvm-proxy@.service` | Port 2222 on `tailscale0` only (runtime-enabled by the check); a connection starts the VM |
+| `thinclient-buildvm.service`, `thinclient-buildvm-idle.timer` | The VM at the lowest priority in `thinclient-host-build.slice`; the idle check every minute while it runs |
+| `tcsettings.py` (`DEFAULTS['builds']`, `LIMITS['builds.*']`, `builds_errors`, `BUILDS_FILE`; P287's `admin`, `ADMIN_KEY`, `ADMIN_KEYS_FILE`) | The settings, their defaults and ranges, `/etc/thinclient/builds.json`, the keys file |
+| `tcpower.py` (`BUSY_UNITS`) | The idle power-off waits while the VM runs |
+| `thinclient-settings` (`RESTART['builds']`, `RESTART['admin']`) | A change of either group runs the check again |
+| `thinclient-support-report` | "Build VM (P279)": on or not, `/dev/kvm`, disk space, system, keys, join key waiting, shares, waiting, running, why not; the units' log |
+| `buildvm/build_builder.sh`, `build_builder_inside.sh`, `customize_builder.sh`, `fetch_pinned.py`, `builder-lock.json`, `builder_manifest.py`, `buildvm/rootfs/` | The VM's own system: built in the pinned container from the pinned Debian snapshot and downloads, its signed list, its own units (data disk, keys, join, SSH, Tailscale) and `builder-android-sdk` |
+| `integrations/headscale/policy.hujson` | `tag:admin-builder` reaches `tag:thinclient:2222` and `tag:builder:22` only; `tag:builder` reaches nothing |
+
+| Setting | Default | Range | Who changes it |
+|:--|:--|:--|:--|
+| `builds.enabled` | `true` | true/false | the administrator, in the signed settings (no admin screen yet) |
+| `builds.machines`, `builds.skip_machines` | `[]` | 0 to 500 names each | the same |
+| `builds.memory_percent` | 50 | 25 to 75 | the same |
+| `builds.cpu_percent` | 50 | 10 to 90 | the same |
+| `builds.disk_gb` | 60 | 30 to 200 (the size `TC_BUILD` is made at) | the same |
+| `builds.idle_stop_minutes` | 10 | 5 to 120 | the same |
+| `admin.ssh_keys` (P287) | `[]` (nothing offered) | 0 to 10 SSH public keys | the operator, in the deployment profile |
+
+Fixed in code (not settings): port 2222, the VM's SSH forward 22220, 10 % of a thread as "working", 4 minutes for the
+VM to answer, 20 GB of `TC_BUILD` kept for two system versions (data disk at least 10 GB), the daily look for a newer
+system.
+
+Reasons (journal and report): `builds are switched off`, `not for this thin client`, `the device this thin client
+started from is not known`, `started from a stick or USB disk`, `no virtualization on this PC (/dev/kvm is missing ...)`,
+`QEMU is not in this image`, `no build VM disk (TC_BUILD) ... yet`, `... has no GPT to make one in`, `the build VM disk
+... less than`, `no admin SSH key in the settings (admin.ssh_keys)`, `too little memory`, `the build VM's system is not
+on TC_BUILD yet`. Fetch refusals: `the list is not signed by our update key`, `the list is not in the expected shape`,
+`<file> does not match the signed list`, `not enough room on TC_BUILD`.
+
+Tests: `tests/test_thinclient_buildvm.py`, `tests/test_thinclient_builder_image.py`.
+
+### Not in this version (planned, each with the owner)
+
+- Admin screens (each agreed as a table first).
+- Counting direct connections to `builder-<6 hex>` as use (today only connections through port 2222 count).
+
+### Setup checklist
+
+1. Nothing to set on the thin clients: the image brings it; a PC refuses cleanly until every condition holds.
+2. To switch it off everywhere: `"builds": {"enabled": false}` in the signed settings.
+3. Build and sign the VM's system on a build host (`integrations/thinclient/buildvm/build_builder.sh`, then
+   `builder_manifest.py --gpg-key <the update key>`) and publish `builder/latest.json`, `.sig` and `builder/<version>/`
+   next to the thin client's own `latest.json`.
+4. Before the first build: the SOP's admin build machine (`tag:admin-builder`, its key in `admin.ssh_keys`), the private
+   network's rules applied (owner's word).
+5. Optional, per VM: the `tag:builder` key handed over (SOP); inside the VM, `builder-android-sdk` once.
+
 Written with AI assistance (Claude Code).
 
 ## 14. Several desks on one PC: each desk its own thin client in a VM (P281)

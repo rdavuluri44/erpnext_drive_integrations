@@ -39,7 +39,7 @@ Render the example domain and deploy these public files through the native oCIS 
 | config/app-registry.yaml | Office MIME registry (default app ONLYOFFICE); DOCX/XLSX/PPTX creation enabled, ODF creation disabled |
 | config/csp.yaml | Native Web CSP; only the retained portal origin is included in the example |
 | config/apps.yaml | Native external-app registry |
-| workspace.js | Serve as `/assets/apps/cloud-workspace/workspace-20261205-desk11.js` |
+| workspace.js | Serve as `/assets/apps/cloud-workspace/workspace-20261217-p277.js` |
 | mail-picker.js | Serve as `/assets/apps/office-mail-picker/bridge.js` |
 
 The native oCIS Web config and app-registry environment variables must point to these mounted files. Preserve upstream CSP directives when adapting hosts; frame ancestors, WOPI hosts and cross-window message origins must match the intended installation.
@@ -47,6 +47,12 @@ The native oCIS Web config and app-registry environment variables must point to 
 Create the Drive web provider with public client ID `office-web`, global issuer mode and the two exact HTTPS callbacks in deployment/drive-clients.example.json. Desktop and iOS use separate native client IDs/callbacks while every display name remains **Drive**. Their non-secret registration examples are included; match credentials privately to the selected ownCloud client release. Never put a confidential secret in Web config.
 
 Deploy ONLYOFFICE Docs on `office.example.com` (module `onlyoffice-editor`, `integrations/onlyoffice/README.md`) and the oCIS collaboration service with matching WOPI configuration: the editor's `ipfilter` names the collaboration service, and both use the same JWT. The editor's layout and private sheet views come from its patched WOPI start page, re-applied on every editor upgrade (register entry OFFICE-1 in `docs/upstream-customizations.md`). Collabora was used until November 2026 and retired with P42.
+
+File tabs (P277): inside the Desk the workspace adapter tells the Desk what its page shows (a file open in an
+editor, whether its changes are still saving, or the place it is at) and, once the Desk keeps file tabs, offers a
+file about to open in a page that already holds another file to the Desk first (through ownCloud Web's router), so
+every open file keeps its own page and editor; a file Drive would open in a new window (its Open dialog, a link)
+becomes a file tab too. Alt+PageUp / Alt+PageDown pressed in Drive go to the Desk. See `docs/guides/desk-portal.md`, "Files open at once", and register DRIVE-1.
 
 Thin clients (P190, P219): inside the Desk the workspace adapter saves a file the Desk hands over into the person's
 Personal space, folder Downloads (`save-download`), and for the Desk's "Add a file from Drive" lists the person's

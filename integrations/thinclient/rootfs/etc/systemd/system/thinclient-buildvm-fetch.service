@@ -1,0 +1,22 @@
+# The build VM's own system from our update server (P279): started by thinclient-buildvm check when only that is
+# missing on a PC that qualifies, and once a day by its timer (a newer published version). Downloads only then, at the
+# lowest priority and within the thin client's own update bandwidth (update_max_kbps); the signed list (the update key
+# built into the image) and every file's SHA-256 are checked before image.json names it. Nothing on the screen.
+[Unit]
+Description=Thin client build VM system download (P279)
+After=network-online.target thinclient-settings.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Slice=thinclient-host-build.slice
+ExecStart=/usr/local/sbin/thinclient-buildvm fetch
+Nice=19
+CPUWeight=idle
+IOSchedulingClass=idle
+IOWeight=1
+PrivateMounts=yes
+PrivateTmp=yes
+ProtectHome=yes
+NoNewPrivileges=yes
+TimeoutStartSec=6h

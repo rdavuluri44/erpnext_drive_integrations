@@ -1,0 +1,7 @@
+# The build VM's idle check (P279), run by thinclient-buildvm-idle.timer while the VM runs.
+[Unit]
+Description=Thin client build VM idle check (P279)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/thinclient-buildvm idle

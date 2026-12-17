@@ -26,8 +26,9 @@ NOTICE_SECONDS = 60
 NOTICE_FILE = os.environ.get('THINCLIENT_POWER_NOTICE', '/run/thinclient/power-notice.json')
 # What writes an update or an install: while one of these units is active, or one of these programs runs, the PC never
 # powers off (the stick's update and boot files, its install drive, the install or erase on this PC, a new stick).
+# P279: while the build VM runs (its service is active only then), the PC stays on too; the monitor still goes off.
 BUSY_UNITS = ('thinclient-stick-update.service', 'thinclient-stick-boot.service', 'thinclient-stick-install.service',
-              'thinclient-stick-good.service', 'thinclient-install.service')
+              'thinclient-stick-good.service', 'thinclient-install.service', 'thinclient-buildvm.service')
 BUSY_PROGRAMS = ('thinclient-stick', 'thinclient-install', 'thinclient-erase-install', 'thinclient-make-stick')
 
 

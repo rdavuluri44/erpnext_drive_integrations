@@ -1,0 +1,26 @@
+{
+  "doctype": "DocType",
+  "name": "Desk File Tab Settings",
+  "module": "Cloud Integrations",
+  "issingle": 1,
+  "custom": 0,
+  "field_order": ["help", "files_open_max"],
+  "fields": [
+    {
+      "fieldname": "help",
+      "fieldtype": "HTML",
+      "options": "<p>The Desk's file tabs: every file open in the editor keeps its own page in the person's browser, which takes memory. One more file than this is refused with \"Close a file first: up to this many files can be open at once.\"</p>"
+    },
+    {
+      "fieldname": "files_open_max",
+      "fieldtype": "Int",
+      "label": "Files open at once (at most)",
+      "default": "4",
+      "description": "2 to 12. Default 4, for thin clients with 4 GB of memory."
+    }
+  ],
+  "permissions": [
+    {"role": "System Manager", "read": 1, "write": 1, "create": 1}
+  ],
+  "track_changes": 1
+}

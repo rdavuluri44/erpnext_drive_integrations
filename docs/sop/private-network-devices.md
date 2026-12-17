@@ -43,6 +43,50 @@ Who: an administrator. When: the owner agreed to a build VM for a developer (own
 4. **Record:** the two node numbers, the date and who agreed, in the private records.
 5. **Remove:** delete both nodes when the work ends or the developer leaves (as below).
 
+## The admin's build machine for the thin clients' build VMs (P279)
+
+Who: an administrator. When: the owner agreed to use the thin clients as build machines (owner, 16 December 2026), and
+the private network's rules `tag:admin-builder` → `tag:thinclient:2222` and `tag:admin-builder` → `tag:builder:22`
+(`integrations/headscale/policy.hujson`) have been applied with the owner's word. Guide: `docs/guides/thin-clients.md`
+section 14.
+
+1. **The build machine:** the administrator runs `tailscale login --login-server <the network's address>` on it and
+   leaves the code on screen; register it on the Headscale host (`headscale auth register`) and tag the node
+   `tag:admin-builder` (never `tag:thinclient`, `tag:admin` or a phone's tag).
+2. **Its key:** the build machine's SSH **public** key goes into the signed settings, `admin.ssh_keys` (P287's list: the
+   same keys open the thin client's own SSH and the build VM's; at most 10; never a private key), and the settings are
+   signed and published as usual.
+3. **Check:** from the build machine, `ssh -p 2222 build@<thin client's name>` reaches a thin client that offers the
+   build VM (its support report: "waiting for the admin ... yes"); the first connection starts the VM and waits for it
+   (up to 4 minutes); from a phone or another thin client the port does not answer; the thin client's report lists the
+   connection's source address.
+4. **Record:** the node number, the key's comment, the date and who agreed, in the private records.
+5. **Remove:** when the machine is retired or its key is lost, delete the node (as below) and take its key out of
+   `admin.ssh_keys` in the next signed settings.
+
+## A thin client's build VM joins the private network as its own machine (P279)
+
+Who: an administrator. When: a thin client offers the build VM (support report "waiting for the admin ... yes") and the
+admin wants to reach that VM directly on the private network (`builder-<6 hex>`), for example to spread builds over
+several thin clients. Optional: without it the VM is reached through the thin client's port 2222.
+
+1. **The key:** on the Headscale host, `headscale preauthkeys create --user <id> --expiration 1h --tags tag:builder`
+   with its output written straight into a root-only file on the admin's build machine (for example
+   `umask 077; ssh <headscale host> 'headscale preauthkeys create ...' > key`), never printed, pasted or sent in a chat.
+   Single use, not ephemeral (the VM keeps its node state on its own disk and comes back at every on-demand start), one
+   key per thin client.
+2. **Hand it over:** `ssh root@<thin client's name> thinclient-buildvm join < key` (P287's admin SSH, private network
+   only), then delete the file (`shred -u key`). The thin client answers "kept"; it keeps the key root-only on its
+   `TC_BUILD` until the VM's next start, passes it to the VM once and deletes it. A running VM joins after its next
+   stop and start (stop it by leaving it idle, or `systemctl stop thinclient-buildvm` as root on the thin client).
+   `thinclient-buildvm join --forget` deletes a key not yet used.
+3. **Check:** after the next start, `headscale nodes list` shows `builder-<6 hex>` with `tag:builder`; from the build
+   machine, `ssh build@builder-<6 hex>` answers while the VM runs. A key that expired or failed: make a new one and
+   repeat 1 and 2 (the thin client's journal says "a private-network join key goes to the VM", never the key).
+4. **Record:** the node, the thin client it lives on, the date, in the private records.
+5. **Remove:** when the thin client is retired or the builds stop, delete the `builder-` node as below; its disk goes with
+   `TC_BUILD` when the PC is erased.
+
 ## A device is lost, stolen or retired
 
 1. Open **Devices**, find it, **Remove** (type its name). It is off the network at once; a stick can come back only

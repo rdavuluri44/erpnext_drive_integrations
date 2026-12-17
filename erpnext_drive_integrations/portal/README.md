@@ -184,6 +184,24 @@ About, font size, mode and Sign out. There is no search box and no bell.
   `/place_holder#open:/desk/...` a page of the business system. The proxy sends a person's page visit to an
   application's own address there (P112, register PROXY-7).
 
+### Files open at once: the file tabs (P277)
+
+With two or more files open in the editor, a row of file tabs under the Desk bar: ▦ (every open file as a tile),
+then one tab per file; a click switches, × closes that file (after its changes are saved:
+"Saving… the file closes when it's saved."); Alt+PageUp / Alt+PageDown move between the tabs. Each open file keeps
+its own Drive page and editor alive. At most `files_open_max` files are open at once (default 4); one more is refused
+with "Close a file first: up to 4 files can be open at once." (the number is the setting's). Workflow, rules, messages
+and code: `docs/guides/desk-portal.md`, "Files open at once"; tests `tests/test_desk_file_tabs.py`.
+
+Settings (Single doctype **Desk File Tab Settings**, System Manager, every change kept in the record's versions: who,
+what, when; checked on save, refusals `file_tabs_setting_out_of_range` and `file_tabs_setting_not_a_number`; a stored
+value out of range falls back to the default; rules in `portal/file_tabs.py`):
+
+| Setting | Default | Range | Meaning |
+|---|---|---|---|
+| Files open at once (at most) (`files_open_max`) | 4 | 2 to 12, refused on save | How many files a person can have open at once in the Desk. One more is refused: the tab row says "Close a file first: up to <n> files can be open at once." and the file does not open. Why 4: every open file keeps its own Drive page and editor in the browser, and a 4 GB thin client is the tight case (owner, 16 December 2026) |
+
+
 ### The Desk's own search, focused with "/" (P31)
 
 The earlier custom "Command" field was removed (owner, 2 December 2026: "lets live with default search as it was

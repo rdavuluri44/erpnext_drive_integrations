@@ -2128,7 +2128,7 @@ re-checked on the test site from main before that release, and again for the fin
   Drive's router (vue-router 4) keeps for each page (`back`, `current`, `forward`, `position`; an empty record made
   the router's next change go to `<Drive>undefined`, P138). The Desk opens
   Drive at `/files/spaces/projects`. The script's file name carries a date
-  (`workspace-20261205-desk11.js` in `web-with-picker.json`); change it whenever the script changes, or
+  (`workspace-20261217-p277.js` in `web-with-picker.json`); change it whenever the script changes, or
   browsers keep the old one. **Upgrade: re-check** each of the five points on a space's top level, a
   folder and the account page, and a search from the Desk. **Silent** if an ID or class above changes
   (the band would show again, a button would be missing). Test: `tests/test_desk_top_bar.py` (static).
@@ -2179,6 +2179,20 @@ re-checked on the test site from main before that release, and again for the fin
   re-check** the Preferences highlight, the narrow width (640 px), the view buttons (their classes and
   `aria-pressed`) and the search route;
   **silent** if any of them changes. Test: `tests/test_desk_top_bar.py` (static).
+- **File tabs (P277, 16 December 2026; checked on oCIS 9.0.0-rc.3):** a block of the same script, inside the Desk
+  only. It reaches ownCloud Web's router (vue-router 4) through the Vue app on `#owncloud`
+  (`__vue_app__.config.globalProperties.$router`, set by Vue on the element it is mounted on; not a documented
+  interface) and adds a `beforeEach` guard: once the Desk has said it keeps file tabs, a navigation to an editor route
+  (`/external-onlyoffice/…`, `/external/…`, `/text-editor/…`, also under `/vault/`) of another file than the one open
+  is held and offered to the Desk, which answers "open here" or "elsewhere"; the router's first navigation is never
+  held. The file is told apart by the route's `fileId` query. It reports the page's address and, for the text editor,
+  whether `#app-save-action` is enabled (unsaved), and presses it before the Desk closes the file. It wraps
+  `window.open`: a same-origin editor address or `/f/<id>` link (Drive's Open dialog, P275's recent files) goes to
+  the Desk as a file tab; a Drive page inside a Drive page (the dialog's file list) hands it to its parent page
+  (`window.__ufOpenFile`); anything else, or without the Desk, opens as before. **Upgrade:
+  re-check** opening a second file from inside an open one (the tab row appears, the first file stays alive), the
+  route names and the `fileId` query; **silent** if `__vue_app__` or the router go (files then open in place as
+  before P277, one replacing the other). Test: `tests/test_desk_file_tabs.py` (node, with a stand-in router).
 
 - **The Open dialog over the editor (P275, owner, 16 December 2026; made against oCIS 9.0.0-rc.3, Web of that
   release):** Drive's "Open" in the editor's file menu shows Drive's own file list in embed mode inside a modal
@@ -2413,6 +2427,16 @@ on the pinned image 26 November 2026).
   `/var/www/onlyoffice/documentserver/web-apps/apps/api/wopi/editor-wopi.ejs`. Injects
   CSS and DOM changes into the editor frame by element ID and uses `Asc` sheet-view
   APIs.
+- **Saving state for the Desk's file tabs** (P277, 16 December 2026): `onDocumentStateChange` is always registered
+  (upstream registers it only when the WOPI host asks for edit notifications, and our handler still sends those only
+  then); it posts `{source: 'cloud-editor-ui', type: 'saving', value}` to Drive (true while changes are saving,
+  false once saved). **Re-apply** with the page; **silent** if the event stops firing (a × then closes at once).
+- **File-tab keys in the other editors** (P277, 16 December 2026): in text documents, presentations, PDFs and diagrams
+  (spreadsheets: the "Visible cells" add-on, P275) the page listens on the editor frame's window, before ONLYOFFICE,
+  for Alt+PageUp / Alt+PageDown, posts `{source: 'cloud-editor-keys', type: 'file-tab', step}` to `window.top` and
+  swallows the Alt release that follows (else ONLYOFFICE's key tips come up). **Re-apply** with the page;
+  **re-check** that the keys still move between file tabs and no key tips appear; **silent** if the frame's name
+  (`frameEditor`) or the editor path (`spreadsheeteditor`) change.
 - **File name at the bottom** (4 December 2026): moves `#box-doc-name` into `#status-filtered-box` (spreadsheets) or
   before the zoom group of `#statusbar` (documents, presentations) and asks the editor to measure again.
 - **Relies on (re-check at every upgrade):** the header's class and ID names, which differ between the

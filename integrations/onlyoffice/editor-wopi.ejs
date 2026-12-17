@@ -188,6 +188,40 @@ div {
             });
             innerAlert("App ready");
             cloudInstallViewFilterGuard();
+            cloudFileTabKeys();
+        };
+
+        /* cloud-integrations (P277): Alt+PageUp / Alt+PageDown move between the Desk's file tabs. In spreadsheets
+           the "Visible cells" add-on does it (P275, scripts/sheetkeys.js); in the other editors this page does: the
+           keys are taken before ONLYOFFICE sees them, the page around (window.top) is told
+           {source: 'cloud-editor-keys', type: 'file-tab', step: -1 | 1}, and the Alt release that follows is
+           swallowed so ONLYOFFICE's key tips do not come up. */
+        var cloudFileTabKeys = function () {
+            var tries = 0, timer = setInterval(function () {
+                var frame = document.querySelector('iframe[name="frameEditor"]');
+                var w = frame && frame.contentWindow, doc = null;
+                try { doc = w && w.document; } catch (e) {}
+                if (++tries > 120) clearInterval(timer);
+                if (!doc || !doc.body) return;
+                clearInterval(timer);
+                if (/spreadsheeteditor/.test(w.location.pathname) || w.__cloudFileTabKeys) return;
+                w.__cloudFileTabKeys = true;
+                var swallow = false;
+                w.addEventListener('keydown', function (e) {
+                    if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || (e.key !== 'PageUp' && e.key !== 'PageDown')) return;
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    swallow = true;
+                    try { w.top.postMessage({ source: 'cloud-editor-keys', type: 'file-tab', step: e.key === 'PageUp' ? -1 : 1 }, '*'); } catch (x) {}
+                }, true);
+                w.addEventListener('keyup', function (e) {
+                    if (swallow && (e.key === 'Alt' || e.keyCode === 18)) {
+                        e.preventDefault();
+                        e.stopImmediatePropagation();
+                        swallow = false;
+                    }
+                }, true);
+            }, 250);
         };
 
         /* SHEET-VIEW-FILTER-GUARD-BEGIN */
@@ -258,6 +292,10 @@ div {
         };
 
         var onDocumentStateChange = function (event) {
+            /* cloud-integrations (P277): the Desk keeps a file tab open until its changes are saved, so the
+               start page tells Drive when changes are saving (true) and when they are saved (false). */
+            try { window.parent.postMessage({ source: 'cloud-editor-ui', type: 'saving', value: !!event.data }, '*'); } catch (e) {}
+            if (!fileInfo.EditNotificationPostMessage) return;
             if (event.data) {
                 documentChanged = true;
                 if (sendNotificationTimer===undefined) {
@@ -1023,7 +1061,7 @@ div {
 				},
 				"events": {
                     "onAppReady": onAppReady,
-                    "onDocumentStateChange": fileInfo.EditNotificationPostMessage ? onDocumentStateChange : undefined,
+                    "onDocumentStateChange": onDocumentStateChange, /* cloud-integrations (P277): always, for the saving state */
                     'onRequestEditRights': fileInfo.EditModePostMessage || fileInfo.HostEditUrl ? onRequestEditRights : undefined,
                     'onRequestSaveAs': customizationSaveAs ? onRequestSaveAs : undefined,
                     "onError": onError,

@@ -1,0 +1,5 @@
+# The build VM (P279). vda: the system, replaced at every image update (booted as root=/dev/vda by the thin client).
+# vdb: the VM's own data, kept across updates; blank on the first start, so systemd makes its filesystem
+# (x-systemd.makefs) and grows it when the thin client gives it more room (x-systemd.growfs).
+/dev/vda  /      ext4  defaults,noatime,errors=remount-ro                                              0 1
+/dev/vdb  /data  ext4  defaults,noatime,nosuid,nodev,x-systemd.makefs,x-systemd.growfs,x-systemd.device-timeout=60s  0 2

@@ -1,0 +1,62 @@
+{
+  "_comment": "P279: what the build VM's own image is built from. Every download is pinned by address, size and SHA-256 (checked when fetched). Checked 17 December 2026: licences and advisories in the decision log.",
+  "debian": {
+    "suite": "trixie",
+    "snapshot": "20261214T000000Z",
+    "mirror_base": "https://snapshot.debian.org/archive"
+  },
+  "kernel_package": "linux-image-cloud-amd64",
+  "system_gb": 8,
+  "packages": [
+    "systemd", "systemd-sysv", "systemd-resolved", "udev", "dbus", "libpam-systemd", "dbus-user-session",
+    "initramfs-tools", "e2fsprogs", "kmod", "iproute2", "procps", "netbase", "tzdata", "less", "vim-tiny",
+    "openssh-server", "openssh-client", "ca-certificates", "curl", "git", "unzip", "zip", "xz-utils", "zstd", "tar",
+    "file", "python3",
+    "podman", "podman-docker", "uidmap", "passt", "catatonit"
+  ],
+  "downloads": {
+    "jdk17": {
+      "name": "Eclipse Temurin 17.0.21.1+2",
+      "url": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz",
+      "size": 193630735,
+      "sha256": "0b0ac5eab6db6abaec68c9913bcddb31321e5da411c45073d520d9c125e6f7b4",
+      "licence": "GPL-2.0-only WITH Classpath-exception-2.0",
+      "dest": "/opt/jdk-17"
+    },
+    "jdk21": {
+      "name": "Eclipse Temurin 21.0.13.1+2",
+      "url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz",
+      "size": 207869899,
+      "sha256": "bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e",
+      "licence": "GPL-2.0-only WITH Classpath-exception-2.0",
+      "dest": "/opt/jdk-21"
+    },
+    "gradle": {
+      "name": "Gradle 9.9.4",
+      "url": "https://github.com/gradle/gradle-distributions/releases/download/v9.9.4/gradle-9.9.4-bin.zip",
+      "size": 135071037,
+      "sha256": "b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b",
+      "licence": "Apache-2.0",
+      "dest": "/opt/gradle"
+    },
+    "tailscale": {
+      "name": "Tailscale 1.104.4 (the thin client's own pin)",
+      "url": "https://pkgs.tailscale.com/stable/tailscale_1.104.4_amd64.tgz",
+      "size": 41395334,
+      "sha256": "624ea093d47d62cf56f17b8332d74b8decda4a1faa610ebc60a1de334b2b3dc9",
+      "licence": "BSD-3-Clause",
+      "dest": "/usr/local/lib/tailscale"
+    }
+  },
+  "android": {
+    "_comment": "Not in the image: the Android SDK's licence does not allow passing it on. builder-android-sdk fetches these inside the VM, after the admin accepts Google's licences.",
+    "cmdline_tools": {
+      "name": "Android SDK Command-line Tools 24.0",
+      "url": "https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip",
+      "size": 172115615,
+      "sha1": "004febf4fc1c08a429c3a8bb9811ce5b48c69652",
+      "sha256": "c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3"
+    },
+    "packages": ["platforms;android-37.0", "build-tools;37.0.0", "platform-tools"]
+  }
+}

@@ -1,0 +1,19 @@
+# The first join to the private network (P279): only when this VM has no node state yet and the thin client passed
+# a single-use key (fw_cfg opt/in.unformat.builder/join). The key is never logged.
+[Unit]
+Description=Build VM private-network join (P279)
+Requires=tailscaled.service
+After=tailscaled.service builder-keys.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/builder-join
+PrivateTmp=yes
+# The key file lives here only for the join: root only, in memory, removed with the service.
+RuntimeDirectory=builder-join
+RuntimeDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target

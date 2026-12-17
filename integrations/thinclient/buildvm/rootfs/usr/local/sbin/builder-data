@@ -1,0 +1,22 @@
+#!/bin/sh
+# The build VM's data disk (P279): make the folders kept across image updates and bind them into place.
+# /data is the VM's second disk (vdb), made by systemd on the first start (fstab x-systemd.makefs).
+set -eu
+umask 022
+mkdir -p /data/home/build /data/ssh /data/tailscale /data/android-sdk
+chmod 700 /data/ssh /data/tailscale
+chown build:build /data/home/build /data/android-sdk
+chmod 750 /data/home/build
+# The SSH host key: made once, on the data disk, so it outlives every image update.
+if [ ! -s /data/ssh/ssh_host_ed25519_key ]; then
+  rm -f /data/ssh/ssh_host_ed25519_key /data/ssh/ssh_host_ed25519_key.pub
+  ssh-keygen -q -t ed25519 -N '' -C "$(cat /etc/hostname 2>/dev/null || echo builder)" -f /data/ssh/ssh_host_ed25519_key
+  echo "builder-data: made this VM's SSH host key"
+fi
+bind() {
+  mkdir -p "$2"
+  mountpoint -q "$2" || mount --bind "$1" "$2"
+}
+bind /data/home/build /home/build
+bind /data/tailscale /var/lib/tailscale
+echo "builder-data: data folders in place"

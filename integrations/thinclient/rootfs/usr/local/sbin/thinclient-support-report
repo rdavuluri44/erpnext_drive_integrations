@@ -43,6 +43,8 @@ UNITS = ('thinclient-wifi-restore', 'thinclient-wifi', 'thinclient-vault', 'thin
          'thinclient-kiosk', 'thinclient-stick-update', 'thinclient-stick-good', 'thinclient-report',
          'thinclient-bluetooth-on@*', 'thinclient-enrol', 'thinclient-enrol-page',   # P235: the enrolment and migration
          'thinclient-power',   # P251
+         'thinclient-buildvm', 'thinclient-buildvm-check', 'thinclient-buildvm-proxy@*',   # P279: starts, stops,
+         'thinclient-buildvm-idle',   # connections' sources (never what passes)
          'thinclient-ssh',   # P287: every admin SSH session: the key, the source, the time
          'thinclient-host-mode', 'thinclient-host', 'thinclient-desk@*',   # P281: the mode, the host, each desk
          'thinclient-desk')   # P281: a desk VM's channel to its host
@@ -296,6 +298,9 @@ def report(name):
     parts.append('\n'.join(lines[-150:]) or '(none)')
     parts.append(run(['journalctl', '-b', '--no-pager', '-o', 'short-iso', '-n', '50', '-t', 'thinclient-links']
                      ).strip() or '(none)')
+    # P279: the build VM (on demand): on or not, KVM, disk space, waiting for the admin, running, why not.
+    parts.append('\n== Build VM (P279) ==')
+    parts.append(run(['/usr/local/sbin/thinclient-buildvm', 'status']).strip() or '(no answer)')
     parts.append('\n== this start: the thin client\'s own services ==')
     command = ['journalctl', '-b', '--no-pager', '-o', 'short-iso', '-n', '600']
     for unit in UNITS:

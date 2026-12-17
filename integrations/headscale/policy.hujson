@@ -14,7 +14,9 @@
     "tag:erp": ["group:admins"],
     "tag:buildvm": ["group:admins"],
     "tag:builddev": ["group:admins"],
-    "tag:signin-gate": ["group:admins"]
+    "tag:signin-gate": ["group:admins"],
+    "tag:admin-builder": ["group:admins"],
+    "tag:builder": ["group:admins"]
   },
   "acls": [
     // Administrators signed in through the sign-in service (group:admins; names from the profile) reach every node
@@ -38,6 +40,15 @@
     // thin client's port 22; the thin client takes only the admin keys from its signed settings, by key only. Thin
     // clients, phones and servers have no rule for it. Administrators already reach every node (the first two rules);
     // this line keeps the port theirs if those rules are ever narrowed.
-    {"action": "accept", "src": ["tag:admin"], "dst": ["tag:thinclient:22"]}
+    {"action": "accept", "src": ["tag:admin"], "dst": ["tag:thinclient:22"]},
+    // The build VMs on thin clients (P279; owner, 16 December 2026: "setup strict mechanism only admin can access it"):
+    // only the admin's build machines reach a thin client's build port (2222, where the thin client starts its VM and
+    // passes the connection to the VM's SSH), and nothing else of a thin client. Thin clients, phones and servers never
+    // reach it (they have no rule for it). Administrators reach every node (above), this port included.
+    {"action": "accept", "src": ["tag:admin-builder"], "dst": ["tag:thinclient:2222"]},
+    // The build VMs themselves (P279): each joins as its own machine (tag:builder, from the single-use key the admin
+    // makes for it; never the thin client's identity). Only the admin's build machines reach their SSH; a build VM
+    // reaches no node (it has no rule as a source), so a VM is never a way into the private network.
+    {"action": "accept", "src": ["tag:admin-builder"], "dst": ["tag:builder:22"]}
   ]
 }

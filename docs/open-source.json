@@ -1067,10 +1067,13 @@
       "repo": "https://github.com/gradle/gradle",
       "licence": "Apache-2.0",
       "used_in": [
-        "P50"
+        "P50",
+        "P279",
+        "thinclient (build VM)"
       ],
-      "status": "evaluating",
-      "note": "mobile-native build tool (developers and the CI job): 9.9.2 or newer; 9.9.2 fixes the critical and high advisories published up to 19 November 2026 (GitHub Security Advisories, 27 November 2026)"
+      "status": "adopted",
+      "note": "mobile-native build tool (developers and the CI job): 9.9.2 or newer; 9.9.2 fixes the critical and high advisories published up to 19 November 2026 (GitHub Security Advisories, 27 November 2026). Since P279 (17 December 2026) the thin clients' build VM carries Gradle 9.9.4 (the publisher's distribution, pinned by version and the publisher's SHA-256 in integrations/thinclient/buildvm/builder-lock.json): 9.9.2 and 9.9.3 are hit by GHSA-586q-8676-p43g (critical) and GHSA-882j-w269-vr32 (high), fixed in 9.9.4",
+      "not_watched": "a release file pinned in integrations/thinclient/buildvm/builder-lock.json (not an image); its GitHub Security Advisories are read whenever the pin moves (thin-client image SOP)"
     },
     {
       "name": "Pebble",
@@ -1716,6 +1719,31 @@
       "watch": [
         "clamav/clamav"
       ]
+    },
+    {
+      "name": "Eclipse Temurin (OpenJDK builds by Adoptium)",
+      "repo": "https://github.com/adoptium/temurin-build",
+      "licence": "GPL-2.0-only WITH Classpath-exception-2.0 (OpenJDK)",
+      "used_in": [
+        "P279",
+        "thinclient (build VM)",
+        "mobile-native (pn build)"
+      ],
+      "status": "adopted",
+      "note": "the thin clients' build VM (P279, 17 December 2026): JDK 17.0.21.1+2 (the default, as the app needs) and 21.0.13.1+2, Adoptium's release tarballs pinned by version, size and Adoptium's SHA-256; Debian 13 has no OpenJDK 17. Also the JDK of mobile-native/pn/build-aar.sh. Alternative on record: Debian's openjdk-21 package (no 17 in Debian 13)",
+      "not_watched": "release files pinned in integrations/thinclient/buildvm/builder-lock.json and mobile-native/pn/build-aar.sh (not images); OpenJDK's quarterly security releases and OSV are read whenever a pin moves"
+    },
+    {
+      "name": "Podman",
+      "repo": "https://github.com/containers/podman",
+      "licence": "Apache-2.0",
+      "used_in": [
+        "P279",
+        "thinclient (build VM)"
+      ],
+      "status": "adopted",
+      "note": "the thin clients' build VM (P279, 17 December 2026): rootless containers for the build user, with podman-docker so `docker run` works (mobile-native/pn/build-aar.sh). Alternative on record: Docker Engine (rootless), which we run on the servers; Podman is in Debian 13 and needs no daemon or root in the VM",
+      "not_watched": "a Debian 13 package from the build VM's pinned snapshot (builder-lock.json); its Debian security tracker and OSV entries are read whenever the snapshot moves"
     }
   ]
 }

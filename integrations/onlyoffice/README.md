@@ -108,6 +108,14 @@ Drive (`integrations/drive/workspace.js`, while `/external-onlyoffice/` is open)
 Saving: auto-assembly writes changes to Drive every 2 to 3 minutes while open
 and within seconds of closing (`deployment/config/onlyoffice-local-production-linux.json`).
 
+## Saving state for the Desk's file tabs (P277)
+
+The start page always tells Drive when the document's changes are saving and when they are saved
+(`{source: 'cloud-editor-ui', type: 'saving', value}`), from ONLYOFFICE's `onDocumentStateChange`. The Desk closes
+a file from its tab row only once its changes are saved ("Saving… the file closes when it's saved."). Alt+PageUp / Alt+PageDown
+are sent to the Desk (`window.top`) as `{source: 'cloud-editor-keys', type: 'file-tab', step: -1 | 1}`: in
+spreadsheets by the editor add-on (P275), in the other editors by the start page (`cloudFileTabKeys`). See `docs/guides/desk-portal.md`, "Files open at once".
+
 ## Contents
 
 - `integrations/onlyoffice/editor-wopi.ejs`: patched start page (mounted read-only)

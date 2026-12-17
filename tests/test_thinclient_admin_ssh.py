@@ -60,7 +60,8 @@ class Settings(unittest.TestCase):
 
     def test_a_settings_change_restarts_the_ssh_service(self):
         text = (MODULE / 'rootfs/usr/local/sbin/thinclient-settings').read_text(encoding='utf-8')
-        self.assertIn("'admin': [['systemctl', '--no-block', 'restart', 'thinclient-ssh.service']]", text)
+        # the admin group's restarts start with thinclient-ssh (P279 adds the build VM's check after it)
+        self.assertIn("'admin': [['systemctl', '--no-block', 'restart', 'thinclient-ssh.service']", text)
 
 
 class Image(unittest.TestCase):

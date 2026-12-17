@@ -10732,6 +10732,39 @@ check themselves in keep their existing workflows.
 - **Where:** `integrations/thinclient/thinclient.py`, `rootfs/etc/modules-load.d/thinclient-disks.conf`; tests
   `tests/test_thinclient_stick.py`; guide `docs/guides/thin-clients.md` §11. AI-assisted by Claude Code.
 
+### Editor: tabs for the files open at once — P277 (owner, 16 December 2026)
+
+- **Why:** in the Desk (PC and thin client) a second file opened in the editor covered the first one; the only way
+  back was to close it (owner, 16 December 2026, photo).
+- **Decision (agreed table, owner: "agreed, go"):** one file open: no tab row. Two or more: a tab row under the Desk
+  bar, ▦ · file name · file name…; a click switches, × closes that file; ▦ shows every open file as a tile with its
+  name; closing a file whose changes are still saving shows "Saving… the file closes when it's saved." and closes it
+  once they are saved; Alt+PageUp / Alt+PageDown move between the file tabs. Same on PC and thin client; no other
+  screen text.
+- **How:** every open file keeps its own Drive page (and editor) alive while another is shown. Drive's page that
+  opened the first file becomes that file's page; a file opened from inside an open file is offered to the Desk first
+  (Drive's router `beforeEach`), which opens it in a page of its own or shows its tab if it is already open. A page
+  for browsing Drive is made again only when needed. The editor's start page now always reports its document state
+  (saving or saved), so a × waits for the save. The keys work on the Desk, in Drive and in the editor (message
+  `{source:'cloud-editor-keys', type:'file-tab', step}` to the Desk: in spreadsheets from P275's add-on, in the other
+  editors from the editor's start page). Drive's script gets a new file name
+  (`workspace-20261217-p277.js`), so browsers load the new one.
+- **Alternatives set aside:** one Drive page with the editors moved between pages (an iframe moved in the page
+  reloads); reopening the earlier file when its tab is chosen (loses the editor's place, undo and unsaved work);
+  opening each file in a new page from the start (slower first open: the browsing page would load Drive again).
+- **Limit (owner on #405, 16 December 2026: agreed, default 4):** at most `files_open_max` files open at once, an
+  admin setting (Desk File Tab Settings, default 4, range 2 to 12, checked on save, changes logged). One more is
+  refused: the file does not open and the tab row says "Close a file first: up to 4 files can be open at once." (the
+  number is the setting's). Why: every open file keeps its own Drive page and editor in memory, and 4 GB thin clients
+  are the tight case (measured: about 0.8 GB with one file, 35 to 80 MB for each further empty file).
+- **Screen-reader labels** (not shown on the screen): "Open files" and "Close <file name>", agreed by the owner on
+  #405 (16 December 2026).
+- **Where:** `erpnext_drive_integrations/www/place_holder.html` (block "P277"), `integrations/drive/workspace.js`
+  (block "P277"), `portal/file_tabs.py`, doctype `desk_file_tab_settings`, `www/place_holder.py`,
+  `integrations/drive/config/web-with-picker.json`, `integrations/onlyoffice/editor-wopi.ejs`
+  (`onDocumentStateChange`); tests `tests/test_desk_file_tabs.py`; register DRIVE-1 and OFFICE-1; guide
+  `docs/guides/desk-portal.md` ("Files open at once"). AI-assisted by Claude Code.
+
 ### Editor: a large Open dialog with Esc and files changed recently; sheet keys the same on every PC — P275 (owner, 16 December 2026)
 
 - **Why:** the owner's screenshot of the editor's Open dialog (Drive's ⋮ → Open) at about two thirds of the screen,
@@ -10958,3 +10991,74 @@ check themselves in keep their existing workflows.
   `thinclient-desk`, the units listed in the guide, `tcsettings.py` (`host`), `thinclient.py`, `customize.sh`,
   `thinclient-enrol`, `thinclient-support-report`, `sway/config`; tests `tests/test_thinclient_host.py`; guide
   `docs/guides/thin-clients.md` section 14. AI-assisted by Claude Code.
+
+## Thin clients as build machines: the build VM, on demand, for the admin only (P279, 16 December 2026)
+
+- **Why:** owner, 16 December 2026: "i want the vm to run even in thinclient session ... this way the admin can make use
+  of total fleet of thinclients for build purposes when needed"; "anytime with low priority"; "lets drop WOL"; "you add
+  this vm into image we're pushing to night"; then "set switchon as default. admin is the only person using this
+  anyway. setup strict mechanism only admin can access it. also setup that if not under use, the vm will not hold the
+  resources. all of it goes to thinclient".
+- **Decision:**
+  1. Every thin-client image carries QEMU for x86 (Debian 13's `qemu-system-x86`, no Recommends) and the build VM's
+     units. New signed settings `builds.*` with defaults and ranges in `tcsettings` (`enabled` true, `machines` and
+     `skip_machines` [] (0 to 500), `memory_percent` 50 (25 to 75), `cpu_percent` 50 (10 to 90), `disk_gb` 60 (30 to
+     200), `idle_stop_minutes` 10 (5 to 120), `admin_keys` [] (0 to 10 SSH public keys; **replaced 17 December 2026** by
+     P287's `admin.ssh_keys`, below)); left out of the signed file at their defaults, so older images still take it.
+  2. It is offered only on a PC installed on its own disk (never a stick or a USB disk; P274's own-device lookup), with
+     `/dev/kvm`, its disk `TC_BUILD` (a partition of our own on the same disk, at least `disk_gb`, made only in free
+     space), the VM's image on it, and at least one admin key. Otherwise the reason goes to the journal and the support
+     report, never the screen, and nothing listens.
+  3. On demand: nothing runs and nothing is held until the admin's build machine connects to port 2222 on the thin
+     client's private-network interface (bound to `tailscale0`, dropped on every other interface). The connection
+     starts the VM and is passed to its SSH; the VM stops itself after `idle_stop_minutes` without a connection or work,
+     and its memory and processor time go back to the thin client. While it runs, a balloon gives free memory back.
+  4. The person at the PC first: lowest processor weight (`CPUWeight=idle`, nice 19, idle I/O), `CPUQuota` and
+     `MemoryMax` from the settings, no swap, the first thing ended when memory runs out. The idle power-off (P251) waits
+     while it runs; the monitor still goes off.
+  5. Admin only: the private network's rule lets only `tag:admin-builder` reach `tag:thinclient:2222` (administrators
+     reach every node already); the VM takes only the admin's keys (no passwords, no root, by fw_cfg); the VM's SSH on
+     the thin client's loopback is open to the proxy's user only; its control socket and keys are root's; no folder is
+     shared with the kiosk; its own traffic reaches only the outside world. Every start, stop and connection's source is
+     logged (never what passes).
+  6. No screen text; admin screens come later, each agreed with the owner as a table first. Making `TC_BUILD`, the VM's
+     own image (signed, from our update server) and whether the VM joins the private network itself come later
+     (**replaced 17 December 2026**: all three built, below).
+- **Update, 17 December 2026** (owner, ~21:40 IST: "i need next thinclient build.. the one with multiple desks and
+  build.vm ... need it by tomorrow"; P279 ships with P281 in one update):
+  1. **One list of admin keys:** the build VM takes P287's `admin.ssh_keys` (the same keys as the admins' SSH into the
+     thin client); `builds.admin_keys` was never released and is removed. A change of `admin` decides the build VM again.
+     Why: one place to add and remove an admin; a leaver's key goes once.
+  2. **`TC_BUILD` made by the thin client:** when it is the first thing missing, one GPT entry of exactly
+     `builds.disk_gb` in the disk's largest free space (`sgdisk --new`, `partx --add` for that one partition,
+     `mkfs.ext4`); nothing else is moved, resized or written, a partition with any filesystem is never formatted.
+  3. **The VM's own system** (Debian 13, user `build` without sudo, SSH by key only, rootless Podman, Temurin JDK 17 and
+     21, Gradle 9.9.4; built by `integrations/thinclient/buildvm/`): published at `<update_url>/builder/`, its list signed
+     by the thin client's own update key, fetched once (and when a newer one is published) only by a PC that meets every
+     other condition, each file by its SHA-256, at the lowest priority and within the update bandwidth. Direct kernel
+     boot; the system disk is replaced at each update, a separate sparse data disk keeps the home, the SSH host key and
+     the node state. Google's Android SDK is not in it (its licence does not allow passing it on): `builder-android-sdk`
+     fetches it inside the VM once the admin accepts Google's licences there.
+  4. **Its own private-network machine:** `tag:builder` (`builder-<6 hex>`), from a single-use key the admin hands over
+     by P287's admin SSH on standard input (`thinclient-buildvm join`), kept root-only on `TC_BUILD` until the VM's next
+     start, passed once by fw_cfg, deleted from the thin client once QEMU runs. Policy: `tag:admin-builder` ->
+     `tag:builder:22`; a build VM reaches nothing. Not through the signed settings: that file is the same for every thin
+     client and may travel over plain HTTP, and the owner's rule keeps keys out of admin settings.
+  5. **Below every desk:** the VM and its download run in `thinclient-host-build.slice`, which P281's host layer ships
+     (`thinclient-host.slice`: desk-1, desk-2 and on, then the build VM; systemd nests slices by name).
+  Set aside: the join key in the signed settings (above); a reusable `tag:builder` key (one leak would let any machine
+  join as a builder); Debian's own OpenJDK 17 (not in Debian 13); the Android SDK in our image (its licence).
+- **Alternatives set aside:** wake-on-LAN (owner: "lets drop WOL"); a VM running whenever the PC is on (holds memory
+  the person needs; owner: "if not under use, the vm will not hold the resources"); the VM joining the private network
+  with the thin client's identity (never: its own identity or none); a file on `TC_DATA` for the VM's disk (a stick's
+  partition size, and the kiosk's data partition is the wrong place); Firecracker or Cloud Hypervisor (not Debian 13
+  packages).
+- **Where:** `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcbuildvm.py`, `rootfs/usr/local/sbin/thinclient-buildvm`,
+  `rootfs/etc/systemd/system/thinclient-buildvm{-check.service,-proxy.socket,-proxy@.service,.service,-idle.timer,-idle.service}`,
+  `tcsettings.py` (`builds`), `tcpower.py` (`BUSY_UNITS`), `thinclient-settings` (`builds` group),
+  `thinclient-support-report` ("Build VM (P279)"), `thinclient.py` (package, profile), `customize.sh` (users, units),
+  `integrations/headscale/policy.hujson` (`tag:admin-builder`, `tag:builder`); since 17 December also
+  `thinclient-buildvm-fetch.{service,timer}` and `integrations/thinclient/buildvm/` (the VM's own system); tests
+  `tests/test_thinclient_buildvm.py`, `tests/test_thinclient_builder_image.py`; guide `docs/guides/thin-clients.md`
+  section 14; SOP `docs/sop/private-network-devices.md` (the admin's build machine; the build VM's join). The
+  private-network rule reaches production only with the owner's word. AI-assisted by Claude Code.

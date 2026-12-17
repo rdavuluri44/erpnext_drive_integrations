@@ -1,0 +1,6 @@
+# The build VM's one network card: QEMU's user network on the thin client (outbound only), by DHCP.
+[Match]
+Name=en*
+
+[Network]
+DHCP=ipv4

@@ -108,6 +108,16 @@ done
 # conditions). The host screen and the desks (thinclient-desk@N) are started by the host service only.
 in_root systemctl enable thinclient-host-mode.service thinclient-host.service \
   thinclient-desk-env.service thinclient-desk.service
+echo "== the build VM (P279): on demand, the admin only; its check, QEMU's user and the connection proxy's user"
+chmod 755 "$root/usr/local/sbin/thinclient-buildvm"
+in_root useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin tcbuild
+in_root useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin tcbuildproxy
+in_root test -x /usr/bin/qemu-system-x86_64 || { echo "customize.sh: QEMU is missing (P279)" >&2; exit 1; }
+# Only the check runs at start; the socket is enabled for one start by the check when every condition holds, the VM
+# itself only by a connection.
+in_root systemctl enable thinclient-buildvm-check.service
+# The VM's own system: fetched once when the PC qualifies (the check starts it), and looked for again once a day.
+in_root systemctl enable thinclient-buildvm-fetch.timer
 
 echo "== time zone"
 ln -sf "/usr/share/zoneinfo/$TC_TIMEZONE" "$root/etc/localtime"

@@ -95,7 +95,7 @@ class OtherAppsAtPhoneWidthTests(unittest.TestCase):
         # and Search is drawn from an entry that is not the current place, like the entries under it
         self.assertIn("#mobile-nav-button{font-size:0!important;gap:0!important}#mobile-nav-button>.oc-icon{display:none!important}", drive)
         self.assertIn("const model=items.find(l=>!l.querySelector('.router-link-active,.active,[aria-current=\"page\"]'))||first;", drive)
-        self.assertIn("workspace-20261205-desk11.js", (ROOT / 'integrations/drive/config/web-with-picker.json').read_text(encoding='utf-8'))
+        self.assertIn("workspace-20261217-p277.js", (ROOT / 'integrations/drive/config/web-with-picker.json').read_text(encoding='utf-8'))
 
     def test_drive_details_pane_is_a_panel_from_the_right(self):
         drive = (ROOT / 'integrations/drive/workspace.js').read_text(encoding='utf-8')

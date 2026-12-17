@@ -1,0 +1,60 @@
+#!/usr/bin/python3
+"""The admins' SSH keys and this VM's name from the thin client (P279), at every start.
+
+The thin client passes them through QEMU's fw_cfg (opt/in.unformat.builder/authorized_keys, .../hostname). Only plain
+public key lines are taken (type, key, an optional comment; no options); they are written to a root-owned file outside
+the build user's home (sshd's AuthorizedKeysFile), so the build user cannot add a key of its own. No key: nobody can
+sign in. Nothing secret passes here. Written with AI assistance (Claude Code).
+"""
+import os
+import re
+import subprocess
+import sys
+
+FW_CFG = os.environ.get('BUILDER_FW_CFG', '/sys/firmware/qemu_fw_cfg/by_name/opt/in.unformat.builder')
+KEYS_DIR = os.environ.get('BUILDER_KEYS_DIR', '/etc/ssh/authorized_keys')
+USER = 'build'
+KEY = re.compile(r'^(ssh-ed25519|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|'
+                 r'sk-ecdsa-sha2-nistp256@openssh\.com|ssh-rsa) [A-Za-z0-9+/]{40,1400}={0,3}( [\w.@:+-]{1,80})?$')
+NAME = re.compile(r'^[a-z][a-z0-9-]{0,62}$')
+MAX_KEYS = 10
+
+
+def read(name, limit=65536):
+    try:
+        with open(os.path.join(FW_CFG, name, 'raw'), 'rb') as handle:
+            return handle.read(limit).decode('utf-8', 'replace')
+    except OSError:
+        return ''
+
+
+def keys(text):
+    """The valid key lines, each once, at most MAX_KEYS."""
+    out = []
+    for line in text.splitlines():
+        line = line.strip()
+        if KEY.match(line) and line not in out:
+            out.append(line)
+    return out[:MAX_KEYS]
+
+
+def main():
+    lines = keys(read('authorized_keys'))
+    os.makedirs(KEYS_DIR, mode=0o755, exist_ok=True)
+    target = os.path.join(KEYS_DIR, USER)
+    with open(target + '.new', 'w', encoding='utf-8') as handle:
+        handle.write(''.join(line + '\n' for line in lines))
+    os.chmod(target + '.new', 0o644)
+    os.replace(target + '.new', target)
+    print(f'builder-keys: {len(lines)} admin key(s) for {USER}')
+    name = read('hostname', 64).strip()
+    if NAME.match(name):
+        with open('/etc/hostname', 'w', encoding='ascii') as handle:
+            handle.write(name + '\n')
+        subprocess.run(['hostname', name], check=False)
+        print(f'builder-keys: name {name}')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

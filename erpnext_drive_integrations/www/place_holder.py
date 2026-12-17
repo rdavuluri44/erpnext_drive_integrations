@@ -95,6 +95,9 @@ def get_context(context):
     # use it is set in Desk App Access (application Web), and its settings come with it.
     from erpnext_drive_integrations.portal import web_app
     context.web_app = web_app.for_desk(bool(app_access.visible([{'id': 'web'}])))
+    # P277: how many files the Desk keeps open at once (Desk File Tab Settings, default 4, 2 to 12).
+    from erpnext_drive_integrations.portal import file_tabs
+    context.file_tabs = file_tabs.settings()
     # P236: on a thin client the page asks for a session ticket (Work or Personal) for the person signed in; the call
     # changes something, so it carries this session's CSRF token.
     from frappe.sessions import get_csrf_token

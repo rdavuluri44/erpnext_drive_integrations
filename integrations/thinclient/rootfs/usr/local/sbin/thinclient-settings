@@ -51,8 +51,12 @@ RESTART = {                # what each group of changed files needs
     # P251: thinclient-power reads its file at every round, so a new monitor or power-off time applies within seconds.
     'power': [],
     'bootmenu': [['/usr/local/sbin/thinclient-stick', 'menu']],   # P218: the desktop's menu wait and default line
+    # P279: whether the build VM is offered is decided again (a VM that is no longer allowed is shut down).
+    'builds': [['systemctl', '--no-block', 'restart', 'thinclient-buildvm-check.service']],
     # P287: the admins' SSH keys: the SSH server starts with the first key and stops when the last goes.
-    'admin': [['systemctl', '--no-block', 'restart', 'thinclient-ssh.service']],
+    # P279: the build VM takes the same keys: whether it is offered (at least one key) is decided again.
+    'admin': [['systemctl', '--no-block', 'restart', 'thinclient-ssh.service'],
+              ['systemctl', '--no-block', 'restart', 'thinclient-buildvm-check.service']],
     # P281: on a host, thinclient-host reads the file every few seconds: nothing restarts.
     'host': [],
 }

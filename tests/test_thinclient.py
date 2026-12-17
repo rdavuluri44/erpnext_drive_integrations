@@ -22,6 +22,8 @@ PUBLIC_HOSTS = {'snapshot.debian.org', 'pkgs.tailscale.com', 'deb.debian.org', '
                 'chromium.googlesource.com', 'example.com',
                 # P236: the block list's pinned release (blocklist.py)
                 'raw.githubusercontent.com', 'api.github.com',
+                # P279: the build VM's pinned Android command-line tools (buildvm/builder-lock.json)
+                'dl.google.com',
                 'www.w3.org'}   # the SVG namespace in the built-in logo
 DOC_NETS = [ipaddress.IPv4Network(n) for n in ('192.0.2.0/24', '198.51.100.0/24', '203.0.113.0/24', '127.0.0.0/8',
                                                 '0.0.0.0/32', '255.255.255.0/24', '1.1.1.1/32')]
@@ -147,7 +149,10 @@ class RenderedFiles(unittest.TestCase):
     def test_the_module_itself_names_no_real_address_or_host(self):
         for path in MODULE.rglob('*'):
             if path.is_file() and path.suffix != '.pyc':
-                self.assertEqual(leaks(path.read_text(encoding='utf-8')), [], f'{path.name} names a real address')
+                found = leaks(path.read_text(encoding='utf-8'))
+                if path.name == 'builder-lock.json':   # P279: four-part JDK versions (17.0.21.1) are not addresses
+                    found = [f for f in found if not IPV4.fullmatch(f)]
+                self.assertEqual(found, [], f'{path.name} names a real address')
 
     def test_profile_values_reach_the_image(self):
         profile = dict(EXAMPLE, desk_url='https://desk.example.org/app', keyboard_layout='de(nodeadkeys)',

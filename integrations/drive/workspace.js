@@ -239,6 +239,52 @@ const arrange=()=>{const button=document.getElementById('mobile-nav-button');
 let waiting=false;new MutationObserver(()=>{if(!waiting){waiting=true;requestAnimationFrame(()=>{waiting=false;arrange();});}}).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['class']});arrange();
 addEventListener('resize',fitDetails);
 })();
+/* P277 (owner, 16 December 2026): tabs for the files open at once, Drive's half. Inside the Desk this page tells the
+   Desk what it shows ("file": a file open in an editor, its changes still saving or not, or the place it is at).
+   Once the Desk says it keeps file tabs ("file-tabs"), a file about to open in this page is first offered to the Desk
+   ("open-file"): it answers "open-here" or "open-elsewhere" (the file is already open, or gets a page of its own, so
+   the file open here stays alive). Drive's router (vue-router) is reached through ownCloud Web's Vue app; without it,
+   files open here as before. The first page the router shows is never held back. Alt+PageUp / Alt+PageDown pressed
+   here go to the Desk (pressed in the editor, P275's add-on tells the Desk itself: {source:'cloud-editor-keys',
+   type:'file-tab',step:-1|1} to window.top).
+   The editor's start page also says when its changes are saving ({type:'saving',value}). */
+(()=>{if(window.self===window.top||window.__ufFileTabs)return;window.__ufFileTabs=true;
+const DESK='https://erp.example.com',OFFICE='https://office.example.com',EDIT=/^\/(vault\/)?(external(-[a-z0-9-]+)?|text-editor)\/./;
+let on=false,saving=false,savingAt='',asked='',allow='',last='',at='',router=null;
+const say=(type,extra)=>{try{window.parent.postMessage(Object.assign({source:'cloud-session',type},extra||{}),DESK);}catch(_){}};
+const here=()=>location.pathname+location.search;
+const textUnsaved=()=>location.pathname.startsWith('/text-editor/')&&!!document.querySelector('#app-save-action:not([disabled]):not(.disabled)');
+const report=force=>{const now=here(),open=EDIT.test(location.pathname);at=now;const busy=open&&((saving&&savingAt===location.pathname)||textUnsaved()),key=JSON.stringify([open,now,busy]);if(!force&&key===last)return;last=key;say('file',{open,path:open?now:'',at:now,saving:busy});};
+const fileId=p=>{try{return new URL(p,location.href).searchParams.get('fileId')||'';}catch(_){return'';}};
+const sameFile=to=>{if(!EDIT.test(location.pathname))return false;const a=fileId(to.fullPath),b=fileId(here());return a&&b?a===b:to.path===location.pathname;};
+const hook=()=>{if(router)return true;const el=[document.getElementById('owncloud'),document.getElementById('web'),...(document.body?document.body.children:[])].find(x=>x&&x.__vue_app__);const r=el&&el.__vue_app__&&el.__vue_app__.config&&el.__vue_app__.config.globalProperties&&el.__vue_app__.config.globalProperties.$router;if(!r||typeof r.beforeEach!=='function')return false;router=r;
+ r.beforeEach((to,from)=>{if(!on||!to||!EDIT.test(to.path||'')||!from||!from.matched||!from.matched.length)return true;const target=to.fullPath;if(allow&&target===allow){allow='';return true;}if(sameFile(to))return true;
+  asked=target;say('open-file',{path:target});setTimeout(()=>{if(asked===target){asked='';allow=target;Promise.resolve(r.push(target)).catch(()=>{});}},2000);return false;});
+ if(typeof r.afterEach==='function')r.afterEach(()=>setTimeout(()=>report(),0));return true;};
+const tries=setInterval(()=>{if(hook())clearInterval(tries);},250);setTimeout(()=>clearInterval(tries),60000);
+/* A message from the editor in one of this page's frames (the editor's start page, or a frame inside it). */
+const fromEditor=w=>{const mine=[...document.querySelectorAll('iframe')].map(f=>f.contentWindow);for(let i=0;w&&i<6;i++){if(mine.includes(w))return true;let p=null;try{p=w.parent;}catch(_){return false;}if(!p||p===w)return false;w=p;}return false;};
+addEventListener('message',e=>{const d=e.data;
+ if(e.origin===DESK&&e.source===window.parent&&d?.source==='cloud-desk'){
+  if(d.type==='file-tabs'){on=true;hook();report(true);}
+  else if(d.type==='open-here'&&typeof d.path==='string'&&d.path===asked){asked='';allow=d.path;if(router)Promise.resolve(router.push(d.path)).catch(()=>{});}
+  else if(d.type==='open-elsewhere'&&d.path===asked)asked='';
+  else if(d.type==='leave-file'&&EDIT.test(location.pathname))history.back();
+  else if(d.type==='save-now'&&textUnsaved())document.getElementById('app-save-action')?.click();
+  return;}
+ if(e.origin===OFFICE&&d?.source==='cloud-editor-ui'&&fromEditor(e.source)){
+  if(d.type==='saving'){saving=d.value===true;savingAt=location.pathname;report();}}});
+document.addEventListener('keydown',e=>{if(!on||!e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||(e.key!=='PageUp'&&e.key!=='PageDown'))return;e.preventDefault();e.stopPropagation();say('file-tab',{step:e.key==='PageUp'?-1:1});},true);
+/* A file of this Drive asked for in a new window (Drive's Open dialog, P275's "Files changed recently", a link) opens as
+   a file tab instead, once the Desk keeps file tabs; the dialog inside this page (another Drive page in a frame) hands
+   it over through window.__ufOpenFile. Anything else, or without the Desk, opens as before. */
+window.__ufOpenFile=p=>{if(!on||typeof p!=='string')return false;say('open-file',{path:p,link:true});return true;};
+{const open0=window.open;window.open=function(url){try{const u=new URL(String(url),location.href),p=u.pathname+u.search;
+ if(u.origin===location.origin&&(EDIT.test(u.pathname)||/^\/f\/[^/?#]+$/.test(u.pathname))){if(window.__ufOpenFile(p))return null;
+  let up=null;try{up=window.parent!==window?window.parent.__ufOpenFile:null;}catch(_){}if(typeof up==='function'&&up(p))return null;}}catch(_){}
+ return open0.apply(window,arguments);};}
+let queued=false;new MutationObserver(()=>{if(!queued){queued=true;requestAnimationFrame(()=>{queued=false;report();});}}).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['disabled','class']});addEventListener('popstate',()=>report());report();
+})();
 /* P275 (owner, 16 December 2026, "agreed, go"): the Open dialog over the editor (Drive's "Open" in the file menu, its
    modal `.open-with-app-modal` holding Drive's file list in embed mode) covers about 75% of the screen (87% of its
    width and height); Esc closes it as Cancel does (Cancel stays); its left pane lists "Files changed recently": the

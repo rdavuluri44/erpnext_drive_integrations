@@ -83,6 +83,13 @@ the sign-in service (authentik) client for the optional sign-in section.
 3. Make a user, then a **single-use, short-lived, tagged key**:
    `headscale users create <name>` and `headscale preauthkeys create --user <id> --expiration 10m --tags tag:phone`
    (add `--ephemeral` for a phone's node). The key is handed to the app's own sign-in step, never typed by a person.
+   **A thin client's build VM (P279)** joins as its own machine with its own key, never ephemeral (it keeps its node
+   state on its data disk and comes back after every on-demand start): `headscale preauthkeys create --user <id>
+   --expiration 1h --tags tag:builder`, written straight to a root-only file on the admin's machine (never printed or
+   pasted into a chat), then `ssh root@<thin client> thinclient-buildvm join < keyfile` over the private network (P287's
+   admin SSH) and the file deleted. The thin client keeps it, root only, until the VM's next start, gives it to the VM
+   once and deletes it; the VM is named `builder-<last six hex digits of the thin client's wired card>`. The policy lets
+   only `tag:admin-builder` reach `tag:builder:22`; a build VM reaches nothing. See `docs/sop/private-network-devices.md`.
 4. Join a trial node with a Tailscale client and `--login-server <server_url> --auth-key <key>`; check that it gets
    an address inside `prefixes.v4`, and that the policy allows only what `policy.hujson` lists.
 
