@@ -1,0 +1,316 @@
+"""P293 (owner, 17 December 2026): "Check this PC" in the stick's start menu. It checks the PC (disk controller and
+mode, free space next to Windows, BitLocker, the start mode, Secure Boot, TPM, virtualization, the desks P281 would
+give, Wi-Fi, a wired link, Bluetooth, the graphics outputs), shows only the agreed texts, keeps the full result on
+the stick's TC_DATA for the support report, and on "All fine" goes straight on to the install screens in the same
+start. Written with AI assistance (Claude Code)."""
+import importlib.machinery
+import importlib.util
+import os
+import re
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+MODULE = ROOT / 'integrations' / 'thinclient'
+SBIN = MODULE / 'rootfs/usr/local/sbin'
+LIB = MODULE / 'rootfs/usr/local/lib/thinclient'
+UNITS = MODULE / 'rootfs/etc/systemd/system'
+sys.path.insert(0, str(LIB))
+import tcsdboot  # noqa: E402
+
+GIB_MB = 1024
+
+
+def load(name, module_name, cmdline_text='boot=live tc_mode=check\n'):
+    sys.dont_write_bytecode = True   # never a compiled copy in the folder that is copied into the image
+    folder = Path(tempfile.mkdtemp())
+    (folder / 'cmdline').write_text(cmdline_text, encoding='utf-8')
+    os.environ['THINCLIENT_CMDLINE'] = str(folder / 'cmdline')
+    os.environ['THINCLIENT_SBIN'] = str(SBIN)
+    os.environ['THINCLIENT_LIB'] = str(LIB)
+    loader = importlib.machinery.SourceFileLoader(module_name, str(SBIN / name))
+    spec = importlib.util.spec_from_loader(module_name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def plain(text):
+    return re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', text)
+
+
+def windows_disk(free_mb=60000, bitlocker=False):
+    fs = 'BitLocker' if bitlocker else 'ntfs'
+    return {'path': '/dev/nvme0n1', 'type': 'disk', 'size': 512 * 10 ** 9, 'model': 'NVMe Disk', 'pttype': 'gpt',
+            'tran': 'nvme', 'ro': False, '_free': free_mb,
+            'children': [{'path': '/dev/nvme0n1p1', 'parttype': 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b', 'fstype': 'vfat'},
+                         {'path': '/dev/nvme0n1p2', 'parttype': 'e3c9e316-0b5c-4db8-817d-f92df00215ae'},
+                         {'path': '/dev/nvme0n1p3', 'fstype': fs}]}
+
+
+STICK = {'path': '/dev/sda', 'type': 'disk', 'size': 16 * 10 ** 9, 'tran': 'usb', 'pttype': 'gpt',
+         'children': [{'path': '/dev/sda1', 'label': 'TC_EFI'}, {'path': '/dev/sda2', 'label': 'TC_A'}]}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.mod = load('thinclient-check-pc', 'thinclient_check_pc')
+
+    def facts(self, devices=None, uefi=True, storage=None, virt='on', mem=16 * GIB_MB, monitors=3, wifi=('wlan0',),
+              wifi_no_driver=False, wired=(('enp1s0', False),)):
+        devices = [STICK, windows_disk()] if devices is None else devices
+        found, locked = self.mod.disks(devices, '/dev/sda', free=lambda path: next(
+            d.get('_free', 0) for d in devices if d['path'] == path))
+        return {'firmware': {'uefi': uefi, 'secure_boot': 'on' if uefi else '', 'tpm': '2.0'},
+                'storage': storage or {'lines': ['AHCI'], 'rst': '', 'intel_raid': False},
+                'virtualization': virt, 'memory_mb': mem,
+                'graphics': {'outputs': ['eDP-1', 'HDMI-A-1', 'DP-1'][:monitors], 'connected': ['eDP-1'],
+                             'monitors': monitors},
+                'network': {'wifi': list(wifi), 'wifi_no_driver': wifi_no_driver, 'wired': list(wired),
+                            'bluetooth': ['hci0']},
+                'disks': found, 'bitlocker': locked, 'failed': []}
+
+    def screen(self, facts):
+        lines, choices = self.mod.screen_lines(self.mod.decide(facts))
+        return [plain(line) for line in lines], choices
+
+
+class TheAgreedTexts(Base):
+    """The table of 17 December 2026 (P293), word for word."""
+
+    def test_every_text_is_the_agreed_one(self):
+        texts = {k: plain(v) for k, v in self.mod.TEXTS.items()}
+        self.assertEqual(self.mod.MENU_TITLE, 'Check this PC')
+        self.assertEqual(texts['checking'], 'Checking this PC… about one minute.')
+        self.assertEqual(texts['fine'], 'This PC is ready. The thin client can be installed next to Windows.')
+        self.assertEqual(texts['desks'].format(n=2), 'It can run 2 desks.')
+        self.assertEqual(texts['stick'].format(reason='R'),
+                         "This PC can run the thin client from the stick, but it can't be installed next to Windows "
+                         'yet: R.')
+        self.assertEqual(texts['cannot'].format(reason='R'), "This PC can't run the thin client: R.")
+        self.assertEqual(texts['last'], 'The full result goes to your administrator once this PC is approved.')
+        reasons = self.mod.REASONS
+        self.assertEqual(reasons['rst'], 'the disk uses Intel RST: switch the storage mode to AHCI in the BIOS')
+        self.assertEqual(reasons['space'].format(n=1, m=2), 'only 1 GB free next to Windows; it needs at least 2 GB')
+        self.assertEqual(reasons['bitlocker'], 'BitLocker is on: turn it off first, or have the recovery key ready')
+        self.assertEqual(reasons['wifi'],
+                         "no Wi-Fi driver for this PC's Wi-Fi: use a network cable or a USB Wi-Fi adapter")
+        self.assertEqual(reasons['network'], 'no network found')
+        self.assertEqual(reasons['virt-off'], 'virtualization is switched off in the BIOS: it runs one desk only')
+
+    def test_the_reasons_not_in_the_table_are_marked_proposed(self):
+        """Three situations the table has no reason for (a BIOS start, a disk without the UEFI layout, no disk seen):
+        their texts are proposals for the owner, listed as such."""
+        self.assertEqual(set(self.mod.PROPOSED), {'bios', 'layout', 'no-disk'})
+        source = (SBIN / 'thinclient-check-pc').read_text(encoding='utf-8')
+        self.assertIn('PROPOSED 17 December 2026, not yet in the agreed table', source)
+
+    def test_the_menu_line_is_on_the_stick_only(self):
+        entries = tcsdboot.stick_entries({'slot': 'A'}, {'A': 'boot=live'}, 'Thin Client')
+        self.assertIn('tc-m5-check', entries)
+        text = entries['tc-m5-check'][1]
+        self.assertIn('title Check this PC', text)
+        self.assertIn(' tc_mode=check ', text)
+        self.assertIn('systemd.unit=thinclient-install.target', text)
+        self.assertNotIn('tc_slot=', text, 'the slot helpers, the vault and the private network stay off')
+        self.assertEqual(entries['tc-m5-check'][0], 0, 'never the default, no tries')
+        order = sorted(entries, reverse=True)
+        self.assertLess(order.index('tc-m5-check'), order.index('tc-m4-install'), 'above "Install on this PC"')
+        disk = tcsdboot.stick_entries({'slot': 'A'}, {'A': 'boot=live'}, 'Thin Client', case='disk')
+        self.assertNotIn('tc-m5-check', disk)
+        desktop = tcsdboot.desktop_entries({'slot': 'A'}, {'A': 'boot=live'}, 'Thin Client', '1234-ABCD')
+        self.assertNotIn('tc-m5-check', desktop)
+        grub = (MODULE / 'templates/stick-grub.cfg').read_text(encoding='utf-8')
+        stick_only = grub[grub.index('if [ "$tc_case" != disk ]; then'):grub.index('menuentry "Install on this PC')]
+        self.assertIn('menuentry "Check this PC"', stick_only)
+        self.assertIn('tc_mode=check systemd.unit=thinclient-install.target', stick_only)
+
+    def test_only_the_install_program_runs_in_check_mode(self):
+        service = (UNITS / 'thinclient-install.service').read_text(encoding='utf-8')
+        self.assertIn('ConditionKernelCommandLine=|tc_mode=check', service)
+        for path in (p for p in UNITS.iterdir() if p.is_file()):
+            text = path.read_text(encoding='utf-8')
+            if 'ConditionKernelCommandLine=!tc_mode=makestick' in text:
+                self.assertIn('ConditionKernelCommandLine=!tc_mode=check', text, path.name)
+        custom = (MODULE / 'customize.sh').read_text(encoding='utf-8')
+        self.assertIn('"$root/usr/local/sbin/thinclient-check-pc"', custom)
+
+
+class TheResult(Base):
+    def test_all_fine_offers_the_install_with_the_desks(self):
+        lines, choices = self.screen(self.facts())
+        self.assertEqual(lines, ['This PC is ready. The thin client can be installed next to Windows.',
+                                 'It can run 2 desks.',
+                                 'The full result goes to your administrator once this PC is approved.'])
+        self.assertEqual(choices, 'I: Install next to Windows · Enter: restart')
+
+    def test_desks_follow_p281_s_rules(self):
+        decide = self.mod.decide
+        self.assertEqual(decide(self.facts(monitors=1))['desks'], 1, 'capped by the monitors at once')
+        self.assertEqual(decide(self.facts(mem=4 * GIB_MB))['desks'], 1, 'under 8 GB')
+        self.assertEqual(decide(self.facts(mem=7600))['desks'], 2, 'a PC sold as 8 GB shows a little less')
+        self.assertEqual(decide(self.facts(virt='none'))['desks'], 1)
+        lines, _ = self.screen(self.facts(virt='off'))
+        self.assertEqual(lines[1:3], ['It can run 1 desk.',
+                                      'Virtualization is switched off in the BIOS: it runs one desk only.'])
+        self.assertEqual(self.mod.decide(self.facts(virt='off'))['verdict'], 'fine', 'informational only')
+
+    def test_no_room_next_to_windows_is_stick_only_with_the_sizes(self):
+        lines, choices = self.screen(self.facts(devices=[STICK, windows_disk(free_mb=1500)]))
+        self.assertEqual(lines[0], "This PC can run the thin client from the stick, but it can't be installed next to "
+                                   'Windows yet: only 1.5 GB free next to Windows; it needs at least 2.2 GB.')
+        self.assertEqual(lines[-1], 'The full result goes to your administrator once this PC is approved.')
+        self.assertEqual(choices, 'Enter: restart', 'no install offered')
+
+    def test_bitlocker_is_stick_only_and_the_space_is_told_too(self):
+        lines, _ = self.screen(self.facts(devices=[STICK, windows_disk(bitlocker=True)]))
+        self.assertIn('yet: BitLocker is on: turn it off first, or have the recovery key ready.', lines[0])
+        lines, _ = self.screen(self.facts(devices=[STICK, windows_disk(free_mb=0, bitlocker=True)]))
+        self.assertIn('BitLocker is on: turn it off first, or have the recovery key ready; only 0 GB free next to '
+                      'Windows; it needs at least 2.2 GB.', lines[0])
+
+    def test_intel_rst_remapping_and_vmd(self):
+        remap = self.mod.storage([('0000:00:17.0', '8086', '282a', '010400', 'ahci')],
+                                 'ahci 0000:00:17.0: Found 1 remapped NVMe devices.')
+        self.assertIn('remapping', remap['rst'])
+        self.assertTrue(remap['intel_raid'])
+        lines, choices = self.screen(self.facts(devices=[STICK], storage=remap))
+        self.assertEqual(lines[0], "This PC can run the thin client from the stick, but it can't be installed next to "
+                                   'Windows yet: the disk uses Intel RST: switch the storage mode to AHCI in the BIOS.')
+        self.assertEqual(choices, 'Enter: restart')
+        vmd_alone = self.mod.storage([('10000:e0:17.0', '8086', '9a0b', '010400', '')], '')
+        self.assertIn('VMD', vmd_alone['rst'])
+        vmd_driven = self.mod.storage([('10000:e0:17.0', '8086', '9a0b', '010400', 'vmd')], '')
+        self.assertEqual(vmd_driven['rst'], '', 'P270: the vmd driver shows the disks')
+        self.assertEqual(self.mod.decide(self.facts(storage=vmd_driven))['verdict'], 'fine')
+        raid_sata = self.mod.storage([('0000:00:17.0', '8086', '2822', '010400', 'ahci')], '')
+        self.assertEqual(self.mod.decide(self.facts(storage=raid_sata))['verdict'], 'fine',
+                         'RAID mode with its SATA disk seen and room on it: installable')
+        self.assertIn('rst', self.mod.decide(self.facts(devices=[STICK], storage=raid_sata))['reasons'])
+
+    def test_no_network_cannot_run(self):
+        lines, choices = self.screen(self.facts(wifi=(), wifi_no_driver=True))
+        self.assertEqual(lines[0], "This PC can't run the thin client: no Wi-Fi driver for this PC's Wi-Fi: use a network "
+                                   'cable or a USB Wi-Fi adapter.')
+        self.assertEqual(choices, 'Enter: restart')
+        lines, _ = self.screen(self.facts(wifi=(), wired=()))
+        self.assertEqual(lines[0], "This PC can't run the thin client: no network found.")
+        self.assertEqual(self.mod.decide(self.facts(wifi=(), wifi_no_driver=True, wired=(('eno1', True),)))['verdict'],
+                         'fine', 'a cable in is enough')
+
+    def test_the_proposed_reasons(self):
+        self.assertEqual(self.mod.decide(self.facts(uefi=False))['reasons'], ['bios'])
+        mbr = dict(windows_disk(), pttype='dos')
+        self.assertEqual(self.mod.decide(self.facts(devices=[STICK, mbr]))['reasons'], ['layout'])
+        self.assertEqual(self.mod.decide(self.facts(devices=[STICK]))['reasons'], ['no-disk'])
+
+    def test_a_blank_second_disk_is_installable(self):
+        blank = {'path': '/dev/sdb', 'type': 'disk', 'size': 256 * 10 ** 9, 'model': 'SSD', 'children': []}
+        self.assertEqual(self.mod.decide(self.facts(devices=[STICK, windows_disk(free_mb=0), blank]))['verdict'], 'fine')
+
+    def test_the_full_result_says_everything(self):
+        facts = self.facts(devices=[STICK, windows_disk(free_mb=1500)])
+        text = self.mod.full_text(facts, self.mod.decide(facts), sections=False).decode()
+        for part in ('result: stick; reasons: space', 'Secure Boot on; TPM: 2.0', 'virtualization: on',
+                     'desks it could run: 2', 'graphics outputs: eDP-1, HDMI-A-1, DP-1', 'Wi-Fi: wlan0',
+                     'wired: enp1s0 cable out', 'Bluetooth: hci0', '/dev/nvme0n1', '1500 MB unallocated',
+                     'shown: This PC can run the thin client from the stick'):
+            self.assertIn(part, text)
+
+
+class TheScreen(Base):
+    def run_show(self, verdict, answers):
+        answers = list(answers)
+        out = []
+        result = {'verdict': verdict, 'reasons': ['network'] if verdict != 'fine' else [], 'values': {}, 'desks': 2,
+                  'note': ''}
+        with mock.patch.object(self.mod, 'ask', lambda prompt: (out.append(prompt), answers.pop(0))[1]), \
+                mock.patch.object(self.mod, 'say', lambda text='': out.append(text)):
+            return self.mod.show(result), out
+
+    def test_install_is_chosen_only_on_all_fine(self):
+        self.assertEqual(self.run_show('fine', ['i'])[0], self.mod.INSTALL_CHOSEN)
+        self.assertEqual(self.run_show('fine', ['I'])[0], self.mod.INSTALL_CHOSEN)
+        self.assertEqual(self.run_show('fine', [''])[0], 0)
+        code, out = self.run_show('stick', ['i', 'x', ''])
+        self.assertEqual(code, 0, 'no install from a stick-only result')
+        self.assertNotIn('Install', ''.join(out))
+
+    def test_the_check_shows_its_line_and_keeps_the_result(self):
+        kept = []
+        facts = self.facts()
+        with mock.patch.object(self.mod, 'collect', return_value=facts), \
+                mock.patch.object(self.mod, 'full_text', return_value=b'full'), \
+                mock.patch.object(self.mod, 'keep', lambda text, line: kept.append((text, line))), \
+                mock.patch.object(self.mod, 'show', return_value=0), \
+                mock.patch.object(self.mod, 'say') as said:
+            self.assertEqual(self.mod.main(), 0)
+        self.assertIn('Checking this PC… about one minute.', said.call_args_list[0][0][0])
+        self.assertEqual(kept[0][0], b'full')
+        self.assertIn('fine: -; desks 2', kept[0][1])
+
+    def test_a_check_that_breaks_gives_a_cautious_value_and_is_named(self):
+        with mock.patch.object(self.mod, 'firmware', side_effect=OSError('x')), \
+                mock.patch.object(self.mod, 'storage', return_value={'lines': [], 'rst': '', 'intel_raid': False}), \
+                mock.patch.object(self.mod, 'virtualization', return_value='on'), \
+                mock.patch.object(self.mod, 'memory_mb', return_value=8192), \
+                mock.patch.object(self.mod, 'graphics', return_value={'outputs': [], 'connected': [], 'monitors': 1}), \
+                mock.patch.object(self.mod, 'network', side_effect=ValueError('y')), \
+                mock.patch.object(self.mod, 'disks', return_value=([], False)):
+            facts = self.mod.collect()
+        self.assertEqual(len(facts['failed']), 2)
+        self.assertEqual(self.mod.decide(facts)['verdict'], 'cannot', 'no network known: never "ready"')
+
+
+class TheReport(unittest.TestCase):
+    def test_the_support_report_carries_the_result(self):
+        text = (SBIN / 'thinclient-support-report').read_text(encoding='utf-8')
+        self.assertIn("CHECK_PC = 'check-pc.txt'", text)
+        self.assertIn("CHECK_PC_LOG = 'check-pc.log'", text)
+        self.assertIn('== Check this PC', text)
+        mod = load('thinclient-check-pc', 'thinclient_check_pc_names')
+        self.assertEqual((mod.RESULT, mod.LOG), ('check-pc.txt', 'check-pc.log'))
+
+
+class TheHandOver(unittest.TestCase):
+    """thinclient-install runs the check; "Install next to Windows" goes on to the install screens in the same start."""
+
+    def setUp(self):
+        self.mod = load('thinclient-install', 'thinclient_install_check')
+        self.calls, self.restarts = [], []
+        self.addCleanup(shutil.rmtree, tempfile.mkdtemp(), True)
+
+    def main(self, code):
+        def fake_run(command, *a, **k):
+            self.calls.append(command)
+            return mock.Mock(returncode=code)
+        with mock.patch.object(self.mod.subprocess, 'run', fake_run), \
+                mock.patch.object(self.mod, 'restart_after', lambda medium, menu=False: self.restarts.append(medium)), \
+                mock.patch.object(self.mod, 'block_devices', side_effect=RuntimeError('the install screens')), \
+                mock.patch.object(self.mod, 'medium_disk', return_value='/dev/sda'), \
+                mock.patch.object(self.mod, 'ask', return_value=''), \
+                mock.patch.object(self.mod, 'say') as said:
+            result = self.mod.main()
+        return result, ' '.join(str(c[0][0]) for c in said.call_args_list if c[0])
+
+    def test_restart_after_the_check(self):
+        self.assertEqual(self.mod.mode(), 'check')
+        result, shown = self.main(0)
+        self.assertEqual(result, 0)
+        self.assertEqual(self.calls, [[self.mod.CHECK_PC]])
+        self.assertEqual(self.restarts, [None], 'the stick stays in: the PC starts the thin client')
+        self.assertNotIn('Install the thin client', shown)
+
+    def test_install_next_to_windows_goes_on_to_the_install_screens(self):
+        result, shown = self.main(self.mod.CHECK_INSTALL)
+        self.assertEqual(self.calls[0], [self.mod.CHECK_PC])
+        self.assertIn('Install the thin client on this PC', shown, 'the agreed install screens follow')
+        self.assertIn('the install screens', shown, 'do_install\'s path ran (block_devices was asked)')
+
+
+if __name__ == '__main__':
+    unittest.main()

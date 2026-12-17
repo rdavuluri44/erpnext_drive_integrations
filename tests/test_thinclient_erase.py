@@ -478,7 +478,7 @@ class Wiring(unittest.TestCase):
 
     def test_the_install_program_hands_it_over(self):
         text = (SBIN / 'thinclient-install').read_text(encoding='utf-8')
-        self.assertIn('tc_mode=(install|remove|makestick|erase|reset)', text)
+        self.assertIn('tc_mode=(install|remove|makestick|erase|reset|check)', text)
         self.assertIn("if which == 'erase':", text)
         self.assertIn("'/usr/local/sbin/thinclient-erase-install'", text)
         mod = load('boot=live tc_mode=erase systemd.unit=thinclient-install.target\n', 'thinclient-install')

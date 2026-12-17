@@ -30,8 +30,12 @@ Safety: the disk this thin client started from is never listed, counted, written
 known again by its serial (or its table's ID and size) if it is taken out and plugged back in. The PC's own disks, the
 floppy and CD drives are never shown. Disks that are not removable (USB), read-only, mounted, or with sectors other
 than 512 bytes are not shown either. On a PC started from a stick, a thin-client stick that was already plugged in when
-this screen started is not shown: two sticks at start share their partition names, so the system may have started
-from either. A stick too small is shown only as "too small". The chosen stick is checked again just before writing;
+this screen started is shown like any other (P293; owner, 17 December 2026: on the old PC a stick plugged in before the
+screen asked was not found, and "Enter: Look again" only repeated) when the start knows which stick it came from:
+the start-up image took the system from the disk the loader started from (P274, /run/thinclient-own-device says
+"result=own" for the stick this runs from), so the other stick played no part in this start. Only when that is not
+known (a menu from before P274) is such a stick still left out: two sticks at start share their partition names, so
+the system may have started from either. A stick too small is shown only as "too small". The chosen stick is checked again just before writing;
 after writing it is read back and checked again. Any failure ends on the agreed "Failed" text (never a traceback).
 Device paths, labels, serials, the steps reached and every error go to make-stick.log on this thin client's TC_DATA
 (the time, the version, the disk, the result), which the support report sends at the next normal start.
@@ -65,6 +69,7 @@ LOG = 'make-stick.log'
 LOG_KEEP = 50
 TRIES_TO_PLUG = 20
 LOADER_DEVICE = 'LoaderDevicePartUUID-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f'   # systemd-boot: the partition it started from
+OWN_DEVICE = os.environ.get('THINCLIENT_OWN_DEVICE', '/run/thinclient-own-device')   # P274's note of the start device
 
 
 def _load_stick():
@@ -224,6 +229,30 @@ def started_from_disk():
         return ''
     path = f'/dev/disk/by-partuuid/{part}'
     return parent_disk(path) if os.path.exists(path) else ''
+
+
+def own_device(path=None):
+    """P274's note of where this start's system came from ({'result': 'own' or 'by-name', 'disk': 'sdb', ...})."""
+    out = {}
+    try:
+        with open(path or OWN_DEVICE, encoding='utf-8', errors='replace') as handle:
+            for line in handle.read().splitlines():
+                key, _, val = line.partition('=')
+                if key.strip():
+                    out[key.strip()] = val.strip()
+    except OSError:
+        pass
+    return out
+
+
+def start_known(src, note=None):
+    """The stick this runs from is known for certain (P293): the start-up image took the system from the disk the
+    loader started from (P274: result=own), and that is the stick whose slot is mounted. Then no other stick that was
+    in at the start played a part in it, and such a stick may be offered."""
+    note = own_device() if note is None else note
+    disk = note.get('disk', '')
+    return (src.get('kind') == 'stick' and note.get('result') == 'own' and bool(disk)
+            and bool(src.get('disk')) and os.path.realpath('/dev/' + disk) == os.path.realpath(src['disk']))
 
 
 def squashfs_of(src):
@@ -777,7 +806,11 @@ def main():
         with source() as src:
             sources = {src['disk'], started_from_disk()} - {''}
             started = started_from([d for d in block_devices()], sources)
-            return make(src, sources, started, at_start, src['kind'] == 'stick')
+            known = start_known(src)
+            note(src, 'start: ' + ('the stick this runs from is known (P274): sticks in at the start may be offered'
+                                   if known else 'the start device is not known for certain: thin-client sticks in at '
+                                   'the start are not offered') if src['kind'] == 'stick' else 'start: an office desktop')
+            return make(src, sources, started, at_start, src['kind'] == 'stick' and not known)
     except Exception as exc:   # noqa: BLE001 - the source could not be read: "Failed", never a traceback (P264)
         note({}, f'failed: {type(exc).__name__}: {exc}')
         show('failed')

@@ -662,7 +662,7 @@ button{font:22px sans-serif;padding:.5em 1.4em;margin-top:1em}#m{min-height:2.5e
 #again:not([hidden]){display:inline-block;margin-top:1em;color:#1a56db}small{color:#555}</style>
 <img src="/logo.svg" alt="">
 <h1>Set up this Universal Client</h1>
-<p>Type your company's server address, as your administrator gave it.</p>
+<p id=intro>Type your company's server address, as your administrator gave it.</p>
 <div id=net hidden><span id=nt></span><br><a id=wl href="http://127.0.0.1:8766/" hidden>Choose a Wi-Fi network</a></div>
 <form id=f><label>Company server address<input id=s autofocus autocomplete=off spellcheck=false placeholder="vpn.example.com"></label>
 <button id=go>Set up</button></form>
@@ -679,12 +679,12 @@ function shownet(n){$('net').hidden=n.online;$('nt').textContent=n.text||'';$('w
 async function net(){try{return shownet(await (await fetch('/network')).json())}catch(e){return true}}
 net();setInterval(net,5000);
 fetch('/hint').then(r=>r.json()).then(d=>{if(d.server&&!$('s').value)$('s').value=d.server});
-function waiting(server){$('f').hidden=true;$('again').hidden=false;
+function waiting(server){$('f').hidden=true;$('intro').hidden=true;$('again').hidden=false;
  say('Asking '+server+' for this PC\\'s approval code...'+(Date.now()-asked>120000?' The server has not given a code yet: check the address, or type another one.':''))}
 // While the PC waits the page says so; an approved join that was not kept (another key) brings the form back with why.
 async function status(){if(busy)return;try{const d=await (await fetch('/status')).json();$('more').hidden=!d.more_desks;
  if(d.waiting&&!typing)waiting(d.waiting);
- else if(!d.waiting&&d.error&&d.error!==told){told=d.error;$('f').hidden=false;$('again').hidden=true;say(d.error,true)}}
+ else if(!d.waiting&&d.error&&d.error!==told){told=d.error;$('f').hidden=false;$('intro').hidden=false;$('again').hidden=true;say(d.error,true)}}
  catch(e){}}
 setInterval(status,3000);status();
 async function send(server){if(busy)return;busy=true;$('go').disabled=true;
@@ -696,8 +696,19 @@ async function send(server){if(busy)return;busy=true;$('go').disabled=true;
  catch(e){say('This PC could not reach its own set-up service. Restart it and try again.',true)}
  finally{busy=false;$('go').disabled=false}}
 $('f').onsubmit=e=>{e.preventDefault();send($('s').value)};
-$('again').onclick=e=>{e.preventDefault();typing=true;$('f').hidden=false;$('again').hidden=true;say('');$('s').focus()};
+$('again').onclick=e=>{e.preventDefault();typing=true;$('f').hidden=false;$('intro').hidden=false;$('again').hidden=true;say('');$('s').focus()};
 </script>'''
+
+
+def page_html(status):
+    """The page as first shown. P235 follow-up (owner, 17 December 2026: "yes add it to next update"): when the server
+    address is already known (this PC is waiting for that server's approval code), the page shows only "Asking
+    <address> for this PC's approval code..." and "Type another address", without the sentence asking for the address;
+    with no address known it is as before. The script hides and shows the sentence the same way afterwards."""
+    if status.get('waiting'):
+        return (PAGE.replace('<p id=intro>', '<p id=intro hidden>', 1).replace('<form id=f>', '<form id=f hidden>', 1)
+                .replace('<a id=again href="#" hidden>', '<a id=again href="#">', 1))
+    return PAGE
 
 
 class Page(BaseHTTPRequestHandler):
@@ -724,7 +735,7 @@ class Page(BaseHTTPRequestHandler):
         if not self._local():
             return self._send(403, '{"error":"not allowed"}')
         if self.path == '/':
-            return self._send(200, PAGE, 'text/html; charset=utf-8')
+            return self._send(200, page_html(page_status()), 'text/html; charset=utf-8')
         if self.path == '/logo.svg':
             try:
                 with open(os.path.join(PAGES, 'default-logo.svg'), 'rb') as handle:

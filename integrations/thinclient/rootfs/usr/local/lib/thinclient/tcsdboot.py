@@ -15,6 +15,7 @@ the right one:
   tc-z2-trial-<S>+2-0  a slot an update just wrote, on trial
   tc-z1-good-<S>       the good slot
   tc-z0-grub           only while a stick or desktop moves from GRUB to systemd-boot: GRUB, the way back
+  tc-m5-check                   (a stick, P293) "Check this PC"
   tc-m4-install                 (a stick) "Install on this PC (keep Windows)"
   tc-m3-erase                   (a stick, P233) "Erase this PC and install the thin client only"
   tc-k1-removetc                (a stick on a PC with the thin client next to another system, P274 menu change)
@@ -124,6 +125,7 @@ INSTALL_TITLE = 'Install on this PC (keep Windows)'                 # P265 (owne
 ERASE_TITLE = 'Erase this PC and install the thin client only'      # P233
 REMOVE_TC_TITLE = 'Remove the thin client from this PC'             # P265
 MAKESTICK_TITLE = 'Make a new stick'                                # P226
+CHECK_TITLE = 'Check this PC'                                      # P293 (owner, 17 December 2026)
 CASES = ('stick', 'disk')                                           # P265: a stick, or the stick layout on a PC's disk
 
 
@@ -161,6 +163,7 @@ def stick_entries(state, cmdline, name, versions=None, grub_fallback=False, case
     if grub_fallback:
         out['tc-z0-grub'] = (0, _efi_entry(name, '/EFI/thinclient/grub/grubx64.efi'))
     if case == 'stick':
+        out['tc-m5-check'] = (0, tool('check', CHECK_TITLE))   # P293: on the stick only
         out['tc-m4-install'] = (0, tool('install', INSTALL_TITLE))
         out['tc-m3-erase'] = (0, tool('erase', ERASE_TITLE))   # P233
     out['tc-m0-makestick'] = (0, tool('makestick', MAKESTICK_TITLE))   # P226

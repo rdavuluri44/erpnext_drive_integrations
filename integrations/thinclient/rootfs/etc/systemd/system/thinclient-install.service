@@ -1,7 +1,8 @@
 # The stick's install mode (P218): the text screen that installs the thin client on this PC or removes it; and (P226)
 # the one that makes a new stick from this thin client (tc_mode=makestick, on a stick or an office desktop); and (P233)
 # the one that erases an internal disk and installs the thin client on it (tc_mode=erase, a stick only); and (P235
-# follow-up, 15 December 2026) the one that resets the thin client to its first start (tc_mode=reset).
+# follow-up, 15 December 2026) the one that resets the thin client to its first start (tc_mode=reset); and (P293) "Check
+# this PC" (tc_mode=check, a stick only), which may go on to the install screens.
 [Unit]
 Description=Thin client: install on this PC, or remove from it (text screen)
 After=basic.target systemd-udev-settle.service systemd-udev-trigger.service
@@ -10,6 +11,7 @@ ConditionKernelCommandLine=|tc_mode=remove
 ConditionKernelCommandLine=|tc_mode=makestick
 ConditionKernelCommandLine=|tc_mode=erase
 ConditionKernelCommandLine=|tc_mode=reset
+ConditionKernelCommandLine=|tc_mode=check
 
 [Service]
 Type=idle

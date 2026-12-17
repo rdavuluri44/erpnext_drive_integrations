@@ -8,6 +8,7 @@ ConditionKernelCommandLine=!tc_mode=remove
 ConditionKernelCommandLine=!tc_mode=makestick
 ConditionKernelCommandLine=!tc_mode=erase
 ConditionKernelCommandLine=!tc_mode=reset
+ConditionKernelCommandLine=!tc_mode=check
 
 [Timer]
 OnBootSec=120s

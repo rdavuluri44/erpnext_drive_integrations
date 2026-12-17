@@ -123,7 +123,8 @@ class TheStickMenu(unittest.TestCase):
         names = re.findall(r'^ *menuentry "([^"]+)"', self.cfg, re.M)
         # P265 (owner, 15 December 2026): the agreed order and words for a PC started from a stick. The P274 update
         # (owner, 16 December 2026): the "Remove" lines are the systemd-boot menu's, on a PC with another system only.
-        self.assertEqual(names, ['@NAME@', 'Install on this PC (keep Windows)',
+        # P293 (owner, 17 December 2026): "Check this PC", on the stick only, just above the install it leads to.
+        self.assertEqual(names, ['@NAME@', 'Check this PC', 'Install on this PC (keep Windows)',
                                  'Erase this PC and install the thin client only',
                                  'Make a new stick', 'Reset this thin client',
                                  "This PC's own system"],

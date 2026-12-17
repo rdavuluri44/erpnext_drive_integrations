@@ -12,7 +12,8 @@ cp -a "$work/render/rootfs/." "$root/"
 chmod 755 "$root/usr/local/bin/thinclient-browser" "$root/usr/local/sbin/thinclient-printers" \
   "$root/usr/local/sbin/thinclient-report" "$root/usr/local/sbin/thinclient-downloads" "$root/usr/local/sbin/thinclient-wifi" "$root/usr/local/sbin/thinclient-stick" \
   "$root/usr/local/sbin/thinclient-install" "$root/usr/local/sbin/thinclient-make-stick" \
-  "$root/usr/local/sbin/thinclient-erase-install" "$root/usr/local/sbin/thinclient-reset"
+  "$root/usr/local/sbin/thinclient-erase-install" "$root/usr/local/sbin/thinclient-reset" \
+  "$root/usr/local/sbin/thinclient-check-pc"   # P293
 chmod 755 "$root/usr/local/sbin/thinclient-tailnet" "$root/usr/local/sbin/thinclient-vnc"   "$root/usr/local/sbin/thinclient-settings" "$root/usr/local/sbin/thinclient-vnc-gate"   "$root/usr/local/sbin/thinclient-consent-host"   "$root/usr/local/sbin/thinclient-support-report"   "$root/usr/local/sbin/thinclient-bluetooth-on"
 chmod 755 "$root/usr/local/sbin/thinclient-enrol"   # P235: the Universal Client's enrolment
 chmod 755 "$root/usr/local/sbin/thinclient-ssh" "$root/usr/local/sbin/tc-diag"   # P287: the admins' SSH, the bundle

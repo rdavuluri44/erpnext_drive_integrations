@@ -283,6 +283,24 @@ class Device(unittest.TestCase):
         self.assertIn('JSON.stringify({server})', page)
         self.assertFalse(hasattr(self.svc, 'scan'))
 
+    def test_a_known_address_shows_only_the_asking_line_and_another_address(self):
+        # P235 follow-up (owner, 17 December 2026: "yes add it to next update")
+        sentence = "Type your company's server address, as your administrator gave it."
+        known = self.svc.page_html({'waiting': 'vpn.example.com'})
+        self.assertIn(f'<p id=intro hidden>{sentence}</p>', known)
+        self.assertIn('<form id=f hidden>', known)
+        self.assertIn('<a id=again href="#">Type another address</a>', known)
+        self.assertIn("function waiting(server){$('f').hidden=true;$('intro').hidden=true;", known)
+        self.assertIn("'Asking '+server+' for this PC", known)
+        unknown = self.svc.page_html({'waiting': ''})
+        self.assertEqual(unknown, self.svc.PAGE, 'no address known: the page as before')
+        self.assertIn(f'<p id=intro>{sentence}</p>', unknown)
+        self.assertIn('<form id=f>', unknown)
+        self.assertIn('<a id=again href="#" hidden>', unknown)
+        # typing another address, or a refused one, brings the sentence back with the form
+        self.assertIn("typing=true;$('f').hidden=false;$('intro').hidden=false;", unknown)
+        self.assertIn("told=d.error;$('f').hidden=false;$('intro').hidden=false;", unknown)
+
     def test_migration_writes_the_bundle_from_the_earlier_system(self):
         old = os.path.join(self.tmp, 'old-system')
         os.makedirs(os.path.join(old, 'etc/thinclient'))
