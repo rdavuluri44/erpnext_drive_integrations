@@ -68,7 +68,8 @@ def unit(name):
 class Settings(unittest.TestCase):
     def test_defaults_are_the_owners(self):
         h = tcsettings.DEFAULTS['host']
-        self.assertEqual(h, {'enabled': True, 'min_memory_gb': 8, 'desks_max': 2, 'desk_memory_mb': 0, 'seats': []})
+        self.assertEqual(h, {'enabled': True, 'min_memory_gb': 8, 'desks_max': 2, 'desk_memory_mb': 0, 'seats': [],
+                             'bluetooth_hold_seconds': 120})
         self.assertEqual(tcsettings.LIMITS['host.desks_max'], (1, 4))
         self.assertEqual(tcsettings.LIMITS['host.min_memory_gb'], (8, 64))
         self.assertIn('host', tcsettings.GROUPS)
@@ -255,47 +256,77 @@ class Seats(unittest.TestCase):
         self.assertEqual([(d['event'], d['kind'], d['usb']) for d in found],
                          [('event3', 'keyboard', '1-2.1'), ('event4', 'mouse', '1-2.2'), ('event5', 'keyboard', '')])
 
-    def test_two_hubs_two_desks(self):
+    def seat(self, seats, devs):
+        return [seats.get(tchost.device_key(d)) for d in devs]
+
+    def test_two_keyboards_wait_for_a_key_then_their_hub_follows(self):
+        # Owner, 18 December 2026: keyboards are bound by a key press, not by the order they are plugged in.
         devs = [dev('keyboard', '1-2.1'), dev('mouse', '1-2.2'), dev('keyboard', '1-3.1'), dev('mouse', '1-3.4')]
         seats = tchost.assign_seats(devs, 2)
-        self.assertEqual([seats[tchost.device_key(d)] for d in devs], [1, 1, 2, 2])
+        self.assertEqual(self.seat(seats, devs), [None, None, None, None], 'two keyboards: every desk asks')
+        self.assertEqual(tchost.asking_desk(seats, devs, [1, 2]), 1, 'one desk asks at a time, the lowest first')
+        self.assertEqual(tchost.prompt_for(seats, devs), tchost.PRESS_KEY)
+        seats = tchost.assign_seats(devs, 2, (), {tchost.device_key(devs[2]): 1})    # a key on the second keyboard
+        self.assertEqual(self.seat(seats, devs), [None, None, 1, 1], 'its mouse on the same hub follows')
+        self.assertEqual(tchost.asking_desk(seats, devs, [1, 2]), 2)
+        seats = tchost.assign_seats(devs, 2, (), dict(seats, **{tchost.device_key(devs[0]): 2}))
+        self.assertEqual(self.seat(seats, devs), [2, 2, 1, 1])
+        self.assertIsNone(tchost.asking_desk(seats, devs, [1, 2]))
+        self.assertEqual(tchost.free_keyboards(seats, devs), [])
 
-    def test_loose_devices_first_come_and_a_receiver_is_one_group(self):
-        devs = [dev('keyboard', '1-1'), dev('mouse', '1-2'), dev('keyboard', '1-3'), dev('mouse', '1-4')]
+    def test_desk_1_binds_by_itself_with_one_keyboard(self):
+        devs = [dev('keyboard', '1-5', 'receiver'), dev('mouse', '1-5', 'receiver')]
         seats = tchost.assign_seats(devs, 2)
-        self.assertEqual([seats[tchost.device_key(d)] for d in devs], [1, 1, 2, 2])
-        combo = [dev('keyboard', '1-5', 'receiver'), dev('mouse', '1-5', 'receiver')]
-        seats = tchost.assign_seats(devs[:2] + combo, 2)
-        self.assertEqual(seats[tchost.device_key(combo[0])], 1, 'a complete group takes a desk first')
-        self.assertEqual(seats[tchost.device_key(combo[1])], 1)
-        self.assertEqual(seats[tchost.device_key(devs[0])], 2, 'the loose ones fill the next desk')
-        self.assertEqual(seats[tchost.device_key(devs[1])], 2)
+        self.assertEqual(self.seat(seats, devs), [1, 1], 'one keyboard group and desk 1 has none: no question')
+        self.assertEqual(tchost.asking_desk(seats, devs, [1, 2]), 2)
+        self.assertEqual(tchost.prompt_for(seats, devs), tchost.PLUG_KEYBOARD, 'no free keyboard: plug one in')
+        loose = [dev('keyboard', '1-1'), dev('mouse', '1-2')]
+        seats = tchost.assign_seats(loose, 2)
+        self.assertEqual(self.seat(seats, loose), [1, 1], 'a loose mouse goes to the desk with a keyboard')
+        more = devs + [dev('keyboard', '1-7')]
+        seats = tchost.assign_seats(more, 2, (), seats)
+        self.assertEqual(self.seat(seats, more), [None, None, None], 'two keyboards and none bound: both ask')
+        seats = tchost.assign_seats(more, 2, (), {tchost.device_key(devs[0]): 1})
+        self.assertEqual(self.seat(seats, more), [1, 1, None], 'a second keyboard plugged in later is free')
+        self.assertEqual(tchost.asking_desk(seats, more, [1, 2]), 2)
+        self.assertEqual(tchost.prompt_for(seats, more), tchost.PRESS_KEY)
 
-    def test_extra_devices_go_to_desk_1_and_builtin_ones_too(self):
-        devs = [dev('keyboard', ''), dev('mouse', '1-1'), dev('keyboard', '1-2'), dev('keyboard', '1-3'),
-                dev('mouse', '1-4'), dev('mouse', '1-5')]
+    def test_unplugging_frees_a_keyboard(self):
+        devs = [dev('keyboard', '1-2.1'), dev('mouse', '1-2.2'), dev('keyboard', '1-3.1')]
+        previous = {tchost.device_key(devs[0]): 2, tchost.device_key(devs[1]): 2, tchost.device_key(devs[2]): 1}
+        seats = tchost.assign_seats(devs, 2, (), previous)
+        self.assertEqual(self.seat(seats, devs), [2, 2, 1])
+        seats = tchost.assign_seats(devs[1:2] + devs[2:], 2, (), seats)    # desk 2's keyboard unplugged
+        self.assertNotIn(tchost.device_key(devs[0]), seats)
+        self.assertEqual(tchost.asking_desk(seats, devs[1:], [1, 2]), 2)
+        self.assertEqual(seats[tchost.device_key(devs[1])], 2, 'its mouse stays bound while plugged in')
+        seats = tchost.assign_seats(devs, 2, (), seats)     # plugged in again on the same hub: the hub's desk
+        self.assertEqual(seats[tchost.device_key(devs[0])], 2)
+        alone = [devs[0], dev('keyboard', '1-3.1')]
+        seats = tchost.assign_seats(alone, 2, (), {tchost.device_key(alone[1]): 1})
+        self.assertIsNone(seats.get(tchost.device_key(alone[0])), 'alone on its hub: free until a key binds it')
+
+    def test_builtin_and_ps2_devices(self):
+        devs = [dev('keyboard', ''), dev('mouse', '1-1'), dev('keyboard', '1-2'), dev('mouse', '1-4')]
         seats = tchost.assign_seats(devs, 2, builtin_seat=True)    # a laptop: its own keyboard is desk 1's
-        self.assertEqual(seats[tchost.device_key(devs[0])], 1)
-        self.assertEqual(seats[tchost.device_key(devs[2])], 2)
-        self.assertEqual(seats[tchost.device_key(devs[3])], 1, 'every desk has a keyboard: desk 1')
+        self.assertEqual(self.seat(seats, devs), [1, 1, None, None])
+        self.assertEqual(tchost.asking_desk(seats, devs, [1, 2], True), 2)
         seats = tchost.assign_seats(devs, 2)                        # a desktop: the PS/2 one does not count
-        self.assertEqual([seats[tchost.device_key(d)] for d in devs[:4]], [1, 1, 1, 2])
+        self.assertEqual(self.seat(seats, devs), [1, 1, 1, None], 'the PS/2 one does not count: the USB one is desk 1\'s')
+        self.assertEqual(tchost.asking_desk(seats, devs, [1, 2]), 2)
+        ps2 = [dev('keyboard', '', 'AT Translated Set 2 keyboard'), dev('mouse', '', 'PS/2 mouse'),
+               dev('keyboard', '1-2.1'), dev('mouse', '1-2.2')]
+        seats = tchost.assign_seats(ps2, 2)
+        self.assertEqual(self.seat(seats, ps2), [1, 1, 1, 1], "a desktop's PS/2 pair does not stop desk 1 binding")
 
-    def test_a_pcs_own_ps2_devices_do_not_push_the_first_hub_to_desk_2(self):
-        devs = [dev('keyboard', '', 'AT Translated Set 2 keyboard'), dev('mouse', '', 'PS/2 mouse'),
-                dev('keyboard', '1-2.1'), dev('mouse', '1-2.2'), dev('keyboard', '1-3.1'), dev('mouse', '1-3.2')]
-        seats = tchost.assign_seats(devs, 2)
-        self.assertEqual([seats[tchost.device_key(d)] for d in devs], [1, 1, 1, 1, 2, 2])
-
-    def test_pins_and_kept_desks_win(self):
+    def test_pins_win(self):
         devs = [dev('keyboard', '1-2.1'), dev('mouse', '1-2.2'), dev('keyboard', '1-3.1'), dev('mouse', '1-3.2')]
         seats = tchost.assign_seats(devs, 2, [{'desk': 2, 'usb': '1-2'}])
-        self.assertEqual([seats[tchost.device_key(d)] for d in devs], [2, 2, 1, 1])
-        previous = {tchost.device_key(devs[2]): 2, tchost.device_key(devs[3]): 2}
-        seats = tchost.assign_seats(devs, 2, (), previous)
-        self.assertEqual([seats[tchost.device_key(d)] for d in devs], [1, 1, 2, 2])
+        self.assertEqual(self.seat(seats, devs), [2, 2, None, None])
+        seats = tchost.assign_seats(devs, 2, [{'desk': 2, 'usb': '1-2'}], {tchost.device_key(devs[0]): 1})
+        self.assertEqual(self.seat(seats, devs)[:2], [2, 2], 'a pin wins over a key press')
         self.assertEqual(tchost.assign_seats(devs[:1], 1, [{'desk': 3, 'usb': '1-2'}])[tchost.device_key(devs[0])], 1,
-                         'a pin to a desk this PC does not have is ignored')
+                         'a pin to a desk this PC does not have is ignored (one keyboard: desk 1 by itself)')
 
     def test_bluetooth_and_sound(self):
         own = dict(dev('bluetooth', '1-14'), fixed=True)
@@ -303,10 +334,21 @@ class Seats(unittest.TestCase):
         headset = dict(dev('sound', '1-7'), fixed=False)
         devs = [own, dev('keyboard', '1-2.1'), dev('mouse', '1-2.2'), dev('keyboard', '1-3.1'), dev('mouse', '1-3.2'),
                 dongle, headset]
-        seats = tchost.assign_seats(devs, 2)
+        previous = {tchost.device_key(devs[1]): 1, tchost.device_key(devs[3]): 2}
+        seats = tchost.assign_seats(devs, 2, (), previous)
         self.assertEqual(seats[tchost.device_key(own)], 1, "the PC's own Bluetooth: desk 1")
         self.assertEqual(seats[tchost.device_key(dongle)], 2, 'on desk 2\'s hub: desk 2')
         self.assertEqual(seats[tchost.device_key(headset)], 2, "desk 1 has the PC's own sound")
+
+    def test_prompts_on_the_screen(self):
+        self.assertEqual(tchost.TEXT_PRESS_KEY.format(n=2), 'Desk 2: press any key on the keyboard for this screen.')
+        self.assertEqual(tchost.TEXT_PLUG_KEYBOARD.format(n=2), 'Desk 2: plug in a keyboard and mouse for this screen.')
+        self.assertEqual(json.loads(tchost.bar_line(2, tchost.shown('running', tchost.PRESS_KEY), 1920)[:-1])[0]
+                         ['full_text'], tchost.TEXT_PRESS_KEY.format(n=2))
+        self.assertEqual(tchost.shown('starting', tchost.PLUG_KEYBOARD), tchost.PLUG_KEYBOARD)
+        self.assertEqual(tchost.shown('failed', tchost.PRESS_KEY), 'failed', '"could not start" wins')
+        self.assertEqual(tchost.shown('running', ''), 'running')
+        self.assertTrue(tchost.bar_shown(tchost.PRESS_KEY))
 
     def usb(self, sysusb, name, interfaces, removable='removable'):
         base = os.path.join(sysusb, name)
@@ -546,8 +588,7 @@ class Priorities(unittest.TestCase):
             self.assertEqual(s['Slice']['CPUWeight'], s['Slice']['IOWeight'])
         self.assertEqual(weights, sorted(weights, reverse=True))
         self.assertEqual(len(set(weights)), 4)
-        build = unit('thinclient-host-build.slice')['Slice']
-        self.assertEqual((build['CPUWeight'], build['IOWeight'], build['MemoryLow']), ('idle', '1', '0'))
+        self.assertFalse((UNITS / 'thinclient-host-build.slice').exists(), "the build VM has P279's own slice")
         self.assertTrue((UNITS / 'thinclient-host.slice').exists())
 
     def test_memory_protection_and_oom_order(self):
@@ -695,6 +736,87 @@ class Units(unittest.TestCase):
         text = (RFS / 'usr/local/sbin/thinclient-support-report').read_text(encoding='utf-8')
         self.assertIn("'/usr/local/sbin/thinclient-host', 'report'", text)
         self.assertIn("'thinclient-desk@*'", text)
+
+
+class KeyPress(unittest.TestCase):
+    """The host's side of binding by a key press (owner, 18 December 2026): the asking desk's prompt, a key on a free
+    keyboard binds it and its hub to that desk, a bound keyboard is never read, the next desk asks."""
+
+    def setUp(self):
+        import struct
+        self.struct = struct
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.old = (host_cli.RUN, host_cli.swaymsg, tchost.DESKS_MOUNT)
+        host_cli.RUN = self.tmp.name
+        tchost.DESKS_MOUNT = os.path.join(self.tmp.name, 'desks')
+        os.makedirs(tchost.DESKS_MOUNT)
+        host_cli.swaymsg = lambda *words: None
+        self.addCleanup(self.restore)
+        host = object.__new__(host_cli.Host)
+        host.desks, host.laptop, host.cfg = 2, False, {'seats': []}
+        host.want = {1: 'run', 2: 'run'}
+        host.outputs = {1: 'DP-1', 2: 'HDMI-A-1'}
+        host.seats, host.asking, host.wake = {}, None, {}
+        host.pass_devices = lambda: None
+        host.wake_fds = lambda: None
+        host.start = lambda desk: host.want.__setitem__(desk, 'run')
+        self.kbd_a = dict(dev('keyboard', '1-2.1'), event='event3')
+        self.mouse_a = dict(dev('mouse', '1-2.2'), event='event4')
+        self.kbd_b = dict(dev('keyboard', '1-3.1'), event='event5')
+        host.devices = [self.kbd_a, self.mouse_a, self.kbd_b]
+        host.seats = tchost.assign_seats(host.devices, 2)
+        self.host = host
+
+    def restore(self):
+        host_cli.RUN, host_cli.swaymsg, tchost.DESKS_MOUNT = self.old
+
+    def press(self, kbd):
+        r, w = os.pipe()
+        self.addCleanup(os.close, r)
+        os.write(w, self.struct.pack('<qqHHi', 0, 0, tchost.EV_KEY, 30, 1))
+        os.close(w)
+        self.host.wake = {r: (f"/dev/input/{kbd['event']}", None)}
+        self.host.wake_readable(r)
+
+    def test_a_key_binds_to_the_asking_desk_then_the_next_asks(self):
+        host = self.host
+        host.prompts()
+        self.assertEqual(host.asking, 1)
+        self.assertEqual(host_cli.read_prompt(1), tchost.PRESS_KEY)
+        self.assertEqual(host_cli.read_prompt(2), '', 'one desk asks at a time')
+        self.press(self.kbd_b)                                   # the person at desk 1's screen uses keyboard B
+        self.assertEqual(host.seats[tchost.device_key(self.kbd_b)], 1)
+        self.assertEqual(host.asking, 2)
+        self.assertEqual(host_cli.read_prompt(1), '')
+        self.assertEqual(host_cli.read_prompt(2), tchost.PRESS_KEY)
+        self.press(self.kbd_b)                                   # bound already: ignored, desk 2 keeps asking
+        self.assertEqual(host.seats[tchost.device_key(self.kbd_b)], 1)
+        self.assertEqual(host.asking, 2)
+        self.press(self.kbd_a)
+        self.assertEqual(host.seats[tchost.device_key(self.kbd_a)], 2)
+        self.assertEqual(host.seats[tchost.device_key(self.mouse_a)], 2, 'its hub follows')
+        self.assertIsNone(host.asking)
+        self.assertEqual(host_cli.read_prompt(2), '')
+        kept = tchost.read_json(os.path.join(tchost.DESKS_MOUNT, host_cli.SEATS_KEPT))
+        self.assertEqual(kept[tchost.device_key(self.kbd_a)], 2, 'kept on TC_DESKS for the next start')
+
+    def test_no_free_keyboard_asks_to_plug_one_in(self):
+        host = self.host
+        host.devices = [self.kbd_a, self.mouse_a]
+        host.seats = tchost.assign_seats(host.devices, 2)      # one keyboard: desk 1 by itself
+        host.prompts()
+        self.assertEqual(host.asking, 2)
+        self.assertEqual(host_cli.read_prompt(2), tchost.PLUG_KEYBOARD)
+        self.assertEqual(host_cli.shown(2), tchost.PLUG_KEYBOARD)
+
+    def test_an_asleep_desk_asks_and_a_key_starts_it(self):
+        host = self.host
+        host.want[1] = 'asleep'
+        host.prompts()
+        self.assertEqual(host.asking, 1)
+        self.press(self.kbd_a)
+        self.assertEqual(host.want[1], 'run')
 
 
 class Cli(unittest.TestCase):

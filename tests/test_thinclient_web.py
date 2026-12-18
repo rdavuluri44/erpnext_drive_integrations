@@ -848,6 +848,7 @@ class Token(unittest.TestCase):
     def test_the_extension_gives_the_token_to_the_desk_page_only(self):
         manifest = json.loads((self.EXT / 'manifest.json').read_text())
         main_world = [c for c in manifest['content_scripts'] if c.get('world') == 'MAIN']
+        main_world = [c for c in main_world if 'web-token.js' in c['js']]   # P281's bluetooth-main.js has its own
         self.assertEqual([c['js'] for c in main_world], [['web-token.js']])
         self.assertEqual(main_world[0]['run_at'], 'document_start')
         background = (self.EXT / 'background.js').read_text()

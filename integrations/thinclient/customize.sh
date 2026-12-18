@@ -138,6 +138,10 @@ else
   rm -f "$root/etc/udev/rules.d/71-thinclient-bluetooth-on.rules" "$root/etc/systemd/system/thinclient-bluetooth-on@.service" \
         "$root/usr/local/sbin/thinclient-bluetooth-on"
 fi
+if [ "$TC_BLUETOOTH" = yes ]; then
+  # P281: in a desk VM, the PC's Bluetooth while the host lends it to the desk (its condition: a desk VM only)
+  in_root systemctl enable thinclient-desk-bt.service
+fi
 if [ "$TC_WIFI" = yes ]; then
   in_root systemctl enable iwd.service thinclient-wifi-restore.service thinclient-wifi.service
 fi

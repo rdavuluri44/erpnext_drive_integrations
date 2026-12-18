@@ -9,7 +9,11 @@ kiosk user's group): "update-status", "update-later" and "update-restart", and g
 
 P276: it writes the kiosk extension's link log ("link: ...", which window went where) to the system log under
 "thinclient-links", for the support report: only a fixed event name and the Desk's host, never an address or a page's
-contents."""
+contents.
+
+P281: in a desk VM it carries the sign-in page's asks for the PC's shared Bluetooth ("bluetooth": want, done) to
+thinclient-desk (/run/thinclient/desk-bt.sock, the kiosk user's group) and gives back its answer (ready, wait, busy,
+unavailable). Anywhere else there is no such socket and the answer is "none": the page goes on as before."""
 import json
 import os
 import socket
@@ -29,6 +33,8 @@ WEB_TOKEN = os.environ.get('THINCLIENT_WEB_TOKEN', '/run/thinclient/web-token')
 PROFILE_SOCK = os.environ.get('THINCLIENT_PROFILE_SOCK', '/run/thinclient/profile-ctl.sock')
 LINK_EVENTS = {'desk-link-moved-into-the-desk': 'an address of the Desk opened in a new window was loaded in the Desk'}
 HOST = __import__('re').compile(r'^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$')
+DESK_BT_SOCK = os.environ.get('THINCLIENT_DESK_BT_SOCK', '/run/thinclient/desk-bt.sock')   # P281, desk VMs only
+BT_STATES = ('ready', 'wait', 'busy', 'unavailable', 'done')
 UPDATE_VERBS = {'update-status': 'update', 'update-later': 'update-later', 'update-restart': 'update-restart'}
 
 
@@ -47,6 +53,29 @@ def update_answer(msg, call=None):
     keep = ('ready', 'version', 'text', 'show', 'pending', 'restart', 'later_seconds')
     out = {k: answer[k] for k in keep if k in answer}
     return dict(out, type='update-restart', ok=True) if kind == 'update-restart' else dict(out, type='update')
+
+
+def bluetooth_answer(msg, sock_path=None):
+    """P281: the desk's answer to the sign-in page's ask about the PC's Bluetooth: {"type": "bluetooth", "state"}.
+    "none" when this is not a desk VM (no socket) or the desk did not answer: the page goes on as before."""
+    ask = msg.get('ask')
+    if ask not in ('want', 'done'):
+        return {'type': 'bluetooth', 'state': 'none'}
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(2)
+            conn.connect(sock_path or DESK_BT_SOCK)
+            conn.sendall(json.dumps({'bluetooth': ask}).encode() + b'\n')
+            data = b''
+            while b'\n' not in data and len(data) < 256:
+                chunk = conn.recv(256)
+                if not chunk:
+                    break
+                data += chunk
+        state = json.loads(data.split(b'\n', 1)[0]).get('bluetooth')
+    except (OSError, ValueError, AttributeError):
+        state = None
+    return {'type': 'bluetooth', 'state': state if state in BT_STATES else 'none'}
 
 
 def link_line(msg):
@@ -132,6 +161,8 @@ def main():
             line = link_line(msg)
             if line:
                 write_log(line)
+        elif isinstance(msg, dict) and msg.get('type') == 'bluetooth':   # P281
+            write_native(out, bluetooth_answer(msg), lock)
         elif isinstance(msg, dict) and msg.get('type') == 'web-token':
             write_native(out, {'type': 'web-token', 'token': web_token()}, lock)
         elif isinstance(msg, dict) and msg.get('type') in ('answer', 'end') and joined.get('gate'):

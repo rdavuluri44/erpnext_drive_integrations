@@ -9,6 +9,8 @@ const tokenWaiters = [];   // P219: Desk pages waiting for the Web app's token
 // answer here.
 let update = null;
 const restartWaiters = [];
+// P281: a page's asks about the PC's shared Bluetooth (bluetooth.js), answered by the helper in order.
+const btWaiters = [];
 function askUpdate() { if (port) port.postMessage({type: 'update-status'}); }
 function tellTabs(msg) {
   chrome.tabs.query({}, (tabs) => tabs.forEach((t) => chrome.tabs.sendMessage(t.id, msg, () => void chrome.runtime.lastError)));
@@ -28,6 +30,11 @@ function connect() {
       if (changed) tellTabs(msg);
       return;
     }
+    if (msg && msg.type === 'bluetooth') {   // P281: the desk's answer about the shared Bluetooth
+      const reply = btWaiters.shift();
+      if (reply) reply(msg);
+      return;
+    }
     if (msg && msg.type === 'update-restart') {   // P258: the answer to "Restart now"
       const reply = restartWaiters.shift();
       if (reply) reply(msg);
@@ -42,6 +49,7 @@ function connect() {
     last = null;
     tokenWaiters.splice(0).forEach((reply) => reply(null));
     restartWaiters.splice(0).forEach((reply) => reply(null));
+    btWaiters.splice(0).forEach((reply) => reply(null));
     setTimeout(connect, 5000);
   });
 }
@@ -55,6 +63,12 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (!port) { reply(null); return; }
     restartWaiters.push(reply);
     port.postMessage({type: 'update-restart', signout: msg.signout === true});
+    return true;   // the answer comes later
+  }
+  if (msg && msg.type === 'bluetooth') {   // P281
+    if (!port || (msg.ask !== 'want' && msg.ask !== 'done')) { reply(null); return; }
+    btWaiters.push(reply);
+    port.postMessage({type: 'bluetooth', ask: msg.ask});
     return true;   // the answer comes later
   }
   if (msg && msg.type === 'web-token') {

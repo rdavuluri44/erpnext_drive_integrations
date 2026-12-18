@@ -35,13 +35,18 @@ approval, private-network node (admin SSH, tc-diag, the build VM's port) and set
 first-start and approval pages on monitor 1, labelled "This PC"; an already-installed PC keeps its enrolment, node and
 vault as the host. The desks start once the host has joined.
 
-Desk N starts when its monitor is connected (desk 1 always): a desk with nothing connected takes no resources. Its
+Desk N starts when its monitor is connected (desk 1 always): a desk with nothing connected takes no resources. A
+keyboard belongs to the desk whose screen asked for it (owner, 18 December 2026: bound by a key press, not by the order
+things are plugged in): a desk's monitor without a keyboard shows "Desk N: press any key on the keyboard for this
+screen."; a key on a free keyboard binds it, with the mouse and the rest on its hub or receiver, to that desk. Its
 keyboards and mice are passed to its VM only (the VM takes them whole, evdev grab; the host's own screen ignores every
 input); Bluetooth-only USB adapters and USB sound go to the desk whose seat they are on; the PC's own sound goes to
-desk 1. A Wi-Fi + Bluetooth dongle, any USB network adapter and the PC's built-in Bluetooth stay with the PC.
+desk 1. A Wi-Fi + Bluetooth dongle, any USB network adapter and the PC's built-in Bluetooth stay with the PC; the PC's
+Bluetooth is lent to one desk at a time for its phone sign-in (tcbt.py, owner, 18 December 2026).
 
 Priorities (systemd slices under thinclient-host.slice): desk 1 first (highest processor and disk weight, its memory
-protected), desk 2 next, then desks 3 and 4, the build VM (P279, thinclient-host-build.slice) last.
+protected), desk 2 next, then desks 3 and 4. The build VM (P279) is not under it: its own top-level tcbuildvm.slice
+(CPUWeight=idle) keeps it last against the kiosk and every desk.
 
 Every limit is in this module (the owner's rule: defaults and ranges in one place; the signed settings' ranges are in
 tcsettings). Used by thinclient-host. Written with AI assistance (Claude Code).
@@ -92,7 +97,7 @@ DESK_MEMORY_AUTO = (1536, 4096)   # the default share per desk stays within this
 MEMORY_SOLD_SHARE = 90        # a PC sold as N GB shows at least this share of it as MemTotal
 TEST_FLOOR_FILE = os.environ.get('THINCLIENT_HOST_TEST_FLOOR', '/etc/thinclient/host-test-floor-mb')
 TEST_MIN_MB = 2048            # a virtual PC's test image only: the memory floor is this (tc_host_test_mb= may lower it)
-DESK_CPU_WEIGHTS = {1: 1000, 2: 400, 3: 200, 4: 100}       # the slices' CPUWeight and IOWeight (build VM: idle)
+DESK_CPU_WEIGHTS = {1: 1000, 2: 400, 3: 200, 4: 100}       # the slices' CPUWeight and IOWeight (build VM: P279's own)
 DESK_OOM = {1: -600, 2: -300, 3: -100, 4: 0}               # the build VM's is 1000: it is ended first
 READY_SECONDS = 600           # a desk that has not shown its first page by then "could not start"
 WAKE_KEYS = True              # a key or button on an asleep desk's seat starts it again
@@ -103,10 +108,11 @@ GRAB_TOGGLE = 'ctrl-scrolllock'   # QEMU's key to hand a grabbed device back (ca
 #                                   ignores all input anyway, so the keys only pause that desk's keyboard or mouse
 SLICE = 'thinclient-host.slice'
 DESK_SLICE = 'thinclient-host-desk{}.slice'
-BUILD_SLICE = 'thinclient-host-build.slice'
 DESK_UNIT = 'thinclient-desk@{}.service'
 DESK_USER = 'tcdesk{}'
 AGENT_PORT = 'in.unformat.desk'   # the desk's virtio-serial port (/dev/virtio-ports/in.unformat.desk inside the desk)
+BT_PORT = 'in.unformat.bt'        # the desk's Bluetooth channel (tcbt.PORT): the PC's controller, while lent to it
+BLUETOOTH_ASKS = ('want', 'done')   # what a desk may say about the shared Bluetooth
 TABLE = 'thinclient_host'
 
 # The owner's agreed texts (17 December 2026; decision log "P281 screens"). Nothing else is shown by the host.
@@ -115,6 +121,10 @@ TEXT_FAILED = 'Desk {n} could not start. The other desks keep working. Restart t
 TEXT_LABEL = 'Desk {n}'
 TEXT_SUGGEST = 'This PC can run more desks. Ask your administrator to install the thin client on it.'
 TEXT_THIS_PC = 'This PC'   # owner, 17 December 2026: the host's own first-start and approval pages carry this label
+# Binding a keyboard to a desk by a key press (owner, 18 December 2026; decision log "P281 keyboards by key press").
+TEXT_PRESS_KEY = 'Desk {n}: press any key on the keyboard for this screen.'
+TEXT_PLUG_KEYBOARD = 'Desk {n}: plug in a keyboard and mouse for this screen.'
+PRESS_KEY, PLUG_KEYBOARD = 'press-key', 'plug-keyboard'   # a desk's prompt (thinclient-host writes desk{N}.prompt)
 
 # The host is a thin client of its own too (owner, 17 December 2026: "The PC joins too"): its own enrolment, approval,
 # private-network node and settings. Until it has joined, its monitor 1 shows its own first-start or approval page (the
@@ -502,13 +512,14 @@ def gl_available(dev_dri=DEV_DRI, test=False):
 
 
 def qemu_command(desk, *, mem_mb, cpus, slot_device, kernel, initrd, line, disk, ids, gl, agent, qmp, audio,
-                 qemu=QEMU, console_log=''):
+                 bt='', qemu=QEMU, console_log=''):
     """QEMU for desk N. KVM; its memory with a balloon that gives free memory back; its system read-only (the slot this
     PC runs) and its own disk; virtio graphics shown full screen on the host screen (window title "QEMU (desk-N)", put
     on desk N's monitor by the host screen's rules); virtio keyboard and mouse (the seat's devices are added while it
     runs, input-linux); QEMU's user network (outbound NAT; a firewall rule keeps it off this PC's own services); a USB
     controller for the seat's Bluetooth and sound; desk 1 also gets this PC's sound (audio); the desk's channel to the
-    host (virtio-serial, agent) and a control socket (qmp, root only). QEMU drops to the desk's own user once started
+    host (virtio-serial, agent), its Bluetooth channel (bt: the PC's controller while the host lends it to this desk,
+    tcbt.py) and a control socket (qmp, root only). QEMU drops to the desk's own user once started
     and runs under its seccomp sandbox. console_log: a virtual PC's test image only (TEST_MARK), the desk's console into
     a file on the host, so a test round reads its log; never on a real thin client (no serial port at all there)."""
     display = f"gtk,gl={'on' if gl else 'off'},full-screen=on,show-menubar=off,window-close=off,show-cursor=off"
@@ -530,6 +541,8 @@ def qemu_command(desk, *, mem_mb, cpus, slot_device, kernel, initrd, line, disk,
            '-device', 'qemu-xhci,id=usb',
            '-chardev', f'socket,id=agent,path={agent},server=on,wait=off',
            '-device', 'virtio-serial-pci', '-device', f'virtserialport,chardev=agent,name={AGENT_PORT}',
+           *(['-chardev', f'socket,id=bt,path={bt},server=on,wait=off',
+              '-device', f'virtserialport,chardev=bt,name={BT_PORT}'] if bt else []),
            '-qmp', f'unix:{qmp},server=on,wait=off',
            '-rtc', 'base=utc', '-serial', f'file:{console_log}' if console_log else 'none', '-monitor', 'none',
            '-sandbox', 'on,obsolete=deny,elevateprivileges=allow,spawn=deny',
@@ -593,10 +606,17 @@ def sway_config(desk_output, modes, test=False):
     return '\n'.join(lines) + '\n'
 
 
+def shown(state, prompt=''):
+    """What desk N's bar shows: its prompt for a keyboard (PRESS_KEY, PLUG_KEYBOARD) over "starting" and a running
+    desk; "could not start" over the prompt."""
+    return prompt if prompt in (PRESS_KEY, PLUG_KEYBOARD) and state != 'failed' else state
+
+
 def bar_line(desk, state, width):
-    """One status line of desk N's bar (the i3bar protocol): the agreed text for its state, centred across the monitor;
-    nothing while the desk runs, sleeps or is off."""
-    text = {'starting': TEXT_STARTING, 'failed': TEXT_FAILED}.get(state)
+    """One status line of desk N's bar (the i3bar protocol): the agreed text for its state (shown()), centred across
+    the monitor; nothing while the desk runs, sleeps or is off."""
+    text = {'starting': TEXT_STARTING, 'failed': TEXT_FAILED, PRESS_KEY: TEXT_PRESS_KEY,
+            PLUG_KEYBOARD: TEXT_PLUG_KEYBOARD}.get(state)
     if not text:
         return json.dumps([]) + ','
     return json.dumps([{'full_text': text.format(n=desk), 'min_width': max(1, int(width)), 'align': 'center',
@@ -604,7 +624,7 @@ def bar_line(desk, state, width):
 
 
 def bar_shown(state):
-    return state in ('starting', 'failed')
+    return state in ('starting', 'failed', PRESS_KEY, PLUG_KEYBOARD)
 
 
 # ---------- seats: keyboards, mice, Bluetooth, sound ----------
@@ -742,14 +762,19 @@ def pinned_desk(port, pins, desks):
 
 
 def assign_seats(devices, desks, pins=(), previous=None, builtin_seat=False):
-    """{device_key: desk} for keyboards, mice, Bluetooth adapters and USB sound. In order: a pin (host.seats); the
-    desk a device had (it keeps it while it stays plugged in); devices not on USB and the PC's own Bluetooth go to
-    desk 1; a group (one hub, or one receiver) that already has a desk brings its other devices there; then the complete
-    groups (a keyboard and a mouse on one hub or receiver), in port order, each take the first desk that has neither;
-    then a loose keyboard, mouse, Bluetooth adapter or sound
-    device takes the first desk without one of its kind (desk 1 counts as having the PC's own sound); anything left
-    goes to desk 1. builtin_seat: the PC has a built-in panel (a laptop), so its own keyboard and touchpad are desk 1's
-    seat; on a desktop they are not counted (many show a PS/2 keyboard that is not there)."""
+    """{device_key: desk} for keyboards, mice, Bluetooth adapters and USB sound (owner, 18 December 2026: keyboards are
+    bound to desks by a key press, not by the order they are plugged in). In order:
+      1. a pin (host.seats) always wins;
+      2. a device keeps the desk it was bound to while it stays plugged in (previous: a key press bound it, see
+         Host.bind; unplugging frees it);
+      3. devices not on USB and the PC's own Bluetooth go to desk 1 (a laptop's own keyboard is desk 1's seat; a
+         desktop's PS/2 keyboard and mouse, often shown though nothing is plugged in, do not count as a seat);
+      4. a hub or receiver with a bound member brings its other devices to that desk;
+      5. desk 1 binds by itself when it has no keyboard and exactly one keyboard group (a hub, a receiver or a loose
+         keyboard) is plugged in, so a one-monitor host and a first start need no key press;
+      6. a loose mouse, Bluetooth adapter or sound device (not beside a keyboard) goes to the first desk that has a
+         keyboard and none of its kind (desk 1 counts as having the PC's own sound).
+    Every other keyboard stays free (not in the result) until a key on it binds it to the desk that asks."""
     previous = previous or {}
     out = {}
     order = sorted(devices, key=lambda d: (_natural(d['usb']), d['kind'], d.get('name', '')))
@@ -763,45 +788,79 @@ def assign_seats(devices, desks, pins=(), previous=None, builtin_seat=False):
         elif not dev['usb'] or (dev['kind'] == 'bluetooth' and dev.get('fixed')):
             out[key] = 1
 
+    groups = {}
+    for dev in order:
+        if dev['usb']:
+            groups.setdefault(group_of(dev['usb']), []).append(dev)
+
+    def follow():
+        for _group, members in sorted(groups.items(), key=lambda g: _natural(g[0])):
+            taken = {out[device_key(d)] for d in members if device_key(d) in out}
+            if taken:
+                desk = min(taken)
+                for dev in members:
+                    out.setdefault(device_key(dev), desk)
+
+    follow()
+    keyboard_groups = [g for g, members in groups.items() if any(d['kind'] == 'keyboard' for d in members)]
+    if 1 not in keyboard_desks(out, devices, builtin_seat) and len(keyboard_groups) == 1:
+        members = groups[keyboard_groups[0]]
+        if not any(device_key(d) in out for d in members):
+            for dev in members:
+                out[device_key(dev)] = 1
+    follow()
+
     def kinds_of(desk):
-        # A desktop's own (not USB) keyboard and mouse do not count: many show a PS/2 keyboard that is not there
-        # (virtual PC, 18 December 2026: the first USB hub went to desk 2 because desk 1 seemed to have a seat).
         have = {d['kind'] for d in devices if out.get(device_key(d)) == desk and (d['usb'] or builtin_seat)}
         if desk == 1:
             have.add('sound')
         return have
 
-    groups = {}
-    for dev in order:
-        groups.setdefault(group_of(dev['usb']), []).append(dev)
-    for group, members in sorted(groups.items(), key=lambda g: _natural(g[0])):
-        taken = {out[device_key(d)] for d in members if device_key(d) in out}
-        if taken:
-            desk = min(taken)
-            for dev in members:
-                out.setdefault(device_key(dev), desk)
-            continue
-        kinds = {d['kind'] for d in members}
-        if {'keyboard', 'mouse'} <= kinds:
-            free = [n for n in range(1, desks + 1) if not kinds_of(n) & {'keyboard', 'mouse'}]
-            if free:
-                for dev in members:
-                    out[device_key(dev)] = free[0]
+    with_keyboard = sorted(keyboard_desks(out, devices, builtin_seat))
     for dev in order:
         key = device_key(dev)
-        if key in out:
-            continue
-        free = [n for n in range(1, desks + 1) if dev['kind'] not in kinds_of(n)]
-        out[key] = free[0] if free else 1
+        if key in out or dev['kind'] == 'keyboard' or group_of(dev['usb']) in keyboard_groups:
+            continue                  # a device beside a free keyboard waits for that keyboard's key press
+        free = [n for n in with_keyboard if dev['kind'] not in kinds_of(n)]
+        if free:
+            out[key] = free[0]
     return out
+
+
+def keyboard_desks(seats, devices, builtin_seat=False):
+    """The desks that have a keyboard (a USB one bound to them, or a laptop's own keyboard on desk 1)."""
+    return {seats[device_key(d)] for d in devices
+            if d['kind'] == 'keyboard' and device_key(d) in seats and (d['usb'] or builtin_seat)}
+
+
+def free_keyboards(seats, devices):
+    """USB keyboards bound to no desk yet: a key on one binds it to the desk that asks."""
+    return [d for d in devices if d['kind'] == 'keyboard' and d['usb'] and device_key(d) not in seats]
+
+
+def asking_desk(seats, devices, active, builtin_seat=False):
+    """The desk whose screen asks for a keyboard, or None: the lowest-numbered desk among active (running, its monitor
+    connected) that has no keyboard. One desk asks at a time, so a key press binds to the screen that shows the
+    question; the next desk asks once it is bound."""
+    have = keyboard_desks(seats, devices, builtin_seat)
+    for desk in sorted(active):
+        if desk not in have:
+            return desk
+    return None
+
+
+def prompt_for(seats, devices):
+    """The asking desk's prompt: PRESS_KEY when a free keyboard is plugged in, else PLUG_KEYBOARD."""
+    return PRESS_KEY if free_keyboards(seats, devices) else PLUG_KEYBOARD
 
 
 # ---------- the channel between a desk and the host ----------
 
 def parse_agent_line(line, desk):
     """One message from desk N, as (kind, value) or None when it is not one the host takes: its version (hello), that
-    its first page is up (ready), that it is shutting down by itself (stopping). Nothing else: the host has its own
-    settings and update address."""
+    its first page is up (ready), that it is shutting down by itself (stopping), that its sign-in page wants the PC's
+    Bluetooth or is done with it (bluetooth: want, done). Nothing else: the host has its own settings and update
+    address."""
     if len(line) > AGENT_LINE_MAX:
         return None
     try:
@@ -815,6 +874,8 @@ def parse_agent_line(line, desk):
         return 'ready', True
     if kind == 'stopping' and value is True:     # the desk is shutting down by itself (P251: idle at its sign-in page)
         return 'stopping', True
+    if kind == 'bluetooth' and value in BLUETOOTH_ASKS:
+        return 'bluetooth', value
     if kind == 'hello' and isinstance(value, dict):
         version = value.get('version')
         return 'hello', version if isinstance(version, str) and len(version) <= 64 else ''
@@ -885,7 +946,8 @@ def object_id(dev):
 
 # ---------- the support report ----------
 
-def report(mode, reason, facts, cfg, desks=None, states=None, seats=None, outputs_by_desk=None, mem_mb_desk=0):
+def report(mode, reason, facts, cfg, desks=None, states=None, seats=None, outputs_by_desk=None, mem_mb_desk=0,
+           bluetooth=''):
     """The "Desks (P281)" section of the support report: plain lines, no screen text."""
     lines = [f'mode: {mode} ({reason})',
              f"switched on: {'yes' if cfg['enabled'] else 'no (host.enabled is false)'}",
@@ -902,15 +964,17 @@ def report(mode, reason, facts, cfg, desks=None, states=None, seats=None, output
             held = sorted(k for k, d in (seats or {}).items() if d == desk)
             lines.append(f"desk {desk}: {(states or {}).get(desk, 'off')}; monitor {out or '(none)'}; "
                          f"devices: {', '.join(held) or 'none'}")
+        if bluetooth:
+            lines.append(f'Bluetooth (shared, host.bluetooth_hold_seconds {cfg.get("bluetooth_hold_seconds")}): {bluetooth}')
     return '\n'.join(lines)
 
 
 def slices_text(cgroup='/sys/fs/cgroup'):
-    """The priorities as the kernel holds them (cgroup v2): each VM slice's cpu.weight, io.weight and memory.low."""
+    """The priorities as the kernel holds them (cgroup v2): each desk slice's cpu.weight, io.weight and memory.low."""
     out = []
     # systemd nests slices by the dashes in their names: thinclient.slice/thinclient-host.slice/thinclient-host-desk1.slice
     parent = 'thinclient.slice/' + SLICE
-    names = [parent + '/' + DESK_SLICE.format(n) for n in range(1, DESKS_LIMIT + 1)] + [parent + '/' + BUILD_SLICE]
+    names = [parent + '/' + DESK_SLICE.format(n) for n in range(1, DESKS_LIMIT + 1)]
     for name in names:
         base = os.path.join(cgroup, name)
         if not os.path.isdir(base):

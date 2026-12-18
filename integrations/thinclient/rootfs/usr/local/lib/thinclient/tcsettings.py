@@ -181,8 +181,13 @@ DEFAULTS = {
         'desk_memory_mb': 0,         # each desk VM's memory; 0: shared out by the PC's memory (tchost.desk_memory)
         # Devices and monitors pinned to a desk: {"desk": 1-4, "usb": "1-2.3"} (a USB port path, as the support report
         # lists it: every device on that port or a hub behind it) or {"desk": 1-4, "output": "HDMI-A-2"} (a monitor
-        # port). [] = the default: monitors in port order, keyboards and mice by the hub they share, else first come.
+        # port). [] = the default: monitors in port order, keyboards bound by a key press on the screen that asks
+        # (desk 1 by itself with one keyboard), mice and the rest following their keyboard's hub or receiver.
         'seats': [],
+        # Bluetooth shared between the desks (owner, 18 December 2026: one Bluetooth adapter per PC; "switch BT to the
+        # desk that requires login"; "after 2 minutes"): the longest one desk holds the PC's controller for a phone
+        # sign-in before the host takes it back (tcbt.py). Sooner when the sign-in finishes.
+        'bluetooth_hold_seconds': 120,
     },
 }
 LIMITS = {
@@ -201,7 +206,7 @@ LIMITS = {
     'builds.cpu_percent': (10, 90), 'builds.disk_gb': (30, 200), 'builds.idle_stop_minutes': (5, 120),
     'admin.ssh_keys': (0, 10),
     'host.min_memory_gb': (8, 64), 'host.desks_max': (1, 4), 'host.desk_memory_mb': (1024, 16384),
-    'host.seats': (0, 32),
+    'host.seats': (0, 32), 'host.bluetooth_hold_seconds': (30, 600),
 }
 GROUPS = ('tailnet', 'support', 'start_screen', 'boot_menu', 'web', 'personal', 'touchpad', 'power', 'update',
           'builds', 'admin', 'host')
@@ -526,12 +531,14 @@ def admin_errors(s):
 
 
 def host_errors(h):
-    """P281: the host's switch, its memory floor, the number of desks, each desk's memory and the pinned seats."""
+    """P281: the host's switch, its memory floor, the number of desks, each desk's memory, the pinned seats and how
+    long one desk may hold the shared Bluetooth."""
     errors = []
     if not isinstance(h.get('enabled'), bool):
         errors.append('host.enabled must be true or false')
     _int(errors, 'host.min_memory_gb', h.get('min_memory_gb'))
     _int(errors, 'host.desks_max', h.get('desks_max'))
+    _int(errors, 'host.bluetooth_hold_seconds', h.get('bluetooth_hold_seconds'))
     memory = h.get('desk_memory_mb')
     if memory != 0:
         _int(errors, 'host.desk_memory_mb', memory)

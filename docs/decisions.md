@@ -10948,7 +10948,8 @@ check themselves in keep their existing workflows.
   that drive at least two monitors; room for a small TC_DESKS partition in free space. Each desk is a full thin client
   in a QEMU/KVM VM: the PC's own running slot read-only (an update reaches every desk), its own disk (enrolment, vault,
   private-network identity, sign-in), its own monitor, keyboard and mouse. Priorities by systemd slices: desk 1, desk 2,
-  desks 3 and 4, the build VM (P279) last. Desk N starts when its monitor is connected (desk 1 always); a desk with
+  desks 3 and 4, the build VM (P279) last (18 December 2026: in P279's own top-level `tcbuildvm.slice`, CPUWeight=idle,
+  no longer `thinclient-host-build.slice` under `thinclient-host.slice`, so it is last against the kiosk too). Desk N starts when its monitor is connected (desk 1 always); a desk with
   nothing connected takes no resources.
 - **The PC joins too (owner, 17 December 2026):** on a host the PC stays a thin client of its own: its own enrolment,
   approval, private-network node (admin SSH and tc-diag on the host; the build VM's start-on-demand port on the host's
@@ -10972,8 +10973,8 @@ check themselves in keep their existing workflows.
   text.
 - **How:** the host screen is sway as an unprivileged user showing each desk's QEMU window (GTK display) full screen on
   its monitor and taking no input; each keyboard and mouse is passed whole to one desk (QEMU input-linux, added over
-  QMP as devices come and go), USB Bluetooth and sound by `usb-host`; seats by hub or receiver, then first come, with
-  `host.seats` pins. A desk tells the host only its version and that its first page is up (virtio-serial). The host
+  QMP as devices come and go), USB Bluetooth and sound by `usb-host`; ~~seats by hub or receiver, then first come~~
+  (replaced 18 December 2026 by "keyboards by key press", below), with `host.seats` pins. A desk tells the host only its version and that its first page is up (virtio-serial). The host
   updates its slot itself and marks a new version good only once desk 1 shows its first page.
 - **Defaults chosen by the agent (operational, settings):** desk memory = PC memory less 1 GB shared out, 1.5-4 GB each
   (owner's sizing: about 3-4 GB a desk); processor and disk weights 1000/400/200/100/idle; MemoryLow desk 1 whole,
@@ -10983,8 +10984,35 @@ check themselves in keep their existing workflows.
   both Wi-Fi and Bluetooth (such as 0bda:c820). A USB device with any network interface (one the kernel bound to a
   network device, a communications or CDC data one, a non-Bluetooth wireless-controller one, or a vendor one beside
   Bluetooth) and the PC's built-in Bluetooth are never passed to a desk: passing the dongle whole would take the PC's
-  Wi-Fi and with it every desk's network. Desks get Bluetooth (phone sign-in) only from their own Bluetooth-only USB
-  adapter on their seat. Replaces "the PC's own Bluetooth goes to desk 1" of the same entry's first version.
+  Wi-Fi and with it every desk's network. ~~Desks get Bluetooth (phone sign-in) only from their own Bluetooth-only USB
+  adapter on their seat.~~ (replaced the same day by "Bluetooth shared between the desks", below). Replaces "the PC's
+  own Bluetooth goes to desk 1" of the same entry's first version.
+- **Bluetooth shared between the desks (owner, 18 December 2026):** one network connection per PC (a Wi-Fi + Bluetooth
+  dongle or a cable); "password sign-in is NOT acceptable"; one Bluetooth adapter per PC; "we need to find a way to
+  switch BT to the desk that requires login"; agreed: the dongle stays with the PC, the host lends its Bluetooth to
+  one desk at a time, back after the sign-in or after 2 minutes. How: the host holds the PC's controller on the
+  kernel's HCI user channel and forwards its packets (H4) over a second virtio-serial channel to the desk whose sign-in
+  page asked; inside the desk a virtual HCI controller (`/dev/vhci`) carries them, so the desk's BlueZ and Chromium see
+  an ordinary adapter; HCI_Reset between desks. The page's passkey request is the trigger (consent extension); the
+  browser's prompt opens once the desk's controller is on. Texts agreed: "Phone sign-in is in use on another desk. It
+  will be free in a moment." (the page tries again by itself) and "Phone sign-in is not available on this PC right
+  now. Ask your administrator."; nothing new when it is free. Setting `host.bluetooth_hold_seconds` (120, 30-600).
+  Chosen over virtio-bt with QEMU's generic vhost-user device (a vhost-user back end of our own to write and keep:
+  more code for the same packets) and over `btattach` on an emulated serial port (needs a UART device in every desk
+  and a second process; virtio-serial is already there). Tried on the build VM with a virtual controller and two
+  Debian 13 desk VMs (grant, busy, switch with reset, hold time); the real dongle's Wi-Fi while its Bluetooth is held
+  and a real phone's sign-in are still to try on a PC. Fallbacks the owner accepted, not built: move the whole dongle
+  (with a network cable) or a Bluetooth-only dongle between desks over QMP.
+- **P281 keyboards by key press (owner, 18 December 2026, agreed with its table):** keyboards are bound to desks by a
+  key press, not by the order they are plugged in. A desk's monitor without a keyboard shows "Desk N: press any key on
+  the keyboard for this screen." (a free keyboard is plugged in) or "Desk N: plug in a keyboard and mouse for this
+  screen." (none is); only these texts. A key on a free keyboard binds it and its hub or receiver (the group rule) to
+  that desk; a keyboard bound to another desk is ignored and the screen keeps asking; unplugging frees it; `host.seats`
+  pins win; desk 1 binds by itself when exactly one keyboard group is present (a one-monitor host, a first start);
+  every other case asks. The shared Bluetooth follows the binding. Chosen by the agent (operational): one desk asks at a
+  time, the lowest-numbered running or asleep one, so a key binds to the screen that shows the question (two screens
+  asking at once could not tell which one the key was meant for); the binding is kept on TC_DESKS for the next start.
+  Replaces "seats by hub or receiver in port order, then first come" (17 December 2026).
 - **Limits on record:** the office desktop option runs one desk; no touchpads or touch screens in desks; the host does
   not dim an idle desk's monitor; sound only with sound drivers in the image; the P258 restart notice is not shown in
   desks; no vTPM (a desk's vault is bound to its IDs, as on a PC without a TPM).
