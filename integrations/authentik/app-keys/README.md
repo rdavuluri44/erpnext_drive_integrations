@@ -208,7 +208,9 @@ Only this tool adds the "Unknown devices" type to a passkey step, and only where
   as an issuing account (status, suspend, lift, end second devices, refusals); a lost answer after the key step
   (the same session resumes at the attestation step, a new session finds the invitation spent), an enrolment given up
   after the key step (its key is removed when the next invitation is opened), and sign-ins with no, another person's and
-  the person's own `userHandle` (refused at the passkey step, refused, and passed on to the sign-in gate).
+  the person's own `userHandle` (no handle and the person's own pass on to the sign-in gate; another person's is
+  refused at the passkey step). No handle is accepted since 18 December 2026 (owner): authentik's own flow page posts
+  `userHandle: null` on every browser and QR sign-in, so requiring it refused them all.
 - P173 in `tests/test_app_keys.py` (Devices): the counter's route, the four classes, a tablet never for QR, the claim
   only from the login record, suspension failing closed, the 4-hour end, the calls, the invitation purposes; in
   `test_native.py`: tablet and re-key enrolment, the classes through the real gate, one second device, the 4 hours,

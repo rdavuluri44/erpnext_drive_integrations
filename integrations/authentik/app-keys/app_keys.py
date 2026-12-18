@@ -916,9 +916,15 @@ def capped_expiry(current, now):
 def check_user_handle(user_handle, user_uid):
     """K16c: an ERP Mobile key's assertion carries the user handle the app was given at enrolment (`user.id`, which
     authentik makes from the person's uid). authentik 2026.8.7 does not compare it; this does. The handle is not
-    signed by the key, so this is a consistency check (the right key for the right person's account), not a proof."""
-    if not isinstance(user_handle, str) or not user_handle:
-        raise Refused("user-handle-missing")
+    signed by the key, so this is a consistency check (the right key for the right person's account), not a proof.
+    No handle (missing, null or an empty string) is accepted (owner, 18 December 2026): authentik 2026.8.7's own flow
+    page posts every assertion with `userHandle: null`, so the browser and QR route never carries one; the signature,
+    checked by authentik against the stored key found by its credential id, already proves the key. A handle that is
+    present must still be this person's."""
+    if user_handle is None or user_handle == "":
+        return
+    if not isinstance(user_handle, str):
+        raise Refused("user-handle")
     try:
         sent = b64url_decode(user_handle)
     except Refused:
@@ -1397,9 +1403,9 @@ def command_gate(policy_request, message):
 
 def handle_gate(policy_request):
     """Bound to the passkey sign-in step itself (re-evaluated on every request of that step): when the request is the
-    app's answer with an ERP Mobile key, its userHandle must be the person's WebAuthn user id. Otherwise the step is
-    left out, so no passkey is verified and the sign-in gate after it refuses (APP_KEY_SIGNIN_REFUSED). Showing the
-    step (GET), another device class, and Apple keys pass unchanged."""
+    app's answer with an ERP Mobile key, a userHandle it carries must be the person's WebAuthn user id (none is
+    accepted). Otherwise the step is left out, so no passkey is verified and the sign-in gate after it refuses
+    (APP_KEY_SIGNIN_REFUSED). Showing the step (GET), another device class, and Apple keys pass unchanged."""
     from authentik.stages.authenticator_webauthn.models import WebAuthnDevice
     settings = _settings()
     if not _in_flow(policy_request):

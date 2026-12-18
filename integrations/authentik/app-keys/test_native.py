@@ -361,9 +361,10 @@ try:
         right = TV["b64url"](person.uid.encode())
         check("handle: the app's answer with the person's user id passes", handle(person, phone2, right))
         check("handle: showing the step (no answer yet) passes", handle(person, phone2, None, method="get"))
-        check("handle: an answer without userHandle is refused", not handle(person, phone2, ...),
-              "user-handle-missing")
-        check("handle: a null userHandle is refused", not handle(person, phone2, None), "user-handle-missing")
+        check("handle: an answer without userHandle passes", handle(person, phone2, ...))
+        check("handle: a null userHandle passes (authentik's own page sends null)", handle(person, phone2, None))
+        check("handle: an empty userHandle passes", handle(person, phone2, ""))
+        check("handle: a userHandle that is not a string is refused", not handle(person, phone2, 5), "user-handle")
         check("handle: another person's user id is refused", not handle(person, phone2, TV["b64url"](b"someone-else")),
               "user-handle")
         check("handle: a handle that is not base64url is refused", not handle(person, phone2, "!!!"), "user-handle")

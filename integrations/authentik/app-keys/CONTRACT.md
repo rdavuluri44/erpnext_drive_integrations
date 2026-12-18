@@ -102,13 +102,16 @@ header on every POST.
 
 ## 3. Signing in
 
-Every assertion: flags UP and UV 1, BE and BS 0; **`userHandle` is required and must be the `user.id` received at
-enrollment** (base64url, exactly as received; the developer's K16c). authentik 2026.8.7 does not compare it (it finds
-the key by its credential ID, and py_webauthn ignores the handle), so the sign-in service checks it itself, for ERP
-Mobile keys: a policy on the passkey sign-in step reads the app's answer before the step does, and a missing, null
-or different handle leaves the step out, so no passkey is verified and the sign-in is refused with
-`APP_KEY_SIGNIN_REFUSED` (reasons `user-handle-missing`, `user-handle`). The same holds in the QR route: the phone
-returns the handle it stored with the key, and the computer's browser passes it on. The handle is not signed by the
+Every assertion: flags UP and UV 1, BE and BS 0; **`userHandle`, when sent, must be the `user.id` received at
+enrollment** (base64url, exactly as received; the developer's K16c). The app sends it on the phone. authentik 2026.8.7
+does not compare it (it finds the key by its credential ID, and py_webauthn ignores the handle), so the sign-in
+service checks it itself, for ERP Mobile keys: a policy on the passkey sign-in step reads the app's answer before the
+step does, and a different handle (or one that is not a string) leaves the step out, so no passkey is verified and
+the sign-in is refused with `APP_KEY_SIGNIN_REFUSED` (reason `user-handle`). **No handle is accepted** (missing, null
+or an empty string; owner, 18 December 2026; until then it was refused as `user-handle-missing`): in the QR route the
+computer's browser runs authentik's own flow page, which posts every assertion with `userHandle: null` whatever the
+phone returned, so a required handle refused every QR sign-in. The signature, which authentik checks against the
+stored key of the device found by its credential ID, already proves the key. The handle is not signed by the
 key, so the check catches a key used for the wrong account or an app that lost its `user.id`; it proves nothing
 against a client that copies the right one. Apple keys keep whatever Apple sends (not checked; not tested on a real
 Apple device). A **signature counter

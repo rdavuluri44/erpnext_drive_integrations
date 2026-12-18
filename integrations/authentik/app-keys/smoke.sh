@@ -47,15 +47,16 @@ for aaguid in 3afe8bda-553a-4a9d-bf07-f7a98be90bd6 ea9b8d66-4d01-1d21-3ce4-b6b48
         echo "SMOKE INFO sign-in with a Google Password Manager key:"
     fi
     if [ "$aaguid" = 3afe8bda-553a-4a9d-bf07-f7a98be90bd6 ]; then
-        # K16c: an ERP Mobile key's userHandle must be the person's user id; without it, or with another, the passkey
-        # step is left out and the sign-in gate refuses; with it, the sign-in gate refuses this unenrolled key.
+        # K16c: an ERP Mobile key's userHandle, when sent, must be the person's user id; with another the passkey step
+        # is left out and the sign-in gate refuses; with none (accepted since 18 December 2026, authentik's own page
+        # sends null) or the right one, the sign-in gate refuses this unenrolled key.
         n=1
         for handle in "" not-this-person "$uid"; do
             py signin --base "$base" --flow "$signin_flow" --username app-keys-smoke@example.invalid \
                 --key-file "$work/key.pem" --credential-id "$credential" --user-handle "$handle" --counter $n || status=1
             code=$(shell -e SMOKE_MODE=lastcode | sed -n 's/^SMOKE CODE //p')
             case "$handle" in
-                "") want="signin no-passkey; handle user-handle-missing"; label="none" ;;
+                "") want="signin not-enrolled; signin no-passkey"; label="none" ;;
                 not-this-person) want="signin no-passkey; handle user-handle"; label="another person's" ;;
                 *) want="signin not-enrolled; signin no-passkey"; label="the person's user id" ;;
             esac

@@ -562,7 +562,10 @@ class Devices(unittest.TestCase):
     def test_the_user_handle_must_be_the_persons_user_id(self):
         uid = "a" * 64
         ak.check_user_handle(ak.b64url_encode(uid.encode()), uid)
-        for value, code in ((None, "user-handle-missing"), ("", "user-handle-missing"), (5, "user-handle-missing"),
+        # No handle is accepted (owner, 18 December 2026): authentik's own flow page posts userHandle null.
+        for value in (None, ""):
+            ak.check_user_handle(value, uid)
+        for value, code in ((5, "user-handle"), ([], "user-handle"), ("!!!", "user-handle"),
                             (ak.b64url_encode(b"b" * 64), "user-handle"), (ak.b64url_encode(uid.encode()[:-1]),
                                                                            "user-handle")):
             with self.assertRaises(ak.Refused) as caught:
@@ -691,7 +694,7 @@ class Devices(unittest.TestCase):
                        "erp_tablet_request", "tablet_reason", "erp-tablet-enrollment", "odd", "even",
                        "APP_KEYS_OK", "APP_KEYS_REFUSED", '"passing": true', "If the connection is lost during enrolment",
                        "The invitation is spent when step 1 opens it", "implicit consent",
-                       "userHandle` is required and must be the `user.id` received at", "user-handle-missing"):
+                       "userHandle`, when sent, must be the `user.id` received at", "No handle is accepted"):
             self.assertIn(needle, text, needle)
 
 

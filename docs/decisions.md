@@ -74,6 +74,12 @@ discussion that led to a decision is not repeated here.
   bindings get re-evaluation on and mode `all` (authentik's default MFA step keeps its own skip rule unchanged). The
   handle is not signed: a consistency check, not a proof. Apple keys are not checked. On test since 11:54 UTC (at
   `ff09350`): the smoke showed the step's policy refusing on the answer's POST.
+  - **Changed 18 December 2026 (owner, option A): no handle is accepted.** A missing, null or empty `userHandle` now
+    passes; a present but different one (or a non-string) is still refused as `user-handle`; `user-handle-missing` is
+    no longer used. Why: authentik 2026.8.7's flow page (its web bundle) posts every WebAuthn assertion with
+    `userHandle: null` hard-coded, so every browser and QR sign-in was refused (`user-handle-missing`, then
+    `no-passkey`); the phone-only route posts its own handle and passed. The signature, checked by authentik against
+    the stored key of the device found by its credential id, already proves the key. Replaces "required" above.
 - **On test since 2 December 2026, 11:04 UTC** (at `16f0edd`): recovery link, every client's sign-in page, the ERP's
   authorization and login link, and the end-to-end smoke (with the ERP's calls) passed.
 - **Not yet:** the app's counter rule (the app's developer; until then `counter_route` stays `off`); the ERP half
