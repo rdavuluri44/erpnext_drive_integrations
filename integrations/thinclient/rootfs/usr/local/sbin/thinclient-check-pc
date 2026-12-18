@@ -20,8 +20,8 @@ What it checks:
 
 What the screen says: only the agreed texts (owner, 17 December 2026; the table is in the module's README and the
 guide), one result: All fine (with "Install next to Windows", which goes straight into the install screens of
-"Install on this PC (keep Windows)" in the same start), Stick only, or Can't run, each with the plain reasons, and the
-last line about the administrator. The full result (every fact, and tc-diag's hardware, storage, disks, boot and
+"Install on this PC (keep Windows)" in the same start), Stick only, No disk (owner, 18 December 2026) or Can't run,
+each with the plain reasons, and the last line about the administrator. The full result (every fact, and tc-diag's hardware, storage, disks, boot and
 Windows sections) is kept on the stick's TC_DATA (check-pc.txt, and one line per check in check-pc.log), and the
 support report sends it at the stick's next normal start, once the PC is approved and joined.
 
@@ -95,9 +95,13 @@ TEXTS = {
     'desk': 'It can run 1 desk.',
     'stick': "This PC can run the thin client from the stick, but it can't be installed next to Windows yet: {reason}.",
     'cannot': "This PC can't run the thin client: {reason}.",
+    # owner, 18 December 2026 (replaces the Stick only text with "no disk was found inside it"): no disk at all
+    'nodisk': ('No disk was found inside it. This PC can run the thin client from the stick however, installing on a '
+               'hard disk will give you advantage of running multiple desks. Contact your Administrator.'),
     'last': 'The full result goes to your administrator once this PC is approved.',
 }
-CHOICES = {'fine': 'I: Install next to Windows · Enter: restart', 'stick': 'Enter: restart', 'cannot': 'Enter: restart'}
+CHOICES = {'fine': 'I: Install next to Windows · Enter: restart', 'stick': 'Enter: restart', 'cannot': 'Enter: restart',
+           'nodisk': 'Enter: restart'}
 INSTALL_KEY = 'i'
 REASONS = {
     'rst': 'the disk uses Intel RST: switch the storage mode to AHCI in the BIOS',
@@ -105,14 +109,18 @@ REASONS = {
     'bitlocker': 'BitLocker is on: turn it off first, or have the recovery key ready',
     'wifi': "no Wi-Fi driver for this PC's Wi-Fi: use a network cable or a USB Wi-Fi adapter",
     'network': 'no network found',
-    'virt-off': 'virtualization is switched off in the BIOS: it runs one desk only',   # informational
     # PROPOSED 17 December 2026, not yet in the agreed table: situations the table has no reason for. The owner agrees
     # them (or others) before an image carries this screen.
     'bios': 'it starts the old way (BIOS): switch it to UEFI in the BIOS',
     'layout': "Windows' disk is not set up the UEFI way",
-    'no-disk': 'no disk was found inside it',
+    'no-disk': 'no disk was found inside it',   # the report only: the screen is TEXTS['nodisk'] (owner, 18 December)
 }
-PROPOSED = ('bios', 'layout', 'no-disk')
+# PROPOSED 18 December 2026 (owner: "somewhere in the dialogues, the user should be guided to switch on virtualization
+# in bios if its set to off"): a line on every result screen when the processor has virtualization but the firmware
+# switched it off; replaces the informational reason "virtualization is switched off in the BIOS: it runs one desk only".
+# Nothing extra when the processor has none.
+NOTES = {'virt-off': "Virtualization is switched off in this PC's BIOS. Switch it on to run more than one desk."}
+PROPOSED = ('bios', 'layout', 'virt-off')
 
 
 def say(text=''):
@@ -384,7 +392,8 @@ def decide(facts):
         elif not found and 'rst' not in reasons:
             reasons.append('no-disk')
     if reasons:
-        out['verdict'] = 'stick'
+        # no disk at all has its own agreed screen (owner, 18 December 2026); other reasons then go to the report only
+        out['verdict'] = 'nodisk' if 'no-disk' in reasons else 'stick'
         out['reasons'] = reasons
     return out
 
@@ -398,11 +407,12 @@ def screen_lines(result):
     verdict = result['verdict']
     if verdict == 'fine':
         lines = [TEXTS['fine'], TEXTS['desk'] if result['desks'] == 1 else TEXTS['desks'].format(n=result['desks'])]
-        if result['note']:
-            note = REASONS[result['note']]
-            lines.append(note[0].upper() + note[1:] + '.')
+    elif verdict == 'nodisk':
+        lines = [TEXTS['nodisk']]
     else:
         lines = [TEXTS[verdict].format(reason=reason_text(result))]
+    if result['note']:   # on every result screen (P293, 18 December 2026)
+        lines.append(NOTES[result['note']])
     lines.append(TEXTS['last'])
     return lines, CHOICES[verdict]
 

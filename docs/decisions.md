@@ -11081,8 +11081,13 @@ check themselves in keep their existing workflows.
      Stick only / Can't run, with the reasons); on All fine "I: Install next to Windows" runs the install screens in
      the same start. The full result (with tc-diag's sections) goes to `check-pc.txt` on the stick's TC_DATA and the
      support report sends it once the PC is approved.
-  3. Three reasons the agreed table lacks (a BIOS start, a Windows disk without the UEFI layout, no disk seen) are
-     built as **proposals**, marked in the code, to be agreed before an image carries the screen.
+  3. Two reasons the agreed table lacks (a BIOS start, a Windows disk without the UEFI layout) are built as
+     **proposals**, marked in the code, to be agreed before an image carries the screen. A third, "no disk was found
+     inside it" (Stick only), is **replaced** by the owner's own screen (18 December 2026): "No disk was found inside it. This PC can run the thin client from the stick however, installing on a hard disk will give you advantage of running multiple desks. Contact your Administrator." (Enter: restart).
+  4. **Virtualization switched off** (owner, 18 December 2026: "somewhere in the dialogues, the user should be guided to
+     switch on virtualization in bios if its set to off"): proposed, on every result screen when the processor has
+     virtualization and the firmware switched it off, "Virtualization is switched off in this PC's BIOS. Switch it on to run more than one desk."; replaces the informational reason "virtualization is
+     switched off in the BIOS: it runs one desk only". Nothing extra when the processor has none.
 - **Alternatives set aside:** checking from Windows (`install.cmd`): it cannot see what the thin client's kernel sees
   (the RST remapping, the drivers, the graphics outputs); a separate list of what can be installed: it would drift from
   the install's own rule; showing the full result on the screen: the owner's rule keeps device names off it.

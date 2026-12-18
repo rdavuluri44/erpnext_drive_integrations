@@ -45,7 +45,12 @@ all goes nice, you let me install in the same session".
      - *BitLocker is on:* turn it off in Windows first, or install from Windows with `install.cmd` (it suspends
        BitLocker for one restart); keep the recovery key at hand.
      - Any other reason: tell the admin.
+   - **"No disk was found inside it. ..."** The PC runs the thin client from the stick only; tell the admin (a disk
+     may be hidden by the firmware's storage mode, or the PC has none).
    - **"This PC can't run the thin client: ..."** Plug in a network cable or a USB Wi-Fi adapter, then check again.
+   - **"Virtualization is switched off in this PC's BIOS. Switch it on to run more than one desk."** (on any result;
+     proposed, 18 December 2026) Switch on virtualization (Intel VT-x or AMD-V / SVM) in the PC's firmware settings
+     when the PC is meant to run more than one desk, then check again.
 4. Every result ends "The full result goes to your administrator once this PC is approved." Nothing else is needed at
    the PC. To let the admin see the full result, start the thin client from the same stick and have the PC approved
    (the stick sends it with its support report).

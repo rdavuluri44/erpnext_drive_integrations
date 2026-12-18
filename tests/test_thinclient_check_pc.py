@@ -100,12 +100,12 @@ class TheAgreedTexts(Base):
         self.assertEqual(reasons['wifi'],
                          "no Wi-Fi driver for this PC's Wi-Fi: use a network cable or a USB Wi-Fi adapter")
         self.assertEqual(reasons['network'], 'no network found')
-        self.assertEqual(reasons['virt-off'], 'virtualization is switched off in the BIOS: it runs one desk only')
+        self.assertNotIn('virt-off', reasons, 'replaced by the line on every result screen (18 December 2026)')
 
     def test_the_reasons_not_in_the_table_are_marked_proposed(self):
-        """Three situations the table has no reason for (a BIOS start, a disk without the UEFI layout, no disk seen):
-        their texts are proposals for the owner, listed as such."""
-        self.assertEqual(set(self.mod.PROPOSED), {'bios', 'layout', 'no-disk'})
+        """Two situations the table has no reason for (a BIOS start, a disk without the UEFI layout): their texts are
+        proposals for the owner, listed as such. (No disk seen has its own agreed screen since 18 December 2026.)"""
+        self.assertEqual(set(self.mod.PROPOSED), {'bios', 'layout', 'virt-off'})
         source = (SBIN / 'thinclient-check-pc').read_text(encoding='utf-8')
         self.assertIn('PROPOSED 17 December 2026, not yet in the agreed table', source)
 
@@ -154,10 +154,31 @@ class TheResult(Base):
         self.assertEqual(decide(self.facts(mem=4 * GIB_MB))['desks'], 1, 'under 8 GB')
         self.assertEqual(decide(self.facts(mem=7600))['desks'], 2, 'a PC sold as 8 GB shows a little less')
         self.assertEqual(decide(self.facts(virt='none'))['desks'], 1)
-        lines, _ = self.screen(self.facts(virt='off'))
-        self.assertEqual(lines[1:3], ['It can run 1 desk.',
-                                      'Virtualization is switched off in the BIOS: it runs one desk only.'])
         self.assertEqual(self.mod.decide(self.facts(virt='off'))['verdict'], 'fine', 'informational only')
+
+    def test_virtualization_switched_off_is_said_on_every_result_screen(self):
+        # PROPOSED 18 December 2026 (owner: "the user should be guided to switch on virtualization in bios if its set
+        # to off"): the line on every result; nothing when the processor has no virtualization at all
+        line = "Virtualization is switched off in this PC's BIOS. Switch it on to run more than one desk."
+        last = 'The full result goes to your administrator once this PC is approved.'
+        cases = {'fine': self.facts(virt='off'),
+                 'stick': self.facts(virt='off', devices=[STICK, windows_disk(free_mb=1500)]),
+                 'nodisk': self.facts(virt='off', devices=[STICK]),
+                 'cannot': self.facts(virt='off', wifi=(), wired=())}
+        for verdict, facts in cases.items():
+            self.assertEqual(self.mod.decide(facts)['verdict'], verdict)
+            lines, _ = self.screen(facts)
+            self.assertEqual(lines[-2:], [line, last], verdict)
+            self.assertEqual(lines.count(line), 1, verdict)
+        lines, _ = self.screen(self.facts(virt='off'))
+        self.assertEqual(lines, ['This PC is ready. The thin client can be installed next to Windows.',
+                                 'It can run 1 desk.', line, last])
+        for verdict, facts in cases.items():
+            facts = dict(facts, virtualization='none')
+            lines, _ = self.screen(facts)
+            self.assertNotIn(line, lines, verdict)
+            on = dict(facts, virtualization='on')
+            self.assertNotIn(line, self.screen(on)[0], verdict)
 
     def test_no_room_next_to_windows_is_stick_only_with_the_sizes(self):
         lines, choices = self.screen(self.facts(devices=[STICK, windows_disk(free_mb=1500)]))
@@ -206,7 +227,25 @@ class TheResult(Base):
         self.assertEqual(self.mod.decide(self.facts(uefi=False))['reasons'], ['bios'])
         mbr = dict(windows_disk(), pttype='dos')
         self.assertEqual(self.mod.decide(self.facts(devices=[STICK, mbr]))['reasons'], ['layout'])
-        self.assertEqual(self.mod.decide(self.facts(devices=[STICK]))['reasons'], ['no-disk'])
+
+    def test_no_disk_has_its_own_agreed_screen(self):
+        """Owner, 18 December 2026: replaces the Stick only text with "no disk was found inside it"."""
+        result = self.mod.decide(self.facts(devices=[STICK]))
+        self.assertEqual((result['verdict'], result['reasons']), ('nodisk', ['no-disk']))
+        lines, choices = self.screen(self.facts(devices=[STICK]))
+        self.assertEqual(lines, ['No disk was found inside it. This PC can run the thin client from the stick however, '
+                                 'installing on a hard disk will give you advantage of running multiple desks. Contact '
+                                 'your Administrator.',
+                                 'The full result goes to your administrator once this PC is approved.'])
+        self.assertEqual(choices, 'Enter: restart')
+        # with no disk, a BIOS start says the same screen; the BIOS reason goes to the full result
+        both = self.mod.decide(self.facts(devices=[STICK], uefi=False))
+        self.assertEqual((both['verdict'], both['reasons']), ('nodisk', ['bios', 'no-disk']))
+        # disks behind Intel RST say the RST reason instead
+        rst = {'lines': [], 'rst': 'Intel RST remapping', 'intel_raid': True}
+        self.assertEqual(self.mod.decide(self.facts(devices=[STICK], storage=rst))['verdict'], 'stick')
+        code, out = TheScreen.run_show(self, 'nodisk', ['i', ''])
+        self.assertEqual(code, 0, 'no install from the no-disk result')
 
     def test_a_blank_second_disk_is_installable(self):
         blank = {'path': '/dev/sdb', 'type': 'disk', 'size': 256 * 10 ** 9, 'model': 'SSD', 'children': []}
@@ -226,7 +265,8 @@ class TheScreen(Base):
     def run_show(self, verdict, answers):
         answers = list(answers)
         out = []
-        result = {'verdict': verdict, 'reasons': ['network'] if verdict != 'fine' else [], 'values': {}, 'desks': 2,
+        result = {'verdict': verdict, 'reasons': ['network'] if verdict not in ('fine', 'nodisk') else [], 'values': {},
+                  'desks': 2,
                   'note': ''}
         with mock.patch.object(self.mod, 'ask', lambda prompt: (out.append(prompt), answers.pop(0))[1]), \
                 mock.patch.object(self.mod, 'say', lambda text='': out.append(text)):

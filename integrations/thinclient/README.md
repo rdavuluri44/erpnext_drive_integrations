@@ -476,16 +476,20 @@ on this PC (keep Windows)". `thinclient-check-pc` checks the PC and shows one re
 | Checking | Checking this PC… about one minute. | none |
 | All fine | **This PC is ready.** The thin client can be installed next to Windows. It can run N desks. | I: Install next to Windows (the install screens of "Install on this PC (keep Windows)", in the same start) · Enter: restart |
 | Stick only | This PC can run the thin client from the stick, but it can't be installed next to Windows yet: <reason>. | Enter: restart |
+| No disk (owner, 18 December 2026; replaces Stick only with "no disk was found inside it") | No disk was found inside it. This PC can run the thin client from the stick however, installing on a hard disk will give you advantage of running multiple desks. Contact your Administrator. | Enter: restart |
 | Can't run | This PC can't run the thin client: <reason>. | Enter: restart |
+| Virtualization off (**proposed** 18 December 2026), on every result above the last line | Virtualization is switched off in this PC's BIOS. Switch it on to run more than one desk. | |
 | Last line of every result | The full result goes to your administrator once this PC is approved. | |
 
 Reasons: "the disk uses Intel RST: switch the storage mode to AHCI in the BIOS"; "only N GB free next to Windows; it
 needs at least M GB"; "BitLocker is on: turn it off first, or have the recovery key ready"; "no Wi-Fi driver for this
-PC's Wi-Fi: use a network cable or a USB Wi-Fi adapter"; "no network found"; "virtualization is switched off in the BIOS:
-it runs one desk only" (informational: a line under the desks on "All fine"). Several reasons are joined with "; ".
+PC's Wi-Fi: use a network cable or a USB Wi-Fi adapter"; "no network found". Several reasons are joined with "; ".
 **Proposed, not yet agreed** (situations the table has none for; the owner agrees them before an image carries this
 screen): "it starts the old way (BIOS): switch it to UEFI in the BIOS"; "Windows' disk is not set up the UEFI way"
-(an MBR disk, or no EFI partition); "no disk was found inside it".
+(an MBR disk, or no EFI partition); and the virtualization line above, which replaces the informational reason
+"virtualization is switched off in the BIOS: it runs one desk only" (owner, 18 December 2026: "somewhere in the
+dialogues, the user should be guided to switch on virtualization in bios if its set to off"). The line is shown only
+when the processor has virtualization and the firmware switched it off; nothing extra when it has none.
 
 How it decides (one rule with the install it leads to: `thinclient-install`'s `classify`):
 - **Can't run:** no Wi-Fi interface and no cable in a wired card (a wired card that is off is switched on for up to
@@ -494,8 +498,10 @@ How it decides (one rule with the install it leads to: `thinclient-install`'s `c
 - **Stick only:** the PC started the BIOS way; Intel RST (an Intel controller in RAID mode with NVMe disks remapped
   behind it, VMD without its driver, or RAID mode with no disk that can take the thin client); BitLocker on a disk; no
   disk that "Install on this PC (keep Windows)" can use: less than 2056 MB (shown as 2.2 GB) unallocated next to
-  Windows' EFI partition, an MBR disk or one without an EFI partition, no disk seen. A blank second disk, or a disk that
-  has the thin client already (upgrade or remove), counts as usable.
+  Windows' EFI partition, an MBR disk or one without an EFI partition. A blank second disk, or a disk that has the
+  thin client already (upgrade or remove), counts as usable.
+- **No disk:** none of the PC's own disks seen (and no Intel RST to explain it): the No disk screen; any other reason
+  (a BIOS start) goes to the full result only.
 - **All fine:** otherwise. Desks (P281's rules): virtualization on (`/dev/kvm`), at least 8 GB as sold (90 % of it as
   MemTotal), capped by the monitors the graphics drive at once, `host.desks_max`'s default (2) and 4; else 1.
 - Secure Boot, TPM, Bluetooth and the graphics outputs are in the full result only.
