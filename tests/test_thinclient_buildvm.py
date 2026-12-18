@@ -708,6 +708,7 @@ class ScriptFlows(unittest.TestCase):
         self.assertFalse([line for line in out if key[:8] in line])
         self.assertFalse([c for c in self.calls if any(key in str(a) for a in c)])
         self.assertTrue(any('builder-1a2b3c' in line for line in out))
+        self.assertIn(['systemctl', 'restart', '--no-block', 'thinclient-buildvm-check.service'], self.calls)
         with mock.patch.object(self.script.sys, 'stdin', mock.Mock(read=lambda n: 'not a key at all; rm -rf\n')), \
                 mock.patch.object(self.script, 'facts', lambda c: ready_facts()), mock.patch('builtins.print'):
             self.assertEqual(self.script.main(['x', 'join']), 1)
@@ -737,6 +738,24 @@ class ScriptFlows(unittest.TestCase):
         # once QEMU runs, the copy in memory goes too
         with mock.patch.object(self.script, 'qmp', lambda cmds: [{'return': {'status': 'running'}}]), \
                 mock.patch('builtins.print'):
+            self.assertEqual(self.script.cmd_started(), 0)
+        self.assertFalse(os.path.exists(tcbuildvm.JOIN_RUN_FILE))
+
+    def test_started_waits_for_qemu_before_the_copy_exists(self):
+        # Type=exec: systemd runs "started" before "run" has written the copy (18 December 2026: the copy stayed)
+        answers = iter([OSError('no socket yet'), OSError('no socket yet'), 'write', 'running'])
+
+        def qmp(cmds):
+            step = next(answers)
+            if isinstance(step, OSError):
+                raise step
+            if step == 'write':      # meanwhile "run" writes the copy and becomes QEMU
+                Path(tcbuildvm.JOIN_RUN_FILE).write_text('{}', encoding='utf-8')
+                return [{'return': {'status': 'prelaunch'}}]
+            return [{'return': {'status': 'running'}}]
+        with mock.patch.object(self.script, 'qmp', qmp), mock.patch.object(self.script.time, 'sleep', lambda s: None), \
+                mock.patch('builtins.print'):
+            self.assertFalse(os.path.exists(tcbuildvm.JOIN_RUN_FILE))
             self.assertEqual(self.script.cmd_started(), 0)
         self.assertFalse(os.path.exists(tcbuildvm.JOIN_RUN_FILE))
 

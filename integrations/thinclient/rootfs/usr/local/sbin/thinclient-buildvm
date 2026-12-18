@@ -312,9 +312,9 @@ def qmp(commands, timeout=5):
 
 
 def cmd_started():
-    """Once QEMU runs the VM (it read its fw_cfg files at its start), the join key's copy in memory is deleted."""
-    if not os.path.exists(tcbuildvm.JOIN_RUN_FILE):
-        return 0
+    """Once QEMU runs the VM (it read its fw_cfg files at its start), the join key's copy in memory is deleted. With
+    Type=exec, systemd runs this as soon as "thinclient-buildvm run" has started, before it has written the copy and
+    become QEMU (the virtual PC, 18 December 2026: the copy stayed): so it always waits for QEMU first."""
     deadline = time.time() + STARTED_SECONDS
     while time.time() < deadline:
         try:
@@ -596,6 +596,7 @@ def cmd_join(argv):
     finally:
         os.rmdir(where)
     log(f"join key kept for the VM's next start (name {tcbuildvm.builder_name(found.get('short', ''))}); single use")
+    run(['systemctl', 'restart', '--no-block', CHECK_UNIT])   # the report says a key is waiting
     print(f"kept: {tcbuildvm.builder_name(found.get('short', ''))} joins the private network at the VM's next start"
           + (' (it runs now: it joins after it has stopped and started again)'
              if run(['systemctl', 'is-active', tcbuildvm.UNIT]).stdout.strip() == 'active' else ''))
