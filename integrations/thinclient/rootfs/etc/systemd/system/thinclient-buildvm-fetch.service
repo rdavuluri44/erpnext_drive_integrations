@@ -9,7 +9,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-Slice=thinclient-host-build.slice
+Slice=tcbuildvm.slice
 ExecStart=/usr/local/sbin/thinclient-buildvm fetch
 Nice=19
 CPUWeight=idle

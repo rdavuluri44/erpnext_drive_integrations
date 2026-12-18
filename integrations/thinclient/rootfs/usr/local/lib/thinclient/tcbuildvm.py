@@ -12,7 +12,8 @@ signed settings, thinclient-buildvm check decides (decide), in this order:
      Windows), never from a stick or another USB disk (P274's own-device lookup: tcown.own_disk);
   3. the PC has virtualization (/dev/kvm) and QEMU is in the image;
   4. its disk, a partition of our own named TC_BUILD on that same disk, is there and at least builds.disk_gb big. When
-     it is missing, thinclient-buildvm check makes it (plan_partition): exactly builds.disk_gb, in the disk's largest
+     it is missing and every other condition but the VM's system holds (5 included), thinclient-buildvm check makes it
+     (plan_partition): exactly builds.disk_gb, in the disk's largest
      free space only (a GPT disk; P266's "Remove Windows" frees Windows' space), with no other partition moved, resized
      or written. Without enough free space the report says how much there is;
   5. at least one admin SSH key is in the signed settings (admin.ssh_keys, P287: the same keys as the admins' SSH into
@@ -41,8 +42,8 @@ runs, an idle VM gives free memory back too (virtio-balloon free page reporting)
 
 While it runs, the person at the PC still comes first: the lowest processor weight (CPUWeight=idle, nice 19, idle I/O),
 at most builds.cpu_percent of the processor threads (CPUQuota) and builds.memory_percent of the memory (MemoryMax, no
-swap); the VM is the first thing the kernel ends when memory runs out. The service sits in thinclient-host-build.slice
-(P281's host layer: desk-1, desk-2 and on, then the build VM last). The VM is a separate machine: no folder shared
+swap); the VM is the first thing the kernel ends when memory runs out. The service sits in tcbuildvm.slice, a
+top-level slice with the idle weight, so it is last against the kiosk, the PC's services and P281's desks alike. The VM is a separate machine: no folder shared
 with the kiosk, QEMU's user network (outbound only), its connections leave as the user tcbuild, which a firewall rule
 keeps off this machine, the office networks and the private network; its SSH port on this machine's loopback is open
 to the proxy's user (tcbuildproxy) only; its control socket and keys are root's. The idle power-off (P251) waits while
@@ -69,9 +70,8 @@ STATUS_FILE = os.path.join(RUN, 'status.json')
 IDLE_FILE = os.path.join(RUN, 'idle.json')
 KEYS_FILE = os.path.join(RUN, 'authorized_keys')
 QMP_SOCKET = os.path.join(RUN, 'qmp.sock')
-SLICE = 'thinclient-host-build.slice'   # P281's host layer: the build VM's place, after every desk
-CGROUP = os.environ.get('THINCLIENT_BUILDVM_CGROUP', '/sys/fs/cgroup/thinclient.slice/thinclient-host.slice/'
-                        'thinclient-host-build.slice/thinclient-buildvm.service')
+SLICE = 'tcbuildvm.slice'   # top level, idle weight: after the kiosk, the PC's services and every desk (P281)
+CGROUP = os.environ.get('THINCLIENT_BUILDVM_CGROUP', '/sys/fs/cgroup/tcbuildvm.slice/thinclient-buildvm.service')
 PORT = 2222                # the admin's way in: on the private-network interface only (thinclient-buildvm-proxy.socket)
 SSH_PORT = 22220           # QEMU's forward to the VM's SSH, on this machine's loopback; the proxy's user only
 INTERFACE = 'tailscale0'
@@ -83,7 +83,10 @@ JOIN_RUN_FILE = os.path.join(RUN, 'join.json')            # the key's one trip t
 JOIN_FILE = 'join.json'    # on TC_BUILD (root only, 0600): the key handed over by the admin, until the VM's next start
 CONSOLE_FILE = os.path.join(RUN, 'console.log')           # the VM's serial console (its boot messages), root only
 BOOT_WAIT_SECONDS = 240    # how long a connection waits for the VM's SSH after a start
-BUSY_PERCENT = 10          # the VM uses more than this share of one thread: it is working (not idle)
+# The VM uses more than this share of one thread: it is working (not idle). An idle VM's own upkeep (timers, its
+# services) measured about 10 % in a virtual PC (18 December 2026; 10 % never stopped it); a build uses a whole thread or
+# more.
+BUSY_PERCENT = 30
 MOUNT = os.path.join(RUN, 'disk')       # TC_BUILD, in the service's own mount namespace only (PrivateMounts)
 KVM = os.environ.get('THINCLIENT_KVM', '/dev/kvm')
 QEMU = os.environ.get('THINCLIENT_QEMU', '/usr/bin/qemu-system-x86_64')
@@ -422,12 +425,14 @@ def qualifies(cfg, facts):
 
 
 def wants_partition(cfg, facts):
-    """True when TC_BUILD is the first missing condition and the disk's free space holds builds.disk_gb."""
+    """True when TC_BUILD is all that is missing besides the VM's system (an admin key and enough memory included: a PC
+    nobody could use never gives up disk space) and the disk's free space holds builds.disk_gb."""
     if facts.get('build_part') or facts.get('free_bytes') is None:
         return False
-    state, reason = decide(cfg, facts)
-    return state == REFUSED and reason.startswith(f'no build VM disk ({PART})') and \
-        facts['free_bytes'] >= -(-cfg['disk_gb'] * GB // MIB) * MIB
+    size = -(-cfg['disk_gb'] * GB // MIB) * MIB
+    if facts['free_bytes'] < size:
+        return False
+    return qualifies(cfg, dict(facts, build_part='(to be made)', build_bytes=size))
 
 
 def decide(cfg, facts):

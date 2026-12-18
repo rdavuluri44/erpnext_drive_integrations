@@ -181,7 +181,10 @@ class Decision(unittest.TestCase):
                          (cfg(), ready_facts(build_part='', free_bytes=100 * GB, internal=False)),
                          (cfg(), ready_facts(build_part='', free_bytes=100 * GB, kvm=False)),
                          (cfg(skip_machines=['1a2b3c']), ready_facts(build_part='', free_bytes=100 * GB,
-                                                                     selected=False))):
+                                                                     selected=False)),
+                         # no admin key or too little memory: nobody could use it, so no disk space is taken
+                         (cfg(admin_keys=[]), ready_facts(build_part='', free_bytes=100 * GB, image=None)),
+                         (cfg(memory_percent=25), ready_facts(build_part='', free_bytes=100 * GB, mem_mb=4096))):
             self.assertFalse(tcbuildvm.wants_partition(c, facts), facts)
 
     def test_off_looks_at_nothing(self):
@@ -419,6 +422,21 @@ class Running(unittest.TestCase):
         self.assertTrue(stop)
         self.assertEqual(tcbuildvm.idle_step(state, 2300, False, 0, None, 10), ({}, False))
 
+    def test_an_idle_vms_own_upkeep_is_not_work(self):
+        # 18 December 2026: an idle VM used about 10 % of a thread in the virtual PC and was never stopped
+        state, stop = tcbuildvm.idle_step({}, 0, True, 0, 0, 5)
+        usage = 0
+        for minute in range(1, 7):
+            usage += int(0.2 * 60 * 10 ** 6)          # 20 % of one thread, every minute
+            state, stop = tcbuildvm.idle_step(state, minute * 60, True, 0, usage, 5)
+        self.assertTrue(stop)
+        state, stop = tcbuildvm.idle_step({}, 0, True, 0, 0, 5)
+        usage = 0
+        for minute in range(1, 7):
+            usage += int(0.9 * 60 * 10 ** 6)          # a build: most of a thread
+            state, stop = tcbuildvm.idle_step(state, minute * 60, True, 0, usage, 5)
+        self.assertFalse(stop)
+
     def test_cpu_usage(self):
         with tempfile.TemporaryDirectory() as d:
             self.assertIsNone(tcbuildvm.cpu_usage(d))
@@ -482,7 +500,7 @@ class Units(unittest.TestCase):
     def test_unit_files_are_well_formed(self):
         # every line before the first section is a comment (systemd warns about anything else), and no line of text
         # outside a comment lacks its key=value or section form
-        for path in sorted(UNITS.glob('thinclient-buildvm*')):
+        for path in sorted(UNITS.glob('thinclient-buildvm*')) + [UNITS / 'tcbuildvm.slice']:
             for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
                 if not line.strip() or line.startswith('#'):
                     continue
@@ -504,14 +522,17 @@ class Units(unittest.TestCase):
         for line in ('CPUWeight=idle', 'Nice=19', 'IOSchedulingClass=idle', 'MemorySwapMax=0', 'OOMScoreAdjust=1000',
                      'PrivateMounts=yes', 'ExecStop=/usr/local/sbin/thinclient-buildvm stop',
                      'ExecStartPost=-/usr/local/sbin/thinclient-buildvm started',
-                     'Wants=thinclient-buildvm-idle.timer', 'Slice=thinclient-host-build.slice'):
+                     'Wants=thinclient-buildvm-idle.timer', 'Slice=tcbuildvm.slice'):
             self.assertIn(line, vm)
-        # P281's host layer: the build VM's slice is under thinclient-host.slice (systemd nests slices by name)
-        self.assertEqual(tcbuildvm.SLICE, 'thinclient-host-build.slice')
-        self.assertIn('/thinclient.slice/thinclient-host.slice/thinclient-host-build.slice/thinclient-buildvm.service',
-                      tcbuildvm.CGROUP)
+        # the build VM's slice is at the top level (idle against the kiosk, the PC's services and P281's desks)
+        self.assertEqual(tcbuildvm.SLICE, 'tcbuildvm.slice')
+        self.assertNotIn('-', tcbuildvm.SLICE[:-len('.slice')])     # top level: systemd nests slices at each dash
+        slice_unit = self.unit('tcbuildvm.slice')
+        for line in ('CPUWeight=idle', 'IOWeight=1', 'MemoryLow=0'):
+            self.assertIn(line + '\n', slice_unit)
+        self.assertEqual(tcbuildvm.CGROUP, '/sys/fs/cgroup/tcbuildvm.slice/thinclient-buildvm.service')
         fetch = self.unit('thinclient-buildvm-fetch.service')
-        for line in ('Slice=thinclient-host-build.slice', 'CPUWeight=idle', 'IOSchedulingClass=idle', 'Nice=19',
+        for line in ('Slice=tcbuildvm.slice', 'CPUWeight=idle', 'IOSchedulingClass=idle', 'Nice=19',
                      'PrivateMounts=yes', 'ExecStart=/usr/local/sbin/thinclient-buildvm fetch'):
             self.assertIn(line, fetch)
         timer = self.unit('thinclient-buildvm-fetch.timer')

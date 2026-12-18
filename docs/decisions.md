@@ -11035,7 +11035,8 @@ check themselves in keep their existing workflows.
   1. **One list of admin keys:** the build VM takes P287's `admin.ssh_keys` (the same keys as the admins' SSH into the
      thin client); `builds.admin_keys` was never released and is removed. A change of `admin` decides the build VM again.
      Why: one place to add and remove an admin; a leaver's key goes once.
-  2. **`TC_BUILD` made by the thin client:** when it is the first thing missing, one GPT entry of exactly
+  2. **`TC_BUILD` made by the thin client:** when everything else but the VM's system holds (an admin key and enough
+     memory included, so a PC nobody could use gives up no disk space), one GPT entry of exactly
      `builds.disk_gb` in the disk's largest free space (`sgdisk --new`, `partx --add` for that one partition,
      `mkfs.ext4`); nothing else is moved, resized or written, a partition with any filesystem is never formatted.
   3. **The VM's own system** (Debian 13, user `build` without sudo, SSH by key only, rootless Podman, Temurin JDK 17 and
@@ -11050,8 +11051,13 @@ check themselves in keep their existing workflows.
      start, passed once by fw_cfg, deleted from the thin client once QEMU runs. Policy: `tag:admin-builder` ->
      `tag:builder:22`; a build VM reaches nothing. Not through the signed settings: that file is the same for every thin
      client and may travel over plain HTTP, and the owner's rule keeps keys out of admin settings.
-  5. **Below every desk:** the VM and its download run in `thinclient-host-build.slice`, which P281's host layer ships
-     (`thinclient-host.slice`: desk-1, desk-2 and on, then the build VM; systemd nests slices by name).
+  5. **Last of all:** the VM and its download run in `tcbuildvm.slice`, a top-level slice with the idle weight (shipped
+     by P279). CPU weights only count against siblings, so the idle weight sits at the top level, against
+     `system.slice` (the kiosk), `user.slice` and P281's `thinclient-host.slice` (the desks) alike; the name has no dash
+     because systemd nests `a-b.slice` under `a.slice`. Replaces, the same day, `thinclient-host-build.slice` under
+     P281's `thinclient-host.slice`: there the idle weight only counted against the desks, and on a one-desk PC the
+     build VM's parent competed at the default weight with the kiosk (owner's agreement through the coordinator,
+     18 December 2026: "go with your recommendation").
   Set aside: the join key in the signed settings (above); a reusable `tag:builder` key (one leak would let any machine
   join as a builder); Debian's own OpenJDK 17 (not in Debian 13); the Android SDK in our image (its licence).
 - **Alternatives set aside:** wake-on-LAN (owner: "lets drop WOL"); a VM running whenever the PC is on (holds memory

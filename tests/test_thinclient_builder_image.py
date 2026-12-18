@@ -41,6 +41,35 @@ def text(rel):
     return (RFS / rel).read_text(encoding='utf-8')
 
 
+class Scripts(unittest.TestCase):
+    def test_every_shell_script_parses(self):
+        """bash -n (sh -n for /bin/sh scripts) on every script of the build VM's image: a quote left open in a message
+        stopped the first real build (18 December 2026)."""
+        import shutil
+        shells = {'bash': shutil.which('bash'), 'sh': shutil.which('sh')}
+        if not shells['bash']:
+            self.skipTest('no bash here')
+        found = 0
+        for path in sorted(BUILDVM.rglob('*')):
+            if not path.is_file():
+                continue
+            head = path.read_bytes()[:40]
+            for shell in ('bash', 'sh'):
+                if head.startswith(f'#!/bin/{shell}'.encode()) or head.startswith(f'#!/usr/bin/env {shell}'.encode()):
+                    found += 1
+                    done = subprocess.run([shells[shell] or shells['bash'], '-n', str(path)], capture_output=True,
+                                          text=True)
+                    self.assertEqual(done.returncode, 0, f'{path.name}: {done.stderr.strip()}')
+        self.assertGreater(found, 3)
+
+    def test_our_files_never_carry_the_source_modes(self):
+        """cp -a put a tarball's group-writable folder modes on /etc/ssh, and sshd refused every key (18 December 2026)."""
+        text = (BUILDVM / 'customize_builder.sh').read_text(encoding='utf-8')
+        self.assertNotIn('cp -a "$here/rootfs', text)
+        self.assertIn('--no-preserve=mode,ownership', text)
+        self.assertIn('chmod 755 "$root/etc" "$root/etc/ssh"', text)
+
+
 class Manifest(unittest.TestCase):
     def build(self, folder, version='20261218-abc1234'):
         base = Path(folder) / version

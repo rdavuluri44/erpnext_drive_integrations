@@ -3,7 +3,7 @@
 # builder-lock.json. Adds our files, the pinned JDKs, Gradle and the private-network client (each checked by size and
 # SHA-256), the build user (no password, no sudo) and the services. Written with AI assistance (Claude Code).
 set -euo pipefail
-root=${1:?the new system's root folder}
+root=${1:?the root folder of the new system}
 [ -d "$root/etc" ] || { echo "customize_builder.sh: $root is not a system's root folder" >&2; exit 1; }
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 lock=${BUILDER_LOCK:-$here/builder-lock.json}
@@ -16,7 +16,12 @@ dest_of() {
 }
 
 echo "== our files"
-cp -a "$here/rootfs/." "$root/"
+# Never the source tree's modes or owners (a checkout or tarball can make folders group-writable, and cp -a would put
+# that on /etc and /etc/ssh: sshd then refuses every key, as the first virtual-PC round found on 18 December 2026).
+# New folders 755, files 644, owned by root; the scripts get 755 below.
+(umask 022 && cp -rT --no-preserve=mode,ownership "$here/rootfs" "$root")
+chown -R root:root "$root/etc/ssh" "$root/etc/systemd/system" "$root/usr/local"
+chmod 755 "$root/etc" "$root/etc/ssh" "$root/etc/ssh/sshd_config.d"
 chmod 755 "$root/usr/local/sbin/builder-data" "$root/usr/local/sbin/builder-keys" "$root/usr/local/sbin/builder-join" \
   "$root/usr/local/bin/builder-android-sdk"
 chmod 644 "$root/etc/ssh/sshd_config.d/builder.conf" "$root/etc/fstab" "$root/etc/environment"
