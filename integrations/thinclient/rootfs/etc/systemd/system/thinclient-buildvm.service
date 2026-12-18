@@ -4,8 +4,8 @@
 # held while it is not in use. thinclient-buildvm run decides once more, then sets this unit's ceilings (CPUQuota,
 # MemoryMax) from the settings and becomes QEMU; the person at the PC always comes first (lowest processor weight, nice
 # 19, idle I/O) and the service sits in thinclient-host-build.slice, after every desk (P281's host layer, which ships the
-slice units). While it is active the idle power-off (P251) waits. Its mounts (TC_BUILD) are its own. Once QEMU runs,
-ExecStartPost deletes the copy of a join key it has read.
+# slice units). While it is active the idle power-off (P251) waits. Its mounts (TC_BUILD) are its own. Once QEMU runs,
+# ExecStartPost deletes the copy of a join key it has read.
 [Unit]
 Description=Thin client build VM (on demand, P279)
 After=thinclient-settings.service local-fs.target systemd-networkd.service

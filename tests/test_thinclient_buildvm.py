@@ -479,6 +479,15 @@ class Units(unittest.TestCase):
     def unit(self, name):
         return (UNITS / name).read_text(encoding='utf-8')
 
+    def test_unit_files_are_well_formed(self):
+        # every line before the first section is a comment (systemd warns about anything else), and no line of text
+        # outside a comment lacks its key=value or section form
+        for path in sorted(UNITS.glob('thinclient-buildvm*')):
+            for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+                if not line.strip() or line.startswith('#'):
+                    continue
+                self.assertRegex(line, r'^(\[[A-Za-z]+\]|[A-Za-z]+=.*)$', f'{path.name}:{number}')
+
     def test_socket_on_the_private_network_only(self):
         sock = self.unit('thinclient-buildvm-proxy.socket')
         self.assertIn('ListenStream=2222\n', sock)
