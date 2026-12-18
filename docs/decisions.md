@@ -11090,8 +11090,10 @@ check themselves in keep their existing workflows.
      the processor has
      virtualization and the firmware switched it off, "Virtualization is switched off in this PC's BIOS. Switch it on to run more than one desk."; replaces the informational reason "virtualization is
      switched off in the BIOS: it runs one desk only". Nothing extra when the processor has none.
-  5. **No other way of installing is suggested** (owner, 18 December 2026): the desks line stays "It can run N desks."
-     as agreed, and no screen, guide or SOP of this change suggests erasing Windows or running the thin client only.
+  5. **No other way of installing is suggested** (owner, 18 December 2026): no screen, guide or SOP of this change
+     suggests erasing Windows or running the thin client only.
+  6. **The desks line is removed** (owner, 18 December 2026: "not necessary. how many desks to run is dependent on the resources. its not a decision nor a commitment"). *Replaces* the agreed All fine line "It can run N
+     desks." of 17 December 2026; the count stays in the full result for the administrator.
 - **Alternatives set aside:** checking from Windows (`install.cmd`): it cannot see what the thin client's kernel sees
   (the RST remapping, the drivers, the graphics outputs); a separate list of what can be installed: it would drift from
   the install's own rule; showing the full result on the screen: the owner's rule keeps device names off it.

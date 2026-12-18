@@ -64,7 +64,8 @@ all goes nice, you let me install in the same session".
   space and what the install could do on it, BitLocker, virtualization, memory, the desks it could run, the graphics
   outputs, Wi-Fi, the wired cards and their cable, Bluetooth, and tc-diag's hardware, storage, disks, boot and Windows
   sections. No passwords, no network names.
-- "It can run N desks." is the PC's capacity (P281's rules: virtualization, memory, the monitors it can drive).
+- The desks the PC could run (P281's rules: virtualization, memory, the monitors it can drive) are in the full result
+  only, for the admin; the screen does not show them (owner, 18 December 2026).
 
 ## When it goes wrong
 

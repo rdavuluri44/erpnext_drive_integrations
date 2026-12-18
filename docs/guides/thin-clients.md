@@ -2211,7 +2211,7 @@ multiple desks in the report also. if all goes nice, you let me install in the s
 1. **IT, at the PC:** start it from any current thin-client stick holding Space (Shift or Esc on a PC that GRUB
    starts), pick **Check PC compatibility to install Thin Client alongside your OS**. "Checking this PC… about one minute." The PC is not changed.
 2. **The result** is one of four, each ending "The full result goes to your administrator once this PC is approved.":
-   - **All fine:** "This PC is ready. The thin client can be installed next to Windows." and "It can run N desks."
+   - **All fine:** "This PC is ready. The thin client can be installed next to Windows."
      Press **I** for "Install next to Windows": the install screens of "Install on this PC (keep Windows)" follow at
      once (choose the disk, type INSTALL). Or Enter to restart.
    - **Stick only:** the PC runs the thin client from the stick but cannot have it installed next to Windows yet; the
@@ -2245,8 +2245,9 @@ multiple desks in the report also. if all goes nice, you let me install in the s
   off adds, on every result screen, "Virtualization is switched off in this PC's BIOS. Switch it on to run more than one
   desk." (owner, 18 December 2026: "the user should be guided to switch on virtualization in bios if its set to off";
   the line agreed the same day; replaces the informational reason "virtualization is switched off in the BIOS: it runs
-  one desk only"). Nothing extra when the processor has none. "It can run N desks." is the PC's capacity under P281's
-  rules, as agreed; no screen, guide or SOP suggests another way of installing (owner, 18 December 2026).
+  one desk only"). Nothing extra when the processor has none. The desk count is in the full result only: the line "It
+  can run N desks." agreed on 17 December was **removed** on 18 December 2026 (owner: "not necessary. how many desks to run is dependent on the resources. its not a decision nor a commitment"). No screen, guide or SOP
+  suggests another way of installing (owner, 18 December 2026).
 - **The result is kept and sent, never shown in full.** Device paths, controllers, sizes, Secure Boot, TPM, Bluetooth,
   the graphics outputs and tc-diag's sections go to `check-pc.txt`; the support report sends them only once the PC is
   approved (the report goes only through the private network).

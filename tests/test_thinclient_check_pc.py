@@ -87,7 +87,8 @@ class TheAgreedTexts(Base):
         self.assertEqual(self.mod.MENU_TITLE, 'Check PC compatibility to install Thin Client alongside your OS')
         self.assertEqual(texts['checking'], 'Checking this PC… about one minute.')
         self.assertEqual(texts['fine'], 'This PC is ready. The thin client can be installed next to Windows.')
-        self.assertEqual(texts['desks'].format(n=2), 'It can run 2 desks.')
+        self.assertNotIn('desks', texts, 'the desks line is not shown (owner, 18 December 2026)')
+        self.assertNotIn('desk', texts)
         self.assertEqual(texts['stick'].format(reason='R'),
                          "This PC can run the thin client from the stick, but it can't be installed next to Windows "
                          'yet: R.')
@@ -148,11 +149,16 @@ class TheAgreedTexts(Base):
 
 
 class TheResult(Base):
-    def test_all_fine_offers_the_install_with_the_desks(self):
+    def test_all_fine_offers_the_install_without_a_desks_line(self):
+        # owner, 18 December 2026: "It can run N desks." is not shown ("its not a decision nor a commitment"); the count
+        # stays in the full result for the administrator
         lines, choices = self.screen(self.facts())
         self.assertEqual(lines, ['This PC is ready. The thin client can be installed next to Windows.',
-                                 'It can run 2 desks.',
                                  'The full result goes to your administrator once this PC is approved.'])
+        self.assertFalse(any('desk' in line.lower() and 'virtualization' not in line.lower() for line in lines))
+        facts = self.facts()
+        self.assertIn('desks it could run (the full result only): 2',
+                      self.mod.full_text(facts, self.mod.decide(facts), sections=False).decode())
         self.assertEqual(choices, 'I: Install next to Windows · Enter: restart')
 
     def test_desks_follow_p281_s_rules(self):
@@ -178,8 +184,7 @@ class TheResult(Base):
             self.assertEqual(lines[-2:], [line, last], verdict)
             self.assertEqual(lines.count(line), 1, verdict)
         lines, _ = self.screen(self.facts(virt='off'))
-        self.assertEqual(lines, ['This PC is ready. The thin client can be installed next to Windows.',
-                                 'It can run 1 desk.', line, last])
+        self.assertEqual(lines, ['This PC is ready. The thin client can be installed next to Windows.', line, last])
         for verdict, facts in cases.items():
             facts = dict(facts, virtualization='none')
             lines, _ = self.screen(facts)
@@ -262,7 +267,7 @@ class TheResult(Base):
         facts = self.facts(devices=[STICK, windows_disk(free_mb=1500)])
         text = self.mod.full_text(facts, self.mod.decide(facts), sections=False).decode()
         for part in ('result: stick; reasons: space', 'Secure Boot on; TPM: 2.0', 'virtualization: on',
-                     'desks it could run: 2', 'graphics outputs: eDP-1, HDMI-A-1, DP-1', 'Wi-Fi: wlan0',
+                     'desks it could run (the full result only): 2', 'graphics outputs: eDP-1, HDMI-A-1, DP-1', 'Wi-Fi: wlan0',
                      'wired: enp1s0 cable out', 'Bluetooth: hci0', '/dev/nvme0n1', '1500 MB unallocated',
                      'shown: This PC can run the thin client from the stick'):
             self.assertIn(part, text)

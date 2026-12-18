@@ -91,8 +91,8 @@ MENU_TITLE = 'Check PC compatibility to install Thin Client alongside your OS'
 TEXTS = {
     'checking': 'Checking this PC… about one minute.',
     'fine': f'{BOLD}This PC is ready.{PLAIN} The thin client can be installed next to Windows.',
-    'desks': 'It can run {n} desks.',
-    'desk': 'It can run 1 desk.',
+    # "It can run N desks." is no longer shown (owner, 18 December 2026: "not necessary. how many desks to run is
+    # dependent on the resources. its not a decision nor a commitment"); the count stays in the full result only.
     'stick': "This PC can run the thin client from the stick, but it can't be installed next to Windows yet: {reason}.",
     'cannot': "This PC can't run the thin client: {reason}.",
     # owner, 18 December 2026 (replaces the Stick only text with "no disk was found inside it"): no disk at all
@@ -404,7 +404,7 @@ def screen_lines(result):
     """The result screen's lines, then its choices."""
     verdict = result['verdict']
     if verdict == 'fine':
-        lines = [TEXTS['fine'], TEXTS['desk'] if result['desks'] == 1 else TEXTS['desks'].format(n=result['desks'])]
+        lines = [TEXTS['fine']]
     elif verdict == 'nodisk':
         lines = [TEXTS['nodisk']]
     else:
@@ -425,7 +425,7 @@ def full_text(facts, result, sections=True):
              'shown: ' + ' | '.join(re.sub(r'\x1b\[[0-9;]*m', '', line) for line in screen_lines(result)[0]),
              f'start: {"UEFI" if fw["uefi"] else "BIOS (legacy)"}'
              + (f', Secure Boot {fw["secure_boot"]}' if fw['uefi'] else '') + f'; TPM: {fw["tpm"]}',
-             f'virtualization: {facts["virtualization"]}; memory: {facts["memory_mb"]} MB; desks it could run: '
+             f'virtualization: {facts["virtualization"]}; memory: {facts["memory_mb"]} MB; desks it could run (the full result only): '
              f'{result["desks"]} (P281: virtualization, at least {MIN_MEMORY_GB} GB, monitors at once '
              f'{gfx["monitors"]}, desks_max {DESKS_MAX})',
              f'graphics outputs: {", ".join(gfx["outputs"]) or "none seen"}; connected: '

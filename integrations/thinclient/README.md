@@ -474,7 +474,7 @@ on this PC (keep Windows)". `thinclient-check-pc` checks the PC and shows one re
 |---|---|---|
 | Shift menu on the stick | Check PC compatibility to install Thin Client alongside your OS (owner, 18 December 2026; replaces "Check this PC") | |
 | Checking | Checking this PC… about one minute. | none |
-| All fine | **This PC is ready.** The thin client can be installed next to Windows. It can run N desks. | I: Install next to Windows (the install screens of "Install on this PC (keep Windows)", in the same start) · Enter: restart |
+| All fine | **This PC is ready.** The thin client can be installed next to Windows. (The line "It can run N desks." was removed, owner, 18 December 2026: "not necessary. how many desks to run is dependent on the resources. its not a decision nor a commitment"; the count stays in the full result.) | I: Install next to Windows (the install screens of "Install on this PC (keep Windows)", in the same start) · Enter: restart |
 | Stick only | This PC can run the thin client from the stick, but it can't be installed next to Windows yet: <reason>. | Enter: restart |
 | No disk (owner, 18 December 2026; replaces Stick only with "no disk was found inside it") | No disk was found inside it. This PC can run the thin client from the stick however, installing on a hard disk will give you advantage of running multiple desks. Contact your Administrator. | Enter: restart |
 | Can't run | This PC can't run the thin client: <reason>. | Enter: restart |
@@ -502,7 +502,7 @@ How it decides (one rule with the install it leads to: `thinclient-install`'s `c
   thin client already (upgrade or remove), counts as usable.
 - **No disk:** none of the PC's own disks seen (and no Intel RST to explain it): the No disk screen; any other reason
   (a BIOS start) goes to the full result only.
-- **All fine:** otherwise. Desks (P281's rules): virtualization on (`/dev/kvm`), at least 8 GB as sold (90 % of it as
+- **All fine:** otherwise. Desks, for the full result only (P281's rules): virtualization on (`/dev/kvm`), at least 8 GB as sold (90 % of it as
   MemTotal), capped by the monitors the graphics drive at once, `host.desks_max`'s default (2) and 4; else 1.
 - Secure Boot, TPM, Bluetooth and the graphics outputs are in the full result only.
 - Every fact, the result and what was shown, then tc-diag's `hardware`, `storage`, `disks`, `boot` and `windows`
