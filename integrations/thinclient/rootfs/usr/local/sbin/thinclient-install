@@ -40,7 +40,7 @@ asks for RESET typed and leaves a mark on TC_DATA; then the PC restarts and the 
 Remove Windows from this PC (P266, owner 15 December 2026; tc_mode=remove with tc_os=<the system partition's ID>, a
 line of the menu of a PC with the thin client next to Windows or Linux): handed to thinclient-remove-system, which asks
 for ERASE typed twice. When it failed ("Enter: back to the menu") the PC restarts into its start menu.
-Check this PC (P293, tc_mode=check, a stick only): handed to thinclient-check-pc, which checks the PC and shows the
+Check PC compatibility to install Thin Client alongside your OS (P293, tc_mode=check, a stick only): handed to thinclient-check-pc, which checks the PC and shows the
 agreed result; when it is "All fine" and the person chooses "Install next to Windows", the install screens follow here
 in the same start (as "Install on this PC (keep Windows)").
 Remove the thin client from this PC, from the office desktop's own menu (P265; tc_mode=remove on a desktop,
@@ -658,7 +658,7 @@ def main():
         say('thinclient-install runs only in the stick\'s install mode (tc_mode=install, remove, makestick, erase, '
             'reset or check).')
         return 2
-    if which == 'check':   # P293: "Check this PC"; on "All fine" the person may go straight on to the install screens
+    if which == 'check':   # P293: "Check PC compatibility to install Thin Client alongside your OS"; on "All fine" the person may go straight on to the install screens
         try:
             code = subprocess.run([CHECK_PC]).returncode
         except (OSError, subprocess.SubprocessError):

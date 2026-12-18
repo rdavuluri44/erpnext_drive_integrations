@@ -163,7 +163,7 @@ the bundles about 180 MB instead of 704 MB. Images from before P240 ignore the i
 | `rootfs/usr/local/lib/thinclient/tcchunks.py` | P240: the system image cut into pieces for delta updates (the index's format, the cut, the running image's pieces); `measure OLD NEW` says what an update between two images fetches. |
 | `rootfs/usr/local/sbin/thinclient-install` | The stick's install mode (P218): "Install on this PC" and "Remove from this PC" on a text screen; on a PC that already has the thin client, Installed vs this stick and Upgrade, Remove or Cancel. Hands `tc_mode=makestick` to `thinclient-make-stick` and `tc_mode=erase` to `thinclient-erase-install`. |
 | `rootfs/usr/local/sbin/thinclient-erase-install` | "Erase this PC and install the thin client only" (P233): from a stick, lists the PC's internal disks (never the stick, never a removable or USB disk) with what is on them, looked at read-only; quick or full erase; ERASE typed; writes a fresh, unapproved thin client with `thinclient-make-stick`'s writer (the stick's layout, so it starts the UEFI and the BIOS way and updates as a stick); a firmware boot entry first on UEFI PCs; the stick taken out before the restart; each run noted in the stick's `make-stick.log`. |
-| `rootfs/usr/local/sbin/thinclient-check-pc` | "Check this PC" (P293): from the stick's menu only; the disk controller and mode, the disks as the stick's install sees them, BitLocker, the start mode, Secure Boot, TPM, virtualization and the desks P281 would give, Wi-Fi, a wired link, Bluetooth, the graphics outputs; only the agreed texts (below); the full result to `check-pc.txt` on TC_DATA (sent by the support report); on "All fine", "Install next to Windows" goes on to the install screens in the same start. |
+| `rootfs/usr/local/sbin/thinclient-check-pc` | "Check PC compatibility to install Thin Client alongside your OS" (P293): from the stick's menu only; the disk controller and mode, the disks as the stick's install sees them, BitLocker, the start mode, Secure Boot, TPM, virtualization and the desks P281 would give, Wi-Fi, a wired link, Bluetooth, the graphics outputs; only the agreed texts (below); the full result to `check-pc.txt` on TC_DATA (sent by the support report); on "All fine", "Install next to Windows" goes on to the install screens in the same start. |
 | `rootfs/usr/local/sbin/thinclient-make-stick` | "Make a new stick" (P226): from a stick or an office desktop, a fresh stick of the running good version onto a second, removable disk, laid out as `build_stick.sh` makes one, with the slot's signed list and nothing of the thin client's identity; shows only the agreed texts (P264, below) and only the sticks it can write; never the stick the PC started from (known again by its serial if re-plugged), the PC's own disks or the floppy; YES typed; read back; any failure ends on "Failed"; each run noted in `make-stick.log` on TC_DATA (sent by the support report). |
 | `blocklist.py`, `blocklist-lock.json` | P236: the personal profile's block list (adult, gambling, malware) from one pinned release of StevenBlack/hosts, only its sources whose licence allows commercial use; each file checked against its SHA-256 at the build (`build`); `pin --tag` moves the lock to a newer release in a pull request. |
 | `rootfs/usr/local/sbin/thinclient-power`, `rootfs/usr/local/lib/thinclient/tcpower.py`, `tcpower-bar` | P251: the monitor off after `power.screen_off_minutes` without input, and the PC off after `power.poweroff_minutes` at the sign-in page only, with a notice in the last minute (see "The monitor and the power-off when idle"). |
@@ -465,14 +465,14 @@ only repeated) is offered like any other once the start knows which stick it cam
 `/run/thinclient-own-device` says `result=own` for the stick this runs from). Only a start without that note (a menu
 from before P274) still leaves out a thin-client stick that was in at the start. The texts above are unchanged.
 
-### "Check this PC": what the screen says (P293, owner, 17 December 2026)
+### "Check PC compatibility to install Thin Client alongside your OS": what the screen says (P293, owner, 17 December 2026)
 
 A line of the stick's start menu only (`tc_mode=check`; never on a PC's own disk or an office desktop), above "Install
 on this PC (keep Windows)". `thinclient-check-pc` checks the PC and shows one result:
 
 | Situation | Text | Choices |
 |---|---|---|
-| Shift menu on the stick | Check this PC | |
+| Shift menu on the stick | Check PC compatibility to install Thin Client alongside your OS (owner, 18 December 2026; replaces "Check this PC") | |
 | Checking | Checking this PC… about one minute. | none |
 | All fine | **This PC is ready.** The thin client can be installed next to Windows. It can run N desks. | I: Install next to Windows (the install screens of "Install on this PC (keep Windows)", in the same start) · Enter: restart |
 | Stick only | This PC can run the thin client from the stick, but it can't be installed next to Windows yet: <reason>. | Enter: restart |

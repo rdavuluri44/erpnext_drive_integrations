@@ -7,7 +7,7 @@ it is released · **Owner of this SOP:** admin · **Last reviewed:** 17 December
 
 An install of the thin client next to Windows fails when the PC cannot take it: its disk is behind Intel RST, Windows'
 disk is locked by BitLocker or has no room, the PC starts the old (BIOS) way, or it has no network the thin client can
-use. "Check this PC" on the stick's start menu finds this out first, in about a minute, without changing the PC, and
+use. "Check PC compatibility to install Thin Client alongside your OS" on the stick's start menu finds this out first, in about a minute, without changing the PC, and
 says in plain words what to change. When all is fine it goes straight on to the install in the same session. The full
 result goes to the administrator with the PC's support report once the PC is approved.
 
@@ -30,7 +30,7 @@ all goes nice, you let me install in the same session".
 ## Steps
 
 1. Plug a current thin-client stick into the PC and start the PC from it, holding **Space** (Shift or Esc also work on
-   an old PC). Pick **Check this PC**.
+   an old PC). Pick **Check PC compatibility to install Thin Client alongside your OS**.
 2. Wait for the result ("Checking this PC… about one minute.").
 3. Read the result:
    - **"This PC is ready."** Press **I** to install next to Windows: the install screens follow (choose the disk, type
@@ -49,7 +49,7 @@ all goes nice, you let me install in the same session".
 4. Every result ends "The full result goes to your administrator once this PC is approved." Nothing else is needed at
    the PC. To let the admin see the full result, start the thin client from the same stick and have the PC approved
    (the stick sends it with its support report).
-5. **The admin** reads `== Check this PC` in the PC's support report (or, over SSH on the thin client started from that
+5. **The admin** reads `== Check PC compatibility to install Thin Client alongside your OS` in the PC's support report (or, over SSH on the thin client started from that
    stick, `cat /run/thinclient-data/check-pc.txt`) and keeps what matters with the work item in the private records.
 
 ## What is checked and recorded
@@ -66,15 +66,15 @@ all goes nice, you let me install in the same session".
 
 | What happens | What it means | Next step |
 |:--|:--|:--|
-| No "Check this PC" line in the menu | The stick has an update from before P293, or the PC started from its own disk | Let the stick update (start it normally once), or use a newer stick |
+| No "Check PC compatibility to install Thin Client alongside your OS" line in the menu | The stick has an update from before P293, or the PC started from its own disk | Let the stick update (start it normally once), or use a newer stick |
 | The result says "no network found" but a cable is in | The card has no driver in this system, or the cable or port is dead | Try another port or a USB adapter; the admin reads the wired cards in the full result |
 | "Install next to Windows" leads to a screen that refuses the disk | The disks changed between the check and the install | Restart, check again; tell the admin |
-| The admin's report has no `== Check this PC` part | The PC was not started from the same stick afterwards, or not approved yet | Start the thin client from that stick; approve it |
+| The admin's report has no `== Check PC compatibility to install Thin Client alongside your OS` part | The PC was not started from the same stick afterwards, or not approved yet | Start the thin client from that stick; approve it |
 
 ## Related
 
 - Guide: [Thin clients](../guides/thin-clients.md), section 14.
-- Module: `integrations/thinclient/README.md`, "Check this PC": what the screen says.
+- Module: `integrations/thinclient/README.md`, "Check PC compatibility to install Thin Client alongside your OS": what the screen says.
 - SOPs: [Approving a thin client](thin-client-approval.md), [Looking inside a thin client](thin-client-look-inside.md).
 - Work item: P293.
 

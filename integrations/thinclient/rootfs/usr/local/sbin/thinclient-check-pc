@@ -1,9 +1,9 @@
 #!/usr/bin/python3
-"""Check this PC (P293; owner, 17 December 2026: "lets build a 'verify compatibility of this pc to run thinclient as an
+"""Check PC compatibility to install Thin Client alongside your OS (P293; owner, 17 December 2026: "lets build a 'verify compatibility of this pc to run thinclient as an
 installed beside your windows' ... this could avoid failed runs"; "include virtualization support and multiple desks in
 the report also. if all goes nice, you let me install in the same session").
 
-Started on the text screen by thinclient-install when the stick's start menu line "Check this PC" was chosen
+Started on the text screen by thinclient-install when the stick's start menu line "Check PC compatibility to install Thin Client alongside your OS" was chosen
 (tc_mode=check; on a stick only). Nothing else of the thin client runs then: no kiosk, no network service, no vault, no
 private network. It changes nothing on the PC: disks are only read (Windows' partitions mounted read-only for the full
 result, as tc-diag does); a wired card is switched on for a few seconds to see whether a cable is in, then off again.
@@ -87,7 +87,7 @@ except ImportError:   # an image without P281: the same count from the ports alo
 
 BOLD, PLAIN = '\033[1m', '\033[0m'
 CLEAR = '\033[2J\033[H'
-MENU_TITLE = 'Check this PC'
+MENU_TITLE = 'Check PC compatibility to install Thin Client alongside your OS'
 TEXTS = {
     'checking': 'Checking this PC… about one minute.',
     'fine': f'{BOLD}This PC is ready.{PLAIN} The thin client can be installed next to Windows.',

@@ -93,7 +93,7 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
   like any other once the start knows which stick it came from (P274); before, a thin-client stick in at the start was
   always left out and "Enter: look again" only repeated.
 - **Checking a PC before installing** (P293, owner 17 December 2026): an IT person starts the PC from a stick holding
-  Space, picks "Check this PC" and reads the result (section 14; SOP [Checking a PC before installing the thin
+  Space, picks "Check PC compatibility to install Thin Client alongside your OS" and reads the result (section 14; SOP [Checking a PC before installing the thin
   client](../sop/thin-client-check-pc.md)). On "All fine" the same session goes on to the install.
 - **An old PC turned into a thin client only** (P233, owner 13 December 2026): an operator backs up what the PC's last
   user still needs, starts the PC from a stick holding Space (on every PC since P249) and picks "Erase this PC and
@@ -911,7 +911,7 @@ client](../sop/thin-client-approval.md).
 | File | What it does |
 |:--|:--|
 | `rootfs/usr/local/sbin/thinclient-erase-install` | "Erase this PC and install the thin client only" (P233): the disk list (`listed`, `refusal`, `held`), what is on each disk read-only (`systems`, `look_inside`, `found_in`), the words (`choose_kind`, `confirmed`), the erase (`quick_erase`, `full_erase`, `overwrite`), the boot entry (`firmware_entry`), the stick taken out (`wait_for_stick_out`); writes with `thinclient-make-stick`'s `write_stick`; started by `thinclient-install` for `tc_mode=erase`; `thinclient-stick`'s `fixed_disk` keeps an installed disk's partition table as written; tests `tests/test_thinclient_erase.py` |
-| `rootfs/usr/local/sbin/thinclient-check-pc` | "Check this PC" (P293): the facts (`firmware`, `storage`, `disks`, `virtualization`, `memory_mb`, `graphics`, `network`), the result (`decide`, `desk_count`, `screen_lines`), `check-pc.txt` on TC_DATA (`keep`); started by `thinclient-install` for `tc_mode=check`, exit 10 hands over to the install screens; tests `tests/test_thinclient_check_pc.py` (section 14) |
+| `rootfs/usr/local/sbin/thinclient-check-pc` | "Check PC compatibility to install Thin Client alongside your OS" (P293): the facts (`firmware`, `storage`, `disks`, `virtualization`, `memory_mb`, `graphics`, `network`), the result (`decide`, `desk_count`, `screen_lines`), `check-pc.txt` on TC_DATA (`keep`); started by `thinclient-install` for `tc_mode=check`, exit 10 hands over to the install screens; tests `tests/test_thinclient_check_pc.py` (section 14) |
 | `rootfs/usr/local/sbin/thinclient-make-stick` | "Make a new stick" (P226): the source check (`check_source`), the refusals (`refusal`), the layout (`write_stick`, `efi_files`, `fresh_state`, `start_code`), the read-back and `make-stick.log` (`note`); started by `thinclient-install` for `tc_mode=makestick`; tests `tests/test_thinclient_make_stick.py` |
 | `rootfs/usr/local/lib/thinclient/tcsdboot.py`, `thinclient-stick` (`sd_*`) | systemd-boot on UEFI PCs (P223): its lines from the boot state, boot counting, the move from GRUB with GRUB kept until systemd-boot has started the PC (`sd_move`, `sd_good`), `tc_loader=` on every kernel line (`sdboot`, `grub-efi`, `grub-pc`) |
 | `thinclient.py` | Checks the profile (defaults in `DEFAULTS`, ranges in `check_profile`) and renders the files below |
@@ -1024,7 +1024,7 @@ browser's home page is the Desk). If a page ever fills the screen with no way ba
 - SOP: [Removing Windows or Linux from a thin-client PC](../sop/thin-client-remove-other-system.md) (P266).
 - SOP: [Looking inside a thin client](../sop/thin-client-look-inside.md) (P287: the admins' SSH on the private network,
   by key, and `tc-diag`).
-- SOP: [Checking a PC before installing the thin client](../sop/thin-client-check-pc.md) (P293: "Check this PC" from
+- SOP: [Checking a PC before installing the thin client](../sop/thin-client-check-pc.md) (P293: "Check PC compatibility to install Thin Client alongside your OS" from
   the stick, the result and its reasons, the install in the same session).
 - Guides: [Sign-in](sign-in.md) (passkeys), [The Desk](desk-portal.md).
 - Work items: P166 (thin clients), P167 (the phone system's server), P48 (branch routers), P195 (office desktops),
@@ -1681,8 +1681,8 @@ a dangerous task. pl add multiple warnings.. atleast make the user type ERASE tw
 
   | How the PC started | Menu (Shift) |
   |---|---|
-  | From a USB stick, on a PC with the thin client next to Windows or Linux | Thin Client · Check this PC (P293) · Install on this PC (keep Windows) · Erase this PC and install the thin client only · Make a new stick · Reset this thin client · Remove the thin client from this PC · Remove Windows from this PC |
-  | From a USB stick, on any other PC (no other system next to the thin client, or nothing installed) | Thin Client · Check this PC (P293) · Install on this PC (keep Windows) · Erase this PC and install the thin client only · Make a new stick · Reset this thin client · This PC's own system (only if this PC has one) |
+  | From a USB stick, on a PC with the thin client next to Windows or Linux | Thin Client · Check PC compatibility to install Thin Client alongside your OS (P293) · Install on this PC (keep Windows) · Erase this PC and install the thin client only · Make a new stick · Reset this thin client · Remove the thin client from this PC · Remove Windows from this PC |
+  | From a USB stick, on any other PC (no other system next to the thin client, or nothing installed) | Thin Client · Check PC compatibility to install Thin Client alongside your OS (P293) · Install on this PC (keep Windows) · Erase this PC and install the thin client only · Make a new stick · Reset this thin client · This PC's own system (only if this PC has one) |
   | From this PC's disk, next to Windows or Linux | Thin Client · Windows · Make a new stick · Reset this thin client |
   | From this PC's disk, thin client only | Thin Client · Make a new stick · Reset this thin client |
 
@@ -2199,7 +2199,7 @@ table ("agreed, go"); and "The PC joins too": the PC itself stays a thin client 
 
 Written with AI assistance (Claude Code).
 
-## 14. "Check this PC" from the stick, with the install in the same session (P293)
+## 14. "Check PC compatibility to install Thin Client alongside your OS" from the stick, with the install in the same session (P293)
 
 Owner, 17 December 2026: on the old PC a stick plugged in before "Make a new stick" asked for it was not found ("Enter:
 Look again" repeated): "address this on your next delta". And: "lets build a 'verify compatibility of this pc to run
@@ -2209,7 +2209,7 @@ multiple desks in the report also. if all goes nice, you let me install in the s
 ### Workflow
 
 1. **IT, at the PC:** start it from any current thin-client stick holding Space (Shift or Esc on a PC that GRUB
-   starts), pick **Check this PC**. "Checking this PC… about one minute." The PC is not changed.
+   starts), pick **Check PC compatibility to install Thin Client alongside your OS**. "Checking this PC… about one minute." The PC is not changed.
 2. **The result** is one of three, each ending "The full result goes to your administrator once this PC is approved.":
    - **All fine:** "This PC is ready. The thin client can be installed next to Windows." and "It can run N desks."
      Press **I** for "Install next to Windows": the install screens of "Install on this PC (keep Windows)" follow at
@@ -2218,13 +2218,13 @@ multiple desks in the report also. if all goes nice, you let me install in the s
      reasons say what to change (for example "switch the storage mode to AHCI in the BIOS"). Enter restarts.
    - **Can't run:** no network the thin client can use; the reason says what to plug in. Enter restarts.
 3. **The administrator** gets the full result in the PC's support report once it runs the thin client from that stick
-   and is approved (`== Check this PC` in the report); the stick keeps the last one in `check-pc.txt` on its `TC_DATA`.
+   and is approved (`== Check PC compatibility to install Thin Client alongside your OS` in the report); the stick keeps the last one in `check-pc.txt` on its `TC_DATA`.
    Over SSH: `cat /run/thinclient-data/check-pc.txt` on the thin client started from that stick.
 4. **"Make a new stick"** finds a stick already plugged in when its screen opens (not the stick the PC started from).
 
 ### Logic
 
-- **Only the agreed texts** (owner, 17 December 2026; table in the module README, "Check this PC": what the screen
+- **Only the agreed texts** (owner, 17 December 2026; table in the module README, "Check PC compatibility to install Thin Client alongside your OS": what the screen
   says). Three reasons for situations the table has none for are **proposed, not agreed**: a BIOS start, a Windows disk
   without the UEFI layout, no disk seen. They are marked so in the code and must be agreed before an image carries this
   screen.
@@ -2258,7 +2258,7 @@ multiple desks in the report also. if all goes nice, you let me install in the s
 | `rootfs/usr/local/sbin/thinclient-install` (`main`, `CHECK_PC`, `CHECK_INSTALL`) | runs the check for `tc_mode=check`; exit 10 goes on to the install screens |
 | `rootfs/usr/local/lib/thinclient/tcsdboot.py` (`stick_entries`, `tc-m5-check`), `templates/stick-grub.cfg` | the menu line, on a stick only |
 | `rootfs/etc/systemd/system/*` | `tc_mode=check` starts only the install screen (as the other tools) |
-| `rootfs/usr/local/sbin/thinclient-support-report` (`CHECK_PC`, `CHECK_PC_LOG`) | `== Check this PC` in the report |
+| `rootfs/usr/local/sbin/thinclient-support-report` (`CHECK_PC`, `CHECK_PC_LOG`) | `== Check PC compatibility to install Thin Client alongside your OS` in the report |
 | `rootfs/usr/local/sbin/thinclient-make-stick` (`own_device`, `start_known`) | the early-plugged stick |
 | `rootfs/usr/local/sbin/tc-diag` (`pci_devices`, `storage_mode`, sections) | reused for the controllers and the full result |
 
@@ -2269,8 +2269,8 @@ Tests: `tests/test_thinclient_check_pc.py`, `tests/test_thinclient_make_stick.py
 
 ### Setup checklist
 
-1. The stick carries an update with P293 (its start menu shows "Check this PC" above "Install on this PC").
+1. The stick carries an update with P293 (its start menu shows "Check PC compatibility to install Thin Client alongside your OS" above "Install on this PC").
 2. The three proposed reasons are agreed by the owner before the image is built.
-3. On a test PC: "Check this PC" ends on one of the three results; on "All fine", I leads to the install screens.
+3. On a test PC: "Check PC compatibility to install Thin Client alongside your OS" ends on one of the three results; on "All fine", I leads to the install screens.
 
 Written with AI assistance (Claude Code).

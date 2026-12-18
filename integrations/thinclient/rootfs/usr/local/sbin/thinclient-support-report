@@ -38,7 +38,7 @@ SUPPORT = os.environ.get('THINCLIENT_SUPPORT_CONF', '/etc/thinclient/support.jso
 DATA = os.environ.get('THINCLIENT_DATA', '/run/thinclient-data')
 NOTE = 'wifi-start.log'
 MAKE_STICK_NOTE = 'make-stick.log'   # P226: each "Make a new stick" (time, version, the disk, the result)
-CHECK_PC = 'check-pc.txt'              # P293: the last "Check this PC" full result
+CHECK_PC = 'check-pc.txt'              # P293: the last "Check PC compatibility to install Thin Client alongside your OS" full result
 CHECK_PC_LOG = 'check-pc.log'          # P293: one line per check
 CHECK_PC_MAX = 48 * 1024               # the part of the full result the report carries (the report's end is kept)
 MAX_BYTES = 200 * 1024        # the server takes at most 256 KB
@@ -284,9 +284,9 @@ def report(name):
             parts.append('\n'.join(handle.read().strip().splitlines()[-10:]) or '(empty)')
     except OSError:
         parts.append('(none)')
-    # P293 (owner, 17 December 2026): "Check this PC" from the stick's menu keeps its full result on TC_DATA; it goes
+    # P293 (owner, 17 December 2026): "Check PC compatibility to install Thin Client alongside your OS" from the stick's menu keeps its full result on TC_DATA; it goes
     # to the administrator here, once this thin client is approved (the report is sent only then).
-    parts.append('\n== Check this PC (check-pc.log and the last full result, check-pc.txt, P293) ==')
+    parts.append('\n== Check PC compatibility to install Thin Client alongside your OS (check-pc.log and the last full result, check-pc.txt, P293) ==')
     try:
         with open(os.path.join(DATA, CHECK_PC_LOG), encoding='utf-8', errors='replace') as handle:
             parts.append('\n'.join(handle.read().strip().splitlines()[-10:]) or '(empty)')

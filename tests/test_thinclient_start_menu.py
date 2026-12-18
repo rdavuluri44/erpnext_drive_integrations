@@ -183,7 +183,7 @@ class SystemdBootMenu(unittest.TestCase):
 
     def test_a_stick_shows_the_agreed_lines(self):
         entries = SD.stick_entries({'slot': 'A'}, {}, SD.BOOT_NAME, {'A': 'v1'})
-        self.assertEqual(self.titles(entries), ['Thin Client', 'Check this PC', 'Install on this PC (keep Windows)',
+        self.assertEqual(self.titles(entries), ['Thin Client', 'Check PC compatibility to install Thin Client alongside your OS', 'Install on this PC (keep Windows)',
                                                 'Erase this PC and install the thin client only',
                                                 'Make a new stick', 'Reset this thin client'])
 
@@ -191,7 +191,7 @@ class SystemdBootMenu(unittest.TestCase):
         # The P274 update (owner, 16 December 2026: "agreed. add it to this update"): the agreed table.
         entries = SD.stick_entries({'slot': 'A'}, {}, SD.BOOT_NAME, {'A': 'v1'}, installed_here=True,
                                    others=[('Windows', WIN), ('Linux', LNX)])
-        self.assertEqual(self.titles(entries), ['Thin Client', 'Check this PC', 'Install on this PC (keep Windows)',
+        self.assertEqual(self.titles(entries), ['Thin Client', 'Check PC compatibility to install Thin Client alongside your OS', 'Install on this PC (keep Windows)',
                                                 'Erase this PC and install the thin client only',
                                                 'Make a new stick', 'Reset this thin client',
                                                 'Remove the thin client from this PC',

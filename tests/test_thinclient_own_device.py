@@ -293,7 +293,7 @@ class Wiring(unittest.TestCase):
     def test_grub_takes_the_slot_of_its_own_disk_and_says_which(self):
         cfg = (MODULE / 'templates/stick-grub.cfg').read_text(encoding='utf-8')
         kernels = [line for line in cfg.splitlines() if line.strip().startswith('if linux ')]
-        self.assertEqual(len(kernels), 6)   # P293 added "Check this PC"
+        self.assertEqual(len(kernels), 6)   # P293 added "Check PC compatibility to install Thin Client alongside your OS"
         for line in kernels:
             self.assertIn(' tc_esp=$tcespid', line)
         self.assertIn("regexp --set=1:tcdisk '^\\(([^,)]*),' \"$tcesp\"", cfg)

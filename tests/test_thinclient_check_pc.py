@@ -1,4 +1,4 @@
-"""P293 (owner, 17 December 2026): "Check this PC" in the stick's start menu. It checks the PC (disk controller and
+"""P293 (owner, 17 December 2026): "Check PC compatibility to install Thin Client alongside your OS" in the stick's start menu. It checks the PC (disk controller and
 mode, free space next to Windows, BitLocker, the start mode, Secure Boot, TPM, virtualization, the desks P281 would
 give, Wi-Fi, a wired link, Bluetooth, the graphics outputs), shows only the agreed texts, keeps the full result on
 the stick's TC_DATA for the support report, and on "All fine" goes straight on to the install screens in the same
@@ -84,7 +84,7 @@ class TheAgreedTexts(Base):
 
     def test_every_text_is_the_agreed_one(self):
         texts = {k: plain(v) for k, v in self.mod.TEXTS.items()}
-        self.assertEqual(self.mod.MENU_TITLE, 'Check this PC')
+        self.assertEqual(self.mod.MENU_TITLE, 'Check PC compatibility to install Thin Client alongside your OS')
         self.assertEqual(texts['checking'], 'Checking this PC… about one minute.')
         self.assertEqual(texts['fine'], 'This PC is ready. The thin client can be installed next to Windows.')
         self.assertEqual(texts['desks'].format(n=2), 'It can run 2 desks.')
@@ -113,7 +113,7 @@ class TheAgreedTexts(Base):
         entries = tcsdboot.stick_entries({'slot': 'A'}, {'A': 'boot=live'}, 'Thin Client')
         self.assertIn('tc-m5-check', entries)
         text = entries['tc-m5-check'][1]
-        self.assertIn('title Check this PC', text)
+        self.assertIn('title Check PC compatibility to install Thin Client alongside your OS', text)
         self.assertIn(' tc_mode=check ', text)
         self.assertIn('systemd.unit=thinclient-install.target', text)
         self.assertNotIn('tc_slot=', text, 'the slot helpers, the vault and the private network stay off')
@@ -126,7 +126,7 @@ class TheAgreedTexts(Base):
         self.assertNotIn('tc-m5-check', desktop)
         grub = (MODULE / 'templates/stick-grub.cfg').read_text(encoding='utf-8')
         stick_only = grub[grub.index('if [ "$tc_case" != disk ]; then'):grub.index('menuentry "Install on this PC')]
-        self.assertIn('menuentry "Check this PC"', stick_only)
+        self.assertIn('menuentry "Check PC compatibility to install Thin Client alongside your OS"', stick_only)
         self.assertIn('tc_mode=check systemd.unit=thinclient-install.target', stick_only)
 
     def test_only_the_install_program_runs_in_check_mode(self):
@@ -271,7 +271,7 @@ class TheReport(unittest.TestCase):
         text = (SBIN / 'thinclient-support-report').read_text(encoding='utf-8')
         self.assertIn("CHECK_PC = 'check-pc.txt'", text)
         self.assertIn("CHECK_PC_LOG = 'check-pc.log'", text)
-        self.assertIn('== Check this PC', text)
+        self.assertIn('== Check PC compatibility to install Thin Client alongside your OS', text)
         mod = load('thinclient-check-pc', 'thinclient_check_pc_names')
         self.assertEqual((mod.RESULT, mod.LOG), ('check-pc.txt', 'check-pc.log'))
 

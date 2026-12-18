@@ -11063,7 +11063,7 @@ check themselves in keep their existing workflows.
   section 14; SOP `docs/sop/private-network-devices.md` (the admin's build machine; the build VM's join). The
   private-network rule reaches production only with the owner's word. AI-assisted by Claude Code.
 
-## Thin clients: "Check this PC" from the stick, the install in the same session; "Make a new stick" finds a stick plugged in early (P293, 17 December 2026)
+## Thin clients: "Check PC compatibility to install Thin Client alongside your OS" from the stick, the install in the same session; "Make a new stick" finds a stick plugged in early (P293, 17 December 2026)
 
 - **Why:** on the old PC a stick plugged in before "Make a new stick" asked for one was never found ("Enter: Look
   again" repeated); owner: "address this on your next delta". Installs next to Windows failed on PCs whose disks or
@@ -11074,7 +11074,7 @@ check themselves in keep their existing workflows.
   1. **"Make a new stick":** a thin-client stick in at the start is offered when the start knows which stick it came
      from (P274's note, `result=own`, for the stick this runs from); only without that note is it still left out.
      The agreed P264 texts are unchanged.
-  2. **"Check this PC"**, a line of the stick's start menu only (`tc_mode=check`, above "Install on this PC (keep
+  2. **"Check PC compatibility to install Thin Client alongside your OS"**, a line of the stick's start menu only (`tc_mode=check`, above "Install on this PC (keep
      Windows)"): checks the disk controller and mode, the disks as the stick's install sees them (its own `classify`:
      free space next to Windows, BitLocker, the layout), the start mode, Secure Boot, TPM, virtualization and the desks
      P281's rules give, Wi-Fi, a wired link, Bluetooth and the graphics outputs; shows only the agreed texts (All fine /
@@ -11091,6 +11091,9 @@ check themselves in keep their existing workflows.
   `templates/stick-grub.cfg`, the units' `tc_mode=check` lines, `customize.sh`; tests
   `tests/test_thinclient_check_pc.py`, `tests/test_thinclient_make_stick.py`; guide `docs/guides/thin-clients.md`
   section 14; SOP `docs/sop/thin-client-check-pc.md`. AI-assisted by Claude Code.
+- **The menu line's words (owner, 18 December 2026):** "Check PC compatibility to install Thin Client alongside your
+  OS". *Replaces* "Check this PC" (the agreed table of 17 December 2026) on both start menus; the screen texts are
+  unchanged.
 - **Also in this change (P235 follow-up, owner, 17 December 2026: "yes add it to next update"):** when the server
   address is already known (the PC is waiting for that server's approval code), the first-start page shows only
   "Asking <address> for this PC's approval code…" and "Type another address", without "Type your company's server
