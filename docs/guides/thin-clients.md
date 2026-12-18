@@ -2127,8 +2127,11 @@ table ("agreed, go"); and "The PC joins too": the PC itself stays a thin client 
   own keyboard (not USB) and anything left go to desk 1. A desktop's own PS/2 keyboard and mouse (often shown though
   nothing is plugged in) go to desk 1 but do not count as its seat, so the first USB hub still goes to desk 1. A device keeps its desk while it stays plugged in. Touchpads
   and touch screens are not passed in this version.
-- **Bluetooth and sound** (phone sign-in): the PC's own Bluetooth (a fixed USB port) goes to desk 1; a USB Bluetooth
-  adapter goes to the desk whose seat it is on (on its hub), else to the first desk without one. USB sound goes the
+- **Bluetooth and sound** (phone sign-in): a Wi-Fi + Bluetooth dongle (one TP-Link dongle per PC, such as 0bda:c820),
+  any USB network adapter and the PC's own built-in Bluetooth stay with the PC and are never passed to a desk (passing
+  the dongle would take the PC's Wi-Fi, and every desk's network goes through the PC; owner's PCs, 18 December 2026).
+  Desks need their own Bluetooth-only USB adapter for phone sign-in: it goes to the desk whose seat it is on (on its
+  hub), else to the first desk without one. USB sound goes the
   same way. The PC's own sound goes to desk 1 only where the image has sound drivers (the default profile drops them).
 - **Priorities** (systemd slices under `thinclient-host.slice`): processor and disk weights desk 1 1000, desk 2 400,
   desk 3 200, desk 4 100, the build VM (P279, `thinclient-host-build.slice`) idle; memory protection (MemoryLow) desk 1
@@ -2151,7 +2154,8 @@ table ("agreed, go"); and "The PC joins too": the PC itself stays a thin client 
 - **Limits of this version (on record):** the office desktop option (next to Windows) runs one desk; touchpads and touch
   screens are not passed to desks; the host does not turn a monitor off for a desk that is only idle (the desk's own
   power setting powers the desk off after its wait); one desk's sound needs sound drivers in the image and a USB sound
-  device for the other desks; the PC's own Bluetooth goes to desk 1 only, other desks need a USB adapter on their seat;
+  device for the other desks; a desk has Bluetooth (phone sign-in) only from its own Bluetooth-only USB adapter (the
+  PC's Wi-Fi + Bluetooth dongle and its built-in Bluetooth stay with the PC);
   the restart notice after an update (P258) is not shown inside desks (the update starts at the PC's next start);
   3D graphics in a desk (virgl) is used only where the PC has a render node, and a desk that fails with it at once
   starts without it next time; when the host screen itself restarts (or gives way to the PC's own page), the desks

@@ -10979,6 +10979,12 @@ check themselves in keep their existing workflows.
   (owner's sizing: about 3-4 GB a desk); processor and disk weights 1000/400/200/100/idle; MemoryLow desk 1 whole,
   desk 2 half; desks' disks 192 MB each in a 1 GiB TC_DESKS; a desk not up after 10 minutes "could not start"; every
   desk asleep for 1 minute with nothing being written: the PC powers off.
+- **Network dongles stay with the PC (owner's PCs, 18 December 2026):** the owner's PCs use one TP-Link USB dongle for
+  both Wi-Fi and Bluetooth (such as 0bda:c820). A USB device with any network interface (one the kernel bound to a
+  network device, a communications or CDC data one, a non-Bluetooth wireless-controller one, or a vendor one beside
+  Bluetooth) and the PC's built-in Bluetooth are never passed to a desk: passing the dongle whole would take the PC's
+  Wi-Fi and with it every desk's network. Desks get Bluetooth (phone sign-in) only from their own Bluetooth-only USB
+  adapter on their seat. Replaces "the PC's own Bluetooth goes to desk 1" of the same entry's first version.
 - **Limits on record:** the office desktop option runs one desk; no touchpads or touch screens in desks; the host does
   not dim an idle desk's monitor; sound only with sound drivers in the image; the P258 restart notice is not shown in
   desks; no vTPM (a desk's vault is bound to its IDs, as on a PC without a TPM).

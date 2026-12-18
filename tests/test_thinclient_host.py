@@ -308,6 +308,35 @@ class Seats(unittest.TestCase):
         self.assertEqual(seats[tchost.device_key(dongle)], 2, 'on desk 2\'s hub: desk 2')
         self.assertEqual(seats[tchost.device_key(headset)], 2, "desk 1 has the PC's own sound")
 
+    def usb(self, sysusb, name, interfaces, removable='removable'):
+        base = os.path.join(sysusb, name)
+        for i, (klass, sub, proto, net) in enumerate(interfaces):
+            here = os.path.join(base, f'{name}:1.{i}')
+            write(os.path.join(here, 'bInterfaceClass'), klass)
+            write(os.path.join(here, 'bInterfaceSubClass'), sub)
+            write(os.path.join(here, 'bInterfaceProtocol'), proto)
+            if net:
+                os.makedirs(os.path.join(here, 'net', 'wlan0'))
+        write(os.path.join(base, 'busnum'), '1')
+        write(os.path.join(base, 'devnum'), '9')
+        write(os.path.join(base, 'removable'), removable)
+
+    def test_network_dongles_stay_with_the_pc(self):
+        # Owner's PCs (18 December 2026): one TP-Link dongle for Wi-Fi and Bluetooth (0bda:c820). Passing it whole
+        # would take the PC's Wi-Fi and every desk's network with it.
+        sysusb = os.path.join(self.root, 'usb')
+        self.usb(sysusb, '1-4', [('e0', '01', '01', False), ('e0', '01', '01', False), ('ff', 'ff', 'ff', True)])
+        self.usb(sysusb, '1-5', [('e0', '01', '01', False), ('ff', 'ff', 'ff', False)])   # Wi-Fi driver not loaded
+        self.usb(sysusb, '1-6', [('ff', 'ff', '00', True)])                               # USB Ethernet (vendor)
+        self.usb(sysusb, '1-7', [('02', '06', '00', False), ('0a', '00', '00', False)])   # USB Ethernet (CDC)
+        self.usb(sysusb, '1-8', [('e0', '01', '03', False), ('0a', '00', '00', False)])   # RNDIS
+        self.usb(sysusb, '1-3.4', [('e0', '01', '01', False), ('e0', '01', '01', False)])  # Bluetooth only, on a hub
+        self.usb(sysusb, '1-14', [('e0', '01', '01', False)], removable='fixed')          # the PC's own Bluetooth
+        found = tchost.usb_devices(sysusb)
+        self.assertEqual([(d['usb'], d['kind']) for d in found], [('1-3.4', 'bluetooth')])
+        self.assertTrue(tchost.usb_stays_with_pc([('e0', '01', '01', False), ('ff', 'ff', 'ff', True)]))
+        self.assertFalse(tchost.usb_stays_with_pc([('e0', '01', '01', False)]))
+
     def test_usb_devices_found_by_interface_class(self):
         sysusb = os.path.join(self.root, 'usb')
         for name, klass, sub, proto, removable in (('1-14', 'e0', '01', '01', 'fixed'), ('1-3.3', '01', '01', '00',
@@ -321,8 +350,8 @@ class Seats(unittest.TestCase):
             write(os.path.join(base, 'devnum'), '7')
             write(os.path.join(base, 'removable'), removable)
         found = tchost.usb_devices(sysusb)
-        self.assertEqual([(d['usb'], d['kind'], d['fixed']) for d in found],
-                         [('1-3.3', 'sound', False), ('1-14', 'bluetooth', True)])
+        self.assertEqual([(d['usb'], d['kind'], d['fixed']) for d in found], [('1-3.3', 'sound', False)],
+                         "the PC's own (fixed) Bluetooth is never passed to a desk")
 
     def test_qmp_arguments(self):
         kbd = dict(dev('keyboard', '1-2.1'), event='event3')

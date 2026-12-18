@@ -37,8 +37,8 @@ vault as the host. The desks start once the host has joined.
 
 Desk N starts when its monitor is connected (desk 1 always): a desk with nothing connected takes no resources. Its
 keyboards and mice are passed to its VM only (the VM takes them whole, evdev grab; the host's own screen ignores every
-input); USB Bluetooth adapters and USB sound go to the desk whose seat they are on; the PC's own Bluetooth and sound
-go to desk 1.
+input); Bluetooth-only USB adapters and USB sound go to the desk whose seat they are on; the PC's own sound goes to
+desk 1. A Wi-Fi + Bluetooth dongle, any USB network adapter and the PC's built-in Bluetooth stay with the PC.
 
 Priorities (systemd slices under thinclient-host.slice): desk 1 first (highest processor and disk weight, its memory
 protected), desk 2 next, then desks 3 and 4, the build VM (P279, thinclient-host-build.slice) last.
@@ -656,9 +656,32 @@ def input_devices(sys_input=SYS_INPUT):
     return out
 
 
+NETWORK_CLASSES = ('02', '0a')   # USB communications and CDC data: network adapters (USB Ethernet, modems)
+
+
+def usb_stays_with_pc(interfaces):
+    """True when a USB device must stay with the PC and is never passed to a desk (owner's PCs, 18 December 2026: one
+    TP-Link dongle per PC for both Wi-Fi and Bluetooth, such as 0bda:c820; passing it whole would take the PC's Wi-Fi,
+    and with it every desk's network, which goes through the PC). interfaces: [(class, subclass, protocol, has_net)].
+    It stays when any interface is a network one: one the kernel bound to a network device (a net/ child: the PC may be
+    using it right now), a communications or CDC data one, a wireless-controller one that is not Bluetooth (such as
+    RNDIS), or a vendor-specific one beside Bluetooth (a Wi-Fi + Bluetooth combo whose Wi-Fi driver is not loaded)."""
+    bluetooth = any((c, sc, pr) == ('e0', '01', '01') for c, sc, pr, _net in interfaces)
+    for klass, sub, proto, has_net in interfaces:
+        if has_net or klass in NETWORK_CLASSES:
+            return True
+        if klass == 'e0' and (sub, proto) != ('01', '01'):
+            return True
+        if klass == 'ff' and bluetooth:
+            return True
+    return False
+
+
 def usb_devices(sys_usb=SYS_USB):
-    """USB Bluetooth adapters and USB sound: [{'usb': '1-2.3', 'kind': 'bluetooth'|'sound', 'bus', 'addr',
-    'fixed' (built into the PC: its port is not removable)}]."""
+    """USB Bluetooth adapters and USB sound that may go to a desk: [{'usb': '1-2.3', 'kind': 'bluetooth'|'sound',
+    'bus', 'addr', 'fixed'}]. Never listed, so never passed: a device with any network interface (usb_stays_with_pc: a
+    Wi-Fi + Bluetooth dongle, a USB Ethernet adapter) and the PC's own built-in Bluetooth (a fixed port). A desk gets
+    Bluetooth only from a separate Bluetooth-only USB adapter on its seat."""
     out = []
     try:
         names = sorted(os.listdir(sys_usb), key=_natural)
@@ -668,22 +691,28 @@ def usb_devices(sys_usb=SYS_USB):
         if not PORT.match(name):
             continue
         base = os.path.join(sys_usb, name)
-        kinds = set()
-        for entry in os.listdir(base) if os.path.isdir(base) else []:
+        interfaces = []
+        for entry in sorted(os.listdir(base)) if os.path.isdir(base) else []:
             if not entry.startswith(name + ':'):
                 continue
-            klass = _read(os.path.join(base, entry, 'bInterfaceClass')).lower()
-            sub = _read(os.path.join(base, entry, 'bInterfaceSubClass')).lower()
-            proto = _read(os.path.join(base, entry, 'bInterfaceProtocol')).lower()
-            if (klass, sub, proto) == ('e0', '01', '01'):
+            here = os.path.join(base, entry)
+            interfaces.append((_read(os.path.join(here, 'bInterfaceClass')).lower(),
+                               _read(os.path.join(here, 'bInterfaceSubClass')).lower(),
+                               _read(os.path.join(here, 'bInterfaceProtocol')).lower(),
+                               os.path.isdir(os.path.join(here, 'net'))))
+        if not interfaces or usb_stays_with_pc(interfaces):
+            continue
+        fixed = _read(os.path.join(base, 'removable')) == 'fixed'
+        kinds = set()
+        for klass, sub, proto, _net in interfaces:
+            if (klass, sub, proto) == ('e0', '01', '01') and not fixed:
                 kinds.add('bluetooth')
             elif klass == '01':
                 kinds.add('sound')
         for kind in sorted(kinds):
             bus, addr = _read(os.path.join(base, 'busnum')), _read(os.path.join(base, 'devnum'))
             if bus.isdigit() and addr.isdigit():
-                out.append({'usb': name, 'kind': kind, 'bus': int(bus), 'addr': int(addr),
-                            'fixed': _read(os.path.join(base, 'removable')) == 'fixed'})
+                out.append({'usb': name, 'kind': kind, 'bus': int(bus), 'addr': int(addr), 'fixed': fixed})
     return out
 
 
