@@ -49,7 +49,7 @@ all goes nice, you let me install in the same session".
      may be hidden by the firmware's storage mode, or the PC has none).
    - **"This PC can't run the thin client: ..."** Plug in a network cable or a USB Wi-Fi adapter, then check again.
    - **"Virtualization is switched off in this PC's BIOS. Switch it on to run more than one desk."** (on any result;
-     proposed, 18 December 2026) Switch on virtualization (Intel VT-x or AMD-V / SVM) in the PC's firmware settings
+     owner, 18 December 2026) Switch on virtualization (Intel VT-x or AMD-V / SVM) in the PC's firmware settings
      when the PC is meant to run more than one desk, then check again.
 4. Every result ends "The full result goes to your administrator once this PC is approved." Nothing else is needed at
    the PC. To let the admin see the full result, start the thin client from the same stick and have the PC approved
@@ -64,8 +64,7 @@ all goes nice, you let me install in the same session".
   space and what the install could do on it, BitLocker, virtualization, memory, the desks it could run, the graphics
   outputs, Wi-Fi, the wired cards and their cable, Bluetooth, and tc-diag's hardware, storage, disks, boot and Windows
   sections. No passwords, no network names.
-- "It can run N desks" is the PC's capacity (P281's rules). Several desks run only on a PC installed with "Erase this PC
-  and install the thin client only"; next to Windows it runs one.
+- "It can run N desks." is the PC's capacity (P281's rules: virtualization, memory, the monitors it can drive).
 
 ## When it goes wrong
 

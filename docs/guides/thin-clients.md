@@ -2218,7 +2218,7 @@ multiple desks in the report also. if all goes nice, you let me install in the s
      reasons say what to change (for example "switch the storage mode to AHCI in the BIOS"). Enter restarts.
    - **No disk** (owner, 18 December 2026): "No disk was found inside it. This PC can run the thin client from the stick however, installing on a hard disk will give you advantage of running multiple desks. Contact your Administrator." Enter restarts.
    - **Can't run:** no network the thin client can use; the reason says what to plug in. Enter restarts.
-   - **Virtualization switched off** (proposed, 18 December 2026): on any of them, "Virtualization is switched off in this PC's BIOS. Switch it on to run more than one desk." above the last line.
+   - **Virtualization switched off** (owner, 18 December 2026): on any of them, "Virtualization is switched off in this PC's BIOS. Switch it on to run more than one desk." above the last line.
 3. **The administrator** gets the full result in the PC's support report once it runs the thin client from that stick
    and is approved (`== Check PC compatibility to install Thin Client alongside your OS` in the report); the stick keeps the last one in `check-pc.txt` on its `TC_DATA`.
    Over SSH: `cat /run/thinclient-data/check-pc.txt` on the thin client started from that stick.
@@ -2227,10 +2227,10 @@ multiple desks in the report also. if all goes nice, you let me install in the s
 ### Logic
 
 - **Only the agreed texts** (owner, 17 December 2026; table in the module README, "Check PC compatibility to install Thin Client alongside your OS": what the screen
-  says). Two reasons for situations the table has none for are **proposed, not agreed**: a BIOS start, a Windows disk
-  without the UEFI layout; so is the virtualization line (below). They are marked so in the code and must be agreed
-  before an image carries this screen. **No disk** has its own agreed screen (owner, 18 December 2026), replacing the
-  proposed Stick only reason "no disk was found inside it"; with no disk, any other reason goes to the full result.
+  says). The reasons for a BIOS start and for a Windows disk without the UEFI layout, and the virtualization line
+  (below), were proposed on 17 and 18 December and agreed by the owner on 18 December 2026. **No disk** has its own
+  agreed screen (owner, 18 December 2026), replacing the Stick only reason "no disk was found inside it" first proposed;
+  with no disk, any other reason goes to the full result.
 - **The check and the install use one rule.** What can be installed is `thinclient-install`'s own `classify` (a blank
   disk, or at least 2056 MB unallocated next to an EFI partition, no BitLocker, GPT), so "All fine" never leads to an
   install screen that refuses. The stick's install never shrinks Windows; "only N GB free next to Windows" means
@@ -2243,10 +2243,10 @@ multiple desks in the report also. if all goes nice, you let me install in the s
 - **Desks:** P281's rules: virtualization on, at least 8 GB as sold, the monitors the graphics drive at once,
   `host.desks_max`'s default (2) and the cap of 4; else 1. Virtualization the processor has but the firmware switched
   off adds, on every result screen, "Virtualization is switched off in this PC's BIOS. Switch it on to run more than one
-  desk." (proposed, 18 December 2026; owner: "the user should be guided to switch on virtualization in bios if its set
-  to off"; replaces the informational reason "virtualization is switched off in the BIOS: it runs one desk only").
-  Nothing extra when the processor has none. Note: P281 runs desks only on a PC installed with "Erase this PC and install the thin
-  client only"; a PC with the thin client next to Windows runs one desk. "It can run N desks" is the PC's capacity.
+  desk." (owner, 18 December 2026: "the user should be guided to switch on virtualization in bios if its set to off";
+  the line agreed the same day; replaces the informational reason "virtualization is switched off in the BIOS: it runs
+  one desk only"). Nothing extra when the processor has none. "It can run N desks." is the PC's capacity under P281's
+  rules, as agreed; no screen, guide or SOP suggests another way of installing (owner, 18 December 2026).
 - **The result is kept and sent, never shown in full.** Device paths, controllers, sizes, Secure Boot, TPM, Bluetooth,
   the graphics outputs and tc-diag's sections go to `check-pc.txt`; the support report sends them only once the PC is
   approved (the report goes only through the private network).
@@ -2276,7 +2276,7 @@ Tests: `tests/test_thinclient_check_pc.py`, `tests/test_thinclient_make_stick.py
 ### Setup checklist
 
 1. The stick carries an update with P293 (its start menu shows "Check PC compatibility to install Thin Client alongside your OS" above "Install on this PC").
-2. The three proposed reasons are agreed by the owner before the image is built.
-3. On a test PC: "Check PC compatibility to install Thin Client alongside your OS" ends on one of the three results; on "All fine", I leads to the install screens.
+2. On a test PC: "Check PC compatibility to install Thin Client alongside your OS" ends on one of the four results; on
+   "All fine", I leads to the install screens.
 
 Written with AI assistance (Claude Code).

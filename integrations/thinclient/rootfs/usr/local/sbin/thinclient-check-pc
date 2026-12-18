@@ -109,18 +109,16 @@ REASONS = {
     'bitlocker': 'BitLocker is on: turn it off first, or have the recovery key ready',
     'wifi': "no Wi-Fi driver for this PC's Wi-Fi: use a network cable or a USB Wi-Fi adapter",
     'network': 'no network found',
-    # PROPOSED 17 December 2026, not yet in the agreed table: situations the table has no reason for. The owner agrees
-    # them (or others) before an image carries this screen.
+    # Agreed by the owner, 18 December 2026 (first proposed 17 December, for situations the first table had none for)
     'bios': 'it starts the old way (BIOS): switch it to UEFI in the BIOS',
     'layout': "Windows' disk is not set up the UEFI way",
     'no-disk': 'no disk was found inside it',   # the report only: the screen is TEXTS['nodisk'] (owner, 18 December)
 }
-# PROPOSED 18 December 2026 (owner: "somewhere in the dialogues, the user should be guided to switch on virtualization
-# in bios if its set to off"): a line on every result screen when the processor has virtualization but the firmware
-# switched it off; replaces the informational reason "virtualization is switched off in the BIOS: it runs one desk only".
-# Nothing extra when the processor has none.
+# Owner, 18 December 2026: "somewhere in the dialogues, the user should be guided to switch on virtualization in bios
+# if its set to off"; the line agreed the same day. On every result screen when the processor has virtualization but the
+# firmware switched it off; replaces the informational reason "virtualization is switched off in the BIOS: it runs one
+# desk only". Nothing extra when the processor has none.
 NOTES = {'virt-off': "Virtualization is switched off in this PC's BIOS. Switch it on to run more than one desk."}
-PROPOSED = ('bios', 'layout', 'virt-off')
 
 
 def say(text=''):

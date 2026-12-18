@@ -478,15 +478,15 @@ on this PC (keep Windows)". `thinclient-check-pc` checks the PC and shows one re
 | Stick only | This PC can run the thin client from the stick, but it can't be installed next to Windows yet: <reason>. | Enter: restart |
 | No disk (owner, 18 December 2026; replaces Stick only with "no disk was found inside it") | No disk was found inside it. This PC can run the thin client from the stick however, installing on a hard disk will give you advantage of running multiple desks. Contact your Administrator. | Enter: restart |
 | Can't run | This PC can't run the thin client: <reason>. | Enter: restart |
-| Virtualization off (**proposed** 18 December 2026), on every result above the last line | Virtualization is switched off in this PC's BIOS. Switch it on to run more than one desk. | |
+| Virtualization off (owner, 18 December 2026), on every result above the last line | Virtualization is switched off in this PC's BIOS. Switch it on to run more than one desk. | |
 | Last line of every result | The full result goes to your administrator once this PC is approved. | |
 
 Reasons: "the disk uses Intel RST: switch the storage mode to AHCI in the BIOS"; "only N GB free next to Windows; it
 needs at least M GB"; "BitLocker is on: turn it off first, or have the recovery key ready"; "no Wi-Fi driver for this
 PC's Wi-Fi: use a network cable or a USB Wi-Fi adapter"; "no network found". Several reasons are joined with "; ".
-**Proposed, not yet agreed** (situations the table has none for; the owner agrees them before an image carries this
-screen): "it starts the old way (BIOS): switch it to UEFI in the BIOS"; "Windows' disk is not set up the UEFI way"
-(an MBR disk, or no EFI partition); and the virtualization line above, which replaces the informational reason
+Agreed by the owner on 18 December 2026 (situations the first table had none for): "it starts the old way (BIOS):
+switch it to UEFI in the BIOS"; "Windows' disk is not set up the UEFI way" (an MBR disk, or no EFI partition); and the
+virtualization line above, which replaces the informational reason
 "virtualization is switched off in the BIOS: it runs one desk only" (owner, 18 December 2026: "somewhere in the
 dialogues, the user should be guided to switch on virtualization in bios if its set to off"). The line is shown only
 when the processor has virtualization and the firmware switched it off; nothing extra when it has none.

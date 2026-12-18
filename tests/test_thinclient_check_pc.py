@@ -102,12 +102,19 @@ class TheAgreedTexts(Base):
         self.assertEqual(reasons['network'], 'no network found')
         self.assertNotIn('virt-off', reasons, 'replaced by the line on every result screen (18 December 2026)')
 
-    def test_the_reasons_not_in_the_table_are_marked_proposed(self):
-        """Two situations the table has no reason for (a BIOS start, a disk without the UEFI layout): their texts are
-        proposals for the owner, listed as such. (No disk seen has its own agreed screen since 18 December 2026.)"""
-        self.assertEqual(set(self.mod.PROPOSED), {'bios', 'layout', 'virt-off'})
+    def test_the_reasons_agreed_on_18_december(self):
+        reasons = self.mod.REASONS
+        self.assertEqual(reasons['bios'], 'it starts the old way (BIOS): switch it to UEFI in the BIOS')
+        self.assertEqual(reasons['layout'], "Windows' disk is not set up the UEFI way")
+        self.assertEqual(self.mod.NOTES['virt-off'],
+                         "Virtualization is switched off in this PC's BIOS. Switch it on to run more than one desk.")
+        self.assertFalse(hasattr(self.mod, 'PROPOSED'), 'no proposal left')
         source = (SBIN / 'thinclient-check-pc').read_text(encoding='utf-8')
-        self.assertIn('PROPOSED 17 December 2026, not yet in the agreed table', source)
+        self.assertNotIn('PROPOSED', source)
+        # the owner, 18 December 2026: no suggestion to erase Windows or to run the thin client only, anywhere
+        for text in list(self.mod.TEXTS.values()) + list(self.mod.REASONS.values()) + list(self.mod.NOTES.values()):
+            for never in ('Erase', 'erase', 'thin client only', 'remove Windows', 'Remove Windows'):
+                self.assertNotIn(never, text)
 
     def test_the_menu_line_is_on_the_stick_only(self):
         entries = tcsdboot.stick_entries({'slot': 'A'}, {'A': 'boot=live'}, 'Thin Client')
@@ -157,8 +164,8 @@ class TheResult(Base):
         self.assertEqual(self.mod.decide(self.facts(virt='off'))['verdict'], 'fine', 'informational only')
 
     def test_virtualization_switched_off_is_said_on_every_result_screen(self):
-        # PROPOSED 18 December 2026 (owner: "the user should be guided to switch on virtualization in bios if its set
-        # to off"): the line on every result; nothing when the processor has no virtualization at all
+        # owner, 18 December 2026 ("the user should be guided to switch on virtualization in bios if its set to off";
+        # the line agreed the same day): on every result; nothing when the processor has no virtualization at all
         line = "Virtualization is switched off in this PC's BIOS. Switch it on to run more than one desk."
         last = 'The full result goes to your administrator once this PC is approved.'
         cases = {'fine': self.facts(virt='off'),
@@ -223,7 +230,7 @@ class TheResult(Base):
         self.assertEqual(self.mod.decide(self.facts(wifi=(), wifi_no_driver=True, wired=(('eno1', True),)))['verdict'],
                          'fine', 'a cable in is enough')
 
-    def test_the_proposed_reasons(self):
+    def test_the_bios_and_layout_reasons(self):
         self.assertEqual(self.mod.decide(self.facts(uefi=False))['reasons'], ['bios'])
         mbr = dict(windows_disk(), pttype='dos')
         self.assertEqual(self.mod.decide(self.facts(devices=[STICK, mbr]))['reasons'], ['layout'])
