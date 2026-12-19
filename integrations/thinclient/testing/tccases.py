@@ -11,6 +11,10 @@ machine; never the build lock, see tclib.LockPool), after a resource check: a ca
 Steps wait for lines on the PC's serial console with deadlines; the screen reading is a second opinion ("needs a
 look"). Results: one line per check in TC_RESULTS/VERSION.txt (time, case, PASS / FAIL / needs a look / not run,
 detail). Menu texts and console lines are read from the module's own files (TC_SOURCE, default this checkout).
+
+Build once (P303): the version folder is the TEST folder of a production-keyed build (tc-round.sh build): its stick
+carries the test add-on, which tcpc lays on again before every power-on. At the end of a run the release folder the
+test folder came from is compared with the tested set (release-unchanged): a test never writes the release files.
 Written with AI assistance (Claude Code).
 """
 import argparse
@@ -51,7 +55,15 @@ MARKERS = {
                      'Description=Thin client: keep the log across restarts'),
     'kiosk': (r'Started thinclient-kiosk\.service', 'rootfs/etc/systemd/system/thinclient-kiosk.service',
               'Description=Thin client kiosk'),
-    'shell': (re.escape(tcpc.SHELL_MARK), None, None),   # the harness's own test shell (part B: the test add-on)
+    'shell': (re.escape(tcpc.SHELL_MARK), 'test_addon.py', 'Description=Test shell on the second serial port'),
+    # the test add-on's own line (a test start, not a release); without it the production-keyed image refuses the
+    # test-signed list: the key line, then the stick's stop line
+    'addon': (r'TEST start: test add-on loaded', 'test_addon.py', 'TEST start: test add-on loaded'),
+    'refused_key': (r"refused the signed list's signature is not one of our keys",
+                    'rootfs/usr/local/lib/thinclient/tc-verify-slot',
+                    "refused the signed list's signature is not one of our keys"),
+    'neither': (r'Neither version on this stick passed its check', 'rootfs/usr/lib/live/boot/0031-thinclient-verify',
+                'Neither version on this stick passed its check.'),
 }
 # Screen texts that are not module constants, with the file that shows them (same unit-test check).
 SCREEN = {
@@ -139,6 +151,9 @@ class Run:
         if not os.path.isfile(os.path.join(self.version_dir, 'stick.img')):
             raise SystemExit(f'STOP: no stick.img in {self.version_dir}')
         self.version = os.path.basename(self.version_dir.rstrip('/'))
+        # build once: the test add-on in the version folder (tc-round.sh build); without it (a folder built before
+        # P303 part B) the stick is used as it is
+        self.addon = os.path.isfile(os.path.join(self.version_dir, tcpc.ADDON_FILE))
         self.results = os.path.join(cfg['TC_RESULTS'], f'{self.version}.txt')
         stamp = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())
         self.id = f'{self.version}-{stamp}'
@@ -196,6 +211,7 @@ class Run:
     def pc(self, case, name, fw, boot, disk, extra='-', memory_mb=None):
         pc = tcpc.PC(self.box, name, fw, boot, disk, extra, memory_mb or int(self.cfg['TC_PC_MEMORY_MB']))
         pc.factor = float(self.cfg['TC_DEADLINE_FACTOR'])
+        pc.note = lambda msg: self.say(case, msg)
         if fw == 'bios':   # SeaBIOS reads the kernel and the start-up image through the slow BIOS disk calls
             pc.factor *= 2
         return Pc(self, case, pc)
@@ -208,6 +224,7 @@ class Run:
                     self.box.disk('base-tc-new', 'tcdisk-new')
                     p = tcpc.PC(self.box, 'prime', 'uefi', 'disk', 'base-tc-new', '-',
                                 int(self.cfg['TC_PC_MEMORY_MB']))
+                    p.note = lambda msg: self.say('prime', msg)
                     p.start()
                     try:
                         if not p.wait(marker('disk_menu_written'), 420):
@@ -224,6 +241,7 @@ class Run:
             self.box.disk(name, 'tc-p296')
             p = tcpc.PC(self.box, f'{name}-prime', 'uefi', 'disk', name, '-', int(self.cfg['TC_PC_MEMORY_MB']))
             p.factor = float(self.cfg['TC_DEADLINE_FACTOR'])
+            p.note = lambda msg: self.say(f'{name}-prime', msg)
             p.start()
             try:
                 if not p.wait(marker('slot_good'), 420):
@@ -244,6 +262,10 @@ class Run:
                 raise tclib.NotRun('unknown case')
             if need == 'external':
                 fn(self)
+            elif need == 'big':   # a PC with 8 GB (the desks PC): its memory plus the margin, the holder grows it
+                with self.place(name, int(self.cfg.get('TC_DESKWIN_MEMORY_MB', 8192)) +
+                                int(self.cfg['TC_MEM_MARGIN_MB'])):
+                    fn(self, name)
             else:
                 with self.place(name, need):
                     fn(self, name) if fn.__code__.co_argcount > 1 else fn(self)
@@ -276,9 +298,27 @@ class Run:
             self.box.down()
             if self.cfg.get('TC_KEEP_DISKS') != '1':
                 subprocess.run(['rm', '-rf', os.path.join(self.work, 'disks')])
+        self.release_unchanged()
         total = round(time.monotonic() - t0)
         self.say('run', 'times: ' + ', '.join(f'{n} {s} s' for n, s, _ in self.timings) + f'; total {total} s')
         return total
+
+
+    def release_unchanged(self):
+        """Build once: the release folder this test folder was made from still holds exactly the tested set
+        (release_scan.py compare). Only for a folder made by tc-round.sh build (release-dir, tested.sha256)."""
+        rel = os.path.join(self.version_dir, 'release-dir')
+        sums = os.path.join(self.version_dir, 'tested.sha256')
+        if not (os.path.isfile(rel) and os.path.isfile(sums)):
+            return None
+        with open(rel) as fh:
+            folder = fh.read().strip()
+        p = subprocess.run([sys.executable, '-I', os.path.join(MODULE, 'release_scan.py'), 'compare', folder, sums],
+                           capture_output=True, text=True)
+        out = tclib.one_line(p.stdout + p.stderr)[:300]
+        self.result('release-unchanged', PASS if p.returncode == 0 else FAIL,
+                    f'{folder}: ' + (out or f'exit {p.returncode}'))
+        return p.returncode == 0
 
 
 class Pc:
@@ -376,13 +416,39 @@ def q1_stick_start(run, case='q1-stick-start'):
         fs = v and p.wait(marker('first_start'), 180)
         k = fs and p.wait(marker('kiosk'), 120)
         nomenu = not p.console.find(marker('menu_opens'), p.mark)
+        add = p.console.find(marker('addon'), p.mark) if run.addon else True
         screen = bool(k) and p.wait_screen(SCREEN['first_start'][0], 120, 'first-start')
         detail = (f"console: {'verified ' + run.version if v else 'no verified line in 240 s'}; "
+                  f"{('test add-on loaded' if add else 'NO test add-on line') if run.addon else 'no add-on in this version'}; "
                   f"{'first-start page started' if fs else 'no first-start line'}; "
                   f"{'kiosk started' if k else 'no kiosk'}; {'no menu' if nomenu else 'menu opened'}; "
                   f"screen: {'first-start page read' if screen else 'first-start page not read'} "
                   f"(shots/{case}-first-start.png)")
-        run.result(case, tclib.judge(bool(v and fs and k and nomenu), screen), detail)
+        run.result(case, tclib.judge(bool(v and fs and k and nomenu and add), screen), detail)
+    finally:
+        p.off()
+
+
+def addon_off(run, case='addon-off'):
+    """Build once, the other side: the same test stick with the add-on taken off (the release files and the
+    test-signed list only). The production-keyed image must refuse the test key's list and start nothing: the key
+    line, the stick's stop line, no test shell."""
+    if not run.addon:
+        raise tclib.NotRun('no test add-on in this version folder (built before build once)')
+    p = _pc(run, case, 'uefi', 'stick', 'blank')
+    p.addon = 'off'
+    p.start()
+    try:
+        refused = p.wait(marker('refused_key'), 240)
+        stop = refused and p.wait(marker('neither'), 120)
+        time.sleep(20 * p.factor)   # a test shell would be up by now if anything had started
+        shell = p.console.find(marker('shell'), p.mark)
+        add = p.console.find(marker('addon'), p.mark)
+        run.result(case, PASS if refused and stop and not shell and not add else FAIL,
+                   f"add-on {p.addon_report or '?'}; console: "
+                   f"{'refused the test-signed list' if refused else 'no refusal line in 240 s'}; "
+                   f"{'stopped' if stop else 'no stop line'}; {'TEST SHELL STARTED' if shell else 'no test shell'}"
+                   f"{'; ADD-ON LOADED' if add else ''}")
     finally:
         p.off()
 
@@ -581,6 +647,62 @@ def installfull(run, case='install-full'):
     labels = p.labels()
     run.result(case, PASS if last == 'done' and 'TC_DATA' in labels else FAIL,
                f"last screen: {last}; disk now: {' '.join(labels)}")
+
+
+DESKWIN_SHELL = ('cat /proc/cmdline; echo "addon=$(cat /run/thinclient-test-addon 2>/dev/null)"; '
+                 'echo "kvm=$([ -e /dev/kvm ] && echo yes || echo no)"; echo "mem_mb=$(free -m | awk \'/^Mem:/{print $2}\')"; '
+                 'echo "cpus=$(nproc)"; '   # the mode as thinclient-host-mode.service decided it at this start
+                 'echo "mode=$(cat /run/thinclient/host/mode.json 2>/dev/null | tr -d \'\\n\')"; '
+                 'thinclient-host is-host && echo host=yes || echo host=no; thinclient-host report 2>&1 | head -30')
+
+
+def desk_windows(run, case='desk-windows'):
+    """Desks on a PC with Windows and the thin client (UEFI, Secure Boot, TPM, 8 GB, 4 processors, graphics with two
+    outputs): install next to (stand-in) Windows, then start the installed thin client from the PC's own disk
+    (systemd-boot; its entries and slots on TC_DATA, the XBOOTLDR partition, where the add-on is laid on too). Checks
+    the start (the desktop route, systemd-boot, the add-on), then what the PC decides about desks (thinclient-host:
+    host or native, and why). The desks themselves start only on a host."""
+    mem = int(run.cfg.get('TC_DESKWIN_MEMORY_MB', 8192))
+    p = run.pc(case, case, 'uefi', 'stick', f'{case}-disk', memory_mb=mem)
+    p.pc.cpus, p.pc.heads, p.kind, p.extra_kind = 4, 2, 'win', '-'
+    p.make_disks()
+    open_menu(p)
+    try:
+        if not (p.wait(marker('menu_opens'), 180) and p.wait_screen(run.texts['INSTALL_LINE'], 120, 'menu')):
+            run.result(case, FAIL, f'no Install line (shots/{case}-menu.png)')
+            return
+        _pick(p, run.texts['INSTALL_LINE'], SCREEN['disk_number'][0], 'menu')
+        last = answer_prompts(p, 'step', 1500)
+    finally:
+        p.off()
+    labels = p.labels()
+    if last != 'done' or 'TC_DATA' not in labels:
+        run.result(case, FAIL, f"install next to Windows: last screen {last}; disk now: {' '.join(labels)}")
+        return
+    p.del_fw_vars()
+    p.pc.boot = 'disk'
+    p.start()
+    try:
+        if not p.wait(marker('shell'), 900, count=1):
+            run.result(case, FAIL, f"installed next to Windows ({' '.join(labels)}), but it did not start in 15 min "
+                                   f"(add-on: {p.addon_report or '?'})")
+            return
+        out = p.sh(DESKWIN_SHELL, 120)
+    finally:
+        p.off()
+    with open(os.path.join(run.work, f'{case}.txt'), 'w') as f:
+        f.write(out + '\n')
+    started = ('tc_route=desktop' in out and 'tc_loader=sdboot' in out and 'addon=test add-on' in out)
+    run.result(case, PASS if started else FAIL,
+               f"next to Windows ({' '.join(labels)}): " + ('started from TC_DATA through systemd-boot with the add-on'
+                                                             if started else 'start not as expected')
+               + f'; {case}.txt')
+    host = re.search(r'^host=yes', out, re.M)
+    why = re.search(r'"reason":\s*"([^"]*)"', out)
+    facts = ' '.join(re.findall(r'^(kvm=\S+|mem_mb=\S+|cpus=\S+)', out, re.M))
+    run.result(f'{case} desks', PASS if host else FAIL,
+               f"{'host: desks run' if host else 'native, no desks'}"
+               f"{': ' + why.group(1) if why else ''} ({facts})")
 
 
 def biosinstall(run, case='bios-install-title'):
@@ -802,6 +924,7 @@ CASES = {
     'q1-stick-start': (q1_stick_start, NEED),
     'q2-menu-uefi': (q2_menu_uefi, NEED),
     'q3-nokey-disk': (q3_nokey_disk, NEED),
+    'addon-off': (addon_off, NEED),
     'nokey-stick': (nokey, NEED),
     'nokey-disk': (nokey, NEED),
     **{f'menu-{c}': (menu, NEED) for c in MENU_CASES},
@@ -817,6 +940,7 @@ CASES = {
     'erase-bios': (erase_bios, NEED),
     **{c: (grub, NEED) for c in GRUBENVS},
     **{c: (owndev, NEED) for c in ('own-uefi-stick', 'own-uefi-disk', 'own-bios-stick')},
+    'desk-windows': (desk_windows, 'big'),
     'desk-cases': (desk, 'external'),
     'hpc': (hpc, 'external'),
     'windows': (windows, 'external'),
@@ -836,11 +960,13 @@ GROUPS = {
     'grub': list(GRUBENVS),
     'owndev': ['own-uefi-stick', 'own-uefi-disk', 'own-bios-stick'],
     'desk': ['desk-cases'],
+    'deskwin': ['desk-windows'],
     'hpc': ['hpc'],
     'windows': ['windows'],
+    'addonoff': ['addon-off'],
 }
 FULL_ORDER = ['menu', 'early', 'journal', 'update', 'installfull', 'biosinstall', 'eraseheading', 'eraseabort',
-              'texts', 'grub', 'owndev', 'desk', 'hpc', 'windows']
+              'texts', 'grub', 'owndev', 'addonoff', 'desk', 'deskwin', 'hpc', 'windows']
 
 
 def expand(names):
@@ -896,7 +1022,7 @@ def main(argv=None):
     global NEED
     NEED = _need(cfg)
     for k, (fn, need) in list(CASES.items()):
-        if need != 'external':
+        if need not in ('external', 'big'):
             CASES[k] = (fn, NEED)
     run = Run(cfg, a.version_dir)
     if a.cmd == 'quick':

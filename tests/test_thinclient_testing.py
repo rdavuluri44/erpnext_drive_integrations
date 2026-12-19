@@ -3,6 +3,7 @@ the lock pool and the memory holder, the resource check ("not run"), the results
 and that the harness's texts come from the module's own files and its example settings hold no private values.
 
 Written with AI assistance (Claude Code)."""
+import io
 import json
 import os
 import re
@@ -12,6 +13,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -113,7 +115,7 @@ class TiersTest(unittest.TestCase):
                              capture_output=True, text=True, check=True).stdout
         d = json.loads(out)
         self.assertEqual(set(d), {'tier', 'cases', 'rows', 'files'})
-        self.assertEqual(d['cases'][-2:], ['desk', 'hpc'])
+        self.assertEqual(d['cases'][-3:], ['desk', 'deskwin', 'hpc'])
 
     @unittest.skipUnless(HAVE_FCNTL, 'Linux only')
     def test_every_case_the_table_names_exists(self):
@@ -335,7 +337,7 @@ class ResourcesAndResultsTest(unittest.TestCase):
         cfg = tclib.load_config(str(TESTING / 'thinclient-testing.env.example'), environ={})
         self.assertEqual(cfg['TC_PLACES'], '2')
         for key, value in cfg.items():
-            if key.startswith('TC_') and value.startswith('/srv/'):
+            if key.startswith('TC_') and key != 'TC_CONFIG' and value.startswith('/srv/'):   # TC_CONFIG: the file itself
                 self.assertTrue(value.startswith('/srv/example/') or key in ('TC_BUILD_LOCK',), (key, value))
         self.assertNotRegex(text, r'\d+\.\d+\.\d+\.\d+')
 
@@ -425,6 +427,35 @@ class CasesTest(unittest.TestCase):
         self.assertIn('\tneeds a look\tharness error: docker not reachable', Path(run.results).read_text())
         self.assertEqual(run.pool.busy(), [])   # the place was given back
 
+    def test_addon_off_is_in_the_full_round_and_needs_the_addon(self):
+        self.assertIn('addon-off', tccases.expand(tccases.FULL_ORDER))
+        self.assertNotIn('addon-off', tccases.GROUPS['quick'])
+        run = self.run_with()
+        self.assertFalse(run.addon)
+        with mock.patch.object(tclib, 'resource_problems', return_value=[]), \
+                mock.patch.object(tclib, 'mem_available_mb', return_value=99999):
+            run.run_case('addon-off')
+        self.assertIn('\taddon-off\tnot run\tno test add-on', Path(run.results).read_text())
+
+    def test_release_unchanged(self):
+        sys.path.insert(0, str(MODULE))
+        import release_scan
+        run = self.run_with()
+        self.assertIsNone(run.release_unchanged())           # a folder made before build once: no check
+        rel = os.path.join(os.path.dirname(run.version_dir), 'release')
+        os.makedirs(rel)
+        for n in release_scan.SIX:
+            Path(rel, n).write_bytes(n.encode())
+        Path(run.version_dir, 'release-dir').write_text(rel + '\n')
+        Path(run.version_dir, 'tested.sha256').write_text(release_scan.sums(rel))
+        Path(run.version_dir, tccases.tcpc.ADDON_FILE).write_bytes(b'x')
+        self.assertTrue(tccases.Run(run.cfg, run.version_dir).addon)
+        self.assertTrue(run.release_unchanged())
+        Path(rel, 'initrd.img').write_bytes(b'changed')
+        self.assertFalse(run.release_unchanged())
+        lines = [ln.split('\t')[1:3] for ln in Path(run.results).read_text().splitlines()]
+        self.assertEqual(lines, [['release-unchanged', 'PASS'], ['release-unchanged', 'FAIL']])
+
 
 class ScriptsTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which('bash') and os.name != 'nt', 'bash')
@@ -438,10 +469,154 @@ class ScriptsTest(unittest.TestCase):
         self.assertIn('daemon-reload', block)
         self.assertIsNone(re.search(r'^\s*systemctl enable', block, re.M))
 
-    def test_one_test_addition_function(self):
+    def test_no_test_addition_any_more(self):
+        """Build once: nothing is laid into the image; the test shell comes only from the test add-on."""
         script = (TESTING / 'tc-round.sh').read_text()
-        self.assertEqual(script.count('singletest-shell.service'), 3)   # the unit, its link name, its link target
-        self.assertEqual(len(re.findall(r'^test_addition\(\)', script, re.M)), 1)
+        self.assertNotIn('singletest-shell.service', script)
+        self.assertNotIn('mksquashfs', script)
+        self.assertIsNone(re.search(r'^test_addition\(\)', script, re.M))
+        for f in TESTING.rglob('*'):
+            if f.is_file() and '__pycache__' not in f.parts and f.suffix in ('.py', '.sh'):
+                self.assertNotIn('[Service]', f.read_text(), f)   # no unit of the test shell's own in the harness
+
+    def test_build_once_steps(self):
+        build = (TESTING / 'tc-round.sh').read_text().split('build(){', 1)[1].split('\n}\n', 1)[0]
+        order = ['build_in_container.sh', 'release_scan.py" sums', 'release_scan.py" scan', 'stick_manifest.py" --out "$T"',
+                 '--signed-list', 'test_addon.py" build', 'addon apply', 'release_scan.py" compare']
+        pos = [build.find(s) for s in order]
+        self.assertNotIn(-1, pos, dict(zip(order, pos)))
+        self.assertEqual(pos, sorted(pos))
+        self.assertIn('T=$TC_WORK/test', build)
+        # the stick step writes install.tar and boot.tar again: they are copied, never linked into the test folder
+        link = re.search(r'^\s*(.*)\) ln ', build, re.M).group(1)
+        self.assertNotIn('install.tar', link)
+        self.assertNotIn('boot.tar', link)
+
+
+class AddonWiringTest(unittest.TestCase):
+    """The harness lays the test add-on on before every power-on (tcpc.inner_start), on each disk that has
+    thin-client boot lines; the office desktop through GRUB gets it next to its slots."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(MODULE))
+        import tcpc
+        import test_addon
+        cls.tcpc, cls.ta = tcpc, test_addon
+
+    def test_names_are_the_addons(self):
+        self.assertEqual(self.tcpc.ADDON_FILE, self.ta.ADDON_NAME)
+        self.assertEqual(self.tcpc.SHELL_MARK, 'Started ' + self.ta.SHELL_UNIT.rsplit('.', 1)[0])
+
+    def test_the_module_is_mounted(self):
+        box = self.tcpc.Box('n', 'img', '/w0', '/v0')
+        self.assertIn((str(MODULE), '/m', 'ro'), [(os.path.normpath(a), b, c) for a, b, c in box.mounts])
+        self.assertIn(('/v0', '/new', 'ro'), box.mounts)
+
+    def test_every_power_on_lays_it_on(self):
+        src = (TESTING / 'tcpc.py').read_text()
+        start = src.split('def inner_start(spec):', 1)[1]
+        self.assertLess(start.index('inner_addon(spec, drives)'), start.index("subprocess.run(args, check=True)"))
+        self.assertIn("'addon': self.addon", src)
+
+    def test_desktop_menu(self):
+        text = (MODULE / 'templates' / 'desktop-grub.cfg').read_text()
+        n = len(re.findall(r'initrd /\$tc\w+/initrd\.img', text))
+        self.assertGreater(n, 0)
+        on = self.tcpc.desktop_with_addon(text)
+        self.assertEqual(on.count('/initrd.img /tc-test-addon.img'), n)
+        self.assertEqual(self.tcpc.desktop_with_addon(on), on)          # once only
+        self.assertEqual(self.tcpc.desktop_without_addon(on), text)
+
+    def fake_ta(self, parts, entries=(), menus=()):
+        calls = []
+
+        class Esp:
+            def __init__(self, disk, run=None):
+                self.image = disk
+
+            def read(self, path):
+                return b'menu' if path in menus else None
+
+        ta = mock.Mock()
+        ta.gpt_partitions.side_effect = parts if callable(parts) else (lambda raw: parts)
+        ta.Esp = Esp
+        ta.GRUB_MENUS = self.ta.GRUB_MENUS
+        ta._entries.return_value = list(entries)
+        ta.apply.side_effect = lambda raw, addon: calls.append(('apply', raw, addon)) or 1
+        ta.remove.side_effect = lambda raw: calls.append(('remove', raw)) or 1
+        ta.status.side_effect = lambda raw: (calls[-1][0] == 'apply', 2 if calls[-1][0] == 'apply' else 0)
+        return ta, calls
+
+    def test_disks_without_boot_lines_are_left_alone(self):
+        def nogpt(raw):
+            raise ValueError('no GPT')
+        ta, calls = self.fake_ta(nogpt)
+        self.assertEqual(self.tcpc.addon_disk('/w/disks/a.img', 'on', b'x', ta), 'no GPT, left alone')
+        ta, calls = self.fake_ta({'TC_EFI': (1048576, 1)})   # an old stick not yet written: nothing on TC_EFI
+        self.assertEqual(self.tcpc.addon_disk('/w/disks/a.img', 'on', b'x', ta), 'no boot lines, left alone')
+        ta, calls = self.fake_ta({'Basic data partition': (1, 1)})   # Windows
+        self.assertEqual(self.tcpc.addon_disk('/w/disks/a.img', 'on', b'x', ta), 'no boot lines, left alone')
+        self.assertEqual(calls, [])
+
+    def test_on_and_off(self):
+        ta, calls = self.fake_ta({'TC_EFI': (1048576, 1)}, entries=['tc-a.conf'])
+        self.assertEqual(self.tcpc.addon_disk('/w/disks/a.img', 'on', b'x', ta), 'on (2 boot lines load it)')
+        self.assertEqual(calls, [('apply', '/w/disks/a.img', b'x')])
+        ta, calls = self.fake_ta({'TC_EFI': (1048576, 1)}, menus=[self.ta.GRUB_MENUS[0]])
+        self.assertEqual(self.tcpc.addon_disk('/w/disks/a.img', 'off', b'x', ta), 'off')
+        self.assertEqual(calls, [('remove', '/w/disks/a.img')])
+
+    def disk_with_entries(self, name, typ, entry):
+        """A 64 MB GPT disk with one FAT partition NAME holding loader/entries/a.conf."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        img = os.path.join(d, 'disk.img')
+        subprocess.run(['truncate', '-s', '64M', img], check=True)
+        subprocess.run(['sgdisk', '-o', '-n', '1:1M:+40M', '-t', f'1:{typ}', '-c', f'1:{name}', img], check=True,
+                       capture_output=True)
+        part = os.path.join(d, 'p1.img')
+        subprocess.run(['truncate', '-s', '40M', part], check=True)
+        subprocess.run(['mkfs.vfat', part], check=True, capture_output=True)
+        env = dict(os.environ, MTOOLS_SKIP_CHECK='1')
+        for a in (['mmd', '-i', part, '::loader'], ['mmd', '-i', part, '::loader/entries']):
+            subprocess.run(a, check=True, env=env)
+        conf = os.path.join(d, 'a.conf')
+        Path(conf).write_text(entry)
+        subprocess.run(['mcopy', '-i', part, conf, '::loader/entries/a.conf'], check=True, env=env)
+        subprocess.run(['dd', f'if={part}', f'of={img}', 'bs=1M', 'seek=1', 'conv=notrunc', 'status=none'], check=True)
+        return img
+
+    @unittest.skipUnless(shutil.which('mcopy') and shutil.which('mkfs.vfat') and shutil.which('sgdisk'), 'mtools')
+    def test_on_a_real_stick_layout(self):
+        img = self.disk_with_entries('TC_EFI', 'ef00', '# thinclient-sdboot\ntitle x\nlinux /vmlinuz\ninitrd /initrd.img\n')
+        self.assertEqual(self.tcpc.addon_disk(img, 'on', b'ADDON', self.ta), 'on (1 boot lines load it)')
+        self.assertEqual(self.tcpc.addon_disk(img, 'on', b'ADDON', self.ta), 'on (1 boot lines load it)')
+        self.assertEqual(self.tcpc.addon_disk(img, 'off', b'ADDON', self.ta), 'off')
+
+    @unittest.skipUnless(shutil.which('mcopy') and shutil.which('mkfs.vfat') and shutil.which('sgdisk'), 'mtools')
+    def test_next_to_windows_xbootldr(self):
+        """The thin client next to Windows: its systemd-boot entries and slots on TC_DATA (XBOOTLDR): the add-on goes
+        there, on the entry's own partition."""
+        entry = ('# thinclient-sdboot\ntitle Started from: this PC\nlinux /live/vmlinuz\ninitrd /live/initrd.img\n'
+                 'options tc_route=desktop tc_loader=sdboot\n')
+        img = self.disk_with_entries('TC_DATA', 'bc13c2ff-59e6-4262-a352-b275fd6f7172', entry)
+        self.assertEqual(self.tcpc.addon_disk(img, 'on', b'ADDON', self.ta),
+                         'on (next to another system: 1 systemd-boot lines on TC_DATA load it)')
+        data = self.tcpc._part(self.ta, img, 1048576)
+        self.assertEqual(data.read(self.ta.ESP_PATH), b'ADDON')
+        self.assertIn(f'initrd /live/initrd.img\ninitrd /{self.ta.ESP_PATH}\n',
+                      data.read('loader/entries/a.conf').decode())
+        self.assertEqual(self.tcpc.addon_disk(img, 'off', b'ADDON', self.ta),
+                         'off (next to another system: 0 systemd-boot lines on TC_DATA still load it)')
+        self.assertEqual(data.read('loader/entries/a.conf').decode(), entry)
+        self.assertIsNone(data.read(self.ta.ESP_PATH))
+
+    def test_a_version_without_the_addon(self):
+        out = io.StringIO()
+        with mock.patch('os.path.exists', return_value=False), redirect_stdout(out):
+            self.tcpc.inner_addon({'addon': 'on'}, [('stick', '/w/disks/s.qcow2')])
+        self.assertIn('none in this version folder', out.getvalue())
 
 
 if __name__ == '__main__':

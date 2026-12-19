@@ -4,6 +4,27 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Thin clients: the test harness tests the release image through the test add-on — P303 (owner, 20 December 2026)
+
+- **Decision (owner, 20 December 2026: "go" for the last two pieces of P303):** the harness's `build` makes the image
+  once with the release profile (the production public update keys; on the build VM a throwaway stand-in), records
+  the six release files' SHA-256 as the tested set, runs the cleanliness scan on them, and makes the test stick from
+  a copy: a list signed with the throwaway test key and the test add-on laid on (`test_addon.py`). The old "test
+  addition" (the test shell laid into a TEST image's squashfs) is removed. Before every power-on of a virtual PC the
+  harness lays the add-on on again on each of its disks that hold thin-client boot lines (stick, the PC's own disk
+  after an install, erase or update, a second stick; qcow2 disks through a FUSE export), and on the GRUB office
+  desktop's TC_DATA and its initrd lines. A new case, `addon-off`, starts the same stick with the add-on taken off and
+  must see the test-signed list refused and no test shell. Every run ends with `release-unchanged`: the release folder
+  is compared with the tested set. The thin client next to Windows through systemd-boot (TC_DATA as XBOOTLDR) gets
+  the add-on on TC_DATA, and a new case `desk-windows` installs next to Windows on an 8 GB PC with two outputs, starts
+  from it and records what the PC decides about desks.
+- **Why:** with build once (decision 2 of 19 December) the files a release signs are the files the round starts;
+  the harness still built a separate TEST image, so the round tested something that was never released. The add-on is
+  laid on again before each power-on because the thin client rewrites its own boot lines (its menu, an update, a new
+  boot set), which drop the extra start-up image.
+- **Where:** guide [thin clients](guides/thin-clients.md) (sections 16 and 17); `integrations/thinclient/testing/`
+  (`tc-round.sh` build and `addon`, `tcpc.py`, `tccases.py`, README); tests `tests/test_thinclient_testing.py`.
+
 ### Thin clients: the image is built on a cached Debian base, and tests are sized to the change — P303 (owner, 19 December 2026)
 
 - **Decision (owner, 19 December 2026: "go, all six as recommended", then "go" to build):** the image is made in

@@ -9,10 +9,20 @@ Two halves:
 
 A PC's disks and firmware file are read or changed only while it is off (its QEMU process gone): PC.off() waits for
 that, and the methods that read disks or set firmware variables refuse otherwise (design 4.3, fixes 1 and 4).
+
+The test add-on (P303 "build once", ../test_addon.py): the version under test is the production-keyed release image;
+its test stick carries the add-on (tc-test-addon.img in the version folder). Before EVERY power-on, inside the
+container, the add-on is laid on again on each of the PC's disks that hold thin-client boot lines (the stick, the PC's
+own disk, a second stick), because the thin client rewrites its boot lines (its own menu, an update, a new boot set).
+A qcow2 disk is reached as a raw file through qemu-storage-daemon's FUSE export. The office desktop that starts
+through GRUB (TC_DATA, EFI/debian/grub.cfg) gets the add-on next to its slots and on its initrd lines. A case can ask
+for the release state instead (addon 'off': the add-on taken off every disk before the power-on).
 Written with AI assistance (Claude Code).
 """
+import contextlib
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -26,7 +36,10 @@ import tclib  # noqa: E402
 
 OVMF_CODE = '/usr/share/OVMF/OVMF_CODE_4M.secboot.fd'
 OVMF_VARS = '/usr/share/OVMF/OVMF_VARS_4M.ms.fd'   # Microsoft's keys enrolled, as a PC ships
-SHELL_MARK = 'Started singletest-shell'             # the test shell (part B: the test add-on's unit) is up
+SHELL_MARK = 'Started singletest-shell'             # the test shell (the test add-on's unit) is up
+ADDON_FILE = 'tc-test-addon.img'                    # in the version folder (test_addon.ADDON_NAME; a test checks)
+DESKTOP_ADDON = '/tc-test-addon.img'                # on an office desktop's TC_DATA, next to its slots
+DESKTOP_INITRD = re.compile(r'initrd (/\$tc\w+/initrd\.img)(?! /tc-test-addon\.img)')
 
 
 def log(msg):
@@ -39,7 +52,9 @@ class Box:
 
     def __init__(self, name, image, work, version_dir, old_dir='', old_p296_dir=''):
         self.name, self.image, self.work = name, image, work
-        self.mounts = [(work, '/w', 'rw'), (HERE, '/t', 'ro'), (version_dir, '/new', 'ro')]
+        # /m: the module from the harness's own checkout (test_addon.py: the add-on's code, one source)
+        self.mounts = [(work, '/w', 'rw'), (HERE, '/t', 'ro'), (os.path.dirname(HERE), '/m', 'ro'),
+                       (version_dir, '/new', 'ro')]
         if old_dir:
             self.mounts.append((old_dir, '/old', 'ro'))
         if old_p296_dir:
@@ -91,6 +106,10 @@ class PC:
         self.mark = 0
         self.started = False
         self.factor = 1.0   # TC_DEADLINE_FACTOR: every deadline stretched on a loaded machine
+        self.addon = 'on'   # 'on': the test add-on laid on before every power-on; 'off': taken off (release state)
+        self.heads = 1      # monitors the graphics can drive (2: virtio-vga with two outputs, as a desks PC needs)
+        self.addon_report = ''
+        self.note = log     # where the add-on's line goes (tccases: the case's own log)
 
     # paths on the build machine
     def path(self, *parts):
@@ -103,7 +122,10 @@ class PC:
         stamp = time.strftime('%m%dT%H%M%S', time.gmtime())
         p = self.box.inner('start', json.dumps({'run': self.name, 'fw': self.fw, 'boot': self.boot, 'disk': self.disk,
                                                 'extra': self.extra, 'mem': self.memory_mb, 'cpus': self.cpus,
-                                                'stamp': stamp}), timeout=120)
+                                                'stamp': stamp, 'addon': self.addon, 'heads': self.heads}), timeout=300)
+        self.addon_report = '; '.join(line for line in p.stdout.splitlines() if line.startswith('test add-on'))
+        if self.addon_report:
+            self.note(self.addon_report)
         self.console = tclib.Console(self.path('logs', f'{self.name}-{stamp}.log'))
         self.biosdbg = tclib.Console(self.path('logs', f'{self.name}-{stamp}.bios.log')) if self.fw == 'bios' else None
         self.mark = 0
@@ -300,6 +322,142 @@ def _alive(run):
         return False
 
 
+@contextlib.contextmanager
+def raw_view(path):
+    """A disk as a raw file: a raw image as it is; a qcow2 disk through qemu-storage-daemon's FUSE export (writes go
+    into that qcow2, never into its backing image). Only while no QEMU uses the disk."""
+    if not path.endswith('.qcow2'):
+        yield path
+        return
+    base = os.path.basename(path)[:-len('.qcow2')]
+    view, pidf = f'/w/run/view-{base}.raw', f'/w/run/view-{base}.pid'
+    with open(view, 'w'):
+        pass
+    subprocess.run(['qemu-storage-daemon', '--blockdev', f'driver=file,node-name=f,filename={path}',
+                    '--blockdev', 'driver=qcow2,node-name=q,file=f',
+                    '--export', f'type=fuse,id=e,node-name=q,mountpoint={view},writable=on',
+                    '--pidfile', pidf, '--daemonize'], check=True, capture_output=True)
+    try:
+        yield view
+    finally:
+        try:
+            pid = int(open(pidf).read().strip())
+            os.kill(pid, 15)
+            for _ in range(400):   # gone within 20 s: the export is unmounted and the qcow2 closed
+                os.kill(pid, 0)
+                time.sleep(0.05)
+        except (OSError, ValueError):
+            pass
+        for f in (view, pidf):
+            with contextlib.suppress(OSError):
+                os.unlink(f)
+
+
+def desktop_with_addon(text):
+    """The office desktop's GRUB menu (tc_route=desktop) with the add-on as a second initrd on each slot line."""
+    return DESKTOP_INITRD.sub(lambda m: f'initrd {m.group(1)} {DESKTOP_ADDON}', text)
+
+
+def desktop_without_addon(text):
+    return text.replace(f'/initrd.img {DESKTOP_ADDON}', '/initrd.img')
+
+
+def _part(ta, raw, offset):
+    """test_addon's mtools access to any FAT partition of a disk (by byte offset)."""
+    p = ta.Esp.__new__(ta.Esp)
+    p.image, p.run = f'{raw}@@{offset}', subprocess.run
+    return p
+
+
+def addon_disk(path, mode, addon, ta=None):
+    """The add-on on (mode 'on') or off one disk; returns a short report. A disk without thin-client boot lines (a
+    blank or Windows disk, an old stick not yet written) is left alone."""
+    if ta is None:
+        sys.path.insert(0, '/m')
+        import test_addon as ta
+    with raw_view(path) as raw:
+        try:
+            parts = ta.gpt_partitions(raw)
+        except (OSError, ValueError):
+            return 'no GPT, left alone'
+        if 'TC_EFI' in parts:
+            esp = ta.Esp(raw)
+            if not ta._entries(esp) and all(esp.read(m) is None for m in ta.GRUB_MENUS):
+                return 'no boot lines, left alone'
+            if mode == 'on':
+                ta.apply(raw, addon)
+            else:
+                ta.remove(raw)
+            on, lines = ta.status(raw)
+            if mode == 'on':
+                return f'on ({lines} boot lines load it)'
+            return 'off' if not on and not lines else f'STILL ON ({lines} lines)'
+        if 'TC_DATA' not in parts:
+            return 'no boot lines, left alone'
+        # the thin client next to another system (an office desktop): TC_DATA holds the slots
+        data = _part(ta, raw, parts['TC_DATA'][0])
+        said = []
+        n = xbootldr_addon(ta, data, mode, addon)
+        if n is not None:   # systemd-boot: our entries on TC_DATA (its XBOOTLDR partition)
+            said.append(f'{n} systemd-boot lines on TC_DATA')
+        esp_name = next((n for n in parts if n.lower().startswith('efi system')), None)
+        esp = _part(ta, raw, parts[esp_name][0]) if esp_name else None
+        cfg = (esp.read('EFI/debian/grub.cfg') or b'').decode() if esp else ''
+        if 'tc_route=desktop' in cfg:   # GRUB (before P223, or kept): its menu on the EFI partition
+            if mode == 'on':
+                data.write(DESKTOP_ADDON.lstrip('/'), addon)
+                new = desktop_with_addon(cfg)
+            else:
+                data.delete(DESKTOP_ADDON.lstrip('/'))
+                new = desktop_without_addon(cfg)
+            if new != cfg:
+                esp.write('EFI/debian/grub.cfg', new.encode())
+            said.append(f'{new.count("/initrd.img " + DESKTOP_ADDON)} GRUB lines')
+        if not said:
+            return 'no boot lines, left alone'
+        return f'{mode} (next to another system: {", ".join(said)} load it)' if mode == 'on' else \
+            f'off (next to another system: {", ".join(said)} still load it)'
+
+
+def xbootldr_addon(ta, part, mode, addon):
+    """The add-on on one FAT partition that holds our systemd-boot entries (an office desktop's TC_DATA, systemd-boot's
+    XBOOTLDR partition: an entry's paths are on its own partition). Lines that load it afterwards, or None when the
+    partition holds none of our entries. The entry edit is test_addon's own (sd_with_addon, sd_without_addon)."""
+    names = [n for n in ta._entries(part)]
+    ours = {}
+    for n in names:
+        text = (part.read(f'{ta.SD_ENTRIES}/{n}') or b'').decode()
+        if text.startswith(ta.SD_MARK):
+            ours[n] = text
+    if not ours:
+        return None
+    if mode == 'on':
+        part.mkdirs(ta.ESP_DIR)
+        part.write(ta.ESP_PATH, addon)
+    lines = 0
+    for n, text in ours.items():
+        new = ta.sd_with_addon(text) if mode == 'on' else ta.sd_without_addon(text)
+        if new != text:
+            part.write(f'{ta.SD_ENTRIES}/{n}', new.encode())
+        lines += f'initrd /{ta.ESP_PATH}' in new
+    if mode != 'on':
+        part.delete(ta.ESP_PATH)
+        part.rmdir(ta.ESP_DIR)
+    return lines
+
+
+def inner_addon(spec, drives):
+    """Before a power-on: the add-on on (or off) every disk of the PC that holds thin-client boot lines."""
+    src = '/new/' + ADDON_FILE
+    if not os.path.exists(src):
+        print('test add-on: none in this version folder (nothing laid on)')
+        return
+    addon = open(src, 'rb').read()
+    mode = spec.get('addon') or 'on'
+    for role, path in drives:
+        print(f'test add-on: {role} {addon_disk(path, mode, addon)}')
+
+
 def inner_start(spec):
     run, fw, boot, disk, extra = spec['run'], spec['fw'], spec['boot'], spec['disk'], spec['extra']
     tpm = f'/var/lib/swtpm/tc/{run}-tpm'
@@ -323,15 +481,27 @@ def inner_start(spec):
                  '-chardev', f'file,id=biosdbg,path=/w/logs/{run}-{spec["stamp"]}.bios.log',
                  '-device', 'isa-debugcon,iobase=0x402,chardev=biosdbg']
 
-    def drive(name):
+    def drive_path(name):
         q = f'/w/disks/{name}.qcow2'
-        return f'format=qcow2,file={q}' if os.path.exists(q) else f'format=raw,file=/w/disks/{name}.img'
+        return q if os.path.exists(q) else f'/w/disks/{name}.img'
+
+    def drive(name):
+        q = drive_path(name)
+        return f'format={"qcow2" if q.endswith(".qcow2") else "raw"},file={q}'
     sb, db = (1, 2) if boot == 'stick' else (2, 1)
+    drives = []
     if boot == 'stick':
         stick = f'/w/disks/stick-{run}.qcow2'
         if not os.path.exists(stick):
             subprocess.run(['qemu-img', 'create', '-q', '-f', 'qcow2', '-b', '/new/stick.img', '-F', 'raw', stick],
                            check=True)
+        drives.append(('stick', stick))
+    if disk != '-':
+        drives.append(('disk', drive_path(disk)))
+    if extra != '-':
+        drives.append(('second stick', drive_path(extra)))
+    inner_addon(spec, drives)   # the test add-on, before every power-on (the thin client rewrites its boot lines)
+    if boot == 'stick':
         args += ['-drive', f'if=none,id=stick,format=qcow2,file={stick}',
                  '-device', f'usb-storage,bus=xhci.0,drive=stick,bootindex={sb}']
     if disk != '-':
@@ -342,7 +512,9 @@ def inner_start(spec):
     for f in (f'/w/run/{run}.mon', f'/w/run/{run}.sh'):
         if os.path.exists(f):
             os.unlink(f)
-    args += ['-netdev', 'user,id=n0,restrict=on', '-device', 'e1000,netdev=n0', '-vga', 'std', '-display', 'none',
+    heads = int(spec.get('heads') or 1)
+    gfx = ['-vga', 'none', '-device', f'virtio-vga,max_outputs={heads}'] if heads > 1 else ['-vga', 'std']
+    args += ['-netdev', 'user,id=n0,restrict=on', '-device', 'e1000,netdev=n0'] + gfx + ['-display', 'none',
              '-serial', f'file:{logf}', '-serial', f'unix:/w/run/{run}.sh,server=on,wait=off',
              '-monitor', f'unix:/w/run/{run}.mon,server=on,wait=off', '-pidfile', f'/w/run/{run}.pid', '-daemonize',
              '-name', run]

@@ -2773,7 +2773,9 @@ tested files is the second part (its own pull request).
   build of a Debian snapshot and package list makes the base and keeps it; every later build with the same key copies
   it, lays our files over the copy and packs it. Nothing else changes for the builder.
 - **The tester** picks the test tier from the files the change touches (`testing/tiers.py --base main --head
-  BRANCH`), then runs the quick check (about 10 minutes) or the full round; the testing README has the commands.
+  BRANCH`), builds once (`testing/tc-round.sh build REF`: the release files, then the test stick from a copy with the
+  test add-on, section 17), then runs the quick check (about 10 minutes) or the full round on the test folder; the
+  testing README has the commands.
 - **Every night** (once the owner agrees the schedule; ready but not switched on): a full round on a base made again
   from scratch, so the cached base and the small-change tests are checked against the whole set at least daily.
 - **Releasing** a small change on a quick check alone is allowed only when a full round passed on the same base within
@@ -2849,7 +2851,7 @@ key, which are made new at every package install (they differed between any two 
 | `tctools.sh` | the local tools images for the build and stick containers |
 | `build_in_container.sh` | `--cache DIR` (mounted at `/cache`), `--rebuild-base`, the builder tools image |
 | `stick_in_container.sh`, `build_stick.sh` | the stick tools image, `--bundle-only`, `--no-xz` (test sticks), sparse partitions |
-| `testing/` | the test tool, the tier table, the quick check and the nightly runner (its README) |
+| `testing/` | the test tool, the tier table, the quick check and the nightly runner (its README); since 20 December 2026 its `build` builds once and tests through the add-on (section 17) |
 
 These are build-time constants, not settings: they follow the owner's decisions above. Tests:
 `tests/test_thinclient_base.py`, and the testing tests listed in the testing README.
@@ -2880,9 +2882,15 @@ built again from scratch, which nobody had started before it was signed. Now the
    test stick (`stick_in_container.sh --signed-list ... --no-xz`), then the **test add-on** laid on it:
    `test_addon.py build --test-keyring <test public key> --out tc-test-addon.img` and
    `test_addon.py apply stick.img --addon tc-test-addon.img`. The release folder itself is never written by a test;
-   it is compared with the tested set afterwards.
-3. **The round** runs on the test stick. The harness runs `test_addon.py apply` again before each power-on of a
-   disk that was started (the thin client rewrites its boot lines: an update, a new boot set, the PC's own menu).
+   it is compared with the tested set afterwards. The test harness's `tc-round.sh build REF` does steps 1 and 2 in
+   one go (release folder `TC_OUT/VERSION`, test folder `TC_WORK/test/VERSION`).
+3. **The round** runs on the test stick (the harness's test folder). Before **every** power-on of a virtual PC the
+   harness lays the add-on on again (`testing/tcpc.py`, through `test_addon.py apply`) on each of its disks that holds
+   thin-client boot lines: the stick, the PC's own disk after an install, erase or update, a second stick (the thin
+   client rewrites its boot lines: an update, a new boot set, the PC's own menu). Disks without such lines are left
+   alone. The case `addon-off` starts the same stick with the add-on taken off: the test-signed list must be refused,
+   the stick must stop, and no test shell may start. Each run ends with `release-unchanged`: the release folder is
+   compared with the tested set.
 4. **Merge** (owner). The release then checks that main's thin-client and headscale folders equal the tested head,
    compares the six files with the tested set again and scans them again.
 5. **Stage** (VPS): the six files are compared with the tested set (any difference stops the release), the
@@ -2919,9 +2927,14 @@ built again from scratch, which nobody had started before it was signed. Now the
   change its start-up image; Secure Boot checks the kernel, the image check the system, and the TPM seal keeps a
   changed stick out of our network. Test sticks are made only in the build VM's throwaway folders and never handed
   out; the add-on and the test key's private part stay on the build VM.
-- **Not covered by the add-on:** the office desktop's layout (TC_DATA as systemd-boot's extra boot partition); its
-  cases keep their own handling until the harness covers that layout. A change that must behave differently with the
-  production key than with the test key is covered by the release check, not by the round.
+- **The office desktop through GRUB** (the harness's `desktop-grub` disks: TC_DATA and `\EFI\debian\grub.cfg`):
+  the harness puts the add-on on TC_DATA (`tc-test-addon.img`, next to the slots) and adds it to the slot lines'
+  `initrd` command before every power-on (owner's go, 20 December 2026). **The thin client next to Windows through
+  systemd-boot** (TC_DATA as its extra boot partition, XBOOTLDR: our entries and the slots are there): the harness
+  lays the add-on on TC_DATA itself (`EFI/thinclient/test/tc-test-addon.img`, the entry's own partition) and adds it
+  to our entries there, with `test_addon.py`'s own entry edit; the case `desk-windows` installs next to Windows and
+  starts from it (`test_addon.py apply` itself still covers only a stick's layout, TC_EFI). A change that must behave differently with the production key than with the test key is covered by the release
+  check, not by the round.
 - **Replaces:** the TEST image built with the test profile and the test shell laid into its squashfs (the round's
   "test addition", 15 to 19 December 2026), and the second, production build after the round
   (`build-prod-<date>.sh build`).
@@ -2931,10 +2944,13 @@ built again from scratch, which nobody had started before it was signed. Now the
 | What | Where |
 |---|---|
 | the add-on (build, lay on, take off, status) | `integrations/thinclient/test_addon.py` (`build_addon`, `step_text`, `apply`, `remove`, `status`, `ADDON_PATHS`) |
+| the harness: build once, the test folder, `addon` by hand | `integrations/thinclient/testing/tc-round.sh` (`build`, `addon`) |
+| the add-on before every power-on; qcow2 through a FUSE export; the GRUB office desktop | `integrations/thinclient/testing/tcpc.py` (`inner_addon`, `addon_disk`, `raw_view`, `desktop_with_addon`) |
+| the release-state case and the end-of-run comparison | `integrations/thinclient/testing/tccases.py` (`addon_off`, `Run.release_unchanged`) |
 | the tested set, the comparison, the scan | `integrations/thinclient/release_scan.py` (`sums`, `compare`, `scan`, `verify_record`); exit 1 on a finding, 2 when it cannot run |
 | a test stick without xz | `build_stick.sh --no-xz`, `stick_in_container.sh --no-xz` (never with a release stick) |
 | the image check that refuses extra layers | `rootfs/usr/local/lib/thinclient/tc-verify-slot` (exit 6), unchanged |
-| tests | `tests/test_thinclient_build_once.py` |
+| tests | `tests/test_thinclient_build_once.py`; the harness's wiring in `tests/test_thinclient_testing.py` |
 
 Refusal lines of the scan and the comparison: "not a release file: NAME", "NAME: SHA-256 differs from the tested
 set (not the tested file)", "the tested set names [...], not the six release files", "system image: PATH (a test

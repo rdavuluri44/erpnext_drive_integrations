@@ -1,21 +1,24 @@
 # Thin-client test harness (P303)
 
-The harness builds TEST images of the thin client, starts them on throwaway virtual PCs (UEFI with Secure Boot and a
-TPM, or an old BIOS PC) and records what it saw. It sizes the tests to the change: a tier table says, from the files a
-change touches, whether unit tests are enough, a 10-minute quick check, or the full round.
+The harness builds the thin client ONCE, with the release profile's public update keys (build once, guide section 17),
+starts a test stick made from those same files on throwaway virtual PCs (UEFI with Secure Boot and a TPM, or an old
+BIOS PC) and records what it saw. It sizes the tests to the change: a tier table says, from the files a change touches,
+whether unit tests are enough, a 10-minute quick check, or the full round.
 
 Development of this harness is assisted by AI agents (Claude Code); the people who run it remain responsible for it.
 
-It runs on the build machine, as root, with Docker and `/dev/kvm`. It never uses production keys or folders: TEST
-images only, signed with a throwaway test key, on throwaway disks.
+It runs on the build machine, as root, with Docker and `/dev/kvm`. The only private key it uses is the throwaway test
+key's (it signs the test stick's list). On a build machine without the production keys, the release profile carries a
+throwaway stand-in for the production update key, never the real one. Disks are throwaway; the release files are only
+read.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `tc-round.sh` | The entry: `image`, `build`, `quick`, `full`, `run`, `results`, `list`, `clean`, `install-timer` |
+| `tc-round.sh` | The entry: `image`, `build`, `addon`, `quick`, `full`, `run`, `results`, `list`, `clean`, `install-timer` |
 | `tccases.py` | The cases and their runner (places, resource check, results) |
-| `tcpc.py` | One virtual PC: QEMU in the tools container, its monitor, console, test shell, screenshots |
+| `tcpc.py` | One virtual PC: QEMU in the tools container, the test add-on laid on before every power-on, its monitor, console, test shell, screenshots |
 | `tclib.py` | The pure parts: settings, results lines, locks, firmware variables, GRUB environment, console waits, screen reading |
 | `tcdisk.sh` | Throwaway disks (blank, stand-in Windows, old BIOS Windows, office desktop with GRUB, installed thin client, old stick) |
 | `tiers.json`, `tiers.py` | The tier table and the tool that reads it |
@@ -29,7 +32,8 @@ tests need Linux).
 ## Setting it up
 
 1. Copy `thinclient-testing.env.example` to `/etc/thinclient-testing.env` (root, mode 600) and fill it in. Every
-   machine-specific value lives there: the work folder, the git clone used for builds, the TEST profile, the throwaway
+   machine-specific value lives there: the work folder, the git clone used for builds, the release profile (`TC_PROFILE`:
+   the production public update keys, or a throwaway stand-in for them; no software renderer), the throwaway
    test key's GnuPG folder and name, the older versions for the update cases, the private desk script, the commands for
    the multi-desk PC and the Windows PC. The real values belong in the private operations records, not here. Another
    file can be given with `--config FILE` (first argument).
@@ -41,23 +45,38 @@ tests need Linux).
 
 ## Running it
 
-    sudo ./tc-round.sh build REF [--fresh-base]          # TEST image from a commit or branch: prints its folder
+    sudo ./tc-round.sh build REF [--fresh-base]          # build once from a commit or branch: prints both folders
     sudo ./tc-round.sh quick VERSION_DIR [--base REF --head REF]
     sudo ./tc-round.sh full VERSION_DIR [--skip windows,hpc]
     sudo ./tc-round.sh run VERSION_DIR menu-stick-blank journal   # single cases or groups
     sudo ./tc-round.sh results VERSION
     ./tc-round.sh list                                    # every case, by group
+    sudo ./tc-round.sh addon status|remove|apply DISK [ADDON]   # the test add-on on a raw stick or disk image
 
 `build` always goes through the repository's own build (`build_in_container.sh`, with `--cache` when the source has
 it), so the start-up image is made again every time; there is no "lay changed files over an older image" mode any more.
-Then it lays in the test addition (below), makes the unsigned stick (for its bundle), signs the list with the test key,
-and makes the signed stick.
+It builds **once**, with `TC_PROFILE`, then:
+
+1. the install bundle and the boot set (`--bundle-only` when the source has it): the six release files
+   (`vmlinuz`, `initrd.img`, `filesystem.squashfs`, `filesystem.squashfs.chunks`, `install.tar`, `boot.tar`) in
+   `TC_OUT/VERSION` are final;
+2. their SHA-256 as the tested set (`TC_WORK/tested-VERSION.sha256`, `release_scan.py sums`) and the cleanliness scan
+   (`release_scan.py scan` against `TC_PROFILE`'s keys): a finding stops the build (result line `build-scan FAIL`);
+3. the **test folder** `TC_WORK/test/VERSION`: the four system files linked, `install.tar`, `boot.tar` and the build
+   records copied; a list signed with the throwaway test key; the test stick (`--no-xz` when the source has it); the
+   test add-on (`tc-test-addon.img`, from the test key's public part) built and laid on the stick
+   (`test_addon.py apply`); `release-dir` and `tested.sha256` beside it;
+4. the release folder compared with the tested set again (`release_scan.py compare`): nothing wrote into it.
+
+`quick`, `full` and `run` take the **test folder**. At the end of every run the release folder is compared with the
+tested set once more (result line `release-unchanged`). A version folder without `tc-test-addon.img` (built before
+build once) is used as it is: nothing is laid on.
 
 ### The quick check (about 10 minutes, two virtual PCs at a time)
 
 | Case | What it shows |
 |---|---|
-| `q1-stick-start` | The stick on a blank UEFI PC: the console says "verified VERSION", the first-start page starts, no menu; the screen shows the first-start page |
+| `q1-stick-start` | The stick on a blank UEFI PC: the console says "verified VERSION" and "TEST start: test add-on loaded", the first-start page starts, no menu; the screen shows the first-start page |
 | `q2-menu-uefi` | The start-up menu on UEFI: the loader's one line ("Started from: USB stick"), then our menu with the agreed lines |
 | `q3-nokey-disk` | The installed thin client started from its disk with no key: no menu, a normal start |
 | Q4 | The cases the tier table adds for the files touched (`--base`/`--head`), e.g. the menu cases, the journal, the Windows PC |
@@ -68,8 +87,13 @@ All cases: the menu on UEFI and BIOS (`menu`), no key (`nokey-*`), "Make a new s
 (`early`), the kept journal (`journal`), an update from a stick (`update`: an older TEST version that has the staged unit,
 `TC_OLD_P296_VERSION_DIR`, installed and started once so the menu offers the Update line), installing next to Windows (`installfull`),
 the BIOS install title, erase and its heading, the second ERASE answered wrongly, the installer's texts, the office
-desktop through GRUB (`grub`), the own-device step (`owndev`), the desk cases, the multi-desk PC (8 GB) and the Windows
-11 PC with BitLocker. The last three run commands from the settings; without them they are "not run".
+desktop through GRUB (`grub`), the own-device step (`owndev`), the release state (`addon-off`: the same test
+stick with the add-on taken off must refuse the test-signed list, start nothing and open no test shell), desks next
+to Windows (`desk-windows`: a UEFI PC with 8 GB (`TC_DESKWIN_MEMORY_MB`), 4 processors and graphics with two outputs;
+install next to stand-in Windows, then start the installed thin client from its own disk through systemd-boot with
+TC_DATA as XBOOTLDR; result lines for the start and for what `thinclient-host` decided about desks, host or native and
+why), the desk cases, the multi-desk PC (8 GB) and the Windows 11 PC with BitLocker. The desk cases, the multi-desk PC
+and the Windows PC run commands from the settings; without them they are "not run".
 
 The nightly runner (`tc-nightly.sh`) builds `TC_NIGHTLY_REF` with a fresh base and runs the full round on it.
 
@@ -115,12 +139,27 @@ Screenshots, consoles and traces are in `TC_WORK/runs/VERSION-TIME/` (`shots/`, 
   for the running cases (minutes), not the other way round. `TC_MEMORY_HOLD=never` turns the holder off (cases then
   wait for memory and are "not run" when it does not come).
 
-## The test addition (to be replaced)
+## The test add-on (build once)
 
-TEST images get a root shell on the second serial port (`singletest-shell.service`), laid into the squashfs by one
-function, `test_addition` in `tc-round.sh`. The harness reads the running PC through it (journal, files, versions).
-Part B of P303 replaces that function with a test add-on (a second start-up image only test sticks load), so the
-release files stay exactly as built. Nothing else depends on how the shell got there.
+The image under test is the production-keyed release image; nothing is laid into it. What a test needs comes from the
+test add-on (`../test_addon.py`, guide section 17): a second start-up image on the test stick's EFI partition that
+only test boot lines load. It brings the test key's public part, the test shell on the second serial port
+(`singletest-shell.service`, in memory), the software renderer, and the console line "TEST start: test add-on loaded".
+
+- **Before every power-on** `tcpc.py` (inside the tools container, the PC off) lays it on again on each of the PC's
+  disks that hold thin-client boot lines: the stick, the PC's own disk (an erase-install or update writes new boot
+  lines), a second stick. A qcow2 disk is opened as a raw file through `qemu-storage-daemon`'s FUSE export (the writes
+  go into that qcow2, never into the stick image it is made over). A disk with no thin-client boot lines (blank,
+  Windows, an old stick not yet written) is left alone. The line `test add-on: stick on (2 boot lines load it); disk
+  ...` goes into the case's log.
+- **The office desktop through GRUB** (`desktop-grub` disks: TC_DATA and `\EFI\debian\grub.cfg`) gets the add-on
+  as `TC_DATA/tc-test-addon.img`, added to the slot lines' `initrd` command; the same before every power-on.
+- **The thin client next to Windows through systemd-boot** (TC_DATA as XBOOTLDR: our entries and the slots are on
+  TC_DATA): the add-on goes on TC_DATA (`EFI/thinclient/test/tc-test-addon.img`, on the entry's own partition) and into
+  our entries there (`test_addon.sd_with_addon`).
+- **The release state:** a case sets `addon = 'off'` and the add-on is taken off every disk before the power-on
+  (`test_addon.py remove`); `addon-off` uses it. By hand: `tc-round.sh addon status|remove|apply DISK`.
+- **What the harness relies on:** the console line "Started singletest-shell" and the second serial port, as before.
 
 ## The tier table
 

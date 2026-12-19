@@ -67,7 +67,7 @@
     {
       "name": "desks",
       "needs": "quick",
-      "cases": ["desk", "hpc"],
+      "cases": ["desk", "deskwin", "hpc"],
       "files": [
         "integrations/thinclient/rootfs/usr/local/sbin/thinclient-host",
         "integrations/thinclient/rootfs/usr/local/sbin/thinclient-desk",
