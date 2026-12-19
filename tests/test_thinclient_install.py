@@ -718,8 +718,11 @@ class AlreadyOnThePC(unittest.TestCase):
         stages = ['regrow-copied', 'regrow-deleted', 'regrow-made']
         for stage in stages:
             self.assertIn(f"Add-Member -Force stage '{stage}'; Save-Upgrade $r", grow)
-        self.assertLess(grow.index('Get-FileHash (Join-Path $copy $rel)'), grow.index('Remove-Part '),
+        self.assertLess(grow.index("Copy-Tree $d $copy"), grow.index('Remove-Part '),
                         'TC_DATA is deleted only after its files are on C: and checked')
+        copy_tree = re.search(r'(?ms)^function Copy-Tree\(.*?^\}$', self.win).group(0)
+        self.assertIn('Get-FileHash -LiteralPath $dest', copy_tree, 'each copy checked by its hash (P305: Copy-Tree)')
+        self.assertIn('New-TcData $r.disk $newOffset', grow, 'P305: the larger TC_DATA is XBOOTLDR from the start')
         self.assertIn('$cEnd -ne $part.Offset', grow, 'only a TC_DATA right after C:')
         self.assertIn('SizeMin', grow, 'only when C: can give the room')
         self.assertIn('Write-Menu "$esp\\EFI\\debian\\grub.cfg" $uuid', grow, 'the menu names the new partition at once')

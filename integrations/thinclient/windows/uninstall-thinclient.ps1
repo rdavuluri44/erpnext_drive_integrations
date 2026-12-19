@@ -324,6 +324,12 @@ if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
   Changing
   Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
 }
+# P305: the start-order guard's files (the task above ran them)
+$guardDir = Join-Path $env:ProgramFiles 'ThinClient'
+if (Test-Path -LiteralPath $guardDir) {
+  Changing
+  Remove-Item -LiteralPath $guardDir -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 if ((Reached 'efi') -and -not $fromStick) {
   Say 'Removing the boot files from the EFI partition'

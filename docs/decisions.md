@@ -11997,3 +11997,36 @@ check themselves in keep their existing workflows.
   `docs/sop/thin-client-image.md` (step 2, and step 3 "Before signing"); `integrations/thinclient/README.md`;
   `integrations/thinclient/test_addon.py`, `release_scan.py`, `build_stick.sh --no-xz`; tests
   `tests/test_thinclient_build_once.py`. AI-assisted by Claude Code.
+
+### Thin clients next to Windows: TC_DATA is never a Windows volume, and the PC always reaches Windows — P305 (owner, 20 December 2026)
+
+- **Decided** (owner, 20 December 2026: "you find the fix and include the fix in next build", after a Lenovo IdeaPad
+  Slim 3 whose Windows encrypts every fixed drive encrypted TC_DATA with BitLocker; systemd-boot then found no lines
+  and, with the thin client first in the start order, the PC did not reach Windows by itself): the Windows installer
+  makes TC_DATA with systemd-boot's XBOOTLDR partition type from the start and never changes it, formats it itself
+  (`windows/tcdisk.cs`, FAT32 written raw: Windows' format refuses a partition that is not a volume) and writes its
+  files through the partition's device (`\\?\GLOBALROOT\Device\HarddiskN\PartitionM`, found by TC_DATA's byte
+  offset). It never gets a drive letter, a volume name or the basic data type, in the setup, the upgrade, the look at
+  the running version or when it is made larger.
+- **And when it happens anyway:** the scheduled task `ThinClientBootOrder` now runs a start-order guard
+  (`windows/boot-guard.ps1`, in `Program Files\ThinClient`, as SYSTEM at every start, every 15 minutes and on every
+  BitLocker event). The thin client goes first only while TC_DATA can start; otherwise Windows Boot Manager goes first,
+  systemd-boot's agreed "Windows" line (P249) goes on the EFI partition, and the finding goes to `install-errors.log`.
+  No new screen text. An upgrade of an encrypted TC_DATA stops with the agreed text and changes nothing.
+- **Why:** BitLocker only encrypts volumes Windows' mount manager knows, and only a basic data partition becomes one
+  (Microsoft, `PARTITION_INFORMATION_GPT`); device encryption encrypts "the OS drive and fixed data drives" (Microsoft,
+  BitLocker overview), and since Windows 11 24H2 on many more PCs. P296's protection (hidden, no default letter) did not
+  cover the minutes in which TC_DATA was a basic data partition with a drive letter for the copy, nor every upgrade.
+  On the Windows 11 24H2 virtual PC an XBOOTLDR partition is in neither `Get-Volume`, `mountvol` nor BitLocker's
+  `Win32_EncryptableVolume`, and its files are read and written through its device.
+- **Considered and not chosen:** hidden basic data partition (Windows' format and BitLocker still need a volume for
+  the copy, the same window remains); turning off device encryption (`PreventDeviceEncryption`) or any policy (we never
+  change Windows' own security settings); the systemd-boot entries on the EFI partition only (it is 260 MB on many
+  PCs, with no room for two versions); a Windows line on systemd-boot's screen at all times (P296 agreed one line).
+- **Replaces:** for the setup and the upgrade, P296's "TC_DATA never keeps a drive letter" steps (`Mount-TcData`,
+  `Hide-TcData`, a basic data partition while it is written) and P223's type change after the copy. The uninstaller's
+  wipe is unchanged.
+- **Where:** guide `docs/guides/thin-clients.md` section 4 ("TC_DATA is never a Windows volume") and section 5 (code),
+  setup checklist item 7; `integrations/thinclient/windows/README.txt`; `windows/install-thinclient.ps1`,
+  `windows/tcdisk.cs`, `windows/boot-guard.ps1`, `windows/uninstall-thinclient.ps1`, `build_desktop.sh`; tests
+  `tests/test_thinclient_desktop.py`. AI-assisted by Claude Code.
