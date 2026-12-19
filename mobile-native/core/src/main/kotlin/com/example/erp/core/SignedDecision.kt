@@ -61,7 +61,7 @@ object SignedDecision {
         // b108: joining the company network is signed too; a signature counts once, so it is never sent again (a new
         // request ID and a new fingerprint instead, core PrivateNetwork.asks).
         PrivateNetwork.JOIN_CALL,
-    ) + AdminPhone.CHANGES + HrWrites.CHANGES
+    ) + AdminPhone.CHANGES + HrWrites.CHANGES + HrRequests.CHANGES
 
     /**
      * SD6: the zone calls keep no request ID on the server (a resend could do them twice): signed, never kept to send

@@ -722,6 +722,20 @@ tap leads to a finished screen. This folder currently holds the foundation every
   (the person's own `%` and `_` are letters, never wildcards), 20 at a time with "Show more"; a person's page lists
   their leave requests and their submitted attendance days, each read live as HR through `frappe.client.get_list`
   (ERPNext's permissions decide every row; a row of another employee makes the list unreadable), never kept, every page
+  off screenshots. HR's decisions are the approvals already in Inbox (one tap) and Attendance exceptions; HR's other
+  changes to these records are not in the app yet (cleanup list).
+- **HR's requests for other people** (Q6 on #383; `core` `HrRequests` HQ1 to HQ11, `app` `HrRequestsScreen.kt`): in
+  People in HR, only on a server with `hr_request_make` (contract `fedeecfdd66f` or newer; `no_employee`, `link_untrusted` and "Link to this user again" (`hr_employee_relink`) from `ca564738c547`). A person's page lists their
+  days off for holiday work (Compensatory Leave Request), on-duty or work-from-home days (Attendance Request) and
+  shifts (Shift Assignment), each with its status as a pill (mark and words: Waiting for a decision, Approved,
+  Closed), "Ask ..." for each kind, and on a row "Withdraw this request" (waiting) or "Cancel this request"
+  (approved). A closed row's page reads `hr_request_outcome`: Rejected (✕), Withdrawn or Cancelled, with HR's reason
+  (a rejected request is kept, never deleted). "Requests waiting for a decision" lists the drafts of the three kinds that someone else asked for;
+  the person's approver on record (HR for a shift or when none) approves or rejects each; a request's page first reads who decides it (`hr_request_outcome`'s `you_decide`, HQ13) and shows why, without buttons, to HR who does not. Every write is a signed decision with a reason (the admin's change page:
+  one fingerprint, the answer in words, a lost answer kept and sent again by itself, outbox C66 to C68). The server
+  refuses one's own and the owner's records, the maker's decision, duplicates, days payroll is done, field workers'
+  attendance requests and work from home outside approved days, in the words of `HrRequests.refusal`.
+
   off screenshots. HR's decisions are the approvals already in Inbox (one tap) and Attendance exceptions. On a server
   with HR's writes (`core` `HrWrites`, HW1 to HW17), HR asks for leave for the person, withdraws or cancels it, gives
   leave days (a Leave Allocation), changes the contact details, the mobile and the personal mail (a new mobile: "ask

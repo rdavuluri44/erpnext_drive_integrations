@@ -14,7 +14,10 @@ import com.example.erp.core.DocLists
 import com.example.erp.core.Format
 import com.example.erp.core.HrAllocation
 import com.example.erp.core.HrContact
+import com.example.erp.core.HrKind
+import com.example.erp.core.HrOutcome
 import com.example.erp.core.HrRead
+import com.example.erp.core.HrRequests
 import com.example.erp.core.HrStep
 import com.example.erp.core.HrWrites
 import com.example.erp.core.Inbox
@@ -99,11 +102,14 @@ internal fun CardListScreen(
 
 /**
  * R29: HR's reads as the signed-in person (core DocLists L4 to L6) and, on a server with them ([writesOn], core
- * HrWrites HW1), HR's writes for other people through [writes] (the admin lists' one signed path, core SignedDecision).
+ * HrWrites HW1; [requestsOn], core HrRequests HQ1), HR's writes and requests for other people through [writes] (the
+ * admin lists' one signed path, core SignedDecision); [me]: who is signed in (the waiting lists leave out their own).
  * Blocks: off the main thread.
  */
 class ServerHrPeople(
     private val reader: Transport, val writes: ServerAdminLists? = null, val writesOn: () -> Boolean = { false },
+    /** HQ1: whether the server has HR's requests for other people. */
+    val requestsOn: () -> Boolean = { false },
     /** HW13: the owner's `hr_attendance_on_phone` (B75): "Mark a day" and "Correct this day" only while yes. */
     val markOn: () -> Boolean = { false },
     /** HW18: `bootstrap` `hr_head` (HR Manager) and the signed-in user: who sees leave days waiting for a second approver. */
@@ -111,6 +117,13 @@ class ServerHrPeople(
     val me: () -> String? = { null },
 ) {
     fun read(list: DocList, start: Int): Part<ListPage> = readList(reader, list, start)
+
+    /** HQ12: where a closed request stands and HR's reason, read as HR. */
+    fun outcome(row: ListRow): Part<HrOutcome> {
+        val reply = reader.call(HrRequests.OUTCOME, mapOf("doctype" to row.facts["doctype"], "name" to row.name), UUID.randomUUID().toString())
+        HrRead.why(reply)?.let { return Part.Missing(it) }
+        return HrRequests.outcome((reply as Reply.Answer).fields)?.let { Part.Shown(it) } ?: Part.Missing(Why.UNREADABLE)
+    }
 
     /** HW8: an employee's contact fields with their `modified`, read as HR. */
     fun contact(employee: String): Part<HrContact> {
@@ -120,7 +133,10 @@ class ServerHrPeople(
     }
 
     /** The kinds of leave, read as HR (Frappe HR's Leave Type list). */
-    fun leaveTypes(): Part<List<String>> = when (val page = read(HrWrites.LEAVE_TYPES, 0)) {
+    fun leaveTypes(): Part<List<String>> = names(HrWrites.LEAVE_TYPES)
+
+    /** The names of a short list (the kinds of leave, the shifts), read as HR. */
+    fun names(list: DocList): Part<List<String>> = when (val page = read(list, 0)) {
         is Part.Shown -> Part.Shown(page.value.rows.map { it.name })
         is Part.Missing -> page
     }
@@ -143,8 +159,16 @@ private sealed interface HrJob {
     data object Mark : HrJob
     data object Contact : HrJob
     data object Allocate : HrJob
+    /** HW19 (#391): the HR Head sets the staff record's link to its user again. */
+    data object Relink : HrJob
     data class OnLeave(val row: ListRow) : HrJob
     data class OnDay(val row: ListRow) : HrJob
+}
+
+/** What HR has open on a person's page for a request (Q6, core HrRequests): ask for one, or open one to withdraw or cancel. */
+private sealed interface RequestJob {
+    data class Ask(val kind: HrKind) : RequestJob
+    data class Open(val row: ListRow) : RequestJob
 }
 
 /**
@@ -152,7 +176,9 @@ private sealed interface HrJob {
  * attendance and their contact details, read as HR (ERPNext's permissions decide). HR's decisions are the approvals
  * already in Inbox ([onInbox]) and the attendance exceptions ([onExceptions]). Where the server has them (HW1), HR also
  * asks for leave for the person, withdraws or cancels it, marks or corrects an office employee's day and changes the
- * contact details, each a signed decision ([sign]) with a reason; never on HR's own record (HW12).
+ * contact details, each a signed decision ([sign]) with a reason; never on HR's own record (HW12). Where it has HR's
+ * requests (core HrRequests HQ1), HR also asks for a person's day off for holiday work, on-duty or work-from-home days
+ * and shifts, withdraws or cancels them, and decides the ones waiting ([WaitingRequestsScreen]), each signed too.
  */
 @Composable
 internal fun HrPeopleScreen(
@@ -165,15 +191,20 @@ internal fun HrPeopleScreen(
     val people = rememberPaged(asked to round) { start -> server.read(DocLists.people(asked), start) }
     var person by remember { mutableStateOf<ListRow?>(null) }
     var allocation by remember { mutableStateOf<ListRow?>(null) }
+    var waitingRequests by remember { mutableStateOf(false) }
     val writes = server.writes?.takeIf { server.writesOn() }
+    // Q6 (core HrRequests HQ1): HR's requests only where the server has them.
+    val requests = server.writes?.takeIf { server.requestsOn() }
     val pending = rememberPaged(round to (writes != null)) { start -> if (writes != null) server.read(HrWrites.pendingAllocations(server.me()), start) else Part.Shown(ListPage(emptyList(), false)) }
     val chosen = person
     if (chosen != null) return HrPerson(server, chosen, sign, onBack = { person = null })
+    if (waitingRequests && requests != null) return WaitingRequestsScreen(server, requests, sign, onBack = { waitingRequests = false })
     val waiting = allocation
     if (waiting != null && writes != null) return AllocationDecidePage(writes, sign, waiting, onBack = { allocation = null }, onFresh = { allocation = null; round++ })
     AdminPage(onLeave, "People in HR") {
         if (onInbox != null) OutlineButton("Approvals waiting for HR: Inbox", onInbox)
         if (onExceptions != null) OutlineButton("Attendance exceptions", onExceptions)
+        if (requests != null) OutlineButton("Requests waiting for a decision", { waitingRequests = true })
         val waitingRows = HrWrites.waitingFor(pending.rows, server.hrHead(), server.me())
         if (writes != null && waitingRows.isNotEmpty()) {
             SectionHeader("Leave days waiting for a second HR manager")
@@ -194,12 +225,23 @@ internal fun HrPeopleScreen(
 private fun HrPerson(server: ServerHrPeople, chosen: ListRow, sign: (String, (Boolean, String?) -> Unit) -> Unit, onBack: () -> Unit) {
     var round by remember { mutableIntStateOf(0) }
     var job by remember { mutableStateOf<HrJob?>(null) }
+    var requestJob by remember { mutableStateOf<RequestJob?>(null) }
     val writes = server.writes?.takeIf { server.writesOn() }
+    val requests = server.writes?.takeIf { server.requestsOn() }
     val leave = rememberPaged(chosen.name to round) { start -> server.read(DocLists.leave(chosen.name), start) }
     val days = rememberPaged(chosen.name to round) { start -> server.read(DocLists.attendance(chosen.name), start) }
     val contact = if (writes != null) rememberRead(chosen.name to round) { server.contact(chosen.name) } else null
     val now = (contact as? Part.Shown)?.value
     val open = job
+    // Q6: a request's own pages (core HrRequests); the server refuses one's own and the owner's record again.
+    val asked = requestJob
+    if (requests != null && asked != null) {
+        val fresh: () -> Unit = { requestJob = null; round++ }
+        return when (asked) {
+            is RequestJob.Ask -> AskRequestPage(server, requests, sign, chosen, asked.kind, onBack = { requestJob = null }, onFresh = fresh)
+            is RequestJob.Open -> RequestPage(server, requests, sign, asked.row, decide = false, onBack = { requestJob = null }, onFresh = fresh)
+        }
+    }
     if (writes != null && now != null && !now.closed && open != null) {
         val fresh: () -> Unit = { job = null; round++ }
         return HrJobPage(server, writes, sign, chosen, now, open, onBack = { job = null }, onFresh = fresh)
@@ -230,7 +272,9 @@ private fun HrPerson(server: ServerHrPeople, chosen: ListRow, sign: (String, (Bo
             SectionHeader("Contact details")
             for ((key, words) in HrWrites.CONTACT_FIELDS) RowCard(R.drawable.ic_person, words.first, now.values[key].orEmpty().ifEmpty { "Not given" })
             if (may) OutlineButton("Change contact details", { job = HrJob.Contact })
+            if (may && now.link?.mayRelink == true) OutlineButton("Link to this user again", { job = HrJob.Relink })
         }
+        if (requests != null && now?.own != true && now?.ownerRecord != true) PersonRequests(server, chosen, round, onAsk = { requestJob = RequestJob.Ask(it) }, onOpen = { requestJob = RequestJob.Open(it) })
     }
 }
 
@@ -260,7 +304,7 @@ private fun AllocationDecidePage(writes: ServerAdminLists, sign: (String, (Boole
 
 /** HR's reason for a write (5 to 1,000 characters), with its problem under it. */
 @Composable
-private fun HrReason(reason: String, onChange: (String) -> Unit) {
+internal fun HrReason(reason: String, onChange: (String) -> Unit) {
     ReasonField(reason, { onChange(Presence.limit(it)) }, "Your reason (5 to 1,000 characters)")
     if (reason.isNotEmpty()) Presence.reasonProblem(reason)?.let { Status(StatusKind.WARN, it) }
 }
@@ -341,6 +385,22 @@ private fun HrJobPage(
                 MainButton("Save with your fingerprint", {
                     val args = HrWrites.contactArgs(contact, typed, reason)
                     submit(change(HrWrites.CONTACT_SAVE, "Contact details", args, "Change the contact details of $who."), HrWrites.contactProblem(contact, typed, reason))
+                })
+            }
+        }
+        HrJob.Relink -> {
+            page("Link $who to their user again", HrWrites.RELINK, { it["employee"] == contact.employee }) { submit ->
+                Text("A staff record counts for HR's requests only when the HR Head or the admin linked it to its user. Check that this is $who's own user, then link it again.", style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
+                contact.link?.let { link ->
+                    RowCard(R.drawable.ic_person, "Linked user", link.userId)
+                    Status(if (link.counts) StatusKind.OK else StatusKind.WARN, HrWrites.linkCounts(link))
+                    RowCard(R.drawable.ic_person, "Linked by", link.linkedBy ?: "Not known")
+                    HrWrites.linkEnabled(link)?.let { Status(if (link.enabled == true) StatusKind.OK else StatusKind.WARN, it) }
+                    RowCard(R.drawable.ic_person, "Other staff records of this account", HrWrites.linkOthers(link))
+                }
+                HrReason(reason) { reason = it }
+                MainButton("Link again with your fingerprint", {
+                    submit(change(HrWrites.RELINK, "Link to the user", HrWrites.relinkArgs(contact, reason), "Link $who's staff record to their user again."), Presence.reasonProblem(reason))
                 })
             }
         }

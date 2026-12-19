@@ -25,7 +25,7 @@ import java.time.ZoneId
  * | HW1  | the server has them   | a contract in [CONTRACTS], or one this app does not know   | a known contract without them, or none: nothing      |
  * |      |                       | (newer)                                                    | offered (People in HR stays read only)               |
  * | HW2  | signed                | every write signed and sent again by itself (SD6); the     | the read (`hr_employee_contact`) is not signed       |
- * |      |                       | outbox rows C59 to C65                                     |                                                      |
+ * |      |                       | outbox rows C59 to C65 and C69                             |                                                      |
  * | HW3  | leave for someone     | employee, `payload` (kind, days, half day within, the      | no kind, no days, last before first, a half day      |
  * |      |                       | leave's own reason), HR's reason trimmed                   | outside, a reason problem: not sent, with its words   |
  * | HW4  | a leave row's step    | Open draft: Withdraw; submitted, not cancelled: Cancel     | cancelled, or a decided draft: none                  |
@@ -53,15 +53,28 @@ import java.time.ZoneId
  * | HW18 | a second HR manager   | above the server's `leave_allocation_second_approver_days`:| a row of another kind: unreadable; the maker:         |
  * |      | (Q5, the owner's      | "Leave days asked ... Another HR manager approves them";   | `raised_by_you`; decided meanwhile: `not_pending`     |
  * |      | agent)                | the drafts listed, approve or reject signed, C65           |                                                      |
+ * | HW19 | link again (#391,     | the HR Head (`hr_head`) on a person's page: employee, the  | not the HR Head, one's own or the owner's record, a   |
+ * |      | option (b))           | `modified` read, reason; signed, C69; "Link set again."    | reason problem: not offered or not sent               |
  * | HW17 | made offline (Q8)     | a kept write and its sent line say when it was made;       |                                                      |
  * |      |                       | "Made offline at" only from the server's `made_offline_at` |                                                      |
  */
 
 /** An employee's contact fields as `hr_employee_contact` reads them. [own]: the HR person's own record; [ownerRecord]: an owner's (HW15). */
-data class HrContact(val employee: String, val name: String?, val modified: String, val values: Map<String, String>, val own: Boolean, val ownerRecord: Boolean = false) {
+data class HrContact(
+    val employee: String, val name: String?, val modified: String, val values: Map<String, String>, val own: Boolean, val ownerRecord: Boolean = false,
+    /** HW19 (#391): the account the record is linked to, whether that link counts, who set it, and whether the server lets this person link it again. */
+    val link: HrLink? = null,
+) {
     /** HW12, HW15: no write is offered. */
     val closed: Boolean get() = own || ownerRecord
 }
+
+/** HW19: a staff record's link to its user as `hr_employee_contact` reads it (#391). */
+data class HrLink(
+    val userId: String, val counts: Boolean, val linkedBy: String?, val mayRelink: Boolean,
+    /** Whether the account is enabled, and its other staff records (the owner's agent's review of 0b557e1a, 5); null: an older server. */
+    val enabled: Boolean? = null, val otherRecords: List<String> = emptyList(),
+)
 
 /** HW14: the leave days HR gives (a Leave Allocation): kind, period, days as typed. */
 data class HrAllocation(val type: String? = null, val from: LocalDate? = null, val to: LocalDate? = null, val days: String = "")
@@ -81,18 +94,20 @@ object HrWrites {
     const val CORRECT = API + "hr_attendance_correct"
     const val CONTACT = API + "hr_employee_contact"
     const val CONTACT_SAVE = API + "hr_employee_contact_save"
+    /** HW19 (#391): the HR Head sets a staff record's link to its user again, so it counts for HR's requests. */
+    const val RELINK = API + "hr_employee_relink"
     const val ALLOCATE = API + "hr_leave_allocate"
     const val DECIDE_ALLOCATION = API + "hr_leave_allocation_decide"
 
     /** HW2: the signed writes (SignedDecision.METHODS). */
-    val CHANGES = setOf(LEAVE_APPLY, LEAVE_CANCEL, MARK, CORRECT, CONTACT_SAVE, ALLOCATE, DECIDE_ALLOCATION)
+    val CHANGES = setOf(LEAVE_APPLY, LEAVE_CANCEL, MARK, CORRECT, CONTACT_SAVE, ALLOCATE, DECIDE_ALLOCATION, RELINK)
 
     /**
-     * HW1: the contracts with these calls: `ca1b57b0b8a3` (#383, sg-hr-writes on the owner's main 144dda54, 15 Dec 2026,
-     * with `payroll_done`, `status_changed` and the owner's answers Q3 to Q13). The earlier `56a8fce8a43e`,
+     * HW1: the contracts with these calls: `ca1b57b0b8a3` (#383, merged into the owner's main 462bbf62, 16 Dec 2026,
+     * with `payroll_done`, `status_changed` and the owner's answers Q3 to Q13), and `fedeecfdd66f` (#391 on that main). The earlier `56a8fce8a43e`,
      * `664b93eadcd8`, `75e736c8345b`, `5fc08c9617a6`, `376d24e9eab2`, `a55aac3de641` and `6ca52315dac9` were never merged.
      */
-    val CONTRACTS = setOf("ca1b57b0b8a3")
+    val CONTRACTS = setOf("ca1b57b0b8a3", "fedeecfdd66f", "4eb884e227ec", "ca564738c547", "0fa4b2bb04ff")
 
     /** HW1: a known contract without them offers nothing; an unknown one may be newer and is tried (the server decides). */
     fun server(contract: String?): Boolean = contract != null && contract !in SignIn.KNOWN_CONTRACTS - CONTRACTS
@@ -219,7 +234,23 @@ object HrWrites {
             false, "false", "0", 0 -> false
             else -> return null
         }
-        return HrContact(employee, name, modified, values, own, ownerRecord)
+        // HW19: an older server sends no link: nothing about it is shown and "Link to this user again" is not offered.
+        val link = fields.text("user_id")?.let { userId ->
+            val others = when (val raw = fields["user_other_records"]) {
+                null -> emptyList()
+                is List<*> -> raw.map { it as? String ?: return null }
+                else -> return null
+            }
+            HrLink(userId, flag(fields["link_counts"]) ?: return null, fields.text("linked_by"), flag(fields["may_relink"]) ?: return null,
+                fields["user_enabled"]?.let { flag(it) ?: return null }, others)
+        }
+        return HrContact(employee, name, modified, values, own, ownerRecord, link)
+    }
+
+    private fun flag(value: Any?): Boolean? = when (value) {
+        true, "true", "1", 1 -> true
+        false, "false", "0", 0 -> false
+        else -> null
     }
 
     /** HW9: what changed, within each field's length; null when a value is too long. */
@@ -251,6 +282,22 @@ object HrWrites {
             else -> Presence.reasonProblem(reason)
         }
     }
+
+    /** HW19: `hr_employee_relink`'s arguments, or null (one's own or the owner's record, a reason problem). */
+    fun relinkArgs(now: HrContact, reason: String): Map<String, String?>? {
+        val link = now.link?.takeIf { it.mayRelink } ?: return null
+        if (now.closed || Presence.reasonProblem(reason) != null) return null
+        return mapOf("employee" to now.employee, "modified" to now.modified, "user_id" to link.userId, "reason" to reason.trim())
+    }
+
+    /** HW19: the link in words, for the re-link page (status as icon and words, never colour alone). */
+    fun linkCounts(link: HrLink): String = if (link.counts) "Counts now: yes" else "Counts now: no"
+
+    /** HW19: whether the account can sign in, in words; null when the server did not say. */
+    fun linkEnabled(link: HrLink): String? = link.enabled?.let { if (it) "Account: enabled" else "Account: disabled" }
+
+    /** HW19: the account's other staff records, in words. */
+    fun linkOthers(link: HrLink): String = if (link.otherRecords.isEmpty()) "None" else link.otherRecords.joinToString(", ")
 
     /** HW9: `hr_employee_contact_save`'s arguments, or null. */
     fun contactArgs(now: HrContact, typed: Map<String, String>, reason: String): Map<String, String?>? {
@@ -368,6 +415,7 @@ object HrWrites {
         "status_unknown" -> "Choose Present, Absent, Half Day or Work From Home."
         "field_not_allowed" -> "Only the emergency contact, the addresses, the mobile number and the personal mail can be changed here."
         "owner_record" -> OWNER
+        "no_user_linked" -> "This staff record has no user linked. Ask the admin to set this person's user first."
         "hr_attendance_off" -> "Marking days on the phone is switched off by the owner. Mark it on the computer's Attendance screen."
         "wfh_not_approved" -> "This day has no approved work-from-home request, so it cannot be Work From Home."
         "days_invalid" -> "Give between half a day and 366 days, in whole or half days."
@@ -403,6 +451,7 @@ object HrWrites {
         }
         MARK -> (fields["name"] != null) to "Day marked: ${fields["status"] ?: "as chosen"}."
         CORRECT -> (fields["name"] != null) to "Day corrected to ${fields["status"] ?: "the new status"}."
+        RELINK -> (fields["employee"] != null) to "Link set again. Their staff record now counts for HR's requests."
         CONTACT_SAVE -> (fields["employee"] != null) to if (fields["number_check_needed"] == "true") "Contact details saved. $NOT_VERIFIED" else "Contact details saved."
         ALLOCATE -> (fields["name"] != null) to (fields["new_leaves_allocated"]?.removeSuffix(".0") ?: "as asked").let { days ->
             val kind = fields["leave_type"] ?: "the kind chosen"

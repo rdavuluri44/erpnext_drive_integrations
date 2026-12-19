@@ -28,6 +28,10 @@ class PhoneAppSettings(Document):
         roles = set(frappe.get_all('Role', pluck='name'))
         try:
             values = app_settings.validate(stored, previous, is_owner(), roles, held)
+            trusted = values['hr_link_trusted_users']
+            app_settings.trusted_users_problem(trusted, app_settings.effective(
+                app_settings.BY_KEY['hr_link_trusted_users'], previous.get('hr_link_trusted_users')),
+                set(frappe.get_all('User', filters={'name': ['in', trusted or ['']], 'enabled': 1}, pluck='name')))
             seen = set()
             for row in self.get(app_settings.MODULE_RULES) or []:
                 role, modules = app_settings.module_rule(row.role, row.modules, roles)
