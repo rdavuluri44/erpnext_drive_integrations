@@ -35,7 +35,7 @@ SHAPES = (('mobile_push/rules.py', ('message', 'priority')),)
 RECORDS = ('custom_hr/doctype/field_attendance_entry/field_attendance_entry.json',
            'custom_hr/doctype/field_face_capture/field_face_capture.json',
            'drive_store/doctype/drive_photo/drive_photo.json')
-FINGERPRINT = 'b00727192a23'  # renewed 19 December 2026: the owner's main 4304fa58 ('e364eb40225b') merged into P299 (#418, alone '70f315748538'); both sides kept as each was reviewed.
+FINGERPRINT = '88587debe3f1'  # renewed 19 December 2026: P302, corner points in the edge walk, on the owner's main 650d0171.
 VERSION = re.compile(r'\d{1,4}\.\d{1,4}\.\d{1,4}')
 NO_MINIMUM = '0.0.0'
 

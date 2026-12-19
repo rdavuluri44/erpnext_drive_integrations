@@ -95,6 +95,9 @@ package com.example.erp.core
  * | B73 | private_network_fallback         | yes                | no          | 0               | 2             | "nein"     |
  * | B74 | private_network_pins             | none               | [two pins]  | []              | [not a pin]   | a pin      |
  * | B75 | hr_attendance_on_phone           | no                 | yes         | 1               | 2             | "nein"     |
+ * | B76 | boundary_corner_points           | yes                | no          | 0               | 2             | "nein"     |
+ * | B77 | boundary_corner_offset_max_m     | 50                 | 30          | 5, 100          | 4, 101        | "50"       |
+ * | B78 | boundary_corner_offset_manual_max_m | 15              | 10          | 5, 30           | 4, 31         | "15"       |
  *
  * S1 (API.md at 3da0443, "Each value of `settings` and its type"): whole numbers are JSON integers, yes/no the words
  * "yes"/"no", choices exact texts, lists arrays of texts; every key is always sent and never null, except
@@ -292,6 +295,9 @@ class AppSettings private constructor(private val values: Map<String, Any>, priv
     val privateNetworkFallback: Boolean get() = this[PRIVATE_NETWORK_FALLBACK]
     val privateNetworkPins: List<String> get() = this[PRIVATE_NETWORK_PINS]
     val hrAttendanceOnPhone: Boolean get() = this[HR_ATTENDANCE_ON_PHONE]
+    val boundaryCornerPoints: Boolean get() = this[BOUNDARY_CORNER_POINTS]
+    val boundaryCornerOffsetMaxM: Int get() = this[BOUNDARY_CORNER_OFFSET_MAX_M]
+    val boundaryCornerOffsetManualMaxM: Int get() = this[BOUNDARY_CORNER_OFFSET_MANUAL_MAX_M]
 
     companion object {
         /** A plain web domain: small letters, digits, dots and dashes, with a dot, no empty part. No regex (E20). */
@@ -390,6 +396,16 @@ class AppSettings private constructor(private val values: Map<String, Any>, priv
          */
         val HR_ATTENDANCE_ON_PHONE = YesNo("hr_attendance_on_phone", "B75", "HR marks and corrects days on the phone", false)
 
+        /**
+         * B76, B77 (P302, owner and MD, 19 Dec 2026): a site's edge recorded by tapping its corners (core BoundaryWalk
+         * W27), and the longest typed distance to a corner nobody can reach (W29). The server refuses either way.
+         */
+        val BOUNDARY_CORNER_POINTS = YesNo("boundary_corner_points", "B76", "Site edges may be recorded by tapping the corners", true)
+        val BOUNDARY_CORNER_OFFSET_MAX_M = Whole("boundary_corner_offset_max_m", "B77", "Longest typed distance from where one stands to a corner", 50, 5, 100, "m")
+
+        /** B78 (P302, the owner's agent): with a direction picked by hand (about 22 degrees either way), only this far. */
+        val BOUNDARY_CORNER_OFFSET_MANUAL_MAX_M = Whole("boundary_corner_offset_manual_max_m", "B78", "Longest typed distance to a corner without the compass", 15, 5, 30, "m")
+
         val ALL: List<Setting<*>> = listOf(
             ATTENDANCE_UNAPPROVED, LEAVE_APPLY, OWN_REQUEST_FINGERPRINT, PAYSLIPS,
             CHAT_ONE_TO_ONE, CHAT_ANNOUNCEMENT_POSTERS, CHAT_PIN_ANNOUNCEMENTS, CHAT_PINNED_ROOMS, CHAT_OWN_SITE_FIRST, CHAT_ARCHIVE_HOURS, CHAT_KEEP_DAYS, CHAT_MAKE_TASK,
@@ -403,6 +419,7 @@ class AppSettings private constructor(private val values: Map<String, Any>, priv
             LATE_SAVE_MAX_DAYS,
             FACE_APPROVE_ON_PHONE, SIGNOUT_ON_UNAUTHORIZED_CLIENT, PRIVATE_NETWORK, DECISION_RESEND_HOURS,
             PRIVATE_NETWORK_FALLBACK, PRIVATE_NETWORK_PINS, HR_ATTENDANCE_ON_PHONE,
+            BOUNDARY_CORNER_POINTS, BOUNDARY_CORNER_OFFSET_MAX_M, BOUNDARY_CORNER_OFFSET_MANUAL_MAX_M,
         )
 
         val DEFAULTS: AppSettings = AppSettings(ALL.associate { it.key to it.default }, emptyMap())

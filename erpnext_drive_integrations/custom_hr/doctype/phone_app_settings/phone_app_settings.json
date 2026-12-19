@@ -81,7 +81,11 @@
   "private_network_key_minutes",
   "private_network_joins_per_day",
   "section_thinclients",
-  "thinclient_waiting_minutes"
+  "thinclient_waiting_minutes",
+  "section_site_edges",
+  "boundary_corner_points",
+  "boundary_corner_offset_max_m",
+  "boundary_corner_offset_manual_max_m"
  ],
  "fields": [
   {
@@ -632,6 +636,33 @@
    "default": "30",
    "label": "Minutes a waiting thin client stays on the admin's page",
    "description": "Default 30; allowed 5 to 120. From its first message; after it the entry has expired (entry_expired) and the person restarts the thin client for a new code (P234)."
+  },
+  {
+   "fieldname": "section_site_edges",
+   "label": "Site edges (P302)",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "boundary_corner_points",
+   "label": "Site edges may be recorded by tapping the corners",
+   "fieldtype": "Select",
+   "options": "yes\nno",
+   "default": "yes",
+   "description": "Default yes; allowed yes or no. No: the app offers only the walk along the edge, and the server refuses the corner way (corner_points_off)."
+  },
+  {
+   "fieldname": "boundary_corner_offset_max_m",
+   "label": "Longest typed distance from where one stands to a corner (m)",
+   "fieldtype": "Int",
+   "default": "50",
+   "description": "Default 50; allowed 5 to 100. For a corner nobody can reach; a longer one is refused (offset_too_far); the compass error grows with the distance."
+  },
+  {
+   "fieldname": "boundary_corner_offset_manual_max_m",
+   "label": "Longest typed distance to a corner without the compass (m)",
+   "fieldtype": "Int",
+   "default": "15",
+   "description": "Default 15; allowed 5 to 30. With a direction picked by hand (eight directions, about 22 degrees either way); a longer one needs the compass (offset_too_far)."
   }
  ],
  "permissions": [

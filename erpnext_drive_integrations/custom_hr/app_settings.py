@@ -230,6 +230,17 @@ SETTINGS = (
     Setting('thinclient_waiting_minutes', 30, 'number', 'Minutes a waiting thin client stays on the admin\'s page',
             'from its first message; after it the entry has expired (entry_expired) and the person restarts the thin '
             'client for a new code', 5, 120, phone=False),
+    # P302 (owner and MD, 19 December 2026, #225): a site's edge recorded by tapping its corners, with a typed distance
+    # and direction for a corner nobody can reach (site_boundary_service `start` with `way=corners`).
+    Setting('boundary_corner_points', 'yes', 'yes_no', 'Site edges may be recorded by tapping the corners',
+            'no: the app offers only the walk along the edge, and the server refuses the corner way '
+            '(corner_points_off)'),
+    Setting('boundary_corner_offset_max_m', 50, 'number', 'Longest typed distance from where one stands to a corner '
+            '(m)', 'for a corner nobody can reach; a longer one is refused (offset_too_far); the compass error grows '
+            'with the distance', 5, 100),
+    Setting('boundary_corner_offset_manual_max_m', 15, 'number', 'Longest typed distance to a corner without the '
+            'compass (m)', 'with a direction picked by hand (eight directions, about 22 degrees either way); a longer '
+            'one needs the compass (offset_too_far)', 5, 30),
     # Needs 8 on #225 (MD, 8 December 2026): the roles the admin may give or take from the key phone
     # (admin_phone.set_role). Never System Manager by default; Frappe's own roles are never changed there. P242 (owner,
     # 14 December 2026): HR Manager is not in the default either; the owner adds it here if wanted.

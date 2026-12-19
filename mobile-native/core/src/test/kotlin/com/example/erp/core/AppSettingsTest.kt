@@ -432,6 +432,20 @@ class AppSettingsTest {
         assertTrue(AppSettings.parse(mapOf("hr_attendance_on_phone" to "yes")).settings.hrAttendanceOnPhone)
     }
 
+    /** P302: the corner way is on by default; the longest typed distance 50 m. */
+    @Test
+    fun b76BoundaryCornerPoints() {
+        yesNo(AppSettings.BOUNDARY_CORNER_POINTS)
+        assertTrue(AppSettings.DEFAULTS.boundaryCornerPoints)
+    }
+
+    @Test
+    fun b77BoundaryCornerOffsetMaxM() = whole(AppSettings.BOUNDARY_CORNER_OFFSET_MAX_M, 30)
+
+    /** P302: a direction picked by hand only up to 15 m by default. */
+    @Test
+    fun b78BoundaryCornerOffsetManualMaxM() = whole(AppSettings.BOUNDARY_CORNER_OFFSET_MANUAL_MAX_M, 10)
+
     @Test
     fun b64TimeFormat() = fiveWays(AppSettings.TIME_FORMAT, "12h" to "12h", listOf(" 12h " to "12h"), listOf("12", "am/pm"), 24)
 

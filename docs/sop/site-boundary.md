@@ -22,6 +22,19 @@ boundary changes.
 3. Finish back at the start. Close the recording. The server checks it: at least three points, no crossing sides, an
    area that fits one site. If it is refused, the app says why; walk it again.
 
+## Tapping the corners instead (P302)
+1. Open the walk page and choose "Tap the corners" (offered while the admin has it switched on).
+2. Walk to the first corner, outdoors where possible. Tap "This is a corner". If the app says the place is not exact
+   enough, wait a moment or step into the open away from walls and trees, then tap again.
+3. Go round the site in one direction and tap at every corner and bend.
+4. **A corner you cannot reach** (inside a neighbour's fence, on a slope, in water, by a busy road or a viaduct): go to
+   the nearest spot you can stand on, tap "This corner cannot be reached", type the distance to the corner in metres
+   (50 m at most by default), hold the phone flat with its top pointing at the corner and tap "Record this corner".
+   If the compass is not steady, or the phone has none, pick the direction yourself: then the corner may be at most
+   15 m away by default, so go nearer first.
+5. If the app says a corner is now too far or could not be read, record that corner again; the others are kept.
+6. When every corner is in, tap "All corners are done" and save with your fingerprint, as for a walk.
+
 ## Checking it (the project manager)
 - Look at the boundary on the map in the app or the website. If it is wrong, tell the admin.
 

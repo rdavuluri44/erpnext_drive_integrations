@@ -62,6 +62,26 @@ import java.math.RoundingMode
  * |     |                                                       | closed_at}` as base64url, values as `add_points` got |                                 |
  * | W26 | a zone walk's reason (b92, S8 owner review)           | typed: `reason` trimmed beside `zone`; blank: none;  | the same                        |
  * |     |                                                       | never on an edge walk (no `zone`)                    |                                 |
+ * | W27 | the corner way offered (P302)                         | only on a [CORNER_CONTRACTS] server whose admin's    | not offered                     |
+ * |     |                                                       | `boundary_corner_points` is yes ([cornerWay])        |                                 |
+ * | W28 | a "This is a corner" tap                              | kept within `point_accuracy_m` (as W22); a stood-on  | -                               |
+ * |     |                                                       | corner under [MIN_STEP_M] from the last: said, not   |                                 |
+ * |     |                                                       | kept; worse or made up: said, never taken silently   |                                 |
+ * | W29 | a typed corner (nobody can reach it)                  | the spot stood on, `offset_m` (1 decimal, 1 to the   | -                               |
+ * |     |                                                       | admin's limit; by hand only to its own limit),       |                                 |
+ * |     |                                                       | `offset_bearing` (whole degrees from true north) and |                                 |
+ * |     |                                                       | `offset_by` (compass, hand) in `add_points` and the  |                                 |
+ * |     |                                                       | signed row                                           |                                 |
+ * | W30 | the direction                                         | the compass's magnetic heading plus the place's      | -                               |
+ * |     |                                                       | declination ([trueBearing]); or one of [DIRECTIONS]  |                                 |
+ * | W31 | `corner_points_off`, `way_invalid`                    | told in words                                        | -                               |
+ * | W32 | `offset_too_far`, `offset_invalid` with `bad` (the    | [Next.Redo]: only those corners are taken off the    | -                               |
+ * |     | corners' walking numbers) and `count`                 | phone and asked for again, each in its own words;    |                                 |
+ * |     |                                                       | the rest kept; no `bad`, or one kept or not held:    |                                 |
+ * |     |                                                       | damaged                                              |                                 |
+ * | W33 | `session_open` (own) with `way` (Opus review)         | the phone goes on in the server's way ([resumedWay]); | -                               |
+ * |     |                                                       | a typed corner refused `way_mismatch`: told, the     |                                 |
+ * |     |                                                       | walk may be cancelled (never asked for again)        |                                 |
  */
 object BoundaryWalk {
     private const val API = "erpnext_drive_integrations.custom_hr.site_boundary_service."
@@ -86,13 +106,33 @@ object BoundaryWalk {
      * 15 Dec 2026: #383 (HR's writes) on that main `ca1b57b0b8a3`: seq and zones.
      * 17 Dec 2026: P299 (alert retries) on the owner's main 462bbf62 `4eb884e227ec` (the owner's main with P284, 18 Dec) and `3048e22cb2b4` (P299 on it; `70f315748538` after the P293-to-P299 renumber, 19 Dec): seq and zones.
      */
-    val SEQ_CONTRACTS = setOf("3b1c4c8c58ca", "ca5cbfaaff58", "0290a0959b72", "2f46d81a615b", "d0428a2c64e4", "669353f820fe", "ec963aa6c1ef", "1e27474ad5a5", "2fcbbe845df8", "bf73e5977e28", "11477f79132f", "b0a2a89e096e", "b584ec7f6d4e", "fa6ff30a58d0", "3d64c8d6d057", "29d3a1b6e527", "215c6c8cbc7d", "ca1b57b0b8a3", "a3beb9083b9d", "04853b047267", "e364eb40225b", "4eb884e227ec", "3048e22cb2b4", "70f315748538", "b00727192a23")
+    val SEQ_CONTRACTS = setOf("3b1c4c8c58ca", "ca5cbfaaff58", "0290a0959b72", "2f46d81a615b", "d0428a2c64e4", "669353f820fe", "ec963aa6c1ef", "1e27474ad5a5", "2fcbbe845df8", "bf73e5977e28", "11477f79132f", "b0a2a89e096e", "b584ec7f6d4e", "fa6ff30a58d0", "3d64c8d6d057", "29d3a1b6e527", "215c6c8cbc7d", "ca1b57b0b8a3", "a3beb9083b9d", "04853b047267", "e364eb40225b", "4eb884e227ec", "3048e22cb2b4", "70f315748538", "b00727192a23", "88587debe3f1")
 
     /** Whether `seq` may be relied on for the server that sent [contract] in its start answer. */
     fun takesSeq(contract: String?): Boolean = contract in SEQ_CONTRACTS
 
-    /** One walked point as the server takes it; [capturedAt] the phone's time of the fix, as the close signs it. */
-    data class Point(val latitude: Double, val longitude: Double, val accuracyM: Double, val capturedAt: String)
+    /**
+     * P302: the contracts whose `start` takes `way=corners` and whose `add_points` keeps a typed corner. Only these: an
+     * older server drops both silently, and would save the spots stood on as the corners.
+     */
+    val CORNER_CONTRACTS = setOf("88587debe3f1")
+
+    /** W27: the longest typed distance (m) when the corner way is offered here; null: only the walk. */
+    fun cornerWay(contract: String?, settings: AppSettings): CornerLimits? =
+        CornerLimits(settings.boundaryCornerOffsetMaxM, minOf(settings.boundaryCornerOffsetManualMaxM, settings.boundaryCornerOffsetMaxM))
+            .takeIf { contract in CORNER_CONTRACTS && settings.boundaryCornerPoints }
+
+    /** W27, W29: the admin's longest typed distance to a corner, with the compass and with a direction picked by hand. */
+    data class CornerLimits(val maxM: Int, val handMaxM: Int)
+
+    /**
+     * One walked point as the server takes it; [capturedAt] the phone's time of the fix, as the close signs it. W29: a
+     * typed corner is the spot stood on with [offsetM], [bearing] and [by] (`compass` or `hand`; all or none).
+     */
+    data class Point(val latitude: Double, val longitude: Double, val accuracyM: Double, val capturedAt: String, val offsetM: Double? = null, val bearing: Double? = null, val by: String? = null) {
+        /** W29: the typed corner's distance, direction and their source, or none for a corner stood on. */
+        val typed: Boolean get() = offsetM != null && bearing != null && by != null
+    }
 
     /** What to do next. [session] is the server's recording; walking numbers count from 1. */
     sealed interface Next {
@@ -113,6 +153,12 @@ object BoundaryWalk {
 
         /** Finished, in [sentence]. */
         data class Done(val sentence: String) : Next
+
+        /**
+         * W32: these corners ([redo]: walking number and what to say) were refused and are taken off the phone; the rest
+         * stays, [count] of them kept by the server. Each is recorded again in its place before anything more is sent.
+         */
+        data class Redo(val session: String, val count: Int, val redo: List<Pair<Int, String>>) : Next
 
         /** W17: no point is held yet; nothing is sent or closed until the walk has points. */
         data class WaitForPoints(val session: String) : Next
@@ -175,6 +221,8 @@ object BoundaryWalk {
         "signature_needed", "signature_invalid" -> "The walk's signature was not accepted. Cancel this walk and walk again."
         "signature_mismatch" -> "The signed points differ from the ones the company system kept. Cancel this walk and walk again."
         "signature_unavailable" -> "This phone's key is not set up on the company system for signing walks. Ask the admin."
+        // W31 (P302): the corner way's codes.
+        "corner_points_off", "way_invalid" -> CORNERS_OFF
         // P215 (S8): the zone walk's codes, in the same words as the zones screen.
         else -> Zones.refusal(code) ?: REFUSED
     }
@@ -186,8 +234,9 @@ object BoundaryWalk {
      * `start`'s arguments; without [token] the person's own invitation for the site is used. W20: with [zone] (a name)
      * the walk records a new zone of the site and leaves its boundary as it is.
      */
-    fun startArgs(site: String, token: String? = null, zone: String? = null): Map<String, String?> = mapOf("site" to site) +
-        (token?.let { mapOf("token" to it) } ?: emptyMap()) + (zone?.let(Zones::label)?.takeIf { it.isNotEmpty() }?.let { mapOf("zone" to it) } ?: emptyMap())
+    fun startArgs(site: String, token: String? = null, zone: String? = null, corners: Boolean = false): Map<String, String?> = mapOf("site" to site) +
+        (token?.let { mapOf("token" to it) } ?: emptyMap()) + (zone?.let(Zones::label)?.takeIf { it.isNotEmpty() }?.let { mapOf("zone" to it) } ?: emptyMap()) +
+        (if (corners) mapOf("way" to "corners") else emptyMap())
 
     /**
      * `close`'s arguments. The screen keeps [signed] and [signature] of the first close and sends exactly these again
@@ -202,9 +251,11 @@ object BoundaryWalk {
     fun addArgs(session: String, points: List<Point>, from: Int, seq: Boolean): Map<String, String?> {
         require(from >= 1 && points.isNotEmpty())
         // The phone's own time text: digits and its separators only, so it never needs escaping.
-        require(points.all { p -> p.capturedAt.all { it.isLetterOrDigit() || it in " :.+-" } })
+        require(points.all { p -> p.capturedAt.all { it.isLetterOrDigit() || it in " :.+-" } && (p.by == null || p.by in BY) })
         val list = points.joinToString(",", "[", "]") {
-            "{\"latitude\":${num(it.latitude)},\"longitude\":${num(it.longitude)},\"accuracy_m\":${num(it.accuracyM)},\"device_captured_at\":\"${it.capturedAt}\"}"
+            "{\"latitude\":${num(it.latitude)},\"longitude\":${num(it.longitude)},\"accuracy_m\":${num(it.accuracyM)}," +
+                (if (it.typed) "\"offset_m\":${num(it.offsetM!!)},\"offset_bearing\":${num(it.bearing!!)},\"offset_by\":\"${it.by}\"," else "") +
+                "\"device_captured_at\":\"${it.capturedAt}\"}"
         }
         return mapOf("session" to session, "points" to list) + (if (seq) mapOf("seq" to from.toString()) else emptyMap())
     }
@@ -287,6 +338,8 @@ object BoundaryWalk {
             "seq_mismatch" -> Next.Stop(MISMATCH, session)
             "seq_invalid" -> Next.Stop(SEQ_INVALID, session)
             "point_inaccurate", "too_many_points" -> Next.Stop(sentence(code), session)
+            "offset_too_far", "offset_invalid" -> redo(answer, session, code == "offset_too_far", held)
+            "way_mismatch" -> Next.Stop(WAY_MISMATCH, session)
             else -> Next.Stop(sentence(code))
         }
     }
@@ -334,6 +387,15 @@ object BoundaryWalk {
         return if (session in names) Next.Done(CLOSED) else Next.CloseAgain(session, CloseSend.NOT_ACCEPTED)
     }
 
+    /** W32: the corners named in `bad` (walking numbers after the `count` kept, within the [held] ones), each to record again. */
+    private fun redo(answer: Reply.Answer, session: String, far: Boolean, held: Int): Next {
+        val count = count(answer) ?: return Next.Stop(DAMAGED, session)
+        val bad = answer.fields["bad"]?.trim()?.removePrefix("[")?.removeSuffix("]")?.split(',')?.map { it.trim().toIntOrNull() ?: return Next.Stop(DAMAGED, session) }
+            ?.toSortedSet()?.toList()
+        if (bad.isNullOrEmpty() || bad.any { it <= count || it > held }) return Next.Stop(DAMAGED, session)
+        return Next.Redo(session, count, bad.map { it to if (far) "Corner $it is now too far for the admin's limit. Record it again." else "Corner $it could not be read. Record it again." })
+    }
+
     /** W10, W14: after `cancel`; a walk already ended is ended. */
     fun afterCancel(reply: Reply): Next {
         if (reply is Reply.Unsafe) return Next.Stop(reply.sentence)
@@ -378,7 +440,7 @@ object BoundaryWalk {
         if (!latitude.isFinite() || !longitude.isFinite() || !accuracyM.isFinite() || accuracyM <= 0.0) return Heard.Left(NO_ACCURACY)
         // Rounded up, never down: a point never claims to be better than the phone said. The server keeps the
         // accuracy with no fixed decimals, so it goes with one; the place with 7 (its fields keep 8).
-        val accuracy = BigDecimal(accuracyM.toString()).setScale(1, RoundingMode.CEILING).toDouble()
+        val accuracy = roundedUp(accuracyM)
         if (accuracy > limits.accuracyM) return Heard.Left(tooRough(accuracy, limits.accuracyM))
         val point = Point(round7(latitude), round7(longitude), accuracy, at)
         if (last != null && metres(last, point) < MIN_STEP_M) return Heard.Near
@@ -388,6 +450,8 @@ object BoundaryWalk {
     private fun tooRough(accuracy: Double, limit: Double) =
         "This phone's place is known only within ${kotlin.math.ceil(accuracy).toInt()} m; a point must be within ${limit.toInt()} m. " +
             "It is not used. Keep to open sky and wait for a better signal."
+
+    private fun roundedUp(accuracyM: Double): Double = BigDecimal(accuracyM.toString()).setScale(1, RoundingMode.CEILING).toDouble()
 
     private fun round7(value: Double): Double = BigDecimal(value.toString()).setScale(7, RoundingMode.HALF_UP).toDouble()
 
@@ -422,8 +486,98 @@ object BoundaryWalk {
      * each value as `add_points` sent it. [user] is the sign-in ID (`bootstrap` `user`).
      */
     fun signed(user: String, site: String, session: String, points: List<Point>, closedAt: String): String {
-        val rows = points.mapIndexed { i, p -> listOf(i + 1, p.latitude, p.longitude, p.accuracyM, p.capturedAt) }
+        // W29: a typed corner's row carries its distance and direction too, as `add_points` sent them.
+        val rows = points.mapIndexed { i, p -> listOf(i + 1, p.latitude, p.longitude, p.accuracyM, p.capturedAt) + if (p.typed) listOf(p.offsetM!!, p.bearing!!, p.by!!) else emptyList() }
         val json = Attendance.json(mapOf("user" to user, "site" to site, "session" to session, "points" to rows, "closed_at" to closedAt))
         return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(json.toByteArray(Charsets.UTF_8))
+    }
+
+    // ---- Corner points (P302; W27-W31).
+
+    /** The server's default longest typed distances, used only while `bootstrap` could not be read. */
+    val DEFAULT_CORNER_LIMITS = CornerLimits(50, 15)
+
+    const val WAY_MISMATCH = "This walk was started along the edge, so a corner typed from a distance cannot be added. Cancel this walk and start again with \"Tap the corners\"."
+
+    /** W33: the way of the person's own open walk named by `start` (true: the corners), or null when not named. */
+    fun resumedWay(reply: Reply): Boolean? {
+        val answer = reply as? Reply.Answer ?: return null
+        if (answer.fields["code"] != "session_open" || answer.fields["yours"] != "true") return null
+        return when (answer.fields["way"]) {
+            "corners" -> true
+            "walk" -> false
+            else -> null
+        }
+    }
+
+    const val CORNERS_OFF = "The admin has switched off tapping the corners. Walk along the edge instead."
+    const val CORNERS_WHAT = "Or stand at each corner and tap \"This is a corner\". Only those taps become points."
+    const val CORNER_STAND = "Stand at a corner, then tap \"This is a corner\"."
+    const val CORNER_FINDING = "Finding this phone's place. Hold still."
+    const val CORNER_NEAR = "This is less than 5 m from the last corner, so it is not used. Go to the next corner and tap again."
+    const val CORNER_TYPED_WHAT = "Stand at the nearest spot you can reach. Type how far the corner is from you, then hold the phone flat with its top pointing at the corner."
+    const val COMPASS_UNSTEADY = "The compass is not steady. Move the phone in a figure of eight, away from steel and vehicles, or choose the direction yourself."
+    const val NO_COMPASS = "This phone has no compass. Choose the direction of the corner."
+
+    /** W30: the eight directions a person may pick, with their degrees from true north. */
+    val DIRECTIONS = listOf("North" to 0.0, "North-east" to 45.0, "East" to 90.0, "South-east" to 135.0, "South" to 180.0, "South-west" to 225.0, "West" to 270.0, "North-west" to 315.0)
+
+    /** W30: the direction's word, as said in a sentence ("south-west"). */
+    fun direction(bearing: Double): String = DIRECTIONS[(((bearing % 360 + 360) % 360 + 22.5) / 45).toInt() % 8].first.lowercase()
+
+    /** W30: a compass heading from magnetic north plus the place's declination (east positive), in whole degrees 0..359. */
+    fun trueBearing(magnetic: Double, declination: Double): Double = Math.round(((magnetic + declination) % 360 + 360) % 360).toDouble() % 360
+
+    fun compassLine(bearing: Double): String = "Direction: ${bearing.toInt()}°, ${direction(bearing)}, from the phone's compass."
+
+    fun chosenLine(bearing: Double): String = "Direction: ${direction(bearing)}, chosen by you."
+
+    /** W29: where a typed corner's direction came from: the phone's compass, or picked by hand. */
+    const val COMPASS = "compass"
+    const val HAND = "hand"
+    private val BY = setOf(COMPASS, HAND)
+
+    /** W29: the longest typed distance for a direction [byHand] or from the compass. */
+    private fun longest(limits: CornerLimits, byHand: Boolean): Int = if (byHand) limits.handMaxM else limits.maxM
+
+    /** W29: the typed distance in metres (to 0.1 m), or null when it is not a number from 1 to the limit. */
+    fun typedDistance(text: String, limits: CornerLimits, byHand: Boolean): Double? =
+        text.trim().replace(',', '.').toBigDecimalOrNull()?.setScale(1, RoundingMode.HALF_UP)?.toDouble()?.takeIf { it >= 1.0 && it <= longest(limits, byHand) }
+
+    /** W29: what is wrong with the typed distance, or null when it can be used. [byHand]: no steady compass, or picked. */
+    fun distanceProblem(text: String, limits: CornerLimits, byHand: Boolean): String? {
+        val metres = text.trim().replace(',', '.').toBigDecimalOrNull()
+        return when {
+            metres != null && metres > BigDecimal(limits.maxM) -> "A corner may be at most ${limits.maxM} m from where you stand. Go nearer and try again."
+            metres != null && byHand && metres > BigDecimal(limits.handMaxM) -> "Without the compass, a corner may be at most ${limits.handMaxM} m away. Go nearer and try again."
+            typedDistance(text, limits, byHand) == null -> "Type a distance from 1 to ${longest(limits, byHand)} m."
+            else -> null
+        }
+    }
+
+    /**
+     * W28, W29: a "This is a corner" tap (or a typed corner's spot, with [offsetM] and [bearing]) against the last
+     * corner and the server's [limits]. A typed corner may be typed from where the last one was stood on.
+     */
+    fun tapCorner(latitude: Double, longitude: Double, accuracyM: Double, mock: Boolean, at: String, last: Point?, limits: Limits, offsetM: Double? = null, bearing: Double? = null, by: String? = null): Heard {
+        if (mock) return Heard.Left(MADE_UP)
+        if (!latitude.isFinite() || !longitude.isFinite() || !accuracyM.isFinite() || accuracyM <= 0.0) return Heard.Left(NO_ACCURACY)
+        val accuracy = roundedUp(accuracyM)
+        if (accuracy > limits.accuracyM) return Heard.Left(cornerTooRough(accuracy, limits.accuracyM))
+        val point = Point(round7(latitude), round7(longitude), accuracy, at, offsetM, bearing, by)
+        if (offsetM == null && last != null && last.offsetM == null && metres(last, point) < MIN_STEP_M) return Heard.Left(CORNER_NEAR)
+        return Heard.Kept(point)
+    }
+
+    private fun cornerTooRough(accuracy: Double, limit: Double) =
+        "This phone's place is known only within ${kotlin.math.ceil(accuracy).toInt()} m; " +
+            "a corner needs ${limit.toInt()} m. Not used. Step into the open, away from walls and trees, and tap again."
+
+    /** W28, W29: a kept corner in words. */
+    fun cornerKept(number: Int, point: Point): String {
+        val within = "within ${kotlin.math.ceil(point.accuracyM).toInt()} m."
+        val offset = point.offsetM ?: return "Corner $number recorded, $within"
+        val metres = BigDecimal(offset.toString()).stripTrailingZeros().toPlainString()
+        return "Corner $number recorded: $metres m to the ${direction(point.bearing ?: 0.0)} of where you stood, $within"
     }
 }

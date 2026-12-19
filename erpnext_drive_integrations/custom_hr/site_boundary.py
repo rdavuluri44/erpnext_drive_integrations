@@ -76,6 +76,54 @@ def point(raw, maximum_accuracy):
     return lat, lon, acc
 
 
+DIRECTION_BY = ('compass', 'hand')  # P302: where a typed corner's direction came from
+
+
+def offset(raw):
+    """P302: a corner nobody can reach, as (offset_m, bearing, by) typed at the nearest reachable spot, or None for a
+    point stood on. All three or none: the distance at least 1 m, the bearing in degrees from true north, 0 to below 360,
+    and `by` the phone's `compass` or a direction picked by `hand`. The limits are `too_far`'s."""
+    distance, bearing, by = raw.get('offset_m'), raw.get('offset_bearing'), raw.get('offset_by')
+    if all(value in (None, '') for value in (distance, bearing, by)):
+        return None
+    try:
+        distance, bearing = float(distance), float(bearing)
+    except (TypeError, ValueError):
+        raise RuleError('A corner needs its distance, its direction and where the direction came from.',
+                        'offset_invalid')
+    if not math.isfinite(distance) or not math.isfinite(bearing):
+        raise RuleError('A corner needs its distance, its direction and where the direction came from.',
+                        'offset_invalid')
+    # Checked as kept (Opus review): 359.96 degrees would be kept as 360.0; at least 1 m, as the app takes.
+    distance, bearing = round(distance, 2), round(bearing, 1)
+    if distance < 1 or not 0 <= bearing < 360 or by not in DIRECTION_BY:
+        raise RuleError('A corner needs a distance of at least 1 m, a direction from 0 to below 360 degrees, and '
+                        'where the direction came from (compass or hand).', 'offset_invalid')
+    return distance, bearing, by
+
+
+def too_far(typed, maximum_m, hand_maximum_m):
+    """P302: why a typed corner is too long, or None. A direction picked by hand (eight directions, about 22 degrees
+    either way) is taken only up to `hand_maximum_m` (never above `maximum_m`)."""
+    distance, _, by = typed
+    if by == 'hand' and distance > min(hand_maximum_m, maximum_m):
+        return f'Without the compass, a corner may be at most {min(hand_maximum_m, maximum_m):.0f} m away.'
+    if distance > maximum_m:
+        return f'A corner may be at most {maximum_m:.0f} m from where one stands.'
+    return None
+
+
+def corner(latitude, longitude, offset_m, bearing):
+    """P302: the point `offset_m` metres from (latitude, longitude) towards `bearing` (degrees from true north), on the
+    mean earth sphere (the forward great-circle formula); to 7 decimals, as the points are kept."""
+    lat1, lon1, theta, delta = (math.radians(latitude), math.radians(longitude), math.radians(bearing),
+                                offset_m / EARTH_M)
+    lat2 = math.asin(math.sin(lat1) * math.cos(delta) + math.cos(lat1) * math.sin(delta) * math.cos(theta))
+    lon2 = lon1 + math.atan2(math.sin(theta) * math.sin(delta) * math.cos(lat1),
+                             math.cos(delta) - math.sin(lat1) * math.sin(lat2))
+    return round(math.degrees(lat2), 7), round((math.degrees(lon2) + 540) % 360 - 180, 7)
+
+
 def _projector(points):
     lat0 = sum(p[0] for p in points) / len(points)
     lon0 = sum(p[1] for p in points) / len(points)
@@ -198,7 +246,9 @@ def verify_recording(spki_b64, signed, signature):
 
 def matches_signed(payload, user, site, session, stored):
     """The signed list is exactly the stored points, in order (seq 1..n), for this person, site and session.
-    `stored`: [(latitude, longitude, accuracy_m, device_captured_at), ...]."""
+    `stored`: [(latitude, longitude, accuracy_m, device_captured_at), ...], with (offset_m, bearing, by) after them for
+    a P302 corner typed from where one stood: its signed row then carries those three too ([..., offset_m, bearing,
+    by])."""
     ok = payload.get('user') == user and payload.get('site') == site and payload.get('session') == session
     rows = payload.get('points') or []
     ok = ok and len(rows) == len(stored)
@@ -206,8 +256,13 @@ def matches_signed(payload, user, site, session, stored):
         if not ok:
             break
         try:
-            seq, lat, lon, acc, at = row
-            ok = int(seq) == i and abs(float(lat) - mine[0]) < 1e-7 and abs(float(lon) - mine[1]) < 1e-7 \
+            typed = len(mine) > 4 and mine[4] is not None
+            if typed:
+                seq, lat, lon, acc, at, distance, bearing, by = row
+                ok = abs(float(distance) - mine[4]) < 1e-3 and abs(float(bearing) - mine[5]) < 1e-3 and by == mine[6]
+            else:
+                seq, lat, lon, acc, at = row
+            ok = ok and int(seq) == i and abs(float(lat) - mine[0]) < 1e-7 and abs(float(lon) - mine[1]) < 1e-7 \
                 and abs(float(acc) - mine[2]) < 1e-3 and str(at) == str(mine[3])
         except (TypeError, ValueError):
             ok = False

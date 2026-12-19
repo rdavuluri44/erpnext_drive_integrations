@@ -14,6 +14,14 @@
    own check-ins and team marks. Sites from before P215 keep refusing until the admin switches them; new sites start
    at review. Such entries are approved one by one, never in a batch.
 8. **From the phone:** the admin sees the open invitations, searches people to invite, and changes the zone settings.
+9. **Corner points (P302):** instead of walking the whole edge, the person may tap the corners: stand at each corner
+   and tap "This is a corner"; only those taps become points. For a corner nobody can reach (inside a neighbour's
+   fence, on a slope, in water, by a busy road or a viaduct), stand at the nearest spot one can reach, type the
+   distance in metres and point the phone at the corner (its compass gives the direction; or pick one of eight
+   directions, then only up to 15 m). If the admin's limit changed meanwhile, only the corners the server names are
+   recorded again; the rest stay. The server computes the corner, and keeps the spot stood on, the distance and the direction. The same
+   checks, margin, approval and one fingerprint at the end apply as for a walk. The admin may switch this way off
+   (`boundary_corner_points`).
 
 ## Logic
 | Rule | Decided by | When | Why |
@@ -34,6 +42,11 @@
 | A new zone lies within 30 km of the site (a setting, 1–200 km) | agent, setting | 10 Dec 2026 | A mistyped centre opens no far fence |
 | Open invitations list and people search for the admin's phone | MD (NP-5 on #225) | 10 Dec 2026 | Every admin action on the phone |
 | One open invitation per person and site (`token_already_open`); people rows carry the department | agent (app review) | 11 Dec 2026 | A resend makes no second invitation; same names told apart |
+| Corner points: a point only on a "This is a corner" tap, a typed distance and direction for a corner nobody can reach, through the same calls, checks, margin, approval and signature; an admin switch, on by default | owner and MD (#225, P302) | 19 Dec 2026 | Accurate to a few metres in about ten minutes, no map; drawing on a map (P298) is the other choice |
+| A typed corner is computed by the server, which keeps the spot stood on, the distance and the direction in the recording, and marks the corner in the boundary or zone | agent (P302) | 19 Dec 2026 | So every typed corner can be checked later |
+| The direction comes from the phone's compass corrected to true north, or one of eight directions picked by hand; at most 50 m typed (a setting, 5–100 m) | agent (P302), setting | 19 Dec 2026 | No new library; compass error grows with distance |
+| A direction picked by hand only up to 15 m (a setting, 5–30 m), checked on the server too; the source (`compass`, `hand`) is kept and signed | owner's agent (P302 texts review) | 19 Dec 2026 | Eight directions are about ±22°: beyond 15 m the compass is needed |
+| A refused typed corner never throws the walk away: the server names the corners (`bad`), the app asks only for those again, in their places | owner's agent (P302 texts review) | 19 Dec 2026 | One changed limit must not cost the whole walk |
 
 ## Code
 - Rules: `custom_hr/site_boundary.py`. Calls: `custom_hr/site_boundary_service.py` (`issue_token`, `cancel_token`,
@@ -43,7 +56,8 @@
   open invitation for the site; its name and expiry, never its token), `token_invalid`, `token_not_yours`, `token_used`,
   `token_cancelled`, `token_expired`, `token_not_open`, `boundary_locked`, `session_open`, `session_closed`,
   `site_unknown`, `outside_fence`, `signature_needed`, `signature_invalid`, `signature_mismatch`,
-  `signature_unavailable`, `seq_invalid`, `seq_gap`, `seq_mismatch`, `too_many_tries`, `token_used`, `busy` (a row lock could not be had: nothing kept, sent again); zones (P215, `custom_hr/site_zones.py`): `zone_label_invalid`, `zone_label_taken`,
+  `signature_unavailable`, `seq_invalid`, `seq_gap`, `seq_mismatch`, `too_many_tries`, `corner_points_off`,
+  `way_invalid`, `offset_invalid`, `offset_too_far`, `way_mismatch` (P302), `token_used`, `busy` (a row lock could not be had: nothing kept, sent again); zones (P215, `custom_hr/site_zones.py`): `zone_label_invalid`, `zone_label_taken`,
   `zone_limit_reached`, `circle_invalid`, `zone_not_open`, `zone_unknown`, `decision_invalid`, `reason_needed`,
   `phone_only` (and the guard's other codes: `key_suspended`, `away_today`, `no_check_in`, `send_only`),
   `setting_invalid`, `query_too_short`, `zone_too_far`, `site_point_missing`, `not_allowed`
@@ -54,7 +68,15 @@
   (3–2000), `token_hours` 24 (1–72), `lock_hours` 24 (0–168), `idle_hours` 24 (6–168),
   `tries_per_invitation` 5 (1–20), `max_zones` 20 (1–100). Per site (Field Site,
   `zone_settings`): `zone_approver` `project_manager` (or `admin`), `outside_zones` `review` or `refuse` (empty, a
-  site from before P215: `refuse`; a new site: `review`), `zone_max_distance_km` 30 (1–200).
+  site from before P215: `refuse`; a new site: `review`), `zone_max_distance_km` 30 (1–200). The phone app's settings
+  (Phone App Settings, the admin; P302): `boundary_corner_points` yes (yes or no), `boundary_corner_offset_max_m` 50
+  (5–100), `boundary_corner_offset_manual_max_m` 15 (5–30).
+- Corner points (P302): `start` takes `way` (`walk` or `corners`; the session's `way`); `add_points` takes
+  `offset_m`, `offset_bearing` and `offset_by` on a point of a `corners` recording (a refusal names the corners in
+  `bad`); the point table (Field Site Boundary Point)
+  keeps them, in the recording beside the spot stood on and in the boundary or zone beside the computed corner;
+  `site_boundary.offset` and `site_boundary.corner` hold the rules and the maths; the app's rules are core
+  `BoundaryWalk` (W27-W32).
 - Zone decisions follow the key-phone rule (P172; owner review on #319): `decide_zone`, `retire_zone` and
   `zone_settings` are approvals under `presence.guard` (its codes above), only from the person's key phone
   (`phone_only`), each with a reason of 5 to 1,000 characters (`reason`; `reason_needed`), and each is recorded in the

@@ -274,8 +274,9 @@ def add_zone(site, label, user, shape, points=(), circle=None, area=0.0, session
                                area_m2=round(area, 1), proposed_by=user, proposed_on=now_datetime(), session=session))
     if circle:
         zone.center_latitude, zone.center_longitude, zone.radius_m = circle
-    for lat, lon, acc in points:
-        zone.append('points', dict(latitude=lat, longitude=lon, accuracy_m=acc))
+    for lat, lon, acc, *offset in points:  # P302: a corner computed from a typed distance keeps it and its direction
+        zone.append('points', dict(latitude=lat, longitude=lon, accuracy_m=acc,
+                                   **dict(zip(('offset_m', 'offset_bearing', 'offset_by'), offset))))
     if may_decide(site, user) and _may_approve_now(reason):
         zone.status, zone.decided_by, zone.decided_on = 'Approved', user, now_datetime()
         zone.decision_remarks = str(reason).strip()

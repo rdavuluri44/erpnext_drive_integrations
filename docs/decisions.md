@@ -4,6 +4,33 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### A site's edge by its corners: tap "This is a corner", type the distance to one nobody can reach (P302, 19 December 2026)
+
+- **Decision (owner and MD, 19 December 2026, #225):** "keep both choices for user to take a call based on the place
+  and maps quality" (owner); "we keep both have davatages know user will use according to there fesability and
+  prefernce" (MD). P302, the corner points, is built first; P298, drawing on our own map, follows. In the edge walk
+  (and a zone walk, the same page and calls) the person may tap the corners: a point only on a "This is a corner"
+  tap. For a corner nobody can reach, at the nearest reachable spot the person types the distance in metres and
+  gives the direction (the phone's compass, true north; or one of eight directions by hand). The server keeps the
+  spot stood on, the distance, the direction and its source, computes the corner itself, and marks it in the boundary or zone.
+  Same `site_boundary_service` calls, shape checks, margin, approval and one signature at close by the key phone's
+  key (N16; a typed corner's signed row carries its distance and direction).
+- **Settings (Phone App Settings, the admin):** `boundary_corner_points` yes (yes or no: no offers only the walk, and
+  the server refuses `corner_points_off`); `boundary_corner_offset_max_m` 50 (5 to 100: longer is `offset_too_far`),
+  50 m because a phone compass is good to a few degrees (5 degrees at 50 m is about 4 m sideways);
+  `boundary_corner_offset_manual_max_m` 15 (5 to 30): a direction picked by hand (about 22 degrees either way) only up
+  to that distance (the owner's agent, P302 texts review, 19 December 2026), checked on the server too.
+- **A refused typed corner (the same review):** the server names the corners that cannot be read or are too long
+  (`bad`, their walking-order numbers); the app takes only those off the phone and asks for each again in its place;
+  the rest of the walk is kept.
+- **Why:** corner points are accurate to the phone's GPS (a few metres) in about ten minutes, with no map and no new
+  library; a typed distance covers the corners nobody can stand on.
+- **Not included:** drawing on a map (P298), a corner removed by the person one by one (cancel and record again).
+- **Where:** `custom_hr/site_boundary.py` (`offset`, `corner`, `matches_signed`), `custom_hr/site_boundary_service.py`,
+  `custom_hr/site_zones.py` (`add_zone`), `custom_hr/app_settings.py`; app core `BoundaryWalk` (W27-W32), app
+  `WalkScreen.kt`; guide [site boundaries](guides/site-boundary.md); SOP [site boundary](sop/site-boundary.md); tests
+  `tests/test_site_boundary.py`, `tests/test_site_boundary_walk.py`.
+
 ### The office mail scope mapping logs no error at the discovery address either (P294, 18 December 2026)
 
 - **Decision (owner, 18 December 2026, go):** the `office_mail` scope mapping returns no claim for the anonymous

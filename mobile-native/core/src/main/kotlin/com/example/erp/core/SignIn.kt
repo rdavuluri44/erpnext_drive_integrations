@@ -391,6 +391,8 @@ object SignIn {
         "4eb884e227ec", "3048e22cb2b4", "70f315748538",
         // 19 Dec 2026: P299 (#418) merged with the owner's main b75b0c49 (e364eb40225b): b00727192a23; both sides kept.
         "b00727192a23",
+        // 19 Dec 2026, P302 (additive): 88587debe3f1, corner points in the edge walk (`start` `way`, a typed corner; BoundaryWalk.CORNER_CONTRACTS).
+        "88587debe3f1",
     )
 
     private val encoder = Base64.getUrlEncoder().withoutPadding()
