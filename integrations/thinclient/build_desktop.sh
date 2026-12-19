@@ -8,6 +8,7 @@
 #
 # Writes FOLDER (default DIR/VERSION/desktop/): efi/ (Debian's Microsoft-signed shim, signed grub, the boot menu), live/
 # (kernel, start-up image, system image), install.cmd, install-thinclient.ps1, uninstall-thinclient.ps1, README.txt,
+# boot-guard.ps1 and tcdisk.cs (P305),
 # linux/ and SHA256SUMS. No key and no secret: the first join of each desktop is approved by an administrator with the
 # code it shows (approve-thinclient.sh).
 # --menu-seconds: how long the menu waits before the thin client starts (0 to 30) when the signed settings do not say
@@ -63,6 +64,7 @@ mv "$dest/efi/sd/esp-entries" "$dest/efi/esp-entries"; rm -rf "$dest/efi/sd" "$d
 grep -q '@DATA_UUID@' "$dest/efi/entries/tc-z1-good-A.conf" || die "systemd-boot's entry has no @DATA_UUID@"
 cp "$src/vmlinuz" "$src/initrd.img" "$src/filesystem.squashfs" "$dest/live/"
 cp "$here/windows/install-thinclient.ps1" "$here/windows/uninstall-thinclient.ps1" "$here/windows/README.txt" "$dest/"
+cp "$here/windows/boot-guard.ps1" "$here/windows/tcdisk.cs" "$dest/"   # P305: the start-order guard and TC_DATA's disk helper
 cp -r "$here/linux" "$dest/linux"   # the Linux PC's install and uninstall scripts and README (run from the bundle folder)
 printf '%s\n' "$version" > "$dest/version"
 printf '%s\n' "$boot_name" > "$dest/boot-name"   # the installers name the PC's boot entry with it (P206)

@@ -48,6 +48,10 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
    wired cable or Wi-Fi; a Bluetooth adapter (built in or USB) for the phone sign-in.
 6. **Check:** the PC shows the Desk full-screen, a passkey sign-in from a phone works, a test page prints on each
    printer, and after a restart the browser is empty again.
+7. **An office PC set up next to Windows** (P305): nothing to set, also on a PC whose Windows encrypts every drive.
+   After `install.cmd`, `C:\ProgramData\ThinClient\install-checks.txt` ends with "guard: ok"; a line from
+   `boot-guard` in `install-errors.log` means the thin client's data cannot start (the PC then starts Windows by itself):
+   run `install.cmd`, Remove, then `install.cmd` again.
 
 ## 3. The workflow
 
@@ -393,6 +397,35 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
   it as it is (a conversion in progress is paused first) and grows C: back; C:'s own BitLocker is never touched beyond
   the one-restart suspend. Without BitLocker the wipe skips Windows' own folders (`System Volume Information`,
   `$RECYCLE.BIN`) and a file Windows holds open (named in the log).
+  **TC_DATA is never a Windows volume; the PC always reaches Windows** (P305, owner, 20 December 2026: "you find the
+  fix and include the fix in next build", after a Lenovo IdeaPad Slim 3 whose Windows encrypts every fixed drive
+  encrypted TC_DATA with BitLocker; systemd-boot then showed "No loader found" and, with the thin client first in the
+  start order, the PC did not reach Windows by itself). *Replaces* the P296 protection above for the setup and the
+  upgrade (hidden, no letter, mounted for a step): it left TC_DATA a basic data partition with a drive letter for the
+  minutes of the copy, and again at every upgrade and every look at its version.
+  - *Why it works:* BitLocker (device encryption, an "encrypt all fixed drives" policy, a person) encrypts volumes
+    Windows' mount manager knows, and only a basic data partition becomes one (Microsoft, `PARTITION_INFORMATION_GPT`:
+    "Only partitions of this type can be assigned drive letters, receive volume GUID paths ... and be enumerated by
+    FindFirstVolume"). A partition of systemd-boot's XBOOTLDR type has no volume: on the Windows 11 24H2 virtual PC it
+    is in neither `Get-Volume`, `mountvol` nor BitLocker's `Win32_EncryptableVolume` list, while its partition device
+    (`\Device\HarddiskN\PartitionM`) still exists and Windows' FAT driver reads and writes files on it.
+  - *The setup:* TC_DATA is made with the XBOOTLDR type (`New-Partition -GptType`), the disk checked after as before;
+    `windows/tcdisk.cs` writes its FAT32 file system (Windows' own format refuses such a partition; Microsoft's FAT
+    layout, label TC_DATA, a random volume ID; the virtual PC's copy passed Linux's `fsck.fat`), and the files go in
+    through `\\?\GLOBALROOT\Device\HarddiskN\PartitionM`, the device found by TC_DATA's byte offset. No drive letter, no
+    `Format-Volume`, no type change, at any moment. The upgrade, the look at the running version and making TC_DATA
+    larger (P222) work the same way; a TC_DATA set up before P223 (a basic data partition) becomes XBOOTLDR once, at
+    its upgrade.
+  - *If it happens anyway* (a TC_DATA encrypted before this fix, or anything else that makes it unusable): the
+    scheduled task `ThinClientBootOrder` runs the start-order guard (`windows/boot-guard.ps1`, copied to
+    `Program Files\ThinClient`, run as SYSTEM at every Windows start, every 15 minutes and whenever BitLocker logs an
+    event). It puts the thin client first only while TC_DATA is at its place, XBOOTLDR, not BitLocker (its first
+    sector does not read `-FVE-FS-`) and readable as TC_DATA. Otherwise Windows Boot Manager goes first, systemd-boot's
+    Windows line (`tc-ow-windows`, the "Windows" line P249 agreed) is written on the EFI partition so systemd-boot
+    starts Windows by itself when someone picks "Thin Client" in the firmware's menu, and the finding goes to
+    `install-errors.log` once per change. Nothing new is shown on the screen. An upgrade of an encrypted TC_DATA stops
+    with the agreed text ("The update did not finish. The thin client still starts its previous version.") and changes
+    nothing; Remove (P296) deletes it without a wipe, and a new setup makes it afresh.
   **Partitions by place, never by number** (P296, 19 December 2026, after a Windows 11 virtual PC lost C: when
   TC_DATA's type was set by its number): both Windows scripts find a partition by its offset, check the whole disk
   before and after every change, and change its type only with diskpart at a number confirmed by its offset; a disk that
@@ -992,6 +1025,7 @@ client](../sop/thin-client-approval.md).
 | `thinclient.py` (`WIFI_PACKAGES`) | P248: `usb-modeswitch` and `usb-modeswitch-data` in every image with Wi-Fi |
 | `rootfs/etc/systemd/system/thinclient-vault.service` | Opens the stick's vault at the start, before Wi-Fi and the node |
 | `windows/install.cmd` | One click: the Windows installer as administrator with the build's fingerprint |
+| `windows/tcdisk.cs` (`Find`, `Info`, `Volume`, `BitLocker`, `FormatFat32`), `windows/install-thinclient.ps1` (`TcData-Path`, `TcData-Volume`, `New-TcData`, `Format-TcData`, `Copy-Tree`, `Install-Guard`, `Guard-Check`), `windows/boot-guard.ps1` | P305: TC_DATA made, formatted and written as systemd-boot's XBOOTLDR partition through its partition device, never a Windows volume BitLocker could encrypt; the start-order guard (the task `ThinClientBootOrder`) puts Windows first when TC_DATA cannot start; refusals `LAYOUT:` (no device at TC_DATA's place, another type, a format that would change the disk) and `BITLOCKER:` in `install-errors.log` |
 | `rootfs/usr/local/sbin/thinclient-tailnet` (+ `thinclient-tailscaled`, `thinclient-tailnet` services) | The private-network node: state in the stick's vault sealed to the PC's TPM 2.0, join with the single-use key once, the approval page for a moved or expired stick, the VNC firewall rule (P194) |
 | `build_desktop.sh`, `templates/desktop-grub.cfg`, `windows/`, `linux/` | An office desktop without a stick: the bundle (built by `build_stick.sh` onto the stick's TC_INSTALL since P218), the menu that finds every system, and the Windows and Linux install and uninstall scripts (P195; SOP "Office desktop without a stick", and its part "A Linux PC": TC_DATA only in unallocated space, never a shrink; `--from-stick` and `--record` for the stick's install mode) |
 | `build_stick.sh`, `stick_in_container.sh`, `stick_manifest.py`, `templates/stick-grub.cfg` | The stick image, the one download (P218): partition 6 TC_INSTALL with the bundle, `install.tar` for the update list, the hidden menu with "Install on this PC" and "Remove from this PC" |

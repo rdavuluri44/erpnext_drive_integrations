@@ -9,11 +9,17 @@ Space while the stick starts and choose "Install on this PC (keep Windows)".
 
 What it does
 - Takes 4 GB from the end of C: for one partition (TC_DATA; 2 GB when C: cannot give 4 GB, with a note). Nothing on
-  C: is changed.
+  C: is changed. Windows never shows TC_DATA as a drive and cannot encrypt it with BitLocker (P305): it is made as
+  the boot loader's own partition type, which Windows does not mount, and the setup writes it directly
+  (tcdisk.cs). This holds also on PCs that encrypt every drive.
 - Puts the signed boot files on the EFI partition and a boot entry first, named "Thin Client"
   (the same on every PC). A menu offers that name (starts after a few seconds), "Windows" and any other system
   the PC has (found at each start).
 - At the first start the screen shows a code: the administrator approves the PC on the private network's server.
+- A task (boot-guard.ps1, kept in C:\Program Files\ThinClient) runs at every Windows start, every 15 minutes and
+  whenever BitLocker does something. It puts the thin client first in the start order only while its data can be
+  started from. If not (for example a TC_DATA that Windows encrypted before this version), it puts Windows first, so
+  the PC keeps starting Windows by itself, and notes why in C:\ProgramData\ThinClient\install-errors.log.
 
 Before you start
 1. Back up anything important on the PC. Have the BitLocker recovery key at hand (Microsoft account or IT record).
@@ -66,3 +72,5 @@ If something goes wrong
   update did not finish. The thin client still starts its previous version.", or "The removal did not finish. Run it
   again to complete it." The details are in C:\ProgramData\ThinClient\install-errors.log: send it to IT.
 - After a Windows update the PC starts Windows again: start Windows once; a task puts the thin client first again.
+- The PC starts Windows instead of the thin client, and install-errors.log has a "boot-guard" line (for example
+  "Windows BitLocker has encrypted TC_DATA"): run install.cmd, choose 2 Remove, then run install.cmd again.
