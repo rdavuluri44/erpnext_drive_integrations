@@ -240,6 +240,11 @@ object Outbox {
         Route("C54", "mail.send", null, SendClass.ASK, false, "a mail leaves the company; a stand-in today"),
         Route("C55", Tasks.ACT, "done-for-another", SendClass.ASK, false, "a manager marking someone else's task done: their own act, but on another person's work"),
         Route("C57", Exceptions.RECORD_DAY, null, SendClass.NEVER, false, "a signed decision (R18: HR records the worked day): never kept as a new item here; once sent, a lost answer is kept with its first signature and sent again unchanged by the decisions' own path (SD6)"),
+        // Q6 on #383: HR's requests for other people, each a signed decision: never kept as a new item here; once sent, a
+        // lost answer is kept with its first signature and sent again unchanged by the decisions' own path (SD6).
+        Route("C66", HrRequests.MAKE, null, SendClass.NEVER, false, "a signed decision (HR asks for a day off for holiday work, on-duty or work-from-home days or a shift for an employee): SD6 as C57"),
+        Route("C67", HrRequests.DECIDE, null, SendClass.NEVER, false, "a signed decision (the approver on record, or HR, approves or rejects a request, with the `modified` read): SD6 as C57"),
+        Route("C68", HrRequests.CANCEL, null, SendClass.NEVER, false, "a signed decision (HR withdraws or cancels a request, with the `modified` read): SD6 as C57"),
         Route("C58", TeamRequests.REQUEST, null, SendClass.QUEUE, true, "A3: a team request (not a signed decision) whose answer was lost or that had no signal: kept under its `request_id` (in the payload too), `request_status` first, sent again unchanged; the server does it once"),
         // b117 (R29 writes): HR's work for other people, each a signed decision: never kept as a new item here; once sent, a
         // lost answer is kept with its first signature and sent again unchanged by the decisions' own path (SD6).
@@ -250,6 +255,7 @@ object Outbox {
         Route("C63", HrWrites.CONTACT_SAVE, null, SendClass.NEVER, false, "a signed decision (HR changes an employee's emergency contact and addresses, with the `modified` read): SD6 as C57"),
         Route("C64", HrWrites.ALLOCATE, null, SendClass.NEVER, false, "a signed decision (HR gives an employee leave days, a Leave Allocation; Q5 on #383): SD6 as C57"),
         Route("C65", HrWrites.DECIDE_ALLOCATION, null, SendClass.NEVER, false, "a signed decision (a second HR manager approves or rejects leave days, Q5): SD6 as C57"),
+        Route("C69", HrWrites.RELINK, null, SendClass.NEVER, false, "a signed decision (the HR Head sets a staff record's link to its user again, with the `modified` read; #391): SD6 as C57"),
     )
 
     /**

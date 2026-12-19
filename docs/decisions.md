@@ -100,6 +100,169 @@ discussion that led to a decision is not repeated here.
   register MAIL-1, -3, -4a, -5, -6, -7, -9, PROXY-1 to -8, AUTHENTIK-15; `docs/upstream-findings.json`; guides
   `docs/guides/mail.md` and `docs/guides/operations-release-and-promotion.md`. AI-assisted by Claude Code.
 
+### HR's requests for other people: compensatory leave, attendance requests and shifts on the phone (P283; Q6 on #383, 15 December 2026)
+
+- **Status: decided (owner, 16 December 2026, 20:20 IST: "go, as per your recommendation"; #391 accepted by name,
+  with the #383 commits it carries).** (1) **Who approves an HR-made Compensatory Leave Request or Attendance
+  Request: decided (owner, 16 December 2026, option (a): "go with your recommendation"; P283)**:
+  the person's **approver on record** decides it on the phone: the leave approver for a Compensatory Leave Request,
+  the shift request approver for an Attendance Request (Frappe HR's `shift_request_approver`; HRMS has no attendance
+  approver), each the Employee's field, else their department's Department Approver rows (HRMS's `get_approvers`),
+  never the person and none when they set it themselves (`work_from_home.approvers_on_record`, as #383's leave).
+  Anyone else is refused `not_their_approver`, HR Managers too. **Never the maker** (`raised_by_you`); a maker who is
+  the person's only approver on record may not make it (`you_are_their_approver`, as #383's leave). **Only when the
+  person has no approver on record**, another HR person (HR Manager or HR User) decides, as first built. Shift
+  Assignments stay HR's. **On every path** (the MD's rule that the app and the web work the same; Opus review of
+  c5cacc90, 17 December 2026; **widened by the owner, 17 December 2026, to requests made on the Desk too**, point 1 of
+  his agent's review of c15f519b): every Compensatory Leave Request and Attendance Request, made on the phone or the
+  Desk, is submitted on the Desk or REST only by the one who
+  decides it, discarded only by the one who asked for it (a withdraw) or the one who decides it (a reject), and
+  cancelled only by the one who decides it; section 6's rules are unchanged. **Changed on the owner's agent's review
+  of c15f519b (17 December 2026):** an HR Manager no longer withdraws or discards a waiting request by role. The earlier
+  "or an HR Manager" came from our research of 15 December (below, "the raiser or the admin") and was part of what the
+  owner accepted on 16 December; the owner's agent asked for it to go, so that cancel and discard follow the same
+  approver rule. Also from that review: a read-only "Made on the phone by" field marks a request made on the phone
+  (backfilled at migrate from the Activity Log line); Employee and User keep their version history too, and nobody
+  decides while one of the three histories is off (`history_off`); the person's own hand is skipped and nothing else
+  (their department's other approvers still count for an HR person's own request); a department set at the Employee's
+  creation counts its maker; two user accounts with the same mail or mobile were one person (dropped on the recheck of 8def14db, below). **Opus review of 28da603c:** any hand of
+  the person on the department path (a row added, changed or removed, a department disabled or moved, a listed or
+  field approver disabled) drops the department's approvers for their own request (HR decides); the person never
+  discards their own request unless they made it (`own_record`); an approver on record without an HR role may cancel
+  in the app (Frappe's Cancel permission still decides); `history_off` is checked at the moment and for these two kinds
+  only (a Leave Application is not refused: noted as a known limit). **Owner's agent's recheck of 8def14db:** whether
+  the department rows count follows where the approvers came from, never a comparison of values (a self-added row
+  approver who is also in the person's own field never decides); two user accounts are joined only through HR's
+  Employee records, never by their own mail or mobile; who approves is read once per call. **Merge order:** #391
+  merges with or after the approver-role pull request. **Changes leave (P174, #383), on the owner's rule:** a leave
+  approver the person set themselves is skipped and their department's rows count (before: HR); an HR person's own
+  leave goes to their department's leave approver rows (before: HR); HR decides only when nobody is on record or the
+  person had a hand in the rows. **Settled by the owner, 17 December 2026 (via his agent, #391):** an HR user with
+  no Employee record linked to their user neither asks for nor decides a Compensatory Leave Request or an Attendance
+  Request, on the phone or the Desk (`no_employee`, "Your user has no employee record. Ask HR."; only the user Administrator exempt, not the System
+  Manager role, agreed 17 December 2026, 09:44; **owner, 17 December 2026, option (b), with the owner's agent's review of 0b557e1a:** the server
+  stamps every link (Employee validate: the linked value and who set it, two read-only kept fields); a link counts only
+  when the stamp equals today's value and the stamper is the Administrator or an enabled account the owner named in
+  `hr_link_trusted_users` (named accounts, never roles; empty by default) and is not the person; else `link_untrusted`.
+  Records made before the stamp keep their history (newest change, else maker) until linked again. The HR Head links
+  again from the phone (`hr_employee_relink`, any status, the account shown and sent back). The linker join of
+  f378f0b5's recheck was removed: it blocked normal HR setup. Accepted risk, the owner's: a trusted HR Head linking a
+  second account of their own. Release condition: `hr_requests.release_report` lists untrusted and unstamped links,
+  admin, HR and trusted accounts with no record, refused approvers on record and the count of ordinary staff
+  affected; the HR Head re-links them before release. Guards after the Opus review of 6a95faf2: only existing,
+  enabled accounts join the list; a listed account is renamed only by the Administrator; the cut-off is the owner-only
+  setting `hr_link_stamp_since`, set once at install; System Managers are treated as fully trusted, the owner's
+  decision asked on #391);
+  Left or inactive Employee records keep joining for every "same person, so refuse" check (joining only refuses);
+  a withdraw is granted only to the very account that asked (`asked_it`), never through a joined record.
+  **Changed by #391 (17 December 2026): one's own record under another account** (`work_from_home.same_human`,
+  used by #383's own-record and owner's-record checks and P174's work from home) is matched only through what HR
+  keeps or the sign-in proves: the Employee's linked user; the user's login (its verified mail) written as a mail on
+  the Employee record; or another Employee record linked to the user with the same mail or mobile. Never the User's
+  own editable `email` or `mobile_no`: a user who copies someone's mobile into their own account is not that person
+  (no `own_record` refusal, no block). An HR person with no Employee record is matched only by their login. "On record" follows HRMS's `get_approvers` (v16.60.1: departments
+  above count, disabled departments and users do not; one difference kept from P174: the Employee's own approver,
+  when set, is the only one). An approver who wrote themselves into the Employee's field does not count and is
+  refused, and so is one who changed who approves (the approver field set, moved or cleared, or the department, who
+  disabled the approver, who added, removed or changed the department rows that supply them, traced in Department's
+  version history which this app switches on: `self_appointed_approver`; Opus rechecks of ec0b6161 and 11e3552b;
+  Department write alone counts for nothing, ERPNext v16 gives it to HR; who disabled or moved the person's
+  department or one above it counts too, Opus recheck of 128c6612; and who disabled an approver listed on those
+  rows, including through ERPNext's own disabling of a user whose Employee leaves Active, which is saved as the one
+  who changed the status, Opus recheck of af305ccb). **Known limit:** approver rows made before this
+  deploy are not reliably traceable (Frappe may record a child row's creator as its department's); the owner reviews
+  the existing approver rows once at deploy. A request nobody but its maker could ever
+  decide is refused at the make (`no_one_else_decides`). No request of
+  the two kinds is deleted, wherever made (the owner, 17 December 2026; withdraw it instead); a Desk discard leaves the phone's Comment and Activity Log
+  line. **This also changes who approves a Leave Application** (`work_from_home.approvers_on_record` is shared with
+  #383's leave and P174): departments above count and disabled users and departments are dropped, following HRMS's
+  `get_approvers`. A caller neither HR nor the approver gets `not_allowed` whether or not an approver exists. **Open (owner):**
+  Frappe HR gives submit on these doctypes only to HR Manager and HR User, so an approver on record without an HR
+  role cannot decide (phone or Desk) until the owner decides how they get it. Option (b), another HR person always,
+  was the first build. (2) **The computer-side
+  rules (section 6 of the guide, "the MD's rules" below): kept** for every Compensatory Leave Request and Attendance
+  Request, on the Desk, bulk submit, a workflow or an import: the maker never submits, the rules of making one (a
+  future day, Work From Home on a day without an approved work-from-home request, a field worker, days payroll is
+  done) hold at every submit, and only the maker changes a waiting request. An employee's own Attendance Request on the
+  Desk is then submitted by another person. Shifts keep the narrower rule below. (3) The texts in
+  [hr-requests-texts](guides/hr-requests-texts.md): agreed as written. Rebuilt on #383 (16 December
+  2026): this entry now sits on #383's `hr_writes` helpers (one copy of the reason, own and owner's-record checks,
+  payroll, field-worker, save and Activity Log rules) and is merged after #383.
+- **Decision (Q6 on #383; the owner's agent agreed it as its own pull request after #383):** HR makes a Compensatory
+  Leave Request, an Attendance Request (on duty, or work from home) or a Shift Assignment for another employee on the
+  key phone, as a draft; the person's approver on record (HR when none; see (1) above) approves it (Frappe's Submit) or rejects it (kept, see below); HR
+  withdraws a draft or cancels a submitted one. New calls `hr_request_make`, `hr_request_decide`, `hr_request_cancel`,
+  `hr_request_outcome`.
+- **The rules of HR's work for others (the MD's answers on #383) hold on every call:** a signed decision on the key
+  phone with a reason, one request ID, the `modified` check, and the phone's own resend for 24 hours; never one's own
+  record under any account (both ways) and never an owner's; the maker never approves or rejects their own request
+  (`raised_by_you`; on the Desk too, see below); no duplicate (the same employee, kind and days, not cancelled:
+  `duplicate`, at the make and again at the approve; shifts follow HR Settings `allow_multiple_shift_assignments`,
+  Frappe HR's own switch); no Attendance Request or Shift Assignment on days a submitted salary slip covers
+  (`payroll_done`; a draft slip does not block; a day off for holiday work, see below); no Attendance Request for a field worker (`field_managed`); Work From Home only on days of an approved
+  work-from-home request (`wfh_not_approved`, as Q4). ERPNext's permissions and Frappe HR's own rules decide every save.
+- **Compensatory leave has no second-approver limit:** the holidays worked cap it (Frappe HR checks them at the save).
+- **After the research of 15 December 2026 (common practice and our rules):**
+  - **A rejected request is kept**, as every HR system with a reject step keeps it: Frappe's own Discard (v16) keeps
+    the draft (`docstatus` 2; Compensatory Leave Request and Attendance Request have no Rejected status), the reason is
+    a Comment on the document, plus the Activity Log line (a Comment is read as far as its document is: the employee
+    can read why on a Compensatory Leave Request and an Attendance Request, which the roles Employee and Employee Self
+    Service read; on a Shift Assignment only with the role Employee, else HR can read why; no permission widened); the phone shows "Rejected" with the reason
+    (`hr_request_outcome`). A withdrawn draft is kept the same way. Nothing is deleted.
+  - **Withdrawing** a waiting request: only the HR person who asked for it (under any account), as the market's "the
+    raiser"; anyone else rejects it instead if they decide it (`not_allowed`). (Until 17 December also an HR Manager,
+    "the raiser or the admin"; dropped on the owner's agent's review of c15f519b, see (1) above.)
+  - **A day off for holiday work is allowed after payroll:** it adds leave valid from after the worked days, so it
+    changes no paid day; Frappe HR allows it and already needs submitted attendance on those days; no HR system blocks
+    a comp-off credit. Attendance Requests stay refused after payroll (the MD's Q9: they make attendance, which changes
+    pay); Shift Assignments as before.
+  - **Maker-checker on the Desk too** (the MD's rule that the app and the web work the same; Q11): the one who made a
+    Compensatory Leave Request or an Attendance Request never submits it, on any path (the Desk's form, the list's bulk
+    Submit, an import), whether it was made on the phone or the Desk. **Shift Assignments keep the narrower rule**: only
+    a shift made on the phone is refused to its maker; the Desk's own shifts and the Shift Assignment Tool follow
+    Frappe, because shifts change no pay directly and bulk shift tools have no approval step anywhere. **The owner's
+    choice:** tighten shifts to the same rule (the Shift Assignment Tool would then need a second HR person to submit).
+- **After the Opus review of Q6 (15 December 2026), each decided on the safe side:**
+  - **The maker is everyone who shaped the request:** its owner, anyone who changed what it asks for (the Version log)
+    and who saved it last, under any account; they never approve, reject or submit it. On a waiting draft of a
+    Compensatory Leave Request or Attendance Request only its owner changes what it asks for (as #383's allocations),
+    and the person a request is for never submits it, on every path.
+  - **Every submit checks the rules of making one** (field workers, work from home on approved days, no future day,
+    payroll done for attendance requests; no future worked day for a day off), on the Desk, the bulk Submit, a workflow,
+    an import and the phone's decide alike (the MD's rule that the app and the web work the same; Q4).
+  - **The outcome comes from the server's own record** (the Activity Log line we write), never from a Comment, which
+    anyone may add or edit; the Comment stays for people on the Desk.
+  - **A locked document is a busy answer** (`in_progress`): the phone keeps the request and sends it again by itself.
+  - **Read permission first:** `hr_request_make` checks Frappe's read permission on the Employee before anything that
+    could tell whether a person exists, is active or has payroll done.
+  - **After the Opus recheck:** a draft's `owner` is never rewritten (Frappe 16 lets a client send it and no Version row
+    records it), and the maker named in our own Activity Log line counts whatever `owner` says; every Version row by
+    someone else counts, whatever field (a field that shapes pay may be missing from our list), and
+    `include_holidays`, a shift's `overtime_type` and `shift_location` are part of what a request asks for; a change
+    made in the submit itself makes the submitter its maker; phone-made shifts follow the same draft rules. Second
+    recheck: an Attendance Request's `shift` counts as changed whenever it was already set (Frappe HR fills only an
+    empty one), and (third recheck) when someone other than the owner sends one over an empty saved one, told apart
+    from Frappe HR's own fill by a `before_validate` hook that runs first; `company` and a shift's `shift_schedule_assignment` are owner-only too; the person a phone-made shift is
+    for never submits it on the Desk either; one who only changed a request is told "You changed this request".
+  - **What this means on the Desk, plainly (the MD's rules, kept as they are; decided, owner, 16 December 2026):** HR submitting an Attendance Request on
+    the Desk is now refused for a future day, for Work From Home on a day without an approved work-from-home request,
+    for a field worker and on days payroll is done; a Compensatory Leave Request for a future worked day. These are the
+    rules of making one on the phone (the MD: the app and the web work the same; Q4), so a Desk habit that relied on
+    them being missing stops. **Decided (owner, 16 December 2026): kept for every Compensatory Leave Request and Attendance Request, on every
+    path.**
+  - **For the owner (no code change):** two accounts of one person without Employee records cannot be matched as one
+    human; the key-phone rule (one phone, one fingerprint per person) is what limits that. A draft discarded or deleted
+    on the Desk follows Frappe's own Write and Delete permissions; our calls never delete.
+- **Why:** the MD's rule of 13 December 2026, everything in the app; HR does these for people without a phone or away.
+- **Read permission first on every call (16 December 2026):** `found` (decide, cancel, outcome) checks Frappe's read
+  permission before it says anything about existence, as #383's `may_read_doc`: a request the caller may not read and a
+  missing one both answer `not_allowed` ("You may not act for this person."), so nothing tells whether a request exists.
+- **Where:** `erpnext_drive_integrations/custom_hr/hr_requests.py`, `custom_hr/api.py`, `custom_hr/hooks.py`
+  (`maker_never_submits`), `custom_hr/API.md` "HR's requests for other people", `docs/upstream-customizations.md`
+  HRMS-10, the app's `HrRequests.kt` and `HrRequestsScreen.kt`; the workflow in [the phone app guide](guides/phone-app.md);
+  tests `tests/test_custom_hr_hr_requests.py`; guide [HR's requests for other people](guides/hr-requests.md), its
+  [texts](guides/hr-requests-texts.md); SOP [HR's requests for other people](sop/hr-requests-for-someone.md).
+
 ### HR's writes for other people: the owner's answers to Q1-Q14 on #383 (P282, 15 December 2026)
 
 - **Status: decided (owner, 16 December 2026, 20:20 IST: "go, as per your recommendation"; #383 accepted by
@@ -115,7 +278,8 @@ discussion that led to a decision is not repeated here.
   permission (Q2). HR may change an employee's mobile (`cell_number`) and personal mail (Q3); a changed mobile is no
   longer verified at once (the number check compares the number on record), so the person verifies the new number.
   One mobile number belongs to one person (Q13): a mobile another active Employee has, by its last ten digits, is
-  refused `mobile_taken`, so `same_human`'s mobile match stays. HR marks Present, Absent, Half Day, and Work From Home
+  refused `mobile_taken`, so `same_human`'s mobile match stays (between Employee records; since #391, 17 December
+  2026, never against the User's own `mobile_no`). HR marks Present, Absent, Half Day, and Work From Home
   only on a day of an approved work-from-home request (Q4, `wfh_not_approved`); marking and correcting days from the
   phone is behind a new owner-only switch `hr_attendance_on_phone`, **no** by default (`hr_attendance_off`; the app
   hides "Mark a day"). Leave Allocation comes to the phone (Q5, `hr_leave_allocate`), signed, Frappe HR's own rules
@@ -139,7 +303,8 @@ discussion that led to a decision is not repeated here.
   draft until another HR Manager approves or rejects it with their own signed decision (`hr_leave_allocation_decide`);
   its maker never approves it, on the Desk either (Leave Allocation `before_submit`, `raised_by_you`). After the Opus
   review: the setting is owner-only; the second approver is an HR Manager who is neither the maker under any account
-  (`same_human`, or a sign-in sharing the maker's mail or mobile) nor the employee; every allocation made on the phone
+  (`same_human`; until #391, 17 December 2026, also a sign-in sharing the maker's mail or mobile on the User itself,
+  dropped: a copied mobile would make two people one) nor the employee; every allocation made on the phone
   while the setting is on carries the mark `custom_waits_second_approver` (kept through cancel and amend). After the
   second and third Opus rechecks: the limit counts the employee's total, not one allocation: every positive Leave
   Ledger Entry, whatever its transaction type (an allocation, a Leave Adjustment, anything Frappe HR adds), of every
@@ -249,7 +414,8 @@ discussion that led to a decision is not repeated here.
   `attendance_exception_record_day` behind its owner-only switch. These calls refuse a field worker first
   (`field_managed`).
 - **Review of 14 December 2026:** one's own record is matched under any account (`work_from_home.same_human`: the
-  linked user, mail or mobile); a day a submitted Salary Slip covers is refused `payroll_done` (money, fail closed
+  linked user, mail or mobile; since #391 only as written on Employee records or the login, never the User's own
+  fields); a day a submitted Salary Slip covers is refused `payroll_done` (money, fail closed
   until the owner decides); a day Frappe HR saves with another status than asked is refused `status_changed`; a late
   resend of a change is judged against the `modified` sent, a create is answered once by its request ID.
 - **Left out on purpose:** the mobile number and personal mail (a phone sign-up and the number check match by them),

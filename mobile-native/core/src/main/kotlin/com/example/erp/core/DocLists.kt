@@ -33,7 +33,7 @@ import java.time.LocalDate
 
 /**
  * One row of a list: [name] the document's ID (opened, never typed), [title] its first line, [line] the rest in words;
- * [facts] what a step on the row needs (HR's writes: `docstatus`, `status`, `modified`), never shown.
+ * [facts] what a step or write on the row needs (`docstatus`, `status`, `modified`; core HrWrites and HrRequests), never shown.
  */
 data class ListRow(val name: String, val title: String, val line: String, val facts: Map<String, String> = emptyMap())
 

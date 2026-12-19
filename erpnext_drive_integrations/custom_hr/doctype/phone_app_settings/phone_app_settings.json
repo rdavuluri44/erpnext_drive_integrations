@@ -49,6 +49,8 @@
   "exception_record_day_on_phone",
   "hr_attendance_on_phone",
   "leave_allocation_second_approver_days",
+  "hr_link_trusted_users",
+  "hr_link_stamp_since",
   "send_wake_after_minutes",
   "section_9",
   "latest_app_version",
@@ -391,6 +393,22 @@
    "default": "0",
    "description": "Default 0; allowed 0 to 366. Owner only. 0 is off; above it, a leave allocation made on the phone stays a draft until another HR Manager approves it with their own signed decision; its maker never approves it.",
    "permlevel": 1
+  },
+  {
+   "fieldname": "hr_link_trusted_users",
+   "label": "Accounts whose link of an Employee record to a user counts",
+   "fieldtype": "Small Text",
+   "default": "",
+   "permlevel": 1,
+   "description": "Default empty; allowed user accounts. Owner only. Empty by default: only the Administrator; name the HR Head's account; a link set by anyone else, or by the person themselves, does not count for HR's requests (link_untrusted) until such an account sets it again; a disabled account never counts. One account per line."
+  },
+  {
+   "fieldname": "hr_link_stamp_since",
+   "label": "Staff records made before this time keep their old link reading",
+   "fieldtype": "Data",
+   "default": "",
+   "permlevel": 1,
+   "description": "Default empty; allowed a date and time, YYYY-MM-DD HH:MM:SS. Owner only. Set once when the link stamp was installed; records made before it are listed in the release report and linked again."
   },
   {
    "fieldname": "send_wake_after_minutes",

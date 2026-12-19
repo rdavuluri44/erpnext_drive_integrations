@@ -83,6 +83,13 @@ def require_user():
     return user
 
 
+def hr_people():
+    """The enabled users with an HR role (HR Manager, HR User), Administrator left out."""
+    users = frappe.get_all('Has Role', filters={'role': ['in', sorted(HR_ROLES)], 'parenttype': 'User'}, pluck='parent')
+    return sorted(set(frappe.get_all('User', filters={'name': ['in', sorted(set(users)) or ['']], 'enabled': 1},
+                                     pluck='name')) - {'Administrator', 'Guest'})
+
+
 def is_hr(user=None):
     """HR (HR Manager, HR User): may use the phone app without an Employee record of their own (P158, R5)."""
     user = user or frappe.session.user

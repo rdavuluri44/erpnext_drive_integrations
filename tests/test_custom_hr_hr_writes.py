@@ -7,6 +7,7 @@ first, read with GET and written with POST, kept once per request ID, and the co
 """
 import ast
 import importlib.util
+import json
 import sys
 import re
 import types
@@ -148,7 +149,8 @@ class LeaveStep(unittest.TestCase):
 
 
 class Shape(unittest.TestCase):
-    WRITES = ('leave_apply', 'leave_allocate', 'allocation_decide', 'leave_cancel', 'attendance_mark', 'attendance_correct', 'contact_save')
+    WRITES = ('leave_apply', 'leave_allocate', 'allocation_decide', 'leave_cancel', 'attendance_mark', 'attendance_correct', 'contact_save',
+              'relink')
 
     def test_every_write_is_a_signed_decision_guarded_first(self):
         tree = ast.parse((HR / 'hr_writes.py').read_text(encoding='utf-8'))
@@ -161,7 +163,7 @@ class Shape(unittest.TestCase):
 
     def test_no_business_document_skips_permissions(self):
         source = (HR / 'hr_writes.py').read_text(encoding='utf-8')
-        # Only the Activity Log line is written past permissions.
+        # Only the Activity Log line is written past permissions (#391's re-link checks write permission itself).
         self.assertEqual(source.count('ignore_permissions=True'), 1)
         self.assertIn("'doctype': 'Activity Log'", source)
 
@@ -169,7 +171,7 @@ class Shape(unittest.TestCase):
         source = (HR / 'api.py').read_text(encoding='utf-8')
         self.assertIn("@frappe.whitelist(methods=['GET'])\ndef hr_employee_contact(", source)
         for name in ('hr_leave_apply', 'hr_leave_allocate', 'hr_leave_allocation_decide', 'hr_leave_cancel', 'hr_attendance_mark', 'hr_attendance_correct',
-                     'hr_employee_contact_save'):
+                     'hr_employee_contact_save', 'hr_employee_relink'):
             self.assertIn(f"@frappe.whitelist(methods=['POST'])\ndef {name}(", source)
             self.assertIn(f"request_log.once('{name}', request_id,", source)
 
@@ -177,7 +179,7 @@ class Shape(unittest.TestCase):
         hooks = (HR / 'hooks.py').read_text(encoding='utf-8')
         employee = next(line for line in hooks.splitlines() if line.strip().startswith('"Employee":'))
         leave = next(line for line in hooks.splitlines() if line.strip().startswith('"Leave Application":'))
-        for name in ('one_number_one_person', 'tell_contact_changed'):
+        for name in ('one_number_one_person', 'tell_contact_changed', 'stamp_link'):  # #391: the server stamps the link
             self.assertRegex(employee, rf'"validate": \[[^\]]*"erpnext_drive_integrations\.custom_hr\.hr_writes\.{name}"')
         for event, name in (('validate', 'maker_never_approves'), ('before_submit', 'maker_never_approves'),
                             ('validate', 'not_their_approver')):
@@ -222,7 +224,8 @@ def _match(row, filters):
         if isinstance(want, list):
             op, value = want
             ok = {'!=': lambda: have != value, '<': lambda: have is not None and have < value, '<=': lambda: have is not None and str(have) <= value,
-                  '>=': lambda: have is not None and str(have) >= value, 'in': lambda: have in value}[op]()
+                  '>=': lambda: have is not None and str(have) >= value, 'in': lambda: have in value,
+                  'like': lambda: value.strip('%') in str(have or '')}[op]()
             if not ok:
                 return False
         elif have != want:
@@ -248,7 +251,8 @@ class Site:
         self.locks, self.set_values, self.before_submit, self.comments, self.no_write = [], [], [], [], set()
         frappe.db = types.SimpleNamespace(get_value=self.get_value, exists=self.exists,
                                           sql=self.sql, commit=lambda: self.locks.append('commit'),
-                                          set_value=self.set_value)
+                                          set_value=self.set_value, get_default=lambda key: self.defaults.get(key))
+        self.defaults = {}
         frappe.conf = {'custom_hr_owners': [{'user': 'owner@x', 'sub': 's-1'}]}
         self.reads = []  # (doctype, locking read or not)
         frappe.get_all = lambda doctype, filters=None, fields=None, pluck=None, **more: self.reads.append(
@@ -290,9 +294,10 @@ class Site:
         self.reads.append((doctype, True))
         return [{f: r.get(f) for f in fields} for r in self.rows(doctype) if _match(r, filters)]
 
-    def set_value(self, doctype, name, field, value, update_modified=True):
-        self.set_values.append((doctype, name, field, value))
-        self.docs[(doctype, name)][field] = value
+    def set_value(self, doctype, name, field, value=None, update_modified=True):
+        for key, one in (field.items() if isinstance(field, dict) else [(field, value)]):
+            self.set_values.append((doctype, name, key, one))
+            self.docs[(doctype, name)][key] = one
 
     def rows(self, doctype):
         return [d for (t, _), d in self.docs.items() if t == doctype]
@@ -424,17 +429,22 @@ class Calls(unittest.TestCase):
             guard=lambda action: self.decided.append(action),
             decides=lambda doctype, name, field=None, protective=False: self.decided.append((doctype, name, field, protective)),
             same_value=lambda sent, current, moment=False: sent is not None and str(sent) == str(current),
-            setting=lambda key: self.settings[key], made_offline_at=lambda: self.late)
+            setting=lambda key: self.settings.get(key, [] if key == 'hr_link_trusted_users' else None),
+            made_offline_at=lambda: self.late)
         modules = {
             'frappe': site.frappe,
             'erpnext_drive_integrations': types.ModuleType('erpnext_drive_integrations'),
             'erpnext_drive_integrations.custom_hr': types.SimpleNamespace(
+                app_settings=types.SimpleNamespace(EVERYONE_ROLES=frozenset({'All', 'Guest', 'Desk User', 'Employee'})),
                 presence=presence, service=types.SimpleNamespace(stop=stop, lock_employee=lambda e: site.locks.append(e)),
                 request_log=types.SimpleNamespace(native=lambda: self.native, _busy=lambda: (Clash,)),
-                work_from_home=types.SimpleNamespace(same_human=same_human, approvers_on_record=lambda e: self.on_record.get(e, ['boss@x']),
+                work_from_home=types.SimpleNamespace(same_human=same_human, field_set_by=lambda e, f, creator=False: (
+                    next((v['owner'] for v in reversed(site.rows('Version')) if v.get('docname') == e), None)
+                    or (site.find('Employee', e) or {}).get('owner')), approvers_on_record=lambda e: self.on_record.get(e, ['boss@x']),
                                                      approved_day=lambda e, d: 'LA-WFH' if (e, d) in self.wfh_days else None)),
             'erpnext_drive_integrations.custom_hr.access': types.SimpleNamespace(
-                is_hr=lambda user: user == 'hr@x' or bool(self.roles.get(user)), require_user=lambda: self.me[0], OWNERS_KEY='custom_hr_owners'),
+                is_hr=lambda user: user == 'hr@x' or bool(self.roles.get(user)), require_user=lambda: self.me[0], OWNERS_KEY='custom_hr_owners',
+                holds_role=lambda user, role: user != 'Administrator' and role in site.frappe.get_roles(user)),
         }
         patch = mock.patch.dict(sys.modules, modules)
         patch.start()
@@ -1073,15 +1083,119 @@ class Calls(unittest.TestCase):
         self.settings['leave_allocation_second_approver_days'] = 0
         self.assertEqual(self.w.leave_allocate('EMP-1', self.ALLOCATE, 'New year balance')['docstatus'], 1)  # off: as before
 
-    def test_q5_a_maker_without_an_employee_record_is_matched_by_their_sign_in(self):
+    def test_391_the_hr_head_links_a_staff_record_again_from_the_phone(self):
+        # Owner, 17 December 2026, option (b); the owner's agent's review of 0b557e1a: named, enabled accounts only.
+        self.settings['hr_link_trusted_users'] = ['boss@x']
+        self.site.put(doctype='User', name='boss@x', enabled=1)
+        self.site.put(doctype='User', name='worker@x', enabled=1)
+        self.site.docs[('Employee', 'EMP-1')].update(user_id='worker@x', custom_user_link_stamp='worker@x',
+                                                     custom_user_link_by='hr9@x')
+        modified = self.site.docs[('Employee', 'EMP-1')]['modified']
+        self.assertFalse(self.w.link_counts('EMP-1', 'worker@x'))  # stamped by an account nobody named
+        read = self.w.contact('EMP-1')  # what the page shows before linking again
+        self.assertEqual({k: read[k] for k in ('user_id', 'linked_by', 'link_source', 'link_counts', 'user_enabled',
+                                               'user_other_records', 'may_relink')},
+                         {'user_id': 'worker@x', 'linked_by': 'hr9@x', 'link_source': 'stamp', 'link_counts': False,
+                          'user_enabled': True, 'user_other_records': [], 'may_relink': False})  # hr@x is not named
+        self.assertEqual(self.refused(self.w.relink, 'EMP-1', modified, 'Link checked', 'worker@x'), 'not_allowed')
+        self.as_user('boss@x', 'HR Manager')
+        self.assertTrue(self.w.contact('EMP-1')['may_relink'])
+        self.assertEqual(self.refused(self.w.relink, 'EMP-1', '2026-01-01 00:00:00', 'Link checked', 'worker@x'), 'changed')
+        self.assertEqual(self.refused(self.w.relink, 'EMP-1', modified, 'Link checked', 'someone@x'), 'changed')
+        self.assertEqual(self.refused(self.w.relink, 'EMP-1', modified, ''), 'reason_needed')
+        got = self.w.relink('EMP-1', modified, 'Link checked at the office', 'worker@x')
+        self.assertEqual(got, {'employee': 'EMP-1', 'user_id': 'worker@x'})
+        row = self.site.docs[('Employee', 'EMP-1')]
+        self.assertEqual((row['custom_user_link_stamp'], row['custom_user_link_by']), ('worker@x', 'boss@x'))
+        self.assertTrue(self.w.link_counts('EMP-1', 'worker@x'))
+        self.assertIn('Link checked at the office', self.site.logs[-1]['content'])
+        self.assertIn('approve', self.decided)
+        # A Left record is put right too (may_relink and relink agree on status).
+        self.site.docs[('Employee', 'EMP-L')] = dict(doctype='Employee', name='EMP-L', company='Co', status='Left',
+                                                     user_id='left@x', modified=modified)
+        self.assertTrue(self.w.contact('EMP-L')['may_relink'])
+        self.assertEqual(self.w.relink('EMP-L', modified, 'Link checked', 'left@x')['user_id'], 'left@x')
+        self.site.docs[('Employee', 'EMP-2')] = dict(doctype='Employee', name='EMP-2', company='Co', status='Active',
+                                                     user_id=None, modified=modified)
+        self.assertEqual(self.refused(self.w.relink, 'EMP-2', modified, 'Link checked', ''), 'no_user_linked')
+        self.site.docs[('Employee', 'EMP-B')] = dict(doctype='Employee', name='EMP-B', company='Co', status='Active',
+                                                     user_id='boss@x', modified=modified)
+        self.assertEqual(self.refused(self.w.relink, 'EMP-B', modified, 'Link checked', 'boss@x'), 'own_record')
+        self.assertEqual(self.refused(self.w.relink, 'EMP-OWN', modified, 'Link checked', 'owner@x'), 'owner_record')
+        self.assertFalse(self.w.contact('EMP-B')['may_relink'])
+        self.assertTrue(self.w.trusted_linker('Administrator'))
+        self.site.docs[('User', 'boss@x')]['enabled'] = 0  # a disabled account never counts
+        self.assertFalse(self.w.trusted_linker('boss@x'))
+        self.assertFalse(self.w.link_counts('EMP-1', 'worker@x'))
+        self.site.docs[('User', 'boss@x')]['enabled'] = 1
+        self.roles['boss@x'] = ['HR User']  # a role changes nothing: the owner names accounts
+        self.assertTrue(self.w.trusted_linker('boss@x'))
+        self.settings['hr_link_trusted_users'] = []
+        self.assertFalse(self.w.trusted_linker('boss@x'))
+
+    def test_391_a_trusted_account_is_renamed_only_by_the_administrator(self):
+        self.settings['hr_link_trusted_users'] = ['boss@x']
+        user = self.site.new(dict(doctype='User', name='boss@x'))
+        for old, new in (('boss@x', 'boss2@x'), ('fake@x', 'boss@x')):  # renaming it away, or another onto it (a merge)
+            self.assertEqual(self.refused(self.w.trusted_rename, user, 'before_rename', old, new, True), 'not_allowed')
+        self.w.trusted_rename(user, 'before_rename', 'plain@x', 'plain2@x', False)  # anyone else: Frappe's rules
+        self.as_user('Administrator')
+        self.w.trusted_rename(user, 'before_rename', 'boss@x', 'boss2@x', False)
+
+    def test_391_install_sets_the_cut_off_once(self):
+        written = []
+        self.site.frappe.db.set_single_value = lambda doctype, key, value: (written.append((doctype, key, value)),
+                                                                             self.settings.__setitem__(key, value))
+        self.site.frappe.utils = types.SimpleNamespace(now=lambda: '2026-12-18 09:00:00.123456', nowdate=lambda: '2026-12-18')
+        self.site.put(doctype='DocType', name='Leave Allocation')
+        fields = types.ModuleType('frappe.custom.doctype.custom_field.custom_field')
+        fields.create_custom_fields = lambda spec, update=False: None
+        with mock.patch.dict(sys.modules, {'frappe.custom.doctype.custom_field.custom_field': fields}):
+            self.w.install()
+            self.site.frappe.utils = types.SimpleNamespace(now=lambda: '2027-01-05 10:00:00', nowdate=lambda: '2027-01-05')
+            self.w.install()  # a later migrate does not move it
+        self.assertEqual(written, [('Phone App Settings', 'hr_link_stamp_since', '2026-12-18 09:00:00')])
+
+    def test_391_the_server_stamps_every_link(self):
+        employee = self.site.new(dict(doctype='Employee', name='EMP-N', user_id='n@x', custom_user_link_stamp='fake',
+                                      custom_user_link_by='Administrator'))
+        employee.get_doc_before_save = lambda: None  # a new record: whatever was sent, the server stamps
+        self.w.stamp_link(employee)
+        self.assertEqual((employee['custom_user_link_stamp'], employee['custom_user_link_by']), ('n@x', 'hr@x'))
+        before = dict(employee)
+        employee.get_doc_before_save = lambda: before
+        employee.update(custom_user_link_stamp='n@x', custom_user_link_by='Administrator')  # a client sends a stamp
+        self.w.stamp_link(employee)
+        self.assertEqual(employee['custom_user_link_by'], 'hr@x')  # kept as stored
+        employee['user_id'] = 'm@x'
+        self.as_user('boss@x', 'HR Manager')
+        self.w.stamp_link(employee)
+        self.assertEqual((employee['custom_user_link_stamp'], employee['custom_user_link_by']), ('m@x', 'boss@x'))
+        employee['user_id'] = None
+        before = dict(employee, user_id='m@x')
+        self.w.stamp_link(employee)
+        self.assertEqual((employee['custom_user_link_stamp'], employee['custom_user_link_by']), ('', None))
+        # The record's own history (made before the stamp) is read only for records made before it.
+        self.settings['hr_link_stamp_since'] = '2026-12-18 00:00:00'
+        self.site.docs[('Employee', 'EMP-P')] = dict(doctype='Employee', name='EMP-P', user_id='p@x', owner='boss@x',
+                                                     creation='2026-01-01 00:00:00')
+        self.assertEqual(self.w.link_setter('EMP-P'), ('boss@x', 'maker'))
+        self.site.docs[('Employee', 'EMP-P')]['creation'] = '2026-12-19 00:00:00'
+        self.assertEqual(self.w.link_setter('EMP-P'), (None, 'unstamped'))
+        self.site.docs[('Employee', 'EMP-P')].update(custom_user_link_stamp='q@x', custom_user_link_by='boss@x')
+        self.assertEqual(self.w.link_setter('EMP-P'), (None, 'changed'))  # a stale stamp fails closed
+
+    def test_q5_a_copied_mobile_never_makes_two_accounts_one_maker(self):
+        # #391 (17 December 2026): the User's own mail and mobile join nobody; a copied number is not the maker.
         self.settings['leave_allocation_second_approver_days'] = 10
         self.site.put(doctype='User', name='hrx@x', email='same@co.in', mobile_no='+91 90000 00042')
         self.site.put(doctype='User', name='hry@x', email='other@co.in', mobile_no='9000000042')
         self.as_user('hrx@x', 'HR Manager')
         name = self.w.leave_allocate('EMP-1', self.ALLOCATE, 'New year balance')['name']
         modified = self.site.docs[('Leave Allocation', name)]['modified']
-        self.as_user('hry@x', 'HR Manager')  # the maker's mobile
-        self.assertEqual(self.refused(self.w.allocation_decide, name, 'approve', modified, 'Checked it'), 'raised_by_you')
+        self.as_user('hry@x', 'HR Manager')  # the maker's mobile copied into their own User: another person
+        self.assertFalse(self.w._same_person('hrx@x', 'hry@x'))
+        self.assertEqual(self.w.allocation_decide(name, 'approve', modified, 'Checked it')['docstatus'], 1)
 
     def test_q5_the_maker_is_found_from_either_side(self):
         # Opus recheck of #383, 3: a second sign-in with no employee record (hrz@x) whose address is the personal mail

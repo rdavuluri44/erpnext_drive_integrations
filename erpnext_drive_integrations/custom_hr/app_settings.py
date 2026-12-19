@@ -51,6 +51,7 @@ LATE_SIGNATURE_KINDS = ('correction', 'check_out', 'tasks')  # P217 (S10): send_
 DATE_FORMATS = ('d MMM yyyy', 'dd-MM-yyyy', 'dd/MM/yyyy', 'yyyy-MM-dd')  # 26 Nov 2026, 26-11-2026, ...
 VERSION_TEXT = re.compile(r'[0-9A-Za-z][0-9A-Za-z.+-]{0,39}')
 SHA256 = re.compile(r'[0-9a-f]{64}')
+DATETIME = re.compile(r'\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d{1,6})?')
 DOMAIN = re.compile(r'(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}')
 ROOM = re.compile(r'[#!][^\s:]{1,120}(:[A-Za-z0-9.-]{1,200})?')
 LIST_MAX = 30
@@ -63,7 +64,7 @@ class SettingError(ValueError):
 
 
 class Setting:
-    """kind: number (low..high), yes_no, choice (one of choices), choices (an ordered subset), roles, domains, rooms,
+    """kind: number (low..high), yes_no, choice (one of choices), choices (an ordered subset), roles, users, domains, rooms,
     text (matching `pattern`). `phone`: sent in bootstrap's settings (False: the server's own)."""
     __slots__ = ('key', 'default', 'kind', 'low', 'high', 'choices', 'pattern', 'owner_only', 'label', 'why', 'phone')
 
@@ -81,8 +82,11 @@ class Setting:
         if self.kind in ('choice', 'choices'):
             return ', '.join(self.choices)
         if self.kind == 'text':
+            if self.pattern is DATETIME:
+                return 'a date and time, YYYY-MM-DD HH:MM:SS'
             return '64 hexadecimal characters' if self.pattern is SHA256 else 'up to 40 letters, digits, . + -'
-        return {'roles': 'roles that exist', 'domains': 'domain names', 'rooms': 'room addresses'}[self.kind]
+        return {'roles': 'roles that exist', 'domains': 'domain names', 'rooms': 'room addresses',
+                'users': 'user accounts'}[self.kind]
 
     def fallback(self):
         return list(self.default) if isinstance(self.default, list) else self.default
@@ -145,6 +149,18 @@ SETTINGS = (
             'an allocation', '0 is off; above it, a leave allocation made on the phone stays a draft until another HR '
             'Manager approves it with their own signed decision; its maker never approves it', 0, 366, owner_only=True,
             phone=False),
+    # #391 (owner, 17 December 2026, option (b); owner's agent's review of 0b557e1a, 2): an Employee's user link counts
+    # for HR's requests only when the server stamped it for the Administrator or one of these named, enabled accounts
+    # (hr_writes.trusted_linker); named accounts, never roles. Every change is a settings version.
+    Setting('hr_link_trusted_users', [], 'users', 'Accounts whose link of an Employee record to a user counts',
+            'empty by default: only the Administrator; name the HR Head\'s account; a link set by anyone else, or by '
+            'the person themselves, does not count for HR\'s requests (link_untrusted) until such an account sets it '
+            'again; a disabled account never counts', owner_only=True, phone=False),
+    # The cut-off of the stamp (#391): records made before it keep their history reading until linked again. Set once
+    # by the migrate that installs the stamp (hr_writes.install), owner only after that.
+    Setting('hr_link_stamp_since', '', 'text', 'Staff records made before this time keep their old link reading',
+            'set once when the link stamp was installed; records made before it are listed in the release report and '
+            'linked again', pattern=DATETIME, owner_only=True, phone=False),
     Setting('hr_attendance_on_phone', 'no', 'yes_no', 'HR may mark and correct an employee\'s day on the key phone',
             'while no, hr_attendance_mark and hr_attendance_correct are refused (hr_attendance_off) and the app '
             'offers neither; HR marks days in its Attendance screen', owner_only=True),
@@ -333,6 +349,8 @@ def check(setting, raw, existing_roles=None):
             raise SettingError(f'{label}: {value} is not a room address (#room:server).', 'setting_out_of_range')
         # Only a role someone chose is checked: the defaults may name a role a site has not made yet (it is then
         # left out of the phone's answer, `phone_values`).
+        if setting.kind == 'users' and (len(value) > 140 or any(ch.isspace() for ch in value)):
+            raise SettingError(f'{label}: {value} is not a user account.', 'setting_out_of_range')
         if (setting.kind == 'roles' and existing_roles is not None and value not in existing_roles
                 and value not in (setting.default or ())):
             raise SettingError(f'{label}: there is no role called {value}.', 'role_unknown')
@@ -408,6 +426,15 @@ def held_back(values, newest):
 
 
 HELD_MESSAGE = '{label}: a security setting was changed outside this page; only the owner can confirm or restore it.'
+
+
+def trusted_users_problem(users, before, enabled):
+    """#391: an account newly put on `hr_link_trusted_users` must exist and be enabled ([enabled]: those of [users]
+    that are); one already on it may stay (a departed HR Head's account never counts anyway)."""
+    label = BY_KEY['hr_link_trusted_users'].label
+    for user in users or ():
+        if user not in (before or ()) and user not in enabled:
+            raise SettingError(f'{label}: {user} is not an enabled user account.', 'user_unknown')
 
 
 def validate(stored, previous=None, owner=False, existing_roles=None, held=()):

@@ -69,6 +69,9 @@ class HrWritesScreenTest {
     @Volatile
     private var hrHead = true
 
+    @Volatile
+    private var mayRelink = true
+
     private val reader = Transport { method, args, _ ->
         when {
             method == HrWrites.CONTACT -> Reply.Answer(
@@ -77,6 +80,7 @@ class HrWritesScreenTest {
                     "employee" to args["employee"], "employee_name" to "Worker 01", "modified" to "2026-12-10 10:00:00", "own" to own.toString(), "owner_record" to ownerRecord.toString(),
                     "person_to_be_contacted" to "Parent One", "emergency_phone_number" to "", "relation" to "Mother", "current_address" to "Street 1", "permanent_address" to "",
                     "cell_number" to "9000000001", "personal_email" to "",
+                    "user_id" to "worker01@x", "link_counts" to "false", "linked_by" to "hr9@x", "may_relink" to mayRelink.toString(), "user_enabled" to "true",
                 ),
             )
             method != DocLists.LIST -> Reply.Answer(404)
@@ -201,6 +205,32 @@ class HrWritesScreenTest {
         assertEquals(HrWrites.CONTACT_SAVE, save.method)
         assertEquals("""{"current_address":"Street 2"}""", save.args["values"])
         assertEquals("2026-12-10 10:00:00", save.args["modified"])
+    }
+
+    @Test
+    fun linkAgain_onlyForTheHrHead_signedWithAReason() {
+        openPerson()
+        tap("Link to this user again")
+        shown("A staff record counts for HR's requests only when the HR Head or the admin linked it")
+        shown("worker01@x")  // the account the HR Head confirms (Opus review of 4e59b676, 1)
+        shown("Counts now: no")
+        shown("hr9@x")
+        shown("Account: enabled")
+        shown("Other staff records of this account")
+        type("Your reason", "Link checked at the office")
+        tap("Link again with your fingerprint")
+        shown("Link set again.")
+        val link = writes().single()
+        assertEquals(HrWrites.RELINK, link.method)
+        assertEquals(listOf("HR-EMP-0001", "2026-12-10 10:00:00", "worker01@x", "Link checked at the office"), listOf(link.args["employee"], link.args["modified"], link.args["user_id"], link.args["reason"]))
+    }
+
+    @Test
+    fun linkAgain_notOfferedWhenTheServerSaysNo() {
+        mayRelink = false
+        openPerson()
+        shown("Change contact details")
+        absent("Link to this user again")
     }
 
     @Test

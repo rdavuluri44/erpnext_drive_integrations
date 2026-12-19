@@ -1072,7 +1072,8 @@ def hr_attendance_correct(name, status, modified=None, reason=None, request_id=N
 @frappe.whitelist(methods=['GET'])
 def hr_employee_contact(employee):
     """An employee's emergency contact, addresses, mobile and personal mail with `modified`, `own` and `owner_record`,
-    read as HR."""
+    read as HR; with the linked account `user_id`, `link_counts`, `linked_by`, `link_source` (stamp, history, maker,
+    changed, unstamped), `user_enabled`, `user_other_records` and `may_relink` (#391)."""
     return hr_writes.contact(employee)
 
 
@@ -1085,3 +1086,81 @@ def hr_employee_contact_save(employee, modified=None, values=None, reason=None, 
                             lambda: hr_writes.contact_save(employee, modified, values, reason),
                             employee, reference_doctype=hr_writes.EMPLOYEE,
                             content=dict(employee=employee, modified=modified, values=values, reason=reason))
+
+
+@frappe.whitelist(methods=['POST'])
+def hr_employee_relink(employee, modified=None, reason=None, user_id=None, request_id=None):
+    """The HR Head (an account the owner named in hr_link_trusted_users, or the Administrator) stamps a staff
+    record's link to its user again, so it counts for HR's requests (#391, link_untrusted); any status; `user_id` is
+    the account the page showed. Answers employee, user_id. Refusals: not_allowed (not a trusted account), own_record,
+    owner_record, not_found, no_user_linked, changed (another `modified` or `user_id`), reason_needed, refused, the
+    signature's."""
+    return request_log.once('hr_employee_relink', request_id,
+                            lambda: hr_writes.relink(employee, modified, reason, user_id),
+                            employee, reference_doctype=hr_writes.EMPLOYEE,
+                            content=dict(employee=employee, modified=modified, reason=reason, user_id=user_id))
+
+
+# ---------- HR's requests for other people from the key phone (Q6 on #383; custom_hr/hr_requests.py) ----------
+# Every write: HR only, never one's own or an owner's record, a signed decision, a reason, once per `request_id`.
+
+@frappe.whitelist(methods=['POST'])
+def hr_request_make(employee, doctype, payload, reason=None, request_id=None):
+    """HR makes a Compensatory Leave Request, an Attendance Request or a Shift Assignment for another employee, as a
+    draft the person's approver on record decides (HR when they have none). Refusals: kind_unknown, not_allowed,
+    own_record, owner_record, not_found, you_are_their_approver, no_one_else_decides (nobody but the caller could ever
+    decide it: no approver on record and no other HR person who did not shape who approves), history_off (the change
+    history of employees, users or departments is off, so who approves cannot be checked), no_employee (the caller's
+    user has no employee record: a day off or attendance request), link_untrusted (the caller's employee record was linked
+    by someone other than the HR Head or the admin), leave_type_needed, shift_type_needed, dates_needed,
+    dates_invalid, day_invalid, field_managed, wfh_not_approved, duplicate, payroll_done, reason_needed,
+    reason_too_long, refused (Frappe HR's own sentence), the signature's."""
+    from erpnext_drive_integrations.custom_hr import hr_requests
+    return request_log.once('hr_request_make', request_id,
+                            lambda: hr_requests.make(employee, doctype, payload, reason),
+                            lambda answer: answer.get('name'), reference_doctype=doctype,
+                            content=dict(employee=employee, doctype=doctype, payload=payload, reason=reason))
+
+
+@frappe.whitelist(methods=['GET'])
+def hr_request_outcome(doctype, name):
+    """Where a request stands, read as HR: `state` (`waiting`, `approved`, `rejected`, `withdrawn`, `cancelled` or
+    `closed`) with the closing `reason`, `docstatus`, `modified`; a waiting one also `you_decide` and `why_not` (the
+    refusal code a decide by the caller would get, or none; no_one_else_decides when nobody at all could decide it;
+    history_off when who approves cannot be checked; no_employee when the caller's user has no employee record; link_untrusted when its link was not set by the HR Head
+    or the admin).
+    Refusals: kind_unknown, not_allowed."""
+    from erpnext_drive_integrations.custom_hr import hr_requests
+    return hr_requests.outcome(doctype, name)
+
+
+@frappe.whitelist(methods=['POST'])
+def hr_request_decide(doctype, name, decision, modified=None, reason=None, request_id=None):
+    """The person's approver on record (the leave approver for a Compensatory Leave Request, the shift request approver
+    for an Attendance Request; HR when they have none, and for a Shift Assignment; the same on the Desk's Submit and
+    Discard) approves (submits) or rejects (the draft kept, discarded, the reason a Comment) a waiting request. A caller
+    neither HR nor the approver gets not_allowed whether or not an approver exists. Refusals: kind_unknown, not_allowed,
+    not_their_approver, self_appointed_approver (the caller changed who approves the person: the approver field or the
+    department, or the department rows that supply the approvers), history_off, no_employee, link_untrusted, raised_by_you, own_record, owner_record,
+    not_pending, decision_unknown, changed, duplicate,
+    payroll_done, reason_needed, reason_too_long, refused, the signature's."""
+    from erpnext_drive_integrations.custom_hr import hr_requests
+    return request_log.once('hr_request_decide', request_id,
+                            lambda: hr_requests.decide(doctype, name, decision, modified, reason),
+                            name, reference_doctype=doctype,
+                            content=dict(doctype=doctype, name=name, decision=decision, modified=modified, reason=reason))
+
+
+@frappe.whitelist(methods=['POST'])
+def hr_request_cancel(doctype, name, modified=None, reason=None, request_id=None):
+    """HR withdraws a draft request (kept, discarded; only the one who asked for it, under any account) or the one who
+    decides it cancels a submitted one (the approver on record, HR when none; never one who shaped it; the same on the
+    Desk's Cancel; Frappe's Cancel permission decides too); answers `already` true when it was closed already.
+    Refusals: kind_unknown, not_allowed, own_record, owner_record, not_their_approver, self_appointed_approver,
+    raised_by_you, history_off, no_employee, link_untrusted,
+    changed, payroll_done, reason_needed, reason_too_long, refused, the signature's."""
+    from erpnext_drive_integrations.custom_hr import hr_requests
+    return request_log.once('hr_request_cancel', request_id,
+                            lambda: hr_requests.cancel(doctype, name, modified, reason),
+                            name, reference_doctype=doctype,
+                            content=dict(doctype=doctype, name=name, modified=modified, reason=reason))

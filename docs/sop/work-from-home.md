@@ -3,7 +3,10 @@
 **Purpose:** allow legitimate work on a day away from the site, while keeping the rule that nobody works in the
 system on a day they are absent (P172, decision of 2 December 2026).
 
-**Who:** the person (asks); the approver of their leave (decides); HR (reviews flags).
+**Who:** the person (asks); the approver of their leave (decides); HR (reviews flags). Since #391 (17 December 2026)
+the approver is the one on record as Frappe HR reads it: an approver the person set themselves is skipped and their
+department's leave approvers decide; an HR person's own leave goes to their department's leave approvers too; HR
+decides only when nobody is on record or the person had a hand in the department's approver rows.
 
 **When:** a person on leave, or away from the site, needs to keep working.
 

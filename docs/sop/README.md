@@ -166,6 +166,7 @@ private companion.
 | H13 | A reported or found infected file; files that came in while the scanner was down (P273) | employee, admin, operator | a report, a refused file, the scanner alert resolved | designed | [infected file](infected-file-report.md) | no |
 | H14 | HR acting for someone: leave, leave days, days and contact details on the key phone, with a reason (#383, P282) | HR | a person asks HR | decided | [HR acting for someone](hr-acting-for-someone.md) | no |
 | H15 | Second approver for leave allocations above the owner's limit (#383, P282) | owner, HR Managers | a waiting allocation | decided | [second approver](hr-allocation-second-approver.md) | no |
+| H16 | HR's requests for other people: a day off for holiday work, on-duty or work-from-home days, a shift, decided by another HR person (#391, P283) | HR | a person asks HR | decided | [HR's requests for other people](hr-requests-for-someone.md) | no |
 
 ### I. Records and publication
 

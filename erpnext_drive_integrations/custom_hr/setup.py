@@ -31,6 +31,8 @@ def install():
     work_from_home.install()  # P174: the work-from-home part of Frappe HR's Leave Application
     from erpnext_drive_integrations.custom_hr import hr_writes
     hr_writes.install()  # Q5 on #383: the mark of a leave allocation the phone held for a second HR manager
+    from erpnext_drive_integrations.custom_hr import hr_requests
+    hr_requests.install()  # #391: the lasting mark of a request made on the phone, backfilled from the Activity Log
     from erpnext_drive_integrations.custom_hr import face_settings
     face_settings.materialise()  # P135: the face limits in force, shown on the settings screen
     from erpnext_drive_integrations.custom_hr import app_settings
