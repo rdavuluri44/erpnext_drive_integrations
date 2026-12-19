@@ -138,7 +138,7 @@ DEFAULTS = {
     # P249: 0, the default, keeps it hidden until Space is held) and which line starts when nobody chooses
     # ('thinclient', or 'other': the first other system found).
     'boot_menu': {
-        'seconds': 0,
+        'seconds': 5,               # 20 December 2026: the 5-second start screen next to another system
         'default': 'thinclient',
     },
     'boot': {

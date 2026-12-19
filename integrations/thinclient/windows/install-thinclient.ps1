@@ -61,16 +61,28 @@
 .PARAMETER SumsSha256
   The SHA-256 of the bundle's SHA256SUMS, as published in the release record. When given, a bundle whose list differs
   is refused; without it the fingerprint is shown for the person to compare.
+.PARAMETER Desks
+  Room for desks (several people on one PC, each with their own monitor and keyboard; owner, 20 December 2026: "keep
+  windows, add desks next to windows"): the thin client needs 1 GB more on the disk for the desks' own disks, which
+  it makes itself (TC_DESKS) at its first start that can run desks. When the disk has no 1 GB free, C: gives it, once:
+  Ask (default: asked on screen before Windows is shrunk), Yes or No. Nothing is shrunk without the answer.
 .PARAMETER WhatIf
   Show what would be done; change nothing.
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
 param([ValidateRange(1024, 8192)][int]$PartitionMB = 4096,
       [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$SumsSha256,
-      [ValidateSet('Ask', 'Upgrade', 'Remove')][string]$Action = 'Ask')
+      [ValidateSet('Ask', 'Upgrade', 'Remove')][string]$Action = 'Ask',
+      [ValidateSet('Ask', 'Yes', 'No')][string]$Desks = 'Ask')
 $partitionGiven = $PSBoundParameters.ContainsKey('PartitionMB')
 $growToMB = 4096      # P222: an upgrade makes a smaller TC_DATA this large when C: can give the room
 $floorMB = 2048       # a new setup on a C: that cannot give $PartitionMB gets this, when PartitionMB was not given
+# Desks next to Windows (owner, 20 December 2026: "shrink windows by 1 gb"): the room the thin client makes TC_DESKS in
+# (tchost.DESKS_PART_MB, 1024 MiB, plus whole-MiB alignment), left unallocated; the thin client makes the partition
+# itself. Asked before Windows is shrunk. The two texts are placeholders until the owner agrees the words.
+$desksMB = 1026
+$desksAskText = 'Desks need 1 GB on this disk. Take 1 GB from Windows (C:) for them? Type 1 for yes, 2 for no'   # PLACEHOLDER, not agreed (20 December 2026)
+$desksNoRoomText = 'Windows (C:) cannot give 1 GB for desks: the thin client runs without desks.'   # PLACEHOLDER, not agreed (20 December 2026)
 
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -582,6 +594,30 @@ function Ask-PartWay {
   if ($choice -eq 'Cancel') { Say 'Stopped. Nothing was changed.'; return $false }
   return $true
 }
+# Desks next to Windows: $true when C: is to give $desksMB for the desks. Not asked when the disk already has that room
+# free (the thin client makes TC_DESKS there), or when C: cannot give it (the second placeholder says so).
+function Ask-Desks([int]$diskNumber, [int64]$alsoTaken) {
+  if ($Desks -eq 'No') { return $false }
+  $room = (Get-Disk -Number $diskNumber).LargestFreeExtent
+  if ($room -ge ([int64]($desksMB - 2) * 1MB)) { Note "desks: $([math]::Round($room / 1MB)) MB free on the disk already: C: is not shrunk for them"; return $false }
+  $cNow = Get-Partition -DriveLetter C
+  if (($cNow.Size - $alsoTaken - [int64]$desksMB * 1MB) -lt (Get-PartitionSupportedSize -DriveLetter C).SizeMin) {
+    Say $desksNoRoomText; Note 'desks: C: cannot give the room'; return $false
+  }
+  if ($Desks -eq 'Yes') { return $true }
+  return (Ask-Choice $desksAskText @('1', '2')) -eq '1'
+}
+# An upgrade with the desks' room asked for: C: gives it, left free right after C: (the thin client makes TC_DESKS
+# there). The record keeps where, so a removal deletes TC_DESKS and C: grows back over it.
+function Shrink-ForDesks($r) {
+  Note 'desks: shrinking C: by 1 GB'
+  $c = Get-Partition -DriveLetter C
+  Resize-Partition -DriveLetter C -Size ($c.Size - [int64]$desksMB * 1MB)
+  $c = Get-Partition -DriveLetter C
+  $r | Add-Member -Force desks_offset ([int64]($c.Offset + $c.Size))
+  $r | Add-Member -Force desks_mb $desksMB
+  Note "desks: C: shrunk by $desksMB MB; the room starts at $($r.desks_offset)"
+}
 # uninstall-thinclient.ps1, run from here: its failure comes back to this script (-FromInstaller), which shows the text.
 function Run-Uninstall { & (Join-Path $here 'uninstall-thinclient.ps1') -FromInstaller }
 
@@ -710,6 +746,7 @@ if ($upgrade) {
     if (-not $part) { throw 'The TC_DATA partition is not at the place the record names: not touched.' }
   }
   if (-not $PSCmdlet.ShouldProcess('this PC', "upgrade the thin client from $($upgrade.version) to $version")) { return }
+  $desksWanted = (-not $upgrade.desks_offset) -and (Ask-Desks $upgrade.disk 0)
   $phase = 'upgrade'   # P296: from here a failure says the update did not finish
   $bl = Get-BitLockerVolume -MountPoint 'C:' -ErrorAction SilentlyContinue
   if ($bl -and $bl.ProtectionStatus -eq 'On') {
@@ -804,6 +841,7 @@ if ($upgrade) {
     $upgrade | Add-Member -Force hiberboot_before $(if ($null -eq $before) { 'unset' } else { [int]$before })
     if ($before -ne 0) { Say 'Turning off Fast startup'; Set-ItemProperty -Path $power -Name HiberbootEnabled -Value 0 -Type DWord }
   }
+  if ($desksWanted) { Shrink-ForDesks $upgrade }   # last, once the new version is in place
   $upgrade | Add-Member -Force upgraded_from $upgrade.version
   $upgrade | Add-Member -Force upgraded (Get-Date).ToString('s')
   $upgrade | Add-Member -Force data_uuid $uuid
@@ -839,6 +877,9 @@ if ($newSize -lt $supported.SizeMin) {
 }
 $esp = Get-Partition -DiskNumber $c.DiskNumber | Where-Object { $_.GptType -eq $espType } | Select-Object -First 1
 if (-not $esp) { throw 'No EFI system partition on the system disk.' }
+# Desks next to Windows: asked here, before anything changes. Yes: C: gives $desksMB more, left free after TC_DATA.
+$desksWanted = Ask-Desks $c.DiskNumber ([int64]$PartitionMB * 1MB)
+if ($desksWanted) { $newSize -= [int64]$desksMB * 1MB }
 
 $letter = Free-Letter
 & mountvol "$($letter):" /S
@@ -883,7 +924,7 @@ try {
   }
 
   # ---- 3. the thin client's partition ----
-  Say "Shrinking C: by $PartitionMB MB"
+  Say "Shrinking C: by $(if ($desksWanted) { $PartitionMB + $desksMB } else { $PartitionMB }) MB"
   Resize-Partition -DriveLetter C -Size $newSize
   $rec.stage = 'shrunk'; Save-Record
   $c = Get-Partition -DriveLetter C
@@ -894,7 +935,9 @@ try {
   # after every step.
   $layout = Get-Layout $c.DiskNumber
   $part = New-Partition -DiskNumber $c.DiskNumber -Offset $offset -Size ([int64]($PartitionMB - 1) * 1MB)
-  $rec.partition_offset = $part.Offset; $rec.partition_size = $part.Size; $rec.stage = 'partition'; Save-Record
+  $rec.partition_offset = $part.Offset; $rec.partition_size = $part.Size; $rec.stage = 'partition'
+  if ($desksWanted) { $rec.desks_offset = [int64]($part.Offset + $part.Size); $rec.desks_mb = $desksMB }   # left free
+  Save-Record
   $tcAt = [int64]$part.Offset
   Assert-Layout $layout @(Get-Layout $c.DiskNumber | Where-Object { $_.Offset -ne $tcAt }) 0 @{}
   Set-Part $c.DiskNumber $tcAt @{ NoDefaultDriveLetter = $true }

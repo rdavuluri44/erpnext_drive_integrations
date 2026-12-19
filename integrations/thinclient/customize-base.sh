@@ -65,6 +65,16 @@ done
 # Debian's SSH service and enables thinclient-ssh).
 rm -f "$root"/etc/ssh/ssh_host_*
 
+# The ssl-cert placeholder key ("snakeoil", owner, 20 December 2026: "go, all six as recommended"): made once at
+# package install, so every PC of a build, and every build from this cached base, would share one private key.
+# Nothing we run uses it (CUPS keeps its own credentials, the desks' VNC and SSH have their own keys). The package
+# stays (others depend on it); its two files go, and release_scan.py refuses an image that still has them.
+rm -f "$root/etc/ssl/private/ssl-cert-snakeoil.key" "$root/etc/ssl/certs/ssl-cert-snakeoil.pem"
+find "$root/etc/ssl/certs" -xtype l -delete 2>/dev/null || true
+if [ -e "$root/etc/ssl/private/ssl-cert-snakeoil.key" ]; then
+  echo "customize-base.sh: the ssl-cert placeholder key is still in the image" >&2; exit 1
+fi
+
 echo "== base: kernel modules the thin client never uses"
 for kernel_dir in "$root"/usr/lib/modules/*; do
   # A dropped folder must not hold anything a needed driver depends on. depmod run after the drop would quietly

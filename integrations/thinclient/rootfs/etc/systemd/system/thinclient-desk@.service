@@ -12,10 +12,14 @@ StartLimitBurst=3
 [Service]
 Type=exec
 Slice=thinclient-host-desk%i.slice
+# Next to Windows (owner, 20 December 2026): the desks' system in memory, made once by the first desk to start. "+":
+# outside this unit's own mount namespace (PrivateTmp), so the tmpfs it mounts is the one every desk uses.
+ExecStartPre=+/usr/local/sbin/thinclient-host desk-system
 ExecStart=/usr/local/sbin/thinclient-host desk %i
 ExecStop=/usr/local/sbin/thinclient-host desk-stop %i
 ExecStopPost=/usr/local/sbin/thinclient-host desk-ended %i
 TimeoutStopSec=90
+TimeoutStartSec=300
 KillMode=mixed
 Restart=on-failure
 RestartSec=5

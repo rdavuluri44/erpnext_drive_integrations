@@ -18,7 +18,8 @@ same heading:
   started from a stick, the thin client installed on this PC:
       Thin client (from this stick) . Thin client (installed on this PC) . [Windows] . Check this PC . Update the
       installed thin client from this stick . Reset the installed thin client . Remove the installed thin client .
-      [Remove Windows (keep the thin client)] . Erase this PC and install the thin client only . Make a new stick
+      [Remove Windows (keep the thin client)] . Make a new stick   ("Erase this PC and install the thin client only" is
+      not on this list: owner, 20 December 2026, "just remove 2nd lane from bottom")
 
 [Windows] is one line for each other system found (tcothers: "Windows" or "Linux"; two of a kind keep tcothers'
 names), shown only when there is one. "Update the installed thin client from this stick" shows only when the stick's
@@ -27,7 +28,8 @@ boot state says staged_ok=1, which thinclient-stick writes at each good start of
 thinclient-stick-staged.service; an install from before has no such value and never shows the line). On an old BIOS PC "Install the thin client on this PC" shows only when a disk
 is blank (it is the stick-layout install, thinclient-erase-install; the UEFI install keeps Windows). "Erase this PC
 and install the thin client only" (owner, 18 December 2026: back on the stick's menus) shows when a PC disk has
-something on it, never on a blank PC (the install takes the whole disk there) and never on a disk start; it runs
+something on it and no thin client is installed (owner, 20 December 2026), never on a blank PC (the install takes
+the whole disk there) and never on a disk start; it runs
 thinclient-erase-install with its two ERASE confirmations, on UEFI and BIOS PCs.
 
 What each line does:
@@ -100,6 +102,13 @@ STICK_IN = ('A thin-client stick is plugged in. To start from it, restart and ch
             'start-up menu (usually F12).')
 UPDATING = 'Updating the installed thin client from this stick… Don\'t remove the stick.'
 UPDATED = 'Done. The new version starts at the next restart. Press Enter to restart.'
+# Placeholders, not agreed (20 December 2026), shown until the owner agrees the words:
+# - an installed version from before the staged update seals its vault for the new version at its next start, and the
+#   new version starts at the restart after that one;
+UPDATED_TWICE = 'Done. The new version starts after the PC has restarted twice. Press Enter to restart.'   # PLACEHOLDER, not agreed
+# - the last update of the installed thin client could not start on this PC (its marker, GAVE_WAY), shown above this
+#   menu on that PC.
+GAVE_WAY_TEXT = 'The update could not start on this PC. It is still on the previous version; nothing was changed.'   # PLACEHOLDER, not agreed
 UPDATE_FAILED = 'The update did not work. The installed thin client was not changed. Press Enter to go back.'
 REFUSED = 'This could not be started. Nothing was changed. Press Enter to go back.'
 
@@ -237,14 +246,16 @@ def write_state(path, state):
         os.fsync(handle.fileno())
 
 
-def installed_state(setup):
+def installed_state(setup, marker=False):
     """The installed thin client's boot state (grubenv): on its TC_DATA (a desktop) or its TC_EFI (the stick's
-    layout)."""
+    layout). marker: whether thinclient-stick's GAVE_WAY is beside it instead (its last update gave way)."""
     if setup['layout'] == 'desktop':
         with mounted(setup['parts']['TC_DATA']['path']) as data:
-            return read_state(os.path.join(data, 'grubenv'))
+            folder = data
+            return os.path.isfile(os.path.join(folder, GAVE_WAY)) if marker else read_state(os.path.join(data, 'grubenv'))
     with mounted(setup['parts']['TC_EFI']['path']) as efi:
-        return read_state(os.path.join(efi, 'EFI', 'debian', 'grubenv'))
+        folder = os.path.join(efi, 'EFI', 'debian')
+        return os.path.isfile(os.path.join(folder, GAVE_WAY)) if marker else read_state(os.path.join(folder, 'grubenv'))
 
 
 def installed_version(state):
@@ -269,6 +280,39 @@ def newer(mine, theirs):
     """True when this stick's version is newer than the installed one (an installed version that cannot be read is
     never overwritten from here)."""
     return bool(mine and theirs and VERSION.match(theirs)) and version_key(mine) > version_key(theirs)
+
+
+# Owner, 20 December 2026 ("go"): an installed version from before the staged update (20261214, 20261219) cannot seal
+# its vault for a version written from a stick, and the stick cannot open that vault (it is sealed to the installed
+# thin client's own start, PCRs 4, 7 and 9). But every installed version seals, at its good mark, one token for EVERY
+# systemd-boot line named tc-z* (seal_starts), and its systemd-boot keeps lines it does not know (its entry pattern is
+# lower case). So the stick writes the new version with a line of its own (STICK_ENTRY, sorted first: the default) and
+# asks systemd-boot to start the good line once (LoaderEntryOneShot). That start opens the vault, and its good mark
+# seals it for the new line too; from the restart after that, the new version starts, opens the vault, and takes over
+# (thinclient-stick good removes the line). A vault that does not open gives way to the version before (giveup).
+STICK_ENTRY = 'tc-z9-Stick-{slot}'     # never matched by an older version's entry names: it keeps it and seals it
+STICK_TRIES = 3                         # systemd-boot's boot counting: after three starts that fail, the good line
+STICK_FILES = 'EFI/thinclient/stick-{slot}'   # a stick-layout disk: the line's kernel and start-up image on TC_EFI
+STICK_BOOT = 'stick'                    # tc_boot= of that line (thinclient-stick's STICK_BOOT)
+GAVE_WAY = 'update-gave-way.json'       # thinclient-stick's GAVE_WAY, beside the installed boot state
+LOADER_GUID = '4a67b082-0a4c-41cf-b6c7-440b29bb8c4f'
+EFIVARS = os.environ.get('THINCLIENT_EFIVARS', '/sys/firmware/efi/efivars')
+EFI_ROOM = 8 * 1024 * 1024              # what TC_EFI keeps free beyond the line's two files
+
+
+def update_way(state):
+    """How the installed thin client takes a version written from this stick: 'staged' (it carries the staged step),
+    'sealed' (an older version started by systemd-boot: STICK_ENTRY), 'trial' (an older version GRUB starts: its vault
+    is sealed to Secure Boot only (PCR 7), so grubenv's trial does, as a network update writes it), or '' (it is moving
+    to systemd-boot right now: one change at a time)."""
+    if can_finish(state):
+        return 'staged'
+    sdboot = state.get('sdboot') or ''
+    if sdboot == 'on':
+        return 'sealed'
+    if sdboot in ('', 'failed', 'unsupported'):
+        return 'trial'
+    return ''
 
 
 def can_finish(state):
@@ -298,13 +342,13 @@ def facts():
         out['installed'] = setup
         try:
             out['state'] = installed_state(setup)
+            out['gave_way'] = installed_state(setup, marker=True)
         except (OSError, subprocess.SubprocessError) as exc:
             log(f'the installed thin client\'s state could not be read: {exc}')
         mine, theirs = stick_version(), installed_version(out['state'])
         out['newer'] = newer(mine, theirs)
         log(f'installed thin client on {setup["disk"].get("path")} ({setup["layout"]}), version {theirs or "?"}; '
-            f'this stick {mine or "?"}; it {"takes" if can_finish(out["state"]) else "cannot take"} an update '
-            'written from a stick')
+            f'this stick {mine or "?"}; an update written from this stick: {update_way(out["state"]) or "not now"}')
     return out
 
 
@@ -326,28 +370,52 @@ def lines(found):
             out.append((ERASE, ('tool', 'erase')))
         return out + [(MAKESTICK, ('tool', 'makestick'))]
     out += [(THIN_INSTALLED, ('installed',))] + others + [(CHECK, ('tool', 'check'))]
-    if found['newer'] and can_finish(found['state']):   # never where the installed version would not take it
+    if found['newer'] and update_way(found['state']):   # every installed version takes it (20 December 2026)
         out.append((UPDATE, ('update',)))
     out += [(RESET_INSTALLED, ('tool', 'reset-installed')), (REMOVE_TC, ('tool', 'remove'))]
     out += [(REMOVE_OS.format(s['name']), ('tool', 'remove-os', s)) for s in found['others']]
-    if found['used']:
-        out.append((ERASE, ('tool', 'erase')))
+    # No "Erase this PC and install the thin client only" here (owner, 20 December 2026: "just remove 2nd lane from
+    # bottom"): with a thin client installed, "Remove <system> (keep the thin client)" already ends with only the
+    # thin client. The line stays where no thin client is installed.
     return out + [(MAKESTICK, ('tool', 'makestick'))]
 
 
 def notice(found):
-    return STICK_IN if found['case'] == 'disk' and found['stick_in'] else ''
+    if found['case'] == 'disk':
+        return STICK_IN if found['stick_in'] else ''
+    return GAVE_WAY_TEXT if found.get('gave_way') else ''
 
 
 # ---------- the screen ----------
 
+def screen_size():
+    """(columns, rows) of the text screen; 80 x 25 when it cannot be told."""
+    try:
+        size = os.get_terminal_size(sys.stdout.fileno())
+        return max(size.columns, 1), max(size.lines, 1)
+    except (OSError, ValueError, AttributeError):
+        return 80, 25
+
+
+def centred(lines, size=None):
+    """The block of lines in the middle of the screen (owner, 20 December 2026: the start menu is drawn in the middle
+    again, as the loader's menu was before P296): one top and left margin for the whole block, so the lines stay
+    aligned; a line wider than the screen starts at the left edge. Each item is (text shown, its width)."""
+    columns, rows = size or screen_size()
+    width = max((w for _, w in lines), default=0)
+    left = max((columns - width) // 2, 0) if width <= columns else 0
+    top = max((rows - len(lines)) // 2, 0)
+    return ''.join(f'\033[{top + 1 + number};{left + 1}H{text}' for number, (text, _) in enumerate(lines))
+
+
 def draw(heading, note, texts, chosen):
-    out = ['\033[2J\033[H\033[?25l', heading, '']
+    block = [(heading, len(heading)), ('', 0)]
     if note:
-        out += [note, '']
+        block += [(note, len(note)), ('', 0)]
     for number, text in enumerate(texts):
-        out.append(f'\033[7m  {text}  \033[0m' if number == chosen else f'  {text}  ')
-    sys.stdout.write('\r\n'.join(out) + '\r\n')
+        shown = f'  {text}  '
+        block.append((f'\033[7m{shown}\033[0m' if number == chosen else shown, len(shown)))
+    sys.stdout.write('\033[2J\033[H\033[?25l' + centred(block))
     sys.stdout.flush()
 
 
@@ -395,7 +463,8 @@ def choose(heading, note, texts, stream=0):
 
 
 def show(heading, text):
-    sys.stdout.write(f'\033[2J\033[H{heading}\n\n{text}\n')
+    block = [(heading, len(heading)), ('', 0), (text, len(text))]
+    sys.stdout.write('\033[2J\033[H' + centred(block) + '\r\n')
     sys.stdout.flush()
 
 
@@ -583,10 +652,17 @@ def update_installed(found):
     try:
         if not version or not found['newer']:
             raise Failed('this stick is not newer than the installed thin client')
-        if not can_finish(state):
-            raise Failed('the installed thin client is from before the staged update: it would not take it')
+        way = update_way(state)
+        if not way:
+            raise Failed('the installed thin client is moving to systemd-boot: one change at a time')
         if state.get('trial') or state.get('boot_trial'):
             raise Failed('the installed thin client is trying a new version: one at a time')
+        if way == 'sealed':
+            # First: the next start is the version it has, once (its good mark seals the vault for the new line);
+            # written before anything else, so a stop half-way leaves only that harmless one-time start behind.
+            if not found['uefi']:
+                raise Failed('this stick did not start through UEFI: systemd-boot\'s one-time start cannot be written')
+            one_shot(f'tc-z1-good-{good}')
         parts = setup['parts']
         if setup['layout'] == 'desktop':
             with mounted(parts['TC_DATA']['path'], rw=True) as data:
@@ -594,7 +670,8 @@ def update_installed(found):
                 target = os.path.join(data, DESKTOP_DIRS[idle])
                 os.makedirs(target, exist_ok=True)
                 write_slot(target, 'desktop', version, release)
-                write_mark(data, version, idle)
+                finish_way(way, data, data, os.path.join(data, 'grubenv'), 'desktop', idle, version,
+                           parts['TC_DATA'].get('uuid') or '')
         else:
             target_part = parts.get(f'TC_{idle}')
             if target_part is None:
@@ -603,13 +680,115 @@ def update_installed(found):
                 release = os.path.isfile(os.path.join(current, RELEASE_MARK))
             with mounted(target_part['path'], rw=True) as target:
                 write_slot(target, 'disk', version, release)
-            with mounted(parts['TC_DATA']['path'], rw=True) as data:
-                write_mark(data, version, idle)
+            if way == 'staged':
+                with mounted(parts['TC_DATA']['path'], rw=True) as data:
+                    write_mark(data, version, idle)
+            else:
+                with mounted(parts['TC_EFI']['path'], rw=True) as efi:
+                    finish_way(way, efi, efi, os.path.join(efi, 'EFI', 'debian', 'grubenv'), 'disk', idle, version,
+                               '')
     except (Failed, OSError, ValueError, subprocess.SubprocessError) as exc:
         log(f'the update from this stick did not work: {exc}')
         return False
-    log(f'version {version} written into the installed thin client\'s slot {idle}; it is tried at its next start')
+    found['way'] = way
+    log(f'version {version} written into the installed thin client\'s slot {idle} ({way}): '
+        + {'staged': 'its next start seals the vault for it and restarts into it',
+           'sealed': 'its next start (the version it has, once) seals the vault for it; the start after is the new '
+                     'version',
+           'trial': 'it is tried at the next start'}[way])
     return True
+
+
+def finish_way(way, data, entries_root, grubenv, layout, idle, version, uuid):
+    """What makes the installed thin client take the written slot, by update_way."""
+    if way == 'staged':
+        write_mark(data, version, idle)
+        return
+    folder = os.path.dirname(grubenv)
+    try:   # an earlier give-way is no longer news once a new update is written
+        os.unlink(os.path.join(folder, GAVE_WAY))
+    except FileNotFoundError:
+        pass
+    if way == 'sealed':
+        write_stick_entry(entries_root, layout, idle, version, uuid)
+        set_state(grubenv, {f'version_{idle.lower()}': version})
+    else:
+        set_state(grubenv, {'trial': idle, 'tries': '2', f'version_{idle.lower()}': version})
+
+
+def set_state(path, values):
+    state = read_state(path)
+    state.update(values)
+    write_state(path, state)
+
+
+def stick_cmdline():
+    """This version's own command line: its boot set's (boot.tar's cmdline), else this start's, without what a start
+    adds."""
+    import tarfile
+    line = ''
+    try:
+        with tarfile.open(stick_file('boot.tar'), 'r:') as archive:
+            for member in archive.getmembers():
+                if member.isfile() and member.name.lstrip('./') == 'cmdline':
+                    line = archive.extractfile(member).read().decode('utf-8', 'replace')
+    except (OSError, tarfile.TarError):
+        line = ''
+    return tcsdboot.base_cmdline((line or cmdline()).strip())
+
+
+def stick_entry_text(layout, idle, version, uuid, line):
+    """The line's text: the same words and options as the installed thin client's own trial line, with tc_boot=stick
+    (the version's start knows it came from this line) and, on a stick-layout disk, its files in STICK_FILES."""
+    state = {'slot': 'B' if idle == 'A' else 'A', 'trial': idle}
+    if layout == 'desktop':
+        if not UUID.match(uuid or ''):
+            raise Failed('the installed thin client\'s TC_DATA has no usable ID')
+        text = tcsdboot.desktop_entries(state, {idle: line}, '', uuid, {idle: version})[f'tc-z2-trial-{idle}'][1]
+    else:
+        text = tcsdboot.stick_entries(state, {idle: line}, '', {idle: version}, case='disk')[f'tc-z2-trial-{idle}'][1]
+        text = text.replace(f'/{tcsdboot.SLOT_DIR}/{idle}/', '/' + STICK_FILES.format(slot=idle) + '/')
+    if ' tc_boot=current ' not in text:
+        raise Failed('the line for the new version could not be written')
+    return text.replace(' tc_boot=current ', f' tc_boot={STICK_BOOT} ')
+
+
+def write_stick_entry(root, layout, idle, version, uuid):
+    """STICK_ENTRY for the new version, with its count (systemd-boot's boot counting: STICK_TRIES starts). A line
+    from an earlier stick update goes first. On a stick-layout disk the kernel and start-up image are copied onto
+    TC_EFI beside it (an older version removes the slot copies its own lines do not name)."""
+    folder = os.path.join(root, tcsdboot.ENTRIES)
+    os.makedirs(folder, exist_ok=True)
+    for name in os.listdir(folder):
+        if name.startswith(STICK_ENTRY.format(slot='')):
+            os.unlink(os.path.join(folder, name))
+    if layout == 'disk':
+        target = os.path.join(root, STICK_FILES.format(slot=idle))
+        if os.path.isdir(target):
+            shutil.rmtree(target)
+        need = sum(os.path.getsize(stick_file(n)) for n in ('vmlinuz', 'initrd.img'))
+        if shutil.disk_usage(root).free < need + EFI_ROOM:
+            raise Failed('the installed thin client\'s EFI partition has no room for the new version\'s start files')
+        for name in ('vmlinuz', 'initrd.img'):
+            copy_checked(stick_file(name), os.path.join(target, name))
+    text = stick_entry_text(layout, idle, version, uuid, stick_cmdline())
+    path = os.path.join(folder, f'{STICK_ENTRY.format(slot=idle)}+{STICK_TRIES}-0.conf')
+    with open(path + '.new', 'w', encoding='utf-8', newline='\n') as handle:
+        handle.write(text)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(path + '.new', path)
+
+
+def one_shot(entry_id):
+    """systemd-boot starts this line once at the next start (its LoaderEntryOneShot variable, which it removes when
+    it reads it)."""
+    path = os.path.join(EFIVARS, f'LoaderEntryOneShot-{LOADER_GUID}')
+    if os.path.exists(path):
+        run(['chattr', '-i', path], check=False)
+        os.unlink(path)
+    with open(path, 'wb') as handle:
+        handle.write(b'\x07\x00\x00\x00' + (entry_id + '\0').encode('utf-16-le'))
 
 
 def write_mark(data, version, slot):
@@ -627,9 +806,15 @@ def do_update(found, heading):
     if not update_installed(found):
         wait_enter(heading, UPDATE_FAILED)
         return 'back'
-    wait_enter(heading, UPDATED)
-    # The installed thin client starts at the next start (the stick may stay in): the firmware's BootNext (UEFI) or
-    # GRUB's tc_once (BIOS). Not set up: the PC starts what it starts by default, as after any restart.
+    wait_enter(heading, UPDATED_TWICE if found.get('way') == 'sealed' else UPDATED)
+    start_installed_next(found)
+    subprocess.run(['systemctl', 'reboot'])
+    return 0
+
+
+def start_installed_next(found):
+    """The installed thin client starts at the next start (the stick may stay in): the firmware's BootNext (UEFI) or
+    GRUB's tc_once (BIOS). Not set up: the PC starts what it starts by default, as after any restart."""
     try:
         if found['uefi']:
             loaders = {tcfwentry.DESKTOP_LOADER.lower()} if found['installed']['layout'] == 'desktop' else \
@@ -641,7 +826,30 @@ def do_update(found, heading):
             start_once_bios()
     except (Failed, OSError, subprocess.SubprocessError) as exc:
         log(f'the installed thin client is not set to start next: {exc}')
-    subprocess.run(['systemctl', 'reboot'])
+
+
+def update_for_reset():
+    """thinclient-menu update-for-reset (owner, 20 December 2026), run by thinclient-reset once its mark is on the
+    installed thin client's TC_DATA: a version from before the staged update may not know the mark (20261214 does
+    not), so this stick's version goes in as "Update the installed thin client from this stick" writes it, and that
+    version does the reset at its first start. Prints the way ('staged', 'sealed', 'trial') or 'not needed'; exit 0
+    when the reset will be done, 1 when it will not (the caller then takes its mark away)."""
+    try:
+        found = facts()
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        log(f'the PC could not be looked at ({exc})')
+        return 1
+    if not found['installed']:
+        log('no installed thin client found')
+        return 1
+    if can_finish(found['state']):   # every version with the staged step knows the reset mark (since 15 December)
+        print('not needed')
+        return 0
+    if not found['newer'] or not update_installed(found):
+        log('the installed thin client is from before the reset mark, and this stick\'s version could not be written')
+        return 1
+    start_installed_next(found)
+    print(found['way'])
     return 0
 
 
@@ -657,6 +865,8 @@ def act(found, action, heading):
 
 
 def main():
+    if sys.argv[1:] == ['update-for-reset']:
+        return update_for_reset()
     if not os.path.exists(MARK):
         print('thinclient-menu runs only when the start menu was opened (Space while the PC starts).', file=sys.stderr)
         return 2

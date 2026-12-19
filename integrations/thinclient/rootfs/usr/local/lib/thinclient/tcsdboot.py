@@ -93,6 +93,9 @@ TRIES = 2
 # P296: the one line systemd-boot shows on Space (the agreed words, owner, 18 December 2026)
 HEADING_STICK = 'Started from: USB stick'
 HEADING_DISK = 'Started from: this PC (installed thin client)'
+# 20 December 2026: the thin client's line on the start screen shown for a wait (next to another system), beside
+# "Windows" or "Linux"; the hidden screen (a wait of 0, opened by Space) keeps HEADING_DISK (P296)
+TITLE_SHOWN = 'Thin client'
 # The name of the thin client's lines (owner, 15 December 2026: "its not <company> until its enrolled"): always this,
 # whatever the image's brand or company. Replaces P206's brand name on the boot menus (10 December 2026).
 BOOT_NAME = 'Thin Client'
@@ -180,7 +183,7 @@ def desktop_entries(state, cmdline, name, data_uuid, versions=None, others=None,
     good = state.get('slot') or 'A'
     trial = state.get('trial') or ''
     folders = {'A': 'live', 'B': 'live-b'}
-    title = HEADING_DISK
+    title = TITLE_SHOWN if int(wait or 0) > 0 else HEADING_DISK
     waited = f' tc_wait={int(wait)}' if int(wait or 0) > 0 else ''
 
     def run(slot, boot):

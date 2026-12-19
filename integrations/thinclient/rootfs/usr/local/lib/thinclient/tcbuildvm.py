@@ -439,7 +439,9 @@ def decide(cfg, facts):
     """(state, reason) from the settings and what was found on this PC. state: OFF (switched off, or not for this
     thin client), REFUSED (on, but a condition does not hold: the reason says which) or READY. facts: 'selected',
     'disk' (the whole disk this start came from, '' unknown), 'internal', 'kvm', 'qemu', 'build_part' (TC_BUILD on that
-    disk, ''), 'build_bytes', 'free_bytes' (None: not a GPT disk), 'image' (image_info or None), 'mem_mb', 'threads'."""
+    disk, ''), 'build_bytes', 'free_bytes' (None: not a GPT disk), 'image' (image_info or None), 'mem_mb', 'threads',
+    'too_small' (why the PC is under host.min_cpu_cores or host.min_monitors, tchost.minimums_met; '' when it is not:
+    owner, 19 December 2026, the build VM stays only on PCs that could run desks)."""
     if not cfg['enabled']:
         return OFF, 'builds are switched off (builds.enabled is false)'
     if not facts.get('selected'):
@@ -452,6 +454,8 @@ def decide(cfg, facts):
         return REFUSED, 'no virtualization on this PC (/dev/kvm is missing: VT-x/AMD-V off in the firmware, or none)'
     if not facts.get('qemu'):
         return REFUSED, 'QEMU is not in this image'
+    if facts.get('too_small'):
+        return REFUSED, facts['too_small']
     need = cfg['disk_gb'] * GB
     if not facts.get('build_part'):
         free = facts.get('free_bytes')

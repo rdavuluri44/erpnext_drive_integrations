@@ -1056,6 +1056,70 @@ class Reset(unittest.TestCase):
         self.assertEqual(mod.data_partition(), '/dev/disk/by-uuid/1A2B-3C4D')
         self.assertEqual(mod.MARK, self.svc.RESET_MARK)
 
+    def from_stick(self, way, code=0):
+        """thinclient-reset under "Reset the installed thin client" (from a stick), with thinclient-menu
+        update-for-reset answering way (exit code)."""
+        mod = self.program('boot=live tc_data=1A2B-3C4D tc_mode=reset\n')
+        target = os.path.join(self.tmp, 'mounted-' + (way or 'none') + str(code))
+        os.makedirs(target)
+        said, called = [], []
+
+        def run(args, check=True):
+            called.append(args)
+            if args[0] == mod.MENU:
+                return subprocess.CompletedProcess(args, code, way + '\n', '')
+            return subprocess.CompletedProcess(args, 0, '', '')
+        with mock.patch.dict(os.environ, {'THINCLIENT_SCREEN_TITLE': 'Reset the installed thin client'}), \
+                mock.patch.object(mod.os.path, 'exists', return_value=True), \
+                mock.patch.object(mod, 'say', lambda text='': said.append(text)), \
+                mock.patch.object(mod, 'ask', return_value='RESET'), \
+                mock.patch.object(mod.tempfile, 'mkdtemp', return_value=target), \
+                mock.patch.object(mod.shutil, 'rmtree'), \
+                mock.patch.object(mod, 'run', run), \
+                mock.patch.object(mod.subprocess, 'run', run):
+            result = mod.main()
+        return mod, result, said, os.listdir(target), called
+
+    def test_from_a_stick_an_older_installed_version_gets_this_version_to_do_the_reset(self):
+        # Owner, 20 December 2026 ("go"): 20261214 does not know the mark; the stick's version goes in and does it
+        mod, result, said, left, called = self.from_stick('sealed')
+        self.assertEqual(result, 0)
+        self.assertEqual(left, [mod.MARK], 'the mark stays for the new version')
+        self.assertIn([mod.MENU, 'update-for-reset'], called)
+        self.assertEqual(said[-2:], [mod.UPDATING, mod.DONE_TWICE])
+        mod, result, said, left, _ = self.from_stick('trial')
+        self.assertEqual((result, said[-1]), (0, 'Done. The PC restarts now; the company is removed at this start, and '
+                                                 'the first-start page follows.'))
+        mod, result, said, left, _ = self.from_stick('not needed')
+        self.assertEqual((result, left), (0, [mod.MARK]), 'a version that knows the mark does it itself')
+
+    def test_from_a_stick_a_reset_that_cannot_be_done_takes_its_mark_away(self):
+        mod, result, said, left, _ = self.from_stick('', code=1)
+        self.assertEqual(result, 1)
+        self.assertEqual(left, [], 'nothing changed: the mark is taken away again')
+        self.assertEqual(said[-1], mod.NOT_DONE)
+        source = (SBIN / 'thinclient-reset').read_text(encoding='utf-8')
+        for name in ('DONE_TWICE =', 'NOT_DONE ='):
+            block = source[source.index(name):]
+            self.assertIn('# PLACEHOLDER, not agreed', block[:block.index('\n\n') if '\n\n' in block else 400][:400],
+                          name)
+        menu = load_script('thinclient-menu', {'THINCLIENT_LIB': str(MODULE / 'rootfs/usr/local/lib/thinclient')})
+        self.assertEqual(mod.UPDATING, menu.UPDATING, 'the agreed text, the same words')
+
+    def test_on_the_pc_itself_nothing_is_written_but_the_mark(self):
+        mod = self.program('boot=live tc_mode=reset\n')
+        called = []
+        with mock.patch.object(mod, 'installed_takes_it', lambda: called.append('menu')):
+            target = os.path.join(self.tmp, 'own')
+            os.makedirs(target)
+            with mock.patch.object(mod.os.path, 'exists', return_value=True), mock.patch.object(mod, 'say'), \
+                    mock.patch.object(mod, 'ask', return_value='RESET'), \
+                    mock.patch.object(mod.tempfile, 'mkdtemp', return_value=target), \
+                    mock.patch.object(mod.shutil, 'rmtree'), \
+                    mock.patch.object(mod, 'run', lambda args, check=True: None):
+                self.assertEqual(mod.main(), 0)
+        self.assertEqual(called, [], 'no update from a start of the PC itself')
+
 
 @unittest.skipUnless(HAVE_GPG, 'needs gpg and gpgv')
 class OneCodeSigned(unittest.TestCase):

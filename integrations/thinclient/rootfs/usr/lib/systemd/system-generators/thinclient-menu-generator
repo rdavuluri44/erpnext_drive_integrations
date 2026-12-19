@@ -7,8 +7,11 @@
 # instead of the kiosk:
 #   systemd-boot (UEFI) notes the time its menu was shown in the EFI variable LoaderTimeMenuUSec (this start only);
 #   GRUB (old BIOS PCs) starts the line with tc_menu=1 when Space or the line was chosen.
-# A desktop whose admin set a wait (boot_menu.seconds) shows systemd-boot's screen at every start: its line carries
-# tc_wait=N, and a screen that was up N seconds (it timed out, nobody chose) does not open our menu.
+# A PC with the thin client next to another system shows systemd-boot's screen for a wait at every start
+# (boot_menu.seconds, 5 by default since 20 December 2026: "Thin client", "Windows" or "Linux"): its line carries
+# tc_wait=N and never opens our menu, whether the screen timed out or Enter was pressed on "Thin client" (the agreed
+# table: "Thin client" is the normal start; replaces P296's "Enter on a shown line opens it"). Our menu opens from the
+# hidden screen (Space) only, on a PC whose wait is 0.
 # Only a line that starts the thin client opens it (tc_slot= and no tc_mode=): a tool's start never does.
 # What it writes: default.target pointing at thinclient-install.target (in the early folder, ahead of
 # /etc/systemd/system/default.target), and /run/thinclient-menu, which thinclient-install reads and which keeps the
@@ -51,11 +54,13 @@ else
 	case "$wait" in ''|*[!0-9]*) wait=0 ;; esac
 	if [ "$wait" -gt 0 ]; then
 		started=$(usec LoaderTimeExecUSec || echo '')
-		# up for the whole wait (less half a second): it timed out
+		# up for the whole wait (less half a second): it timed out; else "Thin client" was chosen on it
 		if [ -n "$started" ] && [ $((started - shown)) -ge $((wait * 1000000 - 500000)) ]; then
 			say "the thin client starts: the screen timed out after its $wait seconds"
-			exit 0
+		else
+			say "the thin client starts: chosen on the screen shown for $wait seconds (that screen never opens the menu)"
 		fi
+		exit 0
 	fi
 	how=sdboot
 fi

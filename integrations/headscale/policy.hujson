@@ -36,9 +36,6 @@
     // member of the "thin client only" group only through the gate, so no other kind of node may reach it: not phones,
     // not servers, not the build machines. (Administrators reach every node, above; see the guide.)
     {"action": "accept", "src": ["tag:thinclient"], "dst": ["tag:signin-gate:443"]},
-    // The desks' keys (P295; owner, 18 December 2026): an approved multi-desk PC asks the gate's port 8088 for a key for
-    // its own desk; the gate passes it to thinclient_desks.py with the asker's address. Thin clients only.
-    {"action": "accept", "src": ["tag:thinclient"], "dst": ["tag:signin-gate:8088"]},
     // The admins' SSH into thin clients (P287; owner, 17 December 2026): only the admins' devices (tag:admin) reach a
     // thin client's port 22; the thin client takes only the admin keys from its signed settings, by key only. Thin
     // clients, phones and servers have no rule for it. Administrators already reach every node (the first two rules);

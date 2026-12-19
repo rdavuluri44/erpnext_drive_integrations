@@ -236,6 +236,8 @@ $out -join '|'
         self.assertIn("-ne 'TC_DATA'", up, 'only our own partition is written to')
         self.assertNotIn('vault.img', up, 'the vault, so the approval, is kept')
         self.assertNotIn('Resize-Partition', up)
+        # Desks next to Windows (owner, 20 December 2026): C: gives 1 GB only when the person said yes, asked first
+        self.assertIn('if ($desksWanted) { Shrink-ForDesks $upgrade }', up)
         self.assertNotIn('New-Partition', up)
         self.assertNotIn('Format-Volume', up)
         # the trial is written last: until then the PC starts the version it had

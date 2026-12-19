@@ -76,8 +76,11 @@ DEFAULTS = {
     # P249 (owner, 14 December 2026: yes; replaces P218's 5 seconds): 0, the menu stays hidden and holding Space (or
     # Shift or Esc) while the PC starts shows it. A value of 0 never reaches images from before P249 (their range is 1
     # to 30 and they would refuse the whole file): the signing tool leaves a key at its default out of the file.
+    # 20 December 2026 (the owner's 5-second start screen, decided while the owner was away, for review): 5, the
+    # screen shows "Thin client" and each other system for 5 seconds where another system is found; a PC with the
+    # thin client only shows none. 0 keeps it hidden until Space is held (replaces P249's default of 0).
     'boot_menu': {
-        'seconds': 0,                # 0 (hidden until Space is held) to 30
+        'seconds': 5,                # 0 (hidden until Space is held) to 30
         'default': 'thinclient',     # 'thinclient' or 'other'
     },
     # P219 (owner, 10 December 2026): the "Web" app, a second, sandboxed browser for a short list of outside sites
@@ -178,6 +181,12 @@ DEFAULTS = {
         'enabled': True,             # false: one desk directly on the PC, as before P281, wherever this runs
         'min_memory_gb': 8,          # the PC's memory must be at least this (as sold: 8 GB shows as about 7.6 GiB)
         'desks_max': 2,              # desks on one PC, capped by how many monitors its graphics can drive at once
+        # Desks run only on a PC with at least this many processor cores and this many monitors connected at the start
+        # (owner, 19 December 2026, "go, iii and iv as proposed": an old 2-core PC with one monitor ran one desk as a
+        # virtual PC, about 75 s more at every start and a core kept busy). Otherwise the thin client runs directly on
+        # the PC, with no virtual PC and no build VM.
+        'min_cpu_cores': 4,
+        'min_monitors': 2,
         'desk_memory_mb': 0,         # each desk VM's memory; 0: shared out by the PC's memory (tchost.desk_memory)
         # Devices and monitors pinned to a desk: {"desk": 1-4, "usb": "1-2.3"} (a USB port path, as the support report
         # lists it: every device on that port or a hub behind it) or {"desk": 1-4, "output": "HDMI-A-2"} (a monitor
@@ -188,13 +197,12 @@ DEFAULTS = {
         # desk that requires login"; "after 2 minutes"): the longest one desk holds the PC's controller for a phone
         # sign-in before the host takes it back (tcbt.py). Sooner when the sign-in finishes.
         'bluetooth_hold_seconds': 120,
-        # P295 (owner, 19 December 2026): false, the default: each desk of a multi-desk PC enrols by itself, with its
-        # own one-time approval code on its own monitor, and nothing on the PC uses the desks' keys service
-        # (integrations/headscale/thinclient_desks.py: it would need a Headscale API key kept on the server). true: the
-        # desks get their keys from that service through their PC and show no code (P295 as first built).
-        'desk_keys': False,
     },
 }
+# Settings that were removed: a file (or a PC's kept copy) that still carries one passes, and the value is left out
+# without a word. host.desk_keys (P295): the desks' keys service was removed completely (owner, 19 December 2026:
+# "remove it completely"); each desk of a multi-desk PC enrols with its own one-time approval code.
+RETIRED = {'host': ('desk_keys',)}
 LIMITS = {
     'allowed_hosts': (0, 40), 'printers': (0, 10), 'display_scale': (0.5, 3.0), 'printer_retry_seconds': (15, 3600),
     'update_max_kbps': (0, 1000000), 'vnc_port': (1024, 65535), 'consent_timeout_seconds': (10, 120),
@@ -212,6 +220,7 @@ LIMITS = {
     'admin.ssh_keys': (0, 10),
     'host.min_memory_gb': (8, 64), 'host.desks_max': (1, 4), 'host.desk_memory_mb': (1024, 16384),
     'host.seats': (0, 32), 'host.bluetooth_hold_seconds': (30, 600),
+    'host.min_cpu_cores': (2, 64), 'host.min_monitors': (2, 4),
 }
 GROUPS = ('tailnet', 'support', 'start_screen', 'boot_menu', 'web', 'personal', 'touchpad', 'power', 'update',
           'builds', 'admin', 'host')
@@ -379,6 +388,7 @@ def merged(raw, ignored=None):
         if key in GROUPS:
             if not isinstance(value, dict):
                 raise SettingsError(key + ' must be an object')
+            value = {k: v for k, v in value.items() if k not in RETIRED.get(key, ())}
             extra = set(value) - set(DEFAULTS[key])
             if extra and ignored is None:
                 raise SettingsError(f'unknown {key} settings: ' + ', '.join(sorted(extra)))
@@ -541,10 +551,10 @@ def host_errors(h):
     errors = []
     if not isinstance(h.get('enabled'), bool):
         errors.append('host.enabled must be true or false')
-    if not isinstance(h.get('desk_keys'), bool):
-        errors.append('host.desk_keys must be true or false')
     _int(errors, 'host.min_memory_gb', h.get('min_memory_gb'))
     _int(errors, 'host.desks_max', h.get('desks_max'))
+    _int(errors, 'host.min_cpu_cores', h.get('min_cpu_cores'))
+    _int(errors, 'host.min_monitors', h.get('min_monitors'))
     _int(errors, 'host.bluetooth_hold_seconds', h.get('bluetooth_hold_seconds'))
     memory = h.get('desk_memory_mb')
     if memory != 0:
@@ -820,7 +830,10 @@ def desk_origin(s):
 def web_policy(s):
     """The Web browser's own policy (P219): only the sites' hosts, no way to this machine or the office network
     (the firewall is the real wall), no printing, downloads into the handover folder, nothing kept."""
-    allow = ['https://' + h for h in web_hosts(s)]
+    # P219 follow-up (owner, 19 December 2026): the same hosts over secure WebSockets too (WhatsApp Web keeps its
+    # session over wss://web.whatsapp.com/ws/chat). Each entry covers the host's subdomains, as the https ones do; no
+    # ws://, no other scheme. blob: URLs need nothing: Chromium's URL filter never blocks them (url_blocklist_manager).
+    allow = ['https://' + h for h in web_hosts(s)] + ['wss://' + h for h in web_hosts(s)]
     content = ['https://[*.]' + h for h in web_hosts(s)]
     # P276 (owner, 16 December 2026): our own ERP (the Desk's host) never opens in the Web browser, even when a site's
     # hosts cover it (a company website at the same domain): the more specific host wins over a site's allowed domain.

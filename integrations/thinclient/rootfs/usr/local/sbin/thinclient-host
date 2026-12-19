@@ -16,16 +16,16 @@
                                  desk at a time, tcbt.py), shows the agreed texts, keeps the PC's own host settings for the next start,
                                  powers the PC off when every desk has gone to sleep
   thinclient-host desk N         thinclient-desk@N.service: desk N's own disk (made once), then QEMU
+  thinclient-host desk-system    next to Windows (thinclient-desk@N.service's ExecStartPre): the desks' system, a
+                                 read-only copy of the running system in memory, made once per start (desk_system)
   thinclient-host desk-stop N    desk N shuts down cleanly (ACPI power button), at most 60 seconds
   thinclient-host desk-ended N   after desk N ended: a desk that failed at once with 3D graphics starts without next time
   thinclient-host bar N WIDTH    desk N's bar on the host screen (sway's status command): the agreed text, if any
+  thinclient-host hint N WIDTH   desk N's second bar: the agreed line under "press any key", while the desk has not
+                                 joined its private network yet
   thinclient-host screen-ready   the host screen is up (sway runs it once)
   thinclient-host wait-ready     before a new version is marked good on a host: wait until desk 1 shows its first page
   thinclient-host report         the "Desks (P281)" section of the support report
-  thinclient-host desks-sync     after every join of this PC (thinclient-tailnet.service): tell the desks' keys service
-                                 which desks this PC has now (none when it is not a host), so the nodes of desks it no
-                                 longer has are deleted (P295). Only with host.desk_keys (off by default): else
-                                 it does nothing
   thinclient-host keep-settings  after the settings service applied this PC's settings: keep its host settings on
                                  TC_DESKS, also while it runs one desk, so a newly published setting decides the next
                                  start (P295)
@@ -33,6 +33,8 @@
 Nothing here writes to a person's screen except the agreed texts (tchost.TEXT_*). Written with AI assistance (Claude
 Code).
 """
+import fcntl
+import hashlib
 import json
 import os
 import pwd
@@ -43,12 +45,11 @@ import socket
 import struct
 import subprocess
 import sys
-import threading
 import time
 
 sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
 import tcbt  # noqa: E402
-import tcdesks  # noqa: E402  P295: the desks' keys and the PC's enrolment for its desks
+import tcdesks  # noqa: E402  the PC's enrolment (P295) and its node name, for its desks
 import tchost  # noqa: E402
 import tcown  # noqa: E402
 import tcpower  # noqa: E402
@@ -56,7 +57,6 @@ import tcpower  # noqa: E402
 RUN = tchost.RUN
 SETTINGS_KEPT = 'host-settings.json'   # on TC_DESKS: this PC's own host settings as last applied (for the next start)
 SECRET = 'secret'                      # on TC_DESKS, root only: the desks' IDs are derived from it
-KEY_RETRY_SECONDS = 60                 # P295: after the desks' keys service said no, ask again for that desk after this
 SEATS_KEPT = 'seats.json'              # on TC_DESKS: which desk each keyboard, mouse and the rest are bound to
 HOST_FILE = '/etc/thinclient/host.json'   # this PC's own host settings (thinclient-settings, tcsettings.files)
 REPORT_FILE = os.path.join(RUN, 'report.txt')
@@ -104,14 +104,6 @@ def kept_settings():
     return tchost.settings(os.path.join(tchost.DESKS_MOUNT, SETTINGS_KEPT))
 
 
-def desk_keys_on():
-    """host.desk_keys (P295; owner, 19 December 2026: false by default): True only when this PC's settings as applied
-    (host.json), or the copy kept on TC_DESKS before they arrive at a start, switch the desks' keys service on. False:
-    nothing on this PC contacts that service and each desk enrols with its own approval code."""
-    applied = tchost.checked_settings(tchost.read_json(HOST_FILE)) or {}
-    return bool(applied.get('desk_keys') or kept_settings().get('desk_keys'))
-
-
 # ---------- the mode ----------
 
 def disk_internal(disk):
@@ -126,10 +118,12 @@ def disk_internal(disk):
 
 def facts():
     line = tchost.cmdline()
-    disk = tcown.own_disk()
+    # Next to Windows the running system is in memory (toram): the PC's disk is the one that holds TC_DATA
+    desktop = tchost.cmdline_value(line, 'tc_route') == 'desktop'
+    disk = tchost.desktop_disk(line) if desktop else tcown.own_disk()
     cfg_path = os.path.join(tchost.DESKS_MOUNT, SETTINGS_KEPT)
     out = {'line': line, 'own_disk': disk, 'internal': disk_internal(disk),
-           'desktop': tchost.cmdline_value(line, 'tc_route') == 'desktop',
+           'desktop': desktop,
            # not a bare look at /dev/kvm: its module may still be loading at a slow start (tchost.kvm_present)
            'kvm': tchost.kvm_present(), 'qemu': os.access(tchost.QEMU, os.X_OK),
            'mem_mb': tchost.memory_mb(), 'desks_part': '', 'free_bytes': None, 'cfg_path': cfg_path}
@@ -140,6 +134,8 @@ def facts():
     found = tchost.outputs()
     out['outputs'] = found
     out['monitors'] = tchost.capacity(found)
+    out['connected'] = tchost.connected_monitors(found)
+    out['cores'] = tchost.cpu_cores()
     if disk and out['internal']:
         out['desks_part'] = tcown.partitions(os.path.basename(disk)).get(tchost.DESKS_LABEL, '')
         sector = tcown.sector_size(disk)
@@ -224,7 +220,7 @@ def cmd_mode():
             os.unlink(stale)
     f = facts()
     # The kept settings are on TC_DESKS: mount it first when it is there, so host.enabled and the rest apply.
-    if f['desks_part'] and f['internal'] and not f['desktop'] and tchost.cmdline_value(f['line'], 'tc_mode') is None \
+    if f['desks_part'] and f['internal'] and tchost.cmdline_value(f['line'], 'tc_mode') is None \
             and tchost.cmdline_value(f['line'], 'tc_desk') is None:
         try:
             mount_desks(f['desks_part'])
@@ -234,7 +230,8 @@ def cmd_mode():
     f['floor_mb'] = tchost.memory_floor_mb(cfg, f['line'], test_image())
     mode, reason, suggest = tchost.decide(cfg, f)
     info = {'mode': mode, 'reason': reason, 'mem_mb': f['mem_mb'], 'floor_mb': f['floor_mb'],
-            'monitors': f['monitors'], 'own_disk': f['own_disk'], 'internal': f['internal'], 'kvm': f['kvm']}
+            'monitors': f['monitors'], 'connected': f['connected'], 'cores': f['cores'], 'own_disk': f['own_disk'],
+            'internal': f['internal'], 'kvm': f['kvm']}
     if mode == tchost.HOST:
         try:
             part = f['desks_part'] or make_desks_partition(f)
@@ -248,7 +245,10 @@ def cmd_mode():
         by_desk = tchost.desk_outputs(f['outputs'], desks, cfg['seats'])
         modes = {o['name']: o['mode'] for o in f['outputs'] if o['mode']}
         info.update(desks=desks, outputs={str(k): v for k, v in by_desk.items()},
-                    desk_memory_mb=tchost.desk_memory(cfg, f['mem_mb'], desks), threads=tchost.threads(),
+                    # next to Windows the desks' system is a copy in memory: its share comes off first
+                    desk_memory_mb=tchost.desk_memory(
+                        cfg, f['mem_mb'] - (tchost.DESK_SYSTEM_RESERVE_MB if f['desktop'] else 0), desks),
+                    desktop=f['desktop'], threads=tchost.threads(),
                     # the PC's own approval was done at an earlier start (its node joined): the host screen starts at
                     # once; otherwise monitor 1 shows the PC's own page first ("This PC")
                     joined_before=os.path.exists(os.path.join(tchost.DESKS_MOUNT, tchost.JOINED_MARK)))
@@ -299,13 +299,38 @@ def read_state(desk):
     return (tchost.read_json(os.path.join(RUN, f'desk{desk}.json'), {}) or {}).get('state', 'off')
 
 
-def write_prompt(desk, prompt):
-    """Desk N's question for a keyboard (tchost.PRESS_KEY, PLUG_KEYBOARD) or '' (none)."""
-    tchost.write_json(os.path.join(RUN, f'desk{desk}.prompt.json'), {'prompt': prompt})
+def write_prompt(desk, prompt, joined=False):
+    """Desk N's question for a keyboard (tchost.PRESS_KEY, PLUG_KEYBOARD) or '' (none), and whether the desk has joined
+    its private network (the line under "press any key" shows only while it has not: tchost.hint_wanted)."""
+    tchost.write_json(os.path.join(RUN, f'desk{desk}.prompt.json'), {'prompt': prompt, 'joined': bool(joined)})
 
 
 def read_prompt(desk):
     return (tchost.read_json(os.path.join(RUN, f'desk{desk}.prompt.json'), {}) or {}).get('prompt', '')
+
+
+def read_joined(desk):
+    return (tchost.read_json(os.path.join(RUN, f'desk{desk}.prompt.json'), {}) or {}).get('joined') is True
+
+
+def hint_shown(desk):
+    return tchost.hint_wanted(read_prompt(desk), read_state(desk), read_joined(desk))
+
+
+def joined_mark(desk):
+    return os.path.join(tchost.DESKS_MOUNT, tchost.DESK_JOINED_MARK.format(n=desk))
+
+
+def desk_joined(desk):
+    """Desk N has joined its private network (at this start or an earlier one, on its present disk)."""
+    return os.path.exists(joined_mark(desk))
+
+
+def forget_joined(desk):
+    try:
+        os.unlink(joined_mark(desk))
+    except FileNotFoundError:
+        pass
 
 
 def shown(desk):
@@ -326,13 +351,25 @@ def cmd_desk(desk):
     paths = desk_paths(desk)
     if not os.path.exists(paths['disk']):
         log(f'desk {desk}: making its own disk')
+        forget_joined(desk)      # a new disk is a new desk: it shows its approval code until it has joined
         for cmd in tchost.desk_disk_commands(paths['disk'] + '.new'):
             run(cmd, check=True)
         os.replace(paths['disk'] + '.new', paths['disk'])
     for name in ('agent', 'qmp', 'bt'):
         if os.path.exists(paths[name]):
             os.unlink(paths[name])
-    slot = tcown.mount_source(tchost.MEDIUM)
+    kernel, initrd, cache = os.path.join(tchost.MEDIUM, 'vmlinuz'), os.path.join(tchost.MEDIUM, 'initrd.img'), 'none'
+    if info.get('desktop'):
+        # made by desk-system (this unit's ExecStartPre, outside the unit's own mount namespace, so every desk uses
+        # the one copy)
+        folder = tchost.DESK_SYSTEM_DIR
+        if not tchost.read_json(os.path.join(folder, tchost.DESK_SYSTEM_READY), None):
+            log(f'desk {desk}: the desks\' system is not ready in memory')
+            return 1
+        slot = os.path.join(folder, tchost.DESK_SYSTEM_IMAGE)
+        kernel, initrd, cache = os.path.join(folder, 'vmlinuz'), os.path.join(folder, 'initrd.img'), 'writeback'
+    else:
+        slot = tcown.mount_source(tchost.MEDIUM)
     if not slot:
         log('the running slot is not known')
         return 1
@@ -340,8 +377,8 @@ def cmd_desk(desk):
     secret = open(os.path.join(tchost.DESKS_MOUNT, SECRET), 'rb').read()
     cmd = tchost.qemu_command(
         desk, mem_mb=info['desk_memory_mb'], cpus=tchost.desk_cpus(info.get('threads', 2), desk), slot_device=slot,
-        kernel=os.path.join(tchost.MEDIUM, 'vmlinuz'), initrd=os.path.join(tchost.MEDIUM, 'initrd.img'),
-        line=tchost.desk_cmdline(tchost.cmdline(), desk, gl, keys=desk_keys_on()), disk=paths['disk'],
+        kernel=kernel, initrd=initrd, system_cache=cache,
+        line=tchost.desk_cmdline(tchost.cmdline(), desk, gl, info.get('desks', 2)), disk=paths['disk'],
         ids=tchost.desk_ids(secret, desk),
         gl=gl, agent=paths['agent'], qmp=paths['qmp'], bt=paths['bt'],
         # The PC's own sound for desk 1, only where the image kept sound drivers (the default profile drops them)
@@ -355,6 +392,93 @@ def cmd_desk(desk):
     env = dict(os.environ, XDG_RUNTIME_DIR=runtime, WAYLAND_DISPLAY=display, GDK_BACKEND='wayland', NO_AT_BRIDGE='1')
     log(f"desk {desk}: starting ({info['desk_memory_mb']} MiB, 3D graphics {'on' if gl else 'off'})")
     os.execve(cmd[0], cmd, env)
+
+
+def sha256_file(path, out=None):
+    """The file's SHA-256; with out, the bytes are copied there as they are read (one read for both)."""
+    digest = hashlib.sha256()
+    with open(path, 'rb') as source:
+        target = open(out, 'wb') if out else None
+        try:
+            for block in iter(lambda: source.read(1 << 20), b''):
+                digest.update(block)
+                if target:
+                    target.write(block)
+            if target:
+                target.flush()
+                os.fsync(target.fileno())
+        finally:
+            if target:
+                target.close()
+    return digest.hexdigest()
+
+
+def desk_system():
+    """Next to Windows (owner, 20 December 2026): the desks' system, a read-only disk image in the host's memory, made
+    once per start by the first desk that starts (the others wait on the lock and use it). From the running slot's
+    folder on TC_DATA, read through the host's own mount: the system image, checked against the slot's signed list
+    (the start-up image checked that list at this start), into live/ of a small ext4 image; the kernel and the start-up
+    image beside it. Returns the tmpfs folder. Raises when anything does not match: the desk then does not start, and
+    the host shows the agreed "could not start" text on its monitor."""
+    folder = tchost.DESK_SYSTEM_DIR
+    os.makedirs(tchost.RUN, mode=0o755, exist_ok=True)
+    with open(os.path.join(tchost.RUN, 'system.lock'), 'w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        ready = tchost.read_json(os.path.join(folder, tchost.DESK_SYSTEM_READY), None)
+        if ready and os.path.isfile(os.path.join(folder, tchost.DESK_SYSTEM_IMAGE)):
+            return folder
+        source = tchost.desktop_slot_dir(tchost.cmdline())
+        listed = tchost.read_json(os.path.join(source, 'latest.json'), {}) if source else {}
+        want = ((listed or {}).get('files') or {}).get('filesystem.squashfs') or {}
+        squashfs = os.path.join(source, 'filesystem.squashfs') if source else ''
+        if not squashfs or not os.path.isfile(squashfs):
+            raise RuntimeError(f'the running slot\'s system image was not found ({squashfs or "no tc_slot"})')
+        size = os.path.getsize(squashfs)
+        if want.get('size') not in (None, size):
+            raise RuntimeError('the running slot\'s system image is not the size its signed list says')
+        image_mb, tmpfs_mb = tchost.desk_system_mb(size, os.path.getsize(os.path.join(source, 'vmlinuz')),
+                                                   os.path.getsize(os.path.join(source, 'initrd.img')))
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        mounted = bool(tcown.mount_source(folder))
+        if mounted:   # a copy that stopped half-way at this start: start again from an empty tmpfs
+            for name in os.listdir(folder):
+                os.unlink(os.path.join(folder, name))
+        for cmd in tchost.desk_system_commands(folder, image_mb, tmpfs_mb, mounted):
+            run(cmd, check=True)
+        for name in ('vmlinuz', 'initrd.img'):
+            sha256_file(os.path.join(source, name), os.path.join(folder, name))
+        inner = os.path.join(tchost.RUN, 'system-fill')
+        os.makedirs(inner, mode=0o700, exist_ok=True)
+        run(['mount', '-o', 'loop,nodev,nosuid,noexec', os.path.join(folder, tchost.DESK_SYSTEM_IMAGE), inner],
+            check=True)
+        try:
+            os.makedirs(os.path.join(inner, 'live'), exist_ok=True)
+            got = sha256_file(squashfs, os.path.join(inner, 'live', 'filesystem.squashfs'))
+            if want.get('sha256') and got != want['sha256']:
+                raise RuntimeError('the copy of the system image does not match its signed list')
+            if sha256_file(os.path.join(inner, 'live', 'filesystem.squashfs')) != got:
+                raise RuntimeError('the copy of the system image did not read back as written')
+        finally:
+            run(['umount', inner])
+        tchost.write_json(os.path.join(folder, tchost.DESK_SYSTEM_READY),
+                          {'version': (listed or {}).get('version', ''), 'sha256': got, 'image_mb': image_mb,
+                           'from': os.path.basename(source)})
+        log(f'the desks\' system is ready in memory ({image_mb} MiB, from {os.path.basename(source)} on TC_DATA, '
+            f'{"checked against its signed list" if want.get("sha256") else "no signed list: copy read back"})')
+        return folder
+
+
+def cmd_desk_system():
+    """thinclient-host desk-system (thinclient-desk@.service's ExecStartPre, with "+": in the host's own mount
+    namespace): next to Windows, make the desks' system in memory once (desk_system); nothing on a whole-disk PC."""
+    if not mode_info().get('desktop'):
+        return 0
+    try:
+        desk_system()
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+        log(f'the desks\' system could not be prepared in memory: {exc}')
+        return 1
+    return 0
 
 
 def cmd_desk_stop(desk):
@@ -392,6 +516,19 @@ def cmd_bar(desk, width):
         if state != last:
             print(tchost.bar_line(desk, state, width), flush=True)
             last = state
+        time.sleep(1)
+
+
+def cmd_hint(desk, width):
+    """Desk N's second bar (sway's status command): tchost.TEXT_PRESS_KEY_HINT while hint_shown, else nothing."""
+    print(json.dumps({'version': 1}), flush=True)
+    print('[', flush=True)
+    last = None
+    while True:
+        hint = hint_shown(desk)
+        if hint != last:
+            print(tchost.hint_line(desk, hint, width), flush=True)
+            last = hint
         time.sleep(1)
 
 
@@ -434,14 +571,7 @@ class Host:
         self.bt = tcbt.Broker(self.cfg.get('bluetooth_hold_seconds', tcbt.HOLD_SECONDS))
         self.bt_share = tcbt.Share(self.bt_controller, self.bt_connect, log)
         self.bt_share.start()
-        # P295: the desks' keys, asked of the desks' keys service in the background (one ask per desk at a time); the
-        # answers are passed to the desks from the main loop. The desks this PC has are told to the service hourly.
-        self.key_asks = set()
-        self.key_answers = []
-        self.key_after = {}       # desk -> when it may be asked for again after a refusal (KEY_RETRY_SECONDS)
-        self.key_lock = threading.Lock()
-        self.key_off_said = set()   # desks told once (in the log) that host.desk_keys is off
-        self.last_sync = None
+        self.hint_due = {}        # desk -> when its hint bar is shown (after its prompt's bar, so it is drawn on top)
         self.uids = {}
         for desk in range(1, tchost.DESKS_LIMIT + 1):
             try:
@@ -492,6 +622,21 @@ class Host:
 
     def show_bar(self, desk):
         swaymsg('bar', f'desk{desk}', 'mode', 'overlay' if tchost.bar_shown(shown(desk)) else 'invisible')
+        # The hint's bar is hidden, and shown again HINT_AFTER_SECONDS after the prompt's bar (hints_round), so it is
+        # drawn over it: the prompt's bar is opaque and covers the whole monitor.
+        swaymsg('bar', f'desk{desk}hint', 'mode', 'invisible')
+        if hint_shown(desk):
+            self.hint_due[desk] = time.monotonic() + tchost.HINT_AFTER_SECONDS
+        else:
+            self.hint_due.pop(desk, None)
+
+    def hints_round(self):
+        for desk, due in list(self.hint_due.items()):
+            if time.monotonic() < due:
+                continue
+            del self.hint_due[desk]
+            if hint_shown(desk):
+                swaymsg('bar', f'desk{desk}hint', 'mode', 'overlay')
 
     # -- monitors --
     def connected(self):
@@ -626,7 +771,7 @@ class Host:
                 self.set_state(desk, 'failed')
         self.pass_devices()
         self.agents_round()
-        self.keys_round()
+        self.hints_round()
         self.bt_round()
         self.power_round()
 
@@ -718,8 +863,9 @@ class Host:
         self.asking = asking
         for desk in range(1, self.desks + 1):
             prompt = tchost.prompt_for(self.seats, self.devices) if desk == asking else ''
-            if read_prompt(desk) != prompt:
-                write_prompt(desk, prompt)
+            joined = desk_joined(desk)
+            if read_prompt(desk) != prompt or read_joined(desk) != joined:
+                write_prompt(desk, prompt, joined)
                 self.show_bar(desk)
 
     def bind(self, dev):
@@ -900,14 +1046,12 @@ class Host:
             log(f'desk {desk}: shutting down by itself')
         elif kind == 'bluetooth':
             self.bt_ask(desk, value)
-        elif kind == 'join':
-            if self.cfg.get('desk_keys'):
-                self.key_ask(desk)
-            elif desk not in self.key_off_said:
-                # the setting was switched off after this desk started: said once, the service is never asked
-                self.key_off_said.add(desk)
-                log(f'desk {desk}: asked for a key, but host.desk_keys is off; it enrols with its own approval code '
-                    'at its next start')
+        elif kind == 'pcname':
+            name = tcdesks.pc_name()
+            self.tell(desk, 'pcname', name or 'none')
+            log(f"desk {desk}: asked for this PC's node name; " + (name if name else 'this PC has none yet'))
+        elif kind == 'joined':
+            self.joined(desk, value)
         elif kind == 'enrol':
             enrolment = tcdesks.host_enrolment()
             self.tell(desk, 'enrol', enrolment if enrolment else 'none')
@@ -916,46 +1060,23 @@ class Host:
             self.hello.add(desk)
             log(f'desk {desk}: its channel is up (version {value or "?"})')
 
-    # -- the desks' keys (P295) --
-    def key_ask(self, desk):
-        """Desk N needs its private-network key: asked of the desks' keys service in the background."""
-        with self.key_lock:
-            if desk in self.key_asks or time.monotonic() < self.key_after.get(desk, 0):
-                return
-            self.key_asks.add(desk)
-
-        def ask():
+    def joined(self, desk, value):
+        """Desk N said it has joined its private network (True) or shows its approval code (False): kept on TC_DESKS
+        (a mark, removed when its disk is made anew), so the line under its keyboard prompt shows only while it has
+        not joined, also at the next start before the desk says so again."""
+        if value == desk_joined(desk) or not os.path.isdir(tchost.DESKS_MOUNT):
+            return
+        if value:
             try:
-                name, key = tcdesks.desk_key(desk)
-                got = {'name': name, 'key': key}
-                log(f'desk {desk}: its key from the desks\' keys service, as {name}')
-            except (tcdesks.DeskKeyError, ValueError) as exc:
-                got = None
-                log(f'desk {desk}: no key from the desks\' keys service ({getattr(exc, "code", "bad answer")}); '
-                    'it asks again')
-            with self.key_lock:
-                self.key_asks.discard(desk)
-                if got:
-                    self.key_answers.append((desk, got))
-                else:
-                    self.key_after[desk] = time.monotonic() + KEY_RETRY_SECONDS
-        threading.Thread(target=ask, daemon=True).start()
-
-    def keys_round(self):
-        with self.key_lock:
-            answers, self.key_answers = self.key_answers, []
-        for desk, got in answers:
-            self.tell(desk, 'join', got)
-        if self.cfg.get('desk_keys') and os.path.exists(tchost.JOINED_FILE) and (
-                self.last_sync is None or time.monotonic() - self.last_sync >= tchost.DESK_SYNC_SECONDS):
-            self.last_sync = time.monotonic()
-
-            def sync():
-                if not desks_sync(list(range(1, self.desks + 1))):
-                    # not reached (P295 round of 19 December 2026: right after a join the gate may not answer yet):
-                    # tried again after a minute, not after the hour
-                    self.last_sync = time.monotonic() - tchost.DESK_SYNC_SECONDS + tchost.DESK_SYNC_RETRY_SECONDS
-            threading.Thread(target=sync, daemon=True).start()
+                open(joined_mark(desk), 'w').close()
+            except OSError as exc:
+                log(f'desk {desk}: its join could not be kept on TC_DESKS: {exc}')
+                return
+            log(f'desk {desk}: joined its private network')
+        else:
+            forget_joined(desk)
+            log(f'desk {desk}: shows its approval code')
+        self.prompts()
 
     # -- asleep desks: a key wakes them --
     def wake_fds(self):
@@ -1075,8 +1196,6 @@ def cmd_run():
         log('not a host this start')
         return 0
     host = Host()
-    if not host.cfg.get('desk_keys'):
-        log("desks enrol with their own approval code (host.desk_keys is off): the desks' keys service is not used")
     host.loop()
     return 0
 
@@ -1126,11 +1245,8 @@ def keep_host_settings(host_file=None, desks_mount=None):
     if not got or not os.path.ismount(mount):
         return got
     path = os.path.join(mount, SETTINGS_KEPT)
-    # host.desk_keys is kept only when it is on: an earlier image started again (a rollback) drops a kept copy that
-    # holds a name it does not know, and would then decide its desks with the defaults
-    keep = {k: v for k, v in got.items() if k != 'desk_keys' or v}
-    if tchost.read_json(path) != keep:
-        tchost.write_json(path, keep, 0o600)
+    if tchost.read_json(path) != got:
+        tchost.write_json(path, got, 0o600)
         log('new host settings kept (the number of desks and their memory apply at the next start)')
     return got
 
@@ -1142,54 +1258,6 @@ def cmd_keep_settings():
     if tchost.cmdline_value(line, 'tc_desk') is not None or tchost.cmdline_value(line, 'tc_mode') is not None:
         return 0
     keep_host_settings()
-    return 0
-
-
-def desks_sync(desks):
-    """Tell the desks' keys service which desks this PC has (P295); it deletes the nodes of the others. True when told."""
-    try:
-        got = tcdesks.sync(desks)
-        log(f"desks' keys service: this PC has desks {desks or 'none'}; {got.get('removed', 0)} desk node(s) removed")
-        return True
-    except tcdesks.DeskKeyError as exc:
-        log(f"desks' keys service: not told this PC's desks ({exc.code})")
-        return False
-
-
-def cmd_desks_sync(tries=None, wait=None, sleep=time.sleep):
-    """After every join of this PC (thinclient-desks-sync.service, started without waiting by thinclient-tailnet.service):
-    its desks now, none when this start is not a host. Never in a desk VM; never before this start's mode is decided
-    (an unknown mode must not tell the service "no desks"). Right after a join the private network may not reach the gate
-    yet (P295 round of 19 December 2026: a PC that came back as one desk sent nothing), so it tries again every
-    DESK_SYNC_RETRY_SECONDS, at most DESK_SYNC_TRIES times; a refusal from the service is not retried."""
-    if tchost.cmdline_value(tchost.cmdline(), 'tc_desk') is not None:
-        return 0
-    if not desk_keys_on():
-        log("desks' keys service: not used (host.desk_keys is off); nothing told")
-        return 0
-    tries = tries or tchost.DESK_SYNC_TRIES
-    wait = tchost.DESK_SYNC_RETRY_SECONDS if wait is None else wait
-    for attempt in range(tries):
-        info = mode_info()
-        if info.get('mode') in (tchost.HOST, tchost.NATIVE):
-            break
-        sleep(wait)
-    else:
-        log("desks' keys service: this start's mode is not known; nothing told")
-        return 0
-    desks = list(range(1, info.get('desks', 0) + 1)) if info.get('mode') == tchost.HOST else []
-    for attempt in range(tries):
-        try:
-            got = tcdesks.sync(desks)
-        except tcdesks.DeskKeyError as exc:
-            if exc.code not in ('unreachable', 'no_gate') or attempt == tries - 1:
-                log(f"desks' keys service: not told this PC's desks ({exc.code})")
-                return 0
-            log(f"desks' keys service: not reached yet ({exc.code}); trying again in {wait} s")
-            sleep(wait)
-            continue
-        log(f"desks' keys service: this PC has desks {desks or 'none'}; {got.get('removed', 0)} desk node(s) removed")
-        return 0
     return 0
 
 
@@ -1219,19 +1287,19 @@ def main(argv):
         return cmd_screen_allowed()
     if cmd == 'run':
         return cmd_run()
+    if cmd == 'desk-system':
+        return cmd_desk_system()
     if cmd in ('desk', 'desk-stop', 'desk-ended') and rest and rest[0].isdigit():
         desk = int(rest[0])
         return {'desk': cmd_desk, 'desk-stop': cmd_desk_stop, 'desk-ended': cmd_desk_ended}[cmd](desk)
-    if cmd == 'bar' and len(rest) == 2 and rest[0].isdigit() and rest[1].isdigit():
-        return cmd_bar(int(rest[0]), int(rest[1]))
+    if cmd in ('bar', 'hint') and len(rest) == 2 and rest[0].isdigit() and rest[1].isdigit():
+        return (cmd_bar if cmd == 'bar' else cmd_hint)(int(rest[0]), int(rest[1]))
     if cmd == 'screen-ready':
         return cmd_screen_ready()
     if cmd == 'wait-ready':
         return cmd_wait_ready()
     if cmd == 'report':
         return cmd_report()
-    if cmd == 'desks-sync':
-        return cmd_desks_sync()
     if cmd == 'keep-settings':
         return cmd_keep_settings()
     print(__doc__)

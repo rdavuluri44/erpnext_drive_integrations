@@ -234,6 +234,20 @@ if reached partition && [ -n "$disk" ] && [ -n "$partnum" ] && [ -n "$start" ]; 
   fi
 fi
 
+# ---- the desks' disks (TC_DESKS, P281; next to Windows since 20 December 2026): made by the thin client itself, in
+# free space on the same disk; found by their GPT name and Linux type only; their space stays unallocated ----
+if reached partition && [ -n "$disk" ]; then
+  while read -r dn; do
+    [ -n "$dn" ] || continue
+    dname=$(sgdisk -i "$dn" "$disk" 2>/dev/null | sed -n "s/^Partition name: *'\(.*\)'.*/\1/p" || true)
+    dtype=$(sgdisk -i "$dn" "$disk" 2>/dev/null | sed -n 's/^Partition GUID code: *\([0-9A-Fa-f-]*\).*/\1/p' || true)
+    [ "$dname" = TC_DESKS ] && [ "${dtype^^}" = 0FC63DAF-8483-4772-8E79-3D69D8477DE4 ] || continue
+    log "removing the desks' disks (TC_DESKS, partition $dn); their space stays unallocated"
+    run sgdisk -d "$dn" "$disk"
+    run partx -d --nr "$dn" "$disk" 2>/dev/null || true
+  done < <(sgdisk -p "$disk" 2>/dev/null | awk '$1 ~ /^[0-9]+$/ { print $1 }')
+fi
+
 # ---- the copy of the record on the EFI partition (a setup made from the stick, P218), last ----
 if [ "$(get record_on_esp)" = yes ]; then
   esp_mount

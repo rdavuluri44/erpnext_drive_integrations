@@ -63,6 +63,8 @@ LINK_WAIT = 6                 # seconds a wired card is given to see a cable
 DESKS_LIMIT = 4               # the owner's cap: up to 4 desks on one PC
 DESKS_MAX = 2                 # host.desks_max's default
 MIN_MEMORY_GB = 8             # host.min_memory_gb's default
+MIN_CPU_CORES = 4             # host.min_cpu_cores' default (owner, 19 December 2026); host.min_monitors (2) is checked
+#                               at each start with the monitors then connected, so not here
 MEMORY_SOLD_SHARE = 90        # a PC sold as N GB shows at least this share of it
 
 
@@ -236,6 +238,11 @@ def virtualization(cpuinfo=None, kvm=None, kernel=None, load=True):
     return 'none'
 
 
+def cpu_cores():
+    """The processor's cores (tchost.cpu_cores when the image carries it, else the thread count)."""
+    return tchost.cpu_cores() if tchost is not None else (os.cpu_count() or 1)
+
+
 def memory_mb(meminfo=None):
     text = read_text(MEMINFO) if meminfo is None else meminfo
     match = re.search(r'^MemTotal:\s+(\d+)\s+kB', text, re.M)
@@ -335,6 +342,7 @@ def collect():
              'storage': _safe(storage, {'lines': [], 'rst': '', 'intel_raid': False}, failed),
              'virtualization': _safe(virtualization, 'none', failed),
              'memory_mb': _safe(memory_mb, 0, failed),
+             'cores': _safe(cpu_cores, 0, failed),
              'graphics': _safe(graphics, {'outputs': [], 'connected': [], 'monitors': 0}, failed),
              'network': _safe(network, {'wifi': [], 'wifi_no_driver': False, 'wired': [], 'bluetooth': []}, failed)}
     facts['disks'], facts['bitlocker'] = _safe(disks, ([], False), failed)
@@ -355,10 +363,10 @@ def gb_up(mb):
 
 
 def desk_count(facts, desks_max=DESKS_MAX, min_memory_gb=MIN_MEMORY_GB):
-    """P281's rules: virtualization on, at least min_memory_gb (as sold), the monitors the graphics drive at once,
-    desks_max and the owner's cap of 4. One desk otherwise."""
+    """P281's rules: virtualization on, at least min_memory_gb (as sold), at least MIN_CPU_CORES processor cores, the
+    monitors the graphics drive at once, desks_max and the owner's cap of 4. One desk otherwise."""
     floor = min_memory_gb * 1024 * MEMORY_SOLD_SHARE // 100
-    if facts['virtualization'] != 'on' or facts['memory_mb'] < floor:
+    if facts['virtualization'] != 'on' or facts['memory_mb'] < floor or facts.get('cores', 0) < MIN_CPU_CORES:
         return 1
     return max(1, min(desks_max, facts['graphics']['monitors'], DESKS_LIMIT))
 
@@ -430,8 +438,9 @@ def full_text(facts, result, sections=True):
              f'start: {"UEFI" if fw["uefi"] else "BIOS (legacy)"}'
              + (f', Secure Boot {fw["secure_boot"]}' if fw['uefi'] else '') + f'; TPM: {fw["tpm"]}',
              f'virtualization: {facts["virtualization"]}; memory: {facts["memory_mb"]} MB; desks it could run (the full result only): '
-             f'{result["desks"]} (P281: virtualization, at least {MIN_MEMORY_GB} GB, monitors at once '
-             f'{gfx["monitors"]}, desks_max {DESKS_MAX})',
+             f'{result["desks"]} (P281: virtualization, at least {MIN_MEMORY_GB} GB, processor cores '
+             f'{facts.get("cores", 0)} of at least {MIN_CPU_CORES}, monitors at once {gfx["monitors"]}, desks_max '
+             f'{DESKS_MAX}; desks also need 2 monitors connected at the start)',
              f'graphics outputs: {", ".join(gfx["outputs"]) or "none seen"}; connected: '
              f'{", ".join(gfx["connected"]) or "none"}',
              f'Wi-Fi: {", ".join(net["wifi"]) or "no interface"}; an adapter without a working driver: '

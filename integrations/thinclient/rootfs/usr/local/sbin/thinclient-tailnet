@@ -53,7 +53,8 @@ sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient')
 import tcseal  # noqa: E402  P224: the seal to what started
 import tcown  # noqa: E402  P274: the partitions of the device this start came from
 import tcwaiting  # noqa: E402  P234: tell the ERP this PC is waiting
-import tcdesks  # noqa: E402  P295: with host.desk_keys, a desk joins with a key from its host, not with a code
+import tcdesks  # noqa: E402  a desk of a multi-desk PC: its node name after its PC
+import tchost  # noqa: E402  the PC's node name for its desks (tchost.PC_NAME_FILE)
 
 CONF = os.environ.get('THINCLIENT_TAILNET_CONF', '/etc/thinclient/tailnet.json')
 DATA = os.environ.get('THINCLIENT_DATA', '/run/thinclient-data')
@@ -793,79 +794,6 @@ def forget(path):
         pass
 
 
-# ---------- a desk of a multi-desk PC (P295) ----------
-
-DESK_KEY_WAIT = 600   # seconds a desk waits for its key from the host; then the unit tries again (Restart=on-failure)
-
-
-def _remove(path):
-    try:
-        os.unlink(path)
-    except FileNotFoundError:
-        pass
-
-
-def desk_join(common, state, wait=DESK_KEY_WAIT):
-    """Only when the PC gets its desks' keys (host.desk_keys true; off by default, owner, 19 December 2026: then a desk
-    enrols with its own approval code and this is never called). Such a desk VM (tc_desk=N) never asks for an approval
-    code (owner, 18 December 2026: "approval per desk is not necessary"). With its node state and the desk name it
-    joined under kept, it starts as any thin client does. Else
-    (a new desk, a node that needs a new login, or a desk that joined before P295 under a name of its own) it asks its
-    host for a single-use key (tcdesks: the host gets it from the desks' keys service) and joins with it under the name
-    the host gives (<PC>-d<N>); a node it had is logged in again with the key, so it keeps its number and address.
-    Returns 0 when joined, 1 otherwise. The key is never logged and is removed once used."""
-    folder = state_dir() or os.path.join(RUN, 'tailscale')
-    name_path = os.path.join(folder, tcdesks.NAME_FILE)
-    try:
-        with open(name_path, encoding='utf-8') as handle:
-            saved = handle.read().strip()
-    except OSError:
-        saved = ''
-    if state != 'NeedsLogin' and tcdesks.NAME.match(saved):
-        done = subprocess.run(common[:4] + [f'--hostname={saved}'] + common[4:], capture_output=True, timeout=120)
-        if done.returncode:
-            log('starting the node failed: ' + done.stderr.decode(errors='replace')[-300:].replace('\n', ' '))
-            return 1
-        log(f'desk: joined with the saved state as {saved}')
-        return 0
-    for path in (tcdesks.JOIN_FILE, tcdesks.KEY_FILE):
-        if os.path.exists(path):
-            forget(path)
-    open(tcdesks.JOIN_WANTED, 'w').close()
-    log('desk: ' + ('a new node' if state == 'NeedsLogin' and not saved else
-                    'its node needs a new login' if state == 'NeedsLogin' else
-                    'it joined before as a thin client of its own') + '; its key comes from the host (no approval code)')
-    deadline = time.monotonic() + wait
-    while time.monotonic() < deadline and not (os.path.exists(tcdesks.KEY_FILE) and os.path.exists(tcdesks.JOIN_FILE)):
-        time.sleep(1)
-    try:
-        with open(tcdesks.JOIN_FILE, encoding='utf-8') as handle:
-            name = json.load(handle).get('name') or ''
-    except (OSError, ValueError, AttributeError):
-        name = ''
-    _remove(tcdesks.JOIN_WANTED)
-    if not name or not tcdesks.NAME.match(name) or not os.path.exists(tcdesks.KEY_FILE):
-        forget(tcdesks.KEY_FILE)
-        log('desk: no key from the host in time; asked again shortly')
-        return 1
-    args = common[:4] + [f'--hostname={name}', f'--auth-key=file:{tcdesks.KEY_FILE}'] + common[4:]
-    if state != 'NeedsLogin':
-        args.append('--force-reauth')
-    done = subprocess.run(args, capture_output=True, timeout=150)
-    forget(tcdesks.KEY_FILE)
-    _remove(tcdesks.JOIN_FILE)
-    if done.returncode:
-        log('desk: joining with the host\'s key failed: ' +
-            done.stderr.decode(errors='replace')[-300:].replace('\n', ' '))
-        return 1
-    os.makedirs(folder, mode=0o700, exist_ok=True)
-    with open(name_path + '.new', 'w', encoding='utf-8') as handle:
-        handle.write(name + '\n')
-    os.replace(name_path + '.new', name_path)
-    log(f'desk: joined with the key from its host as {name}; the key is removed')
-    return 0
-
-
 APPROVAL_PORT = 8767
 APPROVAL_PREFIX = 'hskey-authreq-'
 # P236: thinclient-profile-ctl's sign that the company offers Personal on this computer now (the start page reads it)
@@ -910,11 +838,31 @@ def first_approval():
     return got if isinstance(got, dict) and got.get('server') else {}
 
 
-def approval_page(code, desk='', server=''):
+# A desk of a multi-desk PC (owner, 19 December 2026, "go A, texts fine"): its own approval page says "desk", not
+# "stick" (found in the test round of 19 December 2026: a desk showed the stick's wording).
+TEXT_DESK_APPROVAL = "This desk needs an administrator's approval."
+TEXT_DESK_SEND_CODE = 'Send this code to your administrator.'
+APPROVAL_GONE_POLLS = 3   # polls in a row that find no program before the page opens the Desk (a restart is shorter)
+
+
+def approval_page(code, desk='', server='', is_desk=False):
     """The page with the code. It asks its own program for the code every 3 seconds; once the program has stopped
     (approved, or given up for now) it opens the Desk itself, so the browser is not restarted (P207, 10 December 2026:
-    every restart blanked the screen and played the start again). A Universal Client's first approval (P235 one code)
-    says so and names the company server's address typed on the first-start page."""
+    every restart blanked the screen and played the start again). The program counts as stopped only after
+    APPROVAL_GONE_POLLS polls in a row find none: a settings change restarts it, and the page must not leave the code
+    during that restart (one code per desk, 19 December 2026). A Universal Client's first approval (P235 one code)
+    says so and names the company server's address typed on the first-start page. A desk VM (is_desk) shows the
+    owner's desk texts only, with its code."""
+    poll = ('<script>const desk=' + json.dumps(desk).replace('<', '\\u003c') + ';let gone=0;'
+            'setInterval(async()=>{try{const d=await (await fetch("/code",{cache:"no-store"})).json();gone=0;'
+            'if(d.code)document.getElementById("code").textContent=d.code}'
+            f'catch(e){{if(desk&&++gone>={APPROVAL_GONE_POLLS})location.replace(desk)}}}},3000);</script></body>')
+    if is_desk:
+        return ('<!doctype html><meta charset="utf-8">'
+                '<title>Approval needed</title><body style="font:24px sans-serif;margin:10% auto;max-width:40em">'
+                f'<h1>{html.escape(TEXT_DESK_APPROVAL, quote=False)}</h1>'
+                f'<p>{html.escape(TEXT_DESK_SEND_CODE, quote=False)}</p>'
+                f'<p id="code" style="font:40px monospace;letter-spacing:.1em">{code or "&hellip;"}</p>' + poll)
     if server:
         heading = 'This PC needs your company administrator\'s approval'
         why = (f'<p>Company server: <b>{html.escape(server)}</b>. This PC joins the company and gets its settings only '
@@ -928,11 +876,7 @@ def approval_page(code, desk='', server=''):
             f'<h1>{heading}</h1>' + why +
             '<p>Give this code to an administrator:</p>'
             f'<p id="code" style="font:40px monospace;letter-spacing:.1em">{code or "&hellip;"}</p>'
-            '<p>This page goes on by itself once it is approved.</p>'
-            '<script>const desk=' + json.dumps(desk).replace('<', '\\u003c') + ';'
-            'setInterval(async()=>{try{const d=await (await fetch("/code",{cache:"no-store"})).json();'
-            'if(d.code)document.getElementById("code").textContent=d.code}'
-            'catch(e){if(desk)location.replace(desk)}},3000);</script></body>')
+            '<p>This page goes on by itself once it is approved.</p>' + poll)
 
 
 def serve_approval(get_code):
@@ -947,8 +891,8 @@ def serve_approval(get_code):
             if self.path == '/code':
                 body, kind = json.dumps({'code': get_code()}).encode(), 'application/json'
             else:
-                body, kind = (approval_page(get_code(), desk_url(), first_approval().get('server', '')).encode(),
-                              'text/html; charset=utf-8')
+                body, kind = (approval_page(get_code(), desk_url(), first_approval().get('server', ''),
+                                            is_desk=bool(tcdesks.desk_number())).encode(), 'text/html; charset=utf-8')
             self.send_response(200)
             self.send_header('Content-Type', kind)
             self.send_header('Cache-Control', 'no-store')
@@ -976,37 +920,87 @@ def kiosk(show_approval):
             subprocess.run(['systemctl', 'restart', 'thinclient-kiosk.service'], capture_output=True)
 
 
-def wait_for_approval(base):
-    """Join without a key: the control server gives a code, the kiosk shows it, an administrator approves it."""
-    args = [a for a in base if not a.startswith('--timeout')] + ['--timeout=0s']
-    proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    shown = {'code': ''}
-    server = serve_approval(lambda: shown['code'])
-    stop = announcer(lambda: shown['code'], next((a.split('=', 1)[1] for a in base if a.startswith('--hostname=')), ''))
+PENDING_JOIN = os.path.join(RUN, 'tailnet-pending.json')   # a join waiting for an approval: its server and node name
+
+
+def pending_code(server, name, st=None):
+    """The code of a join that this service asked for earlier at this start, to the same server under the same name,
+    and that still waits for an administrator's approval at tailscaled; '' when there is none. A settings change
+    restarts this service (thinclient-settings, tailnet group); asking again would give a second code for the same
+    PC or desk (found in the test round of 19 December 2026: one desk showed two codes), so it waits on the first."""
     try:
-        while proc.poll() is None:
+        with open(PENDING_JOIN, encoding='utf-8') as handle:
+            got = json.load(handle)
+    except (OSError, ValueError):
+        return ''
+    if not isinstance(got, dict) or got.get('server') != server or got.get('name') != name or not server or not name:
+        return ''
+    st = status() if st is None else st
+    if st.get('BackendState') != 'NeedsLogin':
+        return ''
+    return approval_code(st.get('AuthURL') or '')
+
+
+def note_pending(server, name):
+    try:
+        with open(PENDING_JOIN + '.new', 'w', encoding='utf-8') as handle:
+            json.dump({'server': server, 'name': name}, handle)
+        os.replace(PENDING_JOIN + '.new', PENDING_JOIN)
+    except OSError:
+        pass
+
+
+def wait_for_approval(base, server=''):
+    """Join without a key: the control server gives a code, the kiosk shows it, an administrator approves it. When a
+    join asked for earlier at this start (same server, same name) still waits (pending_code), it waits on that one:
+    the same code stays on the screen, and the browser is not restarted again."""
+    args = [a for a in base if not a.startswith('--timeout')] + ['--timeout=0s']
+    name = next((a.split('=', 1)[1] for a in base if a.startswith('--hostname=')), '')
+    shown = {'code': pending_code(server, name)}
+    proc = None
+    if shown['code']:
+        log('the approval asked for before this restart still waits; its code stays: ' + shown['code'])
+        if not os.path.exists(os.path.join(RUN, 'approval-needed')):
+            kiosk(True)
+    else:
+        proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        note_pending(server, name)
+    page = serve_approval(lambda: shown['code'])
+    stop = announcer(lambda: shown['code'], name)
+    try:
+        while proc is None or proc.poll() is None:
             st = status()
+            if st.get('BackendState') == 'Running':
+                break
             code = approval_code(st.get('AuthURL') or '')
-            if code and code != shown['code']:
+            if proc is None and not code:
+                # the earlier request is gone (it ran out at the server): ask anew
+                log('the approval asked for before is gone; asking again')
+                proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                note_pending(server, name)
+            elif code and code != shown['code']:
                 first = not shown['code']
                 shown['code'] = code
                 log('waiting for an administrator\'s approval; code ' + code)
                 if first:
                     kiosk(True)
-            if st.get('BackendState') == 'Running':
-                break
             time.sleep(3)
-        try:
-            proc.wait(timeout=60)
-        except subprocess.TimeoutExpired:
-            log('the join did not finish in time; it is stopped and tried again later')
-            proc.kill()
-            proc.wait()
+        if proc is not None:
+            try:
+                proc.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                log('the join did not finish in time; it is stopped and tried again later')
+                proc.kill()
+                proc.wait()
     finally:
         stop.set()
-        server.shutdown()
+        page.shutdown()
         if shown['code']:
             kiosk(False)
+        try:
+            os.unlink(PENDING_JOIN)
+        except OSError:
+            pass
     return status().get('BackendState') == 'Running'
 
 
@@ -1126,21 +1120,20 @@ def cmd_up():
     if status == 'locked':
         log('not joined: the stick vault could not be made or opened (see the SOP)')
         return 0
-    name = hostname(c.get('hostname_prefix') or 'thinclient')
+    desk = tcdesks.desk_number()
+    # A desk of a multi-desk PC is named after its PC, <PC's node name>-d<N> (owner, 19 December 2026, "go A"); its own
+    # name when its PC does not say within tcdesks.PCNAME_WAIT seconds.
+    name = (tcdesks.pc_name_for_desk(desk) if desk else '') or hostname(c.get('hostname_prefix') or 'thinclient')
+    if desk:
+        log(f'desk {desk}: node name {name}')
     common = [TAILSCALE, '--socket', SOCKET, 'up', f'--login-server={server}', '--accept-dns=false',
               '--accept-routes=false', '--timeout=90s']
     base = common[:4] + [f'--hostname={name}'] + common[4:]
     state = wait_backend()
-    # P295: only a desk whose PC gets its desks' keys (host.desk_keys true: tc_desk_keys=1 on the desk's kernel line).
-    # By default (owner, 19 December 2026) a desk enrols as any thin client: its own approval code, then its saved
-    # state.
-    if tcdesks.desk_number() and tcdesks.keys_from_host():
-        if desk_join(common, state):
-            return 1
-    elif state == 'NeedsLogin':
+    if state == 'NeedsLogin':
         key = key_file()
         if not key:
-            if not wait_for_approval(base):
+            if not wait_for_approval(base, server):
                 log('not joined: the approval did not come')
                 return 1
             log('joined after an administrator\'s approval')
@@ -1168,8 +1161,23 @@ def cmd_up():
     os.chmod(path + '.new', 0o644)
     os.replace(path + '.new', path)
     log('private-network address written for the VNC service')
+    if not desk:
+        keep_node_name(name)
     signin_route(c, joined=True)
     return 0
+
+
+def keep_node_name(name):
+    """The PC's node name for its desks (tchost.PC_NAME_FILE): a desk is named <PC's node name>-d<N>."""
+    path = tchost.PC_NAME_FILE
+    try:
+        os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
+        with open(path + '.new', 'w', encoding='utf-8') as handle:
+            handle.write(name + '\n')
+        os.chmod(path + '.new', 0o644)
+        os.replace(path + '.new', path)
+    except OSError:
+        pass
 
 
 HOSTS = os.environ.get('THINCLIENT_HOSTS', '/etc/hosts')

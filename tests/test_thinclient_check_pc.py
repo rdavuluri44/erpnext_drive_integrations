@@ -61,13 +61,13 @@ class Base(unittest.TestCase):
         self.mod = load('thinclient-check-pc', 'thinclient_check_pc')
 
     def facts(self, devices=None, uefi=True, storage=None, virt='on', mem=16 * GIB_MB, monitors=3, wifi=('wlan0',),
-              wifi_no_driver=False, wired=(('enp1s0', False),)):
+              wifi_no_driver=False, wired=(('enp1s0', False),), cores=4):
         devices = [STICK, windows_disk()] if devices is None else devices
         found, locked = self.mod.disks(devices, '/dev/sda', free=lambda path: next(
             d.get('_free', 0) for d in devices if d['path'] == path))
         return {'firmware': {'uefi': uefi, 'secure_boot': 'on' if uefi else '', 'tpm': '2.0'},
                 'storage': storage or {'lines': ['AHCI'], 'rst': '', 'intel_raid': False},
-                'virtualization': virt, 'memory_mb': mem,
+                'virtualization': virt, 'memory_mb': mem, 'cores': cores,
                 'graphics': {'outputs': ['eDP-1', 'HDMI-A-1', 'DP-1'][:monitors], 'connected': ['eDP-1'],
                              'monitors': monitors},
                 'network': {'wifi': list(wifi), 'wifi_no_driver': wifi_no_driver, 'wired': list(wired),
@@ -161,6 +161,7 @@ class TheResult(Base):
         self.assertEqual(decide(self.facts(mem=4 * GIB_MB))['desks'], 1, 'under 8 GB')
         self.assertEqual(decide(self.facts(mem=7600))['desks'], 2, 'a PC sold as 8 GB shows a little less')
         self.assertEqual(decide(self.facts(virt='none'))['desks'], 1)
+        self.assertEqual(decide(self.facts(cores=2))['desks'], 1, 'under 4 processor cores (owner, 19 December 2026)')
         self.assertEqual(self.mod.decide(self.facts(virt='off'))['verdict'], 'fine', 'informational only')
 
     def test_virtualization_switched_off_is_said_on_every_result_screen(self):

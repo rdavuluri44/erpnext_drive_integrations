@@ -518,6 +518,16 @@ if ($s.partition_offset -and -not $fromStick) {
     Remove-Part $s.disk ([int64]$part.Offset) ([int64]$part.Size)   # P296: only this partition; the disk checked after
   }
 }
+# Desks next to Windows (owner, 20 December 2026): TC_DESKS, made by the thin client in the room the setup left free,
+# goes too, so C: grows back over it. Only a Linux data partition inside the recorded room; anything else stays.
+if ($s.desks_offset -and -not $fromStick) {
+  $from = [int64]$s.desks_offset; $to = $from + [int64]$s.desks_mb * 1MB
+  foreach ($p in @(Get-Partition -DiskNumber $s.disk | Where-Object { $_.GptType -eq '{0fc63daf-8483-4772-8e79-3d69d8477de4}' -and [int64]$_.Offset -ge $from -and ([int64]$_.Offset + [int64]$_.Size) -le $to })) {
+    Log "removing the desks' disks (TC_DESKS) at offset $($p.Offset)"
+    Changing
+    Remove-Part $s.disk ([int64]$p.Offset) ([int64]$p.Size)
+  }
+}
 # Also at stage "started": a stop right after the shrink, before the record caught up, still gets C: back. Only to
 # its size before the setup: free space the PC had before stays free.
 $max = (Get-PartitionSupportedSize -DriveLetter C).SizeMax

@@ -60,10 +60,10 @@ FAILED_NOTHING_CHANGED = 'It did not work. Nothing was changed.'
 FAILED_AFTER_ERASE = ('It did not work. The disk has already been erased. Start the PC from the stick again and choose '
                       'the same line once more.')
 # The end of a finished erase and install on a UEFI PC (owner, 19 December 2026): the boot entry's number and name go
-# to the log only. An old BIOS PC keeps its own line (no boot entry is made there).
+# to the log only. An old BIOS PC (no boot entry is made there) ends with its own line (owner, 19 December 2026: "go,
+# both"; replaces "Boot: started the BIOS way: no firmware boot entry is needed ...").
 STARTS_FIRST = 'The PC now starts the thin client first.'
-BIOS_START = ('Boot: started the BIOS way: no firmware boot entry is needed (the BIOS starts the disk from its first '
-              'sector).')
+BIOS_START = "Done. If the PC doesn't start the thin client, choose its disk in the BIOS start order."
 # P296: the screen's title; an old BIOS PC's "Install the thin client on this PC" (the start menu) titles it so
 TITLES = ('Erase this PC and install the thin client only', 'Install the thin client on this PC')
 MIB = 1048576

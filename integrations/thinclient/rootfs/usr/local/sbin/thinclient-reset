@@ -33,6 +33,14 @@ MARK = 'reset-requested'          # thinclient-enrol's RESET_MARK
 WORD = 'RESET'
 # P296: the screen's title; the start menu's "Reset the installed thin client" (from a stick) titles it so
 TITLES = ('Reset this thin client', 'Reset the installed thin client')
+# Owner, 20 December 2026 ("go"): from a stick, an installed version from before the staged update may not know the
+# mark (20261214 does not); thinclient-menu update-for-reset then writes this stick's version into it, which does the
+# reset at its first start. Placeholders, not agreed (shown until the owner agrees the words, guide section 18.9):
+MENU = os.environ.get('THINCLIENT_MENU', '/usr/local/sbin/thinclient-menu')
+UPDATING = "Updating the installed thin client from this stick… Don't remove the stick."   # thinclient-menu's, agreed
+DONE_TWICE = ('Done. The PC restarts now; the company is removed after the PC has restarted twice, and the first-start '
+              'page follows.')   # PLACEHOLDER, not agreed
+NOT_DONE = 'The reset could not be done on this PC. Nothing was changed.'   # PLACEHOLDER, not agreed
 UUID = re.compile(r'^([0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})$')
 
 
@@ -82,6 +90,31 @@ def leave_mark(device):
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def take_mark(device):
+    folder = tempfile.mkdtemp(prefix='thinclient-data.')
+    try:
+        run(['mount', '-o', 'rw,nosuid,nodev,noexec', device, folder])
+        try:
+            os.unlink(os.path.join(folder, MARK))
+        finally:
+            run(['umount', folder], check=False)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def installed_takes_it():
+    """From a stick: '' when the installed thin client does the reset (it knows the mark, or this stick's version was
+    written into it), its way when that version was written; None when it will not."""
+    try:
+        done = run([MENU, 'update-for-reset'], check=False)
+    except OSError:
+        return None
+    if done.returncode != 0:
+        return None
+    way = (done.stdout.strip().splitlines() or [''])[-1]
+    return '' if way == 'not needed' else way
+
+
 def main():
     title = os.environ.get('THINCLIENT_SCREEN_TITLE', '')
     say('\033[2J\033[H' + (title if title in TITLES else TITLES[0]))
@@ -103,7 +136,21 @@ def main():
     except (OSError, subprocess.CalledProcessError) as exc:
         say(f'Stopped: TC_DATA could not be written ({exc.__class__.__name__}). Nothing was changed.')
         return 1
-    say('Done. The PC restarts now; the company is removed at this start, and the first-start page follows.')
+    way = ''
+    if title == TITLES[1]:   # from a stick: the installed version must know the mark
+        say(UPDATING)
+        way = installed_takes_it()
+        if way is None:
+            try:
+                take_mark(device)
+            except (OSError, subprocess.CalledProcessError):
+                pass
+            say(NOT_DONE)
+            return 1
+    if way == 'sealed':
+        say(DONE_TWICE)
+    else:
+        say('Done. The PC restarts now; the company is removed at this start, and the first-start page follows.')
     return 0
 
 

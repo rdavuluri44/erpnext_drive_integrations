@@ -6,8 +6,9 @@
   thinclient-desk run          thinclient-desk.service: tells the host the desk's version and when its first page is up;
                                carries the sign-in page's asks for the PC's Bluetooth (the browser's helper, through
                                /run/thinclient/desk-bt.sock) to the host and its answers back; asks the host for the
-                               desk's private-network key and the PC's enrolment when the desk's own services wait for
-                               them (P295, tcdesks), and keeps the host's answers where they wait
+                               PC's enrolment (P295) and the PC's node name when the desk's own services wait for them
+                               (tcdesks), and keeps the host's answers where they wait; tells the host whether the desk
+                               has joined its private network or shows its approval code
   thinclient-desk bt           thinclient-desk-bt.service: while the host lends this desk the PC's Bluetooth, the desk
                                has a Bluetooth controller of its own (tcbt.DeskRelay, /dev/vhci)
   thinclient-desk label        the label's status command (the kiosk's sway bar "desk"), the owner's agreed texts:
@@ -27,7 +28,7 @@ import time
 
 sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
 import tcbt  # noqa: E402
-import tcdesks  # noqa: E402  P295: the desk's key and the PC's enrolment, from the host
+import tcdesks  # noqa: E402  the PC's enrolment (P295) and the PC's node name, from the host
 import tchost  # noqa: E402
 
 PORT = os.environ.get('THINCLIENT_DESK_PORT', '/dev/virtio-ports/' + tchost.AGENT_PORT)
@@ -39,7 +40,9 @@ BT_SOCK = os.environ.get('THINCLIENT_DESK_BT_SOCK', '/run/thinclient/desk-bt.soc
 BT_ASK_AGAIN = 2.0        # a sign-in page that keeps asking: the host is asked again at most this often
 BT_ANSWER_FRESH = 6.0     # the host's last answer counts this long
 BT_WAIT_MAX = 15.0        # no controller in the desk this long after the host lent it: "not available"
-WANT_RESEND = 10          # P295: a desk waiting for its key or the PC's enrolment asks the host again this often
+WANT_RESEND = 10          # a desk waiting for the PC's enrolment or name asks the host again this often
+JOINED_FILE = os.environ.get('THINCLIENT_TAILNET_IP', '/run/thinclient/tailnet-ip')          # thinclient-tailnet
+APPROVAL_FLAG = os.environ.get('THINCLIENT_APPROVAL_FLAG', '/run/thinclient/approval-needed')   # thinclient-tailnet
 
 
 def desk_number():
@@ -75,17 +78,31 @@ def kiosk_up_since():
 
 
 def news():
-    """What a desk tells its host: its version, and that its first page is up (the kiosk has run READY_AFTER seconds).
-    Nothing else: the host has its own settings, update address and report."""
+    """What a desk tells its host: its version, that its first page is up (the kiosk has run READY_AFTER seconds), and
+    whether it has joined its private network (joined: true) or shows its approval code (joined: false; nothing while
+    neither is known yet). Nothing else: the host has its own settings, update address and report."""
     out = [tchost.agent_message('hello', {'version': version()})]
     since = kiosk_up_since()
     if since is not None and time.monotonic() - since >= READY_AFTER:
         out.append(tchost.agent_message('ready', True))
+    joined = joined_state()
+    if joined is not None:
+        out.append(tchost.agent_message('joined', joined))
     return out
 
 
+def joined_state(joined_file=None, approval_flag=None):
+    """True once this desk has joined its private network at this start; False while it shows its approval code; None
+    before either is known (the host keeps what it knew from the desk's earlier starts)."""
+    if os.path.exists(joined_file or JOINED_FILE):
+        return True
+    if os.path.exists(approval_flag or APPROVAL_FLAG):
+        return False
+    return None
+
+
 def wants():
-    """P295: {"join": "want"} and {"enrol": "want"} while the desk's own services wait for them."""
+    """{"enrol": "want"} and {"pcname": "want"} while the desk's own services wait for them."""
     return [tchost.agent_message(kind, 'want') for kind in tcdesks.wanted()]
 
 
@@ -289,12 +306,19 @@ def serve_ask(listener, bt):
         conn.close()
 
 
+def desk_total():
+    """How many desks the PC runs (tc_desks on the kernel line; 2 when an older host did not say)."""
+    value = tchost.cmdline_value(tchost.cmdline(), 'tc_desks')
+    return int(value) if value and value.isdigit() else 2
+
+
 def label_text():
-    """The agreed label (owner, 17 December 2026): "Desk N" in desk VM N; "This PC" on a PC that is a host (its kiosk
-    runs only while it shows its own first-start or approval page); none on a PC with one desk."""
+    """The agreed label: "D1", "D2", ... in desk VM N when the PC runs two or more desks (owner, 19 December 2026; it was
+    "Desk N", 17 December); "This PC" on a PC that is a host (its kiosk runs only while it shows its own first-start or
+    approval page); none on a PC with one desk."""
     desk = desk_number()
     if desk:
-        return tchost.TEXT_LABEL.format(n=desk)
+        return tchost.TEXT_LABEL.format(n=desk) if desk_total() >= 2 else ''
     if (tchost.read_json(tchost.MODE_FILE, {}) or {}).get('mode') == tchost.HOST:
         return tchost.TEXT_THIS_PC
     return ''
@@ -306,6 +330,10 @@ def cmd_label():
     print('[', flush=True)
     block = [] if not text else [{'full_text': ' ' + text + ' ', 'color': '#ffffff', 'background': '#1f2937cc',
                                   'separator': False, 'separator_block_width': 0}]
+    if text and desk_number():
+        # owner, 19 December 2026: the desk label sits to the left of the page's user icon, which keeps the corner
+        block.append({'full_text': ' ', 'min_width': tchost.LABEL_RIGHT_GAP_PX, 'separator': False,
+                      'separator_block_width': 0})
     print(json.dumps(block) + ',', flush=True)
     while True:
         time.sleep(3600)

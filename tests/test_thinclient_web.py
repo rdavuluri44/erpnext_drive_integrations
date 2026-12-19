@@ -122,6 +122,20 @@ class Settings(unittest.TestCase):
         self.assertEqual(policy['LoopbackNetworkBlockedForUrls'], ['*'])
         self.assertEqual(policy['DeveloperToolsAvailability'], 2)
 
+    def test_the_sites_hosts_are_allowed_over_secure_websockets_too(self):
+        # Owner, 19 December 2026: WhatsApp Web went back to its QR code after the scan; it keeps its session over
+        # wss://web.whatsapp.com/ws/chat. The same hosts, nothing else: no ws://, no other scheme, no new host.
+        policy = tcsettings.web_policy(settings())
+        hosts = tcsettings.web_hosts(settings())
+        allow = policy['URLAllowlist']
+        self.assertEqual([a for a in allow if a.startswith('wss://')], ['wss://' + h for h in hosts])
+        self.assertEqual([a for a in allow if a.startswith('https://')], ['https://' + h for h in hosts])
+        self.assertFalse([a for a in allow if a.startswith(('ws://', 'http://', 'blob:', '*'))])
+        self.assertEqual(len(allow), 2 * len(hosts) + 3, 'the two schemes per host, the tab page, about:blank, ours')
+        self.assertIn('*', policy['URLBlocklist'], 'everything else stays refused')
+        # no leading dot: like the https entries, each covers its host's subdomains (whatsapp.net: *.whatsapp.net)
+        self.assertFalse([a for a in allow if a.startswith(('wss://.', 'https://.'))])
+
     def test_the_kiosk_policy_does_not_change_for_the_web_app(self):
         s = settings()
         kiosk = tcsettings.chromium_policy(s)

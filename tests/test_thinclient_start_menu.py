@@ -274,6 +274,58 @@ class RunningSystem(unittest.TestCase):
         self.assertEqual(sorted(entries), ['tc-z1-good-A'])
         self.assertIn('\ntitle Started from: this PC (installed thin client)\n', entries['tc-z1-good-A'][1])
 
+    def lsblk(self, tran):
+        def run(cmd, check=True):
+            out = tran + '\n' if cmd[:3] == ['lsblk', '-ndo', 'TRAN'] else 'sda\n'
+            return mock.Mock(returncode=0, stdout=out, stderr='')
+        return run
+
+    def test_the_reports_system_line_says_where_the_pc_really_started_from(self):
+        # owner, 19 December 2026 ("go, add it to this update"): an old PC whose thin client is on its own SATA disk
+        # was reported as "running stick slot B"; the same check as the start menu's "Started from:" line now
+        mod = self.stick('boot=live tc_slot=B\n')
+        with mock.patch.object(mod, 'running_disk', return_value='/dev/sda'), \
+                mock.patch.object(mod, 'fixed_disk', return_value=True), \
+                mock.patch.object(mod, 'run', side_effect=self.lsblk('sata')):
+            self.assertEqual(mod.running_line('B'), "running: installed on this PC's disk (SATA), slot B")
+        mod = self.stick('boot=live tc_slot=A\n')
+        with mock.patch.object(mod, 'running_disk', return_value='/dev/nvme0n1'), \
+                mock.patch.object(mod, 'fixed_disk', return_value=True), \
+                mock.patch.object(mod, 'run', side_effect=self.lsblk('nvme')):
+            self.assertEqual(mod.running_line('A'), "running: installed on this PC's disk (NVMe), slot A")
+        mod = self.stick('boot=live tc_slot=A\n')
+        with mock.patch.object(mod, 'running_disk', return_value='/dev/sdb'), \
+                mock.patch.object(mod, 'fixed_disk', return_value=False):
+            self.assertEqual(mod.running_line('A'), 'running: USB stick, slot A')
+        mod = self.stick('boot=live tc_slot=A\n')
+        with mock.patch.object(mod, 'running_disk', return_value='/dev/vda'), \
+                mock.patch.object(mod, 'fixed_disk', return_value=True), \
+                mock.patch.object(mod, 'run', side_effect=self.lsblk('')):
+            self.assertEqual(mod.running_line('A'), "running: installed on this PC's disk, slot A")
+        mod = self.stick('boot=live tc_slot=B tc_route=desktop\n')
+        with mock.patch.object(mod, 'data_device', return_value='/dev/sda4'), \
+                mock.patch.object(mod, 'run', side_effect=self.lsblk('sata')):
+            self.assertEqual(mod.running_line('B'), "running: installed on this PC's disk (SATA), slot B",
+                             'a desktop next to another system: the same two forms only (owner, 19 December 2026)')
+
+    def test_the_status_keeps_each_slots_version(self):
+        mod = self.stick('boot=live tc_slot=B\n')
+        mod.write_state(str(self.root / 'TC_EFI/EFI/debian/grubenv'),
+                        {'slot': 'B', 'version_a': '20261218-01d5e0b', 'version_b': '20261219-635a278'})
+        printed = []
+        line = "running: installed on this PC's disk (SATA), slot B"
+        with mock.patch.object(mod, 'running_line', return_value=line), \
+                mock.patch.object(mod, 'state_label', return_value='TC_EFI'), \
+                mock.patch.object(mod, 'state_path', side_effect=lambda f: os.path.join(f, 'EFI/debian/grubenv')), \
+                mock.patch.object(mod, 'loader_running', return_value='grub'), \
+                mock.patch.object(mod, 'verify_result', return_value={}), \
+                mock.patch.object(mod, 'fetched_line', return_value='-'), \
+                mock.patch('builtins.print', lambda *a, **k: printed.append(' '.join(map(str, a)))):
+            mod.status()
+        self.assertEqual(printed[0], "running: installed on this PC's disk (SATA), slot B")
+        self.assertIn('20261218-01d5e0b', printed[1])
+        self.assertIn('20261219-635a278', printed[1])
+
     def test_a_desktop_moving_from_grub_calls_its_way_back_by_where_it_started(self):
         # P266: every line that starts the thin client had one name; P296: it says where the PC started from, the
         # desktop's GRUB way back too.

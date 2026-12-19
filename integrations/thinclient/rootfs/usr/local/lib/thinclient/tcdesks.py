@@ -1,34 +1,22 @@
-"""A multi-desk PC's desks join without codes (P295; owner, 18 December 2026: "yes, build it for next update. purpose of
-approval is to bind the usb.key. approval per desk is not necessary").
+"""The desks of a multi-desk PC (P281) and their PC: what a desk takes from its host over its channel.
 
-The PC (the host, P281) is approved once, with its code, as before: that binds its stick or its disk. Its desks then
-need no code of their own:
+Each desk enrols by itself, as any thin client does: its own one-time approval code on its own monitor until an
+administrator approves it, then its saved state at every later start. The desks' keys service of P295 (a PC got
+single-use keys for its desks from a service on the private-network server, which needed a Headscale API key with
+full control kept on the server) was removed completely (owner, 19 December 2026: "i wanted that undone completely at
+the server level and at the client level", "go, remove it completely").
 
-  1. A desk that has no node yet, whose node needs a new login (expired, deleted), or that joined before P295 as a thin
-     client of its own (no desk name kept), asks its host for its key: thinclient-tailnet leaves JOIN_WANTED, the desk's
-     channel (thinclient-desk run) sends {"join": "want"}.
-  2. The host asks the desks' keys service (integrations/headscale/thinclient_desks.py) through the sign-in gate on the
-     private network: POST /desk-key {"desk": N}. The service knows the host by its private-network address only, so a
-     host can only ever get keys for its own desks, and only while it is an approved thin client.
-  3. The host answers the desk {"join": {"name": "<host>-d<N>", "key": "..."}}; the desk's channel writes the key to
-     KEY_FILE (root only, in memory) and the name to JOIN_FILE; thinclient-tailnet joins with it under that name and
-     removes the key. The key is single-use and lasts minutes; it is never logged.
-  4. A Universal Client's desk also takes the PC's enrolment from the host ({"enrol": "want"}), so it shows no
-     first-start page: the PC's company is the desk's company.
-  5. The host tells the service which desks it has (POST /desks) after every join of its own and every hour; a desk it
-     no longer has (fewer desks, or the PC is no longer a host) is deleted by the service.
+What a desk still takes from its host, over the channel (thinclient-desk run on the desk, thinclient-host on the PC):
+  1. A Universal Client's desk takes the PC's enrolment ({"enrol": "want"}; P295), so it shows no first-start page:
+     the PC's company and server are the desk's. It then enrols with its own approval code.
+  2. Its node name (owner, 19 December 2026, "go A"): a desk is named <PC's node name>-d<N>, so an administrator sees
+     which PC it belongs to. thinclient-tailnet in the desk leaves PCNAME_WANTED, the channel sends
+     {"pcname": "want"}, the host answers with the name its own thinclient-tailnet wrote after joining
+     (tchost.PC_NAME_FILE) or "none"; the desk waits for it at most PCNAME_WAIT seconds, then takes its own name.
 
-No screen text: a desk waiting for its key shows what a thin client shows before it has joined.
-
-Off by default (owner, 19 December 2026; the signed setting host.desk_keys, false): the desks' keys service needs a
-Headscale API key kept on the server, so unless the setting is true steps 1, 2, 3 and 5 do not happen. The host starts
-its desks without tc_desk_keys=1 on their kernel line, never contacts the service, and each desk enrols by itself as
-any thin client does: its own one-time approval code on its own monitor until an administrator approves it, then its
-saved state at every later start. Step 4 stays in both cases: it needs no service. Written with AI assistance (Claude
-Code).
+No screen text here. Written with AI assistance (Claude Code).
 """
 import base64
-import http.client
 import json
 import os
 import re
@@ -36,79 +24,20 @@ import re
 import tchost
 
 RUN = os.environ.get('THINCLIENT_RUN', '/run/thinclient')
-TAILNET_CONF = tchost.TAILNET_CONF
-JOIN_WANTED = os.path.join(RUN, 'desk-join-wanted')      # thinclient-tailnet in a desk: it needs its key
-JOIN_FILE = os.path.join(RUN, 'desk-join.json')           # the desk's name, from the host
-KEY_FILE = os.path.join(RUN, 'tailnet-authkey')           # the key, as thinclient-tailnet takes a single-use key
 ENROL_WANTED = os.path.join(RUN, 'desk-enrol-wanted')    # thinclient-enrol in a desk: it has no company yet
 ENROL_FILE = os.path.join(RUN, 'desk-enrol.json')         # the PC's enrolment, from the host
-NAME_FILE = 'desk-name'    # kept with the desk's node state: the name it joined under (a desk joined before P295 has none)
+PCNAME_WANTED = os.path.join(RUN, 'desk-pcname-wanted')  # thinclient-tailnet in a desk: it waits for the PC's name
+PCNAME_FILE = os.path.join(RUN, 'desk-pcname.json')       # the PC's node name, from the host ({"name": ...} or {})
+# seconds a desk waits for its PC's name before it joins under its own (owner, 19 December 2026)
+PCNAME_WAIT = 30
 ENROL_BASES = (os.environ.get('THINCLIENT_VAULT', '/run/thinclient-vault'),
                os.environ.get('THINCLIENT_DATA', '/run/thinclient-data'), os.path.join(RUN, 'memory'))
 ENROL_FOLDER = 'enrolment'          # tcenrol.FOLDER, read here without importing the enrolment's checks
-KEY = re.compile(r'^[A-Za-z0-9_-]{16,200}$')
 NAME = re.compile(r'^[a-z][a-z0-9-]{0,62}$')
-CODE = re.compile(r'^[0-9A-Z]{4}(-[0-9A-Z]{4}){5}$')
 SOURCES = ('approved', 'migrated', 'host')
 
 
-class DeskKeyError(Exception):
-    def __init__(self, code):
-        super().__init__(code)
-        self.code = code
-
-
-# ---------- the host: the desks' keys service ----------
-
-def gate(conf_path=None):
-    """The sign-in gate's private-network address from the PC's tailnet settings, or ''."""
-    try:
-        with open(conf_path or TAILNET_CONF, encoding='utf-8') as handle:
-            got = json.load(handle).get('signin_address') or ''
-    except (OSError, ValueError, AttributeError):
-        return ''
-    return got if re.fullmatch(r'100\.\d{1,3}\.\d{1,3}\.\d{1,3}', got) else ''
-
-
-def ask(path, body, address=None, connect=None):
-    """One POST to the desks' keys service; its JSON answer, or DeskKeyError with the service's code (or no_gate,
-    unreachable)."""
-    address = address if address is not None else gate()
-    if not address:
-        raise DeskKeyError('no_gate')
-    conn = (connect or http.client.HTTPConnection)(address, tchost.DESK_KEYS_PORT, timeout=tchost.DESK_KEYS_TIMEOUT)
-    try:
-        data = json.dumps(body).encode()
-        conn.request('POST', path, body=data, headers={'Content-Type': 'application/json'})
-        answer = conn.getresponse()
-        text = answer.read(8192)
-    except (OSError, http.client.HTTPException):
-        raise DeskKeyError('unreachable') from None
-    finally:
-        conn.close()
-    try:
-        got = json.loads(text.decode('utf-8'))
-    except (UnicodeDecodeError, ValueError):
-        raise DeskKeyError('unreachable') from None
-    if not isinstance(got, dict) or not got.get('ok'):
-        raise DeskKeyError(str((got or {}).get('code') or f'http_{answer.status}') if isinstance(got, dict)
-                           else 'unreachable')
-    return got
-
-
-def desk_key(desk, **kw):
-    """(name, key) for this PC's desk N."""
-    got = ask('/desk-key', {'desk': int(desk)}, **kw)
-    name, key = got.get('name'), got.get('key')
-    if not isinstance(name, str) or not NAME.match(name) or not isinstance(key, str) or not KEY.match(key):
-        raise DeskKeyError('bad_answer')
-    return name, key
-
-
-def sync(desks, **kw):
-    """Tell the service the desks this PC has now (a list of numbers; [] when it is not a host)."""
-    return ask('/desks', {'desks': sorted(int(d) for d in desks)}, **kw)
-
+# ---------- the host: what it passes to its desks ----------
 
 def host_enrolment(bases=ENROL_BASES):
     """The PC's own enrolment as kept by thinclient-enrol (the bundle, its signature, the code, the server, where it
@@ -139,6 +68,23 @@ def host_enrolment(bases=ENROL_BASES):
     return None
 
 
+def pc_name(path=None):
+    """The PC's own private-network node name as its thinclient-tailnet wrote it after joining, or '' (not joined yet,
+    or not a valid name)."""
+    try:
+        with open(path or tchost.PC_NAME_FILE, encoding='utf-8') as handle:
+            name = handle.read(200).strip()
+    except OSError:
+        return ''
+    return name if NAME.match(name) and len(name) <= 60 else ''
+
+
+def desk_name(pc, desk):
+    """Desk N's node name after its PC: <PC's node name>-d<N>, or '' when the PC's name is not a valid one."""
+    name = f'{pc}-d{int(desk)}' if pc else ''
+    return name if NAME.match(name) else ''
+
+
 # ---------- the desk: what the host answered ----------
 
 def _write(path, text, mode=0o600):
@@ -157,13 +103,14 @@ def _remove(path):
 
 
 def wanted():
-    """What the desk's own services wait for: 'join', 'enrol' (in that order of asking)."""
-    return [kind for kind, flag in (('enrol', ENROL_WANTED), ('join', JOIN_WANTED)) if os.path.exists(flag)]
+    """What the desk's own services wait for from the host: 'enrol', 'pcname'."""
+    return [kind for kind, flag in (('enrol', ENROL_WANTED), ('pcname', PCNAME_WANTED)) if os.path.exists(flag)]
 
 
 def answer(line):
-    """The host's answer about the key or the enrolment, (kind, value), or None. A key answer is
-    {"join": {"name", "key"}}; an enrolment {"enrol": {...}}; {"enrol": "none"} when the PC has none."""
+    """The host's answer about the enrolment or the PC's name, (kind, value), or None. An enrolment {"enrol": {...}},
+    {"enrol": "none"} when the PC has none; the PC's name {"pcname": "<name>"}, {"pcname": "none"} when it knows
+    none."""
     try:
         msg = json.loads(line)
     except ValueError:
@@ -171,36 +118,51 @@ def answer(line):
     if not isinstance(msg, dict) or len(msg) != 1:
         return None
     kind, value = next(iter(msg.items()))
-    if kind == 'join' and isinstance(value, dict) and set(value) == {'name', 'key'} \
-            and isinstance(value['name'], str) and NAME.match(value['name']) \
-            and isinstance(value['key'], str) and KEY.match(value['key']):
-        return 'join', value
     if kind == 'enrol' and value == 'none':
         return 'enrol', None
     if kind == 'enrol' and isinstance(value, dict) and set(value) == {'bundle', 'signature', 'code', 'server', 'source'} \
             and all(isinstance(v, str) for v in value.values()) and value['source'] in SOURCES:
         return 'enrol', value
+    if kind == 'pcname' and value == 'none':
+        return 'pcname', None
+    if kind == 'pcname' and isinstance(value, str) and NAME.match(value) and len(value) <= 60:
+        return 'pcname', value
     return None
 
 
 def take(kind, value):
     """Keep the host's answer where the desk's services wait for it. Returns True when something was kept."""
-    if kind == 'join' and os.path.exists(JOIN_WANTED):
-        _write(KEY_FILE, value['key'])
-        _write(JOIN_FILE, json.dumps({'name': value['name']}) + '\n', 0o644)
-        _remove(JOIN_WANTED)
-        return True
     if kind == 'enrol' and os.path.exists(ENROL_WANTED):
         _write(ENROL_FILE, json.dumps(value if value is not None else {'none': True}) + '\n')
         _remove(ENROL_WANTED)
         return True
+    if kind == 'pcname' and os.path.exists(PCNAME_WANTED):
+        _write(PCNAME_FILE, json.dumps({'name': value} if value else {}) + '\n', 0o644)
+        _remove(PCNAME_WANTED)
+        return True
     return False
 
 
-def keys_from_host(line=None):
-    """True in a desk whose PC started it with tc_desk_keys=1 (host.desk_keys is true): its private-network key comes
-    from its PC. False, the default: the desk enrols by itself, with its own approval code."""
-    return tchost.cmdline_value(line if line is not None else tchost.cmdline(), 'tc_desk_keys') == '1'
+def pc_name_for_desk(desk, wait=PCNAME_WAIT, sleep=None, clock=None):
+    """In desk VM N (thinclient-tailnet, before it joins): its node name after its PC, <PC's node name>-d<N>, asked of
+    the host through the channel; '' when the host knows none or does not answer within `wait` seconds (the desk then
+    takes its own name). The answer is kept for this start, so a restarted thinclient-tailnet asks no more."""
+    import time
+    sleep = sleep or time.sleep
+    clock = clock or time.monotonic
+    deadline = clock() + wait
+    if not os.path.exists(PCNAME_FILE):
+        _write(PCNAME_WANTED, '', 0o644)
+        while not os.path.exists(PCNAME_FILE) and clock() < deadline:
+            sleep(1)
+        _remove(PCNAME_WANTED)
+    try:
+        with open(PCNAME_FILE, encoding='utf-8') as handle:
+            got = json.load(handle)
+    except (OSError, ValueError):
+        return ''
+    pc = got.get('name') if isinstance(got, dict) else ''
+    return desk_name(pc, desk) if isinstance(pc, str) and NAME.match(pc) and len(pc) <= 60 else ''
 
 
 def desk_number(line=None):

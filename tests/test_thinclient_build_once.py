@@ -295,6 +295,21 @@ class ScanTest(unittest.TestCase):
         self.assertIn('start-up image: etc/thinclient/update-keyring.gpg: production keys: same', lines)
         self.assertIn('system image: kiosk-test.env empty', lines)
 
+    def test_the_ssl_cert_placeholder_key_is_refused(self):
+        # Owner, 20 December 2026 ("go, all six as recommended"): no private key shared by every PC of a build
+        self.assertIn('system image: shared placeholder keys: none', self.run_scan()[0])
+        self.paths |= {'etc/ssl/private/ssl-cert-snakeoil.key', 'etc/ssl/certs/ssl-cert-snakeoil.pem'}
+        lines, found = self.run_scan()
+        self.assertEqual(len([f for f in found if 'snakeoil' in f]), 2)
+        self.assertIn('system image: shared placeholder keys: 2', lines)
+
+    def test_the_base_stage_removes_the_placeholder_key(self):
+        script = (Path(__file__).resolve().parent.parent / 'integrations/thinclient/customize-base.sh').read_text(
+            encoding='utf-8')
+        self.assertIn('rm -f "$root/etc/ssl/private/ssl-cert-snakeoil.key" "$root/etc/ssl/certs/ssl-cert-snakeoil.pem"',
+                      script)
+        self.assertIn('the ssl-cert placeholder key is still in the image', script)
+
     def test_planted_test_shell(self):
         self.paths |= {'etc/systemd/system/singletest-shell.service',
                        'etc/systemd/system/multi-user.target.wants/singletest-shell.service'}

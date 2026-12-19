@@ -997,7 +997,7 @@ class DesktopMenuSettings(unittest.TestCase):
         return mock.patch.object(self.mod, 'MENU_CONF', str(path))
 
     def test_the_signed_values_go_into_the_menus_state_file(self):
-        with self.conf({'seconds': 12, 'default': 'other'}):
+        with self.conf({'seconds': 12, 'default': 'other'}), mock.patch.object(self.mod, 'others_found', lambda: True):
             self.mod.menu()
         state = self.mod.read_state(str(self.state))
         self.assertEqual((state['menu_wait'], state['menu_seconds'], state['menu_default'], state['version_a']),
@@ -1020,9 +1020,45 @@ class DesktopMenuSettings(unittest.TestCase):
         state = self.mod.read_state(str(self.state))
         self.assertEqual((state['menu_wait'], state['menu_seconds']), ('0', '1'))
 
+    def test_the_start_screen_waits_only_where_another_system_is_found(self):
+        # 20 December 2026: 5 seconds by default where another system is found ("Thin client", "Windows" or "Linux");
+        # the admin's value wins there; none on a PC with the thin client only
+        with self.conf({'default': 'thinclient'}):
+            self.assertEqual(self.mod.menu_settings()['seconds'], 5)
+            self.assertIn('\ntimeout 5\n', self.mod.sd_conf({'slot': 'A'}, 'desktop', {'tc-ow-windows': (0, '')}))
+            self.assertIn('\ntimeout 0\n', self.mod.sd_conf({'slot': 'A'}, 'desktop', {}))
+            self.assertIn('\ntimeout 0\n', self.mod.sd_conf({'slot': 'A'}, 'stick'))
+            with mock.patch.object(self.mod, 'others_found', lambda: True):
+                self.mod.menu()
+            self.assertEqual(self.mod.read_state(str(self.state))['menu_wait'], '5')
+        with self.conf({'seconds': 9, 'default': 'thinclient'}):
+            self.assertIn('\ntimeout 9\n', self.mod.sd_conf({'slot': 'A'}, 'desktop', {'tc-ow-windows': (0, '')}))
+        with self.conf({'seconds': 0, 'default': 'thinclient'}):
+            self.assertIn('\ntimeout 0\n', self.mod.sd_conf({'slot': 'A'}, 'desktop', {'tc-ow-windows': (0, '')}))
+        # the lines: "Thin client" with tc_wait= (a screen that timed out does not open our menu), "Windows" beside it
+        sd = self.mod.tcsdboot
+        shown = sd.desktop_entries({'slot': 'A'}, {'A': 'boot=live'}, '', 'ABCD-1234', {'A': 'v1'}, wait=5)
+        text = shown['tc-z1-good-A'][1]
+        self.assertIn('\ntitle Thin client\n', text)
+        self.assertIn(' tc_wait=5', text)
+        self.assertIn('\ntitle Windows\n', sd.windows_entry())
+        hidden = sd.desktop_entries({'slot': 'A'}, {'A': 'boot=live'}, '', 'ABCD-1234', {'A': 'v1'}, wait=0)
+        self.assertIn('\ntitle Started from: this PC (installed thin client)\n', hidden['tc-z1-good-A'][1], 'P296')
+        self.assertNotIn('tc_wait', hidden['tc-z1-good-A'][1])
+        # systemd-boot lists lines without a sort key by name, highest first: the thin client first, then Windows
+        self.assertEqual(sorted(['tc-ow-windows', 'tc-z1-good-A'], reverse=True)[0], 'tc-z1-good-A')
+        source = (SBIN / 'thinclient-stick').read_text(encoding='utf-8')
+        self.assertIn("if menu_settings()['default'] == 'other' or wait > 0:", source, 'the other systems listed')
+        grub = (MODULE / 'templates/desktop-grub.cfg').read_text(encoding='utf-8')
+        self.assertIn('if [ -z "$tchidden" ]; then set tcstarted="Thin client"; fi', grub)
+        self.assertLess(grub.index('set tchidden=1'), grub.index('set tcstarted="Thin client"'))
+        # Enter on "Thin client" on the shown screen starts the thin client; our menu only from the hidden one
+        self.assertIn('if [ "$timeout" != 0 -a -n "$tchidden" ]; then\n    set tcmenu=tc_menu=1', grub)
+        self.assertIn(' tcmenu tchidden\n', grub, 'a submenu sees exported variables only')
+
     def test_systemd_boots_default_for_the_other_system_is_our_own_line(self):
         with self.conf({'seconds': 0, 'default': 'other'}):
-            conf = self.mod.sd_conf({'slot': 'A'}, 'desktop')
+            conf = self.mod.sd_conf({'slot': 'A'}, 'desktop', {'tc-ow-windows': (0, '')})
             self.assertIn('\ndefault tc-o*\n', conf)
             self.assertIn('\ntimeout 0\n', conf)
             self.assertIn('\ndefault tc-z*\n', self.mod.sd_conf({'slot': 'A', 'trial': 'B'}, 'desktop'))
@@ -1036,7 +1072,8 @@ class DesktopMenuSettings(unittest.TestCase):
 
 class BootMenuSetting(unittest.TestCase):
     def test_default_range_and_file(self):
-        self.assertEqual(tcsettings.DEFAULTS['boot_menu'], {'seconds': 0, 'default': 'thinclient'}, 'P249: hidden')
+        # 20 December 2026: 5 (the start screen next to another system; a PC with the thin client only shows none)
+        self.assertEqual(tcsettings.DEFAULTS['boot_menu'], {'seconds': 5, 'default': 'thinclient'})
         self.assertEqual(tc.DEFAULTS['boot_menu'], tcsettings.DEFAULTS['boot_menu'])
         stick = load('thinclient-stick', 'boot=live tc_slot=A\n')
         self.assertEqual(stick.MENU_DEFAULTS, tcsettings.DEFAULTS['boot_menu'])
@@ -1060,22 +1097,17 @@ class BootMenuSetting(unittest.TestCase):
         self.assertEqual(out['boot_menu'], {'seconds': 8})
         example = json.loads((MODULE / 'profile.example.json').read_text(encoding='utf-8'))
         s = tc.check_profile(example | {'boot_menu': {'default': 'other'}})
-        self.assertEqual(tc.operational(s)['boot_menu'], {'seconds': 0, 'default': 'other'})
+        self.assertEqual(tc.operational(s)['boot_menu'], {'seconds': 5, 'default': 'other'})
         with self.assertRaises(tc.ProfileError):
             tc.check_profile(example | {'boot_menu': {'seconds': 45}})
 
-    def test_a_wait_of_0_never_reaches_an_image_from_before_p249(self):
-        # Images before P249 check boot_menu.seconds from 1 to 30, and a value they refuse refuses the whole signed
-        # file. The default (0) is left out of the file, so they keep their own default (5) and take the file.
+    def test_a_wait_of_0_set_by_the_admin_goes_into_the_file(self):
+        # 20 December 2026: the default is 5, so an admin's 0 (hidden) is no longer left out of the signed file. Images
+        # from 20261214 on (P249) take 0 to 30; an image from before P249 (1 to 30) would refuse the whole file.
         out = tc.leave_out_defaults(tcsettings.check({'boot_menu': {'seconds': 0, 'default': 'other'}}))
-        self.assertEqual(out['boot_menu'], {'default': 'other'})
-        old_limits = dict(tcsettings.LIMITS, menu_seconds=(1, 30))
-        old_defaults = json.loads(json.dumps(tcsettings.DEFAULTS))
-        old_defaults['boot_menu']['seconds'] = 5
-        with mock.patch.object(tcsettings, 'LIMITS', old_limits), mock.patch.object(tcsettings, 'DEFAULTS', old_defaults):
-            self.assertEqual(tcsettings.check(out)['boot_menu'], {'seconds': 5, 'default': 'other'})
-            with self.assertRaises(tcsettings.SettingsError):
-                tcsettings.check({'boot_menu': {'seconds': 0}})
+        self.assertEqual(out['boot_menu'], {'seconds': 0, 'default': 'other'})
+        self.assertNotIn('boot_menu', tc.leave_out_defaults(tcsettings.check({'boot_menu': {'seconds': 5}})))
+        self.assertEqual(tcsettings.LIMITS['menu_seconds'], (0, 30))
 
 
 if __name__ == '__main__':
@@ -1156,7 +1188,7 @@ class DesktopMenuHidden(unittest.TestCase):
         sub = tail[:tail.index('\n}\n')]
         self.assertIn('submenu "$tcstarted" --hotkey " " --id thinclient {', sub)
         self.assertEqual(re.findall(r'^  (\S+)', sub, re.M), ['#', 'set', 'if', 'fi', 'tc_thinclient'])
-        self.assertIn('if [ "$timeout" != 0 ]; then\n    set tcmenu=tc_menu=1\n    export tcmenu\n    set timeout=0\n  fi',
+        self.assertIn('if [ "$timeout" != 0 -a -n "$tchidden" ]; then\n    set tcmenu=tc_menu=1\n    export tcmenu\n    set timeout=0\n  fi',
                       sub)
         self.assertTrue(tail.endswith('\n}\ntc_others\n'), 'the other systems after it, at the top')
         self.assertIn('export tcroot tcdir pick tcgood tc_bootset trial menu_default tcstarted tcmenu', self.cfg,

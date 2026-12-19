@@ -27,10 +27,6 @@ services:
       TS_HOSTNAME: signin-gate
       TS_ACCEPT_DNS: "false"
       TS_EXTRA_ARGS: "--login-server=${HEADSCALE_URL:?set HEADSCALE_URL to the control server's https address}"
-    # P295: where the desks' keys service listens on this host (thinclient_desks.py, DESKS_BIND); the gate's port 8088
-    # goes there. host-gateway is Docker's address of the host; set DESK_KEYS_ADDRESS to DESKS_BIND when it differs.
-    extra_hosts:
-      - "desk-keys:${DESK_KEYS_ADDRESS:-host-gateway}"
     volumes:
       - ${GATE_STATE:-./signin-gate/state}:/var/lib/tailscale
       - ${GATE_KEY_DIR:-./signin-gate/key}:/run/signin-gate:ro

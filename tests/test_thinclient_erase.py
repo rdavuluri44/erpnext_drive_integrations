@@ -482,7 +482,8 @@ class FirmwareEntry(unittest.TestCase):
     def test_bios_start_needs_no_entry(self):
         with mock.patch.object(self.mod, 'EFIVARS', str(self.efivars / 'none')):
             self.assertEqual(self.mod.firmware_entry('/dev/sda', 'Unformat', set()), self.mod.BIOS_START)
-        self.assertIn('BIOS way', self.mod.BIOS_START)
+        self.assertEqual(self.mod.BIOS_START, "Done. If the PC doesn't start the thin client, choose its disk in the "
+                                              'BIOS start order.')   # owner, 19 December 2026
         self.assertEqual(self.calls, [])
 
     def test_the_new_entry_is_first_and_the_erased_systems_entries_go(self):
@@ -556,9 +557,11 @@ class Wiring(unittest.TestCase):
         import test_thinclient_menu as menu_tests
         menu = menu_tests.load_menu()
         line = ('Erase this PC and install the thin client only', ('tool', 'erase'))
-        for facts in (menu_tests.found(), menu_tests.found(installed=menu_tests.SETUP), menu_tests.found(uefi=False)):
+        for facts in (menu_tests.found(), menu_tests.found(uefi=False)):
             self.assertIn(line, menu.lines(facts))
-        for facts in (menu_tests.found('disk'), menu_tests.found(used=False, blank=True),
+        # Owner, 20 December 2026 ("just remove 2nd lane from bottom"): not with a thin client installed
+        for facts in (menu_tests.found('disk'), menu_tests.found(installed=menu_tests.SETUP),
+                      menu_tests.found(used=False, blank=True),
                       menu_tests.found(uefi=False, used=False, blank=True)):
             self.assertNotIn(line, menu.lines(facts))
         texts = [t for t, _ in menu.lines(menu_tests.found())]

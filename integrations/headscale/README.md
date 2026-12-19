@@ -33,12 +33,6 @@ stands up the server and its policy.
 - `thinclient_approval.py` and `systemd/headscale-thinclient-approval.service`: the thin-client approval service
   (P234): the ERP's only way to approve a waiting thin client, so the ERP never holds the Headscale key (below).
 
-- `thinclient_desks.py` and `systemd/headscale-thinclient-desks.service`: the desks' keys (P295), **optional and off
-  by default** (owner, 19 December 2026): an approved multi-desk PC gets single-use keys for its own desks, so a desk
-  never shows an approval code (below). Without it each desk is approved once with its own code. The sign-in
-  gate's port 8088 (`signin-gate-nginx.conf`, `signin-gate.compose.yml` `DESK_KEYS_ADDRESS`) and the policy line
-  `tag:thinclient` to `tag:signin-gate:8088` carry the PC's asks to it.
-
 - `settings.compose.yml` and `settings-nginx.conf`: a small read-only web server for the thin clients (P194). It serves
   only the signed settings file, its signature and the start-screen logo under `/thinclient/settings/`, and the
   sticks' signed updates under `/thinclient/updates/` (`latest.json`, its signature and per version the three system
@@ -167,58 +161,15 @@ match, a wrong match and another machine key refused) and the typed code (`appro
 removed afterwards, with the temporary key expired. Found: Docker's published port reaches the container's own
 address, which the firewall drop-in must allow.
 
-## The desks' keys (P295): optional, off by default
+## The desks' keys (P295): removed
 
-**Optional and off by default (owner, 19 December 2026).** This service makes the desks' keys with a Headscale API
-key. That key has full control of the private network, and it would have to be kept on the server; the owner decided
-against keeping it there: "one-time approval per desk" instead. So by default nothing here is installed, and the thin
-clients never contact it (their signed setting `host.desk_keys` is `false`): each desk of a multi-desk PC shows its
-own approval code once and is approved as any thin client. The nodes of removed desks are then not deleted by a
-service: the administrator deletes them in the node list (SOP `docs/sop/thin-client-approval.md` section C2). To use
-the service on a server where keeping the key is accepted, set it up as in that SOP and publish `host.desk_keys: true`;
-the rest of this section describes it as built.
-
-Owner, 18 December 2026: "yes, build it for next update. purpose of approval is to bind the usb.key. approval per desk
-is not necessary". A PC with several desks (P281) is approved once with its code; each desk is a VM with a node of its
-own, which joins with a key the PC gets here. Guide `docs/guides/thin-clients.md` section 14 (P281), SOP
-`docs/sop/thin-client-approval.md` section C2.
-
-- **Who asks, and how it is known:** the PC, on the private network, through the sign-in gate's port 8088. The gate
-  lets in only 100.64.0.0/10 and passes the connection with a PROXY protocol line naming the asker's private-network
-  address (WireGuard makes it the node's own). The service answers only `DESKS_ALLOW_FROM` (the gate) and refuses a
-  connection without that line (`no_private_address`). The address is looked up in Headscale's node list: exactly
-  `tag:thinclient`, a thin client's name, not expired, and not a desk itself (`unknown_node`, `not_a_thin_client`,
-  `expired`, `not_a_host`, 403). The request names only a desk number, so a PC can ask only for its own desks.
-- `POST /desk-key` with exactly `{"desk": N}` (1 to `DESKS_MAX`): `POST /api/v1/preauthkey` under `HEADSCALE_USER`,
-  single-use, not ephemeral, `DESK_KEY_MINUTES` long, `aclTags` `["tag:thinclient"]` (a constant). Answers
-  `{"ok": true, "name": "<PC>-d<N>", "key", "minutes"}`. The key is in the answer only: never logged, never kept.
-  At most `DESK_KEYS_PER_HOST_HOUR` a PC (`host_limit`) and `DESK_KEYS_PER_DAY_MAX` in all (`daily_limit`), 429.
-- `POST /desks` with exactly `{"desks": [..]}`: the desks the PC has now; the recorded nodes of its other desks are
-  deleted (`DELETE /api/v1/node/<id>`). The PC sends it after every join of its own and hourly; `[]` when it is not a
-  host. Answers `{"ok": true, "desks": {"1": "<PC>-d1"}, "removed": n}`.
-- **Which node is which desk:** Headscale keeps on each node the key it last joined with (`preAuthKey.id`). At the
-  PC's next request and every `DESKS_SWEEP_MINUTES` the service finds the node that used a pending key, records it as
-  that PC's desk N and renames it `<PC>-d<N>` (`POST /api/v1/node/<id>/rename/<name>`); an earlier node of that desk is
-  deleted; a node given another tag is deleted. A desk that joined before P295 with its own code logs in again with
-  the key on the same machine key: Headscale keeps the node (number and address; checked on the trial, 18 December
-  2026, v0.29.8) and only the name changes. The sweep also deletes the desks of a PC whose node is gone.
-- State: `desks.json` in the state folder (PC node, desk number, desk node, the pending key's number and time; no key).
-
-| Setting | Where | Default | Allowed |
-|:--|:--|:--|:--|
-| `DESKS_BIND` | `/etc/headscale-thinclient-desks.env`, required | none | one local address the gate reaches; never `0.0.0.0` |
-| `DESKS_PORT` | same | 8088 | 1024 to 65535 (the gate's `proxy_pass` names 8088) |
-| `DESKS_ALLOW_FROM` | same, required | none | the gate's internal address(es) |
-| `HEADSCALE_URL`, `HEADSCALE_USER`, `THINCLIENT_NAME_PREFIX` | same | as the approval service | as the approval service |
-| `DESKS_MAX` | same | 4 | 1 to 4 |
-| `DESK_KEY_MINUTES` | same | 10 | 1 to 60 |
-| `DESK_KEYS_PER_HOST_HOUR` | same | 6 | 1 to 20 |
-| `DESK_KEYS_PER_DAY_MAX` | same | 200 | 1 to 1000 |
-| `DESKS_SWEEP_MINUTES` | same | 15 | 5 to 1440 |
-| `headscale-api-key` | the approval service's root-only file, passed with `LoadCredential=` | none | a Headscale API key |
-
-`signin-gate.compose.yml`: `DESK_KEYS_ADDRESS` (default Docker's `host-gateway`), the address the gate's port 8088 goes
-to; set it to `DESKS_BIND`.
+**Removed completely (owner, 19 December 2026: "remove it completely").** A service here once made single-use keys
+for the desks of a multi-desk PC, so a desk would join without its own approval code. It needed a Headscale API key
+with full control of the private network kept on the server, so the owner chose a one-time approval per desk instead
+and then had the service taken out: no service, no unit, no sign-in gate port 8088 and no policy line for it remain.
+Each desk of a multi-desk PC shows its own approval code once and is approved as any thin client; the administrator
+deletes the node of a removed desk in the node list (SOP `docs/sop/thin-client-approval.md` section C2). Decision log
+"Desk screens and the desks' keys removed" (19 December 2026).
 
 ## Backup, probe and drift check (P201)
 

@@ -15,7 +15,8 @@ the release scripts run before signing:
                                                the cleanliness scan (exit 1 on any finding):
       - DIR holds the six files and nothing else (except names given with --allow, such as the checksum file);
       - the system image (filesystem.squashfs) has no test shell (singletest-shell), nothing the test add-on brings,
-        and an empty /etc/thinclient/kiosk-test.env (the software renderer is a test setting);
+        and an empty /etc/thinclient/kiosk-test.env (the software renderer is a test setting); no ssl-cert
+        placeholder key ("snakeoil", shared by every PC of a build);
       - every update keyring (/etc/thinclient/update-keyring*.gpg) in the system image and in the start-up image
         (initrd.img) holds exactly the production keys' fingerprints (printed as "production keys: same", never a key);
       - the start-up image has nothing the test add-on brings (no test keyring, no live-bottom step);
@@ -52,6 +53,9 @@ KIOSK_TEST_ENV = 'etc/thinclient/kiosk-test.env'
 KEYRING_DIR = 'etc/thinclient'
 TEST_MARKS = ('singletest',)                          # the old test shell's name, laid in by hand before P303
 FORBIDDEN = tuple(test_addon.ADDON_PATHS) + tuple(test_addon.RUNNING_PATHS)
+# A private key every PC of a build would share (owner, 20 December 2026: "go, all six as recommended"): Debian's
+# ssl-cert placeholder ("snakeoil"), removed in the base stage (customize-base.sh). Nothing we run uses it.
+SHARED_KEYS = ('etc/ssl/private/ssl-cert-snakeoil.key', 'etc/ssl/certs/ssl-cert-snakeoil.pem')
 
 
 def sha256(path):
@@ -254,6 +258,9 @@ def scan(folder, production, allow=(), run=subprocess.run):
     bad = _forbidden(paths)
     findings += [f'system image: {p} (a test part)' for p in bad]
     lines.append(f'system image: test shell and test add-on parts: {"none" if not bad else len(bad)}')
+    shared = [p for p in SHARED_KEYS if p in paths]
+    findings += [f'system image: {p} (a placeholder key shared by every PC)' for p in shared]
+    lines.append(f'system image: shared placeholder keys: {"none" if not shared else len(shared)}')
     rings = _keyrings(paths)
     contents = squashfs_files(image, rings + [KIOSK_TEST_ENV], run)
     env = contents.get(KIOSK_TEST_ENV, b'')

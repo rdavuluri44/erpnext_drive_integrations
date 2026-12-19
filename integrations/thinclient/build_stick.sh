@@ -167,6 +167,13 @@ put() { dd if="$work/p$1.img" of="$img" bs=4M seek="$(( $(start "$1") * 512 ))" 
 # other sectors (one run, loaded at segment 0x820).
 # P274: TC_EFI of the disk the BIOS started (GRUB's first root: that disk, partition 1 on every stick and erase-installed
 # disk), never a namesake on another disk; by its name only when that disk has no menu there.
+# P296 follow-up (owner, 19 December 2026: "go, add both fixes to this update"): no "configfile" here. GRUB runs this file before
+# its normal mode, and normal mode reads $prefix/grub.cfg by itself; "configfile" read it once more first, as a menu
+# inside a menu. A menu opened by Shift or Esc was then that inner one, and Esc on it ("ESC to return previous menu")
+# left it: normal mode read the menu again, hidden, and the thin client started a second later (an old BIOS PC, 19
+# December 2026: "it showed the menu for a split second and booted normally"). Now the menu is read once, as GRUB's
+# top menu: opened by a key it stays until a line is chosen (Esc does nothing there). "clear" blanks the screen as
+# configfile did.
 cat > "$work/early.cfg" <<'EARLY'
 set tcboot=""
 regexp --set=1:tcboot '^([^,]*)' "$root"
@@ -176,7 +183,7 @@ else
   search --no-floppy --label --set=root TC_EFI
 fi
 set prefix=($root)/EFI/debian
-configfile $prefix/grub.cfg
+clear
 EARLY
 grub-mkimage -O i386-pc -d "$pcgrub" -o "$work/core.img" -c "$work/early.cfg" -p /EFI/debian \
   biosdisk part_gpt part_msdos fat ext2 search search_label search_fs_uuid configfile normal loadenv linux echo \

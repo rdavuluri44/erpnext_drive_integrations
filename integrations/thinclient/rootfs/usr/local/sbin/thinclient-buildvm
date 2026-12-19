@@ -38,7 +38,9 @@ import urllib.request
 sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
 sys.dont_write_bytecode = True
 import tcbuildvm  # noqa: E402
+import tchost  # noqa: E402
 import tcown  # noqa: E402
+import tcsettings  # noqa: E402
 
 STOP_SECONDS = 120        # how long stop waits for the VM to shut down (the unit's TimeoutStopSec is longer)
 STARTED_SECONDS = 60      # how long started waits for QEMU to run before it deletes the join key's copy anyway
@@ -67,6 +69,7 @@ def facts(cfg, mount=False):
            'kvm': os.path.exists(tcbuildvm.KVM), 'qemu': os.access(tcbuildvm.QEMU, os.X_OK),
            'mem_mb': tcbuildvm.memory_mb(), 'threads': tcbuildvm.threads(),
            'disk': '', 'internal': False, 'build_part': '', 'build_bytes': 0, 'free_bytes': None, 'image': None}
+    out['too_small'] = too_small()
     disk = tcown.own_disk()
     out['disk'] = disk
     out['short'] = short
@@ -86,6 +89,18 @@ def facts(cfg, mount=False):
             stat = os.statvfs(tcbuildvm.MOUNT)
             out['fs_bytes'] = stat.f_blocks * stat.f_frsize
     return out
+
+
+def too_small():
+    """Why this PC is under the desks' minimums (host.min_cpu_cores, host.min_monitors connected), '' when it is not
+    (owner, 19 December 2026: the build VM stays only on PCs that could run desks). Unreadable: '' (the other
+    conditions still decide)."""
+    try:
+        ok, why = tchost.minimums_met(tchost.settings(tcsettings.HOST_FILE), tchost.cpu_cores(),
+                                      tchost.connected_monitors(tchost.outputs()))
+    except (OSError, ValueError, KeyError, TypeError):
+        return ''
+    return '' if ok else why
 
 
 def build_part(disk, sector):

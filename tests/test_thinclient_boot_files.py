@@ -484,6 +484,35 @@ class LoaderAndBuild(unittest.TestCase):
         self.assertNotIn('!tc_route=desktop', service, 'desktops too')
         self.assertIn('OnBootSec=7min', (units / 'thinclient-stick-boot.timer').read_text(encoding='utf-8'))
 
+    def test_the_boot_files_follow_the_good_mark_at_once(self):
+        # 19 December 2026, an old BIOS PC with the thin client on its own disk: the new version's boot files (the new
+        # start menu) were written only by the timer, seven minutes into its first good start, so a restart before
+        # then kept the old menu. The good mark now starts the boot-files step itself; the timer stays as a second try.
+        units = MODULE / 'rootfs/etc/systemd/system'
+        good = (units / 'thinclient-stick-good.service').read_text(encoding='utf-8')
+        self.assertIn('ExecStart=/usr/local/sbin/thinclient-stick good\n'
+                      'ExecStartPost=-/usr/bin/systemctl --no-block start thinclient-stick-boot.service', good)
+        # a failed good mark runs no ExecStartPost: no boot files from a start that was not marked good
+        self.assertNotIn('ExecStopPost', good)
+        timer = (units / 'thinclient-stick-boot.timer').read_text(encoding='utf-8')
+        self.assertIn('ConditionPathExists=!/run/thinclient-menu', timer)
+        self.assertIn('ConditionPathExists=!/run/thinclient-menu',
+                      (units / 'thinclient-stick-good.timer').read_text(encoding='utf-8'),
+                      'the start menu\'s start marks nothing good, so it writes no boot files either')
+
+    def test_the_bios_loader_reads_the_menu_once(self):
+        # 19 December 2026: core.img's own config ran "configfile $prefix/grub.cfg", so the menu Shift or Esc showed
+        # was a menu inside a menu; Esc left it, GRUB's normal mode read the menu again, hidden, and the thin client
+        # started a second later. Normal mode reads $prefix/grub.cfg by itself: the early config only finds TC_EFI.
+        text = (MODULE / 'build_stick.sh').read_text(encoding='utf-8')
+        early = text[text.index('cat > "$work/early.cfg" <<\'EARLY\'\n'):]
+        early = early[early.index('\n') + 1:early.index('\nEARLY\n')]
+        lines = [line.strip() for line in early.splitlines()]
+        self.assertFalse([line for line in lines if line.split()[:1] in (['configfile'], ['source'], ['normal'])],
+                         'the menu is read once, by normal mode')
+        self.assertEqual(lines[-2:], ['set prefix=($root)/EFI/debian', 'clear'])
+        self.assertIn('-p /EFI/debian', text)
+
     def test_the_image_has_the_signature_checker(self):
         import thinclient as tc
         self.assertIn('sbsigntool', tc.CORE_PACKAGES)
