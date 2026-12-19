@@ -179,8 +179,11 @@ object Access {
     /** R21 (R29 of the web-only gaps plan, DocLists L7): the HR area (people, their leave and attendance): HR and the HR Head. The server decides each read. */
     fun hrArea(facts: Facts?): Boolean = facts != null && (facts.hr || facts.hrHead)
 
-    /** R19: Faces to check (piece 2): a project manager only. The server decides each item. */
-    fun faceChecks(facts: Facts?): Boolean = facts?.approves == true
+    /**
+     * R19: Faces to check (piece 2): a project manager; and the HR Head (P290: the first face of a site's only project
+     * manager is theirs to decide). The server decides each item.
+     */
+    fun faceChecks(facts: Facts?): Boolean = facts?.approves == true || facts?.hrHead == true
 
     /** R15: the person is known and has no face work: any face records of workers on this phone go. */
     fun faceWithdrawn(facts: Facts?): Boolean = facts != null && !faceWork(facts)

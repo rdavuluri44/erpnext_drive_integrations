@@ -395,6 +395,11 @@ object SignIn {
         "0a9857c26983",
         // 19 Dec 2026 (additive): fd05fb30087d, P297 (#426) merged with the owner's main 650d0171 (P299 #418).
         "fd05fb30087d",
+        // 19 Dec 2026 (additive): d594da4ad1f9, P290 merged with the owner's main 78d6080f (not merged):
+        // `face_registrations_list` (HR's list of new face registrations, core NewFaces) and `face_registration_decide`
+        // without "check in first" for a first registration while the deciding project manager has no confirmed face;
+        // with everything of that main. It replaced the unreleased d1407fa05658, 4bbf0eed2835, cc8870aac3e3 and 59aeb792f3be.
+        "d594da4ad1f9",
     )
 
     private val encoder = Base64.getUrlEncoder().withoutPadding()

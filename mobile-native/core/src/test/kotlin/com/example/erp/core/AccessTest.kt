@@ -193,7 +193,9 @@ class AccessTest {
         fun sees(vararg extra: Pair<String, Any?>) = Access.faceChecks(Access.facts(answer(*extra)))
         assertEquals("a project manager", true, sees("employee" to "E1", "sites" to listOf(site("approver"))))
         assertEquals("the admin as such (P159)", false, sees("manager" to true))
-        assertEquals("HR and the HR Head as such", false, sees("employee" to "E1", "hr" to true, "hr_head" to true))
+        assertEquals("HR as such", false, sees("employee" to "E1", "hr" to true))
+        // P290: the HR Head decides the first face of a site's only project manager; the server lists only that.
+        assertEquals("the HR Head", true, sees("employee" to "E1", "hr" to true, "hr_head" to true))
         assertEquals("a supervisor", false, sees("employee" to "E1", "sites" to listOf(site("supervisor"))))
         assertEquals("an engineer", false, sees("employee" to "E1", "sites" to listOf(site("verifier"))))
         assertEquals("nobody known", false, Access.faceChecks(null))

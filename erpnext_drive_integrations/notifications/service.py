@@ -16,6 +16,7 @@ from frappe import _
 from erpnext_drive_integrations.notifications import rules
 
 RECORD = 'Notification Record'
+FACE_ENROLMENT = 'Field Face Enrolment'  # P290: a waiting first face registration (custom_hr.face_service.alert_confirmers)
 SETTINGS = 'Notification Service Settings'
 SETTING_FIELDS = ('day_start', 'day_end', 'reminder_hours', 'notice_mail', 'notice_mail_after_hours',
                   'notice_mail_within_days', 'keep_days')
@@ -329,6 +330,13 @@ def _close(rows, doctype, name):
     return len(rows)
 
 
+def close_others(doctype, name, keep):
+    """Close the waiting records of this thing whose person is not in `keep` any more (P290: a face's alert follows who
+    may decide it), and remove their alerts from those phones."""
+    rows = frappe.get_all(RECORD, filters=_open(reference_doctype=doctype, reference_name=name), fields=FIELDS)
+    return _close([r for r in rows if r.user not in set(keep)], doctype, name)
+
+
 def forget(user):
     """A disabled person waits for nothing: close their records, send nothing."""
     now = frappe.utils.now_datetime()
@@ -340,6 +348,9 @@ def forget(user):
 def state_now(doctype, name):
     """The state a waiting record is compared with: the attendance entry's state or the document's workflow state;
     None when the document or its workflow is gone."""
+    if doctype == FACE_ENROLMENT:  # P290: 'first' while a first registration waits; None once decided or gone
+        row = frappe.db.get_value(doctype, name, ['awaiting_confirmation', 'pending_kind'], as_dict=True)
+        return 'first' if row and row.awaiting_confirmation and row.pending_kind == 'first' else None
     if doctype == rules.ATTENDANCE:
         row = frappe.db.get_value(doctype, name, ['state', 'hr_confirmation_required', 'hr_confirmed_at'], as_dict=True)
         return rules.attendance_state(row.state or '', row.hr_confirmation_required, row.hr_confirmed_at) if row             else None
@@ -357,6 +368,21 @@ def heal():
         if row.reference_doctype == rules.ATTENDANCE or row.reason == 'approval':
             things.setdefault((row.reference_doctype, row.reference_name), []).append(row)
     closed = 0
+    # P290: every waiting first face, with an open record or none yet (an alert missed, a move, a project manager or
+    # the HR Head who may decide it now): its alerts follow who may decide it; `notify` makes no second record.
+    waiting_faces = set()
+    features = frappe.conf.get('cloud_features') or {}
+    if features.get('custom_hr', features.get('field', True)) is not False:  # as hooks.py switches custom_hr
+        try:
+            from erpnext_drive_integrations.custom_hr import face_service
+            waiting_faces = set(face_service.waiting_firsts())
+            for name in sorted(waiting_faces):
+                face_service.alert_confirmers(name)
+        except Exception:  # noqa: BLE001 - the face part never stops the rest of the hourly check
+            frappe.log_error(title='Notifications: the waiting faces were not checked')
+            waiting_faces = set()
+    for key in [k for k in things if k[0] == FACE_ENROLMENT and k[1] in waiting_faces]:
+        things.pop(key)
     for (doctype, name), rows in things.items():
         current = state_now(doctype, name)
         closed += _close([r for r in rows if rules.moved_on(r.state, current)], doctype, name)

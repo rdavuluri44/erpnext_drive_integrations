@@ -866,10 +866,6 @@ private fun RecordsView(records: List<SentRecord>?, sites: List<TeamSite>, onBac
 private fun EntryView(name: String, pages: EntryPages, sites: List<TeamSite>, editable: TeamWorker?, wide: Boolean, onBack: () -> Unit, onChange: (TeamWorker) -> Unit) = AttendancePage {
     var page by remember(name) { mutableStateOf<EntryPage?>(null) }
     var loaded by remember(name) { mutableStateOf(false) }
-    // The picture lives only while this page is open.
-    var picture by remember(name) { mutableStateOf<ImageBitmap?>(null) }
-    var pictureAsked by remember(name) { mutableStateOf(false) }
-    var pictureFailed by remember(name) { mutableStateOf(false) }
     LaunchedEffect(name) {
         pages.entry(name) {
             page = it
@@ -905,30 +901,43 @@ private fun EntryView(name: String, pages: EntryPages, sites: List<TeamSite>, ed
                 )) Text(line, style = MaterialTheme.typography.bodyLarge)
             }
             if (!rejected && editable != null) OutlineButton("Change this entry", { onChange(editable) })
-            Eyebrow("Photo")
-            val shown = picture
-            when {
-                !entry.hasPhoto -> Text("No photo was kept.", style = MaterialTheme.typography.bodyLarge, color = Look.Muted)
-                shown != null -> {
-                    // A person's photo: kept off screenshots and the recent-apps picture while it shows, in every build.
-                    KeepOffScreenshots()
-                    Image(shown, contentDescription = "The photo of this entry", modifier = Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth)
-                    OutlineButton("Hide the photo", { picture = null; pictureAsked = false })
-                }
-                else -> {
-                    if (pictureFailed) Status(StatusKind.BAD, "The photo could not be loaded.")
-                    if (pictureAsked && !pictureFailed) Status(StatusKind.WAIT, "Loading the photo.")
-                    else OutlineButton("Show the photo", {
-                        pictureAsked = true
-                        pictureFailed = false
-                        pages.photo(name) { loadedPicture ->
-                            picture = loadedPicture
-                            pictureFailed = loadedPicture == null
-                        }
-                    })
-                }
-            }
+            EntryPhoto(name, entry.hasPhoto, pages.photo)
         }
     }
     if (wide) OutlineButton("Close", onBack)
+}
+
+/**
+ * An entry's photo on request (cleanup 2.40): [load] (`entry_photo`) decodes it in memory only, never a file or the
+ * gallery; it lives only while this page is open, kept off screenshots while it shows. A failed load says so in words.
+ * Shared by My team's entry page and the approver's entry page in Inbox (b128).
+ */
+@Composable
+internal fun EntryPhoto(name: String, hasPhoto: Boolean, load: (name: String, done: (ImageBitmap?) -> Unit) -> Unit) {
+    var picture by remember(name) { mutableStateOf<ImageBitmap?>(null) }
+    var pictureAsked by remember(name) { mutableStateOf(false) }
+    var pictureFailed by remember(name) { mutableStateOf(false) }
+    Eyebrow("Photo")
+    val shown = picture
+    when {
+        !hasPhoto -> Text("No photo was kept.", style = MaterialTheme.typography.bodyLarge, color = Look.Muted)
+        shown != null -> {
+            // A person's photo: kept off screenshots and the recent-apps picture while it shows, in every build.
+            KeepOffScreenshots()
+            Image(shown, contentDescription = "The photo of this entry", modifier = Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth)
+            OutlineButton("Hide the photo", { picture = null; pictureAsked = false })
+        }
+        else -> {
+            if (pictureFailed) Status(StatusKind.BAD, "The photo could not be loaded.")
+            if (pictureAsked && !pictureFailed) Status(StatusKind.WAIT, "Loading the photo.")
+            else OutlineButton("Show the photo", {
+                pictureAsked = true
+                pictureFailed = false
+                load(name) { loadedPicture ->
+                    picture = loadedPicture
+                    pictureFailed = loadedPicture == null
+                }
+            })
+        }
+    }
 }

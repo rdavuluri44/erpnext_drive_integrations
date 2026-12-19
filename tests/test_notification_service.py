@@ -90,7 +90,8 @@ class Site:
         self.trying, self.pending, self.events, self.no_mail = set(), set(), [], set()
         self.commits = []   # P299: how many pushes had gone out at each commit (the claim commits before sending)  # P299: phones Google does not take now; their records
         self.locked_reads, self.during_push = 0, None  # N28: what happens while an alert is on its way
-        fake.conf, fake.session.user = {}, 'actor@x'
+        # The faces' part of the hourly check (P290) is custom_hr's, tested in test_custom_hr_face_review.py.
+        fake.conf, fake.session.user = {'cloud_features': {'custom_hr': False}}, 'actor@x'
         fake.utils = types.SimpleNamespace(now_datetime=lambda: self.now, escape_html=lambda s: s.replace('<', '&lt;'),
                                            get_url_to_form=lambda d, n: f'https://erp.example/desk/{d}/{n}')
         fake.db = types.SimpleNamespace(exists=self.exists, get_value=self.get_value, set_value=self.set_value,
@@ -98,7 +99,7 @@ class Site:
                                         commit=lambda: self.commits.append(len(self.pushes)))
         fake.get_all, fake.get_doc, fake.enqueue = self.get_all, self.get_doc, self.enqueue
         fake.sendmail = lambda **mail: self.mails.append(mail)
-        fake.log_error = lambda *a: None
+        fake.log_error = lambda *a, **k: None
         fake.has_permission = lambda doctype, ptype, name, user: (user, name) in self.readable
         fake.get_cached_value = lambda doctype, name, field: self.workflows[name][field]
         workflow_module.get_workflow_name = lambda doctype: doctype if doctype in self.workflows else None
@@ -481,6 +482,18 @@ class Decided(unittest.TestCase):
         site.jobs = []
         service.deliver(made)
         self.assertEqual((len(site.pushes), site.signals), (1, []))
+
+    def test_close_others_closes_only_who_is_not_kept_and_removes_only_that_phone(self):
+        # P290: a face's alert follows who may decide it; the person kept keeps the record and the alert.
+        site = Site(phones={'pm1@x', 'pm2@x'})
+        service.notify(['pm1@x', 'pm2@x'], rules.DECIDE, 'Field Face Enrolment', 'EMP-1', reason='approval', state='first')
+        site.commit()
+        self.assertEqual(service.close_others('Field Face Enrolment', 'EMP-1', ['pm1@x']), 1)
+        self.assertIsNone(site.record('pm1@x')[0].resolved_at)
+        self.assertEqual(site.record('pm2@x')[0].resolved_at, site.now)
+        self.assertIsNone(site.record('pm2@x')[0].open_key)
+        self.assertEqual(site.signals, [(['pm2@x'], 'remove', {'pm2@x': mark('pm2@x', 'Field Face Enrolment', 'EMP-1')}, True)])
+        self.assertEqual(service.close_others('Field Face Enrolment', 'EMP-1', ['pm1@x']), 0, 'nothing more to close')
 
     def test_records_of_the_current_state_stay(self):
         site = Site(phones={'pm@x', 'dir@x'})

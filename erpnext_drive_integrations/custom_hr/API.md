@@ -1662,7 +1662,8 @@ is listed once, as a worker. Older apps ignore `staff` and show them as workers.
 Takes `site` (optional). Who: the project manager (approver) of the workers' sites: each sees the registrations of
 the workers of their sites, of every kind (owner, 1 December 2026: an HR manager no longer sees or decides them; a
 worker without a site is listed for nobody). Answers
-`registrations[]`: `employee`, `employee_name`, `site`, `registered_by`, `registered_at`, `look_alike` (true for
+`registrations[]`: `employee`, `employee_name`, `site` and, since P290, `site_label` (the site's name, null when it
+is gone), `registered_by`, `registered_at`, `look_alike` (true for
 the look-alike override), `replaces_a_face` (true when templates are in use today), `may_decide` (false for the
 person's own registration), and since P135 `kind` (`first` since 1 December 2026, `second`, `look_alike`,
 `reregistration`, `after_deletion`, and since P159 `model_change`: registered again after the face model changed,
@@ -1681,11 +1682,34 @@ since it was opened is not decided (`changed`, 417), and `request_id`, so a repe
 Who: only the project manager (approver) of the worker's site, as a member of its list (P159: never the admin), for every kind (`first`, `second`, `look_alike`,
 `reregistration`, `after_deletion`; owner, 1 December 2026: confirming is an approval, the project manager's job),
 never the person who registered the face nor the one who asked for the re-registration nor the worker
-(`not_allowed`). A worker without a site is refused with `worker_has_no_site` ("This worker has no site, so no project
+(`not_allowed`). One exception (P290, owner 17 December 2026): the **first** registration of a site's **only** project
+manager is decided by the HR Head (HR Manager), with the whole presence gate and no check-in exemption; it is listed
+for them in `face_registrations_pending`. Any other worker or kind, or a second project manager on the site: no. A worker without a site is refused with `worker_has_no_site` ("This worker has no site, so no project
 manager can confirm the face. Assign the worker to a site first."): nobody else decides in their place. `Confirm` puts the new templates in use, removes the old face's self-update templates and
 starts the worker's failed attempts and picks afresh; `Reject` deletes them (a look-alike with no earlier face keeps
 no record, and its consent is ended). The request of a re-registration is closed as approved or rejected. Answers
 `employee`, `decision`, `record_removed`. The person who registered it is told.
+**Check in first (P172) and P290 (owner, 17 December 2026):** like every approval it needs the day's check-in
+(`no_check_in`), except for a **first** registration while the person deciding has an active employee record and no
+confirmed face of their own (a new site's project manager could otherwise confirm nobody). No exemption for a first
+registration registered as a look-alike of another employee (P125), nor for a decider whose own face was deleted as
+a wrong face or a registration of whose own face (of any kind, on any of their Employee records) was rejected; only
+the person who may decide the registration is ever exempt. The key phone, the signed
+decision and the other presence rules (`phone_only`, `away_today`, `key_suspended`, `signature_*`) always apply.
+Since P290 a decided first registration records its state, the decider and the time for `face_registrations_list`.
+
+### `face_registrations_list` (GET)
+
+P290 (owner, 17 December 2026). Takes `start` (default 0) and `limit` (1 to 50, default 20); out of range:
+`paging_invalid`. Who: HR only (HR Manager, HR User; anyone else `not_allowed`, 403): the HR Head (HR Manager) every
+site's, an HR Exec the sites of their projects. Answers `registrations[]`, every **first** face registration made
+since P290, newest first: `employee`, `employee_name`, `site` (the worker's site when registered, its ID) and
+`site_label` (that site's name, null when the site is gone), `registered_at`,
+`registered_by` with `registered_by_name` and `registered_by_role_word`, `closest_other_score` (the new face's highest
+score against any other person's confirmed face, four places; null when there was none; never whose face),
+`state` (`waiting`, `confirmed`, `rejected`, or `stopped`: it waited and its consent ended, registered again or the
+person left), and `decided_by` with `decided_by_name`, `decided_by_role_word`, and `decided_at` (null while it
+waits); and `more` (true when rows follow this page). No templates, no photographs.
 
 ### `face_agreement` (GET)
 

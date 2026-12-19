@@ -118,7 +118,7 @@ class MainActivity : FragmentActivity() {
     /** Inbox through the signed-in connection; offered only while someone is signed in. */
     // R11: an approval's attachments come through the same file lane as Drive's.
     private val serverInbox by lazy {
-        ServerInbox(keptReader, account.transport, account.tracer, { method, args, part, size, progress, seen -> account.fetch(method, args, part, size, progress, seen = seen) }) { (account.door as? Door.In)?.person?.user }
+        ServerInbox(keptReader, account.transport, account.tracer, { method, args, part, size, progress, seen -> account.fetch(method, args, part, size, progress, seen = seen) }, picture = account::picture) { (account.door as? Door.In)?.person?.user }
     }
 
     /** My HR (leave asked and cancelled online, R1) and Cockpit's figures through the signed-in connection; offered only while someone is signed in. */
@@ -182,7 +182,8 @@ class MainActivity : FragmentActivity() {
     private val serverCockpit by lazy { ServerCockpit(keptReader) }
     /** R29: HR's area, read live as the person (never kept). */
     private val serverHrPeople by lazy { ServerHrPeople(account.reader, serverAdminLists, writesOn = { com.example.erp.core.HrWrites.server((account.door as? Door.In)?.contract) }, markOn = { com.example.erp.core.HrWrites.mayMark(SettingsInUse.now) },
-        hrHead = { (account.door as? Door.In)?.facts?.hrHead == true }, me = { (account.door as? Door.In)?.person?.user }) }
+        hrHead = { (account.door as? Door.In)?.facts?.hrHead == true }, me = { (account.door as? Door.In)?.person?.user },
+        newFacesOn = { com.example.erp.core.NewFaces.server((account.door as? Door.In)?.contract) }) }
     /** Tasks through the signed-in connection; offered only while someone is signed in. */
     private val serverTasks by lazy { ServerTasks(keptReader, account.transport, account.tracer, outbox, lateDays = { SettingsInUse.now.lateSaveMaxDays }) }
     /** Project files through the signed-in connection (Drive door A); offered only while someone is signed in. */

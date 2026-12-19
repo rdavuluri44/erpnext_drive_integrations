@@ -46,7 +46,10 @@ enum class About(val code: String, val noun: String) {
     PETTY_CASH("petty_cash", "Petty cash"),
     STORE("store", "Store issue"),
     TASK("task", "Task"),
-    MACHINERY("machinery", "Machinery working");
+    MACHINERY("machinery", "Machinery working"),
+
+    /** P290: a new worker's first face, for the project manager who confirms it. */
+    FACE("face", "New face");
 
     val words: String get() = "$noun waiting"
 

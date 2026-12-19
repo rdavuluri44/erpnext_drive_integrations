@@ -192,6 +192,7 @@ private fun Figure(card: NumberCard, figure: Part<BigDecimal>?, lead: Lead?, onO
         lead == Lead.NUMBER -> "Opens Verify my number."
         lead == Lead.EXCEPTIONS -> "Opens Attendance exceptions."
         lead == Lead.ZONES -> "Opens Site zones."
+        lead == Lead.FACE_CHECKS -> "Opens Faces to check."
         listable -> "Opens its list."
         else -> Cockpit.NO_LIST
     }

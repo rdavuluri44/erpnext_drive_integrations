@@ -314,13 +314,14 @@ class ServerInboxTest {
 
     private fun reach(node: SemanticsNodeInteraction) = node.also { runCatching { it.performScrollTo() } }
 
-    /** The delta of 5 Dec: what came back carries "Needs fix" with its mark; the calm foot says nothing else waits, and reads again. */
+    /** b125 (R9): a row returned before 1 December carries its state word, never "Needs fix"; the calm foot says nothing else waits, and reads again. */
     @Test
-    fun aReturnedRowSaysNeedsFixAndTheFootReadsAgain() {
+    fun aReturnedRowSaysItsStateNotNeedsFixAndTheFootReadsAgain() {
         listReply = Reply.Answer(200, fields = mapOf("items" to "[" + row("55555555555555555555555555555555", "returned", Approvals.ATTENDANCE, "FAE-5", "attendance") + "]"))
         show()
         waitFor(Approvals.RETURNED_HEADING)
-        shown("Needs fix")
+        shown(Approvals.RETURNED_WORD)
+        absent("Needs fix")
         shown("No other requests need you right now.")
         val again = compose.onNode(hasText("Read it again") and hasClickAction()).fetchSemanticsNode().boundsInRoot
         assertTrue("$again", again.height >= 48 * compose.density.density - 1 && again.width >= 180 * compose.density.density - 1)

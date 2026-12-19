@@ -61,6 +61,12 @@ import kotlinx.coroutines.withContext
 /** What Faces to check shows, as read: who reads ([me], never shown), the waiting registrations and photos, the sites' labels. */
 class FaceChecks(val me: String?, val registrations: List<WaitingRegistration>, val captures: List<QueuedCapture>, val labels: Map<String, String>) {
     fun place(site: String?): String? = site?.let { labels[it] ?: it }
+
+    /** P290: a registration's site by name: the server's `site_label`, else the person's own label; never the ID. */
+    fun place(r: WaitingRegistration): String? = r.siteLabel ?: r.site?.let { labels[it] }
+
+    /** The person is a project manager somewhere (has a team photo queue); the HR Head as such is not. */
+    val approver: Boolean get() = labels.isNotEmpty()
 }
 
 /**
@@ -250,15 +256,17 @@ private fun Page(onBack: () -> Unit, title: String, padding: androidx.compose.ui
 
 @Composable
 private fun FaceLists(checks: FaceChecks, selected: String?, onOpen: (Opened) -> Unit, again: () -> Unit) {
-    Text("Confirm new face registrations, and check team photos the face match was not sure about. Each decision needs your fingerprint.", style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
+    Text(if (checks.approver) "Confirm new face registrations, and check team photos the face match was not sure about. Each decision needs your fingerprint."
+        else "Confirm new face registrations. Each decision needs your fingerprint.", style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
     SectionHeader("Registrations to confirm")
     if (checks.registrations.isEmpty()) Notice(StatusKind.OK, "No face registrations wait for you.")
     for (r in checks.registrations) {
-        val line = listOfNotNull(checks.place(r.site), FaceRegistration.kindWords(r.kind)).joinToString(", ")
+        val line = listOfNotNull(checks.place(r), FaceRegistration.kindWords(r.kind)).joinToString(", ")
         RowCard(R.drawable.ic_person, regTitle(r), line, pill = StatusKind.WAIT to "Waiting", selected = selected == regKey(r), chevron = true, onClick = { onOpen(Opened(checks, r, null)) })
     }
-    SectionHeader("Team photos to check")
-    if (checks.captures.isEmpty()) Notice(StatusKind.OK, "No team photos wait for you.")
+    // P290: the HR Head (no site as project manager) has no team photos; that part is not shown at all.
+    if (checks.approver) SectionHeader("Team photos to check")
+    if (checks.approver && checks.captures.isEmpty()) Notice(StatusKind.OK, "No team photos wait for you.")
     for (c in checks.captures) {
         val pill = if (c.suggested != null) StatusKind.INFO to "Face match" else StatusKind.WARN to "No face match"
         RowCard(R.drawable.ic_groups, "Team photo, ${checks.place(c.site) ?: "no site"}", FaceQueue.taken(c), pill = pill, selected = selected == capKey(c), chevron = true, onClick = { onOpen(Opened(checks, null, c)) })
@@ -387,7 +395,7 @@ private fun DecisionPage(
                 retry.args["reason"]?.let { Text("Reason: $it", style = MaterialTheme.typography.bodyLarge, color = Look.Ink) }
                 MainButton("Try again", { send(retry) })
             }
-            reg != null -> RegistrationButtons(reg, reason, { reason = it }) { confirm ->
+            reg != null -> RegistrationButtons(reg, checks.me, reason, { reason = it }) { confirm ->
                 val args = FaceRegistration.decideArgs(reg.employee, confirm, reason, reg.version, "")
                 if (args == null) {
                     answer = StatusKind.WARN to (FaceRegistration.reasonProblem(reason) ?: "Nothing to decide.")
@@ -415,7 +423,7 @@ private fun DecisionPage(
 
 @Composable
 private fun RegistrationFacts(checks: FaceChecks, r: WaitingRegistration) {
-    checks.place(r.site)?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = Look.Ink) }
+    checks.place(r)?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = Look.Ink) }
     FaceRegistration.kindWords(r.kind)?.let { Text("$it.", style = MaterialTheme.typography.bodyLarge, color = Look.Ink) }
     FaceRegistration.registeredWords(r)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Look.Muted) }
     FaceRegistration.requestedWords(r)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Look.Muted) }
@@ -424,9 +432,9 @@ private fun RegistrationFacts(checks: FaceChecks, r: WaitingRegistration) {
 }
 
 @Composable
-private fun RegistrationButtons(r: WaitingRegistration, reason: String, onReason: (String) -> Unit, onDecide: (confirm: Boolean) -> Unit) {
+private fun RegistrationButtons(r: WaitingRegistration, me: String?, reason: String, onReason: (String) -> Unit, onDecide: (confirm: Boolean) -> Unit) {
     if (!r.mayDecide) {
-        Notice(StatusKind.INFO, "You cannot decide this one.")
+        Notice(StatusKind.INFO, FaceRegistration.cannotDecide(r, me))
         return
     }
     MainButton("Confirm with your fingerprint", { onDecide(true) })

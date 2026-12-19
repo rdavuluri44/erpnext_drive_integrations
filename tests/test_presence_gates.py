@@ -572,6 +572,27 @@ class NoCheckInNoWork(Site):
         self.sign_in('phone')
         self.refused('no_check_in', presence.guard, 'approve')
 
+    def test_p290_leaves_out_only_the_check_in_and_is_not_remembered(self):
+        # P290: face_registration_decide on a first registration, while the deciding person has no confirmed face.
+        self.sign_in('phone')
+        presence.checked_in.return_value = False
+        presence.guard('approve', check_in=False)
+        self.refused('no_check_in', presence.guard, 'approve')  # the next approve of the request is checked again
+        self.sign_in('qr', sid='s2')
+        self.refused('phone_only', presence.guard, 'approve', None, None, None, False)
+
+    def test_p290_keeps_the_suspension_and_the_away_day(self):
+        presence.checked_in.return_value = False
+        fake.db.incidents['INC-9'] = Incident(name='INC-9', user='pm@x', day=datetime.date(2026, 12, 2), state='Suspended')
+        self.sign_in('phone')
+        self.refused('key_suspended', presence.guard, 'approve', None, None, None, False)
+        fake.db.incidents.clear()
+        fake.cache = Cache()  # the suspension is cached for a few minutes
+        presence.away_today.return_value = 'on_leave'
+        self.sign_in('phone', sid='sid-2')
+        self.refused('away_today', presence.guard, 'approve', None, None, None, False)
+        self.assertEqual(len(fake.db.incidents), 1, 'the day is flagged as for any approve')
+
 
 class QueuedCheckIn(Site):
     """D1: an own check-in waiting to sync on the key phone counts, when the phone shows it signed."""
@@ -1703,6 +1724,11 @@ class SignedDecisions(Site):
         with mock.patch.object(fake.db, 'exists', side_effect=lambda doctype, filters=None: doctype == 'App Request'
                                and filters == {'request_id': 'r' * 20, 'user': 'pm@x'}):
             presence.guard('verify')
+
+    def test_p290_an_exempt_decision_is_still_signed(self):
+        presence.checked_in.return_value = False
+        self.app_request()
+        self.refused('signature_needed', presence.guard, 'approve', None, None, None, False)
 
     def test_unsigned_is_refused_and_submit_is_never_signed(self):
         self.app_request()

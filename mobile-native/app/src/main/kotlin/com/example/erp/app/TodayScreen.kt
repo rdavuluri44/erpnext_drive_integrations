@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import com.example.erp.core.Card
 import com.example.erp.core.CardKind
 import com.example.erp.core.Format
+import com.example.erp.core.FaceWork
 import com.example.erp.core.Lead
 import com.example.erp.core.Today
 import com.example.erp.core.TodayFacts
@@ -90,8 +91,8 @@ private fun icon(kind: CardKind) = when (kind) {
  * exists for this person. From the top: the first row as the owner's picture of 5 December 2026 has it (the site and
  * the date in a small line over the title "Cockpit"; at the right the round account button and the round button for
  * signing in on a computer); "Online" or "Offline" and the status line; the green card
- * (core `Today.vault`), only when something needs the person (what waits for their decision, what they verify, the
- * team entries that came back: counts only, with a pill to each place) or when the Inbox count is not known; the
+ * (core `Today.vault`), only when something needs the person (what waits for their decision, what they verify: the
+ * rows the bar's Inbox number counts, counts only, with one pill to Inbox) or when the Inbox count is not known; the
  * attendance cards (the person's own day, the team's with its bar); "Tasks Today" (counts by
  * kind, never a task's words: the owner, 5 December 2026); then the other cards. A card is one tap to one place; a
  * card whose screen is not built yet is shown but is not a button. Phone: one column. Tablet: two (the vault and
@@ -119,8 +120,8 @@ fun TodayScreen(
     val retry = !auto || Recover.slow
     // Walk F5, R4: a card whose place is not shown here (roles, modules) is not shown at all.
     val all = Today.cards(facts, now).filter { it.lead == null || it.lead in open }
-    // What needs the person (decisions, checks, entries that came back) is the green card's, said once: the person's
-    // own day and the team's are the cards under it.
+    // What needs the person (decisions, checks) is the green card's, said once; the team's rejected entries ask nothing
+    // of the person (P159, b125) and are in My sent records: the person's own day and the team's are the cards under it.
     val hero = Today.vault(facts, now, open)
     val cards = all.filter { it.kind != CardKind.TO_VERIFY && it.kind != CardKind.TO_APPROVE && it.kind != CardKind.RETURNED }
     val (first, others) = cards.partition { it.kind == CardKind.MY_ATTENDANCE || it.kind == CardKind.MY_TEAM }
@@ -135,7 +136,7 @@ fun TodayScreen(
                 hero.label, hero.figure, hero.line, chip = hero.urgent.takeIf { it > 0 }?.let { "$it urgent" },
                 // The main pill leads to the most pressing kind's place; nothing known (the list could not be read): it reads again.
                 action = hero.action?.let { it.label to { onOpen(it.lead) } } ?: ("Try again" to onRefresh).takeIf { retry },
-                actionIcon = hero.action?.let { if (it.lead == Lead.INBOX) R.drawable.ic_inbox else R.drawable.ic_tasks },
+                actionIcon = hero.action?.let { when (it.lead) { Lead.INBOX -> R.drawable.ic_inbox; Lead.FACE_CHECKS -> R.drawable.ic_person; else -> R.drawable.ic_tasks } },
                 chips = hero.chips.map { it.label to { onOpen(it.lead) } },
             )
         }
@@ -390,6 +391,8 @@ private fun TasksCard(rows: List<TaskRow>?, count: Int?, online: Boolean, onOpen
 fun ServerCockpitScreen(
     server: ServerAttendance, onOpen: (Lead) -> Unit, open: Set<Lead>, figures: ServerCockpit? = null,
     inbox: Reading<List<WaitingItem>>? = null, tasks: Pair<Reading<TaskBook>, List<String>>? = null, onReload: () -> Unit = {},
+    /** b128: the frame's reading of Faces to check (counts only); null: this person has no Faces to check. */
+    faces: Reading<FaceWork>? = null,
     person: String? = null, onAccount: (() -> Unit)? = null, onComputer: (() -> Unit)? = null, computerNote: String = COMPUTER_LATER,
     clock: () -> LocalDateTime = LocalDateTime::now,
     /** R20: a figure's own list in the app; R22: [admin] sees why a card is not shown. */
@@ -432,7 +435,7 @@ fun ServerCockpitScreen(
     val shown = read
     val now = remember(tick, shown, inbox, tasks) { clock() }
     // Until the frame's readings have answered too: never a card that says "could not be read" for a reading still on its way.
-    if (shown == null || inbox?.done == false || tasks?.first?.done == false) {
+    if (shown == null || inbox?.done == false || tasks?.first?.done == false || faces?.done == false) {
         CockpitType {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 Column(Modifier.fillMaxSize().padding(cockpitMargin(maxWidth)), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -450,7 +453,8 @@ fun ServerCockpitScreen(
     val who = (own.sites.orEmpty().map { it.label } + team.sites.orEmpty().filter { it.supervisor || it.verifier }.map { it.label }).distinct().joinToString(", ").ifEmpty { "No site yet" }
     val book = tasks?.first?.value
     val facts = Today.fromServer(own, team)
-        .let { if (inbox != null) Today.withInbox(it, inbox.value, now) else it }
+        .let { if (inbox != null) Today.withInbox(it, inbox.value, now, facesApart = faces?.value != null) else it }
+        .let { if (faces != null) Today.withFaces(it, faces.value) else it }
         // Counted on the server's day of that reading, as the bar's number is.
         .let { if (tasks != null) Today.withTasks(it, book?.lists, book?.today?.atStartOfDay() ?: now, tasks.second) else it }
     // b42: whatever Cockpit names as not read (attendance, its later reads too, approvals, tasks), or read without a

@@ -56,6 +56,8 @@ CODES = (
     'no_manual_removal',
     # Owner, 2 December 2026 (5.9 on #225): a re-registration is asked for within the worker's department only.
     'other_department',
+    # P290 (owner, 17 December 2026): HR's list of new face registrations asks for a page of 1 to 50 rows.
+    'paging_invalid',
 )
 DELETION_REASONS = {'employment_ended': 'Employment ended', 'wrong_face': 'Wrong face found'}
 

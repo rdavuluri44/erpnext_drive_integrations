@@ -24,6 +24,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.dp
 import com.example.erp.core.About
 import com.example.erp.core.Approvals
@@ -32,6 +33,7 @@ import com.example.erp.core.EntryPage
 import com.example.erp.core.EntryState
 import com.example.erp.core.Format
 import com.example.erp.core.PendingTeamRequest
+import com.example.erp.core.FaceWork
 import com.example.erp.core.Lead
 import com.example.erp.core.OfflineCopies
 import com.example.erp.core.OtherApprovals
@@ -64,7 +66,12 @@ import kotlinx.coroutines.withContext
  * what waits and for one entry (GET), [writer] for a decision, through the one [Saver] with its trace. Every function
  * blocks: call it off the main thread. Nothing it reads is kept beyond the screen that shows it.
  */
-class ServerInbox(private val reader: Transport, writer: Transport, tracer: Tracer, fetcher: FileFetch? = null, user: () -> String?) {
+class ServerInbox(
+    private val reader: Transport, writer: Transport, tracer: Tracer, fetcher: FileFetch? = null,
+    /** b128: one picture the server answers as an image (`Account.picture`), in memory only; null: none. */
+    private val picture: (method: String, args: Map<String, String?>) -> ByteArray? = { _, _ -> null },
+    user: () -> String?,
+) {
     /** The phone sign-up's requests (P82): their own page, not the web; [user] the signed-in user, for SC17. */
     val signups = ServerSignups(reader, writer, tracer, user)
     private val codes = RefusalCodes(writer)
@@ -77,6 +84,9 @@ class ServerInbox(private val reader: Transport, writer: Transport, tracer: Trac
         val reply = reader.call(method, args, UUID.randomUUID().toString())
         return if (reply is Reply.Answer && reply.status in 200..299) reply.fields else null
     }
+
+    /** b128: the entry's photo (`entry_photo`, which the server gives whoever may view the entry), decoded in memory only; null: none. */
+    fun photo(name: String): ImageBitmap? = picture(ServerAttendance.ENTRY_PHOTO, mapOf("name" to name))?.let { ServerAttendance.decoded(it) }
 
     /** What waits for the person; null when it could not be read (no connection, refused, damaged). */
     fun waiting(): List<WaitingItem>? = read(Approvals.WAITING)?.let { Approvals.waiting(mapOf("items" to ServerAttendance.nested(it["items"]))) }
@@ -235,6 +245,13 @@ fun ServerInboxScreen(
     onException: ((String) -> Unit)? = null,
     /** P215 (S8): opens Site zones, where a waiting zone is decided; null when this person has no such tool. */
     onZones: (() -> Unit)? = null,
+    /** P290: Faces to check, where a waiting first face registration is confirmed; null when this person has no such tool. */
+    onFaceChecks: (() -> Unit)? = null,
+    /**
+     * b128: what waits in Faces to check (counts only), read by the frame; null: not read or not this person's. Shown as
+     * its own rows leading to [onFaceChecks]; a face registration's row of the list is then not shown again.
+     */
+    faces: FaceWork? = null,
     /** P173 (other approvals): My attendance to check in, and signing out. */
     onCheckIn: (() -> Unit)? = null, onSignOut: (() -> Unit)? = null,
 ) {
@@ -363,6 +380,11 @@ fun ServerInboxScreen(
             onNumber()
             return@LaunchedEffect
         }
+        if (found != null && Approvals.lead(found.doctype) == Lead.FACE_CHECKS && onFaceChecks != null) {
+            onJumped()
+            onFaceChecks()
+            return@LaunchedEffect
+        }
         if (found != null && Approvals.lead(found.doctype) == Lead.ZONES && onZones != null) {
             onJumped()
             onZones()
@@ -411,7 +433,9 @@ fun ServerInboxScreen(
         SectionHeader("Waiting for me", bucket = true)
         note?.let { Notice(StatusKind.INFO, it) }
         if (loaded && stale) Notice(StatusKind.NONE, "The list could not be read again: no connection, or no answer came. This is the list as it was last read.")
-        val items = list
+        val faceRows = faces?.takeIf { onFaceChecks != null }
+        if (faceRows != null && onFaceChecks != null) FaceRows(faceRows, onFaceChecks)
+        val items = if (faceRows != null) list?.filter { it.doctype != Approvals.FACE } else list
         // b42: nothing read, the list as last read, or HR's part missing: read again by itself.
         AutoRecover(loaded && !reading && (items == null || stale || hrFailed)) { version++ }
         // b34: from the copy kept on the phone: its time on top; hidden past the offline hours.
@@ -422,16 +446,17 @@ fun ServerInboxScreen(
                     Notice(StatusKind.NONE, "No connection, or no answer came. Nothing could be read. ${Recovery.BY_ITSELF}")
                     QuietRetry { loaded = false; version++ }
                 }
-                items.isEmpty() -> if (!hrFailed) Notice(StatusKind.OK, "Nothing is waiting for you.")
+                items.isEmpty() -> if (!hrFailed && (faceRows?.total ?: 0) == 0) Notice(StatusKind.OK, "Nothing is waiting for you.")
                 else -> for (row in items) {
                     // PP2: a row the computer sent carries its chip.
                     val sent = pending?.firstOrNull { it.mark == row.mark }
-                    // The delta of 5 Dec: what came back is told at a glance: its own icon in a warning tile and "! Needs fix".
-                    val back = row.reason == Approvals.RETURNED
+                    // R9 (b125): an entry returned before 1 December is information: its own icon and its state word,
+                    // never "Needs fix" (nothing is asked of the person; HR closes it) and not in the bar's number.
+                    val back = !Approvals.counted(row)
                     RowCard(
-                        if (back) R.drawable.ic_return else R.drawable.ic_inbox, Approvals.heading(row, presenceTool = onPresence != null, numberTool = onNumber != null, zonesTool = onZones != null), other.line(row, now()) ?: Approvals.rowLine(row, now()),
-                        pill = sent?.let { StatusKind.INFO to Approvals.FROM_COMPUTER } ?: if (back) StatusKind.WARN to "Needs fix" else null,
-                        warn = back, chevron = true, minHeight = 84.dp,
+                        if (back) R.drawable.ic_return else R.drawable.ic_inbox, Approvals.heading(row, presenceTool = onPresence != null, numberTool = onNumber != null, zonesTool = onZones != null, faceTool = onFaceChecks != null), other.line(row, now()) ?: Approvals.rowLine(row, now()),
+                        pill = sent?.let { StatusKind.INFO to Approvals.FROM_COMPUTER } ?: if (back) StatusKind.INFO to Approvals.RETURNED_WORD else null,
+                        chevron = true, minHeight = 84.dp,
                         onClick = {
                             note = null
                             val lead = Approvals.lead(row.doctype)
@@ -440,6 +465,7 @@ fun ServerInboxScreen(
                                 lead == Lead.NUMBER && onNumber != null -> onNumber()
                                 lead == Lead.EXCEPTIONS && onException != null -> onException(row.name)
                                 lead == Lead.ZONES && onZones != null -> onZones()
+                                lead == Lead.FACE_CHECKS && onFaceChecks != null -> onFaceChecks()
                                 else -> {
                                     open = row
                                     openFrom = listAsOf
@@ -623,6 +649,8 @@ private fun ItemView(
                 Status(attendanceKind(state.tone), state.word)
                 Panel { for (line in Approvals.lines(entry)) Text(line, style = MaterialTheme.typography.bodyLarge) }
                 for (caution in Approvals.cautions(entry, sites)) Status(StatusKind.WARN, caution)
+                // b128: the entry's photo on request, before any decision (as My team's entry page shows it).
+                EntryPhoto(entry.name, entry.hasPhoto, { name, done -> scope.launch { done(withContext(Dispatchers.IO) { server.photo(name) }) } })
                 above()
                 val choices = Approvals.choices(item, entry)
                 val why = Approvals.notHere(item, entry)
@@ -686,3 +714,13 @@ private fun ItemView(
 
 /** b34: an Inbox row from the copy while HR's part of the live list could not be read: nothing is decided on it. */
 internal const val HR_NOT_READ_DECIDE = "Nothing can be decided until HR's part of the list is read again."
+
+/** b128: Inbox's rows for Faces to check, one per kind with something waiting (counts only); each opens Faces to check. */
+@Composable
+internal fun FaceRows(faces: FaceWork, onOpen: () -> Unit) {
+    if (faces.toConfirm > 0) RowCard(R.drawable.ic_person, "$FACES_TO_CONFIRM: ${faces.toConfirm}", "New face registrations wait for your fingerprint.", pill = StatusKind.WAIT to "Waiting", chevron = true, minHeight = 84.dp, onClick = onOpen)
+    if (faces.photos > 0) RowCard(R.drawable.ic_groups, "$PHOTOS_TO_CHECK: ${faces.photos}", "The face match was not sure. Check them in Faces to check.", pill = StatusKind.WAIT to "Waiting", chevron = true, minHeight = 84.dp, onClick = onOpen)
+}
+
+internal const val FACES_TO_CONFIRM = "Faces to confirm"
+internal const val PHOTOS_TO_CHECK = "Team photos to check"

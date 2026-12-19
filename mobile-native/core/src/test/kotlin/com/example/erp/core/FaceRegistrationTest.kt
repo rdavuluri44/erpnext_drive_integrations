@@ -259,4 +259,20 @@ class FaceRegistrationTest {
         assertNull("a name that is not text: unreadable", FaceRegistration.pending(listOf(base + ("registered_by_name" to 4))))
         assertNull("a role word that is not text: unreadable", FaceRegistration.pending(listOf(base + ("requested_by_role_word" to true))))
     }
+
+    @Test
+    fun p290_theSiteByItsName() {
+        val row = mapOf<String, Any?>("employee" to "EMP-PM", "site" to "qndsirq6it", "may_decide" to true, "replaces_a_face" to false, "kind" to "first")
+        assertEquals("Site One", FaceRegistration.pending(listOf(row + ("site_label" to " Site One ")))!!.single().siteLabel)
+        assertNull("no name sent: none (the screen never shows the ID)", FaceRegistration.pending(listOf(row))!!.single().siteLabel)
+        assertNull("a name that is not text: unreadable", FaceRegistration.pending(listOf(row + ("site_label" to 7))))
+    }
+
+    @Test
+    fun p290_whyARegistrationHasNoButtons() {
+        val r = WaitingRegistration("EMP-PM", "Only Manager", "S1", "head@x", "v1", mayDecide = false, kind = "first")
+        assertEquals("Another HR person must register this face again so that you can confirm it.", FaceRegistration.cannotDecide(r, "head@x"))
+        assertEquals("You cannot decide this one.", FaceRegistration.cannotDecide(r, "pm@x"))
+        assertEquals("You cannot decide this one.", FaceRegistration.cannotDecide(r.copy(registeredBy = null), null))
+    }
 }

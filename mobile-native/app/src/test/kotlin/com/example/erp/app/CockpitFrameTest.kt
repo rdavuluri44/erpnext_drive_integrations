@@ -912,22 +912,51 @@ class CockpitFrameTest {
         absent("Could not be read")
     }
 
-    /** The team's entries that came back: the green card alone says them, with its pill to My team's sent records. */
+    /**
+     * b125 (P159): the team's rejected entries ask nothing of the supervisor (the project manager reviews them): no
+     * green card, no count; they stay in My sent records with their state.
+     */
     @Test
-    fun theRejectedEntriesAreOnTheGreenCardOnlyAndItsPillLeadsToTheSentRecords() {
+    fun theRejectedEntriesAreNotOnTheGreenCard() {
         rejected = 2
         waiting = 0
         show()
-        waitFor("2 need you")
-        shown("Needs you now")
-        shown("2 rejected to correct")
-        absent("entries were rejected")
-        absent("Open Inbox")
-        absent("urgent")
-        // One pill, white, to the sent records (drawn over Cockpit: the bar stays on it).
-        tap("Correct rejected")
-        waitFor("My sent records")
-        place(Place.COCKPIT).assertIsSelected()
+        compose.waitUntil(WAIT_MS) { reads("my_records") >= 1 }
+        waitFor("Crew Attendance")
+        for (word in listOf("need you", "needs you", "rejected to correct", "Correct rejected", "Needs you now", "Open Inbox", "entries were rejected")) absent(word)
+    }
+
+    /**
+     * b125, seen on the Samsung 17 Dec: three rejected team entries and one Inbox row returned before 1 December beside
+     * two real decisions. The chip, the figure, the line and the bar say the same two; nothing about the rest.
+     */
+    @Test
+    fun theCardAndTheBarCountOnlyWhatThePersonCanActOn() {
+        rejected = 3
+        waitingReply = Reply.Answer(200, fields = mapOf("items" to (listOf(
+            """{"mark": "${"%032x".format(50)}", "reason": "returned", "about": "attendance", "doctype": "Field Attendance Entry", "docname": "R1", "waiting_since": "2026-11-28 21:20:00"}""",
+        ) + (1..2).map {
+            """{"mark": "${"%032x".format(it)}", "reason": "approval", "about": "attendance", "doctype": "Field Attendance Entry", "docname": "private-doc-$it", "waiting_since": "2026-11-28 21:20:00"}"""
+        }).joinToString(",", "[", "]")))
+        show()
+        waitFor("2 waiting")
+        compose.waitUntil(WAIT_MS) { reads("my_records") >= 1 && badge(Place.INBOX) == "Inbox: 2" }
+        shown("2 to decide")
+        for (word in listOf("need you", "rejected to correct", "Correct rejected", "3 waiting", "1 rejected", "2 rejected", "3 rejected")) absent(word)
+    }
+
+    /** Only an old returned row and rejected entries: nothing to act on, no card and no number on Inbox. */
+    @Test
+    fun onlyInformationGivesNoCardAndNoNumber() {
+        rejected = 3
+        waitingReply = Reply.Answer(200, fields = mapOf("items" to """[{"mark": "${"%032x".format(50)}", "reason": "returned", "about": "attendance", "doctype": "Field Attendance Entry", "docname": "R1", "waiting_since": "2026-11-28 21:20:00"}]"""))
+        show()
+        waitFor("Crew Attendance")
+        compose.waitUntil(WAIT_MS) { reads("waiting") >= 1 && reads("my_records") >= 1 }
+        compose.waitForIdle()
+        assertEquals(null, badge(Place.INBOX))
+        for (word in listOf("1 waiting", "Waiting for fingerprint", "need you", "Needs you now", "Open Inbox", "rejected to correct")) absent(word)
+        shown("Up to date.")
     }
 
     /** B1: nothing waits: no vault card at all; "Up to date." covers it. */

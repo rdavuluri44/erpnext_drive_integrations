@@ -671,23 +671,23 @@ tap leads to a finished screen. This folder currently holds the foundation every
   **the green card** (the owner, 5 December 2026: the design's C1 shape and size, nothing more; compact since the delta
   of 5 December: about 190 to 200 dp, 22 dp corners, 16 dp padding, the chips at the right of the label on the same
   line, the figure 30 sp, the pill 48 dp), the one dark card,
-  only when something needs the person: a short label, the total as the big figure ("20 waiting" for decisions alone,
-  "11 need you" once something is to correct), one summary line of at most two kinds, the most pressing first (a kind
-  due today or already, then to decide, to verify, rejected: "8 to decide, the oldest 2 h · 1 rejected to correct",
-  "12 to verify, due 23:30"; a third kind is in the figure only), the small chip row ("! 12 urgent" for decisions due
-  today or overdue, and a chip to the other kind's place, "1 rejected", to My team's sent records) and one white pill
-  as wide as the card ("Open Inbox" when anything is to decide or verify, else "Correct rejected" to the sent
-  records). What it holds follows from what the server gives the person and which places they
-  have, never from a role's name: staff and a supervisor see what came back, a verifier what to verify, an approver
-  or a manager what to decide, HR both. Its label says "Waiting for fingerprint" only when everything counted is
-  decided with the fingerprint on the phone (an entry to approve or verify, a day HR may confirm, the other approvals
-  the phone opens); an entry to correct, a returned entry, an away-day incident or an HR row the person cannot
-  confirm make it "Needs you now". Never an amount, a name or a title: those are inside the place it leads to, after the fingerprint. The pills
-  sign nothing. Nothing needs the person: no card (the status line says "Up to date."). The small "Rejected" card is
-  gone from the page: the green card says it once. An entry that came back is counted once and never as "to decide": the Inbox items with the reason `returned` and the team's sent records that are not among them are joined by document name (the server does not promise that either list holds the other's entries). The pill leads to Inbox for anything that is there, since Inbox is where such an entry can still be corrected; entries only in the sent records get "Correct rejected", or a chip with their own count beside the Inbox pill. Without a connection the card keeps the count the bar keeps and says "· no connection, as last read"; the
-  bar and the card never differ. A list that could not be read: the card stays under a plain label ("Offline" without
-  a connection, "Approvals" with one), without a number, with "Try again", and the unreadable list is said there once. When the
-  rejected are known meanwhile, the card shows them and the page's own line names what could not be read. In the night look its line makes it stand off the dark page.
+  only when something needs the person: a short label, the total as the big figure ("20 waiting"), one summary line of
+  the two kinds, the most pressing first (a kind due today or already, then to decide, then to verify: "8 to decide,
+  the oldest 2 h · 2 to verify", "12 to verify, due 23:30"), the chip "! 12 urgent" for decisions due today or overdue,
+  and one white pill as wide as the card, "Open Inbox". **One number per thing (b125, seen on the Samsung 17 Dec):** the
+  card counts exactly the rows the bar's Inbox number counts (core `Approvals.counted`), so the figure, the line and the
+  bar never differ. An entry returned before 1 December (R9, HR closes it) and a rejected team entry (P159: the day is
+  not counted, the project manager reviews it; the supervisor corrects nothing) are never counted and never make a card;
+  they stay in Inbox and My sent records as information with their state word. What the card holds follows from what
+  the server gives the person, never from a role's name: a verifier what to verify, an approver or a manager what to
+  decide, HR both. Its label says "Waiting for fingerprint" only when everything counted is decided with the
+  fingerprint on the phone (an entry to approve or verify, a day HR may confirm, the other approvals the phone opens);
+  an away-day incident or an HR row the person cannot confirm make it "Needs you now". Never an amount, a name or a
+  title: those are inside the place it leads to, after the fingerprint. The pill signs nothing. Nothing needs the
+  person: no card (the status line says "Up to date."). Without a connection the card keeps the count the bar keeps and
+  says "· no connection, as last read". A list that could not be read: the card stays under a plain label ("Offline"
+  without a connection, "Approvals" with one), without a number, with "Try again", and the unreadable list is said
+  there once. In the night look its line makes it stand off the dark page.
   Then **the attendance cards** ("Your attendance today"; "Crew Attendance" with marked / total once, as the figure,
   "Marked so far." with the state beside it, a bar and where it leads), **Tasks Today** (the card's own title with the bar's number; one row per kind:
   overdue, due today, to confirm; counts only, never a task's words, the owner's decision of 5 December 2026; no
@@ -736,6 +736,10 @@ tap leads to a finished screen. This folder currently holds the foundation every
   HR manager only, never the rows they asked for themself, where another HR manager approves or rejects them, signed;
   the one who asked never does (HW18). A write kept without signal says when it was made ("made at ..."); "Made offline
   at ..." comes only from the server's answer.
+  On a server with P290 (`core` `NewFaces`, N1 to N5), "New face registrations" lists every first face registration,
+  newest first, 20 at a time (`face_registrations_list`, HR only; the server decides each site): the worker, who
+  registered it and when, the closest score against another person's face, and its state in a mark and words
+  (waiting, confirmed with who and when, rejected, stopped). No photos; a damaged row makes the page unreadable.
 - **Other approvals of any kind** (R12): a workflow document without its own kind code (a Journal Entry, a Sales
   Order, a Task) opens on the same approval page as payments and purchases, through the same `approval` and
   `approval_decide` calls and the same signed decision; a document without a kind is money unless the server sends `money` false, so one without
@@ -984,9 +988,10 @@ tap leads to a finished screen. This folder currently holds the foundation every
   "Look at it again", and "I have looked" is asked again. Nothing of the Inbox is stored on the phone. A tapped
   alert (ring page, banner, list entry, the in-app line) opens Inbox on that item's detail after the fingerprint,
   looked up in a reading of the list that began after the tap (an approval that just rang is not in an older list);
-  a mark no longer listed says so. **The delta of 5 December:** a row that came back (the server's reason `returned`) has its own return icon in
-  a warning tile and the chip "! Needs fix"; under the list the muted line "No other requests need you right now."
-  (only when the whole list was read just now, with HR's part, and has fewer than 50 items: a list that long is not promised whole) and the centred "Read it again" pill. "Needs fix" and "No other requests need you right now." are the designer's words, adopted by the MD, 5 Dec. The stand-in's
+  a mark no longer listed says so. **The delta of 5 December:** a row that came back (the server's reason `returned`) has its own return icon and,
+  since b125, the information chip "HR closes it" (R9: nothing is asked of the person; it is not in the bar's number);
+  under the list the muted line "No other requests need you right now."
+  (only when the whole list was read just now, with HR's part, and has fewer than 50 items: a list that long is not promised whole) and the centred "Read it again" pill. "No other requests need you right now." is the designer's, adopted by the MD, 5 Dec ("Needs fix" was too, until b125). The stand-in's
   three views are one segmented bar, Waiting | Done | Sent, 48 dp high (its parts one above the other when a word would not fit its part, and always from a font size of 1.3); the real Inbox has only Waiting (the other two
   are not built against the server), so it shows no bar. **A whole sheet in one step** (b72, `core` `SheetReview` rows S1-S9, `SheetScreen.kt`):
   "Approve a whole sheet" under a live list with an attendance entry to approve; one site's `approvals` read live

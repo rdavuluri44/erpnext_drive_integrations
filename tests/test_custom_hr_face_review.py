@@ -523,5 +523,535 @@ class Point9MatchLine(Base):
                          'a value set on the settings screen is the admin’s')
 
 
+class P290Deadlock(Base):
+    """P290 (owner, 17 December 2026, decision (a) on #225): every first registration waits for the project manager
+    (P156), and checking in needs a confirmed face, so a fresh site's project manager could confirm nobody. Deciding a
+    first registration needs no check-in today while the deciding person has no confirmed face of their own; the real
+    presence guard runs here, with only the device, the signature and the day's start stood in."""
+
+    def setUp(self):
+        super().setUp()
+        from erpnext_drive_integrations.custom_hr import presence, send_token
+        fs, f = self.m.face_service, self.frappe
+        self.presence = presence
+        self.pm_face = False
+        self.kind = 'first'
+        self.look_alike_of = None
+        self.own_consents = []  # the project manager's own Biometric Consent rows
+        self.employees = {'pm@x': ('EMP-PM', 'Active')}  # employee and status by user (the real employee_of reads these)
+        doc = Row(name='EMP-SUP', awaiting_confirmation=1, reregistration=None, pending_enrolled_by='hr@x',
+                  pending_enrolled_at=datetime(2026, 11, 30, 8), pending_model_id='m', pending_angle_count=1,
+                  pending_templates='new face', templates='', consent='CONSENT-1')
+        doc.update = lambda values: dict.update(doc, values)
+        self.doc = doc
+
+        def get_value(doctype, name, field=None, **k):
+            if doctype == fs.ENROLMENT and field == ['pending_kind', 'consent', 'pending_enrolled_by']:
+                return Row(pending_kind=self.kind, consent='CONSENT-1', pending_enrolled_by='hr@x')
+            if doctype == fs.CONSENT and field == 'look_alike_of':
+                return self.look_alike_of
+            if doctype == 'Employee' and isinstance(name, dict):
+                found = self.employees.get(name.get('user_id'))
+                return found[0] if found and found[1] == name.get('status') else None
+            return None
+
+        def matches(row, filters):
+            for key, wanted in filters.items():
+                value = row.get(key)
+                if isinstance(wanted, list) and wanted[0] == 'in':
+                    if value not in wanted[1]:
+                        return False
+                elif isinstance(wanted, list):  # ['like', '%registration rejected%']
+                    if wanted[1].strip('%') not in str(value or ''):
+                        return False
+                elif value != wanted:
+                    return False
+            return True
+
+        def exists(doctype, filters=None, *a, **k):
+            if doctype == fs.CONSENT and isinstance(filters, dict):  # own_face_refused
+                return any(matches(row, filters) for row in self.own_consents)
+            if isinstance(filters, dict):  # has_confirmed_face(the project manager's own employee)
+                return self.pm_face and filters.get('employee') == 'EMP-PM'
+            return True
+        f.db.get_value, f.db.exists = get_value, exists
+        doc['pending_kind'] = self.kind
+        f.get_doc = lambda *a, **k: doc
+        f.session.user = 'pm@x'
+        f.local.request = object()  # a person's own request: the rules apply
+        f.flags = Row()
+        for name in ('p172_passed', 'p217_signed'):
+            if hasattr(f.local, name):
+                delattr(f.local, name)
+        self.patch(fs, 'require_user', lambda: 'pm@x')
+        self.patch(fs, 'may_confirm', lambda *a, **k: True)
+        self.patch(fs, 'worker_site', lambda employee: 'SITE-1')
+        from erpnext_drive_integrations.custom_hr import teams
+        self.patch(teams, 'is_project_manager', lambda site, user: user == 'pm@x')
+        self.patch(fs, 'save_doc', lambda d: self.written.append(dict(d)))
+        self.patch(fs, 'changed', lambda *a, **k: None)
+        self.patch(self.m.service, 'notify', lambda *a, **k: None)
+        self.patch(send_token, 'in_use', lambda: False)
+        self.patch(presence, 'suspended', lambda user: False)
+        self.patch(presence, 'exempt', lambda user: False)
+        self.patch(presence, 'away_today', lambda employee, day: None)
+        self.patch(presence, 'require_phone', lambda *a, **k: None)
+        self.patch(presence, 'require_signed_decision', lambda *a, **k: None)
+        self.patch(presence, 'request_device', lambda: 'phone')
+        self.patch(presence, 'setting', {'check_in_grace_minutes': 60, 'presence_day_start_hour': 6}.get)
+        self.patch(presence, 'checked_in', lambda employee, day: False)  # no check-in today
+        self.patch(presence, 'day_started_at', lambda employee, now: (now.date(), now - timedelta(hours=3)))
+
+    def tearDown(self):
+        super().tearDown()
+        self.frappe.local.request = None
+
+    def decide(self, decision='Confirm'):
+        self.doc.update(dict(awaiting_confirmation=1, pending_kind=self.kind, templates=''))
+        for name in ('p172_passed',):
+            if hasattr(self.frappe.local, name):
+                delattr(self.frappe.local, name)
+        return self.code(lambda: self.m.face_service.confirm_registration('EMP-SUP', decision, 'seen in person'))
+
+    def test_a_fresh_site_project_manager_without_a_face_confirms_a_first_registration(self):
+        self.assertIsNone(self.decide('Confirm'))
+        self.assertEqual(len(self.written), 1, 'the supervisor’s face is in use')
+        self.assertEqual(self.written[0]['templates'], 'new face')
+        self.assertIn(('Biometric Consent', 'CONSENT-1', {'registration_state': 'Confirmed', 'decided_by': 'pm@x',
+                                                          'decided_at': NOW}), self.frappe.set_values)
+
+    def test_a_reject_is_exempt_too(self):
+        self.patch(self.m.face_service, 'delete_templates', lambda employee: True)
+        self.patch(self.m.face_service, 'end_consent', lambda *a, **k: None)
+        self.assertIsNone(self.decide('Reject'))
+        self.assertEqual(self.frappe.set_values[0][2]['registration_state'], 'Rejected')
+
+    def test_once_the_project_managers_own_face_is_confirmed_check_in_first_again(self):
+        self.pm_face = True
+        self.assertEqual(self.decide('Confirm'), 'no_check_in')
+        self.assertEqual(self.written, [], 'nothing decided')
+
+    def test_a_first_look_alike_keeps_check_in_first(self):
+        # P125: registered anyway although it looked like another employee's face; its pending_kind stays 'first'.
+        self.look_alike_of = 'EMP-OTHER'
+        self.assertEqual(self.decide('Confirm'), 'no_check_in')
+        self.assertEqual(self.written, [])
+
+    def test_a_decider_whose_own_face_was_found_wrong_keeps_check_in_first(self):
+        self.own_consents = [Row(employee='EMP-PM', status='Ended', end_code='wrong_face')]
+        self.assertEqual(self.decide('Confirm'), 'no_check_in')
+
+    def test_a_decider_whose_own_first_registration_was_rejected_keeps_check_in_first(self):
+        for row in (Row(employee='EMP-PM', status='Ended', registration_state='Rejected'),
+                    Row(employee='EMP-PM', status='Ended', end_reason='First registration rejected: not him')):
+            self.own_consents = [row]
+            self.assertEqual(self.decide('Confirm'), 'no_check_in', row)
+        self.own_consents = [Row(employee='EMP-PM', status='Replaced', end_reason='Enrolled again')]
+        self.assertIsNone(self.decide('Confirm'), 'registered again while waiting is no refusal')
+
+    def test_a_decider_whose_own_second_registration_was_rejected_keeps_check_in_first(self):
+        # Second Opus recheck: a rejection of any kind (an after-deletion registration of a rehired project manager).
+        self.own_consents = [Row(employee='EMP-PM', status='Ended', end_reason='Second registration rejected: not him')]
+        self.assertEqual(self.decide('Confirm'), 'no_check_in')
+
+    def test_a_rehire_on_a_new_employee_record_keeps_check_in_first(self):
+        # The wrong face sits on the person's earlier Employee record (same user), not on today's.
+        self.own_consents = [Row(employee='EMP-PM-OLD', status='Ended', end_code='wrong_face')]
+        self.assertIsNone(self.decide('Confirm'), 'another person’s record counts for nothing')
+        self.written.clear()
+        self.frappe.get_all = lambda doctype, filters=None, pluck=None, **k: (
+            ['EMP-PM-OLD', 'EMP-PM'] if doctype == 'Employee' and filters == {'user_id': 'pm@x'} else [])
+        self.assertEqual(self.decide('Confirm'), 'no_check_in')
+
+    def test_every_rejection_is_marked_whatever_its_kind(self):
+        self.patch(self.m.face_service, 'delete_templates', lambda employee: True)
+        self.patch(self.m.face_service, 'end_consent', lambda *a, **k: None)
+        self.patch(self.presence, 'checked_in', lambda employee, day: True)
+        self.kind = 'after_deletion'
+        self.assertIsNone(self.decide('Reject'))
+        self.assertEqual(self.frappe.set_values[-1][:2], ('Biometric Consent', 'CONSENT-1'))
+        self.assertEqual(self.frappe.set_values[-1][2]['registration_state'], 'Rejected')
+
+    def test_a_non_decider_learns_nothing_from_the_check_in_answer(self):
+        # Second Opus recheck: someone who may not decide gets the same `no_check_in` for a first, a first look-alike
+        # and any other kind, so the answer never tells whether such a registration waits.
+        self.patch(self.m.face_service, 'may_confirm', lambda *a, **k: False)
+        for kind, look_alike in (('first', None), ('first', 'EMP-OTHER'), ('second', None)):
+            self.kind, self.look_alike_of = kind, look_alike
+            self.assertEqual(self.decide('Confirm'), 'no_check_in', (kind, look_alike))
+            self.assertTrue(self.m.face_service.check_in_needed('EMP-SUP'))
+        self.assertEqual(self.written, [])
+
+    def test_a_disabled_employee_gets_no_exemption(self):
+        # The real presence.employee_of: only an Active employee record counts.
+        self.employees = {'pm@x': ('EMP-PM', 'Left')}
+        self.assertEqual(self.decide('Confirm'), 'no_check_in')
+
+    def test_any_other_kind_of_registration_keeps_check_in_first(self):
+        # 'look_alike' is the kind of a look-alike that replaces a face in use; a first look-alike is tested above.
+        for kind in ('second', 'reregistration', 'after_deletion', 'look_alike', 'model_change'):
+            self.kind = kind
+            self.assertEqual(self.decide('Confirm'), 'no_check_in', kind)
+        self.assertEqual(self.written, [])
+
+    def test_without_an_employee_record_there_is_no_exemption(self):
+        self.patch(self.presence, 'employee_of', lambda user: None)
+        self.assertEqual(self.decide('Confirm'), 'no_check_in')
+
+    def test_other_approvals_stay_gated_in_the_same_request(self):
+        self.assertIsNone(self.decide('Confirm'))
+        self.assertNotIn('approve', getattr(self.frappe.local, 'p172_passed', set()) or set(),
+                         'the exempt pass is not remembered for the rest of the request')
+        self.frappe.local.response.clear()
+        self.assertEqual(self.code(lambda: self.presence.guard('approve')), 'no_check_in')
+
+    def test_only_this_call_leaves_the_check_in_out(self):
+        app = ROOT / 'erpnext_drive_integrations'
+        found = [path.relative_to(app).as_posix() for path in sorted(app.rglob('*.py'))
+                 if 'check_in=' in path.read_text(encoding='utf-8') and 'test' not in path.name]
+        self.assertEqual(found, ['custom_hr/face_service.py', 'custom_hr/presence.py'])
+        source = (app / 'custom_hr/face_service.py').read_text(encoding='utf-8')
+        self.assertEqual(source.count('check_in='), 1)
+        self.assertIn("presence.guard('approve', check_in=check_in_needed(employee))", source)
+
+
+class P290HrList(Base):
+    """P290: HR's list of every first registration: HR only, the HR Head every site, an HR Exec their sites; newest
+    first, paged; the state in words the app reads; names beside the user IDs; never templates or photographs."""
+
+    def setUp(self):
+        super().setUp()
+        fs, f = self.m.face_service, self.frappe
+        self.asked = []
+        rows = [Row(name='C3', employee='EMP-3', employee_name='Three', registration_site='qndsirq6it',
+                    accepted_at=datetime(2026, 12, 3), recorded_by='hr@x', closest_other_score=0.31,
+                    registration_state='Waiting', status='Active'),
+                Row(name='C2', employee='EMP-2', employee_name='Two', registration_site='qndsirq6it',
+                    accepted_at=datetime(2026, 12, 2), recorded_by='hr@x', closest_other_score=None,
+                    registration_state='Waiting', status='Replaced'),
+                Row(name='C1', employee='EMP-1', employee_name='One', registration_site='7f3kq0x2ab',
+                    accepted_at=datetime(2026, 12, 1), recorded_by='hr@x', closest_other_score=0.12,
+                    registration_state='Confirmed', status='Active', decided_by='pm@x',
+                    decided_at=datetime(2026, 12, 1, 12))]
+
+        def get_all(doctype, filters=None, fields=None, order_by=None, limit_start=0, limit_page_length=0, **k):
+            self.asked.append((doctype, filters, fields, order_by, limit_start, limit_page_length))
+            return rows[limit_start:limit_start + limit_page_length]
+        f.get_all = get_all
+        labels = {'qndsirq6it': 'Site A', '7f3kq0x2ab': 'Site B'}  # Field Site names are hashes; site_name is the label
+        f.db.get_value = lambda doctype, name, field=None, **k: labels.get(name) if (doctype, field) == ('Field Site', 'site_name') else None
+        f.roles = {'head@x': {'HR Manager'}, 'exec@x': {'HR User'}, 'pm@x': {'Field Attendance Approver'}}
+        self.patch(fs, 'site_ids', lambda user, role=None: ['qndsirq6it'] if (user, role) == ('exec@x', 'HR Exec') else [])
+        self.patch(self.m.service, 'person_name', lambda user: {'hr@x': 'Hr Person', 'pm@x': 'Pm Person'}.get(user))
+        self.patch(self.m.service, 'role_word', lambda user, site=None, cache=None: None)
+
+    def as_user(self, user):
+        self.patch(self.m.face_service, 'require_user', lambda: user)
+
+    def test_only_hr_reads_it(self):
+        for user in ('pm@x', 'sup@x'):
+            self.as_user(user)
+            self.assertEqual(self.code(lambda: self.m.face_service.registrations_list()), 'not_allowed', user)
+        self.assertEqual(self.asked, [], 'nothing read')
+
+    def test_the_hr_head_sees_every_site_newest_first_with_the_states(self):
+        self.as_user('head@x')
+        got = self.m.face_service.registrations_list(0, 2)
+        (doctype, filters, fields, order, start, length), = self.asked
+        self.assertEqual((doctype, filters, order, start, length),
+                         ('Biometric Consent', {'registration_kind': 'first'}, 'accepted_at desc, name desc', 0, 3))
+        self.assertFalse({'templates', 'pending_templates', 'photo'} & set(fields))
+        self.assertEqual([(r['employee'], r['state']) for r in got['registrations']],
+                         [('EMP-3', 'waiting'), ('EMP-2', 'stopped')])
+        self.assertTrue(got['more'])
+        self.assertEqual(got['registrations'][0]['registered_by_name'], 'Hr Person')
+        self.assertEqual([(r['site'], r['site_label']) for r in got['registrations']],
+                         [('qndsirq6it', 'Site A'), ('qndsirq6it', 'Site A')])
+        last = self.m.face_service.registrations_list(2, 2)
+        self.assertEqual([(r['state'], r['decided_by_name'], r['closest_other_score']) for r in last['registrations']],
+                         [('confirmed', 'Pm Person', 0.12)])
+        self.assertFalse(last['more'])
+
+    def test_an_hr_exec_sees_their_projects_sites_only(self):
+        self.as_user('exec@x')
+        self.m.face_service.registrations_list()
+        self.assertEqual(self.asked[0][1], {'registration_kind': 'first', 'registration_site': ['in', ['qndsirq6it']]})
+        self.patch(self.m.face_service, 'site_ids', lambda user, role=None: [])
+        self.m.face_service.registrations_list()
+        self.assertEqual(self.asked[1][1]['registration_site'], ['in', ['']], 'no site: nothing')
+
+    def test_a_page_out_of_bounds_is_refused(self):
+        self.as_user('head@x')
+        for start, limit in ((-1, 20), (0, 0), (0, 51), ('x', 20)):
+            self.assertEqual(self.code(lambda: self.m.face_service.registrations_list(start, limit)), 'paging_invalid')
+
+
+class P290Alerts(Base):
+    """P290 (owner's agent on #225, 17 December 2026): a waiting first face registration rings, as an approval, on the
+    phones of the project managers who may confirm it, and nobody else's; deciding it closes the alerts."""
+
+    def setUp(self):
+        super().setUp()
+        import importlib
+        from erpnext_drive_integrations.notifications import service as notices
+        notices = importlib.reload(notices)  # bound to this class's fake Frappe, not an earlier test's
+        self.notices = notices
+        self.told, self.closed = [], []
+        self.patch(notices, 'notify', lambda users, kind, doctype, name, **k: self.told.append(
+            (sorted(users), kind, doctype, name, k.get('reason'), k.get('state'))) or ['R'])
+        self.patch(notices, 'resolve', lambda doctype, name, state=None: self.closed.append((doctype, name)) or 1)
+        self.kept = []
+        self.patch(notices, 'close_others', lambda doctype, name, keep: self.kept.append((name, sorted(keep))) or 0)
+        fs = self.m.face_service
+        self.registrar = 'hr@x'
+        self.waiting = {'EMP-1': 'first'}  # the waiting registrations by worker: their kind
+        self.frappe.db.get_value = lambda doctype, name, field=None, **k: Row(
+            awaiting_confirmation=1, pending_kind=self.waiting[name], pending_enrolled_by=self.registrar) \
+            if doctype == fs.ENROLMENT and name in self.waiting else None
+        self.patch(fs, 'hr_managers', lambda: [])
+        self.patch(fs, 'worker_site', lambda employee: 'SITE-1')
+        self.patch(fs, 'site_approvers', lambda site: ['pm1@x', 'pm2@x', 'hr@x', 'worker@x'])
+        # may_confirm: the site's project managers, never the person who registered it nor the worker.
+        self.patch(fs, 'may_confirm', lambda employee, user, enrolled_by, kind=None, requested_by=None:
+                   user in ('pm1@x', 'pm2@x') and user != enrolled_by)
+        self.patch(fs, 'tell', lambda *a, **k: None)
+
+    def test_a_first_registration_rings_each_project_manager_who_may_confirm_it(self):
+        self.m.face_service.notify_confirmers('EMP-1', 'hr@x', 'first')
+        self.assertEqual(self.told, [(['pm1@x', 'pm2@x'], 'decide', 'Field Face Enrolment', 'EMP-1', 'approval', 'first')])
+
+    def test_nobody_who_cannot_confirm_it_is_alerted(self):
+        self.registrar = 'pm2@x'
+        self.m.face_service.notify_confirmers('EMP-1', 'pm2@x', 'first')  # registered by a project manager (refused
+        self.assertEqual(self.told[0][0], ['pm1@x'])                         # elsewhere): never told of their own
+        self.patch(self.m.face_service, 'may_confirm', lambda *a, **k: False)
+        self.told.clear()
+        self.m.face_service.notify_confirmers('EMP-1', 'hr@x', 'first')
+        self.assertEqual(self.told, [([], 'decide', 'Field Face Enrolment', 'EMP-1', 'approval', 'first')])
+        self.assertEqual(self.kept[-1], ('EMP-1', []), 'whoever was alerted before loses it')
+
+    def test_the_alerts_follow_who_may_decide(self):
+        # Opus review: a project manager leaves the site: the next run closes their alert and keeps the other's.
+        fs = self.m.face_service
+        fs.alert_confirmers('EMP-1')
+        self.assertEqual(self.kept[-1], ('EMP-1', ['pm1@x', 'pm2@x']))
+        self.patch(fs, 'site_approvers', lambda site: ['pm1@x', 'worker@x'])
+        fs.alert_confirmers('EMP-1')
+        self.assertEqual(self.kept[-1], ('EMP-1', ['pm1@x']))
+        self.assertEqual(self.told[-1][0], ['pm1@x'])
+
+    def test_a_move_or_a_member_change_runs_them_again(self):
+        fs, ran = self.m.face_service, []
+        self.patch(fs, 'alert_confirmers', lambda employee, user=None, site=None: ran.append(employee))
+        self.patch(fs, 'waiting_firsts', lambda site=None: ['EMP-1'] if site in (None, 'SITE-1') else [])
+        fs.on_assignment_change(Row(employee='EMP-1'))
+        fs.on_assignment_change(Row(employee='EMP-2'))  # nothing waits for this worker
+        fs.on_site_update(Row(name='SITE-1'))
+        fs.on_site_update(Row(name='SITE-9'))  # the worker's own site is not this one
+        self.assertEqual(ran, ['EMP-1', 'EMP-1'])
+        hooks = (ROOT / 'erpnext_drive_integrations/custom_hr/hooks.py').read_text(encoding='utf-8')
+        for event in ('after_insert', 'on_update', 'after_delete'):
+            self.assertIn(f'"{event}": "erpnext_drive_integrations.custom_hr.face_service.on_assignment_change"', hooks)
+        self.assertIn('"Field Site": {"on_update": "erpnext_drive_integrations.custom_hr.face_service.on_site_update"}', hooks)
+
+    def test_the_hourly_check_runs_a_waiting_faces_alerts_again(self):
+        ran, closed = [], []
+        self.patch(self.m.face_service, 'alert_confirmers', lambda employee, user=None, site=None: ran.append(employee))
+        self.patch(self.m.face_service, 'waiting_firsts', lambda site=None: ['EMP-1'])
+        self.patch(self.notices, 'state_now', lambda doctype, name: 'first')
+        self.patch(self.notices, '_close', lambda rows, doctype, name: closed.append(name) or 0)
+        self.frappe.get_all = lambda doctype, **k: [Row(name='R1', user='pm9@x', kind='decide', reason='approval',
+                                                        reference_doctype='Field Face Enrolment', reference_name='EMP-1',
+                                                        state='first')]
+        self.notices.heal()
+        self.assertEqual(ran, ['EMP-1'])
+        self.assertEqual(closed, [], 'a waiting face is not closed by the state check')
+
+    def test_the_hourly_check_alerts_a_waiting_face_without_any_record(self):
+        # Opus recheck: the alert was missed (or nobody could decide it when it was registered): the hourly run alerts
+        # who may decide it now, here the HR Head for a site's only project manager.
+        fs = self.m.face_service
+        self.waiting['EMP-PM'] = 'first'
+        self.patch(fs, 'waiting_firsts', lambda site=None: ['EMP-PM'])
+        self.patch(fs, 'site_approvers', lambda site: ['pmonly@x'])
+        self.patch(fs, 'hr_managers', lambda: ['head@x'])
+        self.patch(fs, 'may_confirm', lambda employee, user, enrolled_by, kind=None, requested_by=None: user == 'head@x')
+        self.frappe.get_all = lambda doctype, **k: []  # no open record of any kind
+        self.notices.heal()
+        self.assertEqual(self.told, [(['head@x'], 'decide', 'Field Face Enrolment', 'EMP-PM', 'approval', 'first')])
+
+    def test_no_face_alerts_when_custom_hr_is_off(self):
+        ran = []
+        self.patch(self.m.face_service, 'alert_confirmers', lambda employee, user=None, site=None: ran.append(employee))
+        self.patch(self.m.face_service, 'waiting_firsts', lambda site=None: ['EMP-1'])
+        self.frappe.get_all = lambda doctype, **k: []
+        self.frappe.conf = {'cloud_features': {'field': False}}
+        try:
+            self.notices.heal()
+        finally:
+            self.frappe.conf = {}
+        self.assertEqual(ran, [])
+
+    def test_other_kinds_keep_the_bell_only(self):
+        for kind in ('second', 'reregistration', 'after_deletion', 'model_change', None):
+            self.m.face_service.notify_confirmers('EMP-1', 'hr@x', kind)
+        self.assertEqual(self.told, [])
+
+    def test_no_alert_when_the_notification_service_is_off(self):
+        self.frappe.conf = {'cloud_features': {'notifications': False}}
+        try:
+            self.m.face_service.notify_confirmers('EMP-1', 'hr@x', 'first')
+        finally:
+            self.frappe.conf = {}
+        self.assertEqual(self.told, [])
+
+    def test_deciding_closes_the_alerts(self):
+        fs, f = self.m.face_service, self.frappe
+        doc = Row(name='EMP-1', awaiting_confirmation=1, pending_kind='first', reregistration=None,
+                  pending_enrolled_by='hr@x', pending_enrolled_at=datetime(2026, 12, 1, 10), pending_model_id='m',
+                  pending_angle_count=1, pending_templates='t', templates='', consent='C-1')
+        doc.update = lambda values: dict.update(doc, values)
+        f.db.exists = lambda *a, **k: True
+        f.get_doc = lambda *a, **k: doc
+        self.patch(fs, 'require_user', lambda: 'pm1@x')
+        self.patch(fs, 'save_doc', lambda d: None)
+        self.patch(fs, 'changed', lambda *a, **k: None)
+        self.patch(self.m.service, 'notify', lambda *a, **k: None)
+        fs.confirm_registration('EMP-1', 'Confirm', 'seen')
+        self.assertEqual(self.closed, [('Field Face Enrolment', 'EMP-1')])
+
+    def test_the_hourly_check_keeps_a_waiting_one_and_closes_a_decided_one(self):
+        rows = {'EMP-1': Row(awaiting_confirmation=1, pending_kind='first'),
+                'EMP-2': Row(awaiting_confirmation=0, pending_kind=None),
+                'EMP-3': Row(awaiting_confirmation=1, pending_kind='second')}
+        self.frappe.db.get_value = lambda doctype, name, fields=None, **k: rows.get(name)
+        state = self.notices.state_now
+        self.assertEqual([state('Field Face Enrolment', n) for n in ('EMP-1', 'EMP-2', 'EMP-3', 'EMP-9')],
+                         ['first', None, None, None])
+        from erpnext_drive_integrations.notifications import rules as notice_rules
+        self.assertEqual(notice_rules.about('Field Face Enrolment'), 'face')
+
+
+class P290SolePm(Base):
+    """P290 (owner, 17 December 2026, on #225): the first face of a site's only project manager is decided by the HR
+    Head, with the full gate; in that one case only."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.real_worker_site = staticmethod(cls.m.face_service.worker_site)
+
+    def setUp(self):
+        super().setUp()
+        fs, f = self.m.face_service, self.frappe
+        from erpnext_drive_integrations.custom_hr import teams
+        self.approvers = ['pmonly@x']
+        self.patch(fs, 'worker_site', lambda employee: 'SITE-1')
+        self.patch(fs, 'site_approvers', lambda site: list(self.approvers))
+        self.patch(teams, 'is_project_manager', lambda site, user: user in self.approvers)
+        users = {'EMP-PM': 'pmonly@x', 'EMP-W': 'worker@x', 'EMP-HEAD': 'head@x'}
+        f.db.get_value = lambda doctype, name, field=None, **k: users.get(name) if (doctype, field) == ('Employee', 'user_id') else None
+        f.roles = {'head@x': {'HR Manager'}, 'exec@x': {'HR User'}}
+
+    def may(self, employee, user, kind='first', registrar='hr@x'):
+        return self.m.face_service.may_confirm(employee, user, registrar, kind)
+
+    def test_the_hr_head_decides_the_sole_project_managers_first_face(self):
+        self.assertTrue(self.may('EMP-PM', 'head@x'))
+        self.assertFalse(self.may('EMP-PM', 'exec@x'), 'an HR Exec is not the HR Head')
+        self.assertFalse(self.may('EMP-PM', 'pmonly@x'), 'nobody decides their own face')
+        self.assertFalse(self.may('EMP-PM', 'head@x', registrar='head@x'), 'nor the face they registered')
+
+    def test_with_p285_a_project_managers_own_face_is_at_the_site_where_they_serve(self):
+        # P285 (#410): a staff member's face belongs to their staff site, so the sole project manager's own first face
+        # has a site and the HR Head path is reached through the real worker_site (no team assignment of their own).
+        fs, f = self.m.face_service, self.frappe
+        self.patched = [p for p in self.patched if p[1] != 'worker_site']
+        setattr(fs, 'worker_site', type(self).real_worker_site)
+        from erpnext_drive_integrations.custom_hr import teams
+        self.patch(teams, 'setup_site', lambda employee: None)
+        self.patch(fs, 'staff_rows', lambda sites=None, user=None: [Row(employee='EMP-PM', site='SITE-1')] if user == 'pmonly@x' else [])
+        users = {'EMP-PM': 'pmonly@x'}
+        f.db.get_value = lambda doctype, name, field=None, **k: users.get(name) if (doctype, field) == ('Employee', 'user_id') else None
+        self.assertEqual(fs.worker_site('EMP-PM'), 'SITE-1')
+        self.assertTrue(self.may('EMP-PM', 'head@x'))
+        self.assertFalse(self.may('EMP-PM', 'pmonly@x'))
+
+    def test_only_for_that_worker_and_that_kind(self):
+        self.assertFalse(self.may('EMP-W', 'head@x'), 'any other worker: the project manager decides')
+        for kind in ('second', 'reregistration', 'after_deletion', 'look_alike', 'model_change', None):
+            self.assertFalse(self.may('EMP-PM', 'head@x', kind=kind), kind)
+
+    def test_a_second_project_manager_on_the_site_removes_the_exception(self):
+        self.approvers = ['pm2@x', 'pmonly@x']
+        self.assertFalse(self.may('EMP-PM', 'head@x'))
+        self.assertTrue(self.may('EMP-PM', 'pm2@x'), 'the other project manager decides it')
+
+    def test_the_list_gives_the_hr_head_the_sites_name(self):
+        fs, f = self.m.face_service, self.frappe
+        self.patch(fs, 'require_user', lambda: 'head@x')
+        f.get_all = lambda doctype, **k: [Row(employee='EMP-PM', employee_name='Only Manager', site='qndsirq6it',
+                                              pending_kind='first', pending_enrolled_by='hr@x', reregistration=None,
+                                              consent=None, pending_enrolled_at=None, angle_count=0)] \
+            if doctype == fs.ENROLMENT else []
+        self.patch(fs, 'worker_site', lambda employee: 'qndsirq6it')
+        self.patch(fs, 'site_approvers', lambda site: ['pmonly@x'])
+        users = {'EMP-PM': 'pmonly@x'}
+        f.db.get_value = lambda doctype, name, field=None, **k: (
+            users.get(name) if (doctype, field) == ('Employee', 'user_id')
+            else 'Site One' if (doctype, field) == ('Field Site', 'site_name') else None)
+        self.patch(self.m.service, 'person_name', lambda user: None)
+        self.patch(self.m.service, 'role_word', lambda user, site=None, cache=None: None)
+        (row,) = fs.registrations_to_confirm()['registrations']
+        self.assertEqual((row['site'], row['site_label'], row['may_decide']), ('qndsirq6it', 'Site One', True))
+
+    def test_the_hr_head_gets_the_full_gate(self):
+        # check_in_needed: the HR Head is never exempt from the day's check-in, with or without a face of their own.
+        fs, f = self.m.face_service, self.frappe
+        f.session.user = 'head@x'
+        waiting = Row(pending_kind='first', consent=None, pending_enrolled_by='hr@x')
+        f.db.get_value = lambda doctype, name, field=None, **k: (
+            waiting if doctype == fs.ENROLMENT else ('pmonly@x' if (doctype, field) == ('Employee', 'user_id') else None))
+        from erpnext_drive_integrations.custom_hr import presence
+        self.patch(presence, 'employee_of', lambda user: 'EMP-HEAD')
+        self.assertTrue(fs.may_confirm('EMP-PM', 'head@x', 'hr@x', 'first'))
+        self.assertTrue(fs.check_in_needed('EMP-PM'))
+
+    def test_the_hr_head_is_alerted_only_in_that_case(self):
+        fs = self.m.face_service
+        told = []
+        from erpnext_drive_integrations.notifications import service as notices
+        self.patch(notices, 'notify', lambda users, *a, **k: told.append(sorted(users)))
+        self.patch(notices, 'close_others', lambda *a: 0)
+        self.patch(fs, 'hr_managers', lambda: ['head@x'])
+        users = {'EMP-PM': 'pmonly@x', 'EMP-W': 'worker@x'}
+        self.frappe.db.get_value = lambda doctype, name, field=None, **k: (
+            Row(awaiting_confirmation=1, pending_kind='first', pending_enrolled_by='hr@x') if doctype == fs.ENROLMENT
+            else users.get(name) if (doctype, field) == ('Employee', 'user_id') else None)
+        fs.alert_confirmers('EMP-PM')
+        fs.alert_confirmers('EMP-W')
+        self.assertEqual(told, [['head@x'], ['pmonly@x']])
+
+
+class P290SiteApprovers(Base):
+    """Opus review answers: a disabled user is nobody's project manager; a disabled site has none."""
+
+    def test_disabled_users_and_sites_do_not_count(self):
+        fs, f = self.m.face_service, self.frappe
+        enabled = {'pm1@x': 1, 'pm2@x': 0}
+        site_on = {'SITE-1': 1, 'SITE-OFF': 0}
+        f.get_all = lambda doctype, filters=None, pluck=None, **k: ['pm1@x', 'pm2@x'] if doctype == 'Field Site Member' else []
+        f.db.get_value = lambda doctype, name, field=None, **k: (
+            site_on.get(name) if doctype == 'Field Site' else enabled.get(name) if doctype == 'User' else None)
+        self.assertEqual(fs.site_approvers('SITE-1'), ['pm1@x'], 'a second project manager whose user is disabled')
+        self.assertEqual(fs.site_approvers('SITE-OFF'), [])
+        self.assertEqual(fs.site_approvers(None), [])
+        # So the only enabled project manager's first face goes to the HR Head.
+        self.patch(fs, 'worker_site', lambda employee: 'SITE-1')
+        self.assertTrue(fs.hr_head_decides('SITE-1', 'pm1@x', 'head@x', 'first') is False)  # head@x holds no role here
+        f.roles = {'head@x': {'HR Manager'}}
+        self.assertTrue(fs.hr_head_decides('SITE-1', 'pm1@x', 'head@x', 'first'))
+
+
 if __name__ == '__main__':
     unittest.main()

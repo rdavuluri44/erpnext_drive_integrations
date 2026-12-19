@@ -222,6 +222,61 @@ theirs; the rest was the agent's proposal, accepted with it.
   "`alert_id`". Manual step for the owner: the `push` queue and its worker (guide, setup 3a). AI-assisted by Claude
   Code.
 
+### A fresh site's first faces: the project manager confirms without a face of their own; HR's list of new registrations (P290, 17 December 2026)
+
+- **Decided (owner, 17 December 2026, about 12:15 IST on #225, decision (a): "go with your recommendation").** P156
+  stays: every first face registration waits for the project manager's confirmation, as a second pair of eyes on
+  every new face. The risk it is for is a stand-in whose face is in no record (someone who is not an employee,
+  registered under a worker's name); no machine check can flag that, only someone who knows the person.
+- **The deadlock it fixes:** checking in needs a confirmed face (P172), and "check in first" refused every approve,
+  so on a new site a project manager without a confirmed face could confirm nobody, their own first face included.
+  `face_registration_decide` on a **first** registration (Confirm and Reject) now leaves out only "check in first"
+  while the person deciding has an active employee record and **no confirmed face of their own**
+  (`face_service.check_in_needed`, `presence.guard(..., check_in=False)`). Everything else stays: only the worker's
+  site's project manager, the key phone, the fingerprint signature, the key not suspended, not away today. Once their
+  own face is confirmed, "check in first" applies again; every other kind of registration and every other approval
+  keeps it, and the exempt pass is not remembered for the rest of the request. A person without an active employee
+  record gets no exemption (HR links the record first).
+- **No exemption where cheating could hide (Opus review of P290, 17 December 2026; the MD's aim: the app prevents
+  manual cheating):** a first registration that looked like another employee's face and was registered anyway with a
+  reason (P125, `look_alike_of` on its consent) keeps "check in first"; so does a decider whose own face was deleted
+  as a wrong face (`wrong_face`) or a registration of whose own face, of any kind and on any of their Employee
+  records (a rehire), was rejected; every rejection is marked on its consent. Only the person who may decide the
+  registration is ever exempt, so the answer tells nobody else what waits. HR's list shows each row's site by name
+  (`site_label`) and the closest score to four places.
+- **HR's list (owner, 17 December 2026, 12:18 IST: "please include it"):** every first registration, newest first,
+  for HR Manager and HR User only (`face_registrations_list`, paged): who, when, registered by whom, the new face's
+  closest score against any other person's confirmed face (the number only, never whose), and the state: waiting,
+  confirmed (by whom, when), rejected, or stopped (it waited and its consent ended). The HR Head sees every site's,
+  an HR Exec their projects' sites. No templates, no photographs. Kept on the registration's Biometric Consent record;
+  first registrations made before this change are not listed.
+- **The project manager is alerted (owner's agent on #225, 17 December 2026):** a waiting first registration rings
+  as an approval (`decide`, `approval`, about `face`, high priority, data only, no name) on the phone of each project
+  manager who may confirm it, never the worker or the person who registered it; it is closed on every phone when it
+  is decided, the hourly reminder counts it, and the hourly check keeps it only while it still waits. On the phone
+  it opens Faces to check.
+- **A site's only project manager (owner, 17 December 2026, on #225, 10:35 UTC):** nobody confirms their own face,
+  so when the worker whose first face waits is the site's only project manager, the HR Head (HR Manager) may confirm
+  or reject it, with the full gate (the day's check-in, the key phone, the signature; never the check-in exemption),
+  and is alerted for it. That one case only: any other worker or kind, or a second project manager on the site, and
+  the HR Head may not (`face_service.hr_head_decides`). A narrow exception to P159's "only the project manager
+  confirms faces"; the guide [field attendance](guides/field-attendance.md) records it. A project manager whose user
+  is disabled, or a disabled site, counts for nobody (`site_approvers`). The HR Head has Faces to check on the phone
+  for it; if they registered that face themself, the screen says "Another HR person must register this face again so
+  that you can confirm it."
+- **With P285 (#410, staff faces):** a project manager's own face belongs to the site where they serve
+  (`worker_site` falls back to `staff_site`), so their first face has a site; the "only project manager" test is made
+  on that site (the first by name when they serve several).
+- **The alerts follow who may decide (Opus review):** they are run again when the face is registered again, when the
+  worker moves (Field Worker Assignment) or a project manager joins or leaves the site (Field Site), and hourly; a
+  person who no longer may decide loses the alert.
+- **Where:** `custom_hr/presence.py` (`guard`), `custom_hr/face_service.py` (`check_in_needed`, `closest_other`,
+  `registrations_list`, `alert_confirmers`), `notifications/rules.py` and `service.py` (`face`, `state_now`),
+  `custom_hr/api.py`, Biometric Consent's new fields, `custom_hr/API.md`,
+  `tests/test_custom_hr_face_review.py`, `tests/test_presence_gates.py`, `tests/test_face_enrol_once.py`; the app's
+  "New face registrations" in People in HR; SOP [field face enrolment and consent](sop/field-face-enrolment-and-consent.md);
+  guide [device and presence](guides/device-and-presence.md).
+
 ### The phone app's sign-in comes back to the app; its sign-in username in bootstrap (P284, 16 December 2026)
 
 - **Decision:** the owner's go, 16 December 2026, on the proposal agreed with the developer on #225 (question Q1 /

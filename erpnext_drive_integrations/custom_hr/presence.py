@@ -371,10 +371,12 @@ def cleared_today(user, day):
 
 # ---------- the guard ----------
 
-def guard(action, doctype=None, name=None, amount=None):
+def guard(action, doctype=None, name=None, amount=None, check_in=True):
     """Every verify, approve, pay and submit of a person's request: the key not suspended; not away today (else the
     day is flagged and their sessions end); the key phone for verify, approve and pay; a check-in today after the
-    grace window. Each action is checked once per request."""
+    grace window. Each action is checked once per request. `check_in` False (P290, only `face_registration_decide` on
+    a first registration while the person deciding has no confirmed face of their own) leaves out only the check-in
+    today; every other rule and the signature stay, and the pass is not remembered for the rest of the request."""
     if not applies():
         return
     from erpnext_drive_integrations.custom_hr import send_token
@@ -403,7 +405,7 @@ def guard(action, doctype=None, name=None, amount=None):
         else:  # nobody to check in as: the fallback hour, and never a check-in (HR links the employee record)
             day = now.date()
             started = rules.day_start(day, None, setting('presence_day_start_hour'))
-        if rules.grace_over(started, now, setting('check_in_grace_minutes')) and not (
+        if check_in and rules.grace_over(started, now, setting('check_in_grace_minutes')) and not (
                 employee and checked_in(employee, day)):
             refuse(_('Check in with your phone first: without a check-in today you cannot submit, verify, approve '
                      'or pay.') if employee else _('Your user has no active employee record to check in with, so '
@@ -416,8 +418,9 @@ def guard(action, doctype=None, name=None, amount=None):
         # P183: decided on the phone: a request the person started on a computer for this document is done.
         from erpnext_drive_integrations.custom_hr import phone_requests
         phone_requests.done(user, doctype, name)
-    done.add(action)
-    _set_local('p172_passed', done)
+    if check_in:
+        done.add(action)
+        _set_local('p172_passed', done)
 
 
 # ---------- a decision signed by the phone key (P217, S10; MDD-2) ----------

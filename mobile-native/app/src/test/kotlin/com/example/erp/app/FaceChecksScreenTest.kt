@@ -231,7 +231,7 @@ class FaceChecksScreenTest {
     fun aRegistrationThePersonMayNotDecide_hasNoButtons() {
         show()
         tap("Worker Four")
-        shown("You cannot decide this one.")
+        shown(FaceRegistration.OWN_REGISTRATION)  // P290: the person registered it themself
         absent("with your fingerprint")
     }
 
@@ -480,7 +480,7 @@ class FaceChecksScreenTest {
         compose.onNode(hasText("More") and isSelectable()).performClick()
         compose.waitForIdle()
         shown(Tool.FACE_CHECKS.title)
-        for (other in listOf(facts("manager" to true), facts("employee" to "E2", "hr" to true, "hr_head" to true), facts("employee" to "E3", "sites" to listOf(mapOf("name" to "S1", "supervisor" to true))))) {
+        for (other in listOf(facts("manager" to true), facts("employee" to "E2", "hr" to true), facts("employee" to "E3", "sites" to listOf(mapOf("name" to "S1", "supervisor" to true))))) {
             who = other
             compose.waitForIdle()
             absent(Tool.FACE_CHECKS.title)

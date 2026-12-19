@@ -22,6 +22,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import com.example.erp.core.DocLists
+import com.example.erp.core.NewFaces
 import com.example.erp.core.Palette
 import com.example.erp.core.Palettes
 import com.example.erp.core.Reply
@@ -157,6 +158,47 @@ class HrPeopleScreenTest {
         shown(Why.UNREADABLE.sentence)
         absent("No ID")
         absent("Fine")
+    }
+
+    /** P290 (core NewFaces): HR's list of new face registrations, only on a server with it; paged, state in mark and words. */
+    @Test
+    fun newFaceRegistrationsAreListedForHrOnAServerWithThem() {
+        val asked = CopyOnWriteArrayList<Map<String, String?>>()
+        fun row(n: Int) = """{"employee": "HR-EMP-%04d", "employee_name": "Worker %02d", "site": "qndsirq6it", "site_label": "Site A", "registered_at": "2026-12-17 11:43:00", "registered_by_name": "Meena", "registered_by_role_word": "HR Exec", "closest_other_score": 0.41, "state": "%s", "decided_by": null, "decided_at": null}""".format(n, n, if (n == 1) "waiting" else "rejected")
+        var on by mutableStateOf(false)
+        val faces = ServerHrPeople(Transport { method, args, _ ->
+            when (method) {
+                NewFaces.LIST -> {
+                    asked += args
+                    val start = args["start"]!!.toInt()
+                    val end = minOf(21, start + args["limit"]!!.toInt())
+                    Reply.Answer(200, fields = mapOf("registrations" to "[" + (start + 1..end).joinToString(",") { row(it) } + "]", "more" to (end < 21).toString()))
+                }
+                else -> Reply.Answer(200, fields = mapOf("value" to "[]"))
+            }
+        }, newFacesOn = { on })
+        compose.setContent { ErpTheme(Palettes.LIGHT) { HrPeopleScreen(faces, onLeave = {}, onInbox = null, onExceptions = null) } }
+        waitFor("Search")
+        absent("New face registrations")
+        assertTrue(asked.isEmpty())
+        on = true
+        compose.waitForIdle()
+        tap("New face registrations")
+        shown("Worker 01")
+        shown("◷ Waiting for the project manager")
+        waitFor("Registered by Meena (HR Exec)") // on every row
+        waitFor("Closest other face: 0.4100")
+        waitFor("Site: Site A")
+        absent("qndsirq6it")
+        waitFor("✗ Rejected")
+        assertEquals("0", asked.last()["start"])
+        absent("Worker 21")
+        tap("Show more")
+        shown("Worker 21")
+        assertEquals("20", asked.last()["start"])
+        val min = with(compose.onRoot().fetchSemanticsNode().layoutInfo.density) { 48.dp.toPx() }
+        val tappable = SemanticsMatcher("can be tapped") { it.config.getOrNull(SemanticsActions.OnClick) != null }
+        for (node in compose.onAllNodes(tappable).fetchSemanticsNodes()) assertTrue("a tap target is too small", node.size.height >= min - 1)
     }
 
     /** The frame offers HR's area only with its server part (core Access.hrArea), under More, group Work. */

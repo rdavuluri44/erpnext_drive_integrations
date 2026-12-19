@@ -146,8 +146,9 @@ class TodayTest {
         fun record(name: String, employee: String, state: String) = SentRecord(name, employee, employee, "S1", "NIGHT", day.minusDays(3), state)
         val team = TeamFacts("ME", listOf(site), mapOf("S1" to sheet), listOf(record("A", "W3", "Rejected"), record("B", "ME", "Rejected"), record("C", "W1", "Approved")))
         val facts = Today.fromServer(own, team)
-        // The names behind the count are the team's rejected records: the green card joins them with Inbox by name.
-        assertEquals(1 to setOf("A"), facts.returned to facts.returnedIds)
+        // The team's rejected records are counted for the information card only (P159: nothing to correct).
+        assertEquals(1, facts.returned)
+        assertNull("a rejected team entry is not on the green card", Today.vault(facts, now))
         val cards = Today.cards(facts, now)
         assertEquals(listOf(CardKind.MY_ATTENDANCE, CardKind.MY_TEAM, CardKind.RETURNED), cards.map { it.kind })
         assertEquals("Not checked in yet.", cards[0].line)
@@ -231,10 +232,9 @@ class TodayTest {
             now,
         )
         assertEquals(Waiting(2, sites = 0, deadline = now.minusDays(1), urgent = 1, signed = false), facts.toVerify)
-        // Only an attendance entry that came back is counted apart; "returned" on another kind of document stays with the decisions.
-        // It is corrected on the web and the HR row has no "can confirm": not everything here waits for a fingerprint.
-        assertEquals(emptySet<String>(), facts.inboxReturned)
-        assertEquals(Waiting(3, sites = 0, oldestSince = now.minusHours(5), deadline = now.withHour(23).withMinute(0), urgent = 1, signed = false), facts.toApprove)
+        // R9 (b125): a row returned before 1 December, of any kind, is not counted; the HR row has no "can confirm": not
+        // everything here waits for a fingerprint.
+        assertEquals(Waiting(2, sites = 0, oldestSince = now.minusHours(5), deadline = now.withHour(23).withMinute(0), urgent = 1, signed = false), facts.toApprove)
         assertEquals("Needs you now", Today.vault(facts, now)!!.label)
         fun entry(reason: String, hr: HrRow? = null) = WaitingItem("m", reason, About.ATTENDANCE, Approvals.ATTENDANCE, "n", null, null, hr = hr)
         assertEquals(
@@ -247,7 +247,7 @@ class TodayTest {
         )
         assertEquals("Waiting for fingerprint", Today.vault(Today.withInbox(TodayFacts(), listOf(entry("approval"), entry("verify")), now), now)!!.label)
         val card = Today.vault(facts, now)!!
-        assertEquals("5 waiting", card.figure)
+        assertEquals("4 waiting", card.figure)
         assertEquals(2, card.urgent)
         // Nothing of an item but its reason, its wait and its deadline reaches the card.
         assertTrue(card.line, "private-name-1" !in card.line && "Doc" !in card.line)
@@ -260,47 +260,77 @@ class TodayTest {
     }
 
     /**
-     * Seen on the phone, 5 Dec: an entry that came back may be an Inbox item and in the sent records. The green card
-     * counts it once, by its document name, never as a decision, and leads to Inbox for what is there (Inbox is where
-     * such an entry can still be corrected); the sent records are the place only of entries that are only there.
+     * Seen on the Samsung, 17 Dec (b125): the card said "2 rejected", "3 need you" and "3 rejected to correct" while
+     * the Inbox badge said 1, all for entries the supervisor cannot act on. The green card counts only what the person
+     * can act on now, and with the same rows as the bar's Inbox number.
      */
     @Test
-    fun anEntryThatCameBackIsCountedOnceByItsNameAndNeverAsADecision() {
-        fun item(reason: String, name: String = "E1") = WaitingItem("m", reason, About.ATTENDANCE, Approvals.ATTENDANCE, name, now.minusDays(6), null)
-        fun records(vararg names: String) = TodayFacts(returned = names.size, returnedIds = names.toSet())
-        val team = VaultAction("Correct rejected", Lead.TEAM_RECORDS)
-        val inbox = VaultAction("Open Inbox", Lead.INBOX)
-        val chip = listOf(VaultAction("1 rejected", Lead.TEAM_RECORDS))
-        // The same name in both: one, nothing "to decide", the pill to Inbox, no chip.
-        val both = Today.withInbox(records("E1"), listOf(item(Approvals.RETURNED)), now)
-        assertEquals(null, both.toApprove)
-        assertEquals(Vault("Needs you now", "1 needs you", "1 rejected to correct", 0, inbox), Today.vault(both, now))
-        // Two different names: two, the pill to Inbox, the records' own one as a chip.
-        val apart = Today.withInbox(records("E2"), listOf(item(Approvals.RETURNED)), now)
-        assertEquals(Vault("Needs you now", "2 need you", "2 rejected to correct", 0, inbox, chip), Today.vault(apart, now))
-        // Only in the records: the records' pill.
-        assertEquals(Vault("Needs you now", "1 needs you", "1 rejected to correct", 0, team), Today.vault(Today.withInbox(records("E2"), emptyList(), now), now))
-        // Three in the records, one of them also in Inbox: three; the chip counts the two that are only in the records.
-        val three = Today.vault(Today.withInbox(records("E1", "E2", "E3"), listOf(item(Approvals.RETURNED)), now), now)!!
-        assertEquals("3 need you" to listOf(VaultAction("2 rejected", Lead.TEAM_RECORDS)), three.figure to three.chips)
-        // No sent records (not read, or the person has no such place): still one to correct, from Inbox.
-        val alone = Today.withInbox(TodayFacts(), listOf(item(Approvals.RETURNED)), now)
-        for (open in listOf(Lead.entries.toSet(), setOf(Lead.INBOX))) assertEquals(Vault("Needs you now", "1 needs you", "1 rejected to correct", 0, inbox), Today.vault(alone, now, open))
-        assertEquals(Vault("Needs you now", "1 needs you", "1 rejected to correct", 0, inbox), Today.vault(both, now, setOf(Lead.INBOX)))
-        // Without Inbox the records count all of theirs; an Inbox item alone is then nowhere to open.
-        assertEquals(Vault("Needs you now", "1 needs you", "1 rejected to correct", 0, team), Today.vault(both, now, setOf(Lead.TEAM_RECORDS)))
-        assertEquals(null, Today.vault(alone, now, setOf(Lead.TEAM_RECORDS)))
-        // One real decision and the one that came back: two, each said once; a chip only for an entry the records alone hold.
-        val two = Today.withInbox(records("E1"), listOf(item("approval", "E9"), item(Approvals.RETURNED)), now)
-        assertEquals(Vault("Needs you now", "2 need you", "1 to decide, the oldest 6 days · 1 rejected to correct", 0, inbox), Today.vault(two, now))
-        val twoApart = Today.withInbox(records("E2"), listOf(item("approval", "E9"), item(Approvals.RETURNED)), now)
-        assertEquals(Vault("Needs you now", "3 need you", "1 to decide, the oldest 6 days · 2 rejected to correct", 0, inbox, chip), Today.vault(twoApart, now))
-        // To decide, to verify and one that came back through Inbox: the line names it ahead of "to verify" (it has no chip).
-        val threeKinds = Today.vault(Today.withInbox(records("E1"), listOf(item("approval", "E9"), item("verify", "E8"), item(Approvals.RETURNED)), now), now)!!
-        assertEquals(Vault("Needs you now", "3 need you", "1 to decide, the oldest 6 days · 1 rejected to correct", 0, inbox), threeKinds)
-        // Held without a connection: what came back through Inbox stays on the line (it has no chip), then "as last read".
-        assertEquals("1 rejected to correct · no connection, as last read", Today.vault(alone.copy(online = false), now)!!.line)
-        assertEquals("1 to decide, the oldest 6 days · 1 rejected to correct · no connection, as last read", Today.vault(two.copy(online = false), now)!!.line)
+    fun anOldReturnedEntryIsNotCounted() {
+        fun item(reason: String, name: String = "E1") = WaitingItem("m", reason, About.ATTENDANCE, Approvals.ATTENDANCE, name, now.minusDays(18), null)
+        val back = listOf(item(Approvals.RETURNED))
+        assertFalse(Approvals.counted(back.single()))
+        val facts = Today.withInbox(TodayFacts(), back, now)
+        assertEquals(null to null, facts.toApprove to facts.toVerify)
+        // Inbox still lists it (as information), the bar counts none, and there is no card.
+        assertEquals(0, back.count(Approvals::counted))
+        assertNull(Today.vault(facts, now))
+        // Without a connection, as last read: still nothing.
+        assertNull(Today.vault(facts.copy(online = false), now))
+        // Beside a real decision: only the decision.
+        val two = Today.withInbox(TodayFacts(), back + item("approval", "E9"), now)
+        assertEquals(Vault("Waiting for fingerprint", "1 waiting", "1 to decide, the oldest 18 days", 0, VaultAction("Open Inbox", Lead.INBOX)), Today.vault(two, now))
+    }
+
+    /** P159 (1 Dec): a rejected team entry is final; the project manager reviews it, the supervisor corrects nothing. */
+    @Test
+    fun aRejectedTeamEntryIsNotCounted() {
+        val day = java.time.LocalDate.of(2026, 11, 28)
+        fun record(name: String, state: String) = SentRecord(name, "W$name", "fake-staff$name", "S1", null, day, state)
+        val team = TeamFacts("ME", emptyList(), emptyMap(), listOf(record("1", "Rejected"), record("2", "Rejected"), record("3", "Rejected"), record("4", "Returned"), record("5", "Submitted")))
+        val facts = Today.withInbox(Today.fromServer(null, team), listOf(WaitingItem("m", Approvals.RETURNED, About.ATTENDANCE, Approvals.ATTENDANCE, "4", now.minusDays(18), null)), now)
+        for (open in listOf(Lead.entries.toSet(), setOf(Lead.INBOX), setOf(Lead.TEAM_RECORDS))) assertNull("$open", Today.vault(facts, now, open))
+        // An unreadable Inbox list is said as such, never with the rejected as a count.
+        assertEquals(Vault("Approvals", "Could not be read", "", 0), Today.vault(facts.copy(failed = listOf(Source.APPROVALS)), now))
+        assertNull(Today.vault(facts.copy(failed = listOf(Source.APPROVALS)), now, setOf(Lead.TEAM_RECORDS)))
+    }
+
+    /** One number per thing: the bar's Inbox number, the figure, the line's counts and the chips never disagree. */
+    @Test
+    fun allFourPlacesShowTheSameCount() {
+        fun item(reason: String, name: String) = WaitingItem("m", reason, About.ATTENDANCE, Approvals.ATTENDANCE, name, now.minusHours(3), null)
+        val lists = listOf(
+            listOf(item("approval", "A"), item("approval", "B"), item("verify", "C"), item(Approvals.RETURNED, "D")),
+            listOf(item("verify", "C"), item(Approvals.RETURNED, "D"), item(Approvals.RETURNED, "E")),
+            listOf(item("approval", "A")),
+            listOf(item(Approvals.RETURNED, "D")),
+            emptyList(),
+        )
+        val records = TodayFacts(returned = 3)
+        for (items in lists) for (online in listOf(true, false)) {
+            val badge = items.count(Approvals::counted)
+            val card = Today.vault(Today.withInbox(records.copy(online = online), items, now), now)
+            if (badge == 0) {
+                assertNull("$items", card)
+                continue
+            }
+            card!!
+            assertEquals("$items", "$badge waiting", card.figure)
+            // Online the line names every kind; as last read only the first, beside "no connection".
+            if (online) assertEquals("$items", badge, Regex("(\\d+) to (decide|verify)").findAll(card.line).sumOf { it.groupValues[1].toInt() })
+            assertEquals(emptyList<VaultAction>(), card.chips)
+            assertEquals(VaultAction("Open Inbox", Lead.INBOX), card.action)
+            assertTrue(card.line, "rejected" !in card.line && "need" !in card.figure)
+        }
+    }
+
+    /** Nothing to act on (only information: old returned rows, rejected entries, nothing at all): no card. */
+    @Test
+    fun nothingToActOnGivesNoCard() {
+        val old = WaitingItem("m", Approvals.RETURNED, About.ATTENDANCE, Approvals.ATTENDANCE, "E1", now.minusDays(18), null)
+        for (facts in listOf(TodayFacts(), TodayFacts(returned = 3), Today.withInbox(TodayFacts(returned = 3), listOf(old), now), Today.withInbox(TodayFacts(), emptyList(), now))) {
+            assertNull("$facts", Today.vault(facts, now))
+            assertNull(Today.vault(facts.copy(online = false), now))
+        }
     }
 
     @Test
@@ -344,7 +374,6 @@ class TodayTest {
     @Test
     fun theGreenCardHoldsWhatThePersonMustActOnMostPressingFirst() {
         val inbox = VaultAction("Open Inbox", Lead.INBOX)
-        val team = VaultAction("Correct rejected", Lead.TEAM_RECORDS)
         // Decisions alone (approvers, managers, HR): "waiting", the fingerprint label, one pill.
         assertEquals(Vault("Waiting for fingerprint", "8 waiting", "8 to decide, the oldest 2 h", 0, inbox), Today.vault(TodayFacts(toApprove = Waiting(8, oldestSince = now.minusHours(2))), now))
         // Verifying alone, due today: urgent, with its time.
@@ -352,31 +381,27 @@ class TodayTest {
             Vault("Waiting for fingerprint", "12 waiting", "12 to verify, due 23:30", 12, inbox),
             Today.vault(TodayFacts(toVerify = Waiting(12, sites = 2, deadline = now.withHour(23).withMinute(30), urgent = 12)), now),
         )
-        // Rejected alone (a supervisor whose team entries came back): "need you", not a fingerprint, the pill to My sent records.
-        assertEquals(Vault("Needs you now", "3 need you", "3 rejected to correct", 0, team), Today.vault(TodayFacts(returned = 3), now))
-        assertEquals("1 needs you" to "1 rejected to correct", Today.vault(TodayFacts(returned = 1), now)!!.let { it.figure to it.line })
-        // Mixed: to decide, to verify, rejected, in that order; the total; the first two kinds on the line, the third in the
-        // figure only; one pill to Inbox and a chip to the sent records.
+        // Rejected team entries alone: nothing to act on (P159), no card.
+        assertEquals(null, Today.vault(TodayFacts(returned = 3), now))
+        // Mixed: to decide, then to verify; the total; the rejected are not counted; one pill to Inbox, no chip.
         val mixed = Today.vault(TodayFacts(toVerify = Waiting(2, sites = 0), toApprove = Waiting(5), returned = 1), now)!!
-        assertEquals(Vault("Needs you now", "8 need you", "5 to decide · 2 to verify", 0, inbox, listOf(VaultAction("1 rejected", Lead.TEAM_RECORDS))), mixed)
-        // A kind due today or already goes first, whatever it is; the pill and the chip follow.
+        assertEquals(Vault("Waiting for fingerprint", "7 waiting", "5 to decide · 2 to verify", 0, inbox), mixed)
+        // A kind due today or already goes first, whatever it is.
         val soon = Today.vault(TodayFacts(toVerify = Waiting(2, sites = 0, deadline = now.minusDays(1), urgent = 2), toApprove = Waiting(5), returned = 1), now)!!
         assertEquals("2 to verify, was due yesterday, 09:15 · 5 to decide", soon.line)
-        assertEquals(inbox to listOf(VaultAction("1 rejected", Lead.TEAM_RECORDS)), soon.action to soon.chips)
+        assertEquals(inbox to emptyList<VaultAction>(), soon.action to soon.chips)
         assertEquals(2, soon.urgent)
-        // Two kinds with a place each: the pill to Inbox, the rejected as a chip; the line says both.
-        assertEquals(Vault("Needs you now", "6 need you", "5 to decide · 1 rejected to correct", 0, inbox, listOf(VaultAction("1 rejected", Lead.TEAM_RECORDS))), Today.vault(TodayFacts(toApprove = Waiting(5), returned = 1), now))
         // A deadline not today: said with its day; the oldest wait only without a deadline.
         assertEquals("5 to decide, due ${Format.inSentence(now.plusDays(2), now)}", Today.vault(TodayFacts(toApprove = Waiting(5, oldestSince = now.minusHours(2), deadline = now.plusDays(2))), now)!!.line)
-        // A kind never appears for a place the person lacks: without My team no rejected, without Inbox no decisions.
+        // Without Inbox no decisions, and no card.
         assertEquals(Vault("Waiting for fingerprint", "5 waiting", "5 to decide", 0, inbox), Today.vault(TodayFacts(toApprove = Waiting(5), returned = 1), now, setOf(Lead.INBOX)))
-        assertEquals(Vault("Needs you now", "1 needs you", "1 rejected to correct", 0, team), Today.vault(TodayFacts(toApprove = Waiting(5), returned = 1), now, setOf(Lead.TEAM_RECORDS)))
+        assertEquals(null, Today.vault(TodayFacts(toApprove = Waiting(5), returned = 1), now, setOf(Lead.TEAM_RECORDS)))
         assertEquals(null, Today.vault(TodayFacts(toApprove = Waiting(5), returned = 1), now, emptySet()))
         // Nothing to act on: no card.
         assertEquals(null, Today.vault(TodayFacts(), now))
-        // The Inbox list unreadable while the rejected are known: what is known is shown; the page names the rest.
+        // The Inbox list unreadable: the card says so and claims nothing, rejected or not.
         val partly = Today.vault(TodayFacts(returned = 2, failed = listOf(Source.APPROVALS)), now)!!
-        assertEquals(Vault("Needs you now", "2 need you", "2 rejected to correct", 0, team), partly)
+        assertEquals(Vault("Approvals", "Could not be read", "", 0), partly)
         assertEquals("Could not check: approvals. What is shown may be incomplete.", Today.failedLine(TodayFacts(returned = 2, failed = listOf(Source.APPROVALS))))
         // Never a name, a title or an amount on the line, whatever the state; one line, never a second.
         for (card in listOf(mixed, soon, partly)) assertTrue(card.line, !card.line.contains("₹") && !card.line.contains(Regex("[a-z]+@|private|\\n")) && card.line.split(" · ").size <= 2)
@@ -393,5 +418,64 @@ class TodayTest {
             listOf("VD", "V", "AB", "ÉL", null, null, null, null),
             listOf("Vasu Dev", "vasu", "  anil   b. chandra ", "élan lee", null, "", "  ", "person@example.com").map(Today::initials),
         )
+    }
+
+    // b128: Faces to check on the green card, counts only, and only what this person can act on.
+    private fun reg(employee: String, mayDecide: Boolean) = WaitingRegistration(employee, "Worker $employee", "S1", "u-sup", "v1", mayDecide)
+    private fun cap(name: String, by: String, state: String = FaceQueue.WAITING) =
+        QueuedCapture(name, state, "S1", null, null, by, null, null, false, null, true, null, null, false, null)
+
+    @Test
+    fun facesCountOnlyWhatThePersonCanActOn() {
+        val work = FaceWork.of(listOf(reg("E1", true), reg("E2", false), reg("E3", true)), listOf(cap("C1", "u-sup"), cap("C2", "me"), cap("C3", "u-sup", state = "Approved")), "me")
+        assertEquals(FaceWork(2, 1), work)
+        assertEquals(3, work.total)
+        // Nobody known as "me": no team photo is theirs to decide.
+        assertEquals(FaceWork(0, 0), FaceWork.of(emptyList(), listOf(cap("C1", "u-sup")), null))
+    }
+
+    @Test
+    fun facesAloneMakeTheGreenCardAndItsPillOpensFacesToCheck() {
+        val vault = Today.vault(Today.withFaces(TodayFacts(), FaceWork(1, 2)), now)!!
+        assertEquals("3 waiting", vault.figure)
+        assertEquals("1 face to confirm · 2 team photos to check", vault.line)
+        assertEquals(VaultAction(Today.FACES_ACTION, Lead.FACE_CHECKS), vault.action)
+        assertTrue(vault.chips.isEmpty())
+        // Zero faces: no card; Faces to check not open here: not counted.
+        assertNull(Today.vault(Today.withFaces(TodayFacts(), FaceWork(0, 0)), now))
+        assertNull(Today.vault(Today.withFaces(TodayFacts(), FaceWork(1, 2)), now, open = setOf(Lead.INBOX)))
+    }
+
+    @Test
+    fun facesBesideInboxAddToTheFigureWithAChipToFacesToCheck() {
+        val facts = Today.withFaces(TodayFacts(toApprove = Waiting(2)), FaceWork(1, 0))
+        val vault = Today.vault(facts, now)!!
+        assertEquals("3 waiting", vault.figure)
+        assertEquals("2 to decide · 1 face to confirm", vault.line)
+        assertEquals(Lead.INBOX, vault.action!!.lead)
+        assertEquals(listOf(VaultAction(Today.FACES_ACTION, Lead.FACE_CHECKS)), vault.chips)
+    }
+
+    @Test
+    fun aFaceRegistrationRowIsCountedOnceAndUnreadFacesAreNamed() {
+        val face = WaitingItem("m1", "approval", About.FACE, Approvals.FACE, "FE-1", now.minusHours(1), null)
+        val other = WaitingItem("m2", "approval", About.ATTENDANCE, Approvals.ATTENDANCE, "E-1", now.minusHours(1), null)
+        // Faces to check read: its own count, the list's face row not again.
+        assertEquals(1, Today.withInbox(TodayFacts(), listOf(face, other), now, facesApart = true).toApprove!!.count)
+        assertFalse(Today.inboxCounted(face, facesApart = true))
+        // Not read: the list's row still counts, and "faces" is named as not checked.
+        assertEquals(2, Today.withInbox(TodayFacts(), listOf(face, other), now).toApprove!!.count)
+        assertTrue(Today.inboxCounted(face, facesApart = false))
+        val unread = Today.withFaces(TodayFacts(), null)
+        assertEquals(listOf(Source.FACES), unread.failed)
+        assertEquals("Could not check: faces. What is shown may be incomplete.", Today.failedLine(unread))
+    }
+
+    @Test
+    fun aFaceAlertLeadsToFacesToCheck() {
+        assertEquals(Lead.FACE_CHECKS, Today.alertLead(About.of("face")))
+        assertNull(Today.alertLead(About.ATTENDANCE))
+        assertNull(Today.alertLead(null))
+        assertEquals("New face waiting", About.FACE.words)
     }
 }

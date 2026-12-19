@@ -99,6 +99,8 @@ data class WaitingRegistration(
     val employee: String, val employeeName: String?, val site: String?, val registeredBy: String?, val version: String?, val mayDecide: Boolean,
     val registeredAt: java.time.LocalDateTime? = null, val kind: String? = null, val replacesAFace: Boolean = false, val requestReason: String? = null,
     val registeredByShown: String? = null, val requestedByShown: String? = null,
+    /** P290: the site's name (`site_label`), for someone who is no member of it (the HR Head); never the site's ID. */
+    val siteLabel: String? = null,
 )
 
 object FaceRegistration {
@@ -285,6 +287,7 @@ object FaceRegistration {
             registeredAt = at?.let { Attendance.time(it) ?: return null }, kind = r["kind"] as? String, replacesAFace = yesNo(r["replaces_a_face"]) ?: return null,
             requestReason = (r["request_reason"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
             registeredByShown = Format.person(r, "registered_by") { return null }, requestedByShown = Format.person(r, "requested_by") { return null },
+            siteLabel = r["site_label"]?.let { it as? String ?: return null }?.trim()?.takeIf { it.isNotEmpty() },
         )
     }
 
@@ -349,4 +352,86 @@ object FaceRegistration {
     val KEY_PHONE = setOf("phone_only", "no_check_in", "away_today", "key_suspended")
 
     const val CHANGED = "This changed after you opened it. It has been read again."
+
+    /** P290: the person opening it registered this face (the HR Head, for a site's only project manager): someone else registers it again. */
+    const val OWN_REGISTRATION = "Another HR person must register this face again so that you can confirm it."
+    const val NOT_YOURS = "You cannot decide this one."
+
+    /** Why [r] has no buttons for [me]: the face they registered themself, or not theirs to decide. */
+    fun cannotDecide(r: WaitingRegistration, me: String?): String =
+        if (me != null && r.registeredBy == me) OWN_REGISTRATION else NOT_YOURS
+}
+
+/**
+ * P290 (owner, 17 December 2026): HR's list of every new face registration (`face_registrations_list`, HR Manager and
+ * HR User only; the server decides who sees which site): who, when, registered by whom, the closest score against
+ * another person's face (only the number), and the state. Read live, a page at a time, as rows of People in HR.
+ *
+ * | #   | Way in                                                  | Result                                                    |
+ * |-----|---------------------------------------------------------|-----------------------------------------------------------|
+ * | N1  | a server with the call: this contract, or one newer than| the list is offered; a known older contract: not offered  |
+ * |     | any this app knows                                      |                                                           |
+ * | N2  | a row: `employee`, `registered_at`, `state`,            | the name (else the ID), the state with its mark and words,|
+ * |     | `site_label`                                            | the site's name (never its ID), who registered it and when|
+ * |     |                                                         | who decided it and when                                   |
+ * | N3  | `state` waiting, confirmed, rejected, stopped; another  | each its mark and words; another word: "state not known", |
+ * |     |                                                         | never guessed                                             |
+ * | N4  | `closest_other_score` a number, null, or anything else  | four decimals, as the server rounds it (exact, no floating|
+ * |     |                                                         | point); null: "No other face to compare"; anything else:  |
+ * |     |                                                         | the page unreadable                                       |
+ * | N5  | a row without `employee` or a time that is no time, a   | the whole page unreadable (fail closed), never a part     |
+ * |     | name field that is not text, `more` not yes or no       |                                                           |
+ */
+object NewFaces {
+    const val LIST = "erpnext_drive_integrations.custom_hr.api.face_registrations_list"
+
+    /** N1: the contracts with the call: P290's (17 Dec 2026, on the owner's main 462bbf62). */
+    val CONTRACTS = setOf("d594da4ad1f9")
+
+    fun server(contract: String?): Boolean = contract != null && contract !in SignIn.KNOWN_CONTRACTS - CONTRACTS
+
+    fun args(start: Int): Map<String, String?> = mapOf("start" to start.toString(), "limit" to DocLists.PAGE.toString())
+
+    /** N3: the state's mark and words. */
+    fun stateWords(state: String?): String = when (state) {
+        "waiting" -> "◷ Waiting for the project manager"
+        "confirmed" -> "✓ Confirmed"
+        "rejected" -> "✗ Rejected"
+        "stopped" -> "■ Stopped: registered again, or the person left"
+        else -> "? State not known to this app"
+    }
+
+    /** N4: the closest score in words; null when the value is damaged. */
+    fun scoreWords(score: Any?): String? = when (score) {
+        null -> "No other face to compare"
+        is Number, is String -> score.toString().toBigDecimalOrNull()?.let { "Closest other face: " + it.setScale(4, java.math.RoundingMode.HALF_UP).toPlainString() }
+        else -> null
+    }
+
+    /** N2, N5: one row; null when damaged. */
+    fun row(r: Map<*, *>): ListRow? {
+        val employee = (r["employee"] as? String)?.takeIf { it.isNotBlank() } ?: return null
+        val at = Attendance.time(r["registered_at"] as? String ?: return null) ?: return null
+        val decidedAt = (r["decided_at"] as? String)?.let { Attendance.time(it) ?: return null }
+        val by = Format.person(r, "registered_by") { return null }
+        val decider = Format.person(r, "decided_by") { return null }
+        val name = r["employee_name"]?.let { it as? String ?: return null }?.trim()?.takeIf { it.isNotEmpty() }
+        // The site's name (`site_label`); its ID is a hash nobody reads, so a row without a name says no site.
+        val site = r["site_label"]?.let { it as? String ?: return null }?.trim()?.takeIf { it.isNotEmpty() }
+        val decided = if (decidedAt != null) listOfNotNull("Decided", decider?.let { "by $it" }, Format.dayTime(decidedAt)).joinToString(" ") else null
+        val line = listOfNotNull(
+            stateWords(r["state"] as? String),
+            site?.let { "Site: $it" },
+            "Registered" + (by?.let { " by $it" } ?: "") + ", " + Format.dayTime(at),
+            decided,
+            scoreWords(r["closest_other_score"]) ?: return null,
+        ).joinToString(" · ")
+        return ListRow(employee, name ?: employee, line)
+    }
+
+    /** N5: `registrations` (plain values) and `more`; null when anything cannot be read. */
+    fun page(registrations: Any?, more: Any?): ListPage? {
+        val rows = (registrations as? List<*>)?.map { (it as? Map<*, *>)?.let(::row) ?: return null } ?: return null
+        return ListPage(rows, yesNo(more) ?: return null)
+    }
 }

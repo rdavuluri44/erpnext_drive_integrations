@@ -13,7 +13,7 @@ can be minimized", with "a small allowance ... to avoid workers suffering from a
 | Role | In the system | Does | Never |
 |:--|:--|:--|:--|
 | Admin | System Manager (the user Administrator approves nothing) | sets up sites, members, settings, the approval screen | approves attendance, confirms faces, confirms a project manager's away check-in |
-| HR Head | HR Manager, every project | approves team requests (per the screen), confirms a project manager's away check-in, removes and lifts phones | marks attendance |
+| HR Head | HR Manager, every project | approves team requests (per the screen), confirms a project manager's away check-in, removes and lifts phones; P290's one narrow exception to "only the project manager confirms faces" (P159): confirms or rejects the first face of a site's **only** project manager, checked in, on the key phone, signed | marks attendance; confirms any other face |
 | HR Exec | HR User named "HR Exec" on a site's member list, that project only | asks for teams and team changes, registers faces, may mark a few support employees | approves; registers their own face |
 | Project manager | the site's Approver member | approves or rejects attendance, decides the face queue, confirms every face registration, reviews exceptions | marks anyone, registers or removes faces, moves workers, at any site |
 | Engineer | Verifier member | marks their team (may lead one), checks supervisors' marks where the site asks | checks their own marks |

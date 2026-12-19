@@ -178,7 +178,7 @@ class AlertsTest {
         assertEquals(About.TASK, Alerts.about(signal("approval", "about" to "task")))
         assertEquals(null, Alerts.about(signal("verify", "doctype" to "Field Attendance Entry")))
         assertEquals(null, Alerts.about(signal("approval", "about" to "Pay A. Example 1,50,000.00")))
-        assertEquals(listOf("Attendance waiting", "Payment waiting", "Purchase waiting", "Leave waiting", "Petty cash waiting", "Store issue waiting", "Task waiting", "Machinery working waiting"), About.entries.map { it.words })
+        assertEquals(listOf("Attendance waiting", "Payment waiting", "Purchase waiting", "Leave waiting", "Petty cash waiting", "Store issue waiting", "Task waiting", "Machinery working waiting", "New face waiting"), About.entries.map { it.words })
         // The server has no code for some document types: the phone then says only that an approval waits.
         assertEquals(AlertAction.Show(Slot.DECIDE, "Approval waiting", Strength.RING, item = mark(3)), Alerts.handle(signal("approval", "v" to "2", "mark" to mark(3)), AlertState()).second)
         // A kind without a reference is said, but there is nothing to open.
