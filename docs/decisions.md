@@ -11561,3 +11561,16 @@ check themselves in keep their existing workflows.
   `log`), `thinclient-erase-install` (`describe`, `show`, `log`, `rs.second_warning` in `main`); guide
   `docs/guides/thin-clients.md` (texts table); tests `tests/test_thinclient_install.py`, `tests/test_thinclient_erase.py`.
   AI-assisted by Claude Code.
+
+### Thin client: the Web browser allows the sites' hosts over secure WebSockets too — P219 follow-up (owner, 19 December 2026)
+
+- **Why:** WhatsApp Web in the Web browser went back to its QR code after the scan. It keeps its session over
+  `wss://web.whatsapp.com/ws/chat`, and the Web browser's URL filter allowed the sites' hosts over `https://` only.
+- **Decision:** `URLAllowlist` also lists `wss://<host>` for every host of the sites (`tcsettings.web_policy`). The same
+  hosts with their subdomains, as the `https://` entries; no `ws://`, no other scheme, no new host. `blob:` addresses
+  get no entry: Chromium's URL filter never blocks the blob scheme.
+- **Checked, not changed:** the Web extension has no request rules (only `webNavigation`, for windows); the Web
+  browser's firewall allows the outside world on `web.ports` (80 and 443, both TCP and UDP), so `wss://` on 443 passes;
+  there is no proxy.
+- **Where:** `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcsettings.py`; guide `docs/guides/thin-clients.md`
+  section 7; tests `tests/test_thinclient_web.py`. AI-assisted by Claude Code.

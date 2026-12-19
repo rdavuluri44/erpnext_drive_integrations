@@ -813,7 +813,10 @@ def desk_origin(s):
 def web_policy(s):
     """The Web browser's own policy (P219): only the sites' hosts, no way to this machine or the office network
     (the firewall is the real wall), no printing, downloads into the handover folder, nothing kept."""
-    allow = ['https://' + h for h in web_hosts(s)]
+    # P219 follow-up (owner, 19 December 2026): the same hosts over secure WebSockets too (WhatsApp Web keeps its
+    # session over wss://web.whatsapp.com/ws/chat). Each entry covers the host's subdomains, as the https ones do; no
+    # ws://, no other scheme. blob: URLs need nothing: Chromium's URL filter never blocks them (url_blocklist_manager).
+    allow = ['https://' + h for h in web_hosts(s)] + ['wss://' + h for h in web_hosts(s)]
     content = ['https://[*.]' + h for h in web_hosts(s)]
     # P276 (owner, 16 December 2026): our own ERP (the Desk's host) never opens in the Web browser, even when a site's
     # hosts cover it (a company website at the same domain): the more specific host wins over a site's allowed domain.

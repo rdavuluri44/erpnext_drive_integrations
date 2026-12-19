@@ -96,6 +96,17 @@ class Checks(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(tc.ProfileError):
                 tc.check_profile(bad)
 
+    def test_a_signed_sites_list_allows_its_hosts_over_https_and_wss_only(self):
+        # Owner, 19 December 2026 (WhatsApp Web keeps its session over wss://): the Web browser's policy made from the
+        # signed settings carries each site host twice, https:// and wss://, and nothing wider.
+        s = json.loads(json.dumps(tcsettings.DEFAULTS))
+        s['web']['sites'] = [{'id': 'wa', 'name': 'WhatsApp', 'url': 'https://web.whatsapp.com/',
+                              'hosts': ['web.whatsapp.com', 'whatsapp.net'], 'icon': ''}]
+        allow = tcsettings.web_policy(s)['URLAllowlist']
+        self.assertEqual(allow[:4], ['https://web.whatsapp.com', 'https://whatsapp.net', 'wss://web.whatsapp.com',
+                                     'wss://whatsapp.net'])
+        self.assertFalse([a for a in allow[4:] if a.startswith(('https://', 'wss://', 'ws://', 'http://'))])
+
     def test_the_image_has_the_signature_checker(self):
         # The first build with a signed settings file had no gpgv (only apt's method of that name): every signature
         # check would have failed. gpgv is a core package now.

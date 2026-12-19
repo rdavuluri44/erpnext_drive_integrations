@@ -1174,6 +1174,9 @@ Drive's "Use in the web browser") has its own guide; this part is what the thin 
   extensions page are behind the URL filter. There is no "block every extension" entry, because Chromium then refuses
   our own extensions too (owner, 11 December 2026; with P194's pull request #325).
 - PDFs are downloaded (and saved to Drive), not opened (owner, 10 December 2026; `web.pdf_download`).
+- The sites' hosts are allowed over secure WebSockets too (`wss://<host>`, each with its subdomains, as the https ones;
+  owner, 19 December 2026, for WhatsApp Web, which keeps its session over `wss://web.whatsapp.com/ws/chat`). No
+  `ws://`, no other scheme, no other host. `blob:` addresses need no entry: Chromium's URL filter never blocks them.
 - Saved downloads stay in the folder until Close or the wipe, so a site can take a file back (owner, 10 December 2026).
 - Unsaved downloads are deleted at the next start after a browser restart without the sign-out button (owner,
   10 December 2026).
