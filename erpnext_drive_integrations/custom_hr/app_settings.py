@@ -148,6 +148,17 @@ SETTINGS = (
     Setting('hr_attendance_on_phone', 'no', 'yes_no', 'HR may mark and correct an employee\'s day on the key phone',
             'while no, hr_attendance_mark and hr_attendance_correct are refused (hr_attendance_off) and the app '
             'offers neither; HR marks days in its Attendance screen', owner_only=True),
+    # P288 (owner, 17 December 2026): site fence entry and exit times as evidence for a missed check-in (fence_times.py).
+    # The switch is the owner's: on only once the agreement's version 6 (with the entry and exit line) is set.
+    Setting('fence_times', 'no', 'yes_no', 'Record site entry and exit times for a missed check-in',
+            'yes only after the face and attendance agreement with the entry and exit line (version 6) is set: the key '
+            'phones of people who check themselves in then record only when they enter or leave their own site\'s '
+            'fence, in their shift; no: nothing is recorded or taken (fence_times_off)', owner_only=True),
+    Setting('fence_shift_margin_minutes', 30, 'number', 'Minutes before and after a shift in which site entry and exit '
+            'times are recorded', 'outside the shift and this margin the phone records nothing and the server takes '
+            'nothing (outside_shift)', 0, 180),
+    Setting('fence_keep_days', 45, 'number', 'Days site entry and exit times are kept', 'then deleted by the daily '
+            'job; a missed check-in can be claimed only within these days', 1, 90),
     # BG-S9 (owner review, 11 December 2026): the wake-up to send (send_token.wake_job, every 15 minutes).
     Setting('send_wake_after_minutes', 30, 'number', 'Minutes a key phone may be silent before it is woken to send',
             'with a live send-only token; once per silence', 15, 240, phone=False),

@@ -306,6 +306,9 @@ dependencies {
     implementation("androidx.biometric:biometric:1.1.0")
     // Alerts when the app is closed. The messaging part only: no analytics, no crash reports, no advertising ID.
     implementation("com.google.firebase:firebase-messaging:26.0.2")
+    // P288: the phone's own geofencing (entered / left the person's own site circle, nothing else); Android Software
+    // Development Kit License; its manifest adds no permission and no component; OSV and GitHub advisories: none (17 Dec 2026).
+    implementation("com.google.android.gms:play-services-location:21.4.0")
     // The in-app camera and the face finder for good photos (face plan, piece F-1): the same versions the face trial
     // ran on the Samsung; Apache-2.0; OSV: no advisories (30 Nov 2026). The recognition models come with the face
     // add-on (erpFaceModels), never in this repository. MediaPipe sends usage statistics to Google with no switch

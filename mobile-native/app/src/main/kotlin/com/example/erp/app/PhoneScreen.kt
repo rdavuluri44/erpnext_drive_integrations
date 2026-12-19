@@ -65,6 +65,8 @@ fun PhoneScreen(
     join: (() -> Unit)? = null,
     /** b108: the maker's steps for background running ([BackgroundRunning]); null: not drawn. */
     background: (@Composable () -> Unit)? = null,
+    /** P288: site entry and exit times (app `fence`); draws nothing for a person it does not apply to. */
+    fence: (@Composable () -> Unit)? = null,
 ) {
     var confirm by rememberSaveable { mutableStateOf(false) }
     // One centred column, so text lines stay readable on a tablet.
@@ -91,6 +93,7 @@ fun PhoneScreen(
                 if (check.usable) "This phone can keep a fingerprint-locked key." else "This phone cannot keep a fingerprint-locked key yet.",
             )
             faceWork?.invoke()
+            fence?.invoke()
             background?.invoke()
             Text("App version $version", style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
             updateNotice?.let { Notice(StatusKind.INFO, it) }

@@ -22,6 +22,11 @@
          only while the app is in use. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- P288: location "Allow all the time", asked on This phone after a page that says what is noted, only where the
+         company switched it on. The phone's own geofencing then reports only when the key phone enters or leaves the
+         circle of the person's own site; the app keeps the time and the accuracy, during the shift only, never a
+         position or a route. Not given: nothing is noted. -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <!-- The in-app camera for the selfie and the worker's photo, asked for when first needed; photos stay in memory
          until they are sent. -->
     <uses-permission android:name="android.permission.CAMERA" />
@@ -137,6 +142,14 @@
         <receiver android:name=".AlertReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+        <!-- P288: the phone's geofencing reporting a crossing of the person's own site circle (this app's own explicit intent),
+             and the phone restarted or the app updated (the circles are registered again). Not open to other apps. -->
+        <receiver android:name=".fence.FenceReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
         <!-- The number-check receiver's SMS listener (S6): off on every phone; on only while the server lists this phone as

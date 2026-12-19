@@ -84,8 +84,9 @@ object BoundaryWalk {
      * b100 (12 Dec 2026): `2fcbbe845df8`, S10 (dec96694) joined onto the owner's main 7bb79a40 (S5 and S8): seq and zones.
      * b118 (14 Dec 2026): the owner's main after merging #364 `3d64c8d6d057`, #360 `29d3a1b6e527`, #362 `215c6c8cbc7d`: seq and zones.
      * 15 Dec 2026: #383 (HR's writes) on that main `ca1b57b0b8a3`: seq and zones.
+     * 17 Dec 2026: P288 (site entry and exit times) on the owner's main 462bbf62 `db4e6b1afd16` (the owner's main 28cdbc4b, after P284 `4eb884e227ec`): seq and zones.
      */
-    val SEQ_CONTRACTS = setOf("3b1c4c8c58ca", "ca5cbfaaff58", "0290a0959b72", "2f46d81a615b", "d0428a2c64e4", "669353f820fe", "ec963aa6c1ef", "1e27474ad5a5", "2fcbbe845df8", "bf73e5977e28", "11477f79132f", "b0a2a89e096e", "b584ec7f6d4e", "fa6ff30a58d0", "3d64c8d6d057", "29d3a1b6e527", "215c6c8cbc7d", "ca1b57b0b8a3", "04853b047267")
+    val SEQ_CONTRACTS = setOf("3b1c4c8c58ca", "ca5cbfaaff58", "0290a0959b72", "2f46d81a615b", "d0428a2c64e4", "669353f820fe", "ec963aa6c1ef", "1e27474ad5a5", "2fcbbe845df8", "bf73e5977e28", "11477f79132f", "b0a2a89e096e", "b584ec7f6d4e", "fa6ff30a58d0", "3d64c8d6d057", "29d3a1b6e527", "215c6c8cbc7d", "ca1b57b0b8a3", "4eb884e227ec", "db4e6b1afd16", "8ae66ec98b64", "04853b047267")
 
     /** Whether `seq` may be relied on for the server that sent [contract] in its start answer. */
     fun takesSeq(contract: String?): Boolean = contract in SEQ_CONTRACTS

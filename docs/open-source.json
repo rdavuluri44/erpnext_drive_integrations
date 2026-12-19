@@ -1043,6 +1043,18 @@
       "not_watched": "pinned by version and checksum in mobile-native/gradle/verification-metadata.xml; a new version only through a pull request"
     },
     {
+      "name": "Google Play services location (play-services-location)",
+      "repo": "https://developers.google.com/android/guides/setup",
+      "licence": "Android Software Development Kit licence (not open source)",
+      "used_in": [
+        "P288",
+        "mobile-native (site entry and exit times)"
+      ],
+      "status": "adopted",
+      "note": "mobile-native: play-services-location 21.4.0 for the phone's own geofencing (P288): it reports only when the key phone enters or leaves the circle of the person's own site; the app keeps the time and the accuracy, never a position. It brings only Play services base, basement and tasks (already in the app) and kotlinx-coroutines-android (1.10.2 already in the app); its manifest adds no permission and no component. Asked in OSV and the GitHub advisories on 17 December 2026: none; adopted with P288",
+      "not_watched": "pinned by version and checksum in mobile-native/gradle/verification-metadata.xml; a new version only through a pull request"
+    },
+    {
       "name": "Kotlin",
       "repo": "https://github.com/JetBrains/kotlin",
       "licence": "Apache-2.0",

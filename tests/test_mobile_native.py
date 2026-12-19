@@ -133,7 +133,7 @@ class MobileNativeTests(unittest.TestCase):
 
     def test_only_the_permissions_the_app_uses(self):
         manifest = (APP / 'AndroidManifest.xml').read_text(encoding='utf-8')
-        self.assertEqual(re.findall(r'uses-permission android:name="android\.permission\.(\w+)"', manifest), ['INTERNET', 'ACCESS_NETWORK_STATE', 'POST_NOTIFICATIONS', 'USE_FULL_SCREEN_INTENT', 'SYSTEM_ALERT_WINDOW', 'RECEIVE_BOOT_COMPLETED', 'USE_BIOMETRIC', 'ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'CAMERA', 'BLUETOOTH', 'BLUETOOTH_ADMIN', 'BLUETOOTH_ADVERTISE', 'RECEIVE_SMS'])
+        self.assertEqual(re.findall(r'uses-permission android:name="android\.permission\.(\w+)"', manifest), ['INTERNET', 'ACCESS_NETWORK_STATE', 'POST_NOTIFICATIONS', 'USE_FULL_SCREEN_INTENT', 'SYSTEM_ALERT_WINDOW', 'RECEIVE_BOOT_COMPLETED', 'USE_BIOMETRIC', 'ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'ACCESS_BACKGROUND_LOCATION', 'CAMERA', 'BLUETOOTH', 'BLUETOOTH_ADMIN', 'BLUETOOTH_ADVERTISE', 'RECEIVE_SMS'])
         # Photos stay in memory; the one provider removed is a library's. The one provider of our own hands a project
         # file opened from Drive to another app (test_drive_files_never_leave_the_apps_private_storage).
         # b120: Firebase's automatic start (no settings file here) goes too; the alerts start their own FirebaseApp.
@@ -2252,9 +2252,17 @@ class MobileNativeTests(unittest.TestCase):
         self.assertIn('### Permissions in the release', readme)
         self.assertIn('check(asked == reasons)', build)
         self.assertIn('elements("uses-permission-sdk-23")', build)
-        # RC8: every PendingIntent immutable (the app's and the face part's code).
+        # RC8: every PendingIntent immutable (the app's and the face part's code), but the one the phone's geofencing must
+        # fill in (P288): explicit, to the app's own receiver that is not open to other apps.
+        fence = 'FenceWatch.kt'
         for path in (APP / 'kotlin').rglob('*.kt'):
             text = path.read_text(encoding='utf-8')
+            if path.name == fence:
+                self.assertEqual(text.count('FLAG_MUTABLE'), 1)
+                self.assertIn('private const val FLAGS = PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT', text)
+                self.assertIn('PendingIntent.getBroadcast(context, 0, Intent(context, FenceReceiver::class.java).setAction(ACTION), FLAGS)', text)
+                self.assertIn('<receiver android:name=".fence.FenceReceiver" android:exported="false">', (APP / 'AndroidManifest.xml').read_text(encoding='utf-8'))
+                continue
             self.assertNotIn('FLAG_MUTABLE', text, path.name)
             for call in re.findall(r'PendingIntent\.get\w+\([^\n]*', text):
                 self.assertTrue(call.rstrip(')').endswith('FLAGS'), call)
@@ -2513,7 +2521,7 @@ class MobileNativeTests(unittest.TestCase):
         self.assertIn('.setUnlockedDeviceRequired(false)', safe)
         self.assertIn('ChipKey.preferStrongBox(strongBox)', safe)
         self.assertIn('Seal.seal(it, name, value.toByteArray())', safe)
-        self.assertIn('private val NAMES = setOf(ITEMS, CLOCK, TOKEN, ANSWERS)', safe)
+        self.assertIn('private val NAMES = setOf(ITEMS, CLOCK, TOKEN, ANSWERS, FENCE_PLAN, FENCE_EVENTS)', safe)
         self.assertIn('SendSafe.putItem(context, item.id, itemText(item.copy(what = "")))', safe)
         self.assertIn('dir(context).deleteRecursively()', safe)
         for banned in ('Account.TOKENS', 'erp-tokens', 'Session.open', 'Safe(', 'NotificationCompat'):

@@ -95,6 +95,9 @@ package com.example.erp.core
  * | B73 | private_network_fallback         | yes                | no          | 0               | 2             | "nein"     |
  * | B74 | private_network_pins             | none               | [two pins]  | []              | [not a pin]   | a pin      |
  * | B75 | hr_attendance_on_phone           | no                 | yes         | 1               | 2             | "nein"     |
+ * | B76 | fence_times                      | no                 | yes         | 1               | 2             | "nein"     |
+ * | B77 | fence_shift_margin_minutes       | 30                 | 60          | 0, 180          | -1, 181       | "30"       |
+ * | B78 | fence_keep_days                  | 45                 | 30          | 1, 90           | 0, 91         | "45"       |
  *
  * S1 (API.md at 3da0443, "Each value of `settings` and its type"): whole numbers are JSON integers, yes/no the words
  * "yes"/"no", choices exact texts, lists arrays of texts; every key is always sent and never null, except
@@ -292,6 +295,9 @@ class AppSettings private constructor(private val values: Map<String, Any>, priv
     val privateNetworkFallback: Boolean get() = this[PRIVATE_NETWORK_FALLBACK]
     val privateNetworkPins: List<String> get() = this[PRIVATE_NETWORK_PINS]
     val hrAttendanceOnPhone: Boolean get() = this[HR_ATTENDANCE_ON_PHONE]
+    val fenceTimes: Boolean get() = this[FENCE_TIMES]
+    val fenceShiftMarginMinutes: Int get() = this[FENCE_SHIFT_MARGIN_MINUTES]
+    val fenceKeepDays: Int get() = this[FENCE_KEEP_DAYS]
 
     companion object {
         /** A plain web domain: small letters, digits, dots and dashes, with a dot, no empty part. No regex (E20). */
@@ -390,6 +396,15 @@ class AppSettings private constructor(private val values: Map<String, Any>, priv
          */
         val HR_ATTENDANCE_ON_PHONE = YesNo("hr_attendance_on_phone", "B75", "HR marks and corrects days on the phone", false)
 
+        /**
+         * B76-B78 (P288, owner, 17 Dec 2026; core `FenceTimes`): the owner's switch for site entry and exit times, the
+         * minutes around a shift in which they are recorded, and the days they are kept (a missed check-in can be claimed
+         * only within them). The server applies all three again.
+         */
+        val FENCE_TIMES = YesNo("fence_times", "B76", "Site entry and exit times for a missed check-in", false)
+        val FENCE_SHIFT_MARGIN_MINUTES = Whole("fence_shift_margin_minutes", "B77", "Site entry and exit times are recorded before and after a shift for", 30, 0, 180, "minutes")
+        val FENCE_KEEP_DAYS = Whole("fence_keep_days", "B78", "Site entry and exit times are kept for", 45, 1, 90, "days")
+
         val ALL: List<Setting<*>> = listOf(
             ATTENDANCE_UNAPPROVED, LEAVE_APPLY, OWN_REQUEST_FINGERPRINT, PAYSLIPS,
             CHAT_ONE_TO_ONE, CHAT_ANNOUNCEMENT_POSTERS, CHAT_PIN_ANNOUNCEMENTS, CHAT_PINNED_ROOMS, CHAT_OWN_SITE_FIRST, CHAT_ARCHIVE_HOURS, CHAT_KEEP_DAYS, CHAT_MAKE_TASK,
@@ -403,6 +418,7 @@ class AppSettings private constructor(private val values: Map<String, Any>, priv
             LATE_SAVE_MAX_DAYS,
             FACE_APPROVE_ON_PHONE, SIGNOUT_ON_UNAUTHORIZED_CLIENT, PRIVATE_NETWORK, DECISION_RESEND_HOURS,
             PRIVATE_NETWORK_FALLBACK, PRIVATE_NETWORK_PINS, HR_ATTENDANCE_ON_PHONE,
+            FENCE_TIMES, FENCE_SHIFT_MARGIN_MINUTES, FENCE_KEEP_DAYS,
         )
 
         val DEFAULTS: AppSettings = AppSettings(ALL.associate { it.key to it.default }, emptyMap())

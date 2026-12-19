@@ -14,7 +14,8 @@ person, but only for the calls in `CALLS`:
 * `self_check_out` with `offline: true` only (BG-S1, as the check-in);
 * `face_sync`; the late saves `self_correct`, `team_tasks.add` (only a task for the person themselves) and
   `team_tasks.act` (only `start`, `wait` and `done` on a task the person is responsible for: BG-S4);
-  `phone_heartbeat`; `request_status` (only for the person's own request IDs of these calls); `send_token_revoke`;
+  `phone_heartbeat`; `fence_event` (P288: a site fence entry or exit, not signed: nobody is at the phone);
+  `request_status` (only for the person's own request IDs of these calls); `send_token_revoke`;
   a number-check receiver's `number_check_receive` and `number_check_receiver_beat` (RV-S1).
 
 **A signature per late save (BG-S6).** Under the token, `self_correct`, `self_check_out`, `team_tasks.add` and
@@ -96,6 +97,9 @@ CALLS = {
     _P + 'team_tasks.api.add': 'team_tasks.add',
     _P + 'team_tasks.api.act': 'team_tasks.act',
     _P + 'custom_hr.api.phone_heartbeat': None,
+    # P288 (owner, 17 December 2026): a fence crossing happens with nobody at the phone, so it is sent by the job; not
+    # signed by the phone key (a signature needs a fingerprint), like the heartbeat (fence_times.record).
+    _P + 'custom_hr.api.fence_event': 'fence_event',
     _P + 'custom_hr.api.request_status': None,
     _P + 'custom_hr.api.send_token_revoke': None,
     # RV-S1 (10 December 2026): a receiver phone hands over the SMS it got and checks in while it is locked. Both

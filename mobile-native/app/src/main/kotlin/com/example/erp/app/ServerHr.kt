@@ -38,6 +38,7 @@ import com.example.erp.core.HrRead
 import com.example.erp.core.Inbox
 import com.example.erp.core.LeaveForm
 import com.example.erp.core.LeavePage
+import com.example.erp.core.FenceTimes
 import com.example.erp.core.LeaveSend
 import com.example.erp.core.LeaveRequest
 import com.example.erp.core.LeaveType
@@ -85,6 +86,8 @@ class HrHome(
     val older: Int? = null,
     /** LS7: the server has the leave calls (P237): asking, cancelling, `my_leave` and `my_attendance` by `month`. */
     val leaveServer: Boolean = false,
+    /** P288 (FenceTimes F1, F9): the server has the missed check-in claim and the person checks themselves in. */
+    val fenceServer: Boolean = false,
 ) {
     val me: String? get() = (boot as? Part.Shown)?.value
     val parts: List<Part<*>> get() = listOf(balances, requests, checkIns, holidays)
@@ -144,7 +147,24 @@ class ServerHr(
             mine { id -> read(HrRead.HOLIDAYS, mapOf("employee" to id)) { HrRead.holidays(ServerAttendance.nested(it["value"])) } },
             older = (leave as? Part.Shown)?.value?.let(LeaveSend::next),
             leaveServer = served,
+            fenceServer = (reply as? Reply.Answer)?.fields?.let { f ->
+                FenceTimes.server(f["contract"]) && (f["fence_times"] == "true" || f["fence_times"] == "1") && !ServerAttendance.nested(f["check_in_sites"]).let { it as? List<*> }.isNullOrEmpty()
+            } == true,
         )
+    }
+
+    /** P288 (F11): a missed check-in with that day's site times; online only, never kept to send later. Blocks. */
+    fun fenceClaim(day: LocalDate, reason: String, requestId: String): com.example.erp.app.fence.ClaimAnswer {
+        val result = saver.save(requestId, "Missed check-in", FenceTimes.CLAIM, FenceTimes.claimArgs(day, reason, requestId))
+        val code = codes.take(requestId)
+        synchronized(missing) { missing.remove(requestId) }
+        return when {
+            result.outcome == Outcome.SAVED || result.outcome == Outcome.STORED_DIFFERENTLY ->
+                com.example.erp.app.fence.ClaimAnswer(true, FenceTimes.seenLines(FenceTimes.seen(ServerAttendance.nested(result.fields["events"])).orEmpty()), true)
+            // Refused with the server's code: a new request after it. No code: no answer (the same request again).
+            code != null -> com.example.erp.app.fence.ClaimAnswer(false, listOf(FenceTimes.refusal(code) ?: result.sentence), true)
+            else -> com.example.erp.app.fence.ClaimAnswer(false, listOf(result.sentence), false)
+        }
     }
 
     /**
@@ -341,7 +361,7 @@ class ServerHr(
     }
 }
 
-private enum class HrPage { HOME, SLIPS, PAY, FORM, REQUEST, CANCEL, RESULT }
+private enum class HrPage { HOME, SLIPS, PAY, FORM, REQUEST, CANCEL, RESULT, CLAIM }
 
 private fun toneKind(tone: Tone) = when (tone) {
     Tone.GOOD -> StatusKind.OK
@@ -518,6 +538,9 @@ fun ServerHrScreen(server: ServerHr, onLeave: () -> Unit, settings: AppSettings,
         shown == null -> Page(onLeave, "HR") { Status(StatusKind.WAIT, "Reading your HR.") }
         page == HrPage.SLIPS && settings.payslips && me != null -> SlipsPage(server, me, back)
         page == HrPage.PAY && me != null -> PayPage(server, back)
+        // P288: the claim only while the server offers it, the admin's switch is on and a connection is there.
+        page == HrPage.CLAIM && me != null && shown.fenceServer && settings.fenceTimes && asOf == null ->
+            com.example.erp.app.fence.FenceClaimPage(FenceTimes.claimDays(today, (shown.checkIns as? Part.Shown)?.value, settings.fenceKeepDays), back, server::fenceClaim)
         page == HrPage.FORM && facts != null && settings.leaveApply && shown.leaveServer -> {
             BackHandler(onBack = back)
             val now = draft.form ?: LeaveForm(from = today, to = today)
@@ -558,6 +581,7 @@ fun ServerHrScreen(server: ServerHr, onLeave: () -> Unit, settings: AppSettings,
             onAsk = { trouble = null; page = HrPage.FORM }, onOpen = { openId = it; trouble = null; page = HrPage.REQUEST },
             older = older, olderTrouble = olderTrouble, onOlder = (if (paged) next else shown.older)?.takeIf { asOf == null }?.let { from -> { showOlder(from) } },
             readMonth = if (shown.leaveServer) server::month else null, unsent = draft.unanswered,
+            onClaim = if (shown.fenceServer && settings.fenceTimes && asOf == null) ({ page = HrPage.CLAIM }) else null,
         )
     }
 }
@@ -582,13 +606,14 @@ private fun factsOf(home: HrHome): HrFacts? {
 private fun HomePage(
     home: HrHome, settings: AppSettings, today: LocalDate, onLeave: () -> Unit, onSlips: () -> Unit, onPay: () -> Unit, onAgain: () -> Unit, asOf: Long? = null,
     onAsk: () -> Unit, onOpen: (String) -> Unit, older: List<LeaveRequest>, olderTrouble: String?, onOlder: (() -> Unit)?, readMonth: ((YearMonth) -> Part<List<OwnEntry>>)?, unsent: Boolean,
+    onClaim: (() -> Unit)? = null,
 ) = Page(onLeave, "HR") {
     val boot = home.boot
     KeptCopy(asOf, onAgain) {
         when {
             boot is Part.Missing -> MissingRead(boot.why, onAgain)
             home.me == null -> Notice(StatusKind.INFO, "Your account has no employee record, so there is nothing of your own here. Ask HR if this is wrong.")
-            else -> HomeParts(home, settings, today, onSlips, onPay, onAgain, onAsk, onOpen, older, olderTrouble, onOlder, readMonth, unsent, kept = asOf != null)
+            else -> HomeParts(home, settings, today, onSlips, onPay, onAgain, onAsk, onOpen, older, olderTrouble, onOlder, readMonth, unsent, kept = asOf != null, onClaim = onClaim)
         }
     }
 }
@@ -597,6 +622,7 @@ private fun HomePage(
 private fun HomeParts(
     home: HrHome, settings: AppSettings, today: LocalDate, onSlips: () -> Unit, onPay: () -> Unit, onAgain: () -> Unit,
     onAsk: () -> Unit, onOpen: (String) -> Unit, older: List<LeaveRequest>, olderTrouble: String?, onOlder: (() -> Unit)?, readMonth: ((YearMonth) -> Part<List<OwnEntry>>)?, unsent: Boolean, kept: Boolean,
+    onClaim: (() -> Unit)? = null,
 ) {
     val missing = home.parts.filterIsInstance<Part.Missing>()
     // b42: parts lost to the connection are read again by itself; a refusal among them keeps the "Try again" card.
@@ -641,6 +667,8 @@ private fun HomeParts(
 
     Eyebrow("My attendance")
     Shown(home.checkIns) { entries -> MonthPart(entries, today, settings, readMonth) }
+    // P288: a day without a check-in, claimed with that day's site entry and exit times; the approver decides.
+    onClaim?.let { RowCard(R.drawable.ic_timeline, "I was at the site but missed my check-in", "Send a reason. Your approver sees your site entry and exit times for that day and decides.", chevron = true, onClick = it) }
 
     Eyebrow("Holidays")
     Shown(home.holidays) { holidays ->

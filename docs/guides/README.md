@@ -69,6 +69,7 @@ companion. A pull request that changes a workflow's behaviour updates its guide 
 |:--|:--|
 | [Files and links](files-and-links.md) | Drive as the one home, and links that expire (P181, P182) |
 | [Approvals on the phone](phone-approvals.md) | Push from the computer and the kill switch (P183) |
+| [Site entry and exit times](fence-times.md) | The key phone notes only entering and leaving the person's own site during the shift, as evidence for a missed check-in the approver decides; [its texts](fence-times-texts.md) (P288) |
 | [HR acting for someone](hr-writes.md) | HR's leave, leave days, days and contact changes for other people; the second approver; [its texts](hr-writes-texts.md) (#383, P282) |
 | [Checking a mobile number](number-verification.md) | Reverse SMS and vendor QR (P184) |
 | [Vendor page and view by contact](vendor-and-contact-view.md) | Next release (P185, P186) |

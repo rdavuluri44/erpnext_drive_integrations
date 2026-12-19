@@ -66,5 +66,7 @@ scheduler_events = {"cron": {"* * * * *": ["erpnext_drive_integrations.custom_hr
                               "erpnext_drive_integrations.custom_hr.face_phone.sweep",
                               "erpnext_drive_integrations.custom_hr.face_phone.prune_changes",
                               "erpnext_drive_integrations.custom_hr.face_attempts.purge",
+                              # P288: site fence entry and exit times after fence_keep_days
+                              "erpnext_drive_integrations.custom_hr.fence_times.purge",
                               # P156: attendance exceptions still open after the set days
                               "erpnext_drive_integrations.custom_hr.attendance_exception.remind"]}

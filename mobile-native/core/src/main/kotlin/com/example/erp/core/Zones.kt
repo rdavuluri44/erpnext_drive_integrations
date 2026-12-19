@@ -343,11 +343,11 @@ object Zones {
      * The contracts that send the zone fields (S8, P215): `dc161e3d7a9a`, then `5e492f859333`, then `89bdaff6678a` (S8
      * owner review: zone decisions on the key phone with a `reason`, `phone_only`, `reason_needed`; 11 Dec 2026), and the S4-S9
      * joins `d0428a2c64e4`, `669353f820fe`, `ec963aa6c1ef` (b96), and S10 on the owner's main 7bb79a40 `2fcbbe845df8` (b100), and the owner's main
-     * after #364, #360, #362 (`3d64c8d6d057`, `29d3a1b6e527`, `215c6c8cbc7d`; 14 Dec 2026), and #383 on that main (`ca1b57b0b8a3`, 15 Dec 2026). A server
+     * after #364, #360, #362 (`3d64c8d6d057`, `29d3a1b6e527`, `215c6c8cbc7d`; 14 Dec 2026), and #383 on that main (`ca1b57b0b8a3`, 15 Dec 2026), and P288 on the owner's main 462bbf62 (`db4e6b1afd16` (the owner's main 28cdbc4b, after P284 `4eb884e227ec`), 17 Dec 2026). A server
      * whose contract is known and not one of these has no zones, so a missing `outside_zones` there means "not outside";
      * an unknown or missing contract may be newer and stays strict.
      */
-    val ZONE_CONTRACTS = setOf("dc161e3d7a9a", "5e492f859333", "89bdaff6678a", "d0428a2c64e4", "669353f820fe", "ec963aa6c1ef", "2fcbbe845df8", "bf73e5977e28", "11477f79132f", "b0a2a89e096e", "b584ec7f6d4e", "fa6ff30a58d0", "3d64c8d6d057", "29d3a1b6e527", "215c6c8cbc7d", "ca1b57b0b8a3", "04853b047267")
+    val ZONE_CONTRACTS = setOf("dc161e3d7a9a", "5e492f859333", "89bdaff6678a", "d0428a2c64e4", "669353f820fe", "ec963aa6c1ef", "2fcbbe845df8", "bf73e5977e28", "11477f79132f", "b0a2a89e096e", "b584ec7f6d4e", "fa6ff30a58d0", "3d64c8d6d057", "29d3a1b6e527", "215c6c8cbc7d", "ca1b57b0b8a3", "4eb884e227ec", "db4e6b1afd16", "8ae66ec98b64", "04853b047267")
 
     fun zonesServer(contract: String?): Boolean = contract !in SignIn.KNOWN_CONTRACTS - ZONE_CONTRACTS
 

@@ -432,6 +432,20 @@ class AppSettingsTest {
         assertTrue(AppSettings.parse(mapOf("hr_attendance_on_phone" to "yes")).settings.hrAttendanceOnPhone)
     }
 
+    /** P288: off until the owner switches it on; the margin and the keep days as the server's table. */
+    @Test
+    fun b76FenceTimes() {
+        yesNo(AppSettings.FENCE_TIMES)
+        assertFalse(AppSettings.DEFAULTS.fenceTimes)
+        assertTrue(AppSettings.parse(mapOf("fence_times" to "yes")).settings.fenceTimes)
+    }
+
+    @Test
+    fun b77FenceShiftMarginMinutes() = whole(AppSettings.FENCE_SHIFT_MARGIN_MINUTES, 60)
+
+    @Test
+    fun b78FenceKeepDays() = whole(AppSettings.FENCE_KEEP_DAYS, 30)
+
     @Test
     fun b64TimeFormat() = fiveWays(AppSettings.TIME_FORMAT, "12h" to "12h", listOf(" 12h " to "12h"), listOf("12", "am/pm"), 24)
 

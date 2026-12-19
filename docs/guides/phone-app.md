@@ -70,6 +70,12 @@ colleague signs the app and we exchange the keys after the development", 1 Decem
   The owner's records are never changed from the phone. The HR person who asked for a leave for someone never
   approves it, on the phone or the Desk. A write made without signal and sent later is marked "made offline at
   <time>" in the Activity Log. Guide [HR acting for someone](hr-writes.md); every text in [the texts](hr-writes-texts.md).
+- **Site entry and exit times for a missed check-in** (owner, 17 December 2026; P288; agreed on #225): on the key
+  phone of a person who checks themselves in, only while the owner's switch `fence_times` is on and the person allowed
+  location "all the time", the phone's geofencing notes when it entered and left the person's own site, during the
+  shift and its margin; never a position or a route. Kept 45 days (`fence_keep_days`), then deleted. "I was at the site
+  but missed my check-in" in HR sends an attendance request the approver decides with that day's times. Guide
+  [site entry and exit times](fence-times.md); every text in [the texts](fence-times-texts.md).
 - **The contract and the version** (owner, 27 November 2026; P104): the server answers a fingerprint of the calls
   the app uses and the minimum version; the app shows "update needed"; the server refuses no call by version.
 - **Every save once** (owner and management, 1 December 2026: "like how Razorpay works"; P103, P157): a request ID on

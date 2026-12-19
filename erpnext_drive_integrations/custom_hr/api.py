@@ -74,10 +74,13 @@ def bootstrap():
             no_location_face_required=bool(doc.get('poor_gps_site')),
             work_from_home_today=wfh_today,
             shifts=service.site_shifts(doc)))
+    # P288: whether this person's key phone notes site entries and exits (switch, own check-in, agreement version 6).
+    from erpnext_drive_integrations.custom_hr import fence_times
     # P284: the person's sign-in username (the phone key's user name at the sign-in service), so the app tells the
     # same person from a different one; None until their next sign-in through the sign-in service.
     from erpnext_drive_integrations.portal.signin_name import signin_user
     return dict(user=user,signin_user=signin_user(user),full_name=frappe.db.get_value('User',user,'full_name'),manager=manager,hr=hr,
+        fence_times=fence_times.applies(user),
         hr_head=teams.is_hr_head(user),
         sites=sites,check_in_sites=check_in_sites,server_now=str(now_datetime()),employee=employee,
         # P158: the deployed release, the clock in UTC with the site's time zone, and the restore marker.
@@ -764,6 +767,38 @@ def phone_heartbeat(network=None):
     from erpnext_drive_integrations.custom_hr import presence
     require_user()
     return presence.heartbeat(network)
+
+
+# P288 (owner, 17 December 2026): site fence entry and exit times to support a missed check-in claim; see
+# fence_times.py and docs/guides/fence-times.md.
+@frappe.whitelist(methods=['POST'])
+def fence_event(site=None, kind=None, at=None, clock_offset_s=None, accuracy_m=None, request_id=None, mock=None):
+    """The key phone entered (`kind` `entered`) or left (`left`) the fence of the person's own `site` at `at` (the
+    phone's ISO time; `clock_offset_s` as a late save; `accuracy_m` optional; `mock` 1 when the phone said the location
+    was made up). No position is sent. Also under the send-only token. Kept once per request ID. Answers `name` only.
+    Refusals: fence_times_off, phone_only, mock_location, not_allowed, agreement_needed, not_your_site, outside_shift,
+    fence_invalid, time_invalid, time_future, too_old_to_save, clock_invalid, request_id_needed, request_id_mismatch."""
+    from erpnext_drive_integrations.custom_hr import fence_times
+    return fence_times.record(site, kind, at, clock_offset_s, accuracy_m, request_id, mock)
+
+
+@frappe.whitelist(methods=['POST'])
+def fence_claim(day=None, reason=None, request_id=None):
+    """"I was at the site but missed my check-in": the person's own Attendance Request (On Duty, `day`) as a draft
+    with `reason` (5 to 1,000 letters), for their approver to decide. Answers `name`, `day` and `events` (the person's
+    own fence times of that day). Refusals: fence_times_off, not_allowed, agreement_needed, day_invalid, day_too_old, reason_needed,
+    reason_too_long, checked_in_that_day, duplicate, request_id_needed, request_id_mismatch, and Frappe HR's own."""
+    from erpnext_drive_integrations.custom_hr import fence_times
+    return fence_times.claim(day, reason, request_id)
+
+
+@frappe.whitelist(methods=['GET'])
+def fence_day(employee=None, day=None):
+    """A person's fence times of one `day` under review (their missed check-in claim still waits), for HR and their
+    shift request approver on record. Answers `employee`, `day`, `claim` and `events` (site, site_label, kind, at,
+    accuracy_m, received_at). Refusals: not_found, day_invalid, day_too_old, not_allowed, not_under_review."""
+    from erpnext_drive_integrations.custom_hr import fence_times
+    return fence_times.day(employee, day)
 
 
 # The send-only token (BG-1b; owner, 6 December 2026): see send_token.py and docs/guides/device-and-presence.md.

@@ -751,6 +751,8 @@ class Account(
                 tellAlerts()
                 // BG-1 (N1): the send-only token, only from the open app and the phone's own sign-in.
                 user?.let { me -> if (door is Door.In && Session.isOpen) SendJob.issue(app, me, transport) }
+                // P288: the site circles of the key phone (its token), from this start answer; none: nothing is watched.
+                user?.let { me -> (door as? Door.In)?.let { d -> com.example.erp.app.fence.FenceWatch.update(app, me, d.contract, keptStart(), SettingsInUse.now, outbox.clockOffsetS) } }
                 if (door is Door.In) Crashes.send(app, transport, tracer)
             }
             Outcome.NOT_ALLOWED -> {
@@ -1227,7 +1229,7 @@ class Account(
                         // The lists of `bootstrap` (API.md; P142 `role_words`, M3 `mailboxes`): kept as text, read as lists.
                         name in LISTS -> settingsMap(JSONObject().put("list", JSONArray(value)))["list"]
                         // `bootstrap`'s yes/no fields (API.md): `manager`, `hr` (P158), `hr_head` (P159) and `has_mailbox`.
-                        name == "manager" || name == "hr" || name == "hr_head" || name == "has_mailbox" -> value == "true" || value == "1"
+                        name == "manager" || name == "hr" || name == "hr_head" || name == "has_mailbox" || name == "fence_times" -> value == "true" || value == "1"
                         else -> value
                     }
                 } catch (e: JSONException) {

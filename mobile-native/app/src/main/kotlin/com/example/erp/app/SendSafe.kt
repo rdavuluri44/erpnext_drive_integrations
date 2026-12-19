@@ -32,7 +32,8 @@ import org.json.JSONObject
  * fingerprint ([ALIAS]; StrongBox where the phone has it) locks a random data key, and that data key seals ([Seal],
  * unchanged) only these: the list of the waiting items ([ITEMS]) and each waiting item's send copy in its own sealed
  * file ([putItem]: exactly what it sends, its photo included; never the words a screen shows for it), the server's clock
- * offset ([CLOCK]), the send-only token ([TOKEN]) and the answers the job got ([ANSWERS], until the next unlock). A copy
+ * offset ([CLOCK]), the send-only token ([TOKEN]), the answers the job got ([ANSWERS], until the next unlock) and, P288, the
+ * site circles with the shift windows and the site entries and exits waiting ([FENCE_PLAN], [FENCE_EVENTS]). A copy
  * is there only while its item waits in the outbox (MD, 11 Dec 2026: every kept record goes in the background) and goes
  * the moment it is settled. Never the sign-in's tokens, the start answer or anything read from the server.
  *
@@ -49,8 +50,11 @@ object SendSafe {
     const val CLOCK = "send-clock"
     const val TOKEN = "send-token"
     const val ANSWERS = "send-answers"
+    /** P288 (app `fence`): the person's site circles and shift windows, and the site entries and exits waiting to be sent. */
+    const val FENCE_PLAN = "fence-plan"
+    const val FENCE_EVENTS = "fence-events"
     private const val WRAPPED = "wrapped"
-    private val NAMES = setOf(ITEMS, CLOCK, TOKEN, ANSWERS)
+    private val NAMES = setOf(ITEMS, CLOCK, TOKEN, ANSWERS, FENCE_PLAN, FENCE_EVENTS)
 
     /** The chip's part: Android's key store; a test plays it (the test phone has no key store). */
     internal interface Chip {
@@ -114,7 +118,7 @@ object SendSafe {
     @SuppressLint("UseKtx") // the suggested form hides whether the write succeeded
     @Synchronized
     fun put(context: Context, name: String, value: String): Boolean {
-        require(name in NAMES) { "only the four send values" }
+        require(name in NAMES) { "only the send values" }
         val sealed = withKey(context) { Seal.seal(it, name, value.toByteArray()) } ?: return false
         return prefs(context).edit().putString(name, Base64.encodeToString(sealed, Base64.NO_WRAP)).commit()
     }
@@ -122,7 +126,7 @@ object SendSafe {
     /** Null when nothing is stored, there is no key, or what is stored was not sealed with it under this name. */
     @Synchronized
     fun get(context: Context, name: String): String? {
-        require(name in NAMES) { "only the four send values" }
+        require(name in NAMES) { "only the send values" }
         val sealed = prefs(context).getString(name, null)?.let { decode(it) } ?: return null
         return withKey(context) { Seal.open(it, name, sealed) }?.toString(Charsets.UTF_8)
     }
@@ -138,6 +142,8 @@ object SendSafe {
     @Synchronized
     fun wipe(context: Context) {
         SendJob.cancel(context)
+        // P288: the site circles go too (only a phone that watched asks the phone's geofencing).
+        if (has(context, FENCE_PLAN)) com.example.erp.app.fence.FenceWatch.fences.stop(context)
         chip.forget()
         prefs(context).edit(commit = true) { clear() }
         dir(context).deleteRecursively()
@@ -436,6 +442,9 @@ object SendBox {
             if (left == Index()) SendSafe.remove(context, SendSafe.ITEMS) else write(context, left)
         }
         SendSafe.keepOnlyItems(context, emptyList())
+        // P288: site entries and exits are kept only while a token is held; without the plan the circles go at the next crossing.
+        SendSafe.remove(context, SendSafe.FENCE_EVENTS)
+        SendSafe.remove(context, SendSafe.FENCE_PLAN)
         SendSafe.remove(context, SendSafe.TOKEN)
     }
 

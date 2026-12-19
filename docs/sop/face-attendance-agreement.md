@@ -77,6 +77,24 @@ system)  ·  Identity document checked (recorded by the system)
 
 ---
 
+## Proposed for version 6 (P288; not in force; for the owner and the lawyer)
+
+The owner chose site fence entry and exit times as evidence for a missed check-in on 17 December 2026 ("fence crossing
+is better. go!"). Version 6 is version 5 with one more paragraph under "Your own check-in and your app key". The owner
+approves the text and sets the version on the server (site config `custom_hr_face` -> `agreement` -> `version`, written
+YYYY-MM-N, N = the version number, for example 2026-12-6; the fence times need N of 6 or more); the owner's switch
+`fence_times` (Phone App Settings) stays no until then.
+
+> **Site entry and exit times (new in version 6).** If you check yourself in, the app on your own phone records only
+> the times your phone enters and leaves the area of your own site, during your shift. These times are recorded only
+> to support your claim if you forget to check in, and they are kept for 45 days. Your route and where you go
+> outside the site are never recorded. You can switch this off by not allowing location "all the time" on your phone;
+> then nothing is recorded.
+
+Points for the lawyer: the times are personal data used only for the person's own missed-attendance claim (the
+employment purposes as for the rest of the agreement); the approver sees them only for a claimed day; "45 days" is the
+default of the admin setting `fence_keep_days` (at most 90), so the text must change if the owner sets another value.
+
 ## Notes (not part of the text)
 
 - Legal basis (owner, 30 November 2026): face attendance is part of attendance and a precondition of the employment

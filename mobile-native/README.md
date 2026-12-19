@@ -1442,6 +1442,7 @@ when one is added or removed without its line here.
 | `android.permission.USE_FINGERPRINT` | The same on Android 9 (added by AndroidX Biometric) |
 | `android.permission.ACCESS_FINE_LOCATION` | Attendance: where the phone is at check-in, while the app is in use |
 | `android.permission.ACCESS_COARSE_LOCATION` | The same, when the person allows only the approximate place |
+| `android.permission.ACCESS_BACKGROUND_LOCATION` | Site entry and exit times (P288): only where the company switched it on and the person allowed "all the time"; the phone notes only when it enters or leaves the person's own site during the shift, never a position |
 | `android.permission.CAMERA` | The in-app camera: selfie, the worker's photo, the computer sign-in's QR code |
 | `android.permission.BLUETOOTH` | Signing in on a computer: the phone announces itself nearby (Android 11 and older) |
 | `android.permission.BLUETOOTH_ADMIN` | The same (Android 11 and older) |

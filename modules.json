@@ -253,6 +253,7 @@
         "erpnext_drive_integrations/www/field_team.*",
         "erpnext_drive_integrations/www/face_trial.*",
         "tests/test_custom_hr.py",
+        "tests/test_custom_hr_fence_times.py",
         "tests/test_custom_hr_face.py",
         "tests/test_custom_hr_face_queue.py",
         "tests/test_face_queue_photo.py",

@@ -263,6 +263,7 @@ System Manager without one is let in, with `employee` null and no `check_in_site
 | `user`, `full_name` | The signed-in person |
 | `signin_user` | P284: the person's sign-in username at the sign-in service (the user name of their phone key), kept by the business system at every sign-in through the sign-in service; null until their next such sign-in. The app compares it with its key's user name to tell the same person from a different one |
 | `employee` | Their Employee ID, or null when no active employee record is linked |
+| `fence_times` | P288: true when this person's key phone notes site entries and exits: the owner's `fence_times` is yes, the person checks themselves in and accepted agreement version 6 or later; false otherwise |
 | `manager` | true for the admin: a System Manager, or the user Administrator (the role "Field Attendance Manager" is retired, owner 1 December 2026) |
 | `hr` | true for an HR Manager or HR User (P158). A hint for the app's menus; every call checks the roles itself |
 | `hr_head` | true for the HR Head: the role HR Manager, who works across every project (P159) |
@@ -367,6 +368,9 @@ each key by its type and never falls back to its own default for a value it mere
 | `face_approve_on_phone` | text, `"yes"` or `"no"` | `"yes"`, `"no"` | `"no"` |
 | `exception_record_day_on_phone` | text, `"yes"` or `"no"` | `"yes"`, `"no"` | `"no"` |
 | `hr_attendance_on_phone` | text, `"yes"` or `"no"` | `"yes"`, `"no"` | `"no"` |
+| `fence_times` | text, `"yes"` or `"no"` | `"yes"`, `"no"` (P288, owner only: yes: the key phones of people who check themselves in record their own site's fence entry and exit times in their shift, see "Site entry and exit times"; no: nothing is recorded) | `"no"` |
+| `fence_shift_margin_minutes` | whole number | 0 to 180 (P288: minutes before and after a shift in which entry and exit times are recorded) | `30` |
+| `fence_keep_days` | whole number | 1 to 90 (P288: days the times are kept; a missed check-in can be claimed only within them) | `45` |
 | `photo_max_side_px` | whole number | 640 to 1920 | `1280` |
 | `key_unused_days` | whole number | 1 to 90 | `7` |
 | `trace_visible_to` | text | `"admin"`, `"all"` | `"admin"` |
@@ -2810,6 +2814,61 @@ approved zone, and a site without either keeps its point and radius. A refusal a
   `zone_limit_reached`, `zone_label_invalid`, each with `walk_open: true`; the same codes as `start` and
   `propose_circle`) and the walker closes it again with a new `zone`; a walk too far from the
   site is refused (`zone_too_far`).
+
+## Site entry and exit times for a missed check-in (P288; owner, 17 December 2026)
+
+The owner's words: "this is not tracking. ignore where he goes and what he does. only record in and out of the fence..
+only to support his missed attendance claims". The key phone of a person who checks themselves in records, with the
+phone's own geofencing, only when it enters or leaves the circle of one of the person's own `check_in_sites`
+(`latitude`, `longitude`, `radius_m`), only inside one of the site's shifts widened by `fence_shift_margin_minutes`,
+and only while the owner's setting `fence_times` is `yes` and the person accepted version 6 or later of the face and
+attendance agreement (their Active Biometric Consent). `bootstrap` answers `fence_times` (true or false) for exactly
+that: the app registers nothing while it is false. No position is sent or kept. Kept `fence_keep_days`
+(default 45, at most 90), then deleted by a daily job (`fence_times.purge`). Guide: `docs/guides/fence-times.md`.
+
+### `fence_event` (POST)
+
+| Argument | Required | Meaning |
+|---|---|---|
+| `site` | yes | one of the person's own `check_in_sites` (`not_your_site` otherwise) |
+| `kind` | yes | `entered` or `left` |
+| `at` | yes | when the phone saw it, ISO 8601 on the phone's clock (as a late save's `made_at`) |
+| `clock_offset_s` | no (0) | server minus phone, as a late save |
+| `accuracy_m` | no | the accuracy the phone reported, metres; an unusable value is kept empty, never refused |
+| `request_id` | yes | the client ID: a resend gets the first answer (`request_log.once`), a resend with other content `request_id_mismatch` |
+| `mock` | no (0) | 1 when the phone said the location was made up (a mock location app); refused `mock_location`. The phone drops such a crossing itself too |
+
+Only from the key phone: its own sign-in or the send-only token it holds (`fence_event` is in the token's calls; it is
+not signed by the phone key, because nobody is at the phone when it crosses a fence and every key signature needs a
+fingerprint, as for `phone_heartbeat`). Answers only `name`: the answer is kept with the request ID (App Request) and
+carries no time. Refusals: `fence_times_off` (403), `phone_only` (403), `mock_location`, `not_allowed` (403: no Active
+Employee, or a field worker, who is marked by the supervisor), `agreement_needed` (403: agreement version 6 not
+accepted), `not_your_site` (403), `outside_shift`, `fence_invalid`, `time_invalid`,
+`time_future`, `too_old_to_save` (older than `late_save_max_days`), `clock_invalid`. Nothing is kept on a refusal;
+the phone drops a refused event and keeps one that got no answer.
+
+### `fence_claim` (POST): "I was at the site but missed my check-in"
+
+`day` (YYYY-MM-DD, not in the future, within `fence_keep_days`), `reason` (5 to 1,000 letters), `request_id`. The
+person's own Frappe HR **Attendance Request** (`reason` On Duty, that one day, the reason as its `explanation`), saved
+as a draft as the signed-in person under Frappe HR's own permissions. It is decided where Attendance Requests are
+decided: today HR on the Desk (Frappe's Submit), on the phone by the approver on record once P283 is merged; nothing
+is accepted by itself. No copy of the times is written on the request. Answers `name`, `day` and `events` (the
+person's own fence times of that day, as `fence_day` lists them, read again for every answer: only `name` and `day`
+are kept with the request ID). The daily job also deletes the kept request IDs of `fence_event` and `fence_claim`
+older than `fence_keep_days`. Refusals: `fence_times_off`, `not_allowed`, `agreement_needed`,
+`day_invalid`, `day_too_old`, `reason_needed`, `reason_too_long`, `checked_in_that_day` (an own check-in that day that
+was not rejected), `duplicate` (an Attendance Request for that day that is not cancelled), and Frappe HR's own.
+
+### `fence_day` (GET): the times of a day under review
+
+`employee`, `day`. Only for a day the person claimed through `fence_claim` and whose Attendance Request still waits (a
+draft for exactly that one day, as the claim's kept answer names it; a draft anyone else made, or one whose dates were
+changed afterwards, does not count; `not_under_review` otherwise), and only to HR (HR Manager, HR User) and the person's shift request approver on record
+(the Employee's `shift_request_approver`, else their department's), never to the person themselves (`not_allowed`).
+Answers `employee`, `day`, `claim` (the Attendance Request) and `events`, oldest first: `site`, `site_label`, `kind`,
+`at`, `accuracy_m` (null: not reported) and `received_at` (an event that arrived long after its time is weaker
+evidence). Refusals: `not_found`, `day_invalid`, `day_too_old`, `not_allowed`, `not_under_review`.
 
 ## Not on this page
 

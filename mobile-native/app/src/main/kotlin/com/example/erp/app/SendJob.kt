@@ -111,15 +111,21 @@ class SendJob : JobService() {
             if (!SendBox.sending.compareAndSet(false, true)) return PassEnd.AGAIN
             try {
                 val box = SendBox.items(context) ?: return PassEnd.STOPPED
-                val end = BackgroundSend.pass(
+                var end = BackgroundSend.pass(
                     token.user, box.items, connect(token.token), clock(context), SendBox.offset(context),
                     markTried = { SendBox.markTried(context, it.id) },
                     answer = { SendBox.answer(context, it) },
                     drop = { id, forGood -> SendBox.drop(context, id, forGood) },
                 )
+                // P288: then the site entries and exits waiting, with the same token.
+                if (end != PassEnd.TOKEN_ENDED) when (com.example.erp.app.fence.FenceWatch.send(context, token.user, connect(token.token))) {
+                    com.example.erp.core.FenceTimes.Step.DONE -> Unit
+                    com.example.erp.core.FenceTimes.Step.KEEP -> if (end == PassEnd.DONE) end = PassEnd.AGAIN
+                    com.example.erp.core.FenceTimes.Step.TOKEN_ENDED -> end = PassEnd.TOKEN_ENDED
+                }
                 if (end == PassEnd.TOKEN_ENDED) SendBox.forgetToken(context)
                 // Nothing left: it is not planned again until the open app keeps something.
-                if (end == PassEnd.DONE && SendBox.ids(context)?.isEmpty() == true) cancel(context)
+                if (end == PassEnd.DONE && SendBox.ids(context)?.isEmpty() == true && !com.example.erp.app.fence.FenceWatch.waiting(context)) cancel(context)
                 return end
             } finally {
                 SendBox.sending.set(false)
@@ -141,7 +147,7 @@ class SendJob : JobService() {
                 if (got != null) SendBox.keepToken(context, got) else if (reply is Reply.Answer) SendBox.forgetToken(context)
             }
             // Planned again at every start answer while something waits (a job the system dropped comes back).
-            if (SendBox.token(context)?.user == user && SendBox.items(context)?.items?.isNotEmpty() == true) plan(context)
+            if (SendBox.token(context)?.user == user && (SendBox.items(context)?.items?.isNotEmpty() == true || com.example.erp.app.fence.FenceWatch.waiting(context))) plan(context)
         }
 
         private fun lockKeyNow(context: Context): Boolean? = try {

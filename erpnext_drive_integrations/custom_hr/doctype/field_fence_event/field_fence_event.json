@@ -1,0 +1,98 @@
+{
+  "doctype": "DocType",
+  "name": "Field Fence Event",
+  "module": "Custom HR",
+  "engine": "InnoDB",
+  "autoname": "hash",
+  "track_changes": 0,
+  "description": "P288: the time a person's key phone entered or left the fence of one of their own sites, kept only as evidence for a missed check-in. No position is kept. Written only by the phone app's fence_event, deleted after fence_keep_days (default 45); HR and the person's approver read a day only while it is under review (fence_day).",
+  "field_order": [
+    "user",
+    "employee",
+    "site",
+    "kind",
+    "at",
+    "accuracy_m",
+    "received_at",
+    "request_id"
+  ],
+  "fields": [
+    {
+      "fieldname": "user",
+      "label": "User",
+      "fieldtype": "Link",
+      "options": "User",
+      "read_only": 1,
+      "reqd": 1
+    },
+    {
+      "fieldname": "employee",
+      "label": "Employee",
+      "fieldtype": "Link",
+      "options": "Employee",
+      "read_only": 1,
+      "reqd": 1,
+      "in_list_view": 1,
+      "search_index": 1
+    },
+    {
+      "fieldname": "site",
+      "label": "Site",
+      "fieldtype": "Link",
+      "options": "Field Site",
+      "read_only": 1,
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "kind",
+      "label": "Entered or left",
+      "fieldtype": "Select",
+      "options": "Entered\nLeft",
+      "read_only": 1,
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "at",
+      "label": "At",
+      "fieldtype": "Datetime",
+      "read_only": 1,
+      "reqd": 1,
+      "in_list_view": 1,
+      "search_index": 1,
+      "description": "When the phone saw the crossing, on the server's clock (the phone's time corrected by its clock difference)."
+    },
+    {
+      "fieldname": "accuracy_m",
+      "label": "Accuracy (m)",
+      "fieldtype": "Float",
+      "precision": "1",
+      "read_only": 1,
+      "description": "As the phone reported it; empty when it reported none."
+    },
+    {
+      "fieldname": "received_at",
+      "label": "Received at",
+      "fieldtype": "Datetime",
+      "read_only": 1,
+      "description": "When the server received it: an event sent long after its time is weaker evidence."
+    },
+    {
+      "fieldname": "request_id",
+      "label": "Request ID",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "unique": 1
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "report": 1
+    }
+  ],
+  "sort_field": "at",
+  "sort_order": "DESC"
+}
