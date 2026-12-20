@@ -1529,9 +1529,9 @@ FULL_ORDER = ['menu', 'early', 'journal', 'update', 'resetold', 'bootscreen', 's
 # stick.img), 'addon' (the test add-on in the version folder; the key is unused).
 NEEDS = {
     'desk-cases': ('TC_DESKCASE', 'file'),
-    'hpc': ('TC_HPC_CMD', 'value'),
     'windows': ('TC_WINDOWS_CMD', 'value'),
     'update': ('TC_OLD_P296_VERSION_DIR', 'stick'),
+    'update-old': ('TC_OLD_P296_VERSION_DIR', 'stick'),
     'reset-old': ('TC_OLD_P296_VERSION_DIR', 'stick'),
     'menu-stick-tc-newer': ('TC_OLD_VERSION_DIR', 'stick'),
     'addon-off': ('', 'addon'),
@@ -1552,7 +1552,7 @@ DEFAULT_SECS = {
     'grub-nokey': 43, 'grub-space': 43, 'grub-enter': 120, 'grub-other': 86,
     'own-uefi-stick': 47, 'own-uefi-disk': 163, 'own-bios-stick': 41,
     'desk-windows': 330, 'reset-old': 231, 'bootscreen-windows': 340, 'no-snakeoil': 45, 'addon-off': 46,
-    'desk-cases': 194, 'hpc': 600, 'windows': 900,
+    'desk-cases': 194, 'hpc': 600, 'update-old': 210, 'windows': 900,
 }
 TIMES_FILE = 'case-times.json'
 TARGET_MET = 'Target met: P306 step 3 is due (working-agreements rule).'

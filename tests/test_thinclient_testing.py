@@ -424,11 +424,13 @@ class CasesTest(unittest.TestCase):
         run" for want of a setting and looked like passes in the totals)."""
         run = self.run_with()
         with mock.patch.object(tclib, 'resource_problems', return_value=[]):
-            for case in ('windows', 'hpc', 'desk-cases', 'update', 'reset-old', 'menu-stick-tc-newer'):
+            for case in ('windows', 'desk-cases', 'update', 'update-old', 'reset-old', 'menu-stick-tc-newer'):
                 run.run_case(case)
         text = Path(run.results).read_text()
         self.assertIn('\twindows\tFAIL\tmissing: TC_WINDOWS_CMD is not set', text)
-        self.assertIn('\thpc\tFAIL\tmissing: TC_HPC_CMD is not set', text)
+        self.assertIn('\tupdate-old\tFAIL\tmissing: TC_OLD_P296_VERSION_DIR', text)
+        # the multi-desk PC has a built-in case when TC_HPC_CMD is not given, so nothing is missing for it
+        self.assertIsNone(run.missing('hpc'))
         self.assertIn('\tdesk-cases\tFAIL\tmissing: TC_DESKCASE is not set', text)
         self.assertIn('\tupdate\tFAIL\tmissing: TC_OLD_P296_VERSION_DIR is not set', text)
         self.assertIn('\treset-old\tFAIL\tmissing: TC_OLD_P296_VERSION_DIR', text)
