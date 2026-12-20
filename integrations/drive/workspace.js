@@ -306,6 +306,23 @@ const ASKED={'X-Requested-With':'XMLHttpRequest'},MAX=10,WINDOWS=['last 7 days',
 const q=new URLSearchParams(location.search),PICKER=q.get('embed')==='true'&&q.get('embed-target')==='file';
 const cancelIn=doc=>doc?.querySelector('.files-embed-actions [data-testid="button-cancel"]');
 const otherLayer=doc=>[...doc.querySelectorAll('.oc-modal,.tippy-box,.oc-drop')].some(n=>n.offsetParent!==null||getComputedStyle(n).position==='fixed'&&n.getBoundingClientRect().width>0);
+/* the kinds of file the editor opens: the dialog's own list (extensions and content types); none outside the dialog */
+const kinds=(q.get('embed-file-types')||'').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
+const opens=(name,type)=>!kinds.length||kinds.includes((name.split('.').pop()||'').toLowerCase())||kinds.includes((type||'').toLowerCase());
+const token=()=>{try{for(const s of[localStorage,sessionStorage]){const k=Object.keys(s).find(x=>x.startsWith('oc_oAuth.user:'));if(k){const u=JSON.parse(s.getItem(k)||'null');return u?.access_token&&!(u.expires_at&&u.expires_at*1000<Date.now()+5000)?u.access_token:'';}}}catch(_){}return '';};
+let openId='';if(PICKER)try{openId=new URLSearchParams(window.parent.location.search).get('fileId')||'';}catch(_){}
+/* The files changed last, newest first, from Drive's own search (Drive keeps no record of opens). strict: a failure
+   (no sign-in yet, Drive's answer not OK) is thrown instead of giving an empty list (P268's "could not be loaded"). */
+async function changed(strict){const t=token();if(!t){if(strict)throw new Error('signed-out');return[];}const found=new Map();
+ for(const w of WINDOWS){const body='<?xml version="1.0"?><oc:search-files xmlns:oc="'+OC+'" xmlns:d="DAV:"><d:prop><oc:fileid/><oc:name/><d:getlastmodified/><d:getcontenttype/><d:resourcetype/></d:prop><oc:search><oc:pattern>mtime:"'+w+'"</oc:pattern><oc:limit>500</oc:limit></oc:search></oc:search-files>';
+  const r=await fetch('/remote.php/dav/spaces/',{method:'REPORT',headers:{...ASKED,Authorization:'Bearer '+t,'Content-Type':'application/xml'},body});if(!r.ok){if(strict&&!found.size)throw new Error(String(r.status));break;}
+  const xml=new DOMParser().parseFromString(await r.text(),'application/xml');
+  for(const res of xml.getElementsByTagNameNS('DAV:','response')){const v=(ns,n)=>res.getElementsByTagNameNS(ns,n)[0]?.textContent||'';
+   if(res.getElementsByTagNameNS('DAV:','collection').length)continue;const id=v(OC,'fileid'),name=v(OC,'name'),when=Date.parse(v('DAV:','getlastmodified'))||0;
+   let where=name;try{where=decodeURIComponent(v('DAV:','href').replace(/^\/remote\.php\/dav\/spaces\/[^/]+\//,''));}catch(_){}
+   if(id&&name&&id!==openId&&opens(name,v('DAV:','getcontenttype')))found.set(id,{id,name,when,where});}
+  if(found.size>=MAX)break;}
+ return [...found.values()].sort((a,b)=>b.when-a.when).slice(0,MAX);}
 if(!PICKER){
  /* the page that holds the dialog: its size, and Esc while the keyboard is outside Drive's list */
  const css=document.createElement('style');css.id='uf-open-dialog-style';
@@ -316,24 +333,40 @@ if(!PICKER){
  const add=()=>{if(!document.getElementById(css.id))document.head.appendChild(css);};if(document.head)add();else document.addEventListener('DOMContentLoaded',add);
  document.addEventListener('keydown',e=>{if(e.key!=='Escape'||e.defaultPrevented)return;const m=document.querySelector('.open-with-app-modal');if(!m)return;
   let c=null;try{c=cancelIn(m.querySelector('iframe')?.contentDocument);}catch(_){}if(c){e.preventDefault();e.stopPropagation();c.click();}},true);
+ /* P268 (owner, 20 December 2026: "need this, add now"): "Recent" in Drive's left pane, on a PC and on a thin client:
+    the 10 files the person changed last, newest first, each with its name and time, from the same search as P275's
+    "Files changed recently" (Drive keeps no record of opens, so a file only opened is not listed). A click opens it as
+    Drive's own link /f/<file id> in a new window: in the Desk on a thin client that becomes a new file tab (P277), on
+    a PC a new browser tab. "No recent files yet." when there are none; "Recent files could not be loaded." when the
+    search fails. Asked again when the page comes back to the front, at most once a minute. */
+ if(!window.__ufRecentPane){window.__ufRecentPane=true;
+  const rcss=document.createElement('style');rcss.id='uf-recent-pane-style';
+  rcss.textContent='#uf-recent-pane{margin:8px 0 0;padding:0 8px;min-height:0;overflow-y:auto;flex:0 1 auto}#uf-recent-pane h3{margin:4px 8px 6px;font-size:13px;font-weight:600;color:var(--oc-color-text-muted,#5f6368)}'+
+   '#uf-recent-pane ul{list-style:none;margin:0;padding:0}#uf-recent-pane button{display:block;width:100%;text-align:left;border:0;background:none;padding:4px 8px;border-radius:5px;font:inherit;font-size:13px;color:var(--oc-color-text-default,inherit);cursor:pointer}'+
+   '#uf-recent-pane button span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#uf-recent-pane button small{display:block;font-size:11px;color:var(--oc-color-text-muted,#5f6368)}'+
+   '#uf-recent-pane button:hover,#uf-recent-pane button:focus-visible{background:var(--oc-color-background-hover,#e8eaed);outline:none}#uf-recent-pane p{margin:0;padding:4px 8px;font-size:12px;color:var(--oc-color-text-muted,#5f6368)}';
+  let state={files:null,failed:false},askedAt=0,loading=false,tries=0;
+  const when=t=>{try{return new Date(t).toLocaleString(undefined,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});}catch(_){return'';}};
+  const load=()=>{if(loading)return;loading=true;askedAt=Date.now();changed(true).then(files=>{state={files,failed:false};tries=0;},e=>{
+    /* Drive may still be signing in: tried again a few times before the failure is shown */
+    if(String(e&&e.message)==='signed-out'&&++tries<10){askedAt=0;setTimeout(()=>{loading=false;paintRecent();},1000);return;}state={files:null,failed:true};}).finally(()=>{if(askedAt){loading=false;paintRecent();}});};
+  const paintRecent=()=>{const pane=document.getElementById('web-nav-sidebar'),nav=pane?.querySelector('.oc-sidebar-nav');if(!nav)return;
+   if(!state.files&&!state.failed&&!loading)load();
+   let box=document.getElementById('uf-recent-pane');const key=state.failed?'failed':state.files?JSON.stringify(state.files.map(f=>[f.id,f.when])):'loading';
+   if(box&&box.dataset.key===key&&box.previousElementSibling===nav)return;
+   if(!rcss.isConnected)document.head.appendChild(rcss);
+   if(!box){box=document.createElement('section');box.id='uf-recent-pane';box.setAttribute('aria-label','Recent');}
+   box.dataset.key=key;box.replaceChildren();const h=document.createElement('h3');h.textContent='Recent';box.append(h);
+   if(state.failed||(state.files&&!state.files.length)){const p=document.createElement('p');p.setAttribute('role','status');p.textContent=state.failed?'Recent files could not be loaded.':'No recent files yet.';box.append(p);}
+   else if(state.files){const ul=document.createElement('ul');for(const f of state.files){const li=document.createElement('li'),b=document.createElement('button'),n=document.createElement('span'),t=document.createElement('small');
+     b.type='button';b.title=f.where;n.textContent=f.name;t.textContent=when(f.when);b.append(n,t);b.addEventListener('click',()=>{window.open(location.origin+'/f/'+encodeURIComponent(f.id),'_blank');});li.append(b);ul.append(li);}box.append(ul);}
+   if(box.previousElementSibling!==nav)nav.after(box);};
+  const again=()=>{if(!document.hidden&&Date.now()-askedAt>60000){state={files:state.files,failed:false};load();}};
+  addEventListener('focus',again);document.addEventListener('visibilitychange',again);
+  let rbusy=false;new MutationObserver(()=>{if(!rbusy){rbusy=true;requestAnimationFrame(()=>{rbusy=false;paintRecent();});}}).observe(document.documentElement,{childList:true,subtree:true});paintRecent();}
  return;}
 /* inside the dialog: Esc as Cancel, unless one of Drive's own menus or windows is open in the list (Esc closes that first) */
 document.addEventListener('keydown',e=>{if(e.key!=='Escape'||e.defaultPrevented||otherLayer(document))return;const c=cancelIn(document);if(c){e.preventDefault();e.stopPropagation();c.click();}},true);
-/* the kinds of file the editor opens: the dialog's own list (extensions and content types) */
-const kinds=(q.get('embed-file-types')||'').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
-const opens=(name,type)=>!kinds.length||kinds.includes((name.split('.').pop()||'').toLowerCase())||kinds.includes((type||'').toLowerCase());
-const token=()=>{try{for(const s of[localStorage,sessionStorage]){const k=Object.keys(s).find(x=>x.startsWith('oc_oAuth.user:'));if(k){const u=JSON.parse(s.getItem(k)||'null');return u?.access_token&&!(u.expires_at&&u.expires_at*1000<Date.now()+5000)?u.access_token:'';}}}catch(_){}return '';};
-let openId='';try{openId=new URLSearchParams(window.parent.location.search).get('fileId')||'';}catch(_){}
-async function changed(){const t=token();if(!t)return[];const found=new Map();
- for(const w of WINDOWS){const body='<?xml version="1.0"?><oc:search-files xmlns:oc="'+OC+'" xmlns:d="DAV:"><d:prop><oc:fileid/><oc:name/><d:getlastmodified/><d:getcontenttype/><d:resourcetype/></d:prop><oc:search><oc:pattern>mtime:"'+w+'"</oc:pattern><oc:limit>500</oc:limit></oc:search></oc:search-files>';
-  const r=await fetch('/remote.php/dav/spaces/',{method:'REPORT',headers:{...ASKED,Authorization:'Bearer '+t,'Content-Type':'application/xml'},body});if(!r.ok)break;
-  const xml=new DOMParser().parseFromString(await r.text(),'application/xml');
-  for(const res of xml.getElementsByTagNameNS('DAV:','response')){const v=(ns,n)=>res.getElementsByTagNameNS(ns,n)[0]?.textContent||'';
-   if(res.getElementsByTagNameNS('DAV:','collection').length)continue;const id=v(OC,'fileid'),name=v(OC,'name'),when=Date.parse(v('DAV:','getlastmodified'))||0;
-   let where=name;try{where=decodeURIComponent(v('DAV:','href').replace(/^\/remote\.php\/dav\/spaces\/[^/]+\//,''));}catch(_){}
-   if(id&&name&&id!==openId&&opens(name,v('DAV:','getcontenttype')))found.set(id,{id,name,when,where});}
-  if(found.size>=MAX)break;}
- return [...found.values()].sort((a,b)=>b.when-a.when).slice(0,MAX);}
 const css=document.createElement('style');
 css.textContent='#uf-recent{margin:0 0 8px;padding:0 8px;min-height:0;overflow-y:auto;flex:0 1 auto}#uf-recent h3{margin:4px 8px 6px;font-size:13px;font-weight:600;color:var(--oc-color-text-muted,#5f6368)}'+
  '#uf-recent ul{list-style:none;margin:0;padding:0}#uf-recent button{display:block;width:100%;text-align:left;border:0;background:none;padding:5px 8px;border-radius:5px;font:inherit;font-size:13px;color:var(--oc-color-text-default,inherit);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'+
