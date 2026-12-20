@@ -921,6 +921,58 @@ def desks_up(p, case):
     return False, state, probe
 
 
+def _host_check(run, p, case):
+    """On a started PC: what it decided about desks (DESKWIN_SHELL, DESKWIN_DIAG); on a host, the stand-in for the
+    PC's own set-up, the desks' state and both monitors' shots. Returns (out, up, state); up is None on no host."""
+    out = p.sh(DESKWIN_SHELL, 120)
+    with contextlib.suppress(RuntimeError):
+        out += '\n' + p.sh(DESKWIN_DIAG, 120)
+    up, state = None, ''
+    if re.search(r'^host=yes', out, re.M):
+        t0 = time.monotonic()
+        up, state, probe = desks_up(p, case)
+        p.shot('desks')                       # the first monitor: desk 1
+        with contextlib.suppress(Exception):
+            p.shot('desks-2', head=1)         # the second monitor: desk 2
+        state += f'\nwaited {round(time.monotonic() - t0)} s'
+        out += '\n--- desks after the stand-in for the PC\'s own set-up\n' + state
+        if not up:   # what each desk's own console said (a virtual PC's test image keeps it in a file)
+            with contextlib.suppress(RuntimeError):
+                out += '\n' + p.sh('for n in 1 2; do echo "--- desk $n console"; '
+                                   'ls -l /run/thinclient/host/desk$n-console.log 2>&1; '
+                                   'tail -c 3000 /run/thinclient/host/desk$n-console.log 2>&1; done; '
+                                   'echo "--- desk processes"; for q in $(pgrep -f thinclient-desk-); do '
+                                   'ps -o pid,etime,time,pcpu,rss,comm -p $q | tail -1; done; '
+                                   'echo "--- kvm"; dmesg 2>/dev/null | grep -i -E "kvm|svm|vmx|nested" | tail -8; '
+                                   'journalctl -b --no-pager -u "thinclient-desk@*" 2>&1 | tail -12', 90)
+                out += '\n' + probe
+    return out, up, state
+
+
+def _desks_results(run, case, out, up, state):
+    """The "CASE desks" and "CASE desks up" result lines from _host_check's output."""
+    host = re.search(r'^host=yes', out, re.M)
+    why = re.search(r'"reason":\s*"([^"]*)"', out)
+    facts = ' '.join(re.findall(r'^(kvm=\S+|mem_mb=\S+|cpus=\S+)', out, re.M))
+    run.result(f'{case} desks', PASS if host else FAIL,
+               f"{'host: desks run' if host else 'native, no desks'}"
+               f"{': ' + why.group(1) if why else ''} ({facts})")
+    if up is not None:
+        lines = '; '.join(ln.strip() for ln in state.splitlines() if ln.strip())
+        # The virtual PC is itself a VM in the build VM, so a desk is a third level of virtualisation. When a VM with
+        # KVM prints nothing there while the same kernel without KVM starts, the desks' first page cannot be reached
+        # on this machine (measured 20 December 2026; without KVM a desk took about 20 minutes to its service manager,
+        # which then gave up): not run here, checked on a real PC.
+        third = (not up and re.search(r'third level, kvm: 0 bytes', out)
+                 and re.search(r'third level, tcg: [1-9][0-9]* bytes', out))
+        run.result(f'{case} desks up', PASS if up else NOT_RUN if third else FAIL,
+                   f"{'both desks running' if up else 'desks not running'} after the stand-in for the PC's own "
+                   + ("set-up; this virtual PC cannot run a VM with KVM itself (a third level of virtualisation: "
+                      "with KVM no output in 45 s, without KVM it starts), so the desks' first page is checked on a "
+                      "real PC; " if third else 'set-up: ')
+                   + f"{lines[:300]} (shots/{case}-desks.png, shots/{case}-desks-2.png; {case}.txt)")
+
+
 def desk_windows(run, case='desk-windows'):
     """Desks on a PC with Windows and the thin client (UEFI, Secure Boot, TPM, 8 GB, 4 processors, graphics with two
     outputs): install next to (stand-in) Windows, then start the installed thin client from the PC's own disk
@@ -952,28 +1004,7 @@ def desk_windows(run, case='desk-windows'):
             run.result(case, FAIL, f"installed next to Windows ({' '.join(labels)}), but it did not start in 15 min "
                                    f"(add-on: {p.addon_report or '?'})")
             return
-        out = p.sh(DESKWIN_SHELL, 120)
-        with contextlib.suppress(RuntimeError):
-            out += '\n' + p.sh(DESKWIN_DIAG, 120)
-        up, state = None, ''
-        if re.search(r'^host=yes', out, re.M):
-            t0 = time.monotonic()
-            up, state, probe = desks_up(p, case)
-            p.shot('desks')                       # the first monitor: desk 1
-            with contextlib.suppress(Exception):
-                p.shot('desks-2', head=1)         # the second monitor: desk 2
-            state += f'\nwaited {round(time.monotonic() - t0)} s'
-            out += '\n--- desks after the stand-in for the PC\'s own set-up\n' + state
-            if not up:   # what each desk's own console said (a virtual PC's test image keeps it in a file)
-                with contextlib.suppress(RuntimeError):
-                    out += '\n' + p.sh('for n in 1 2; do echo "--- desk $n console"; '
-                                       'ls -l /run/thinclient/host/desk$n-console.log 2>&1; '
-                                       'tail -c 3000 /run/thinclient/host/desk$n-console.log 2>&1; done; '
-                                       'echo "--- desk processes"; for q in $(pgrep -f thinclient-desk-); do '
-                                       'ps -o pid,etime,time,pcpu,rss,comm -p $q | tail -1; done; '
-                                       'echo "--- kvm"; dmesg 2>/dev/null | grep -i -E "kvm|svm|vmx|nested" | tail -8; '
-                                       'journalctl -b --no-pager -u "thinclient-desk@*" 2>&1 | tail -12', 90)
-                out += '\n' + probe
+        out, up, state = _host_check(run, p, case)
     finally:
         p.off()
     with open(os.path.join(run.work, f'{case}.txt'), 'w') as f:
@@ -983,26 +1014,35 @@ def desk_windows(run, case='desk-windows'):
                f"next to Windows ({' '.join(labels)}): " + ('started from TC_DATA through systemd-boot with the add-on'
                                                              if started else 'start not as expected')
                + f'; {case}.txt')
-    host = re.search(r'^host=yes', out, re.M)
-    why = re.search(r'"reason":\s*"([^"]*)"', out)
-    facts = ' '.join(re.findall(r'^(kvm=\S+|mem_mb=\S+|cpus=\S+)', out, re.M))
-    run.result(f'{case} desks', PASS if host else FAIL,
-               f"{'host: desks run' if host else 'native, no desks'}"
-               f"{': ' + why.group(1) if why else ''} ({facts})")
-    if up is not None:
-        lines = '; '.join(ln.strip() for ln in state.splitlines() if ln.strip())
-        # The virtual PC is itself a VM in the build VM, so a desk is a third level of virtualisation. When a VM with
-        # KVM prints nothing there while the same kernel without KVM starts, the desks' first page cannot be reached
-        # on this machine (measured 20 December 2026; without KVM a desk took about 20 minutes to its service manager,
-        # which then gave up): not run here, checked on a real PC.
-        third = (not up and re.search(r'third level, kvm: 0 bytes', out)
-                 and re.search(r'third level, tcg: [1-9][0-9]* bytes', out))
-        run.result(f'{case} desks up', PASS if up else NOT_RUN if third else FAIL,
-                   f"{'both desks running' if up else 'desks not running'} after the stand-in for the PC's own "
-                   + ("set-up; this virtual PC cannot run a VM with KVM itself (a third level of virtualisation: "
-                      "with KVM no output in 45 s, without KVM it starts), so the desks' first page is checked on a "
-                      "real PC; " if third else 'set-up: ')
-                   + f"{lines[:300]} (shots/{case}-desks.png, shots/{case}-desks-2.png; {case}.txt)")
+    _desks_results(run, case, out, up, state)
+
+
+def hpc_pc(run, case='hpc'):
+    """P295's multi-desk PC, built in (TC_HPC_CMD not set): a full-size PC with only the thin client (UEFI, 8 GB
+    (TC_DESKWIN_MEMORY_MB), 4 processors, graphics with two outputs), started from its own disk with this version
+    installed (the primed disk). Checks that it starts with the add-on, then what it decides about desks (host or
+    native, and why) and, on a host, whether both desks come up (as desk-windows: a third level of virtualisation is
+    "not run" here, checked on a real PC)."""
+    mem = int(run.cfg.get('TC_DESKWIN_MEMORY_MB', 8192))
+    p = run.pc(case, case, 'uefi', 'disk', f'{case}-disk', memory_mb=mem)
+    p.pc.cpus, p.pc.heads, p.kind, p.extra_kind = 4, 2, 'tc-new', '-'
+    p.make_disks()
+    p.start()
+    out = ''
+    try:
+        if not p.wait(marker('shell'), 900, count=1):
+            run.result(case, FAIL, f"the full-size PC did not start from its own disk in 15 min "
+                                   f"(add-on: {p.addon_report or '?'})")
+            return
+        out, up, state = _host_check(run, p, case)
+    finally:
+        p.off()
+        with open(os.path.join(run.work, f'{case}.txt'), 'w') as f:
+            f.write(out + '\n')
+    started = 'addon=test add-on' in out
+    run.result(case, PASS if started else FAIL,
+               ('started from its own disk with the add-on' if started else 'start not as expected') + f'; {case}.txt')
+    _desks_results(run, case, out, up, state)
 
 
 def reset_old(run, case='reset-old'):
@@ -1399,8 +1439,13 @@ def desk(run):
 
 
 def hpc(run):
-    """P295's multi-desk PC (8 GB): the configured command, on a virtual-PC place with TC_BIG_PC_MEMORY_MB (the memory
-    holder grows the machine's memory when it is short)."""
+    """P295's multi-desk PC (8 GB): the configured command (TC_HPC_CMD, private), on a virtual-PC place with
+    TC_BIG_PC_MEMORY_MB (the memory holder grows the machine's memory when it is short); without one, the built-in
+    full-size PC (hpc_pc) on a virtual-PC place of its size."""
+    if not run.cfg.get('TC_HPC_CMD', ''):
+        with run.place('hpc', int(run.cfg.get('TC_DESKWIN_MEMORY_MB', 8192)) + int(run.cfg['TC_MEM_MARGIN_MB'])):
+            hpc_pc(run)
+        return
     _external(run, 'hpc', 'TC_HPC_CMD', EXTERNAL_LOCKS['hpc'], need_mb=int(run.cfg['TC_BIG_PC_MEMORY_MB']),
               mem_wait=int(run.cfg['TC_BIG_PC_WAIT']))
 

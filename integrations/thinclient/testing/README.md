@@ -97,8 +97,12 @@ stick with the add-on taken off must refuse the test-signed list, start nothing 
 to Windows (`desk-windows`: a UEFI PC with 8 GB (`TC_DESKWIN_MEMORY_MB`), 4 processors and graphics with two outputs;
 install next to stand-in Windows, then start the installed thin client from its own disk through systemd-boot with
 TC_DATA as XBOOTLDR; result lines for the start and for what `thinclient-host` decided about desks, host or native and
-why), the desk cases, the multi-desk PC (8 GB) and the Windows 11 PC with BitLocker. The desk cases, the multi-desk PC
-and the Windows PC run commands from the settings; without them they FAIL, naming the setting (see "No silent skips").
+why), the desk cases, the multi-desk PC (8 GB) and the Windows 11 PC with BitLocker. The desk cases (`TC_DESKCASE`, the
+private case script run in a chroot of the image) and the Windows PC (`TC_WINDOWS_CMD`) run from the settings; without
+them they FAIL, naming the setting (see "No silent skips"). The multi-desk PC (`hpc`) runs `TC_HPC_CMD` when it is given;
+without it, the built-in full-size PC: only the thin client, UEFI, 8 GB (`TC_DESKWIN_MEMORY_MB`), 4 processors, two
+outputs, started from its own disk with this version installed, with the same start, host-or-native and desks-up lines
+as `desk-windows` (desks three virtual-PC levels deep are "not run" here and checked on a real PC).
 
 The nightly runner (`tc-nightly.sh`) builds `TC_NIGHTLY_REF` with a fresh base and runs the full round on it.
 
