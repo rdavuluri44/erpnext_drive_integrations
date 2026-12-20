@@ -1689,6 +1689,20 @@
       ]
     },
     {
+      "name": "Bitwarden browser extension (bitwarden/clients)",
+      "repo": "https://github.com/bitwarden/clients",
+      "licence": "GPL-3.0",
+      "used_in": [
+        "P306",
+        "thinclient"
+      ],
+      "status": "adopted",
+      "note": "the thin client's first approved browser extension (owner, 20 December 2026), in the Desk and Web windows: the open-source build for Chromium (oss-dist-chrome, GPL-3.0; never the bit- builds, which also carry Bitwarden License code) at a pinned release, unchanged, with its licence texts and a notice in the image (integrations/thinclient/extensions-lock.json); our kept copy of the package and its source in the upstream copies. Bitwarden's name and logo are its trademarks and stay its own",
+      "watch": [
+        "bitwarden/clients"
+      ]
+    },
+    {
       "name": "hagezi/dns-blocklists",
       "repo": "https://github.com/hagezi/dns-blocklists",
       "licence": "GPL-3.0",

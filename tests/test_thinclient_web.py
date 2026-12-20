@@ -58,6 +58,9 @@ ctl_mod = load('thinclient_web_ctl', RFS / 'usr/local/sbin/thinclient-web-ctl')
 helper_mod = load('thinclient_web_helper', RFS / 'usr/local/sbin/thinclient-web-helper')
 
 
+BITWARDEN_ID = tcsettings.extension_id(tcsettings.EXTENSIONS_DIR + '/bitwarden')
+
+
 def settings(**web):
     return tcsettings.check({'desk_url': DESK, 'web': dict({'sites': SITES}, **web)})
 
@@ -113,7 +116,8 @@ class Settings(unittest.TestCase):
         self.assertFalse(tcsettings.web_policy(settings(pdf_download=False))['AlwaysOpenPdfExternally'])
         self.assertFalse(policy['PrintingEnabled'])
         self.assertTrue(policy['ForceEphemeralProfiles'])
-        self.assertEqual(policy['ExtensionInstallAllowlist'], [tcsettings.WEB_EXTENSION_ID])
+        # P306: ours, then the approved extensions (Bitwarden by default)
+        self.assertEqual(policy['ExtensionInstallAllowlist'], [tcsettings.WEB_EXTENSION_ID, BITWARDEN_ID])
         # Owner, 11 December 2026: no "*" extension blocklist, or Chromium refuses our own unpacked extension (seen
         # on the virtual PC); nothing from outside the image, and the extensions page stays behind the URL filter.
         self.assertNotIn('ExtensionInstallBlocklist', policy)
@@ -131,7 +135,8 @@ class Settings(unittest.TestCase):
         self.assertEqual([a for a in allow if a.startswith('wss://')], ['wss://' + h for h in hosts])
         self.assertEqual([a for a in allow if a.startswith('https://')], ['https://' + h for h in hosts])
         self.assertFalse([a for a in allow if a.startswith(('ws://', 'http://', 'blob:', '*'))])
-        self.assertEqual(len(allow), 2 * len(hosts) + 3, 'the two schemes per host, the tab page, about:blank, ours')
+        self.assertEqual(len(allow), 2 * len(hosts) + 4,
+                         "the two schemes per host, the tab page, about:blank, ours, Bitwarden's pages (P306)")
         self.assertIn('*', policy['URLBlocklist'], 'everything else stays refused')
         # no leading dot: like the https entries, each covers its host's subdomains (whatsapp.net: *.whatsapp.net)
         self.assertFalse([a for a in allow if a.startswith(('wss://.', 'https://.'))])
@@ -145,7 +150,8 @@ class Settings(unittest.TestCase):
     def test_the_flags_give_one_window_with_our_extension(self):
         flags = tcsettings.web_flags(settings())
         self.assertIn('--class=thinclient-web', flags)
-        self.assertIn('--load-extension=' + tcsettings.WEB_EXTENSION_DIR, flags)
+        self.assertIn('--load-extension=' + tcsettings.WEB_EXTENSION_DIR + ',' + tcsettings.EXTENSIONS_DIR + '/bitwarden',
+                      flags)   # P306: the approved extensions in the same list (Chromium takes only the last flag)
         self.assertNotIn('--kiosk', flags)
         self.assertFalse(any(' ' in f for f in flags))
 

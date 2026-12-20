@@ -321,6 +321,17 @@ class RepositoryPlanTests(unittest.TestCase):
         self.assertEqual({i['kind'] for i in planned}, {'image', 'source', 'pypi', 'node', 'npm', 'models'})
         self.assertEqual(len({i['id'] for i in planned}), len(planned))
 
+    def test_the_thin_client_extensions_are_kept_with_their_source_and_licence(self):
+        # P306 (20 December 2026): Bitwarden's release package, its source and its licence texts, as pinned.
+        kept = [i for i in uc.plan(ROOT) if i['key'] == 'thinclient-extension-bitwarden']
+        self.assertEqual(len(kept), 1)
+        names = {f['name'] for f in kept[0]['files']}
+        self.assertTrue(any(n.startswith('oss-dist-chrome-') for n in names))
+        self.assertTrue(any(n.startswith('oss-browser-source-') for n in names))
+        self.assertTrue({'LICENSE.txt', 'LICENSE_GPL.txt'} <= names)
+        for f in kept[0]['files']:
+            self.assertRegex(f['sha256'], r'^[0-9a-f]{64}$', f['name'])
+
     def test_the_minifasnet_build_files_are_kept_with_their_checksums(self):
         # P135 (owner, 1 December 2026): every package the LiteRT build installed, and the Python it ran on.
         build = [i for i in uc.plan(ROOT) if i['key'] == 'build-minifasnet-litert']

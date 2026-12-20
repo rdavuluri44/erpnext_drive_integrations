@@ -85,6 +85,11 @@
       "github": "StevenBlack/hosts",
       "exposure": "build"
     },
+    "bitwarden/clients": {
+      "name": "Bitwarden browser extension (the thin client's approved extension)",
+      "github": "bitwarden/clients",
+      "exposure": "build"
+    },
     "frappe-bench": {
       "github": "frappe/bench",
       "exposure": "build"

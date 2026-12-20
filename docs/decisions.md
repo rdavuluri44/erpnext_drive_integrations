@@ -12389,3 +12389,39 @@ check themselves in keep their existing workflows.
 - **Where:** guide section 18.12.6 (with what the Desk page must do); Web extension (`keys.js`, `background.js`,
   `tabs.js`), `tcwindow.py`, `thinclient-web-ctl`, `thinclient-web-helper`; tests `tests/test_thinclient_web.py`,
   `tests/test_thinclient_sway.py`. AI-assisted by Claude Code.
+
+### Thin clients: approved browser extensions, starting with Bitwarden (P306, owner, 20 December 2026)
+
+- **Decided** (owner, 20 December 2026: "Browser Extensions also added as per approved list. Lets start with
+  Bitwarden"; the company's vault is on a Vaultwarden server; the way decided by the agent): a signed setting
+  `extensions.approved` (default `["bitwarden"]`) loads approved extensions in the Desk and Web windows beside ours.
+  Only extensions the image carries as our kept copies can be named; any other name refuses the settings file when it
+  is signed and when a thin client applies it. Every other extension stays blocked (`BlockExternalExtensions`, the store
+  and the extensions page behind the URL filter). `extensions.bitwarden_server` (default `""`) gives Bitwarden the
+  company's server through Chromium's extension policy.
+- **Bitwarden's copy:** `bitwarden/clients` release `browser-v2026.11.2` (17 December 2026, commit `61d70e5`), file
+  `oss-dist-chrome-2026.11.2.zip`, SHA-256 `cc2b928a0eb132266b60f495a672e3f3e46b5900b0033ce13546beb49004c28d` (GitHub's
+  published digest; our download matched; the release has no checksum file, signature or build attestation of its
+  own). Licence read from the release commit's `LICENSE.txt` and `LICENSE_GPL.txt`: GPL-3.0 for everything outside
+  `bitwarden_license/`; the `oss` build is made without that folder (`apps/browser/package.json`: the `bit` scripts use
+  `bitwarden_license/bit-browser/webpack.config.js`), so we ship `oss` only. GPL-3.0 asks us to pass on the licence
+  and offer the source: the licence texts and a notice are in the image beside the unchanged package, and the source
+  zip (`oss-browser-source-2026.11.2.zip`, SHA-256 `58d04ae8…3609`) is pinned and kept in our upstream copies.
+  Bitwarden's name and logo stay its own (no trademark grant). Advisories checked 20 December 2026: none published for
+  `bitwarden/clients` (GitHub security advisories), none in OSV.
+- **Why these ways:**
+  - loaded unpacked with `--load-extension` like ours, because `ExtensionInstallBlocklist ["*"]` refuses unpacked
+    extensions (11 December 2026); a forced install from a store would fetch at run time and bypass our copy;
+  - the session's data: the kiosk's profile is in memory and wiped only at a kiosk start, so while an approved
+    extension is loaded a Work sign-out restarts the kiosk (8 seconds later, as with Personal offered), and a person's
+    Bitwarden account never reaches the next person. The Web window's profile is already ephemeral and wiped when the
+    Web app ends.
+- **Considered and not chosen:** the `bit-` builds (Bitwarden License code, not open source); the Chrome Web Store
+  version (fetched and updated from the store, not our pinned copy); adding a `key` to the manifest for a fixed
+  identity (the package would no longer be the publisher's file; the folder's identity is fixed by our path).
+- **Not tried yet:** how a person opens Bitwarden's sign-in in a window with no toolbar, filling on the Desk and a Web
+  site, and the restart at sign-out on a real kiosk (guide section 7b).
+- **Where:** guide `docs/guides/thin-clients.md` section 7b; SOP `docs/sop/thin-client-image.md` ("Approved browser
+  extensions"); `integrations/thinclient/extensions-lock.json`, `extensions.py`, `build.sh`, `customize.sh`,
+  `tcsettings.py`, `thinclient-profile-ctl`, `thinclient.py`; `tools/upstream_copies.py`; register THINCLIENT-18; open-source
+  list; tests `tests/test_thinclient_extensions.py` and the policy tests. AI-assisted by Claude Code.

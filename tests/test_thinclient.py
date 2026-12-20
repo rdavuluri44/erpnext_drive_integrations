@@ -212,7 +212,10 @@ class RenderedFiles(unittest.TestCase):
         self.assertIs(policy['BlockExternalExtensions'], True)
         self.assertNotIn('ExtensionAllowedTypes', policy)
         self.assertNotIn('ExtensionDeveloperModeSettings', policy)
-        self.assertEqual(policy['ExtensionInstallAllowlist'], ['oeamfjpiepmaannnpmndjggndklooipa'])
+        # P306 (20 December 2026): the approved extensions (Bitwarden by default) are on the list after ours.
+        self.assertEqual(policy['ExtensionInstallAllowlist'],
+                         ['oeamfjpiepmaannnpmndjggndklooipa', tc.tcsettings.extension_id(
+                             tc.tcsettings.EXTENSIONS_DIR + '/bitwarden')])
         self.assertIn('chrome://extensions', policy['URLBlocklist'])
         self.assertIn('chrome://*', policy['URLBlocklist'])
         kiosk = files['rootfs/etc/systemd/system/thinclient-kiosk.service']

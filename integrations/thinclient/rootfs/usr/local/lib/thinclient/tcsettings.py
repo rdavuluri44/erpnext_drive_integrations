@@ -14,6 +14,7 @@ Every setting has a default (DEFAULTS) and a range checked in code (check). This
 the same rules apply everywhere. Written with AI assistance (Claude).
 """
 import copy
+import hashlib
 import ipaddress
 import json
 import os
@@ -198,6 +199,17 @@ DEFAULTS = {
         # sign-in before the host takes it back (tcbt.py). Sooner when the sign-in finishes.
         'bluetooth_hold_seconds': 120,
     },
+    # P306 (owner, 20 December 2026: "Browser Extensions also added as per approved list. Lets start with Bitwarden").
+    # The browser extensions loaded in the Desk and Web windows beside ours. Only extensions the image carries as our
+    # kept copies (EXTENSIONS, from extensions-lock.json) may be named; any other name refuses the file. Every other
+    # extension stays blocked (BlockExternalExtensions; no store, the extensions page behind the URL filter). Left out
+    # of the signed file while they hold their defaults, so images built before P306 still take the file.
+    'extensions': {
+        'approved': ['bitwarden'],   # [] = none; names from EXTENSIONS
+        # The company's Bitwarden or Vaultwarden server (https://), set in Bitwarden for every person through the
+        # browser's policy; '' = each person chooses the server on Bitwarden's own sign-in.
+        'bitwarden_server': '',
+    },
 }
 # Settings that were removed: a file (or a PC's kept copy) that still carries one passes, and the value is left out
 # without a word. host.desk_keys (P295): the desks' keys service was removed completely (owner, 19 December 2026:
@@ -221,9 +233,10 @@ LIMITS = {
     'host.min_memory_gb': (8, 64), 'host.desks_max': (1, 4), 'host.desk_memory_mb': (1024, 16384),
     'host.seats': (0, 32), 'host.bluetooth_hold_seconds': (30, 600),
     'host.min_cpu_cores': (2, 64), 'host.min_monitors': (2, 4),
+    'extensions.approved': (0, 10),
 }
 GROUPS = ('tailnet', 'support', 'start_screen', 'boot_menu', 'web', 'personal', 'touchpad', 'power', 'update',
-          'builds', 'admin', 'host')
+          'builds', 'admin', 'host', 'extensions')
 TOUCHPAD_SCROLL = ('natural', 'traditional')
 TOUCHPAD_FILE = '/etc/thinclient/touchpad.json'   # P247: read by tctouchpad at every sway start
 POWER_FILE = '/etc/thinclient/power.json'      # P251: what thinclient-power reads at every round
@@ -276,6 +289,11 @@ WEB_STRIP = 'chrome-extension://' + WEB_EXTENSION_ID + '/tabs.html'
 WEB_ETC = '/etc/thinclient-web'
 WEB_HOME = '/home/tcweb'
 WEB_DOWNLOADS = WEB_HOME + '/Files'          # the handover folder, as the Web browser sees it
+# P306: the extensions an administrator may approve, our kept copies of the publishers' releases (extensions.py puts
+# them in the image from extensions-lock.json; a test compares the two lists). They are loaded unpacked, without a key
+# of their own, so Chromium names each by its folder (extension_id).
+EXTENSIONS_DIR = '/usr/share/thinclient/extensions'
+EXTENSIONS = ('bitwarden',)
 WEB_DESK_MARKER = 'thinclient=1'            # the query parameter on the Desk's start address (the Desk side reads it)
 SITE_ID = re.compile(r'^[a-z][a-z0-9-]{0,31}$')
 SITE_NAME = re.compile(r'^[\w][\w .,()&/-]{0,39}$')
@@ -325,6 +343,50 @@ def plain_url(text, schemes=('https',), path_ok=True):
     u = urlsplit(text)
     return (u.scheme in schemes and bool(u.hostname) and host_ok(u.hostname) and not u.username and not u.password
             and not u.query and not u.fragment and (path_ok or u.path in ('', '/')))
+
+
+def extension_dir(name):
+    return EXTENSIONS_DIR + '/' + name
+
+
+def extension_id(path):
+    """Chromium's identity for an unpacked extension without a key: the SHA-256 of its absolute folder, the first 32
+    hex digits written with the letters a to p (Chromium's crx_file::id_util::GenerateIdForPath)."""
+    return ''.join(chr(ord('a') + int(c, 16)) for c in hashlib.sha256(path.encode()).hexdigest()[:32])
+
+
+def approved_extensions(s):
+    """The approved extensions' folders, in the image's order (never twice, never one the image does not carry)."""
+    approved = (s.get('extensions') or {}).get('approved') or []
+    return [extension_dir(name) for name in EXTENSIONS if name in approved]
+
+
+def extension_errors(s):
+    """P306: only extensions the image carries as kept copies, each once; the Bitwarden server a plain https address."""
+    errors, e = [], s['extensions']
+    if _list(errors, 'extensions.approved', e['approved']):
+        for name in e['approved']:
+            if name not in EXTENSIONS:
+                errors.append(f'extensions.approved: {name!r} is not an extension this image carries '
+                              f'({", ".join(EXTENSIONS)})')
+        if all(isinstance(n, str) for n in e['approved']) and len(set(e['approved'])) != len(e['approved']):
+            errors.append('extensions.approved: an extension is listed twice')
+    if e['bitwarden_server'] and not plain_url(e['bitwarden_server']):
+        errors.append('extensions.bitwarden_server must be a plain https:// address (or "" to let each person choose)')
+    return errors
+
+
+def extension_policy(s):
+    """P306: what the approved extensions add to a window's policy: their identities on the install allowlist, their
+    own pages past the URL filter (Bitwarden's sign-in window and the menu it shows in a page's fields), and the
+    company's Bitwarden server in Bitwarden's own managed settings (Chromium's "3rdparty" policy)."""
+    ids = [extension_id(d) for d in approved_extensions(s)]
+    out = {'ids': ids, 'pages': ['chrome-extension://' + i for i in ids], 'third_party': {}}
+    server = s['extensions']['bitwarden_server']
+    bitwarden = extension_dir('bitwarden')
+    if server and bitwarden in approved_extensions(s):
+        out['third_party'] = {'extensions': {extension_id(bitwarden): {'environment': {'base': server}}}}
+    return out
 
 
 def in_tailnet_range(address):
@@ -501,6 +563,7 @@ def check(raw, ignored=None):
     errors.extend(builds_errors(s))     # P279
     errors.extend(admin_errors(s))     # P287
     errors.extend(host_errors(s['host']))     # P281
+    errors.extend(extension_errors(s))     # P306
     if errors:
         raise SettingsError('the thin-client settings have problems:\n  ' + '\n  '.join(errors))
     if s['desk_url'] and not s['allowed_hosts']:
@@ -708,9 +771,12 @@ def chromium_flags(s, consent=True):
              f"--lang={s['language']}", f"--force-device-scale-factor={s['display_scale']}"]
     if s['silent_printing']:
         flags.append('--kiosk-printing')
-    if consent:   # the support-screen consent prompt and banner (P194): our own extension, loaded from the image
+    # The support-screen consent prompt and banner (P194): our own extension, loaded from the image; then the approved
+    # extensions (P306), in one comma-separated list (Chromium takes only the last --load-extension).
+    extensions = ([CONSENT_EXTENSION_DIR] if consent else []) + approved_extensions(s)
+    if extensions:
         flags[5] = '--disable-features=Translate,MediaRouter,DisableLoadExtensionCommandLineSwitch'
-        flags.append('--load-extension=' + CONSENT_EXTENSION_DIR)
+        flags.append('--load-extension=' + ','.join(extensions))
     if (s.get('web') or {}).get('sites'):
         # P219: while the Web app is in front the Desk's window is hidden, and Chromium would slow its timers; the Desk
         # must keep saving the Web app's downloads within seconds (its download sweep), so it is never slowed.
@@ -740,6 +806,8 @@ def chromium_policy(s, wifi=False, consent=True):
     # Print preview and the PDF viewer are browser pages; blocking them breaks printing. An allowed entry wins over a
     # blocked one when it is the more specific (chrome://print over chrome://*).
     allow += KIOSK_BROWSER_PAGES + ['about:blank']
+    extensions = extension_policy(s)
+    allow += extensions['pages']                # P306: the approved extensions' own windows and in-page menus
     policy = {
         'URLBlocklist': ['*'] + INTERNAL_SCHEMES + INTERNAL_PAGES,
         'URLAllowlist': allow,
@@ -781,9 +849,12 @@ def chromium_policy(s, wifi=False, consent=True):
         policy.update({'HomepageLocation': s['desk_url'], 'RestoreOnStartup': 4,
                        'RestoreOnStartupURLs': [s['desk_url']]})
     if consent:
-        policy['ExtensionInstallAllowlist'] = [CONSENT_EXTENSION_ID]
         policy['NativeMessagingAllowlist'] = ['in.unformat.thinclient_consent']
         policy['NativeMessagingBlocklist'] = ['*']
+    if consent or extensions['ids']:
+        policy['ExtensionInstallAllowlist'] = ([CONSENT_EXTENSION_ID] if consent else []) + extensions['ids']
+    if extensions['third_party']:
+        policy['3rdparty'] = extensions['third_party']
     return policy
 
 
@@ -814,7 +885,7 @@ def web_flags(s):
             '--noerrdialogs', '--disable-session-crashed-bubble', '--password-store=basic',
             '--disable-features=Translate,MediaRouter,DisableLoadExtensionCommandLineSwitch',
             f"--lang={s['language']}", f"--force-device-scale-factor={s['display_scale']}",
-            '--load-extension=' + WEB_EXTENSION_DIR]
+            '--load-extension=' + ','.join([WEB_EXTENSION_DIR] + approved_extensions(s))]   # P306: approved ones too
 
 
 def desk_host(s):
@@ -839,12 +910,14 @@ def web_policy(s):
     # hosts cover it (a company website at the same domain): the more specific host wins over a site's allowed domain.
     # The Web extension then hands the address to the Desk (thinclient-web-ctl).
     desk = desk_host(s)
-    return {
+    extensions = extension_policy(s)
+    policy = {
         # Since Chromium 147 "*" no longer covers chrome:// pages; they are listed on their own.
         'URLBlocklist': ['*', 'chrome://*', 'chrome-untrusted://*', 'devtools://*', 'view-source:*', 'file://*'] +
                         ([desk] if desk else []),
         # P257: the tab strip is our extension's own page; with "*" refused it must be allowed by name.
-        'URLAllowlist': allow + ['file://' + WEB_PAGES_DIR, 'about:blank', 'chrome-extension://' + WEB_EXTENSION_ID],
+        'URLAllowlist': allow + ['file://' + WEB_PAGES_DIR, 'about:blank', 'chrome-extension://' + WEB_EXTENSION_ID] +
+                        extensions['pages'],    # P306: the approved extensions' own windows and in-page menus
         'LocalNetworkAccessBlockedForUrls': ['*'],
         'LocalNetworkBlockedForUrls': ['*'],
         'LoopbackNetworkBlockedForUrls': ['*'],
@@ -855,7 +928,7 @@ def web_policy(s):
         # Not ExtensionInstallBlocklist "*": Chromium then refuses our own unpacked extension too (owner, 11 December
         # 2026). No extension from outside the image; the Web Store and the extensions page are behind the URL filter.
         'BlockExternalExtensions': True,
-        'ExtensionInstallAllowlist': [WEB_EXTENSION_ID],
+        'ExtensionInstallAllowlist': [WEB_EXTENSION_ID] + extensions['ids'],
         'NativeMessagingBlocklist': ['*'],
         'BrowserSignin': 0,
         'SyncDisabled': True,
@@ -888,6 +961,9 @@ def web_policy(s):
         'DefaultGeolocationSetting': 2,
         'DefaultNotificationsSetting': 2,
     }
+    if extensions['third_party']:
+        policy['3rdparty'] = extensions['third_party']
+    return policy
 
 
 def web_settings(s):

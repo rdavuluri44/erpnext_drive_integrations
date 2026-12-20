@@ -69,6 +69,10 @@ mkdir -p "$root/etc/thinclient-personal/policy.d"
 if [ ! -s "$root/usr/share/thinclient/personal/blocklist/adult.txt" ]; then
   echo "customize.sh: the personal profile's block list is missing (blocklist.py build)" >&2; exit 1
 fi
+# P306: the approved-extension copies (extensions.py build); the settings may approve only what is here.
+if [ ! -s "$root/usr/share/thinclient/extensions/bitwarden/manifest.json" ]; then
+  echo "customize.sh: the Bitwarden extension is missing (extensions.py build)" >&2; exit 1
+fi
 in_root systemctl enable thinclient-profile-ctl.service
 
 echo "== the monitor off and the power-off when idle (P251)"

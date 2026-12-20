@@ -775,6 +775,30 @@ If it goes wrong: a thin client that keeps an old list has an older image or did
 report shows the refusal); a site that breaks inside the Web app (a payment page in a frame, a third-party captcha)
 needs another domain, which goes back to step 1.
 
+### Approved browser extensions (P306)
+
+**Who:** the operator, after the owner's written approval of each extension. **When:** an extension is approved,
+removed, or its version moves; the company's Bitwarden server changes.
+
+1. **Only extensions the image carries.** Today: `bitwarden` (Bitwarden's open-source build, GPL-3.0). A new one, or a
+   new version, is a pull request first: its pins in `integrations/thinclient/extensions-lock.json` (release file,
+   source and licence texts with their SHA-256), its name in `tcsettings.EXTENSIONS`, its licence file read, its
+   advisories checked, a decision-log entry and register entry THINCLIENT-18 re-checked. Record the owner's approval in
+   the private records with the date.
+2. **Every thin client has an image with P306 first.** An image without it ignores (P222 and later) or refuses the
+   `extensions` group; check the fleet's image versions before signing a file that changes it.
+3. **Edit `extensions.approved`** (and `extensions.bitwarden_server`, the company's Vaultwarden address, `https://`)
+   in the private profile, run `thinclient.py check`, then sign and publish as in "The signed settings file". The check
+   refuses a name the image does not carry, a name listed twice and a server address that is not plain `https://`.
+4. **Check on one thin client:** after the settings apply (the kiosk restarts), Bitwarden's menu shows in the Desk's
+   sign-in fields and on a Web site's sign-in; sign in to Bitwarden with a test account, fill a sign-in; sign out of
+   the Desk: the kiosk restarts and Bitwarden is signed out. Record the result.
+5. **Removing it:** `extensions.approved: []`, sign again. The next kiosk start has no Bitwarden.
+
+If it goes wrong: Bitwarden does not show (the image is older, or the file was refused: the support report shows the
+refusal); Bitwarden cannot reach the server in the Web window (the server must be on a public address and port 443;
+the Web window cannot reach private addresses).
+
 ### Roll back
 
 Publish the previous version's `latest.json` again (step 3.1 with the old version, signed again) and restart the PCs; a

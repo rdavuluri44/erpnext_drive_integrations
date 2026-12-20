@@ -1347,6 +1347,108 @@ clients: sway's renderer on their graphics (the virtual PC uses the processor), 
 
 Tests: `tests/test_thinclient_web.py`, `tests/test_thinclient_sway.py`; the Desk's side `tests/test_desk_web_app.py`.
 
+## 7b. Approved browser extensions in the Desk and Web windows (P306)
+
+Owner, 20 December 2026: "Browser Extensions also added as per approved list. Lets start with Bitwarden". The
+company's passwords are in Bitwarden, on the company's own Vaultwarden server.
+
+### Workflow
+
+- **The administrator** approves extensions in the signed settings (`extensions.approved`, default `["bitwarden"]`)
+  and, for Bitwarden, may name the company's server (`extensions.bitwarden_server`, an `https://` address). Signed and
+  published as every other setting (SOP [thin-client image](../sop/thin-client-image.md), "Approved browser
+  extensions").
+- **A person at the Desk** signs in to the Desk, then to Bitwarden with their own Bitwarden account and master
+  password; Bitwarden fills sign-ins on the Desk's pages (the sign-in page included) and on the Web app's sites. The
+  Desk window and the Web window are two separate browsers, so Bitwarden is signed in to separately in each.
+- **At the Desk's sign-out** the kiosk restarts (8 seconds after the sign-out, as with Personal offered), so the
+  person's Bitwarden account and its vault cache go with the browser profile; the next person finds Bitwarden signed
+  out. The Web window's profile goes when the Web app ends (the Desk's sign-out, idle, its last window closed).
+- **The personal profile** (P236) is not touched: its extensions are the ERP's allow and block lists, as before.
+
+### Logic
+
+- **Only our kept copies.** An extension can be approved only when the image carries it: our copy of the publisher's
+  release, pinned by version, size and SHA-256 in `integrations/thinclient/extensions-lock.json` and checked at the
+  build. Any other name refuses the settings file, both when it is signed (`thinclient.py check`, `sign_settings.py`)
+  and when a thin client applies it (it then keeps its last good copy). Nothing is fetched from a store at run time.
+- **Bitwarden's open-source build.** We ship `oss-dist-chrome` from the `bitwarden/clients` release, under GPL-3.0
+  (the repository's `LICENSE.txt` and `LICENSE_GPL.txt` at the release commit, read on 20 December 2026). Bitwarden's
+  `bit-` builds also carry code under the Bitwarden License, which is not open source, and are never used. The package
+  is unchanged; the licence texts and a notice (`THINCLIENT-NOTICE.txt`) sit beside it, and our kept copy of the
+  package and its source is in the upstream copies (`tools/upstream_copies.py`). The release publishes no checksum file
+  or signature of its own; the check is GitHub's published SHA-256 digest of the release file (matched by our download
+  on 20 December 2026). Advisories checked 20 December 2026: none published for `bitwarden/clients` (GitHub
+  advisories), none in OSV.
+- **Every other extension stays blocked.** The policies keep `BlockExternalExtensions` (no `ExtensionInstallBlocklist
+  ["*"]`, which would refuse our unpacked ones, see "Our own extensions load again", 11 December 2026); the store and
+  the extensions page stay behind the URL filter. The approved extensions are loaded with `--load-extension` in one
+  comma-separated list after ours (Chromium takes only the last such flag), their identities are added to
+  `ExtensionInstallAllowlist`, and their own pages (`chrome-extension://<id>`: Bitwarden's sign-in window and the menu
+  it shows in a page's fields) are allowed past the URL filter. Nothing else is allowed: Bitwarden's web vault is not
+  opened in the kiosk.
+- **The identity** of an unpacked extension without a key is Chromium's hash of its folder
+  (`tcsettings.extension_id`): `/usr/share/thinclient/extensions/bitwarden` is `mbdnkmclgcofbejcabcckcbidanlkgpp`,
+  as Chromium named it when it loaded the package from that folder (Debian trixie's Chromium 156 on the build VM,
+  20 December 2026).
+- **The company's server** goes to Bitwarden through Chromium's extension policy (`3rdparty`, Bitwarden's managed
+  `environment.base`), only when `extensions.bitwarden_server` is set and Bitwarden is approved; otherwise each person
+  chooses the server on Bitwarden's own sign-in. Bitwarden talks to the server from its own background page, which the
+  URL filter does not stop; in the Web window the firewall still allows only the outside world on `web.ports`, so the
+  server must be reachable on a public address for Bitwarden to work there.
+- **Wiped at the sign-out.** The kiosk's profile (`~/.browser`) is in memory and deleted at every kiosk start; while an
+  approved extension is loaded (its folder is in the kiosk's flags), a Work sign-out restarts the kiosk
+  (`thinclient-profile-ctl` `kiosk_extensions`). Without one, a Work sign-out without Personal leaves the kiosk as
+  before. The Web window's profile is ephemeral (`ForceEphemeralProfiles`) in the Web user's memory and wiped when the
+  Web app ends.
+- **Older images:** `extensions` is left out of the signed file while it holds its defaults, so images built before
+  P306 still take the file. A file that changes it (for example `approved: []`) is refused by an image built before
+  P222 and its unknown keys are left out by later ones.
+
+### Code
+
+| Where | What |
+|---|---|
+| `integrations/thinclient/extensions-lock.json` | the kept copies: release, commit, package, source and licence texts, each with its SHA-256 |
+| `integrations/thinclient/extensions.py` | `build` (fetch, check, unpack into `/usr/share/thinclient/extensions/<name>`, licence texts and notice; refuses a changed file, a name leaving the folder, another version, an update address), `check` |
+| `build.sh`, `customize.sh` | run the build step; stop when Bitwarden's manifest is missing |
+| `rootfs/usr/local/lib/thinclient/tcsettings.py` | `DEFAULTS['extensions']`, `EXTENSIONS`, `extension_id`, `approved_extensions`, `extension_errors`, `extension_policy`; `chromium_flags`, `chromium_policy`, `web_flags`, `web_policy` |
+| `rootfs/usr/local/sbin/thinclient-profile-ctl` | `kiosk_extensions`; `end` restarts the kiosk after a Work sign-out |
+| `thinclient.py` | the profile's `extensions` group; `leave_out_defaults` |
+| `tools/upstream_copies.py` | `thinclient_extension_sources`: the package, source and licence texts kept |
+| tests | `tests/test_thinclient_extensions.py`; `tests/test_thinclient_personal.py` (`test_with_an_approved_extension_a_work_sign_out_wipes_the_kiosk_profile`); `tests/test_thinclient.py`, `tests/test_thinclient_web.py` (policies and flags); `tests/test_upstream_copies.py` |
+
+Settings (signed file; who changes them: the administrator who signs the settings, with the owner's approval of each
+extension):
+
+| Setting | Default | Range |
+|---|---|---|
+| `extensions.approved` | `["bitwarden"]` | 0 to 10 names from the image's list (today `bitwarden`), each once |
+| `extensions.bitwarden_server` | `""` | `""` or a plain `https://` address |
+
+Refusals (the settings file is refused, the last good copy stays): "extensions.approved: 'NAME' is not an extension
+this image carries (bitwarden)"; "extensions.approved: an extension is listed twice"; "extensions.approved: 0 to 10
+entries"; "extensions.bitwarden_server must be a plain https:// address (or "" to let each person choose)".
+
+### Setup checklist
+
+1. The owner approves the extension by name (recorded in the private records with the date); a new one is first added
+   to `extensions-lock.json` and `tcsettings.EXTENSIONS` in a pull request, with its licence read and its advisories
+   checked (decision log).
+2. Set `extensions.approved` (and `extensions.bitwarden_server` for the company's Vaultwarden) in the private
+   profile, `thinclient.py check`, sign and publish.
+3. On one thin client: Bitwarden's in-page menu shows on the Desk's sign-in page and on a Web site's sign-in; sign in
+   to Bitwarden, fill a sign-in; sign out of the Desk and check that Bitwarden is signed out after the restart.
+
+### Not tried yet (needs the virtual PC or a thin client)
+
+Checked only in a container on the build VM (Debian trixie's Chromium 156.0.8078.159, headless, 20 December 2026):
+the package loads unpacked under `BlockExternalExtensions` with the identity above, its background worker runs, and
+Chromium stores the `3rdparty` server address in its managed settings. Not tried: how a
+person opens Bitwarden's sign-in in a window with no toolbar (Bitwarden's in-page menu and its own pop-out window are
+expected to do it; its toolbar button is not shown in the kiosk or the Web window), filling on the Desk and a Web site,
+the server address from the policy, and the restart at the sign-out on a real kiosk.
+
 ## 8. The Universal Client: one image for every company (P235)
 
 The owner, 13 December 2026: one thin-client image for every company, enrolled at its first start, built "along with"

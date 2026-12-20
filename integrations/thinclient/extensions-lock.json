@@ -1,0 +1,35 @@
+{
+  "_comment": "P306 (owner, 20 December 2026: \"Browser Extensions also added as per approved list. Lets start with Bitwarden\"): the browser extensions an administrator may approve for the Desk and Web windows. Only what is listed here is in the image (unpacked under /usr/share/thinclient/extensions/<name>); the signed settings' extensions.approved may name only these. Every file is fetched at the build from the publisher's release and checked against its size and SHA-256 (the release's own published digest); the licence texts and the source come from the same release commit. A new version: change the pins in a pull request, with the licence and advisories checked (docs/decisions.md).",
+  "extensions": {
+    "bitwarden": {
+      "name": "Bitwarden Password Manager (browser extension, open-source build for Chromium)",
+      "version": "2026.11.2",
+      "repository": "https://github.com/bitwarden/clients",
+      "tag": "browser-v2026.11.2",
+      "commit": "61d70e5541e3db02d7a426dceede0a4a4f25c8d0",
+      "licence": "GPL-3.0",
+      "package": {
+        "url": "https://github.com/bitwarden/clients/releases/download/browser-v2026.11.2/oss-dist-chrome-2026.11.2.zip",
+        "size": 34209839,
+        "sha256": "cc2b928a0eb132266b60f495a672e3f3e46b5900b0033ce13546beb49004c28d"
+      },
+      "source": {
+        "url": "https://github.com/bitwarden/clients/releases/download/browser-v2026.11.2/oss-browser-source-2026.11.2.zip",
+        "size": 21560335,
+        "sha256": "58d04ae8b965c81ba70237684f640a9c04cbd684edfe1938f4254d309ddf3609"
+      },
+      "licence_files": [
+        {
+          "name": "LICENSE.txt",
+          "url": "https://raw.githubusercontent.com/bitwarden/clients/61d70e5541e3db02d7a426dceede0a4a4f25c8d0/LICENSE.txt",
+          "sha256": "01fe7fd5a624e6a81557ff4b76c4a7b9a3d89c6a1b58083b74aff7bce843bb41"
+        },
+        {
+          "name": "LICENSE_GPL.txt",
+          "url": "https://raw.githubusercontent.com/bitwarden/clients/61d70e5541e3db02d7a426dceede0a4a4f25c8d0/LICENSE_GPL.txt",
+          "sha256": "b98fbb37db5b23bc5cfdcd16793206a5a7120a7b01f75374e5e0888376e4691c"
+        }
+      ]
+    }
+  }
+}

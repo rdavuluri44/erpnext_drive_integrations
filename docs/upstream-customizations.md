@@ -3882,6 +3882,28 @@ read from the trial server that day).
 - **Tests:** `tests/test_thinclient_personal.py` (the policy, the flags, the firewall rule, the DNS filter, the bar's
   protocol); the virtual PC in the pull request.
 
+### THINCLIENT-18 Bitwarden's browser extension runs unpacked in the kiosk and Web windows, its server set by policy
+
+- **What and why (P306, owner, 20 December 2026: "Browser Extensions also added as per approved list. Lets start
+  with Bitwarden"):** our kept copy of Bitwarden's open-source Chromium build (`oss-dist-chrome`, made against
+  `browser-v2026.11.2`) is unpacked into `/usr/share/thinclient/extensions/bitwarden`, unchanged, and loaded with
+  `--load-extension` after our own extension. It relies on: Chromium loading an unpacked MV3 extension without a
+  `key` under `BlockExternalExtensions` and naming it by its folder (`mbdnkmclgcofbejcabcckcbidanlkgpp`); its pages
+  (`chrome-extension://<id>`) allowed by `URLAllowlist` past `URLBlocklist ["*"]`; Bitwarden's in-page menu (frames of
+  its own pages) and its pop-out window working without a toolbar button; Bitwarden's managed schema
+  (`managed_schema.json`, `environment.base`) read from Chromium's `3rdparty` policy; and its API calls from its
+  background page not being stopped by the URL filter.
+- **How:** `integrations/thinclient/extensions-lock.json`, `extensions.py`, `tcsettings.py` (`extension_policy`,
+  `chromium_flags`, `chromium_policy`, `web_flags`, `web_policy`), `thinclient-profile-ctl` (`kiosk_extensions`).
+- **Upgrade:** **re-check** at every move of the pin (and at every Chromium update in the image), on the virtual PC:
+  the extension loads (no "disabled by the administrator"), `managed_schema.json` still has `environment.base`, the
+  in-page menu shows on the Desk's sign-in page and on a Web site, the server from the policy is used, and a Work
+  sign-out leaves Bitwarden signed out. The licence is read again from the release commit (the `oss` build, GPL-3.0).
+  **Loud** if the extension stops loading (no menu); **silent** if Bitwarden stops reading `environment.base` (each
+  person would have to choose the server).
+- **Retire:** none.
+- **Tests:** `tests/test_thinclient_extensions.py`; the virtual PC in the pull request.
+
 ### HEADSCALE-1 The Devices page relies on Headscale's REST API
 
 - **What and why:** administrators see and manage the private network's devices from the Desk (P196; owner,

@@ -8,7 +8,9 @@ we run, so a deleted, archived, taken-down or relicensed upstream cannot stop a 
 - the source of every component pinned by commit (tarball of that commit) with its licence files;
 - the release files the ERP build downloads (frappe-bench from PyPI, Node.js, Yarn), checked against the
   publisher's checksums;
-- the face models (deployment/face-models.json), every file checked against its pinned sha256.
+- the face models (deployment/face-models.json), every file checked against its pinned sha256;
+- the thin client's approved browser extensions (integrations/thinclient/extensions-lock.json, P306): each release
+  package, its source and its licence texts, checked against their pinned sha256.
 
 Everything lands in a content-addressed store (`blobs/sha256/<hex>`, every byte checked against its digest) with
 `catalog.json` saying what each copy is, its licence at that version and when it was first copied. Copies are
@@ -336,6 +338,25 @@ def plan(source):
                         'key': 'face-models-' + repository.rsplit('/', 1)[-1], 'version': commit[:12],
                         'origin': repository, 'files': files, 'name': name})
     out += build_file_sources(source)
+    out += thinclient_extension_sources(source)
+    return out
+
+
+def thinclient_extension_sources(source):
+    """P306: the browser extensions the thin-client image ships (extensions-lock.json): one copy per extension and
+    version, holding its release package, its source and its licence texts, each checked against its pinned sha256."""
+    path = Path(source) / 'integrations/thinclient/extensions-lock.json'
+    if not path.is_file():
+        return []
+    out = []
+    for name, e in sorted((json.loads(path.read_text(encoding='utf-8')).get('extensions') or {}).items()):
+        parts = [e['package'], e['source']] + list(e.get('licence_files') or [])
+        files = [{'name': part.get('name') or part['url'].rsplit('/', 1)[-1], 'url': part['url'],
+                  'sha256': part['sha256'], 'licence': e.get('licence')} for part in parts]
+        out.append({'id': 'files:thinclient-extension/%s@%s' % (name, e['version']), 'kind': 'models',
+                    'key': 'thinclient-extension-' + name, 'version': e['version'],
+                    'origin': e['repository'] + ' ' + e['tag'], 'files': files,
+                    'name': 'thin-client extension ' + name})
     return out
 
 

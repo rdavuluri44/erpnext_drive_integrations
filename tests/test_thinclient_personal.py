@@ -528,6 +528,23 @@ class WorkSessions(CtlCase):
         self.ctl.end('sign-out')
         self.assertFalse([c for c in self.system.calls if c[0] == 'restart-kiosk'])
 
+    def test_with_an_approved_extension_a_work_sign_out_wipes_the_kiosk_profile(self):
+        # P306 (20 December 2026): an approved extension's data (a person's Bitwarden account) is in the kiosk's
+        # profile, which only a kiosk start wipes; so the sign-out restarts the kiosk, with or without Personal.
+        self.offer = {'personal': False, 'until': None}
+        self.ctl.refresh_offer()
+        flags = Path(self.tmp.name) / 'browser-flags'
+        flags.write_text(' '.join(tcsettings.chromium_flags(tcsettings.check({'desk_url': DESK}))) + '\n')
+        old, ctl_mod.KIOSK_FLAGS = ctl_mod.KIOSK_FLAGS, str(flags)
+        self.addCleanup(setattr, ctl_mod, 'KIOSK_FLAGS', old)
+        self.assertTrue(ctl_mod.kiosk_extensions())
+        self.ctl.begin(SID, TICKET, 'work')
+        self.ctl.end('sign-out')
+        self.assertIn(('restart-kiosk', ctl_mod.RESTART_AFTER_SIGNOUT), self.system.calls)
+        flags.write_text(' '.join(tcsettings.chromium_flags(tcsettings.check(
+            {'desk_url': DESK, 'extensions': {'approved': []}}))) + '\n')
+        self.assertFalse(ctl_mod.kiosk_extensions(), 'our consent extension alone changes nothing')
+
     def test_beats_restart_and_a_new_person_without_sign_out(self):
         self.ctl.begin(SID, TICKET, 'work', 'ana@example.com')
         self.clock.now += tcsession.BEAT_SECONDS

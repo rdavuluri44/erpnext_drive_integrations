@@ -109,6 +109,16 @@ def personal_settings(path=SETTINGS):
     return out
 
 
+def kiosk_extensions(path=None):
+    """P306: True when the kiosk loads an approved extension (its flags, from the signed settings). Their data (a
+    password manager's account and vault cache) is in the kiosk's browser profile, which only a kiosk start wipes."""
+    try:
+        words = open(path or KIOSK_FLAGS, encoding='utf-8').read().split()
+    except OSError:
+        return False
+    return any(w.strip("'").startswith('--load-extension=') and tcsettings.EXTENSIONS_DIR + '/' in w for w in words)
+
+
 def kiosk_look(path=KIOSK_FLAGS):
     """The language and display scale the kiosk uses (its flags, from the signed settings), for the personal browser."""
     out = {'language': tcsettings.DEFAULTS['language'], 'display_scale': tcsettings.DEFAULTS['display_scale']}
@@ -471,9 +481,11 @@ class Ctl:
             self.chosen = 'work'
             self.desk_seen = False          # P251: the Desk signed out; its sign-in page follows
         self.spawn(self.send)
-        if ended and self.offered_now() and not self.update.pending():   # P258: a restart follows instead
-            # The start screen comes back after a Work sign-out while Personal is offered, so the next person can
-            # choose; without Personal, the kiosk is exactly as before (the Desk's sign-in page).
+        if ended and (self.offered_now() or kiosk_extensions()) and not self.update.pending():   # P258: a restart
+            # follows instead. The start screen comes back after a Work sign-out while Personal is offered, so the next
+            # person can choose. P306 (20 December 2026): also while an approved extension is loaded, so its data (the
+            # person's password-manager account) goes with the browser profile at the sign-out. Otherwise the kiosk is
+            # exactly as before (the Desk's sign-in page).
             self.system.restart_kiosk(RESTART_AFTER_SIGNOUT)
         return {'ended': ended}
 
