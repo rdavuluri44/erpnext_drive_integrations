@@ -15,7 +15,8 @@
         "integrations/thinclient/thinclient.py",
         "integrations/thinclient/tcbase.py",
         "integrations/thinclient/tctools.sh",
-        "integrations/thinclient/blocklist*"
+        "integrations/thinclient/blocklist*",
+        "integrations/thinclient/extensions*"
       ]
     },
     {
