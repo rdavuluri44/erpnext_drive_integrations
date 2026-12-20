@@ -837,7 +837,12 @@ def installfull(run, case='install-full'):
                f"last screen: {last}; disk now: {' '.join(labels)}")
 
 
-DESKWIN_SHELL = ('cat /proc/cmdline; echo "addon=$(cat /run/thinclient-test-addon 2>/dev/null)"; '
+DESKWIN_SHELL = (# the test shell can be up before thinclient-host-mode.service has decided (seen 20 December 2026: the
+                 # mode read as "not decided" at 59 s, decided "host" at 65 s): wait for it, at most 180 s
+                 'for i in $(seq 90); do [ -s /run/thinclient/host/mode.json ] && break; '
+                 'systemctl -q is-failed thinclient-host-mode.service && break; sleep 2; done; '
+                 'echo "host-mode unit: $(systemctl show -p ActiveState --value thinclient-host-mode.service)"; '
+                 'cat /proc/cmdline; echo "addon=$(cat /run/thinclient-test-addon 2>/dev/null)"; '
                  'echo "kvm=$([ -e /dev/kvm ] && echo yes || echo no)"; echo "mem_mb=$(free -m | awk \'/^Mem:/{print $2}\')"; '
                  'echo "cpus=$(nproc)"; '   # the mode as thinclient-host-mode.service decided it at this start
                  'echo "mode=$(cat /run/thinclient/host/mode.json 2>/dev/null | tr -d \'\\n\')"; '
@@ -924,7 +929,7 @@ def desks_up(p, case):
 def _host_check(run, p, case):
     """On a started PC: what it decided about desks (DESKWIN_SHELL, DESKWIN_DIAG); on a host, the stand-in for the
     PC's own set-up, the desks' state and both monitors' shots. Returns (out, up, state); up is None on no host."""
-    out = p.sh(DESKWIN_SHELL, 120)
+    out = p.sh(DESKWIN_SHELL, 240)
     with contextlib.suppress(RuntimeError):
         out += '\n' + p.sh(DESKWIN_DIAG, 120)
     up, state = None, ''
@@ -1474,6 +1479,8 @@ CASES = {
     'journal-disk': (journal, NEED),
     'journal-stick': (journal, NEED),
     'update': (update, NEED),
+    # an older install from before the staged update (never noted staged_ok): the stick's two-restart route (P296 follow-up)
+    'update-old': (lambda run, case: update(run, case, 'tc-old'), NEED),
     'install-full': (installfull, NEED),
     'bios-install-title': (biosinstall, NEED),
     'erase-uefi-heading': (eraseheading, NEED),
@@ -1496,7 +1503,7 @@ GROUPS = {
     'menu': [f'menu-{c}' for c in MENU_CASES] + ['nokey-stick', 'nokey-disk'],
     'early': ['early-stick-uefi', 'early-stick-bios', 'early-disk-uefi', 'early-disk-bios'],
     'journal': ['journal-disk', 'journal-stick'],
-    'update': ['update'],
+    'update': ['update', 'update-old'],
     'installfull': ['install-full'],
     'biosinstall': ['bios-install-title'],
     'eraseheading': ['erase-uefi-heading'],
