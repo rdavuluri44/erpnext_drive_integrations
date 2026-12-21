@@ -2911,7 +2911,7 @@ on the pinned image 26 November 2026).
 ## Stalwart mail
 
 Made against: 1.1.1; re-checked on 1.2.2 and moved to 1.2.3 (P163); moved to 1.2.4 and re-checked on the test site (P254, 14 December 2026); moved to 1.3.1 and re-checked on the test
-site (P292, 17 December 2026).
+site (P292, 17 December 2026); moved to 1.3.2 and re-checked on the test site (P361, 21 December 2026).
 
 ### MAIL-1 Set-up through Stalwart's admin JMAP API
 
@@ -2925,6 +2925,8 @@ site (P292, 17 December 2026).
   Exchange protocols, kept off by `exchange_off` (`x:Exchange`).
   1.3.0 removed the directory setting `trustedProvider`; the set-up no longer sends it (P292). A directory without a
   tenant reaches its issuer as before. Re-checked on 1.3.1 (P292): the set-up ran with no change to make, 13 accounts.
+  Re-checked on 1.3.2 (P361): the set-up ran with nothing to change (no listener closed, no credential removed, no
+  restart needed); domains, directory fields, filter, listeners, webhook and accounts identical before and after.
 - **Tests:** none (runs during test refresh, `tools/restore_test_data.py`).
 
 ### MAIL-2 Sender-only service accounts
@@ -2934,6 +2936,11 @@ site (P292, 17 December 2026).
   (`docs/mail-smtp.md`).
 - **Upgrade:** **re-check.** **Silent** if the permission model changes and the accounts
   get wider rights.
+  - 1.3.2 checks an app password made for another account against that account's permissions (GHSA-6p4q-wf5r-75hf).
+    Ours ask for exactly what the account holds (`authenticate`, `emailSend`), so nothing changes. Checked on the test
+    server (P361) with a throwaway account of this shape: the app password is made and signs in (200); one asking for
+    more than the account holds still cannot list accounts (forbidden), on 1.3.1 and 1.3.2 alike. The account was
+    removed afterwards. Sending on 465 stays a production check (the test server has no sender accounts).
 
 ### MAIL-3 Routes and certificates
 
@@ -2950,6 +2957,10 @@ site (P292, 17 December 2026).
   - 1.3.0 reserves `/book`, `/poll`, `/rsvp` and `/video` for public booking, poll and RSVP pages. They are not routed
     to Stalwart (they reach the webmail, 404), so those features stay unreachable from outside. Checked on 1.3.1
     (P292): `/.well-known/jmap` 307, a password on the public host 403, `/admin` 403.
+  - 1.3.2 (P361): the same answers. Stalwart's own OAuth metadata (`/.well-known/oauth-authorization-server`) is
+    public through the `/.well-known/` route, but the endpoints it names for client registration and the device grant
+    (`/auth/register`, `/auth/device`, GHSA-qx64-f4gw-9jmj) are not routed (404 on the public host); they answer only
+    on the private entry point. We sign people in through our sign-in service, not Stalwart's OAuth server.
 - **Tests:** `tests/test_rebuild_templates.py`.
 
 ### MAIL-4 Stalwart behaviour to check after restarts
@@ -2979,13 +2990,15 @@ site (P292, 17 December 2026).
   `.well-known/openid-configuration` up to `MAIL_SIGNIN_WAIT_SECONDS` (300). After that it starts anyway, so mail keeps
   flowing, and ends the server once the metadata answers; the restart policy starts it again.
 - **Upgrade:** **re-check** the image's entrypoint and command (`/usr/local/bin/stalwart --config
-  /etc/stalwart/config.json`) and that `curl` is in the image. Same in 1.3.1 (Debian 13, `/usr/bin/curl`; P292).
+  /etc/stalwart/config.json`) and that `curl` is in the image. Same in 1.3.1 (Debian 13, `/usr/bin/curl`; P292) and 1.3.2
+  (Debian 13, `/usr/bin/curl`, same entrypoint and command; P361).
 
 ### MAIL-5 Mail store backed up as an opaque database
 
 - **What:** stopped and copied for backup and export; not scrambled on test.
 - **Upgrade:** **re-check** the restore drill. P292: the cold copy from before the upgrade started in a throwaway 1.2.4
-  with the 1.2.4 roles, so the way back works.
+  with the 1.2.4 roles, so the way back works. P361: the cold copy taken before 1.3.2 started in a throwaway 1.3.1
+  (307) with roles identical to the "before" roles; removed afterwards.
 - **Tests:** `tests/backup/test_backup.py`.
 
 ### MAIL-6 People use mail only through our own clients (P18; made against Stalwart 1.1.1)
@@ -3029,6 +3042,10 @@ site (P292, 17 December 2026).
     `sysVideoProviderGet`/`Query`) to User and Group, and the administrator ones to the two administrator roles. None
     destroys mail. The User role keeps its 55 denials. Left on: their pages are not routed (MAIL-3). EWS, MAPI and
     Autodiscover answer 404 or 400 inside the server, as before.
+  - **1.3.2 (P361, 21 December 2026):** the role step changed no permission in any role (User 297 enabled and 55
+    denied, Group 274 and 5, both administrator roles unchanged). EWS, MAPI and Autodiscover answer as on 1.3.1 inside
+    the server and 404 on the public host. 1.3.2's new ActiveSync device API sits behind the ActiveSync path, which is
+    not routed.
   - **Exchange off:** `exchange_off` sets `x:Exchange` `enable` to false and the set-up restarts the server when it
     changed it. Stalwart 1.1 has no such object and is left alone.
 - **Tests:** `tests/test_mail_clients_only.py` (fake server; renderer); on the test server, the receipt of the
@@ -3052,6 +3069,9 @@ site (P292, 17 December 2026).
   protocol or permission can destroy mail: 1.2 adds the Exchange protocols, kept off (MAIL-6), and its permission
   step never re-adds a permission listed in `disabledPermissions`. P292 (1.3.1): `retention.py status` no problems
   (13 accounts); a message over SMTP got its journal copy in the archive account; no new destroying permission.
+  P361 (1.3.2): `retention.py status` no problems (13 accounts); messages in over SMTP and one sent by a person from
+  the webmail sign-in (JMAP `EmailSubmission`) each got their journal copy in the archive account; no permission
+  changed.
 - **Tests:** `tests/test_mail_retention.py` (fake server).
 
 ### MAIL-9 Incoming mail handed to the virus scanner's mail filter at DATA (P273; made against Stalwart 1.2.4)
@@ -3072,6 +3092,10 @@ site (P292, 17 December 2026).
   Re-checked on 1.3.1 (P292, 17 December 2026): `MtaMilter` has the same fields and the loading code
   (`session.rs`) is unchanged; no "Unable to resolve milter hostname" line; over a temporary SMTP listener a clean
   message got 250, the EICAR test 550 5.7.1, and both 451 4.3.5 while the scanner was stopped.
+  Re-checked on 1.3.2 (P361, 21 December 2026) the same way, with the same results (250; 550 5.7.1; 451 4.3.5 with the
+  scanner stopped; 250 and 550 with it back); no "Unable to resolve milter hostname" line. 1.3.2 now treats a message
+  that a filter discards, sent over JMAP, like one over SMTP (accepted); ours refuses (5xx) or defers (4xx), so this
+  does not apply.
   **Silent** if the filter is dropped: check the mail server's start-up log for "Unable to resolve milter hostname".
 - **Tests:** `tests/test_virus_scanning.py`.
 
@@ -3126,6 +3150,9 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
 - **Upgrade:** **re-check** with the capture above. **Silent** if event names, the payload keys, the signature
   header, the caller-not-target meaning of `accountId`, the ID alphabet or the permission names change: alerts
   would stop without an error.
+  Re-checked on 1.3.2 (P361): the webhook is unchanged (same events and policy) and the reader login's credential was
+  kept (same id) and still lists accounts, so the ERP's copy stays valid. 1.3.2 checks app passwords made for another
+  account against that account (GHSA-6p4q-wf5r-75hf): the reader's asks for the same two permissions its account holds.
 
 ### WEBMAIL-1 Whole-file overlay on upstream's source (re-apply every upgrade)
 

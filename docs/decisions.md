@@ -4,6 +4,34 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Stalwart 1.3.2: security upgrade, prepared and tested on the test site (P361, 21 December 2026)
+
+- **Decision (owner, 21 December 2026: "go" for "Mail server security upgrade (Stalwart 1.3.2): prepare and test it on
+  the test site now"):** the mail server moves from Stalwart 1.3.1 to `v1.3.2`, pinned by digest
+  (`sha256:387e8b7a1ff8b51356c67b7f9df2e4832d6f9015ed17237324a5d0207619028a`, the same Debian variant as before), and is
+  tested on the test site. Production is the owner's separate decision.
+- **Why:** five advisories published on 21 December 2026 affect 1.3.1 and are fixed only in 1.3.2:
+  GHSA-qx64-f4gw-9jmj (high: dynamically registered OAuth clients could get full account access through the device
+  grant), GHSA-6p4q-wf5r-75hf (app passwords and API keys made for another account could exceed the creator's
+  permissions), GHSA-jw6g-wvrf-4x5r (JMAP creation references sorted in quadratic time before the object limit),
+  GHSA-mp2x-c889-x2v7 (Sieve `notify` mailto bypassed the outgoing message limit) and GHSA-j3p6-prch-jghw (Sieve
+  `:replace` output not size-limited) (medium). None is open at 1.3.2 (GitHub advisories and OSV, 21 December).
+  - **Our exposure to the high one is low:** people sign in through our sign-in service, not Stalwart's OAuth server,
+    and the registration and device endpoints Stalwart advertises are not routed on the public mail address (404);
+    they answer only on the private entry point (MAIL-3).
+- **No code change:** the role-permission step changed no permission in any role, and the mail set-up ran with
+  nothing to change. Our app passwords (the sender accounts, MAIL-2, and the ERP's account-listing login, MAIL-8) ask
+  for exactly the permissions their accounts hold, so 1.3.2's new check leaves them working.
+- **Checked:** release notes v1.3.2 (what could matter to us: the milter "discard" change for JMAP submissions, which
+  does not apply because our filter refuses or defers; the larger default request size; spam-filter scoring for
+  authenticated hops); licences read from the files (`AGPL-3.0-only.txt` identical to 1.3.1; only
+  `LicenseRef-SEL.txt`, the enterprise licence we do not use, changed: it now names the Exchange parts as AGPL-only);
+  provenance (`gh attestation verify`: `ci.yml` at `refs/tags/v1.3.2`, commit `afc56f6e`); image entrypoint, command
+  and `curl` unchanged (MAIL-4a).
+- **Where:** `deployment/stacks/mail.compose.json`, `deployment/upstream-watch.json`,
+  `erpnext_drive_integrations/portal/components.json` (the About list); register MAIL-1 to -9 re-checked;
+  `docs/upstream-findings.json`; guide `docs/guides/mail.md`. AI-assisted by Claude Code.
+
 ### Thin clients: USB ports for keyboards, mice, printers, sound, network, Bluetooth and signature tokens only — P327 (owner, 20 December 2026)
 
 (numbered P309 before 21 December 2026)

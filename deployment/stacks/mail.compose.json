@@ -1,7 +1,7 @@
 {
   "services": {
     "stalwart": {
-      "image": "stalwartlabs/stalwart@sha256:da0483a0799aee8ceba5233e85c89ca7aff26ad07c4b14aeab4c56a2e37d402a",
+      "image": "stalwartlabs/stalwart@sha256:387e8b7a1ff8b51356c67b7f9df2e4832d6f9015ed17237324a5d0207619028a",
       "entrypoint": ["/bin/sh", "-c", "url=\"$${MAIL_SIGNIN_ISSUER_URL%/}/.well-known/openid-configuration\"\nready() { curl -fsS -m 5 -o /dev/null \"$$url\"; }\nwaited=0\nuntil ready; do\n  [ \"$$waited\" -ge \"$$MAIL_SIGNIN_WAIT_SECONDS\" ] && break\n  sleep 5; waited=$$((waited + 5))\ndone\nif ! ready; then\n  echo \"sign-in service not answering after $${waited}s: starting without it, restarting once it answers\"\n  ( until ready; do sleep 15; done; echo \"sign-in service answers: restarting the mail server\"; kill -TERM $$$$ ) &\nfi\nexec /usr/local/bin/stalwart --config /etc/stalwart/config.json"],
       "init": true,
       "restart": "unless-stopped",

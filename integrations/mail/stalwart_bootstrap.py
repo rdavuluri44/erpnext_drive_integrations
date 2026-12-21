@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Native Stalwart JMAP configuration (made on v1.1, re-checked on v1.3.1) from a private operator profile.
+"""Native Stalwart JMAP configuration (made on v1.1, re-checked on v1.3.2) from a private operator profile.
 
 Keep the recovery credential and this profile on the deployment host. Test mode
 retargets OIDC, removes copied local account credentials and disables protocol

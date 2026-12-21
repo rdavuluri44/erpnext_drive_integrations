@@ -136,6 +136,11 @@ through sender-only service accounts. Every message is kept in an archive.
   (reading message headers; certificate checks on outgoing mail for some MTA-STS domains) and every medium and low
   flaw open at 1.2.4 are fixed there. One start with the role-permission update adds booking, poll and video
   permissions; their public pages are not reachable through our addresses, and people's mail use does not change.
+- **Stalwart 1.3.2** (owner, 21 December 2026, P361: "go" to prepare and test it on the test site; production is the
+  owner's separate decision): one high-severity flaw (dynamically registered OAuth clients getting full access through
+  the device grant; those endpoints are not reachable from the internet through our addresses) and four medium ones
+  (app passwords made for another account, two Sieve limits, JMAP creation references) are fixed there. No permission
+  changes; people's mail use does not change.
 - **No password from the internet** (P168; owner, 4 December 2026, "include 245"): the mail server accepts a
   password only over the private network. People and our apps sign in with tokens and are not affected; the
   administrator's way in stays on the private entry point.

@@ -774,6 +774,54 @@
       "item": "P292",
       "checked": "GitHub advisory GHSA-rr42-h8r2-f28g: the 3.8 range covers only release candidates (<= v3.8.0-rc.1 or <= v3.8.0-rc.3); 3.8.0 is the fixed version",
       "reason": "the watch read a pre-release bound as the release itself; fixed in tools/upstream_watch.py in_range (P292)"
+    },
+    {
+      "finding": "advisory:stalwartlabs/stalwart@1.3.1:GHSA-qx64-f4gw-9jmj",
+      "decided": "2026-12-21",
+      "disposition": "upgrade",
+      "item": "P361",
+      "checked": "GitHub advisory GHSA-qx64-f4gw-9jmj (affects < 1.3.2, fixed in 1.3.2, published 21 December 2026); release notes v1.3.2; OSV crates.io/stalwart: none at 1.3.1 or 1.3.2 (checked 21 December 2026)",
+      "reason": "Stalwart 1.3.2 pinned by digest (sha256:387e8b7a...), tested on the test site (P361); production when the owner decides"
+    },
+    {
+      "finding": "advisory:stalwartlabs/stalwart@1.3.1:GHSA-6p4q-wf5r-75hf",
+      "decided": "2026-12-21",
+      "disposition": "upgrade",
+      "item": "P361",
+      "checked": "GitHub advisory GHSA-6p4q-wf5r-75hf (affects < 1.3.2, fixed in 1.3.2, published 21 December 2026); release notes v1.3.2; OSV crates.io/stalwart: none at 1.3.1 or 1.3.2 (checked 21 December 2026)",
+      "reason": "Stalwart 1.3.2 pinned by digest (sha256:387e8b7a...), tested on the test site (P361); production when the owner decides"
+    },
+    {
+      "finding": "advisory:stalwartlabs/stalwart@1.3.1:GHSA-jw6g-wvrf-4x5r",
+      "decided": "2026-12-21",
+      "disposition": "upgrade",
+      "item": "P361",
+      "checked": "GitHub advisory GHSA-jw6g-wvrf-4x5r (affects < 1.3.2, fixed in 1.3.2, published 21 December 2026); release notes v1.3.2; OSV crates.io/stalwart: none at 1.3.1 or 1.3.2 (checked 21 December 2026)",
+      "reason": "Stalwart 1.3.2 pinned by digest (sha256:387e8b7a...), tested on the test site (P361); production when the owner decides"
+    },
+    {
+      "finding": "advisory:stalwartlabs/stalwart@1.3.1:GHSA-mp2x-c889-x2v7",
+      "decided": "2026-12-21",
+      "disposition": "upgrade",
+      "item": "P361",
+      "checked": "GitHub advisory GHSA-mp2x-c889-x2v7 (affects < 1.3.2, fixed in 1.3.2, published 21 December 2026); release notes v1.3.2; OSV crates.io/stalwart: none at 1.3.1 or 1.3.2 (checked 21 December 2026)",
+      "reason": "Stalwart 1.3.2 pinned by digest (sha256:387e8b7a...), tested on the test site (P361); production when the owner decides"
+    },
+    {
+      "finding": "advisory:stalwartlabs/stalwart@1.3.1:GHSA-j3p6-prch-jghw",
+      "decided": "2026-12-21",
+      "disposition": "upgrade",
+      "item": "P361",
+      "checked": "GitHub advisory GHSA-j3p6-prch-jghw (affects < 1.3.2, fixed in 1.3.2, published 21 December 2026); release notes v1.3.2; OSV crates.io/stalwart: none at 1.3.1 or 1.3.2 (checked 21 December 2026)",
+      "reason": "Stalwart 1.3.2 pinned by digest (sha256:387e8b7a...), tested on the test site (P361); production when the owner decides"
+    },
+    {
+      "finding": "release:stalwartlabs/stalwart@1.3.1:v1.3.2",
+      "decided": "2026-12-21",
+      "disposition": "upgrade",
+      "item": "P361",
+      "checked": "release notes v1.3.2 (github.com/stalwartlabs/stalwart/releases/tag/v1.3.2); licence files: AGPL-3.0-only.txt identical to 1.3.1, LicenseRef-SEL.txt (the enterprise licence, not ours) changed; image provenance verified against ci.yml at tag v1.3.2",
+      "reason": "the five advisories above; the same image variant (Debian 13 with curl)"
     }
   ]
 }
