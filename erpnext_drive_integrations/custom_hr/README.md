@@ -954,6 +954,14 @@ list.
 | `boundary_corner_offset_max_m` | 50 | 5 to 100 | P302: the longest typed distance from where one stands to a corner nobody can reach; longer is refused `offset_too_far`. 50 m because the phone compass is good to a few degrees (5 degrees at 50 m is about 4 m sideways). The admin. |
 | `boundary_corner_offset_manual_max_m` | 15 | 5 to 30 | P302 (the owner's agent, 19 December 2026): the longest typed distance with a direction picked by hand (eight directions, about 22 degrees either way, so about 6 m sideways at 15 m); a longer one needs the compass, else `offset_too_far`. The admin. |
 | `boundary_corner_min_stood` | 3 | 3 to 20 | P302 (the owner's agent and us, #430, 20 December 2026): the fewest corners stood on (tapped "This is a corner") in a corner walk; typed corners do not count; fewer are refused at finish (`too_few_stood`). The admin. |
+| `test_report_keep_days` | 14 | 1 to 30 | P331 (owner and the MD, 21 December 2026): days a test phone's report is kept on the test site, then deleted by the daily job (`phone_app/test_reports.clean_up`). The admin. Not in `settings`. |
+| `test_reports_kept_per_phone` | 5 | 1 to 20 | P331: test reports kept per phone (per person); the oldest is deleted when a new one arrives. The admin. Not in `settings`. |
+| `test_report_log_kb` | 2048 | 64 to 2048 | P331: the largest log in a test report; larger is refused (`report_too_large`). Never over 2 MB (agreed 21 December 2026). The admin. Not in `settings`. |
+| `test_report_screen_kb` | 1024 | 64 to 4096 | P331: the largest screen picture in a test report; larger is refused (`report_too_large`). The admin. Not in `settings`. |
+| `test_report_screens_max` | 5 | 0 to 10 | P331: screen pictures in one test report; more are refused (`report_too_large`). The admin. Not in `settings`. |
+| `test_report_total_kb` | 8192 | 512 to 16384 | P331: the largest test report in all, log and pictures together (`report_too_large`). The admin. Not in `settings`. |
+| `test_reports_per_hour` | 6 | 1 to 60 | P331: test reports one phone may send in an hour, refused ones counted too; more are refused (`report_rate_limited`), so a crash loop cannot fill the disk. The admin. Not in `settings`. |
+| `test_reports_per_day` | 30 | 1 to 500 | P331: test reports one phone may send in a day; more are refused (`report_rate_limited`). The admin. Not in `settings`. |
 
 **The person's mailboxes** (M3, `mail_reach.py`): mailboxes are shared in the present setup (owner, 26 November 2026),
 so `bootstrap`'s `mailboxes` are the mailboxes the person reaches on the mail server: the account they sign in as (the

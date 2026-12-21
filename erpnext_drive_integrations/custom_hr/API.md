@@ -2403,6 +2403,11 @@ contract fingerprint:
   the bell are kept up to `ttl_s` seconds and dropped when they change (the phone then gets the data message
   `home_changed`, no other field); the counts are kept 10 seconds. Codes:
   `not_available`, `not_signed_in`.
+- Test reports from test phones (P331; test site only, the debug build only, not part of the contract fingerprint):
+  `erpnext_drive_integrations.phone_app.test_reports.upload` (POST, multipart: `meta`, one `log` file, zero or more
+  `screen` files), and the admin's `reports`, `report`, `report_file` and `send_now` (which sends the data message
+  `test_report`, no other field, normal priority). Every call answers `test_site_only` on any site that is not the
+  marked test site. Fields and codes: `phone_app/README.md`, "Test reports from test phones".
 
 ## Phone sign-up (P82; owner, 26 November and 2 December 2026)
 

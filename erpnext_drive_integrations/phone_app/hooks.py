@@ -24,3 +24,5 @@ website_route_rules = [{'from_route': '/erp-mobile-invite', 'to_route': 'erp_mob
 _home = "erpnext_drive_integrations.phone_app.home."
 doc_events = {"Notification Log": {"after_insert": _home + "on_bell"}}
 scheduler_events["cron"]["* * * * *"] = [_home + "sweep"]
+# P331: every answer of the test-report calls (test site only) is sent with no-store and nosniff, a refusal too.
+after_request = ["erpnext_drive_integrations.phone_app.test_reports.after_request"]

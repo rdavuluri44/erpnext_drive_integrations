@@ -299,6 +299,24 @@ SETTINGS = (
     Setting('private_network_joins_per_day', 6, 'number', 'Join keys a person may get in a day',
             'a phone asks again only when the control server removed its node; more is refused (too_many_joins)',
             1, 48, phone=False),
+    # P331 (owner and the MD, 21 December 2026): test reports from test phones (phone_app/test_reports.py), on the
+    # marked test site only. The ceilings in phone_app/test_report_rules.py hold whatever these say.
+    Setting('test_report_keep_days', 14, 'number', 'Days a test phone\'s report is kept',
+            'test site only; then deleted by the daily job', 1, 30, phone=False),
+    Setting('test_reports_kept_per_phone', 5, 'number', 'Test reports kept per phone',
+            'the newest; an older one is deleted when a new one arrives', 1, 20, phone=False),
+    Setting('test_report_log_kb', 2048, 'number', 'Largest log in a test report (KB)',
+            'a larger one is refused (report_too_large); never over 2 MB', 64, 2048, phone=False),
+    Setting('test_report_screen_kb', 1024, 'number', 'Largest screen picture in a test report (KB)',
+            'a larger one is refused (report_too_large)', 64, 4096, phone=False),
+    Setting('test_report_screens_max', 5, 'number', 'Screen pictures in one test report',
+            'more are refused (report_too_large)', 0, 10, phone=False),
+    Setting('test_report_total_kb', 8192, 'number', 'Largest test report in all (KB)',
+            'the log and the pictures together; larger is refused (report_too_large)', 512, 16384, phone=False),
+    Setting('test_reports_per_hour', 6, 'number', 'Test reports one phone may send in an hour',
+            'more are refused (report_rate_limited), so a crash loop cannot fill the disk', 1, 60, phone=False),
+    Setting('test_reports_per_day', 30, 'number', 'Test reports one phone may send in a day',
+            'more are refused (report_rate_limited)', 1, 500, phone=False),
 )
 BY_KEY = {s.key: s for s in SETTINGS}
 DEFAULTS = {s.key: s.default for s in SETTINGS}

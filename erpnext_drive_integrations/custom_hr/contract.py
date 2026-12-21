@@ -30,6 +30,10 @@ MODULES = ('custom_hr/api.py', 'custom_hr/face_api.py', 'drive_store/api.py', 't
            'custom_hr/site_boundary_service.py',
            # P215 (10 December 2026): the zones of a site, the walk invitations list and the people search.
            'custom_hr/site_zones.py')
+# P331 (21 December 2026): `phone_app/test_reports.py` is left out on purpose. Its calls answer only on the marked test
+# site, and only the app's debug build (its test-only collector) calls them; a release app never does, so no release
+# app can be "too old" for them. The push kind it sends (`test_report`) is a value in `mobile_push/rules.QUIET_KINDS`,
+# read by `priority` and `message` unchanged, so their text (SHAPES) is unchanged too.
 # P158: functions that are no calls but whose output the app reads, by name: what a phone alert carries.
 SHAPES = (('mobile_push/rules.py', ('message', 'priority')),)
 RECORDS = ('custom_hr/doctype/field_attendance_entry/field_attendance_entry.json',

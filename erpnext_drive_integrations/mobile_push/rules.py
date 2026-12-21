@@ -27,7 +27,12 @@ EXTRA_LENGTH = 32
 # show something, and lowers an app that sends high priority without showing anything; a decision, work, a returned
 # entry and a reminder (which rings again) stay high.
 # `read` (P149) quietly refreshes the mail count.
-QUIET_KINDS = ('remove', 'read')
+# `test_report` (P331; owner and the MD, 21 December 2026): on the test site only, asks a test phone's debug build for
+# one read-only snapshot of its own logs and screens (phone_app/test_reports.send_now). It carries nothing but its kind,
+# shows nothing, and goes at normal priority (the MD: never high, so it cannot lower Google's treatment of real
+# approval alerts). Not collapsed, like the other quiet kinds; the server sends at most one a minute per phone.
+TEST_REPORT = 'test_report'
+QUIET_KINDS = ('remove', 'read', TEST_REPORT)
 # P297: `home_changed` carries nothing but its kind; the app refreshes its home in the background and shows nothing,
 # so it goes at normal priority too. Unlike the quiet kinds it is collapsed: only the newest one matters.
 HOME_CHANGED = 'home_changed'

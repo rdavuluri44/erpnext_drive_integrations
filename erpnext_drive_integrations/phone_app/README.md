@@ -5,6 +5,8 @@
 What the phone app needs from the server that is not attendance (P150; owner, 1 December 2026):
 
 - **Crash reports**, received only on our own server, with no personal data.
+- **Test reports from test phones** (P331; owner and the MD, 21 December 2026): on the test site only, the debug
+  build's logs and screen pictures for the admins, without a USB cable.
 - **Cockpit cards**: which of ERPNext's own Number Cards each role sees on the phone's Cockpit. The figures are read
   through ERPNext's own call, as the signed-in person.
 - **Phone sign-up** (P82; owner, 26 November and 2 December 2026): "Request access" in the app, the project manager's
@@ -28,6 +30,8 @@ What the phone app needs from the server that is not attendance (P150; owner, 1 
   `number_checks_pending`, `number_check_in_person`, a receiver phone's `number_check_receive` and
   `number_check_receiver_beat`, and the admin's `number_check_receiver_test`, `admin_number_check_receivers`,
   `number_check_receiver_add` and `number_check_receiver_remove`), part of the contract fingerprint.
+- `test_reports.py` and `test_report_rules.py`: test reports from test phones, on the test site only (P331), not
+  part of the contract fingerprint; see "Test reports from test phones".
 - `doctype/`: **App Crash Report**, **App Crash Settings**, **Cockpit Settings** and its row **Cockpit Card**;
   **Phone Sign-up Request** and **Phone Sign-up Settings**; **Phone Number Check**.
 - `hooks.py`: the hourly "rising" check, the daily clean-up, and making the default cards at migrate. The sign-up sweep
@@ -205,6 +209,67 @@ generation did not move while it was computed. Cockpit's counts are kept 10 seco
 the data message `home_changed` (nothing else in it, normal priority) to their phones, at most once per person every
 10 seconds (`home.tickle`); a change inside that window is marked pending and `home.sweep` (every minute) sends one
 more. Refusals: `not_available`, `not_signed_in`. Tests: `tests/test_app_home.py`.
+
+## Test reports from test phones (P331, test site only)
+
+Owner and the MD, 21 December 2026. The workflow and the rules are in the guide
+[test reports from test phones](../../docs/guides/test-phone-reports.md); the tester's notice in the SOP
+[test phone reports](../../docs/sop/test-phone-reports.md). The calls are in `test_reports.py`
+(`/api/method/erpnext_drive_integrations.phone_app.test_reports.<name>`), the checks in `test_report_rules.py`.
+They are **not** part of the contract fingerprint: only the app's debug build calls them, only on the test site
+(`custom_hr/contract.py` says why).
+
+**Two locks first:** every call answers `test_site_only` unless the deployment tier is `test`
+(`CLOUD_DEPLOYMENT_TIER`) **and** the site config has `cloud_test_copy: true` (`custom_hr.app_settings.test_tier`),
+before it looks at the caller. Every answer, a refusal too, carries `Cache-Control: no-store, private` and
+`X-Content-Type-Options: nosniff` (`test_reports.after_request`). Refusals carry `code` beside the message, as the
+crash reports do.
+
+- `upload` (POST, `multipart/form-data`), signed in as an app account (as `report_crash`: a System User that is an
+  employee or holds one of the app's roles):
+  - `meta`: a JSON text, at most 4,096 characters, with only these fields: `report_id` (a UUID the app makes for
+    this report; required), `reason` (`error`, `crash` or `requested`; required), `app_version` (1 to 40 of
+    letters, digits and `. + _ -`; required), `device_time` (ISO 8601 with a zone, not more than 10 minutes ahead
+    nor a month old; required), `app_build` (a whole number), `android_sdk` (21 to 60), `device` (maker and model),
+    `screen` (the screen's code name, 1 to 60 of letters, digits and `. _ -`), `screen_state` (`captured`,
+    `not_captured` for a screen the phone does not capture, or `none`).
+  - one file part `log`: UTF-8 text (a byte that is not shows as a replacement mark), at most
+    `test_report_log_kb` (2048).
+  - zero or more file parts `screen`: PNG, JPEG or WebP, told by their own first bytes, each at most
+    `test_report_screen_kb` (1024), at most `test_report_screens_max` (5). With `screen_state` `not_captured` or
+    `none`, no picture may come.
+  - The log and the pictures together at most `test_report_total_kb` (8192).
+  - Answers `{ok, name, repeated}`. The same `report_id` again from the same person answers the first report
+    (`repeated: true`); with other content it is refused `request_id_mismatch`.
+  - Codes: `test_site_only`, `not_available` (feature `phone_app` off), `not_signed_in`, `not_allowed`,
+    `report_rate_limited` (over `test_reports_per_hour` 6 or `test_reports_per_day` 30 for this person, every upload
+    counted), `report_invalid`, `report_field_not_allowed`, `report_too_large`, `screen_invalid`,
+    `request_id_mismatch`.
+- `reports` (GET, optional `user`), the admin only (System Manager or Administrator): `{reports: [{name, user,
+  received_at, reason, app_version, app_build, android_sdk, device, screen, device_time, screen_state, log_bytes,
+  redacted, screens}]}`, newest first; `screens` lists the picture file names.
+- `report` (GET, `name`), the admin only: `{report: {...the stored description...}, log}` (the redacted log as
+  text). `not_found` when it is gone.
+- `report_file` (GET, `name`, `file`), the admin only: `log.txt` (as a download, `text/plain`) or one picture
+  (`screen-<n>.<png|jpg|webp>`, inline, its own type). `not_found` for any other name.
+- `send_now` (POST, `user`), the admin only, at most 30 an hour per admin: queues one data message of the kind
+  `test_report` (nothing else in it but the version and the alert id every message has; normal priority, kept an
+  hour, never collapsed) to the person's registered phones. Answers `{ok, phones}`. Codes: `not_found` (no such
+  enabled person), `push_off` (phone alerts not set up, or `mobile_push` off), `no_phone`, `too_soon` (asked for
+  that phone less than a minute ago). The phone's debug build answers with one `upload` (`reason` `requested`).
+
+**Kept:** `sites/<site>/private/test-phone-report/tr-<32 hex>/` with `report.json` (the description, who sent it,
+`received_at`, sizes, how many redactions), `log.txt` and the pictures; folders 0700, files 0600; written into an
+unfinished folder first and renamed into place. No Frappe File, no route serves it, and `bench backup --with-files`
+does not take it. The newest `test_reports_kept_per_phone` (5) per person are kept. The daily `clean_up` (in the
+app's `hooks.py`, outside the feature switch) deletes reports older than `test_report_keep_days` (14) and unfinished
+writes older than an hour; on a site that is not the marked test site it deletes every report. The settings are in
+Phone App Settings (`custom_hr/README.md` lists them with their ranges).
+
+**The server's second redaction** (`test_report_rules.redact`): signed tokens (JWT), `Bearer`/`Basic`/`token`
+values, whole `Authorization`, `Cookie`, `Set-Cookie`, `X-Unformat-Send-Token` and CSRF header lines, `name=value`
+for sid, tokens, passwords, secrets, keys, OTPs and PINs, OAuth `code=` in addresses, and invitation or enrolment
+links are replaced by `[removed]`; the count is kept as `redacted`.
 
 ## Phone sign-up (P82)
 
@@ -441,6 +506,7 @@ not run together in one process.
     PYTHONPATH=. python tests/test_phone_signup.py
     PYTHONPATH=. python tests/test_number_check.py
     PYTHONPATH=. python tests/test_vendor_number_check.py
+    PYTHONPATH=. python tests/test_phone_test_reports.py
 
 ### Not tested here
 
@@ -455,6 +521,9 @@ on the test site:
   pipeline through `frappe.cache`;
 - the default cards being made at migrate;
 - a forced crash on a test phone arriving with nothing personal in it;
+- P331's test reports on the real test site: a multipart upload from the debug build through Frappe's request parsing
+  and the proxy's body size limit, the folder's owner and modes on the server, the `after_request` headers on a real
+  answer, a `test_report` message reaching a sleeping phone at normal priority, and the daily clean-up;
 - phone sign-up against the real test sign-in service: the invitation API, the key list's AAGUID field, the
   enrolment flow (the other half of P82) and the old key's removal; the proxy route of the five open calls; Frappe's
   File storage and the password store for the invitation;

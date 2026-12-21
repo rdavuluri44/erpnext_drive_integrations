@@ -182,5 +182,6 @@ colleague signs the app and we exchange the keys after the development", 1 Decem
   [own check-in](../sop/own-check-in.md), [team capture](../sop/team-capture.md),
   [onboarding](../sop/onboarding-identity-and-biometrics.md), [leavers](../sop/leaver-offboarding.md), and "how we use
   the system" (the developer's, being rewritten on #212).
-- Guides: [field attendance](field-attendance.md); sign-in and notifications on the documentation branch (#230).
+- Guides: [field attendance](field-attendance.md); sign-in and notifications on the documentation branch (#230);
+  [test reports from test phones](test-phone-reports.md) (P331, test site only).
 - Work items: P50, P82, P100, P103, P104, P110, P134, P135, P141, P142, P143, P150, P157, P158.

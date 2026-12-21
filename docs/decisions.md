@@ -4,6 +4,40 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Phone app: test phones send logs and screen pictures to the admins without a cable, test site only — P331 (owner and the MD, 21 December 2026)
+
+- **Decision (owner, 21 December 2026, on the colleague's USB-cable testing: "mobile app stay installed on test phones.
+  while in test, the agent should be able to pull logs and screenshots in the background seamlessly without asking
+  every user"; the design agreed by the owner and the MD the same day; the MD, 21 December 2026: ok, with the
+  conditions below):** the
+  app's debug build gets a test-only collector (the phone part, built separately) that keeps our own process's log
+  lines, redacted, at most 2 MB, and pictures of our own app's screens, and uploads after an error or a crash and when
+  asked. The server part (this entry): `phone_app.test_reports.upload` takes a report from a signed-in app account;
+  `reports`, `report` and `report_file` let the admin (System Manager) list and read them; `send_now` queues one data
+  message of the kind `test_report`, which carries nothing but its kind, at normal priority. The MD's conditions:
+  every call refuses unless both the deployment tier is `test` and `cloud_test_copy` is set (`test_site_only`);
+  signed-in callers only, a per-phone cap each hour (6) and day (30), size caps (log 2 MB, picture 1 MB, 5 pictures,
+  8 MB a report), every answer `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`; reports kept in the
+  site's `private/test-phone-report/` (outside `/files/` and `/private/files/`, as the sign-up photos), readable by
+  the admins only, deleted after 14 days by a daily job; "send a report" is one fixed action, one read-only
+  snapshot, no other command; the message never goes at high priority; the phone never captures sensitive screens,
+  and the server accepts a report whose picture part says `not_captured`. The numbers are admin settings in Phone App
+  Settings (`test_report_*`, `test_reports_*`) with ranges and hard ceilings in code. The log is redacted once more on
+  the server. The texts testers see (the "Test reporting on" line and the set-up notice) are the owner's to agree:
+  texts table pending (P331).
+- **Why:** a USB cable ties a test phone to the developer's desk and the tests to one place; with the phone sending
+  its own reports, testers keep testing anywhere and the agents see the problem at once. Test site only, admins only
+  and a short life, because the test site holds a copy of production's data and a screen picture can show it.
+- **How, and the alternative:** built on what we run: the phone's normal sign-in, the existing phone alerts (P158:
+  a message that shows nothing goes at normal priority, so Android does not lower our real approval alerts) and the
+  sign-up photos' private folder (P229). Not part of the app contract (`custom_hr/contract.py`): only the debug
+  build calls it, only on the test site, so the fingerprint stays `1311a1388d16`. A third-party crash and log
+  service was not considered further: our own server only (P150, owner, 1 December 2026).
+- **Where:** `phone_app/test_reports.py`, `phone_app/test_report_rules.py`, `phone_app/hooks.py`, `hooks.py`,
+  `mobile_push/rules.py`, `custom_hr/app_settings.py`, Phone App Settings; guide
+  [test reports from test phones](guides/test-phone-reports.md); SOP [test phone reports](sop/test-phone-reports.md);
+  tests `tests/test_phone_test_reports.py`, `tests/test_mobile_push.py`.
+
 ### Thin clients: USB ports for keyboards, mice, printers, sound, network, Bluetooth and signature tokens only — P309 (owner, 20 December 2026)
 
 - **Decision (owner, 20 December 2026: "usb ports shouldn't work except printer, keyboard, mouse, wifi/bt dongle.

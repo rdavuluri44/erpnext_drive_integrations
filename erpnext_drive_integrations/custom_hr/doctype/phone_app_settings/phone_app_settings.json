@@ -92,7 +92,16 @@
   "boundary_corner_points",
   "boundary_corner_offset_max_m",
   "boundary_corner_offset_manual_max_m",
-  "boundary_corner_min_stood"
+  "boundary_corner_min_stood",
+  "section_test_reports",
+  "test_report_keep_days",
+  "test_reports_kept_per_phone",
+  "test_report_log_kb",
+  "test_report_screen_kb",
+  "test_report_screens_max",
+  "test_report_total_kb",
+  "test_reports_per_hour",
+  "test_reports_per_day"
  ],
  "fields": [
   {
@@ -721,6 +730,67 @@
    "fieldtype": "Int",
    "default": "3",
    "description": "Default 3; allowed 3 to 20. Corners tapped while standing on them; typed corners do not count; fewer are refused at finish (too_few_stood)."
+  },
+  {
+   "fieldname": "section_test_reports",
+   "fieldtype": "Section Break",
+   "label": "Test reports from test phones, test site only (P331)"
+  },
+  {
+   "fieldname": "test_report_keep_days",
+   "label": "Days a test phone's report is kept",
+   "fieldtype": "Int",
+   "default": "14",
+   "description": "Default 14; allowed 1 to 30. Test site only; then deleted by the daily job."
+  },
+  {
+   "fieldname": "test_reports_kept_per_phone",
+   "label": "Test reports kept per phone",
+   "fieldtype": "Int",
+   "default": "5",
+   "description": "Default 5; allowed 1 to 20. The newest; an older one is deleted when a new one arrives."
+  },
+  {
+   "fieldname": "test_report_log_kb",
+   "label": "Largest log in a test report (KB)",
+   "fieldtype": "Int",
+   "default": "2048",
+   "description": "Default 2048; allowed 64 to 2048. A larger one is refused (report_too_large); never over 2 MB."
+  },
+  {
+   "fieldname": "test_report_screen_kb",
+   "label": "Largest screen picture in a test report (KB)",
+   "fieldtype": "Int",
+   "default": "1024",
+   "description": "Default 1024; allowed 64 to 4096. A larger one is refused (report_too_large)."
+  },
+  {
+   "fieldname": "test_report_screens_max",
+   "label": "Screen pictures in one test report",
+   "fieldtype": "Int",
+   "default": "5",
+   "description": "Default 5; allowed 0 to 10. More are refused (report_too_large)."
+  },
+  {
+   "fieldname": "test_report_total_kb",
+   "label": "Largest test report in all (KB)",
+   "fieldtype": "Int",
+   "default": "8192",
+   "description": "Default 8192; allowed 512 to 16384. The log and the pictures together; larger is refused (report_too_large)."
+  },
+  {
+   "fieldname": "test_reports_per_hour",
+   "label": "Test reports one phone may send in an hour",
+   "fieldtype": "Int",
+   "default": "6",
+   "description": "Default 6; allowed 1 to 60. More are refused (report_rate_limited), so a crash loop cannot fill the disk."
+  },
+  {
+   "fieldname": "test_reports_per_day",
+   "label": "Test reports one phone may send in a day",
+   "fieldtype": "Int",
+   "default": "30",
+   "description": "Default 30; allowed 1 to 500. More are refused (report_rate_limited)."
   }
  ],
  "permissions": [

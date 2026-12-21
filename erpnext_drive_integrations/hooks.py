@@ -62,6 +62,9 @@ for _feature in ("portal", "custom_hr", "onboarding", "drive_store", "chat_rooms
 
 # P150: old crash reports are deleted on time even while the phone_app feature is switched off.
 scheduler_events.setdefault("daily", []).append("erpnext_drive_integrations.phone_app.crash.clean_up")
+# P331: test reports from test phones are deleted after their keep days (and all of them on a site that is not the
+# marked test site), even while the phone_app feature is switched off.
+scheduler_events["daily"].append("erpnext_drive_integrations.phone_app.test_reports.clean_up")
 # P82: sign-up requests that waited too long expire every 5 minutes and their face photo is deleted, even while the
 # phone_app feature is switched off; enrolments of approved phones are found by the same job.
 scheduler_events.setdefault("cron", {}).setdefault("*/5 * * * *", []).append(

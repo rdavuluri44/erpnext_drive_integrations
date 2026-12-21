@@ -500,9 +500,9 @@
       "title": "Phone app server parts",
       "summary": "What the phone app needs from the server that is not attendance: crash reports with no personal data, kept only on our own server (P150), which of ERPNext's own Number Cards each role sees on Cockpit (read by the phone through ERPNext's own call, as the person), and the approved phone sign-up of ERP Mobile (P82: the project manager's identity check, the admin's approval, a single-use sign-in invitation for the app; P172: a re-key for a person who had a key, by the server's live face check against the registered face and the project manager's confirmation).",
       "readme": "erpnext_drive_integrations/phone_app/README.md",
-      "paths": ["erpnext_drive_integrations/phone_app/**", "erpnext_drive_integrations/www/erp_mobile_invite.*", "erpnext_drive_integrations/www/verify_my_number.*", "tests/test_phone_app_crash.py", "tests/test_phone_app_cockpit.py", "tests/test_app_home.py", "tests/test_phone_signup.py", "tests/test_number_check.py", "tests/test_vendor_number_check.py"],
+      "paths": ["erpnext_drive_integrations/phone_app/**", "erpnext_drive_integrations/www/erp_mobile_invite.*", "erpnext_drive_integrations/www/verify_my_number.*", "tests/test_phone_app_crash.py", "tests/test_phone_app_cockpit.py", "tests/test_app_home.py", "tests/test_phone_signup.py", "tests/test_number_check.py", "tests/test_vendor_number_check.py", "tests/test_phone_test_reports.py"],
       "depends_on": ["erp-addon-shell", "admin-alerts", "custom-hr", "notifications", "authentik-identity"],
-      "tests": ["tests/test_phone_app_crash.py", "tests/test_phone_app_cockpit.py", "tests/test_app_home.py", "tests/test_phone_signup.py", "tests/test_number_check.py", "tests/test_vendor_number_check.py"],
+      "tests": ["tests/test_phone_app_crash.py", "tests/test_phone_app_cockpit.py", "tests/test_app_home.py", "tests/test_phone_signup.py", "tests/test_number_check.py", "tests/test_vendor_number_check.py", "tests/test_phone_test_reports.py"],
       "upstream": [
         {"name": "Frappe Framework", "license": "MIT", "url": "https://github.com/frappe/frappe"}
       ]
