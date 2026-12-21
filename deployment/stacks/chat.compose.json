@@ -47,7 +47,8 @@
         "synapse-data:/data",
         "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/chat_configure_1:/alerts-key:ro",
         "alerts-config:/alerts-config",
-        "call-config:/call-config"
+        "call-config:/call-config",
+        "links:/links"
       ],
       "mem_limit": "256m",
       "ports": [],
@@ -305,12 +306,100 @@
       "mem_limit": "256m",
       "ports": [],
       "networks": {
+        "alerts-inner": {
+          "aliases": [
+            "alerts-sygnal"
+          ]
+        },
+        "outbound": {}
+      }
+    },
+    "links": {
+      "image": "nginx@sha256:f4d899d80aace5e118306956588eb256be0a1bcac97058d98e4788cd1c9082d5",
+      "restart": "unless-stopped",
+      "read_only": true,
+      "tmpfs": [
+        "/var/cache/nginx",
+        "/var/run",
+        "/tmp"
+      ],
+      "cap_drop": [
+        "ALL"
+      ],
+      "cap_add": [
+        "CHOWN",
+        "SETGID",
+        "SETUID"
+      ],
+      "mem_limit": "32m",
+      "ports": [],
+      "volumes": [
+        "links:/srv/links:ro",
+        "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/chat_links_0:/etc/nginx/conf.d/default.conf:ro"
+      ],
+      "depends_on": {
+        "configure": {
+          "condition": "service_completed_successfully"
+        }
+      },
+      "networks": {
+        "workspace": {
+          "aliases": [
+            "chat-links"
+          ]
+        }
+      },
+      "security_opt": [
+        "no-new-privileges:true"
+      ]
+    },
+    "alerts-filter": {
+      "image": "matrixdotorg/sygnal@sha256:141f5e72fdf99a28e29ca87f3a46c19ed1cf21d5074aa3ef9df7c067e0c1c46a",
+      "restart": "unless-stopped",
+      "profiles": [
+        "alerts"
+      ],
+      "user": "65534:65534",
+      "read_only": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "entrypoint": [
+        "python",
+        "/alerts_filter.py"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:5000/health', timeout=4)"
+        ],
+        "interval": "15s",
+        "timeout": "5s",
+        "retries": 3,
+        "start_period": "10s"
+      },
+      "depends_on": {
+        "alerts": {
+          "condition": "service_started"
+        }
+      },
+      "volumes": [
+        "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/chat_alerts_filter_0:/alerts_filter.py:ro"
+      ],
+      "mem_limit": "64m",
+      "ports": [],
+      "networks": {
         "default": {
           "aliases": [
             "alerts-gateway"
           ]
         },
-        "outbound": {}
+        "alerts-inner": {}
       }
     }
   },
@@ -330,6 +419,9 @@
       }
     },
     "outbound": {},
+    "alerts-inner": {
+      "internal": true
+    },
     "scanner": {
       "external": true,
       "name": "${SCANNER_NETWORK:?Render with tools/prepare_runtime.py}"
@@ -342,6 +434,7 @@
     "synapse-db": {},
     "mas-db": {},
     "alerts-config": {},
-    "call-config": {}
+    "call-config": {},
+    "links": {}
   }
 }

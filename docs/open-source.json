@@ -340,6 +340,7 @@
       "used_in": [
         "deployment",
         "website",
+        "chat",
         "thinclient"
       ],
       "status": "adopted",

@@ -45,6 +45,18 @@ http:
       - chat-auth-closed
       tls:
         certResolver: letsencrypt
+    chat-auth-pkce:
+      # P146 (CHAT-17): the chat sign-in address passes only as a GET whose every method is S256 and whose every
+      # challenge is 43 to 128 URL-safe characters; MAS alone also accepts none, plain or any challenge.
+      rule: 'Host(`chat-auth.example.com`) && (PathRegexp(`(?i)^/+(authorize|%61uthorize)`) && (!Method(`GET`) || !QueryRegexp(`code_challenge_method`, `^S256$`) || QueryRegexp(`code_challenge_method`, `(?s)^(.{0,3}|.{5,}|[^S].{3}|S[^2].{2}|S2[^5].|S25[^6])$`) || !QueryRegexp(`code_challenge`, `^[A-Za-z0-9_-]{43,128}$`) || QueryRegexp(`code_challenge`, `(?s)^(.{0,42}|.{129,}|.*[^A-Za-z0-9_-].*)$`)))'
+      entryPoints:
+      - https
+      priority: 400
+      service: chat-auth
+      middlewares:
+      - chat-auth-closed
+      tls:
+        certResolver: letsencrypt
     chat-web:
       rule: Host(`chat-web.example.com`)
       entryPoints:
