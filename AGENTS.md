@@ -179,7 +179,7 @@ private companion) with why, the P item, the register entry and a log of every c
 3. A post stops being watched only when we no longer use that project: status `stopped` with the reason.
 
 <!-- owner-working-agreements:start -->
-<!-- Generated from the owner's working agreements (0c5a52f 2026-12-20); do not edit. -->
+<!-- Generated from the owner's working agreements (aa671bb 2026-12-21); do not edit. -->
 
 ## The owner's working agreements (public copy)
 
@@ -633,6 +633,7 @@ considered" go alternatives that are on record, planned replacements and retired
 | Face attendance | OpenCV with the SFace and YuNet models | MediaPipe, UniFace, Silent-Face-Anti-Spoofing (being evaluated) |
 | Computer certificates | smallstep step-ca (chosen, being set up) | — |
 | Thin clients (diskless) | Debian 13, cut down and built by us, with Chromium in the `cage` kiosk; started from a USB stick, or from a UEFI boot entry on an existing Windows PC, with no boot server (changed 7 December 2026) | Network boot with iPXE (built and tried out, then retired 7 December 2026: it needs a boot server on every branch network); Alpine Linux in diskless mode (the alternative); LTSP, ThinStation, Porteus Kiosk (considered and set aside) |
+| Remote screen viewing (support) | UltraVNC viewer, on a signed-in administrator's Windows computer, view-only (chosen 21 December 2026) | TigerVNC viewer (alternative); noVNC (considered, set aside: needs a web page and a WebSocket bridge to serve) |
 | Languages | Python, Node.js | — |
 
 ### Principles
