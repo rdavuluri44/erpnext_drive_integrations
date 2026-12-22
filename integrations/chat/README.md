@@ -49,7 +49,7 @@ Services of the stack:
 | `web` | the chat screen for browsers (Element Web): static pages and one configuration file | `chat-web:8080` on the workspace network |
 | `alerts` | optional: the alert gateway (Sygnal), which passes chat alerts to Google for the phone app | `alerts-gateway:5000` inside the stack only |
 | `call` | optional (calls, P140): the call server (LiveKit), on the host's own network | signalling `7880` on the host, behind the proxy; media UDP `7882` and TCP `7881` on the office network and the tailnet; relay `5349` (plain, behind the proxy's TLS) |
-| `call-auth` | optional (calls): Element's token service (lk-jwt-service), which lets people of this server into a call | `chat-call-auth:8080` on the workspace network |
+| `call-auth` | optional (calls): Element's token service (lk-jwt-service), Synapse's application service: a ticket into a call only for a person joined to the call's room | `chat-call-auth:8080` on the workspace network |
 | `links` | a small web server (nginx, read-only, no privileges, no proxy) for the server name's discovery files `configure` writes (the app's link proof and return page it served until 6 December 2026 moved to the ERP host, C2) | `chat-links:8080` on the workspace network |
 | `alerts-filter` | optional, with `alerts`: our filter in front of the gateway; passes on only IDs, counts and the phone's push details (CHAT-16) | `alerts-gateway:5000` inside the stack only |
 | `database-synapse`, `database-mas` | one PostgreSQL each (Synapse needs the `C` locale) | inside the stack only |
@@ -114,7 +114,8 @@ the administrator turns it on:
    VM's is `ens3,tailscale0`); `CI_CHAT_CONFIGURE_CALL_SIGNAL_ADDRESS` = the host's address on Docker's default
    bridge (`docker0`), where the proxy reaches the call server's signalling as `host.docker.internal` (default
    `172.17.0.1`; the test VM's is `10.0.0.1`). The signalling port `7880` listens only there, so it can't be
-   reached from the office network or the tailnet without the proxy. The call server's key and secret are made
+   reached from the office network or the tailnet without the proxy. The call server's key and secret, and the
+   token service's two application-service tokens (`CI_CHAT_CONFIGURE_CALL_AS_TOKEN`, `..._CALL_HS_TOKEN`), are made
    by the renderer.
 3. Render, deploy and start the stack with the `calls` profile (`COMPOSE_PROFILES=calls`, with `alerts` where
    alerts are on), then restart `synapse` so it reads its file.
@@ -131,8 +132,13 @@ What changes with calls on: Synapse names the call server to apps, keeps a "has 
 app that vanishes, serves its OpenID check and `/.well-known/matrix/server` (the token service finds it there;
 other servers stay refused). Where the server name is the company's own domain, the `links` service serves that file
 on the server name's address too. Element's widgets are on (Element shows call buttons in rooms of more than two
-people only then); there is still no integration manager. Only people of this server may start a call. The
-company's rooms let members take part in calls; the bot adds that to older rooms at its next sync.
+people only then); there is still no integration manager. Only people of this server may start a call, and a
+person gets a ticket into a call only when joined to the call's room (P140, 22 December 2026): the token service
+(lk-jwt-service 0.11) is registered with Synapse as an application service (`call-auth.yaml`, written by `configure`
+next to `homeserver.yaml`, and the same file in the `call-auth-config` volume for the token service; the call server
+never sees it). Synapse lets it ask whether a person is joined to a room (`msc4502_enabled`) and passes it the newer
+ticket requests on the chat address (`/_matrix/client/v1/rtc/livekit/`, `msc4512_enabled`). The company's rooms let
+members take part in calls; the bot adds that to older rooms at its next sync.
 
 **For the phone app** (P146, P147; the developer's C1 to C12 on #212). The exact addresses go privately.
 

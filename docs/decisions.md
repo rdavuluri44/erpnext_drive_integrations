@@ -4,6 +4,37 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Calls only for the room's members (P140, 22 December 2026)
+
+- **Decided (owner, 22 December 2026, "go"):** build the fix for the open finding of P140 (any person of our chat
+  server who knew a room's ID could join a call in a room they were not in), with the application-service mode
+  recorded as the fix. **Replaces** "only people of this server may start a call" as the whole rule of "Calls in chat"
+  (P140, 1 December 2026): a person now gets a ticket into a call only when joined to the call's room.
+- **What:** lk-jwt-service **0.10.0 -> 0.11.0** (`ghcr.io/element-hq/lk-jwt-service@sha256:72fe4465...f037`), run
+  as an application service of Synapse (MSC4502 membership look-ups, MSC4512 proxying of `rtc/livekit`). For every
+  ticket, on every endpoint, it asks Synapse whether the person is joined to the room, else 403 `M_FORBIDDEN`. Two new
+  generated secrets, `CI_CHAT_CONFIGURE_CALL_AS_TOKEN` and `CI_CHAT_CONFIGURE_CALL_HS_TOKEN`; the registration file
+  is written by `configure` for Synapse and for the token service only (the call server never sees it).
+- **Why this way (upstream, checked 22 December 2026):** 0.9.0 added the membership check on the old endpoints when
+  the service runs as an application service with a single home server
+  (https://github.com/element-hq/lk-jwt-service/releases/tag/v0.9.0); 0.10.0 deprecated running without one; 0.11.0
+  (9 December 2026, https://github.com/element-hq/lk-jwt-service/releases/tag/v0.11.0) runs only that way and checks
+  membership on every request (`docs/security.md` at v0.11.0; `enforce_legacy_membership` in `src/handler.rs`). So
+  the upstream version closes it by design and cannot be configured back open; no code of ours. 0.11.0 also carries
+  the fix of RUSTSEC-2026-0650 (in 0.10.1 too). Licence unchanged (AGPL-3.0, LICENSE file read at v0.10.0 and
+  v0.11.0).
+- **Advisories checked (22 December 2026):** lk-jwt-service: GHSA-rq24-fh66-rq7x (fixed in 0.8.0) and
+  GHSA-hgg4-fhqx-cj2p (fixed in 0.5.0), none open at 0.11.0; OSV: none. LiveKit server 1.13.11 (unchanged here): no
+  GitHub advisory, OSV none; its 1.14.0 release notes (10 December 2026) say it fixes security issues (#5335) and
+  recommend upgrading from 1.13.11 — raised to the owner separately, not in this change.
+- **Alternatives:** 0.10.1 configured as an application service with one full-access server (closes it too, but only
+  while that setting stays right, on a line upstream has deprecated); our own check in front of the token service (code
+  to carry, when upstream already does it).
+- **Where:** `integrations/chat/configure.py` (`call_auth`, `write_calls`, `homeserver`),
+  `deployment/stacks/chat.compose.json` (`call-auth`, volume `call-auth-config`), `deployment/stacks/inputs.json`;
+  register CHAT-11; guide `docs/guides/chat.md`; SOP `docs/sop/chat-calls.md`; tests `tests/test_chat_stack.py`
+  (`Calls.test_a_call_ticket_only_for_the_room_s_members`). AI-assisted by Claude Code.
+
 ### Sorting is shared (ONLYOFFICE limit), owner 22 December 2026
 
 - **Decided (owner, 22 December 2026):** "go for all three", on the agreed table of texts: filters stay private,
@@ -5698,6 +5729,8 @@ ERPNext screens that submitted documents directly, and the face files limited to
   server (LiveKit 1.13.11) with Element's token service (lk-jwt-service 0.10.0), two optional services of the chat
   stack. Synapse names the call server to apps. A switch for the administrator, off by default (register CHAT-11;
   `integrations/chat/README.md`).
+  **Changed 22 December 2026** ("Calls only for the room's members", above): the token service is lk-jwt-service
+  0.11.0, an application service of Synapse, and gives a ticket only to a person joined to the call's room.
 - **How people reach it:** directly over the office network or the tailnet (UDP, best quality), or from anywhere
   through the call server's relay (TURN over TLS on port 443, slower). The test VM has no public address; its
   relay name goes through the production relay host, which ends its TLS and passes the stream over the tailnet.

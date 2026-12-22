@@ -135,6 +135,16 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
   1 December 2026, P139).
 - **Chat alerts: the gateway runs inside the chat stack, optional and private; alerts carry only an event ID**
   (owner, 27 and 28 November 2026; CHAT-5).
+- **Calls: an admin switch, off; on our own call server** (owner, 1 December 2026, P140; register CHAT-11;
+  `CI_CHAT_CONFIGURE_CALLS`). Voice and video with screen sharing, in one-to-one chats and rooms, through Element
+  Call; over the tailnet or the office network when quality matters, through the relay on port 443 from anywhere
+  (SOP [calls in chat](../sop/chat-calls.md)).
+- **A call only for the room's members** (owner's "go", 22 December 2026, P140; register CHAT-11; decision "Calls
+  only for the room's members"). The token service gives a person a ticket into a call only when they are joined to
+  the call's room, on every way it is asked; otherwise it answers 403 `M_FORBIDDEN`, without saying whether the room
+  exists. Why: before, any person of our chat server who knew a room's ID could join a call in a room they were not
+  in. ~~Only people of this server may start a call; anyone of this server may join a call that exists~~ (1 December
+  2026, lk-jwt-service 0.10.0 without an application service).
 
 ## 5. In the code
 
@@ -145,6 +155,7 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
 | MAS page templates (consent) | `integrations/chat/mas-templates/` |
 | Rooms and spaces | `erpnext_drive_integrations/chat_rooms/` (`rules.py`, `matrix.py`, `sync.py`, hourly `sync_all`) |
 | Tests | `tests/test_chat_stack.py`, `test_chat_web_module.py`, `test_chat_mas_templates.py`, `test_chat_rooms.py` |
+| Calls: the call server, its token service and its registration with Synapse | `call`, `call-auth` in `deployment/stacks/chat.compose.json`; `call_server`, `call_auth`, `write_calls` in `integrations/chat/configure.py`; `tests/test_chat_stack.py` (`Calls`) |
 | Files sent in chat (the room check, the room's folder) | `erpnext_drive_integrations/file_links/inside.py`, `inside_rules.py`; the bot's `membership` and `alias` in `chat_rooms/matrix.py`; `tests/test_chat_files.py` |
 | Upstream register | CHAT-1 to CHAT-17 |
 
@@ -157,6 +168,8 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
 | `APP_REDIRECT` | `https://<ERP host>/chat-signed-in`; only that path on an https host is accepted | deployment |
 | `cloud_native_app.fingerprints` (ERP site config) | none: `assetlinks.json` answers 404 and the link opens in a browser | deployment, private ([native-app-link.md](../sop/native-app-link.md)) |
 | `CI_CHAT_CONFIGURE_NETWORK_SUBNET` | `172.30.250.0/24` | deployment, where that range is taken |
+| `CI_CHAT_CONFIGURE_CALLS` | `off` (`on` or `off`) | admin (deployment setting) |
+| `CI_CHAT_CONFIGURE_CALL_AS_TOKEN`, `CI_CHAT_CONFIGURE_CALL_HS_TOKEN` | made by the renderer (at least 32 characters, different from each other and from the bot's); only used with calls on | deployment secret, never typed |
 | `chat_rooms` (`url`, `server_name`, `token`) | none: the module does nothing without them | admin, site config |
 | `chat_spaces` | none | admin, site config (private list) |
 | `cloud_chat_web_url` | none: no Desk entry; `https://` and a host name, with or without the `/` at the end (anything else: no entry) | admin, site config |
@@ -167,11 +180,12 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
 
 - SOPs: [chat-spaces-and-rooms.md](../sop/chat-spaces-and-rooms.md) (the list of spaces and rooms; what the bot
   keeps), [phone-alert-key.md](../sop/phone-alert-key.md) (the alert gateway's key),
-  [native-app-link.md](../sop/native-app-link.md) (the app's key fingerprints for its return links), the chat names SOP
+  [native-app-link.md](../sop/native-app-link.md) (the app's key fingerprints for its return links),
+  [chat-calls.md](../sop/chat-calls.md) (calls: the tailnet when quality matters), the chat names SOP
   (`chat-names.md`, with P146), [invite-a-user.md](../sop/invite-a-user.md) (chat name at onboarding),
   [leaver-offboarding.md](../sop/leaver-offboarding.md) (deactivate the sign-in account, never delete it).
 - Guides: [team-tasks-and-inbox.md](team-tasks-and-inbox.md), [notifications-and-phone-alerts.md](notifications-and-phone-alerts.md).
-- Work items: P18, P73, P108, P129, P139, P146, P147.
+- Work items: P18, P73, P108, P129, P139, P140, P146, P147.
 
 ## The chat library in the phone app (owner, 6 December 2026)
 
