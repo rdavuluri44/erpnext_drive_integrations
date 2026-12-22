@@ -24,9 +24,14 @@ discussion that led to a decision is not repeated here.
   the fix of RUSTSEC-2026-0650 (in 0.10.1 too). Licence unchanged (AGPL-3.0, LICENSE file read at v0.10.0 and
   v0.11.0).
 - **Advisories checked (22 December 2026):** lk-jwt-service: GHSA-rq24-fh66-rq7x (fixed in 0.8.0) and
-  GHSA-hgg4-fhqx-cj2p (fixed in 0.5.0), none open at 0.11.0; OSV: none. LiveKit server 1.13.11 (unchanged here): no
-  GitHub advisory, OSV none; its 1.14.0 release notes (10 December 2026) say it fixes security issues (#5335) and
-  recommend upgrading from 1.13.11 — raised to the owner separately, not in this change.
+  GHSA-hgg4-fhqx-cj2p (fixed in 0.5.0), none open at 0.11.0; OSV: none. LiveKit server: no GitHub advisory and
+  nothing in OSV for 1.13.11 or 1.14.0; but the 1.14.0 release notes (10 December 2026,
+  https://github.com/livekit/livekit/releases/tag/v1.14.0) say it fixes security issues (#5335) and recommend
+  upgrading from 1.13.11.
+- **LiveKit 1.13.11 -> 1.14.0, in the same change** (owner, 22 December 2026: "go, upgrade livekit to 1.14.0 in
+  #504"): pinned by digest (`livekit/livekit-server@sha256:b0d5e14b...3df2`); licence unchanged (Apache-2.0, LICENSE
+  file read at v1.13.11 and v1.14.0); the same Alpine image with `wget` for our health check; no setting of ours changed
+  (register CHAT-11). 1.14.1 (16 December 2026) exists, with no security fix listed; the owner named 1.14.0.
 - **Alternatives:** 0.10.1 configured as an application service with one full-access server (closes it too, but only
   while that setting stays right, on a line upstream has deprecated); our own check in front of the token service (code
   to carry, when upstream already does it).

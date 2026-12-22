@@ -1720,7 +1720,16 @@ clean upload 200, the EICAR test file 400).
   - The bot's room rules allow `org.matrix.msc3401.call.member` at the members' level (new rooms, and older rooms
     at the next sync); the Desk's chat frame may use camera, microphone and screen sharing.
 - **Against:** Synapse 1.166.0, Element Web 1.12.36 (Element Call 0.28.2 inside), LiveKit 1.13.11,
-  lk-jwt-service 0.10.0; the membership check against Synapse 1.167.1 and lk-jwt-service 0.11.0.
+  lk-jwt-service 0.10.0; the membership check against Synapse 1.167.1 and lk-jwt-service 0.11.0; LiveKit 1.14.0 since
+  22 December 2026 (below).
+- **LiveKit 1.13.11 -> 1.14.0** (owner, 22 December 2026, "go, upgrade livekit to 1.14.0 in #504"): 1.14.0 fixes
+  security issues (livekit/livekit#5335; among them the embedded TURN server we use relaying to broadcast and loopback
+  addresses, clients choosing their own identity with `publish=`, webhooks without a timeout, data blobs without access
+  control) and recommends upgrading from 1.13.11. Same image variant (Alpine 3.24, busybox `wget` for our health check;
+  `Dockerfile` differs only in the Go and Alpine patch versions). No setting of ours renamed or removed; the new limits'
+  defaults are kept (`turn.per_user_relay_allocation_limit` 24, `turn.per_allocation_permission_limit` 32, webhook
+  attempts time out after 10 s). Storing a LiveKit data blob now needs `canUpdateOwnMetadata`, which lk-jwt-service
+  does not grant: **re-check** at the first real call that Element Call does not rely on data blobs.
 - **A ticket only for the room's members** (P140, owner's "go", 22 December 2026): lk-jwt-service **0.11.0** runs
   only as an application service of Synapse, and for every ticket, on every endpoint (the legacy `/sfu/get` and
   `/get_token` our apps use, and the MSC4195 `/_matrix/client/v1/rtc/livekit/get_token` that Synapse passes on), asks
@@ -1758,7 +1767,8 @@ clean upload 200, the EICAR test file 400).
   live: a call of two and of three people in the Desk's chat, over the tailnet and through the relay, with a screen
   shared (SOP [calls in chat](sop/chat-calls.md)).
 - **Upstream links:** https://github.com/element-hq/element-call/blob/main/docs/self_hosting.md,
-  https://github.com/element-hq/lk-jwt-service, https://github.com/livekit/livekit/blob/v1.13.11/config-sample.yaml,
+  https://github.com/element-hq/lk-jwt-service, https://github.com/livekit/livekit/blob/v1.14.0/config-sample.yaml,
+  https://github.com/livekit/livekit/releases/tag/v1.14.0, https://github.com/livekit/livekit/pull/5335,
   https://github.com/element-hq/lk-jwt-service/releases/tag/v0.11.0,
   https://github.com/element-hq/lk-jwt-service/blob/v0.11.0/docs/security.md.
 - **Known limit (closed 22 December 2026, above):** ~~lk-jwt-service in this mode lets any Matrix server's people
