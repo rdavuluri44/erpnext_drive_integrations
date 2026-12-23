@@ -4,6 +4,22 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Thin clients: a PC is a thin client alone or a Windows PC with our Windows client (owner, 23 December 2026)
+
+- **Decided (owner):** "our focus changed now. we focus on windows app rather than TC installed alongside windows. so
+  its either a lone_TC or a windows client (WC)". Dropped and archived: the jobs that restart a PC into Windows and
+  back ("Windows jobs"), the build VM next to Windows, and desks next to Windows. The thin client next to Windows
+  stays, "in less complicated way": the start list (thin client or Windows), updates and the vault; nothing starts
+  Windows by itself.
+- **Replaces:** the Windows jobs of 21 December 2026 ("can you automate the process like booting into windows, doing
+  what is necessary and rebooting back into TC?"); the build VM next to Windows by choice of 21 December 2026 ("on
+  desktops, it gives us choice and if opted, it makes space"); desks next to Windows (P281). The build VM and the
+  desks stay on PCs that run the thin client alone.
+- **How:** the code as it was is kept at the tag `archive/tc-next-to-windows-20261223`. The next thin-client update
+  removes it from the image, with its guides and SOPs; until then v1.14 carries it (Windows jobs off by default).
+- **Where:** `docs/guides/thin-clients.md` (Windows jobs, the build VM, desks; updated with the removal). AI-assisted
+  by Claude Code.
+
 ### Thin clients: the screen lock off until the phone-app unlock exists (owner, 23 December 2026, P373)
 
 - **Decided (owner):** "disable the lock until phone unlock comes through", with no new switch in a build: the
