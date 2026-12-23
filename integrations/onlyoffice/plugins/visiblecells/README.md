@@ -10,7 +10,7 @@ Filter → select → **Alt+;** → **Ctrl+C** / **Ctrl+V** (or **Ctrl+D**, **De
 
 1. Filter the list.
 2. Select the cells to work on (a block, whole columns or the whole sheet).
-3. Press **Alt+;**. The selection now holds only the visible cells.
+3. Press **Alt+;**. The selection now holds only the visible cells, and it turns **purple**.
 4. Then:
    - **Ctrl+C** copies only the visible rows; paste them anywhere with Ctrl+V.
    - **Ctrl+V** pastes into the visible rows: the first copied row goes into the first visible row, the next into the
@@ -19,6 +19,9 @@ Filter → select → **Alt+;** → **Ctrl+C** / **Ctrl+V** (or **Ctrl+D**, **De
      their row.
    - **Delete** clears only the visible cells.
    - **Ctrl+Z** undoes a paste or a fill in one step.
+
+   Once a command is given, the selection turns **green** and stays green until the next click or key; then it
+   looks as usual again.
 
 The same actions are in the cell menu (right-click): **Select visible cells (Alt+;)**, **Paste into visible rows** (a
 small window: paste the copied cells into it, then **Paste**) and **Fill down into visible rows**.
@@ -31,9 +34,14 @@ small window: paste the copied cells into it, then **Paste**) and **Fill down in
 - **Frozen panes with rows out of reach:** a sheet saved with its view scrolled below row 1 and panes frozen opens
   with the rows above the frozen area out of reach. The plugin freezes the same rows and columns again from the top
   of the sheet when the file opens or the sheet is chosen.
-- **A note after Alt+;:** "N visible rows selected" shows for about 3 seconds at the bottom of the editor, so it is
-  clear the selection worked. Only the page shows it; the file and the cells' formatting are not touched. (Not shown
-  when the plugin is installed from the marketplace.)
+- **A colour on the Alt+; selection:** right after Alt+; the selected cells are purple, so it is clear at once that
+  the selection worked and the next command goes to the visible cells only. A command on them (Ctrl+C, Ctrl+X,
+  Ctrl+V, Ctrl+D, Delete, or a toolbar, menu or Ctrl key change that changes the cells) turns them green, until the
+  next click or key. Without a command the colour goes as soon as the selection changes (a click elsewhere, the
+  arrows), on Esc, on typing into a cell, or when another sheet is chosen. Only this person's screen is coloured:
+  the plugin puts a colour filter on the editor's own selection layer, so the colour follows scrolling and zoom,
+  and nothing is written into the cells, the file or its undo steps. (Not shown when the plugin is installed from
+  the marketplace.) ~~A note "N visible rows selected" for about 3 seconds~~ (1.3.0, replaced in 1.4.0).
 - **Sheets:** Alt+PageUp / Alt+PageDown are ONLYOFFICE's own previous / next sheet; Alt+↑ / Alt+↓ stay ONLYOFFICE's
   own (drop-down lists, pick from list, filter). After these keys, letting go of Alt does not show ONLYOFFICE's key
   tips. Ctrl+PageUp / Ctrl+PageDown are not touched by the plugin.

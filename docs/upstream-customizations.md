@@ -2973,9 +2973,16 @@ on the pinned image 26 November 2026).
     Alt (keyup); one of the editor's own windows open is seen by `.asc-window.modal`. ~~Alt+Home / Alt+End between
     sheets and the `file-tab` message on Alt+PageUp / Alt+PageDown~~ (removed 20 December 2026). **Silent** if it goes:
     the key tips show again after these keys;
-  - **not documented, P275 (20 December 2026), the note after Alt+;:** a `div` (`#visible-cells-note`, `role=status`)
-    is added to the editor page's `body` for 3 seconds; nothing is written into the document. **Silent** if it goes:
-    no note;
+  - ~~**not documented, P275 (20 December 2026), the note after Alt+;**~~ (removed 23 December 2026, replaced by the
+    colour below);
+  - **not documented, P275 (23 December 2026), the colour of the Alt+; selection:** the editor's selection canvas
+    `#ws-canvas-overlay` (sdkjs `cell/api.js`, the element ids the editor writes into its page) gets a CSS
+    `filter: url(#visible-cells-tint-purple)` or `-green` (an SVG `feColorMatrix` added to the page's `body`) while the
+    colour is on; it relies on the editor drawing only the selection and its marks on that canvas, with the fill of a
+    selection of several areas at 15% (`_drawSelectionElement`). The documented Office API reads the selection to
+    tell whether it changed; the editor's events `asc_onSelectionChanged`, `asc_onActiveSheetChanged`,
+    `asc_onCanUndoChanged` and `asc_onEditCell` say when to take it away or turn it green. Nothing is written into
+    the document. **Silent** if it goes: no colour; Alt+; and the rest work as before;
   - **plugin updates and the editor's caches (found 16 December 2026):** the editor serves `sdkjs-plugins/` under
     its versioned path with `Cache-Control: immutable` (one year) and its service worker caches the same files. A
     browser that already opened a spreadsheet keeps the plugin files it had until the editor's version changes or
@@ -2983,7 +2990,7 @@ on the pinned image 26 November 2026).
 - **Upgrade:** **re-check** on the test site with the guide's checklist (filtered test sheet: Alt+;, paste, Ctrl+D,
   Delete, undo, copy to another sheet; P272: the filter window's keys and a file frozen with its view at row 2; P275:
   Alt+PageUp / Alt+PageDown between sheets with no key tips, Alt+↓ on a drop-down cell and on a filter heading, the
-  note after Alt+;).
+  purple and green colour after Alt+;, also after scrolling).
   Retire the filter keys once ONLYOFFICE's filter window has them itself (the upstream request and pull request
   are in the upstream posts list). Retire the plugin once ONLYOFFICE has "select visible cells" and a paste that
   skips hidden rows of its own.

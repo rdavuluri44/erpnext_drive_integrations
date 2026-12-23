@@ -266,8 +266,141 @@ test('sheet keys: the release of Alt after a key of ours is kept from the editor
     assert.equal(fire('keyup', { key: 'Alt' }), true);
 });
 
-test('Alt+; note: "N visible rows selected", one row in the singular', () => {
-    assert.equal(core.visibleRowsNote(1), '1 visible row selected');
-    assert.equal(core.visibleRowsNote(12), '12 visible rows selected');
-    assert.equal(core.visibleRowsNote(0), '0 visible rows selected');
+const tint = require('../integrations/onlyoffice/plugins/visiblecells/scripts/selectiontint.js');
+const key = (k, extra) => ({ type: 'key', event: Object.assign({ key: k, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false }, extra) });
+const ctrl = (k) => key(k, { ctrlKey: true });
+const run = (events, start) => events.reduce((state, ev) => tint.next(state, Object.assign({ now: 1000 }, ev)), start);
+const purple = () => tint.next({ mode: 'off' }, { type: 'selected', now: 0 });
+
+test('Alt+; colour: purple after Alt+;, green after a command, then gone at the next click or key', () => {
+    assert.equal(purple().mode, 'purple');
+    for (const command of [ctrl('c'), ctrl('x'), ctrl('v'), ctrl('d'), key('Delete'), { type: 'copy' }, { type: 'cut' },
+        { type: 'paste' }, key('C', { metaKey: true })]) {
+        assert.equal(run([command], purple()).mode, 'green', JSON.stringify(command));
+    }
+    // owner, 23 December 2026: "doesn't disapper, it stays until other click or some activity"
+    const green = run([ctrl('c')], purple());
+    assert.equal(run([{ type: 'changed' }, { type: 'selection', same: true }, key('Control'), ctrl('c')], green).mode, 'green');
+    assert.equal(run([{ type: 'mousedown', inSheet: true }], green).mode, 'off');
+    assert.equal(run([{ type: 'mousedown', inSheet: false }], green).mode, 'off');
+    assert.equal(run([key('ArrowDown')], green).mode, 'off');
+    assert.equal(run([key('a')], green).mode, 'off');
+    // nothing comes back by itself once it is off
+    assert.equal(run([key('a'), ctrl('c'), { type: 'changed' }], green).mode, 'off');
+});
+
+test('Alt+; colour: without a command it goes at once when the selection changes, on Esc, typing or another sheet', () => {
+    for (const ev of [{ type: 'selection', same: false }, key('Escape'), key('x'), { type: 'sheet' }, { type: 'editing' }]) {
+        assert.equal(run([ev], purple()).mode, 'off', JSON.stringify(ev));
+    }
+    // still the same areas (the editor's own selection event, Enter or Tab inside them, holding a modifier): purple
+    for (const ev of [{ type: 'selection', same: true }, key('Shift'), key('Enter'), key('Alt'),
+        key(';', { altKey: true }), { type: 'mousedown', inSheet: true }]) {
+        assert.equal(run([ev], purple()).mode, 'purple', JSON.stringify(ev));
+    }
+    // typing in a dialog's own field (for example Format cells, opened from the toolbar) is not typing into a cell
+    assert.equal(tint.next(purple(), Object.assign(key('x'), { inField: true, now: 1000 })).mode, 'purple');
+});
+
+test('Alt+; colour: a toolbar or menu click, or another Ctrl key, is a command once the cells change', () => {
+    const now = 5000;
+    const clicked = tint.next(purple(), { type: 'mousedown', inSheet: false, now });
+    assert.equal(clicked.mode, 'purple');
+    assert.equal(tint.next(clicked, { type: 'changed', now: now + 200 }).mode, 'green');
+    // a change long after the click (another person's edit, a save) does not count
+    assert.equal(tint.next(clicked, { type: 'changed', now: now + tint.COMMAND_WINDOW_MS + 1 }).mode, 'purple');
+    // a change with no click or key before it does not count either
+    assert.equal(tint.next(purple(), { type: 'changed', now }).mode, 'purple');
+    const bold = tint.next(purple(), Object.assign(ctrl('b'), { now }));
+    assert.equal(bold.mode, 'purple');
+    assert.equal(tint.next(bold, { type: 'changed', now: now + 100 }).mode, 'green');
+    // the signals of Alt+;'s own selection, right after it, are not a command
+    const early = tint.next(tint.next({ mode: 'off' }, { type: 'selected', now: 0 }), { type: 'mousedown', inSheet: false, now: 10 });
+    assert.equal(tint.next(early, { type: 'changed', now: 20 }).mode, 'purple');
+});
+
+test('Alt+; colour: the colour matrix paints purple and green and raises the editor fill to 28%', () => {
+    assert.deepEqual(tint.PURPLE, { r: 128, g: 0, b: 200 });
+    assert.equal(tint.FILL_ALPHA, 0.28);
+    assert.equal(tint.matrixValues(tint.PURPLE), '0 0 0 0 0.502  0 0 0 0 0  0 0 0 0 0.784  0 0 0 1.8667 0');
+    assert.equal(tint.matrixValues(tint.GREEN), '0 0 0 0 0  0 0 0 0 0.627  0 0 0 0 0.235  0 0 0 1.8667 0');
+    assert.equal(tint.isCommandKey({ key: 'Delete' }), true);
+    assert.equal(tint.isCommandKey({ key: 'Backspace' }), false); // it types into the active cell only
+    assert.equal(tint.isCommandKey({ key: 'v', ctrlKey: true, altKey: true }), false);
+});
+
+function fakeSheetPage(selection) {
+    const listeners = {};
+    const callbacks = {};
+    const elements = {};
+    const sheet = { contains: (node) => node && node.inSheet };
+    const canvas = { style: { filter: '' } };
+    const node = (tag) => ({ tag, attrs: {}, children: [], style: {}, setAttribute(k, v) { this.attrs[k] = v; },
+        appendChild(c) { this.children.push(c); if (c.attrs && c.attrs.id) { elements[c.attrs.id] = c; }
+            (c.children || []).forEach((g) => this.appendChild.call(c, g)); } });
+    const register = (n) => { if (n.attrs.id) { elements[n.attrs.id] = n; } n.children.forEach(register); };
+    const doc = {
+        getElementById: (id) => (id === 'ws-canvas-overlay' ? canvas : id === 'ws-canvas-outer' ? sheet : elements[id] || null),
+        createElementNS: (ns, tag) => node(tag),
+        body: { appendChild: (n) => register(n) }
+    };
+    const jsApi = {
+        GetSelection: () => ({ GetAreas: () => ({ GetCount: () => selection.length,
+            GetItem: (i) => ({ GetAddress: () => selection[i - 1] }) }) }),
+        GetActiveSheet: () => ({ GetName: () => 'Sheet1' })
+    };
+    const editor = {
+        document: doc,
+        Asc: { editor: { getJsApi: () => jsApi, asc_registerCallback: (n, fn) => { callbacks[n] = fn; },
+            asc_unregisterCallback: (n) => { delete callbacks[n]; } } },
+        addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); },
+        removeEventListener: (type, fn) => { listeners[type] = (listeners[type] || []).filter((f) => f !== fn); }
+    };
+    const fire = (type, ev) => (listeners[type] || []).forEach((fn) => fn(Object.assign({ type, target: { tagName: 'DIV' } }, ev)));
+    return { editor, canvas, callbacks, listeners, elements, fire };
+}
+
+test('Alt+; colour in the page: only a CSS filter on the editor\'s selection canvas, nothing written to the cells', () => {
+    const selection = ['A2:C2', 'A5:C7'];
+    const page = fakeSheetPage(selection);
+    let clock = 0;
+    const control = tint.attach(page.editor, () => false, () => clock);
+    assert.equal(page.canvas.style.filter, '');
+    assert.equal(control.selected(), true);
+    assert.equal(page.canvas.style.filter, 'url(#visible-cells-tint-purple)');
+    assert.ok(page.elements['visible-cells-tint-purple'] && page.elements['visible-cells-tint-green']);
+    // the editor's own selection event with the same areas keeps it
+    page.callbacks.asc_onSelectionChanged();
+    assert.equal(control.mode(), 'purple');
+    clock = 1000;
+    page.fire('keydown', { key: 'c', ctrlKey: true });
+    assert.equal(page.canvas.style.filter, 'url(#visible-cells-tint-green)');
+    page.fire('keyup', { key: 'Control' });
+    page.callbacks.asc_onCanUndoChanged(true);
+    assert.equal(control.mode(), 'green');
+    page.fire('mousedown', { target: { inSheet: true } });
+    assert.equal(page.canvas.style.filter, '');
+    // a click elsewhere on the sheet: another selection, the colour goes at once
+    control.selected();
+    selection.splice(0, selection.length, 'D9');
+    page.callbacks.asc_onSelectionChanged();
+    assert.equal(page.canvas.style.filter, '');
+    // switched off with the plugin: listeners and callbacks taken away, the canvas as the editor left it
+    control.selected();
+    control.stop();
+    assert.equal(page.canvas.style.filter, '');
+    assert.deepEqual(Object.keys(page.callbacks), []);
+    assert.ok(Object.values(page.listeners).every((list) => list.length === 0));
+});
+
+test('Alt+; colour in the page: another editor version without the canvas shows no colour and breaks nothing', () => {
+    const page = fakeSheetPage(['A2']);
+    page.editor.document.getElementById = () => null;
+    const control = tint.attach(page.editor, () => false);
+    assert.equal(control.selected(), false);
+    page.fire('keydown', { key: 'c', ctrlKey: true });
+    assert.equal(control.mode(), 'off');
+    const broken = fakeSheetPage(['A2']);
+    broken.editor.Asc.editor.getJsApi = () => { throw new Error('gone'); };
+    assert.equal(tint.attach(broken.editor, () => false).selected(), false);
 });
