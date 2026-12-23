@@ -2,7 +2,7 @@
 
 **Status:** draft, applies when built (P140; on the test site first). The staff part of "Get on the tailnet" also
 waits for staff devices on the tailnet (P29, or a Tailscale plan with more seats). · **Owner of this SOP:** admin ·
-**Last reviewed:** 1 December 2026
+**Last reviewed:** 22 December 2026
 
 ## Purpose
 
@@ -64,6 +64,8 @@ use the screen button in the call; the browser asks which screen or window.
 ## When it goes wrong
 
 - **No call button:** calls are switched off for the site, or the room is read-only. Tell the admin.
+- **The call does not open for one person while others are in it:** only people in the room can join its call
+  (P140, 22 December 2026). Ask someone in the room, or the admin, to add you to the room, then join again.
 - **The browser never asked for the camera or microphone, or refused:** allow them for the chat page in the
   browser's site settings, then leave and join the call again.
 - **Choppy or frozen picture:** switch on the tailnet (above) and join again. If it stays bad on the tailnet,

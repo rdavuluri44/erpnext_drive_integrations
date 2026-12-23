@@ -33,6 +33,7 @@ ENV = {
     'CALLS': 'off', 'CALL_URL': 'https://chat-call.example.net', 'CALL_TURN_HOST': 'chat-turn.example.net',
     'CALL_KEY': 'placeholder-j', 'CALL_SECRET': 'placeholder-k-' + 'x' * 32, 'CALL_INTERFACES': 'eth0, tailscale0',
     'CALL_SIGNAL_ADDRESS': '172.17.0.1',
+    'CALL_AS_TOKEN': 'placeholder-l-' + 'y' * 32, 'CALL_HS_TOKEN': 'placeholder-m-' + 'z' * 32,
 }
 CALLS = {**ENV, 'CALLS': 'On'}
 # Made-up certificate digests (32 bytes each), as Android shows them.
@@ -906,7 +907,8 @@ class Calls(unittest.TestCase):
                          [{'type': 'livekit', 'livekit_service_url': 'https://chat-call.example.net/livekit/jwt'}])
         self.assertEqual(on['extra_well_known_client_content']['io.element.e2ee'],
                          {'default': False, 'force_disable': True}, 'still no encryption')
-        self.assertEqual(on['experimental_features'], {'msc4143_enabled': True})
+        self.assertEqual(on['experimental_features'],
+                         {'msc4143_enabled': True, 'msc4502_enabled': True, 'msc4512_enabled': True})
         self.assertEqual(on['max_event_delay_duration'], '24h', 'a vanished app leaves the call by itself')
         self.assertIn('rc_delayed_event_mgmt', on)
 
@@ -985,13 +987,20 @@ class Calls(unittest.TestCase):
             target = base / 'call' / 'livekit.yaml'
             with mock.patch.object(configure, 'signing_key', return_value=b'key'):
                 kwargs = dict(synapse_dir=base / 's', mas_dir=base / 'm', data_dir=base / 'd', key_dir=base / 'k',
-                              alerts_dir=base / 'a', links_dir=base / 'l', call_dir=base / 'call')
+                              alerts_dir=base / 'a', links_dir=base / 'l', call_dir=base / 'call',
+                              call_auth_dir=base / 'call-auth')
+                registrations = (base / 's' / 'call-auth.yaml', base / 'call-auth' / 'registration.yaml')
                 self.assertEqual(configure.main(CALLS, **kwargs), 0)
                 self.assertEqual(json.loads(target.read_text())['turn']['domain'], 'chat-turn.example.net')
-                if hasattr(target.stat(), 'st_mode') and sys.platform != 'win32':
-                    self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(json.loads(registrations[0].read_text()), json.loads(registrations[1].read_text()),
+                                 'Synapse and the token service hold the same registration')
+                for path in (target,) + registrations:
+                    if hasattr(path.stat(), 'st_mode') and sys.platform != 'win32':
+                        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
                 self.assertEqual(configure.main(ENV, **kwargs), 0)
                 self.assertFalse(target.exists(), 'calls off: nothing left for the call server to start with')
+                for path in registrations:
+                    self.assertFalse(path.exists(), 'calls off: Synapse knows no token service')
 
     def test_the_two_call_services_are_optional_pinned_and_share_one_generated_key(self):
         services = STACK['services']
@@ -1010,12 +1019,53 @@ class Calls(unittest.TestCase):
         env = auth['environment']
         self.assertEqual(env['LIVEKIT_KEY'], services['configure']['environment']['CALL_KEY'])
         self.assertEqual(env['LIVEKIT_SECRET'], services['configure']['environment']['CALL_SECRET'])
-        self.assertEqual(env['LIVEKIT_FULL_ACCESS_HOMESERVERS'],
-                         '${CI_CHAT_CONFIGURE_CHAT_SERVER_NAME:?Set CI_CHAT_CONFIGURE_CHAT_SERVER_NAME}',
-                         'only people of this server may start a call')
-        for name in ('CALL_KEY', 'CALL_SECRET'):
+        server = '${CI_CHAT_CONFIGURE_CHAT_SERVER_NAME:?Set CI_CHAT_CONFIGURE_CHAT_SERVER_NAME}'
+        self.assertEqual(env['LIVEKIT_HS_SERVER_NAME'], server, 'only people of this server')
+        self.assertNotIn('LIVEKIT_FULL_ACCESS_HOMESERVERS', env, 'removed in lk-jwt-service 0.11')
+        for name in ('CALL_KEY', 'CALL_SECRET', 'CALL_AS_TOKEN', 'CALL_HS_TOKEN'):
             self.assertEqual(INPUTS['CI_CHAT_CONFIGURE_' + name], {'kind': 'secret', 'generate': True}, name)
         self.assertIn('CI_CHAT_CALL_AUTH_LIVEKIT_URL', INPUTS)
+
+    def test_a_call_ticket_only_for_the_room_s_members(self):
+        # P140, 22 December 2026: lk-jwt-service 0.10 without an application service gave anyone of this server a
+        # ticket to a call in any room whose ID they knew. 0.11 runs only as Synapse's application service and asks
+        # Synapse, for every ticket on every endpoint, whether the person is joined to the room.
+        values = configure.settings(CALLS)
+        on = configure.homeserver(values)
+        self.assertEqual(on['app_service_config_files'], ['/config/bridge.yaml', '/config/call-auth.yaml'])
+        self.assertEqual(configure.homeserver(configure.settings(ENV))['app_service_config_files'],
+                         ['/config/bridge.yaml'], 'calls off: no token service')
+        registration = configure.call_auth(values)
+        self.assertEqual(registration['io.element.msc4502.scopes'],
+                         ['urn:matrix:client:io.element.msc4502:rooms:is_joined'], 'membership look-ups only')
+        self.assertEqual((registration['io.element.msc4512.proxy_prefix'], registration['io.element.msc4512.proxy_url']),
+                         ('rtc/livekit', 'http://chat-call-auth:8080'))
+        self.assertIsNone(registration['url'], 'no room events go to it')
+        self.assertEqual(registration['namespaces'], {
+            'users': [{'exclusive': False, 'regex': r'@.*:chat\.example\.net'}], 'aliases': [], 'rooms': []},
+            'every person of this server, nobody claimed')
+        self.assertTrue(registration['sender_localpart'].startswith('_'), 'a name no person can have')
+        self.assertEqual((registration['as_token'], registration['hs_token']),
+                         (values['CALL_AS_TOKEN'], values['CALL_HS_TOKEN']))
+        for bad in ({'CALL_AS_TOKEN': 'short'}, {'CALL_HS_TOKEN': CALLS['CALL_AS_TOKEN']},
+                    {'CALL_AS_TOKEN': 'b' * 40, 'BRIDGE_AS_TOKEN': 'b' * 40}):
+            with self.assertRaises(ValueError) as refused:
+                configure.settings({**CALLS, **bad})
+            self.assertNotIn('placeholder', str(refused.exception), 'values are never printed')
+        services = STACK['services']
+        auth = services['call-auth']
+        self.assertEqual(auth['volumes'], ['call-auth-config:/config:ro'])
+        self.assertEqual(auth['environment']['LIVEKIT_AS_REGISTRATION_FILE'], '/config/registration.yaml')
+        self.assertEqual(auth['environment']['LIVEKIT_CS_API_URL_OVERRIDES'],
+                         '${CI_CHAT_CONFIGURE_CHAT_SERVER_NAME:?Set CI_CHAT_CONFIGURE_CHAT_SERVER_NAME}'
+                         '=http://chat-synapse:8008', 'membership is asked of Synapse on the workspace network')
+        self.assertNotIn('LIVEKIT_AS_TOKEN', auth['environment'], 'the tokens only in the file')
+        self.assertEqual(auth['depends_on']['configure'], {'condition': 'service_completed_successfully'})
+        self.assertIn('call-auth-config:/call-auth-config', services['configure']['volumes'])
+        self.assertNotIn('call-auth-config', ' '.join(services['call']['volumes']), 'the call server never sees them')
+        self.assertIn('call-auth-config', STACK['volumes'])
+        self.assertTrue(auth['image'].endswith('@sha256:72fe4465669c0cd5ebd2ade5466f6d03737543b370fc9978c80088009765f037'),
+                        'lk-jwt-service 0.11.0')
 
     def routes(self, profile):
         try:

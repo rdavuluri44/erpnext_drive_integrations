@@ -743,6 +743,14 @@
     "kind": "secret",
     "generate": true
   },
+  "CI_CHAT_CONFIGURE_CALL_AS_TOKEN": {
+    "kind": "secret",
+    "generate": true
+  },
+  "CI_CHAT_CONFIGURE_CALL_HS_TOKEN": {
+    "kind": "secret",
+    "generate": true
+  },
   "CI_CHAT_CONFIGURE_CALL_INTERFACES": {
     "kind": "setting",
     "default": "eth0,tailscale0"

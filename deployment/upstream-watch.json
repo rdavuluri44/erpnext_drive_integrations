@@ -28,8 +28,8 @@
     "grafana/grafana@sha256:0446304a3080a17bd1a795e37471547791d04ca3a72f40279013202e04a61e64": "13.3.3",
     "prom/node-exporter@sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe": "1.13.1",
     "ghcr.io/google/cadvisor@sha256:4929b70e82079d001d0028b85d6a4dd25ad4666b719455c9542b983489963916": "0.61.1",
-    "livekit/livekit-server@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20": "1.13.11",
-    "ghcr.io/element-hq/lk-jwt-service@sha256:b821befeb148929825f1a9059253d9faa0764991f45c07a91db5ad21a81c2dde": "0.10.0",
+    "livekit/livekit-server@sha256:b0d5e14b41154c43a4b0128f58f82be2aa2ed1eaddbc4bb9aec2913b4fc23df2": "1.14.0",
+    "ghcr.io/element-hq/lk-jwt-service@sha256:72fe4465669c0cd5ebd2ade5466f6d03737543b370fc9978c80088009765f037": "0.11.0",
     "headscale/headscale@sha256:f549a444481d7ab0ad8b506a7ee43cadb00001a20fbaec34b56f8ccb136735e0": "0.29.8",
     "clamav/clamav@sha256:ee425afd8686954aa1cb6588d92d38ede7b26323e8a1c16b4a9fa1d05032463a": "1.5.5"
   },

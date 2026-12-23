@@ -1704,7 +1704,9 @@ clean upload 200, the EICAR test file 400).
     `livekit_service_url`; the same in the client discovery file as `org.matrix.msc4143.rtc_foci`), turns on
     `msc4143_enabled`, delayed events (`max_event_delay_duration`) and their rate limits, serves the `openid`
     resource and `/.well-known/matrix/server` (lk-jwt-service checks a person's OpenID token there; other servers
-    stay refused). It also writes the call server's file (`livekit.yaml`).
+    stay refused). It also writes the call server's file (`livekit.yaml`) and, since 22 December 2026, the token
+    service's application-service registration (`call-auth.yaml` for Synapse, the same file as
+    `/call-auth-config/registration.yaml` for the token service; below).
   - `deployment/stacks/chat.compose.json`: `call` (LiveKit, **host network**, so it offers the addresses of the
     interfaces in `CI_CHAT_CONFIGURE_CALL_INTERFACES`) and `call-auth` (lk-jwt-service, only our server's people
     may start a call), compose profile `calls`. Its plain signalling port (7880) listens only on the host's address on
@@ -1718,7 +1720,35 @@ clean upload 200, the EICAR test file 400).
   - The bot's room rules allow `org.matrix.msc3401.call.member` at the members' level (new rooms, and older rooms
     at the next sync); the Desk's chat frame may use camera, microphone and screen sharing.
 - **Against:** Synapse 1.166.0, Element Web 1.12.36 (Element Call 0.28.2 inside), LiveKit 1.13.11,
-  lk-jwt-service 0.10.0.
+  lk-jwt-service 0.10.0; the membership check against Synapse 1.167.1 and lk-jwt-service 0.11.0; LiveKit 1.14.0 since
+  22 December 2026 (below).
+- **LiveKit 1.13.11 -> 1.14.0** (owner, 22 December 2026, "go, upgrade livekit to 1.14.0 in #504"): 1.14.0 fixes
+  security issues (livekit/livekit#5335; among them the embedded TURN server we use relaying to broadcast and loopback
+  addresses, clients choosing their own identity with `publish=`, webhooks without a timeout, data blobs without access
+  control) and recommends upgrading from 1.13.11. Same image variant (Alpine 3.24, busybox `wget` for our health check;
+  `Dockerfile` differs only in the Go and Alpine patch versions). No setting of ours renamed or removed; the new limits'
+  defaults are kept (`turn.per_user_relay_allocation_limit` 24, `turn.per_allocation_permission_limit` 32, webhook
+  attempts time out after 10 s). Storing a LiveKit data blob now needs `canUpdateOwnMetadata`, which lk-jwt-service
+  does not grant: **re-check** at the first real call that Element Call does not rely on data blobs.
+- **A ticket only for the room's members** (P140, owner's "go", 22 December 2026): lk-jwt-service **0.11.0** runs
+  only as an application service of Synapse, and for every ticket, on every endpoint (the legacy `/sfu/get` and
+  `/get_token` our apps use, and the MSC4195 `/_matrix/client/v1/rtc/livekit/get_token` that Synapse passes on), asks
+  Synapse whether the person is joined to the call's room; otherwise 403 `M_FORBIDDEN`. Wiring:
+  - `integrations/chat/configure.py` (`call_auth`, with calls on): the registration `id: call-tokens`, `url: null`
+    (no room events), `sender_localpart: _call_tokens`, users `@.*:<server name>` non-exclusive (it claims nobody),
+    `io.element.msc4502.scopes: [urn:matrix:client:io.element.msc4502:rooms:is_joined]`,
+    `io.element.msc4512.proxy_prefix: rtc/livekit`, `io.element.msc4512.proxy_url: http://chat-call-auth:8080`;
+    Synapse loads it next to the bot's (`app_service_config_files`) and turns on `msc4502_enabled` and
+    `msc4512_enabled` (both experimental in Synapse 1.167.1).
+  - `deployment/stacks/chat.compose.json` (`call-auth`): `LIVEKIT_HS_SERVER_NAME`, `LIVEKIT_AS_REGISTRATION_FILE`
+    (the tokens only in that file, volume `call-auth-config`, which the call server does not mount),
+    `LIVEKIT_CS_API_URL_OVERRIDES=<server name>=http://chat-synapse:8008` (membership is asked of Synapse on the
+    workspace network); `LIVEKIT_FULL_ACCESS_HOMESERVERS` removed (0.11 ignores it). Two new generated secrets,
+    `CI_CHAT_CONFIGURE_CALL_AS_TOKEN` and `CI_CHAT_CONFIGURE_CALL_HS_TOKEN`.
+  - 0.11.0 also lets people of other servers only watch and listen by default
+    (`LIVEKIT_REMOTE_CAN_PUBLISH_HOMESERVERS` empty); our server talks to no other server.
+  - The MSC4195 address straight at the call host (`/livekit/jwt/_matrix/...`) is refused without Synapse's token
+    (401 `M_MISSING_TOKEN`).
 - **The token service reaches the call host through the host** (2 December 2026): lk-jwt-service creates call rooms
   through LiveKit's server API at the call host's public address. `tools/prepare_runtime.py` (`call_auth_hosts`)
   gives the `call-auth` service the host entry `<call host>:host-gateway`, so the name reaches the host's proxy, which
@@ -1737,10 +1767,19 @@ clean upload 200, the EICAR test file 400).
   live: a call of two and of three people in the Desk's chat, over the tailnet and through the relay, with a screen
   shared (SOP [calls in chat](sop/chat-calls.md)).
 - **Upstream links:** https://github.com/element-hq/element-call/blob/main/docs/self_hosting.md,
-  https://github.com/element-hq/lk-jwt-service, https://github.com/livekit/livekit/blob/v1.13.11/config-sample.yaml.
-- **Known limit:** lk-jwt-service in this mode lets any Matrix server's people ask for a ticket to a call that
-  already exists (it checks their own server's OpenID answer); only our people can start one. Our server talks to
-  no other server, and call rooms have names nobody outside sees. The application-service mode above closes it.
+  https://github.com/element-hq/lk-jwt-service, https://github.com/livekit/livekit/blob/v1.14.0/config-sample.yaml,
+  https://github.com/livekit/livekit/releases/tag/v1.14.0, https://github.com/livekit/livekit/pull/5335,
+  https://github.com/element-hq/lk-jwt-service/releases/tag/v0.11.0,
+  https://github.com/element-hq/lk-jwt-service/blob/v0.11.0/docs/security.md.
+- **Known limit (closed 22 December 2026, above):** ~~lk-jwt-service in this mode lets any Matrix server's people
+  ask for a ticket to a call that already exists (it checks their own server's OpenID answer); only our people can
+  start one.~~ Found on the test site, 1 December 2026: any person of our server who knew a room's ID could get a
+  ticket into a call in a room they were not in.
+- **Upgrade (token service):** **re-check** at every lk-jwt-service or Synapse upgrade, on the test chat, that a
+  person not in a room gets 403 and a member gets a ticket, on `/sfu/get` and through Synapse
+  (`p140m.py check` in the private test round); **loud** if Synapse renames the MSC4502/MSC4512 switches or the
+  registration keys (`io.element.*` will change once the MSCs are in the spec): the token service then cannot check
+  membership and refuses every ticket (502 `M_UNKNOWN`), so calls stop rather than open up.
 
 ### CHAT-12 The outside rooms: threads, and reading what members wrote, edited and removed (P178)
 
