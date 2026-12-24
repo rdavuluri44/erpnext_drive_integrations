@@ -111,6 +111,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus, int, const CefString&) override { App::Get()->PageProcessEnded(*view_); }
 
   void OnLoadStart(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, TransitionType) override {
+    if (frame->IsMain()) App::Get()->Started(*view_);
     if (frame->IsMain() && frame->GetURL().ToString() != "about:blank") App::Get()->ShowPopup(*view_);
   }
   void OnLoadEnd(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int status) override { if (frame->IsMain()) App::Get()->Loaded(*view_, status, frame->GetURL().ToString()); }

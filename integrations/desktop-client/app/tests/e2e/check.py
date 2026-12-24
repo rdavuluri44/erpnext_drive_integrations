@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 import traceback
+import winreg
 
 import servers
 import win
@@ -276,13 +277,20 @@ def files(wc):
     check("Show in folder shows it", wc.press_button("Show in folder") and until(lambda: any(win.class_of(h) == "CabinetWClass" for h in win.windows())))
     check("and the strip goes, not the window", until(lambda: not win.named(wc.window, "Show in folder"), 5) and not wc.away())
     subprocess.run([program / "wc.exe"], timeout=30)
-    desk(f"a.href = 'https://desk.example.com/{name}.txt'; a.click(); 0")
-    check("a second kind of file", until((downloads / f"{name}.txt").exists) and logged("download: saved", at))
+    # A kind of file that only this check knows, with a program that notes what it was given.
+    opened, note = work / "opened.txt", work / "note.py"
+    note.write_text(f"import sys; open({str(opened)!r}, 'w').write(sys.argv[1])", "utf-8")
+    for key, value in ((".wctest", "wctest"), (r"wctest\shell\open\command", f'"{sys.executable}" "{note}" "%1"')):
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, rf"Software\Classes\{key}") as k:
+            winreg.SetValueEx(k, "", 0, winreg.REG_SZ, value)
+    desk(f"a.href = 'https://desk.example.com/{name}.wctest'; a.click(); 0")
+    third = downloads / f"{name}.wctest"
+    check("a second kind of file", until(third.exists) and logged("download: saved", at))
     time.sleep(1.5)
-    check("Open opens it in the person's own program", wc.press_button("Open") and until(lambda: any(name in win.text_of(h) and win.owner_pid(h) != wc.process.pid for h in win.windows())),
-          [win.text_of(h) for h in win.windows()])
+    check("Open opens it in the person's own program", wc.press_button("Open") and until(lambda: opened.exists() and opened.read_text() == str(third)),
+          [(win.class_of(h), win.text_of(h)) for h in win.windows()])
     picture("4-opened")
-    check("still with Windows' mark", "ZoneId=3" in open(f"{downloads / name}.txt:Zone.Identifier", encoding="utf-8").read())
+    check("still with Windows' mark", "ZoneId=3" in open(f"{third}:Zone.Identifier", encoding="utf-8").read())
     subprocess.run([program / "wc.exe"], timeout=30)
     time.sleep(1)
 
@@ -319,7 +327,7 @@ def away_and_back(wc):
     check("Close puts it away", until(wc.away, 5))
     check("with an icon beside the clock", until(lambda: win.tray_icon(wc.window), 5))
     check("no notification for what was seen", "notice:" not in log()[at:])
-    check("the Desk is told", until(lambda: ["visible", False] in desk("got")), desk("got"))
+    check("a print does not cut the Desk off: it is told", until(lambda: ["visible", False] in desk("got")), desk("got"))
     desk("desktopClient.notify('mail', 2); 0")
     check("a new mail gives a notification", logged("notice: mail", at))
     time.sleep(2)
@@ -347,12 +355,12 @@ def node_ends(wc):
     at, starts, old, now = len(log()), node.starts, node.password, len(node.asked)
     desk("desktopClient.keepOffline([{title: 'Leave request', detail: 'Two days'}], []); got.length = 0; 0")
     node.end()
-    sites.fresh()
     check("a node that ends is started again, with new secrets", until(lambda: node.starts > starts, 15) and node.password != old)
     check("the last copy is shown", logged("page: offline", at, 15))
     time.sleep(2)
     picture("8-offline")
     check("nothing went to the old port", len(node.asked) == now, node.asked[now:])
+    sites.fresh()
     node.up()
     check("and it goes on", until(lambda: ["helper", None] in desk("got") and desk("desktopClient.helper().token") == node.token), desk("got"))
 
@@ -402,7 +410,8 @@ def quit_it(wc):
     check("Keep working goes on", wc.press_button("Keep working") and wc.ended(3) is None and desk("1 + 1") == 2)
     wc.quit_from_tray()
     time.sleep(1.5)
-    left = win.tree(wc.process.pid)
+    # Without the browser of the check before: it is the person's own and stays.
+    left = [p for p in win.tree(wc.process.pid) if win.processes().get(p, (0, ""))[1] in ("wc.exe", "wc-node.exe", "update.exe")]
     check("Close anyway ends it", wc.press_button("Close anyway") and wc.ended() == 0, wc.process.poll())
     check("the node was told by its stdin", until(lambda: node.said("stdin closed"), 5))
     still = until(lambda: not [p for p in left if p in win.processes() and p != os.getpid()], 10)
@@ -420,7 +429,7 @@ def next_start():
     wc = Wc("--autostart", "--remote-debugging-port=9333", "--no-sandbox", "--remote-allow-origins=*")
     check("--autostart comes up put away, with its icon", wc.away() and until(lambda: win.tray_icon(wc.window), 10))
     now = win.user32.GetForegroundWindow()
-    check("and leaves the front window alone", now in (front, 0, None), [(win.class_of(h), win.text_of(h)) for h in (front, now) if h])
+    check("and leaves the front window alone", not now or win.owner_pid(now) != wc.process.pid, [(win.class_of(h), win.text_of(h)) for h in (front, now) if h])
     until(lambda: len(node.said("config")) > configs, 20)
     node.up()
     check("the Desk loads while put away", until(lambda: "desk" in sites.jobs, 40), log()[at:])

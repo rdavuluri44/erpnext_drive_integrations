@@ -3,6 +3,7 @@
 #include "bridge.h"
 
 #include <map>
+#include <vector>
 
 #include "include/cef_v8.h"
 
@@ -75,7 +76,7 @@ class PageSide : public CefApp, public CefRenderProcessHandler {
   CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override { return this; }
 
   void OnBrowserCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDictionaryValue> extra) override {
-    if (extra && extra->HasKey("role")) pages_[browser->GetIdentifier()] = {extra->GetString("role"), extra->GetString("origin"), extra->GetString("version"), nullptr, nullptr};
+    if (extra && extra->HasKey("role")) pages_[browser->GetIdentifier()] = {extra->GetString("role"), extra->GetString("origin"), extra->GetString("version"), {}};
   }
   // Nothing at OnBrowserDestroyed: it comes for a page that is gone, under the number of the one that took its place.
 
@@ -88,27 +89,30 @@ class PageSide : public CefApp, public CefRenderProcessHandler {
     if (!context->Eval("self.origin", "", 0, value, error) || !value->IsString() || value->GetStringValue() != page.origin) return;
     if (!context->Eval(kScript, "", 0, value, error) || !value->IsFunction()) return;
     CefV8ValueList args{CefV8Value::CreateFunction("send", new Send(frame)), CefV8Value::CreateString(page.role), CefV8Value::CreateString(page.version)};
-    page.deliver = value->ExecuteFunction(nullptr, args);
-    page.context = context;
+    if (auto deliver = value->ExecuteFunction(nullptr, args); deliver && deliver->IsFunction()) page.open.push_back({context, deliver});
   }
   void OnContextReleased(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame>, CefRefPtr<CefV8Context> context) override {
     auto found = pages_.find(browser->GetIdentifier());
-    if (found != pages_.end() && found->second.context && found->second.context->IsSame(context)) found->second.deliver = nullptr, found->second.context = nullptr;
+    if (found != pages_.end()) std::erase_if(found->second.open, [&](auto& o) { return o.context->IsSame(context); });
   }
   bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefProcessId from, CefRefPtr<CefProcessMessage> message) override {
     if (from != PID_BROWSER || message->GetName() != "wc") return false;
     auto found = pages_.find(browser->GetIdentifier());
     if (found == pages_.end() || !frame->IsMain()) return true;
-    auto page = found->second;
-    if (!page.deliver || !page.deliver->IsFunction() || !page.context->Enter()) return true;
+    auto open = found->second.open;
     auto args = message->GetArgumentList();
-    page.deliver->ExecuteFunction(nullptr, {CefV8Value::CreateString(args->GetString(0)), CefV8Value::CreateString(args->GetString(1))});
-    page.context->Exit();
+    for (auto& o : open) {
+      if (!o.context->Enter()) continue;
+      o.deliver->ExecuteFunction(nullptr, {CefV8Value::CreateString(args->GetString(0)), CefV8Value::CreateString(args->GetString(1))});
+      o.context->Exit();
+    }
     return true;
   }
 
  private:
-  struct Page { CefString role, origin, version; CefRefPtr<CefV8Value> deliver; CefRefPtr<CefV8Context> context; };
+  // More than one at a time: for a print, the engine makes a second copy of the page, and drops it again.
+  struct Open { CefRefPtr<CefV8Context> context; CefRefPtr<CefV8Value> deliver; };
+  struct Page { CefString role, origin, version; std::vector<Open> open; };
   std::map<int, Page> pages_;
   IMPLEMENT_REFCOUNTING(PageSide);
 };

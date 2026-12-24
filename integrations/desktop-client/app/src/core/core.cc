@@ -188,8 +188,9 @@ std::optional<Config> ParseConfig(std::string_view text, std::string& problem) {
 Go Decide(const Config& config, const Move& move) {
   std::string_view s = move.address;
   if (s == "about:blank" || s == "about:blank#blocked" || (move.frame && s == "about:srcdoc")) return Go::kLoad;
-  // The engine's own PDF reader, inside a page, and the picture in its print window. No web page can load the second.
-  if (move.frame && (s.starts_with("chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/") || s.starts_with("chrome-untrusted://print/"))) return Go::kLoad;
+  // The engine's own PDF reader, inside a page, and the picture in its print window. No web page can load the others.
+  if (move.frame && (s.starts_with("chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/") || s.starts_with("chrome-untrusted://print/") ||
+                     s.starts_with("chrome://print/"))) return Go::kLoad;
   bool blob = s.starts_with("blob:");
   auto a = ParseAddress(blob ? s.substr(5) : s);
   if (!a) return Go::kBlock;

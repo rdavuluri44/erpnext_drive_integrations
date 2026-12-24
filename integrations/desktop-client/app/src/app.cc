@@ -495,6 +495,9 @@ void App::Ended(View& view) {
   retry_at_ = GetTickCount64() + 30000;     // unless what came instead loads
 }
 
+// Not at the page's hello: a print says it too, from its copy of the page.
+void App::Started(View& view) { if (view.role == View::kDesk) unsaved_.clear(); }
+
 void App::PageProcessEnded(View& view) {
   Log("page: its process ended by itself");
   if (view.role == View::kDesk) LoadFailed(view, 0, "");
@@ -538,7 +541,6 @@ void App::Said(View& view, const std::string& name, const std::string& args) {
   switch (call.what) {
     case Call::kHello:
       view.ready = true;
-      unsaved_.clear();
       TellDesk("helper", helper_port_ ? Json::Object().Set("base", "http://127.0.0.1:" + std::to_string(helper_port_)).Set("token", helper_token_) : Json());
       if (!ready_version_.empty()) TellDesk("update", Json::Object().Set("version", ready_version_));
       break;

@@ -52,6 +52,7 @@ class App {
   void LoadFailed(View& view, int code, const std::string& address);
   void Ended(View& view);     // a load that was given up: another page came, or it may not go there
   void PageProcessEnded(View& view);
+  void Started(View& view);   // another page took the place of the one before
   void Said(View& view, const std::string& name, const std::string& args);
   // A key the view must not act on; false: not ours.
   void Do(View& view, KeyAction action, const Key& key, bool down);
