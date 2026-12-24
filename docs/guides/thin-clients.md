@@ -4864,8 +4864,16 @@ still run, so every proof is recorded. A failed proof always means today's appro
   approved under one name approves only that name; a PC removed or expired on the Devices page loses its pin, so it
   needs the admin again; a pin marked Blocked never approves itself. Removing or expiring a node directly on the
   control server (its command line) does not remove the pin: use the Devices page, or block the pin (SOP).
-- **Makers' certificates (condition e).** Not yet checked: the PCs' certificates are read in step 1 first. Until then
-  the PC is pinned by its key at the first approval, as condition (e) allows.
+- **Makers' certificates (conditions b and e; owner's rule, 24 December 2026: "follow the agreed plan").** The
+  credential ties the quote's key to the TPM's endorsement key; at the admin's first approval the ERP checks the
+  endorsement key's certificate, which the PC reads from its TPM: it must be for that key, and its chain must end at
+  one of the makers' roots we ship (AMD, Intel, Infineon, Nuvoton, STMicroelectronics; `private_network/tpm_roots/`,
+  source and checksums in its `SOURCES.md`). An intermediate we do not ship is fetched by the address in the
+  certificate, only from the makers' own hosts, without redirects, within 5 seconds. The record then says **Maker
+  certificate** (with the maker). A TPM with no certificate, a maker we have no root for, an intermediate that could
+  not be fetched (an address that answers 404) or a signature that does not verify is **Pinned by key** (with the
+  reason). Both approve themselves the same way afterwards; the check never refuses a PC, and the weekly line counts
+  both. Certificates are read leniently (the makers' own break strict rules) and their dates are not checked.
 - **Released starts.** A version's starts are listed in the ERP (doctype Thin Client Released Start) when it is
   released: `integrations/thinclient/release_starts.py` writes them from the release folder, and the release
   registers them (`tpm.register_released_start`, System Manager). With no released start listed, every proof falls
@@ -4879,13 +4887,14 @@ still run, so every proof is recorded. A failed proof always means today's appro
 | Where | What |
 |---|---|
 | `erpnext_drive_integrations/private_network/tpm_proof.py` | the checks, pure: keys (`check_ek`, `check_ak`, `tpm_code`), `make_credential`, `verify`, the start rules (`released_start`, `base_cmdline`), `released_entry` |
+| `erpnext_drive_integrations/private_network/tpm_makers.py`, `tpm_roots/` | the makers' certificates: `check` ("maker" or "key" with its reason), the shipped roots and intermediates, the fetch of an intermediate |
 | `erpnext_drive_integrations/private_network/tpm.py` | the ERP calls: `challenge`, `prove` (guests, rate-limited), `pin_after_approval`, `forget`, `register_released_start`, `weekly_line` (hooks, weekly) |
 | `private_network/waiting.py`, `thinclient_approval.py`, `api.py`, `rules.py` | the six characters on the waiting page and in the typed code; the pin at the admin's approval; the pin dropped on remove and expire; a typed code with the six still approves |
 | `integrations/headscale/thinclient_approval.py` | `/renew`: a thin-client node with this machine key and name gets its expiry moved on; its own daily limit (`renew_per_day`, 500, 1 to 2000) |
 | `integrations/headscale/approve-thinclient.sh` | a code with the TPM's six is tried again without them |
 | `integrations/thinclient/rootfs/usr/local/lib/thinclient/tctpm.py`, `sbin/thinclient-tpm`, `sbin/thinclient-tailnet` (`tpm_proof`, `shown_code`, `wait_for_approval`, `cmd_up`) | the PC's side, with tpm2-tools; never raises; not on a desk VM |
 | `integrations/thinclient/release_starts.py` | a version's starts, for the ERP |
-| tests | `tests/test_thinclient_tpm_proof.py` (the checks with a TPM made in software; on CI the whole proof with tpm2-tools on swtpm), `tests/test_thinclient_tpm_erp.py` |
+| tests | `tests/test_thinclient_tpm_proof.py` (the checks with a TPM made in software; on CI the whole proof with tpm2-tools on swtpm), `tests/test_thinclient_tpm_erp.py`, `tests/test_thinclient_tpm_makers.py` (on CI also an EK certificate from swtpm's test CA) |
 
 Refusal codes (the PC's log and the Activity Log): `challenge_unknown`, `secret_mismatch`, `quote_malformed`,
 `quote_signer`, `quote_signature`, `quote_nonce`, `quote_pcrs`, `log_malformed`, `log_mismatch`, `secure_boot_off`,

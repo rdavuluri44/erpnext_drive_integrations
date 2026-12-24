@@ -36,9 +36,9 @@ update (PCR 7) is allowed, Secure Boot staying on; the boot programs, kernel, st
 released (`released` below, from the release's starts.json). A vault that does not open never alone gets a new key:
 the start itself must pass these checks.
 
-The EK certificate (condition e): kept for the record when the PC has one in its TPM (NV index 0x01c00002); its maker
-chain is not checked yet (MAKER_ROOTS is empty until step 1 has read the TPMs of our PCs), so a TPM is trusted by its
-EK, pinned when the admin first approves it (condition a: the six characters the admin types are the EK's code).
+The EK certificate (conditions b and e): checked against the makers' roots at the admin's first approval
+(tpm_makers.py); a TPM without one, or whose chain cannot be checked, is pinned by its key (condition a: the six
+characters the admin types are the EK's code). Either way the proof here is the same.
 
 Written with AI assistance (Claude).
 """
@@ -80,7 +80,6 @@ EV_NO_ACTION, EV_EVENT_TAG = 0x3, 0x6
 EV_EFI_VARIABLE_DRIVER_CONFIG, EV_EFI_BOOT_SERVICES_APPLICATION = 0x80000001, 0x80000003
 DIGEST_SIZES = {0x0004: 20, 0x000B: 32, 0x000C: 48, 0x000D: 64, 0x0012: 32}
 HEX64 = re.compile(r'[0-9a-f]{64}')
-MAKER_ROOTS = ()          # condition (e): filled once step 1 has read the TPMs of our PCs (not checked yet)
 # What a normal start adds to a released command line (tcsdboot.OWN_KEYS less the tools' and the menu's marks).
 START_KEYS = ('panic', 'live-media', 'live-media-path', 'tc_slot', 'tc_boot', 'tc_loader', 'tc_route', 'tc_data',
               'vt.global_cursor_default', 'initrd', 'tc_list', 'tc_keywait', 'tc_wait', 'tc_esp')

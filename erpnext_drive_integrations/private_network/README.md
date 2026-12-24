@@ -55,7 +55,9 @@ Development is assisted by AI agents (Claude Code).
   `thinclient_tpm_self_approve` and `thinclient_tpm_renew` (the owner). A failed proof refuses with a code and the PC
   shows today's approval page. Removing or expiring a thin client on this page drops its pin (`tpm.forget`). Every
   proof is an Activity Log row; a weekly line goes to the admins' alert inbox. `register_released_start` (the admin)
-  takes a version's `starts.json` (`integrations/thinclient/release_starts.py`). Guide `docs/guides/thin-clients.md`,
+  takes a version's `starts.json` (`integrations/thinclient/release_starts.py`). `tpm_makers.py` checks the TPM's
+  endorsement-key certificate against the makers' roots in `tpm_roots/` (source and checksums in its `SOURCES.md`) at
+  the admin's first approval: the record says "Maker certificate" or "Pinned by key". Guide `docs/guides/thin-clients.md`,
   section 27; SOP `docs/sop/thin-client-tpm.md`.
 - `../www/thinclient-approvals.html`, `../www/thinclient_approvals.py`, `../public/private_network/waiting.js`: the
   page "Thin clients waiting" (`/thinclient-approvals`), in the Desk menu for the admin on sites with the service.

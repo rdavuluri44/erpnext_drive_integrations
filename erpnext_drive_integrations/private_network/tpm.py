@@ -168,8 +168,8 @@ def challenge(name=None, machine_key=None, code=None, ek=None, ak=None, ek_cert=
             cert = b''
     frappe.cache.hset(CHALLENGES, challenge_id, {
         'secret_sha256': hashlib.sha256(secret).hexdigest(), 'ak': base64.b64encode(ak_raw).decode(),
-        'ek_name': proof.name(ek_area).hex(), 'ek_id': proof.tpm_id(ek_area), 'six': proof.tpm_code(ek_area), 'code': code, 'machine_key': machine_key,
-        'name': name, 'at': now, 'ek_cert': bool(cert), 'facts': _facts(facts), 'address': _address()})
+        'ek_name': proof.name(ek_area).hex(), 'ek_id': proof.tpm_id(ek_area), 'ek': base64.b64encode(ek_raw).decode(), 'six': proof.tpm_code(ek_area), 'code': code, 'machine_key': machine_key,
+        'name': name, 'at': now, 'ek_cert': base64.b64encode(cert).decode(), 'facts': _facts(facts), 'address': _address()})
     return {'ok': True, 'id': challenge_id, 'seconds': proof.CHALLENGE_SECONDS,
             'credential': base64.b64encode(proof.credential_file(id_object, encrypted_seed)).decode()}
 
@@ -188,7 +188,7 @@ def prove(id=None, secret=None, quote=None, signature=None, log=None, cmdline=No
     detail = {'step': 'prove', 'address': _address()}
     if entry:
         detail.update(tpm=entry['ek_id'][:16], code_letters=entry['six'], facts=entry.get('facts') or {},
-                      ek_cert=entry.get('ek_cert'), renew=not entry.get('code'))
+                      ek_cert=bool(entry.get('ek_cert')), renew=not entry.get('code'))
     record = _record(entry['ek_id']) if entry else None
     approved = bool(record and record.state == 'Approved')
     released = _released() if approved else None
@@ -254,7 +254,7 @@ def _recorded(entry, checked, detail):
         frappe.cache.hset(PENDING, f'{entry["code"]}:{entry["six"]}', {
             'ek_id': entry['ek_id'], 'six': entry['six'], 'name': entry['name'], 'machine_key': entry['machine_key'],
             'firmware': (checked.get('start') or {}).get('firmware') or [], 'facts': entry.get('facts') or {},
-            'ek_cert': entry.get('ek_cert'), 'at': time.time()})
+            'ek_cert': entry.get('ek_cert') or '', 'ek': entry.get('ek') or '', 'at': time.time()})
     _log('recorded', entry['name'], True, detail)
     return {'ok': True, 'result': 'recorded', 'tpm': entry['six']}
 
@@ -277,6 +277,7 @@ def pin_after_approval(entry):
                   'approved_on': _now(), 'firmware_programs': json.dumps(pending['firmware']),
                   'maker': ' '.join(v for v in (pending.get('facts') or {}).values() if v)[:140],
                   'ek_certificate': 1 if pending.get('ek_cert') else 0}
+        values.update(_trust(pending))
         record = _record(pending['ek_id'])
         if record and record.state == 'Blocked':
             return
@@ -286,9 +287,36 @@ def pin_after_approval(entry):
         else:
             frappe.get_doc(dict(values, doctype=RECORD, ek_sha256=pending['ek_id'], state='Approved')
                            ).insert(ignore_permissions=True)
-        _log('pinned', entry['name'], True, {'tpm': pending['ek_id'][:16], 'by': frappe.session.user})
+        _log('pinned', entry['name'], True, {'tpm': pending['ek_id'][:16], 'by': frappe.session.user,
+                                             'trust': values['trust'], 'why': values['trust_detail']})
     except Exception:  # noqa: BLE001 - the approval is done and logged; the pin only saves the next approval
         frappe.log_error(title='Thin client TPM: the approved TPM was not pinned')
+
+
+TRUST_MAKER, TRUST_KEY = 'Maker certificate', 'Pinned by key'
+
+
+def _trust(pending):
+    """Conditions (b) and (e): how this TPM is trusted at its first approval (tpm_makers.check), for its record.
+    Never stops the pin: a failure of the check is "pinned by key"."""
+    from erpnext_drive_integrations.private_network import tpm_makers
+    try:
+        ek_area = proof.check_ek(base64.b64decode(pending.get('ek') or ''))
+        got = tpm_makers.check(base64.b64decode(pending.get('ek_cert') or ''), ek_area)
+    except Exception:  # noqa: BLE001 - recorded as pinned by key
+        got = {'trust': 'key', 'maker': '', 'why': 'check_failed'}
+    if got['trust'] == 'maker':
+        return {'trust': TRUST_MAKER, 'trust_detail': got['maker']}
+    return {'trust': TRUST_KEY, 'trust_detail': got['why']}
+
+
+def trust_counts():
+    """{trust: count} of the approved TPMs (the weekly line)."""
+    counts = {}
+    for row in frappe.get_all(RECORD, filters={'state': 'Approved'}, fields=['trust']):
+        kind = row.get('trust') or TRUST_KEY
+        counts[kind] = counts.get(kind, 0) + 1
+    return counts
 
 
 def forget(name):
@@ -352,6 +380,9 @@ def weekly_line():
                               limit_page_length=100000)
     counts = weekly_counts(subjects)
     text = ', '.join(f'{n} {k}' for k, n in sorted(counts.items(), key=lambda kv: -kv[1])) or 'none'
+    trusted = trust_counts()
+    pinned = (f'Approved TPMs: {trusted.get(TRUST_MAKER, 0)} by maker certificate, '
+              f'{trusted.get(TRUST_KEY, 0)} pinned by key.')
     week = datetime.date.today().isocalendar()
     try:
         from erpnext_drive_integrations.admin_alerts import api as alerts
@@ -359,7 +390,8 @@ def weekly_line():
             alerts.upsert(SOURCE, alerts.validate({
                 'key': f'thinclient-tpm-week-{week[0]}-{week[1]:02d}', 'severity': 'info',
                 'title': 'Thin clients: TPM proofs this week',
-                'detail': f'TPM proofs in the last 7 days: {text}. Each is an Activity Log row "{LOG_SUBJECT}: ...".',
+                'detail': f'TPM proofs in the last 7 days: {text}. {pinned} Each proof is an Activity Log row '
+                          f'"{LOG_SUBJECT}: ...".',
                 'link': '/app/activity-log'}))
     except Exception:  # noqa: BLE001 - the rows are the record; the line is a summary
         frappe.log_error(title='Thin client TPM: the weekly line was not written')

@@ -114,15 +114,23 @@ def fake_frappe():
 class Erp(unittest.TestCase):
     def setUp(self):
         self.frappe, limiter, utils = fake_frappe()
-        # every module this test puts in or takes out comes back as it was (other test files install their own frappe)
-        modules = mock.patch.dict(sys.modules)
-        modules.start()
-        self.addCleanup(modules.stop)
+        # the modules this test replaces come back as they were (other test files install their own frappe); only
+        # these: dropping every module imported meanwhile would split cryptography's classes in two
+        replaced = ('frappe', 'frappe.rate_limiter', 'frappe.utils', 'erpnext_drive_integrations.private_network.tpm',
+                    'erpnext_drive_integrations.private_network.waiting',
+                    'erpnext_drive_integrations.custom_hr.request_log',
+                    'erpnext_drive_integrations.custom_hr.presence')
+        saved = {key: sys.modules.get(key) for key in replaced}
+
+        def restore():
+            for key, module in saved.items():
+                if module is None:
+                    sys.modules.pop(key, None)
+                else:
+                    sys.modules[key] = module
+        self.addCleanup(restore)
         sys.modules.update({'frappe': self.frappe, 'frappe.rate_limiter': limiter, 'frappe.utils': utils})
-        for name in ('erpnext_drive_integrations.private_network.tpm',
-                     'erpnext_drive_integrations.private_network.waiting',
-                     'erpnext_drive_integrations.custom_hr.request_log',
-                     'erpnext_drive_integrations.custom_hr.presence'):
+        for name in replaced[3:]:
             sys.modules.pop(name, None)
         import erpnext_drive_integrations.custom_hr as custom_hr
         import erpnext_drive_integrations.private_network as package
@@ -167,10 +175,10 @@ class Erp(unittest.TestCase):
         self.fx = Fixture()
 
     # the thin client's two calls, with the fixture's software TPM
-    def proof(self, code=CODE, name=NAME, log=None, cmdline=CMDLINE):
+    def proof(self, code=CODE, name=NAME, log=None, cmdline=CMDLINE, ek_cert=None):
         f = self.fx
         self.frappe.session.user = 'Guest'
-        asked = self.tpm.challenge(name=name, machine_key=MKEY, code=code,
+        asked = self.tpm.challenge(name=name, machine_key=MKEY, code=code, ek_cert=ek_cert,
                                    ek=base64.b64encode(f.tpm.tpm2b(f.tpm.ek)).decode(),
                                    ak=base64.b64encode(f.tpm.tpm2b(f.tpm.ak)).decode(),
                                    facts=json.dumps({'manufacturer': 'INTC', 'kind': 'firmware'}))
@@ -213,6 +221,8 @@ class Erp(unittest.TestCase):
         record = self.frappe.docs['Thin Client TPM'][P.tpm_id(self.fx.ek_area)]
         self.assertEqual((record.node_name, record.state, record.tpm_code, record.approved_by),
                          (NAME, 'Approved', six, 'admin@example.com'))
+        self.assertEqual((record.trust, record.trust_detail), ('Pinned by key', 'no_certificate'),
+                         'condition (e): a TPM without a maker\'s certificate is pinned by its key')
         self.service_calls.clear()
         got = self.proof()   # the next start that needs an approval (an update, an expired stick, a reinstall)
         self.assertEqual(got['result'], 'approved')
@@ -305,6 +315,30 @@ class Erp(unittest.TestCase):
         self.frappe.roles = []
         with self.assertRaises(Refused):
             self.tpm.register_released_start(json.dumps(start))
+
+    def test_a_tpm_with_its_makers_certificate_is_recorded_as_such(self):
+        from test_thinclient_tpm_makers import TestMaker, certificate, name
+        from erpnext_drive_integrations.private_network import tpm_makers
+        maker = TestMaker()
+        cert = certificate(name('TPM EK'), name('Test TPM EK CA'), self.fx.tpm.ek_key.public_key(), maker.inter_key,
+                           False)
+        with mock.patch.object(tpm_makers, 'shipped', return_value=maker.store()):
+            self.proof(ek_cert=base64.b64encode(cert).decode())
+            self.admin_approves(P.tpm_code(self.fx.ek_area))
+        record = self.frappe.docs['Thin Client TPM'][P.tpm_id(self.fx.ek_area)]
+        self.assertEqual((record.trust, record.trust_detail, record.ek_certificate),
+                         ('Maker certificate', 'Test maker', 1))
+        with mock.patch.object(tpm_makers, 'check', side_effect=RuntimeError('boom')):
+            self.assertEqual(self.tpm._trust({'ek': '', 'ek_cert': ''})['trust'], 'Pinned by key')
+        self.assertEqual(self.tpm.trust_counts(), {'Maker certificate': 1})
+        sent = []
+        alerts = types.SimpleNamespace(enabled=lambda: True, validate=lambda row: row,
+                                       upsert=lambda source, row: sent.append(row))
+        import erpnext_drive_integrations.admin_alerts as package
+        with mock.patch.dict(sys.modules, {'erpnext_drive_integrations.admin_alerts.api': alerts}), \
+                mock.patch.object(package, 'api', alerts, create=True):
+            self.tpm.weekly_line()
+        self.assertIn('Approved TPMs: 1 by maker certificate, 0 pinned by key.', sent[0]['detail'])
 
     def test_the_weekly_line_counts_by_result(self):
         self.assertEqual(self.tpm.weekly_counts(['Thin client TPM proof: approved: a', 'Thin client TPM proof: '

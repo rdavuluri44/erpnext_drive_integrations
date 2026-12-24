@@ -876,7 +876,8 @@
         "tests/test_private_network.py",
         "tests/test_thinclient_approval.py",
         "tests/test_thinclient_tpm_proof.py",
-        "tests/test_thinclient_tpm_erp.py"
+        "tests/test_thinclient_tpm_erp.py",
+        "tests/test_thinclient_tpm_makers.py"
       ],
       "depends_on": [
         "erp-addon-shell",
@@ -887,7 +888,8 @@
         "tests/test_private_network.py",
         "tests/test_thinclient_approval.py",
         "tests/test_thinclient_tpm_proof.py",
-        "tests/test_thinclient_tpm_erp.py"
+        "tests/test_thinclient_tpm_erp.py",
+        "tests/test_thinclient_tpm_makers.py"
       ],
       "upstream": [
         {

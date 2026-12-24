@@ -22,6 +22,8 @@ section 27.
 - Step 1: on each kind of PC we use, before relying on it (maker, firmware TPM or chip, maker's certificate).
 - A PC lost, stolen, sold, given away, sent for repair (a new mainboard or TPM), or doubted.
 - Every thin-client release, when it is published.
+- A PC's record says **Pinned by key** with `unknown_maker` and its TPM is from one of our makers: the makers'
+  certificates are refreshed (D).
 
 ## Steps
 
@@ -49,9 +51,18 @@ section 27.
 3. Check **Thin Client Released Start** lists the version. Until it does, every PC on that version shows the approval
    page after an update, as today.
 
+### D. Refreshing the makers' certificates
+
+1. Download Microsoft's bundle of TPM makers' certificates (`TrustedTpm.cab`, address in
+   `erpnext_drive_integrations/private_network/tpm_roots/SOURCES.md`) and record its SHA-256.
+2. Replace the five makers' folders in `tpm_roots/` with the bundle's, regenerate `SHA256SUMS`, update `SOURCES.md`,
+   and run `tests/test_thinclient_tpm_makers.py`; through a pull request, like any change.
+3. Records already approved keep what they say; a TPM approved again is checked anew.
+
 ## Checks
 
-- The weekly line in the admins' alert inbox: counts by result. Many `start_*` refusals after a release mean step C was
+- The weekly line in the admins' alert inbox: counts by result, and how many approved TPMs are trusted by their
+  maker's certificate and how many are pinned by key. Many `start_*` refusals after a release mean step C was
   missed; `tpm_other_name` or `tpm_blocked` deserve a look at that PC.
 - Each proof is an Activity Log row "Thin client TPM proof: <result>: <name>".
 

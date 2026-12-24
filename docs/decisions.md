@@ -4,6 +4,32 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### The TPM maker's certificate is checked at a thin client's first approval (P366 conditions b and e, 24 December 2026)
+
+- **Decided (owner):** "follow the plan" (24 December 2026), for P366's agreed conditions: "(b) TPM2_MakeCredential /
+  ActivateCredential ties the quote key to the maker's certificate" and "(e) makers' certificates checked on our real
+  PCs first ... such a PC is pinned by its key at the first approval". The first version of this update left the
+  maker's certificate unchecked; this puts the agreed plan in.
+- **Now:** the credential ties the quote's key to the endorsement key (as before); at the admin's first approval the
+  ERP checks the endorsement key's certificate: for that key, and chained to one of the makers' roots we ship (AMD,
+  Intel, Infineon, Nuvoton, STMicroelectronics, from Microsoft's bundle of TPM makers' certificates plus two AMD roots
+  from AMD's own addresses; source and SHA-256 of each in `private_network/tpm_roots/SOURCES.md` and `SHA256SUMS`). An
+  intermediate not shipped is fetched by its address, only from the makers' hosts, no redirects, 5 seconds. The
+  record says "Maker certificate" or "Pinned by key" with the reason, and the weekly line counts both. Day 1 stays on
+  (owner, 23 December 2026); a failure still means today's approval page.
+- **Why read leniently:** 22 of the 337 makers' own certificates break the rules a strict X.509 parser applies (set
+  ordering, trailing bytes, odd values), and EK certificates often do too; `tpm_makers.py` reads only what the chain
+  needs and checks every signature with the issuer's key. Dates are not checked (makers give EK certificates long or
+  odd validity).
+- **Ways around it:** a software TPM has no maker's certificate, so it is pinned by key only after an admin approved
+  it, as before; a certificate fetched from an address is never a root; a request cannot make the ERP fetch from
+  another host (an allowlist, no redirects), and the check runs only in the admin's approval, not in the guests'
+  calls.
+- **Where:** guide `docs/guides/thin-clients.md`, section 27; SOP `docs/sop/thin-client-tpm.md` (section D, refreshing
+  the certificates); `private_network/tpm_makers.py`, `tpm_roots/`, `tpm.py` (`_trust`, `trust_counts`); tests
+  `tests/test_thinclient_tpm_makers.py`, `tests/test_thinclient_tpm_proof.py` (SoftwareTpm, swtpm's test CA). AI-assisted
+  by Claude Code.
+
 ### Thin clients prove themselves with the PC's TPM after the first approval (P366 steps 1-4, owner, 23 December 2026)
 
 - **Decided (owner):** "steps 3 and 4 on from day 1 / we do this way", then "go" (23 December 2026); the owner said
@@ -15,11 +41,10 @@ discussion that led to a decision is not repeated here.
 - **Now:** a PC with a TPM 2.0 shows its code with six more characters from its TPM's endorsement key (a); the admin's
   first approval, typed on those six, pins that TPM in the ERP. At later starts the PC proves itself: a credential
   only that TPM opens, for an attestation key in that TPM (b), and a quote of PCRs 4, 7 and 9 with the start log and
-  command line over a one-time challenge. When the ERP knows the TPM for that name, Secure Boot is on and the start is
+  command line over a one-time challenge (the maker's certificate: the entry above). When the ERP knows the TPM for that name, Secure Boot is on and the start is
   one we released (c: Secure Boot database changes allowed; boot programs, kernel, start-up files and command line
   only as released; the firmware's own programs only as seen at the first approval), the approval service approves it
-  or moves its key's expiry on. Anything else is today's approval page, never a blocked PC. Makers' certificates are
-  not checked yet (e): the TPM is pinned by its key at the first approval until step 1's readings are in.
+  or moves its key's expiry on. Anything else is today's approval page, never a blocked PC.
 - **Changes** the rule of 13 December 2026 (P234) that only the admin approves a waiting thin client: after the first
   approval, the TPM proof approves (roles-and-access).
 - **Settings:** `thinclient_tpm_self_approve` and `thinclient_tpm_renew` (yes, the owner); the approval service's

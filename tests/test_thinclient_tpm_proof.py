@@ -638,6 +638,7 @@ class SoftwareTpm(unittest.TestCase):
         port = free_port()
         state = self.work / 'state'
         state.mkdir()
+        self.ca = self.make_ek_certificate(state)
         self.swtpm = subprocess.Popen(['swtpm', 'socket', '--tpm2', '--tpmstate', f'dir={state}',
                                        '--server', f'type=tcp,port={port}', '--ctrl', f'type=tcp,port={port + 1}',
                                        '--flags', 'not-need-init,startup-clear'],
@@ -652,6 +653,52 @@ class SoftwareTpm(unittest.TestCase):
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
+
+    def make_ek_certificate(self, state):
+        """swtpm_setup with swtpm's own test CA (swtpm_localca): the TPM gets an EK and its certificate in NV index
+        0x01c00002, as a maker writes it. Returns the CA's folder (its root and intermediate), or None without
+        swtpm_setup."""
+        setup, localca = shutil.which('swtpm_setup'), shutil.which('swtpm_localca')
+        if not (setup and localca):
+            return None
+        ca = self.work / 'ca'
+        ca.mkdir()
+        conf = self.work / 'swtpm_setup.conf'
+        (self.work / 'swtpm-localca.conf').write_text(
+            f'statedir = {ca}\nsigningkey = {ca}/signkey.pem\nissuercert = {ca}/issuercert.pem\n'
+            f'certserial = {ca}/certserial\n', encoding='utf-8')
+        (self.work / 'swtpm-localca.options').write_text(
+            '--platform-manufacturer Unformat\n--platform-version 2.1\n--platform-model thinclient-test\n',
+            encoding='utf-8')
+        conf.write_text(f'create_certs_tool = {localca}\n'
+                        f'create_certs_tool_config = {self.work}/swtpm-localca.conf\n'
+                        f'create_certs_tool_options = {self.work}/swtpm-localca.options\n', encoding='utf-8')
+        done = subprocess.run([setup, '--tpm2', '--tpmstate', str(state), '--createek', '--create-ek-cert',
+                               '--config', str(conf), '--overwrite', '--pcr-banks', 'sha256'],
+                              capture_output=True, text=True, timeout=120)
+        self.assertEqual(done.returncode, 0, done.stdout[-2000:] + done.stderr[-2000:])
+        return ca
+
+    def test_the_makers_certificate_in_the_tpm_is_checked(self):
+        # conditions (b) and (e): swtpm's test CA stands for a maker; with only our shipped makers it is pinned by key
+        if self.ca is None:
+            self.fail('swtpm_setup and swtpm_localca come with swtpm-tools (CI installs them)')
+        from erpnext_drive_integrations.private_network import tpm_makers as M
+        ek, _ = tctpm.keys()
+        cert = tctpm.ek_certificate()
+        self.assertTrue(cert, 'swtpm_setup wrote the EK certificate')
+        store = M.Store()
+        for pem in sorted(self.ca.glob('*.pem')):
+            text = pem.read_bytes()
+            if b'BEGIN CERTIFICATE' not in text:
+                continue
+            got = M.parse(text)
+            store.add(got, 'swtpm test CA', got['subject'] == got['issuer'])
+        self.assertTrue([c for c in store.certs if c['root']], [p.name for p in self.ca.iterdir()])
+        ek_area = P.check_ek(ek)
+        self.assertEqual(M.check(cert, ek_area, store=store, fetcher=None),
+                         {'trust': 'maker', 'maker': 'swtpm test CA', 'why': 'maker_certificate'})
+        self.assertEqual(M.check(cert, ek_area, fetcher=None)['trust'], 'key')
 
     def test_the_tools_and_the_server_agree(self):
         ek, ak = tctpm.keys()

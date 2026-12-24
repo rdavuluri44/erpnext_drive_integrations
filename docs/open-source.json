@@ -1561,6 +1561,18 @@
       "note": "Not shipped, CI only: a software TPM for the whole TPM proof with tpm2-tools (tests/test_thinclient_tpm_proof.py, SoftwareTpm), from the GitHub runner's Ubuntu packages. Advisories (OSV, Debian:13, 24 Dec 2026): CVE-2026-75900 (an out-of-bounds read of its own state file) open there; it reads only the test's own fresh state, so not relevant to a test run."
     },
     {
+      "name": "TPM makers' certificates (Microsoft's TrustedTpm.cab)",
+      "repo": "https://go.microsoft.com/fwlink/?linkid=2097925",
+      "licence": "public CA certificates of the TPM makers (no licence text; redistributed as published)",
+      "used_in": [
+        "private-network-devices",
+        "P366"
+      ],
+      "status": "borrowed",
+      "not_watched": "fixed files, refreshed by hand when a maker adds a root (docs/sop/thin-client-tpm.md, section D)",
+      "note": "erpnext_drive_integrations/private_network/tpm_roots/: the AMD, Intel, Infineon, Nuvoton and STMicro folders of the bundle dated 17 Nov 2026 (SHA-256 df1693d8...a96b), plus two AMD roots from ftpm.amd.com; checks a thin client's EK certificate at its first approval (tpm_makers.py)."
+    },
+    {
       "name": "systemd-boot (Debian's signed build, systemd-boot-efi-amd64-signed)",
       "repo": "https://github.com/systemd/systemd",
       "licence": "LGPL-2.1-or-later (to verify from the Debian copyright file of systemd 257.13-1~deb13u1)",
