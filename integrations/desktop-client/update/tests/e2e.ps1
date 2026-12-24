@@ -21,7 +21,8 @@ function Pointer { try { Get-Content "$root\current.json" -Raw | ConvertFrom-Jso
 function Apps { @(Get-Process wc -ErrorAction SilentlyContinue | Where-Object Path -like "$root\versions\*") }
 function Starts { @(Get-Content "$root\data\starts.txt" -ErrorAction SilentlyContinue) }
 function Updater($version, $word) {   # the updater has no console window: its answer comes through a file
-  $p = Start-Process "$root\versions\$version\update.exe" $word -RedirectStandardOutput "$work\answer.json" -PassThru -Wait
+  $p = Start-Process "$root\versions\$version\update.exe" $word -RedirectStandardOutput "$work\answer.json" -PassThru
+  $null = $p.Handle; if (-not $p.WaitForExit(60000)) { throw "update.exe $word does not end" }   # -Wait would wait for the app too
   $script:answer = Get-Content "$work\answer.json" -Raw | ConvertFrom-Json
   "update.exe $word -> $($p.ExitCode) $($answer | ConvertTo-Json -Compress)"
 }
@@ -96,7 +97,7 @@ try {
   Await 'the autostart finishes the update' { @(Starts)[-1] -like '1.3.0*--autostart' -and (Pointer).previous -eq '1.1.0' }
   Await 'only two versions are kept' { Updater '1.3.0' 'check' | Out-Null; @(Get-ChildItem "$root\versions").Count -eq 2 }
 
-  Start-Process $setup '--quiet' -Wait
+  (Start-Process $setup '--quiet' -PassThru).WaitForExit(60000) | Out-Null
   Start-Sleep 3
   Check 'an old setup file changes nothing' ((Pointer).current -eq '1.3.0')
 
