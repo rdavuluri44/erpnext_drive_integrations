@@ -10,7 +10,7 @@ stop = '.echo CRASHED; .lastevent; r rip; lm m wc; k 60; qq'
 run = subprocess.Popen([cdb, "-G", "-o", "-y", sys.argv[2], "-c", f'sxd ibp; sxe -c "{stop}" av; sxe -c "{stop}" c0000409; g', pathlib.Path(sys.argv[1]) / "wc.exe", *sys.argv[3:]],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True, errors="replace")
 try:
-    out, _ = run.communicate(timeout=60)
+    out, _ = run.communicate(timeout=600)
 except subprocess.TimeoutExpired:
     subprocess.run(["taskkill", "/f", "/t", "/pid", str(run.pid)], capture_output=True)
     out, _ = run.communicate()

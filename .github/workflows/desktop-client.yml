@@ -35,7 +35,15 @@ jobs:
           retention-days: 5
       - name: Where it crashes, if it does
         shell: pwsh
-        run: python integrations/desktop-client/app/tests/e2e/crash.py "$env:RUNNER_TEMP\wc\package" "$env:RUNNER_TEMP\wc\build"
+        run: |
+          $s = "$env:RUNNER_TEMP\symbols"; New-Item -ItemType Directory $s | Out-Null
+          $u = (Get-Content integrations/desktop-client/app/cef.lock.json | ConvertFrom-Json).url -replace '_minimal\.', '_release_symbols.'
+          curl.exe -sfo "$s\s.tar.xz" $u; $want = (curl.exe -sf "$u.sha1").Trim()
+          if ((Get-FileHash "$s\s.tar.xz" -Algorithm SHA1).Hash -ne $want) { throw 'checksum' }
+          C:\Windows\System32\tar.exe -xf "$s\s.tar.xz" -C $s --strip-components 1; Remove-Item "$s\s.tar.xz"
+          Get-ChildItem $s -Recurse | Format-Table Length, FullName
+          python integrations/desktop-client/app/tests/e2e/crash.py "$env:RUNNER_TEMP\wc\package" "$env:RUNNER_TEMP\wc\build;$s"
+          exit 1
       - name: End-to-end check with the real window
         shell: pwsh
         run: python integrations/desktop-client/app/tests/e2e/check.py "$env:RUNNER_TEMP\wc\package" "$env:RUNNER_TEMP\wc\build" "$env:RUNNER_TEMP\wc\e2e"

@@ -104,7 +104,7 @@ static void Settings() {
     return ParseConfig(With((",\"control_url\":\"https://net.example.com\",\"approval_url\":\"" + std::string(approval) + "\",\"hosts\":[\"" + entry + "\"]").c_str()), why).has_value();
   };
   for (auto& h : hosts) CHECK(node(h.entry, "https://erp.example.com/announce") == h.good);
-  for (auto approval : {"", "https://other.example.com/announce", "http://erp.example.com/announce"}) CHECK(!node(hosts[0].entry, approval));
+  for (auto approval : {"", "https://erp.example.com", "https://other.example.com/announce", "http://erp.example.com/announce"}) CHECK(!node(hosts[0].entry, approval));
 }
 
 static void Sites() {
