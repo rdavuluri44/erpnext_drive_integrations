@@ -4,6 +4,29 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### A production render refuses an ERP without a private route to the mail server (P261, owner, 15 and 19 December 2026)
+
+- **Why:** production sent no mail for about a month: the ERP roles resolved the mail server's name to its public
+  address, where the sender port is closed, because the host entry that points the name at a private address was
+  missing from the release's production settings. The after-release check (`tools/check_erp_mail.py`) finds this only
+  after the containers are recreated. The owner listed the renderer refusal as the second proposal on 15 December
+  2026 and gave it its go on 19 December 2026: "build it (small; with its own PR and test)".
+- **Decision (built here):** `tools/prepare_runtime.py` refuses a production render that includes the ERP when any
+  role that sends mail (backend, queue-short, queue-long, scheduler: the roles the after-release check asks) lacks an
+  `extra_hosts` entry in `production_bindings.erp.<role>` for the mail server's name, or when that entry points at an
+  address that is not private (loopback counts as not private: inside a container it is the container itself). The
+  mail server's name is the profile's `erp_mail_host`, or else the deployment's outgoing mail server setting
+  (`CI_IDENTITY_SERVER_AUTHENTIK_EMAIL__HOST`). The check runs before anything is written, so a refused render leaves
+  the runtime as it was. The message names each role, the name and the profile entry to fix; it is for the operator.
+  Test renders and production renders without the ERP are not asked.
+- **Alternatives set aside:** adding the host entry by itself from a fixed address (the private address is the
+  deployment's, not the code's, and a wrong guess would hide the fault); checking that the address is one of the mail
+  stack's own port bindings (the mail server's private listeners need not be Docker bindings).
+- **Where:** guide `docs/guides/operations-release-and-promotion.md` (rule and code table) and
+  `docs/guides/operations-build-and-deploy.md` (setting `erp_mail_host`); SOP `docs/sop/production-release.md` (step 7);
+  code `tools/prepare_runtime.py` (`erp_mail_route_problems`); test `tests/test_rebuild_templates.py`
+  (`test_production_refuses_an_erp_without_a_private_mail_route`). AI-assisted by Claude Code.
+
 ### Ctrl+Tab switches the Desk's applications; the Calculator always in the strip; the calendar's months (owner, 24 December 2026, P198)
 
 - **Decided (owner):** the thin client uses the keys agreed for the Windows client: Ctrl+Tab switches between the

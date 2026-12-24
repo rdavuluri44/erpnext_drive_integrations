@@ -120,6 +120,13 @@ tested.
   the migrate and restart, `tools/check_erp_mail.py` runs `release_checks.outgoing_mail()` (the noreply sender's own
   TLS session and a NOOP; no message is sent) in each role that sends mail (backend, queue-short, queue-long,
   scheduler); one failing or missing role fails the release step ([SOP](../sop/production-release.md), step 8).
+- **A production render refuses an ERP without a private route to the mail server** (P261; owner, 15 December 2026,
+  built after the go of 19 December 2026). `tools/prepare_runtime.py` stops before writing anything when a mail role
+  (backend, queue-short, queue-long, scheduler) has no `extra_hosts` entry for the mail server's name in
+  `production_bindings.erp.<role>`, or the entry points at an address that is not private. The name is `erp_mail_host`
+  in the profile, or else `CI_IDENTITY_SERVER_AUTHENTIK_EMAIL__HOST`. The refusal starts "Refused: this production
+  release would leave the ERP unable to send mail (P261)" and names each role and the entry to add
+  ([SOP](../sop/production-release.md), step 7).
 
 - **Proxy version** (P163): Coolify's proxy runs the Traefik pinned in `deployment/coolify-proxy.json` (3.8.3 since the security round of 20 December 2026); a change
   is applied with `tools/coolify_proxy_image.py --restart` and verified with `--check`.
@@ -133,6 +140,7 @@ tested.
 | Drift states | each stack: clean, **behind**, **not on main**, **unknown**; each mount: equal, **behind**, **changed by hand**, not compared |
 | Outside work | `tools/check_foreign_commits.py`, `.github/our-authors.txt` |
 | Logs | `tools/archive_container_logs.py` |
+| Mail route before a release | `tools/prepare_runtime.py` (`erp_mail_route_problems`; a ValueError starting "Refused: this production release would leave the ERP unable to send mail"); test `tests/test_rebuild_templates.py` |
 | Mail after a release | `tools/check_erp_mail.py --site SITE --suffix STACK` (exit 1: a role cannot reach the mail server or is missing), `erpnext_drive_integrations/operations/release_checks.py` (`outgoing_mail`); test `tests/test_check_erp_mail.py` |
 | Tests | `tests/test_promotion_plan.py`, `tests/test_drift_mounts.py`, `tests/test_foreign_commits.py` |
 

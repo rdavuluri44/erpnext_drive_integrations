@@ -16,12 +16,18 @@ import shutil
 from urllib.parse import urlsplit
 
 from render_runtime import render, FAVICON_FILES, public_mappings
+from check_erp_mail import DEFAULT_ROLES as DEFAULT_MAIL_ROLES
 import runtime_mounts
 from runtime_mounts import copy_files, identity_proxy_files, copy_dirs
 
 # P18: the ports other mail apps use (POP3, IMAP, submission, IMAPS, POP3S, ManageSieve) are never published.
 MAIL_CLIENT_PORTS = {110, 143, 587, 993, 995, 4190}
 PRIVATE_NETWORKS = [ipaddress.IPv4Network(net) for net in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.0/8', '100.64.0.0/10')]
+DEFAULT_PROJECTS = ['scanner', 'erp', 'drive', 'editor', 'mail', 'dms', 'processing']
+# P261 proposal 2: the ERP roles that send mail (the same roles the after-release mail check asks) and the setting
+# that names the deployment's outgoing mail server when the profile has no `erp_mail_host`.
+MAIL_ROLES = DEFAULT_MAIL_ROLES
+MAIL_HOST_SETTING = 'CI_IDENTITY_SERVER_AUTHENTIK_EMAIL__HOST'
 
 # Default brand (P85): a deployment replaces it through its profile (branding/README.md).
 BRAND = json.loads((Path(__file__).resolve().parents[1] / 'branding/unformat/brand.json').read_text())
@@ -216,6 +222,36 @@ def check_mail_port(binding):
         raise ValueError('Port 465 is for our service senders and binds a private address only (P18)')
 
 
+def erp_mail_route_problems(profile, settings):
+    """P261 proposal 2 (owner, 15 and 19 December 2026): a production render refuses an ERP whose mail roles have no
+    private route to the outgoing mail server. Production sent no mail for about a month because the ERP containers
+    resolved the mail server's name to its public address, where the sender port is closed; only a host entry that
+    points the name at a private address reaches it. Every role that sends mail (the roles `check_erp_mail.py`
+    checks after a release) needs that entry in `production_bindings`. The name is the profile's `erp_mail_host`,
+    or else the deployment's outgoing mail server setting. Returns plain sentences for the operator; empty when fine."""
+    if profile.get('tier') != 'production' or 'erp' not in profile.get('projects', DEFAULT_PROJECTS):
+        return []
+    name = str(profile.get('erp_mail_host') or profile.get('settings', {}).get(MAIL_HOST_SETTING)
+               or settings[MAIL_HOST_SETTING]['default']).lower()
+    if not re.fullmatch(r'[a-z0-9.-]+', name):
+        return ['erp_mail_host is not a host name']
+    erp = (profile.get('production_bindings') or {}).get('erp', {})
+    problems = []
+    for role in MAIL_ROLES:
+        addresses = [entry.partition(':')[2] for entry in (erp.get(role) or {}).get('extra_hosts', [])
+                     if entry.partition(':')[0] == name]
+        entry = 'production_bindings.erp.%s.extra_hosts' % role
+        if not addresses:
+            problems.append('the ERP role %s has no private route to the mail server %s: add "%s:<private address>" '
+                            'to %s' % (role, name, name, entry))
+        for address in addresses:
+            ip = ipaddress.IPv4Address(address)
+            if ip.is_loopback or not any(ip in net for net in PRIVATE_NETWORKS):
+                problems.append('the ERP role %s sends mail to %s at %s, which is not a private address: use the mail '
+                                "server's private address in %s" % (role, name, address, entry))
+    return problems
+
+
 def prepare(source, output, profile):
     source, output = Path(source).resolve(), Path(output).resolve()
     if output == source or source in output.parents or output in source.parents:
@@ -254,6 +290,11 @@ def prepare(source, output, profile):
                 if not re.fullmatch(r'[a-z0-9.-]+', name):
                     raise ValueError('Invalid extra host name')
                 ipaddress.IPv4Address(address)
+    # P261 proposal 2: checked before anything is written, so a refused render leaves the runtime as it was.
+    route_problems = erp_mail_route_problems(profile, json.loads((source/'deployment/stacks/inputs.json').read_text()))
+    if route_problems:
+        raise ValueError('Refused: this production release would leave the ERP unable to send mail (P261). Fix the '
+                         'profile and render again; nothing was written. ' + '; '.join(route_problems) + '.')
     if output.exists() and (not marker.exists() or json.loads(marker.read_text()) != identity):
         raise ValueError('Existing directory is not this instance runtime')
     output.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -354,7 +395,7 @@ def prepare(source, output, profile):
     render(source, build, {'domain':profile['domain'], 'public_replacements':replacements,
                            'company_logo':profile.get('company_logo'),'company_favicon_dir':profile.get('company_favicon_dir'),'landing_url':profile.get('landing_url'),
                            'asset_version':profile.get('commit')})
-    projects = profile.get('projects',['scanner','erp','drive','editor','mail','dms','processing'])
+    projects = profile.get('projects',DEFAULT_PROJECTS)
     # The chat stack (P73) is opt-in and has two names of its own; without them the renderer would fall back to
     # the bare domain, which on a test site is not a test name.
     if 'chat' in projects and not {'chat','chat-auth'} <= hosts.keys():
