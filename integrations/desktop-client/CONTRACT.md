@@ -39,6 +39,8 @@ Node to app:
 The same HTTP calls, answers and error codes as the thin client's helper for LocalSend (`/ping` and the LocalSend paths
 that `place_holder.html` calls), so the Desk's screens are shared. Each call carries `X-Thinclient-Web-Token:
 <helper_token>`; the Origin must be the Desk's; loopback only. Paths the Windows client does not have answer 404.
+A received file is written to Downloads first, then listed under `received` in `/localsend/status` as `{id, name, size}`,
+or with `failed: true`; `POST /received/<id>/saved` or `/failed` takes it off the list.
 
 ## 3. App and Desk: `window.desktopClient`
 
@@ -49,14 +51,17 @@ Set by the app before any page script, in the top frame of the Desk's own origin
 - `notify(kind, count)`: `kind` is `approval`, `mail`, `chat` or `task`. The app owns the texts and shows one only while
   the window is put away; it shows nothing for a `count` that did not grow
 - `unsaved(names)`: the apps with unsaved work (`[]` when none), for the question on Quit
-- `keepOffline(inbox, tasks)`: the last-read lists, already without pay and amounts, kept in the app's memory only
-- `signedOut()`: the person signed out; the app clears the offline copy
+- `keepOffline(inbox, tasks)`: the last-read lists, already without pay and amounts, kept in the app's memory only; each
+  is at most 50 of `{title, detail}`, strings of up to 200 characters; two empty lists clear the copy
+- `signedOut()`: the person signed out; the app clears the offline copy and the notification counts and tells the node. It
+  may be called more than once
 - `on(event, fn)`: `helper` (the helper came or went), `open` (`kind`: a notification was clicked), `visible` (`true` or
-  `false`), `update` (`{version}`: an update is ready)
+  `false`), `update` (`{version}`: an update is ready; sent again after each load of the Desk while one waits)
 - `restartForUpdate()`
 
 A missing function never breaks the Desk: it checks before each call. The app checks every value it is given
-(type, length, range) and accepts calls only from that origin's top frame.
+(type, length, range) and accepts calls only from that origin's top frame. The Desk is recognised by this object alone:
+the app puts no mark in its User-Agent.
 
 ## 4. App and local pages: `window.wcPage`
 
