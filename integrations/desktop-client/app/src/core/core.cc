@@ -54,12 +54,19 @@ bool Texts(const Json& list, size_t most, size_t length, std::vector<std::string
   return true;
 }
 
+// How long a web page finds a text: characters outside the usual range count twice.
+size_t PageLength(std::string_view s) {
+  size_t n = 0;
+  for (unsigned char c : s) n += (c & 0xC0) == 0x80 ? 0 : c >= 0xF0 ? 2 : 1;
+  return n;
+}
+
 bool Lines(const Json& list, std::vector<Line>& out) {
-  if (list.kind != Json::kArray || list.array.size() > 500) return false;
+  if (list.kind != Json::kArray || list.array.size() > 50) return false;
   for (auto& v : list.array) {
     auto title = v.Text("title"), detail = v.Text("detail");
-    if (!title || title->size() > 1200 || (v.Find("detail") && !detail) || (detail && detail->size() > 1200)) return false;
-    out.push_back({Cut(*title, 600), Cut(detail.value_or(""), 600)});
+    if (!title || PageLength(*title) > 200 || (v.Find("detail") && !detail) || (detail && PageLength(*detail) > 200)) return false;
+    out.push_back({*title, detail.value_or("")});
   }
   return true;
 }
@@ -367,7 +374,9 @@ Call ParsePageCall(std::string_view page, std::string_view name, std::string_vie
   auto j = Json::Read(args);
   if (!j || j->kind != Json::kArray) return bad;
   if (name == "hello" && j->array.empty()) { c.what = Call::kHello; return c; }
-  if (name != "act" || j->array.size() != 1 || j->array[0].kind != Json::kString || j->array[0].string.empty()) return bad;
+  if (name != "act" || j->array.size() != 1 || j->array[0].kind != Json::kString || j->array[0].string.empty() ||
+      j->array[0].string.find(' ') != std::string::npos)
+    return bad;
   for (auto& p : kPages)
     if (p.page == page && p.acts.find(" " + j->array[0].string + " ") != p.acts.npos) {
       c.what = Call::kAct;

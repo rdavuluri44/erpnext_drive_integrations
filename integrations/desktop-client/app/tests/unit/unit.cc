@@ -176,6 +176,17 @@ static void Calls() {
   CHECK(k.what == Call::kKeepOffline && k.inbox.size() == 1 && k.tasks[0].title == "c");
   CHECK(what("keepOffline", "[[{\"detail\":\"b\"}],[]]") == Call::kBad);
   CHECK(what("keepOffline", "[[]]") == Call::kBad);
+  auto lines = [](size_t n, const std::string& title) {
+    Json list = Json::Array();
+    for (size_t i = 0; i < n; i++) { Json line = Json::Object(); line.Set("title", title); list.array.push_back(line); }
+    return ParseDeskCall("keepOffline", "[" + list.Write() + ",[]]").what;
+  };
+  std::string euros;
+  for (int i = 0; i < 200; i++) euros += "\xE2\x82\xAC";
+  CHECK(lines(50, euros) == Call::kKeepOffline);
+  CHECK(lines(51, "a") == Call::kBad);
+  CHECK(lines(1, euros + "a") == Call::kBad);
+  CHECK(lines(0, "") == Call::kKeepOffline);
   CHECK(what("signedOut", "[]") == Call::kSignedOut);
   CHECK(what("run", "[]") == Call::kBad);
   CHECK(ParseDeskCall("unsaved", std::string(kCallMost + 1, ' ')).what == Call::kBad);

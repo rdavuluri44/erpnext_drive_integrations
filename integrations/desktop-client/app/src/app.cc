@@ -445,7 +445,8 @@ void App::Moved(View& view, const std::string& address) {
     sign_in_ = sign_in;
     bluetooth_ = Bluetooth::kUnknown;
     bluetooth_at_ = 0;
-    Refresh();
+    // A session that ended elsewhere leaves the Desk without a word, or with one that comes too late.
+    if (sign_in && desk_ever_) SignedOut(); else Refresh();
   }
 }
 
@@ -529,17 +530,19 @@ void App::Said(View& view, const std::string& name, const std::string& args) {
       break;
     case Call::kUnsaved: unsaved_ = call.names; if (asking_) Refresh(); break;
     case Call::kKeepOffline: offline_.Keep(std::move(call.inbox), std::move(call.tasks), GetTickCount64()); break;
-    case Call::kSignedOut:
-      offline_.Clear();
-      notices_.Clear();
-      unsaved_.clear();
-      ask_id_.clear();
-      if (node_) node_->Send(Json::Object().Set("t", "signed_out"));
-      Refresh();
-      break;
+    case Call::kSignedOut: SignedOut(); break;
     case Call::kRestart: if (!ready_version_.empty()) Quit(true, true); break;
     default: Log("bridge: a call was refused");
   }
+}
+
+void App::SignedOut() {
+  offline_.Clear();
+  notices_.Clear();
+  unsaved_.clear();
+  ask_id_.clear();
+  if (node_) node_->Send(Json::Object().Set("t", "signed_out"));
+  Refresh();
 }
 
 void App::Act(const std::string& action) {

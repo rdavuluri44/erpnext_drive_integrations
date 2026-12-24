@@ -92,6 +92,7 @@ class App {
   void ShowPage(std::shared_ptr<View>& slot, View::Role role, const std::string& page, const Json& state);
   bool DeskInFront() const;
   void Act(const std::string& action);
+  void SignedOut();
   void TellDesk(const std::string& name, const Json& value);
   void Tell(View& view, const std::string& name, const std::string& json);
   void RunOnDesk(const std::string& script);
