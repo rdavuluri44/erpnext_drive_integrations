@@ -611,7 +611,7 @@ void App::Do(View& view, KeyAction action, const Key& key, bool down) {
 void App::WatchCtrl() {
   OnWindowThread([] {
     if (!g_app || !g_app->ctrl_tab_ || !g_app->desk_) return;
-    if (GetAsyncKeyState(VK_CONTROL) < 0) g_app->WatchCtrl(); else g_app->Do(*g_app->desk_, KeyAction::kDesk, {VK_CONTROL}, false);
+    if (GetKeyState(VK_CONTROL) < 0) g_app->WatchCtrl(); else g_app->Do(*g_app->desk_, KeyAction::kDesk, {VK_CONTROL}, false);
   }, 30);
 }
 

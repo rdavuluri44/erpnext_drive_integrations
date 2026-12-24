@@ -159,6 +159,8 @@ def bridge(wc):
     desk("try { window.desktopClient = 1 } catch (e) {} try { delete window.desktopClient } catch (e) {} 0")
     check("a page cannot replace it", desk("typeof desktopClient") == "object")
     check("the helper's address and token", desk("desktopClient.helper()") == {"base": f"http://127.0.0.1:{node.helper.server_port}", "token": node.token})
+    check("passkeys by phone are offered by the engine", desk("PublicKeyCredential.getClientCapabilities().then((c) => c.hybridTransport)") is True)
+    check("Keyboard Lock itself says no", str(desk("navigator.keyboard.lock().then(() => 'locked', (e) => 'refused ' + e.name)")).startswith("refused"))
     check("the Desk reaches the helper", desk("fetch(desktopClient.helper().base + '/ping', {headers: {'X-Thinclient-Web-Token': desktopClient.helper().token}}).then((r) => r.status)") == 200)
     check("a frame has no bridge", sites.run("frame", "typeof window.desktopClient + typeof window.wcPage") == "undefinedundefined")
     check("Keyboard Lock is refused", desk("navigator.permissions.query({name: 'keyboard-lock'}).then((p) => p.state)") == "denied", desk("navigator.permissions.query({name: 'keyboard-lock'}).then((p) => p.state)"))
@@ -180,7 +182,8 @@ def keys(wc):
         win.press(combo)
         time.sleep(0.4)
         return sites.run("desk", "keys"), sites.run("frame", "keys")
-    for combo in ("ctrl+tab", "ctrl+pagedown", "ctrl+pageup", "ctrl+n", "ctrl+t", "ctrl+w", "alt+pagedown", "alt+pageup", "ctrl+s"):
+    for combo in ("ctrl+tab", "ctrl+pagedown", "ctrl+pageup", "ctrl+n", "ctrl+t", "ctrl+w", "alt+pagedown", "alt+pageup", "ctrl+s", "ctrl+c",
+                  "ctrl+h", "ctrl+j", "ctrl+l", "ctrl+u", "ctrl+o", "ctrl+shift+n", "ctrl+shift+i", "f11", "f12", "ctrl+shift+tab"):
         got = typed("desk", combo)[0]
         check(f"{combo} reaches the Desk once", got.count(combo) == 1, got)
     check("nothing of the browser opened", len(win.windows(wc.process.pid)) == 1, [win.class_of(h) for h in win.windows(wc.process.pid)])
@@ -415,6 +418,7 @@ def next_start():
         check("remote debugging cannot be switched on", s.connect_ex(("127.0.0.1", 9333)) != 0)
     pages = [win.rights(p) for p in win.tree(wc.process.pid) if win.kind(p) == "renderer"]
     check("nor the sandbox off", pages and all(r and r["integrity"] == "0x0" and r["restricting"] for r in pages), pages)
+    check("no secret in the log", not any(m[k] in log() for m in node.said("config") for k in ("proxy_password", "helper_token")))
     node.end()
     until(lambda: "page: offline" in log()[at:], 15)
     check("Windows may end the session", win.user32.SendMessageW(wc.window, 0x11, 0, 0) == 1)
