@@ -3,8 +3,8 @@
 $ErrorActionPreference = 'Stop'
 $update = Split-Path $PSScriptRoot
 $node = Get-Content "$update\..\node\README.md" -Raw
-if ($node -notmatch 'windowsgui') {   # until the node's branch is merged with this one
-  Write-Host '::warning::NOT TESTED: the node on this branch has no build command with its tags yet'
+if ($node -match '-tags "\$\(cat ') {   # step 0's command, until the node's branch is merged with this one
+  Write-Host '::warning::NOT TESTED: the node on this branch is still the one of step 0; build.ps1 refuses it'
   exit 0
 }
 $work = Join-Path ([IO.Path]::GetTempPath()) "wc-release-$([guid]::NewGuid().ToString('N'))"
