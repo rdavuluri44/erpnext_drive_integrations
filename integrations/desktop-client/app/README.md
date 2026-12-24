@@ -100,6 +100,8 @@ password, a key, a person or a page's text.
 - Chromium gives Keyboard Lock to any page without asking unless its `KeyboardLockPrompt` feature is on; so it is
   switched on and the answer is set to no.
 - Clearing passwords or closing connections with an empty callback ended CEF 158.0.7 at once: always give one.
+- CEF 156.0.35 ends when it makes a page area while Chrome's assistant (`Glic`) is on: it is switched off, with
+  Chromium's own experiments. `tests/e2e/crash.py` finds such a place with the publisher's symbols.
 - Chrome keeps some keys for itself. `OnPreKeyEvent` sees them first; the page gets them through the engine's own
   developer interface, inside the process.
 

@@ -20,12 +20,16 @@ class BrowserSide : public CefApp, public CefBrowserProcessHandler {
     if (!process.empty()) return;
     for (const char* s : {"no-first-run", "no-default-browser-check", "disable-background-networking", "disable-component-update", "disable-domain-reliability",
                           "disable-breakpad", "disable-crash-reporter", "no-pings", "hide-crash-restore-bubble",
+                          // No experiments of Chromium's developers: a release behaves as it was tested.
+                          "disable-field-trial-config",
                           // The Desk goes on reading its counts while the window is put away.
                           "disable-background-timer-throttling", "disable-renderer-backgrounding"})
       line->AppendSwitch(s);
     // Keys outside our window: media keys, and Keyboard Lock, which this Chromium gives without asking unless its question
     // is on; the answer is then set to no.
-    line->AppendSwitchWithValue("disable-features", "HardwareMediaKeyHandling");
+    // Glic is Chrome's assistant. We have no use for it, and in CEF 156.0.35 its window code ended the program when a page
+    // area was made (ActorUiContentsContainerController::OnWebContentsAttached: the page is in no tab yet).
+    line->AppendSwitchWithValue("disable-features", "HardwareMediaKeyHandling,Glic,GlicActor,GlicActorUi");
     line->AppendSwitchWithValue("enable-features", "KeyboardLockPrompt");
   }
   void OnContextInitialized() override {
