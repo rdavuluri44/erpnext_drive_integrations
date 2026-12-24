@@ -35,6 +35,7 @@ try {
     go build -mod=readonly -trimpath -ldflags '-s -w -H=windowsgui' -o "$work\update.exe" ./cmd/update; Need 'the updater'
     go build -mod=readonly -trimpath -o "$work\pack.exe" ./cmd/pack; Need 'pack'
   } finally { Pop-Location }
+  & "$module\app\tools\notices.ps1" -App $App -Programs $Node, "$work\update.exe" -Sources "$module\node", $PSScriptRoot
   $more = @(); if ($Logo) { $more = '--logo', $Logo }
   & "$work\pack.exe" build --app $App --pages "$module\app\pages" --node $Node --node-tags $tags --update "$work\update.exe" --config $Config --version $Version --icons $Icons --out $Out @more
   Need 'the package'
