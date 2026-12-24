@@ -1,0 +1,182 @@
+# Visible cells in spreadsheets (Alt+;)
+
+## 1. What it is for, and who uses it
+
+Everyone who works in filtered spreadsheets in the office editor (ONLYOFFICE, opened from Drive). With a filter on,
+ONLYOFFICE's paste also writes into the rows the filter hides, so pasted values land on rows nobody sees. Our
+plugin **Visible cells** adds Excel's **Alt+;** ("select visible cells only") and makes paste and fill on that
+selection write only into the visible rows. The admin installs it once with the editor; there is nothing to set.
+
+## 2. Setting it up from scratch
+
+1. The plugin is part of the editor stack: `integrations/onlyoffice/plugins/visiblecells` is copied into the runtime
+   (mount `editor_onlyoffice_3`) and mounted read-only as the editor's plugin folder
+   `/var/www/onlyoffice/documentserver/sdkjs-plugins/visiblecells` (`deployment/stacks/editor-onlyoffice.compose.json`).
+2. Deploying the editor stack is enough: ONLYOFFICE lists every folder in its plugin folder and starts this one with
+   every spreadsheet. A new mount means the editor container is recreated once (about two minutes without the
+   editor; open files are saved first, see [office editor](office-editor.md)).
+3. **Check at the end** (filtered test sheet, made-up data): the checklist in section 5.
+
+## 3. The workflow
+
+**Select only the visible cells**
+
+1. Filter the list as usual.
+2. Select the cells to work on: a block, whole columns, or the whole sheet.
+3. Press **Alt+;**. The selection now holds only the visible cells; hidden rows (and hidden columns) are left out.
+   The same command is in the cell menu (right-click): **Select visible cells (Alt+;)**.
+4. A short note at the bottom of the editor says **"N visible rows selected"** ("1 visible row selected" for one) for
+   about 3 seconds, so it is clear the selection worked (P275, owner, 20 December 2026). The note is only on the
+   screen: the file and the cells' formatting are not changed. It does not show when the plugin is installed from
+   the marketplace (another origin, menus only).
+
+**Then, on that selection:**
+
+| To | Press | What happens |
+|---|---|---|
+| Copy the visible rows (for example to another sheet or another file) | Ctrl+C, then Ctrl+V where they go | Only the visible rows are copied; they arrive one under the other. |
+| Paste into the visible rows | Ctrl+V | The first copied row goes into the first visible row, the next into the next visible row, and so on. Hidden rows are not touched. One copied row (or one value) goes into every visible row of the selection. |
+| Fill the first row down | Ctrl+D | The first visible row is copied into the other visible rows; formulas follow their row (`=C2*2` becomes `=C7*2` in row 7). |
+| Clear | Delete | Only the visible cells are cleared. |
+| Undo | Ctrl+Z | Each paste or fill is one step. |
+
+**Without the keyboard** (for example on a tablet): the cell menu has **Paste into visible rows** (a small window:
+press Ctrl+V or paste in it, then **Paste**) and **Fill down into visible rows**.
+
+**Good to know**
+
+- Copy, Delete, Ctrl+D and dragging the fill handle already skip the rows a *filter* hides in ONLYOFFICE, also
+  without Alt+;. Paste is the one that does not; that is why paste needs Alt+; first.
+- A paste starts at the top-left selected cell. If more rows are pasted than the selection shows, the plugin carries on
+  into the next visible rows below it, still skipping hidden ones.
+- An empty value in the pasted rows empties that cell but keeps its formatting, comments, data validation and
+  conditional formatting (P272, 16 December 2026; before, the cell was cleared completely).
+- Text and numbers are pasted as values. A copied formula arrives as its result (that is what the clipboard
+  carries); use Ctrl+D to copy a formula down.
+- While a cell is being typed in, Alt+; and Ctrl+D do what the editor normally does.
+
+**The filter window with the keyboard only** (P272, 16 December 2026; to be agreed by the owner before merging)
+
+Open a column's filter with **Alt+↓** on its heading cell (ONLYOFFICE's own key). The window has three parts: the
+search box, the list of values, and the menu (sort, text or number filters, Clear, Reapply).
+
+| Where the cursor is | Key | What happens |
+|---|---|---|
+| Window opens | | The cursor is in the search box (ONLYOFFICE's own). |
+| Search box | typing (also C) | Narrows the list of values (ONLYOFFICE's own). |
+| Search box | Tab or ↓ | To the list of values; the first value ("Select all") is marked. |
+| Search box | Shift+Tab | To the menu. |
+| List of values | ↑ ↓ | Move through the values (ONLYOFFICE's own). |
+| List of values | Space | Tick or untick the marked value (ONLYOFFICE's own). |
+| List of values | Tab | To the menu; its first item is marked. |
+| List of values | Shift+Tab | Back to the search box. |
+| Menu | ↑ ↓ | Move through the items (hidden and greyed-out items are skipped; wraps round). |
+| Menu | Enter | Does the marked item, as a click would: sort, Clear, Reapply; on an item with an arrow (text or number filter, colours) it opens its list. |
+| Menu | → | Opens the marked item's list. |
+| Item's list | ↑ ↓, Enter | Move, and pick (for example "Equals..." opens ONLYOFFICE's custom filter window). |
+| Item's list | ← or Esc | Back to the menu item. |
+| Menu | Tab | Back to the search box (the cycle: search → values → menu → search). |
+| Menu | Shift+Tab | To the list of values. |
+| List of values or menu | C | Clears this column's filter and closes the window (as Excel's "Clear filter"); nothing happens when the column has no filter. |
+| Search box or list of values | Enter | Applies the ticked values and closes the window (ONLYOFFICE's OK button; it refuses an empty choice, as with the mouse). |
+| Anywhere in the window | Esc | Closes the window without applying (ONLYOFFICE's own). |
+
+Ctrl+C, Shift+C and keys with Alt keep their normal meaning. Colour lists (sort or filter by colour) are still
+picked with the mouse.
+
+**Frozen panes that hide the rows above them** (P272, 16 December 2026; to be agreed by the owner before merging)
+
+A file saved while its view was scrolled (for example in Excel, with row 2 at the top and two rows frozen) opens with
+its frozen area starting at that row: row 1 is above it, cannot be scrolled to, and "Unhide" does nothing because the
+row is not hidden. The plugin puts that right by itself:
+
+| Situation | What happens | What the person sees |
+|---|---|---|
+| A spreadsheet opens, or another sheet is chosen, and its panes are frozen while its view starts below row 1 (or right of column A), with the rows (columns) before it not hidden | The same number of rows and columns is frozen again from the top of the sheet; the selection stays where it was | Row 1 (column A) is visible again above the frozen line; the frozen line is where it was in the file's frozen rows |
+| The rows above are hidden on purpose | Nothing | The sheet as saved |
+| Panes frozen from the top, or nothing frozen | Nothing | The sheet as saved |
+
+It is a change of view only (no cell changes). Like a freeze done by hand, it is saved with the file, so the next
+opening is already right, and Ctrl+Z straight after opening would bring the old view back.
+
+**Sheets with the keyboard** (P275; owner, 20 December 2026: "no to three key combination / try shift+pg.up/down",
+then "all good. go with your recommend"; the same on a PC and a thin client)
+
+| Key | What happens |
+|---|---|
+| Alt+PageUp / Alt+PageDown | ONLYOFFICE's own: the previous / next sheet. |
+| Alt+↑ / Alt+↓ | ONLYOFFICE's own, as before: on a cell with a drop-down list it opens the list, on a filter heading cell the column's filter, elsewhere the pick-from-list. |
+| Ctrl+PageUp / Ctrl+PageDown | Not touched by the plugin. On a thin client they are for the open files' tabs (P277); in Chrome on a PC the browser keeps them for its own tabs. |
+| ~~Alt+Home / Alt+End~~ | No longer the plugin's (replaced 20 December 2026): Chrome takes Alt+Home for its home page. |
+
+After Alt+;, Alt+PageUp, Alt+PageDown, Alt+↑ and Alt+↓, letting go of Alt no longer shows ONLYOFFICE's key tips (the
+letters over the toolbar); Alt pressed and released on its own still shows them (found with real key presses,
+16 December 2026: until then the key tips showed after Alt+; and over a filter window or list opened with Alt+↓, and
+the next letter typed went to them instead of the filter's search box).
+
+## 4. The logic
+
+- **Alt+; as in Excel** (owner, 14 December 2026: "i need the same key combination like how microsoft works.
+  Alt+;"; "its a deal breaker"). Excel's own key, so nobody learns a new one.
+- **Only what ONLYOFFICE lacks is added** (checked on 10.0.0 build 169, 14 December 2026): its copy, Delete,
+  Ctrl+D and fill handle already skip filtered rows, and its copy of a selection of several areas already copies
+  only those areas. It has no command that selects the visible cells, and its paste writes into hidden rows (into
+  one cell as well as into a selection of several areas, where it repeats the block at every area). The plugin adds
+  the selection, and paste and fill-down that write only into visible rows.
+- **Plain text from the clipboard:** the plugin reads the clipboard's text (tab between cells, a line between rows),
+  the same text any spreadsheet program puts there, so it also works for data copied from another file or program.
+- **One undo step per paste or fill**, so a mistake is one Ctrl+Z away.
+- **Sheets with ONLYOFFICE's own Alt+PageUp / Alt+PageDown, a note after Alt+;** (P275, owner, 20 December 2026).
+  Alt+Home / Alt+End did not work in Chrome (it takes Alt+Home for its home page); the owner: "lets fix one
+  combination that works same on both os.browser and image for changing sheets in the editor". Alt+Shift+PageUp /
+  PageDown were free (Chromium's `chrome/browser/ui/accelerator_table.cc` gives PageUp / PageDown only to Ctrl and
+  Ctrl+Shift; ONLYOFFICE 10.0.0's `cell/model/Shortcuts.js` only to plain, Shift, Ctrl and Alt); the owner: "no to
+  three key combination / try shift+pg.up/down". Shift+PageUp / Shift+PageDown are taken: ONLYOFFICE extends the
+  selection one screen up / down with them (`SelectUpOneScreen` / `SelectDownOneScreen`), so they were not used.
+  Recommended and agreed ("all good. go with your recommend"): Alt+PageUp / Alt+PageDown back to ONLYOFFICE's own
+  sheet switch, the file tabs on Ctrl+PageUp / Ctrl+PageDown (P277). For Alt+;, the owner asked for a pale colour on
+  the selection ("pl give some other pale color shade so user can be sure of the selection is working"): the editor
+  draws a selection of several areas in a fixed grey at 15% and has no setting or public call for its colour, and a
+  fill written into the cells would change the file, so a short note "N visible rows selected" was recommended and
+  agreed instead.
+- ~~**Sheets with Alt+Home / Alt+End, files with Alt+PageUp / Alt+PageDown**~~ (replaced 20 December 2026 by the entry
+  above) (owner, 16 December 2026, P275): one set
+  of keys on every PC and thin client. ~~Alt+↑ / Alt+↓ for sheets~~ (agreed first the same day, replaced: they open
+  drop-down lists and pick-from-list in ONLYOFFICE, and the owner: "we can't lose that feature"). Alt+PageUp /
+  Alt+PageDown used to switch sheets in ONLYOFFICE; they now belong to the open files (P277) and, on a thin client,
+  the browser's tabs (P276). Checked in a real Chromium 156 window (X server key presses, 16 December 2026): the page
+  receives Alt+Home, Alt+End, Alt+PageUp, Alt+PageDown (and Alt+Shift+PageUp / PageDown, the fallback considered),
+  also inside the editor, and stopping Alt+Home keeps Chrome from going to its home page (without the stop it does);
+  Ctrl+PageUp / Ctrl+PageDown are taken by the browser for its tabs.
+
+## 5. The code, settings and the check
+
+- **Code:** `integrations/onlyoffice/plugins/visiblecells` (`scripts/core.js`: the logic, no editor needed;
+  `scripts/code.js`: the commands, menu and keyboard; `paste.html` and `scripts/paste.js`: the paste window;
+  `scripts/filterkeys.js`: the filter window's keys; `scripts/frozenview.js`: frozen panes frozen again from the
+  top; `scripts/sheetkeys.js`: no key tips after Alt with ONLYOFFICE's own sheet, list and filter keys, P275; the note
+  after Alt+; is `showNote` in `scripts/code.js`, its text `visibleRowsNote` in `scripts/core.js`).
+  Register entry OFFICE-9 in `docs/upstream-customizations.md` lists what it relies on.
+- ~~**The message for the file tabs (P275, for P277)**~~ (replaced 20 December 2026): the plugin no longer posts
+  `{source: 'cloud-editor-keys', type: 'file-tab', step}`; the file tabs use Ctrl+PageUp / Ctrl+PageDown (P277).
+- **Settings:** none. The note after Alt+; shows for 3 seconds (`NOTE_MS`, fixed in the code). Two limits are fixed in the code: at most 5,000 separate areas in one selection, and 200,000
+  rows looked at in one go (a filtered list of 5,000 rows takes about a quarter of a second).
+- **Tests:** `tests/test_onlyoffice_visiblecells.py` and `tests/onlyoffice_visiblecells.test.js`.
+- **Checklist after every editor upgrade** (test site, a filtered sheet with made-up data, a "payments" layout with
+  hidden rows in between):
+  1. select a block of the list, Alt+;: only the visible rows are selected;
+  2. Ctrl+C, then Ctrl+V on another sheet: the visible rows arrive one under the other;
+  3. select an empty column next to the list, Alt+;, Ctrl+V three lines: they land in the first three visible rows,
+     the hidden rows stay as they were;
+  4. a formula in the first row, select the column, Alt+;, Ctrl+D: every visible row has it, with its own row number;
+  5. Alt+; then Delete: hidden cells keep their values;
+  6. Ctrl+Z after 3 and 4: one step each;
+  7. (P272) on the filter heading, Alt+↓, then walk the key table above: Tab, Tab, Tab comes back to the search box;
+     Space ticks; Enter applies; C clears; in the menu ↑ ↓ and Enter sort, → opens "Text filter", ← comes back;
+  8. (P272) open a sample file frozen with its view at row 2 (`topLeftCell="A2"`, two rows frozen): row 1 shows above
+     the frozen line; the same on a second such sheet when it is chosen; a sheet whose row 1 is hidden stays as saved.
+  9. (P275) a workbook of four sheets (the second hidden) with a filter and a drop-down list on the first:
+     Alt+PageDown goes to the next shown sheet, Alt+PageUp back, with no key tips after Alt; Alt+↓ on the drop-down cell opens its
+     list and on the filter heading the filter, typing then goes into the filter's search box, with no key tips;
+     Alt+; shows "N visible rows selected" for about 3 seconds, the file is not marked as changed, and no key tips
+     show; Ctrl+PageUp / Ctrl+PageDown are not stopped by the plugin.

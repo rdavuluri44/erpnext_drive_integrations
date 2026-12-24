@@ -9,7 +9,10 @@ Two things are ruled here:
 * **What a chat message carries** for such a file (`message`), so every client shows the same.
 
 The numbers are settings in `rules.py` (`fetches_per_person_hour`, `chat_files_per_person_day`, `chat_upload_mb`,
-`chat_refused_types`).
+`chat_refused_types`, and for a file fetched in parts `part_file_mb`, `part_mb`, `parts_per_person_hour`).
+
+**A large file in parts** (P244, #225 need 11, 13 December 2026): `fetch` with `start` and `version` answers one part
+(`part_args`, `part_end`), so the phone fetches a big file over a weak signal and goes on where it stopped.
 """
 import re
 
@@ -46,6 +49,8 @@ MESSAGES = {
     'type_refused': 'Files of this type are not sent in chat.',
     'not_an_image': 'Only a picture has a preview.',
     'not_found': 'This file was not found.',
+    'part_invalid': 'Name the part to fetch: where it starts in the file, and the file\'s version.',
+    'log_unavailable': 'The file cannot be opened now. Try again in a few minutes.',
 }
 
 
@@ -55,6 +60,29 @@ def room_id(value):
     if not ROOM_ID.fullmatch(value):
         raise LinkError(MESSAGES['room_invalid'], 'room_invalid')
     return value
+
+
+START = re.compile(r'[0-9]{1,15}')
+# An ETag as Drive writes it, without its quotes: printable ASCII without a space or a quote (it goes into If-Match).
+VERSION = re.compile(r'[!#-~]{1,200}')
+
+
+def part_args(start, version):
+    """The part a caller names: `start` (a byte offset, as a whole number) and `version` (as `details` answered it),
+    or a refusal (`part_invalid`)."""
+    start = str(start).strip() if isinstance(start, (str, int)) and not isinstance(start, bool) else ''
+    version = version.strip() if isinstance(version, str) else ''
+    if not START.fullmatch(start) or not VERSION.fullmatch(version):
+        raise LinkError(MESSAGES['part_invalid'], 'part_invalid')
+    return int(start), version
+
+
+def part_end(start, size, part_bytes):
+    """The last byte of the part that starts at `start` (at most `part_bytes` long, never past the file's end), or
+    a refusal (`part_invalid`) for a start that is not inside the file."""
+    if start >= size:
+        raise LinkError(MESSAGES['part_invalid'], 'part_invalid')
+    return min(start + part_bytes, size) - 1
 
 
 def link_name(value):

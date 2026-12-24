@@ -1,0 +1,19 @@
+# While the build VM runs (P279): every minute, stop it after builds.idle_stop_minutes without a connection or work,
+# so its memory and processor time go back to the thin client. Started with the VM, stopped with it.
+[Unit]
+Description=Thin client build VM idle check (P279)
+PartOf=thinclient-buildvm.service
+# Never in the install, remove, make-a-stick, erase or reset modes (timers.target comes with basic.target).
+ConditionKernelCommandLine=!tc_mode=install
+ConditionKernelCommandLine=!tc_mode=remove
+ConditionKernelCommandLine=!tc_mode=makestick
+ConditionKernelCommandLine=!tc_mode=erase
+ConditionKernelCommandLine=!tc_mode=reset
+# P293's check mode never starts them either.
+ConditionKernelCommandLine=!tc_mode=check
+ConditionPathExists=!/run/thinclient-menu
+
+[Timer]
+OnActiveSec=60
+OnUnitActiveSec=60
+AccuracySec=5

@@ -1,0 +1,27 @@
+# Desk N (P281): a thin client of its own in a VM, on its own monitor, with its own keyboard and mouse. Started and
+# stopped by thinclient-host.service, never at boot by itself. thinclient-host desk N makes the desk's own disk once
+# (on TC_DESKS) and becomes QEMU, which drops to the desk's own user once started. Its slice gives desk 1 the highest
+# processor and disk weight and protects its memory, then desk 2, then 3 and 4; the build VM (P279) comes last.
+# Restarts after a failure, at most 3 times in 10 minutes; then the host shows "Desk N could not start…".
+[Unit]
+Description=Thin client desk %i (P281)
+After=thinclient-host-mode.service thinclient-host-screen.service
+StartLimitIntervalSec=600
+StartLimitBurst=3
+
+[Service]
+Type=exec
+Slice=thinclient-host-desk%i.slice
+ExecStart=/usr/local/sbin/thinclient-host desk %i
+ExecStop=/usr/local/sbin/thinclient-host desk-stop %i
+ExecStopPost=/usr/local/sbin/thinclient-host desk-ended %i
+TimeoutStopSec=90
+TimeoutStartSec=300
+KillMode=mixed
+Restart=on-failure
+RestartSec=5
+UMask=0077
+PrivateTmp=yes
+# No ProtectHome=: it hides /run/user, where the host screen's Wayland socket is (QEMU's window could not open; found on
+# the virtual PC, 18 December 2026).
+NoNewPrivileges=yes

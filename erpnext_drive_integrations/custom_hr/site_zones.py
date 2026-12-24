@@ -19,11 +19,19 @@ Zone decisions follow the key-phone rule (P172; owner review on #319), as the ad
 from the person's key phone (`phone_only` otherwise) and carry a reason of 5 to 1,000 characters (`reason_needed`),
 and are recorded in the Activity Log (subject `site-zone`).
 
-Calls (see API.md "Site zones"): `zones` (GET), `zone_settings`, `propose_circle`, `decide_zone`, `retire_zone`
-(POST); `invitations` and `people` (GET) for sending a walk invitation from the phone (issue_token). A refusal answers
+P298 (19 December 2026): a zone may also be drawn on the map (`propose_drawn`: the corners, signed by the key phone,
+safe to repeat by its request ID), by those who may walk the site's edge (the admin, or an open invitation). A drawn
+zone starts "not confirmed on site"; a corner walk (`site_boundary_service.start` with `confirm`) or a check-in inside
+it by its drawer or the site's project manager confirms it. Fourth setting per site, `drawn_needs_site_confirm` (default
+on): while on, an unconfirmed drawn zone lets nobody in, even when approved. Circles and walked zones are unchanged.
+
+Calls (see API.md "Site zones"): `zones` (GET), `zone_settings`, `propose_circle`, `propose_drawn`, `decide_zone`,
+`retire_zone` (POST); `invitations` and `people` (GET) for sending a walk invitation from the phone (issue_token). A refusal answers
 409 `{ok: false, code, message}`, a permission refusal 403 `{ok: false, code: not_allowed, message}`. Notices carry
 no names and no numbers.
 """
+
+import json
 
 import frappe
 from frappe.utils import now_datetime
@@ -43,7 +51,11 @@ LABEL_MAX = 60
 PEOPLE_LIMIT = 20
 PEOPLE_READ = 100  # rows read for one search, so `more` is right after accounts that are not enabled are dropped
 RECORD = 'site-zone'  # the Activity Log subject of zone decisions
-NOT_NOW = ('no_check_in', 'send_only')  # guard refusals that only mean "not approvable now" (add_zone)
+OFF_LOGGED = 'custom_hr:drawing-off'  # why drawing is off, already in the Error Log; cleared once the limits read again
+OFF_LOGGED_SECONDS = 30 * 24 * 3600  # about as long as an Error Log entry is kept
+# Guard refusals that only mean "not approvable now" (_may_approve_now). `signature_needed`: no signed decision came with
+# it (the phone app signs a drawing or a walk, not the approval); one that came and does not hold refuses everything.
+NOT_NOW = ('no_check_in', 'send_only', 'signature_needed')
 
 
 def values():
@@ -52,7 +64,7 @@ def values():
 
 def refuse(error):
     frappe.local.response['http_status_code'] = 409
-    return {'ok': False, 'code': getattr(error, 'code', 'refused'), 'message': str(error)}
+    return {'ok': False, 'code': getattr(error, 'code', 'refused'), 'message': str(error), **getattr(error, 'more', {})}
 
 
 def deny(message):
@@ -86,13 +98,72 @@ def settings_of(row):
     (domain.outside_setting), `project_manager` and 30 km."""
     row = row or {}
     approver = row.get('zone_approver') if row.get('zone_approver') in APPROVERS else 'project_manager'
+    confirm = row.get('drawn_needs_site_confirm')
     return {'zone_approver': approver, 'outside_zones': outside_setting(row.get('outside_zones')),
-            'zone_max_distance_km': _distance_km(row.get('zone_max_distance_km'))}
+            'zone_max_distance_km': _distance_km(row.get('zone_max_distance_km')),
+            # P298: required unless the admin switched it off (no value, a site saved before P298: required)
+            'drawn_needs_site_confirm': confirm in (None, '') or bool(int(confirm))}
 
 
 def site_settings(site):
     return settings_of(frappe.db.get_value('Field Site', site, ['zone_approver', 'outside_zones',
-                                                                'zone_max_distance_km'], as_dict=True))
+                                                                'zone_max_distance_km', 'drawn_needs_site_confirm'],
+                                           as_dict=True))
+
+
+def source_of(zone):
+    """P298: walked, circle or drawn; a zone from before P298 has none (a polygon was walked)."""
+    return zone.get('source') or ('circle' if zone.get('shape') == 'Circle' else 'walked')
+
+
+def drawn_capability():
+    """P298: `bootstrap`'s `drawn_zones`: this server takes a zone drawn on the map (`propose_drawn`), with the limits
+    the phone checks first (`drawn_values`) and the check-in margin around the line; None while drawing is off."""
+    try:
+        limits = drawn_values()
+    except RuleError:
+        return None
+    return {k: limits[k] for k in ('min_area_m2', 'max_area_m2', 'max_points', 'margin_m')}
+
+
+def drawn_values():
+    """P298 (owner and MD, 22 December 2026): a walk's limits, but the largest area is a drawing's own: the admin's
+    `drawn_max_area_m2` (Phone App Settings), never above `max_area_m2`. A limit that cannot be used switches off drawing
+    only: logged once in 30 days (again for another cause, or after it was corrected) and refused `drawing_off`, never in the way of `bootstrap` or a check-in."""
+    from erpnext_drive_integrations.custom_hr import app_settings
+    try:
+        limits = values()
+        largest = app_settings.check(app_settings.BY_KEY['drawn_max_area_m2'], app_settings.value('drawn_max_area_m2'))
+        largest = min(largest or 0, limits['max_area_m2'])
+        if largest <= limits['min_area_m2']:
+            raise RuleError('The largest drawn zone must be above the smallest site area.', 'setting_invalid')
+    except Exception as error:  # noqa: BLE001  whatever is wrong with a limit, only drawing stops
+        if frappe.cache.get_value(OFF_LOGGED) != repr(error):  # every `bootstrap` comes here
+            frappe.cache.set_value(OFF_LOGGED, repr(error), expires_in_sec=OFF_LOGGED_SECONDS)
+            # defer_insert: a read's own rows may be rolled back
+            frappe.log_error(title='Drawing zones on the map is off: a limit cannot be used', defer_insert=True)
+        raise RuleError('Zones cannot be drawn on the map now: a setting needs correcting. Ask the admin.',
+                        'drawing_off')
+    if frappe.cache.get_value(OFF_LOGGED):
+        frappe.cache.delete_value(OFF_LOGGED)
+    return {**limits, 'max_area_m2': largest}
+
+
+# Owner, 22 December 2026 (#476); the phone says the same words (core Zones.refusal), held together by a test.
+OVER_THE_LIMIT_NOW = 'This drawing is larger than the limit set now. Ask for a smaller one, or raise the limit in the settings.'
+
+
+def check_drawn_area(zone):
+    """P298: a drawing waiting for approval still fits the largest drawn area, which the admin may have lowered since; a
+    corner walk's shape is a walk's."""
+    if source_of(zone) == 'drawn' and zone.get('confirmed_how') != 'walk' \
+            and float(zone.get('area_m2') or 0) > drawn_values()['max_area_m2']:
+        raise RuleError(OVER_THE_LIMIT_NOW, 'drawn_too_large')
+
+
+def needs_site_confirm(zone, settings):
+    """P298: a drawn zone not yet confirmed on site, at a site that requires the confirmation."""
+    return source_of(zone) == 'drawn' and not zone.get('site_confirmed') and settings['drawn_needs_site_confirm']
 
 
 def check_distance(site, latitude, longitude):
@@ -155,8 +226,14 @@ def zones_for(site):
     main = points_for(site)
     if main:
         shapes.append({'points': main})
+    settings = None
     for zone in frappe.get_all(ZONE, filters={'site': site, 'status': 'Approved'},
-                               fields=['name', 'shape', 'center_latitude', 'center_longitude', 'radius_m']):
+                               fields=['name', 'shape', 'center_latitude', 'center_longitude', 'radius_m', 'source',
+                                       'site_confirmed']):
+        if zone.get('source') == 'drawn':
+            settings = settings or site_settings(site)
+            if needs_site_confirm(zone, settings):
+                continue  # P298: drawn on the map and not yet confirmed on site: lets nobody in
         if zone.shape == 'Circle':
             shapes.append({'center': (zone.center_latitude, zone.center_longitude), 'radius_m': zone.radius_m})
         else:
@@ -201,9 +278,9 @@ def _on_key_phone(reason):
 
 def _may_approve_now(reason):
     """Whether this request meets the key-phone rule for an approval at once (`add_zone`). Only "not approvable now"
-    (`NOT_NOW`: no check-in yet, a send-only token) leaves the zone waiting as `Proposed`, so proposing from a
-    computer still works; any other refusal (`away_today`, which has already ended the sessions, `key_suspended`, ...)
-    refuses the whole request, rolled back as everywhere else."""
+    (`NOT_NOW`: no check-in yet, a send-only token, no signed decision) leaves the zone waiting as `Proposed`, so
+    proposing from a computer still works; any other refusal (`away_today`, which has already ended the sessions,
+    `key_suspended`, a signature that does not hold, ...) refuses the whole request, rolled back as everywhere else."""
     from erpnext_drive_integrations.custom_hr import presence, presence_rules
     if presence.request_device() != presence_rules.PHONE or presence_rules.reason_problem(str(reason or '').strip()):
         return False  # checked first: the guard is asked only for a request that could pass
@@ -267,15 +344,21 @@ def _closed(zone):
         frappe.log_error(title='Site zones: the waiting notice was not closed')
 
 
-def add_zone(site, label, user, shape, points=(), circle=None, area=0.0, session=None, reason=None):
+def add_zone(site, label, user, shape, points=(), circle=None, area=0.0, session=None, reason=None, source=None):
     """Keep a proposed zone; approved at once when its proposer may decide it and the request meets the key-phone
-    rule (the guard, the key phone, a reason). Answers the zone."""
+    rule (the guard, the key phone, a reason). Answers the zone. `source` (P298): walked, circle or drawn; a walked
+    zone is confirmed on site by its walk, a drawn one starts unconfirmed."""
+    source = source or ('circle' if shape == 'Circle' else 'walked')
     zone = frappe.get_doc(dict(doctype=ZONE, site=site, zone_label=label, shape=shape, status='Proposed',
-                               area_m2=round(area, 1), proposed_by=user, proposed_on=now_datetime(), session=session))
+                               area_m2=round(area, 1), proposed_by=user, proposed_on=now_datetime(), session=session,
+                               source=source, site_confirmed=1 if source == 'walked' else 0))
+    if source == 'walked':
+        zone.confirmed_by, zone.confirmed_on, zone.confirmed_how = user, now_datetime(), 'walk'
     if circle:
         zone.center_latitude, zone.center_longitude, zone.radius_m = circle
-    for lat, lon, acc in points:
-        zone.append('points', dict(latitude=lat, longitude=lon, accuracy_m=acc))
+    for lat, lon, acc, *offset in points:  # P302: a corner computed from a typed distance keeps it and its direction
+        zone.append('points', dict(latitude=lat, longitude=lon, accuracy_m=acc,
+                                   **dict(zip(('offset_m', 'offset_bearing', 'offset_by'), offset))))
     if may_decide(site, user) and _may_approve_now(reason):
         zone.status, zone.decided_by, zone.decided_on = 'Approved', user, now_datetime()
         zone.decision_remarks = str(reason).strip()
@@ -293,6 +376,16 @@ def _answer(zone):
             'area_m2': zone.area_m2}
 
 
+def state(zone, settings):
+    """P298: the fields the app reads for a zone's on-site state: `source`, `site_confirmed` (true for a walked zone,
+    null for a circle), `needs_site_confirm`, and `counts` (it lets check-ins in now)."""
+    source = source_of(zone)
+    confirmed = None if source == 'circle' else (True if source == 'walked' else bool(zone.get('site_confirmed')))
+    waiting = needs_site_confirm(zone, settings)
+    return {'source': source, 'site_confirmed': confirmed, 'needs_site_confirm': waiting,
+            'counts': zone.get('status') == 'Approved' and not waiting}
+
+
 @frappe.whitelist(methods=['GET'])
 def zones(site):
     """The site's zones (proposed, approved, rejected and retired, newest first) and its settings, for the map and the
@@ -307,20 +400,25 @@ def zones(site):
     from erpnext_drive_integrations.custom_hr.site_boundary_service import points_for
     rows = frappe.get_all(ZONE, filters={'site': site}, order_by='proposed_on desc', limit_page_length=200,
                           fields=['name', 'zone_label', 'shape', 'status', 'center_latitude', 'center_longitude',
-                                  'radius_m', 'area_m2', 'proposed_by', 'proposed_on', 'decided_by', 'decided_on'])
+                                  'radius_m', 'area_m2', 'proposed_by', 'proposed_on', 'decided_by', 'decided_on',
+                                  'source', 'site_confirmed', 'confirmed_by', 'confirmed_on', 'confirmed_how'])
     cache = {}
+    settings = site_settings(site)
     for row in rows:
+        row.update(state(row, settings))
+        row['confirmed_by_name'] = person_name(row.get('confirmed_by'))
         row['points'] = _points(row.name) if row.shape == 'Polygon' else []
         for field in ('proposed_by', 'decided_by'):
             row[field + '_name'] = person_name(row.get(field))
             row[field + '_role_word'] = role_word(row.get(field), site, cache)
     main = points_for(site) or []
-    return {'ok': True, 'site': site, 'main_boundary': main, 'zones': rows, **site_settings(site),
+    return {'ok': True, 'site': site, 'main_boundary': main, 'zones': rows, **settings,
             'may_decide': may_decide(site, user), 'margin_m': values()['margin_m'], 'max_zones': values()['max_zones']}
 
 
 @frappe.whitelist(methods=['POST'])
-def zone_settings(site, zone_approver=None, outside_zones=None, zone_max_distance_km=None, reason=None):
+def zone_settings(site, zone_approver=None, outside_zones=None, zone_max_distance_km=None, reason=None,
+                  drawn_needs_site_confirm=None):
     """The admin sets the site's zone settings from the key phone, with a reason; only those sent change."""
     user = _signed_in()
     _guard()
@@ -342,6 +440,11 @@ def zone_settings(site, zone_approver=None, outside_zones=None, zone_max_distanc
             if not zone_distance_ok(zone_max_distance_km):
                 raise RuleError('The largest distance of a zone from the site: 1 to 200 km.', 'setting_invalid')
             change['zone_max_distance_km'] = float(zone_max_distance_km)
+        if drawn_needs_site_confirm not in (None, ''):
+            flag = str(drawn_needs_site_confirm).strip().lower()
+            if flag not in ('1', '0', 'true', 'false'):
+                raise RuleError('Whether a drawn zone needs confirming on site: 1 or 0.', 'setting_invalid')
+            change['drawn_needs_site_confirm'] = 1 if flag in ('1', 'true') else 0
     except RuleError as error:
         return refuse(error)
     if change:
@@ -371,6 +474,170 @@ def propose_circle(site, label, latitude, longitude, radius_m, reason=None):
     return _answer(add_zone(site, label, user, 'Circle', circle=(lat, lon, radius), area=area, reason=reason))
 
 
+class _Refused(Exception):
+    """A refusal inside a request kept by its ID (propose_drawn): the request ID is not kept, so the same ID may be
+    sent again once the cause is put right."""
+    def __init__(self, error):
+        super().__init__(str(error))
+        self.error = error
+
+
+@frappe.whitelist(methods=['POST'])
+def propose_drawn(site, label, points, signed=None, signature=None, request_id=None, token=None, reason=None):
+    """P298: a zone drawn on the map: its corners [{latitude, longitude}] in order. Who: those who may walk the site's
+    edge (the admin, or the person holding an open invitation for the site; `token` optional as at `start`). The same
+    shape checks as a walk (3 corners at least, no crossing sides, the area limits, near the site), signed once by the
+    key phone (`signed`, `signature`: as a walk's, context `unformat-drawn-zone-v1`, over {user, site, label,
+    request_id, points: [[seq, latitude, longitude], ...]}), and kept once per `request_id`: a resend gets the first
+    answer. It goes to the site's zone approver as any proposal (approved at once only for someone who may decide it,
+    on the key phone with `reason`); it starts not confirmed on site. An invitation is used up by it."""
+    user = _signed_in()
+    from erpnext_drive_integrations.custom_hr import request_log
+    request_id = request_log.clean(request_log.given(request_id))
+    if not request_id:
+        return refuse(RuleError('This drawing has no request identifier. Update the app.', 'request_id_needed'))
+    try:
+        sent = json.loads(points) if isinstance(points, str) else points
+    except (ValueError, RecursionError):  # not JSON, or nested too deep
+        sent = None  # refused below as `points_invalid`
+    try:  # not a list, or over the corner cap: refused before any corner is read or the list is kept for the request log
+        if not isinstance(sent, list):
+            raise RuleError('Send the corners as a list.', 'points_invalid')
+        limits = drawn_values()
+        site_boundary.check_count(sent, limits)
+    except RuleError as error:
+        return refuse(error)
+
+    def run():
+        from erpnext_drive_integrations.custom_hr import site_boundary_service as walk
+        try:
+            _site(site)
+            frappe.db.get_value('Field Site', site, 'name', for_update=True)  # one site's new zones one at a time
+            invitation = walk._valid_token(token, site, user) if token else (
+                None if is_admin(user) else walk._own_invitation(site, user))
+            if not is_admin(user) and not invitation:
+                raise RuleError('Only the admin, or someone the admin invited, draws a zone of this site.',
+                                'not_allowed')
+            name = check_new_label(site, label)
+            kept, area = site_boundary.validate(sent, limits, drawn=True)
+            check_distance(site, *centroid(kept))
+            if not signed or not signature:
+                raise RuleError('Sign the drawing with your phone key to send it.', 'signature_needed')
+            payload = site_boundary.verify_recording(walk.phone_key_spki(user), signed, signature,
+                                                     site_boundary.DRAWN_CONTEXT)
+            site_boundary.matches_drawn(payload, user, site, label, request_id, sent)
+        except RuleError as error:
+            raise _Refused(error)
+        zone = add_zone(site, name, user, 'Polygon', points=kept, area=area, reason=reason, source='drawn')
+        if invitation:  # single use, as a walk's
+            invitation.status = 'Used'
+            walk._saved(invitation).save(ignore_permissions=True)
+            walk._tell(invitation, False)
+        answer = _answer(zone)
+        answer.update(state(zone, site_settings(site)))
+        return answer
+
+    frappe.db.savepoint('site_zone_drawn')
+    try:
+        return request_log.once('site_zones.propose_drawn', request_id, run, reference=lambda a: a.get('zone'),
+                                reference_doctype=ZONE, content=dict(site=site, label=label, points=sent,
+                                                                     token=bool(token)))
+    except _Refused as refused:
+        frappe.db.rollback(save_point='site_zone_drawn')
+        return refuse(refused.error)
+
+
+def may_confirm_by_check_in(zone, user):
+    """P298: the zone's drawer or one of the site's project managers."""
+    return user == zone.get('proposed_by') or has_membership(zone.get('site'), user, 'Approver', APPROVER)
+
+
+def confirm_by_check_in(site, user, latitude, longitude, accuracy, entry):
+    """P298: an own check-in kept inside a drawn zone that is not yet confirmed on site, by its drawer or the site's
+    project manager, with a location as accurate as a walked point (`point_accuracy_m`), confirms the zone (shape
+    unchanged); the zone keeps which check-in (`entry`), for `unconfirm_rejected`. Answers the zones
+    confirmed. Never stops the check-in: the caller ignores any error."""
+    if latitude in (None, '') or longitude in (None, '') or accuracy in (None, ''):
+        return []
+    limits = values()
+    if float(accuracy) > limits['point_accuracy_m']:
+        return []
+    done = []
+    for zone in frappe.get_all(ZONE, filters={'site': site, 'source': 'drawn', 'site_confirmed': 0,
+                                              'status': ['in', list(LIVE)]},
+                               fields=['name', 'site', 'proposed_by']):
+        if not may_confirm_by_check_in(zone, user):
+            continue
+        points = _points(zone.name)
+        if len(points) < 3 or not site_boundary.contains(points, latitude, longitude, limits['margin_m'])[0]:
+            continue
+        doc = frappe.get_doc(ZONE, zone.name, for_update=True)
+        if doc.site_confirmed or doc.status not in LIVE:
+            continue
+        doc.site_confirmed, doc.confirmed_by, doc.confirmed_on, doc.confirmed_how = 1, user, now_datetime(), 'check_in'
+        doc.confirmed_entry = entry
+        _saved(doc).save(ignore_permissions=True)
+        _record(user, f'{doc.name} confirmed on site by a check-in', 'check-in inside the drawn zone')
+        done.append(doc.name)
+    return done
+
+
+def unconfirm_rejected(entry, user):
+    """P298 (owner and MD, 22 December 2026): the check-in that confirmed a drawn zone was rejected, so the zone in use
+    goes back to "not confirmed on site", always, until another check-in or a corner walk confirms it. A zone confirmed
+    by another check-in or by a walk stays. Answers the zones changed."""
+    done = []
+    for name in frappe.get_all(ZONE, filters={'confirmed_entry': entry, 'site_confirmed': 1,
+                                              'status': ['in', list(LIVE)]}, pluck='name'):
+        doc = frappe.get_doc(ZONE, name, for_update=True)
+        if doc.confirmed_entry != entry or not doc.site_confirmed or doc.status not in LIVE:
+            continue
+        doc.site_confirmed, doc.confirmed_by, doc.confirmed_on = 0, None, None
+        doc.confirmed_how, doc.confirmed_entry = None, None
+        _saved(doc).save(ignore_permissions=True)
+        _record(user, f'{doc.name} not confirmed on site any more', 'the check-in that confirmed it was rejected')
+        done.append(doc.name)
+    return done
+
+
+def confirmable(site, zone):
+    """P298, for a corner walk (`site_boundary_service.start` with `confirm`): the site's drawn zone, in use and not
+    yet confirmed on site, or a refusal."""
+    row = frappe.db.get_value(ZONE, zone, ['site', 'source', 'status', 'site_confirmed'], as_dict=True) \
+        if zone else None
+    if not row or row.site != site:
+        raise RuleError('Unknown zone.', 'zone_unknown')
+    if row.source != 'drawn' or row.status not in LIVE or row.site_confirmed:
+        raise RuleError('This zone does not wait for confirming on site.', 'zone_not_open')
+    return zone
+
+
+def confirm_by_walk(site, zone, user, kept, area, session, reason=None):
+    """P298: a corner walk confirms a drawn zone: the walked corners replace the drawn ones. A changed shape needs the
+    approver again: approved at once only for someone who may decide it (the key-phone rule, as `add_zone`), else it
+    waits as Proposed and the approvers are told. Raises RuleError (`zone_not_open`) when the zone was decided or
+    confirmed meanwhile."""
+    doc = frappe.get_doc(ZONE, zone, for_update=True)
+    if doc.site != site or doc.get('source') != 'drawn' or doc.status not in LIVE or doc.get('site_confirmed'):
+        raise RuleError('This zone does not wait for confirming on site.', 'zone_not_open')
+    doc.set('points', [])
+    for lat, lon, acc, *offset in kept:  # P302: a corner walk's typed corner keeps its distance and direction
+        doc.append('points', dict(latitude=lat, longitude=lon, accuracy_m=acc,
+                                  **dict(zip(('offset_m', 'offset_bearing', 'offset_by'), offset))))
+    doc.area_m2, doc.session = round(area, 1), session
+    doc.site_confirmed, doc.confirmed_by, doc.confirmed_on, doc.confirmed_how = 1, user, now_datetime(), 'walk'
+    if may_decide(site, user) and _may_approve_now(reason):
+        doc.status, doc.decided_by, doc.decided_on = 'Approved', user, now_datetime()
+        doc.decision_remarks = str(reason).strip()
+    else:
+        doc.status, doc.decided_by, doc.decided_on, doc.decision_remarks = 'Proposed', None, None, None
+    _saved(doc).save(ignore_permissions=True)
+    _record(user, f'{doc.name} confirmed on site by a walk, {doc.status.lower()}', str(reason or '').strip())
+    if doc.status == 'Proposed':
+        _tell(doc, user)
+    return doc
+
+
 def _locked_zone(zone):
     if not zone or not frappe.db.exists(ZONE, zone):
         raise RuleError('Unknown zone.', 'zone_unknown')
@@ -392,6 +659,8 @@ def decide_zone(zone, decision, reason=None, remarks=''):
         doc = _locked_zone(zone)
         if doc.status != 'Proposed':
             raise RuleError('This zone is no longer waiting for a decision.', 'zone_not_open')
+        if decision == 'approve':
+            check_drawn_area(doc)
         why = _on_key_phone(reason if reason not in (None, '') else remarks)
     except RuleError as error:
         return refuse(error)

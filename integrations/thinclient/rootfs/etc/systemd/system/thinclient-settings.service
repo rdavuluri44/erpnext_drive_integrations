@@ -10,6 +10,8 @@ Type=oneshot
 RemainAfterExit=yes
 TimeoutStartSec=20
 ExecStart=/usr/local/sbin/thinclient-settings once
+# P295: this PC's host settings, as just applied, kept on TC_DESKS for the next start (also while it runs one desk)
+ExecStartPost=-/usr/local/sbin/thinclient-host keep-settings
 
 [Install]
 WantedBy=multi-user.target

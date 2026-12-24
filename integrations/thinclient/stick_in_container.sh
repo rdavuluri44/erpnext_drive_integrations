@@ -3,6 +3,13 @@
 #
 #   sudo ./stick_in_container.sh --out DIR --version VERSION [--slot-mb N] [--wifi-name NAME] [--authkey-file FILE]
 #                                [--menu-seconds N] [--install-mb N] [--signed-list DIR] [--pmbr-active] [--xz]
+#                                [--bundle-only] [--no-xz]
+#
+# --bundle-only (P303): only the install bundle (install.tar) and the boot set (boot.tar), no stick image: what a
+# release needs from this step before its list is signed (about a minute instead of 10 to 15).
+# The tools (gdisk, mtools, shim-signed, the signed systemd-boot, GRUB's BIOS files, xz) are installed once into a
+# local tools image (tctools.sh, P303) from the same snapshot, so the signed boot files are the same bytes at every
+# build of the same snapshot; the image's ID is printed.
 #
 # The stick image is the one download (P218, owner 10 December 2026): it carries the install bundle for Windows and
 # Linux PCs on its TC_INSTALL partition (build_stick.sh runs build_desktop.sh inside the same container).
@@ -23,6 +30,8 @@ while [ $# -gt 0 ]; do
     --signed-list) list=$(readlink -f "$2"); rest+=(--signed-list /list); shift 2 ;;
     --pmbr-active) rest+=(--pmbr-active); shift ;;
     --xz) rest+=(--xz); shift ;;   # P239: also stick.img.xz (always with --signed-list)
+    --bundle-only) rest+=(--bundle-only); shift ;;   # P303
+    --no-xz) rest+=(--no-xz); shift ;;               # P303: test sticks only
     *) die "unknown argument $1" ;;
   esac
 done
@@ -31,10 +40,10 @@ mirror=${TC_TOOLS_MIRROR:-http://snapshot.debian.org/archive/debian/20261201T000
 mounts=(-v "$here:/module:ro" -v "$out:/out")
 [ -n "$key" ] && mounts+=(-v "$key:/key:ro")
 [ -n "$list" ] && mounts+=(-v "$list:/list:ro")
-docker run --rm --network host -e TC_TOOLS_MIRROR="$mirror" "${mounts[@]}" "$IMAGE" bash -euo pipefail -c '
-    rm -f /etc/apt/sources.list.d/debian.sources
-    echo "deb [check-valid-until=no] $TC_TOOLS_MIRROR trixie main" > /etc/apt/sources.list
-    apt-get -q update >/dev/null
-    apt-get -q install -y --no-install-recommends gdisk dosfstools mtools e2fsprogs shim-signed systemd-boot-efi-amd64-signed \
-      grub-common grub-pc-bin python3-minimal xz-utils ca-certificates >/dev/null
-    /module/build_stick.sh --out /out --version "'"$version"'" "$@"' _ "${rest[@]}"
+# shellcheck source=tctools.sh
+. "$here/tctools.sh"
+tools=$(tc_tools_image stick "$IMAGE" "$mirror" gdisk dosfstools mtools e2fsprogs shim-signed \
+  systemd-boot-efi-amd64-signed grub-common grub-pc-bin python3-minimal xz-utils ca-certificates)
+echo "== stick tools image $tools"
+docker run --rm --network host "${mounts[@]}" "$tools" \
+  /module/build_stick.sh --out /out --version "$version" "${rest[@]}"

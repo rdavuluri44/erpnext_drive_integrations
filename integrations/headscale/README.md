@@ -14,7 +14,12 @@ stands up the server and its policy.
 
 - `compose.yml`: one container, the image pinned by version and digest, bound to one host address only.
 - `config.yaml.template`: the server's settings; every `__NAME__` comes from the deployment profile. No secret.
-- `policy.hujson`: the access policy (deny by default; tags decide who reaches what).
+- `policy.hujson`: the access policy (deny by default; tags decide who reaches what). P374: `tag:server` reaches a
+  thin client only on UDP 53317 (`"proto": "udp"`), for the signed nudge.
+- `systemd/thinclient-settings-publisher.service` (P374): the settings publisher (`integrations/thinclient/settings_publisher.py`)
+  on the settings server: the ERP's web sites list is signed there with the settings key, which never leaves the host,
+  then the thin clients are nudged. Its own user, the ERP token's SHA-256 as a systemd credential, private network
+  only. Install: SOP "Thin client images and sticks", "The web sites list from the ERP".
 - `expire_thinclients.py` and `systemd/headscale-thinclient-expiry.*`: an hourly job that gives every `tag:thinclient`
   node without an expiry one of now + `HEADSCALE_THINCLIENT_EXPIRY_DAYS` (Headscale gives a node joined with a key
   none). Install: copy the script to `/opt/headscale/`, the two units to `/etc/systemd/system/`, then
@@ -83,6 +88,13 @@ the sign-in service (authentik) client for the optional sign-in section.
 3. Make a user, then a **single-use, short-lived, tagged key**:
    `headscale users create <name>` and `headscale preauthkeys create --user <id> --expiration 10m --tags tag:phone`
    (add `--ephemeral` for a phone's node). The key is handed to the app's own sign-in step, never typed by a person.
+   **A thin client's build VM (P279)** joins as its own machine with its own key, never ephemeral (it keeps its node
+   state on its data disk and comes back after every on-demand start): `headscale preauthkeys create --user <id>
+   --expiration 1h --tags tag:builder`, written straight to a root-only file on the admin's machine (never printed or
+   pasted into a chat), then `ssh root@<thin client> thinclient-buildvm join < keyfile` over the private network (P287's
+   admin SSH) and the file deleted. The thin client keeps it, root only, until the VM's next start, gives it to the VM
+   once and deletes it; the VM is named `builder-<last six hex digits of the thin client's wired card>`. The policy lets
+   only `tag:admin-builder` reach `tag:builder:22`; a build VM reaches nothing. See `docs/sop/private-network-devices.md`.
 4. Join a trial node with a Tailscale client and `--login-server <server_url> --auth-key <key>`; check that it gets
    an address inside `prefixes.v4`, and that the policy allows only what `policy.hujson` lists.
 
@@ -108,7 +120,7 @@ profile's names; the repository's `policy.hujson` names nobody, and lets `group:
 The admin approves a waiting thin client on the ERP's page "Thin clients waiting", after the person at the PC reads
 the code out over the phone (guide `docs/guides/thin-clients.md`, section 4; SOP `docs/sop/thin-client-approval.md`).
 Headscale 0.29.8 has no scoped API keys: every key may do everything. So the ERP gets no key; this service on the
-Headscale host holds one and does two things. Headscale 0.29.8 also cannot list waiting requests, so the list on the
+Headscale host holds one and does three things (the third, `/renew`, since P366). Headscale 0.29.8 also cannot list waiting requests, so the list on the
 ERP's page comes from the thin clients themselves (each tells the ERP its code, name and machine key while it waits);
 this service only acts on a code the ERP sends.
 
@@ -128,6 +140,12 @@ this service only acts on a code the ERP sends.
   policy gives no rights: it reaches nothing until an administrator tags or deletes it.
 - `POST /reject` with exactly `{"code"}`: `POST /api/v1/auth/reject`, so the waiting request is turned down; it
   registers nothing. A code Headscale no longer has: `unknown_code` (404).
+- `POST /renew` with exactly `{"machine_key", "name"}` (P366 step 4, owner, 23 December 2026: a thin client its TPM
+  proved renews its key at start): exactly one node with that machine key and name, tagged `tag:thinclient` only and
+  not yet expired, gets its expiry set to now + `HEADSCALE_THINCLIENT_EXPIRY_DAYS`. It registers, tags and deletes
+  nothing. The ERP calls it only after the TPM proof passed (`private_network/tpm.py`). Refusals `unknown_node` (404),
+  `not_a_thin_client` and `node_expired` (409, an expired node needs an approval), `daily_limit` (429, its own count
+  under `RENEWALS_PER_DAY_MAX`).
 - `GET /healthz`: `{"ok": true}`. Nothing else is served.
 - It answers only addresses in `APPROVAL_ALLOW_FROM` (its own check) and systemd's IP firewall allows only what the
   drop-in `allow.conf` lists (the ERP's addresses, Headscale's address, and, with Docker's published port, the
@@ -144,6 +162,7 @@ this service only acts on a code the ERP sends.
 | `HEADSCALE_USER` | same | `thinclient-approvals` | a Headscale user name |
 | `THINCLIENT_NAME_PREFIX` | same | `thinclient` | lower-case letters, digits and `-` |
 | `APPROVALS_PER_DAY_MAX` | same | 100 | 1 to 100 (the ERP's own `thinclient_approvals_per_day` is usually lower) |
+| `RENEWALS_PER_DAY_MAX` | same | 500 | 1 to 2000 (P366: one renewal per thin client start) |
 | `HEADSCALE_THINCLIENT_EXPIRY_DAYS` | `/etc/headscale-thinclient.env` (shared with the expiry job) | 30 | 1 to 365 |
 | `headscale-api-key`, `erp-token-sha256` | root-only files in `/etc/headscale-thinclient-approval/`, passed with `LoadCredential=` | none | a Headscale API key; the SHA-256 (hex) of the ERP's token |
 
@@ -153,6 +172,16 @@ of the admin's page are in the pull request of P234 (stand-in thin clients annou
 match, a wrong match and another machine key refused) and the typed code (`approve-thinclient.sh`) approved one. All
 removed afterwards, with the temporary key expired. Found: Docker's published port reaches the container's own
 address, which the firewall drop-in must allow.
+
+## The desks' keys (P295): removed
+
+**Removed completely (owner, 19 December 2026: "remove it completely").** A service here once made single-use keys
+for the desks of a multi-desk PC, so a desk would join without its own approval code. It needed a Headscale API key
+with full control of the private network kept on the server, so the owner chose a one-time approval per desk instead
+and then had the service taken out: no service, no unit, no sign-in gate port 8088 and no policy line for it remain.
+Each desk of a multi-desk PC shows its own approval code once and is approved as any thin client; the administrator
+deletes the node of a removed desk in the node list (SOP `docs/sop/thin-client-approval.md` section C2). Decision log
+"Desk screens and the desks' keys removed" (19 December 2026).
 
 ## Backup, probe and drift check (P201)
 

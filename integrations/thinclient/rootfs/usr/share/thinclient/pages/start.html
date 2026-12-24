@@ -1,6 +1,10 @@
 <!doctype html>
 <!-- The thin client's first screen at every start (owner, 7 December 2026): the logo comes together from thin vertical
-     lines flipping in from left to right (owner, 8 December 2026; square tiles are the other style), then the page the kiosk is to open (the Desk, the Wi-Fi page or the approval page) follows. The Desk opens
+     lines flipping in from left to right (owner, 8 December 2026; square tiles are the other style). The page the kiosk
+     is to open (the Desk, the Wi-Fi page or the approval page) is looked for at once, while the logo plays, and opens as
+     soon as it is ready, even before the logo is complete (owner, 21 December 2026, replacing "the logo comes together,
+     then the page follows" of 7 December: "are you holding up booting to let user see the logo animation?"); the
+     messages below the logo wait for the logo, as before. The Desk opens
      once it answers; until then the page says why it waits, so the screen is never blank. The page stays until then,
      and the lines go over the logo again, the other way each time (P207, 10 December 2026); it opens the Wi-Fi page
      itself when thinclient-wifi asks for it, so the browser is not restarted. The logo, the grid, the time and the
@@ -46,10 +50,9 @@
   <div class="msg" id="msg"><span class="dots">Starting</span></div>
   <div class="choose" id="choose">
     <a class="work" id="work" href="http://127.0.0.1:8768/choose?profile=work"><b>Work</b>
-      <small>The Desk, with your company account.<br>Your time here is recorded under your name.</small></a>
+      <small>The Desk, with your company account.</small></a>
     <a class="personal" id="personal" href="http://127.0.0.1:8768/choose?profile=personal"><b>Personal</b>
-      <small>A private browser for your own use, after your company sign-in.<br>Nothing is saved. Your time here is
-      recorded under your name.</small></a>
+      <small>A private browser for your own use, after your company sign-in.<br>Nothing is saved.</small></a>
   </div>
 </div>
 <script>
@@ -60,8 +63,13 @@ const logoFile = window.TC_LOGO || 'default-logo.svg';
 const savedWifi = (window.TC_WIFI || {}).saved || '';   // a saved Wi-Fi network being joined (thinclient-wifi)
 const next = decodeURIComponent((location.hash.match(/^#next=(.*)$/) || [])[1] || '');
 const box = document.getElementById('logo'), msg = document.getElementById('msg');
-const say = (text, dots) => { msg.replaceChildren(); const s = document.createElement('span');
+const show = (text, dots) => { msg.replaceChildren(); const s = document.createElement('span');
   if (dots) s.className = 'dots'; s.textContent = text; msg.append(s); msg.classList.add('in'); };
+// The checks run from the first moment (go() below); their messages show once the logo has come together, as before,
+// so a start that is not ready yet looks as it did. logoAt: when the logo was complete (0 until then).
+let logoAt = 0, pending = null;
+const say = (text, dots) => { pending = [text, dots]; if (logoAt) show(text, dots); };
+function logoDone() { logoAt = Date.now(); if (pending) show(...pending); }
 
 function tiles(img, done) {
   const flip = cfg.style !== 'tiles';
@@ -129,7 +137,6 @@ async function go() {
   if (/^http:\/\/127\.0\.0\.1:/.test(next)) { location.replace(next); return; }
   say(next ? 'Starting' : 'This computer is waiting for its settings. It starts by itself when the network is there.',
       !!next);
-  const started = Date.now();
   for (;;) {
     if (await sign('wifi-needed.js')) { location.replace(WIFI_PAGE); return; }
     if (await sign('enrol-needed.js')) { location.replace(ENROL_PAGE); return; }
@@ -141,7 +148,7 @@ async function go() {
       if (await sign('personal-offered.js')) { choose(); return; }
       location.replace(answered ? next : WORK_LATE); return;
     }
-    if (next && Date.now() - started > 8000) say(savedWifi ? 'Connecting to ' + savedWifi : 'Waiting for the network', true);
+    if (next && logoAt && Date.now() - logoAt > 8000) say(savedWifi ? 'Connecting to ' + savedWifi : 'Waiting for the network', true);
     await wait(2000);
   }
 }
@@ -161,6 +168,7 @@ async function offerAnswer() {
 // P236: the two choices. Both go through the thin client's helper (/choose), which notes the choice and opens the Desk;
 // the Desk's sign-in comes next either way. The pointer shows from here on.
 function choose() {
+  pending = null;
   msg.classList.remove('in');
   document.body.style.cursor = 'default';
   document.getElementById('choose').classList.add('in');
@@ -171,7 +179,8 @@ function choose() {
 }
 
 const img = new Image();
-img.onload = () => tiles(img, go);
-img.onerror = () => go();
+img.onload = () => tiles(img, logoDone);
+img.onerror = () => logoDone();
 img.src = logoFile;
+go();   // at once, while the logo plays (owner, 21 December 2026)
 </script>

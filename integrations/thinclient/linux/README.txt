@@ -6,8 +6,8 @@ part "A Linux PC". For a Windows PC use the README.txt one folder up.
 What it does
 - Makes one 4 GB partition (TC_DATA; 2 GB when that is all the room, with a note) in UNALLOCATED space on the PC's
   disk. It never shrinks, moves or changes an existing partition, so you must leave free space first (below).
-- Puts the signed boot files on the EFI partition and a boot entry first, named in the bundle's boot-name file
-  (the deployment's own name). A menu offers that name (starts after a few seconds) and every other system the PC
+- Puts the signed boot files on the EFI partition and a boot entry first, named "Thin Client"
+  (the same on every PC). A menu offers that name (starts after a few seconds) and every other system the PC
   has (found at each start: this Linux, Windows, others).
 - At the first start the screen shows a code: the administrator approves the PC on the private network's server.
 
@@ -30,7 +30,7 @@ Before you start: free some space
 Set up
 1. Plug in a thin-client stick: its TC_INSTALL drive is this bundle (P218). Open a terminal in that drive's folder
    (the folder that holds SHA256SUMS, efi/, live/ and linux/); a copy of the whole folder works too.
-   Or, without starting Linux at all: hold Space while the stick starts and choose "Install on this PC" (it uses
+   Or, without starting Linux at all: hold Space while the stick starts and choose "Install on this PC (keep Windows)" (it uses
    only unallocated space, as this script does).
 2. Try it first; this changes nothing and shows every step:
      sudo bash linux/install-thinclient.sh --dry-run --sums-sha256 <the value from the release record>
@@ -62,7 +62,12 @@ Undo
 If something goes wrong
 - The PC goes straight to Linux: Secure Boot may refuse the boot files. In the PC's firmware setup allow
   "Microsoft 3rd-party UEFI CA" (sometimes "Allow Microsoft UEFI CA"), or use a stick. Never turn Secure Boot off.
-- The setup stopped part-way (power cut, crash): start Linux and run the uninstall above; it undoes only what was
-  made.
+- The setup stopped part-way (power cut, crash): run the install again. It says "The thin client's setup on this PC
+  stopped part-way. It has to be removed before it can be set up again." and offers 1 Remove or 2 Cancel (P296);
+  Remove undoes only what was made. The uninstall above does the same.
+- Failures show one line: "It did not work. Nothing was changed.", "The update did not finish. The thin client still
+  starts its previous version." (both followed by "Run the installer again, or tell IT."), or "The removal did not
+  finish. Run it again to complete it." The details, and the
+  tools' own error output, are in install-errors.log beside the record (/var/lib/thinclient). A dry run shows them.
 - After a system update the PC starts Linux again: a small service (thinclient-bootorder) puts the thin client first
   again when Linux starts; the restart after that is the thin client.

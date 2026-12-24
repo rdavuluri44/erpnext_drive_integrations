@@ -1,6 +1,7 @@
 [Unit]
 Description=Look for a newer system on the stick's update address
 ConditionKernelCommandLine=tc_slot
+ConditionPathExists=!/run/thinclient-menu
 
 [Timer]
 OnBootSec=10min

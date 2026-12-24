@@ -1,0 +1,11 @@
+# USB ports for keyboards, mice, printers, sound, network and Bluetooth only (P309; owner, 20 December 2026: "usb ports
+# shouldn't work except printer, keyboard, mouse, wifi/bt dongle. usb.sticks are specifically restricted").
+# thinclient-usb.service leaves every new interface unauthorized (no driver binds); this rule decides each one as it
+# comes (tcusb.decide): allowed ones are authorized and given their driver, blocked ones are noted for the report.
+# A new USB bus is closed the same way. The rule is in tcusb.py; nothing is shown on the screen.
+# Every new interface, also one already authorized (a device behind a bus that came after the start, such as a dock).
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_interface", RUN+="/usr/local/sbin/thinclient-usb udev %p"
+# A storage driver binds by vendor and product ID too, whatever class an interface declares: taken off again (but on the
+# system stick, during "Make a new stick", or with the block off).
+ACTION=="bind", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_interface", DRIVER=="usb-storage|uas|ums-*", RUN+="/usr/local/sbin/thinclient-usb bound %p $driver"
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", KERNEL=="usb[0-9]*", RUN+="/usr/local/sbin/thinclient-usb udev %p"

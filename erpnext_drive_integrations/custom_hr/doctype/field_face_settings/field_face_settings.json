@@ -11,6 +11,7 @@
     "match_margin",
     "resembles_floor",
     "adaptive_templates",
+    "report_close_margin",
     "section_2",
     "reregistration_attempts",
     "reregistration_days",
@@ -19,6 +20,7 @@
     "picks_before_block",
     "failed_checks_mark_by_hand",
     "hand_marks_before_reregistration",
+    "face_count_window_days",
     "section_3",
     "hand_mark_review_percent",
     "section_4",
@@ -68,6 +70,16 @@
       "reqd": 1,
       "default": "0.3",
       "description": "Default 0.3; allowed 0.2 to 0.4. A picked name whose photo scores from here up to the match line is accepted and counted as a failed attempt; below it the entry goes to the project manager.",
+      "precision": "2",
+      "permlevel": 1
+    },
+    {
+      "fieldname": "report_close_margin",
+      "label": "Face check report: \"Close\" within this much under the match line",
+      "fieldtype": "Float",
+      "reqd": 1,
+      "default": "0.05",
+      "description": "Default 0.05; allowed 0.01 to 0.2. A failed check scoring from the match line minus this up is shown as \"Close\" in the face check report, below as \"Far\"; the score itself is never shown. Not sent to the phone (P355).",
       "precision": "2",
       "permlevel": 1
     },
@@ -139,7 +151,16 @@
       "fieldtype": "Int",
       "reqd": 1,
       "default": "3",
-      "description": "Default 3; allowed 3 to 5. Marks by hand (or by a picked name) of one worker in a rolling 7 days."
+      "description": "Default 3; allowed 3 to 5. Marks by hand (or by a picked name) of one worker within the counting days below."
+    },
+    {
+      "fieldname": "face_count_window_days",
+      "label": "Days hand marks are counted over",
+      "fieldtype": "Int",
+      "permlevel": 1,
+      "reqd": 1,
+      "default": "7",
+      "description": "Owner only. Default 7; allowed 7 to 30. A rolling window, never a calendar week: the hand marks that open re-registration (on the phone too) and the supervisor review below."
     },
     {
       "fieldname": "section_3",
@@ -148,11 +169,11 @@
     },
     {
       "fieldname": "hand_mark_review_percent",
-      "label": "Supervisor review: hand marks, % of the team marks in 7 days",
+      "label": "Supervisor review: hand marks, % of the team marks in the counting days",
       "fieldtype": "Int",
       "reqd": 1,
       "default": "10",
-      "description": "Default 10; allowed 5 to 15. A supervisor whose marks by hand (or by a picked name) in a rolling 7 days reach this share of their team marks in those days is put on review: HR, the project manager and the admin are alerted, at most once in 7 days per supervisor."
+      "description": "Default 10; allowed 5 to 15. A supervisor whose marks by hand (or by a picked name) within the counting days above reach this share of their team marks in those days is put on review: HR, the project manager and the admin are alerted, at most once in 7 days per supervisor."
     },
     {
       "fieldname": "section_4",

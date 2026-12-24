@@ -196,6 +196,79 @@ class StartUpImage(unittest.TestCase):
                 self.assertEqual(release(), 'rc=0')
                 (root / place).unlink()
 
+    def run_check(self, line, bad=()):
+        """Verify_checksums on an office desktop's TC_DATA (no mounts), with a stand-in for tc-verify-slot that refuses
+        a slot folder holding a file named bad. Returns (console and stand-in output lines, grubenv text)."""
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        medium = root / 'medium'
+        for folder in ('live', 'live-b'):
+            (medium / folder).mkdir(parents=True)
+            (medium / folder / 'filesystem.squashfs').write_bytes(b's')
+        for folder in bad:
+            (medium / folder / 'bad').write_text('x', encoding='utf-8')
+        env_text = '# GRUB Environment Block\nslot=A\n'
+        (medium / 'grubenv').write_text(env_text + '#' * (1024 - len(env_text)), encoding='utf-8', newline='\n')
+        (root / 'run').mkdir()
+        (root / 'cmdline').write_text(line + '\n', encoding='utf-8')
+        fake = root / 'tc-verify-slot'
+        fake.write_text('#!/bin/sh\nif [ -e "$2/bad" ]; then echo "refused file"; exit 3; fi\n'
+                        'echo "verified v1"; exit 0\n', encoding='utf-8', newline='\n')
+        fake.chmod(0o755)
+        text = (LIVE_STEP.read_text(encoding='utf-8')
+                .replace('$(cat /proc/cmdline)', f'$(command cat {root}/cmdline)')
+                .replace('/usr/local/lib/thinclient/tc-verify-slot', str(fake))
+                .replace('/run/thinclient-verify', f'{root}/run/thinclient-verify')
+                .replace('> /dev/console', f'>> {root}/console')
+                .replace('> /dev/kmsg', f'>> {root}/kmsg'))
+        step = root / 'step'
+        step.write_text(text, encoding='utf-8', newline='\n')
+        script = ('mount () { return 1; }; umount () { :; }; sync () { :; }; sleep () { :; }; '
+                  'reboot () { echo REBOOT; exit 0; }; poweroff () { echo POWEROFF; exit 0; }; '
+                  '. "$1"; Verify_checksums "$2"; echo "rc=$?"')
+        keep = {k: v for k, v in os.environ.items()
+                if k not in ('MODULE', 'PERSISTENCE', 'FETCH', 'MODULETORAM', 'PLAIN_ROOT')}
+        done = subprocess.run([SH, '-c', script, 'sh', str(step), str(medium)], capture_output=True, text=True,
+                              env=keep)
+        console = (root / 'console').read_text(encoding='utf-8') if (root / 'console').exists() else ''
+        kmsg = (root / 'kmsg').read_text(encoding='utf-8') if (root / 'kmsg').exists() else ''
+        self.last_console = console
+        return console.splitlines() + kmsg.splitlines() + done.stdout.split(), \
+            (medium / 'grubenv').read_text(encoding='utf-8')
+
+    @unittest.skipUnless(SH and os.name != 'nt', 'needs a POSIX sh')
+    def test_a_tool_start_checks_its_image_and_fails_closed_as_a_normal_start(self):
+        # 20 December 2026: since P313 the tools are lines of the start list, with no tc_slot (the slot helpers stay
+        # off) but tc_check=<the slot of the image they start>; the start-up image's check reads it
+        base = 'boot=live verify-checksums toram tc_route=desktop live-media-path=/live tc_data=1A2B'
+        normal = f'{base} tc_slot=A tc_boot=current'
+        tool = f'{base} tc_mode=makestick tc_check=A systemd.unit=thinclient-install.target'
+        for line in (normal, tool):
+            with self.subTest(line=line):
+                out, _ = self.run_check(line)
+                self.assertIn('rc=0', out)
+                self.assertTrue(any('Image check, slot A: verified v1' in o for o in out), out)
+                # owner, 22 December 2026 (Table 5): the result goes to the log, never to the PC's screen
+                self.assertNotIn('Image check', self.last_console)
+                self.assertTrue(any(o.startswith('<5>thinclient-verify: Image check, slot A') for o in out), out)
+                # a refused image is not started; the other slot is started when it checks out
+                out, env = self.run_check(line, bad=('live',))
+                self.assertTrue(any('slot A was not started' in o for o in out), out)
+                self.assertIn('REBOOT', out)
+                self.assertNotIn('rc=0', out)
+                self.assertIn('\nslot=B\n', env)
+                # neither: the PC turns off
+                out, env = self.run_check(line, bad=('live', 'live-b'))
+                self.assertIn('POWEROFF', out)
+                self.assertNotIn('rc=0', out)
+                self.assertIn('\nslot=A\n', env)
+        # a start with no slot of its own and no tc_check (the stick's install bundle) is not checked, as before
+        out, _ = self.run_check(f'{base} tc_mode=install systemd.unit=thinclient-install.target', bad=('live',))
+        self.assertEqual(out, ['rc=0'])
+        # tc_check counts only in a tool's start
+        out, _ = self.run_check(f'{base} tc_check=A', bad=('live',))
+        self.assertEqual(out, ['rc=0'])
+
     def test_the_hook_carries_the_script_gpgv_and_every_update_keyring(self):
         text = HOOK.read_text(encoding='utf-8')
         self.assertIn('copy_exec /usr/bin/gpgv', text)
@@ -217,7 +290,9 @@ class BiosLoader(unittest.TestCase):
 
     def test_the_menu_offers_the_pcs_own_disk_on_bios_only(self):
         text = (MODULE / 'templates/stick-grub.cfg').read_text(encoding='utf-8')
-        self.assertIn('if [ "$grub_platform" = pc ]; then', text)
+        # P265: and only on a PC started from a stick, when that disk has a partition table
+        self.assertIn('if [ "$tc_case" != disk -a "$grub_platform" = pc ]; then', text)
+        self.assertIn('probe --set=tcown --partmap (hd1)', text)
         self.assertIn('drivemap -s (hd0) (hd1)', text)
 
 

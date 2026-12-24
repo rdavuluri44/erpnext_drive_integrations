@@ -57,6 +57,8 @@ told where that is possible; steps 2 and 3 first.
      hand; afterwards the system does it, and the 90 days become an admin setting.
 7. **Phone and computers:** ask the person to remove UNformat ERP; when P82 is built, removing the key in the sign-in
    service makes the app purge itself. Remove their computers from the allowed list when computer binding exists.
+   Where phones join the private network (P241, once switched on): open **Devices** and check that no phone node
+   names the person (the server removes them when the user is disabled; remove any that is left).
 8. **Face data (P95, when in use):** it is deleted **automatically when the employee's status is set to Left**
    (resignation or termination), and only then: nobody removes a face by hand, HR and the admin included (owner,
    1 December 2026: "there's no removing a face. It happens only upon resignation or termination"; P159). Inactive
@@ -88,6 +90,7 @@ The same rule applies when a single item is restored for someone other than its 
 - Sign-in refused; no session, passkey or group left on the account; the account is deactivated, not deleted.
 - ERP user disabled; no site membership; no workers or approvals still pointing at them.
 - No shared mailbox or send-as right.
+- Where phones join the private network (P241): no phone node in Devices names the person.
 - The manager knows the deletion date of the personal files; the legal hold is ticked if there is one.
 - On day 90: the personal files are deleted (unless held).
 

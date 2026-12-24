@@ -11,6 +11,13 @@ set -eu
 profile_dir="$HOME/.browser"
 rm -rf "$profile_dir"
 mkdir -m 700 "$profile_dir"
+# P309 (owner, 20 December 2026: "let digital signature keys (usb) work"): Chromium's certificate store (NSS, outside the
+# profile) is made fresh at every start too, with OpenSC's PKCS#11 module listed, so a signature token's certificates
+# are offered for a site's client-certificate sign-in and for signing. NSS makes its databases beside the list.
+nssdb="$HOME/.pki/nssdb"
+rm -rf "$HOME/.pki"
+mkdir -p -m 700 "$nssdb"
+sed "s|@NSSDB@|$nssdb|" /usr/share/thinclient/nssdb/pkcs11.txt > "$nssdb/pkcs11.txt"
 url=$(cat /etc/thinclient/desk-url 2>/dev/null || true)
 # P219: the Desk's start address carries thinclient=1, so the Desk shows its "Web" button on thin clients only. Only the
 # Desk's address: the Wi-Fi and approval pages below replace it. Any query and fragment are kept.

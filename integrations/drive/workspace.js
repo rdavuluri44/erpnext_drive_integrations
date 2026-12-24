@@ -37,7 +37,7 @@ document.addEventListener('pointerdown',e=>{if(!e.target.closest('#oc-openfile-c
    Drive answers, and tells every open editor again when the mode changes while a file is open. */
 const darkNow=()=>{let name=null;try{name=localStorage.getItem('oc_currentThemeName');}catch(_){}if(name==='Dark Theme')return true;if(name==='Light Theme')return false;return matchMedia('(prefers-color-scheme: dark)').matches;};
 const OFFICE='https://office.example.com',editorLook=dark=>document.body?.classList.toggle('uf-editor-dark',dark);window.__cloudEditorMode=dark=>{editorLook(dark);for(const f of document.querySelectorAll('iframe')){try{f.contentWindow.postMessage({source:'cloud-drive',type:'mode',dark},OFFICE);}catch(_){}}};
-addEventListener('message',e=>{if(e.origin!==OFFICE||![...document.querySelectorAll('iframe')].some(f=>f.contentWindow===e.source)||e.data?.source!=='cloud-editor-ui')return;if(e.data.type==='pointerdown')dismissContext();else if(e.data.type==='close')document.getElementById('app-top-bar-close')?.click();else if(e.data.type==='header'){const{left,top}=e.data;if(Number.isFinite(left)&&Number.isFinite(top)&&left>=0&&top>=0){document.body.style.setProperty('--uf-dots-left',left+'px');document.body.style.setProperty('--uf-dots-top',top+'px');if(typeof e.data.color==='string'&&/^rgba?\([\d., ]+\)$/.test(e.data.color))document.body.style.setProperty('--uf-dots-color',e.data.color);document.body.classList.add('uf-header');}}else if(e.data.type==='mode?'){const dark=darkNow();editorLook(dark);e.source.postMessage({source:'cloud-drive',type:'mode',dark},OFFICE);}});
+addEventListener('message',e=>{if(e.origin!==OFFICE||![...document.querySelectorAll('iframe')].some(f=>f.contentWindow===e.source)||e.data?.source!=='cloud-editor-ui')return;if(e.data.type==='pointerdown')dismissContext();else if(e.data.type==='close')document.getElementById('app-top-bar-close')?.click();else if(e.data.type==='header'){const{left,top}=e.data;if(Number.isFinite(left)&&Number.isFinite(top)&&left>=0&&top>=0){document.body.style.setProperty('--uf-dots-left',left+'px');document.body.style.setProperty('--uf-dots-top',top+'px');if(typeof e.data.color==='string'&&/^rgba?\([\d., ]+\)$/.test(e.data.color))document.body.style.setProperty('--uf-dots-color',e.data.color);document.body.classList.add('uf-header');}}else if(e.data.type==='mode?'){const dark=darkNow();editorLook(dark);let region='';try{region=localStorage.getItem('cloud-desk-region')||'';}catch(_){}e.source.postMessage(Object.assign({source:'cloud-drive',type:'mode',dark},/^[a-z]{2}-[A-Z]{2}$/.test(region)?{region}:{}),OFFICE);}});
 let openedRoute='',closeUntil=0,lateDots=0;const update=()=>{if(!FRAMED){const out=document.getElementById('oc-topbar-account-logout'),leaf=out&&[...out.querySelectorAll('*')].find(n=>!n.children.length&&!n.closest('svg')&&n.textContent.trim());if(leaf&&leaf.textContent!==HOME)leaf.textContent=HOME;}const text=location.pathname.startsWith('/text-editor/'),onlyoffice=location.pathname.startsWith('/external-onlyoffice/'),editing=text||onlyoffice;document.body?.classList.toggle('uf-editor',editing);document.body?.classList.toggle('uf-onlyoffice',onlyoffice);document.body?.classList.toggle('uf-text-editor',text);if(text&&document.getElementById('oc-topbar')){const color=getComputedStyle(document.getElementById('oc-topbar')).backgroundColor;document.body.style.setProperty('--uf-editor-bg',color);document.body.style.setProperty('--uf-editor-fg','#fff');}if(editing&&openedRoute!==location.pathname){openedRoute=location.pathname;closeUntil=Date.now()+1800;document.body?.classList.remove('uf-header','uf-header-late');clearTimeout(lateDots);lateDots=setTimeout(()=>document.body?.classList.add('uf-header-late'),20000);}if(!editing){openedRoute='';clearTimeout(lateDots);document.body?.classList.remove('uf-header','uf-header-late');}const side=document.getElementById('app-sidebar');if(editing&&side&&Date.now()<closeUntil)side.querySelector('button[aria-label="Close file sidebar"]')?.click();const width=document.getElementById('app-sidebar')?.getBoundingClientRect().width||0;document.body?.style.setProperty('--uf-sidebar-width',width+'px');};let scheduled=false;new MutationObserver(()=>{if(!scheduled){scheduled=true;requestAnimationFrame(()=>{scheduled=false;update();});}}).observe(document.documentElement,{childList:true,subtree:true});addEventListener('popstate',update);addEventListener('resize',update);update();
 })();
 /* P111 and P115: Drive inside the Desk. The Desk's top bar takes the place of Drive's blue band; Preferences
@@ -76,15 +76,25 @@ function find(text,round){if(!token()){reply('found',{round,ok:false,reason:'sig
 /* P53: the Desk holds a search until the app says it is ready, and asks again once it is signed in. */
 let told='';const ready=()=>{const signedIn=!!token();if(String(signedIn)===told)return;told=String(signedIn);reply('ready',{signedIn});};ready();const readyTimer=setInterval(()=>{ready();if(told==='true')clearInterval(readyTimer);},1000);setTimeout(()=>clearInterval(readyTimer),120000);
 /* P190: a file the Desk hands over (a download on a thin client) goes into the person's own Personal space, folder
-   Downloads, with their own sign-in held by this page. A name already there is never overwritten. */
-async function saveDownload(d){const id=String(d.id||'').slice(0,64);const done=(ok,extra)=>reply('download-saved',Object.assign({id,ok},extra));
+   Downloads, with their own sign-in held by this page. A name already there is never overwritten. P308: a file received
+   through LocalSend goes the same way into Downloads (owner, 20 December 2026: "we already have 'Downloads' lets use it
+   rather than creating another folder"; asked as 'ls-save', answered 'ls-saved'), and its answer
+   waits for Drive's virus scan (owner, 20 December 2026, "go, both into this build"): every upload is held "processing"
+   until oCIS's antivirus step has run (P273); meanwhile Drive answers 425 Too Early for it, an infected file is deleted
+   (404), a clean one is served (200). Asked every two seconds for 30 seconds; then 'pending'. P311: the answer also
+   carries the file's id from the upload's OC-FileId header (when Drive gives one), for the Desk's link in the LocalSend
+   transfer record. */
+async function scanned(url,auth){for(let i=0;i<15;i++){await new Promise(r=>setTimeout(r,2000));let st=0;try{st=(await fetch(url,{method:'HEAD',headers:auth})).status;}catch(_){}
+ if(st===200)return'clean';if(st===404)return'infected';}return'pending';}
+async function saveDownload(d,answer='download-saved',scan=false){const id=String(d.id||'').slice(0,64);const done=(ok,extra)=>reply(answer,Object.assign({id,ok},extra));
 let name=String(d.name||'').replace(/[\/ -]/g,'_').replace(/^\.+/,'').slice(0,180);if(!name||!(d.buffer instanceof ArrayBuffer))return done(false,{reason:'bad-request'});
 try{const t=token();if(!t)return done(false,{reason:'signed-out'});const auth={...ASKED,Authorization:'Bearer '+t};
 const me=await fetch('/graph/v1.0/me/drive',{headers:auth});if(!me.ok)return done(false,{reason:'no-space'});const space=(await me.json())?.id;if(!space)return done(false,{reason:'no-space'});
 const base='/dav/spaces/'+encodeURIComponent(space)+'/Downloads';const made=await fetch(base,{method:'MKCOL',headers:auth});if(![201,405].includes(made.status))return done(false,{reason:'no-folder'});
 const dot=name.lastIndexOf('.'),stem=dot>0?name.slice(0,dot):name,ext=dot>0?name.slice(dot):'';
 for(let n=1;n<=20;n++){const tryName=n===1?name:stem+' ('+n+')'+ext,url=base+'/'+encodeURIComponent(tryName);/* oCIS ignores If-None-Match, so a taken name is looked for first */
-if((await fetch(url,{method:'HEAD',headers:auth})).status===200)continue;const r=await fetch(url,{method:'PUT',headers:auth,body:d.buffer});
+const seen=(await fetch(url,{method:'HEAD',headers:auth})).status;if(seen===200||(scan&&seen===425))continue;const r=await fetch(url,{method:'PUT',headers:auth,body:d.buffer});
+if(r.ok&&scan){const v=await scanned(url,auth),fid=String((r.headers&&r.headers.get&&r.headers.get('OC-FileId'))||'').slice(0,200);return v==='infected'?done(false,{reason:'infected',name:tryName}):done(true,Object.assign({name:tryName,scan:v},fid?{fileId:fid}:{}));}
 if(r.ok)return done(true,{name:tryName});return done(false,{reason:'upload-'+r.status});}
 return done(false,{reason:'names-taken'});}catch(_){return done(false,{reason:'error'});}}
 /* P219: "Add a file from Drive" for the web browser of a thin client. The Desk asks this page for the person's
@@ -113,7 +123,10 @@ const max=Math.min(Number(d.max)||0,104857600),parts=webPath(d.path||'');if(!(ma
 try{const t=token();if(!t)return done(false,{reason:'signed-out'});const r=await fetch(webDav(String(d.space),parts),{headers:{...ASKED,Authorization:'Bearer '+t}});if(r.status===404)return done(false,{reason:'not-found'});if(!r.ok)return done(false,{reason:'read-'+r.status});
 if(Number(r.headers.get('Content-Length')||0)>max)return done(false,{reason:'too-large'});const buffer=await r.arrayBuffer();if(buffer.byteLength>max)return done(false,{reason:'too-large'});
 return done(true,{name:parts[parts.length-1],size:buffer.byteLength,buffer},[buffer]);}catch(_){return done(false,{reason:'error'});}}
-addEventListener('message',e=>{if(e.origin!==DESK||e.source!==window.parent||e.data?.source!=='cloud-desk')return;const d=e.data;if(d.type==='save-download')void saveDownload(d);else if(d.type==='web-files')void webFiles(d);else if(d.type==='web-file')void webFile(d);else if(d.type==='find'&&typeof d.text==='string')find(d.text,d.round);else if(d.type==='search'&&typeof d.text==='string')void search(d.text,d.round);else if(d.type==='notifications?')void notifications();else if(d.type==='open'&&typeof d.path==='string'&&/^\/(?!\/)[^\s\\]*$/.test(d.path))go(d.path);else if(d.type==='look'){if([0.9,1,1.15].includes(d.font))document.documentElement.style.zoom=String(d.font);mode(d.theme);}});
+addEventListener('message',e=>{if(e.origin!==DESK||e.source!==window.parent||e.data?.source!=='cloud-desk')return;const d=e.data;if(d.type==='save-download')void saveDownload(d);else if(d.type==='ls-save')void saveDownload(d,'ls-saved',true);else if(d.type==='web-files')void webFiles(d);else if(d.type==='web-file')void webFile(d);else if(d.type==='find'&&typeof d.text==='string')find(d.text,d.round);else if(d.type==='search'&&typeof d.text==='string')void search(d.text,d.round);else if(d.type==='notifications?')void notifications();else if(d.type==='open'&&typeof d.path==='string'&&/^\/(?!\/)[^\s\\]*$/.test(d.path))go(d.path);else if(d.type==='look'){if([0.9,1,1.15].includes(d.font))document.documentElement.style.zoom=String(d.font);mode(d.theme);keepRegion(d.region);}});
+/* The site's locale region (owner, 22 December 2026), told by the Desk with the look: kept in this browser, so the office
+   editor gets it when it asks for the mode, also when Drive is opened on its own later. */
+function keepRegion(r){if(typeof r==='string'&&/^[a-z]{2}-[A-Z]{2}$/.test(r))try{localStorage.setItem('cloud-desk-region',r);}catch(_){}}
 /* The Desk's mode (light, dark, automatic). Drive reads its theme when it starts, so the page is loaded again,
    once per change and never while a file is open in an editor. */
 function mode(theme){if(!['light','dark','auto'].includes(theme))return;try{if(sessionStorage.getItem('cloud-desk-mode')===theme)return;if(document.body.classList.contains('uf-editor')){window.__cloudEditorMode?.(theme==='dark'||(theme==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches));return;}sessionStorage.setItem('cloud-desk-mode',theme);const key='oc_currentThemeName',want=theme==='auto'?null:(theme==='dark'?'Dark Theme':'Light Theme'),have=localStorage.getItem(key);if(have===want)return;if(want===null)localStorage.removeItem(key);else localStorage.setItem(key,want);location.reload();}catch(_){}}
@@ -121,6 +134,9 @@ const GEAR='<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" 
 const DOTS='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm0 7a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm0 7a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z"/></svg>';
 let savedNav='';try{savedNav=sessionStorage.getItem('cloud-drive-nav')||'';}catch(_){}
 const SIDE='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm12 2H4v12h11V6Zm2 0v12h3V6h-3Z"/></svg>';
+/* P267: the person's own choice of view on the spaces page (a real press, not one of ours), for this sign-in only. */
+const VIEW='uf-drive-view',mark=()=>encodeURIComponent(document.cookie.split(';').find(v=>v.trim().startsWith('cloud_logout_epoch='))?.trim()||''),viewChosen=()=>{try{const v=(sessionStorage.getItem(VIEW)||'').split(' ');return v.length===2&&v[1]===mark()&&(v[0]==='table'||v[0]==='tiles')?v[0]:'';}catch(_){return '';}};
+document.addEventListener('click',e=>{if(!e.isTrusted||!location.pathname.startsWith('/files/spaces/projects'))return;const b=e.target?.closest?.('.viewmode-switch-buttons button');const kind=b?.classList.contains('resource-tiles')?'tiles':b?.classList.contains('resource-table')?'table':'';if(kind)try{sessionStorage.setItem(VIEW,kind+' '+mark());}catch(_){}},true);
 const arrange=()=>{
 /* Preferences: one more row in the left pane, beneath Deleted files. */
 const list=document.querySelector('#web-nav-sidebar nav ul');if(list&&!document.getElementById('uf-nav-preferences')){const last=[...list.children].find(li=>li.querySelector('a[href^="/files/trash"]'))||list.lastElementChild,link=last?.querySelector('a');if(link){const li=last.cloneNode(true),a=li.querySelector('a');li.id='uf-nav-preferences';a.setAttribute('href','/account');a.removeAttribute('data-nav-id');a.setAttribute('data-nav-name','account');a.classList.remove('active','router-link-active','router-link-exact-active','oc-button-primary','oc-button-primary-raw-inverse');a.classList.add('oc-button-passive','oc-button-passive-raw');a.removeAttribute('aria-current');const text=a.querySelector('.text'),icon=a.querySelector('.oc-icon');if(text)text.textContent='Preferences';if(icon)icon.innerHTML=GEAR;a.addEventListener('click',ev=>{if(ev.button!==0||ev.ctrlKey||ev.metaKey||ev.shiftKey)return;ev.preventDefault();go('/account');});last.after(li);}}
@@ -130,12 +146,16 @@ const views=document.querySelector('.viewmode-switch-buttons');if(views&&!docume
    name (so it moves with it) and opens the space's own menu at that place. */
 const menu=document.getElementById('space-context-btn'),crumb=document.querySelector('#files-breadcrumb li:last-child'),stand=document.getElementById('uf-space-menu');
 if(menu&&crumb){if(!stand||stand.parentElement!==crumb){stand?.remove();const b=document.createElement('button');b.id='uf-space-menu';b.type='button';b.title='Show context menu';b.setAttribute('aria-label','Show context menu');b.innerHTML=DOTS;b.addEventListener('click',ev=>{ev.stopPropagation();const own=document.getElementById('space-context-btn');if(!own)return;const r=b.getBoundingClientRect();own.style.left=Math.round(r.left)+'px';own.style.top=Math.round(r.top)+'px';own.click();});crumb.append(b);}}else stand?.remove();
-/* Spaces on a narrow screen (P111): Drive's table view instead of big tiles; widening the window again brings
-   back the view the person had. Drive hides its view buttons there; they are pressed for the person. */
-if(location.pathname.startsWith('/files/spaces/projects')){const narrow=innerWidth<640,tiles=/view-mode=resource-tiles/.test(location.search),buttons=[...document.querySelectorAll('.viewmode-switch-buttons button')];let switched='';try{switched=sessionStorage.getItem('uf-drive-narrow-table')||'';}catch(_){}
-const press=kind=>{const b=buttons.find(x=>new RegExp(kind,'i').test(x.getAttribute('aria-label')||x.title||''))||buttons[kind==='table'?0:1];if(b)b.click();};
-if(narrow&&tiles&&buttons.length){try{sessionStorage.setItem('uf-drive-narrow-table','1');}catch(_){}press('table');}
-else if(!narrow&&switched&&buttons.length){try{sessionStorage.removeItem('uf-drive-narrow-table');}catch(_){}if(!tiles)press('tiles');}}
+/* Spaces open in Drive's table view (P267, owner, 15 December 2026: "need the spaces to start in table view in
+   default"): a thin client starts every session with a clean browser, where Drive would fall back to tiles. Table
+   whenever the person has not chosen a view since signing in; a person who presses the tiles button keeps tiles
+   until sign-out (the choice is kept with this sign-in's sign-out mark, so a sign-out forgets it). On a narrow screen
+   (P111) always the table, and the person's choice comes back when the window is wide again. Drive hides its view
+   buttons there; they are pressed for the person (a press of ours is not a choice). */
+if(location.pathname.startsWith('/files/spaces/projects')){const narrow=innerWidth<640,buttons=[...document.querySelectorAll('.viewmode-switch-buttons button')];
+const tiles=buttons.some(b=>b.classList.contains('resource-tiles')&&b.getAttribute('aria-pressed')==='true')||(!buttons.some(b=>b.hasAttribute('aria-pressed'))&&/view-mode=resource-tiles/.test(location.search));
+const press=kind=>{const b=buttons.find(x=>x.classList.contains('resource-'+kind))||buttons.find(x=>new RegExp(kind==='table'?'table|default':'tile','i').test(x.getAttribute('aria-label')||x.title||''));if(b)b.click();};
+const want=narrow?'table':(viewChosen()||'table');if(buttons.length&&(want==='tiles')!==tiles)press(want);}
 /* The left pane has no fold button; a pane folded earlier is opened once. */
 const pane=document.getElementById('web-nav-sidebar'),fold=pane?.querySelector(':scope>button');if(pane&&fold&&pane.classList.contains('oc-app-navigation-collapsed')&&!fold.dataset.ufOpened){fold.dataset.ufOpened='1';fold.click();}
 /* Preferences: Drive draws that page without its left pane. A copy of the pane is shown beside it, so the
@@ -231,4 +251,239 @@ const arrange=()=>{const button=document.getElementById('mobile-nav-button');
  fitDetails();};
 let waiting=false;new MutationObserver(()=>{if(!waiting){waiting=true;requestAnimationFrame(()=>{waiting=false;arrange();});}}).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['class']});arrange();
 addEventListener('resize',fitDetails);
+})();
+/* P277 (owner, 16 December 2026): tabs for the files open at once, Drive's half. Inside the Desk this page tells the
+   Desk what it shows ("file": a file open in an editor, its changes still saving or not, or the place it is at).
+   Once the Desk says it keeps file tabs ("file-tabs"), a file about to open in this page is first offered to the Desk
+   ("open-file"): it answers "open-here" or "open-elsewhere" (the file is already open, or gets a page of its own, so
+   the file open here stays alive). Drive's router (vue-router) is reached through ownCloud Web's Vue app; without it,
+   files open here as before. The first page the router shows is never held back. Ctrl+PageUp / Ctrl+PageDown pressed
+   here go to the Desk (owner, 20 December 2026; replaces Alt+PageUp / Alt+PageDown; pressed in the editor, the editor
+   tells the Desk itself: {source:'cloud-editor-keys',type:'file-tab',step:-1|1} to window.top), and so do Ctrl+Tab
+   and the release of Ctrl that follows (the Desk's application switcher, P277; Ctrl+Tab replaced
+   Alt+Tab on 24 December 2026, P198: {source:'cloud-desk-keys',type:'app-switch',key:'ctrl-tab'|'ctrl-up'}).
+   The editor's start page also says when its changes are saving ({type:'saving',value}).
+   File tabs are for thin clients only (owner, 18 December 2026: "tabbed editor i asked only in thinstation. looks like
+   miscommunication. on OS browser dont need it"). On a PC the Desk says "new-tabs" instead: a file about to open in
+   this page opens in a new browser tab (this page's own address for it), and this page stays where it was. It is
+   opened here, in the router's check that runs on the person's click, so a pop-up blocker lets it through; only if
+   the browser blocks it anyway does the file open in this page, as before P277. The keys are left alone. */
+(()=>{if(window.self===window.top||window.__ufFileTabs)return;window.__ufFileTabs=true;
+const DESK='https://erp.example.com',OFFICE='https://office.example.com',EDIT=/^\/(vault\/)?(external(-[a-z0-9-]+)?|text-editor)\/./;
+let on=false,newTabs=false,saving=false,savingAt='',asked='',allow='',last='',at='',router=null;
+const say=(type,extra)=>{try{window.parent.postMessage(Object.assign({source:'cloud-session',type},extra||{}),DESK);}catch(_){}};
+const here=()=>location.pathname+location.search;
+const textUnsaved=()=>location.pathname.startsWith('/text-editor/')&&!!document.querySelector('#app-save-action:not([disabled]):not(.disabled)');
+const report=force=>{const now=here(),open=EDIT.test(location.pathname);at=now;const busy=open&&((saving&&savingAt===location.pathname)||textUnsaved()),key=JSON.stringify([open,now,busy]);if(!force&&key===last)return;last=key;say('file',{open,path:open?now:'',at:now,saving:busy});};
+const fileId=p=>{try{return new URL(p,location.href).searchParams.get('fileId')||'';}catch(_){return'';}};
+const sameFile=to=>{if(!EDIT.test(location.pathname))return false;const a=fileId(to.fullPath),b=fileId(here());return a&&b?a===b:to.path===location.pathname;};
+const open0=window.open;
+/* A new browser tab for the file; the tab is cut off from this page (opener) once it is open. False when it is blocked. */
+const newTab=target=>{let w=null;try{w=open0.call(window,new URL(target,location.href).href,'_blank');}catch(_){w=null;}if(!w)return false;try{w.opener=null;}catch(_){}return true;};
+const hook=()=>{if(router)return true;const el=[document.getElementById('owncloud'),document.getElementById('web'),...(document.body?document.body.children:[])].find(x=>x&&x.__vue_app__);const r=el&&el.__vue_app__&&el.__vue_app__.config&&el.__vue_app__.config.globalProperties&&el.__vue_app__.config.globalProperties.$router;if(!r||typeof r.beforeEach!=='function')return false;router=r;
+ r.beforeEach((to,from)=>{if(!(on||newTabs)||!to||!EDIT.test(to.path||'')||!from||!from.matched||!from.matched.length)return true;const target=to.fullPath;if(allow&&target===allow){allow='';return true;}if(sameFile(to))return true;
+  if(newTabs)return !newTab(target);
+  asked=target;say('open-file',{path:target});setTimeout(()=>{if(asked===target){asked='';allow=target;Promise.resolve(r.push(target)).catch(()=>{});}},2000);return false;});
+ if(typeof r.afterEach==='function')r.afterEach(()=>setTimeout(()=>report(),0));return true;};
+const tries=setInterval(()=>{if(hook())clearInterval(tries);},250);setTimeout(()=>clearInterval(tries),60000);
+/* A message from the editor in one of this page's frames (the editor's start page, or a frame inside it). */
+const fromEditor=w=>{const mine=[...document.querySelectorAll('iframe')].map(f=>f.contentWindow);for(let i=0;w&&i<6;i++){if(mine.includes(w))return true;let p=null;try{p=w.parent;}catch(_){return false;}if(!p||p===w)return false;w=p;}return false;};
+addEventListener('message',e=>{const d=e.data;
+ if(e.origin===DESK&&e.source===window.parent&&d?.source==='cloud-desk'){
+  if(d.type==='file-tabs'){on=true;newTabs=false;hook();report(true);tellEditors();}
+  else if(d.type==='new-tabs'&&!on){newTabs=true;hook();}
+  else if(d.type==='open-here'&&typeof d.path==='string'&&d.path===asked){asked='';allow=d.path;if(router)Promise.resolve(router.push(d.path)).catch(()=>{});}
+  else if(d.type==='open-elsewhere'&&d.path===asked)asked='';
+  else if(d.type==='leave-file'&&EDIT.test(location.pathname))history.back();
+  else if(d.type==='save-now'&&textUnsaved())document.getElementById('app-save-action')?.click();
+  return;}
+ if(e.origin===OFFICE&&d?.source==='cloud-editor-ui'&&fromEditor(e.source)){
+  if(d.type==='saving'){saving=d.value===true;savingAt=location.pathname;report();}}});
+document.addEventListener('keydown',e=>{if(!on)return;
+ if(e.key==='Tab'&&e.ctrlKey&&!e.shiftKey&&!e.altKey&&!e.metaKey){e.preventDefault();e.stopPropagation();try{window.top.postMessage({source:'cloud-desk-keys',type:'app-switch',key:'ctrl-tab'},DESK);}catch(_){}return;}
+ if(!e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||(e.key!=='PageUp'&&e.key!=='PageDown'))return;e.preventDefault();e.stopPropagation();say('file-tab',{step:e.key==='PageUp'?-1:1});},true);
+document.addEventListener('keyup',e=>{if(on&&e.key==='Control')try{window.top.postMessage({source:'cloud-desk-keys',type:'app-switch',key:'ctrl-up'},DESK);}catch(_){}},true);
+/* A file of this Drive asked for in a new window (Drive's Open dialog, P275's "Files changed recently", a link) opens as
+   a file tab instead, once the Desk keeps file tabs; the dialog inside this page (another Drive page in a frame) hands
+   it over through window.__ufOpenFile. Anything else, or without the Desk, opens as before. */
+window.__ufOpenFile=p=>{if(!on||typeof p!=='string')return false;say('open-file',{path:p,link:true});return true;};
+window.open=function(url){try{const u=new URL(String(url),location.href),p=u.pathname+u.search;
+ if(u.origin===location.origin&&(EDIT.test(u.pathname)||/^\/f\/[^/?#]+$/.test(u.pathname))){if(window.__ufOpenFile(p))return null;
+  let up=null;try{up=window.parent!==window?window.parent.__ufOpenFile:null;}catch(_){}if(typeof up==='function'&&up(p))return null;}}catch(_){}
+ return open0.apply(window,arguments);};
+/* P277 (20 December 2026): the editor in this page takes Ctrl+PageUp / Ctrl+PageDown for the Desk's tabs only on a thin
+   client: once the Desk keeps file tabs, each editor frame is told so, and again whenever it loads. */
+const toldFrames=new WeakSet();const tellEditors=()=>{if(!on)return;for(const f of document.querySelectorAll('iframe')){const tell=()=>{try{f.contentWindow?.postMessage({source:'cloud-desk-tabs',on:true},OFFICE);}catch(_){}};if(!toldFrames.has(f)){toldFrames.add(f);f.addEventListener?.('load',tell);}tell();}};
+let queued=false;new MutationObserver(()=>{if(!queued){queued=true;requestAnimationFrame(()=>{queued=false;report();tellEditors();});}}).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['disabled','class']});addEventListener('popstate',()=>report());report();
+})();
+/* P268 (owner, 20 December 2026: "we agreed on keeping recent files on left pane of the drive. i cant find it
+   anywhere", then "need this, add now"): Drive's left pane lists "Recent": the ten files the person can reach in Drive
+   that changed last, newest first, each with its name and time. The same source as P275's list in the editor's Open
+   dialog: Drive's own search (Drive keeps no record of opens, and its search has no "changed by"). Inside the Desk and
+   on its own, wherever Drive draws its left pane (also the copy of the pane on Preferences); not in the file pickers
+   (`embed=true`: the Open dialog has P275's list). Texts (the owner's table): heading "Recent"; none yet: "No recent
+   files yet."; the search fails before any list was shown: "Recent files could not be loaded." A click opens the file
+   as Drive's own link /f/<file id> in a new window, through window.open, which P277 hands to the Desk: on a thin
+   client a new file tab, on a PC a new browser tab. Asked again on a new page or when the person comes back, at most
+   once a minute. */
+(()=>{'use strict';if(window.__ufDriveRecent)return;window.__ufDriveRecent=true;
+if(new URLSearchParams(location.search).get('embed')==='true')return;
+const ASKED={'X-Requested-With':'XMLHttpRequest'},MAX=10,AGAIN=60000,WINDOWS=['last 7 days','last 30 days','this year','last year'],OC='http://owncloud.org/ns';
+const token=()=>{try{for(const s of[localStorage,sessionStorage]){const k=Object.keys(s).find(x=>x.startsWith('oc_oAuth.user:'));if(k){const u=JSON.parse(s.getItem(k)||'null');return u?.access_token&&!(u.expires_at&&u.expires_at*1000<Date.now()+5000)?u.access_token:'';}}}catch(_){}return '';};
+/* null when Drive could not be asked at all (no sign-in after 10 s, or refused); a later window that fails keeps what the earlier ones found */
+async function recent(){let t=token();for(let i=0;!t&&i<10;i++){await new Promise(ok=>setTimeout(ok,1000));t=token();}if(!t)return null;const found=new Map();let asked=0;
+ for(const w of WINDOWS){const body='<?xml version="1.0"?><oc:search-files xmlns:oc="'+OC+'" xmlns:d="DAV:"><d:prop><oc:fileid/><oc:name/><d:getlastmodified/><d:resourcetype/></d:prop><oc:search><oc:pattern>mtime:"'+w+'"</oc:pattern><oc:limit>500</oc:limit></oc:search></oc:search-files>';
+  const r=await fetch('/remote.php/dav/spaces/',{method:'REPORT',headers:{...ASKED,Authorization:'Bearer '+t,'Content-Type':'application/xml'},body});if(!r.ok)break;asked++;
+  const xml=new DOMParser().parseFromString(await r.text(),'application/xml');
+  for(const res of xml.getElementsByTagNameNS('DAV:','response')){const v=(ns,n)=>res.getElementsByTagNameNS(ns,n)[0]?.textContent||'';
+   if(res.getElementsByTagNameNS('DAV:','collection').length)continue;const id=v(OC,'fileid'),name=v(OC,'name'),when=Date.parse(v('DAV:','getlastmodified'))||0;
+   let where=name;try{where=decodeURIComponent(v('DAV:','href').replace(/^\/remote\.php\/dav\/spaces\/[^/]+\//,''));}catch(_){}
+   if(id&&name)found.set(id,{id,name,when,where});}
+  if(found.size>=MAX)break;}
+ if(!asked)return null;
+ return [...found.values()].sort((a,b)=>b.when-a.when).slice(0,MAX);}
+/* Names only, no time beside them (owner, 22 December 2026: "the time is showing against recent file list. i didn't
+   ask for this."); the time still orders the list. */
+const css=document.createElement('style');css.id='uf-drive-recent-style';
+css.textContent='.uf-drive-recent{margin:8px 0;padding:0 8px;min-height:0;overflow-y:auto;flex:0 1 auto}.uf-drive-recent h3{margin:4px 8px 6px;font-size:13px;font-weight:600;color:var(--oc-color-text-muted,#5f6368)}'+
+ '.uf-drive-recent p{margin:0 8px;font-size:13px;color:var(--oc-color-text-muted,#5f6368)}.uf-drive-recent ul{list-style:none;margin:0;padding:0}'+
+ '.uf-drive-recent button{display:flex;gap:8px;align-items:baseline;width:100%;text-align:left;border:0;background:none;padding:5px 8px;border-radius:5px;font:inherit;font-size:13px;color:var(--oc-color-text-default,inherit);cursor:pointer}'+
+ '.uf-drive-recent .uf-name{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'+
+ '.uf-drive-recent button:hover,.uf-drive-recent button:focus-visible{background:var(--oc-color-background-hover,#e8eaed);outline:none}'+
+ '.oc-app-navigation-collapsed .uf-drive-recent{display:none}';
+const open=f=>{const w=window.open(location.origin+'/f/'+encodeURIComponent(f.id),'_blank');if(w)try{w.opener=null;}catch(_){}};
+let list=null,failed=false,loading=false,fetched=0,seen='',round=0;const mine=new WeakMap();
+const load=()=>{if(loading)return;loading=true;recent().then(files=>{if(files){list=files;failed=false;}else if(!list)failed=true;}).catch(()=>{if(!list)failed=true;}).finally(()=>{loading=false;fetched=Date.now();round++;place();});};
+const draw=box=>{box.replaceChildren();const h=document.createElement('h3');h.textContent='Recent';box.append(h);
+ if(failed){const p=document.createElement('p');p.textContent='Recent files could not be loaded.';box.append(p);return;}
+ if(!list.length){const p=document.createElement('p');p.textContent='No recent files yet.';box.append(p);return;}
+ const ul=document.createElement('ul');
+ for(const f of list){const li=document.createElement('li'),b=document.createElement('button'),n=document.createElement('span');
+  b.type='button';b.title=f.where;n.className='uf-name';n.textContent=f.name;b.append(n);
+  b.addEventListener('click',()=>open(f));li.append(b);ul.append(li);}
+ box.append(ul);};
+const place=()=>{const navs=[...document.querySelectorAll('#web-nav-sidebar .oc-sidebar-nav')];if(!navs.length)return;
+ /* a new page, or back to this window: ask again once a minute at most */
+ const now=location.pathname+location.search+'|'+document.visibilityState;if(now!==seen){seen=now;if(document.visibilityState==='visible'&&(!fetched||Date.now()-fetched>AGAIN))load();}
+ if(!list&&!failed)return;if(!css.isConnected)(document.head||document.documentElement).append(css);
+ /* a copy of our list without its clicks (the Preferences copy of the pane is made from the pane's markup) is replaced */
+ for(const old of document.querySelectorAll('.uf-drive-recent'))if(!mine.has(old))old.remove();
+ for(const nav of navs){let box=nav.nextElementSibling;if(!box||!mine.has(box)){box=document.createElement('section');box.className='uf-drive-recent';mine.set(box,-1);nav.after(box);}
+  if(mine.get(box)!==round){draw(box);mine.set(box,round);}}};
+let busy=false;new MutationObserver(()=>{if(!busy){busy=true;requestAnimationFrame(()=>{busy=false;place();});}}).observe(document.documentElement,{childList:true,subtree:true});
+document.addEventListener('visibilitychange',place);place();
+})();
+/* P275 (owner, 16 December 2026, "agreed, go"): the Open dialog over the editor (Drive's "Open" in the file menu, its
+   modal `.open-with-app-modal` holding Drive's file list in embed mode) covers about 75% of the screen (87% of its
+   width and height); Esc closes it as Cancel does (Cancel stays); its left pane lists "Files changed recently": the
+   ten files the person can reach in Drive that changed last, newest first, of the kinds the editor opens, from
+   Drive's own search (Drive keeps no record of opens). Hidden when there are none. A click opens the file as
+   Drive's own link /f/<file id> does, in a new tab, as a pick in the dialog does; the dialog closes. */
+(()=>{'use strict';if(window.__ufOpenDialog)return;window.__ufOpenDialog=true;
+const ASKED={'X-Requested-With':'XMLHttpRequest'},MAX=10,WINDOWS=['last 7 days','last 30 days','this year','last year'],OC='http://owncloud.org/ns';
+const q=new URLSearchParams(location.search),PICKER=q.get('embed')==='true'&&q.get('embed-target')==='file';
+const cancelIn=doc=>doc?.querySelector('.files-embed-actions [data-testid="button-cancel"]');
+const otherLayer=doc=>[...doc.querySelectorAll('.oc-modal,.tippy-box,.oc-drop')].some(n=>n.offsetParent!==null||getComputedStyle(n).position==='fixed'&&n.getBoundingClientRect().width>0);
+if(!PICKER){
+ /* the page that holds the dialog: its size, and Esc while the keyboard is outside Drive's list */
+ const css=document.createElement('style');css.id='uf-open-dialog-style';
+ css.textContent='.oc-modal.open-with-app-modal{width:87vw!important;max-width:87vw!important;height:87vh!important;max-height:87vh!important;display:flex!important;flex-direction:column}'+
+  '.oc-modal.open-with-app-modal .oc-modal-body{flex:1 1 auto;min-height:0;max-height:none!important;height:auto!important;display:flex;flex-direction:column}'+
+  '.oc-modal.open-with-app-modal .oc-modal-body-message{flex:1 1 auto;min-height:0;height:100%!important;margin:0}'+
+  '.oc-modal.open-with-app-modal .oc-modal-body-message>div,.oc-modal.open-with-app-modal iframe{height:100%!important}';
+ const add=()=>{if(!document.getElementById(css.id))document.head.appendChild(css);};if(document.head)add();else document.addEventListener('DOMContentLoaded',add);
+ document.addEventListener('keydown',e=>{if(e.key!=='Escape'||e.defaultPrevented)return;const m=document.querySelector('.open-with-app-modal');if(!m)return;
+  let c=null;try{c=cancelIn(m.querySelector('iframe')?.contentDocument);}catch(_){}if(c){e.preventDefault();e.stopPropagation();c.click();}},true);
+ return;}
+/* inside the dialog: Esc as Cancel, unless one of Drive's own menus or windows is open in the list (Esc closes that first) */
+document.addEventListener('keydown',e=>{if(e.key!=='Escape'||e.defaultPrevented||otherLayer(document))return;const c=cancelIn(document);if(c){e.preventDefault();e.stopPropagation();c.click();}},true);
+/* the kinds of file the editor opens: the dialog's own list (extensions and content types) */
+const kinds=(q.get('embed-file-types')||'').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
+const opens=(name,type)=>!kinds.length||kinds.includes((name.split('.').pop()||'').toLowerCase())||kinds.includes((type||'').toLowerCase());
+const token=()=>{try{for(const s of[localStorage,sessionStorage]){const k=Object.keys(s).find(x=>x.startsWith('oc_oAuth.user:'));if(k){const u=JSON.parse(s.getItem(k)||'null');return u?.access_token&&!(u.expires_at&&u.expires_at*1000<Date.now()+5000)?u.access_token:'';}}}catch(_){}return '';};
+let openId='';try{openId=new URLSearchParams(window.parent.location.search).get('fileId')||'';}catch(_){}
+async function changed(){const t=token();if(!t)return[];const found=new Map();
+ for(const w of WINDOWS){const body='<?xml version="1.0"?><oc:search-files xmlns:oc="'+OC+'" xmlns:d="DAV:"><d:prop><oc:fileid/><oc:name/><d:getlastmodified/><d:getcontenttype/><d:resourcetype/></d:prop><oc:search><oc:pattern>mtime:"'+w+'"</oc:pattern><oc:limit>500</oc:limit></oc:search></oc:search-files>';
+  const r=await fetch('/remote.php/dav/spaces/',{method:'REPORT',headers:{...ASKED,Authorization:'Bearer '+t,'Content-Type':'application/xml'},body});if(!r.ok)break;
+  const xml=new DOMParser().parseFromString(await r.text(),'application/xml');
+  for(const res of xml.getElementsByTagNameNS('DAV:','response')){const v=(ns,n)=>res.getElementsByTagNameNS(ns,n)[0]?.textContent||'';
+   if(res.getElementsByTagNameNS('DAV:','collection').length)continue;const id=v(OC,'fileid'),name=v(OC,'name'),when=Date.parse(v('DAV:','getlastmodified'))||0;
+   let where=name;try{where=decodeURIComponent(v('DAV:','href').replace(/^\/remote\.php\/dav\/spaces\/[^/]+\//,''));}catch(_){}
+   if(id&&name&&id!==openId&&opens(name,v('DAV:','getcontenttype')))found.set(id,{id,name,when,where});}
+  if(found.size>=MAX)break;}
+ return [...found.values()].sort((a,b)=>b.when-a.when).slice(0,MAX);}
+const css=document.createElement('style');
+css.textContent='#uf-recent{margin:0 0 8px;padding:0 8px;min-height:0;overflow-y:auto;flex:0 1 auto}#uf-recent h3{margin:4px 8px 6px;font-size:13px;font-weight:600;color:var(--oc-color-text-muted,#5f6368)}'+
+ '#uf-recent ul{list-style:none;margin:0;padding:0}#uf-recent button{display:block;width:100%;text-align:left;border:0;background:none;padding:5px 8px;border-radius:5px;font:inherit;font-size:13px;color:var(--oc-color-text-default,inherit);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'+
+ '#uf-recent button:hover,#uf-recent button:focus-visible{background:var(--oc-color-background-hover,#e8eaed);outline:none}';
+let list=null,asked=false;
+const place=()=>{const pane=document.getElementById('web-nav-sidebar'),nav=pane?.querySelector('.oc-sidebar-nav');if(!nav)return;
+ if(!asked){asked=true;changed().then(files=>{list=files;place();}).catch(()=>{list=[];});return;}
+ if(!list||!list.length||document.getElementById('uf-recent'))return;
+ if(!css.isConnected)document.head.appendChild(css);
+ const box=document.createElement('section');box.id='uf-recent';const h=document.createElement('h3');h.textContent='Files changed recently';box.append(h);const ul=document.createElement('ul');
+ for(const f of list){const li=document.createElement('li'),b=document.createElement('button');b.type='button';b.textContent=f.name;b.title=f.where;
+  b.addEventListener('click',()=>{window.open(location.origin+'/f/'+encodeURIComponent(f.id),'_blank');cancelIn(document)?.click();});li.append(b);ul.append(li);}
+ box.append(ul);nav.after(box);};
+let busy=false;new MutationObserver(()=>{if(!busy){busy=true;requestAnimationFrame(()=>{busy=false;place();});}}).observe(document.documentElement,{childList:true,subtree:true});place();
+})();
+/* P308 (owner, 20 December 2026: "you're building context menu for sending a file. give a small lookup there for the
+   sender to find recipient with name ... get this in the current build"): LocalSend on a thin client, Drive's half.
+   Only after the Desk says LocalSend is on ({source:'cloud-desk',type:'localsend',on:true,types}; the Desk says it only
+   on a thin client whose LocalSend service answers and may send) does Drive's right-click menu (and a row's own menu)
+   on a file get "Send to…": any file the person can open in Drive, in any space and folder (owner, 20 December 2026: no
+   send-folder limit), of a kind the thin client's setting allows (localsend.allowed_types: documents and images by
+   default; the Desk passes the name endings, or "*" for any). A press closes the menu and tells the Desk ({source:'cloud-session',type:'ls-send',
+   file:{id,name,size}}); the Desk shows the lookup and then asks this page for the file's bytes ('ls-file', answered
+   'ls-file' with the bytes moved, never copied). Every Drive call carries the person's own sign-in. Saving a file
+   received is P190's saveDownload ('ls-save', folder Downloads). */
+(()=>{'use strict';if(window.self===window.top||window.__ufLocalSend)return;window.__ufLocalSend=true;
+if(new URLSearchParams(location.search).get('embed')==='true')return;
+const DESK='https://erp.example.com',ASKED={'X-Requested-With':'XMLHttpRequest'},OC='http://owncloud.org/ns',CAP=104857600,ITEM='uf-ls-send';
+const token=()=>{try{for(const s of[localStorage,sessionStorage]){const k=Object.keys(s).find(x=>x.startsWith('oc_oAuth.user:'));if(k){const u=JSON.parse(s.getItem(k)||'null');return u?.access_token&&!(u.expires_at&&u.expires_at*1000<Date.now()+5000)?u.access_token:'';}}}catch(_){}return '';};
+/* P308-DRIVE-PURE-BEGIN */
+/* The allowed kinds: "*" (any), ".pdf" or "pdf" (the name's ending, any case) or a content type ("image/png", "image/*").
+   The thin client decides a file's kind by its name's ending, so the name decides here too. */
+function lsTypeOk(name,type,types){const ext=(/\.([A-Za-z0-9]{1,10})$/.exec(String(name||''))||[])[1]?.toLowerCase()||'',ct=String(type||'').toLowerCase().split(';')[0].trim();
+ return(Array.isArray(types)?types:[]).some(t=>{t=String(t||'').toLowerCase().trim();if(!t)return false;if(t==='*')return true;if(t.includes('/'))return t.endsWith('/*')?ct.startsWith(t.slice(0,-1)):ct===t;return ext!==''&&ext===t.replace(/^\./,'');});}
+/* P308-DRIVE-PURE-END */
+let on=false,types=[],target=null;const known=new Map();
+const auth=()=>{const t=token();return t?{...ASKED,Authorization:'Bearer '+t}:null;};
+const props=xml=>new DOMParser().parseFromString(xml,'application/xml');
+/* What the menu's file is: null unless it may be sent. Its space is the first part of its id (<space>!<item>); its path
+   in that space comes from Drive's own lookup by id (meta-path-for-user). Asked once per file for 30 seconds. */
+function look(id){if(known.has(id))return known.get(id);const job=(async()=>{const h=auth();if(!on||!h)return null;const sp=id.includes('!')?id.slice(0,id.indexOf('!')):'';if(!sp)return null;
+ const m=await fetch('/remote.php/dav/meta/'+encodeURIComponent(id),{method:'PROPFIND',headers:{...h,Depth:'0','Content-Type':'application/xml'},body:'<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="'+OC+'"><d:prop><oc:meta-path-for-user/></d:prop></d:propfind>'});
+ if(!m.ok)return null;const path=props(await m.text()).getElementsByTagNameNS(OC,'meta-path-for-user')[0]?.textContent||'';
+ const parts=path.split('/').filter(Boolean);if(!parts.length||parts.some(p=>p==='.'||p==='..'))return null;const url='/dav/spaces/'+encodeURIComponent(sp)+'/'+parts.map(encodeURIComponent).join('/');
+ const r=await fetch(url,{method:'PROPFIND',headers:{...h,Depth:'0','Content-Type':'application/xml'},body:'<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="'+OC+'"><d:prop><d:resourcetype/><d:getcontentlength/><d:getcontenttype/></d:prop></d:propfind>'});
+ if(!r.ok)return null;const x=props(await r.text());if(x.getElementsByTagNameNS('DAV:','collection').length)return null;
+ const name=parts[parts.length-1],type=x.getElementsByTagNameNS('DAV:','getcontenttype')[0]?.textContent||'';if(!lsTypeOk(name,type,types))return null;
+ return{id,name,size:Number(x.getElementsByTagNameNS('DAV:','getcontentlength')[0]?.textContent||0)||0,url};})().catch(()=>null);
+ known.set(id,job);setTimeout(()=>{if(known.get(id)===job)known.delete(id);},30000);return job;}
+/* The file a menu is for: the row (list or tiles) right-clicked, or whose own menu button was pressed. */
+const pickRow=e=>{const row=e.target?.closest?.('[data-item-id]');target=row?{id:String(row.getAttribute('data-item-id')||'')}:null;if(target&&target.id)void look(target.id);};
+document.addEventListener('contextmenu',pickRow,true);document.addEventListener('click',e=>{if(e.target?.closest?.('[data-item-id]'))pickRow(e);},true);
+const close=menu=>{const i=menu.closest('[data-tippy-root]')?._tippy;if(i)i.hide();else menu.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));};
+/* "Send to…" in Drive's open menu, copied from the look of the menu's first item; a menu kept from an earlier file loses
+   that file's item first. */
+async function paint(){if(!on||!target)return;const was=target;for(const old of document.querySelectorAll('#oc-files-context-menu .'+ITEM))if(old.dataset.file!==was.id)old.remove();
+ const menus=[...document.querySelectorAll('#oc-files-context-menu')].filter(m=>!m.querySelector('.'+ITEM));if(!menus.length)return;
+ const f=await look(was.id);if(!f||was!==target)return;
+ for(const menu of menus){if(menu.querySelector('.'+ITEM))continue;const list=menu.querySelector('ul');if(!list)continue;const model=list.querySelector('li'),btn=model?.querySelector('button');
+  const li=document.createElement('li'),b=document.createElement('button');li.className=((model?.className||'')+' '+ITEM).trim();li.dataset.file=f.id;b.type='button';b.className=btn?.className||'';b.setAttribute('role','menuitem');
+  const label=document.createElement('span');label.className='oc-files-context-action-label';label.textContent='Send to…';b.append(label);
+  b.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();close(menu);window.parent.postMessage({source:'cloud-session',type:'ls-send',file:{id:f.id,name:f.name,size:f.size}},DESK);});
+  li.append(b);list.append(li);}}
+new MutationObserver(()=>{if(on&&target)void paint();}).observe(document.documentElement,{childList:true,subtree:true});
+/* The Desk asks for the file's bytes, at most its limit. */
+async function bytes(d){const id=String(d.id||'').slice(0,64),done=(ok,extra,moved)=>window.parent.postMessage(Object.assign({source:'cloud-session',type:'ls-file',id,ok},extra),DESK,moved||[]);
+ const max=Math.min(Number(d.max)||0,CAP);if(!(max>0)||typeof d.file!=='string')return done(false,{reason:'bad-request'});
+ try{const f=await look(d.file),h=auth();if(!h)return done(false,{reason:'signed-out'});if(!f)return done(false,{reason:'not-found'});if(f.size>max)return done(false,{reason:'too-large'});
+  const r=await fetch(f.url,{headers:h});if(!r.ok)return done(false,{reason:'read-'+r.status});const buffer=await r.arrayBuffer();if(buffer.byteLength>max)return done(false,{reason:'too-large'});
+  return done(true,{name:f.name,size:buffer.byteLength,buffer},[buffer]);}catch(_){return done(false,{reason:'error'});}}
+const clean=(a,n,len)=>(Array.isArray(a)?a:[]).filter(x=>typeof x==='string'&&x.trim()&&x.length<=len).map(x=>x.trim()).slice(0,n);
+addEventListener('message',e=>{if(e.origin!==DESK||e.source!==window.parent||e.data?.source!=='cloud-desk')return;const d=e.data;
+ if(d.type==='localsend'){on=d.on===true;types=clean(d.types,100,100);known.clear();}
+ else if(d.type==='ls-file'&&on)void bytes(d);});
 })();

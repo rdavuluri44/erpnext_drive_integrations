@@ -27,6 +27,20 @@ Keep `onboarding/`, `www/respond.*` and `www/link-help.*`, enable the `onboardin
 
 Site config keys: `hov_respond_url` and `hov_respond_host` (public response host), `cloud_test_copy` (set by the test runtime; `onboarding_test_copy` is still honoured): test copies do not send email and give the link to the sender's bell, unless `cloud_test_form_smtp` (`host`, `port`, `user`, `password`, `sender`; private profile `site_settings`, never in Git) names a dedicated account. Then form emails, and only those, are sent with a `[TEST]` subject and a test-system banner. Response rules per DocType are records (`Response Rule`).
 
+### The hourly email check (`monitor.py`, P261)
+
+On production every hour: the noreply sender's mail server answers; sending is not suspended or muted; no mail errors
+or failed mail in the last hour; no mail still "Not Sent" after `stuck_after_minutes`. A problem goes to the System
+Managers' bell (at most once per `bell_repeat_hours`) and to the admin alert inbox (`erp-mail:outgoing`, critical,
+resolved by itself when mail works again). Silent on the test copy. Settings (Single doctype **Mail Check Settings**,
+System Manager; checked on save, refusals `mail_check_setting_out_of_range` and `mail_check_setting_not_a_number`; a
+stored value out of range falls back to its default; changes tracked):
+
+| Setting | Default | Range |
+|:--|:--|:--|
+| `stuck_after_minutes` | 60 | 15 to 1440 |
+| `bell_repeat_hours` | 6 | 1 to 24 |
+
 ## Tests
 
 - `tests/onboarding/test_onboarding.py`

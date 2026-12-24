@@ -1,0 +1,17 @@
+<!doctype html>
+<!-- The Web app's tab strip (P257; owner, 15 December 2026): the Web browser's first window. A row of tabs, one per open
+     site (its icon and name, an x to close it), and below it the sites' tiles, shown while no site is in front (the grid icon: no word since 15 December 2026, P257 follow-up).
+     tcwindow places this window under the Desk bar and each site's own window under the row. Colours as the Desk bar.
+     Written with AI assistance (Claude). -->
+<meta charset="utf-8">
+<title>tcweb-tabs - 0 - - -</title>
+<link rel="stylesheet" href="tabs.css">
+<nav id="row" aria-label="Open sites">
+  <button id="home" type="button" class="tab home" title="Sites" aria-label="Sites">
+    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h6v6H3zM11 3h6v6h-6zM3 11h6v6H3zM11 11h6v6h-6z"/></svg>
+  </button>
+  <div id="tabs" role="tablist"></div>
+</nav>
+<main id="tiles"></main>
+<script src="keys.js"></script>
+<script src="tabs.js"></script>

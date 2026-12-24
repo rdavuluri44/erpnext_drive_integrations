@@ -1,0 +1,99 @@
+#!/usr/bin/python3
+"""The thin client's sound level, the root service (owner, 22 December 2026: the Desk bar's speaker icon, "with dropdown
+volume ctrl with zero as mute"). The rules are in tcsound.py.
+
+  thinclient-sound serve    the service: sets the stored level at the start and whenever a sound card comes or goes,
+                            and answers the kiosk's consent helper on /run/thinclient/sound.sock (the kiosk user and
+                            root only): one JSON line in ({"get": true} or {"set": N}), one JSON line out
+  thinclient-sound apply    sets the stored level once (for a check by hand)
+
+Nothing here ever stops the PC: without a sound card the answer is {"available": false} and the Desk shows no speaker.
+Written with AI assistance (Claude).
+"""
+import json
+import os
+import socket
+import socketserver
+import sys
+import threading
+
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+sys.dont_write_bytecode = True
+import tcsound  # noqa: E402
+
+MAX_LINE = 256
+
+
+def log(text):
+    print(f'thinclient-sound: {text}', file=sys.stderr, flush=True)
+
+
+def make_handler(sound, allowed_uids, lock):
+    class Handler(socketserver.StreamRequestHandler):
+        def handle(self):
+            try:
+                creds = self.request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+                uid = int.from_bytes(creds[4:8], sys.byteorder)
+                if uid not in allowed_uids:
+                    answer = {'ok': False, 'error': 'not-allowed'}
+                else:
+                    line = self.rfile.readline(MAX_LINE)
+                    with lock:
+                        answer = sound.answer(json.loads(line.decode('utf-8') or 'null'))
+            except (ValueError, UnicodeDecodeError):
+                answer = {'ok': False, 'error': 'bad-request'}
+            except Exception as exc:     # never down for one bad request
+                log(f'request failed: {type(exc).__name__}')
+                answer = {'ok': False, 'error': 'failed'}
+            try:
+                self.wfile.write((json.dumps(answer) + '\n').encode())
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+    return Handler
+
+
+def serve():
+    import pwd   # Linux only (the tests load this file on any system)
+    sound = tcsound.Sound()
+    lock = threading.Lock()
+    os.makedirs(os.path.dirname(tcsound.SOCK), exist_ok=True)
+    try:
+        os.unlink(tcsound.SOCK)
+    except FileNotFoundError:
+        pass
+    try:
+        kiosk = pwd.getpwnam('kiosk')
+        uids, gid = {0, kiosk.pw_uid}, kiosk.pw_gid
+    except KeyError:
+        uids, gid = {0}, 0
+
+    class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+        daemon_threads = True
+    server = Server(tcsound.SOCK, make_handler(sound, uids, lock))
+    os.chown(tcsound.SOCK, 0, gid)
+    os.chmod(tcsound.SOCK, 0o660)
+
+    class Locked:
+        def apply(self, fresh=False):
+            with lock:
+                return sound.apply(fresh)
+    threading.Thread(target=tcsound.watch, args=(Locked(),), daemon=True).start()
+    log(f'level {sound.level}, listening')
+    server.serve_forever()
+
+
+def main(argv):
+    command = argv[1] if len(argv) > 1 else ''
+    if command == 'serve':
+        serve()
+        return 0
+    if command == 'apply':
+        took = tcsound.Sound().apply(fresh=True)
+        log('set' if took else 'no sound card')
+        return 0
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == '__main__':
+    raise SystemExit(main(sys.argv))

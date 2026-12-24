@@ -1,0 +1,11 @@
+# The nightly full round (P303). Installed by tc-round.sh install-timer but NOT enabled: the schedule is the owner's
+# decision. The time below is a placeholder until the owner sets it. Written with AI assistance (Claude Code).
+[Unit]
+Description=Thin client: nightly full test round
+
+[Timer]
+OnCalendar=*-*-* 21:30:00 UTC
+Persistent=false
+
+[Install]
+WantedBy=timers.target

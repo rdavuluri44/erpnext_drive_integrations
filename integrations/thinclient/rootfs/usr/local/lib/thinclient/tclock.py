@@ -1,0 +1,386 @@
+"""The session lock (owner, 21 December 2026: "we didn't build a session lock. we need it and unlocking by the passkey
+again"; screens agreed 22 December 2026, Table 6: "agree all eight screens and option a").
+
+What thinclient-lock (the root service) and tcwindow need, in one place, without a compositor or a browser, so it can
+be tested:
+
+- the agreed texts (Table 6) and the lock page's address;
+- the lock's settings (/etc/thinclient/lock.json, from the signed settings);
+- who may unlock: the person whose session is open. "Same person" is checked here only: the sign-in service's own
+  answer about the passkey just used (its API /api/v3/core/users/me/, asked by this service with the session the lock
+  browser got, never by the page) must name the same e-mail address as the session's user (the business system's
+  user, which it takes from the sign-in service's e-mail at sign-in), compared without regard to case, and the same
+  sign-in account (its number, "pk"): thinclient-profile-ctl's session holds only the e-mail address, so the account's
+  number is noted at the session's first unlock and every later unlock of that session must give the same one (review
+  of 22 December 2026: two accounts may share an address). An answer given while an administrator acts as someone else
+  (authentik's "original" is filled in) never unlocks. Anything else, an empty answer or no answer is not the same
+  person;
+- where the sign-in service's passkey page is: found by following the Desk's own redirects without cookies (the
+  gateway sends a stranger to the sign-in service's authorize address, which sends it on to its sign-in flow), never
+  by loading the Desk itself: a sign-in to the business system from the lock would be a second browser session of the
+  same person, which ends the first one (portal/sso.py, P172), so the lock browser only ever talks to the sign-in
+  service;
+- the lock browser's control channel (Chromium's --remote-debugging-pipe, browser level only: with the kiosk's policy
+  DeveloperToolsAvailability 2 Chromium refuses to attach to a page, "Not allowed", checked 21 December 2026 with
+  Chromium 156 in Debian 13; the browser-level calls used here answer);
+- the lock state file that tcwindow reads, so no other window is focused, made full screen or brought forward while
+  the screen is locked.
+
+Written with AI assistance (Claude).
+"""
+import json
+import os
+import re
+import secrets
+import select
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+RUN = os.environ.get('THINCLIENT_RUN', '/run/thinclient')
+STATE = os.path.join(RUN, 'locked')            # root writes it while locked: {"pid": the lock browser's pid}
+SOCK = os.path.join(RUN, 'lock.sock')          # Win+L (the kiosk user) and the Desk's name (the consent helper)
+SETTINGS = os.environ.get('THINCLIENT_LOCK_SETTINGS', '/etc/thinclient/lock.json')
+PAGE = 'file:///usr/share/thinclient/pages/lock.html'
+WORKSPACE = 'thinclient-lock'                  # the empty workspace shown while locked (sway config)
+MODE = 'thinclient-lock'                       # sway's binding mode while locked: no key bindings at all
+APP_ID = 'thinclient-lock'                     # the lock browser's --class
+ME_PATH = '/api/v3/core/users/me/'             # the sign-in service's "who am I" (authentik)
+DEFAULT_FLOW = '/flows/-/default/authentication/'
+FLOW = re.compile(r'^/if/flow/([a-z0-9_-]{1,100})/$')
+EMAIL = re.compile(r'^[^\s@]{1,64}@[^\s@]{1,253}$')
+
+DEFAULTS = {'idle_minutes': 15, 'unlock_seconds': 120, 'phone_unlock': False, 'session_minutes': 60,
+            'save_seconds': 60}
+LIMITS = {'idle_minutes': (1, 120), 'unlock_seconds': (30, 600), 'session_minutes': (5, 240),
+          'save_seconds': (10, 300)}
+
+# Table 6, agreed by the owner on 22 December 2026 (the first name shown; no sign-out button).
+TEXTS = {
+    'locked': 'Locked. {name} is signed in.',
+    'other': 'Only {name} can unlock this screen. To use this PC now, restart it.',
+    'failed': 'Unlock did not work. The screen is still locked.',
+    'button': 'Unlock',
+    # No name known (the Desk did not say, no e-mail): agreed by the owner on 22 December 2026 ("yes, agree all four
+    # texts"); never "Locked.  is signed in.".
+    'locked_no_name': 'Locked.',
+    'other_no_name': 'Only the person who is signed in can unlock this screen. To use this PC now, restart it.',
+}
+# Decision 2 (owner, 22 December 2026: "build but dont apply until mobile app is ready"): the phone-app unlock is
+# built switched off (lock.phone_unlock). Table 9's texts are NOT agreed: they are shown only with the switch on, and
+# must be agreed with the owner before it is ever switched on.
+TEXT_PENDING_OWNER = {
+    'phone': 'Or unlock from the company app: pick {digits} there.',
+}
+
+
+def log(text):
+    print(text, flush=True)
+
+
+# ---------- settings ----------
+
+def settings(path=SETTINGS):
+    """The lock's settings as thinclient-settings wrote them; the defaults for anything missing or out of range."""
+    out = dict(DEFAULTS)
+    try:
+        with open(path, encoding='utf-8') as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        data = {}
+    if isinstance(data, dict):
+        for key, (low, high) in LIMITS.items():
+            value = data.get(key)
+            if isinstance(value, int) and not isinstance(value, bool) and low <= value <= high:
+                out[key] = value
+        if isinstance(data.get('phone_unlock'), bool):
+            out['phone_unlock'] = data['phone_unlock']
+    return out
+
+
+# ---------- who ----------
+
+def first_name(full_name, user=''):
+    """The first name to show: the first word of the full name the Desk shows; without one, the first part of the
+    e-mail address before "@" (split at ".", "_" or "-"), capitalised. '' when neither is known."""
+    words = (full_name or '').split() if isinstance(full_name, str) else []
+    name = words[0] if words else ''
+    if not name and isinstance(user, str) and '@' in user:
+        name = re.split(r'[._+-]', user.split('@', 1)[0])[0].capitalize()
+    name = ''.join(ch for ch in name if ch.isprintable() and ch not in '<>&"')
+    return name[:40]
+
+
+def account(me):
+    """The sign-in account's number (authentik's user "pk") in its "who am I" answer, or None."""
+    user = me.get('user') if isinstance(me, dict) else None
+    pk = user.get('pk') if isinstance(user, dict) else None
+    return pk if isinstance(pk, int) and not isinstance(pk, bool) else None
+
+
+def same_person(session_user, me, known_account=None):
+    """Whether the sign-in service's answer about the passkey just used (its /api/v3/core/users/me/ body, parsed) names
+    the person whose session is open (the business system's user: their e-mail address) and, when the session's
+    account is already known (noted at its first unlock), that same account. Never while an administrator acts as
+    someone else (authentik's "original"). Fails closed."""
+    if not isinstance(session_user, str) or not EMAIL.match(session_user.strip()):
+        return False
+    if not isinstance(me, dict) or me.get('original'):
+        return False
+    user = me.get('user')
+    if not isinstance(user, dict) or user.get('is_active') is False:
+        return False
+    pk = account(me)
+    if pk is None or (known_account is not None and pk != known_account):
+        return False
+    email = user.get('email')
+    return isinstance(email, str) and bool(EMAIL.match(email.strip())) and \
+        email.strip().lower() == session_user.strip().lower()
+
+
+# ---------- the page ----------
+
+def page_url(state, name, unlock_url='', digits=''):
+    """The lock page with what it shows, in its fragment (a page opened from a file reads nothing else): the text, the
+    "Unlock" link (when there is somewhere to go) and, with the phone-app unlock on, its line."""
+    text = TEXTS.get(state, TEXTS['locked']).format(name=name or '')
+    if state in ('locked', 'other') and not name:
+        text = TEXTS[state + '_no_name']
+    parts = {'t': text, 'b': TEXTS['button'], 'f': TEXTS['failed']}
+    if unlock_url:
+        parts['u'] = unlock_url
+    if digits:
+        parts['p'] = TEXT_PENDING_OWNER['phone'].format(digits=digits)
+    return PAGE + '#' + urllib.parse.urlencode(parts, quote_via=urllib.parse.quote)
+
+
+def phone_digits(s):
+    """The phone-app unlock's two digits, only with lock.phone_unlock on ('' otherwise: nothing shows). The phone app
+    and its server part do not exist yet (Decision 2): with the switch on the line shows and nothing answers it."""
+    return f'{secrets.randbelow(100):02d}' if s.get('phone_unlock') is True else ''
+
+
+# ---------- the sign-in service ----------
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def _location(url, opener, timeout):
+    """(status, Location header) of one GET without cookies and without following redirects."""
+    request = urllib.request.Request(url, headers={'Accept': 'text/html'})
+    try:
+        with opener.open(request, timeout=timeout) as answer:
+            return answer.status, None
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.headers.get('Location')
+
+
+def signin_url(desk_url, opener=None, timeout=8, hops=10):
+    """The sign-in service's passkey page for the lock, or '' when it cannot be found now. The Desk's address is asked
+    without cookies and its redirects are followed by hand (never loaded in a browser): the first https address on
+    another host is the sign-in service; its flow address (/if/flow/<slug>/), when a redirect names one, is the flow the
+    Desk's own sign-in uses; else the sign-in service's default sign-in flow. After the passkey the page goes on to the
+    sign-in service's "who am I" (next=), where the lock reads the answer."""
+    try:
+        desk = urllib.parse.urlsplit(desk_url)
+    except ValueError:
+        return ''
+    if desk.scheme != 'https' or not desk.hostname:
+        return ''
+    opener = opener or urllib.request.build_opener(_NoRedirect)
+    url, origin, flow = desk_url, '', ''
+    for _ in range(hops):
+        try:
+            status, location = _location(url, opener, timeout)
+        except (OSError, ValueError):
+            return ''
+        if status not in (301, 302, 303, 307, 308) or not location:
+            break
+        url = urllib.parse.urljoin(url, location)
+        part = urllib.parse.urlsplit(url)
+        if part.scheme != 'https' or not part.hostname:
+            return ''
+        if part.hostname != desk.hostname:
+            origin = origin or f'{part.scheme}://{part.netloc}'
+            if f'{part.scheme}://{part.netloc}' == origin:
+                match = FLOW.match(part.path)
+                if match:
+                    flow = part.path
+                    break
+    if not origin:
+        return ''
+    return origin + (flow or DEFAULT_FLOW) + '?' + urllib.parse.urlencode({'next': ME_PATH})
+
+
+def origin_of(url):
+    try:
+        part = urllib.parse.urlsplit(url)
+    except ValueError:
+        return ''
+    return f'{part.scheme}://{part.netloc}' if part.scheme and part.netloc else ''
+
+
+def at_me(url, origin):
+    """Whether the lock browser's page is the sign-in service's "who am I": the passkey was accepted."""
+    try:
+        part = urllib.parse.urlsplit(url)
+    except ValueError:
+        return False
+    return bool(origin) and f'{part.scheme}://{part.netloc}' == origin and part.path == ME_PATH
+
+
+def cookie_header(cookies, origin):
+    """The Cookie header for the sign-in service, from the lock browser's cookies (Storage.getCookies)."""
+    host = urllib.parse.urlsplit(origin).hostname or ''
+    out = []
+    for c in cookies or []:
+        if not isinstance(c, dict) or not isinstance(c.get('name'), str) or not isinstance(c.get('value'), str):
+            continue
+        domain = str(c.get('domain') or '').lstrip('.')
+        if domain and (host == domain or host.endswith('.' + domain)):
+            if re.fullmatch(r'[A-Za-z0-9_.-]{1,256}', c['name']) and re.fullmatch(r'[\x21-\x3a\x3c-\x7e]{0,4096}',
+                                                                                 c['value']):
+                out.append(f"{c['name']}={c['value']}")
+    return '; '.join(out)
+
+
+def whoami(origin, cookie, opener=None, timeout=10):
+    """The sign-in service's answer about the session the lock browser has (its /api/v3/core/users/me/), parsed, or
+    None. Asked by this service itself, so nothing on the page can change the answer."""
+    if not origin or not cookie:
+        return None
+    request = urllib.request.Request(origin + ME_PATH, headers={'Accept': 'application/json', 'Cookie': cookie})
+    try:
+        with (opener or urllib.request.urlopen)(request, timeout=timeout) as answer:
+            data = json.loads(answer.read(65536).decode('utf-8') or '{}')
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+# ---------- when ----------
+
+def due(locked, signed_in, user, idle_seconds, s):
+    """What the idle time calls for: 'end' (the session ends: web.idle_minutes without input, then the Web app's save
+    time), 'lock' (lock.idle_minutes without input while someone whose name is known is signed in), or None."""
+    if signed_in and idle_seconds >= s['session_minutes'] * 60 + s['save_seconds']:
+        return 'end'
+    if not locked and signed_in and user and idle_seconds >= s['idle_minutes'] * 60:
+        return 'lock'
+    return None
+
+
+# ---------- the state tcwindow reads ----------
+
+def locked_pid(path=STATE):
+    """The lock browser's pid while the screen is locked (0: locked, no window yet), or None when not locked."""
+    try:
+        with open(path, encoding='utf-8') as handle:
+            pid = json.load(handle).get('pid', 0)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, AttributeError):
+        return 0                # a broken file still means locked
+    return pid if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else 0
+
+
+def write_state(pid, path=STATE):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + '.new', 'w', encoding='utf-8') as handle:
+        json.dump({'pid': int(pid or 0)}, handle)
+    os.chmod(path + '.new', 0o644)
+    os.replace(path + '.new', path)
+
+
+def clear_state(path=STATE):
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+
+
+def while_locked(command):
+    """A sway command from another service while the screen is locked: every part that would bring a window forward,
+    give it the keyboard, make it full screen or switch the workspace is left out (moving a window to its workspace or
+    the scratchpad stays). '' when nothing is left."""
+    keep = []
+    for part in command.split(';'):
+        words = part.strip()
+        bare = re.sub(r'^\[[^\]]*\]\s*', '', words)
+        if (bare == 'focus' or bare.startswith('focus ') or bare.startswith('workspace ') or
+                bare.startswith('fullscreen enable') or bare.startswith('fullscreen toggle') or
+                bare.startswith('mode ') or bare.startswith('scratchpad show')):
+            continue
+        if words:
+            keep.append(words)
+    return '; '.join(keep)
+
+
+# ---------- the lock browser's control channel ----------
+
+class Cdp:
+    """Chromium's DevTools protocol over --remote-debugging-pipe (fd 3 in, fd 4 out, messages ending in NUL), browser
+    level only. send() returns the message id; poll() returns the messages that arrived."""
+
+    def __init__(self, write_fd, read_fd):
+        self.write_fd, self.read_fd = write_fd, read_fd
+        self.next_id = 0
+        self.buffer = b''
+        self.closed = False
+
+    def send(self, method, params=None):
+        self.next_id += 1
+        data = json.dumps({'id': self.next_id, 'method': method, 'params': params or {}}).encode('utf-8') + b'\0'
+        try:
+            os.write(self.write_fd, data)
+        except OSError:
+            self.closed = True
+        return self.next_id
+
+    def poll(self, seconds=0.0):
+        out = []
+        if self.closed:
+            return out
+        try:
+            ready = select.select([self.read_fd], [], [], seconds)[0]
+        except (OSError, ValueError):
+            self.closed = True
+            return out
+        if ready:
+            try:
+                chunk = os.read(self.read_fd, 1 << 20)
+            except OSError:
+                chunk = b''
+            if not chunk:
+                self.closed = True
+            self.buffer += chunk
+        while b'\0' in self.buffer:
+            raw, self.buffer = self.buffer.split(b'\0', 1)
+            try:
+                msg = json.loads(raw.decode('utf-8'))
+            except ValueError:
+                continue
+            if isinstance(msg, dict):
+                out.append(msg)
+        return out
+
+    def call(self, method, params=None, seconds=5.0, clock=time.monotonic):
+        """Send and wait for the answer (other messages that arrive meanwhile are returned too): (result, others)."""
+        wanted, others, end = self.send(method, params), [], clock() + seconds
+        while not self.closed and clock() < end:
+            for msg in self.poll(0.2):
+                if msg.get('id') == wanted:
+                    return msg.get('result'), others
+                others.append(msg)
+        return None, others
+
+    def close(self):
+        for fd in (self.write_fd, self.read_fd):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        self.closed = True

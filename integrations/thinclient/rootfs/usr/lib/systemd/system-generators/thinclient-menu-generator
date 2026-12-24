@@ -1,0 +1,84 @@
+#!/bin/sh
+# The start menu in this same start (P296; owner, 18 December 2026: "agreed, add both to next update").
+#
+# Space while the PC starts shows the loader's screen with one line, "Started from: USB stick" or "Started from: this
+# PC (installed thin client)". Enter on it starts the thin client's own line; here, before any unit starts, the
+# thin client sees that the menu was opened and starts our menu (thinclient-menu, through thinclient-install.target)
+# instead of the kiosk:
+#   systemd-boot (UEFI) notes the time its menu was shown in the EFI variable LoaderTimeMenuUSec (this start only);
+#   GRUB (old BIOS PCs) starts the line with tc_menu=1 when Space or the line was chosen.
+#   (A line with tc_menu=1 from systemd-boot, "Thin client menu" of 20 December 2026, opens it too; P313 no longer
+#   writes that line.)
+# P313 (owner, 20 December 2026: "go, add it to this build"): on the PC's own disk (an office desktop, or the stick's
+# layout on the PC's disk) systemd-boot shows the whole list at every start (Thin client, Windows or Linux, Reset this
+# thin client, Make a new stick), and Space shows the same list when the wait is 0. Its thin-client lines carry
+# tc_list=1 and never open our menu: the tools are lines of that list, each starting with tc_mode= (below: no menu).
+# A PC with the thin client next to another system shows systemd-boot's screen for a wait at every start
+# (boot_menu.seconds, 5 by default since 20 December 2026: "Thin client", "Windows" or "Linux"): its line carries
+# tc_wait=N and never opens our menu, whether the screen timed out or Enter was pressed on "Thin client" (the agreed
+# table: "Thin client" is the normal start; replaces P296's "Enter on a shown line opens it"). Our menu opens from the
+# hidden screen (Space) only, on a PC whose wait is 0.
+# Only a line that starts the thin client opens it (tc_slot= and no tc_mode=): a tool's start never does.
+# What it writes: default.target pointing at thinclient-install.target (in the early folder, ahead of
+# /etc/systemd/system/default.target), and /run/thinclient-menu, which thinclient-install reads and which keeps the
+# thin client's own timers and services off (ConditionPathExists=!/run/thinclient-menu) until the menu's first line,
+# "Thin client", removes it and starts graphical.target.
+# What it decided goes to the log (kernel log: the journal kept on TC_DATA has it), one line per start, so a start
+# that did not open the menu says why (the virtual-PC round of 19 December 2026 could not tell).
+# Known limit (systemd-boot 257, src/boot/ticks.c): in a virtual machine systemd-boot reads no clock (it does not trust
+# a virtualised TSC), so it sets none of its LoaderTime* variables, LoaderTimeMenuUSec included, and Space then Enter
+# cannot be told from no key: the thin client starts. On a PC (no hypervisor) the clock is read. A virtual PC that
+# tests this menu hides the hypervisor flag from the firmware (QEMU: -cpu host,hypervisor=off).
+# Written with AI assistance (Claude Code).
+early="${2:-/run/systemd/generator.early}"
+CMDLINE="${TC_MENU_CMDLINE:-/proc/cmdline}"
+EFIVARS="${TC_MENU_EFIVARS:-/sys/firmware/efi/efivars}"
+RUN="${TC_MENU_RUN:-/run}"
+KMSG="${TC_MENU_KMSG:-/dev/kmsg}"
+GUID=4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
+line=$(cat "$CMDLINE" 2>/dev/null)
+value() { for w in $line; do case "$w" in "$1"=*) echo "${w#*=}"; return 0 ;; esac; done; return 1; }
+say() { printf '<5>thinclient-menu-generator: %s\n' "$*" > "$KMSG" 2>/dev/null || :; }
+# efivarfs files cannot be seeked ("tail: cannot seek to relative offset 4: Illegal seek", found on a virtual PC on
+# 19 December 2026): read through a pipe only, never tail/head/dd on the file itself.
+usec() { [ -r "$EFIVARS/$1-$GUID" ] || return 1; cat "$EFIVARS/$1-$GUID" 2>/dev/null | tail -c +5 | tr -d '\000' | tr -cd '0-9'; }
+
+value tc_slot >/dev/null || exit 0
+value tc_mode >/dev/null && exit 0
+if [ "$(value tc_list)" = 1 ]; then
+	say 'the thin client starts: a line of the start list on this PC (the list holds the tools; never our menu)'
+	exit 0
+fi
+why_not() {
+	if [ ! -r "$EFIVARS/LoaderInfo-$GUID" ]; then echo 'no systemd-boot variables (efivarfs not mounted, or not systemd-boot)'
+	elif [ ! -r "$EFIVARS/LoaderTimeInitUSec-$GUID" ]; then echo 'systemd-boot set no times (a virtual machine: no clock)'
+	else echo 'no key'; fi
+}
+how=''
+if [ "$(value tc_menu)" = 1 ]; then
+	how=grub
+	[ "$(value tc_loader)" = sdboot ] && how=menu-line
+else
+	shown=$(usec LoaderTimeMenuUSec) || { say "the thin client starts: $(why_not)"; exit 0; }
+	[ -n "$shown" ] || { say 'the thin client starts: LoaderTimeMenuUSec is empty'; exit 0; }
+	wait=$(value tc_wait || echo 0)
+	case "$wait" in ''|*[!0-9]*) wait=0 ;; esac
+	if [ "$wait" -gt 0 ]; then
+		started=$(usec LoaderTimeExecUSec || echo '')
+		# up for the whole wait (less half a second): it timed out; else "Thin client" was chosen on it
+		if [ -n "$started" ] && [ $((started - shown)) -ge $((wait * 1000000 - 500000)) ]; then
+			say "the thin client starts: the screen timed out after its $wait seconds"
+		else
+			say "the thin client starts: chosen on the screen shown for $wait seconds (that screen never opens the menu)"
+		fi
+		exit 0
+	fi
+	how=sdboot
+fi
+mkdir -p "$early" || { say "the menu cannot open: $early cannot be made"; exit 0; }
+ln -sf /etc/systemd/system/thinclient-install.target "$early/default.target"
+[ -e /etc/systemd/system/thinclient-install.target ] || ln -sf /usr/lib/systemd/system/thinclient-install.target \
+	"$early/default.target"
+printf 'how=%s\n' "$how" > "$RUN/thinclient-menu" || say "the menu cannot open: $RUN/thinclient-menu not written"
+say "the start menu opens ($how)"
+exit 0

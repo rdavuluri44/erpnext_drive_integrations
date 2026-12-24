@@ -1,0 +1,19 @@
+#!/bin/sh
+# Ends the start-up image's keyboard helper (init-top/thinclient-start-key) before the running system starts: its line
+# stays on the screen, and thinclient-start-key takes over the wait (boot_menu.stick_seconds after the image check). A
+# Space it read is kept in /run/thinclient-start-key.space. Written with AI assistance (Claude Code).
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "$1" in prereqs) prereqs; exit 0 ;; esac
+
+TC_KEY_TTY=${TC_KEY_TTY:-/dev/tty1}
+TC_KEY_RUN=${TC_KEY_RUN:-/run}
+_TC_PID=$(cat "${TC_KEY_RUN}/thinclient-start-key.pid" 2>/dev/null)
+rm -f "${TC_KEY_RUN}/thinclient-start-key.pid"
+case "${_TC_PID}" in
+	''|*[!0-9]*) exit 0 ;;
+esac
+kill "${_TC_PID}" 2>/dev/null || exit 0
+# It may have been stopped inside a read that switched the keyboard's echo off: the console's usual settings again.
+stty sane 2>/dev/null < "${TC_KEY_TTY}" || true
+exit 0

@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""Before deleting a folder on the build machine: what still depends on it (P306, 20 December 2026). Read-only: it
+never deletes, moves or changes anything.
+
+  tc-delete-check [--config FILE] [--root DIR ...] FOLDER [FOLDER ...]
+
+It lists, for each FOLDER:
+  (a) processes that run in it, run a program from it or hold a file in it open, and mounts inside it;
+  (b) git repositories whose objects/info/alternates borrows objects from it (a clone made with --reference or
+      --shared breaks when the folder goes);
+  (c) settings, scripts and records that name it (tc*.conf, *.conf, *.env, *.sh, *.json, *.service, *.timer, *.cfg,
+      *.txt, and the harness's release-dir and last-build files), and symbolic links that point into it (resolved);
+  (d) the harness's own work and out folders (TC_WORK, TC_OUT from the settings) that refer to it: their records are
+      searched as in (c).
+Where it looks: every --root, and the settings' TC_DELETE_CHECK_ROOTS (space-separated; the machine's working
+folders, kept in the private records), TC_WORK, TC_OUT and the folder above TC_REPO, plus the settings file itself.
+Nothing inside the FOLDERs themselves counts.
+
+Exit 0: nothing depends on them. Exit 1: the list (one line each: what, where). Exit 2: wrong use. Only file names,
+line numbers and setting NAMES are printed, never a file's content (a line may hold a secret).
+
+Why: on 20 December 2026 a folder was deleted after a check that looked only at open files and processes; a git
+checkout borrowed its objects through alternates, and a harness setting (TC_OLD_VERSION_DIR) pointed into it.
+Written with AI assistance (Claude Code).
+"""
+import argparse
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+TEXT_SUFFIXES = ('.conf', '.env', '.sh', '.json', '.service', '.timer', '.cfg', '.txt')
+TEXT_NAMES = ('release-dir', 'last-build')
+MAX_TEXT = 2 * 1024 * 1024
+SKIP_DIRS = {'node_modules', '__pycache__', 'proc', 'sys'}
+
+
+def real(path):
+    return os.path.realpath(os.path.abspath(path))
+
+
+def inside(path, folder):
+    """True when path is folder or under it (both resolved)."""
+    path, folder = real(path), real(folder)
+    return path == folder or path.startswith(folder.rstrip('/') + '/')
+
+
+def path_pattern(folders):
+    """A regex finding any of the folders (as given and resolved) in text, not as the start of a longer name
+    (/a/p303d must not match /a/p303d2)."""
+    names = sorted({f.rstrip('/') for f in folders} | {real(f) for f in folders}, key=len, reverse=True)
+    return re.compile('(?:' + '|'.join(re.escape(n) for n in names) + r')(?![\w.\-])')
+
+
+# ---------------------------------------------------------------------------------------------------- (a)
+def processes(folders, proc='/proc'):
+    found = []
+    for pid in (d for d in os.listdir(proc) if d.isdigit()) if os.path.isdir(proc) else []:
+        base = os.path.join(proc, pid)
+        links = [('cwd', os.path.join(base, 'cwd')), ('program', os.path.join(base, 'exe')),
+                 ('root', os.path.join(base, 'root'))]
+        try:
+            links += [('open file', os.path.join(base, 'fd', fd)) for fd in os.listdir(os.path.join(base, 'fd'))]
+        except OSError:
+            pass
+        for what, link in links:
+            try:
+                target = os.readlink(link)
+            except OSError:
+                continue
+            if what == 'root' and target == '/':
+                continue
+            for f in folders:
+                if target.startswith('/') and inside(target.replace(' (deleted)', ''), f):
+                    found.append(('process', f'pid {pid} ({_comm(base)}): {what} {target}'))
+                    break
+    try:
+        with open(os.path.join(proc, 'self', 'mounts'), encoding='utf-8', errors='replace') as m:
+            for line in m:
+                parts = line.split()
+                if len(parts) > 1:
+                    point = parts[1].replace('\\040', ' ')
+                    for f in folders:
+                        if inside(point, f):
+                            found.append(('mount', f'{point} ({parts[2] if len(parts) > 2 else "?"})'))
+    except OSError:
+        pass
+    return found
+
+
+def _comm(base):
+    try:
+        with open(os.path.join(base, 'comm'), encoding='utf-8', errors='replace') as f:
+            return f.read().strip()
+    except OSError:
+        return '?'
+
+
+# ---------------------------------------------------------------------------------------------------- (b), (c), (d)
+def walk(roots, folders):
+    """Every file and link under the roots, never inside the folders themselves; a root inside a folder is skipped."""
+    seen = set()
+    for root in roots:
+        if not os.path.isdir(root) or any(inside(root, f) for f in folders):
+            continue
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            key = real(dirpath)
+            if key in seen:
+                dirnames[:] = []
+                continue
+            seen.add(key)
+            keep = []
+            for d in dirnames:
+                full = os.path.join(dirpath, d)
+                if os.path.islink(full):
+                    filenames.append(d)        # a link to a folder: checked as a link, not followed
+                elif d in SKIP_DIRS or any(inside(full, f) for f in folders):
+                    continue
+                elif d == 'objects' and os.path.isfile(os.path.join(full, 'info', 'alternates')):
+                    yield os.path.join(full, 'info', 'alternates')   # a git store: only its alternates matter
+                elif d == 'objects' and os.path.isdir(os.path.join(full, 'pack')):
+                    continue
+                else:
+                    keep.append(d)
+            dirnames[:] = keep
+            for n in filenames:
+                yield os.path.join(dirpath, n)
+
+
+def text_file(path):
+    n = os.path.basename(path)
+    return n.endswith(TEXT_SUFFIXES) or n in TEXT_NAMES or (n.startswith('tc') and n.endswith('.conf'))
+
+
+def references(roots, folders, harness=()):
+    """(b) alternates, (c) links and settings/scripts naming a folder, (d) the same in the harness's folders."""
+    found, rx = [], path_pattern(folders)
+    for path in walk(roots, folders):
+        if path.endswith(os.path.join('objects', 'info', 'alternates')):
+            repo = path[:-len(os.path.join('objects', 'info', 'alternates'))].rstrip('/')
+            for line in _lines(path):
+                alt = line.strip()
+                if not alt or alt.startswith('#'):
+                    continue
+                alt = alt if os.path.isabs(alt) else os.path.normpath(os.path.join(os.path.dirname(path), '..', alt))
+                if any(inside(alt, f) for f in folders):
+                    found.append(('git alternates', f'{repo}: borrows objects from {alt}'))
+            continue
+        if os.path.islink(path):
+            target = os.path.join(os.path.dirname(path), os.readlink(path))
+            if any(inside(target, f) for f in folders):
+                found.append(('symlink', f'{path} -> {os.readlink(path)}'))
+            continue
+        if not text_file(path):
+            continue
+        try:
+            if os.path.getsize(path) > MAX_TEXT:
+                continue
+        except OSError:
+            continue
+        kind = 'harness record' if any(inside(path, h) for h in harness) else 'names it'
+        for no, line in enumerate(_lines(path), 1):
+            if rx.search(line):
+                key = re.match(r'\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=', line)
+                found.append((kind, f'{path}:{no}' + (f' ({key.group(1)}=...)' if key else '')))
+    return found
+
+
+def _lines(path):
+    try:
+        with open(path, encoding='utf-8', errors='replace') as f:
+            return f.read().splitlines()
+    except OSError:
+        return []
+
+
+# ---------------------------------------------------------------------------------------------------- main
+def where_to_look(cfg, extra):
+    roots = list(extra)
+    harness = []
+    if cfg:
+        roots += cfg.get('TC_DELETE_CHECK_ROOTS', '').split()
+        for k in ('TC_WORK', 'TC_OUT'):
+            if cfg.get(k):
+                roots.append(cfg[k])
+                harness.append(cfg[k])
+        if cfg.get('TC_REPO'):
+            roots.append(os.path.dirname(cfg['TC_REPO'].rstrip('/')))
+    return list(dict.fromkeys(r for r in roots if r)), harness
+
+
+def check(folders, roots, harness=(), config_file=None, proc='/proc'):
+    found = processes(folders, proc) + references(roots, folders, harness)
+    if config_file and os.path.isfile(config_file) and not any(inside(config_file, f) for f in folders):
+        rx = path_pattern(folders)
+        for no, line in enumerate(_lines(config_file), 1):
+            if rx.search(line):
+                key = re.match(r'\s*([A-Za-z_][A-Za-z0-9_]*)\s*=', line)
+                found.append(('setting', f'{config_file}:{no}' + (f' ({key.group(1)}=...)' if key else '')))
+    return list(dict.fromkeys(found))
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description='what still depends on a folder before it is deleted (read-only)')
+    ap.add_argument('--config', help='harness settings (default TC_CONFIG or /etc/thinclient-testing.env, if present)')
+    ap.add_argument('--root', action='append', default=[], help='another folder to search (repeatable)')
+    ap.add_argument('folders', nargs='+')
+    a = ap.parse_args(argv)
+    folders = [os.path.abspath(f) for f in a.folders]
+    missing = [f for f in folders if not os.path.exists(f)]
+    if missing:
+        print(f'no such folder: {", ".join(missing)}', file=sys.stderr)
+        return 2
+    cfg_path = a.config or os.environ.get('TC_CONFIG') or '/etc/thinclient-testing.env'
+    cfg = None
+    if os.path.isfile(cfg_path):
+        sys.path.insert(0, HERE)
+        import tclib   # the harness's own settings parser (no command in the file is run)
+        try:
+            cfg = tclib.load_config(cfg_path, environ={})
+        except (OSError, ValueError) as exc:
+            print(f'settings not read ({exc}); only --root is searched', file=sys.stderr)
+    roots, harness = where_to_look(cfg, a.root)
+    if not roots:
+        print('nowhere to look: give --root DIR or a settings file with TC_DELETE_CHECK_ROOTS', file=sys.stderr)
+        return 2
+    found = check(folders, roots, harness, cfg_path if cfg else None)
+    print(f'looked in: {", ".join(roots)}' + (f'; settings {cfg_path}' if cfg else ''))
+    if not found:
+        print(f'nothing depends on {", ".join(folders)}: it can be deleted')
+        return 0
+    print(f'{len(found)} thing(s) still depend on {", ".join(folders)}; do not delete it yet:')
+    for kind, what in found:
+        print(f'  {kind}: {what}')
+    return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

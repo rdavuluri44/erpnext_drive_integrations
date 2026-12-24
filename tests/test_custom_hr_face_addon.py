@@ -294,7 +294,9 @@ class Fetch(unittest.TestCase):
     def test_the_server_lists_only_files_that_match_their_listed_checksum(self):
         phone = (HR / 'face_phone.py').read_text(encoding='utf-8')
         self.assertIn('if expected != digest:', phone)
-        self.assertIn("return kind in ('voice', 'notice') or needs_face_part(user)", phone)
+        self.assertIn("return kind in ('voice', 'notice') or face_files_for(user)", phone)
+        # P349: the face files also for a person offered the own-face hint (the public model files only).
+        self.assertIn("return needs_face_part(user) or own_face.wants_files(user)", phone)
 
 
 if __name__ == '__main__':

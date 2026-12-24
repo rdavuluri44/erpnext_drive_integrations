@@ -1,0 +1,14 @@
+# The build VM's slice (P279; owner, 16 December 2026: "build.vm gets least priority on resources"), at the top level
+# of the processor and disk scheduling: its name has no dash, because systemd nests a slice under the one its name
+# begins with (thinclient-build.slice would sit in thinclient.slice). Here idle counts against system.slice (the
+# kiosk and the PC's services), user.slice and P281's thinclient-host.slice (the desks) alike, so the build VM only
+# gets time nobody else wants, in one-desk and multi-desk mode (18 December 2026). thinclient-buildvm.service and its
+# download run here and set their own ceilings.
+[Unit]
+Description=Thin client build VM (P279, lowest priority)
+Before=slices.target
+
+[Slice]
+CPUWeight=idle
+IOWeight=1
+MemoryLow=0

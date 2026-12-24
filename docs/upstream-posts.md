@@ -22,6 +22,10 @@ Account: `rdavuluri44`.
 | 2026-11-26 | [opencv/opencv_zoo#313](https://github.com/opencv/opencv_zoo/issues/313#issuecomment-7193191907) | SFace 2021dec: which dataset trained the published weights | P95 | waiting | 2026-12-04: nothing new |
 | 2026-11-28 | [element-hq/sygnal#326](https://github.com/element-hq/sygnal/issues/326#issuecomment-7232356852) | Sygnal image: the built-in health check calls curl, which the image lacks; a Python check as workaround | P73 | waiting | 2026-12-04: nothing new |
 | 2026-12-02 | [goauthentik/authentik#20120](https://github.com/goauthentik/authentik/issues/20120#issuecomment-7343497975) | A large expression policy deadlocks the authorization flow too (measured); our workaround: keep expressions small | P173 | waiting | 2026-12-04: added to the list (found by the daily search once it worked again); thread open, nothing from the maintainers recorded here |
+| 2026-12-13 | [frappe/frappe#49366](https://github.com/frappe/frappe/issues/49366) | deferred_insert's fallback when Redis is unreachable iterates a single document's keys and inserts nothing, so an Access Log row is silently lost (reproduced on v16.63.1; earlier fix #43514 closed as stale) | P232 | waiting | 2026-12-13: posted; the reproduction printed 0 rows on a v16.63.1 test site |
+| 2026-12-14 | [ONLYOFFICE/onlyoffice.github.io#788](https://github.com/ONLYOFFICE/onlyoffice.github.io/pull/788) | Our "Visible cells" spreadsheet plugin (Alt+; selects visible cells; paste and fill into visible rows only), offered to ONLYOFFICE's plugin marketplace; asks upstream about the undocumented multi-area selection and a plugin shortcut API | P253, P272 | answered | 2026-12-16: made the three code changes (commit 025476a on the PR branch; description and title updated) and replied: https://github.com/ONLYOFFICE/onlyoffice.github.io/pull/788#issuecomment-7747170815 ; CLA and publisher name left for the account owner. Later the same day the owner decided to leave the marketplace offer as it is (no further changes or replies from us); our installed plugin keeps its keyboard part and took the ClearContents() fix (P272) |
+| 2026-12-16 | [ONLYOFFICE/DocumentServer#4013](https://github.com/ONLYOFFICE/DocumentServer/issues/4013) | Spreadsheet AutoFilter window with the keyboard: Tab reaches the menu, arrows and Enter work there, C clears the column's filter (our plugin does this until upstream has it) | P272 | waiting | 2026-12-16: posted; no existing request found (searched autofilter, filter keyboard, accessibility) |
+| 2026-12-16 | [ONLYOFFICE/web-apps#3241](https://github.com/ONLYOFFICE/web-apps/pull/3241) | Draft pull request to web-apps AutoFilterDialog.js implementing the keyboard request (not built from source; the same logic tested as our plugin); the CLA is for the account owner to sign | P272 | waiting | 2026-12-16: opened as a draft from the fork; CLA assistant check pending |
 
 ## Log
 
@@ -112,3 +116,28 @@ Next: When the image ships a check that works, remove our override (CHAT-6).
 ### goauthentik/authentik#20120: A large expression policy deadlocks the authorization flow too (measured); our workaround: keep expressions small
 
 - 2026-12-04: added to the list (found by the daily search once it worked again); thread open, nothing from the maintainers recorded here
+
+### frappe/frappe#49366: deferred_insert's fallback when Redis is unreachable iterates a single document's keys and inserts nothing, so an Access Log row is silently lost (reproduced on v16.63.1; earlier fix #43514 closed as stale)
+
+- 2026-12-13: posted; the reproduction printed 0 rows on a v16.63.1 test site
+
+### ONLYOFFICE/onlyoffice.github.io#788: Our "Visible cells" spreadsheet plugin (Alt+; selects visible cells; paste and fill into visible rows only), offered to ONLYOFFICE's plugin marketplace; asks upstream about the undocumented multi-area selection and a plugin shortcut API
+
+Next: none from us: on 2026-12-16 the owner chose to leave #788 as it is ("let it go. i dont see the point. take it or leave it its upto them"): no contributor agreement, no publisher name, no further replies; watched only to record whether ONLYOFFICE merges or closes it
+
+- 2026-12-14: opened (owner: "when you succeed, share it on onlyoffice git"); AI assistance disclosed
+- 2026-12-15: maintainer review: asks for the CLA, removal of the keyboard part and of "Select visible cells" (internal API), ClearContents() instead of Clear(), and the publisher name
+- 2026-12-16: made the three code changes (commit 025476a on the PR branch; description and title updated) and replied: https://github.com/ONLYOFFICE/onlyoffice.github.io/pull/788#issuecomment-7747170815 ; CLA and publisher name left for the account owner. Later the same day the owner decided to leave the marketplace offer as it is (no further changes or replies from us); our installed plugin keeps its keyboard part and took the ClearContents() fix (P272)
+
+### ONLYOFFICE/DocumentServer#4013: Spreadsheet AutoFilter window with the keyboard: Tab reaches the menu, arrows and Enter work there, C clears the column's filter (our plugin does this until upstream has it)
+
+Register: OFFICE-9.
+Next: when ONLYOFFICE ships it, drop scripts/filterkeys.js from the Visible cells plugin
+
+- 2026-12-16: posted; no existing request found (searched autofilter, filter keyboard, accessibility)
+
+### ONLYOFFICE/web-apps#3241: Draft pull request to web-apps AutoFilterDialog.js implementing the keyboard request (not built from source; the same logic tested as our plugin); the CLA is for the account owner to sign
+
+Register: OFFICE-9.
+
+- 2026-12-16: opened as a draft from the fork; CLA assistant check pending

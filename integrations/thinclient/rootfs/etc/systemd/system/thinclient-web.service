@@ -5,7 +5,8 @@
 #   - its own Wayland socket only, with a security context (no screen capture, no fake input, no background clipboard,
 #     no list of other windows; made by thinclient-web-ctl, tcwayland.py), never sway's main socket or IPC socket;
 #   - a hosts file without the office's or the private network's names;
-#   - no home folders, no other user's runtime, no printers, no support or settings files, no stick data.
+#   - no home folders, no other user's runtime, no printers, no support or settings files, no stick data;
+#   - the system bus, for BlueZ only (passkeys by phone, below).
 # The firewall rule for tcweb (thinclient-web-ctl) lets it reach only name lookups and the outside world on the
 # allowed ports; IPAddressDeny below is a second layer.
 [Unit]
@@ -50,13 +51,27 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 PrivateDevices=no
 DevicePolicy=closed
 DeviceAllow=char-drm rw
+# P374: the groups of the sound cards and the cameras. They open nothing by themselves: DevicePolicy=closed shuts every
+# device not listed. A site with the "Camera and microphone" tick adds them (media.conf for the next start, and
+# `systemctl set-property --runtime` for a running Web browser; tcsettings.web_media_command).
+SupplementaryGroups=audio video
 BindPaths=/run/thinclient-web/session/files:/home/tcweb/Files
 BindPaths=/run/thinclient-web/session/profile:/home/tcweb/.profile-web
 BindPaths=/run/thinclient-web/session/run:/home/tcweb/.run
 BindReadOnlyPaths=/run/thinclient-web/session/wayland:/home/tcweb/.wayland
 BindReadOnlyPaths=/etc/thinclient-web/policy:/etc/chromium/policies/managed
 BindReadOnlyPaths=/etc/thinclient-web/hosts:/etc/hosts
-InaccessiblePaths=-/run/thinclient -/run/thinclient-sway -/run/user -/run/cups -/run/dbus -/run/thinclient-data -/run/thinclient-vault -/run/thinclient-personal
-InaccessiblePaths=-/var/lib/thinclient -/media -/mnt -/etc/thinclient -/etc/chromium/native-messaging-hosts
+# Passkeys by phone on the sites (owner, 20 December 2026: "make sure the user gets passkey prompt on the Bluetooth
+# if the website supports"): Chromium finds the Bluetooth adapter through BlueZ on the system bus (/run/dbus) and
+# leaves "use a phone or tablet" out of the passkey prompt when it finds none (device/fido/fido_request_handler_base.cc,
+# OnBluetoothAdapterEnumerated; Chromium 156 in a Debian 13 container, 20 December 2026: with the bus hidden the prompt
+# went to "no available transports", with it the QR code showed and the Bluetooth scan started). So the system bus
+# stays visible. Debian's BlueZ lets any user on the bus use it (no group needed); the rest of the bus keeps its own rules.
+InaccessiblePaths=-/run/thinclient -/run/thinclient-sway -/run/user -/run/cups -/run/thinclient-data -/run/thinclient-vault -/run/thinclient-personal
+InaccessiblePaths=-/var/lib/thinclient -/media -/mnt -/etc/thinclient
+# P310 (owner, 20 December 2026: lend the PC's Bluetooth to the desk whose website asks for a passkey): the kiosk's
+# helpers stay out of sight; in their place the Web app's own folder, with one helper (thinclient-web-bt-host), which
+# asks thinclient-desk on /run/thinclient-webbt/desk-bt.sock (the tcweb group only; absent on a PC with one desk).
+BindReadOnlyPaths=/etc/thinclient-web/native-messaging-hosts:/etc/chromium/native-messaging-hosts
 IPAddressDeny=localhost link-local multicast 10.0.0.0/8 100.64.0.0/10 172.16.0.0/12 192.168.0.0/16 fc00::/7
 IPAddressAllow=127.0.0.53/32

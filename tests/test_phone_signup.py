@@ -1320,6 +1320,15 @@ class FoundingRoles(unittest.TestCase):
         self.assertEqual(code_of(lambda: self.go('hr_head'))[0], 'bootstrap_closed')
         self.assertEqual(self.row()['state'], 'Pending identity')
 
+    def test_an_admin_with_the_hr_role_is_not_the_founding_hr_head(self):
+        # owner, 7 December 2026: admins hold HR Manager too; their keys must not close the HR Head's step
+        ROLES['admin@example.com'] = ['System Manager', 'HR Manager']
+        self.assertTrue(signup.founding_open('hr_head'))
+        ROLES['ravi@example.com'] = ['System Manager', 'HR Manager']
+        self.assertEqual(code_of(lambda: self.go('hr_head'))[0], 'not_hr_head', 'an admin comes as second_admin')
+        ROLES['ravi@example.com'] = ['HR Manager']
+        self.assertEqual(self.go('hr_head')['bootstrap_role'], 'hr_head')
+
     def test_one_hr_head_approval_waits_at_a_time(self):
         ROLES['ravi@example.com'] = ['HR Manager']
         self.go('hr_head')
@@ -1728,6 +1737,64 @@ class Rekey(unittest.TestCase):
                     request_id='same-face-request-01')
         self.assertEqual(mobile_signup.rekey_face(**args)['state'], 'face_matched')
         self.assertTrue(mobile_signup.rekey_face(**args)['repeated'])
+
+    def face_args(self, answer, cue, **other):
+        return dict(dict(signup_id=answer['signup_id'], install_id=INSTALL, nonce=cue['nonce'], photo=face_photo(),
+                         cue_photo=face_photo(turn=60 if cue['action'] == 'turn_left' else -60),
+                         request_id='same-face-request-01'), **other)
+
+    def test_a_face_request_id_with_other_content_is_refused_and_spends_nothing(self):
+        answer = self.ask()
+        args = self.face_args(answer, self.cue(answer))
+        self.assertEqual(mobile_signup.rekey_face(**args)['state'], 'face_matched')
+        other = self.ask(install=INSTALL)
+        waiting = self.cue(other)  # a second re-key of this install, its cue not used yet
+        before = dict(fake.cache.store)
+        slept = []
+        _sleep, signup.time.sleep = signup.time.sleep, slept.append
+        signup.MIN_ANSWER_SECONDS = 1.5
+        try:
+            for change in ({'photo': face_photo(person=200)}, {'cue_photo': face_photo()}, {'nonce': 'n' * 24},
+                           {'photo': None}, {'photo': args['cue_photo'], 'cue_photo': args['photo']},
+                           self.face_args(other, waiting)):
+                fake.local.form_dict = {'photo': 'x', 'cue_photo': 'y'}
+                self.assertEqual(code_of(lambda: mobile_signup.rekey_face(**dict(args, **change)))[0],
+                                 'request_id_mismatch', sorted(change))
+                self.assertEqual(fake.local.form_dict, {}, 'the photos never reach a log')
+        finally:
+            signup.time.sleep, signup.MIN_ANSWER_SECONDS = _sleep, 0
+        self.assertEqual(len(slept), 6)
+        self.assertTrue(all(1 < s <= 1.5 for s in slept), 'the same minimum time as every answer')
+        spent = {k for k in fake.cache.store if fake.cache.store[k] != before.get(k)}
+        self.assertFalse([k for k in spent if ':face:' not in k], 'no try, cue or kept answer touched')
+        self.assertEqual(self.face(other, cue=waiting)['state'], 'face_matched', 'the waiting cue is still good')
+        self.assertTrue(mobile_signup.rekey_face(**args)['repeated'], 'the true repeat still gets the first answer')
+
+    def test_the_kept_face_answer_holds_a_digest_and_never_a_photo(self):
+        answer = self.ask()
+        args = self.face_args(answer, self.cue(answer))
+        mobile_signup.rekey_face(**args)
+        key = rules.repeat_key(signup.secret(), rules.install_hash(INSTALL), 'rekey-face:' + args['request_id'])
+        kept = json.loads(fake.cache.store[key])
+        self.assertEqual(sorted(kept), ['answer', 'digest'])
+        self.assertRegex(kept['digest'], r'^[0-9a-f]{64}$')
+        self.assertEqual(kept['answer'], {'signup_id': answer['signup_id'], 'state': 'face_matched'})
+
+    def test_a_face_answer_kept_before_the_update_is_still_repeated(self):
+        answer = self.ask()
+        args = self.face_args(answer, self.cue(answer))
+        first = mobile_signup.rekey_face(**args)
+        key = rules.repeat_key(signup.secret(), rules.install_hash(INSTALL), 'rekey-face:' + args['request_id'])
+        fake.cache.store[key] = json.dumps(first)  # the shape before: the answer alone
+        self.assertEqual(mobile_signup.rekey_face(**args), dict(first, repeated=True))
+
+    def test_a_refused_face_check_keeps_nothing_for_a_person_and_for_nobody_alike(self):
+        nobody = self.ask(email='nobody@example.com', mobile='9000000999')
+        for answer in (self.ask(), nobody):
+            for photo, code in ((face_photo(person=200), 'face_not_matched'), (face_photo(live=20), 'not_live')):
+                args = self.face_args(answer, self.cue(answer), photo=photo)
+                self.assertEqual(code_of(lambda: mobile_signup.rekey_face(**args))[0], code,
+                                 'the same request ID after a refusal is a new try, never a mismatch')
 
     def test_refused_before_the_face_reads_as_waiting(self):
         answer = self.ask()

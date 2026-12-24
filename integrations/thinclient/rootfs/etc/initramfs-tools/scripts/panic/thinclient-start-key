@@ -1,0 +1,20 @@
+#!/bin/sh
+# The start-up image's panic (initramfs-tools runs scripts/panic before its shell): the stick's start screen helper
+# (init-top/thinclient-start-key) ends at once, so it neither clears the panic's text every second nor reads the keys
+# meant for the shell, and the console gets its usual settings back (independent review, 22 December 2026). live-boot's
+# own failures end it before their text (live/boot/9991-thinclient-start-key). Written with AI assistance (Claude Code).
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "$1" in prereqs) prereqs; exit 0 ;; esac
+
+TC_KEY_TTY=${TC_KEY_TTY:-/dev/tty1}
+TC_KEY_RUN=${TC_KEY_RUN:-/run}
+_TC_PID=$(cat "${TC_KEY_RUN}/thinclient-start-key.pid" 2>/dev/null)
+rm -f "${TC_KEY_RUN}/thinclient-start-key.pid"
+case "${_TC_PID}" in
+	''|*[!0-9]*) exit 0 ;;
+esac
+kill "${_TC_PID}" 2>/dev/null || exit 0
+stty sane 2>/dev/null < "${TC_KEY_TTY}" || true
+printf '\033[?25h' 2>/dev/null > "${TC_KEY_TTY}" || true
+exit 0

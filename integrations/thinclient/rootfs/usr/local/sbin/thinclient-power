@@ -1,0 +1,164 @@
+#!/usr/bin/python3
+"""The monitor and the PC when nobody uses the thin client (P251; owner, 14 December 2026), the root service.
+
+Every ROUND_SECONDS it reads the two times in force (/etc/thinclient/power.json, written by thinclient-settings from the
+signed file, so a change applies within seconds and nothing restarts), asks thinclient-profile-ctl whether someone is
+signed in and how long the seat has been idle, and looks whether an update or an install is being written
+(tcpower.decide). Then:
+
+- the monitor off: sway's "output * power off". Any input brings it back at once: swayidle's resume hook in the sway
+  configuration turns the outputs on before anything else;
+- the notice in the last minute before a power-off: the monitor on, sway's "power" bar shown above the sign-in page
+  (tcpower-bar reads the time from /run/thinclient/power-notice.json); input hides it again;
+- the power-off: systemctl poweroff, at the sign-in page only, checked once more just before.
+
+When thinclient-profile-ctl does not answer, nothing changes: the PC stays on.
+
+    thinclient-power serve     the service
+    thinclient-power status    what it would do now (one JSON line)
+
+Written with AI assistance (Claude).
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+sys.dont_write_bytecode = True
+import tcpower  # noqa: E402
+import tcweb  # noqa: E402
+import tcwindow  # noqa: E402
+from tcweb import CtlError  # noqa: E402
+
+PROFILE_SOCK = os.environ.get('THINCLIENT_PROFILE_SOCK', os.path.join(tcweb.RUN, 'profile-ctl.sock'))
+ROUND_SECONDS = 2
+
+
+def log(text):
+    print('thinclient-power: ' + text, flush=True)
+
+
+class System:
+    """What the service does to the machine; the tests replace it."""
+
+    def __init__(self, compositor=None):
+        self.compositor = compositor or tcwindow.Sway()
+
+    def presence(self):
+        try:
+            answer, _ = tcweb.Client(PROFILE_SOCK).call('presence')
+            return answer
+        except (CtlError, OSError, ValueError):
+            return None
+
+    def units_active(self, units):
+        done = subprocess.run(['systemctl', 'is-active', '--quiet', *units], capture_output=True)
+        # is-active with several units: 0 when at least one of them is active (systemctl(1))
+        return done.returncode == 0
+
+    def busy(self):
+        return tcpower.busy(self.units_active)
+
+    def sway_generation(self):
+        """Changes when sway starts again (a kiosk restart turns every output on)."""
+        try:
+            st = os.stat(tcwindow.SWAYSOCK)
+            return (st.st_ino, st.st_mtime_ns)
+        except OSError:
+            return None
+
+    def sway(self, command):
+        try:
+            self.compositor.command(command)
+            return True
+        except tcwindow.IpcError:
+            return False
+
+    def poweroff(self):
+        subprocess.run(['systemctl', 'poweroff'], capture_output=True)
+
+
+class Power:
+    def __init__(self, system, settings=tcpower.settings, clock=time.time, notice_path=None):
+        self.system, self.settings, self.clock, self.notice_path = system, settings, clock, notice_path
+        self.screen_off = False         # this service turned the outputs off (and nothing turned them on since)
+        self.notice = False             # the notice is shown
+        self.generation = None
+        self.powering_off = False
+
+    def round(self):
+        """One round. Returns what was decided (for the tests and "status")."""
+        generation = self.system.sway_generation()
+        if generation != self.generation:           # sway started again: its outputs are on, its bars hidden
+            self.generation, self.screen_off, self.notice = generation, False, False
+        power = self.settings()
+        presence = self.system.presence()
+        busy = self.system.busy() if presence and presence.get('signed_in') is False else False
+        want = tcpower.decide(power, presence, busy)
+        if want['poweroff'] and not self.powering_off:
+            # checked once more, just before: someone may have signed in or an update begun in between
+            again = self.system.presence()
+            if tcpower.decide(power, again, self.system.busy())['poweroff']:
+                self.powering_off = True
+                log(f"nobody signed in and no input for {power['poweroff_minutes']} min: powering off")
+                self._notice(None)
+                self.system.poweroff()
+                return want
+            want = tcpower.decide(power, again, self.system.busy())
+        if want['notice_left'] is not None:
+            if not self.notice:
+                self.system.sway('output * power on; bar power mode overlay')
+                self.notice, self.screen_off = True, False
+                log(f"the PC turns off in {want['notice_left']} s unless someone moves the mouse")
+            self._notice(int(self.clock()) + want['notice_left'])
+        elif self.notice:
+            self._notice(None)
+            self.system.sway('bar power mode invisible')
+            self.notice = False
+        if want['screen_off'] and not self.screen_off:
+            # presence asked again just before, so input that came meanwhile is not undone (swayidle turned it on)
+            again = self.system.presence()
+            if tcpower.decide(power, again, busy)['screen_off'] and self.system.sway('output * power off'):
+                self.screen_off = True
+                log(f"no input for {power['screen_off_minutes']} min: monitor off")
+        elif not want['screen_off'] and self.screen_off:
+            if want['notice_left'] is None:         # the setting changed or input came: the monitor on again
+                self.system.sway('output * power on')
+            self.screen_off = False
+            log('monitor on again')
+        return want
+
+    def _notice(self, at):
+        try:
+            tcpower.write_notice(at, self.notice_path)
+        except OSError as exc:
+            log(f'the notice: {exc.__class__.__name__}')
+
+
+def main(argv):
+    command = argv[1] if len(argv) > 1 else ''
+    if command == 'serve':
+        power = Power(System())
+        tcpower.write_notice(None)
+        log('ready')
+        while True:
+            try:
+                power.round()
+            except Exception as exc:   # one bad round never ends the service
+                log(f'round failed: {type(exc).__name__}: {str(exc)[:120]}')
+            time.sleep(ROUND_SECONDS)
+    if command == 'status':
+        system = System()
+        presence = system.presence()
+        settings = tcpower.settings()
+        print(json.dumps({'settings': settings, 'presence': presence, 'busy': system.busy(),
+                          'decision': tcpower.decide(settings, presence, system.busy())}))
+        return 0
+    print(__doc__)
+    return 2
+
+
+if __name__ == '__main__':
+    raise SystemExit(main(sys.argv))

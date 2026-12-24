@@ -1,0 +1,22 @@
+# One desk on this PC, or several desk VMs (P281; owner, 16 December 2026). At every start, before the kiosk and the
+# host screen: thinclient-host mode decides (tchost.decide) and writes /run/thinclient/host/mode.json. As a host it
+# finds TC_DESKS on this PC's own disk (makes it once in free space), mounts it and writes the host screen's
+# configuration. The kiosk runs only when the mode is not "host" (its ExecCondition), the host screen and the host
+# service only when it is. Nothing is shown here; the reason goes to the journal and the support report.
+# This unit does not wait for every driver: before it says "no virtualization", thinclient-host loads the processor's
+# kvm module itself and waits a bounded time for /dev/kvm (tchost.kvm_present: at most 20 + 10 + 5 s, and only on a
+# processor that has vmx or svm; found 19 December 2026, a slow start decided one desk before kvm_intel had loaded).
+[Unit]
+Description=Thin client: one desk, or several desk VMs (P281)
+After=local-fs.target systemd-udev-trigger.service systemd-modules-load.service
+Wants=systemd-udev-trigger.service
+Before=thinclient-kiosk.service thinclient-host-screen.service thinclient-host.service thinclient-power.service thinclient-stick-update.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/thinclient-host mode
+TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target

@@ -10,7 +10,12 @@ by role and by the workflow's conditions; these calls stand in front of it so th
   an alert), the state, the version (`modified`) and the actions this person may take;
 * decide it (`decide_once`) on the version the person saw, once per request ID (the request log of P103), with an
   answer the app can tell apart: `done`, `queued`, `decided` (someone else decided first: who, when, the state now),
-  `changed`, `busy`, `own_document`, `not_allowed`, `refused` (ERPNext's own sentence).
+  `changed`, `busy`, `own_document`, `not_allowed`, `refused` (ERPNext's own sentence);
+* show the whole document with its lines and attachments (`document`), and amend a cancelled one (`amend_once`) so
+  a mistaken decision is put right from the phone (P238).
+
+The amount of every money document type is sent (P238): the defaults in `rules.AMOUNTS`, extended by the admin in
+Notification Service Settings (`approval_amounts`, checked on save by `check_settings`).
 
 Nobody approves their own document (owner, 1 December 2026): see `owners_of`. Here it is checked before the
 decision; `guard_own_approval` checks the same on every save, so the Desk's buttons, ERPNext's bulk approval and a
@@ -21,6 +26,8 @@ Only ERPNext's and Frappe HR's document types are decided here (`rules.APPROVAL_
 refused (`own_screen`), even when an admin attaches a workflow to one of them. The Desk keeps ERPNext's own workflow
 buttons.
 """
+import json
+
 import frappe
 from frappe import _
 
@@ -131,22 +138,33 @@ def _own(doc, user):
     return rules.own_document(user, owners_of(doc))
 
 
+def raised_for_someone(doc, user):
+    """Q11 (owner's answer on #383, 15 December 2026): the HR person who asked for a leave on someone's behalf (who made
+    it, `owner`) never decides it. Its own plain code (`raised_by_you`) before `own_document`, which also covers it."""
+    return (doc.doctype == 'Leave Application' and bool(user) and doc.get('owner') == user
+            and _employee_user(doc.get('employee')) != user)
+
+
 def _actions(doc, user):
     """The workflow's actions this person may take now, in the workflow's order; none on their own document."""
     if _own(doc, user):
         return []
-    from frappe.model.workflow import get_transitions
-    try:
-        transitions = get_transitions(doc)
-    except frappe.ValidationError:
-        frappe.clear_messages()
-        return []
     actions = []
-    for transition in transitions or []:
+    for transition in _my_transitions(doc):
         action = transition.get('action')
         if action and action not in actions:
             actions.append(action)
     return actions
+
+
+def _my_transitions(doc):
+    """The workflow's transitions this person may take now, as Frappe gives them (by role and condition)."""
+    from frappe.model.workflow import get_transitions
+    try:
+        return list(get_transitions(doc) or [])
+    except frappe.ValidationError:
+        frappe.clear_messages()
+        return []
 
 
 def _may_read_field(doc, field):
@@ -155,13 +173,130 @@ def _may_read_field(doc, field):
     return bool(check and check(field))
 
 
+def _setting(field):
+    """One of the admin's settings in Notification Service Settings, or None before the migrate made it."""
+    try:
+        return frappe.get_cached_doc(service.SETTINGS).get(field)
+    except Exception:  # noqa: BLE001 - the record type may not exist before the migrate
+        return None
+
+
+def amount_table():
+    """The amount field of every money document type (P238): the defaults with the admin's lines. A stored line that
+    cannot be read is logged and the defaults apply: a setting never stops the approvals."""
+    try:
+        return rules.amounts(_setting('approval_amounts'))
+    except rules.RuleError as error:
+        frappe.log_error(f'Approval amounts ignored: {error}', 'Notification Service Settings')
+        return rules.amounts()
+
+
+def amend_doctypes():
+    """The document types amended from the phone. A stored list that cannot be used (it names a payment type; payments
+    are amended on the Desk only, owner, 16 December 2026) is logged and nothing is amended: this one fails closed."""
+    try:
+        return rules.amend_doctypes(_setting('approval_amend_doctypes'))
+    except rules.RuleError as error:
+        frappe.log_error(f'Amend list ignored: {error}', 'Notification Service Settings')
+        return ()
+
+
 def _amount(doc):
-    field, currency_field = rules.amount_field(doc.doctype)
+    """`_read_amount`, with an amount of exactly 0 on a document whose lines carry value given as missing
+    (`rules.empty_amount`): the app shows no "0.00" for it and `decide` refuses (`amount_missing`)."""
+    amount, currency, money = _read_amount(doc)
+    if money and rules.empty_amount(amount, _line_values(doc)):
+        return None, currency, True
+    return amount, currency, money
+
+
+def _line_values(doc):
+    """The value columns of the document's lines (`rules.VALUE_COLUMNS`, Currency), read lazily; a table or column
+    the person may not read gives `rules.UNREAD` (counted as value) and is not read."""
+    check = getattr(doc, 'has_permlevel_access_to', None)
+    for table_field in doc.meta.get_table_fields():
+        name = table_field.get('fieldname')
+        columns = [field for field in frappe.get_meta(table_field.get('options')).fields
+                   if field.get('fieldtype') == 'Currency' and field.get('fieldname') in rules.VALUE_COLUMNS]
+        rows = doc.get(name) or ()
+        if columns and not _may_read_field(doc, name):   # whether or not it has lines: that is not told either
+            yield rules.UNREAD
+            continue
+        for column in columns:
+            if not (check and check(column.get('fieldname'), df=column)):
+                yield rules.UNREAD
+                continue
+            for row in rows:
+                yield row.get(column.get('fieldname'))
+
+
+def _read_amount(doc):
+    """(amount, currency, money): `money` is true for a money document type (P238), so the app knows an amount is
+    missing (a field the person may not read, or one the type lacks) rather than not expected. A currency field the
+    person may not read gives no currency (never the company's in its place: a dollar amount would read as rupees);
+    the company's currency is used only when the type has no currency field or it is empty. A type the table marks as
+    carrying no money (`rules.NOT_MONEY`, `Type: -`) is not money. Any other workflow type is judged from its fields
+    (`rules.judged_amount`), failing closed: money with any Currency field in its header or lines; its amount only
+    from a single header field of `rules.AMOUNT_NAMES`, in the currency that field's own `options` names."""
+    table = amount_table()
+    if doc.doctype in table and table[doc.doctype] is None:
+        if doc.doctype in rules.NOT_MONEY:
+            return None, None, False
+        # Any other "-" line (stored before the save check, or for a type that gained a Currency field since) is
+        # judged from the fields at every read; a built-in money type keeps its built-in field.
+        table = {name: entry for name, entry in table.items() if name != doc.doctype}
+        if doc.doctype in rules.AMOUNTS:
+            table[doc.doctype] = rules.AMOUNTS[doc.doctype]
+    field, currency_field = rules.amount_field(doc.doctype, table)
+    field = rules.purpose_field(doc.doctype, field, doc.get('purpose'))
+    if doc.doctype not in table:
+        header, children = _field_types(doc.meta)
+        field, money = rules.judged_amount(header, children, doc.doctype in rules.PAY_DOCTYPES)
+        if not field or not _may_read_field(doc, field):
+            return None, None, money
+        amount = rules.amount_text(doc.get(field), doc.precision(field))
+        return amount, _field_currency(doc, doc.meta.get_field(field), strict=True), True
+    if field and '.' in field:   # the sum of the lines (Material Request)
+        amount, currency = _lines_sum(doc, field)
+        return amount, currency, True
     if not field or not doc.meta.has_field(field) or not _may_read_field(doc, field):
+        return None, None, bool(field)
+    amount = rules.amount_text(doc.get(field), doc.precision(field))
+    if currency_field and doc.meta.has_field(currency_field):
+        if not _may_read_field(doc, currency_field):
+            return amount, None, True  # never another currency in its place: the app does not decide on it
+        currency = doc.get(currency_field)
+    else:
+        currency = None
+    currency = currency or (doc.get('company') and frappe.get_cached_value('Company', doc.company, 'default_currency'))
+    return amount, currency or None, True
+
+
+def _field_types(meta):
+    """(the header's (fieldname, fieldtype) pairs, the fieldtypes of every child table's fields)."""
+    children = [field.get('fieldtype') for table_field in meta.get_table_fields()
+                for field in frappe.get_meta(table_field.get('options')).fields]
+    return [(field.get('fieldname'), field.get('fieldtype')) for field in meta.fields], children
+
+
+def _lines_sum(doc, field):
+    """A `table.column` amount: (the lines' column summed exactly and shown to the field's decimals, its currency),
+    or (None, None) when the person may not read the table or the column (Frappe's perm levels, as the parent's
+    access decides for its lines). The currency is the one the column's `options` give on every line
+    (`_field_currency`, strict); no lines: the company's; a line whose currency cannot be read or is empty, or lines
+    in two currencies: none (not decided)."""
+    table, column = field.split('.', 1)
+    table_field = doc.meta.get_field(table)
+    if not table_field or not _may_read_field(doc, table):
         return None, None
-    currency = (currency_field and doc.meta.has_field(currency_field) and doc.get(currency_field)) or (
-        doc.get('company') and frappe.get_cached_value('Company', doc.company, 'default_currency'))
-    return rules.amount_text(doc.get(field), doc.precision(field)), currency or None
+    column_field = frappe.get_meta(table_field.get('options')).get_field(column)
+    check = getattr(doc, 'has_permlevel_access_to', None)
+    if not column_field or not (check and check(column, df=column_field)):
+        return None, None
+    rows = doc.get(table) or []
+    found = {_field_currency(row, column_field, parent=doc, strict=True) for row in rows}
+    currency = _company_currency(doc) if not rows else found.pop() if len(found) == 1 else None
+    return rules.lines_total([row.get(column) for row in rows], doc.precision(column, table)), currency
 
 
 def _title(doc):
@@ -190,11 +325,11 @@ def view(doc, user):
     actions = _actions(doc, user)
     waiting = _waiting(doc.doctype, doc.name)
     mine = [row.get('waiting_since') for row in waiting if row.get('user') == user]
-    amount, currency = _amount(doc)
+    amount, currency, money = _amount(doc)
     return {
         'doctype': doc.doctype, 'name': doc.name, 'about': rules.about(doc.doctype), 'title': _title(doc),
         'state': _state(doc), 'version': rules.stamp(doc.modified), 'sent_by': _person(doc.owner),
-        'since': rules.stamp(min(mine)) if mine else None, 'amount': amount, 'currency': currency,
+        'since': rules.stamp(min(mine)) if mine else None, 'amount': amount, 'currency': currency, 'money': money,
         'actions': actions, 'own': _own(doc, user), 'path': rules.desk_path(doc.doctype, doc.name),
         # Who else may decide it: only for a person who may decide it themselves (P118, point 3).
         'others': [_person(row.get('user')) for row in waiting if actions and row.get('user') != user]}
@@ -284,15 +419,14 @@ def _too_late(code, doc):
     request_log.refuse(sentence, code, frappe.TimestampMismatchError)
 
 
-def _target(workflow, state, action):
-    """The state this action leads to from `state`, and that state's document status ('0', '1' or '2')."""
-    for transition in workflow.get('transitions') or []:
-        if transition.get('state') == state and transition.get('action') == action:
-            target = transition.get('next_state')
-            status = next((row.get('doc_status') for row in workflow.get('states') or []
-                           if row.get('state') == target), None)
-            return target, str(status) if status is not None else None
-    return None, None
+def _target(workflow, moves):
+    """The state the person's action leads to (the last of their own transitions for it, as Frappe's
+    `apply_workflow` takes it: its loop keeps the last match), and that state's document status ('0', '1' or '2')."""
+    if not moves:
+        return None, None
+    target = moves[-1].get('next_state')
+    status = next((row.get('doc_status') for row in workflow.get('states') or [] if row.get('state') == target), None)
+    return target, str(status) if status is not None else None
 
 
 def _plain(text):
@@ -322,11 +456,26 @@ def decide(doctype, name, action, version, state=None):
     late = rules.stale(version, state, rules.stamp(doc.modified), state_now)
     if late:
         _too_late(late, doc)
+    if raised_for_someone(doc, user):
+        _refuse(_('You asked for this leave for them, so someone else decides it.'), 'raised_by_you',
+                frappe.PermissionError)
     if _own(doc, user):
         _refuse(_('You cannot approve your own document.'), 'own_document', frappe.PermissionError)
     if action not in _actions(doc, user):
         _refuse(_('You cannot take this action on this document now.'), 'not_allowed', frappe.PermissionError)
-    target, target_status = _target(workflow, state_now, action)
+    moves = [t for t in _my_transitions(doc) if t.get('action') == action]
+    target, target_status = _target(workflow, moves)
+    if rules.moves_forward(moves, workflow.get('transitions'), workflow.get('states')):
+        amount, currency, money = _amount(doc)
+        if money and (amount is None or currency is None):
+            # Also for an older app or another client of our approval calls: money is never approved here without its
+            # amount and currency. Frappe's own apply_workflow and bulk approval on the Desk stay outside this guard.
+            if amount is None and _read_amount(doc)[0] is not None:   # a 0 on lines that carry value
+                _refuse(_('The amount reads 0 while its lines carry value or cannot be read by you, so it '
+                          'cannot be approved here.'),
+                        'amount_missing', frappe.PermissionError)
+            _refuse(_("This document's amount cannot be read by you, so this step cannot be taken here."),
+                    'amount_missing', frappe.PermissionError)
     from frappe.model.workflow import apply_workflow
     try:
         done = apply_workflow(doc.as_dict(), action)
@@ -359,6 +508,346 @@ def decide_once(doctype, name, action, version, state=None, request_id=None):
             doctype, name, str(action or '').strip()):
         _refuse(_('This request identifier was used for another decision.'), 'request_id_mismatch')
     return answer
+
+
+# ---------- the whole document, and putting a mistaken decision right (P238) ----------
+
+LAYOUT = ('Section Break', 'Column Break', 'Tab Break', 'HTML', 'Button', 'Fold', 'Heading', 'Image', 'Password')
+TABLES = ('Table', 'Table MultiSelect')
+NUMBERS = ('Currency', 'Float', 'Percent')
+
+
+def _shown(field):
+    """A field the document's printed form shows: not hidden, not left off the print, not layout or a password."""
+    return not (field.get('hidden') or field.get('print_hide')) and field.get('fieldtype') not in LAYOUT
+
+
+def _value(doc, field):
+    """A field's value for the app: numbers as exact decimal text, Check as true or false, Int as a whole number,
+    everything else as text; None when empty (or blanked because the person may not read it)."""
+    value = doc.get(field.get('fieldname'))
+    if value is None or value == '':
+        return None
+    kind = field.get('fieldtype')
+    if kind in NUMBERS:
+        return rules.amount_text(value, doc.precision(field.get('fieldname')))
+    if kind == 'Check':
+        return bool(value)
+    if kind == 'Int':
+        return int(value)
+    return str(value)
+
+
+def _column(field):
+    return {'field': field.get('fieldname'), 'label': field.get('label') or field.get('fieldname'),
+            'type': field.get('fieldtype')}
+
+
+def _company_currency(doc):
+    return doc.get('company') and frappe.get_cached_value('Company', doc.company, 'default_currency') or None
+
+
+def _field_currency(row, field, parent=None, strict=False):
+    """The currency of one Currency field, from its `options` as Frappe's form reads it: a field of the row or of its
+    document (`currency`, `paid_to_account_currency`, a line's `account_currency`), or `Company:company:default_currency`;
+    the company's currency when the options or the named field are empty. A currency field the person may not read
+    gives None, never another currency in its place. `strict` (an amount the app decides on): None where the options
+    or the field they name give nothing, never the company's currency by guess; a link path
+    (`Company:company:default_currency`, `Account:paid_from:account_currency`) still reads the record it names."""
+    options = str(field.get('options') or '').strip() if field else ''
+    owner = parent if parent is not None else row
+    fallback = None if strict else _company_currency(owner)
+    if ':' in options:
+        target_type, link, target = (options.split(':') + ['', ''])[:3]
+        holder = row if row.meta.has_field(link) else owner
+        if holder.meta.has_field(link) and not _may_read_field(holder, link):
+            return None   # a link the person may not read: no currency, never another in its place
+        value = holder.get(link)
+        return (value and target and frappe.get_cached_value(target_type, value, target)) or fallback
+    for holder in (row, parent):
+        if options and holder is not None and holder.meta.has_field(options):
+            if not _may_read_field(holder, options):
+                return None
+            return holder.get(options) or fallback
+    return fallback
+
+
+def _cell(doc, field):
+    """(value, truncated): a text longer than `rules.DOCUMENT_TEXT` characters is cut there."""
+    value = _value(doc, field)
+    if isinstance(value, str) and field.get('fieldtype') not in NUMBERS and len(value) > rules.DOCUMENT_TEXT:
+        return value[:rules.DOCUMENT_TEXT], True
+    return value, False
+
+
+def _size(part):
+    return len(json.dumps(part, default=str))
+
+
+def document(doctype, name):
+    """The whole document for the approval page (P238): the fields its printed form shows, its tables (items, taxes)
+    with their lines, and its attachments, read as the signed-in person: only a document they may open here (as
+    `approval`), with Frappe's own field-level read permissions applied to the header and the lines. Every Currency
+    value carries its own currency (`_field_currency`). Bounded: a text is cut at `rules.DOCUMENT_TEXT` characters
+    (`truncated`), a table at `rules.DOCUMENT_ROWS` lines or when the answer would pass `rules.DOCUMENT_BYTES` (`more`)."""
+    user = _me()
+    doc = _open(doctype, name, user)
+    # Before the blanking below (it empties a table the person may not read), so the amount is judged as `approval`
+    # and `approval_decide` judge it.
+    amount, currency, money = _amount(doc)
+    doc.apply_fieldlevel_read_permissions()
+    fields, table_fields = [], []
+    for field in doc.meta.fields:
+        if not _shown(field):
+            continue
+        if field.get('fieldtype') in TABLES:
+            table_fields.append(field)
+            continue
+        value, cut = _cell(doc, field)
+        if value is None:
+            continue
+        item = {**_column(field), 'value': value}
+        if field.get('fieldtype') == 'Currency':
+            item['currency'] = _field_currency(doc, field)
+        if cut:
+            item['truncated'] = True
+        fields.append(item)
+    budget = rules.DOCUMENT_BYTES - _size(fields)
+    tables = []
+    for field in table_fields:
+        columns = [f for f in frappe.get_meta(field.get('options')).fields
+                   if _shown(f) and f.get('fieldtype') not in TABLES]
+        rows = doc.get(field.get('fieldname')) or []
+        table = {**_column(field), 'columns': [_column(c) for c in columns], 'rows': [], 'currencies': [],
+                 'truncated': [], 'more': len(rows) > rules.DOCUMENT_ROWS}
+        for index, row in enumerate(rows[:rules.DOCUMENT_ROWS]):
+            values, currencies, cuts = {}, {}, []
+            for column in columns:
+                value, cut = _cell(row, column)
+                if value is None:
+                    continue
+                values[column.get('fieldname')] = value
+                if column.get('fieldtype') == 'Currency':
+                    currencies[column.get('fieldname')] = _field_currency(row, column, doc)
+                if cut:
+                    cuts.append({'row': index, 'field': column.get('fieldname')})
+            budget -= _size(values) + _size(currencies) + _size(cuts)
+            if budget < 0:
+                table['more'] = True
+                break
+            table['rows'].append(values)
+            table['currencies'].append(currencies)
+            table['truncated'] += cuts
+        tables.append(table)
+    if money and amount is None:
+        # As `approval`: no amount, so no header total reading 0 either (the page never shows "0.00" for it).
+        fields = [item for item in fields if not (item['type'] == 'Currency' and rules.is_zero(item['value']))]
+    built_in = rules.amount_field(doc.doctype)[0]
+    if rules.purpose_field(doc.doctype, built_in, doc.get('purpose')) != built_in:
+        # ERPNext's own total left empty for this purpose (Manufacture, Repack: `rules.PURPOSE_AMOUNTS`): its "0.00"
+        # is never shown as if it were the amount (owner's agent, 16 December 2026).
+        fields = [item for item in fields if not (item['field'] == built_in and rules.is_zero(item['value']))]
+    files = frappe.get_all('File', filters={'attached_to_doctype': doctype, 'attached_to_name': name, 'is_folder': 0},
+                           fields=['name', 'file_name', 'file_url', 'file_size', 'is_private'], order_by='creation asc')
+    return {'doctype': doctype, 'name': doc.name, 'title': _title(doc), 'state': _state(doc),
+            'docstatus': doc.docstatus, 'version': rules.stamp(doc.modified), 'amount': amount, 'currency': currency,
+            'money': money, 'amended_from': doc.get('amended_from') or None, 'fields': fields, 'tables': tables,
+            'attachments': [{'name': f.get('name'), 'file_name': f.get('file_name'), 'file_url': f.get('file_url'),
+                             'size': f.get('file_size'), 'private': bool(f.get('is_private'))} for f in files]}
+
+
+def amend(doctype, name, version, reason):
+    """Put a mistaken decision right (P238): a cancelled document is amended into a new draft, as Frappe's Amend
+    button does (`frappe.copy_doc` keeping every field, the lines' links to their orders and receipts included; then,
+    as the Desk's amend does: the name cleared, `amended_from` set to the cancelled one, `amendment_date` set to
+    today, `cancel_reason` and the workflow state cleared, so the draft gets the next `-1` name and the first state),
+    as the
+    signed-in person: Frappe checks their amend and create permission. Never a delete; a submitted document is
+    cancelled first through its workflow (`approval_decide`). Like a decision: on the key phone after the day's
+    check-in, signed (`presence.guard`), on the version the person saw, with a reason kept in the Activity Log and as
+    a comment on the new draft. Only the document types of `approval_amend_doctypes`."""
+    from erpnext_drive_integrations.custom_hr import presence
+    presence.decides(doctype, name)
+    # As `decide`: the guard names no document, so a second device's refusal is the same whether or not the document
+    # exists, and no phone request is made for it (an amend has nothing to confirm on the phone).
+    presence.guard('approve')
+    user = _me()
+    reason = ' '.join(str(reason or '').split())
+    low, high = rules.AMEND_REASON
+    if len(reason) < low:
+        _refuse(_('Write why the document is amended.'), 'reason_needed')
+    if version in (None, ''):
+        _refuse(_('Open the document again before amending.'), 'version_needed')
+    if not doctype or str(doctype).lower() not in {kind.lower() for kind in amend_doctypes()}:
+        _refuse(_('This kind of document is not amended in the app.'), 'amend_off', frappe.PermissionError)
+    # The DocType's own name from here on, whatever capitals were sent or listed (Frappe's names keep their capitals).
+    doctype = frappe.get_cached_value('DocType', doctype, 'name') or doctype
+    doc = _lock(doctype, name, user)
+    if rules.stale(version, None, rules.stamp(doc.modified), None):
+        _too_late('changed', doc)
+    if doc.docstatus != 2:
+        _refuse(_('Only a cancelled document is amended. Cancel it first.'), 'not_cancelled')
+    if not (frappe.has_permission(doctype, 'amend', doc, user=user)
+            and frappe.has_permission(doctype, 'create', user=user)):
+        _refuse(_('You may not amend this document.'), 'not_allowed', frappe.PermissionError)
+    why = _who_amends(doc, user)
+    if why == rules.AMEND_APPROVER:
+        _refuse(_('You approved this document or would approve it, so you cannot amend it. Its maker or a colleague '
+                  'of theirs amends it.'), why, frappe.PermissionError)
+    if why:
+        _refuse(_('Only the person who made this document, or a colleague in their department and project, can amend '
+                  'it.'), why, frappe.PermissionError)
+    # Not a locking read: `amended_from` has no index, so a locking read would scan and lock the whole table. A second
+    # amend of the same document waits at `_lock` (the cancelled document) and then sees the first draft here; a
+    # draft made meanwhile is caught by the taken `-1` name (`DuplicateEntryError`).
+    if frappe.db.get_value(doctype, {'amended_from': name}, 'name'):
+        _already_amended(doctype, name, user)
+    new = frappe.copy_doc(doc)
+    new.amended_from, new.docstatus = doc.name, 0
+    if new.meta.has_field('amendment_date'):
+        new.set('amendment_date', frappe.utils.today())
+    if new.meta.has_field('cancel_reason'):
+        new.set('cancel_reason', None)
+    workflow = workflow_of(doctype)
+    if workflow and workflow.get('workflow_state_field'):
+        new.set(workflow.workflow_state_field, None)  # the workflow gives the draft its first state
+    try:
+        new.insert()
+    except frappe.DuplicateEntryError as error:
+        if frappe.db.get_value(doctype, {'amended_from': name}, 'name'):
+            _already_amended(doctype, name, user)  # another amend made the draft meanwhile
+        _refuse(_plain(error) or _('ERPNext refused the amendment.'), 'refused')
+    except frappe.PermissionError as error:
+        _refuse(_plain(error) or _('You may not amend this document.'), 'not_allowed', frappe.PermissionError)
+    except frappe.ValidationError as error:
+        _refuse(_plain(error) or _('ERPNext refused the amendment.'), 'refused')
+    reason = reason[:high]
+    new.add_comment('Comment', _('Amended from {0} on the phone: {1}').format(doc.name, reason))
+    frappe.get_doc({'doctype': 'Activity Log', 'subject': f'Amended on the phone: {doctype} {name} to {new.name}'[:140],
+                    'content': reason, 'operation': '', 'status': 'Success', 'user': user,
+                    'reference_doctype': doctype, 'reference_name': name}).insert(ignore_permissions=True)
+    return {'code': 'done', 'doctype': doctype, 'name': new.name, 'amended_from': doc.name,
+            'state': _state(new, workflow), 'version': rules.stamp(new.modified)}
+
+
+def _department(user):
+    return user and frappe.db.get_value('Employee', {'user_id': user, 'status': 'Active'}, 'department')
+
+
+def _project_fields(doctype):
+    return [field.get('fieldname') for field in frappe.get_meta(doctype).fields
+            if field.get('fieldtype') == 'Link' and field.get('options') == 'Project']
+
+
+def _projects(doc):
+    """Every project the document names: each Link to Project in its header and in its lines, whatever the field is
+    called (`project`, `parent_project`, ...), so a type an admin adds is not let through for a field we did not
+    expect."""
+    found = {doc.get(name) for name in _project_fields(doc.doctype)}
+    for field in frappe.get_meta(doc.doctype).fields:
+        if field.get('fieldtype') in TABLES and field.get('options'):
+            names = _project_fields(field.get('options'))
+            for row in doc.get(field.get('fieldname')) or []:
+                found.update(row.get(name) for name in names)
+    return {project for project in found if project}
+
+
+def _approved_by(doc):
+    """Who approved the document or any earlier version it was amended from (as `owners_of` walks them): everyone who
+    moved a version's workflow state (ERPNext's workflow comments) other than that version's maker, and the people
+    Frappe HR's approver fields name on it."""
+    meta = frappe.get_meta(doc.doctype)
+    approver_fields = [field for field in rules.APPROVER_FIELDS if meta.has_field(field)]
+    people, version, seen = set(), doc, set()
+    while version and version.get('name') not in seen and len(seen) <= AMENDED_DEPTH:
+        seen.add(version.get('name'))
+        found = {row.get('owner') for row in frappe.get_all(
+            'Comment', filters={'reference_doctype': doc.doctype, 'reference_name': version.get('name'),
+                                'comment_type': 'Workflow'}, fields=['owner'])}
+        found.update(version.get(field) for field in approver_fields)
+        found.discard(version.get('owner'))
+        people |= found
+        previous = version.get('amended_from')
+        version = previous and frappe.db.get_value(doc.doctype, previous,
+                                                   ['name', 'owner', 'amended_from', *approver_fields], as_dict=True)
+    return {person for person in people if person}
+
+
+def _who_amends(doc, user):
+    """`rules.amend_refusal` for this document and person (`_approved_by`, `_projects`). A person is in a project
+    when the project's Users table lists them."""
+    maker = doc.get('owner')
+    if user == maker:
+        return None
+    approved_by = _approved_by(doc)
+    workflow = workflow_of(doc.doctype)
+    in_projects = all(frappe.db.exists('Project User', {'parent': project, 'user': user}) for project in _projects(doc))
+    return rules.amend_refusal(user, maker, approved_by, frappe.get_roles(user),
+                               rules.deciding_roles(workflow.get('transitions') if workflow else ()),
+                               _department(maker), _department(user), in_projects)
+
+
+def _already_amended(doctype, name, user):
+    """Refused `already_amended`; the answer names the draft (`amended`) only when the person may read it."""
+    later = frappe.db.get_value(doctype, {'amended_from': name}, 'name')
+    readable = later and frappe.has_permission(doctype, 'read', later, user=user)
+    response = getattr(getattr(frappe, 'local', None), 'response', None)
+    if readable and isinstance(response, dict):
+        response['amended'] = later
+    _refuse(_('This document was amended already: {0}.').format(later) if readable
+            else _('This document was amended already.'), 'already_amended')
+
+
+def amend_once(doctype, name, version, reason, request_id=None):
+    """`amend`, carried out once per request ID (required); the same ID for another document is refused
+    (`request_id_mismatch`)."""
+    if not request_id:
+        _refuse(_('Missing request identifier. Open the document again.'), 'request_id_needed')
+    answer = request_log.once('approval_amend', request_id, lambda: amend(doctype, name, version, reason),
+                              content={'doctype': doctype, 'name': name})
+    if answer.get('repeated') and (str(answer.get('doctype') or '').lower(), answer.get('amended_from')) != (
+            str(doctype or '').lower(), name):
+        _refuse(_('This request identifier was used for another document.'), 'request_id_mismatch')
+    return answer
+
+
+def check_settings(settings):
+    """On save of Notification Service Settings (P238): every amount line the admin wrote names a document type of
+    the business apps, a number field (Currency or Float) and, when given, a link to Currency; every type in the
+    amend list is such a type, can be submitted, and is not a payment (`rules.amend_doctypes`). The defaults are not checked (an app may not be installed)."""
+    try:
+        table = rules.amounts(settings.get('approval_amounts'))
+        amendable = rules.amend_doctypes(settings.get('approval_amend_doctypes'))
+    except rules.RuleError as error:
+        frappe.throw(str(error))
+    for doctype, entry in table.items():
+        if entry is None:   # carries no money: refused for a type with a Currency field anywhere
+            if doctype not in rules.NOT_MONEY:
+                header, children = _field_types(_business_meta(doctype))
+                if rules.judged_amount(header, children)[1]:
+                    frappe.throw(_('{0} carries amounts, so it cannot be marked as a type without money.')
+                                 .format(doctype))
+            continue
+        field, currency = entry
+        if rules.AMOUNTS.get(doctype) == (field, currency):
+            continue
+        meta = _business_meta(doctype)
+        number = meta.get_field(field)
+        if not number or number.fieldtype not in ('Currency', 'Float'):
+            frappe.throw(_('{0} has no amount field {1}.').format(doctype, field))
+        link = currency and meta.get_field(currency)
+        if currency and not (link and link.fieldtype == 'Link' and link.options == 'Currency'):
+            frappe.throw(_('{0} has no currency field {1} (a link to Currency).').format(doctype, currency))
+    if amendable is not rules.AMEND_DOCTYPES:
+        for doctype in amendable:
+            if not _business_meta(doctype).is_submittable:
+                frappe.throw(_('{0} is never submitted, so it is never amended.').format(doctype))
+
+
+def _business_meta(doctype):
+    if not frappe.db.exists('DocType', doctype) or not _decided_here(doctype):
+        frappe.throw(_('{0} is not a document type of the business apps.').format(doctype))
+    return frappe.get_meta(doctype)
 
 
 def _system_work():

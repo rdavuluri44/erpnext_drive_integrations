@@ -1,0 +1,19 @@
+# The host (P281): starts desk N when its monitor is connected (desk 1 always), passes each seat's keyboards, mice,
+# Bluetooth and USB sound to its desk only, shows the agreed texts while a desk starts or when it could not, pauses a
+# desk whose monitor is unplugged, wakes an asleep desk at a key on its seat, keeps the PC's own host settings for the
+# next start, writes the host's part of the PC's support report, and powers the PC off when every desk has gone to sleep (P251). Only on a
+# host (thinclient-host mode); the desks themselves are thinclient-desk@N.service in their own slices. It also starts
+# the host screen once the PC itself has its own enrolment and approval, and gives monitor 1 back to the kiosk (the
+# PC's own page, "This PC") when the PC needs it again.
+[Unit]
+Description=Thin client host: desks, seats and priorities (P281)
+After=thinclient-host-mode.service
+
+[Service]
+ExecCondition=/usr/local/sbin/thinclient-host is-host
+ExecStart=/usr/local/sbin/thinclient-host run
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=graphical.target

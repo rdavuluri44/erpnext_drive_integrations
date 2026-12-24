@@ -1,0 +1,400 @@
+package com.example.erp.core
+
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.cos
+
+/*
+ * A fence drawn on the map (b144, plan draw-fence-on-map-2026-12-19): an extra choice beside the walked fence. The
+ * person taps the corners of the place on the site's own map (MapLibre, behind the app's FenceMap); the app takes each corner's latitude and longitude, checks
+ * the shape as the server checks a walked boundary ([FenceShape], the server's site_boundary.validate ported), signs it
+ * once with the phone key (its own first line, `unformat-drawn-zone-v1`) and sends it to `site_zones.propose_drawn`.
+ * The server takes a drawn fence only when `bootstrap` has `drawn_zones` (P298); otherwise the screen offers the walk.
+ * A drawn zone counts for attendance only once it is approved and confirmed on site (the server's `counts`).
+ *
+ * Path table (one test per row in DrawnFenceTest, named by its number):
+ *
+ * | #   | Case                                                       | Result                                                     |
+ * |-----|------------------------------------------------------------|------------------------------------------------------------|
+ * | F1  | a tap on the map                                           | a corner at the tap's place (7 decimals), at the end       |
+ * | F2  | a corner moved                                             | that corner at its new place, the others as they were      |
+ * | F3  | undo                                                       | the drawing before the last change (add, move or close)    |
+ * | F4  | close with fewer than 3 corners                            | refused in words, the drawing stays open                   |
+ * | F5  | close with two sides crossing                              | refused in words, the drawing stays open                   |
+ * | F6  | close with an area below the smallest or above the largest | refused in words (above: the limit in hectares), the       |
+ * |     |                                                            | drawing stays open; the server's refusal in the same words |
+ * | F7  | close with more corners than a fence may have; a tap past  | refused in words; no corner added past the limit           |
+ * |     | the limit                                                  |                                                            |
+ * | F8  | close with a good shape                                    | closed; a tap or a move then changes nothing until undo    |
+ * | F9  | the area                                                   | the shoelace area on a local flat map, as the server; m²   |
+ * |     |                                                            | below 10,000, hectares above                               |
+ * | F10 | `bootstrap` `drawn_zones` (the capability)                 | its limits read; missing, not an object or a number        |
+ * |     |                                                            | missing or not above 0: not offered (the walk instead)     |
+ * | F11 | the signed fence                                           | `{user, site, request_id, label, source: "drawn", points:  |
+ * |     |                                                            | [[seq, latitude, longitude]], drawn_at}` as base64url      |
+ * | F12 | the proposal's arguments                                   | site, label, request_id, points (JSON, in order), signed,  |
+ * |     |                                                            | signature; `reason` only when typed                        |
+ * | F13 | the answer                                                 | the zone's state in words (Zones.answered); `repeated`     |
+ * |     |                                                            | the same; a refusal in words; damaged: "could not be read" |
+ * | F14 | no answer, unsafe, a server failure, `busy`, `in_progress` | the same signed proposal again by itself (same request_id)  |
+ * |     | 429, 408, a 409 without a code, a 404 outside Frappe      |                                                            |
+ * | F15 | a zone's `source` and `site_confirmed`                     | drawn, false: "Drawn on the map, not yet confirmed on      |
+ * |     |                                                            | site"; true: "Fence confirmed on site"; not sent: nothing  |
+ * |     |                                                            | said; with `needs_site_confirm` true: it does not count    |
+ * |     |                                                            | until then                                                 |
+ * | F17 | the site map's read (`site_map.site_map`, its `map`)       | ready with url (`/api/method/...` on the one server),      |
+ * |     |                                                            | version, bounds [west, south, east, north], scene_date,    |
+ * |     |                                                            | size_bytes, sha256, credit; anything missing or damaged:   |
+ * |     |                                                            | not ready ("The site map is not ready yet.")               |
+ * | F18 | the picture's credit                                       | the server's `credit`; none: "Contains modified Copernicus |
+ * |     |                                                            | Sentinel data <year of scene_date or made_at>"             |
+ * | F19 | the margin and the after-drawing line                      | `drawn_zones` `margin_m` said in metres; after saving:     |
+ * |     |                                                            | [CONFIRM_ON_SITE]                                          |
+ * | F16 | a walked boundary's points                                 | the same checks as F4-F7 ([FenceShape.problem]); the walk  |
+ * |     |                                                            | screen does not use them before signing yet (cleanup)      |
+ */
+
+/** The shape rules of a fence, walked or drawn: the server's site_boundary.validate, so the phone says it first. */
+object FenceShape {
+    data class Corner(val latitude: Double, val longitude: Double)
+
+    /** The server's limits (site_boundary.DEFAULTS); P298 sends the site's own in `drawn_zones`. [marginM]: F19. */
+    data class Limits(val minAreaM2: Double, val maxAreaM2: Double, val maxPoints: Int, val marginM: Double? = null)
+
+    val DEFAULT_LIMITS = Limits(100.0, 50_000_000.0, 500)
+
+    const val TOO_FEW = "A fence needs at least 3 corners."
+    const val CROSSES = "Two sides of the fence cross. Move a corner so that no sides cross."
+    const val TOO_SMALL = "The fence is too small for a place of work. Draw it around the whole place."
+    const val TOO_LARGE = "The fence is larger than one site may be. Draw a smaller one, or split it into zones."
+
+    /** F6 (owner, 22 December 2026, #476): a drawing over the largest drawn area; the server's site_boundary.DRAWN_TOO_LARGE. */
+    fun drawnTooLarge(limitM2: Double) =
+        "This drawing is larger than ${hectares(limitM2)}, the most that may be drawn on the map. Draw a smaller one, or walk the edge instead."
+
+    /** A limit in whole hectares, else with at most two decimals, rounded down (the server's site_boundary.hectares). */
+    fun hectares(m2: Double): String {
+        val value = BigDecimal(m2.toString()).movePointLeft(4).setScale(2, RoundingMode.DOWN)
+        val text = String.format(Locale.US, "%,.2f", value).trimEnd('0').trimEnd('.')
+        return if (text == "1") "1 hectare" else "$text hectares"
+    }
+
+    fun tooMany(limit: Int) = "A fence may have at most $limit corners."
+
+    private const val EARTH_M = 6_371_000.0
+
+    /** The corners on a local flat map around their middle, in metres (the server's `_projector`). */
+    private fun flat(corners: List<Corner>): List<Pair<Double, Double>> {
+        val lat0 = corners.sumOf { it.latitude } / corners.size
+        val lon0 = corners.sumOf { it.longitude } / corners.size
+        val k = cos(Math.toRadians(lat0))
+        return corners.map { c ->
+            val dLon = ((c.longitude - lon0 + 540) % 360) - 180
+            Math.toRadians(dLon) * EARTH_M * k to Math.toRadians(c.latitude - lat0) * EARTH_M
+        }
+    }
+
+    /** F9: the area in square metres. */
+    fun areaM2(corners: List<Corner>): Double {
+        if (corners.size < 3) return 0.0
+        val xy = flat(corners)
+        return abs(xy.indices.sumOf { i -> val (x1, y1) = xy[i]; val (x2, y2) = xy[(i + 1) % xy.size]; x1 * y2 - x2 * y1 }) / 2
+    }
+
+    /** F9: the area in words, as the map's line says it: "About 850 m²" or "About 2.4 hectares". */
+    fun areaWords(m2: Double): String =
+        "About " + if (m2 < 10_000) "${m2.toLong()} m²" else BigDecimal(m2 / 10_000).setScale(1, RoundingMode.HALF_UP).toPlainString() + " hectares"
+
+    private fun orient(a: Pair<Double, Double>, b: Pair<Double, Double>, c: Pair<Double, Double>): Int {
+        val v = (b.first - a.first) * (c.second - a.second) - (b.second - a.second) * (c.first - a.first)
+        return if (abs(v) < 1e-9) 0 else if (v > 0) 1 else -1
+    }
+
+    private fun onSegment(a: Pair<Double, Double>, b: Pair<Double, Double>, c: Pair<Double, Double>) =
+        minOf(a.first, b.first) - 1e-9 <= c.first && c.first <= maxOf(a.first, b.first) + 1e-9 &&
+            minOf(a.second, b.second) - 1e-9 <= c.second && c.second <= maxOf(a.second, b.second) + 1e-9
+
+    private fun cross(p1: Pair<Double, Double>, p2: Pair<Double, Double>, q1: Pair<Double, Double>, q2: Pair<Double, Double>): Boolean {
+        val o1 = orient(p1, p2, q1)
+        val o2 = orient(p1, p2, q2)
+        val o3 = orient(q1, q2, p1)
+        val o4 = orient(q1, q2, p2)
+        if (o1 != o2 && o3 != o4) return true
+        return (o1 == 0 && onSegment(p1, p2, q1)) || (o2 == 0 && onSegment(p1, p2, q2)) ||
+            (o3 == 0 && onSegment(q1, q2, p1)) || (o4 == 0 && onSegment(q1, q2, p2))
+    }
+
+    /** F5: two sides of the closed shape that are not neighbours touch or cross (the server's `self_intersects`). */
+    fun crosses(corners: List<Corner>): Boolean {
+        val xy = flat(corners)
+        val n = xy.size
+        for (i in 0 until n) for (j in i + 1 until n) {
+            if (j == i + 1 || (i == 0 && j == n - 1)) continue
+            if (cross(xy[i], xy[(i + 1) % n], xy[j], xy[(j + 1) % n])) return true
+        }
+        return false
+    }
+
+    /**
+     * F19: the extra-room band around the shape for the map: each corner moved [metres] away from the shape's middle.
+     * ponytail: not a true offset line (a long thin shape gets an uneven band); it only shows the room on the map.
+     */
+    fun grown(corners: List<Corner>, metres: Double): List<Corner> {
+        if (corners.size < 3) return corners
+        val lat0 = corners.sumOf { it.latitude } / corners.size
+        val lon0 = corners.sumOf { it.longitude } / corners.size
+        val k = cos(Math.toRadians(lat0))
+        return corners.map { c ->
+            val dx = (c.longitude - lon0) * k
+            val dy = c.latitude - lat0
+            val d = kotlin.math.sqrt(dx * dx + dy * dy)
+            if (d == 0.0) c else {
+                val add = Math.toDegrees(metres / EARTH_M)
+                Corner(c.latitude + dy / d * add, c.longitude + dx / d * add / k)
+            }
+        }
+    }
+
+    /** The corners as the server keeps them: a corner repeated in place, and a last corner on the first, left out. */
+    fun kept(corners: List<Corner>): List<Corner> {
+        val out = mutableListOf<Corner>()
+        for (c in corners) if (out.isEmpty() || !same(out.last(), c)) out += c
+        if (out.size > 1 && same(out.first(), out.last())) out.removeAt(out.lastIndex)
+        return out
+    }
+
+    private fun same(a: Corner, b: Corner) = abs(a.latitude - b.latitude) <= 1e-7 && abs(a.longitude - b.longitude) <= 1e-7
+
+    /** F4-F7, F16: what is wrong with the shape, in words; null when the server would take it. [drawn]: on the map, not walked. */
+    fun problem(corners: List<Corner>, limits: Limits, drawn: Boolean = false): String? {
+        val shape = kept(corners)
+        return when {
+            shape.size < 3 -> TOO_FEW
+            shape.size > limits.maxPoints -> tooMany(limits.maxPoints)
+            crosses(shape) -> CROSSES
+            areaM2(shape) < limits.minAreaM2 -> TOO_SMALL
+            areaM2(shape) > limits.maxAreaM2 -> if (drawn) drawnTooLarge(limits.maxAreaM2) else TOO_LARGE
+            else -> null
+        }
+    }
+}
+
+/** One drawing on the map: its corners, closed or not, and what undo goes back to. Changes give a new drawing. */
+data class Drawing(val corners: List<FenceShape.Corner> = emptyList(), val closed: Boolean = false, private val before: Drawing? = null) {
+    /** F1, F7: a tap adds a corner at its place; nothing once closed or at the limit. */
+    fun add(latitude: Double, longitude: Double, limits: FenceShape.Limits): Drawing =
+        if (closed || corners.size >= limits.maxPoints || !latitude.isFinite() || !longitude.isFinite()) this
+        else Drawing(corners + DrawnFence.corner(latitude, longitude), false, this)
+
+    /** F2: corner [index] moved to a new place; nothing once closed. */
+    fun move(index: Int, latitude: Double, longitude: Double): Drawing =
+        if (closed || index !in corners.indices || !latitude.isFinite() || !longitude.isFinite()) this
+        else Drawing(corners.toMutableList().also { it[index] = DrawnFence.corner(latitude, longitude) }, false, this)
+
+    /** F2: corner [index] taken away; nothing once closed. */
+    fun remove(index: Int): Drawing =
+        if (closed || index !in corners.indices) this else Drawing(corners.filterIndexed { i, _ -> i != index }, false, this)
+
+    /** All corners taken away (undo brings them back). */
+    fun clear(): Drawing = if (corners.isEmpty()) this else Drawing(emptyList(), false, this)
+
+    /** F3: back to the drawing before the last change. */
+    fun undo(): Drawing = before ?: this
+
+    val canUndo: Boolean get() = before != null
+
+    /** F4-F8: closed when the shape is good; otherwise the same drawing and the problem in words. */
+    fun close(limits: FenceShape.Limits): Pair<Drawing, String?> =
+        FenceShape.problem(corners, limits, drawn = true)?.let { this to it } ?: (Drawing(FenceShape.kept(corners), true, this) to null)
+
+    val areaM2: Double get() = FenceShape.areaM2(FenceShape.kept(corners))
+}
+
+object DrawnFence {
+    /** P298: a drawn zone proposed in one signed call, kept once per `request_id`. */
+    const val PROPOSE = "erpnext_drive_integrations.custom_hr.site_zones.propose_drawn"
+
+    const val NOT_SET_UP = "The map is not set up on this phone yet. Walk the edge instead."
+    const val NOT_ON_SERVER = "The company system cannot take a fence drawn on the map yet. Walk the edge instead."
+    const val DRAWN_UNCONFIRMED = "Drawn on the map, not yet confirmed on site"
+    const val DRAWN_CONFIRMED = "Fence confirmed on site"
+    const val DRAWN_NOT_COUNTING = "Drawn on the map, not yet confirmed on site. It counts for attendance only after the person who drew it, or the project manager, checks in inside it."
+    /** M1: the open app's waiting line while a signed fence waits to be sent, and the sign-out question's part. */
+    const val WAITING = "A fence is waiting to be sent."
+
+    /** M3: on the approve step of a drawn zone. */
+    const val APPROVE_DRAWN = "Drawn on the map, not walked. Check that its area is right for the work place. It counts only after someone also confirms it on site."
+    const val SIGN_OUT_WAITING = "A fence drawn on the map is not sent yet. Signing out erases it."
+
+    /** A20: a refusal this app has no own words for. */
+    const val REFUSED = "The company system did not take the fence. Nothing was saved. Try again later, or ask the admin."
+
+    const val SAVED_NOT_KNOWN = "The app cannot tell whether the fence was saved. Look at the site's zones before drawing it again."
+
+    /** F1: a place on the map as a corner, to 7 decimals (the server keeps 8). */
+    fun corner(latitude: Double, longitude: Double) = FenceShape.Corner(round7(latitude), round7(longitude))
+
+    private fun round7(value: Double): Double = BigDecimal(value.toString()).setScale(7, RoundingMode.HALF_UP).toDouble()
+
+    /** F10: `bootstrap`'s `drawn_zones` (plain values): the limits, or null (the server takes no drawn fence). */
+    fun limits(capability: Any?): FenceShape.Limits? {
+        val map = capability as? Map<*, *> ?: return null
+        fun number(key: String): BigDecimal? = map[key]?.toString()?.trim()?.toBigDecimalOrNull()?.takeIf { it.signum() > 0 }
+        val min = number("min_area_m2") ?: return null
+        val max = number("max_area_m2")?.takeIf { it > min } ?: return null
+        val points = number("max_points")?.toInt()?.takeIf { it >= 3 } ?: return null
+        return FenceShape.Limits(min.toDouble(), max.toDouble(), points, number("margin_m")?.toDouble())
+    }
+
+    // ---- F17-F19: the site's own map (P298) and what is said around the drawing.
+
+    /** P298: the site map's read (GET, `site`); its answer's `map` is null until the site has one. */
+    const val SITE_MAP = "erpnext_drive_integrations.custom_hr.site_map.site_map"
+
+    const val MAP_NOT_READY = "The site map is not ready yet. Walk the edge instead."
+    const val CONFIRM_ON_SITE = "Drawn on the map. It counts for attendance only after it is approved and you or the project manager check in inside it once."
+    const val ROUGH = "A line drawn on this picture can be 10 to 20 m off. Draw around the whole working area with extra room."
+
+    /** The largest site map the phone takes (a site's file is a few MB). */
+    const val MAP_MAX_BYTES = 64L * 1024 * 1024
+
+    /** F17: one site's map file: where to fetch it (a server call and its arguments), its version and area, its credit. */
+    data class SiteMap(
+        val method: String,
+        val args: Map<String, String>,
+        val version: String,
+        val south: Double,
+        val west: Double,
+        val north: Double,
+        val east: Double,
+        val sizeBytes: Long,
+        val sha256: String,
+        val credit: String,
+        /** M2: "Photo from 30-Nov-26" (`scene_date`, else `made_at`); null when the server sends no date. */
+        val photoDay: java.time.LocalDate? = null,
+    )
+
+    /** F17: the read's `map` (the nested object); null: not ready, or anything missing or damaged. */
+    fun siteMap(map: Any?): SiteMap? {
+        val fields = (map as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value } ?: return null
+        fun text(key: String) = fields[key]?.toString()?.trim()?.takeIf { it.isNotEmpty() && it != "null" }
+        val url = text("url") ?: return null
+        val path = url.substringBefore('?')
+        if (!path.startsWith("/api/method/")) return null
+        val method = path.removePrefix("/api/method/").takeIf { Regex("[A-Za-z0-9_.]{1,200}").matches(it) } ?: return null
+        val args = mutableMapOf<String, String>()
+        for (pair in url.substringAfter('?', "").split('&').filter { it.isNotEmpty() }) {
+            try {
+                args[java.net.URLDecoder.decode(pair.substringBefore('='), "UTF-8")] = java.net.URLDecoder.decode(pair.substringAfter('=', ""), "UTF-8")
+            } catch (e: IllegalArgumentException) {
+                return null
+            }
+        }
+        val version = text("version")?.takeIf { it.length <= 100 } ?: return null
+        // The server's order, as PMTiles and MapLibre: west, south, east, north.
+        val box = (fields["bounds"] as? List<*>)?.map { it?.toString()?.toDoubleOrNull() ?: return null }?.takeIf { it.size == 4 } ?: return null
+        val (west, south, east, north) = box
+        if (!(south in -90.0..90.0 && north in -90.0..90.0 && south < north && west in -180.0..180.0 && east in -180.0..180.0 && west < east)) return null
+        val size = text("size_bytes")?.toBigDecimalOrNull()?.toLong()?.takeIf { it in 1..MAP_MAX_BYTES } ?: return null
+        val sha = text("sha256")?.lowercase()?.takeIf { Regex("[0-9a-f]{64}").matches(it) } ?: return null
+        val day = text("scene_date") ?: text("made_at")
+        return SiteMap(method, args, version, south, west, north, east, size, sha, credit(text("credit"), day), Attendance.time(day)?.toLocalDate() ?: Attendance.day(day))
+    }
+
+    /** F18: the picture's credit, as the Copernicus licence asks; [day] the picture's date (or the map's). */
+    fun credit(server: String?, day: String?): String = server?.trim()?.takeIf { it.isNotEmpty() }
+        ?: ("Contains modified Copernicus Sentinel data" + (day?.trim()?.take(4)?.takeIf { y -> y.length == 4 && y.all(Char::isDigit) }?.let { " $it" } ?: ""))
+
+    /** F19: the check-in margin around a drawn fence, in words; null when the server does not say. */
+    fun marginWords(limits: FenceShape.Limits): String? =
+        limits.marginM?.let { "Check-ins up to ${it.toInt()} m outside the line still count as inside." }
+
+    private fun num(value: Double): String = BigDecimal(value.toString()).stripTrailingZeros().toPlainString()
+
+    /**
+     * F11: `signed`: base64url without padding of the UTF-8 JSON `{user, site, request_id, label, source: "drawn", points:
+     * [[seq, latitude, longitude], ...], drawn_at}`, seq 1..n in drawing order. [drawing] is the one ID of this
+     * proposal (the server keeps it once, so the same proposal sent again is never a second zone).
+     */
+    fun signed(user: String, site: String, drawing: String, label: String, corners: List<FenceShape.Corner>, drawnAt: String): String {
+        val rows = corners.mapIndexed { i, c -> listOf(i + 1, c.latitude, c.longitude) }
+        val json = Attendance.json(mapOf("user" to user, "site" to site, "request_id" to drawing, "label" to label, "source" to "drawn", "points" to rows, "drawn_at" to drawnAt))
+        return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(json.toByteArray(Charsets.UTF_8))
+    }
+
+    /** F12: the proposal's arguments (the server's names); the reason is never signed. */
+    fun proposeArgs(site: String, label: String, drawing: String, corners: List<FenceShape.Corner>, signed: String, signature: String, reason: String): Map<String, String?> =
+        mapOf(
+            "site" to site, "label" to label, "request_id" to drawing,
+            "points" to corners.joinToString(",", "[", "]") { "{\"latitude\":${num(it.latitude)},\"longitude\":${num(it.longitude)}}" },
+            "signed" to signed, "signature" to signature,
+        ) + Zones.reasonField(reason)
+
+    /** What one answer to the proposal means (F13, F14). */
+    sealed interface Sent {
+        data class Done(val sentence: String) : Sent
+
+        data class Refused(val sentence: String) : Sent
+
+        /** No answer, a server failure or `busy`: the same proposal goes again by itself. */
+        data object Again : Sent
+    }
+
+    fun afterPropose(reply: Reply): Sent = when {
+        // The Opus review of fd78b039 (2): an unsafe connection or the server still on the first call keeps the signed
+        // fence and sends it again by itself (as BackgroundSend keeps Unsafe); never a refusal that drops it.
+        reply is Reply.Unsafe || reply is Reply.NoConnection -> Sent.Again
+        reply is Reply.Answer && (reply.status in 500..599 || reply.fields["code"] in setOf("busy", "in_progress")) -> Sent.Again
+        // The Opus review of 6e5997a0 (3), as Outbox OB10/OB11: too many calls, a timeout, a 409 without the server's code
+        // and a 404 outside Frappe's own frame (a gateway during a deploy) are passing: sent again by itself.
+        reply is Reply.Answer && (reply.status == 429 || reply.status == 408 || (reply.status == 409 && reply.fields["code"] == null) ||
+            (reply.status == 404 && !reply.frappe)) -> Sent.Again
+        reply is Reply.Answer && reply.status in 200..299 && reply.fields["ok"] != "false" ->
+            Sent.Done(Zones.answered(reply.fields) ?: Zones.ANSWER_UNREADABLE)
+        // F6: the limit may be lower than when the page opened: the server's own number. Without it, the general refusal.
+        reply is Reply.Answer && reply.fields["code"] == "area_too_large" ->
+            Sent.Refused(reply.fields["max_area_m2"]?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }?.let(FenceShape::drawnTooLarge) ?: REFUSED)
+        reply is Reply.Answer -> Sent.Refused(refusal(reply.fields["code"]))
+        else -> Sent.Refused(REFUSED)
+    }
+
+    /** A refusal of the drawn fence in words: the shape's codes as the phone says them, then the walk's and the zones'. */
+    fun refusal(code: String?): String = when (code) {
+        "too_few_points" -> FenceShape.TOO_FEW
+        "boundary_crosses" -> FenceShape.CROSSES
+        "area_too_small" -> FenceShape.TOO_SMALL
+        "too_many_points" -> "The fence has more corners than a fence may have. Remove some corners."
+        "site_unknown" -> "This site is not known. Go back and open the site list again."
+        "request_id_mismatch" -> "This fence was already sent with other corners. Look at the site's zones before drawing it again."
+        "request_id_needed" -> "This app is too old to send a drawn fence. Update the app."
+        "point_invalid", "points_invalid" -> "A corner could not be read. Tap Change the shape, then save it again."
+        "not_allowed" -> "Only the admin, or someone the admin invited, may draw a zone of this site."
+        "token_invalid", "token_not_yours", "token_expired" -> "This invitation cannot be used. Ask the admin for a new one."
+        // The walk's words that name a walk, said for a drawn fence.
+        "signature_needed", "signature_invalid", "signature_mismatch" -> "The fence's signature was not accepted. Tap Change the shape, then save it again."
+        "signature_unavailable" -> "This phone's key is not set up on the company system for signing fences. Ask the admin."
+        "token_cancelled" -> "The admin cancelled this invitation, so the fence cannot be saved."
+        "token_used" -> "This invitation has already been used. Ask the admin for a new one if more is needed."
+        else -> BoundaryWalk.sentence(code).takeIf { it != BoundaryWalk.REFUSED } ?: REFUSED
+    }
+
+    /**
+     * F15: a zone's on-site line. [confirmed] null: the server does not say (nothing shown); [notCounting]: the server
+     * says the zone does not count for attendance until confirmed on site.
+     */
+    fun onSite(source: String?, confirmed: Boolean?, notCounting: Boolean = false): Pair<Boolean, String>? = when {
+        source != "drawn" || confirmed == null -> null
+        confirmed -> true to DRAWN_CONFIRMED
+        notCounting -> false to DRAWN_NOT_COUNTING
+        else -> false to DRAWN_UNCONFIRMED
+    }
+
+    /** F15: [onSite] from a zone row as the server sends it (`source`, `site_confirmed`, `needs_site_confirm`; P298). */
+    fun onSite(row: Map<*, *>): Pair<Boolean, String>? {
+        fun yes(key: String) = row[key].let { it == true || it == "true" || it == 1 || it == "1" }
+        val confirmed = if (row.containsKey("site_confirmed") && row["site_confirmed"] != null) yes("site_confirmed") else null
+        return onSite(row["source"] as? String, confirmed, yes("needs_site_confirm"))
+    }
+}

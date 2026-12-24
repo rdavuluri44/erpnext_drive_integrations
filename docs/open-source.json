@@ -340,6 +340,7 @@
       "used_in": [
         "deployment",
         "website",
+        "chat",
         "thinclient"
       ],
       "status": "adopted",
@@ -684,8 +685,8 @@
         "mobile-app"
       ],
       "status": "adopted",
-      "note": "the phone finds the face and its points with face_landmarker.task (model float16/1, SHA-256 64184e22), pinned by commit and SHA-256 in deployment/face-models.json (phone_sources) and served read-only to field attendance phones (tools/fetch_face_addon.py, P135); licence file from the repository at release v1.2.3 (1b9800ed)",
-      "not_watched": "the model is fetched from Google's versioned model URL and pinned by SHA-256; a new version only through a pull request"
+      "note": "the phone finds the face and its points with face_landmarker.task (model float16/1, SHA-256 64184e22...0bc9ff): pinned by commit and SHA-256 in deployment/face-models.json (phone_sources) and served read-only to field attendance phones (tools/fetch_face_addon.py, P135), licence file from the repository at release v1.2.3 (1b9800ed); the native app's in-app camera runs it with tasks-vision 1.2.3, whose usage statistics to Google are blocked: the data transport's backend is removed in the manifest and Google's logging addresses are refused by the network security config, for the uploader in its native engine (MD, 30 November 2026); its engine (libmediapipe_tasks_jni.so, from tasks-core) carries its own OpenCV 5.1.0 (Apache-2.0) and other third-party code, all named in its NOTICE, which mobile-native/THIRD-PARTY-NOTICES.md holds word for word; adopted 30 November 2026",
+      "not_watched": "the model is fetched from Google's versioned model URL and pinned by SHA-256 (the app's copy is kept unchanged in mobile-native/app/src/main/assets/, MD 9 December 2026); tasks-vision is pinned by version (1.2.3) and checksum in gradle/verification-metadata.xml; a new version only through a pull request, with the statistics blocks checked again (mobile-native/README.md)"
     },
     {
       "name": "OpenCV (opencv-python-headless)",
@@ -717,10 +718,11 @@
       "repo": "https://huggingface.co/fal/AuraFace-v1",
       "licence": "Apache-2.0",
       "used_in": [
-        "custom-hr (P95)"
+        "custom-hr (P95)",
+        "mobile-native (face add-on, test build)"
       ],
       "status": "adopted",
-      "note": "face recogniser glintr100.onnx only, pinned by commit af6d057 and SHA-256 (deployment/face-models.json); trained on a commercial dataset it does not name; not a copy of InsightFace's non-commercial file of the same name (checksums differ); the repository's other files are InsightFace's and are not used",
+      "note": "face recogniser glintr100.onnx only, pinned by commit af6d057 and SHA-256 (deployment/face-models.json); trained on a commercial dataset it does not name; not a copy of InsightFace's non-commercial file of the same name (checksums differ); the repository's other files are InsightFace's and are not used; the native app runs the same file on the phone (sha256 a7933ea5...5c60, the face trial's copy; MD, 1 December 2026), never in the repository: a field test build takes it from a folder outside it (erpFaceModels)",
       "not_watched": "Hugging Face model repository without releases or a feed the daily watch reads; pinned by commit, a new version only through a pull request"
     },
     {
@@ -728,10 +730,11 @@
       "repo": "https://github.com/yakhyo/face-anti-spoofing",
       "licence": "Apache-2.0",
       "used_in": [
-        "custom-hr (P95)"
+        "custom-hr (P95)",
+        "mobile-native (face add-on, test build)"
       ],
       "status": "adopted",
-      "note": "live-face check: Silent-Face's MiniFASNet V2 and V1SE weights (Minivision, Apache-2.0) as ONNX, release 'weights' of 20 December 2025, pinned by SHA-256; training data not published; the phone app's float32 LiteRT copies are built by us from these ONNX files in deployment/face-models/minifasnet-litert/ (convert.py, SHA256SUMS, rebuild steps)",
+      "note": "live-face check: Silent-Face's MiniFASNet V2 and V1SE weights (Minivision, Apache-2.0) as ONNX, release 'weights' of 20 December 2025, pinned by SHA-256; training data not published; the phone app's float32 LiteRT copies are built by us from these ONNX files in deployment/face-models/minifasnet-litert/ (convert.py, SHA256SUMS, rebuild steps) with onnx2tf 1.28.8 (its download of sample pictures blocked), and the native app pins them by SHA-256 (MiniFASNetV2_float32.tflite 895b6c1e...a6f6, MiniFASNetV1SE_float32.tflite 4978ad69...50a2; 0 changed decisions against OpenCV DNN on 3,100 synthetic inputs per model; MD, 1 December 2026)",
       "watch": [
         "face_anti_spoofing"
       ]
@@ -763,14 +766,15 @@
       ]
     },
     {
-      "name": "LiteRT (ai-edge-litert)",
+      "name": "LiteRT",
       "repo": "https://github.com/google-ai-edge/LiteRT",
       "licence": "Apache-2.0",
       "used_in": [
-        "P95 (build): MiniFASNet ONNX to LiteRT for the phone app"
+        "P95 (build): MiniFASNet ONNX to LiteRT for the phone app",
+        "mobile-native (face add-on)"
       ],
       "status": "adopted",
-      "note": "2.4.1, the Python interpreter onnx2tf imports and the runtime of the equivalence check, pinned with hashes in deployment/face-models/minifasnet-litert/requirements.txt (build exposure: advisories and licence watched); licence read from the installed package",
+      "note": "2.4.1, the Python interpreter onnx2tf imports and the runtime of the equivalence check, pinned with hashes in deployment/face-models/minifasnet-litert/requirements.txt (build exposure: advisories and licence watched); licence read from the installed package; on the phone: com.google.ai.edge.litert:litert 1.4.2 and its litert-api 1.4.2 (Google Maven; OSV: none, 1 December 2026): runs MiniFASNet (float32) on the phone with its bundled CPU runtime, never the Google Play services runtime (that one sends usage data); the 1.x line has no other dependency, no manifest parts and no permissions, and its engine is aligned for 16 KB pages; the 2.x line was not taken because it pulls Play services' model delivery (MD, 1 December 2026: \"2 a\"); adopted 1 December 2026; the Android library is pinned by version and checksum in gradle/verification-metadata.xml, a new version only through a pull request",
       "watch": [
         "ai-edge-litert"
       ]
@@ -783,8 +787,9 @@
         "P50",
         "mobile-app (#212): compiled into LiteRT 1.4.2 and MediaPipe 1.2.3, which run the face part on the phone"
       ],
-      "status": "evaluating",
-      "note": "the phone app (#212, not merged) ships Eigen inside the LiteRT and MediaPipe libraries; no file of LiteRT 1.4.2 or MediaPipe 1.2.3 names the Eigen commit they were built with (MediaPipe's notice says only \"Eigen 3.3.90\"). The owner, 2 December 2026 (10.1 on #225, \"go, all as recommended\"): the app's notices name Eigen, its licence MPL-2.0 and point to the Eigen project, without naming a commit; enough for the notice. Status becomes adopted, watched through LiteRT and MediaPipe, when the app joins main"
+      "status": "adopted",
+      "note": "the phone app (#212, not merged) ships Eigen inside the LiteRT and MediaPipe libraries; no file of LiteRT 1.4.2 or MediaPipe 1.2.3 names the Eigen commit they were built with (MediaPipe's notice says only \"Eigen 3.3.90\"). The owner, 2 December 2026 (10.1 on #225, \"go, all as recommended\"): the app's notices name Eigen, its licence MPL-2.0 and point to the Eigen project, without naming a commit; enough for the notice. Adopted: the app ships it; watched through LiteRT and MediaPipe",
+      "not_watched": "compiled into LiteRT and MediaPipe; watched through them, a new version only with theirs"
     },
     {
       "name": "ONNX",
@@ -804,10 +809,11 @@
       "repo": "https://github.com/microsoft/onnxruntime",
       "licence": "MIT",
       "used_in": [
-        "P95 (build): MiniFASNet ONNX to LiteRT for the phone app"
+        "P95 (build): MiniFASNet ONNX to LiteRT for the phone app",
+        "mobile-native (face add-on)"
       ],
       "status": "adopted",
-      "note": "1.18.1, the reference in onnx2tf's ONNX-against-TensorFlow check, pinned with hashes in deployment/face-models/minifasnet-litert/requirements.txt (build exposure: advisories and licence watched); licence read from the installed package; its GitHub repository did not answer on 1 December 2026, releases continue on PyPI and it is watched through OSV",
+      "note": "1.18.1, the reference in onnx2tf's ONNX-against-TensorFlow check, pinned with hashes in deployment/face-models/minifasnet-litert/requirements.txt (build exposure: advisories and licence watched); licence read from the installed package; its GitHub repository did not answer on 1 December 2026, releases continue on PyPI and it is watched through OSV; on the phone: com.microsoft.onnxruntime:onnxruntime-android 1.32.0 (OSV: none, 1 December 2026): runs the Kokoro voice and AuraFace (since 1 December 2026, MD's decision \"b\": the same pinned .onnx, its numbers equal to OpenCV DNN's on the PC) on the phone; it starts usage statistics to Microsoft (mobile.events.data.microsoft.com, with the Android ID) from ai.onnxruntime.TelemetryInitializer: the provider is removed in the manifest, the address refused by the network security config and telemetry switched off in code (setTelemetry(false)); it merges ACCESS_NETWORK_STATE; adopted 1 December 2026; the Android library is pinned by version and checksum in gradle/verification-metadata.xml, a new version only through a pull request",
       "watch": [
         "onnxruntime"
       ]
@@ -817,12 +823,46 @@
       "repo": "https://huggingface.co/datasets/HuMInGameLab/ControlFace10K",
       "licence": "CC BY 4.0",
       "used_in": [
-        "custom-hr (P95)"
+        "custom-hr (P95)",
+        "mobile-native (face add-on, test build)"
       ],
       "status": "adopted",
-      "note": "3,336 synthetic people, kept as AuraFace numbers only (no picture) in the test-site crowd (custom_hr/test_crowd/); credit: ControlFace10K by HuMInGameLab; also on the phone as strangers.bin (the same 3,336 people with the phone's alignment, built by the developer, pinned by SHA-256, P135), and on every site for the margin over strangers",
+      "note": "3,336 synthetic people, kept as AuraFace numbers only (no picture) in the test-site crowd (custom_hr/test_crowd/); credit: ControlFace10K by HuMInGameLab; also on the phone as strangers.bin (the same 3,336 people with the phone's alignment, built by the developer, pinned by SHA-256, P135; the native app's copy sha256 5cab3395...1f32, MD, 1 December 2026), and on every site for the margin over strangers",
       "not_watched": "a fixed dataset, used once to make the test crowd (tools/make_face_test_crowd.py)",
-      "credit": "ControlFace10K by HuMInGameLab (synthetic faces, CC BY 4.0)"
+      "credit": "ControlFace10K by HuMInGameLab (synthetic faces, CC BY 4.0); converted to AuraFace face numbers; no pictures"
+    },
+    {
+      "name": "OpenCV for Android",
+      "repo": "https://github.com/opencv/opencv",
+      "licence": "Apache-2.0 (with BSD-3-Clause portions, incl. Berkeley SoftFloat 3c)",
+      "used_in": [
+        "mobile-native (face add-on)"
+      ],
+      "status": "adopted",
+      "note": "org.opencv:opencv 5.0.0 (Maven Central; OSV: none, 1 December 2026): the org.opencv Java library and its .so files are out of the app (MD, 1 December 2026: \"1 a\"); test builds keep them only for the comparison page, and the release check refuses them. Code ported into the release (Apache-2.0, with BSD-3 portions incl. Berkeley SoftFloat): FaceLab.kt (color_lab.cpp, clahe.cpp, softfloat.cpp) and FaceImage.kt (fundam.cpp, ptsetreg.cpp), with the upstream notices in those files and, word for word with OpenCV's COPYRIGHT file, in mobile-native/THIRD-PARTY-NOTICES.md, which the app shows under More, Licences; the other steps are written anew in Kotlin, each proven equal on synthetic inputs first. MediaPipe's engine carries its own OpenCV 5.1.0, credited under MediaPipe; adopted 1 December 2026.",
+      "not_watched": "pinned by version and checksum in gradle/verification-metadata.xml; a new version only through a pull request"
+    },
+    {
+      "name": "ZXing core (QR code reader)",
+      "repo": "https://github.com/zxing/zxing",
+      "licence": "Apache-2.0",
+      "used_in": [
+        "mobile-native (sign in on a computer, P82)"
+      ],
+      "status": "adopted",
+      "note": "com.google.zxing:core 3.5.4 (Maven Central, released 11 November 2025; jar SHA-256 71de5d89341b5fcf5dd89da7f44e84d825d0e084cdf3ec77c9abe26b0f0ceb13, SHA-1 as published; OSV and GitHub advisories: none, 5 December 2026): reads the computer's QR code for the own QR route (FIDO hybrid, P82) from the brightness of the app's own CameraX frames, QR codes only (QRCodeReader), no photo taken or saved; the core library only, pure Java, no dependencies (its POM names JUnit for its own tests only), no manifest parts and no permissions; not zxing-android-embedded, ML Kit or Play services' code scanner (MD, 5 December 2026); its tests in the app use ZXing's own encoder; adopted 5 December 2026",
+      "not_watched": "pinned by version and checksum in gradle/verification-metadata.xml; a new version only through a pull request"
+    },
+    {
+      "name": "MapLibre Native Android (OpenGL ES build)",
+      "repo": "https://github.com/maplibre/maplibre-native",
+      "licence": "BSD-2-Clause",
+      "used_in": [
+        "mobile-native (draw a zone's fence on the site's map, b144)"
+      ],
+      "status": "adopted",
+      "note": "org.maplibre.gl:android-sdk-opengl 13.8.0 (Maven Central; tag android-v13.8.0, commit 6f1f9a8e; SHA-256 in gradle/verification-metadata.xml; advisories checked: none open, 22 December 2026, OSV and the project's GitHub advisories, for android-sdk-opengl 13.8.0, android-sdk 13.8.0, android-sdk-geojson 6.0.1 and android-sdk-turf 6.0.1): shows the site's own map file (a raster PMTiles file from the company server) and the fence drawn by the app's own code; only MapLibreFenceMap.kt uses it, with local sources only, so its network stack is never used; the OpenGL ES build because the default android-sdk is the Vulkan build and requires Vulkan; arm64 libmaplibre.so 11 MB, 16 KB-aligned; brings android-sdk-geojson and android-sdk-turf 6.0.1 (Apache-2.0), maplibre-android-gestures 0.0.4 (BSD-2-Clause), OkHttp 4.12.0, Timber 5.0.1 and okio 3.6.0; its Wi-Fi state permission is removed in the app's manifest. Chosen over Google's map SDK, whose terms forbid tracing outlines from its pictures (coordinator, 19 December 2026); adopted 19 December 2026",
+      "not_watched": "pinned by version and checksum in gradle/verification-metadata.xml; a new version only through a pull request"
     },
     {
       "name": "Android key attestation sample library",
@@ -947,7 +987,7 @@
         "P82"
       ],
       "status": "evaluating",
-      "note": "P82 trial app (mobile/trials/passkey-android), never shipped; credentials 1.6.0 and biometric 1.1.0, no open advisories (OSV, 26 November 2026)"
+      "note": "P82 trial app (mobile/trials/passkey-android), never shipped; credentials 1.6.0 and biometric 1.1.0, no open advisories (OSV, 26 November 2026). The native app does not use Credentials; its Biometric 1.1.0 is credited under \"Jetpack Compose and AndroidX (native app)\""
     },
     {
       "name": "OkHttp",
@@ -984,20 +1024,47 @@
       "repo": "https://github.com/androidx/androidx",
       "licence": "Apache-2.0",
       "used_in": [
-        "P50"
+        "P50",
+        "mobile-native"
       ],
-      "status": "evaluating",
-      "note": "mobile-native (in progress, not shipped): Compose BOM 2026.09.00, Activity 1.12.4, Biometric 1.1.0 (which brings Fragment 1.2.5, used for the fingerprint question); no open advisories (OSV, 26 November 2026)"
+      "status": "adopted",
+      "note": "the native app's interface and building blocks: Compose BOM 2026.09.00 (ui 1.12.1, material3 1.4.0), Activity Compose 1.12.4, Biometric 1.1.0 (the fingerprint question) and Fragment 1.8.9 (raised from the 1.2.5 Biometric brings, which crashed permission questions); OSV: no advisories for these versions (13 December 2026); adopted with the native app",
+      "not_watched": "pinned by version and checksum in mobile-native/gradle/verification-metadata.xml; a new version only through a pull request"
+    },
+    {
+      "name": "CameraX (native app)",
+      "repo": "https://github.com/androidx/androidx",
+      "licence": "Apache-2.0",
+      "used_in": [
+        "mobile-native (in-app camera: face photos, QR route, P95, P82)"
+      ],
+      "status": "adopted",
+      "note": "androidx.camera camera-camera2, camera-lifecycle and camera-view 1.5.3 (with camera-core 1.5.3): the app's own camera for face photos and the QR code reader's frames; OSV: no advisories for camera-core, camera-camera2, camera-lifecycle and camera-view 1.5.3 (13 December 2026); adopted with the native app",
+      "not_watched": "pinned by version and checksum in mobile-native/gradle/verification-metadata.xml; a new version only through a pull request"
     },
     {
       "name": "Firebase Cloud Messaging for Android",
       "repo": "https://github.com/firebase/firebase-android-sdk",
       "licence": "Apache-2.0",
       "used_in": [
-        "P50"
+        "P50",
+        "mobile-native (alerts)"
       ],
-      "status": "evaluating",
-      "note": "mobile-native (in progress, not shipped): firebase-messaging 26.0.2 (published 11 November 2026) for alerts while the app is closed; the messaging part only, no analytics, no settings file and no build plug-in. It brings Google Play services base, tasks and cloud-messaging, Firebase common, installations and datatransport, AndroidX DataStore 1.1.7 and Okio 3.4.0. All 63 resolved versions asked in OSV on 28 November 2026: no open advisory in any version the app uses (play-services-basement 17.0.0 appears only as metadata and is replaced by 18.9.0, which has the fix for GHSA-cm6r-892j-jv2g)"
+      "status": "adopted",
+      "note": "mobile-native: firebase-messaging 26.0.2 (published 11 November 2026) for alerts while the app is closed; the messaging part only, no analytics, no settings file and no build plug-in. It brings Google Play services base, tasks and cloud-messaging, Firebase common, installations and datatransport, AndroidX DataStore 1.1.7 and Okio 3.4.0. All 63 resolved versions asked in OSV on 28 November 2026: no open advisory in any version the app uses (play-services-basement 17.0.0 appears only as metadata and is replaced by 18.9.0, which has the fix for GHSA-cm6r-892j-jv2g); firebase-messaging 26.0.2 asked again in OSV on 13 December 2026: none; adopted with the native app",
+      "not_watched": "pinned by version and checksum in mobile-native/gradle/verification-metadata.xml; a new version only through a pull request"
+    },
+    {
+      "name": "Google Play services location (play-services-location)",
+      "repo": "https://developers.google.com/android/guides/setup",
+      "licence": "Android Software Development Kit licence (not open source)",
+      "used_in": [
+        "P288",
+        "mobile-native (site entry and exit times)"
+      ],
+      "status": "adopted",
+      "note": "mobile-native: play-services-location 21.4.0 for the phone's own geofencing (P288): it reports only when the key phone enters or leaves the circle of the person's own site; the app keeps the time and the accuracy, never a position. It brings only Play services base, basement and tasks (already in the app) and kotlinx-coroutines-android (1.10.2 already in the app); its manifest adds no permission and no component. Asked in OSV and the GitHub advisories on 17 December 2026: none; adopted with P288",
+      "not_watched": "pinned by version and checksum in mobile-native/gradle/verification-metadata.xml; a new version only through a pull request"
     },
     {
       "name": "Kotlin",
@@ -1024,10 +1091,13 @@
       "repo": "https://github.com/gradle/gradle",
       "licence": "Apache-2.0",
       "used_in": [
-        "P50"
+        "P50",
+        "P279",
+        "thinclient (build VM)"
       ],
-      "status": "evaluating",
-      "note": "mobile-native build tool (developers and the CI job): 9.9.2 or newer; 9.9.2 fixes the critical and high advisories published up to 19 November 2026 (GitHub Security Advisories, 27 November 2026)"
+      "status": "adopted",
+      "note": "mobile-native build tool (developers and the CI job): 9.9.2 or newer; 9.9.2 fixes the critical and high advisories published up to 19 November 2026 (GitHub Security Advisories, 27 November 2026). Since P279 (17 December 2026) the thin clients' build VM carries Gradle 9.9.4 (the publisher's distribution, pinned by version and the publisher's SHA-256 in integrations/thinclient/buildvm/builder-lock.json): 9.9.2 and 9.9.3 are hit by GHSA-586q-8676-p43g (critical) and GHSA-882j-w269-vr32 (high), fixed in 9.9.4",
+      "not_watched": "a release file pinned in integrations/thinclient/buildvm/builder-lock.json (not an image); its GitHub Security Advisories are read whenever the pin moves (thin-client image SOP)"
     },
     {
       "name": "Pebble",
@@ -1038,6 +1108,27 @@
       ],
       "status": "evaluating",
       "note": "Let's Encrypt's ACME test server, for a local rehearsal of the certificate switch (P11) only; not shipped. v2.10.3 (11 Nov 2026), release checksums verified."
+    },
+    {
+      "name": "noiseprotocol",
+      "repo": "https://github.com/plizonczyk/noiseprotocol",
+      "licence": "MIT",
+      "used_in": [
+        "P322"
+      ],
+      "status": "evaluating",
+      "note": "Not shipped, vector generator only (mobile-native/tools/noise_vector.py): makes the fixed-key Noise handshake vector the QR route's tests check against; not run by checkAll. 0.3.1 (PyPI, 3 Mar 2020). OSV (PyPI, 0.3.1): no known advisories (21 Dec 2026). Not actively maintained: last release March 2020, last commit May 2023, not archived; acceptable for a one-off test vector."
+    },
+    {
+      "name": "cryptography (Python)",
+      "repo": "https://github.com/pyca/cryptography",
+      "licence": "Apache-2.0 OR BSD-3-Clause",
+      "used_in": [
+        "P322",
+        "P366"
+      ],
+      "status": "evaluating",
+      "note": "Not shipped, vector generator only (mobile-native/tools/noise_vector.py): P-256 for noiseprotocol. 51.0.1 (PyPI). OSV (PyPI, 51.0.1): no known advisories (21 Dec 2026). Maintained (PyCA). P366 (thin-client TPM proof): the ERP checks TPM keys, quotes and credentials with it (private_network/tpm_proof.py); it is already a Frappe dependency, so nothing new ships."
     },
     {
       "name": "Synapse",
@@ -1070,10 +1161,12 @@
       "licence": "Apache-2.0",
       "used_in": [
         "P73",
-        "P50"
+        "P50",
+        "mobile-native (chat)"
       ],
-      "status": "evaluating",
-      "note": "Matrix client library for the phone app, through its Kotlin bindings; adoption check passed 27 November 2026 (use 0.20.0 or later)"
+      "status": "adopted",
+      "note": "Matrix client library for the phone app, through its Kotlin bindings; adoption check passed 27 November 2026 (use 0.20.0 or later); the native app ships its Kotlin bindings org.matrix.rustcomponents:sdk-android 26.11.17 (chat), pinned by version and checksum in gradle/verification-metadata.xml, a new version only through a pull request",
+      "not_watched": "the Kotlin bindings' Maven releases have no feed the daily watch reads; pinned by version and SHA-256, advisories checked through OSV at each change, a new version only through a pull request"
     },
     {
       "name": "Ltt.rs",
@@ -1184,10 +1277,11 @@
       "licence": "Apache-2.0",
       "used_in": [
         "custom-hr (P135)",
-        "mobile-app"
+        "mobile-app",
+        "mobile-native (face add-on)"
       ],
       "status": "adopted",
-      "note": "the phone's optional guidance voice: model_quantized.onnx (int8, as kokoro_q8.onnx), the voices af_heart and af_bella and tokenizer.json, pinned by commit and SHA-256 in deployment/face-models.json (phone_sources) and served read-only to field attendance phones (tools/fetch_face_addon.py, P135) at 1939ad2a; the licence is stated in the model cards (this one and hexgrad/Kokoro-82M at f3ff357: \"Apache-licensed weights\"), which are served as its notice; neither repository has a separate licence file",
+      "note": "the phone's optional guidance voice: model_quantized.onnx (int8, as kokoro_q8.onnx), the voices af_heart and af_bella and tokenizer.json, pinned by commit and SHA-256 in deployment/face-models.json (phone_sources) and served read-only to field attendance phones (tools/fetch_face_addon.py, P135) at 1939ad2a; the licence is stated in the model cards (this one and hexgrad/Kokoro-82M at f3ff357: \"Apache-licensed weights\"), which are served as its notice; neither repository has a separate licence file; the native app pins the same files by SHA-256 (kokoro_q8.onnx fbae9257...1478, af_heart.bin d583ccff...0f8b, af_bella.bin f69d8362...8c55b), never in the repository (erpFaceModels), and the phone's own voice speaks when they are missing; adopted 1 December 2026",
       "not_watched": "Hugging Face model repository without releases or a feed the daily watch reads; pinned by commit",
       "also": [
         "https://huggingface.co/hexgrad/Kokoro-82M"
@@ -1200,10 +1294,11 @@
       "licence": "Apache-2.0",
       "used_in": [
         "custom-hr (P135)",
-        "mobile-app"
+        "mobile-app",
+        "mobile-native (face add-on)"
       ],
       "status": "adopted",
-      "note": "the voice's word sounds us_gold.json and us_silver.json, pinned by commit and SHA-256 in deployment/face-models.json (phone_sources) and served read-only to field attendance phones (tools/fetch_face_addon.py, P135) at fba12365, with its LICENSE",
+      "note": "the voice's word sounds us_gold.json and us_silver.json, pinned by commit and SHA-256 in deployment/face-models.json (phone_sources) and served read-only to field attendance phones (tools/fetch_face_addon.py, P135) at fba12365, with its LICENSE; only these two files (no espeak, nothing GPL), for Kokoro's sounds; the native app pins them by SHA-256, outside the repository like the voice; adopted 1 December 2026",
       "not_watched": "data files pinned by commit and SHA-256; a new version only through a pull request",
       "credit": "misaki by hexgrad (Apache-2.0)"
     },
@@ -1213,12 +1308,16 @@
       "licence": "MIT",
       "used_in": [
         "custom-hr (P135)",
-        "mobile-app"
+        "mobile-app",
+        "mobile-native (face add-on, test build)"
       ],
       "status": "borrowed",
-      "note": "the source of ict468.bin, a face shape model on MediaPipe's 468 points made by the developer from the light model (no file of the repository is it); guidance only, it decides nothing; built by us, pinned by SHA-256, with ICT FaceKit's LICENSE (da5f95a) served as its notice",
+      "note": "the source of ict468.bin, a face shape model on MediaPipe's 468 points made by the developer from the light model (no file of the repository is it); guidance only, it decides nothing; built by us, pinned by SHA-256, with ICT FaceKit's LICENSE (da5f95a) served as its notice; in the native app ict468.bin (the face's shape numbers) is for learning only, as in the face trial, and is left out of production (MD, 1 December 2026, port plan question 4)",
       "not_watched": "last change 2020; used once to derive one file",
-      "credit": "ICT FaceKit by the USC Institute for Creative Technologies (MIT)"
+      "credit": "ICT FaceKit by the USC Institute for Creative Technologies (MIT)",
+      "also": [
+        "https://github.com/ICT-VGL/ICT-FaceKit"
+      ]
     },
     {
       "name": "Debian",
@@ -1241,6 +1340,18 @@
       ],
       "status": "evaluating",
       "note": "thin clients (P166): the kiosk browser, from Debian's packages; chosen over Firefox, which cannot use a phone as the passkey on Linux (Mozilla bug 1543674)"
+    },
+    {
+      "name": "Chromium FIDO hybrid test vectors",
+      "repo": "https://github.com/chromium/chromium",
+      "licence": "BSD-3-Clause",
+      "used_in": [
+        "P82"
+      ],
+      "status": "borrowed",
+      "note": "P82: test values and message layouts from Chromium's FIDO hybrid (caBLE v2) tests and source (device/fido/cable) at commit 5b8c951c (2 December 2026), read back in mobile-native core ChromiumVectorsTest; no program code",
+      "not_watched": "test values and message layouts taken for tests; no program code; re-read at a change of the FIDO hybrid transport",
+      "credit": "Chromium (FIDO hybrid test vectors)"
     },
     {
       "name": "cage",
@@ -1285,6 +1396,41 @@
       ],
       "status": "evaluating",
       "note": "thin clients (P194): VNC server for wlroots compositors (sway), the administrator's support screen, on the private network only; the Debian 13 package from the image's snapshot"
+    },
+    {
+      "name": "UltraVNC Viewer",
+      "repo": "https://github.com/ultravnc/UltraVNC",
+      "licence": "GPL-3.0 (LICENSE file, the GPL v3 text; source files GPL-3.0-or-later; read 21 December 2026)",
+      "used_in": [
+        "P348",
+        "P194"
+      ],
+      "status": "adopted",
+      "also": [
+        "https://uvnc.com"
+      ],
+      "not_watched": "installed by hand on a signed-in administrator's Windows computer, not in an image, a lock or a server; no GitHub releases to watch (builds are published on the official site). Its release page, SHA-256 and signature are checked at every install and update, and its advisories at the quarterly recovery check (SOP thin-client-image.md, \"Support with the person's consent\")",
+      "note": "thin clients (P348, owner 21 December 2026: \"ok, go\"): the viewer an administrator uses to see a thin client's screen in a support session the person accepted (P194), view-only (/viewonly), with the \"None\" security type the gate uses. 1.8.3.2 x64 installer, \"UltraVNC Viewer Only\"; SHA-256 ae1bb545c59e082620997d98589e3aef871e71494cb100144c95608c8323b4f7 as on the official 1.8.3.2 page, Authenticode signature valid (21 December 2026). Advisories: none open at 1.8.3.2 for the viewer (NVD, OSV, GitHub; CVE-2026-128321 fixed in 1.8.3.0). Alternative on record: TigerVNC viewer. Decision log, 21 December 2026"
+    },
+    {
+      "name": "TigerVNC viewer",
+      "repo": "https://github.com/TigerVNC/tigervnc",
+      "licence": "GPL-2.0 (LICENCE.TXT, the GPL v2 text; read 21 December 2026)",
+      "used_in": [
+        "P348"
+      ],
+      "status": "evaluating",
+      "note": "thin clients (P348): the alternative on record to the UltraVNC Viewer for the support screen, considered 21 December 2026: 1.16.2 (26 March 2026), several maintainers, Windows, macOS and Linux, ViewOnly switch; CVE-2026-34352 (its server, fixed in 1.16.2), none for the viewer. Not chosen: no release in the last three months. Not installed"
+    },
+    {
+      "name": "noVNC",
+      "repo": "https://github.com/novnc/noVNC",
+      "licence": "MPL-2.0 for the core (LICENSE.txt; other parts under their own licences, listed there; read 21 December 2026)",
+      "used_in": [
+        "P348"
+      ],
+      "status": "evaluating",
+      "note": "thin clients (P348): a VNC viewer in the browser, considered 21 December 2026 and set aside: it needs a web page and a WebSocket bridge to be served and kept, where a viewer on the administrator's computer needs nothing on our servers. 1.7.0 (28 April 2026). Not installed"
     },
     {
       "name": "iPXE",
@@ -1394,6 +1540,39 @@
       "note": "thin clients (P221): GRUB's BIOS loader (i386-pc) on every stick, so old BIOS PCs start it; the Debian 13 package grub-pc-bin 2.12-9+deb13u4 from the build's snapshot, used only while the stick image is made (since P223 the UEFI way starts systemd-boot; GRUB stays for BIOS PCs and, during a move by update, as the way back on UEFI PCs that started it)"
     },
     {
+      "name": "tpm2-tools",
+      "repo": "https://github.com/tpm2-software/tpm2-tools",
+      "licence": "BSD-3-Clause (Debian copyright file of tpm2-tools 5.7-1)",
+      "used_in": [
+        "thinclient",
+        "P366"
+      ],
+      "status": "evaluating",
+      "note": "thin clients (P366, next update): the PC's side of the TPM proof (lib/thinclient/tctpm.py: tpm2_createek, tpm2_createak, tpm2_activatecredential, tpm2_quote, tpm2_nvread, tpm2_getcap); the Debian 13 package 5.7-1 from the build's snapshot. Already covered? systemd-cryptenroll (in the image) seals but cannot make a quote or activate a credential; the libtss2 libraries are already in the image. Alternative: our own calls to libtss2 (more code to keep). Advisories (OSV, Debian:13, 24 Dec 2026): CVE-2024-29038 and CVE-2024-29039 (tpm2_checkquote) fixed in 5.7-1, the version we pin; we never run tpm2_checkquote (the server checks quotes itself, private_network/tpm_proof.py). Maintained (tpm2-software); 5.8 in Debian forky."
+    },
+    {
+      "name": "swtpm",
+      "repo": "https://github.com/stefanberger/swtpm",
+      "licence": "BSD-3-Clause",
+      "used_in": [
+        "P366"
+      ],
+      "status": "evaluating",
+      "note": "Not shipped, CI only: a software TPM for the whole TPM proof with tpm2-tools (tests/test_thinclient_tpm_proof.py, SoftwareTpm), from the GitHub runner's Ubuntu packages. Advisories (OSV, Debian:13, 24 Dec 2026): CVE-2026-75900 (an out-of-bounds read of its own state file) open there; it reads only the test's own fresh state, so not relevant to a test run."
+    },
+    {
+      "name": "TPM makers' certificates (Microsoft's TrustedTpm.cab)",
+      "repo": "https://go.microsoft.com/fwlink/?linkid=2097925",
+      "licence": "public CA certificates of the TPM makers (no licence text; redistributed as published)",
+      "used_in": [
+        "private-network-devices",
+        "P366"
+      ],
+      "status": "borrowed",
+      "not_watched": "fixed files, refreshed by hand when a maker adds a root (docs/sop/thin-client-tpm.md, section D)",
+      "note": "erpnext_drive_integrations/private_network/tpm_roots/: the AMD, Intel, Infineon, Nuvoton and STMicro folders of the bundle dated 17 Nov 2026 (SHA-256 df1693d8...a96b), plus two AMD roots from ftpm.amd.com; checks a thin client's EK certificate at its first approval (tpm_makers.py)."
+    },
+    {
       "name": "systemd-boot (Debian's signed build, systemd-boot-efi-amd64-signed)",
       "repo": "https://github.com/systemd/systemd",
       "licence": "LGPL-2.1-or-later (to verify from the Debian copyright file of systemd 257.13-1~deb13u1)",
@@ -1484,13 +1663,16 @@
     {
       "name": "QEMU",
       "repo": "https://gitlab.com/qemu-project/qemu",
-      "licence": "GPL-2.0-only (to verify)",
+      "licence": "GPL-2.0-only as a whole, parts under GPL-compatible licences (Debian copyright file of qemu-system-common 1:10.0.13+ds-0+deb13u1, read 16 December 2026)",
       "used_in": [
-        "thinclient",
-        "P166"
+        "P166",
+        "P279",
+        "P281",
+        "thinclient"
       ],
-      "status": "evaluating",
-      "note": "thin clients (P166): the virtual machine that tries each image on the test VM before a PC gets it (testing only, not shipped)"
+      "status": "adopted",
+      "note": "thin clients: the virtual machine that tries each image on the test VM (P166, testing); shipped in every thin-client image since P279 (the build VM, no screen) and P281 (owner, 16-17 December 2026: each desk a thin client in a VM, shown full screen on its own monitor through QEMU's GTK screen, qemu-system-gui; input-linux, usb-host, virtio-gpu). Alternatives on record: Firecracker or Cloud Hypervisor (not in Debian 13 as packages, no screen for desks)",
+      "not_watched": "Debian 13 packages (qemu-system-x86 and qemu-system-gui 1:10.0.13+ds-0+deb13u1, with SeaBIOS and iPXE ROMs) from the thin-client image's pinned snapshot, not an image or a lock entry: their Debian security tracker and OSV entries are read whenever the snapshot moves (thin-client image SOP)"
     },
     {
       "name": "zxing-cpp",
@@ -1513,6 +1695,18 @@
       ],
       "status": "evaluating",
       "note": "thin clients (P235): considered 13 December 2026 as the QR reader and set aside for zxing-cpp: its Debian tools pull in ImageMagick, and OSV lists five Debian entries for it"
+    },
+    {
+      "name": "USB_ModeSwitch (usb-modeswitch, usb-modeswitch-data)",
+      "repo": "https://www.draisberghof.de/usb_modeswitch/",
+      "licence": "GPL-2.0-or-later, the dispatcher BSD-2-Clause (Debian copyright files of usb-modeswitch 2.6.1-4 and usb-modeswitch-data 20191128-7, read 14 December 2026)",
+      "used_in": [
+        "thinclient",
+        "P248"
+      ],
+      "status": "evaluating",
+      "not_watched": "Debian 13 packages from the thin-client image's pinned snapshot, not an image or a lock entry: their Debian security tracker and OSV entries are read whenever the snapshot moves (thin-client image SOP; register THINCLIENT-16)",
+      "note": "thin clients (P248, owner 14 December 2026): switches a USB Wi-Fi adapter out of its \"driver CD\" mode (Realtek 0bda:1a2b, which the kernel's usb-storage ignores on purpose for usb_modeswitch), in every image with Wi-Fi. Debian 13's usb-modeswitch 2.6.1-4 and usb-modeswitch-data 20191128-7 (with jimtcl 0.83-2 for its dispatcher). Already covered? Nothing we run switches the mode; the alternative on record is our own udev rule with the kernel's usb-storage quirk overridden and an eject, set aside (it undoes the kernel's own choice and needs its own list of IDs). OSV for Debian 13: none open for usb-modeswitch, usb-modeswitch-data or jimtcl, 14 December 2026. To be tried on the owner's old PC with the TP-Link dongle"
     },
     {
       "name": "FusionPBX",
@@ -1626,6 +1820,194 @@
       ],
       "status": "evaluating",
       "note": "considered for the personal profile's block list (P236, 13 December 2026) and set aside: archived"
+    },
+    {
+      "name": "ClamAV",
+      "repo": "https://github.com/Cisco-Talos/clamav",
+      "licence": "GPL-2.0",
+      "used_in": [
+        "scanner"
+      ],
+      "status": "adopted",
+      "watch": [
+        "clamav/clamav"
+      ]
+    },
+    {
+      "name": "Eclipse Temurin (OpenJDK builds by Adoptium)",
+      "repo": "https://github.com/adoptium/temurin-build",
+      "licence": "GPL-2.0-only WITH Classpath-exception-2.0 (OpenJDK)",
+      "used_in": [
+        "P279",
+        "thinclient (build VM)",
+        "mobile-native (pn build)"
+      ],
+      "status": "adopted",
+      "note": "the thin clients' build VM (P279, 17 December 2026): JDK 17.0.21.1+2 (the default, as the app needs) and 21.0.13.1+2, Adoptium's release tarballs pinned by version, size and Adoptium's SHA-256; Debian 13 has no OpenJDK 17. Also the JDK of mobile-native/pn/build-aar.sh. Alternative on record: Debian's openjdk-21 package (no 17 in Debian 13)",
+      "not_watched": "release files pinned in integrations/thinclient/buildvm/builder-lock.json and mobile-native/pn/build-aar.sh (not images); OpenJDK's quarterly security releases and OSV are read whenever a pin moves"
+    },
+    {
+      "name": "Podman",
+      "repo": "https://github.com/containers/podman",
+      "licence": "Apache-2.0",
+      "used_in": [
+        "P279",
+        "thinclient (build VM)"
+      ],
+      "status": "adopted",
+      "note": "the thin clients' build VM (P279, 17 December 2026): rootless containers for the build user, with podman-docker so `docker run` works (mobile-native/pn/build-aar.sh). Alternative on record: Docker Engine (rootless), which we run on the servers; Podman is in Debian 13 and needs no daemon or root in the VM",
+      "not_watched": "a Debian 13 package from the build VM's pinned snapshot (builder-lock.json); its Debian security tracker and OSV entries are read whenever the snapshot moves"
+    },
+    {
+      "name": "rasterio",
+      "repo": "https://github.com/rasterio/rasterio",
+      "licence": "BSD-3-Clause",
+      "used_in": [
+        "custom-hr (P298: tools/site_map, the per-site map file)"
+      ],
+      "status": "adopted",
+      "note": "1.5.2; reads the downloaded Sentinel-2 picture (checked against its published SHA-256) and only the needed parts of the relief (HTTP range requests through GDAL), and warps them to web-map tiles",
+      "not_watched": "pinned in tools/site_map/requirements.txt; OSV and GitHub advisories read at every pin change (none open for the pinned version, 19 December 2026)"
+    },
+    {
+      "name": "GDAL",
+      "repo": "https://github.com/OSGeo/gdal",
+      "licence": "MIT",
+      "used_in": [
+        "custom-hr (P298: tools/site_map, the per-site map file)"
+      ],
+      "status": "adopted",
+      "note": "3.12.2, inside the rasterio wheels; GHSA-h9rh-5ffh-h669 (HDF4 reader) does not reach us: the tool opens only GeoTIFF (driver GTiff) from two fixed public addresses",
+      "not_watched": "comes with the pinned rasterio wheels; its version is read from rasterio's release notes at every pin change"
+    },
+    {
+      "name": "NumPy",
+      "repo": "https://github.com/numpy/numpy",
+      "licence": "BSD-3-Clause (bundled parts 0BSD, MIT, Zlib, CC0-1.0)",
+      "used_in": [
+        "custom-hr (P298: tools/site_map, the per-site map file)"
+      ],
+      "status": "adopted",
+      "note": "2.5.5; the relief (hillshade) arithmetic",
+      "not_watched": "pinned in tools/site_map/requirements.txt; OSV and GitHub advisories read at every pin change (none open for the pinned version, 19 December 2026)"
+    },
+    {
+      "name": "Pillow",
+      "repo": "https://github.com/python-pillow/Pillow",
+      "licence": "MIT-CMU",
+      "used_in": [
+        "custom-hr (P298: tools/site_map, the per-site map file)",
+        "the repository checks (CI)"
+      ],
+      "status": "adopted",
+      "note": "13.0.0; JPEG tiles and the relief blend",
+      "not_watched": "pinned in tools/site_map/requirements.txt; OSV and GitHub advisories read at every pin change (none open for the pinned version, 19 December 2026); the CI pin is in .github/workflows/check.yml"
+    },
+    {
+      "name": "PMTiles (format specification v3)",
+      "repo": "https://github.com/protomaps/PMTiles",
+      "licence": "BSD-3-Clause",
+      "used_in": [
+        "custom-hr (P298: tools/site_map, the per-site map file)"
+      ],
+      "status": "adopted",
+      "note": "the file is written by our own few lines from the v3 specification (no package); checked once against the official pmtiles 3.8.2 reader (tiles, header, metadata read back identically); the app reads it with MapLibre",
+      "not_watched": "a stable file format, written from its specification; re-read when the app's MapLibre adds a newer version"
+    },
+    {
+      "name": "Sentinel-2 Level-2A (Copernicus), through Earth Search",
+      "repo": "https://registry.opendata.aws/sentinel-2-l2a-cogs/",
+      "licence": "Copernicus Sentinel data terms: free, also for business; credit \"Contains modified Copernicus Sentinel data <year>\"",
+      "used_in": [
+        "custom-hr (P298: tools/site_map, the per-site map file)"
+      ],
+      "status": "adopted",
+      "also": [
+        "https://earth-search.aws.element84.com/v1"
+      ],
+      "note": "collection sentinel-2-c1-l2a, the `visual` true-colour picture (10 m); the public STAC search needs no account",
+      "not_watched": "open data read at each run; the collection name is checked when the catalogue changes"
+    },
+    {
+      "name": "Copernicus DEM GLO-30",
+      "repo": "https://registry.opendata.aws/copernicus-dem/",
+      "licence": "Copernicus WorldDEM-30 licence: free, reproduction, distribution and modification allowed, with the notice of article 6",
+      "used_in": [
+        "custom-hr (P298: tools/site_map, the per-site map file)"
+      ],
+      "status": "adopted",
+      "note": "30 m ground height for the relief; the notice \"produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved\" and the no-liability sentence are in every file",
+      "not_watched": "open data read at each run"
+    },
+    {
+      "name": "Microsoft Global ML Building Footprints",
+      "repo": "https://github.com/microsoft/GlobalMLBuildingFootprints",
+      "licence": "CDLA-Permissive-2.0",
+      "used_in": [
+        "custom-hr (P298: tools/site_map, the per-site map file)"
+      ],
+      "status": "adopted",
+      "note": "building outlines and measured heights for the box, read with the standard library (quadkey index, gzip GeoJSON lines); release 2026-11-12. Alternative on record: Overture Maps buildings",
+      "not_watched": "open data read at each run; the index address names the release and is moved by hand when a new one is out"
+    },
+    {
+      "name": "Overture Maps buildings",
+      "repo": "https://github.com/OvertureMaps/data",
+      "licence": "ODbL-1.0 (buildings theme)",
+      "used_in": [
+        "custom-hr (P298, alternative)"
+      ],
+      "status": "evaluating",
+      "note": "the alternative to Microsoft's footprints for P298: merges OpenStreetMap, Microsoft and Google outlines with heights and floors, but comes as GeoParquet (needs DuckDB or PyArrow) and is share-alike (ODbL); not used"
+    },
+    {
+      "name": "LocalSend protocol (v2)",
+      "repo": "https://github.com/localsend/protocol",
+      "licence": "no licence file in the repository (read 20 December 2026); the LocalSend app is Apache-2.0 (https://github.com/localsend/localsend, v1.19.1 of 12 December 2026)",
+      "used_in": [
+        "P326",
+        "thinclient"
+      ],
+      "status": "adopted",
+      "note": "thin clients (P326, owner 20 December 2026): our own implementation of the published protocol description (README, version 2: multicast discovery, register, info, prepare-upload, upload, cancel), in tclocalsend.py and thinclient-localsend, so ordinary LocalSend apps exchange files with a thin client. It is a protocol, not copied code: no LocalSend source or text is in this repository",
+      "not_watched": "a protocol description, not something we run or pin; re-read at a new protocol version (its CHANGELOG.md) or when a LocalSend app release stops working with the thin client on the test site",
+      "credit": "LocalSend (its open file-sharing protocol)"
+    },
+    {
+      "name": "PCSC lite (pcscd)",
+      "repo": "https://github.com/LudovicRousseau/PCSC",
+      "licence": "BSD-3-Clause, parts MIT, ISC and GPL-3.0-or-later (tools not shipped) (Debian copyright file of pcscd 2.3.3-1, read 20 December 2026)",
+      "used_in": [
+        "thinclient",
+        "P327"
+      ],
+      "status": "evaluating",
+      "not_watched": "Debian 13 packages from the thin-client image's pinned snapshot, not an image or a lock entry: their Debian security tracker and OSV entries are read whenever the snapshot moves (thin-client image SOP)",
+      "note": "thin clients (P327): the smart-card service through which a USB signature token is reached (socket-activated; access for the active session through polkit, which pcscd brings: polkitd 126-2, LGPL-2.0-or-later, and libduktape207 2.7.0, MIT). Owner, 20 December 2026: \"let digital signature keys (usb) work\", then \"all go\" for the smart-card software. Already covered? Nothing in the image talks to smart cards. OSV for Debian 13 at 2.3.3-1: none open; polkit 126-2: none; duktape (libduktape207 2.7.0-2+b2, source 2.7.0-2): CVE-2026-12216 open in trixie and sid, Debian urgency \"not yet assigned\", no CVSS published (OSV https://osv.dev/vulnerability/DEBIAN-CVE-2026-12216, Debian tracker https://security-tracker.debian.org/tracker/CVE-2026-12216, read 20 December 2026): memory corruption in duk_api_bytecode.c (the bytecode loader), local access. Disposition: not reachable as we use it: polkitd 126 runs Duktape only on source text (duk_eval_string for its own init script, duk_peval_lstring for rules files from /etc/polkit-1/rules.d, /run/polkit-1/rules.d, /usr/local/share/polkit-1/rules.d and /usr/share/polkit-1/rules.d, all root-owned; src/polkitbackend/polkitbackendduktapeauthority.c at tag 126) and never loads bytecode (no duk_load_function); accepted as low, recheck when Debian rates or fixes it. To be tried with a real token."
+    },
+    {
+      "name": "CCID free software driver (libccid)",
+      "repo": "https://github.com/LudovicRousseau/CCID",
+      "licence": "LGPL-2.1-or-later (upstream; the Debian copyright file of libccid 1.6.2-1 to be read in the built image)",
+      "used_in": [
+        "thinclient",
+        "P327"
+      ],
+      "status": "evaluating",
+      "not_watched": "Debian 13 packages from the thin-client image's pinned snapshot, not an image or a lock entry: their Debian security tracker and OSV entries are read whenever the snapshot moves (thin-client image SOP)",
+      "note": "thin clients (P327): pcscd's driver for USB smart-card readers and tokens of the CCID class (0b). Owner, 20 December 2026: \"let digital signature keys (usb) work\", then \"all go\" for the smart-card software. OSV for Debian 13 at 1.6.2-1: none open (20 December 2026)."
+    },
+    {
+      "name": "OpenSC (opensc-pkcs11)",
+      "repo": "https://github.com/OpenSC/OpenSC",
+      "licence": "LGPL-2.1-or-later, some files ISC and public domain (Debian copyright file of opensc-pkcs11 0.26.1-2, read 20 December 2026); with OpenPACE (libeac3 1.1.2, GPL-3.0-or-later per upstream, to be read in the built image)",
+      "used_in": [
+        "thinclient",
+        "P327"
+      ],
+      "status": "evaluating",
+      "not_watched": "Debian 13 packages from the thin-client image's pinned snapshot, not an image or a lock entry: their Debian security tracker and OSV entries are read whenever the snapshot moves (thin-client image SOP)",
+      "note": "thin clients (P327): the PKCS#11 module the kiosk's Chromium loads from its NSS database, so a token's certificates serve a site's client-certificate sign-in and signing. Only the module, not the OpenSC tools. Tokens OpenSC has no driver for (vendor middleware only) are not covered. Owner, 20 December 2026: \"let digital signature keys (usb) work\", then \"all go\" for the smart-card software. Advisories at opensc 0.26.1-2 (Debian 13), read 20 December 2026 from OSV (https://osv.dev/vulnerability/DEBIAN-<CVE>) and the Debian tracker (https://security-tracker.debian.org/tracker/<CVE>): 7 open in trixie, each Debian urgency \"not yet assigned\", no trixie fix: CVE-2025-13763 (uninitialized variables, crafted card or USB device; CVSS 3.1 AV:P/AC:H/PR:N/UI:N/C:H/I:N/A:H, medium; sid fixed 0.27.0~rc1-1), CVE-2025-49010 (stack overflow in GET RESPONSE, crafted card; AV:P/AC:H/UI:R/C:L/I:L/A:L, low; sid 0.27.0~rc1-1), CVE-2025-66037 (out-of-bounds read in SPKI handling, crafted card; AV:P/AC:H/C:L/I:L/A:L, low; sid 0.27.1-1), CVE-2025-66038 (compact-TLV out-of-bounds, crafted card; AV:P/AC:H/C:L/I:L/A:L, low; sid 0.27.0~rc1-1), CVE-2025-66215 (stack overflow in card-oberthur, crafted card; AV:P/AC:H/UI:R/C:L/I:L/A:L, low; sid 0.27.0~rc1-1), CVE-2026-10275 (pkcs11-tool key generation, CVSS 4.0 AV:N/AC:H/UI:P low; in pkcs11-tool, which the image does not ship: not present; sid 0.27.1-2), CVE-2026-103531 (stack overflow in card-setcos, CVSS 4.0 AV:N/AC:L/PR:L/UI:P/VC:L/VI:L/VA:L, low; sid 0.27.1-3). None high or critical. Disposition: accepted for this build as low to medium: all but one need a crafted card or USB device plugged into the PC (someone at the PC, where a USB stick is blocked anyway), and the tool one is not shipped; move to the fixed version when trixie gets it, and recheck at every snapshot move. Alternative on record: p11-kit-proxy as the NSS module (more parts, same OpenSC behind it)."
     }
   ]
 }

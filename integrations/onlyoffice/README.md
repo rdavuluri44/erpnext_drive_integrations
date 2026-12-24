@@ -54,17 +54,22 @@ Editor (this module, `editor-wopi.ejs`):
   ONLYOFFICE's compiled engine and cannot be changed; white text on the
   selected header is impossible in sheet views (one text colour for all
   headers). Only ONLYOFFICE's official theme tokens are used.
-- **Private sheet views:** every person automatically works in their own view
-  per sheet ("Private - <name>"), reused on reopening, so filters and sorting
-  do not change what others see; protected sheets are skipped; no green
-  "Sheet View mode" headers.
+- **Private sheet views:** a person works in their own view per sheet
+  ("Private - <name>"), made at their first filter or sort and reused on reopening,
+  so their filters do not change what others see; protected sheets are skipped; no
+  green "Sheet View mode" headers. **Sorting is shared** (owner, 22 December 2026):
+  ONLYOFFICE's sort rewrites the cells in every view (sdkjs v10.0.0.169
+  `WorksheetView.sortRange` -> `Workbook._doSort`, no view check), so a sort changes
+  the order for everyone; the first sort after opening a spreadsheet asks first
+  (`makeSortQuestion`, `SORT_QUESTION`): Sort runs it, Cancel or Esc drops it;
+  no more questions until the file is opened again. Filters never ask.
   Loop guard (21 Nov 2026): one created view per person, sheet and visit; no second attempt while one is in flight. Before, creating a view fired the sheet-changed event before the rename showed in the list, so another view was created each time (22 "Temporary View N" in one shared workbook). Tested by a headless-Chrome simulation (`tests/test_onlyoffice_private_views.py`). Stray "Temporary View N" views already in a file are removed by hand in View manager.
   New views are recognised by being new (28 Nov 2026, P117): the editor has named a new view "Temporary View N"
   and "ViewN"; the keeper knew only the first name, renamed nothing and made a view at each attempt (seven
   "ViewN" in one file on the test site). It now takes the active view whose name was not in the list before.
   Views left behind under such names are not removed automatically.
-  Isolation (23 Nov 2026, P61): a private view exists to keep each person's filters and sorting out of
-  everyone else's work (others may see the views; their cursors stay visible, they only show where someone
+  Isolation (23 Nov 2026, P61): a private view exists to keep each person's filters (~~and sorting~~: replaced
+  22 Dec 2026, sorting is shared) out of everyone else's work (others may see the views; their cursors stay visible, they only show where someone
   is). ONLYOFFICE refuses to create or rename a view while another person has View manager open or is
   changing views; the keeper used to try once and give up, leaving the person in the shared Default view.
   Now a refused creation or rename is tried again every 4 s (at most 10 times per sheet and visit; a view
@@ -82,6 +87,14 @@ Editor (this module, `editor-wopi.ejs`):
   button.
 - **Click relay:** a click in the editor tells Drive to close its open file
   menu (no data sent).
+- **Open another file (P275, owner, 16 December 2026):** Drive's ⋮ → Open shows Drive's file list over the
+  editor at about 75% of the screen; Esc closes it like Cancel; its left pane lists the person's ten files changed
+  recently (Drive's `workspace.js`, register DRIVE-1).
+- **Sheet keys (P275, 20 December 2026):** Alt+PageUp / Alt+PageDown are ONLYOFFICE's own previous and next sheet
+  again; Alt+↑ / Alt+↓ stay ONLYOFFICE's own (drop-down lists, pick from list, filter); the "Visible cells" plugin
+  (`scripts/sheetkeys.js`) only keeps ONLYOFFICE's key tips away after them and no longer takes Alt+Home / Alt+End or
+  posts file-tab messages. After Alt+; the plugin shows "N visible rows selected" for about 3 seconds. Guide
+  `docs/guides/visible-cells.md`.
 
 Drive (`integrations/drive/workspace.js`, while `/external-onlyoffice/` is open):
 - Drive's top bar is hidden; its ⋮ (file menu) and ✕ (close) float in the
@@ -101,12 +114,25 @@ Drive (`integrations/drive/workspace.js`, while `/external-onlyoffice/` is open)
 Saving: auto-assembly writes changes to Drive every 2 to 3 minutes while open
 and within seconds of closing (`deployment/config/onlyoffice-local-production-linux.json`).
 
+## Saving state for the Desk's file tabs (P277)
+
+The start page always tells Drive when the document's changes are saving and when they are saved
+(`{source: 'cloud-editor-ui', type: 'saving', value}`), from ONLYOFFICE's `onDocumentStateChange`. The Desk closes
+a file from its tab row only once its changes are saved ("Saving… the file closes when it's saved."). Alt+PageUp / Alt+PageDown
+are sent to the Desk (`window.top`) as `{source: 'cloud-editor-keys', type: 'file-tab', step: -1 | 1}`: in the
+other editors by the start page (`cloudFileTabKeys`); in spreadsheets the add-on no longer sends them (P275, 20 December
+2026: Alt+PageUp / Alt+PageDown are ONLYOFFICE's sheet keys again; the file tabs move to Ctrl+PageUp / Ctrl+PageDown,
+P277). See `docs/guides/desk-portal.md`, "Files open at once".
+
 ## Contents
 
 - `integrations/onlyoffice/editor-wopi.ejs`: patched start page (mounted read-only)
 - `integrations/onlyoffice/editor-wopi.original.ejs`: the unmodified page from the pinned image, for review and diff
 - `deployment/stacks/editor-onlyoffice.compose.json`, `deployment/config/onlyoffice-local-production-linux.json`
 - `tests/test_onlyoffice_editor.py`
+- `integrations/onlyoffice/plugins/visiblecells/`: our plugin "Visible cells" (Alt+; and paste or fill into visible
+  rows only, P253), mounted as the editor's plugin folder `sdkjs-plugins/visiblecells`; its own README, and the
+  guide `docs/guides/visible-cells.md`
 - `tools/editor_safety.py`, `integrations/onlyoffice/editor-safety.{service,timer}.example`,
   `integrations/onlyoffice/editor-safety.example.json`, `tests/test_editor_safety.py` (file safety, P61)
 
@@ -262,3 +288,11 @@ faulty statement; on an editor without it, filters are cleared before upload
     python3 tools/onlyoffice_filter_check.py --sudo
 
 and record the result in `filter-view-check.json`; the tests fail until the recorded image equals the pinned one.
+
+## India: typed dates read dd-mmm-yy (register OFFICE-11)
+
+With the India region (en-IN), `patch_sdkjs.py` gives a date typed as numbers (22-12-26, 22/12/2026, 2026-12-22) the
+format `dd-mmm-yy` (22-Dec-26) and puts `dd-mmm-yy` first in English (India)'s list of date formats. The region's
+short date stays dd-mm-yyyy (formula bar, TODAY(), built-in format 14). Each change applies only when ONLYOFFICE's
+statement is found exactly once; otherwise the start log says `NOT applied ... (register OFFICE-11)` and the editor
+starts unpatched. The script also writes the browsers' compressed copy `sdk-all.js.gz` again when it no longer matches.

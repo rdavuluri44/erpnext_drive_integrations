@@ -2,8 +2,9 @@
 """The thin client's settings from a signed file (P194; owner, 7 December 2026).
 
   thinclient-settings once   at start, before the kiosk: the last good copy (if any); no network needed
-  thinclient-settings run    at once, then every settings_interval_minutes: fetch, check, apply, restart only
-                             what changed
+  thinclient-settings run    at once, then every settings_safety_minutes (P374: hourly by default) and at once on
+                             the server's signed nudge (LS_broadcast, which thinclient-localsend turns into
+                             /run/thinclient/settings-nudge): fetch, check, apply, restart only what changed
 
 The image carries only the file's address (/etc/thinclient/settings-source.json) and the public key that signs it
 (/etc/thinclient/settings-keyring.gpg). A file is applied only when gpgv accepts its signature, its settings pass
@@ -22,6 +23,7 @@ import urllib.request
 sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
 import tcsettings  # noqa: E402
 import tcenrol  # noqa: E402  P235: the Universal Client's enrolment
+import tcown  # noqa: E402  P274: the partitions of the device this start came from
 
 SOURCE = os.environ.get('THINCLIENT_SETTINGS_SOURCE', '/etc/thinclient/settings-source.json')
 KEYRING = os.environ.get('THINCLIENT_SETTINGS_KEYRING', '/etc/thinclient/settings-keyring.gpg')
@@ -33,19 +35,64 @@ ENROL_NEEDED = os.path.join(RUN, 'enrol-needed')   # P235: a Universal Client no
 DATA_LABEL = ''   # set below from the kernel command line (data_device)
 KEEP = 'settings'          # the folder on TC_DATA with the last good copy
 FETCH_TIMEOUT = 20
+NUDGE = os.path.join(RUN, 'settings-nudge')   # P374: thinclient-localsend writes it on a good LS_broadcast nudge
+NUDGE_LOOK_SECONDS = 2                       # how often the wait between fetches looks at it
+# Desks start faster (owner, 21 December 2026: "anyway to decrease the time? ... like instantly"). The kiosk, the
+# printers and the private network are restarted without waiting for them (--no-block): systemd still keeps each unit's
+# own order (the support screen after the private network). Before, each restart waited for the one before, in the
+# order of the group names: on a desk's first start the private network (its node name) came only after the kiosk had
+# stopped and every printer had answered or taken its 45 s (thinclient-printers), a measured 1 min 35 s; and a join
+# that waits for its approval held every group after it (touchpad, usb, web) until an administrator approved.
+# The kiosk: try-restart, never restart (23 December 2026: a signed settings change restarted a desk PC's desk VMs and
+# ended the open work in them). On a PC that runs desks the kiosk runs only until its desks are ready; then the host
+# screen has tty1 and the kiosk is stopped. A plain restart started the kiosk again there: systemd runs its
+# ExecCondition (thinclient-host kiosk-allowed, which refuses) with the kiosk's terminal settings (TTYVHangup,
+# TTYVTDisallocate on tty1), which hung up the host screen, and every desk's window with it. try-restart restarts the
+# kiosk only while it runs, so on a PC without desks, and in a desk VM, the screen restarts as before; under the host
+# screen nothing restarts.
 RESTART = {                # what each group of changed files needs
-    'kiosk': [['systemctl', 'restart', 'thinclient-kiosk.service']],
-    'printers': [['systemctl', 'daemon-reload'], ['systemctl', 'restart', 'thinclient-printers.service']],
-    'tailnet': [['systemctl', 'restart', 'thinclient-tailnet.service'],
-                ['systemctl', 'try-restart', 'thinclient-vnc.service']],
-    'support': [['systemctl', 'try-restart', 'thinclient-vnc.service']],
+    'kiosk': [['systemctl', '--no-block', 'try-restart', 'thinclient-kiosk.service']],
+    'printers': [['systemctl', 'daemon-reload'], ['systemctl', '--no-block', 'restart', 'thinclient-printers.service']],
+    'tailnet': [['systemctl', '--no-block', 'restart', 'thinclient-tailnet.service'],
+                ['systemctl', '--no-block', 'try-restart', 'thinclient-vnc.service']],
+    # Not waited for either: the support screen is ordered after the private network (thinclient-vnc.service), so with
+    # the private network restarted first (FIRST) a waiting try-restart here held the round until its join was approved.
+    'support': [['systemctl', '--no-block', 'try-restart', 'thinclient-vnc.service']],
     'report': [['systemctl', 'daemon-reload'], ['systemctl', 'try-restart', 'thinclient-support-report.timer']],
     # P219: the Web app reads its files at its next start; an open Web window is never restarted under the person.
     'web': [['systemctl', 'daemon-reload']],
+    # P374: the camera and microphone tick reaches an open Web window at once (step: tcsettings.web_media_command), and
+    # media.conf the next start; the window is not restarted.
+    'webmedia': [['systemctl', 'daemon-reload']],
     # P236: the personal profile reads its files at its next start (a running one is never restarted under the person).
     'personal': [['systemctl', 'daemon-reload']],
+    # P247: the touchpad is set in the running sway at once ("input type:touchpad ..."), never by a kiosk restart.
+    'touchpad': [['/usr/local/lib/thinclient/tctouchpad']],
     'update': [],
+    # The clock: thinclient-clock net reads its file once per start: nothing restarts.
+    'clock': [],
+    # P251: thinclient-power reads its file at every round, so a new monitor or power-off time applies within seconds.
+    'power': [],
     'bootmenu': [['/usr/local/sbin/thinclient-stick', 'menu']],   # P218: the desktop's menu wait and default line
+    # P279: whether the build VM is offered is decided again (a VM that is no longer allowed is shut down).
+    'builds': [['systemctl', '--no-block', 'restart', 'thinclient-buildvm-check.service']],
+    # P287: the admins' SSH keys: the SSH server starts with the first key and stops when the last goes.
+    # P279: the build VM takes the same keys: whether it is offered (at least one key) is decided again.
+    'admin': [['systemctl', '--no-block', 'restart', 'thinclient-ssh.service'],
+              ['systemctl', '--no-block', 'restart', 'thinclient-buildvm-check.service']],
+    # P281: on a host, thinclient-host reads the file every few seconds: nothing restarts. P295: the PC keeps it on
+    # TC_DESKS at once, also while it runs one desk, so the next start decides with it.
+    'host': [['/usr/local/sbin/thinclient-host', 'keep-settings']],
+    # P308: thinclient-localsend reads its file every few seconds (its port opens or closes with it): nothing restarts.
+    'localsend': [],
+    # P309: the USB block is set again at once for every device there (nothing restarts; new devices follow the file).
+    'usb': [['/usr/local/sbin/thinclient-usb', 'apply']],
+    # The locale's time zone (22 December 2026): /etc/timezone and /etc/localtime are set by tcsettings.apply itself;
+    # Chromium and the services read /etc/localtime, so nothing restarts. A new language changes the browser's flags
+    # (the kiosk group above).
+    'locale': [],
+    # The session lock: thinclient-lock reads its file at every round: nothing restarts (a lock on the screen stays).
+    'lock': [],
 }
 
 
@@ -61,11 +108,12 @@ def kernel_value(key):
 
 def data_device():
     """TC_DATA: on an office desktop by the ID its menu passed (tc_data=), never by the label, which a thin-client
-    stick plugged into the PC also has (owner, 10 December 2026); else (a stick) by the label."""
+    stick plugged into the PC also has (owner, 10 December 2026); else (a stick) the one on the disk this start came
+    from (P274), by the label only when that disk is not known."""
     uuid = kernel_value('tc_data')
     if re.match(r'^([0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})$', uuid):
         return f'/dev/disk/by-uuid/{uuid}'
-    return '/dev/disk/by-label/TC_DATA'
+    return tcown.own_partition('TC_DATA')
 
 
 DATA_LABEL = data_device()
@@ -103,8 +151,21 @@ def keep_dir():
     return folder
 
 
+SAYS = ('/usr/local/sbin/thinclient-host',)   # commands whose own lines go on to the journal (see run_command)
+
+
 def run_command(command):
-    subprocess.run(command, capture_output=True)
+    """Run one command of RESTART. Its output is not kept, except for the commands in SAYS: what they print is printed
+    here as it is, so it reaches the journal. Found on the virtual PC, 19 December 2026: on a PC that runs one desk,
+    "new host settings kept" was written by thinclient-host keep-settings and dropped here, so an admin saw nothing."""
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, errors='replace')
+    except OSError:
+        return
+    if command and command[0] in SAYS:
+        for line in (done.stdout or '').splitlines():
+            if line.strip():
+                print(line, flush=True)
 
 
 def fetch(url):
@@ -219,6 +280,14 @@ def install_logo(source, folder, s, may_fetch=True):
     return changed
 
 
+FIRST = ('tailnet',)       # the private network first: a new PC's or desk's node name waits for it
+
+
+def restart_order(changed):
+    """The changed groups in the order their restarts run: FIRST, then the rest by name."""
+    return [g for g in FIRST if g in changed] + sorted(g for g in changed if g not in FIRST)
+
+
 def step(source, folder, current, restart=True):
     """One round: fetch, check, keep, apply. Return the settings now in force (or the current ones)."""
     pair = fetch(source['url'])
@@ -239,10 +308,43 @@ def step(source, folder, current, restart=True):
     if changed:
         log(f"applied serial {candidate['serial']}; changed: {', '.join(sorted(changed))}")
         if restart:
-            for group in sorted(changed):
+            for group in restart_order(changed):
                 for command in RESTART.get(group, []):
                     run_command(command)
+                if group == 'webmedia':
+                    run_command(tcsettings.web_media_command(candidate))
     return candidate
+
+
+def nudge_mark(path=None):
+    """The nudge file's modification time (0 when there is none)."""
+    try:
+        return os.stat(path or NUDGE).st_mtime_ns
+    except OSError:
+        return 0
+
+
+def wait(seconds, mark, clock=None, sleep=None, path=None):
+    """Wait up to `seconds`, ending early when the nudge file changes (P374). Returns (nudged, the file's mark now)."""
+    clock, sleep = clock or time.monotonic, sleep or time.sleep      # looked up at each call (the tests set their own)
+    end = clock() + seconds
+    while clock() < end:
+        sleep(min(NUDGE_LOOK_SECONDS, max(end - clock(), 0)))
+        now = nudge_mark(path)
+        if now != mark:
+            return True, now
+    return False, mark
+
+
+def interval_seconds(current, heard=None):
+    """The wait between fetches: settings_interval_minutes (5) as before, and settings_safety_minutes (60) only once
+    this PC has heard a good nudge since it started (P374: "Until LS_broadcast ships, the fetch stays every 5
+    minutes"), so a PC the server cannot reach keeps today's fetch; 30 seconds while there are no settings yet (no
+    network at start, a Wi-Fi password not typed yet)."""
+    if not current:
+        return 30
+    heard = os.path.exists(NUDGE) if heard is None else heard
+    return (current['settings_safety_minutes'] if heard else current['settings_interval_minutes']) * 60
 
 
 def main(argv):
@@ -273,10 +375,12 @@ def main(argv):
         return 0
     if command == 'run':
         current = last_good(folder)
+        mark = nudge_mark()
         while True:
             current = step(source, folder, current)
-            # No settings yet (no network at start, a Wi-Fi password not typed yet): try again every 30 seconds.
-            time.sleep(current['settings_interval_minutes'] * 60 if current else 30)
+            nudged, mark = wait(interval_seconds(current), mark)
+            if nudged:
+                log('fetching at once: the server said new settings are published')
     print(__doc__)
     return 2
 

@@ -1,0 +1,174 @@
+{
+  "_comment": "Which tests a thin-client change needs, by the files it touches (design P303 4.2). The first match that asks most wins: every touched file is matched against the rows in order and takes the first row it matches; the change needs the most any of its files needs. A file under integrations/thinclient/ that matches no row other than the catch-all takes the full round, and the unit test fails so the pull request adds a row. Patterns are paths from the repository root; ** is any number of folders, * any name part. Written with AI assistance (Claude Code).",
+  "needs_order": ["unit", "quick", "full", "full+release", "base+full"],
+  "quick_cases": ["q1-stick-start", "q2-menu-uefi", "q3-nokey-disk"],
+  "full_when": {"files_over": 10, "rows_over": 3},
+  "rows": [
+    {
+      "name": "build, customize, packages",
+      "needs": "base+full",
+      "cases": [],
+      "files": [
+        "integrations/thinclient/build.sh",
+        "integrations/thinclient/customize*.sh",
+        "integrations/thinclient/build_in_container.sh",
+        "integrations/thinclient/thinclient.py",
+        "integrations/thinclient/tcbase.py",
+        "integrations/thinclient/tctools.sh",
+        "integrations/thinclient/blocklist*"
+      ]
+    },
+    {
+      "name": "security and start-up path",
+      "needs": "full+release",
+      "cases": [],
+      "files": [
+        "integrations/thinclient/rootfs/usr/local/lib/thinclient/tc-verify-slot",
+        "integrations/thinclient/rootfs/usr/lib/live/boot/*",
+        "integrations/thinclient/rootfs/etc/initramfs-tools/**",
+        "integrations/thinclient/rootfs/usr/local/sbin/thinclient-stick",
+        "integrations/thinclient/rootfs/etc/systemd/system/thinclient-stick-update.*",
+        "integrations/thinclient/rootfs/etc/systemd/system/thinclient-stick-good.*",
+        "integrations/thinclient/rootfs/etc/systemd/system/thinclient-stick-staged.service",
+        "integrations/thinclient/rootfs/usr/local/lib/thinclient/tcupdate.py",
+        "integrations/thinclient/rootfs/usr/local/lib/thinclient/tcchunks.py",
+        "integrations/thinclient/rootfs/usr/local/lib/thinclient/tcseal.py",
+        "integrations/thinclient/rootfs/etc/systemd/system/thinclient-vault.service",
+        "integrations/thinclient/rootfs/usr/local/lib/thinclient/tcsettings.py",
+        "integrations/thinclient/rootfs/usr/local/sbin/thinclient-settings",
+        "integrations/thinclient/rootfs/etc/systemd/system/thinclient-settings*.service",
+        "integrations/thinclient/rootfs/usr/local/sbin/thinclient-ssh",
+        "integrations/thinclient/rootfs/etc/systemd/system/thinclient-ssh.service",
+        "integrations/thinclient/rootfs/etc/ssh/**",
+        "integrations/thinclient/stick_manifest.py",
+        "integrations/thinclient/sign_settings.py",
+        "integrations/thinclient/settings_publisher.py",
+        "integrations/thinclient/release_scan.py",
+        "integrations/thinclient/release_starts.py",
+        "integrations/thinclient/rootfs/usr/local/lib/thinclient/tctpm.py",
+        "integrations/thinclient/rootfs/usr/local/sbin/thinclient-tpm",
+        "integrations/thinclient/test_addon.py"
+      ]
+    },
+    {
+      "name": "start-up menu",
+      "needs": "quick",
+      "cases": ["menu", "grub"],
+      "files": [
+        "integrations/thinclient/rootfs/usr/local/sbin/thinclient-menu",
+        "integrations/thinclient/rootfs/usr/lib/systemd/system-generators/thinclient-menu-generator",
+        "integrations/thinclient/rootfs/usr/local/lib/thinclient/tcsdboot.py",
+        "integrations/thinclient/rootfs/usr/local/lib/thinclient/tcshort.py",
+        "integrations/thinclient/versions.txt",
+        "integrations/thinclient/rootfs/usr/local/lib/thinclient/tcfwentry.py",
+        "integrations/thinclient/rootfs/usr/local/lib/thinclient/tcothers.py",
+        "integrations/thinclient/rootfs/etc/systemd/system/thinclient-install.*",
+        "integrations/thinclient/rootfs/etc/systemd/system/thinclient-stick-boot.*",
+        "integrations/thinclient/templates/*loader*",
+        "integrations/thinclient/templates/*grub*",
+        "integrations/thinclient/build_stick.sh",
+        "integrations/thinclient/stick_in_container.sh"
+      ]
+    },
+    {
+      "name": "desks",
+      "needs": "quick",
+      "cases": ["desk", "deskwin", "hpc"],
+      "files": [
+        "integrations/thinclient/rootfs/usr/local/sbin/thinclient-host",
+        "integrations/thinclient/rootfs/usr/local/sbin/thinclient-desk",
+        "integrations/thinclient/rootfs/usr/local/lib/thinclient/tchost.py",
+        "integrations/thinclient/rootfs/usr/local/lib/thinclient/tcdesks.py",
+        "integrations/thinclient/rootfs/etc/systemd/system/thinclient-desk*",
+        "integrations/thinclient/rootfs/etc/systemd/system/thinclient-host*",
+        "integrations/thinclient/rootfs/etc/systemd/system/thinclient-stick-good.service.d/*host*",
+        "integrations/thinclient/rootfs/usr/share/thinclient/consent-extension/desk.json"
+      ]
+    },
+    {
+      "name": "install, erase, make a stick",
+      "needs": "quick",
+      "cases": ["installfull", "early"],
+      "files": [
+        "integrations/thinclient/rootfs/usr/local/sbin/thinclient-install",
+        "integrations/thinclient/rootfs/usr/local/sbin/thinclient-erase-install",
+        "integrations/thinclient/rootfs/usr/local/sbin/thinclient-make-stick",
+        "integrations/thinclient/rootfs/usr/local/sbin/thinclient-remove-system",
+        "integrations/thinclient/rootfs/usr/local/sbin/thinclient-reset",
+        "integrations/thinclient/rootfs/usr/local/sbin/thinclient-check-pc",
+        "integrations/thinclient/rootfs/usr/local/lib/thinclient/tcown.py",
+        "integrations/thinclient/rootfs/etc/systemd/system/thinclient-stick-install.*",
+        "integrations/thinclient/rootfs/etc/modules-load.d/thinclient-disks.conf",
+        "integrations/thinclient/build_desktop.sh"
+      ]
+    },
+    {
+      "name": "journal",
+      "needs": "quick",
+      "cases": ["journal"],
+      "files": [
+        "integrations/thinclient/rootfs/usr/local/sbin/thinclient-journal",
+        "integrations/thinclient/rootfs/etc/systemd/system/thinclient-journal.service",
+        "integrations/thinclient/rootfs/etc/systemd/journald.conf.d/*"
+      ]
+    },
+    {
+      "name": "Windows installer",
+      "needs": "quick",
+      "cases": ["windows"],
+      "files": ["integrations/thinclient/windows/**"]
+    },
+    {
+      "name": "Linux installer",
+      "needs": "quick",
+      "cases": ["installfull"],
+      "files": ["integrations/thinclient/linux/**"]
+    },
+    {
+      "name": "kiosk, browser, web, personal, printers, power, report, network and the rest of the running system",
+      "needs": "quick",
+      "cases": [],
+      "files": [
+        "integrations/thinclient/rootfs/usr/local/sbin/*",
+        "integrations/thinclient/rootfs/usr/local/bin/*",
+        "integrations/thinclient/rootfs/usr/local/lib/thinclient/*",
+        "integrations/thinclient/rootfs/usr/share/thinclient/**",
+        "integrations/thinclient/rootfs/etc/systemd/system/*",
+        "integrations/thinclient/rootfs/etc/systemd/system/*.d/*",
+        "integrations/thinclient/rootfs/etc/systemd/network/*",
+        "integrations/thinclient/rootfs/etc/systemd/logind.conf.d/*",
+        "integrations/thinclient/rootfs/etc/hostname",
+        "integrations/thinclient/rootfs/etc/iwd/*",
+        "integrations/thinclient/rootfs/etc/pam.d/*",
+        "integrations/thinclient/rootfs/etc/sysctl.d/*",
+        "integrations/thinclient/rootfs/etc/udev/rules.d/*",
+        "integrations/thinclient/rootfs/etc/thinclient-web/*",
+        "integrations/thinclient/templates/thinclient-browser.template",
+        "integrations/thinclient/stick_xz.py",
+        "integrations/thinclient/profile.example.json",
+        "integrations/thinclient/buildvm/**"
+      ]
+    },
+    {
+      "name": "documents, tests and the test harness",
+      "needs": "unit",
+      "cases": [],
+      "files": [
+        "integrations/thinclient/README.md",
+        "integrations/thinclient/**/README.md",
+        "integrations/thinclient/testing/**",
+        "integrations/thinclient/qemu_stick_test.sh",
+        "tests/test_thinclient*.py",
+        "docs/guides/thinclient*",
+        "docs/design/thinclient*"
+      ]
+    },
+    {
+      "name": "anything else in the thin client (catch-all)",
+      "needs": "full",
+      "cases": [],
+      "catch_all": true,
+      "files": ["integrations/thinclient/**"]
+    }
+  ]
+}

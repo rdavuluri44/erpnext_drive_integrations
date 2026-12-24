@@ -9,6 +9,9 @@ application applies inside the Desk, so one side cannot change without the other
 import importlib.util
 import json
 import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -82,7 +85,8 @@ class TheBar(unittest.TestCase):
 
     def test_font_size_and_mode_are_kept_in_the_browser_and_told_to_every_application(self):
         self.assertIn("localStorage.setItem('cloud-desk-look',JSON.stringify(look))", SCRIPT)
-        self.assertIn("tell(f,'look',{font:look.font,theme:look.theme,dark:dark()})", SCRIPT)
+        # The site's locale region rides along (owner, 22 December 2026; tests/test_site_locale.py).
+        self.assertIn("tell(f,'look',Object.assign({font:look.font,theme:look.theme,dark:dark()},REGION?{region:REGION}:{}))", SCRIPT)
         # an application may start listening a moment after its page has loaded (found on the test site)
         self.assertIn("frame.addEventListener('load',()=>{sendLook(frame);for(const ms of[1500,5000,12000])setTimeout(()=>sendLook(frame),ms);});", SCRIPT)
         self.assertIn("new MutationObserver(hold).observe(document.documentElement,{attributes:true,attributeFilter:['data-bs-theme']})", DMS_DESK)
@@ -456,8 +460,9 @@ class InsideTheDesk(unittest.TestCase):
     def test_drive_is_asked_as_a_script_so_the_browser_never_asks_for_a_password(self):
         # P138: with an expired sign-in, Drive answered our requests with a password challenge.
         self.assertIn("const ASKED={'X-Requested-With':'XMLHttpRequest'};", DRIVE)
-        # P219 added the Desk's "Add a file from Drive" calls; each Drive call still goes as a script.
-        self.assertEqual(DRIVE.count('headers:{...ASKED,Authorization:'), 3)
+        # P219 added the Desk's "Add a file from Drive" calls, P275 the Open dialog's recent files, P268 the left
+        # pane's recent files; each Drive call still goes as a script.
+        self.assertEqual(DRIVE.count('headers:{...ASKED,Authorization:'), 5)
         self.assertEqual(DRIVE.count("Authorization:'Bearer '+t"), DRIVE.count("...ASKED,Authorization:'Bearer '+t"))
         self.assertNotIn("headers:{Authorization:", DRIVE)
         self.assertIn("if(t&&!(user.expires_at&&user.expires_at*1000<Date.now()+5000))return t;", DRIVE)
@@ -469,9 +474,45 @@ class InsideTheDesk(unittest.TestCase):
         self.assertIn("light.style.transform='translateY('+(row.offsetTop-first.offsetTop)+'px)';", DRIVE_DESK)
 
     def test_drive_spaces_are_rows_on_a_narrow_screen(self):
-        self.assertIn("const narrow=innerWidth<640,tiles=/view-mode=resource-tiles/.test(location.search)", DRIVE_DESK)
-        self.assertIn("if(narrow&&tiles&&buttons.length){try{sessionStorage.setItem('uf-drive-narrow-table','1');}catch(_){}press('table');}", DRIVE_DESK)
-        self.assertIn("else if(!narrow&&switched&&buttons.length){try{sessionStorage.removeItem('uf-drive-narrow-table');}catch(_){}if(!tiles)press('tiles');}", DRIVE_DESK)
+        self.assertIn("const narrow=innerWidth<640,buttons=[...document.querySelectorAll('.viewmode-switch-buttons button')]", DRIVE_DESK)
+        self.assertIn("const want=narrow?'table':(viewChosen()||'table');if(buttons.length&&(want==='tiles')!==tiles)press(want);}", DRIVE_DESK)
+
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_drive_spaces_open_in_table_view_until_the_person_chooses_tiles(self):
+        # P267 (owner, 15 December 2026): a thin client's clean browser fell back to tiles.
+        helper = DRIVE_DESK[DRIVE_DESK.index("const VIEW='uf-drive-view'"):DRIVE_DESK.index('const arrange=()=>{')]
+        start = DRIVE_DESK.index("if(location.pathname.startsWith('/files/spaces/projects')){const narrow")
+        end = DRIVE_DESK.index('press(want);}', start) + len('press(want);}')
+        probe = r"""
+let cookie='a=1; cloud_logout_epoch=first',innerWidth=1200,current='tiles',clickListener=null;const store={},pressed=[];
+const sessionStorage={getItem:k=>k in store?store[k]:null,setItem:(k,v)=>{store[k]=String(v);}};
+const location={pathname:'/files/spaces/projects',search:''};
+const button=kind=>({kind,classList:{contains:c=>c==='resource-'+kind},getAttribute:a=>a==='aria-pressed'?String(current===kind):'',
+  hasAttribute:a=>a==='aria-pressed',click(){pressed.push(kind);current=kind;},closest(){return this;}});
+const buttons=[button('table'),button('tiles')];
+const document={get cookie(){return cookie;},querySelectorAll:q=>q.includes('viewmode')?buttons:[],addEventListener:(t,f)=>{clickListener=f;}};
+""" + helper + 'const run=()=>{' + DRIVE_DESK[start:end] + r"""};
+const out={};
+run();out.fresh=pressed.splice(0);run();out.again=pressed.splice(0);
+clickListener({isTrusted:false,target:buttons[1]});current='tiles';run();out.oursIsNotAChoice=pressed.splice(0);
+clickListener({isTrusted:true,target:buttons[1]});current='tiles';run();out.chosenTiles=pressed.splice(0);
+innerWidth=500;run();out.narrow=pressed.splice(0);innerWidth=1200;run();out.wideAgain=pressed.splice(0);
+cookie='cloud_logout_epoch=second';run();out.afterSignOut=pressed.splice(0);
+console.log(JSON.stringify(out));
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'probe.js'
+            path.write_text(probe, encoding='utf-8')
+            done = subprocess.run(['node', str(path)], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr[:600])
+        out = json.loads(done.stdout)
+        self.assertEqual(out['fresh'], ['table'])            # a clean browser showing tiles: switched to the table
+        self.assertEqual(out['again'], [])                   # already the table: nothing pressed
+        self.assertEqual(out['oursIsNotAChoice'], ['table']) # a press by a script is not the person's choice
+        self.assertEqual(out['chosenTiles'], [])             # the person chose tiles: kept
+        self.assertEqual(out['narrow'], ['table'])           # a narrow screen: always the table (P111)
+        self.assertEqual(out['wideAgain'], ['tiles'])        # the person's choice comes back
+        self.assertEqual(out['afterSignOut'], ['table'])     # a new sign-in starts with the table again
 
     def test_insights_has_no_collapse_button_inside_the_desk(self):
         self.assertIn("if (location.pathname.startsWith('/insights')) {", ERP)

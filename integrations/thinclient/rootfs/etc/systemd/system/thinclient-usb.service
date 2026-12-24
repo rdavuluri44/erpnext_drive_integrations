@@ -1,0 +1,20 @@
+# USB ports for keyboards, mice, printers, sound, network and Bluetooth only (P309; owner, 20 December 2026: "usb ports
+# shouldn't work except printer, keyboard, mouse, wifi/bt dongle. usb.sticks are specifically restricted"). Early in
+# every start, the menu's tool modes included, before anything a person uses: every USB bus leaves new interfaces
+# unauthorized (70-thinclient-usb.rules decides each one), and every interface already there is set as the rule says;
+# the stick the system runs from is never touched. Desk VMs run the same image, so they apply the same rule.
+[Unit]
+Description=Thin client: USB ports for keyboards, mice, printers, sound, network and Bluetooth only (P309)
+DefaultDependencies=no
+After=systemd-journald.socket systemd-udevd.service systemd-udev-trigger.service
+Wants=systemd-udev-trigger.service
+Before=sysinit.target thinclient-install.service thinclient-kiosk.service thinclient-host-mode.service shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/thinclient-usb apply
+TimeoutStartSec=30
+
+[Install]
+WantedBy=sysinit.target

@@ -1,0 +1,21 @@
+# The PC's hardware clock where Windows is present (owner, 21 December 2026: "detect and correct time to local in next
+# update"; approach agreed 22 December 2026). Early in every start, the menu's tool modes too, before
+# systemd-timesyncd reads /etc/adjtime: Windows present -> LOCAL (timesyncd then never lets the kernel write the
+# hardware clock, so Windows' clock stays as Windows keeps it) and the clock set from the hardware clock read as local
+# time; the thin client only -> UTC, as before. Never stops the start. Why and how: tcclock.py.
+[Unit]
+Description=Thin client: the hardware clock read as local time where Windows is present
+DefaultDependencies=no
+After=systemd-journald.socket systemd-remount-fs.service systemd-udevd.service systemd-udev-trigger.service
+Wants=systemd-udev-trigger.service
+Before=systemd-timesyncd.service time-set.target sysinit.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/thinclient-clock rtc
+TimeoutStartSec=20
+
+[Install]
+WantedBy=sysinit.target

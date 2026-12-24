@@ -57,7 +57,9 @@ class Settings(unittest.TestCase):
         self.assertRegex(tc.TAILSCALE['sha256'], r'^[0-9a-f]{64}$')
         customize = (MODULE / 'customize.sh').read_text(encoding='utf-8')
         self.assertIn('thinclient-tailscaled.service thinclient-tailnet.service thinclient-vnc.service', customize)
-        self.assertIn('is not the pinned', customize, 'the download is checked against the pinned SHA-256')
+        # P303: the pinned download is laid into the cached base (stage 1)
+        self.assertIn('is not the pinned', (MODULE / 'customize-base.sh').read_text(encoding='utf-8'),
+                      'the download is checked against the pinned SHA-256')
 
     def test_the_login_server_reaches_the_image(self):
         s = tc.check_profile({'tailnet': {'login_server': 'https://vpn.example.com'}})
@@ -81,7 +83,7 @@ class Units(unittest.TestCase):
         self.assertIn("'runuser', '-u', 'kiosk'", gate)
         self.assertNotIn('0.0.0.0', gate)
         script = (MODULE / 'rootfs/usr/local/sbin/thinclient-vnc').read_text(encoding='utf-8')
-        self.assertIn('exec /usr/bin/wayvnc --unix-socket "$sock_path"', script)
+        self.assertIn('exec /usr/bin/wayvnc --disable-input --unix-socket "$sock_path"', script)   # view-only
         self.assertNotIn('0.0.0.0', script)
 
 
@@ -452,6 +454,129 @@ class Vault(unittest.TestCase):
         self.assertFalse(any('luksFormat' in c for c in calls), 'and no new one is made')
         self.assertFalse((self.data / 'vault-salt').exists())
 
+    def weak_vault_on(self, stick_code):
+        """A weak PC's old fingerprint vault at a start where `thinclient-stick trial` answers stick_code."""
+        self.tpm.unlink()
+        (self.data / 'vault-salt').write_bytes(b's' * 32)
+        calls, base = self.fake(is_luks=True)
+
+        def run(args, **kwargs):
+            if os.path.basename(args[0]) == 'thinclient-stick':
+                calls.append(list(args))
+                return mock.Mock(returncode=stick_code, stdout=b'', stderr=b'')
+            return base(args, **kwargs)
+        with mock.patch.object(self.mod.subprocess, 'run', side_effect=run), \
+                mock.patch.object(self.mod, 'data_mounted', return_value=True), \
+                mock.patch.object(self.mod, 'fingerprint', return_value=(b'w' * 32, ['cpu', 'nic_mac'])):
+            status = self.mod.open_vault()
+        return status, calls
+
+    def test_a_weak_pc_on_trial_keeps_its_old_vault_untouched(self):
+        # P227 follow-up (owner, 14 December 2026): no wipe while the new version is on trial, so a fallback to the
+        # old version (which still opens the vault) needs no approval
+        status, calls = self.weak_vault_on(0)
+        self.assertEqual(status, 'weak', 'the trial runs as weak, its node in memory')
+        self.assertIn([self.mod.STICK, 'trial'], calls)
+        self.assertFalse(any(c[0] == 'wipefs' for c in calls), 'nothing is wiped during a trial')
+        self.assertFalse(any(c[1:3] == ['open', '--key-file'] for c in calls), 'nor is the vault opened')
+        self.assertFalse(any('luksFormat' in c for c in calls))
+        self.assertTrue((self.data / 'vault-salt').exists(), 'the salt stays for the old version')
+        self.assertTrue((self.run / 'weak-vault-kept').exists())
+        self.mod.set_vault_status(status)
+        self.assertIsNone(self.mod.state_dir())
+
+    def test_a_weak_pc_that_cannot_tell_whether_it_is_on_trial_wipes_nothing(self):
+        status, calls = self.weak_vault_on(3)
+        self.assertEqual(status, 'weak')
+        self.assertFalse(any(c[0] == 'wipefs' for c in calls))
+        self.assertTrue((self.data / 'vault-salt').exists())
+
+    def test_a_weak_pc_not_on_trial_wipes_its_old_vault(self):
+        status, calls = self.weak_vault_on(1)
+        self.assertEqual(status, 'weak')
+        self.assertTrue(any(c[0] == 'wipefs' for c in calls))
+        self.assertFalse((self.data / 'vault-salt').exists())
+        self.assertFalse((self.run / 'weak-vault-kept').exists())
+
+    def test_the_old_vault_is_wiped_once_the_new_version_is_marked_good(self):
+        self.weak_vault_on(0)
+        self.mod.set_vault_status('weak')
+        calls = []
+
+        def run(args, **kwargs):
+            calls.append(list(args))
+            return mock.Mock(returncode=0, stdout=b'', stderr=b'')
+        with mock.patch.object(self.mod.subprocess, 'run', side_effect=run), \
+                mock.patch.object(self.mod, 'data_mounted', return_value=True), \
+                mock.patch.object(self.mod, 'fingerprint', return_value=(b'w' * 32, ['cpu', 'nic_mac'])):
+            self.assertEqual(self.mod.main(['thinclient-tailnet', 'weak-wipe']), 0)
+        self.assertIn(['wipefs', '-a', str(self.part)], calls)
+        self.assertFalse((self.data / 'vault-salt').exists())
+        self.assertFalse((self.run / 'weak-vault-kept').exists())
+
+    def test_weak_wipe_does_nothing_without_the_trial_note(self):
+        (self.data / 'vault-salt').write_bytes(b's' * 32)
+        self.mod.set_vault_status('weak')
+        with mock.patch.object(self.mod.subprocess, 'run') as sub:
+            self.assertEqual(self.mod.cmd_weak_wipe(), 0)
+        sub.assert_not_called()
+        self.assertTrue((self.data / 'vault-salt').exists())
+
+    def test_a_once_weak_stick_pc_binds_a_vault_to_the_new_set(self):
+        # P227 follow-up: a weak PC had no vault; with its stick's serial it is not weak, so a vault is made
+        self.tpm.unlink()
+        calls, run = self.fake(is_luks=False)
+        with mock.patch.object(self.mod.subprocess, 'run', side_effect=run), \
+                mock.patch.object(self.mod, 'data_mounted', return_value=True), \
+                mock.patch.object(self.mod, 'fingerprint',
+                                  return_value=(b'n' * 32, ['cpu', 'nic_mac', 'stick_serial'])):
+            self.assertEqual(self.mod.open_vault(), 'open')
+        self.assertTrue(any('luksFormat' in c for c in calls))
+        self.assertTrue((self.data / 'vault-salt').exists())
+        self.assertFalse((self.run / 'weak-pc').exists(), 'no -weak name')
+
+    def old_vault_with_stick_serial(self, stick_code):
+        """A vault bound by an older version (without the stick's serial) that the new set does not open."""
+        self.tpm.unlink()
+        (self.data / 'vault-salt').write_bytes(b's' * 32)
+        calls, state = [], {'luks': True}
+
+        def run(args, **kwargs):
+            calls.append(list(args))
+            code = 0
+            if args[1:2] == ['isLuks']:
+                code = 0 if state['luks'] else 1
+            elif args[1:3] == ['open', '--key-file']:
+                code = 1 if state['luks'] is True else 0
+            elif args[0] == 'wipefs':
+                state['luks'] = False
+            elif 'luksFormat' in args:
+                state['luks'] = 'new'
+            elif os.path.basename(args[0]) == 'thinclient-stick':
+                code = stick_code if args[1] == 'trial' else 1
+            return mock.Mock(returncode=code, stdout=b'', stderr=b'')
+        with mock.patch.object(self.mod.subprocess, 'run', side_effect=run), \
+                mock.patch.object(self.mod, 'data_mounted', return_value=True), \
+                mock.patch.object(self.mod, 'fingerprint',
+                                  return_value=(b'n' * 32, ['cpu', 'nic_mac', 'stick_serial'])):
+            status = self.mod.open_vault()
+        return status, calls
+
+    def test_an_older_vault_is_kept_untouched_while_the_stick_serial_version_is_on_trial(self):
+        status, calls = self.old_vault_with_stick_serial(0)
+        self.assertEqual(status, 'weak', 'the node stays in memory for this trial start')
+        self.assertNotIn([self.mod.STICK, 'giveup'], calls, 'the trial does not give way: it would never take')
+        self.assertFalse(any(c[0] == 'wipefs' for c in calls))
+        self.assertFalse(any('luksFormat' in c for c in calls))
+        self.assertTrue((self.data / 'vault-salt').exists())
+        self.assertTrue((self.run / 'weak-vault-kept').exists(), 'wiped once the new version is marked good')
+
+    def test_an_older_vault_not_on_trial_gives_way_to_a_vault_bound_to_the_new_set(self):
+        status, calls = self.old_vault_with_stick_serial(1)
+        self.assertEqual(status, 'open')
+        self.assertTrue(any(c[0] == 'wipefs' for c in calls))
+        self.assertTrue(any('luksFormat' in c for c in calls))
+
     def test_a_weak_pc_with_a_tpm_still_seals_to_the_tpm(self):
         # P227 concerns the fingerprint only: a TPM 2.0 seal does not depend on the PC's IDs
         calls, run = self.fake(is_luks=False)
@@ -502,6 +627,232 @@ class Vault(unittest.TestCase):
         self.assertIn('-c 5:TC_VAULT', text)
         for pkg in ('cryptsetup-bin', 'systemd-cryptsetup', 'libtss2-tcti-device0t64'):
             self.assertIn(pkg, tc.packages(tc.check_profile({'stick': True})))
+
+
+class DesktopVaultFile(unittest.TestCase):
+    """P203 follow-up (owner, 22 December 2026: "read and build in this"): an office desktop (the thin client next to
+    Windows) whose vault file is missing on TC_DATA makes it again, so a saved Wi-Fi network survives a restart. Found
+    on a laptop next to Windows whose vault.img had been moved off TC_DATA: no vault at any start since."""
+
+    UUID = '1A2B-3C4D'
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        conf = self.root / 'tailnet.json'
+        self.data, self.run = self.root / 'data', self.root / 'run'
+        self.data.mkdir()
+        self.run.mkdir()
+        conf.write_text(json.dumps({'login_server': 'https://vpn.example.com'}), encoding='utf-8')
+        self.mod = load(conf, self.data, self.run)
+        self.tpm = self.root / 'tpmrm0'
+        self.tpm.write_bytes(b'')
+        self.mod.TPM_DEVICE = str(self.tpm)
+        self.mod.VAULT_PART = str(self.root / 'no-vault-part')
+        self.mod.VAULT = str(self.root / 'vault')
+        self.mod.DATA_LABEL = f'/dev/disk/by-uuid/{self.UUID}'
+        self.cmdline = self.root / 'cmdline'
+        self.desktop(True)
+        patcher = mock.patch.dict(os.environ, {'THINCLIENT_CMDLINE': str(self.cmdline)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for name, value in (('data_mounted', True), ('mount_source', self.mod.DATA_LABEL)):
+            patcher = mock.patch.object(self.mod, name, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.free = 1024 * self.mod.MIB
+        patcher = mock.patch.object(self.mod.shutil, 'disk_usage', side_effect=lambda _: mock.Mock(free=self.free))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.vault_file = self.data / 'vault.img'
+
+    def desktop(self, yes):
+        self.cmdline.write_text('boot=live tc_route=desktop tc_slot=A tc_data=' + self.UUID + '\n' if yes
+                                else 'boot=live tc_slot=A quiet\n', encoding='utf-8')
+
+    def fake(self, trial=1):
+        """subprocess.run: `thinclient-stick trial` answers trial (0 a trial, 1 not, 2 cannot tell); the vault file is
+        not LUKS until luksFormat ran."""
+        calls, state, tokens = [], {'luks': False}, {}
+
+        def run(args, **kwargs):
+            calls.append(list(args))
+            code, out = luks_header(args, tokens)
+            if os.path.basename(args[0]) == 'thinclient-stick':
+                code = trial if args[1:2] == ['trial'] else 1
+            elif args[1:2] == ['isLuks']:
+                code = 0 if state['luks'] else 1
+            elif 'luksFormat' in args:
+                state['luks'] = True
+            return mock.Mock(returncode=code, stdout=out, stderr=b'')
+        return calls, run
+
+    def open_vault(self, trial=1, **patches):
+        calls, run = self.fake(trial)
+        with mock.patch.object(self.mod.subprocess, 'run', side_effect=run):
+            if patches:
+                with mock.patch.multiple(self.mod, **patches):
+                    return self.mod.open_vault(), calls
+            return self.mod.open_vault(), calls
+
+    def assert_nothing_made(self, calls):
+        self.assertFalse(self.vault_file.exists(), 'no vault file is made')
+        self.assertFalse((self.data / 'vault.img.new').exists())
+        self.assertFalse(any('luksFormat' in c for c in calls), 'no vault is made')
+
+    def test_a_desktop_without_its_vault_file_makes_it_and_opens_a_vault(self):
+        status, calls = self.open_vault()
+        self.assertEqual(status, 'open')
+        self.assertEqual(self.vault_file.stat().st_size, 64 * 1024 * 1024, 'the size the installers give it')
+        self.assertFalse((self.data / 'vault.img.new').exists())
+        fmt = [c for c in calls if 'luksFormat' in c][0]
+        self.assertEqual(fmt[-1], str(self.vault_file), 'the vault is made in the file on TC_DATA')
+        self.assertTrue(any(c[0].endswith('systemd-cryptenroll') for c in calls), 'sealed to the PC\'s TPM 2.0')
+        self.assertIn([self.mod.STICK, 'trial'], calls, 'made only after the start was found not to be a trial')
+
+    def test_a_vault_file_that_is_there_is_never_made_again(self):
+        # a short file (not the installers'): kept as it is, whatever it holds
+        self.vault_file.write_bytes(b'keep me')
+        status, calls = self.open_vault()
+        self.assertEqual(status, 'none')
+        self.assertEqual(self.vault_file.read_bytes(), b'keep me')
+        self.assertFalse(any('luksFormat' in c for c in calls))
+
+    def test_never_on_a_stick_start(self):
+        # a stick (or a whole-disk PC) keeps its vault in its TC_VAULT partition; a stick made before the vault keeps
+        # its state on its own TC_DATA as before
+        self.desktop(False)
+        status, calls = self.open_vault()
+        self.assertEqual(status, 'none')
+        self.assert_nothing_made(calls)
+
+    def test_never_on_a_partition_that_is_not_the_desktops_own_tc_data(self):
+        # what is mounted at the data folder is not the partition the start menu named by its ID (a plugged-in
+        # stick's TC_DATA, or any other partition of the PC, Windows' among them): nothing is written there
+        for source in ('/dev/sdb2', '/dev/nvme0n1p3', ''):
+            with self.subTest(source=source), mock.patch.object(self.mod, 'mount_source', return_value=source):
+                status, calls = self.open_vault()
+                self.assertEqual(status, 'none')
+                self.assert_nothing_made(calls)
+        self.mod.DATA_LABEL = '/dev/disk/by-label/TC_DATA'   # no ID on the command line: by label only, never
+        status, calls = self.open_vault(mount_source=mock.Mock(return_value='/dev/disk/by-label/TC_DATA'))
+        self.assertEqual(status, 'none')
+        self.assert_nothing_made(calls)
+        with mock.patch.object(self.mod, 'data_mounted', return_value=False):
+            status, calls = self.open_vault()
+        self.assertEqual(status, 'none')
+        self.assert_nothing_made(calls)
+
+    def test_a_weak_pc_without_a_tpm_still_keeps_no_vault(self):
+        # P227 (owner, 12 December 2026), unchanged: such a PC keeps no vault, by design
+        self.tpm.unlink()
+        status, calls = self.open_vault(fingerprint=mock.Mock(return_value=(b'w' * 32, ['cpu', 'nic_mac'])))
+        self.assertEqual(status, 'none')
+        self.assert_nothing_made(calls)
+
+    def test_a_pc_without_a_tpm_but_enough_ids_gets_a_fingerprint_vault(self):
+        self.tpm.unlink()
+        status, calls = self.open_vault(fingerprint=mock.Mock(return_value=(b'x' * 32, ['product_uuid', 'nic_mac'])))
+        self.assertEqual(status, 'open')
+        self.assertTrue(self.vault_file.exists())
+        self.assertTrue(any(c[1:3] == ['open', '--key-file'] for c in calls), 'bound to the hardware fingerprint')
+
+    def test_never_during_a_trial(self):
+        # a vault sealed to a trial that falls back would not open at the good start; made at the next start
+        for trial in (0, 2):   # a trial, or it cannot be told
+            with self.subTest(trial=trial):
+                status, calls = self.open_vault(trial=trial)
+                self.assertEqual(status, 'none')
+                self.assert_nothing_made(calls)
+
+    def test_not_without_room_on_tc_data(self):
+        self.free = 100 * self.mod.MIB
+        status, calls = self.open_vault()
+        self.assertEqual(status, 'none')
+        self.assert_nothing_made(calls)
+
+    def test_a_write_that_fails_leaves_nothing_behind(self):
+        with mock.patch.object(self.mod.os, 'replace', side_effect=OSError('no space left on device')):
+            status, calls = self.open_vault()
+        self.assertEqual(status, 'none')
+        self.assert_nothing_made(calls)
+
+    def plain_state(self):
+        (self.data / 'tailscale').mkdir()
+        (self.data / 'tailscale' / 'tailscaled.state').write_text('{"node": "key"}', encoding='utf-8')
+        (self.data / 'enrolment').mkdir()
+        (self.data / 'enrolment' / 'enrol.json').write_text('{}', encoding='utf-8')
+        (self.data / 'enrolment-node.json').write_text('{"login_server": "x"}', encoding='utf-8')
+        Path(self.mod.VAULT).mkdir()
+        self.mod.set_vault_status('open')
+
+    def test_the_state_kept_on_tc_data_without_a_vault_moves_into_it(self):
+        # the PC keeps its approval and its company, and no key stays on TC_DATA in the clear
+        self.plain_state()
+        with mock.patch.object(self.mod, 'mounted', return_value=True):
+            self.mod.move_plain_state()
+            self.assertEqual(self.mod.state_dir(), os.path.join(self.mod.VAULT, 'tailscale'))
+        vault = Path(self.mod.VAULT)
+        self.assertEqual((vault / 'tailscale' / 'tailscaled.state').read_text(encoding='utf-8'), '{"node": "key"}')
+        self.assertTrue((vault / 'enrolment' / 'enrol.json').exists())
+        self.assertTrue((vault / 'enrolment-node.json').exists())
+        for name in ('tailscale', 'enrolment', 'enrolment-node.json'):
+            self.assertFalse((self.data / name).exists(), name)
+        self.assertFalse((vault / self.mod.MOVING).exists())
+
+    def test_a_vault_that_holds_a_state_already_is_never_overwritten(self):
+        self.plain_state()
+        (Path(self.mod.VAULT) / 'tailscale').mkdir()
+        with mock.patch.object(self.mod, 'mounted', return_value=True):
+            self.mod.move_plain_state()
+        self.assertFalse((Path(self.mod.VAULT) / 'tailscale' / 'tailscaled.state').exists())
+        self.assertTrue((self.data / 'tailscale' / 'tailscaled.state').exists(), 'TC_DATA left as it is')
+
+    def test_nothing_moves_on_a_stick_or_without_an_open_vault(self):
+        self.plain_state()
+        self.desktop(False)   # a stick made before the vault keeps its state on its own TC_DATA
+        with mock.patch.object(self.mod, 'mounted', return_value=True):
+            self.mod.move_plain_state()
+        self.desktop(True)
+        self.mod.set_vault_status('none')
+        with mock.patch.object(self.mod, 'mounted', return_value=True):
+            self.mod.move_plain_state()
+        self.assertTrue((self.data / 'tailscale' / 'tailscaled.state').exists())
+        self.assertFalse((Path(self.mod.VAULT) / 'tailscale').exists())
+
+    def test_nothing_moves_from_a_partition_that_is_not_the_desktops_own_tc_data(self):
+        # the state there belongs to another device (a plugged-in stick's TC_DATA): never moved, never wiped
+        self.plain_state()
+        with mock.patch.object(self.mod, 'mounted', return_value=True), \
+                mock.patch.object(self.mod, 'mount_source', return_value='/dev/sdz9'):
+            self.mod.move_plain_state()
+        self.assertTrue((self.data / 'tailscale' / 'tailscaled.state').exists())
+        self.assertFalse((Path(self.mod.VAULT) / 'tailscale').exists())
+
+    def test_a_copy_that_fails_leaves_the_state_on_tc_data(self):
+        self.plain_state()
+        with mock.patch.object(self.mod, 'mounted', return_value=True), \
+                mock.patch.object(self.mod.shutil, 'copy2', side_effect=OSError('disk error')):
+            self.mod.move_plain_state()
+        for name in ('tailscale', 'enrolment', 'enrolment-node.json'):
+            self.assertTrue((self.data / name).exists(), name)
+            self.assertFalse((Path(self.mod.VAULT) / name).exists(), 'all or nothing: ' + name)
+
+    def test_the_move_comes_before_the_enrolment_is_read(self):
+        # thinclient-enrol keeps the company where the node keeps its state (state_base, RESET_STATE) and opens the
+        # vault through `prepare` before it reads it: the move is part of `prepare`
+        order = []
+        with mock.patch.object(self.mod, 'open_vault', side_effect=lambda: order.append('open') or 'open'), \
+                mock.patch.object(self.mod, 'move_plain_state', side_effect=lambda: order.append('move')), \
+                mock.patch.object(self.mod, 'wait_for_tpm'), mock.patch.object(self.mod, 'note_ids'), \
+                mock.patch.object(self.mod, 'state_dir', return_value=None):
+            self.mod.cmd_prepare()
+        self.assertEqual(order, ['open', 'move'])
+        enrol = (MODULE / 'rootfs/usr/local/sbin/thinclient-enrol').read_text(encoding='utf-8')
+        self.assertIn("RESET_STATE = (tcenrol.FOLDER, 'tailscale', tcenrol.NODE_NAME)", enrol)
+        lib = (MODULE / 'rootfs/usr/local/lib/thinclient/tcenrol.py').read_text(encoding='utf-8')
+        self.assertIn("FOLDER = 'enrolment'", lib)
+        self.assertIn("NODE_NAME = 'enrolment-node.json'", lib)
+        self.assertEqual(set(self.mod.PLAIN_STATE), {'enrolment', 'tailscale', 'enrolment-node.json'})
 
 
 class Fingerprint(unittest.TestCase):
@@ -590,6 +941,102 @@ class Fingerprint(unittest.TestCase):
         (self.root / 'run' / 'weak-pc').write_text('', encoding='utf-8')
         self.assertTrue(self.mod.weak_suffix() == '-weak')
 
+    def test_the_ids_found_are_named_by_label_never_by_value(self):
+        # P227 follow-up (owner, 14 December 2026): the start log and the support report name the IDs found
+        try:
+            self.pc(uuid='00000000-0000-0000-0000-000000000000', board='Default string', disk='')
+        except OSError:
+            self.skipTest('symlinks or this path not allowed here')
+        line = self.mod.ids_line()
+        self.assertEqual(line, 'hardware IDs found: cpu, nic_mac (weak: fewer than two of product_uuid, board_serial, '
+                               'disk_serial, nic_mac)')
+        with mock.patch('builtins.print') as out:
+            self.mod.note_ids()
+        self.assertEqual(out.call_args.args[0], line)
+        self.assertEqual((self.root / 'run' / 'hardware-ids').read_text(encoding='utf-8').strip(), line)
+
+    def test_a_strong_pc_names_its_ids_and_no_values(self):
+        try:
+            self.pc()
+        except OSError:
+            self.skipTest('symlinks or this path not allowed here')
+        line = self.mod.ids_line()
+        self.assertEqual(line, 'hardware IDs found: product_uuid, board_serial, cpu, disk_serial, nic_mac '
+                               '(not weak: 4 of product_uuid, board_serial, disk_serial, nic_mac)')
+        for value in ('4c4c4544', 'cn7016345b00k1', '00:1a:2b', 's4ewnx0r', 'genuineintel'):
+            self.assertNotIn(value, line.lower())
+
+    def stick_pc(self, serial, ids=('placeholder',)):
+        """A white-box PC (placeholder SMBIOS, no internal disk, an onboard card) started from a USB stick whose
+        iSerial is `serial` (P227 follow-up, owner, 14 December 2026)."""
+        import shutil
+        if 'placeholder' in ids:
+            self.pc(uuid='03000200-0400-0500-0006-000700080009', board='To be filled by O.E.M.', disk='')
+        else:
+            self.pc()
+        shutil.rmtree(self.sys / 'sys/block/sda')
+        shutil.rmtree(self.sys / 'sys/block/sdb')
+        usb = self.sys / 'sys/devices/pci0000:00/0000:00:1d.7/usb1/1-1'
+        scsi = usb / '1-1:1.0/host6/target6:0:0/6:0:0:0'
+        (scsi / 'block/sdb/sdb5').mkdir(parents=True, exist_ok=True)
+        (usb / 'idVendor').write_text('0781\n', encoding='utf-8')
+        (usb / 'serial').write_text(serial + '\n', encoding='utf-8')
+        (scsi / 'block/sdb/removable').write_text('1\n', encoding='utf-8')
+        if (self.sys / 'sys/block/sdb').exists() or (self.sys / 'sys/block/sdb').is_symlink():
+            (self.sys / 'sys/block/sdb').unlink()
+        os.symlink(scsi / 'block/sdb', self.sys / 'sys/block/sdb', target_is_directory=True)
+        os.symlink(scsi, scsi / 'block/sdb/device', target_is_directory=True)
+        (self.sys / 'sys/class/block').mkdir(parents=True, exist_ok=True)
+        link = self.sys / 'sys/class/block/sdb5'
+        if not link.is_symlink():
+            os.symlink(scsi / 'block/sdb/sdb5', link, target_is_directory=True)
+        part = self.root / 'dev' / 'sdb5'
+        part.parent.mkdir(exist_ok=True)
+        part.write_bytes(b'')
+        self.mod.VAULT_PART = str(part)
+
+    def symlinks_or_skip(self, **kw):
+        try:
+            self.stick_pc(**kw)
+        except OSError:
+            self.skipTest('symlinks or this path not allowed here')
+
+    def test_a_stick_pc_short_of_ids_counts_the_sticks_serial(self):
+        self.symlinks_or_skip(serial='4C530001230512116583')
+        self.assertEqual(self.mod.fingerprint()[1], ['cpu', 'nic_mac', 'stick_serial'])
+        self.assertFalse(self.mod.weak_ids(), 'no longer a weak PC')
+        line = self.mod.ids_line()
+        self.assertEqual(line, 'hardware IDs found: cpu, nic_mac, stick_serial (not weak: 2 of product_uuid, '
+                               'board_serial, disk_serial, nic_mac, stick_serial)')
+        self.assertNotIn('4c530001', line.lower())
+        salt = b's' * 32
+        key = self.mod.fingerprint_key(salt)[0]
+        self.assertEqual(self.mod.fingerprint_key(salt)[0], key, 'the same key at the next start: the vault opens')
+        (self.sys / 'sys/devices/pci0000:00/0000:00:1d.7/usb1/1-1/serial').write_text('4C530009998887776665\n',
+                                                                                         encoding='utf-8')
+        self.assertNotEqual(self.mod.fingerprint_key(salt)[0], key, 'a copy on another stick does not open it')
+
+    def test_a_placeholder_stick_serial_does_not_count(self):
+        self.symlinks_or_skip(serial='x')
+        for serial in ('000000000000', 'Default string', ''):
+            (self.sys / 'sys/devices/pci0000:00/0000:00:1d.7/usb1/1-1/serial').write_text(serial + '\n',
+                                                                                             encoding='utf-8')
+            self.assertNotIn('stick_serial', self.mod.fingerprint()[1], serial)
+            self.assertTrue(self.mod.weak_ids(), serial)
+
+    def test_a_pc_that_is_not_weak_keeps_its_fingerprint(self):
+        self.symlinks_or_skip(serial='4C530001230512116583', ids=('real',))
+        with_stick = self.mod.fingerprint()
+        self.mod.VAULT_PART = str(self.root / 'no-such-part')
+        self.assertEqual(with_stick, self.mod.fingerprint(), 'the stick\'s serial is added only to a weak PC')
+        self.assertNotIn('stick_serial', with_stick[1])
+
+    def test_a_desktop_never_counts_a_stick_serial(self):
+        self.symlinks_or_skip(serial='4C530001230512116583')
+        with mock.patch.object(self.mod, 'on_desktop', return_value=True):
+            self.assertNotIn('stick_serial', self.mod.fingerprint()[1])
+            self.assertTrue(self.mod.weak_ids())
+
     def test_the_key_depends_on_the_pc_and_the_salt(self):
         with mock.patch.object(self.mod, 'fingerprint', return_value=(b'a' * 32, ['cpu', 'nic_mac'])):
             k1, _ = self.mod.fingerprint_key(b'1' * 32)
@@ -657,6 +1104,76 @@ class SigninGate(unittest.TestCase):
         self.assertEqual(gate['tailnet']['signin_hosts'], ['sso.example.com'])
         files = __import__('tcsettings').files(__import__('tcsettings').check(gate))
         self.assertEqual(json.loads(files['etc/thinclient/tailnet.json'][0])['signin_address'], '100.100.0.9')
+
+
+class NodeName(unittest.TestCase):
+    """P287 (17 December 2026): a laptop without a wired card joined as the bare prefix ("thinclient"); every PC now
+    gets prefix-<six hex digits>, from the wired card as before, else the built-in Wi-Fi card, else a hash of one of
+    its own IDs, else a random end kept on the data partition."""
+    setUp = Fingerprint.setUp
+    put = Fingerprint.put
+    pc = Fingerprint.pc
+
+    def link(self, name, device):
+        target = self.sys / device.lstrip('/')
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+            (self.sys / 'sys/class/net' / name).mkdir(parents=True, exist_ok=True)
+            os.symlink(target, self.sys / 'sys/class/net' / name / 'device', target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest('symlinks not allowed here')
+
+    def source(self):
+        return (self.root / 'run' / 'node-name-source').read_text(encoding='utf-8').strip()
+
+    def test_a_wired_card_names_the_pc_as_before(self):
+        try:
+            self.pc()
+        except OSError:
+            self.skipTest('symlinks not allowed here')
+        self.link('wlp0s20f3', '/sys/devices/pci0000:00/0000:00:14.3')
+        self.put('/sys/class/net/wlp0s20f3/address', '8c:17:59:aa:bb:cc\n')
+        self.assertEqual(self.mod.hostname('thinclient'), 'thinclient-3c4d5e')
+        self.assertEqual(self.source(), 'wired card')
+
+    def test_a_laptop_without_a_wired_card_is_named_by_its_built_in_wifi_card(self):
+        self.link('wlp0s20f3', '/sys/devices/pci0000:00/0000:00:14.3')
+        self.put('/sys/class/net/wlp0s20f3/address', '8c:17:59:aa:bb:cc\n')
+        self.assertEqual(self.mod.hostname('thinclient'), 'thinclient-aabbcc')
+        self.assertEqual(self.source(), 'Wi-Fi card')
+
+    def test_a_usb_wifi_adapter_or_a_made_up_address_does_not_name_the_pc(self):
+        self.link('wlx00e04c001122', '/sys/devices/pci0000:00/0000:00:14.0/usb1/1-2/1-2:1.0')
+        self.put('/sys/class/net/wlx00e04c001122/address', '00:e0:4c:00:11:22\n')
+        self.link('wlp1s0', '/sys/devices/pci0000:00/0000:00:1c.0/0000:01:00.0')
+        self.put('/sys/class/net/wlp1s0/address', '3a:11:22:33:44:55\n')   # locally administered: random
+        self.put('/sys/class/dmi/id/product_uuid', '4c4c4544-0042-3510-8051-b4c04f4d3132\n')
+        name = self.mod.hostname('thinclient')
+        self.assertRegex(name, r'^thinclient-[0-9a-f]{6}$')
+        self.assertNotIn(name[-6:], ('001122', '334455'))
+        self.assertEqual(self.source(), 'hardware ID product_uuid')
+
+    def test_no_card_names_the_pc_by_a_hash_of_its_own_id_never_the_id(self):
+        self.put('/sys/class/dmi/id/product_uuid', '4c4c4544-0042-3510-8051-b4c04f4d3132\n')
+        first = self.mod.hostname('thinclient')
+        self.assertRegex(first, r'^thinclient-[0-9a-f]{6}$')
+        self.assertNotIn(first[-6:], '4c4c4544-0042-3510-8051-b4c04f4d3132')
+        self.assertEqual(self.mod.hostname('thinclient'), first, 'the same PC keeps its name')
+        self.put('/sys/class/dmi/id/product_uuid', '4c4c4544-0042-3510-8051-b4c04f4d9999\n')
+        self.assertNotEqual(self.mod.hostname('thinclient'), first, 'another PC gets another name')
+
+    def test_a_pc_with_nothing_to_tell_it_apart_keeps_a_random_end_and_is_never_bare(self):
+        self.put('/sys/class/dmi/id/product_uuid', '03000200-0400-0500-0006-000700080009\n')
+        self.put('/sys/class/dmi/id/board_serial', 'Default string\n')
+        with mock.patch.object(self.mod, 'data_mounted', return_value=True):
+            first = self.mod.hostname('thinclient')
+            self.assertRegex(first, r'^thinclient-[0-9a-f]{6}$')
+            self.assertEqual(self.mod.hostname('thinclient'), first, 'kept on the data partition')
+        self.assertEqual(self.source(), 'random, kept on the data partition')
+        with mock.patch.object(self.mod, 'data_mounted', return_value=False):
+            (self.root / 'data' / 'node-name-suffix').unlink()
+            self.assertRegex(self.mod.hostname('thinclient'), r'^thinclient-[0-9a-f]{6}$')
+        self.assertEqual(self.source(), 'random, for this start only')
 
 
 if __name__ == '__main__':

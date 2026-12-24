@@ -9,9 +9,14 @@ ConditionKernelCommandLine=!tc_mode=install
 ConditionKernelCommandLine=!tc_mode=remove
 ConditionKernelCommandLine=!tc_mode=makestick
 ConditionKernelCommandLine=!tc_mode=erase
+ConditionKernelCommandLine=!tc_mode=reset
+ConditionKernelCommandLine=!tc_mode=check
+ConditionPathExists=!/run/thinclient-menu
 
 [Service]
 Type=oneshot
+# P287: each try's line reaches the journal at once (Python holds its output back when it is not a terminal)
+Environment=PYTHONUNBUFFERED=1
 ExecStart=/usr/local/sbin/thinclient-support-report send
 Nice=10
 # Up to 10 minutes waiting for the node to join or for a failed send (P205), then the timer tries again.

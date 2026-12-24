@@ -51,7 +51,7 @@ def _out(task, today, me=None, people=None):
         if key in out:
             out[key] = str(out[key]) if out[key] else None
     out['days_late'] = rules.days_late(task, today)
-    out['due_soon'] = rules.due_soon(task, today)
+    out['due_soon'] = rules.due_soon(task, today, service.soon_days())
     out['waits_for_check'] = rules.waits_for_check(task)
     key = out.pop('source_key', None)
     out.pop('creation', None)
@@ -73,7 +73,7 @@ def mine():
     me, today = _me(), service.today()
     tasks = service.rows()
     people = service.assignable()
-    result = rules.my_tasks(me, tasks, today)
+    result = rules.my_tasks(me, tasks, today, service.soon_days())
     return {'ok': True, 'level': me['level'], 'today': today.isoformat(), 'counts': result['counts'],
             'groups': {key: _named([_out(t, today, me, people) for t in found])
                        for key, found in result['groups'].items()},
@@ -86,7 +86,8 @@ def board(project=None, department=None, person=None):
     work for `project`, no department for `department`, unassigned for `person`."""
     me, today = _me(), service.today()
     people = service.assignable()
-    result = rules.board(me, service.rows(), today, project=project, department=department, user=person)
+    result = rules.board(me, service.rows(), today, project=project, department=department, user=person,
+                         soon_days=service.soon_days())
     result['tasks'] = _named([_out(t, today, me, people) for t in result['tasks']])
     for row in result['by_person']:
         row['label'] = (people.get(row['user']) or {}).get('label') or row['user'] or 'Unassigned'

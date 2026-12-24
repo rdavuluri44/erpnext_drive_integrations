@@ -8,6 +8,7 @@ Run:  PYTHONUTF8=1 PYTHONPATH=. python tests/portal/test_request_trace.py
 import datetime
 import json
 import sys
+import time
 import types
 import unittest
 from pathlib import Path
@@ -51,7 +52,18 @@ class Trace(unittest.TestCase):
         row = self.request()
         self.assertEqual(row, {'doctype': trace.LOG, 'user': 'user-a', 'device': 'phone',
                                'method': 'erpnext_drive_integrations.custom_hr.api.self_check_in', 'code': 'done',
-                               'http_status': 200, 'request_id': ID, 'app_version': '1.4.0'})
+                               'http_status': 200, 'request_id': ID, 'app_version': '1.4.0', 'server_ms': None})
+
+    def test_the_row_has_the_servers_own_time(self):
+        with mock.patch.object(trace.time, 'monotonic', side_effect=[100.0, 100.2504]):
+            trace.before_request()
+            self.assertEqual(self.request()['server_ms'], 250)
+
+    def test_the_server_time_is_taken_before_the_rows_own_work(self):
+        # The rollback (and the row's insert) are not the request's work.
+        frappe.db = Bag(commit=lambda: None, rollback=lambda: time.sleep(0.2))
+        trace.before_request()
+        self.assertLess(self.request()['server_ms'], 150)
 
     def test_the_outcome_is_a_code_never_a_value(self):
         for response, status, code in (({'code': 'phone_only', 'message': {'code': 'x'}}, 403, 'phone_only'),
@@ -190,11 +202,16 @@ class Trace(unittest.TestCase):
     def test_the_hooks_and_the_record_type(self):
         from erpnext_drive_integrations.portal import hooks
         self.assertIn('erpnext_drive_integrations.portal.trace.after_request', hooks.after_request)
+        self.assertLess(hooks.before_request.index('erpnext_drive_integrations.portal.trace.before_request'),
+                        hooks.before_request.index('erpnext_drive_integrations.portal.sso.before_request'))
         self.assertIn('erpnext_drive_integrations.portal.trace.sweep', hooks.scheduler_events['daily'])
         app = Path(__file__).resolve().parents[2] / 'erpnext_drive_integrations/mobile_push'
         doctype = json.loads((app / 'doctype/app_request_trace/app_request_trace.json').read_text(encoding='utf-8'))
         self.assertEqual([f['fieldname'] for f in doctype['fields']],
-                         ['user', 'device', 'method', 'code', 'http_status', 'request_id', 'app_version'])
+                         ['user', 'device', 'method', 'code', 'http_status', 'request_id', 'app_version', 'server_ms'])
+        # P336: the speed records are matched by request ID, so it is indexed (and a changed form is migrated by `modified`).
+        self.assertEqual([f['fieldname'] for f in doctype['fields'] if f.get('search_index')], ['user', 'request_id'])
+        self.assertGreater(doctype['modified'], doctype['creation'])
         self.assertEqual([(p['role'], p['read'], p['write'], p['create']) for p in doctype['permissions']],
                          [('System Manager', 1, 0, 0)])
         report = json.loads((app / 'report/app_request_trace/app_request_trace.json').read_text(encoding='utf-8'))

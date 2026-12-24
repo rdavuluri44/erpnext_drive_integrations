@@ -580,6 +580,18 @@ class Reconstruction(unittest.TestCase):
         # frontend build ran out of memory on an 8 GB host without this.
         dockerfile=(ROOT/'deployment/erp/Dockerfile.addon').read_text()
         self.assertRegex(dockerfile,r'NODE_OPTIONS=--max-old-space-size=\d+ yarn build')
+    def test_addon_builds_insights_before_copying_our_app(self):
+        # P306: the Insights patch and frontend build must sit above every COPY of our app, so a change to our app
+        # reuses the cached Insights layer. Above it only the patch script itself may be copied.
+        lines=[l.strip() for l in (ROOT/'deployment/erp/Dockerfile.addon').read_text().splitlines()]
+        build=next(i for i,l in enumerate(lines) if 'patch_insights_session.py /home/frappe' in l)
+        self.assertIn('yarn build',lines[build+1])
+        copies=[l for l in lines[:build] if l.startswith('COPY')]
+        self.assertEqual(copies,['COPY --chown=frappe:frappe integrations/insights/patch_session.py /opt/cloud-build/patch_insights_session.py'])
+        later=[l for l in lines[build:] if l.startswith('COPY')]
+        self.assertTrue(any('erpnext_drive_integrations /home/frappe' in l for l in later))
+        self.assertTrue(any(l.startswith('RUN') and 'pip install --no-deps -e' in l for l in lines[build:]))
+        self.assertEqual(lines[-1],'USER frappe')
     def test_prepare_erp_only_without_other_app_secrets_or_editor_artifacts(self):
         with tempfile.TemporaryDirectory() as temp:
             profile={'instance':'isolated-test','tier':'test','domain':'example.com',

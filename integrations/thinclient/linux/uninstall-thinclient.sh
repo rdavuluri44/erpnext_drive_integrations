@@ -17,11 +17,27 @@
 # deleted the same way, and its space stays unallocated: Linux never grows C:. When Windows' own record could be read
 # ("windows_ntfs"), it is renamed install.json.removed-from-stick, so uninstall-thinclient.ps1 in Windows finishes the
 # rest (C: grown back, Fast startup as it was, the scheduled task and Windows' copy of the boot entry removed).
+# P296 (owner, 18 December 2026): a failure shows "The removal did not finish. Run it again to complete it." once
+# something was changed, else "It did not work. Nothing was changed."; what failed, and the tools' own error output, go
+# to install-errors.log beside the record, never to the screen (a dry run shows them). Progress lines say "the thin
+# client's data", not TC_DATA, and name no device or folder.
 # Written with AI assistance (Claude Code).
 set -euo pipefail
 
 say() { printf '[thin client] %s\n' "$*"; }
-die() { say "$*" >&2; exit 1; }
+changed=0   # 1 from the first change on
+errlog=''
+log() {
+  if [ "${dry:-0}" = 1 ] || [ -z "$errlog" ]; then local m=${*//TC_DATA/the thin client\'s data}; say "${m//TC_INSTALL/the installer stick}"; return 0; fi
+  printf '%s uninstall-thinclient.sh: %s\n' "$(date +%FT%T)" "$*" >> "$errlog" 2>/dev/null || true
+}
+shown=0
+failed_text() {
+  shown=1
+  if [ "$changed" = 1 ]; then say 'The removal did not finish. Run it again to complete it.'
+  else say 'It did not work. Nothing was changed.'; say 'Run the installer again, or tell IT.'; fi
+}
+die() { log "failed: $*"; failed_text; exit 1; }
 state_dir=/var/lib/thinclient
 state=$state_dir/install.json
 esp_type=c12a7328-f81f-11d2-ba4b-00a0c93ec93b
@@ -41,6 +57,7 @@ while [ $# -gt 0 ]; do
 done
 run() {
   if [ "$dry" = 1 ]; then printf '[dry-run] would run:'; printf ' %q' "$@"; printf '\n'; return 0; fi
+  changed=1
   "$@"
 }
 # ---- wipe: begin (P218, 11 December 2026: nothing of the thin client stays in the freed space; tested on its own by
@@ -63,24 +80,31 @@ wipe_partition() { # wipe_partition DISK FIRST_SECTOR LAST_SECTOR SECTOR_BYTES [
   local bytes mb edge files=0
   bytes=$(( ($3 - $2 + 1) * $4 )); mb=$(( bytes / 1048576 ))
   if [ "$mb" -le "$wipe_all_mb" ]; then
-    say "Wiping TC_DATA: all of its $mb MB overwritten with zeros"
+    say "Wiping the thin client's data: all of its $mb MB overwritten with zeros"
     zero_range "$1" $(( $2 * $4 )) "$bytes"
-    [ "${dry:-0}" = 1 ] || say "Wiped $mb MB of TC_DATA (all of it)"
+    [ "${dry:-0}" = 1 ] || say "Wiped $mb MB of the thin client's data (all of it)"
   else
     edge=$(( wipe_edge_mb * 1048576 ))
     if [ -n "${5:-}" ]; then files=$(wipe_files "$5"); fi
-    say "Wiping TC_DATA ($mb MB): its first and last $wipe_edge_mb MB overwritten with zeros"
+    say "Wiping the thin client's data ($mb MB): its first and last $wipe_edge_mb MB overwritten with zeros"
     zero_range "$1" $(( $2 * $4 )) "$edge"
     zero_range "$1" $(( ($3 + 1) * $4 - edge )) "$edge"
-    [ "${dry:-0}" = 1 ] || say "Wiped $files files and $(( 2 * wipe_edge_mb )) MB of TC_DATA's $mb MB"
+    [ "${dry:-0}" = 1 ] || say "Wiped $files files and $(( 2 * wipe_edge_mb )) MB of the thin client's data ($mb MB)"
   fi
 }
 # ---- wipe: end ----
 esp_tmp=''
 cleanup() { if [ -n "$esp_tmp" ]; then umount "$esp_tmp" 2>/dev/null || true; rmdir "$esp_tmp" 2>/dev/null || true; fi; }
-trap cleanup EXIT
+# A command that failed (set -e) ends the script here too: the same texts, the details in the log.
+finish() {
+  local rc=$?
+  cleanup
+  if [ "$rc" -ne 0 ] && [ "$shown" = 0 ]; then log "a command failed (exit code $rc)"; failed_text; fi
+}
+trap finish EXIT
 
-[ "$(id -u)" -eq 0 ] || die 'Run as root: sudo bash uninstall-thinclient.sh'
+[ "$(id -u)" -eq 0 ] || { say 'Run as root: sudo bash uninstall-thinclient.sh'; shown=1; exit 1; }   # no log without root
+if [ "$dry" = 0 ] && mkdir -p "$state_dir" 2>/dev/null; then errlog=$state_dir/install-errors.log; exec 2>> "$errlog"; fi
 [ -f "$state" ] || die "No thin client set up by install-thinclient.sh on this PC ($state is missing)."
 get() { sed -n 's/^ *"'"$1"'": *"\([^"]*\)".*/\1/p' "$state" | head -n1; }
 # A record without a stage is a finished setup. A setup that stopped part-way has a stage, and only what that stage
@@ -90,18 +114,18 @@ order='started partition efi entry done'
 index() { local i=0 s; for s in $order; do [ "$s" = "$1" ] && { echo "$i"; return; }; i=$((i + 1)); done; echo -1; }
 reached() { [ "$(index "$stage")" -ge "$(index "$1")" ]; }
 [ "$(index "$stage")" -ge 0 ] || die "The record has an unknown stage '$stage': nothing removed."
-say "Removing the thin client (setup stage: $stage)"
+log "removing the thin client (setup stage: $stage)"
+say 'Removing the thin client'
 
 # ---- the boot entry, only if recorded, and the old boot order ----
 entry=$(get entry)
 path_is_ours() { efibootmgr -v | grep -i "^Boot$1" | grep -qi 'EFI\\thinclient\\shimx64\.efi'; }
 remove=''
-if [ -n "$entry" ] && command -v efibootmgr >/dev/null 2>&1; then
-  if efibootmgr | grep -qi "^Boot$entry"; then
-    path_is_ours "$entry" || die "Boot entry $entry does not point at \\EFI\\thinclient\\shimx64.efi: not removed."
-    remove=$entry
-  fi
+if [ -n "$entry" ] && command -v efibootmgr >/dev/null 2>&1 && efibootmgr | grep -qi "^Boot$entry"; then
+  path_is_ours "$entry" || die "Boot entry $entry does not point at \\EFI\\thinclient\\shimx64.efi: not removed."
+  remove=$entry
 elif reached entry && command -v efibootmgr >/dev/null 2>&1; then
+  # Also a recorded entry that is gone: the thin client renamed it "Thin Client" under a new number (15 December 2026).
   # The setup stopped between making the entry and recording its number: it is the one pointing at our loader.
   remove=$(efibootmgr -v | grep -i 'EFI\\thinclient\\shimx64\.efi' | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\).*/\1/p' | paste -sd' ' - || true)
 fi
@@ -154,7 +178,7 @@ esp_mount() {
 # ---- the boot files on the EFI partition, from stage efi on ----
 if reached efi; then
   esp_mount
-  say "Removing the boot files from the EFI partition ($esp_mnt)"
+  say 'Removing the boot files from the EFI partition'
   if [ -d "$esp_mnt/EFI/thinclient" ]; then run rm -rf "$esp_mnt/EFI/thinclient"; fi
   if [ -f "$esp_mnt/EFI/debian/grub.cfg" ] && head -n1 "$esp_mnt/EFI/debian/grub.cfg" | grep -q "^$marker"; then
     run rm -f "$esp_mnt/EFI/debian/grub.cfg"
@@ -175,7 +199,7 @@ disk=$(get disk) partnum=$(get partition_number) start=$(get partition_start)
 if reached partition && [ -n "$disk" ] && [ -n "$partnum" ] && [ -n "$start" ]; then
   first=$(sgdisk -i "$partnum" "$disk" 2>/dev/null | sed -n 's/^First sector: *\([0-9]*\).*/\1/p' || true)
   if [ -z "$first" ]; then
-    say "No partition $partnum on $disk: the setup stopped before making it."
+    log "no partition $partnum on $disk: the setup stopped before making it"
   elif [ "$first" != "$start" ]; then
     die "Partition $partnum on $disk starts at sector $first, not at the recorded $start: not removed."
   else
@@ -199,22 +223,36 @@ if reached partition && [ -n "$disk" ] && [ -n "$partnum" ] && [ -n "$start" ]; 
     files_at=''
     if [ -n "$part" ] && [ $(( (last - first + 1) * sector / 1048576 )) -gt "$wipe_all_mb" ] && [ "$dry" = 0 ]; then
       files_at=$(mktemp -d /run/thinclient-wipe.XXXXXX)
-      mount "$part" "$files_at" 2>/dev/null || { say 'TC_DATA could not be mounted: only its first and last part are wiped'; rmdir "$files_at"; files_at=''; }
+      mount "$part" "$files_at" 2>/dev/null || { say "The thin client's data could not be mounted: only its first and last part are wiped"; rmdir "$files_at"; files_at=''; }
     fi
     wipe_partition "$disk" "$first" "$last" "$sector" "$files_at"
     if [ -n "$files_at" ]; then umount "$files_at"; rmdir "$files_at"; fi
     run sync
-    say "Removing the TC_DATA partition (partition $partnum on $disk); its space stays unallocated"
+    say "Removing the thin client's data; its space stays unallocated"
     run sgdisk -d "$partnum" "$disk"
     run partx -d --nr "$partnum" "$disk" 2>/dev/null || true
   fi
+fi
+
+# ---- the desks' disks (TC_DESKS, P281; next to Windows since 20 December 2026): made by the thin client itself, in
+# free space on the same disk; found by their GPT name and Linux type only; their space stays unallocated ----
+if reached partition && [ -n "$disk" ]; then
+  while read -r dn; do
+    [ -n "$dn" ] || continue
+    dname=$(sgdisk -i "$dn" "$disk" 2>/dev/null | sed -n "s/^Partition name: *'\(.*\)'.*/\1/p" || true)
+    dtype=$(sgdisk -i "$dn" "$disk" 2>/dev/null | sed -n 's/^Partition GUID code: *\([0-9A-Fa-f-]*\).*/\1/p' || true)
+    [ "$dname" = TC_DESKS ] && [ "${dtype^^}" = 0FC63DAF-8483-4772-8E79-3D69D8477DE4 ] || continue
+    log "removing the desks' disks (TC_DESKS, partition $dn); their space stays unallocated"
+    run sgdisk -d "$dn" "$disk"
+    run partx -d --nr "$dn" "$disk" 2>/dev/null || true
+  done < <(sgdisk -p "$disk" 2>/dev/null | awk '$1 ~ /^[0-9]+$/ { print $1 }')
 fi
 
 # ---- the copy of the record on the EFI partition (a setup made from the stick, P218), last ----
 if [ "$(get record_on_esp)" = yes ]; then
   esp_mount
   if [ -d "$esp_mnt/$esp_record_dir" ]; then
-    say "Removing the setup's record from the EFI partition ($esp_record_dir)"
+    say "Removing the setup's record from the EFI partition"
     run rm -rf "${esp_mnt:?}/$esp_record_dir"
     run sync
   fi
@@ -239,9 +277,9 @@ if [ "$dry" = 1 ]; then say 'Dry run finished: nothing was changed.'; exit 0; fi
 rm -f "$state" "$state_dir/uninstall-thinclient.sh"
 rmdir "$state_dir" 2>/dev/null || true
 if [ "$origin" = windows ]; then
-  say 'Done. The PC starts Windows as before. TC_DATA'"'"'s space stays unallocated, and Fast startup is left as it is.'
+  say 'Done. The PC starts Windows as before. The space of the thin client'"'"'s data stays unallocated, and Fast startup is left as it is.'
   if [ "$win_marked" = yes ]; then
-    say 'To give the space back to C: and set Fast startup back: start Windows, open the stick'"'"'s TC_INSTALL drive and'
+    say 'To give the space back to C: and set Fast startup back: start Windows, open the installer stick and'
     say 'run uninstall-thinclient.ps1 as administrator (it finishes what Windows has to do itself).'
   else
     say 'To give the space back to C:: in Windows open Disk Management, right-click C: and choose "Extend Volume".'
@@ -251,8 +289,8 @@ if [ "$origin" = windows ]; then
   say 'Delete the PC'"'"'s node on the private network server.'
 elif [ "$origin" = linux ] && [ "$state" != /var/lib/thinclient/install.json ]; then
   say 'Done. The PC starts its own system as before. Delete its node on the private network server.'
-  say 'This setup was made inside the PC'"'"'s Linux: there, sudo bash uninstall-thinclient.sh (from the stick'"'"'s'
-  say 'TC_INSTALL drive) clears what is left inside that Linux (its record and the boot-order service).'
+  say 'This setup was made inside the PC'"'"'s Linux: there, sudo bash uninstall-thinclient.sh (from the installer'
+  say 'stick) clears what is left inside that Linux (its record and the boot-order service).'
 elif reached entry; then
   say 'Done. The PC starts its own system as before. Delete its node on the private network server.'
 else

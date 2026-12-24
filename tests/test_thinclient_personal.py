@@ -114,8 +114,9 @@ class StartPage(unittest.TestCase):
         self.assertIn("location.replace(answered ? next : WORK_LATE); return;", self.PAGE)   # otherwise on to Work
         self.assertIn('href="http://127.0.0.1:8768/choose?profile=work"', self.PAGE)
         self.assertIn('href="http://127.0.0.1:8768/choose?profile=personal"', self.PAGE)
-        self.assertEqual(self.PAGE.count('Your time here is recorded under your name.'), 1)
-        self.assertIn('Nothing is saved. Your time here is', self.PAGE)
+        # P236 follow-up (owner, 15 December 2026): the time-record notice is no longer shown; the record goes on
+        self.assertNotIn('recorded', self.PAGE)
+        self.assertIn('<br>Nothing is saved.</small>', self.PAGE)
         self.assertIn('.choose{display:none', self.PAGE)
         # an offer that ends while the choice is on screen: straight on to the Desk
         self.assertIn("setInterval(async () => { if (!(await sign('personal-offered.js'))) location.replace(next); }, 5000);",
@@ -137,8 +138,8 @@ class StartPage(unittest.TestCase):
 
     def test_the_personal_notice_page(self):
         page = (RFS / 'usr/share/thinclient/personal/start.html').read_text(encoding='utf-8')
-        self.assertIn('Nothing is saved. Your time here is recorded under your name.', page)
-        self.assertIn('never the sites you visit or what you type', page)
+        self.assertIn('<strong>Nothing is saved.</strong>', page)
+        self.assertNotIn('recorded', page, 'P236 follow-up: no notice that time or use is recorded')
 
 
 # ---------- the session log ----------
@@ -719,6 +720,15 @@ class PersonalSessions(CtlCase):
         with self.assertRaises(tcweb.CtlError):
             self.ctl.dispatch(1000, {'verb': 'stop'})                     # root only
 
+    def test_the_work_ticket_for_the_localsend_reports_is_root_only(self):
+        """P311: the LocalSend service (root) reports transfers with the open Work session's ticket."""
+        self.assertEqual(self.ctl.dispatch(0, {'verb': 'work-ticket'}), {})
+        self.ctl.begin(SID, TICKET, 'work', 'ana@example.com')
+        self.assertEqual(self.ctl.dispatch(0, {'verb': 'work-ticket'}),
+                         {'session_id': SID, 'ticket': TICKET, 'user': 'ana@example.com', 'device': 'thinclient-abcdef'})
+        with self.assertRaises(tcweb.CtlError):
+            self.ctl.dispatch(1000, {'verb': 'work-ticket'})              # never the kiosk user
+
     def test_an_image_without_sway_never_opens_personal(self):
         self.ctl.window = tcwindow.Cage()
         with self.assertRaises(tcweb.CtlError) as e:
@@ -919,6 +929,49 @@ class Helper(CtlCase):
         self.handler.profile = Down()
         self.assertEqual(json.loads(self.ask('GET', '/session/status')[1]), {'available': False})
 
+    def test_the_desks_status_call_counts_as_signed_in(self):
+        # P251: only a signed-in person gets the Desk page, and it asks for the status at every load
+        self.assertFalse(self.ctl.presence()['signed_in'])
+        self.ask('GET', '/session/status')
+        self.assertTrue(self.ctl.presence()['signed_in'])
+        self.ask('POST', '/session/end', {'reason': 'sign-out'})      # its sign-out: the sign-in page follows
+        self.assertFalse(self.ctl.presence()['signed_in'])
+
+
+class Presence(CtlCase):
+    """P251: what thinclient-power asks before it powers the PC off."""
+
+    def test_idle_seconds_follow_the_seat(self):
+        self.assertEqual(self.ctl.presence(), {'signed_in': False, 'idle_seconds': 0})
+        self.ctl.seat(True, 30)
+        self.clock.now += 100
+        self.assertEqual(self.ctl.presence()['idle_seconds'], 130)
+        self.ctl.seat(False)
+        self.assertEqual(self.ctl.presence()['idle_seconds'], 0)
+
+    def test_a_session_or_the_desk_counts_as_signed_in(self):
+        self.ctl.begin(SID, TICKET, 'work', 'ana@example.com')
+        self.assertTrue(self.ctl.presence()['signed_in'])
+        self.ctl.end('sign-out')
+        self.assertFalse(self.ctl.presence()['signed_in'])
+        self.personal()
+        self.assertTrue(self.ctl.presence()['signed_in'])
+        self.ctl.kiosk_start()
+        self.assertFalse(self.ctl.presence()['signed_in'])
+        # the bar's own status calls (every two seconds) never count; the Desk's do, until the next kiosk start
+        self.ctl.dispatch(1000, {'verb': 'status'})
+        self.assertFalse(self.ctl.presence()['signed_in'])
+        self.ctl.dispatch(1000, {'verb': 'status', 'args': {'desk': True}})
+        self.assertTrue(self.ctl.dispatch(0, {'verb': 'presence'})['signed_in'])
+        self.ctl.kiosk_start()
+        self.assertFalse(self.ctl.presence()['signed_in'])
+
+    def test_sessions_left_open_count_until_the_next_kiosk_start(self):
+        # the service started again under a signed-in person: the PC never powers off under them
+        self.ctl.begin(SID, TICKET, 'work', 'ana@example.com')
+        source = Path(ctl_mod.__file__).read_text(encoding='utf-8')
+        self.assertIn('ctl.desk_seen = bool(ctl.log_.open)\n    ctl.log_.left_open()', source)
+
 
 # ---------- the bar, the windows and the files ----------
 
@@ -926,7 +979,7 @@ class Bar(unittest.TestCase):
     def test_blocks_and_clicks(self):
         blocks = bar_mod.blocks({'warning': False, 'left': None})
         self.assertEqual([b['name'] for b in blocks], ['title', 'notice', 'end'])
-        self.assertEqual(blocks[1]['full_text'], 'Nothing is saved. Your time here is recorded under your name.')
+        self.assertEqual(blocks[1]['full_text'], 'Nothing is saved.')
         self.assertEqual(bar_mod.clicked('[\n'), None)
         self.assertEqual(bar_mod.clicked(',{"name": "end", "button": 1}'), 'end')
         self.assertEqual(bar_mod.clicked('{"name": "notice"}'), 'notice')

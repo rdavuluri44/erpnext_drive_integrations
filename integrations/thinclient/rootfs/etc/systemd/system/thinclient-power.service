@@ -1,0 +1,19 @@
+# The monitor and the PC when nobody uses the thin client (P251; owner, 14 December 2026): the monitor off after
+# power.screen_off_minutes without input, the PC off after power.poweroff_minutes at the sign-in page only (never in a
+# session, never while an update is written), with a notice in the last minute. Reads the times at every round, so a
+# new signed file applies without a restart. Root: it drives sway's IPC socket and powers the PC off.
+[Unit]
+Description=Thin client monitor off and power-off when idle
+After=thinclient-settings.service thinclient-profile-ctl.service
+
+[Service]
+# P281: on a host, each desk VM runs its own (an idle desk powers itself off; the host powers the PC off when every
+# desk is asleep).
+ExecCondition=/usr/local/sbin/thinclient-host is-native
+ExecStart=/usr/local/sbin/thinclient-power serve
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

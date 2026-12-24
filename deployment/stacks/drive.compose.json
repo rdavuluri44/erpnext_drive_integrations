@@ -50,10 +50,16 @@
         "PROXY_ENABLE_BASIC_AUTH": "${CI_DRIVE_OCIS_PROXY_ENABLE_BASIC_AUTH:?Set CI_DRIVE_OCIS_PROXY_ENABLE_BASIC_AUTH}",
         "PROXY_ENABLE_APP_AUTH": "${CI_DRIVE_OCIS_PROXY_ENABLE_APP_AUTH:?Set CI_DRIVE_OCIS_PROXY_ENABLE_APP_AUTH}",
         "THUMBNAILS_RESOLUTIONS": "${CI_DRIVE_OCIS_THUMBNAILS_RESOLUTIONS:?Set CI_DRIVE_OCIS_THUMBNAILS_RESOLUTIONS}",
-        "OCIS_ADD_RUN_SERVICES": "${CI_DRIVE_OCIS_OCIS_ADD_RUN_SERVICES:?Set CI_DRIVE_OCIS_OCIS_ADD_RUN_SERVICES}",
+        "OCIS_ADD_RUN_SERVICES": "${CI_DRIVE_OCIS_OCIS_ADD_RUN_SERVICES:?Set CI_DRIVE_OCIS_OCIS_ADD_RUN_SERVICES},antivirus",
         "PROXY_CSP_CONFIG_FILE_LOCATION": "${CI_DRIVE_OCIS_PROXY_CSP_CONFIG_FILE_LOCATION:?Set CI_DRIVE_OCIS_PROXY_CSP_CONFIG_FILE_LOCATION}",
         "FRONTEND_APP_HANDLER_SECURE_VIEW_APP_ADDR": "${CI_DRIVE_OCIS_FRONTEND_APP_HANDLER_SECURE_VIEW_APP_ADDR:?Set CI_DRIVE_OCIS_FRONTEND_APP_HANDLER_SECURE_VIEW_APP_ADDR}",
-        "IDM_ADMIN_PASSWORD": "${CI_DRIVE_OCIS_IDM_ADMIN_PASSWORD:?Set CI_DRIVE_OCIS_IDM_ADMIN_PASSWORD}"
+        "IDM_ADMIN_PASSWORD": "${CI_DRIVE_OCIS_IDM_ADMIN_PASSWORD:?Set CI_DRIVE_OCIS_IDM_ADMIN_PASSWORD}",
+        "POSTPROCESSING_STEPS": "${CI_DRIVE_OCIS_POSTPROCESSING_STEPS:?Set CI_DRIVE_OCIS_POSTPROCESSING_STEPS}",
+        "ANTIVIRUS_SCANNER_TYPE": "clamav",
+        "ANTIVIRUS_CLAMAV_SOCKET": "tcp://clamav:3310",
+        "ANTIVIRUS_INFECTED_FILE_HANDLING": "delete",
+        "ANTIVIRUS_MAX_SCAN_SIZE": "${CI_DRIVE_OCIS_ANTIVIRUS_MAX_SCAN_SIZE:?Set CI_DRIVE_OCIS_ANTIVIRUS_MAX_SCAN_SIZE}",
+        "STORAGE_USERS_DATA_GATEWAY_URL": "${CI_DRIVE_OCIS_STORAGE_USERS_DATA_GATEWAY_URL:?Set CI_DRIVE_OCIS_STORAGE_USERS_DATA_GATEWAY_URL}"
       },
       "volumes": [
         "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/drive_ocis_0:/etc/ocis",
@@ -69,7 +75,8 @@
             "drive-ocis",
             "office-ocis"
           ]
-        }
+        },
+        "scanner": {}
       },
       "mem_limit": "3g"
     },
@@ -109,7 +116,8 @@
             "drive-collaboration",
             "office-collaboration"
           ]
-        }
+        },
+        "scanner": {}
       },
       "ports": []
     }
@@ -121,6 +129,10 @@
     },
     "default": {
       "internal": true
+    },
+    "scanner": {
+      "external": true,
+      "name": "${SCANNER_NETWORK:?Render with tools/prepare_runtime.py}"
     }
   },
   "volumes": {}

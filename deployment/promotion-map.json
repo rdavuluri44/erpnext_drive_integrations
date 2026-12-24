@@ -18,7 +18,7 @@
       "name": "Field attendance: read-only release checks (P159)",
       "paths": ["erpnext_drive_integrations/custom_hr/**"],
       "stacks": ["erp"],
-      "steps": ["before and after the migrate, run the read-only checks and settle every row they list: bench --site <site> execute erpnext_drive_integrations.custom_hr.service.sites_with_project_managers_who_mark, ...service.project_managers_who_mark_anywhere and ...service.teams_outside_departments (workers whose department their supervisor does not mark for, and workers with no department)"],
+      "steps": ["before and after the migrate, run the read-only checks and settle every row they list: bench --site <site> execute erpnext_drive_integrations.custom_hr.service.sites_with_project_managers_who_mark, ...service.project_managers_who_mark_anywhere and ...service.teams_outside_departments (workers whose department their supervisor does not mark for, and workers with no department)", "before the deploy of the 22 December 2026 change (P325 follow-up), on the version still running: the two read-only queries in docs/guides/field-attendance.md, section 2 step 7 (draft Attendance records nobody can submit after it); HR settles every row they list"],
       "restart": []
     },
     {
@@ -57,11 +57,25 @@
       "restart": ["editor (it saves open documents first; up to five minutes)"]
     },
     {
+      "name": "Office editor plugins (P253)",
+      "paths": ["integrations/onlyoffice/plugins/**"],
+      "stacks": ["editor"],
+      "steps": ["render the editor stack: the plugin folder mount is refreshed in place (no editor restart; the editor lists the folder whenever a file is opened)", "people reopen their spreadsheets to load the new plugin version"],
+      "restart": []
+    },
+    {
       "name": "Mail",
       "paths": ["integrations/mail/**", "deployment/stacks/mail.compose.json", "tools/prepare_mail.py"],
       "stacks": ["mail"],
       "steps": ["build the Mail image (tools/prepare_mail.py) when the overlay or pin changed", "render the Mail stack and redeploy it"],
       "restart": ["webmail and, for stack changes, the mail server"]
+    },
+    {
+      "name": "Mail set-up (P273 and earlier)",
+      "paths": ["integrations/mail/stalwart_bootstrap.py"],
+      "stacks": ["mail"],
+      "steps": ["after the mail stack is redeployed: run integrations/mail/stalwart_bootstrap.py with the deployment's private mail profile (it keeps the sign-in directory, the people policy, the alert webhook and, since P273, the virus scanner's mail filter; it restarts the mail server when any of them changed)", "P273: check the mail server's start-up log has no \"Unable to resolve milter hostname\" line"],
+      "restart": ["the mail server, when the set-up changed something"]
     },
     {
       "name": "DMS",
@@ -74,8 +88,16 @@
       "name": "Chat (Matrix)",
       "paths": ["integrations/chat/**", "deployment/stacks/chat.compose.json"],
       "stacks": ["chat"],
-      "steps": ["render the chat stack and redeploy it (the configure service rewrites both configuration files; the signing key is kept)"],
-      "restart": ["Synapse", "Matrix Authentication Service"]
+      "steps": ["render the chat stack and redeploy it (the configure service rewrites both configuration files and the discovery files; the signing key is kept)", "production: install the chat route file rendered from deployment/production/chat.traefik.yaml (it now carries the PKCE rule, CHAT-17); check the proxy's access log is off or drops query strings; then a sign-in request without S256 gets 403 (the rule holds with encodeQuerySemicolons off or on: proved with Traefik 3.7.20 and 3.8.0)", "where the server name is the company's domain, check https://<server name>/.well-known/matrix/client (production route file: P146)"],
+      "restart": ["Synapse", "Matrix Authentication Service", "the chat link server (links)", "the alert filter (alerts-filter, with the alerts profile)"]
+    },
+    {
+      "name": "Virus scanner (P273)",
+      "paths": ["integrations/scanner/**", "deployment/stacks/scanner.compose.json"],
+      "stacks": ["scanner"],
+      "steps": ["first release only: add scanner to the profile's projects (if the profile lists them) and deploy the scanner stack before drive, mail, chat and dms, which join its network", "render the scanner stack and redeploy it; the signature volume is kept (a new volume downloads the signatures again, about 300 MB)", "check that the scanner is healthy and answers (integrations/monitoring/scanner_probe.py), and install the cloud-scanner-monitor timer on the host"],
+      "restart": ["virus scanner (Drive uploads wait, mail is deferred, chat and document uploads are refused for about a minute)"],
+      "not_covered": "the scanner's signature updates from the internet on production's own network: check the freshclam lines in the scanner's log after promotion"
     },
     {
       "name": "Document worker",
@@ -128,6 +150,13 @@
       "live": ["run thinclient-only/thinclient_only_access.py in ak shell (plan, apply with a receipt, check) on the sign-in service; then add_member for each person, per docs/sop/thin-client-only-group.md"]
     },
     {
+      "name": "Site map files (operator tool, P298)",
+      "paths": ["tools/site_map/**"],
+      "stacks": [],
+      "live": ["on the machine the owner chooses (any Linux, Python 3.12+): a venv with tools/site_map/requirements.txt; an upload token whose SHA-256 is set in the ERP site config custom_hr_site_map.upload_token_sha256; a cron job running tools/site_map/make_site_map.py per site every few days (tools/site_map/README.md)"],
+      "not_covered": "The test site covers the upload and the map calls; on production upload one site's map and open it in the app right after the token is set."
+    },
+    {
       "name": "Phone add-on files (operator tool, P135)",
       "paths": ["tools/fetch_face_addon.py"],
       "stacks": [],
@@ -162,7 +191,7 @@
     {
       "name": "Rendering of every stack",
       "paths": ["tools/prepare_runtime.py", "tools/runtime_mounts.py", "tools/render_runtime.py", "tools/coolify_native.py", "deployment/stacks/inputs.json", "deployment/stacks/mounts.json"],
-      "stacks": ["erp", "website", "drive", "editor", "mail", "dms", "processing", "private-dns", "identity", "identity-support", "chat"],
+      "stacks": ["erp", "website", "drive", "editor", "mail", "dms", "processing", "private-dns", "identity", "identity-support", "chat", "scanner"],
       "steps": ["render every stack and compare the result with what runs; redeploy the stacks whose rendered files changed"]
     },
     {
@@ -182,6 +211,19 @@
       "paths": ["mobile/**", "mobile-native/**"],
       "stacks": ["mobile"],
       "steps": ["build and distribute the app (no server stack)"]
+    },
+    {
+      "name": "The phone's own alert check and the send-only token's gateway route (P321)",
+      "paths": ["deployment/config/proxy/cloud-native-clients.yaml", "mobile-native/app/src/main/kotlin/com/example/erp/app/WaitCheck.kt"],
+      "stacks": ["proxy", "mobile"],
+      "steps": ["release order (owner's review of #473): install cloud-native-clients.yaml with the route cloud-native-send-token on the production proxy BEFORE, or together with, the first app build that carries WaitCheck; never the app first (send_token.CALLS already lists waiting, so the app starts its check at once)", "right after the proxy step: a GET of notifications.api.waiting with a live send-only token and no cookie answers JSON {count, items}; the same request with a cookie, an Authorization header or ?cmd= is sent to the sign-in; a path outside the 11 is sent to the sign-in"],
+      "not_covered": "The production proxy route cloud-native-send-token: check it right after promotion as in the steps, with a test person's key phone."
+    },
+    {
+      "name": "App release signing (P228)",
+      "paths": ["tools/sign_app_release.sh"],
+      "stacks": [],
+      "steps": ["none on any server: the owner runs it on their own computer from a checkout of main when signing a release (SOP docs/sop/app-signing.md)"]
     },
     {
       "name": "Camera recorder (Frigate TrueNAS app, P46)",
@@ -209,8 +251,15 @@
       "steps": ["on the phone system's VM, from a checkout of main at the promoted commit: a changed pbx-lock.json or install.sh means a new install on a fresh VM (the script refuses an installed one) with FusionPBX's backup taken first; a changed harden.sh or pbx-firewall.sh is applied with sudo sh integrations/pbx/harden.sh", "check that the admin page asks for a login over the tailnet, that the trial extension registers and reaches the echo test, and that nothing answers from outside the allowed networks"]
     },
     {
+      "name": "VM guest TRIM timer (P255)",
+      "paths": ["deployment/vm-guest/**"],
+      "stacks": [],
+      "live": ["in every VM guest on the NAS (the test VM and the other VMs there): install deployment/vm-guest/fstrim.timer.d/daily-before-snapshots.conf as /etc/systemd/system/fstrim.timer.d/daily-before-snapshots.conf, then systemctl daemon-reload && systemctl restart fstrim.timer; systemctl list-timers fstrim.timer shows the next run at 01:30"],
+      "not_covered": "The test VM covers it; each other VM guest is checked with systemctl list-timers fstrim.timer after the install."
+    },
+    {
       "name": "No running stack (documents, tests, checks, operator tools)",
-      "paths": ["*.md", "**/*.md", "LICENSE", ".github/**", ".gitignore", ".gitattributes", ".dockerignore", "modules.json", "docs/**", "tests/**", "tools/check_repository.py", "tools/check_client_identity.py", "tools/check_foreign_commits.py", ".client-identity-fingerprints", "tools/open_source.py", "tools/run_unit_tests.py", "tools/refresh_editor_original.py", "tools/refresh_webmail_overlay_base.py", "tools/make_face_test_crowd.py", "tools/load_test_field.py", "integrations/onlyoffice/upstream.json", "tools/promotion_plan.py", "tools/archive_container_logs.py", "tools/initialize_erp.py", "tools/migrate_asset_references.py", "tools/verify_erp_assets.py", "deployment/runtime.example.json", "deployment/promotion-map.json", "integrations/onlyoffice/sheetview_sanitize.py", "integrations/onlyoffice/editor-wopi.original.ejs", "integrations/authentik/invite-recovery/test_*", "integrations/authentik/invite-recovery/smoke_*", "branding/**", "deployment/face-models/minifasnet-litert/**", "tools/check_decisions_documented.py", "integrations/onlyoffice/filter-view-check.json", "tools/onlyoffice_filter_check.py"],
+      "paths": ["*.md", "**/*.md", "LICENSE", ".github/**", ".gitignore", ".gitattributes", ".dockerignore", "modules.json", "docs/**", "tests/**", "tools/check_repository.py", "tools/check_client_identity.py", "tools/check_foreign_commits.py", ".client-identity-fingerprints", "tools/open_source.py", "tools/run_unit_tests.py", "tools/refresh_editor_original.py", "tools/refresh_webmail_overlay_base.py", "tools/make_face_test_crowd.py", "tools/load_test_field.py", "integrations/onlyoffice/upstream.json", "tools/promotion_plan.py", "tools/erp_image_record.py", "tools/archive_container_logs.py", "tools/initialize_erp.py", "tools/migrate_asset_references.py", "tools/verify_erp_assets.py", "tools/check_erp_mail.py", "deployment/runtime.example.json", "deployment/promotion-map.json", "integrations/onlyoffice/sheetview_sanitize.py", "integrations/onlyoffice/editor-wopi.original.ejs", "integrations/authentik/invite-recovery/test_*", "integrations/authentik/invite-recovery/smoke_*", "branding/**", "deployment/face-models/minifasnet-litert/**", "tools/check_decisions_documented.py", "integrations/onlyoffice/filter-view-check.json", "tools/onlyoffice_filter_check.py"],
       "stacks": []
     },
     {

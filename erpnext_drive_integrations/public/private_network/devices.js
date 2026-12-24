@@ -24,10 +24,17 @@
     return data.message || {};
   }
 
+  // Dates as dd-MMM-yy (22-Dec-26), the site's date format on our own pages (owner, 22 December 2026).
+  const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  // The server's YYYY-MM-DD[ rest] as dd-MMM-yy[ rest].
+  const shown = (text) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})(.*)$/.exec(String(text || ''));
+    return m ? m[3] + '-' + MONTHS[Number(m[2]) - 1] + '-' + m[1].slice(2) + m[4] : text;
+  };
   const when = (value) => {
     if (!value || value.startsWith('0001-')) return '—';
-    const date = new Date(value);
-    return isNaN(date) ? '—' : date.toLocaleString();
+    const d = new Date(value);
+    return isNaN(d) ? '—' : String(d.getDate()).padStart(2, '0') + '-' + MONTHS[d.getMonth()] + '-' + String(d.getFullYear() % 100).padStart(2, '0') + ', ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
   };
 
   function cell(row, text, cls) {
@@ -93,7 +100,7 @@
     const form = event.target;
     try {
       const done = await call('approve', {code: form.code.value, confirm: form.confirm.value});
-      say(`Approved: ${done.name || done.id}, on the network until ${done.until}. Remove its old device below if it is still listed.`);
+      say(`Approved: ${done.name || done.id}, on the network until ${shown(done.until)}. Remove its old device below if it is still listed.`);
       form.reset();
       load();
     } catch (error) { say(error.message, true); }
@@ -105,7 +112,7 @@
     const out = document.getElementById('pn-key-out');
     try {
       const made = await call('one_time_key', {tag: form.tag.value, hours: form.hours.value, confirm: form.confirm.value});
-      out.textContent = `Key for one ${form.tag.value} device, valid until ${made.until}: ${made.key}`;
+      out.textContent = `Key for one ${form.tag.value} device, valid until ${shown(made.until)}: ${made.key}`;
       out.hidden = false;
       form.confirm.value = '';
       say('Copy the key now; it is not shown again.');

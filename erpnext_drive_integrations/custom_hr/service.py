@@ -12,7 +12,7 @@ from frappe.utils import get_datetime, getdate, now_datetime, nowdate, cint
 from erpnext_drive_integrations.custom_hr.access import require_user, require_site, require_manager, eligible_supervisor, site_access, is_manager, is_hr_or_admin, site_ids, self_sites
 from erpnext_drive_integrations.custom_hr.access import approval_access, can_verify, supervised_users, verifier_for, has_membership, APPROVER
 from erpnext_drive_integrations.custom_hr.access import refuse_project_manager, member_site_ids, engineer_leads
-from erpnext_drive_integrations.custom_hr import app_settings, checkout, domain
+from erpnext_drive_integrations.custom_hr import app_settings, checkout, domain, exception_rules
 
 
 def stop(message,code='refused',exc=None):
@@ -438,7 +438,7 @@ def capture(data,actor=None,evidence=None):
         effective['machine_required']=bool(doc.machine_required)
         if doc.state in ('Pending Verification','Submitted','Verified','Approved','Rejected'):
             if doc.request_id==request_id:return {'name':doc.name,'state':doc.state,'revision':doc.revision,'repeated':True}
-            if doc.state=='Rejected':stop('Attendance for this worker and shift was rejected. A rejection is final.','rejected_final')
+            if doc.state=='Rejected':stop(domain.REJECTED_FINAL,'rejected_final')
             frappe.throw('Attendance has already been submitted for this worker and shift.')
         if doc.get('other_team_mark') and not other_team and not (can_capture_own_team or can_capture_subteam):
             frappe.throw('This worker is no longer in one of your departments.', frappe.PermissionError)
@@ -601,6 +601,8 @@ def submit_entry(name, actor=None):
         frappe.throw('This is not your submission.', frappe.PermissionError)
     if doc.state in ('Pending Verification', 'Submitted', 'Verified', 'Approved'):
         return {'name': doc.name, 'state': doc.state}
+    if doc.state == 'Rejected':  # as `capture` refuses it: sent again, it would lose its verifier and be decided anew
+        stop(domain.REJECTED_FINAL, 'rejected_final')
     if engineer_capture and not removed and not own_engineer_team:
         _, _, effective = assignment(doc.employee, doc.site, doc.attendance_date, doc.shift, lock=True)
         if (effective['supervisor'] != doc.responsible_supervisor
@@ -697,8 +699,11 @@ def refusal(name, exc):
         return {'code': 'refused'}
     now = frappe.db.get_value('Field Attendance Entry', name, ['state', 'revision', 'reviewed_by', 'reviewed_at'],
                               as_dict=True) or {}
+    by = now.get('reviewed_by')
+    # P315: the decider's name too, so the app can say who decided first without showing a login.
     return {'code': 'changed', 'state': now.get('state'), 'revision': now.get('revision'),
-            'decided_by': now.get('reviewed_by'), 'decided_at': now.get('reviewed_at') and str(now.get('reviewed_at'))}
+            'decided_by': by, 'decided_by_name': by and person_name(by),
+            'decided_at': now.get('reviewed_at') and str(now.get('reviewed_at'))}
 
 
 def ready_for_approval(doc):
@@ -852,6 +857,11 @@ def self_capture(data):
     if photo:
         from frappe.utils.file_manager import save_file
         doc.photo=save_file(f'field-{doc.name}-1.jpg',photo,'Field Attendance Entry',doc.name,is_private=1).file_url;save(doc)
+    # P298 (Opus review): only an online check-in with the server's own cue and a passed face match confirms a drawn
+    # zone; an offline one, or one whose face is still to be matched, never does.
+    if not missing and not data.get('offline') and not proof.get('cue_offline') and not proof.get('own_face_problem'):
+        drawn_zones('Drawn zone not confirmed by the check-in',
+                    lambda zones:zones.confirm_by_check_in(site.name,user,lat,lon,accuracy,doc.name))
     if hr_needed:
         notify_hr_confirmers(doc,user)
     elif not approve_without_review(doc,own_site_approver):
@@ -862,6 +872,24 @@ def self_capture(data):
         from erpnext_drive_integrations.custom_hr import attendance_exception
         attendance_exception.no_location_check(doc,user)
     return self_answer(doc)
+
+
+def drawn_zones(failed,run):
+    """P298: what a check-in does to the site's zones drawn on the map: kept, it may confirm them on site
+    (site_zones.confirm_by_check_in); rejected, it takes that back (site_zones.unconfirm_rejected). Never stops the
+    check-in or its rejection: `run` (given site_zones) goes under a savepoint, any failure is undone and logged as
+    `failed`. The one exception is a database deadlock: the database undoes the whole request, which fails and is sent again."""
+    try:
+        frappe.db.savepoint('drawn_zone_confirm')
+    except Exception:  # noqa: BLE001  no savepoint: not done, and said
+        frappe.log_error(title=failed)
+        return
+    try:
+        from erpnext_drive_integrations.custom_hr import site_zones
+        run(site_zones)
+    except Exception:  # noqa: BLE001
+        frappe.db.rollback(save_point='drawn_zone_confirm')
+        frappe.log_error(title=failed)
 
 
 def own_photo_proof(data,employee):
@@ -978,6 +1006,9 @@ def hr_confirmations():
     return rows
 
 
+ZONE_KEPT='Drawn zone still confirmed by a rejected check-in'
+
+
 def hr_confirm(name,decision,remarks='',revision=None):
     """HR or the admin confirm (Approve) or reject a project manager's own check-in that needs it (owner, 1 December
     2026). Approve makes the HR attendance; Reject is final and, like every rejection, opens an attendance exception
@@ -993,6 +1024,7 @@ def hr_confirm(name,decision,remarks='',revision=None):
         if doc.state=='Approved' and decision=='Approve' and not checkout_only:
             return {'name':doc.name,'state':'Approved','attendance':doc.attendance,'revision':doc.revision}
         if doc.state=='Rejected' and decision=='Reject':
+            drawn_zones(ZONE_KEPT,lambda zones:zones.unconfirm_rejected(doc.name,user))  # a new request asks again, a resend does not
             return {'name':doc.name,'state':'Rejected','attendance':None,'revision':doc.revision,
                     'exception':attendance_exception.exception_of(doc.name)}
     fail_rule(domain.may_hr_confirm,user,may_confirm_away(doc.site,user),bool(doc.get('hr_confirmation_required')),doc.state,
@@ -1015,6 +1047,7 @@ def hr_confirm(name,decision,remarks='',revision=None):
     answer={'name':doc.name,'state':doc.state,'attendance':doc.attendance,'revision':doc.revision}
     if doc.state=='Rejected':
         answer['exception']=attendance_exception.open_for(doc,user)
+        drawn_zones(ZONE_KEPT,lambda zones:zones.unconfirm_rejected(doc.name,user))
     return answer
 
 
@@ -1193,33 +1226,78 @@ def wfh_check_out(doc,data,site):
             'outside_fence':bool(outside),'hr_confirmation_required':False}
 
 
-def review_many(names,decision,remarks=''):
+def review_many(names,decision=None,remarks='',cause=None,*,site=None):  # P315: site keyword-only, after P316's cause
     """Approve or reject several entries; each is reviewed on its own (all rules apply, and each rejection opens its
     own attendance exception, P156), one failure does not stop the rest, and the result says per entry what happened. An entry is given by its name, or as `{name, revision}`
     with the revision the person saw: then an entry that changed since is not decided (P103). P215: an entry outside
-    every zone of its site is not approved in a batch (`review_one_by_one`, `skipped`); it is approved on its own."""
+    every zone of its site (P313: or checked out away from it; P332: or with any warning the app shows) is not
+    approved in a batch (`review_one_by_one`, `skipped`, P332: `warnings`); it is approved on its own.
+    P315 (owner, 20 December 2026): an entry may carry its own `decision` (`{name, revision, decision}`), which wins
+    over the call's `decision`; an entry with neither is refused on its own (`refused`, the decision rule). With `site`,
+    an entry of another site that the caller may approve refuses the whole call before anything changes (`mixed_sites`);
+    any other is refused on its own (`not_approver`); without `site`, as before.
+    An entry moved to another site after that first check is refused on its own (`mixed_sites`, read under its lock).
+    P316: `cause`, only with Reject, answers every rejection's exception (`review_entry`). It goes with the call's
+    `decision`; an entry whose own decision is Approve is then refused on its own (`cause_not_for_approve`)."""
     # P172: approve only on the key phone, after the day's check-in; nobody away today.
     from erpnext_drive_integrations.custom_hr import presence
     presence.guard('approve')
-    require_user()
+    user=require_user()
+    cause=fail_rule(exception_rules.reject_cause,decision,cause)  # refused for the whole batch, before any entry
     seen={}
     for item in names if isinstance(names,list) else []:
         given=item if isinstance(item,dict) else {'name':item}
-        if given.get('name'):seen.setdefault(str(given['name']),given.get('revision'))
+        if given.get('name'):seen.setdefault(str(given['name']),(given.get('revision'),given.get('decision') or decision))
     if not seen or len(seen)>200:stop('Select between 1 and 200 records.','selection_size')
-    results=[]
-    for name,revision in seen.items():
+    if site:
+        for name in seen:
+            row=frappe.db.get_value('Field Attendance Entry',name,['site'],as_dict=True)
+            # An entry of another site that the caller may approve refuses the list (#457 review: so the answer never
+            # tells anyone that a name exists at a site they do not approve). Any other entry (no site, a site the caller
+            # does not approve, a missing one) is refused on its own in the loop (`not_approver`, `not_found`).
+            if row and row.get('site')!=site and approval_access(frappe._dict(row),user):
+                stop('This list has workers from another site. Nothing was sent. Read the sheet again.','mixed_sites')
+    # P332 (M2, owner, 21 Dec 2026): never a deadlock between batches. Each approval inserts an HR Attendance, and its
+    # naming series row stays locked (FOR UPDATE, Frappe's getseries) until the end of the request; an Employee locked
+    # after it could make two approvers wait for each other. So every Employee row of the batch is locked first, in one
+    # pass in sorted order, before any insert; then the entries are reviewed in (employee, name) order. A single
+    # decision locks one Employee row and then the series row, the same order. One plain read of the employees, before
+    # any lock; the answer stays in the request's order. P332 review: who may review each entry is checked on that
+    # read first, so only the Employee rows of entries this person may review are locked; the others are refused
+    # with no lock (and checked again under the lock in `review_entry`).
+    rows={r['name']:r for r in frappe.get_all('Field Attendance Entry',filters={'name':['in',list(seen)]},
+                                              fields=['name','employee','site','captured_by','verified_by',
+                                                      'hr_confirmation_required'])}
+    employee={name:row['employee'] for name,row in rows.items()}
+    allowed=set()
+    for name,row in rows.items():
+        try:may_review(row,user);allowed.add(name)
+        except (frappe.ValidationError,frappe.PermissionError):frappe.local.response.pop('code',None);frappe.clear_messages()
+    for each in sorted({employee[n] for n in allowed if employee[n]}):
+        frappe.db.sql('SELECT name FROM `tabEmployee` WHERE name=%s FOR UPDATE',(each,))
+    results={}
+    for name in sorted(seen,key=lambda n:(employee.get(n) or '',n)):
+        revision,chosen=seen[name]
         frappe.db.savepoint('review_many')
         try:
-            results.append(dict(review_entry(name,decision,remarks,revision,batch=True),ok=True,code='done'))
+            if name in rows and name not in allowed:may_review(rows[name],user)  # refused as before, with no lock
+            # P332 review: the employee locked above is still the entry's (read under the entry's lock); otherwise it
+            # is refused as changed, and the other Employee row is never locked out of order.
+            if name in employee and (frappe.db.sql('SELECT employee FROM `tabField Attendance Entry` WHERE name=%s FOR UPDATE',
+                                                   (name,)) or [[None]])[0][0]!=employee[name]:
+                stop('This record changed after you opened it. Refresh before deciding.','changed',frappe.TimestampMismatchError)
+            results[name]=dict(review_entry(name,chosen,remarks,revision,batch=True,cause=cause,site=site),ok=True,code='done')
         except (frappe.ValidationError,frappe.PermissionError) as exc:
             frappe.db.rollback(save_point='review_many');frappe.clear_messages()
             rule=frappe.local.response.pop('code',None)  # this entry's refusal is in its own result, not the answer's
+            warnings=frappe.local.response.pop('warnings',None)
             result=dict(name=name,ok=False,error=str(exc),**refusal(name,exc))
             result['rule']=rule or result['code']  # P158: the rule's own code, as `review` answers it at the top
-            if rule=='review_one_by_one':result.update(code=rule,skipped=True)  # P215: approved on its own
-            results.append(result)
-    return results
+            if rule=='review_one_by_one':
+                result.update(code=rule,skipped=True)  # P215: approved on its own
+                if warnings:result['warnings']=warnings  # P332: which warnings, by field name
+            results[name]=result
+    return [results[name] for name in seen]
 
 
 def existing_attendance(doc):
@@ -1286,27 +1364,69 @@ def approve_without_review(doc, own_site_approver=False):
     return True
 
 
-def review_entry(name,decision,remarks='',revision=None,batch=False):
+# P332 (owner, 21 Dec 2026): the fields of every warning the app shows on an entry (Approvals.cautions; the app's
+# SheetReview.WARNING_FIELDS, tied to this list by a test). Each keeps the entry out of a batch approval.
+BATCH_WARNINGS=('verification_flagged','location_missing','face_chosen_by','hand_photo_check','captured_by_removed',
+                'other_team_mark','outside_fence','checkout_outside_fence','outside_zones')
+WARNING_VALUES={'face_chosen_by':('by_hand','picked'),'hand_photo_check':('Does not match','No clear face')}  # the rest: yes/no
+
+
+def batch_warnings(row):
+    """P332: the fields of BATCH_WARNINGS that carry a warning on this entry's row, as the app reads them."""
+    return [f for f in BATCH_WARNINGS if (row.get(f) in WARNING_VALUES[f] if f in WARNING_VALUES else cint(row.get(f)))]
+
+
+def locked_warnings(name):
+    """P332: the entry's warnings from its newest row, read with a lock (the entry is already locked). A plain read
+    could answer from the request's older snapshot and miss a mark a background job made since (the photo check)."""
+    rows=frappe.db.sql(f"SELECT {', '.join(BATCH_WARNINGS)} FROM `tabField Attendance Entry` WHERE name=%s FOR UPDATE",
+                       (name,),as_dict=True)
+    if not rows:stop('Attendance entry was not found.','not_found')
+    return batch_warnings(rows[0])
+
+
+def may_review(doc,user):
+    """Whether this person may review the entry; refused with the reason. P332: `review_many` runs it on its plain read
+    before any lock, and `review_entry` again under the entry's lock."""
+    fail_rule(domain.validate_reviewer,user,doc.get('captured_by'),frappe.db.get_value('Employee',doc.get('employee'),'user_id'),approval_access(doc, user))
+    if doc.get('verified_by') == user:
+        stop('A different approver must review this verified record.', 'own_record', frappe.PermissionError)
+    # Owner, 1 December 2026: HR or the admin decide it, through hr_confirm. After the permission checks (#457 review),
+    # so a caller who may not decide the entry never learns that it waits for HR.
+    if doc.get('hr_confirmation_required'):
+        stop('This check-in away from the site is confirmed by the HR Head (or the approver the admin set), not here.','not_allowed',frappe.PermissionError)
+
+
+def review_entry(name,decision,remarks='',revision=None,batch=False,cause=None,*,site=None):  # P315: site keyword-only
+    # P316: `cause` (optional, only with Reject) answers the rejection's exception at once (`open_for`).
+    cause=fail_rule(exception_rules.reject_cause,decision,cause)
     # P172: approve only on the key phone, after the day's check-in; nobody away today.
     from erpnext_drive_integrations.custom_hr import presence
     presence.decides('Field Attendance Entry', name)
     presence.guard('approve')
     user = require_user()
     doc = lock_entry_for_submission(name)
-    if doc.get('hr_confirmation_required'):  # owner, 1 December 2026: HR or the admin decide it, through hr_confirm
-        stop('This check-in away from the site is confirmed by the HR Head (or the approver the admin set), not here.','not_allowed',frappe.PermissionError)
-    fail_rule(domain.validate_reviewer,user,doc.captured_by,frappe.db.get_value('Employee',doc.employee,'user_id'),approval_access(doc, user))
-    if doc.verified_by == user:
-        stop('A different approver must review this verified record.', 'own_record', frappe.PermissionError)
+    may_review(doc,user)
+    # P315: read again under the lock (it may have moved since the list was checked); after the permission checks,
+    # so a caller who may not decide it hears `not_approver`, never where it is (#457 review).
+    if site and doc.get('site')!=site:
+        stop('This worker moved to another site. Nothing was decided for this worker. Read the sheet again.','mixed_sites')
     check_revision(doc, revision)
     if doc.state=='Approved' and decision=='Approve':return {'name':doc.name,'state':'Approved','attendance':doc.attendance,'revision':doc.revision}
-    if batch and decision=='Approve' and doc.get('outside_zones'):
-        # P215: outside every zone of the site: approved one by one, never in a batch; read under the entry's lock.
-        stop('Outside every zone of the site: open it and approve it on its own.','review_one_by_one')
+    if batch and decision=='Approve' and (found:=locked_warnings(doc.name)):
+        # P215, P313, P332 (owner, 21 Dec 2026): an entry with any warning the app shows is approved one by one, never
+        # in a batch; read under the entry's lock, never from the phone.
+        frappe.local.response['warnings']=found
+        stop('Outside every zone of the site: open it and approve it on its own.' if 'outside_zones' in found
+             else 'Checked out away from the site: open it and approve it on its own.' if 'checkout_outside_fence' in found
+             else 'This entry has a warning: open it and approve it on its own.','review_one_by_one')
     from erpnext_drive_integrations.custom_hr import attendance_exception
     if doc.state=='Rejected' and decision=='Reject':  # a repeat: the exception the first rejection opened, never a second
+        name=attendance_exception.exception_of(doc.name)
+        drawn_zones(ZONE_KEPT,lambda zones:zones.unconfirm_rejected(doc.name,user))  # a new request (current revision) asks again, a resend does not
+        # #460 review: the state the exception has, so the app says what happened and not what this repeat asked for.
         return {'name':doc.name,'state':'Rejected','attendance':None,'revision':doc.revision,
-                'exception':attendance_exception.exception_of(doc.name)}
+                'exception':name,'exception_state':attendance_exception.state_of(name)}
     if not ready_for_approval(doc):
         stop('This record is not ready for final approval.', 'not_ready')
     # Approve, or Reject: final, no reason needed, and it opens an attendance exception for HR and the admin. There
@@ -1322,5 +1442,7 @@ def review_entry(name,decision,remarks='',revision=None,batch=False):
     notify(doc.captured_by,'Attendance rejected: the day is not counted' if doc.state=='Rejected' else f'Attendance {doc.state.lower()}',doc)
     answer={'name':doc.name,'state':doc.state,'attendance':doc.attendance,'revision':doc.revision}
     if doc.state=='Rejected':
-        answer['exception']=attendance_exception.open_for(doc,user)  # in the rejection's transaction, once per entry
+        answer['exception']=attendance_exception.open_for(doc,user,cause)  # in the rejection's transaction, once per entry
+        answer['exception_state']=attendance_exception.state_of(answer['exception'])
+        drawn_zones(ZONE_KEPT,lambda zones:zones.unconfirm_rejected(doc.name,user))
     return answer

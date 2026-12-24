@@ -1,0 +1,11 @@
+# Tests that CI (Linux) may skip, one per line: test id | reason. Read by tools/run_unit_tests.py (P312).
+# Any other skip fails the run. A class marked as skipped is one line, with the class's id.
+test_custom_hr_face.CrowdFile.test_closest_stranger_and_another_model_ignored | numpy is not installed in CI (proposed with P312)
+test_custom_hr_face.CrowdFile.test_the_repository_crowd_fits_the_pinned_model | numpy is not installed in CI (proposed with P312)
+test_custom_hr_face_addon.StrangersAndRegistration.test_the_strangers_are_measured_on_every_site | numpy is not installed in CI (proposed with P312)
+test_custom_hr_face_engine.LiveEngine | needs OpenCV and the face models (265 MB), which are not in the repository
+test_thinclient_desktop.WindowsFlows | Windows only: Windows PowerShell and its file locks
+test_thinclient_desktop.FirstStartList.test_windows_a_new_setup_writes_the_whole_list | Windows only: the installer writes paths with a backslash
+test_thinclient_desktop.FirstStartList.test_windows_an_upgrade_points_the_tools_at_the_good_slot_b | Windows only: the installer writes paths with a backslash
+test_thinclient_testing.AddonWiringTest.test_next_to_windows_xbootldr | mtools, mkfs.vfat or sgdisk is missing on GitHub's runner
+test_thinclient_testing.AddonWiringTest.test_on_a_real_stick_layout | mtools, mkfs.vfat or sgdisk is missing on GitHub's runner

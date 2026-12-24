@@ -6,6 +6,12 @@
   const status = document.getElementById('pn-status');
   const rows = document.getElementById('tw-rows');
   const say = (text, bad) => { status.textContent = text || ''; status.classList.toggle('pn-bad', !!bad); };
+  // The server's YYYY-MM-DD[ rest] as dd-MMM-yy[ rest] (22-Dec-26), our pages' date format (owner, 22 December 2026).
+  const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const shown = (text) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})(.*)$/.exec(String(text || ''));
+    return m ? m[3] + '-' + MONTHS[Number(m[2]) - 1] + '-' + m[1].slice(2) + m[4] : text;
+  };
 
   async function call(method, body) {
     const options = {credentials: 'same-origin', headers: {Accept: 'application/json'}};
@@ -61,7 +67,7 @@
       }
       try {
         const done = await call('approve', {entry: entry.id, last6: input.value});
-        say(`Approved: ${done.name}, on the network until ${done.until || 'its expiry'}.`);
+        say(`Approved: ${done.name}, on the network until ${done.until ? shown(done.until) : 'its expiry'}.`);
       } catch (error) { say(error.message, true); }
       load();
     });

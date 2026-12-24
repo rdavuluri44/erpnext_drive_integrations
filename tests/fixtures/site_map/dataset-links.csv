@@ -1,0 +1,3 @@
+Location,QuadKey,Url,Size,UploadDate
+Somewhere,123301331,https://example.org/qk=123301331/part-1.csv.gz,1KB,2026-11-12
+Somewhere,123012302,https://example.org/qk=123012302/part-2.csv.gz,1KB,2026-11-12

@@ -1,0 +1,31 @@
+# The build VM itself (P279; owner, 16 December 2026). Never started at boot: a connection to
+# thinclient-buildvm-proxy.socket (the private-network interface only) starts it through thinclient-buildvm-proxy@.service,
+# and thinclient-buildvm-idle.timer stops it after builds.idle_stop_minutes without a connection or work, so nothing is
+# held while it is not in use. thinclient-buildvm run decides once more, then sets this unit's ceilings (CPUQuota,
+# MemoryMax) from the settings and becomes QEMU; the person at the PC always comes first (lowest processor weight, nice
+# 19, idle I/O) and the service sits in tcbuildvm.slice, a top-level slice with the idle weight: after the kiosk,
+# the PC's services and every desk (P281). While it is active the idle power-off (P251) waits. Its mounts (TC_BUILD) are its own. Once QEMU runs,
+# ExecStartPost deletes the copy of a join key it has read.
+[Unit]
+Description=Thin client build VM (on demand, P279)
+After=thinclient-settings.service local-fs.target systemd-networkd.service
+Wants=thinclient-buildvm-idle.timer
+
+[Service]
+Type=exec
+Slice=tcbuildvm.slice
+ExecStart=/usr/local/sbin/thinclient-buildvm run
+ExecStartPost=-/usr/local/sbin/thinclient-buildvm started
+ExecStop=/usr/local/sbin/thinclient-buildvm stop
+TimeoutStopSec=150
+KillMode=mixed
+Nice=19
+CPUWeight=idle
+IOSchedulingClass=idle
+IOWeight=1
+MemorySwapMax=0
+OOMScoreAdjust=1000
+PrivateMounts=yes
+PrivateTmp=yes
+ProtectHome=yes
+NoNewPrivileges=yes

@@ -11,6 +11,12 @@ admin finds it, types its last six characters as the person spells them, and app
 so the page never approves without that match. The ERP then asks the approval service next to the control server
 (`integrations/headscale/thinclient_approval.py`); the ERP never holds the control server's API key.
 
+P366 (owner, 23 December 2026: "steps 3 and 4 on from day 1"): a PC with a TPM 2.0 adds six characters made from its
+TPM's endorsement key to the code it shows (condition a), and sends them with its message (`tpm`). The admin types the
+last six characters as before, so the typed match is then on the TPM's six: the admin approves that exact TPM, and the
+ERP pins it (private_network/tpm.py) when the same PC proved that TPM a moment before. The control server still gets
+only its own code.
+
 Site config `cloud_thinclient_approval` (written by the deployment profile, never in Git):
   {"url": "http://100.64.0.10:8087", "token": "<the service's token, from the password manager>"}
 `enabled: false`, or no block, turns the page off (`not_available`); the typed-code command is not affected.
@@ -30,6 +36,7 @@ MACHINE_KEY = re.compile(r'[0-9a-f]{32}')
 # A thin client's node name: its prefix, six hexadecimal digits, `-weak` on a weak PC (the service checks the prefix).
 NAME = re.compile(r'[a-z][a-z0-9-]{0,40}-[0-9a-f]{6}(-weak)?')
 ENTRY_ID = re.compile(r'[0-9a-f]{16}')
+TPM_CODE = re.compile(r'[A-Z2-7]{6}')   # P366: the six characters from the PC's TPM (tpm_proof.tpm_code)
 TYPED = 6                 # the admin types the code's last six characters (owner's flow)
 FRESH_SECONDS = 180       # fixed: a waiting thin client says so every minute; one silent for three minutes is no
                           # longer waiting (approved with the command, restarted, switched off)
@@ -47,6 +54,8 @@ SERVICE_REFUSALS = {
                          'Nothing was approved.',
     'daily_limit': 'The approval service has approved as many thin clients as it may today. Use the typed-code '
                    'command on the control server.',
+    'unknown_node': 'The control server has no thin client with this machine key and name.',
+    'node_expired': 'This thin client\'s time on the private network ran out: it is approved again, not renewed.',
 }
 
 
@@ -85,15 +94,21 @@ def service_config(raw):
     return {'url': f'{parts.scheme}://{parts.netloc}', 'token': token}
 
 
-def announced(code, machine_key, name):
-    """The thin client's message, checked: {code, machine_key, name}. Refused `not_a_thin_client` otherwise."""
+def announced(code, machine_key, name, tpm=None):
+    """The thin client's message, checked: {code, machine_key, name} and, from a PC with a TPM 2.0 (P366), tpm: the
+    six characters its screen adds to the code. Refused `not_a_thin_client` otherwise."""
     code = re.sub(r'\s+', '', code) if isinstance(code, str) else ''
     if code.startswith('hskey-authreq-'):
         code = code[len('hskey-authreq-'):]
     if not (CODE.fullmatch(code) and isinstance(machine_key, str) and MACHINE_KEY.fullmatch(machine_key)
             and isinstance(name, str) and NAME.fullmatch(name)):
         raise RuleError('This is not a thin client\'s message.', 'not_a_thin_client')
-    return {'code': code, 'machine_key': machine_key, 'name': name}
+    if tpm not in (None, '') and not (isinstance(tpm, str) and TPM_CODE.fullmatch(tpm)):
+        raise RuleError('This is not a thin client\'s message.', 'not_a_thin_client')
+    out = {'code': code, 'machine_key': machine_key, 'name': name}
+    if tpm:
+        out['tpm'] = tpm
+    return out
 
 
 def entry_id(fields):
@@ -105,6 +120,11 @@ def entry_id(fields):
 def grouped(code):
     """The code as the thin client's screen shows it: groups of four."""
     return ' '.join(code[i:i + 4] for i in range(0, len(code), 4))
+
+
+def shown(entry):
+    """The whole code the PC's screen shows: the control server's, then (P366) its TPM's six."""
+    return entry['code'] + (entry.get('tpm') or '')
 
 
 def state(entry, now, minutes):
@@ -125,7 +145,7 @@ def pending(entries, now, minutes):
 def row(entry, now, minutes):
     """One entry for the page: never the machine key."""
     left = int((entry['first_seen'] + minutes * 60 - now) // 60)
-    return {'id': entry['id'], 'name': entry['name'], 'code': grouped(entry['code']),
+    return {'id': entry['id'], 'name': entry['name'], 'code': grouped(shown(entry)),
             'asked': int(entry['first_seen']), 'address': entry.get('address') or '', 'minutes_left': max(0, left)}
 
 
@@ -173,6 +193,28 @@ class Service:
         if not re.fullmatch(r'[0-9]{1,12}', str(data.get('node_id') or '')):
             raise RuleError('The approval service sent an answer that cannot be read.', 'approval_service_error')
         return {'node_id': str(data['node_id']), 'name': str(data.get('name') or entry['name']),
+                'until': str(data.get('until') or '')}
+
+    def phone_key(self, tag, seconds, ephemeral):
+        """P241 (phones join the private network, built ahead and off): a single-use join key for one phone, made by
+        this service so the ERP never needs the control server's admin key for it. Answers (key, its id or '').
+        The service's side of `/phone-key` and `/phone-key-expire` is on P241's switch-on list (not built yet: until
+        then the service refuses and the phone is told `control_unavailable`)."""
+        data = self._post('/phone-key', {'tag': tag, 'seconds': seconds, 'ephemeral': ephemeral})
+        if not isinstance(data.get('key'), str) or not data['key']:
+            raise RuleError('The approval service sent an answer that cannot be read.', 'approval_service_error')
+        return data['key'], str(data.get('id') or '')
+
+    def expire_phone_key(self, key_id, key):
+        """P241: expire a phone's join key the ERP will not hand out (by its id; by the key only when it has none)."""
+        self._post('/phone-key-expire', {'id': key_id} if key_id else {'key': key})
+
+    def renew(self, machine_key, name):
+        """P366 step 4: a thin client proven by its TPM gets its expiry moved on (the service's `/renew`)."""
+        data = self._post('/renew', {'machine_key': machine_key, 'name': name})
+        if not re.fullmatch(r'[0-9]{1,12}', str(data.get('node_id') or '')):
+            raise RuleError('The approval service sent an answer that cannot be read.', 'approval_service_error')
+        return {'node_id': str(data['node_id']), 'name': str(data.get('name') or name),
                 'until': str(data.get('until') or '')}
 
     def reject(self, entry):

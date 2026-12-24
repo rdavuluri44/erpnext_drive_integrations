@@ -10,6 +10,11 @@ the person's own phone (P172, decision of 2 December 2026).
 ## The rules
 - **Laptops, desktops and thin clients** sign in by scanning the QR code with the phone app. One second device at a
   time: a new one ends the old one. The phone's own sign-in is never pushed out by it.
+- **Where the QR sign-in is offered (P322):** only in a test build of the phone app that talks to the test site,
+  made with the build setting `erpQrRoute=on` (a build with it on that talks to any other server does not build).
+  Every other build has it off, and a production release refuses to build with it on, until it works
+  end to end on the test site and the owner decides (owner, 20 December 2026). With it off, the phone says "Sign in
+  on a computer comes in a later build."; sign in on the computer with the passkey as usual.
 - **Tablets with their own key** are only for top executives, case by case. The admin decides and records why.
 - **On a second device you can view, draft and submit. Verify, approve and pay are only on your phone.** The second
   device shows "Approve on your phone".

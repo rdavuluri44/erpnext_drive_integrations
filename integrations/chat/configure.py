@@ -16,9 +16,18 @@ module, `company_rules.py`, written next to the configuration, refuses it), and 
 is a switch for the administrator (`FEDERATION`), off unless the profile turns it on. Owner, 29 November 2026
 (P18, P73): chat is used only in the Desk's chat screen and in our phone app, so MAS knows exactly those two
 clients (`DESK_CLIENT_ID`, `APP_CLIENT_ID`), the old-style login other chat apps use is not served, and no other
-app can register itself (the proxy refuses MAS's registration address; `tools/prepare_ingress.py`). Owner, 1 December
+app can register itself (the proxy refuses MAS's registration address; `tools/prepare_ingress.py`); the app's sign-in
+returns only through its verified https App Link (`APP_REDIRECT`, P147, 6 December 2026). Owner, 1 December
 2026 (P140): calls through our own call server, a switch for the administrator (`CALLS`); with it on, this script
-also writes `/call-config/livekit.yaml` for the call server.
+also writes `/call-config/livekit.yaml` for the call server. Owner, 16 December 2026 (P273): every uploaded file is
+scanned by the shared virus scanner before it is stored, and refused when infected or when it cannot be scanned
+(`VIRUS_SCAN`, on unless a deployment without the scanner stack turns it off).
+
+Owner, 1 December 2026 (P146): the `links` service of the stack serves the discovery files for the server name when
+that name is the company's own domain rather than the chat address. (Its https return link on the chat address,
+`/phone/chat`, and the assetlinks.json proving it were replaced on 6 December 2026 by the owner's decision C2: the
+app's sign-in returns through `https://<ERP host>/chat-signed-in`, whose proof the business system serves.)
+Alerts go to Google through our filter (`alerts_filter.py`), which keeps only IDs and counts (CHAT-16).
 """
 import hashlib
 import ipaddress
@@ -35,11 +44,17 @@ REQUIRED = ('CHAT_SERVER_NAME', 'CHAT_PUBLIC_URL', 'CHAT_AUTH_URL', 'SYNAPSE_DB_
             'BRIDGE_AS_TOKEN', 'BRIDGE_HS_TOKEN', 'NETWORK_SUBNET', 'ALERTS_APP_ID', 'FEDERATION',
             'CHAT_WEB_URL', 'APP_REDIRECT', 'CALLS', 'CALL_URL', 'CALL_TURN_HOST', 'CALL_KEY', 'CALL_SECRET',
             'CALL_INTERFACES', 'CALL_SIGNAL_ADDRESS')
+# Settings with a default here, so an older stack definition without them still renders.
+OPTIONAL = ('VIRUS_SCAN',)
 FEDERATION_VALUES = ('off', 'on')
 # Calls (P140, owner 1 December 2026): voice and video calls with screen sharing, through Element Call and our own
 # call server (LiveKit) with Element's token service (lk-jwt-service), both services of this stack (compose profile
 # `calls`). A switch for the administrator in the profile: `on` where the profile names the call hosts.
 CALL_VALUES = ('off', 'on')
+# Virus scanning of every upload (P273, owner 16 December 2026): the shared scanner of the `scanner` stack, reached on
+# the scanner network under this name. `on` by default; `off` only for a deployment without the scanner stack.
+VIRUS_SCAN_VALUES = ('on', 'off')
+SCANNER = {'host': 'clamav', 'port': 3310, 'timeout': 120}
 # The call server's fixed ports on the host: signalling (behind the proxy), media over UDP (one port for every
 # call) and over TCP for people on the same network or the tailnet, and the relay (TURN) for people elsewhere,
 # without its encryption: the proxy in front ends that and always tells apps port 443.
@@ -54,20 +69,76 @@ DESK_CLIENT_ID = '01JDESKCHATWEB000000000000'
 APP_CLIENT_ID = '01JAPPCHAT0000000000000000'
 # Where the stack mounts our copy of MAS's page templates (integrations/chat/mas-templates, CHAT-10).
 TEMPLATES = '/cloud-templates/'
-# A phone app's sign-in returns to an address of the app's own (a custom scheme such as com.example.app:/chat).
-APP_REDIRECT = re.compile(r'[a-z][a-z0-9+.-]*:/[A-Za-z0-9/._~-]*')
+# The phone app's chat sign-in returns through a verified https App Link (P147; owner, 6 December 2026, C2 on #225):
+# `https://<ERP host>/chat-signed-in`, on the business system's host, which already serves the app's
+# `/.well-known/assetlinks.json` with its signing key fingerprints (portal/native_app.py, P134), as the mail sign-in's
+# `/mail-signed-in` does (P148). Android hands such a link only to the app whose key that file names. A private scheme
+# (com.example.app:/chat, accepted until 6 December 2026) can be claimed by any app on the phone, so it is refused.
+APP_LINK_PATH = '/chat-signed-in'
+APP_REDIRECT = re.compile(r'https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?' + re.escape(APP_LINK_PATH))
+# What the `links` service serves (written into the `links` volume; see `links()` below), and what it no longer
+# serves (removed from the volume).
+LINK_FILES = ('matrix-client.json', 'matrix-server.json')
+RETIRED_LINK_FILES = ('assetlinks.json', 'chat-return.html')
 # No room is encrypted (owner, 29 November 2026), so the company can keep, search and export every message. The
 # server enforces it whatever a chat app asks: an encryption setting in a new room's request is dropped (the room is
 # made without it), and a later attempt to switch a room to encryption is refused. Rooms made before this rule are
 # not changed by it (Matrix cannot switch encryption off in a room).
-COMPANY_RULES = '''\"\"\"Company rules for the chat server (written by configure.py; P73, owner 29 November 2026).\"\"\"
+COMPANY_RULES = '''\"\"\"Company rules for the chat server (written by configure.py; P73, owner 29 November 2026; P273).\"\"\"
+import logging
+import socket
+import struct
+
 ENCRYPTION = 'm.room.encryption'
+logger = logging.getLogger(__name__)
+
+
+def scan_file(path, host, port, timeout):
+    """Stream a file to the shared virus scanner (ClamAV's daemon, INSTREAM): 'clean', 'infected:<name>' or
+    'error:<reason>'. Runs in a worker thread, never in the server's main loop."""
+    try:
+        conn = socket.create_connection((host, port), timeout=timeout)
+    except OSError as error:
+        return 'error:' + error.__class__.__name__
+    reply = b''
+    with conn, open(path, 'rb') as stream:
+        try:
+            conn.sendall(b'zINSTREAM\\0')
+            while True:
+                chunk = stream.read(65536)
+                if not chunk:
+                    break
+                conn.sendall(struct.pack('!L', len(chunk)) + chunk)
+            conn.sendall(struct.pack('!L', 0))
+        except OSError:
+            pass  # the daemon stops reading when a file is above its limit; its answer says so
+        try:
+            while not reply.endswith(b'\\0'):
+                part = conn.recv(4096)
+                if not part:
+                    break
+                reply += part
+        except OSError as error:
+            if not reply:
+                return 'error:' + error.__class__.__name__
+    text = reply.rstrip(b'\\0').decode('utf-8', 'replace').strip()
+    if text.endswith(' FOUND'):
+        return 'infected:' + text[:-len(' FOUND')].split(':', 1)[-1].strip()
+    if text.endswith(': OK'):
+        return 'clean'
+    return 'error:' + (text[:120] or 'no answer')
 
 
 class CompanyRules:
     def __init__(self, config, api):
+        self.api = api
+        self.scanner = config.get('virus_scan') or None
         api.register_third_party_rules_callbacks(on_create_room=self.on_create_room,
                                                  check_event_allowed=self.check_event_allowed)
+        if self.scanner:
+            # P273: every uploaded file is scanned before it is stored; an infected file, or one that could not be
+            # scanned (the scanner down), is refused and the person's app shows the upload as failed.
+            api.register_spam_checker_callbacks(check_media_file_for_spam=self.check_media_file_for_spam)
 
     @staticmethod
     def parse_config(config):
@@ -81,11 +152,30 @@ class CompanyRules:
 
     async def check_event_allowed(self, event, state_events):
         return event.type != ENCRYPTION, None
+
+    async def check_media_file_for_spam(self, file_wrapper, file_info):
+        from synapse.module_api import NOT_SPAM
+        from synapse.api.errors import Codes
+        # Thumbnails are made by the server itself from a file that was already scanned.
+        if getattr(file_info, 'thumbnail', None):
+            return NOT_SPAM
+        result = await self.api.defer_to_thread(scan_file, file_wrapper.path, self.scanner['host'],
+                                                int(self.scanner['port']), int(self.scanner.get('timeout', 120)))
+        if result == 'clean':
+            return NOT_SPAM
+        if result.startswith('infected:'):
+            logger.warning('Upload refused: virus found (%s), server name %s', result[len('infected:'):],
+                           getattr(file_info, 'server_name', None))
+        else:
+            logger.warning('Upload refused: the virus scanner could not check it (%s)', result[len('error:'):])
+        return Codes.FORBIDDEN
 '''
 # Phone alerts (optional): where an operator has placed Google's service-account key in the key folder, the alert
-# gateway (Sygnal) is configured for one app. The app registers the gateway's address below as its push address.
-# The name exists only on the stack's own network, so it always resolves to an address in NETWORK_SUBNET (the
-# service name would also resolve on any other network the deployment tool attaches, which Synapse may not call).
+# gateway (Sygnal) is configured for one app. The app registers the address below as its push address: it is our
+# filter (`alerts-filter`, alerts_filter.py), which passes only IDs and counts on to Sygnal; Sygnal itself is on a
+# network of its own that Synapse is not on. The name exists only on the stack's own network, so it always resolves
+# to an address in NETWORK_SUBNET (it would also resolve on any other network the deployment tool attaches, which
+# Synapse may not call).
 ALERTS_URL = 'http://alerts-gateway:5000/_matrix/push/v1/notify'
 ALERTS_KEY_NAME = 'fcm-key.json'
 APP_ID = re.compile(r'[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+')
@@ -109,6 +199,10 @@ def settings(env):
             raise ValueError(name + ' must be an https address')
         if not values[name].endswith('/'):
             values[name] += '/'
+    # The discovery files of the `links` service point at the chat address (`links()`), so it is a bare host and
+    # nothing else.
+    if not (values['CHAT_PUBLIC_URL'].count('/') == 3 and HOST.fullmatch(values['CHAT_PUBLIC_URL'][8:-1])):
+        raise ValueError('CHAT_PUBLIC_URL must be https://<host>/, with no port and no path')
     if not ULID.fullmatch(values['UPSTREAM_ID']):
         raise ValueError('UPSTREAM_ID must be a ULID (26 characters)')
     if values['BRIDGE_AS_TOKEN'] == values['BRIDGE_HS_TOKEN']:
@@ -124,8 +218,12 @@ def settings(env):
     values['FEDERATION'] = values['FEDERATION'].lower()
     if values['FEDERATION'] not in FEDERATION_VALUES:
         raise ValueError('FEDERATION must be off or on')
-    if not APP_REDIRECT.fullmatch(values['APP_REDIRECT']) or values['APP_REDIRECT'].startswith(('http:', 'https:')):
-        raise ValueError('APP_REDIRECT must be an address of the app\'s own, such as com.example.app:/chat')
+    if not APP_REDIRECT.fullmatch(values['APP_REDIRECT']):
+        raise ValueError("APP_REDIRECT must be the app's https App Link on the business system's host: "
+                         'https://<ERP host>' + APP_LINK_PATH)
+    values['VIRUS_SCAN'] = str(env.get('VIRUS_SCAN') or 'on').strip().lower()
+    if values['VIRUS_SCAN'] not in VIRUS_SCAN_VALUES:
+        raise ValueError('VIRUS_SCAN must be on or off')
     values['CALLS'] = values['CALLS'].lower()
     if values['CALLS'] not in CALL_VALUES:
         raise ValueError('CALLS must be off or on')
@@ -194,7 +292,8 @@ def homeserver(values):
         'allow_public_rooms_over_federation': False,
         # No room is encrypted (COMPANY_RULES, above); chat apps are told so through the client discovery file.
         'encryption_enabled_by_default_for_room_type': 'off',
-        'modules': [{'module': 'company_rules.CompanyRules', 'config': {}}],
+        'modules': [{'module': 'company_rules.CompanyRules',
+                     'config': {'virus_scan': dict(SCANNER)} if values['VIRUS_SCAN'] == 'on' else {}}],
         'extra_well_known_client_content': {'io.element.e2ee': {'default': False, 'force_disable': True}},
         'url_preview_enabled': False,
         'enable_room_list_search': True,
@@ -206,12 +305,21 @@ def homeserver(values):
         # Synapse refuses to send alerts to private addresses unless they are named. Only this stack's own network
         # is named, so the one private place an alert can go is the gateway next to it.
         'ip_range_whitelist': [values['NETWORK_SUBNET']],
+        # Review of 3233775: with other servers switched off, Synapse calls nothing outside this stack's own network
+        # (alerts go to our filter there; nothing else of Synapse's goes out).
+        # Owner, 1 December 2026 (P146, C7): only a room's and an event's IDs may pass through Google. This leaves
+        # the message body out, but Synapse still sends the sender, their display name and the room's name to a
+        # pusher that did not ask for `event_id_only`: our filter in front of the gateway (alerts_filter.py) drops
+        # them whatever the pusher asked (CHAT-16). The app's number counts rooms with unread messages (Synapse's
+        # default, stated so it cannot change under us).
+        'push': {'include_content': False, 'group_unread_count_by_room': True},
     }
     if outside:
         # Other servers find this one through the discovery file on its own name (port 443, through the proxy).
         config['serve_server_wellknown'] = True
     else:
         config['federation_domain_whitelist'] = []
+        config['ip_range_blacklist'] = ['0.0.0.0/0', '::/0']
     if values['CALLS'] == 'on':
         signal, service = call_addresses(values)
         # Element Call (P140): apps find the call server through Synapse (`/_matrix/client/v1/rtc/transports`)
@@ -288,6 +396,55 @@ def bridge(values):
     }
 
 
+def discovery(values):
+    """The client discovery file (`/.well-known/matrix/client`), the same as Synapse serves on the chat address. The
+    `links` service serves it on the server name's own address when that is not the chat address (P146: the server
+    name is the company's domain, the chat service its own subdomain), so a chat address `@name:<domain>` leads
+    apps to the chat service. Everything else in it is what Synapse adds to its own (with calls on, the call server
+    for older apps; P140), so the two never differ."""
+    return {'m.homeserver': {'base_url': values['CHAT_PUBLIC_URL']},
+            **homeserver(values)['extra_well_known_client_content']}
+
+
+def federation_discovery(values):
+    """`/.well-known/matrix/server` on the server name's address, only where the administrator lets people chat with
+    other servers or turns calls on: they reach this one on the chat address, port 443. With calls on (P140), the call
+    token service finds Synapse's OpenID check through it, also where the server name is the company's own domain."""
+    return {'m.server': values['CHAT_PUBLIC_URL'].split('/')[2] + ':443'}
+
+
+def links(values):
+    """The files of the `links` service, by name; a file that does not apply is None, so nothing stale stays
+    behind (no federation and no calls: no server discovery)."""
+    def dump(data):
+        return (json.dumps(data, indent=1) + '\n').encode()
+    return {
+        # The app's return page and its assetlinks.json, served here until 6 December 2026 (C2): removed from a
+        # volume that still holds them.
+        'assetlinks.json': None,
+        'chat-return.html': None,
+        'matrix-client.json': dump(discovery(values)),
+        'matrix-server.json': (dump(federation_discovery(values))
+                               if values['FEDERATION'] == 'on' or values['CALLS'] == 'on' else None),
+    }
+
+
+def write_links(values, links_dir):
+    """Readable by the web server (it runs as another user) and mounted read-only there. Nothing secret is in
+    these files."""
+    for name, data in links(values).items():
+        path = links_dir / name
+        if data is None:
+            if path.exists():
+                path.unlink()
+            continue
+        links_dir.mkdir(parents=True, exist_ok=True)
+        staged = path.with_name(name + '.new')
+        staged.write_bytes(data)
+        staged.chmod(0o644)
+        staged.replace(path)
+
+
 def encryption_key(secret):
     """MAS wants 32 bytes in hex; the renderer makes URL-safe text. The same secret always gives the same key."""
     return hashlib.sha256(('mas-encryption:' + secret).encode()).hexdigest()
@@ -334,7 +491,9 @@ def mas(values):
                 # A person's first sign-in makes their chat account at once, without an "import your data" page
                 # (every value comes from the sign-in service and cannot be changed).
                 'skip_confirmation': True,
-                'localpart': {'action': 'require', 'template': values['LOCALPART_TEMPLATE']},
+                # A chat name already used (also by a deactivated account) is never linked to another person: the
+                # sign-in fails instead (review of 3233775; checked against MAS 1.30's configuration check).
+                'localpart': {'action': 'require', 'template': values['LOCALPART_TEMPLATE'], 'on_conflict': 'fail'},
                 'displayname': {'action': 'force', 'template': '{{ user.name }}'},
                 'email': {'action': 'force', 'template': '{{ user.email }}'}},
         }]},
@@ -394,7 +553,8 @@ def write_calls(values, call_dir):
 
 
 def main(env=os.environ, synapse_dir=Path('/synapse-config'), mas_dir=Path('/mas-config'), data_dir=Path('/data'),
-         key_dir=Path('/alerts-key'), alerts_dir=Path('/alerts-config'), call_dir=Path('/call-config')):
+         key_dir=Path('/alerts-key'), alerts_dir=Path('/alerts-config'), links_dir=Path('/links'),
+         call_dir=Path('/call-config')):
     try:
         values = settings(env)
         with_alerts = write_alerts(values, key_dir, alerts_dir)
@@ -405,6 +565,7 @@ def main(env=os.environ, synapse_dir=Path('/synapse-config'), mas_dir=Path('/mas
     write(synapse_dir / 'bridge.yaml', (json.dumps(bridge(values), indent=1) + '\n').encode(), SYNAPSE_UID)
     write(synapse_dir / 'company_rules.py', COMPANY_RULES.encode(), SYNAPSE_UID)
     write(mas_dir / 'config.yaml', (json.dumps(mas(values), indent=1) + '\n').encode(), MAS_UID)
+    write_links(values, links_dir)
     key = mas_dir / 'signing.pem'
     if not key.exists():
         write(key, signing_key(), MAS_UID)

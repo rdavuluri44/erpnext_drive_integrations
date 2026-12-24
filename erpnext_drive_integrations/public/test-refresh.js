@@ -22,9 +22,13 @@
         + 'Nothing is copied back to production.',
       confirm: 'Refresh data'},
   };
-  const format = value => value
-    ? new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeStyle: 'short'}).format(new Date(value))
-    : 'never';
+  // Dates as dd-MMM-yy (22-Dec-26), the site's date format on our own pages (owner, 22 December 2026).
+  const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const format = value => {
+    if (!value) return 'never';
+    const d = new Date(value);
+    return isNaN(d) ? String(value) : String(d.getDate()).padStart(2, '0') + '-' + MONTHS[d.getMonth()] + '-' + String(d.getFullYear() % 100).padStart(2, '0') + ', ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  };
   function confirmRefresh(kind) {
     panel.querySelector('dialog')?.remove();
     const dialog = document.createElement('dialog');

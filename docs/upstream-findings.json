@@ -550,6 +550,278 @@
       "until": "2027-03-01",
       "checked": "github.com/microsoft/onnxruntime answered 404 on the web and through the API on 1 December 2026, while PyPI still lists ONNX Runtime 1.32.0 (13 November 2026) and points its download link there; we pin 1.18.1, build-only, in deployment/face-models/minifasnet-litert/requirements.txt; our own copy of the exact wheel is kept (deployment/face-models/minifasnet-litert/build-files.json, upstream copies)",
       "reason": "watch for its new home; no action while we hold our copy. It is a build-only tool (exposure build) used for onnx2tf's ONNX-against-TensorFlow check; the watch follows it through OSV (PyPI) until a new repository is known. Re-check at the quarterly recovery check"
+    },
+    {
+      "finding": "advisory:stalwartlabs/stalwart@1.2.4:GHSA-m4r2-2mw2-rcfv",
+      "decided": "2026-12-17",
+      "disposition": "upgrade",
+      "item": "P292",
+      "checked": "GitHub advisory GHSA-m4r2-2mw2-rcfv (fixed in 1.3.0 or 1.3.1); release notes v1.3.0 and v1.3.1; OSV crates.io/stalwart: none at 1.3.1",
+      "reason": "Stalwart 1.3.1 pinned by digest, tested on the test site, released in the 18 December batch"
+    },
+    {
+      "finding": "advisory:stalwartlabs/stalwart@1.2.4:GHSA-6v92-3hf7-wpfg",
+      "decided": "2026-12-17",
+      "disposition": "upgrade",
+      "item": "P292",
+      "checked": "GitHub advisory GHSA-6v92-3hf7-wpfg (fixed in 1.3.0 or 1.3.1); release notes v1.3.0 and v1.3.1; OSV crates.io/stalwart: none at 1.3.1",
+      "reason": "Stalwart 1.3.1 pinned by digest, tested on the test site, released in the 18 December batch"
+    },
+    {
+      "finding": "advisory:stalwartlabs/stalwart@1.2.4:GHSA-gxwx-4rmh-4h2r",
+      "decided": "2026-12-17",
+      "disposition": "upgrade",
+      "item": "P292",
+      "checked": "GitHub advisory GHSA-gxwx-4rmh-4h2r (fixed in 1.3.0 or 1.3.1); release notes v1.3.0 and v1.3.1; OSV crates.io/stalwart: none at 1.3.1",
+      "reason": "Stalwart 1.3.1 pinned by digest, tested on the test site, released in the 18 December batch"
+    },
+    {
+      "finding": "advisory:stalwartlabs/stalwart@1.2.4:GHSA-gc5x-8gpx-4ch5",
+      "decided": "2026-12-17",
+      "disposition": "upgrade",
+      "item": "P292",
+      "checked": "GitHub advisory GHSA-gc5x-8gpx-4ch5 (fixed in 1.3.0 or 1.3.1); release notes v1.3.0 and v1.3.1; OSV crates.io/stalwart: none at 1.3.1",
+      "reason": "Stalwart 1.3.1 pinned by digest, tested on the test site, released in the 18 December batch"
+    },
+    {
+      "finding": "advisory:stalwartlabs/stalwart@1.2.4:GHSA-8ph4-gxp2-47mm",
+      "decided": "2026-12-17",
+      "disposition": "upgrade",
+      "item": "P292",
+      "checked": "GitHub advisory GHSA-8ph4-gxp2-47mm (fixed in 1.3.0 or 1.3.1); release notes v1.3.0 and v1.3.1; OSV crates.io/stalwart: none at 1.3.1",
+      "reason": "Stalwart 1.3.1 pinned by digest, tested on the test site, released in the 18 December batch"
+    },
+    {
+      "finding": "advisory:stalwartlabs/stalwart@1.2.4:GHSA-wvr2-9rch-wjf5",
+      "decided": "2026-12-17",
+      "disposition": "upgrade",
+      "item": "P292",
+      "checked": "GitHub advisory GHSA-wvr2-9rch-wjf5 (fixed in 1.3.0 or 1.3.1); release notes v1.3.0 and v1.3.1; OSV crates.io/stalwart: none at 1.3.1",
+      "reason": "Stalwart 1.3.1 pinned by digest, tested on the test site, released in the 18 December batch"
+    },
+    {
+      "finding": "advisory:stalwartlabs/stalwart@1.2.4:GHSA-qwhw-69fg-jr4w",
+      "decided": "2026-12-17",
+      "disposition": "upgrade",
+      "item": "P292",
+      "checked": "GitHub advisory GHSA-qwhw-69fg-jr4w (fixed in 1.3.0 or 1.3.1); release notes v1.3.0 and v1.3.1; OSV crates.io/stalwart: none at 1.3.1",
+      "reason": "Stalwart 1.3.1 pinned by digest, tested on the test site, released in the 18 December batch"
+    },
+    {
+      "finding": "advisory:stalwartlabs/stalwart@1.2.4:GHSA-whgm-9wf9-v2hh",
+      "decided": "2026-12-17",
+      "disposition": "upgrade",
+      "item": "P292",
+      "checked": "GitHub advisory GHSA-whgm-9wf9-v2hh (fixed in 1.3.0 or 1.3.1); release notes v1.3.0 and v1.3.1; OSV crates.io/stalwart: none at 1.3.1",
+      "reason": "Stalwart 1.3.1 pinned by digest, tested on the test site, released in the 18 December batch"
+    },
+    {
+      "finding": "advisory:stalwartlabs/stalwart@1.2.4:GHSA-j8q8-7gp2-3fvx",
+      "decided": "2026-12-17",
+      "disposition": "upgrade",
+      "item": "P292",
+      "checked": "GitHub advisory GHSA-j8q8-7gp2-3fvx (fixed in 1.3.0 or 1.3.1); release notes v1.3.0 and v1.3.1; OSV crates.io/stalwart: none at 1.3.1",
+      "reason": "Stalwart 1.3.1 pinned by digest, tested on the test site, released in the 18 December batch"
+    },
+    {
+      "finding": "advisory:stalwartlabs/stalwart@1.2.4:GHSA-38gc-j5wg-226f",
+      "decided": "2026-12-17",
+      "disposition": "upgrade",
+      "item": "P292",
+      "checked": "GitHub advisory GHSA-38gc-j5wg-226f (fixed in 1.3.0 or 1.3.1); release notes v1.3.0 and v1.3.1; OSV crates.io/stalwart: none at 1.3.1",
+      "reason": "Stalwart 1.3.1 pinned by digest, tested on the test site, released in the 18 December batch"
+    },
+    {
+      "finding": "advisory:stalwartlabs/stalwart@1.2.4:GHSA-qx7r-2j72-4q9f",
+      "decided": "2026-12-17",
+      "disposition": "upgrade",
+      "item": "P292",
+      "checked": "GitHub advisory GHSA-qx7r-2j72-4q9f (fixed in 1.3.0 or 1.3.1); release notes v1.3.0 and v1.3.1; OSV crates.io/stalwart: none at 1.3.1",
+      "reason": "Stalwart 1.3.1 pinned by digest, tested on the test site, released in the 18 December batch"
+    },
+    {
+      "finding": "advisory:stalwartlabs/stalwart@1.2.4:GHSA-ghcg-xp2h-7pw4",
+      "decided": "2026-12-17",
+      "disposition": "upgrade",
+      "item": "P292",
+      "checked": "GitHub advisory GHSA-ghcg-xp2h-7pw4 (fixed in 1.3.0 or 1.3.1); release notes v1.3.0 and v1.3.1; OSV crates.io/stalwart: none at 1.3.1",
+      "reason": "Stalwart 1.3.1 pinned by digest, tested on the test site, released in the 18 December batch"
+    },
+    {
+      "finding": "advisory:stalwartlabs/stalwart@1.2.4:GHSA-gm3m-m78r-xcg4",
+      "decided": "2026-12-17",
+      "disposition": "upgrade",
+      "item": "P292",
+      "checked": "GitHub advisory GHSA-gm3m-m78r-xcg4 (fixed in 1.3.0 or 1.3.1); release notes v1.3.0 and v1.3.1; OSV crates.io/stalwart: none at 1.3.1",
+      "reason": "Stalwart 1.3.1 pinned by digest, tested on the test site, released in the 18 December batch"
+    },
+    {
+      "finding": "advisory:stalwartlabs/stalwart@1.2.4:GHSA-m86w-pqvx-8hh4",
+      "decided": "2026-12-17",
+      "disposition": "upgrade",
+      "item": "P292",
+      "checked": "GitHub advisory GHSA-m86w-pqvx-8hh4 (fixed in 1.3.0 or 1.3.1); release notes v1.3.0 and v1.3.1; OSV crates.io/stalwart: none at 1.3.1",
+      "reason": "Stalwart 1.3.1 pinned by digest, tested on the test site, released in the 18 December batch"
+    },
+    {
+      "finding": "advisory:stalwartlabs/stalwart@1.2.4:GHSA-9p88-m4rm-chmq",
+      "decided": "2026-12-17",
+      "disposition": "upgrade",
+      "item": "P292",
+      "checked": "GitHub advisory GHSA-9p88-m4rm-chmq (fixed in 1.3.0 or 1.3.1); release notes v1.3.0 and v1.3.1; OSV crates.io/stalwart: none at 1.3.1",
+      "reason": "Stalwart 1.3.1 pinned by digest, tested on the test site, released in the 18 December batch"
+    },
+    {
+      "finding": "advisory:stalwartlabs/stalwart@1.2.4:GHSA-595p-p23g-vmww",
+      "decided": "2026-12-17",
+      "disposition": "upgrade",
+      "item": "P292",
+      "checked": "GitHub advisory GHSA-595p-p23g-vmww (fixed in 1.3.0 or 1.3.1); release notes v1.3.0 and v1.3.1; OSV crates.io/stalwart: none at 1.3.1",
+      "reason": "Stalwart 1.3.1 pinned by digest, tested on the test site, released in the 18 December batch"
+    },
+    {
+      "finding": "advisory:traefik@3.8.0:GHSA-h422-c34x-hh7w",
+      "decided": "2026-12-17",
+      "disposition": "upgrade",
+      "item": "P292",
+      "checked": "GitHub advisory GHSA-h422-c34x-hh7w (>= v3.8.0-rc.1, <= v3.8.0; fixed in v3.8.1); release notes v3.8.1 to v3.8.3; migration notes docs/content/migrate/v3.md at v3.8.3",
+      "reason": "Traefik 3.8.2 pinned by digest (3.8.3 has no official image yet), tested on the test proxy, released in the 18 December batch"
+    },
+    {
+      "finding": "advisory:traefik@3.8.0:GHSA-m3gr-xf9r-m4pm",
+      "decided": "2026-12-17",
+      "disposition": "upgrade",
+      "item": "P292",
+      "checked": "GitHub advisory GHSA-m3gr-xf9r-m4pm (>= v3.8.0-rc.1, <= v3.8.0; fixed in v3.8.1); release notes v3.8.1 to v3.8.3; migration notes docs/content/migrate/v3.md at v3.8.3",
+      "reason": "Traefik 3.8.2 pinned by digest (3.8.3 has no official image yet), tested on the test proxy, released in the 18 December batch"
+    },
+    {
+      "finding": "advisory:traefik@3.8.0:GHSA-mr26-95m4-7g93",
+      "decided": "2026-12-17",
+      "disposition": "upgrade",
+      "item": "P292",
+      "checked": "GitHub advisory GHSA-mr26-95m4-7g93 (>= v3.8.0-rc.1, <= v3.8.0; fixed in v3.8.1); release notes v3.8.1 to v3.8.3; migration notes docs/content/migrate/v3.md at v3.8.3",
+      "reason": "Traefik 3.8.2 pinned by digest (3.8.3 has no official image yet), tested on the test proxy, released in the 18 December batch"
+    },
+    {
+      "finding": "advisory:traefik@3.8.0:GHSA-wggr-xpvg-397w",
+      "decided": "2026-12-17",
+      "disposition": "upgrade",
+      "item": "P292",
+      "checked": "GitHub advisory GHSA-wggr-xpvg-397w (>= v3.8.0-rc.1, <= v3.8.0; fixed in v3.8.1); release notes v3.8.1 to v3.8.3; migration notes docs/content/migrate/v3.md at v3.8.3",
+      "reason": "Traefik 3.8.2 pinned by digest (3.8.3 has no official image yet), tested on the test proxy, released in the 18 December batch"
+    },
+    {
+      "finding": "advisory:traefik@3.8.0:GHSA-3rh5-223h-cpwr",
+      "decided": "2026-12-17",
+      "disposition": "false positive",
+      "item": "P292",
+      "checked": "GitHub advisory GHSA-3rh5-223h-cpwr: the 3.8 range covers only release candidates (<= v3.8.0-rc.1 or <= v3.8.0-rc.3); 3.8.0 is the fixed version",
+      "reason": "the watch read a pre-release bound as the release itself; fixed in tools/upstream_watch.py in_range (P292)"
+    },
+    {
+      "finding": "advisory:traefik@3.8.0:GHSA-ccgh-9g52-6vwg",
+      "decided": "2026-12-17",
+      "disposition": "false positive",
+      "item": "P292",
+      "checked": "GitHub advisory GHSA-ccgh-9g52-6vwg: the 3.8 range covers only release candidates (<= v3.8.0-rc.1 or <= v3.8.0-rc.3); 3.8.0 is the fixed version",
+      "reason": "the watch read a pre-release bound as the release itself; fixed in tools/upstream_watch.py in_range (P292)"
+    },
+    {
+      "finding": "advisory:traefik@3.8.0:GHSA-cp28-5662-543f",
+      "decided": "2026-12-17",
+      "disposition": "false positive",
+      "item": "P292",
+      "checked": "GitHub advisory GHSA-cp28-5662-543f: the 3.8 range covers only release candidates (<= v3.8.0-rc.1 or <= v3.8.0-rc.3); 3.8.0 is the fixed version",
+      "reason": "the watch read a pre-release bound as the release itself; fixed in tools/upstream_watch.py in_range (P292)"
+    },
+    {
+      "finding": "advisory:traefik@3.8.0:GHSA-p956-6gvv-mxqp",
+      "decided": "2026-12-17",
+      "disposition": "false positive",
+      "item": "P292",
+      "checked": "GitHub advisory GHSA-p956-6gvv-mxqp: the 3.8 range covers only release candidates (<= v3.8.0-rc.1 or <= v3.8.0-rc.3); 3.8.0 is the fixed version",
+      "reason": "the watch read a pre-release bound as the release itself; fixed in tools/upstream_watch.py in_range (P292)"
+    },
+    {
+      "finding": "advisory:traefik@3.8.0:GHSA-x5pf-cqh3-2gv8",
+      "decided": "2026-12-17",
+      "disposition": "false positive",
+      "item": "P292",
+      "checked": "GitHub advisory GHSA-x5pf-cqh3-2gv8: the 3.8 range covers only release candidates (<= v3.8.0-rc.1 or <= v3.8.0-rc.3); 3.8.0 is the fixed version",
+      "reason": "the watch read a pre-release bound as the release itself; fixed in tools/upstream_watch.py in_range (P292)"
+    },
+    {
+      "finding": "advisory:traefik@3.8.0:GHSA-42x2-976f-ph52",
+      "decided": "2026-12-17",
+      "disposition": "false positive",
+      "item": "P292",
+      "checked": "GitHub advisory GHSA-42x2-976f-ph52: the 3.8 range covers only release candidates (<= v3.8.0-rc.1 or <= v3.8.0-rc.3); 3.8.0 is the fixed version",
+      "reason": "the watch read a pre-release bound as the release itself; fixed in tools/upstream_watch.py in_range (P292)"
+    },
+    {
+      "finding": "advisory:traefik@3.8.0:GHSA-9657-c2gv-wjpj",
+      "decided": "2026-12-17",
+      "disposition": "false positive",
+      "item": "P292",
+      "checked": "GitHub advisory GHSA-9657-c2gv-wjpj: the 3.8 range covers only release candidates (<= v3.8.0-rc.1 or <= v3.8.0-rc.3); 3.8.0 is the fixed version",
+      "reason": "the watch read a pre-release bound as the release itself; fixed in tools/upstream_watch.py in_range (P292)"
+    },
+    {
+      "finding": "advisory:traefik@3.8.0:GHSA-rr42-h8r2-f28g",
+      "decided": "2026-12-17",
+      "disposition": "false positive",
+      "item": "P292",
+      "checked": "GitHub advisory GHSA-rr42-h8r2-f28g: the 3.8 range covers only release candidates (<= v3.8.0-rc.1 or <= v3.8.0-rc.3); 3.8.0 is the fixed version",
+      "reason": "the watch read a pre-release bound as the release itself; fixed in tools/upstream_watch.py in_range (P292)"
+    },
+    {
+      "finding": "advisory:stalwartlabs/stalwart@1.3.1:GHSA-qx64-f4gw-9jmj",
+      "decided": "2026-12-21",
+      "disposition": "upgrade",
+      "item": "P361",
+      "checked": "GitHub advisory GHSA-qx64-f4gw-9jmj (affects < 1.3.2, fixed in 1.3.2, published 21 December 2026); release notes v1.3.2; OSV crates.io/stalwart: none at 1.3.1 or 1.3.2 (checked 21 December 2026)",
+      "reason": "Stalwart 1.3.2 pinned by digest (sha256:387e8b7a...), tested on the test site (P361); production when the owner decides"
+    },
+    {
+      "finding": "advisory:stalwartlabs/stalwart@1.3.1:GHSA-6p4q-wf5r-75hf",
+      "decided": "2026-12-21",
+      "disposition": "upgrade",
+      "item": "P361",
+      "checked": "GitHub advisory GHSA-6p4q-wf5r-75hf (affects < 1.3.2, fixed in 1.3.2, published 21 December 2026); release notes v1.3.2; OSV crates.io/stalwart: none at 1.3.1 or 1.3.2 (checked 21 December 2026)",
+      "reason": "Stalwart 1.3.2 pinned by digest (sha256:387e8b7a...), tested on the test site (P361); production when the owner decides"
+    },
+    {
+      "finding": "advisory:stalwartlabs/stalwart@1.3.1:GHSA-jw6g-wvrf-4x5r",
+      "decided": "2026-12-21",
+      "disposition": "upgrade",
+      "item": "P361",
+      "checked": "GitHub advisory GHSA-jw6g-wvrf-4x5r (affects < 1.3.2, fixed in 1.3.2, published 21 December 2026); release notes v1.3.2; OSV crates.io/stalwart: none at 1.3.1 or 1.3.2 (checked 21 December 2026)",
+      "reason": "Stalwart 1.3.2 pinned by digest (sha256:387e8b7a...), tested on the test site (P361); production when the owner decides"
+    },
+    {
+      "finding": "advisory:stalwartlabs/stalwart@1.3.1:GHSA-mp2x-c889-x2v7",
+      "decided": "2026-12-21",
+      "disposition": "upgrade",
+      "item": "P361",
+      "checked": "GitHub advisory GHSA-mp2x-c889-x2v7 (affects < 1.3.2, fixed in 1.3.2, published 21 December 2026); release notes v1.3.2; OSV crates.io/stalwart: none at 1.3.1 or 1.3.2 (checked 21 December 2026)",
+      "reason": "Stalwart 1.3.2 pinned by digest (sha256:387e8b7a...), tested on the test site (P361); production when the owner decides"
+    },
+    {
+      "finding": "advisory:stalwartlabs/stalwart@1.3.1:GHSA-j3p6-prch-jghw",
+      "decided": "2026-12-21",
+      "disposition": "upgrade",
+      "item": "P361",
+      "checked": "GitHub advisory GHSA-j3p6-prch-jghw (affects < 1.3.2, fixed in 1.3.2, published 21 December 2026); release notes v1.3.2; OSV crates.io/stalwart: none at 1.3.1 or 1.3.2 (checked 21 December 2026)",
+      "reason": "Stalwart 1.3.2 pinned by digest (sha256:387e8b7a...), tested on the test site (P361); production when the owner decides"
+    },
+    {
+      "finding": "release:stalwartlabs/stalwart@1.3.1:v1.3.2",
+      "decided": "2026-12-21",
+      "disposition": "upgrade",
+      "item": "P361",
+      "checked": "release notes v1.3.2 (github.com/stalwartlabs/stalwart/releases/tag/v1.3.2); licence files: AGPL-3.0-only.txt identical to 1.3.1, LicenseRef-SEL.txt (the enterprise licence, not ours) changed; image provenance verified against ci.yml at tag v1.3.2",
+      "reason": "the five advisories above; the same image variant (Debian 13 with curl)"
     }
   ]
 }

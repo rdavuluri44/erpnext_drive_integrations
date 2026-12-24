@@ -70,10 +70,10 @@ class DelegationTest {
     @Test
     fun theFingerprintQuestionSaysWhoReceivesWhat() {
         assertEquals("Delegate to Deputy manager, D. Example: Leave, 3 days", Delegations.question(deputy, item()))
-        assertEquals("Delegate all approvals until 2 Dec, 09:15 to Deputy manager, D. Example", Delegations.questionAll(deputy, now, leave.until, now))
+        assertEquals("Delegate all approvals until 02-Dec, 09:15 to Deputy manager, D. Example", Delegations.questionAll(deputy, now, leave.until, now))
         // A delegation set before the leave says when it starts; one for money says how much.
-        assertEquals("Delegate all approvals from 30 Nov, 09:15 until 2 Dec, 09:15 to Deputy manager, D. Example", Delegations.questionAll(deputy, now.plusDays(2), leave.until, now))
-        assertEquals("Delegate 1,50,000.00 to Deputy manager, D. Example: Payment", Delegations.question(deputy, Item("p", ItemKind.PAYMENT, "Payment", "Accounts", now, amount = "150000")))
+        assertEquals("Delegate all approvals from 30-Nov, 09:15 until 02-Dec, 09:15 to Deputy manager, D. Example", Delegations.questionAll(deputy, now.plusDays(2), leave.until, now))
+        assertEquals("Delegate ₹1,50,000.00 to Deputy manager, D. Example: Payment", Delegations.question(deputy, Item("p", ItemKind.PAYMENT, "Payment", "Accounts", now, amount = "150000")))
         // Names and titles are one short line each, without invisible characters.
         val odd = Delegations.question(deputy.copy(name = "D.\nExample\u202E"), item().copy(title = "T".repeat(300)))
         assertEquals("Delegate to D. Example: " + "T".repeat(80), odd)
@@ -81,8 +81,8 @@ class DelegationTest {
 
     @Test
     fun theLinesSayWhereThingsAreNow() {
-        assertEquals("Your approvals go to Deputy manager, D. Example until 2 Dec, 09:15. You can still decide them yourself.", Delegations.runningLine(Delegation(deputy, now, leave.until), now))
-        assertEquals("From 30 Nov, 09:15 until 2 Dec, 09:15 your approvals go to Deputy manager, D. Example.", Delegations.runningLine(Delegation(deputy, now.plusDays(2), leave.until), now))
+        assertEquals("Your approvals go to Deputy manager, D. Example until 02-Dec, 09:15. You can still decide them yourself.", Delegations.runningLine(Delegation(deputy, now, leave.until), now))
+        assertEquals("From 30-Nov, 09:15 until 02-Dec, 09:15 your approvals go to Deputy manager, D. Example.", Delegations.runningLine(Delegation(deputy, now.plusDays(2), leave.until), now))
         assertEquals("Delegated to you by Project manager, P. Example. Travelling. You decide it with your own fingerprint.", Delegations.itemLine(item().copy(delegatedBy = peer.name, delegationReason = "Travelling")))
         assertEquals("You delegated this to Deputy manager, D. Example. You can still decide it yourself.", Delegations.itemLine(item().copy(delegatedTo = deputy.name)))
         assertNull(Delegations.itemLine(item()))

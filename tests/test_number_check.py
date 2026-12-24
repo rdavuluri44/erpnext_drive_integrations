@@ -277,11 +277,18 @@ class Rules(unittest.TestCase):
         self.assertEqual(rules.may_verify_in_person('pm', False, ['pm'], True)[1], 'own_request')
         self.assertEqual(rules.may_verify_in_person('admin', True, [], True)[1], 'own_request')
 
+    def test_only_the_owner_changes_the_late_hours_p310(self):
+        previous = {'number_check_late_hours': 24}
+        self.assertEqual(signup_rules.owner_only_changed({'number_check_late_hours': 48}, previous), ['number_check_late_hours'])
+        self.assertEqual(signup_rules.owner_only_changed({'number_check_late_hours': 24}, previous), [])
+        self.assertIn('number_check_late_hours', signup_rules.OWNER_ONLY)
+
     def test_every_setting_has_its_default_and_range_and_a_field(self):
         wanted = {'number_check_code_minutes': (10, 5, 30, False), 'number_check_tries_day': (5, 3, 10, True),
                   'number_check_inbound_per_sender_hour': (10, 3, 60, False),
                   'number_check_receiver_beat_minutes': (5, 1, 30, False),
-                  'number_check_receivers_max': (5, 1, 10, False)}
+                  'number_check_receivers_max': (5, 1, 10, False),
+                  'number_check_late_hours': (24, 1, 72, True)}  # P310: a security number, owner-only
         path = (ROOT / 'erpnext_drive_integrations' / 'phone_app' / 'doctype' / 'phone_sign_up_settings' /
                 'phone_sign_up_settings.json')
         fields = {f['fieldname']: f for f in json.loads(path.read_text(encoding='utf-8'))['fields']}
@@ -464,7 +471,8 @@ class TheReceivers(Site):
     # ---------- the check-in ----------
     def test_the_check_in_says_how_often_which_word_and_takes_the_battery(self):
         self.assertEqual(beat(battery_pct='41', charging='false'),
-                         {'ok': True, 'every_s': 300, 'silent_after_s': 900, 'word': 'VERIFY', 'state': 'confirmed'})
+                         {'ok': True, 'every_s': 300, 'silent_after_s': 900, 'word': 'VERIFY', 'state': 'confirmed',
+                          'keep_s': 86400})
         self.assertEqual((rcv()['last_heard'], rcv()['battery_pct'], rcv()['charging']), (base.NOW[0], 41, 0))
         beat(battery_pct=250, charging='perhaps')
         self.assertEqual((rcv()['battery_pct'], rcv()['charging']), (41, 0), 'nonsense is not kept')
@@ -751,6 +759,17 @@ class TheReceivers(Site):
         self.assertEqual(number_check.sweep(), 0)
         sms(RAVI_NUMBER, answer['text'], received_at=str(base.NOW[0] - timedelta(hours=24, minutes=5)))
         self.assertEqual(only()['state'], 'Expired', 'a closed check stays closed')
+
+    def test_the_late_window_is_the_setting_and_the_receiver_is_told_p310(self):
+        # P310: `number_check_late_hours` closes a waiting check and is the receiver phone's own keeping time.
+        start()
+        late = dict(signup.settings(), number_check_late_hours=2)
+        with mock.patch.object(signup, 'settings', lambda: late):
+            self.assertEqual(beat()['keep_s'], 7200)
+            base.NOW[0] += timedelta(hours=2)
+            self.assertEqual(number_check.sweep(), 0)
+            base.NOW[0] += timedelta(minutes=11)
+            self.assertEqual(number_check.sweep(), 1)
 
     def test_the_rule(self):
         now = datetime(2026, 12, 5, 12, 0, 0)

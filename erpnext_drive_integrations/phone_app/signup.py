@@ -1409,6 +1409,13 @@ def _enrolled_holders(role):
     return {a for a in _enrolled_accounts() if _enabled_user(a) and holds_role(a, role)}
 
 
+def _founding_hr_head(account):
+    """For founding only, the HR Head is a person who holds the HR Head role and is not an admin (owner, 7 December
+    2026). Admins hold the HR Head role too, so counting them closed the HR Head's step as soon as the first admin had a
+    key, and an admin is founded through `second_admin`, not here."""
+    return holds_role(account, HR_HEAD_ROLE) and not holds_role(account, ADMIN_ROLE)
+
+
 def _waiting(role):
     """The accounts of the founding approvals of this kind that wait for their phone."""
     rows = frappe.get_all(DOCTYPE, filters={'bootstrap': 1, 'state': rules.APPROVED},
@@ -1435,7 +1442,8 @@ def _site_has(site, accounts):
 
 def founding_open(role=FIRST_ADMIN, account=None):
     """Whether this founding approval may still be used on this site, by its own condition, and none of its kind
-    waits for its phone. `first_admin`: nobody has enrolled a phone key yet. `hr_head`: no HR Head has one.
+    waits for its phone. `first_admin`: nobody has enrolled a phone key yet. `hr_head`: no HR Head who is not an
+    admin has one.
     `second_admin`: exactly one admin has one. `project_manager`: a site of the account (any site when no account is
     given) has no project manager with one and none waiting."""
     if role not in FOUNDING:
@@ -1446,7 +1454,8 @@ def founding_open(role=FIRST_ADMIN, account=None):
     if not _enrolled_holders(ADMIN_ROLE):
         return False   # the order (owner, 6 December 2026): the first admin has a phone key before anyone else
     if role == HR_HEAD:
-        return not _enrolled_holders(HR_HEAD_ROLE) and not waiting
+        heads = {a for a in _enrolled_accounts() if _enabled_user(a) and _founding_hr_head(a)}
+        return not heads and not waiting
     if role == SECOND_ADMIN:
         return len(_enrolled_holders(ADMIN_ROLE)) == MAX_FOUNDING_ADMINS - 1 and not waiting
     managers = _enrolled_holders(APPROVER_ROLE)
@@ -1515,7 +1524,7 @@ def bootstrap_founding(name, check_code, id_document, issued_by, role=FIRST_ADMI
     if not _enabled_user(account):
         refuse('This person has no account in the business system yet. Make one (the full mail address), then '
                'run this again.', 'no_erp_user')
-    if not holds_role(account, held_role):
+    if not holds_role(account, held_role) or (role == HR_HEAD and not _founding_hr_head(account)):
         refuse(f'The bootstrap for {words} needs an account that holds that role. Everyone else is approved on a '
                'key phone.', not_code, frappe.PermissionError)
     if role == PROJECT_MANAGER and not founding_open(role, account):
@@ -1831,11 +1840,21 @@ def rekey_face(signup_id=None, install_id=None, nonce=None, photo=None, cue_phot
     if not request_id:
         refuse(request_log.NEEDED, 'request_id_needed')
     install_digest, doc, digest = _rekey_id(signup_id, install_id, 'face', passed_ok=True)
+    content = rules.content_digest({'signup_id': signup_id, 'nonce': nonce,
+                                    'photo': hashlib.sha256(str(photo or '').encode()).hexdigest(),
+                                    'cue_photo': hashlib.sha256(str(cue_photo or '').encode()).hexdigest()})
     key = rules.repeat_key(secret(), install_digest, 'rekey-face:' + request_id)
     kept = frappe.cache.get_value(key)
     if kept:
+        kept = json.loads(kept) if isinstance(kept, str) else kept
+        if 'digest' not in kept:  # kept before the digest was (gone after `request_expiry_hours`): not compared
+            kept = {'digest': content, 'answer': kept}
         _pad(started)
-        return dict(json.loads(kept) if isinstance(kept, str) else kept, repeated=True)
+        # Before the cue and the counts, so a mismatch spends neither. Only a passed check is kept, so this tells
+        # nothing that check's own answer did not.
+        if kept['digest'] != content:
+            refuse(request_log.MISMATCH, 'request_id_mismatch')
+        return dict(kept['answer'], repeated=True)
     if doc is not None and doc.state != rules.FACE_NEEDED:
         refuse('This re-key does not wait for a face check now.', 'decided')
     try:
@@ -1931,7 +1950,8 @@ def rekey_face(signup_id=None, install_id=None, nonce=None, photo=None, cue_phot
     state = (rules.APP_STATE[rules.APPROVED] if accepted else rules.FACE_MISMATCH_REVIEW if review == 'face'
              else rules.APP_STATE[rules.FACE_MATCHED])
     answer = {'signup_id': signup_id, 'state': state}
-    frappe.cache.set_value(key, json.dumps(answer), expires_in_sec=values['request_expiry_hours'] * 3600)
+    frappe.cache.set_value(key, json.dumps({'digest': content, 'answer': answer}),
+                           expires_in_sec=values['request_expiry_hours'] * 3600)
     quiet()
     return answer
 

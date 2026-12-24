@@ -1,7 +1,7 @@
 """The admin's trace of the phone app's requests (TR-1; owner, question 22 on #225, "both").
 
 One row per request of our phone app: when, whose, which device kind, the call's name, the outcome code, the HTTP
-status, the request ID and the app version. Nothing else: no values sent or answered, no place, no token. The request
+status, the request ID, the app version and the server's own time (`server_ms`, P336). Nothing else: no values sent or answered, no place, no token. The request
 log (`custom_hr/request_log.py`, App Request) keeps only the writes that succeeded, with their whole answer, so it
 cannot say what a refused or a read call got; this small log can.
 
@@ -14,9 +14,14 @@ commit keeps the trace row only (a GET's or a refused call's partial writes are 
 
 Kept `trace_keep_days` (Native Sign-in Settings, default 14, 1 to 30) and swept daily. Read by the admin on the
 phone (`custom_hr.api.admin_request_trace`) and by a System Manager in the Desk (report "App Request Trace").
+
+`server_ms` is Frappe's own work on the request, on the steady clock from `before_request` below to the row; not the
+gateway in front of it nor a wait for a free worker. It is looked up by request ID, hence the index on `request_id`. The
+admin's page does not show it.
 """
 import json
 import re
+import time
 from urllib.parse import unquote
 
 import frappe
@@ -99,6 +104,17 @@ def who():
     return None
 
 
+def before_request():
+    """Note when the server took the request up (steady clock). One assignment: it cannot fail or wait."""
+    frappe.local.cloud_request_started = time.monotonic()
+
+
+def server_ms():
+    """Whole milliseconds since `before_request`, or None when it did not run."""
+    started = getattr(frappe.local, 'cloud_request_started', None)
+    return None if started is None else max(0, round((time.monotonic() - started) * 1000))
+
+
 def after_request(response=None, request=None):
     """Keep one row for an app request. Never raises."""
     try:
@@ -115,10 +131,12 @@ def after_request(response=None, request=None):
         noted = (getattr(frappe.local, 'cloud_trace', None) or {}).get('code') if status < 400 else None
         # The request's own writes are already committed (a successful POST) or must never be (a GET, a refusal):
         # rolled back here, so the commit below keeps this row only.
+        took = server_ms()
         frappe.db.rollback()
         frappe.get_doc({'doctype': LOG, 'user': found[0], 'device': found[1], 'method': method,
                         'code': noted or outcome(response, status), 'http_status': status,
-                        'request_id': request_id(), 'app_version': handshake.app_version()}
+                        'request_id': request_id(), 'app_version': handshake.app_version(),
+                        'server_ms': took}
                        ).insert(ignore_permissions=True)
         frappe.db.commit()
     except Exception:  # noqa: BLE001 - the trace never changes an answer

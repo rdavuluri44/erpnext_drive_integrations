@@ -36,6 +36,14 @@ SETTINGS = {
     'short_minutes': (5, 1, 30, 'How long a short personal session during restricted hours lasts.'),
     'short_per_day': (3, 1, 20, 'How many short personal sessions a person may open a day.'),
     'short_gap_minutes': (30, 0, 240, 'The least time between the end of a short session and the next.'),
+    # P311 (owner, 20 December 2026): the LocalSend transfer record, kept 1 year by default.
+    'localsend_retention_days': (365, 30, 3650, 'LocalSend transfer records older than this are deleted by a daily '
+                                 'job.'),
+    # Ticket age (MD, 21 December 2026: "24 hours"): a ticket older than this, counted from the time signed inside it
+    # (the session's start), is refused, so an old ticket can no longer add records for its person. At most 24: an
+    # admin may shorten it, never weaken it below the MD's rule (owner's review on #467, 21 December 2026).
+    'ticket_max_hours': (24, 1, 24, 'A thin-client session ticket older than this is refused; the person gets a new '
+                         'one at the next sign-in.'),
 }
 # key: (default, what it is): the on/off settings.
 SWITCHES = {
@@ -53,6 +61,7 @@ STALE_MINUTES = 30        # an open session not heard from for this long is clos
 LIVE_MINUTES = 15         # "On Personal now" lists open Personal sessions heard from within this time
 CLOCK_AHEAD_SECONDS = 120
 CLOCK_BEHIND_SECONDS = 86400
+TICKET_FUTURE_SECONDS = 300   # a ticket's signed time may be at most this far ahead of the server's clock
 
 PROFILES = ('work', 'personal')
 PROFILE_NAMES = {'work': 'Work', 'personal': 'Personal'}
@@ -514,8 +523,11 @@ def make_ticket(key, session_id, user, profile, device, tz, issued, short=False)
     return 'v1.' + _b64(body) + '.' + _b64(mac)
 
 
-def read_ticket(key, ticket):
-    """The ticket's contents when its signature is ours; Refused tc_bad_ticket otherwise."""
+def read_ticket(key, ticket, now, max_hours):
+    """The ticket's contents when its signature is ours and its signed time 't' is within max_hours before now and at
+    most TICKET_FUTURE_SECONDS after it. Refused tc_bad_ticket when it is not ours or has no signed time (no grace for
+    an older format); tc_old_ticket when its time is outside those limits. Only the signed time counts; the caller
+    never supplies it."""
     try:
         if not isinstance(ticket, str) or len(ticket) > 2048:
             raise ValueError
@@ -529,9 +541,14 @@ def read_ticket(key, ticket):
         check_request(data['p'], data['s'], data['d'])
         if not isinstance(data['u'], str) or not data['u']:
             raise ValueError
-        return data
+        issued = data['t']
+        if type(issued) is not int:
+            raise ValueError
     except (ValueError, KeyError, TypeError, Refused, UnicodeDecodeError):
         raise Refused('tc_bad_ticket', 'not a ticket from this server') from None
+    if issued < now - max_hours * 3600 or issued > now + TICKET_FUTURE_SECONDS:
+        raise Refused('tc_old_ticket', 'the ticket is too old or not valid yet; sign in again')
+    return data
 
 
 # ---------- the session log ----------

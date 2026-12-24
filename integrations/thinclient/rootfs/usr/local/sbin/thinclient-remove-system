@@ -1,0 +1,303 @@
+#!/usr/bin/python3
+"""Remove Windows from this PC (P266; owner, 15 December 2026: "this is such a dangerous task. pl add multiple
+warnings.. atleast make the user type ERASE two times. tell him this can't be undone").
+
+Started by thinclient-install when the start menu's line "Remove Windows from this PC" (or "Remove Linux from this PC",
+named after the system found) was chosen on a PC with the thin client next to that system: tc_mode=remove with
+tc_os=<the system partition's ID>. Nothing else of the thin client runs then: no kiosk, no network, no vault. The system
+runs from memory (toram), so nothing on the disk is in use.
+
+The agreed screens (the name follows the system found: "Windows", "Linux", "Windows 10" when there are two Windows):
+  Start           Remove Windows from this PC. WARNING: this erases Windows and everything stored in it: programs,
+                  files, documents. This cannot be undone. The thin client stays and keeps working.
+                  (type ERASE: next . Enter: stop)
+  Second warning  Last check. Windows and all its files will be erased now. This cannot be undone. Make sure nothing
+                  on Windows is still needed.  (type ERASE again: go ahead . Enter: stop)
+  Working         Removing Windows... about 1 minute. Don't switch off the PC.
+  Done            Done. Windows is removed. Press Enter to restart the PC.  (Enter: restart)
+  Failed          Windows could not be removed. The thin client still works.  (Enter: back to the menu)
+Any other answer than ERASE at either step stops with nothing changed.
+
+What goes (tcothers.plan): that system's partitions (their file-system signatures wiped, then their entries deleted;
+the space stays unused), and, with the last Windows, its boot files on the EFI partition and the firmware entries that
+start it; for Linux its boot folder and entries. Never: the thin client's partitions (TC_*), an EFI partition, a
+partition that is mounted, anything on a removable or USB disk, a disk without a GPT. At the next normal start the
+thin client finds no other system and writes the thin-client-only menu (P265).
+
+Exit: 0 removed, 1 stopped or nothing to remove (nothing changed), 3 failed (thinclient-install shows the start menu
+at the next start).
+
+Written with AI assistance (Claude Code).
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+import tcfwentry  # noqa: E402
+import tcothers  # noqa: E402
+
+CMDLINE = os.environ.get('THINCLIENT_CMDLINE', '/proc/cmdline')
+EFIVARS = os.environ.get('THINCLIENT_EFIVARS', '/sys/firmware/efi/efivars')
+WORD = 'ERASE'
+BOLD, PLAIN = '\033[1m', '\033[0m'
+KEY = re.compile(r'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$')
+STOPPED, FAILED = 1, 3
+
+
+class Failed(Exception):
+    """The removal could not be done (its reason goes to the log, not on the screen)."""
+
+
+def say(text=''):
+    print(text, flush=True)
+
+
+def ask(prompt):
+    try:
+        return input(prompt).strip()
+    except EOFError:
+        return ''
+
+
+def run(command, check=True):
+    return subprocess.run(command, check=check, capture_output=True, text=True)
+
+
+NOTES = []
+NOTE_FILE = 'make-stick.log'   # on TC_DATA; the support report sends it (P226); the last NOTE_KEEP lines kept
+NOTE_KEEP = 200
+
+
+def log(text):
+    """Device names and errors stay off the screen (only the agreed texts are shown): they go to the note."""
+    NOTES.append(f'remove system: {text}')
+
+
+def menu_next_start(folder):
+    """Failed: "Enter: back to the menu". A desktop that starts GRUB reads menu_once from TC_DATA/grubenv and shows its
+    menu once (desktop-grub.cfg); systemd-boot gets the same from thinclient-install's restart
+    (systemctl reboot --boot-loader-menu)."""
+    path = os.path.join(folder, 'grubenv')
+    try:
+        with open(path, 'rb') as handle:
+            text = handle.read(1024).decode('utf-8', 'replace')
+    except OSError:
+        return
+    lines = [l for l in text.split('\n')[1:] if '=' in l and not l.startswith('#') and not l.startswith('menu_once=')]
+    blob = ('# GRUB Environment Block\n' + ''.join(l + '\n' for l in lines) + 'menu_once=1\n').encode()
+    if len(blob) <= 1024:
+        with open(path, 'r+b') as handle:
+            handle.write(blob.ljust(1024, b'#'))
+
+
+MENU_ONCE = []
+
+
+def write_notes():
+    """The run's notes into make-stick.log on this PC's TC_DATA (found by the ID its menu passed); never stops."""
+    uuid = kernel_value('tc_data')
+    if not (NOTES or MENU_ONCE) or not re.match(r'^[0-9A-Fa-f-]{9,36}$', uuid):
+        return
+    folder = tempfile.mkdtemp(prefix='thinclient-data.')
+    try:
+        if run(['mount', '-o', 'rw,nosuid,nodev,noexec', f'/dev/disk/by-uuid/{uuid}', folder], check=False).returncode:
+            return
+        try:
+            path = os.path.join(folder, NOTE_FILE)
+            try:
+                with open(path, encoding='utf-8', errors='replace') as handle:
+                    lines = handle.read().splitlines()
+            except OSError:
+                lines = []
+            stamp = time.strftime('%Y-%m-%dT%H:%M:%S')
+            lines = (lines + [f'{stamp} {n}' for n in NOTES])[-NOTE_KEEP:]
+            with open(path, 'w', encoding='utf-8') as handle:
+                handle.write('\n'.join(lines) + '\n')
+            if MENU_ONCE:
+                menu_next_start(folder)
+        finally:
+            run(['sync'], check=False)
+            run(['umount', folder], check=False)
+    except OSError:
+        pass
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def kernel_value(key):
+    try:
+        with open(CMDLINE, encoding='utf-8') as handle:
+            match = re.search(r'(?:^| )' + key + r'=(\S+)', handle.read())
+    except OSError:
+        return ''
+    return match.group(1) if match else ''
+
+
+def devices():
+    return json.loads(run(tcothers.LSBLK).stdout)['blockdevices']
+
+
+def chosen(systems, key):
+    return next((s for s in systems if s['key'] == key), None)
+
+
+# ---------- the agreed screens (P266) ----------
+
+def start_screen(name):
+    say('\033[2J\033[H' + f'{BOLD}Remove {name} from this PC.{PLAIN}')
+    say(f'WARNING: this erases {name} and everything stored in it: programs, files, documents. '
+        f'{BOLD}This cannot be undone.{PLAIN}')
+    say('The thin client stays and keeps working.')
+    say()
+    return ask('type ERASE: next · Enter: stop  ') == WORD
+
+
+def second_warning(name):
+    say()
+    say(f'{BOLD}Last check.{PLAIN} {name} and all its files will be erased now. {BOLD}This cannot be undone.{PLAIN}')
+    say(f'Make sure nothing on {name} is still needed.')
+    say()
+    return ask('type ERASE again: go ahead · Enter: stop  ') == WORD
+
+
+def working(name):
+    say()
+    say(f'Removing {name}… about 1 minute. Don\'t switch off the PC.')
+
+
+def done(name):
+    say()
+    say(f'{BOLD}Done.{PLAIN} {name} is removed. Press Enter to restart the PC.')
+    ask('Enter: restart  ')
+
+
+def failed(name):
+    MENU_ONCE.append(1)
+    say()
+    say(f'{name[:1].upper()}{name[1:]} could not be removed. The thin client still works.')
+    ask('Enter: back to the menu  ')
+
+
+# ---------- the removal ----------
+
+def check_plan(system, what, now):
+    """Refuse anything that is not exactly the chosen system's, as it is now on the disk."""
+    disk = system['disk']
+    if (disk.get('pttype') or '') != 'gpt':
+        raise Failed(f"{disk.get('path')} has no GPT: not touched")
+    paths = {c['path']: c for d in tcothers.internal_disks(now) for c in d.get('children') or []}
+    for part in what['parts']:
+        current = paths.get(part['path'])
+        if current is None or (current.get('partuuid') or '').lower() != (part.get('partuuid') or '').lower():
+            raise Failed(f"{part['path']} changed since it was found")
+        if not tcothers.removable_part(current):
+            raise Failed(f"{part['path']} is ours, an EFI partition or mounted: not touched")
+
+
+def delete_partitions(parts):
+    for part in parts:
+        run(['wipefs', '-a', part['path']])
+    run(['sync'], check=False)
+    for part in parts:
+        disk = '/dev/' + run(['lsblk', '-ndo', 'PKNAME', part['path']]).stdout.strip()
+        number = tcothers.part_number(part)
+        if not number or disk == '/dev/':
+            raise Failed(f"{part['path']}: its disk or number was not found")
+        run(['sgdisk', '-d', str(number), disk])
+        run(['partx', '-d', '--nr', str(number), disk], check=False)
+    run(['udevadm', 'settle'], check=False)
+
+
+def remove_boot_folders(now, folders):
+    """The system's boot folder (\\EFI\\<name>) on each EFI partition of the PC's own disks."""
+    if not folders:
+        return
+    for disk in tcothers.internal_disks(now):
+        for part in disk.get('children') or []:
+            if tcothers.parttype(part) != tcothers.ESP_TYPE:
+                continue
+            folder = tempfile.mkdtemp(prefix='thinclient-esp.')
+            try:
+                if run(['mount', '-o', 'rw,nosuid,nodev,noexec', part['path'], folder], check=False).returncode:
+                    continue
+                try:
+                    for name in folders:
+                        if name.lower() in tcothers.KEEP_EFI - {'microsoft'}:
+                            continue   # never ours, never the firmware's fallback copy
+                        path = tcothers.find_ci(folder, 'EFI', name)
+                        if path and os.path.isdir(path):
+                            shutil.rmtree(path)
+                            log(f"{part['path']}: \\EFI\\{os.path.basename(path)} removed")
+                finally:
+                    run(['sync'], check=False)
+                    run(['umount', folder], check=False)
+            finally:
+                shutil.rmtree(folder, ignore_errors=True)
+
+
+def remove_entries(starts):
+    """The firmware entries that start the removed system (never one that starts the thin client)."""
+    if not os.path.isdir(EFIVARS):
+        return
+    for entry in tcfwentry.parse(run(['efibootmgr', '-v']).stdout):
+        path = entry['path'].lower()
+        if 'thinclient' in path or not starts(entry['path']):
+            continue
+        run(['efibootmgr', '-q', '-b', entry['num'], '-B'], check=False)
+        log(f"firmware entry Boot{entry['num']} ({entry['label']}) removed")
+
+
+def remove(system, systems):
+    what = tcothers.plan(system, systems)
+    now = devices()
+    check_plan(system, what, now)
+    delete_partitions(what['parts'])
+    remove_boot_folders(now, what['efi'])
+    remove_entries(what['entries'])
+    run(['sync'], check=False)
+
+
+def main():
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(errors='replace')
+    key = kernel_value('tc_os').lower()
+    name = tcothers.UNKNOWN
+    try:
+        systems = tcothers.find(devices(), run) if KEY.match(key) else []
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        log(f'the systems on this PC could not be looked at: {exc}')
+        systems = []
+    system = chosen(systems, key)
+    if system is not None:
+        name = system['name']
+    if system is None:
+        log(f'no system with partition ID {key or "(none)"} on this PC')
+        failed(name)
+        return FAILED
+    if not start_screen(name) or not second_warning(name):
+        say('Stopped. Nothing was changed.')
+        return STOPPED
+    working(name)
+    try:
+        remove(system, systems)
+    except (Failed, OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        log(f'not removed: {exc}')
+        failed(name)
+        return FAILED
+    log(f"{name} removed: {', '.join(p['path'] for p in tcothers.plan(system, systems)['parts'])}")
+    done(name)
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        code = main()
+    finally:
+        write_notes()
+    sys.exit(code)

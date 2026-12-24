@@ -41,7 +41,8 @@
         "PAPERLESS_TIKA_ENABLED": "${CI_DMS_PAPERLESS_PAPERLESS_TIKA_ENABLED:?Set CI_DMS_PAPERLESS_PAPERLESS_TIKA_ENABLED}",
         "PAPERLESS_TIKA_ENDPOINT": "${CI_DMS_PAPERLESS_PAPERLESS_TIKA_ENDPOINT:?Set CI_DMS_PAPERLESS_PAPERLESS_TIKA_ENDPOINT}",
         "PAPERLESS_TIKA_GOTENBERG_ENDPOINT": "${CI_DMS_PAPERLESS_PAPERLESS_TIKA_GOTENBERG_ENDPOINT:?Set CI_DMS_PAPERLESS_PAPERLESS_TIKA_GOTENBERG_ENDPOINT}",
-        "PAPERLESS_CONSUMER_DELETE_DUPLICATES": "${CI_DMS_PAPERLESS_PAPERLESS_CONSUMER_DELETE_DUPLICATES:?Set CI_DMS_PAPERLESS_PAPERLESS_CONSUMER_DELETE_DUPLICATES}"
+        "PAPERLESS_CONSUMER_DELETE_DUPLICATES": "${CI_DMS_PAPERLESS_PAPERLESS_CONSUMER_DELETE_DUPLICATES:?Set CI_DMS_PAPERLESS_PAPERLESS_CONSUMER_DELETE_DUPLICATES}",
+        "PAPERLESS_PRE_CONSUME_SCRIPT": "/opt/cloud-extension/virus_scan.py"
       },
       "volumes": [
         "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/dms_paperless_0:/usr/src/paperless/data",
@@ -61,7 +62,8 @@
             "office-paperless"
           ]
         },
-        "documents": {}
+        "documents": {},
+        "scanner": {}
       },
       "mem_limit": "3g"
     },
@@ -132,6 +134,10 @@
     "documents": {
       "internal": true,
       "name": "${DOCUMENTS_NETWORK:?Render with tools/prepare_runtime.py}"
+    },
+    "scanner": {
+      "external": true,
+      "name": "${SCANNER_NETWORK:?Render with tools/prepare_runtime.py}"
     }
   },
   "volumes": {

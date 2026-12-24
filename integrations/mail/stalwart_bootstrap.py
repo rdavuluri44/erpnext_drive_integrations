@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Native Stalwart JMAP configuration (made on v1.1, re-checked on v1.2.3) from a private operator profile.
+"""Native Stalwart JMAP configuration (made on v1.1, re-checked on v1.3.2) from a private operator profile.
 
 Keep the recovery credential and this profile on the deployment host. Test mode
 retargets OIDC, removes copied local account credentials and disables protocol
@@ -121,6 +121,49 @@ def restrict_people(client,tier):
             'credentials_removed':removed+len(with_credentials),'restart_needed':changed}
 
 
+# P273 (owner, 16 December 2026): every message that arrives over SMTP is handed, at the end of DATA, to the shared
+# virus scanner's mail filter (clamav-milter in the `scanner` stack). An infected message is refused with a 5xx (the
+# sender's server bounces it); when the scanner cannot be reached the message is deferred with a 4xx (`tempfail`,
+# the default) or, if the administrator chose `accept`, taken unscanned. The filter is addressed by its fixed address
+# on the scanner network (CI_SCANNER_CLAMAV_ADDRESS): the mail server resolves a filter's name once, when it loads
+# its settings, and leaves the filter out if the name does not resolve then (Stalwart 1.2.4 and 1.3.1,
+# crates/common/src/config/smtp/session.rs), which a stopped scanner would cause. Register entry MAIL-9.
+VIRUS_SCAN={'host':'172.30.252.10','port':7357,'when_down':'tempfail'}
+FILTER_PORT=7357
+
+
+def virus_scan_settings(profile):
+    """The profile's `virus_scan` section over the defaults, checked. None when it is switched off."""
+    import ipaddress
+    scan={**VIRUS_SCAN,**(profile.get('virus_scan') or {})}
+    if scan.get('enabled') is False:return None
+    ipaddress.IPv4Address(str(scan['host']))
+    if not isinstance(scan['port'],int) or not 1<=scan['port']<=65535:raise ValueError('virus_scan.port must be a port')
+    if scan['when_down'] not in ('tempfail','accept'):raise ValueError('virus_scan.when_down must be tempfail or accept')
+    return scan
+
+
+def virus_scan_filter(client,profile):
+    """Keep exactly one mail filter, ours, pointing at the scanner (or none when switched off). Our filter is the one
+    on the filter port; any other filter on that port is removed. Returns True when anything changed: the server reads
+    its filters when it loads its settings, so a change needs a restart."""
+    scan=virus_scan_settings(profile)
+    rows=[row for row in client.call('x:MtaMilter/get',{})['list'] if row.get('port')==FILTER_PORT]
+    if scan is None:
+        if rows:client.call('x:MtaMilter/set',{'destroy':[row['id'] for row in rows]})
+        return bool(rows)
+    wanted={'enable':{'match':{},'else':'true'},'host':str(scan['host']),'port':scan['port'],'stages':{'data':True},
+            'tempFailOnError':scan['when_down']=='tempfail','protocolVersion':'v6','useTls':False,
+            'allowInvalidCerts':False,'connectTimeout':10000,'commandTimeout':30000,'dataTimeout':120000}
+    keep,extra=(rows[0],rows[1:]) if rows else (None,[])
+    if extra:client.call('x:MtaMilter/set',{'destroy':[row['id'] for row in extra]})
+    if keep is None:
+        client.call('x:MtaMilter/set',{'create':{'virus':wanted}});return True
+    if all(keep.get(key)==value for key,value in wanted.items()):return bool(extra)
+    client.call('x:MtaMilter/set',{'update':{keep['id']:wanted}})
+    return True
+
+
 # P149 (owner, 1 December 2026): the mail server tells the ERP about new mail and changed mail, and the ERP sends
 # content-free alerts to the phones (erpnext_drive_integrations/notifications/mail.py). Only these two events, signed
 # with a shared key; the ERP reads nothing else from them. Register entry MAIL-8.
@@ -239,8 +282,9 @@ def configure(profile):
         # P18: only our own clients' sign-ins are accepted: the webmail's, and the phone app's once it has one.
         'acceptedAudiences':{name:True for name in [profile['client_id'],*profile.get('extra_client_ids',[])]},
         'opaqueTokenValidation':'none','unscopedTokens':'interoperable',
+        # Stalwart 1.3.0 removed 'trustedProvider' (P292); a directory without a tenant still reaches its issuer.
         'skipAudienceValidation':False,'allowIdTokenClaims':False,'allowInvalidCerts':False,
-        'trustedProvider':False,'lenientIssuerMatch':False,'usernameDomain':None}
+        'lenientIssuerMatch':False,'usernameDomain':None}
     try:current=client.call('x:Directory/get',{})['list']
     except NativeError as error:
         if error.kind!='forbidden' or not error.bootstrap:raise
@@ -292,6 +336,8 @@ def configure(profile):
         client.call('x:Account/set',{'update':{by_name[account['name']]['id']:{'memberGroupIds':membership}}})
     client.call('x:Authentication/set',{'update':{'singleton':{'directoryId':ident}}})
     policy=restrict_people(client,profile['tier'])
+    policy['virus_filter_changed']=virus_scan_filter(client,profile)
+    policy['restart_needed']=policy['restart_needed'] or policy['virus_filter_changed']
     if profile.get('alerts') and profile['tier']=='production':
         policy['alert_webhook_changed']=alerts_setup(client,profile,domain_id,by_name)
         policy['restart_needed']=policy['restart_needed'] or policy['alert_webhook_changed']

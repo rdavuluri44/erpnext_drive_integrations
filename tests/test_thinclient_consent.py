@@ -204,13 +204,14 @@ const ev = () => ({addListener: () => {}});
 const chrome = {
   runtime: {connectNative: () => ({onMessage: ev(), onDisconnect: ev(), postMessage: () => {}}), onMessage: ev(),
             getURL: (x) => x, id: 'x', lastError: undefined},
-  tabs: {query: () => {}, sendMessage: () => {}, update: () => {}},
+  tabs: {query: () => {}, sendMessage: () => {}, update: () => {}, onCreated: ev(), onUpdated: ev()},
   webNavigation: {onErrorOccurred: ev()},
+  webRequest: {onCompleted: ev()},
   windows: {onCreated: {addListener: (f) => { created = f; }},
             getAll: (opts, cb) => { calls += 1; cb(calls === 1 && c.first ? c.first : c.all); },
             remove: (id, cb) => { removed.push(id); if (cb) cb(); }},
 };
-const sandbox = {chrome, fetch: () => Promise.reject(new Error('no')), setTimeout: (f) => f(), Map, Date, console};
+const sandbox = {chrome, fetch: () => Promise.reject(new Error('no')), setTimeout: (f) => f(), setInterval: () => 0, Map, Date, console};
 vm.runInNewContext(fs.readFileSync(script, 'utf-8'), sandbox);
 created(c.event);
 setImmediate(() => process.stdout.write(JSON.stringify({removed, listed: calls})));
@@ -266,10 +267,209 @@ class KeyboardWindows(unittest.TestCase):
         minimized = {'id': 8, 'type': 'normal', 'state': 'minimized', 'tabs': [{'id': 80}]}
         self.assertEqual(self.run_case(event=minimized, all=[self.KIOSK, minimized])['removed'], [8])
 
-    def test_no_new_permission(self):
+    def test_only_the_permissions_we_use(self):
+        # P252 added webRequest, to see the sign-in gateway's 400; it may watch that one address only.
         manifest = json.loads((EXTENSION / 'manifest.json').read_text(encoding='utf-8'))
-        self.assertEqual(sorted(manifest['permissions']), ['nativeMessaging', 'tabs', 'webNavigation'])
+        self.assertEqual(sorted(manifest['permissions']), ['nativeMessaging', 'tabs', 'webNavigation', 'webRequest'])
+        self.assertEqual(manifest['host_permissions'], ['https://*/outpost.goauthentik.io/callback*'])
 
+
+# Runs background.js with a fake chrome API whose desk.json names the Desk, feeds it webRequest completions, and
+# reports which tabs were sent where (P252).
+CALLBACK_HARNESS = r"""
+const fs = require('fs'); const vm = require('vm');
+const [script, caseJson] = process.argv.slice(1);
+const c = JSON.parse(caseJson);
+const updates = []; let completed = null; let filter = null; let clock = 0;
+const ev = () => ({addListener: () => {}});
+const chrome = {
+  runtime: {connectNative: () => ({onMessage: ev(), onDisconnect: ev(), postMessage: () => {}}), onMessage: ev(),
+            getURL: (x) => x, id: 'x', lastError: undefined},
+  tabs: {query: () => {}, sendMessage: () => {}, update: (id, props, cb) => { updates.push([id, props.url]); if (cb) cb(); },
+         onCreated: ev(), onUpdated: ev()},
+  webNavigation: {onErrorOccurred: ev()},
+  webRequest: {onCompleted: {addListener: (f, flt) => { completed = f; filter = flt; }}},
+  windows: {onCreated: ev(), getAll: () => {}, remove: () => {}},
+};
+const desk = c.desk === null ? Promise.reject(new Error('none')) : Promise.resolve({json: () => ({desk: c.desk})});
+const FakeDate = {now: () => clock};
+const sandbox = {chrome, fetch: () => desk, setTimeout: (f) => f(), setInterval: () => 0, Map, Date: FakeDate, URL, console};
+vm.runInNewContext(fs.readFileSync(script, 'utf-8'), sandbox);
+(async () => {
+  for (const e of c.events) { clock = e.at || 0; completed(e); await new Promise((r) => setImmediate(r)); }
+  process.stdout.write(JSON.stringify({updates, filter}));
+})();
+"""
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node is not installed')
+class SignInCallback(unittest.TestCase):
+    """P252 (owner, 14 December 2026): a top-level load of the sign-in gateway's return address that ends in 400 (the
+    sign-in waited longer than the gateway's cookie lives) sends the tab to the Desk, at most three times a minute."""
+
+    DESK = 'https://desk.example.com/app?thinclient=1'
+    CALLBACK = 'https://desk.example.com/outpost.goauthentik.io/callback?X-authentik-auth-callback=true&code=c&state=s'
+
+    def run_case(self, events, desk=DESK):
+        out = subprocess.run(['node', '-e', CALLBACK_HARNESS, str(EXTENSION / 'background.js'),
+                              json.dumps({'events': events, 'desk': desk})],
+                             capture_output=True, text=True, check=True, timeout=30).stdout
+        return json.loads(out)
+
+    def event(self, **kw):
+        e = {'tabId': 7, 'frameId': 0, 'type': 'main_frame', 'statusCode': 400, 'url': self.CALLBACK, 'at': 0}
+        e.update(kw)
+        return e
+
+    def test_a_400_on_the_callback_goes_to_the_desk(self):
+        out = self.run_case([self.event()])
+        self.assertEqual(out['updates'], [[7, self.DESK]])
+        self.assertEqual(out['filter'], {'urls': ['https://*/outpost.goauthentik.io/callback*'], 'types': ['main_frame']})
+
+    def test_anything_else_is_left_alone(self):
+        events = [self.event(statusCode=200), self.event(statusCode=302), self.event(statusCode=500),
+                  self.event(frameId=3), self.event(type='sub_frame'), self.event(tabId=-1),
+                  self.event(url='https://desk.example.com/outpost.goauthentik.io/start?rd=/app'),
+                  self.event(url='https://desk.example.com/outpost.goauthentik.io/callbackx'),
+                  self.event(url='http://desk.example.com/outpost.goauthentik.io/callback'),
+                  self.event(url='not a url')]
+        self.assertEqual(self.run_case(events)['updates'], [])
+
+    def test_three_a_minute_per_tab_then_the_page_stays(self):
+        events = [self.event(at=t) for t in (0, 1000, 2000, 3000)] + [self.event(tabId=8, at=3500),
+                                                                       self.event(at=61500)]
+        self.assertEqual(self.run_case(events)['updates'], [[7, self.DESK]] * 3 + [[8, self.DESK], [7, self.DESK]])
+
+    def test_without_a_desk_nothing_happens(self):
+        self.assertEqual(self.run_case([self.event()], desk=None)['updates'], [])
+
+
+
+# Runs signin-reload.js in a fake page: its path, how it was opened (navigate or reload), its session storage kept
+# between loads, and the events that happen on it; reports how many times it reloaded and, per load, the text and the
+# button the page showed (none: null). "press": the shown button is pressed after the load's events.
+RELOAD_HARNESS = r"""
+const fs = require('fs'); const vm = require('vm');
+const [script, caseJson] = process.argv.slice(1);
+const c = JSON.parse(caseJson);
+const store = new Map(); let reloads = 0; const shown = [];
+const sessionStorage = {getItem: (k) => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)),
+                        removeItem: (k) => store.delete(k)};
+const element = (tag) => {
+  const el = {tagName: tag.toUpperCase(), style: {}, children: [], listeners: {}, attrs: {}, textContent: '',
+              setAttribute: (k, v) => { el.attrs[k] = v; }, appendChild: (x) => { el.children.push(x); return x; },
+              addEventListener: (t, f) => { el.listeners[t] = f; }, focus: () => {}};
+  return el;
+};
+for (const load of c.loads) {
+  const listeners = {};
+  const window = {addEventListener: (t, f) => { (listeners[t] = listeners[t] || []).push(f); }};
+  const location = {pathname: load.path, origin: 'https://sso.example.com', href: 'https://sso.example.com' + load.path,
+                    reload: () => { reloads += 1; }};
+  const performance = {getEntriesByType: () => [{type: load.how}]};
+  const body = element('body');
+  const document = {body, documentElement: element('html'), readyState: 'complete',
+                    createElement: element, addEventListener: () => {}};
+  vm.runInNewContext(fs.readFileSync(script, 'utf-8'), {window, location, performance, sessionStorage, document, URL,
+                                                       String, Date});
+  for (const e of load.events) {
+    const event = e.kind === 'rejection' ? {reason: {message: e.text}}
+      : e.kind === 'element' ? {target: {tagName: e.tag, src: e.url, href: e.url, rel: e.rel || ''}}
+      : {target: window, message: e.text, error: null};
+    (listeners[e.kind === 'rejection' ? 'unhandledrejection' : 'error'] || []).forEach((f) => f(event));
+  }
+  const boxes = body.children.filter((x) => x.id === 'thinclient-signin-failed');
+  if (boxes.length) {
+    const [line, button] = boxes[0].children;
+    shown.push({count: boxes.length, text: line.textContent, button: button.textContent});
+    if (load.press) button.listeners.click();
+  } else {
+    shown.push(null);
+  }
+}
+process.stdout.write(JSON.stringify({reloads, shown}));
+"""
+FAILED_CHUNK = ('Failed to fetch dynamically imported module: '
+                'https://sso.example.com/static/dist/flow/stages/identification/chunks/T5XTAIMO.js')
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node is not installed')
+class SignInReload(unittest.TestCase):
+    """Owner, 21 December 2026: the sign-in page reloads itself once when a part fails to load, silently; owner,
+    22 December 2026 (Table 8): when it fails again, the agreed text and a "Try again" button."""
+    SCRIPT = EXTENSION / 'signin-reload.js'
+    FLOW = '/if/flow/default-authentication-flow/'
+
+    NOT_LOADED = {'count': 1, 'text': 'The sign-in page did not load. Check the network, then press Try again.',
+                  'button': 'Try again'}
+
+    def run_loads(self, loads):
+        out = subprocess.run(['node', '-e', RELOAD_HARNESS, str(self.SCRIPT), json.dumps({'loads': loads})],
+                             capture_output=True, text=True, check=True, timeout=30).stdout
+        return json.loads(out)
+
+    def reloads(self, loads):
+        return self.run_loads(loads)['reloads']
+
+    def load(self, how='navigate', path=FLOW, events=(), press=False):
+        return {'path': path, 'how': how, 'events': list(events), 'press': press}
+
+    def test_a_part_that_fails_reloads_the_page_once(self):
+        fail = {'kind': 'rejection', 'text': FAILED_CHUNK}
+        self.assertEqual(self.reloads([self.load(events=[fail])]), 1)
+        # the reload fails again: no second silent reload
+        self.assertEqual(self.reloads([self.load(events=[fail]), self.load('reload', events=[fail])]), 1)
+        # a new sign-in later (opened afresh) has its own one reload
+        self.assertEqual(self.reloads([self.load(events=[fail]), self.load('reload', events=[fail]),
+                                       self.load(events=[fail])]), 2)
+
+    def test_the_first_failure_shows_nothing_the_second_shows_the_agreed_text(self):
+        fail = {'kind': 'rejection', 'text': FAILED_CHUNK}
+        out = self.run_loads([self.load(events=[fail]), self.load('reload', events=[fail, fail])])
+        self.assertEqual(out['shown'], [None, self.NOT_LOADED], 'silent first; the text once, however many failures')
+        self.assertEqual(out['reloads'], 1)
+
+    def test_try_again_loads_the_page_again_and_a_new_failure_shows_the_text_again(self):
+        fail = {'kind': 'rejection', 'text': FAILED_CHUNK}
+        out = self.run_loads([self.load(events=[fail]), self.load('reload', events=[fail], press=True),
+                              self.load('reload', events=[fail], press=True), self.load('reload')])
+        self.assertEqual(out['reloads'], 3, 'the silent reload, then one per press of Try again')
+        self.assertEqual(out['shown'], [None, self.NOT_LOADED, self.NOT_LOADED, None], 'a page that loads shows nothing')
+
+    def test_a_page_that_loads_shows_nothing(self):
+        self.assertEqual(self.run_loads([self.load(), self.load('reload')])['shown'], [None, None])
+
+    def test_a_script_or_style_of_the_page_that_fails_counts_too(self):
+        script = {'kind': 'element', 'tag': 'SCRIPT', 'url': 'https://sso.example.com/static/dist/flow/FlowInterface.js'}
+        style = {'kind': 'element', 'tag': 'LINK', 'rel': 'stylesheet', 'url': '/static/dist/custom.css'}
+        uncaught = {'kind': 'error', 'text': 'Uncaught TypeError: ' + FAILED_CHUNK}
+        for event in (script, style, uncaught):
+            self.assertEqual(self.reloads([self.load(events=[event])]), 1, event)
+
+    def test_anything_else_is_left_alone(self):
+        other_site = {'kind': 'element', 'tag': 'SCRIPT', 'url': 'https://cdn.example.org/x.js'}
+        image = {'kind': 'element', 'tag': 'IMG', 'url': 'https://sso.example.com/logo.png'}
+        other_error = {'kind': 'rejection', 'text': 'TypeError: x is undefined'}
+        self.assertEqual(self.reloads([self.load(events=[other_site, image, other_error])]), 0)
+        self.assertEqual(self.reloads([self.load(path='/app/home', events=[{'kind': 'rejection', 'text': FAILED_CHUNK}])]),
+                         0, 'only the sign-in service\'s flow pages')
+
+    def test_registered_in_the_top_frame_in_the_pages_world(self):
+        manifest = json.loads((EXTENSION / 'manifest.json').read_text(encoding='utf-8'))
+        entry = [c for c in manifest['content_scripts'] if 'signin-reload.js' in c['js']]
+        self.assertEqual(entry, [{'matches': ['<all_urls>'], 'js': ['signin-reload.js'], 'run_at': 'document_start',
+                                  'all_frames': False, 'world': 'MAIN'}])
+
+class ViewOnly(unittest.TestCase):
+    """Owner, 21 December 2026: "only the screen is shared. remote admin can't operate or execute any commands in the
+    remote session. thats the baseline". The share is started with wayvnc's input disabled, on the thin client itself,
+    so it does not depend on the viewer. (A real session where the viewer types and clicks is the image test.)"""
+
+    def test_wayvnc_is_started_with_input_disabled(self):
+        script = (ROOT / 'integrations/thinclient/rootfs/usr/local/sbin/thinclient-vnc').read_text(encoding='utf-8')
+        starts = [line.strip() for line in script.splitlines() if 'wayvnc' in line and not line.lstrip().startswith('#')
+                  and 'echo' not in line]
+        self.assertEqual(starts, ['exec /usr/bin/wayvnc --disable-input --unix-socket "$sock_path"'])
 
 if __name__ == '__main__':
     unittest.main()

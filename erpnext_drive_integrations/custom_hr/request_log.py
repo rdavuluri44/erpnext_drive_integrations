@@ -18,6 +18,7 @@ what was sent is kept beside the first answer, and the same ID with other conten
 Late saves (owner, 6 December 2026, OUT-1 item 3): a write the phone kept without signal and sent later carries its own
 time; `late_save` checks it and `once` keeps it on the row (`made_on_phone_at`).
 """
+import contextlib
 import functools
 import hashlib
 import json
@@ -132,9 +133,18 @@ def refuse(message, code, exc=None):
     frappe.throw(message)
 
 
+def give_back(restore):
+    """A one-use value of the cache was used up inside this call: `restore` puts it back when the call is rolled back
+    after any failure without a `code` (the database undid it, or it broke), so the app's own resend finds it. A refusal
+    (its `code` is in the answer by then) keeps it used up, and a commit empties `after_rollback`."""
+    after_rollback = getattr(getattr(frappe, 'db', None), 'after_rollback', None)
+    if after_rollback is not None and hasattr(after_rollback, 'add'):
+        after_rollback.add(lambda: None if (frappe.local.response or {}).get('code') else restore())
+
+
 def in_progress():
-    """The first call with this ID has not finished: the app waits a moment and sends the same call again (409, like
-    a conflict; nothing was done by this call)."""
+    """The first call with this ID has not finished, or the database undid this one (`once`): the app waits a moment and
+    sends the same call again (409, like a conflict; this call changed nothing in the database)."""
     refuse(IN_PROGRESS, 'in_progress', frappe.DuplicateEntryError)
 
 
@@ -242,8 +252,18 @@ def once(method, request_id, action, reference=None, reference_doctype=None, con
 
     `part` keeps the call under `<request_id>:<part>` (a pick under its attempt's ID, `face_identify`).
 
+    `reference` may be a function of the answer, for a call whose record is named only once it is made.
+
     `made_on_phone_at` (owner, 6 December 2026, OUT-1 item 3): a late save's own time, on the server's clock
-    (`late_save.when`), kept beside the row's `creation` (when it arrived)."""
+    (`late_save.when`), kept beside the row's `creation` (when it arrived).
+
+    A database deadlock, or "Record has changed since last read", inside `action` undoes the whole transaction, this
+    row with it. Many steps log their own error and go on (a log row, a notice, one step of a block), so `action` can
+    still end with "done" for work that is no longer there. The row is therefore looked for before the answer goes out:
+    gone, the call is answered `in_progress` and the app sends it again. Checked here, after the action, and not at each
+    of those steps: what a call does outside the database (suspending a key, ending sessions) is then still done. A lock
+    wait that ran out undoes its own statement only: the row is there, and that step's own error stands.
+    What must stay of an undone call, in case nobody sends it again, is written then (`_tell_undone`)."""
     request_id = clean(given(request_id, header))
     if request_id and part:
         request_id = f'{request_id}:{part}'
@@ -276,11 +296,37 @@ def once(method, request_id, action, reference=None, reference_doctype=None, con
         in_progress()
     result = action()
     values = {'outcome': json.dumps(result, default=str)}
+    if callable(reference):  # the record the call made, named only by its answer (leave_apply)
+        reference = reference(result)
     if reference:
         # The record the call was about: an attendance entry, or what the caller names (P159: a team request).
         values.update(reference_doctype=reference_doctype or ENTRY, reference_name=reference)
     frappe.db.set_value(LOG, row.name, values, update_modified=False)
+    if not frappe.db.get_value(LOG, {'name': row.name}, 'name'):
+        # The database undid everything since the row was written (see above). What the action wrote after that (its log
+        # row, an alert) belongs to nothing any more: rolled back here, whatever becomes of the refusal.
+        # Before `in_progress` sets its code: `give_back` must not take this for a refusal.
+        frappe.db.rollback()
+        # The rollback removes the steps' own Error Log rows too. In the log file, at `error`: a live site keeps no less.
+        frappe.logger().error(f'{method}: the database undid request {request_id}; answered in_progress')
+        if method == 'person_block':
+            _tell_undone(reference)
+        in_progress()
     return answer(result, request_id)
+
+
+def _tell_undone(person):
+    """The admin alert of a block the database undid. The one commit of a call that keeps its ID, only right after the
+    rollback of all it did: nothing else is kept with it, and the refusal that follows rolls nothing of it back. It
+    never stops that refusal. Named here and not by `api.person_block`: that function is part of the apps' contract."""
+    try:
+        from erpnext_drive_integrations.custom_hr import admin_tools
+        admin_tools.tell_unfinished(person)
+        frappe.db.commit()
+    except Exception as error:  # noqa: BLE001
+        frappe.logger().error(f'person_block: the alert of an undone block was not written ({type(error).__name__})')
+        with contextlib.suppress(Exception):  # the connection itself may be gone
+            frappe.db.rollback()
 
 
 def fresh(earlier, refresh):

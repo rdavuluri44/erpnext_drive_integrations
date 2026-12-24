@@ -368,6 +368,17 @@ class Numbers(unittest.TestCase):
         self.assertEqual([t['name'] for t in rules.given_by_me(PEOPLE[HEAD], mine)],
                          ['late', 'today', 'week', 'later', 'no-date', 'not-mine'])
 
+    def test_due_soon_follows_the_setting_p310(self):
+        # P310: `tasks_soon_days` (default 7) decides "due soon" and "this week", for the numbers and the groups alike.
+        later = task('later', due_date=TODAY + D(days=20))
+        self.assertFalse(rules.due_soon(later, TODAY))
+        self.assertTrue(rules.due_soon(later, TODAY, 21))
+        result = rules.my_tasks(PEOPLE[MECH], [later], TODAY, 21)
+        self.assertEqual([t['name'] for t in result['groups']['this_week']], ['later'])
+        self.assertEqual(result['counts']['due_soon'], 1)
+        self.assertEqual(rules.board(PEOPLE[MECH], [later], TODAY, soon_days=21)['numbers']['due_soon'], 1)
+        self.assertEqual(service.soon_days(), 7, 'the default while nothing is stored')
+
 
 class Service(unittest.TestCase):
     """The real service, permissions and calls over the stand-in site."""

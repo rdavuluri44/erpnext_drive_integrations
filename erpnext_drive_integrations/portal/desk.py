@@ -71,6 +71,6 @@ def counts():
         frappe.throw('Sign in first', frappe.PermissionError)
     me, today = service.who(frappe.session.user), service.today()
     tasks = service.rows()
-    mine = rules.my_tasks(me, tasks, today)
+    mine = rules.my_tasks(me, tasks, today, service.soon_days())
     decide, _ = inbox._decide_and_inform(me, today, mine=mine, tasks=tasks)
     return {'approvals': len(decide), 'tasks': mine['counts']['open'], 'overdue': mine['counts']['overdue']}

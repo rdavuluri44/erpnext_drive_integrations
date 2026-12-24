@@ -23,11 +23,26 @@ import subprocess
 import tempfile
 from urllib.parse import urlsplit
 
+# What each locale sets (owner, 22 December 2026, default india). A short list on purpose: each one is checked here.
+#   india: the browsers in English (India), en-IN (Chromium shows its own screens in British English, en-GB), and the
+#          time zone Asia/Kolkata;
+#   uk:    English (United Kingdom), en-GB, and Europe/London.
+# The system's own locale stays C.UTF-8 (built into the C library): the image has no locale data (Debian's "locales"
+# package) and nothing on it prints dates through it; Chromium carries its own.
+LOCALES = {
+    'india': {'language': 'en-IN', 'timezone': 'Asia/Kolkata'},
+    'uk': {'language': 'en-GB', 'timezone': 'Europe/London'},
+}
 DEFAULTS = {
     'serial': 0,                     # raised by the signing tool at every signature; an older file is never applied
     'desk_url': '',                  # the Desk, https://; '' = no Desk yet (the kiosk shows a waiting page)
     'allowed_hosts': [],             # empty: the Desk's domain and its subdomains
-    'language': 'en-US',
+    # The locale (owner, 22 December 2026: "build 'locale' as configurable item with default set to india"): it gives
+    # the browsers' language and the PC's time zone (LOCALES below). language and timezone, when set, win over it; ''
+    # (the default) = the locale's.
+    'locale': 'india',
+    'language': '',
+    'timezone': '',
     'keyboard_layout': 'us',
     'display_scale': 1.0,
     'silent_printing': False,
@@ -55,7 +70,12 @@ DEFAULTS = {
         # out of reach). 0 = never. Sent only when the gate is set (tailnet.signin_address).
         'report_minutes': 60,
     },
-    'settings_interval_minutes': 5,  # how often the thin client fetches this file again
+    'settings_interval_minutes': 5,  # how often the thin client fetches this file again (images without LS_broadcast)
+    # P374 (owner, 23 December 2026: "keep 5 minutes now, and go to fetch-on-broadcast plus an hourly safety fetch once
+    # LS_broadcast ships"): an image that listens for the server's signed nudge (LS_broadcast, on the LocalSend port of
+    # the private network) fetches at its start, at once on a nudge, and then every this many minutes. Older images do
+    # not know it and keep settings_interval_minutes. Left out of the signed file at its default.
+    'settings_safety_minutes': 60,
     # The first screen at every start (owner, 7 December 2026): the logo comes together from small square tiles, then
     # the Desk opens. The logo is not in the image: it is published next to this file (logo.svg or logo.png) and this
     # file carries its SHA-256, so it is changed like any other setting. '' = the logo built into the image (ours).
@@ -73,9 +93,19 @@ DEFAULTS = {
     # P218 (owner, 10 December 2026): the office desktop's boot menu, which lists every system the PC has. How long it
     # waits, and which line starts when nobody chooses: 'thinclient', or 'other' (the first other system found, Windows
     # when there is one). Written into the desktop's TC_DATA/grubenv, where the menu reads it at the next start.
+    # P249 (owner, 14 December 2026: yes; replaces P218's 5 seconds): 0, the menu stays hidden and holding Space (or
+    # Shift or Esc) while the PC starts shows it. A value of 0 never reaches images from before P249 (their range is 1
+    # to 30 and they would refuse the whole file): the signing tool leaves a key at its default out of the file.
+    # 20 December 2026 (the owner's 5-second start screen, decided while the owner was away, for review): 5, the
+    # screen shows "Thin client" and each other system for 5 seconds where another system is found; a PC with the
+    # thin client only shows none. 0 keeps it hidden until Space is held (replaces P249's default of 0).
     'boot_menu': {
-        'seconds': 5,                # 1 to 30
+        'seconds': 5,                # 0 (hidden until Space is held) to 30
         'default': 'thinclient',     # 'thinclient' or 'other'
+        # P313 (owner, 20 December 2026: "go with B, add it to this build"): a stick's start screen, "Starting the thin
+        # client… Press Space for the start menu", 0 (none: the start menu is then reached only from a stick started
+        # with another image) to 10 seconds; on the stick's start line as tc_keywait= (thinclient-stick).
+        'stick_seconds': 3,
     },
     # P219 (owner, 10 December 2026): the "Web" app, a second, sandboxed browser for a short list of outside sites
     # (government portals and their payment pages), opened from the Desk bar. Off while the list of sites is empty, so
@@ -87,12 +117,21 @@ DEFAULTS = {
         # the url's host); icon: '' (the Desk draws the first letter) or an inline image, a data:image/... address
         # of at most 16 KB (the Desk cannot load an image from this machine or from the site).
         'sites': [],
-        'idle_minutes': 15,          # no key or mouse input in the Web window for this long: saved, then wiped
+        # No key or mouse input in the Web window for this long: saved, then wiped. 60 since the session lock (owner,
+        # 21 December 2026: "15min is too short. when we're planning a locked session, make it something bigger, say
+        # 1hr?"); the session itself ends after this long without input anywhere (thinclient-lock), range kept.
+        'idle_minutes': 60,
         'save_seconds': 60,          # after the idle time, how long the Desk has to save downloads before the wipe
         'handover_mb': 256,          # the handover folder's size in memory (files from Drive and downloads)
         'memory_max_mb': 1200,       # the Web browser's memory ceiling, so it can never push the Desk out
         'ports': [80, 443],          # the outside ports the Web browser may reach (443 also over UDP, for HTTP/3)
         'pdf_download': True,        # PDFs are downloaded (and saved to Drive), not opened in the browser
+        # Camera and microphone in the Web window (owner, 23 and 24 December 2026: the "Camera and microphone" tick per
+        # site on the ERP's page "Web sites on thin clients"): the ids of the sites whose pages use them without a
+        # question (Chromium's VideoCaptureAllowedUrls and AudioCaptureAllowedUrls, each site's hosts with their
+        # subdomains). Every other site is refused with no question, as before. [] = none. A key of the group, not of
+        # each site, so images that do not know it leave it out and still take the file (P222).
+        'media_sites': [],
     },
     # P236 (owner, 13 December 2026): the personal profile, a full and sealed browser in memory. Whether it is offered,
     # to whom, when, its idle time and the extension lists are the company's admin settings in the ERP (Thin Client
@@ -109,19 +148,251 @@ DEFAULTS = {
         # wait). A later answer still shows the choice while nobody has signed in (single update, 13 December 2026).
         'offer_wait_seconds': 20,
     },
+    # P247 (owner, 14 December 2026): touchpads behave as on Windows. sway's libinput defaults were never set, so on a
+    # laptop a tap did not click and two-finger scrolling went the other way. Mice are never touched (only sway's
+    # "input type:touchpad"); the touchpad is always ignored while typing (dwt), and a two-finger tap is a right click.
+    # Left out of the signed file while they hold their defaults, so images built before P247 still take the file.
+    'touchpad': {
+        'tap': True,                 # a tap clicks (true) or only a press of the pad does (false)
+        'scroll': 'natural',         # 'natural': the page follows the fingers, as on Windows; 'traditional': reversed
+    },
+    # P251 (owner, 14 December 2026: "let the thinclient switchoff the monitor and also power down if the wait is
+    # longer"). Minutes with no key, mouse or touchpad input. The monitor goes off (DPMS) on the sign-in page and in a
+    # session alike, and any input brings it back with the session as it was. The PC powers off only at the sign-in
+    # page, with nobody signed in and no update being written, after a notice in the last minute. 0 = never. Applied
+    # without restarting the kiosk (thinclient-power reads its file at every round). Left out of the signed file while
+    # they hold their defaults, so images built before P251 still take the file.
+    'power': {
+        'screen_off_minutes': 10,
+        'poweroff_minutes': 60,
+    },
+    # The session lock (owner, 21 December 2026: "we didn't build a session lock. we need it and unlocking by the passkey
+    # again"; "setup win+L for locking / also, make 15min as autolock interval / this is not changing our already setup
+    # screen off time and switch off timers"). Win+L locks at once; the screen locks by itself after idle_minutes without
+    # input while someone is signed in, and only that person's passkey unlocks it (thinclient-lock, tclock.py). Read by
+    # thinclient-lock at every round: nothing restarts. Left out of the signed file at its defaults, so images built
+    # before it still take the file.
+    'lock': {
+        'idle_minutes': 15,          # no key, mouse or touchpad input for this long: the screen locks
+        'unlock_seconds': 120,       # an unlock (the sign-in service's passkey page) not finished within this: back
+                                     # to the lock screen with "Unlock did not work. The screen is still locked."
+        # Decision 2 (owner, 22 December 2026: "build but dont apply until mobile app is ready"): unlock from the
+        # company phone app. Off until the phone app and its server part exist; its texts are not agreed yet
+        # (tclock.TEXT_PENDING_OWNER).
+        'phone_unlock': False,
+    },
+    # P258 (owner, 15 December 2026: "when a delta is installed, can we give a small popup asking them to reboot to get
+    # new updates?"). Once an update is written into the spare slot, the kiosk shows "An update is ready. Restart to
+    # finish it." with "Restart now" and "Later"; Later hides it for remind_hours. Read by thinclient-profile-ctl at every
+    # "Later" (nothing restarts). Left out of the signed file at its default, so images built before P258 still take the
+    # file.
+    'update': {
+        'remind_hours': 4,
+        # No longer used (owner, 23 December 2026: Windows jobs removed from the image; the code is at the tag
+        # archive/tc-next-to-windows-20261223). Still accepted, within its old range, so signed settings that name it
+        # are not refused; nothing reads it.
+        'windows_job_idle_minutes': 0,
+    },
+    # The PC's clock (owner, 21 December 2026: "detect and correct time to local in next update"; approach agreed
+    # 22 December 2026): at every start the usual internet time is waited for this long; when it has not arrived, the
+    # time comes from our own server's HTTPS answer (thinclient-clock net, tcclock.py). Read once per start. Left out of
+    # the signed file at its default, so images built before it still take the file.
+    'clock': {
+        'server_wait_seconds': 30,
+    },
+    # The camera and the microphone without a question (owner, 22 December 2026: "make sure cam, mic, speaker work. we
+    # might use matrix voice calls and video conference in future"; for our own sites only). The Desk's own host always
+    # has them; these are the other hosts that do, each exactly (no subdomains), for example the chat's host, whose
+    # frame in the Desk holds the calls. Each must be one of our own: the Desk's host or under one of allowed_hosts.
+    # [] = the Desk's host only. Left out of the signed file while empty, so images built before it still take the file.
+    'media': {
+        'hosts': [],
+    },
+    # P279 (owner, 16 December 2026: "i want the vm to run even in thinclient session ... this way the admin can make
+    # use of total fleet of thinclients for build purposes when needed"; "anytime with low priority"; then "set switchon
+    # as default. admin is the only person using this anyway. setup strict mechanism only admin can access it. also
+    # setup that if not under use, the vm will not hold the resources. all of it goes to thinclient"). A build VM, a
+    # separate machine, on a thin client installed on its own disk. On by default, but it holds nothing until the
+    # admin's build machine connects over the private network: then it starts, at the lowest priority with a capped
+    # share, and it stops itself after idle_stop_minutes without a connection or work. Read by thinclient-buildvm
+    # (tcbuildvm.py). Left out of the signed file at its defaults, so images built before P279 still take the file.
+    'builds': {
+        'enabled': True,             # the switch; false = never on any thin client
+        # The thin clients it is on for: their private-network names (thinclient-1a2b3c) or the last six hex digits of
+        # the wired card's address (1a2b3c). [] = every thin client that qualifies.
+        'machines': [],
+        'skip_machines': [],         # thin clients it is off for (the same names), whatever machines says
+        'memory_percent': 50,        # the VM's memory ceiling: this share of the PC's memory (the VM gets a little less)
+        'cpu_percent': 50,           # the VM's processor ceiling: this share of all the PC's processor threads
+        'disk_gb': 60,               # the VM's disk (TC_BUILD on the PC's own disk) must be at least this big
+        'idle_stop_minutes': 10,     # no connection and no work for this long: the VM shuts down, all goes back
+        # P279 (owner, 21 December 2026: "At night, with nobody working, it isn't competing with anyone. / then it can
+        # get maximum, say 7gb"; then "yes" to "the build VM's ceiling follows sign-in (about 6 GB on 8 GB, measured
+        # first), and is stopped if a person signs in mid-build"). Nobody signed in: the VM's ceiling is the PC's memory
+        # less this (what the PC and its sign-in page use). PROVISIONAL: to be measured on a real 8 GB desktop before
+        # the number is fixed (1792 leaves about 6 GB on an 8 GB PC).
+        'host_reserve_mb': 1792,
+        # Someone signs in: the VM gives its memory back (balloon) down to memory_percent within this time, or it is
+        # stopped (the person comes first; the admin runs the build again).
+        'give_back_minutes': 3,
+        # The VM's build user takes the admins' SSH keys (admin.ssh_keys, P287): one list for every admin door.
+    },
+    # P287 (owner, 17 December 2026: "you should be able to probe and see inside without waiting forever"; then "dont
+    # limit yourself. those are company owned computers and we can do whatever is needed. internal policy is what
+    # should be the limit"). The admins' SSH public keys: with at least one, the thin client runs an SSH server on its
+    # private-network address only (thinclient-ssh), root by key only, no passwords, every session in the journal.
+    # None: nothing listens. Left out of the signed file while empty, so images built before P287 still take it.
+    'admin': {
+        'ssh_keys': [],
+    },
+    # P281 (owner, 16 December 2026: "we'll always have 8gb min. so give 2 desks and a builvm by default ... 1st
+    # priority to desk-1, 2nd to desk-2 and build.vm gets least priority on resources"; "yes, capped by graphic ports":
+    # up to 4 desks, the number an admin setting, default 2, range 1-4). On a PC installed on its own disk with
+    # virtualization and at least min_memory_gb, the thin client becomes a small host: each desk is its own thin client
+    # in a VM, on its own monitor with its own keyboard and mouse (thinclient-host, tchost.py). The PC is a thin client
+    # of its own too (owner, 17 December 2026: "The PC joins too"): these come from its own signed settings; the host
+    # keeps a copy on TC_DESKS for the next start's decision (desk VMs ignore them). Left out of the signed file while
+    # they hold their defaults, so images built before P281 still take the file.
+    'host': {
+        'enabled': True,             # false: one desk directly on the PC, as before P281, wherever this runs
+        'min_memory_gb': 8,          # the PC's memory must be at least this (as sold: 8 GB shows as about 7.6 GiB)
+        # Desk 2 and more only from this much memory (owner, 21 December 2026: "if 8gb, one desk and one buildvm with
+        # the desk priority rule, if 16gb, second desk is available"; desk 2 was ended by the out-of-memory killer on
+        # an 8 GB PC). Under it a host runs desk 1 only (a desk VM, so adding memory needs no setting change: "i dont
+        # want the need for configuration chnage when i add more ram"). Measured at every start, as sold.
+        'second_desk_memory_gb': 16,
+        'desks_max': 2,              # desks on one PC, capped by how many monitors its graphics can drive at once
+        # Desks run only on a PC with at least this many processor cores and this many monitors connected at the start
+        # (owner, 19 December 2026, "go, iii and iv as proposed": an old 2-core PC with one monitor ran one desk as a
+        # virtual PC, about 75 s more at every start and a core kept busy). Otherwise the thin client runs directly on
+        # the PC, with no virtual PC and no build VM. Monitors: 1 since 21 December 2026 (owner: "it needs to be
+        # connected at startup? if yes, its not acceptable", then "yes" to a second desk started by plugging in a
+        # monitor): a host starts with one monitor and desk 2 starts when its monitor is plugged in later.
+        'min_cpu_cores': 4,
+        'min_monitors': 1,
+        # On a PC that runs desks (owner, 21 December 2026): compressed memory (zram, this share of the PC's memory;
+        # 0: none) and a swap file of this many GB on TC_DESKS ("keep swap at 32gb"; 0: none), encrypted with a new
+        # random key at every start, so nothing in it is readable after power-off. The build VM never swaps
+        # (MemorySwapMax=0).
+        'zram_percent': 50,
+        'swap_gb': 32,
+        'desk_memory_mb': 0,         # each desk VM's memory; 0: shared out by the PC's memory (tchost.desk_memory)
+        # Devices and monitors pinned to a desk: {"desk": 1-4, "usb": "1-2.3"} (a USB port path, as the support report
+        # lists it: every device on that port or a hub behind it) or {"desk": 1-4, "output": "HDMI-A-2"} (a monitor
+        # port). [] = the default: monitors in port order, keyboards bound by a key press on the screen that asks
+        # (desk 1 by itself with one keyboard), mice and the rest following their keyboard's hub or receiver.
+        'seats': [],
+        # Bluetooth shared between the desks (owner, 18 December 2026: one Bluetooth adapter per PC; "switch BT to the
+        # desk that requires login"; "after 2 minutes"): the longest one desk holds the PC's controller for a phone
+        # sign-in before the host takes it back (tcbt.py). Sooner when the sign-in finishes.
+        'bluetooth_hold_seconds': 120,
+        # LocalSend for desks (P326 with P281; owner, 21 December 2026, "i dont see v15 on my windows localsend"): the
+        # PC's port forwarded to desk 1's LocalSend; desk N uses this + N - 1. The PC announces a desk on the office
+        # network with its port only while someone is signed in there. Applies at the next start.
+        'localsend_port': 53318,
+        # No longer used (owner, 23 December 2026: no desks next to Windows; the stick's desk room is removed, its code
+        # at the tag archive/tc-next-to-windows-20261223). Still accepted, within its old range, so signed settings
+        # that name it are not refused; nothing reads it.
+        'desk_room_margin_mb': 512,
+    },
+    # P308 (owner, 20 December 2026: "can you build local send within ts.image and make it a configurable item"; "lets
+    # accept files from all users on lan for now ... when full onboarding is finished, we'll restrict sharing within
+    # organization / both this will be an admin setting"). Files to and from ordinary LocalSend apps, while a person is
+    # signed in (thinclient-localsend, tclocalsend.py). The service reads /etc/thinclient/localsend.json every few
+    # seconds: nothing restarts. Left out of the signed file at its defaults, so images built before P308 still take it.
+    'localsend': {
+        'receive': True,                 # others may send to this thin client (the Desk asks Accept or Decline)
+        # the person may send files from Drive: any file they can open there (owner, 20 December 2026: not only
+        # from Downloads)
+        'send': True,
+        'max_mb': 10,                    # the largest file, and all files of one transfer together, either way
+        # the file types taken and sent (tclocalsend.TYPES); the owner, 20 December 2026, on a draft without a type
+        # limit: "i didn't say this"
+        'allowed_types': ['documents', 'images'],
+        'peers': 'all',                  # 'all': the office network and the private network; 'organization': the
+                                         # private network only
+    },
+    # P309 (owner, 20 December 2026: "usb ports shouldn't work except printer, keyboard, mouse, wifi/bt dongle.
+    # usb.sticks are specifically restricted", then "go, both into this build"): USB interfaces are allowed by class
+    # (tcusb.py, thinclient-usb). Mass storage and cameras (08, 06) are never allowed by a class setting: only the stick
+    # the system runs from and "Make a new stick" before sign-in use one. Vendor-specific (ff) is allowed only with a
+    # network or Bluetooth driver. Left out of the signed file at its defaults, so images built before P309 still take it.
+    'usb': {
+        'block_storage': True,       # the switch (owner only): false = every USB device works, as before P309
+        # The interface classes allowed besides those rules: 01 audio (headsets), 02 communications and 0a CDC data
+        # (network adapters, modems), 03 HID (keyboards, mice, FIDO keys, some signature tokens), 07 printer, 09 hub,
+        # 0b smart card / CCID (digital signature tokens; owner, 20 December 2026: "let digital signature keys (usb)
+        # work"), 0e video (USB cameras on the PC itself; owner, 22 December 2026: "yes" to allowing them; a desk never
+        # gets one, tcusb.DESK_CLASSES), e0 wireless controller (Bluetooth, RNDIS). Two lower-case hex digits each; 03
+        # and 09 must stay.
+        'allow_classes': ['01', '02', '03', '07', '09', '0a', '0b', '0e', 'e0'],
+        # USB devices ('vvvv:pppp', lower-case hex) whose vendor-specific (ff) interfaces are allowed: a signature
+        # token that has no class of its own. Their storage part (a driver CD) stays blocked. [] = none.
+        'allow_ids': [],
+    },
 }
+# Settings that were removed: a file (or a PC's kept copy) that still carries one passes, and the value is left out
+# without a word. host.desk_keys (P295): the desks' keys service was removed completely (owner, 19 December 2026:
+# "remove it completely"); each desk of a multi-desk PC enrols with its own one-time approval code.
+RETIRED = {'host': ('desk_keys',)}
 LIMITS = {
     'allowed_hosts': (0, 40), 'printers': (0, 10), 'display_scale': (0.5, 3.0), 'printer_retry_seconds': (15, 3600),
     'update_max_kbps': (0, 1000000), 'vnc_port': (1024, 65535), 'consent_timeout_seconds': (10, 120),
     'max_session_minutes': (5, 480), 'report_minutes': (0, 1440), 'settings_interval_minutes': (1, 60), 'serial': (0, 2 ** 53),
-    'grid': (4, 120), 'seconds': (1, 10), 'signin_hosts': (0, 10), 'menu_seconds': (1, 30),
+    'grid': (4, 120), 'seconds': (1, 10), 'signin_hosts': (0, 10), 'menu_seconds': (0, 30), 'stick_seconds': (0, 10),
     'web.sites': (0, 20), 'web.site_hosts': (1, 20), 'web.hosts_total': (0, 100), 'web.idle_minutes': (5, 240),
     'web.save_seconds': (10, 300), 'web.handover_mb': (32, 1024), 'web.memory_max_mb': (400, 3000),
-    'web.ports': (1, 10), 'web.port': (1, 65535),
+    'web.ports': (1, 10), 'web.port': (1, 65535), 'web.media_sites': (0, 20), 'settings_safety_minutes': (5, 240),
     'personal.memory_max_mb': (400, 4000), 'personal.session_mb': (256, 4096), 'personal.ports': (1, 10),
     'personal.extension_sources': (0, 10), 'personal.offer_wait_seconds': (0, 60),
+    'power.screen_off_minutes': (0, 120), 'power.poweroff_minutes': (0, 1440),
+    'update.remind_hours': (1, 24), 'update.windows_job_idle_minutes': (0, 240),
+    'clock.server_wait_seconds': (5, 600),
+    'media.hosts': (0, 10),
+    'lock.idle_minutes': (1, 120), 'lock.unlock_seconds': (30, 600),
+    'builds.machines': (0, 500), 'builds.skip_machines': (0, 500), 'builds.memory_percent': (25, 75),
+    'builds.cpu_percent': (10, 90), 'builds.disk_gb': (30, 200), 'builds.idle_stop_minutes': (5, 120),
+    'builds.host_reserve_mb': (1024, 16384), 'builds.give_back_minutes': (1, 15),
+    'admin.ssh_keys': (0, 10),
+    'host.min_memory_gb': (8, 64), 'host.desks_max': (1, 4), 'host.desk_memory_mb': (1024, 16384),
+    'host.seats': (0, 32), 'host.bluetooth_hold_seconds': (30, 600),
+    'host.min_cpu_cores': (2, 64), 'host.min_monitors': (1, 4),
+    'host.second_desk_memory_gb': (8, 64), 'host.zram_percent': (0, 100), 'host.swap_gb': (0, 64),
+    'host.localsend_port': (1025, 65532), 'host.desk_room_margin_mb': (256, 2048),
+    'localsend.max_mb': (1, 100), 'localsend.allowed_types': (1, 5),
+    'usb.allow_classes': (2, 16), 'usb.allow_ids': (0, 32),
 }
-GROUPS = ('tailnet', 'support', 'start_screen', 'boot_menu', 'web', 'personal')
+GROUPS = ('tailnet', 'support', 'start_screen', 'boot_menu', 'web', 'personal', 'touchpad', 'power', 'update',
+          'builds', 'admin', 'host', 'localsend', 'usb', 'clock', 'lock', 'media')
+TOUCHPAD_SCROLL = ('natural', 'traditional')
+TOUCHPAD_FILE = '/etc/thinclient/touchpad.json'   # P247: read by tctouchpad at every sway start
+POWER_FILE = '/etc/thinclient/power.json'      # P251: what thinclient-power reads at every round
+UPDATE_NOTICE_FILE = '/etc/thinclient/update-notice.json'   # P258: what thinclient-profile-ctl reads at "Later"
+CLOCK_FILE = '/etc/thinclient/clock.json'      # what thinclient-clock net reads at every start
+LOCK_FILE = '/etc/thinclient/lock.json'        # the session lock: what thinclient-lock reads at every round
+BUILDS_FILE = '/etc/thinclient/builds.json'   # P279: what thinclient-buildvm reads at every start
+BUILD_MACHINE = re.compile(r'^([a-z][a-z0-9-]{0,30}-)?[0-9a-f]{6}$')   # thinclient-1a2b3c, or 1a2b3c
+ADMIN_KEYS_FILE = '/etc/thinclient/admin_authorized_keys'   # P287: sshd's AuthorizedKeysFile (thinclient-ssh)
+# P287: an admin's SSH public key line: its type, the key (base64), an optional plain comment. No options (from=,
+# command=): the lines are written as they are.
+ADMIN_KEY = re.compile(r'^(ssh-ed25519|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|'
+                       r'sk-ecdsa-sha2-nistp256@openssh\.com|ssh-rsa) [A-Za-z0-9+/]{40,1400}={0,3}( [\w.@:+-]{1,80})?$')
+LOCALSEND_FILE = '/etc/thinclient/localsend.json'   # P308: what thinclient-localsend reads every few seconds
+LOCALSEND_PEERS = ('all', 'organization')
+LOCALSEND_TYPES = ('documents', 'images', 'audio', 'video', 'archives')   # tclocalsend.TYPES; or ['any'] alone
+USB_FILE = '/etc/thinclient/usb.json'          # P309: what thinclient-usb reads (the udev rule and every apply)
+USB_CLASS = re.compile(r'^[0-9a-f]{2}$')
+USB_ID = re.compile(r'^[0-9a-f]{4}:[0-9a-f]{4}$')
+USB_REQUIRED = ('03', '09')                    # keyboards and mice, hubs: a PC without them cannot be used
+USB_NEVER = ('00', '06', '08', 'ff')           # never by a class: still image, storage; ff by its driver; 00 is no class
+# P326 with P281: ports the desks' LocalSend ports (host.localsend_port and the next three) must leave free on the PC:
+# LocalSend's own (tclocalsend.PORT), the build VM's SSH forward (tcbuildvm.SSH_PORT) and the local APIs on 127.0.0.1
+# (8765 downloads to 8770 LocalSend's Desk calls).
+HOST_PORTS_TAKEN = (53317, 22220, 8765, 8766, 8767, 8768, 8769, 8770)
+HOST_DESKS_MAX = 4                             # tchost.DESKS_LIMIT
+HOST_FILE = '/etc/thinclient/host.json'        # P281: what a desk VM hands its host (thinclient-desk), and the host reads
+HOST_USB_PORT = re.compile(r'^[0-9]{1,3}-[0-9]{1,3}(\.[0-9]{1,3}){0,6}$')   # a USB port path: bus-port[.port...]
+HOST_OUTPUT = re.compile(r'^[A-Za-z][A-Za-z0-9-]{0,31}$')               # a monitor port, as the kernel names it
 MENU_DEFAULTS = ('thinclient', 'other')
 LOGO_NAMES = ('logo.svg', 'logo.png')
 LOGO_MAX_BYTES = 2 * 1024 * 1024
@@ -130,11 +401,32 @@ PAGES_DIR = '/usr/share/thinclient/pages'      # the start page, its settings an
 START_PAGE = 'file://' + PAGES_DIR + '/start.html'
 TAILNET_RESERVED_PORTS = {41641}
 ENROL_PAGE = 'http://127.0.0.1:8769'          # P235: the enrolment page (thinclient-enrol serve; 8768 is P219's helper)
+# The first run after the start of the two timers whose interval the settings set in a drop-in. Their units in the
+# image say the same (a test compares them). A drop-in must state it again: an empty "OnUnitActiveSec=" clears every
+# trigger of the timer, OnBootSec= too (systemd.timer). Without it the support report never ran on a Universal Client
+# (14 December 2026), whose image carries the drop-in from the first second: the timer was left with only
+# "an hour after the last run", and there was no last run.
+REPORT_FIRST_SECONDS = 240     # thinclient-support-report.timer: the Wi-Fi, the vault and the node are up by then
+PRINTERS_FIRST_SECONDS = 90    # thinclient-printers.timer
 HOST = re.compile(r'^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$')
 HOST_PATTERN = re.compile(r'^(\*\.)?' + HOST.pattern[1:])
 PRINTER_NAME = re.compile(r'^[A-Za-z][A-Za-z0-9_-]{0,31}$')
 PATH = re.compile(r'^/[A-Za-z0-9._/-]{1,120}$')
 LANGUAGE = re.compile(r'^[a-z]{2,3}(-[A-Z]{2})?$')
+TIMEZONE = re.compile(r'^(UTC|[A-Z][A-Za-z_]+(/[A-Z][A-Za-z0-9_+-]+){1,2})$')
+ZONEINFO = '/usr/share/zoneinfo'
+
+
+def language(s):
+    """The browsers' language: the language setting, or the locale's (22 December 2026)."""
+    return s.get('language') or LOCALES.get(s.get('locale'), LOCALES[DEFAULTS['locale']])['language']
+
+
+def timezone(s):
+    """The PC's time zone: the timezone setting, or the locale's (22 December 2026)."""
+    return s.get('timezone') or LOCALES.get(s.get('locale'), LOCALES[DEFAULTS['locale']])['timezone']
+
+
 LAYOUT = re.compile(r'^[a-z]{2,8}(\([a-z0-9_-]{1,20}\))?$')
 HOSTNAME_PREFIX = re.compile(r'^[a-z][a-z0-9-]{0,30}$')
 UNSAFE = set(' "\'\\<>`$')
@@ -144,9 +436,13 @@ CONSENT_EXTENSION_DIR = '/usr/share/thinclient/consent-extension'
 # P219: the Web app. Its browser runs as the user tcweb in its own sandbox, which sees WEB_ETC in place of the kiosk's
 # policy folder; its pages and its extension are in the image.
 WEB_EXTENSION_ID = 'lhoaaknafkhmaobgejemdbnnmagkahfd'
+WEB_BT_HOST = 'in.unformat.thinclient_webbt'   # P310: the Web app's one native helper (thinclient-web-bt-host)
 WEB_EXTENSION_DIR = '/usr/share/thinclient/web-extension'
 WEB_PAGES_DIR = '/usr/share/thinclient/web'
 WEB_TILES = 'file://' + WEB_PAGES_DIR + '/tiles.html'
+# P257 (owner, 15 December 2026): the Web app's tab strip, the Web browser's first window (an extension page: one tab per
+# open site, and the sites' tiles below them while no site is in front).
+WEB_STRIP = 'chrome-extension://' + WEB_EXTENSION_ID + '/tabs.html'
 WEB_ETC = '/etc/thinclient-web'
 WEB_HOME = '/home/tcweb'
 WEB_DOWNLOADS = WEB_HOME + '/Files'          # the handover folder, as the Web browser sees it
@@ -262,6 +558,7 @@ def merged(raw, ignored=None):
         if key in GROUPS:
             if not isinstance(value, dict):
                 raise SettingsError(key + ' must be an object')
+            value = {k: v for k, v in value.items() if k not in RETIRED.get(key, ())}
             extra = set(value) - set(DEFAULTS[key])
             if extra and ignored is None:
                 raise SettingsError(f'unknown {key} settings: ' + ', '.join(sorted(extra)))
@@ -287,8 +584,12 @@ def check(raw, ignored=None):
         for h in s['allowed_hosts']:
             if not isinstance(h, str) or not HOST_PATTERN.match(h.lower()):
                 errors.append(f'allowed_hosts: {h!r} is not a host name (a leading "*." is allowed)')
-    if not isinstance(s['language'], str) or not LANGUAGE.match(s['language']):
-        errors.append('language must look like en-US')
+    if s['locale'] not in LOCALES:
+        errors.append('locale must be one of ' + ', '.join(sorted(LOCALES)))
+    if not isinstance(s['language'], str) or (s['language'] and not LANGUAGE.match(s['language'])):
+        errors.append('language must look like en-IN, or be "" (the locale\'s)')
+    if not isinstance(s['timezone'], str) or (s['timezone'] and not TIMEZONE.match(s['timezone'])):
+        errors.append('timezone must be UTC or Area/City, or "" (the locale\'s)')
     if not isinstance(s['keyboard_layout'], str) or not LAYOUT.match(s['keyboard_layout']):
         errors.append('keyboard_layout must be an XKB layout such as us or de(nodeadkeys)')
     scale = s['display_scale']
@@ -347,6 +648,7 @@ def check(raw, ignored=None):
     _int(errors, 'support.max_session_minutes', s['support']['max_session_minutes'], 'max_session_minutes')
     _int(errors, 'support.report_minutes', s['support']['report_minutes'], 'report_minutes')
     _int(errors, 'settings_interval_minutes', s['settings_interval_minutes'])
+    _int(errors, 'settings_safety_minutes', s['settings_safety_minutes'])     # P374
     ss = s['start_screen']
     if ss['logo'] not in ('',) + LOGO_NAMES:
         errors.append('start_screen.logo: "", "logo.svg" or "logo.png"')
@@ -363,10 +665,27 @@ def check(raw, ignored=None):
     if ss['repeat'] not in ('alternate', 'once'):
         errors.append('start_screen.repeat: "alternate" or "once"')
     _int(errors, 'boot_menu.seconds', s['boot_menu']['seconds'], 'menu_seconds')
+    _int(errors, 'boot_menu.stick_seconds', s['boot_menu']['stick_seconds'], 'stick_seconds')
     if s['boot_menu']['default'] not in MENU_DEFAULTS:
         errors.append('boot_menu.default: "thinclient" or "other"')
     errors.extend(web_errors(s))
     errors.extend(personal_errors(s))
+    errors.extend(touchpad_errors(s))
+    for key in ('screen_off_minutes', 'poweroff_minutes'):     # P251
+        _int(errors, 'power.' + key, s['power'][key])
+    _int(errors, 'update.remind_hours', s['update']['remind_hours'])     # P258
+    _int(errors, 'update.windows_job_idle_minutes', s['update']['windows_job_idle_minutes'])     # Windows jobs
+    _int(errors, 'clock.server_wait_seconds', s['clock']['server_wait_seconds'])     # the clock
+    _int(errors, 'lock.idle_minutes', s['lock']['idle_minutes'])     # the session lock
+    _int(errors, 'lock.unlock_seconds', s['lock']['unlock_seconds'])
+    if not isinstance(s['lock']['phone_unlock'], bool):
+        errors.append('lock.phone_unlock must be true or false')
+    errors.extend(builds_errors(s))     # P279
+    errors.extend(admin_errors(s))     # P287
+    errors.extend(host_errors(s['host']))     # P281
+    errors.extend(localsend_errors(s))     # P308
+    errors.extend(usb_errors(s))     # P309
+    errors.extend(media_errors(s))     # the camera and the microphone
     if errors:
         raise SettingsError('the thin-client settings have problems:\n  ' + '\n  '.join(errors))
     if s['desk_url'] and not s['allowed_hosts']:
@@ -377,6 +696,165 @@ def check(raw, ignored=None):
     s['web']['sites'] = [dict(site, hosts=[h.lower() for h in site.get('hosts') or [urlsplit(site['url']).hostname]],
                               icon=site.get('icon', '')) for site in s['web']['sites']]
     return s
+
+
+def our_domains(s):
+    """The Desk's host and the allowed hosts (without "*."), or the Desk's domain when no host is allowed (as check
+    fills it in): the sites that are ours."""
+    desk = (urlsplit(s['desk_url']).hostname or '').lower() if s['desk_url'] else ''
+    hosts = [h.lower()[2:] if h.startswith('*.') else h.lower() for h in s['allowed_hosts'] if isinstance(h, str)]
+    if desk and not hosts:
+        parts = desk.split('.')
+        hosts = [desk if len(parts) <= 2 or is_ip(desk) else '.'.join(parts[1:])]
+    return [h for h in [desk] + hosts if h]
+
+
+def media_errors(s):
+    """The hosts that use the camera and the microphone without a question: host names or addresses, each exactly, and
+    each one of ours (the Desk's host or under one of allowed_hosts)."""
+    errors, hosts = [], s['media']['hosts']
+    if _list(errors, 'media.hosts', hosts):
+        ours = our_domains(s)
+        for h in hosts:
+            if not isinstance(h, str) or not (HOST.match(h) or is_ip(h)):
+                errors.append(f'media.hosts: {h!r} is not a host name in lower case (no "*.": each host exactly)')
+            elif not any(h == d or (not is_ip(h) and h.endswith('.' + d)) for d in ours):
+                errors.append(f"media.hosts: {h} is not one of ours (the Desk's host or under allowed_hosts)")
+    return errors
+
+
+def media_urls(s):
+    """The camera and microphone policy's entries: the Desk's host and media.hosts, each exactly ("https://" and the
+    host, no "[*.]"), so no other site under our domains, and nothing outside them, gets them without a question."""
+    desk = (urlsplit(s['desk_url']).hostname or '').lower() if s['desk_url'] else ''
+    return ['https://' + h for h in dict.fromkeys(h for h in [desk] + list(s['media']['hosts']) if h)]
+
+
+def localsend_errors(s):
+    """P308: LocalSend's switches, the size limit, the file types and who may send."""
+    errors, ls = [], s['localsend']
+    for key in ('receive', 'send'):
+        if not isinstance(ls[key], bool):
+            errors.append(f'localsend.{key} must be true or false')
+    _int(errors, 'localsend.max_mb', ls['max_mb'])
+    types = ls['allowed_types']
+    if types != ['any'] and _list(errors, 'localsend.allowed_types', types):
+        if any(t not in LOCALSEND_TYPES for t in types) or len(set(types)) != len(types):
+            errors.append('localsend.allowed_types: ' + ', '.join(LOCALSEND_TYPES) + ', each once; or ["any"] alone')
+    if ls['peers'] not in LOCALSEND_PEERS:
+        errors.append('localsend.peers: "all" or "organization"')
+    return errors
+
+
+def builds_errors(s):
+    """P279: the build VM's switch, the thin clients it is on and off for, its shares, idle time and the admin's keys."""
+    errors, b = [], s['builds']
+    if not isinstance(b['enabled'], bool):
+        errors.append('builds.enabled must be true or false')
+    for name in ('machines', 'skip_machines'):
+        if _list(errors, 'builds.' + name, b[name]):
+            for m in b[name]:
+                if not isinstance(m, str) or not BUILD_MACHINE.match(m):
+                    errors.append(f"builds.{name}: {m!r} is not a thin client's name (thinclient-1a2b3c) or the end of "
+                                  'its address (1a2b3c)')
+            if all(isinstance(m, str) for m in b[name]) and len(set(b[name])) != len(b[name]):
+                errors.append(f'builds.{name}: a thin client is listed twice')
+    for key in ('memory_percent', 'cpu_percent', 'disk_gb', 'idle_stop_minutes', 'host_reserve_mb',
+                'give_back_minutes'):
+        _int(errors, 'builds.' + key, b[key])
+    return errors
+
+
+def admin_errors(s):
+    """P287: the admins' SSH public keys: one public key line each (no options, never a private key), each once."""
+    errors, keys = [], s['admin']['ssh_keys']
+    if _list(errors, 'admin.ssh_keys', keys):
+        for i, key in enumerate(keys):
+            if not isinstance(key, str) or not ADMIN_KEY.match(key):
+                errors.append(f'admin.ssh_keys[{i}]: one SSH public key line (type, key, optional comment; no '
+                              'options, never a private key)')
+        blobs = [k.split()[1] for k in keys if isinstance(k, str) and len(k.split()) > 1]
+        if len(set(blobs)) != len(blobs):
+            errors.append('admin.ssh_keys: a key is listed twice')
+    return errors
+
+
+def usb_errors(s):
+    """P309: the USB block's switch and the classes it allows."""
+    errors, u = [], s['usb']
+    if not isinstance(u.get('block_storage'), bool):
+        errors.append('usb.block_storage must be true or false')
+    classes = u.get('allow_classes')
+    if _list(errors, 'usb.allow_classes', classes):
+        if not all(isinstance(c, str) and USB_CLASS.match(c) for c in classes):
+            errors.append('usb.allow_classes: USB interface classes, two lower-case hex digits each (such as "07")')
+        elif len(set(classes)) != len(classes):
+            errors.append('usb.allow_classes: a class is listed twice')
+        else:
+            never = sorted(set(classes) & set(USB_NEVER))
+            if never:
+                errors.append('usb.allow_classes: never ' + ', '.join(never) + ' (storage and cameras stay blocked; '
+                              'use usb.block_storage, owner only)')
+            missing = [c for c in USB_REQUIRED if c not in classes]
+            if missing:
+                errors.append('usb.allow_classes: must keep ' + ', '.join(missing) + ' (keyboards and mice, hubs)')
+    ids = u.get('allow_ids')
+    if _list(errors, 'usb.allow_ids', ids):
+        if not all(isinstance(i, str) and USB_ID.match(i) for i in ids):
+            errors.append('usb.allow_ids: USB IDs, "vvvv:pppp" in lower-case hex (such as "096e:0807")')
+        elif len(set(ids)) != len(ids):
+            errors.append('usb.allow_ids: an ID is listed twice')
+    return errors
+
+
+def host_errors(h):
+    """P281: the host's switch, its memory floor, the number of desks, each desk's memory, the pinned seats and how
+    long one desk may hold the shared Bluetooth."""
+    errors = []
+    if not isinstance(h.get('enabled'), bool):
+        errors.append('host.enabled must be true or false')
+    _int(errors, 'host.min_memory_gb', h.get('min_memory_gb'))
+    _int(errors, 'host.desks_max', h.get('desks_max'))
+    _int(errors, 'host.min_cpu_cores', h.get('min_cpu_cores'))
+    _int(errors, 'host.min_monitors', h.get('min_monitors'))
+    _int(errors, 'host.second_desk_memory_gb', h.get('second_desk_memory_gb'))
+    if not errors and h['second_desk_memory_gb'] < h['min_memory_gb']:
+        errors.append('host.second_desk_memory_gb: not under host.min_memory_gb')
+    _int(errors, 'host.zram_percent', h.get('zram_percent'))
+    _int(errors, 'host.swap_gb', h.get('swap_gb'))
+    _int(errors, 'host.bluetooth_hold_seconds', h.get('bluetooth_hold_seconds'))
+    _int(errors, 'host.localsend_port', h.get('localsend_port'))
+    _int(errors, 'host.desk_room_margin_mb', h.get('desk_room_margin_mb'))
+    port = h.get('localsend_port')
+    if isinstance(port, int) and not isinstance(port, bool) and \
+            any(port <= taken < port + HOST_DESKS_MAX for taken in HOST_PORTS_TAKEN):
+        errors.append('host.localsend_port: the desks\' ports (this and the next three) must not include '
+                      + ', '.join(str(p) for p in HOST_PORTS_TAKEN))
+    memory = h.get('desk_memory_mb')
+    if memory != 0:
+        _int(errors, 'host.desk_memory_mb', memory)
+        if errors and errors[-1].startswith('host.desk_memory_mb'):
+            errors[-1] += ', or 0 (shared out by the PC\'s memory)'
+    if _list(errors, 'host.seats', h.get('seats')):
+        seen = set()
+        for i, pin in enumerate(h['seats']):
+            where = f'host.seats[{i}]'
+            if not isinstance(pin, dict) or set(pin) - {'desk', 'usb', 'output'} or len(pin) != 2 or 'desk' not in pin:
+                errors.append(f'{where}: {{"desk": 1-4, "usb": "1-2.3"}} or {{"desk": 1-4, "output": "HDMI-A-2"}}')
+                continue
+            desk = pin['desk']
+            if isinstance(desk, bool) or not isinstance(desk, int) or not 1 <= desk <= 4:
+                errors.append(f'{where}.desk: a whole number from 1 to 4')
+            if 'usb' in pin and not (isinstance(pin['usb'], str) and HOST_USB_PORT.match(pin['usb'])):
+                errors.append(f'{where}.usb: a USB port path such as 1-2 or 1-2.3')
+            if 'output' in pin and not (isinstance(pin['output'], str) and HOST_OUTPUT.match(pin['output'])):
+                errors.append(f'{where}.output: a monitor port such as HDMI-A-2 or DP-1')
+            key = ('usb', pin['usb']) if 'usb' in pin else ('output', pin.get('output'))
+            if isinstance(key[1], str):
+                if key in seen:
+                    errors.append(f'{where}: {key[1]} is pinned twice')
+                seen.add(key)
+    return errors
 
 
 def _under(host, domain):
@@ -459,6 +937,13 @@ def web_errors(s):
             errors.append(f'{where}.icon: "" or a data:image/png, svg+xml, jpeg or webp base64 address up to 16 KB')
     if total > LIMITS['web.hosts_total'][1]:
         errors.append('web.sites: at most 100 host names together')
+    media = w['media_sites']
+    if _list(errors, 'web.media_sites', media):
+        for sid in media:
+            if not isinstance(sid, str) or sid not in ids:
+                errors.append(f'web.media_sites: {sid!r} is not the id of one of web.sites')
+        if len(set(m for m in media if isinstance(m, str))) != len(media):
+            errors.append('web.media_sites: each site once')
     return errors
 
 
@@ -485,13 +970,23 @@ def personal_errors(s):
     return errors
 
 
+def touchpad_errors(s):
+    """P247: the touchpad's settings."""
+    errors, t = [], s['touchpad']
+    if not isinstance(t['tap'], bool):
+        errors.append('touchpad.tap must be true or false')
+    if t['scroll'] not in TOUCHPAD_SCROLL:
+        errors.append('touchpad.scroll: "natural" or "traditional"')
+    return errors
+
+
 # ---------- what the settings become on the thin client ----------
 
 def chromium_flags(s, consent=True):
     flags = ['--kiosk', '--no-first-run', '--no-default-browser-check', '--noerrdialogs',
              '--disable-session-crashed-bubble', '--disable-features=Translate,MediaRouter',
              '--ozone-platform=wayland', '--password-store=basic',
-             f"--lang={s['language']}", f"--force-device-scale-factor={s['display_scale']}"]
+             f"--lang={language(s)}", f"--force-device-scale-factor={s['display_scale']}"]
     if s['silent_printing']:
         flags.append('--kiosk-printing')
     if consent:   # the support-screen consent prompt and banner (P194): our own extension, loaded from the image
@@ -556,9 +1051,20 @@ def chromium_policy(s, wifi=False, consent=True):
         'BlockExternalExtensions': True,
         # P190: no login box from the browser (our sign-in is by tokens, never by Basic authentication).
         'AuthSchemes': 'negotiate',
-        # P235: the enrolment page reads the QR code from a USB camera without asking; no other page gets the camera
-        # without the person's yes (the Desk's own camera use, if any, still asks).
-        'VideoCaptureAllowedUrls': [ENROL_PAGE],
+        # The camera and the microphone for our own sites only (owner, 22 December 2026: "make sure cam, mic, speaker
+        # work. we might use matrix voice calls and video conference in future"): the Desk's host and media.hosts (the
+        # chat's host), each exactly, use them without a question, so a call in the Desk's chat (its frame has
+        # allow="camera; microphone") works on a kiosk that may not show Chromium's question. Any other page that can
+        # open at all still asks the person. Review of 22 December 2026: no longer every allowed host with its
+        # subdomains ("[*.]"), which reached sites under our domains that are not ours to vouch for. Before the bar, no
+        # page had the camera without the person's yes (P235's enrolment page had it for its QR code until 15 December
+        # 2026).
+        'VideoCaptureAllowedUrls': media_urls(s),
+        'AudioCaptureAllowedUrls': media_urls(s),
+        # P310 review (20 December 2026): no page may use Web Bluetooth (the system bus is visible for passkeys by
+        # phone). Passkeys by phone do not need it: Chromium's device/fido asks the adapter directly
+        # (device::BluetoothAdapterFactory in fido_request_handler_base.cc); the guard is read by Web Bluetooth only.
+        'DefaultWebBluetoothGuardSetting': 2,
         'DownloadDirectory': '${home}/Downloads',
         'PromptForDownloadLocation': False,
     }
@@ -592,25 +1098,85 @@ def web_hosts(s):
     return out
 
 
+def web_media_urls(s):
+    """The Web window's camera and microphone entries (Chromium's VideoCaptureAllowedUrls and AudioCaptureAllowedUrls):
+    every host of each site in web.media_sites, with its subdomains, over https. With VideoCaptureAllowed and
+    AudioCaptureAllowed false, these pages use them without a question and every other page is refused without one."""
+    media = set(s['web'].get('media_sites') or [])
+    out = []
+    for site in s['web']['sites']:
+        if site['id'] in media:
+            for h in site['hosts']:
+                entry = 'https://[*.]' + h.lower()
+                if entry not in out:
+                    out.append(entry)
+    return out
+
+
+WEB_DEVICES_BASE = ('char-drm rw',)                              # the unit's own DeviceAllow lines (thinclient-web.service)
+WEB_DEVICES_MEDIA = ('char-alsa rw', 'char-video4linux rw')       # the sound cards and the cameras
+
+
+def web_media_dropin(s):
+    """The Web browser unit's devices for the camera and the microphone (thinclient-web.service.d/media.conf): the
+    sound cards (ALSA, for the microphone and the site's sound) and the cameras, only while at least one site has the
+    tick. Without one: an empty file, the unit as before (DevicePolicy=closed, the screen only). The unit's audio and
+    video groups give tcweb no device by themselves: systemd's device policy shuts every device not listed here. This
+    file is for the next start; web_media_command changes a running Web browser at once."""
+    if not web_media_urls(s):
+        return ''
+    return ('# Written by thinclient-settings from web.media_sites (the ERP page "Web sites on thin clients").\n'
+            '[Service]\n' + ''.join(f'DeviceAllow={d}\n' for d in WEB_DEVICES_MEDIA))
+
+
+def web_media_command(s):
+    """P374 (owner, 24 December 2026: "Saved. Thin clients use it within a minute."): the same devices for a Web
+    browser that is already running, without restarting it (its windows and pages stay): systemd applies a unit's
+    device policy to its running processes at once. `--runtime` keeps it until the next start of the PC, when
+    media.conf decides. DeviceAllow= first empties the list, then the unit's own lines come back."""
+    allow = WEB_DEVICES_BASE + (WEB_DEVICES_MEDIA if web_media_urls(s) else ())
+    return (['systemctl', 'set-property', '--runtime', 'thinclient-web.service', 'DeviceAllow=']
+            + [f'DeviceAllow={d}' for d in allow])
+
+
 def web_flags(s):
-    """The Web browser's flags (P219). --app gives one window with no address bar and no tabs; the policy folder is
-    its own (the sandbox shows WEB_ETC/policy in place of the kiosk's); the profile is in memory and wiped."""
+    """The Web browser's flags (P219). --app gives windows with no address bar and no tabs of Chromium's own (P257:
+    one window per open site, and our tab strip above them, all placed by tcwindow); the policy folder is its own (the sandbox shows WEB_ETC/policy in place of the kiosk's); the profile is in memory and wiped."""
     return ['--class=thinclient-web', '--ozone-platform=wayland', '--no-first-run', '--no-default-browser-check',
             '--noerrdialogs', '--disable-session-crashed-bubble', '--password-store=basic',
             '--disable-features=Translate,MediaRouter,DisableLoadExtensionCommandLineSwitch',
-            f"--lang={s['language']}", f"--force-device-scale-factor={s['display_scale']}",
+            f"--lang={language(s)}", f"--force-device-scale-factor={s['display_scale']}",
             '--load-extension=' + WEB_EXTENSION_DIR]
+
+
+def desk_host(s):
+    """The Desk's host name (lower case), or '' when there is no Desk."""
+    return (urlsplit(s['desk_url']).hostname or '').lower() if s['desk_url'] else ''
+
+
+def desk_origin(s):
+    """The Desk's origin ("https://" and its host, with any port), or '' when there is no Desk."""
+    return '{0.scheme}://{0.netloc}'.format(urlsplit(s['desk_url'])) if s['desk_url'] else ''
 
 
 def web_policy(s):
     """The Web browser's own policy (P219): only the sites' hosts, no way to this machine or the office network
     (the firewall is the real wall), no printing, downloads into the handover folder, nothing kept."""
-    allow = ['https://' + h for h in web_hosts(s)]
+    # P219 follow-up (owner, 19 December 2026): the same hosts over secure WebSockets too (WhatsApp Web keeps its
+    # session over wss://web.whatsapp.com/ws/chat). Each entry covers the host's subdomains, as the https ones do; no
+    # ws://, no other scheme. blob: URLs need nothing: Chromium's URL filter never blocks them (url_blocklist_manager).
+    allow = ['https://' + h for h in web_hosts(s)] + ['wss://' + h for h in web_hosts(s)]
     content = ['https://[*.]' + h for h in web_hosts(s)]
+    # P276 (owner, 16 December 2026): our own ERP (the Desk's host) never opens in the Web browser, even when a site's
+    # hosts cover it (a company website at the same domain): the more specific host wins over a site's allowed domain.
+    # The Web extension then hands the address to the Desk (thinclient-web-ctl).
+    desk = desk_host(s)
     return {
         # Since Chromium 147 "*" no longer covers chrome:// pages; they are listed on their own.
-        'URLBlocklist': ['*', 'chrome://*', 'chrome-untrusted://*', 'devtools://*', 'view-source:*', 'file://*'],
-        'URLAllowlist': allow + ['file://' + WEB_PAGES_DIR, 'about:blank'],
+        'URLBlocklist': ['*', 'chrome://*', 'chrome-untrusted://*', 'devtools://*', 'view-source:*', 'file://*'] +
+                        ([desk] if desk else []),
+        # P257: the tab strip is our extension's own page; with "*" refused it must be allowed by name.
+        'URLAllowlist': allow + ['file://' + WEB_PAGES_DIR, 'about:blank', 'chrome-extension://' + WEB_EXTENSION_ID],
         'LocalNetworkAccessBlockedForUrls': ['*'],
         'LocalNetworkBlockedForUrls': ['*'],
         'LoopbackNetworkBlockedForUrls': ['*'],
@@ -622,6 +1188,8 @@ def web_policy(s):
         # 2026). No extension from outside the image; the Web Store and the extensions page are behind the URL filter.
         'BlockExternalExtensions': True,
         'ExtensionInstallAllowlist': [WEB_EXTENSION_ID],
+        # P310: one helper only, for a site's passkey prompt on a PC with several desks (the shared Bluetooth).
+        'NativeMessagingAllowlist': [WEB_BT_HOST],
         'NativeMessagingBlocklist': ['*'],
         'BrowserSignin': 0,
         'SyncDisabled': True,
@@ -649,9 +1217,18 @@ def web_policy(s):
         'AuthSchemes': 'negotiate',
         'DnsOverHttpsMode': 'off',
         'ScreenCaptureAllowed': False,
+        # Camera and microphone (owner, 23 and 24 December 2026): no question to the person, ever. The sites the admin
+        # ticked on the ERP's page (web.media_sites) get them; every other page is refused (with Allowed false,
+        # Chromium refuses without asking and lets only the allowed URLs through).
         'AudioCaptureAllowed': False,
         'VideoCaptureAllowed': False,
+        'AudioCaptureAllowedUrls': web_media_urls(s),
+        'VideoCaptureAllowedUrls': web_media_urls(s),
         'DefaultGeolocationSetting': 2,
+        # P310 review (20 December 2026): no page may use Web Bluetooth (the system bus is visible for passkeys by
+        # phone). Passkeys by phone do not need it: Chromium's device/fido asks the adapter directly
+        # (device::BluetoothAdapterFactory in fido_request_handler_base.cc); the guard is read by Web Bluetooth only.
+        'DefaultWebBluetoothGuardSetting': 2,
         'DefaultNotificationsSetting': 2,
     }
 
@@ -661,6 +1238,12 @@ def web_settings(s):
     w = s['web']
     return {'sites': [{k: site[k] for k in ('id', 'name', 'url', 'hosts', 'icon')} for site in w['sites']],
             **{k: w[k] for k in ('idle_minutes', 'save_seconds', 'handover_mb', 'memory_max_mb', 'ports')}}
+
+
+def lock_settings(s):
+    """What thinclient-lock reads: the lock's own settings, and when the session ends (web.idle_minutes without input,
+    then the Web app's save time)."""
+    return dict(s['lock'], session_minutes=s['web']['idle_minutes'], save_seconds=s['web']['save_seconds'])
 
 
 def company_hosts(s, settings_url=''):
@@ -682,6 +1265,18 @@ def company_hosts(s, settings_url=''):
 def personal_settings(s):
     """What the personal profile's root service reads (thinclient-profile-ctl)."""
     return dict(s['personal'])
+
+
+def touchpad_commands(s):
+    """P247: the sway commands that set every touchpad as the settings say, and only touchpads ("type:touchpad";
+    mice and other pointers keep libinput's defaults). Sent by tctouchpad at every sway start and when the settings
+    change."""
+    t = s['touchpad']
+    on = {True: 'enabled', False: 'disabled'}
+    return ['input type:touchpad tap ' + on[t['tap']],
+            'input type:touchpad tap_button_map lrm',      # one finger: left, two: right, three: middle (Windows)
+            'input type:touchpad natural_scroll ' + on[t['scroll'] == 'natural'],
+            'input type:touchpad dwt enabled']             # ignored while typing
 
 
 def printers_conf(s):
@@ -716,13 +1311,15 @@ def files(s, build=None):
         'etc/thinclient/kiosk.env': (kiosk_env(s), 'kiosk'),
         'etc/thinclient/printers.conf': (printers_conf(s), 'printers'),
         'etc/systemd/system/thinclient-printers.timer.d/retry.conf':
-            (f"[Timer]\nOnUnitInactiveSec=\nOnUnitInactiveSec={s['printer_retry_seconds']}s\n", 'printers'),
+            (f"[Timer]\nOnUnitInactiveSec=\nOnBootSec={PRINTERS_FIRST_SECONDS}s\n"
+             f"OnUnitInactiveSec={s['printer_retry_seconds']}s\n", 'printers'),
         'etc/thinclient/tailnet.json': (json.dumps(
             {k: s['tailnet'][k] for k in ('login_server', 'hostname_prefix', 'vnc_port', 'signin_address',
                                           'signin_hosts')}, indent=2) + '\n', 'tailnet'),
         'etc/thinclient/support.json': (json.dumps(s['support'], indent=2) + '\n', 'support'),
         'etc/systemd/system/thinclient-support-report.timer.d/interval.conf':
-            (f"[Timer]\nOnUnitActiveSec=\nOnUnitActiveSec={max(s['support']['report_minutes'], 1)}min\n", 'report'),
+            (f"[Timer]\nOnUnitActiveSec=\nOnBootSec={REPORT_FIRST_SECONDS}s\n"
+             f"OnUnitActiveSec={max(s['support']['report_minutes'], 1)}min\n", 'report'),
         # The start page's settings (a script: a page opened from a file cannot read a JSON file).
         PAGES_DIR.lstrip('/') + '/config.js': ('window.TC = ' + json.dumps(
             {'desk': s['desk_url'], 'style': s['start_screen']['style'], 'grid': s['start_screen']['grid'],
@@ -733,7 +1330,8 @@ def files(s, build=None):
         # link) back to the Desk, which shows the sign-in page when nobody is signed in (owner, 7 December 2026).
         CONSENT_EXTENSION_DIR.lstrip('/') + '/desk.json': (json.dumps({'desk': desk_start_url(s['desk_url'])}) + '\n',
                                                          'kiosk'),
-        # P218: the desktop's boot menu (thinclient-stick menu writes it into TC_DATA/grubenv; nothing on a stick).
+        # P218: the desktop's boot menu (thinclient-stick menu writes it into TC_DATA/grubenv); P313: a stick's start
+        # screen too (stick_seconds, on its start line as tc_keywait=).
         'etc/thinclient/boot-menu.json': (json.dumps(s['boot_menu'], indent=2) + '\n', 'bootmenu'),
         # P219: the Web app. Its browser reads these at its next start (an open Web window keeps its settings).
         WEB_ETC.lstrip('/') + '/flags': (' '.join(shlex.quote(f) for f in web_flags(s)) + '\n', 'web'),
@@ -741,21 +1339,71 @@ def files(s, build=None):
         WEB_ETC.lstrip('/') + '/web.json': (json.dumps(web_settings(s), indent=2) + '\n', 'web'),
         'etc/systemd/system/thinclient-web.service.d/memory.conf':
             (f"[Service]\nMemoryMax={s['web']['memory_max_mb']}M\nMemorySwapMax=0\n", 'web'),
+        # The camera and the microphone for the sites with the tick (web.media_sites); empty without one.
+        'etc/systemd/system/thinclient-web.service.d/media.conf': (web_media_dropin(s), 'webmedia'),
         WEB_PAGES_DIR.lstrip('/') + '/config.js': ('window.TCWEB = ' + json.dumps(
             {'sites': [{k: site[k] for k in ('id', 'name', 'url', 'icon')} for site in s['web']['sites']]}) + ';\n',
             'web'),
+        # P257: the sites themselves too, for the tab strip (names, icons, which site an address belongs to)
         WEB_EXTENSION_DIR.lstrip('/') + '/sites.json': (json.dumps(
-            {'hosts': web_hosts(s), 'tiles': WEB_TILES}) + '\n', 'web'),
+            {'hosts': web_hosts(s), 'tiles': WEB_TILES, 'strip': WEB_STRIP, 'desk': desk_origin(s),
+             'sites': [{k: site[k] for k in ('id', 'name', 'url', 'hosts', 'icon')} for site in s['web']['sites']]})
+            + '\n', 'web'),
         # P236: the personal profile reads these at its next start (a running one keeps its settings).
         'etc/thinclient-personal/personal.json': (json.dumps(personal_settings(s), indent=2) + '\n', 'personal'),
+        # P247: the touchpad, set in the running sway at once (tctouchpad) and at every sway start.
+        TOUCHPAD_FILE.lstrip('/'): (json.dumps(s['touchpad'], indent=2) + '\n', 'touchpad'),
         'etc/thinclient-personal/company-hosts': ('\n'.join(company_hosts(s)) + '\n', 'personal'),
         'etc/systemd/system/thinclient-personal.service.d/memory.conf':
             (f"[Service]\nMemoryMax={s['personal']['memory_max_mb']}M\nMemorySwapMax=0\n", 'personal'),
+        # P251: the monitor's and the PC's idle times. thinclient-power reads the file at every round: nothing restarts.
+        POWER_FILE.lstrip('/'): (json.dumps(s['power'], indent=2) + '\n', 'power'),
+        # P258: the update notice's reminder. thinclient-profile-ctl reads it at every "Later": nothing restarts.
+        UPDATE_NOTICE_FILE.lstrip('/'): (json.dumps(s['update'], indent=2) + '\n', 'update'),
+        # The clock: thinclient-clock net reads it once per start: nothing restarts.
+        CLOCK_FILE.lstrip('/'): (json.dumps(s['clock'], indent=2) + '\n', 'clock'),
+        # The session lock: thinclient-lock reads it at every round (nothing restarts). The session's end after
+        # web.idle_minutes without input and the Web app's save time go with it, so the lock reads one file.
+        LOCK_FILE.lstrip('/'): (json.dumps(lock_settings(s), indent=2) + '\n', 'lock'),
+        # P279: the build VM. thinclient-settings restarts thinclient-buildvm when this changes (it reads it at start).
+        BUILDS_FILE.lstrip('/'): (json.dumps(s['builds'], indent=2) + '\n', 'builds'),
+        # P287: the admins' SSH keys (sshd reads the file at every connection); thinclient-settings restarts thinclient-ssh
+        # when it changes, so the server starts with the first key and stops when the last goes.
+        ADMIN_KEYS_FILE.lstrip('/'): (''.join(k + '\n' for k in s['admin']['ssh_keys']), 'admin'),
+        # P281: the host's settings. On a host, thinclient-host reads them every few seconds (pins at once, the number
+        # of desks and their memory at the next start); a desk VM ignores them. Nothing restarts.
+        HOST_FILE.lstrip('/'): (json.dumps(s['host'], indent=2) + '\n', 'host'),
+        # P308: LocalSend. thinclient-localsend reads it every few seconds (and opens or closes its port): nothing restarts.
+        LOCALSEND_FILE.lstrip('/'): (json.dumps(s['localsend'], indent=2) + '\n', 'localsend'),
+        # P309: the USB block. thinclient-settings runs thinclient-usb apply when it changes (nothing restarts).
+        USB_FILE.lstrip('/'): (json.dumps(s['usb'], indent=2) + '\n', 'usb'),
+        # The locale's time zone (22 December 2026): Debian's name file here, /etc/localtime pointed at it by apply().
+        'etc/timezone': (timezone(s) + '\n', 'locale'),
     }
     if s['update_url']:
         out['etc/thinclient/update.json'] = (json.dumps(
             {'update_url': s['update_url'], 'update_max_kbps': s['update_max_kbps']}, indent=2) + '\n', 'update')
     return out
+
+
+def point_localtime(root, zone):
+    """/etc/localtime to the zone's file (the system clock's time zone; Chromium and the services read it). True when
+    it changed; nothing when the zone's file is not in the image."""
+    target = ZONEINFO + '/' + zone
+    if not TIMEZONE.match(zone) or not os.path.isfile(os.path.join(root, target.lstrip('/'))):
+        return False
+    link = os.path.join(root, 'etc/localtime')
+    try:
+        if os.path.islink(link) and os.readlink(link) == target:
+            return False
+        tmp = link + '.settings-new'
+        if os.path.lexists(tmp):
+            os.unlink(tmp)
+        os.symlink(target, tmp)
+        os.replace(tmp, link)
+        return True
+    except OSError:
+        return False
 
 
 def apply(s, root='/', build=None, previous=None):
@@ -778,6 +1426,8 @@ def apply(s, root='/', build=None, previous=None):
         os.chmod(tmp, 0o644)
         os.replace(tmp, path)
         changed.add(group)
+    if point_localtime(root, timezone(s)):
+        changed.add('locale')
     if previous is not None:
         for rel, (_text, group) in files(previous, build).items():
             if rel not in wanted:

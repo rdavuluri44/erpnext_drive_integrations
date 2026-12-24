@@ -16,7 +16,13 @@
     if (!answer.ok) throw new Error(answer.status === 403 ? 'You may not read the session log.' : 'The request failed.');
     return data.message || {};
   }
-  const when = (unix) => (unix ? new Date(unix * 1000).toLocaleString() : '—');
+  // Dates as dd-MMM-yy (22-Dec-26), the site's date format on our own pages (owner, 22 December 2026).
+  const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const when = (unix) => {
+    if (!unix) return '—';
+    const d = new Date(unix * 1000);
+    return String(d.getDate()).padStart(2, '0') + '-' + MONTHS[d.getMonth()] + '-' + String(d.getFullYear() % 100).padStart(2, '0') + ', ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  };
   const span = (seconds) => {
     seconds = Math.max(0, seconds | 0);
     const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60);

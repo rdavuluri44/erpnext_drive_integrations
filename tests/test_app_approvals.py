@@ -12,6 +12,7 @@ import json
 import sys
 import types
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,6 +56,7 @@ NAMES = {'buyer@x': 'Asha Buyer', 'pm@x': 'Pat Manager', 'cfo@x': 'Chris Finance
 utils_module.get_fullname = lambda user: NAMES.get(user, user)
 utils_module.strip_html = lambda text: text.replace('<b>', '').replace('</b>', '')
 utils_module.cint = lambda value: int(value or 0)
+utils_module.today = lambda: '2026-12-13'
 fake.utils = utils_module
 sys.modules['frappe.utils'], sys.modules['frappe.utils.password'] = utils_module, password_module
 sys.modules['frappe.model'], sys.modules['frappe.model.workflow'] = types.ModuleType('frappe.model'), workflow_module
@@ -146,16 +148,36 @@ APPS = {'Buying': 'erpnext', 'Accounts': 'erpnext', 'HR': 'hrms', 'Selling': 'er
         'Custom HR': 'erpnext_drive_integrations'}
 
 
+# The fake's field types by name (a field not named here is Data); computed Currency fields are read-only.
+CURRENCY_FIELDS = {'grand_total', 'base_grand_total', 'paid_amount', 'total_debit', 'total_amount',
+                   'total_claimed_amount', 'advance_amount', 'incentive_amount', 'total_costing_amount',
+                   'total_billing_amount', 'encashment_amount', 'amount'}
+READ_ONLY_FIELDS = {'total_costing_amount', 'total_billing_amount', 'encashment_amount', 'base_grand_total'}
+OPTIONS = {'grand_total': 'currency', 'base_grand_total': 'Company:company:default_currency', 'amount': 'paid_currency',
+           'paid_amount': 'Account:paid_from:account_currency',
+           'itinerary': 'Travel Itinerary', 'items': 'Material Request Item'}
+TABLE_FIELDS = {'itinerary', 'items'}
+
+
 class Meta:
     def __init__(self, doctype, fields):
-        self.doctype, self.fields = doctype, fields
+        self.doctype, self.names = doctype, {getattr(f, 'get', None) and f.get('fieldname') or f for f in fields}
+        self.fields = [f if not isinstance(f, str) else Row(
+            fieldname=f, fieldtype='Currency' if f in CURRENCY_FIELDS else 'Table' if f in TABLE_FIELDS else 'Data',
+            read_only=int(f in READ_ONLY_FIELDS), options=OPTIONS.get(f)) for f in fields]
         self.queue_in_background = doctype in QUEUED
 
+    def get_table_fields(self):
+        return [f for f in self.fields if f.get('fieldtype') in ('Table', 'Table MultiSelect')]
+
+    def get_field(self, name):
+        return next((f for f in self.fields if f.get('fieldname') == name), None)
+
     def has_field(self, name):
-        return name in self.fields
+        return name in self.names
 
     def get_title_field(self):
-        return 'title' if 'title' in self.fields else 'name'
+        return 'title' if 'title' in self.names else 'name'
 
 
 QUEUED = set()
@@ -169,10 +191,10 @@ class Doc(Row):
     def meta(self):
         return Meta(self.doctype, set(self) - {'doctype', 'name', 'owner', 'modified', 'modified_by', 'docstatus'})
 
-    def precision(self, field):
+    def precision(self, field, parentfield=None):
         return 2
 
-    def has_permlevel_access_to(self, field):
+    def has_permlevel_access_to(self, field, df=None):
         return field not in Doc.hidden
 
     def get_doc_before_save(self):
@@ -222,9 +244,19 @@ class Site:
         fake.db = types.SimpleNamespace(exists=self.exists, get_value=self.get_value, set_value=self.set_value,
                                         sql=self.sql, get_single_value=self.single, set_single_value=self.set_single)
         fake.get_doc, fake.get_all = self.get_doc, self.get_all
-        fake.has_permission = lambda doctype, ptype, name, user: (user, name) in self.readable
+        self.amenders, self.creators = {'cfo@x', 'pm@x'}, {'cfo@x'}
+        # P238, who amends: roles, departments (from Employee) and the Users table of each project.
+        self.roles = {'buyer@x': {'Purchase User'}, 'pm@x': {'Projects Manager'}, 'cfo@x': {'Accounts Manager'}}
+        self.departments, self.project_users, self.inactive = {}, set(), set()
+        fake.get_roles = lambda user=None: sorted(self.roles.get(user, ()))
+        self.settings, self.files, self.activity, self.notes, self.lookups = Row(), [], [], [], []
+        fake.has_permission = lambda doctype, ptype, name=None, user=None: (
+            user in self.amenders if ptype == 'amend' else user in self.creators if ptype == 'create'
+            else (user, getattr(name, 'name', name)) in self.readable)
         fake.get_cached_value = self.cached
-        fake.get_cached_doc = lambda doctype, name: next(w for w in WORKFLOWS.values() if w.name == name)
+        fake.get_cached_doc = lambda doctype, name=None: self.settings if doctype == 'Notification Service Settings' \
+            else next(w for w in WORKFLOWS.values() if w.name == name)
+        fake.copy_doc = self.copy_doc
         fake.log_error = lambda *a: self.errors.append(a)
         workflow_module.get_workflow_name = lambda doctype: WORKFLOWS[doctype].name if doctype in WORKFLOWS else None
         workflow_module.get_transitions = self.get_transitions
@@ -237,24 +269,39 @@ class Site:
                    open_key=user + name, waiting_since=since)
 
     def cached(self, doctype, name, field):
+        if doctype == 'DocType' and field == 'name':   # the database finds a DocType without regard to capitals
+            return next((kind for kind in MODULES if kind.lower() == str(name).lower()), None)
         if doctype == 'DocType':
             return MODULES.get(name)
         if doctype == 'Module Def':
             return APPS.get(name)
         if doctype == 'Company':
             return 'INR'
+        if doctype == 'Account' and field == 'account_currency':
+            return {'Cash AED - C1': 'AED'}.get(name)
         raise AssertionError((doctype, name, field))
 
     def exists(self, doctype, name):
+        if doctype == 'Project User':
+            return (name['parent'], name['user']) in self.project_users
         if doctype == 'DocType':
             return name == 'HR Settings' and self.hr_settings is not None
         return (doctype, name) in self.docs
 
-    def get_value(self, doctype, name, fields, as_dict=False):
+    def get_value(self, doctype, name, fields, as_dict=False, for_update=False):
+        if doctype == 'Employee' and isinstance(name, dict):
+            assert name.get('status') == 'Active' and fields == 'department', (name, fields)
+            return None if name['user_id'] in self.inactive else self.departments.get(name['user_id'])
+        if isinstance(name, dict) and doctype != LOG:  # the amended copy of a document
+            self.lookups.append(for_update)
+            return next((d.name for (t, _), d in self.docs.items() if t == doctype
+                         and d.get('amended_from') == name['amended_from']), None)
         if doctype == 'Employee':
             return self.employees.get(name)
         if doctype == LOG:
-            row = next((r for r in self.log.values() if r.request_id == name['request_id']), None)
+            row = next((r for r in self.log.values() if all(r.get(k) == v for k, v in name.items())), None)
+            if row and not as_dict:
+                return row.get(fields)
             return Row({f: row.get(f) for f in fields}) if row else None
         doc = self.docs.get((doctype, name))
         if doc is None:
@@ -275,6 +322,8 @@ class Site:
         self.hr_settings[field] = value
 
     def get_doc(self, doctype, name=None, for_update=False):
+        if isinstance(doctype, dict) and doctype['doctype'] == 'Activity Log':
+            return types.SimpleNamespace(insert=lambda ignore_permissions=False: self.activity.append(doctype))
         if isinstance(doctype, dict):  # the App Request row
             site, values = self, doctype
 
@@ -290,14 +339,18 @@ class Site:
             self.locked.append(name)
             if self.lock_error:
                 raise self.lock_error('Record has changed since last read')
-        return Doc(self.docs[(doctype, name)])
+        stored = self.docs[(doctype, name)]
+        return type(stored)(stored)
 
     def get_all(self, doctype, filters=None, fields=None, order_by=None, limit=None, pluck=None):
         if doctype == 'Workflow':
             return [d for d in WORKFLOWS if WORKFLOWS[d].get('active', True)] if pluck == 'document_type' else \
                 [w.name for w in WORKFLOWS.values()]
+        if doctype == 'File':
+            return [f for f in self.files if f['attached_to_name'] == filters['attached_to_name']]
         if doctype == 'Comment':
-            rows = [c for c in self.comments if c.reference_name == filters['reference_name']]
+            rows = [c for c in self.comments if c.reference_name == filters['reference_name']
+                    and c.get('comment_type', filters.get('comment_type')) == filters.get('comment_type')]
             return sorted(rows, key=lambda c: c.creation, reverse=True)[:limit]
         assert doctype == RECORD, doctype
 
@@ -314,10 +367,36 @@ class Site:
         rows = [r for r in self.records if all(holds(r, k, v) for k, v in filters.items())]
         return sorted(rows, key=lambda r: (r.waiting_since, r.name))[:limit]
 
+    def copy_doc(self, doc, ignore_no_copy=True):
+        """As Frappe: a new document without its name; `insert` names it as Frappe names an amendment."""
+        assert ignore_no_copy is True, 'every field is kept, no_copy ones too, as the Desk amends'
+        site = self
+
+        class New(Doc):
+            __setattr__ = dict.__setitem__
+
+            def insert(self):
+                if self.get('fail'):
+                    throw(self.fail)
+                if self.get('race'):
+                    raise fake.DuplicateEntryError('taken')
+                self['name'] = self['amended_from'] + '-1'
+                self['owner'], self['modified'] = fake.session.user, T0 + datetime.timedelta(hours=2)
+                self['workflow_state'] = self.get('workflow_state') or 'Draft'
+                site.docs[(self.doctype, self.name)] = Doc(self)
+                return self
+
+            def set(self, field, value):
+                self[field] = value
+
+            def add_comment(self, kind, text):
+                site.notes.append((self.name, kind, text))
+        return New({k: v for k, v in doc.items() if k not in ('name', 'owner', 'modified')})
+
     def get_transitions(self, doc):
         """As ERPNext: the transitions from the state the document is in, for the signed-in person's roles."""
         flow = WORKFLOWS[doc.doctype]
-        return [Row(action=t.action, next_state=t.next_state) for t in flow.transitions
+        return [Row({k: v for k, v in t.items() if k != 'who'}) for t in flow.transitions
                 if t.state == doc.workflow_state and fake.session.user in t.who]
 
     def apply_workflow(self, doc, action):
@@ -325,7 +404,8 @@ class Site:
         written by whoever acted, and a submission that waits in the queue for a queue_in_background type."""
         stored = self.docs[(doc['doctype'], doc['name'])]
         flow = WORKFLOWS[stored.doctype]
-        transition = next(t for t in flow.transitions if t.state == stored.workflow_state and t.action == action)
+        transition = [t for t in flow.transitions if t.state == stored.workflow_state and t.action == action
+                      and fake.session.user in t.who][-1]   # the person's own, the last match, as ERPNext takes it
         status = next(s.doc_status for s in flow.states if s.state == transition.next_state)
         approvals.guard_own_approval(Doc(stored, workflow_state=transition.next_state, docstatus=status,
                                          _before=Doc(stored)))
@@ -360,7 +440,7 @@ class WhatTheScreenShows(unittest.TestCase):
         self.assertEqual(api.approval('Purchase Order', 'PO-1'), {
             'doctype': 'Purchase Order', 'name': 'PO-1', 'about': 'purchase', 'title': 'Cement, 200 bags',
             'state': 'Pending', 'version': V0, 'sent_by': {'user': 'buyer@x', 'name': 'Asha Buyer'}, 'since': V0,
-            'amount': '12500.50', 'currency': 'INR', 'actions': ['Approve', 'Reject'], 'own': False,
+            'amount': '12500.50', 'currency': 'INR', 'money': True, 'actions': ['Approve', 'Reject'], 'own': False,
             'path': '/desk/purchase-order/PO-1', 'others': [{'user': 'cfo@x', 'name': 'Chris Finance'}]})
 
     def test_the_second_level_sees_no_action_until_the_first_has_decided(self):
@@ -478,6 +558,61 @@ class WhatTheScreenShows(unittest.TestCase):
 
 
 class Deciding(unittest.TestCase):
+    def test_money_is_never_approved_without_its_amount_but_may_be_rejected(self):
+        # P238 (the owner's agent, 14 December 2026): also for an older app or any other client.
+        site = Site()
+        Doc.hidden = {'grand_total'}
+        with self.assertRaises(fake.PermissionError):
+            decide()
+        self.assertEqual((code(), site.applied), ('amount_missing', []))
+        fake.local.response = {}
+        self.assertEqual(decide(action='Reject', request_id=RID2)['code'], 'done', 'a reject needs no amount')
+        Doc.hidden = set()
+        site = Site()
+        site.docs[('Purchase Order', 'PO-1')]['currency'] = None
+        site.docs[('Purchase Order', 'PO-1')]['company'] = None
+        with self.assertRaises(fake.PermissionError):
+            decide()
+        self.assertEqual(code(), 'amount_missing', 'no currency either')
+
+    def test_which_moves_go_forward(self):
+        flow = WORKFLOWS['Purchase Order']
+        forward = {(t.state, t.action): rules.moves_forward([t], flow.transitions, flow.states)
+                   for t in flow.transitions}
+        self.assertEqual(forward, {('Draft', 'Send'): False, ('Pending', 'Approve'): True,
+                                   ('Pending', 'Reject'): False, ('Pending', 'Withdraw'): False,
+                                   ('Checked', 'Approve'): True, ('Approved', 'Cancel'): False})
+        self.assertFalse(rules.moves_forward([], flow.transitions, flow.states))
+        marked = Row(state='Draft', action='Submit', next_state='Approved', sends_for_approval=1)
+        self.assertTrue(rules.moves_forward([marked], flow.transitions, flow.states),
+                        'into a submitted state is forward whatever its marks')
+
+    def test_two_own_transitions_for_one_action_the_last_is_taken_as_frappe_does(self):
+        WORKFLOWS['Purchase Order'].transitions.extend([
+            Row(state='Pending', action='Approve', next_state='Approved', who={'pm@x'}, allowed='Projects Manager'),
+            Row(state='Pending', action='Approve', next_state='Checked', who={'pm@x'}, allowed='Projects Manager')])
+        self.addCleanup(lambda: WORKFLOWS['Purchase Order'].transitions.__delitem__(slice(-2, None)))
+        Site()
+        QUEUED.add('Purchase Order')   # a submit would wait in the queue: only the target's status tells
+        answer = decide()
+        self.assertEqual((answer['code'], answer['state']), ('done', 'Checked'),
+                         'the last match (a draft state), not the first (a submitted one) that would say queued')
+
+    def test_the_persons_own_transition_decides_when_two_share_an_action(self):
+        # Frappe allows two "Submit" from Draft for other roles: the employee's only sends, the manager's approves.
+        WORKFLOWS['Purchase Order'].transitions.extend([
+            Row(state='Draft', action='Submit', next_state='Pending', who={'emp@x'}, allowed='Employee',
+                sends_for_approval=1),
+            Row(state='Draft', action='Submit', next_state='Approved', who={'pm@x'}, allowed='Projects Manager')])
+        self.addCleanup(lambda: WORKFLOWS['Purchase Order'].transitions.__delitem__(slice(-2, None)))
+        site = Site()
+        site.docs[('Purchase Order', 'PO-1')]['workflow_state'] = 'Draft'
+        Doc.hidden = {'grand_total'}
+        self.addCleanup(setattr, Doc, 'hidden', set())
+        with self.assertRaises(fake.PermissionError):
+            decide(action='Submit', state='Draft')
+        self.assertEqual((code(), site.applied), ('amount_missing', []), "the manager's submit approves")
+
     def test_a_decision_on_what_the_person_saw_is_carried_out_once_under_a_lock(self):
         site = Site()
         answer = decide()
@@ -552,6 +687,24 @@ class Deciding(unittest.TestCase):
             self.assertEqual(code(), 'busy')
         self.assertEqual(site.applied, [])
 
+    def test_a_leave_rule_clash_inside_the_workflow_stays_busy_on_the_phone(self):
+        # #383 follow-up: a Q5 hook (hr_writes.desk_words) clashing inside apply_workflow. From the phone app
+        # (X-App-Version) it keeps the raw error, which approval_decide answers "busy", never a final refusal.
+        from erpnext_drive_integrations.custom_hr import hr_writes
+        site = Site()
+
+        def hook(doc, method=None):
+            raise fake.QueryDeadlockError('Record has changed since last read')
+        guarded = hr_writes.desk_words(hook)
+        workflow_module.apply_workflow = lambda doc, action: guarded(doc)
+        fake.get_request_header = lambda name: '2.0.0' if name == 'X-App-Version' else None
+        self.addCleanup(lambda: delattr(fake, 'get_request_header'))
+        fake.local.response = {}
+        with self.assertRaises(fake.DuplicateEntryError):
+            decide()
+        self.assertEqual(code(), 'busy')
+        self.assertEqual(site.applied, [])
+
     def test_nobody_approves_their_own_document(self):
         site = Site()
         cases = (('Leave Application', 'HR-LAP-1', 'pm@x'),   # their own leave
@@ -563,6 +716,17 @@ class Deciding(unittest.TestCase):
                 decide(doctype=doctype, name=name, request_id=('t' + name.replace('-', '')).ljust(20, 'x'))
             self.assertEqual(code(), 'own_document', name)
         self.assertEqual(site.applied, [], 'even when the workflow would let them')
+
+    def test_hr_who_asked_for_a_leave_for_someone_does_not_decide_it(self):
+        # Q11 (owner's answer on #383): HR made HR-LAP-1 for EMP-PM; its own plain code.
+        site = Site()
+        site.readable.add(('hr@x', 'HR-LAP-1'))
+        fake.session.user, fake.local.response = 'hr@x', {}
+        with self.assertRaises(fake.PermissionError):
+            decide(doctype='Leave Application', name='HR-LAP-1', request_id='tHRLAP1raised'.ljust(20, 'x'))
+        self.assertEqual(code(), 'raised_by_you')
+        self.assertEqual(site.applied, [])
+        self.assertFalse(approvals.raised_for_someone(site.docs[('Leave Application', 'HR-LAP-1')], 'pm@x'))
 
     def test_whoever_made_an_earlier_amended_version_does_not_decide_it_either(self):
         site = Site()
@@ -735,6 +899,22 @@ class EntryPoints(unittest.TestCase):
         sys.modules['frappe.desk.form'].linked_with = linked
         self.refused(entry_points.cancel_all_linked_docs, docs=None, root_doctype='Supplier', root_name='S1')
         self.assertEqual(entry_points.cancel_all_linked_docs(docs=None, root_doctype='Item', root_name='I1'), 'ok')
+        seen = []  # P325: the root is known to the documents' own hooks while Frappe cancels, and only then
+        linked = sys.modules['frappe.desk.form.linked_with']
+        with unittest.mock.patch.object(linked, 'cancel_all_linked_docs', lambda **k: seen.append(fake.flags.cancel_all_root)):
+            for docstatus in (1, 0, 2):  # Frappe skips a root that is a draft, discarded or cancelled: not named
+                self.site.docs[('Item', 'I1')] = Row(docstatus=docstatus)
+                entry_points.cancel_all_linked_docs(docs=None, root_doctype='Item', root_name='I1')
+            entry_points.cancel_all_linked_docs(docs='[]')
+        self.assertEqual((seen, fake.flags.cancel_all_root), ([('Item', 'I1'), None, None, None], None))
+
+        def fails(**k):
+            seen.append(fake.flags.cancel_all_root)
+            raise fake.ValidationError('refused')
+        self.site.docs[('Item', 'I1')] = Row(docstatus=1)
+        with unittest.mock.patch.object(linked, 'cancel_all_linked_docs', fails), self.assertRaises(fake.ValidationError):
+            entry_points.cancel_all_linked_docs(docs=None, root_doctype='Item', root_name='I1')
+        self.assertEqual((seen[-1], fake.flags.cancel_all_root), (('Item', 'I1'), None), 'cleared when Frappe refuses')
 
     def test_cancel_all_past_the_listing_cap_is_refused_like_a_discovery(self):
         self.calls.overflow = True
@@ -1248,7 +1428,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(rules.amount_text('0.005', 2), '0.01')
         self.assertEqual(rules.amount_text(7, 0), '7')
         self.assertIsNone(rules.amount_text(None))
-        self.assertEqual(rules.amount_field('Stock Entry'), (None, None))
+        self.assertEqual(rules.amount_field('Leave Application'), (None, None))
 
     def test_stale(self):
         self.assertIsNone(rules.stale('v1', 'Pending', 'v1', 'Pending'))
@@ -1341,6 +1521,771 @@ class Rules(unittest.TestCase):
 
     def test_the_desk_link(self):
         self.assertEqual(rules.desk_path('Purchase Order', 'PO/2026/1'), '/desk/purchase-order/PO%2F2026%2F1')
+
+
+class MoneyDocuments(unittest.TestCase):
+    """P238: the amount and currency of every money document type, from a list the admin extends."""
+
+    def test_every_money_type_by_default_and_the_admins_lines_on_top(self):
+        table = rules.amounts('')
+        for doctype in ('Payment Entry', 'Journal Entry', 'Stock Entry', 'Sales Invoice', 'Employee Advance'):
+            self.assertIn(doctype, table)
+        table = rules.amounts('# petty cash\nPetty Cash Voucher: total, currency\nStock Entry: total_outgoing_value\n')
+        self.assertEqual(table['Petty Cash Voucher'], ('total', 'currency'))
+        self.assertEqual(table['Stock Entry'], ('total_outgoing_value', None), 'a default is changed')
+        self.assertEqual(table['Purchase Order'], ('grand_total', 'currency'), 'the others stay')
+        for bad in ('Petty Cash Voucher', 'Petty Cash Voucher: Total', ': total', 'X: a, b, c', 'X: drop table'):
+            with self.assertRaises(rules.RuleError):
+                rules.amounts(bad)
+        with self.assertRaises(rules.RuleError):
+            rules.amounts('\n'.join(f'T{n}: total' for n in range(rules.AMOUNT_LINES + 1)))
+
+    def test_a_store_entry_shows_its_amount_in_the_companys_currency(self):
+        site = Site()
+        MODULES['Stock Entry'], WORKFLOWS['Stock Entry'] = 'Buying', WORKFLOWS['Payment Entry']
+        try:
+            site.docs[('Stock Entry', 'STE-1')] = Doc(doctype='Stock Entry', name='STE-1', owner='acc@x', modified=T0,
+                                                      docstatus=0, workflow_state='Pending', total_amount='1500.125',
+                                                      company='C1')
+            site.readable.add(('pm@x', 'STE-1'))
+            view = api.approval('Stock Entry', 'STE-1')
+            self.assertEqual((view['about'], view['amount'], view['currency'], view['money']),
+                             ('store', '1500.13', 'INR', True))
+        finally:
+            del MODULES['Stock Entry'], WORKFLOWS['Stock Entry']
+
+    def test_a_manufacture_or_repack_entry_shows_the_value_received_never_an_empty_total(self):
+        # The owner's agent, 16 December 2026: ERPNext leaves `total_amount` empty (stored 0) for these purposes.
+        site = Site()
+        MODULES['Stock Entry'], WORKFLOWS['Stock Entry'] = 'Buying', WORKFLOWS['Payment Entry']
+        try:
+            for purpose in ('Manufacture', 'Repack'):
+                site.docs[('Stock Entry', 'STE-1')] = Doc(
+                    doctype='Stock Entry', name='STE-1', owner='acc@x', modified=T0, docstatus=0,
+                    workflow_state='Pending', purpose=purpose, total_amount=0, total_incoming_value='84000.5',
+                    total_outgoing_value='80000', company='C1')
+                site.readable.add(('pm@x', 'STE-1'))
+                view = api.approval('Stock Entry', 'STE-1')
+                self.assertEqual((view['amount'], view['currency'], view['money']), ('84000.50', 'INR', True), purpose)
+            site.docs[('Stock Entry', 'STE-1')]['purpose'] = 'Material Transfer'
+            self.assertEqual(api.approval('Stock Entry', 'STE-1')['amount'], '0.00', 'other purposes keep total_amount')
+            site.settings['approval_amounts'] = 'Stock Entry: total_outgoing_value'
+            site.docs[('Stock Entry', 'STE-1')]['purpose'] = 'Manufacture'
+            self.assertEqual(api.approval('Stock Entry', 'STE-1')['amount'], '80000.00', "an admin's field stays")
+        finally:
+            del MODULES['Stock Entry'], WORKFLOWS['Stock Entry']
+        self.assertEqual(rules.purpose_field('Stock Entry', 'total_amount', 'Repack'), 'total_incoming_value')
+        self.assertEqual(rules.purpose_field('Stock Entry', 'total_amount', 'Material Issue'), 'total_amount')
+        self.assertEqual(rules.purpose_field('Purchase Order', 'grand_total', 'Manufacture'), 'grand_total')
+
+    def test_a_zero_amount_on_lines_that_carry_value_is_missing_and_never_approved(self):
+        line = types.SimpleNamespace(fields=[Row(fieldname=name, fieldtype='Currency') for name in (
+            'amount', 'price_list_rate', 'last_purchase_rate', 'discount_amount')] + [Row(fieldname='qty')])
+        with unittest.mock.patch.object(fake, 'get_meta', lambda doctype: line, create=True):
+            site = Site()
+            site.docs[('Purchase Order', 'PO-1')].update(grand_total=0, items=[Row(amount=None, qty=3),
+                                                                               Row(amount='62.5')])
+            view = api.approval('Purchase Order', 'PO-1')
+            self.assertEqual((view['amount'], view['money']), (None, True), 'not "0.00" on a valuable document')
+            with self.assertRaisesRegex(fake.PermissionError, 'reads 0 while its lines carry value or cannot be read'):
+                decide()
+            self.assertEqual((code(), site.applied), ('amount_missing', []))
+            fake.local.response = {}
+            self.assertEqual(decide(action='Reject', request_id=RID2)['code'], 'done', 'a reject needs no amount')
+            # A real 0: free items, a 100% discount. Rates and discounts are not the value.
+            site = Site()
+            site.docs[('Purchase Order', 'PO-1')].update(grand_total=0, items=[Row(
+                amount=0, qty=3, price_list_rate='450', last_purchase_rate='440', discount_amount='450')])
+            self.assertEqual(api.approval('Purchase Order', 'PO-1')['amount'], '0.00', 'a real 0 is shown')
+            self.assertEqual(decide()['code'], 'done', 'and decided')
+            # A value column the person may not read counts as value, unread: no amount, not decided.
+            site = Site()
+            site.docs[('Purchase Order', 'PO-1')].update(grand_total=0, items=[Row(amount=0, qty=3)])
+            Doc.hidden = {'amount'}
+            self.assertEqual(api.approval('Purchase Order', 'PO-1')['amount'], None, 'fails closed')
+            with self.assertRaisesRegex(fake.PermissionError, 'reads 0'):
+                decide()
+            self.assertEqual(code(), 'amount_missing')
+            Doc.hidden = {'items'}
+            self.assertEqual(api.approval('Purchase Order', 'PO-1')['amount'], None, 'nor the table')
+            Doc.hidden = set()
+        self.assertFalse(rules.empty_amount('0.01', iter(['5'])))
+        self.assertFalse(rules.empty_amount(None, iter(['5'])), 'missing already')
+        self.assertTrue(rules.empty_amount('0.00', iter([None, '0', '-1'])))
+        self.assertTrue(rules.empty_amount('0.00', iter([rules.UNREAD])))
+
+    def test_an_admin_line_adds_a_type_and_a_stored_line_that_cannot_be_read_keeps_the_defaults(self):
+        site = Site()
+        site.settings['approval_amounts'] = 'Leave Application: leave_cost, currency'
+        site.docs[('Leave Application', 'HR-LAP-1')].update(leave_cost=300, currency='USD', company='C1')
+        view = api.approval('Leave Application', 'HR-LAP-1')
+        self.assertEqual((view['amount'], view['currency'], view['money']), ('300.00', 'USD', True))
+        Doc.hidden = {'currency'}
+        view = api.approval('Leave Application', 'HR-LAP-1')
+        self.assertEqual((view['amount'], view['currency'], view['money']), ('300.00', None, True),
+                         'a currency the person may not read is never replaced by the company\'s: the app refuses')
+        Doc.hidden = set()
+        site.docs[('Leave Application', 'HR-LAP-1')]['currency'] = None
+        self.assertEqual(api.approval('Leave Application', 'HR-LAP-1')['currency'], 'INR', "an empty one: the company's")
+        site.settings['approval_amounts'] = 'not a line'
+        view = api.approval('Leave Application', 'HR-LAP-1')
+        self.assertEqual((view['amount'], view['money']), (None, False))
+        self.assertEqual(len(site.errors), 1, 'logged')
+
+    def test_any_workflow_type_is_judged_from_its_fields_and_fails_closed(self):
+        site = Site()
+        fake.get_meta = lambda doctype: types.SimpleNamespace(fields=[
+            Row(fieldname='from_city', fieldtype='Data'), Row(fieldname='fare', fieldtype='Currency')])
+        new = {'Leave Encashment': dict(encashment_amount='900', company='C1'),   # read-only amounts only
+               'Travel Request': dict(purpose='Site visit', itinerary=[Row(fare=500)]),   # money only in the lines
+               'Employee Incentive': dict(incentive_amount='2500', company='C1'),   # one typed, unnamed amount
+               'Task': dict(subject='Pour slab', total_costing_amount=900),   # on the default list of no money
+               'Gate Pass': dict(vehicle='TN-01'),   # no Currency field anywhere
+               'Salary Slip': dict(company='C1'),   # a paying type
+               'Bonus Note': dict(base_grand_total='120', currency='USD', company='C1'),
+               'Petty Note': dict(grand_total='75.5', currency='USD', company='C1'),
+               'Cash Note': dict(amount='40', paid_currency='EUR', company='C1'),
+               'Mixed Note': dict(grand_total='1', base_grand_total='1', currency='USD', company='C1'),
+               'Ledger Note': dict(paid_amount='60', paid_from='Cash AED - C1', company='C1'),
+               'Bare Note': dict(grand_total='9', company='C1')}
+        try:
+            for doctype, fields in new.items():
+                MODULES[doctype], WORKFLOWS[doctype] = 'HR', WORKFLOWS['Expense Claim']
+                site.docs[(doctype, 'N-' + doctype)] = Doc(doctype=doctype, name='N-' + doctype, owner='acc@x',
+                                                           modified=T0, docstatus=0, workflow_state='Pending', **fields)
+                site.readable.add(('pm@x', 'N-' + doctype))
+
+            def shown(doctype):
+                view = api.approval(doctype, 'N-' + doctype)
+                return view['amount'], view['currency'], view['money']
+            self.assertEqual(shown('Leave Encashment'), (None, None, True), 'read-only amounts are money too')
+            self.assertEqual(shown('Travel Request'), (None, None, True), 'a Currency field in the lines is money')
+            self.assertEqual(shown('Employee Incentive'), (None, None, True), 'no named amount: money, blocked')
+            self.assertEqual(shown('Task'), (None, None, False), 'the default list of types without money')
+            self.assertEqual(shown('Gate Pass'), (None, None, False), 'no Currency field anywhere')
+            self.assertEqual(shown('Salary Slip'), (None, None, True), 'a paying type')
+            self.assertEqual(shown('Bonus Note'), ('120.00', 'INR', True), "base_grand_total: the company's currency")
+            self.assertEqual(shown('Petty Note'), ('75.50', 'USD', True), 'grand_total: its currency field')
+            self.assertEqual(shown('Cash Note'), ('40.00', 'EUR', True), "the currency its field's options name")
+            self.assertEqual(shown('Mixed Note'), (None, None, True), 'two named amounts: the admin chooses')
+            self.assertEqual(shown('Ledger Note'), ('60.00', 'AED', True), 'a link path: the account\'s currency')
+            self.assertEqual(shown('Bare Note'), ('9.00', None, True), 'options naming nothing: no currency guessed')
+            site.docs[('Ledger Note', 'N-Ledger Note')]['paid_from'] = None
+            self.assertEqual(shown('Ledger Note'), ('60.00', None, True), 'an empty link: no currency guessed')
+            Doc.hidden = {'paid_currency'}
+            self.assertEqual(shown('Cash Note'), ('40.00', None, True), 'a currency the person may not read: none')
+            Doc.hidden = {'grand_total'}
+            self.assertEqual(shown('Petty Note'), (None, None, True), 'a hidden amount: the app blocks')
+            Doc.hidden = set()
+            site.settings['approval_amounts'] = 'Leave Encashment: -\nGate Pass: -\nTask: total_costing_amount'
+            self.assertEqual(shown('Leave Encashment'), (None, None, True),
+                             'a stored "-" line is judged at every read: it has amounts, so it is money')
+            self.assertEqual(shown('Gate Pass'), (None, None, False), 'no amounts anywhere: no money')
+            self.assertEqual(shown('Task')[2], True, "the admin's line takes a type off the default list")
+        finally:
+            for doctype in new:
+                del MODULES[doctype], WORKFLOWS[doctype]
+
+    def test_the_rule_alone(self):
+        judge = rules.judged_amount
+        self.assertEqual(judge([('total', 'Currency'), ('x', 'Currency')], []), ('total', True))
+        self.assertEqual(judge([('total', 'Data')], ['Data']), (None, False))
+        self.assertEqual(judge([], ['Currency']), (None, True))
+        self.assertEqual(judge([], [], paying=True), (None, True))
+        self.assertIsNone(rules.amounts('Gate Pass: -')['Gate Pass'])
+        for money in ('Sales Order', 'Journal Entry', 'Payment Entry', 'Salary Slip', 'payroll entry'):
+            with self.assertRaises(rules.RuleError, msg=money):
+                rules.amounts(f'{money}: -')
+
+    def test_a_material_request_shows_its_lines_summed_exactly_to_the_fields_decimals(self):
+        site = Site()
+        MODULES['Material Request'], WORKFLOWS['Material Request'] = 'Buying', WORKFLOWS['Payment Entry']
+        line = types.SimpleNamespace(fields=[Row(fieldname='amount', fieldtype='Currency', permlevel=1,
+                                                 options='Company:company:default_currency')])
+        line.get_field = lambda name: next((f for f in line.fields if f.fieldname == name), None)
+        fake.get_meta = lambda doctype: line
+        try:
+            site.docs[('Material Request', 'MR-1')] = Doc(
+                doctype='Material Request', name='MR-1', owner='acc@x', modified=T0, docstatus=0,
+                workflow_state='Pending', company='C1',
+                items=[Doc(doctype='Material Request Item', amount=v) for v in ('0.1', '0.2', None, '1200.456')])
+            site.readable.add(('pm@x', 'MR-1'))
+            view = api.approval('Material Request', 'MR-1')
+            self.assertEqual((view['amount'], view['currency'], view['money']), ('1200.76', 'INR', True),
+                             "the exact sum of the lines, in the company's currency")
+            Doc.hidden = {'amount'}
+            view = api.approval('Material Request', 'MR-1')
+            self.assertEqual((view['amount'], view['money']), (None, True), 'lines the person may not read: blocked')
+            Doc.hidden = {'items'}
+            self.assertEqual(api.approval('Material Request', 'MR-1')['amount'], None, 'nor the table')
+            Doc.hidden = set()
+            self.assertEqual(rules.lines_total(['0.1', '0.2']), '0.30', 'no floating-point error')
+            line.fields[0]['options'] = 'currency'   # a line's own currency field: as its options name it
+            items = site.docs[('Material Request', 'MR-1')]['items']
+            for row in items:
+                row['currency'] = 'USD'
+            self.assertEqual(api.approval('Material Request', 'MR-1')['currency'], 'USD')
+            items[0]['currency'] = 'EUR'
+            view = api.approval('Material Request', 'MR-1')
+            self.assertEqual((view['currency'], view['money']), (None, True), 'two currencies: none, not decided')
+            for row in items:
+                row['currency'] = 'USD'
+            Doc.hidden = {'currency'}
+            view = api.approval('Material Request', 'MR-1')
+            self.assertEqual((view['currency'], view['money']), (None, True), 'a line currency hidden: none')
+            Doc.hidden = set()
+            items[1]['currency'] = None
+            self.assertEqual(api.approval('Material Request', 'MR-1')['currency'], None, 'one empty, others USD: none')
+            site.docs[('Material Request', 'MR-1')]['items'] = []
+            self.assertEqual(api.approval('Material Request', 'MR-1')['currency'], 'INR', "no lines: the company's")
+        finally:
+            del MODULES['Material Request'], WORKFLOWS['Material Request']
+
+    def test_a_money_type_is_never_read_as_one_without_money(self):
+        site = Site()
+        MODULES['Stock Entry'], WORKFLOWS['Stock Entry'] = 'Buying', WORKFLOWS['Payment Entry']
+        try:
+            site.docs[('Stock Entry', 'STE-1')] = Doc(doctype='Stock Entry', name='STE-1', owner='acc@x', modified=T0,
+                                                      docstatus=0, workflow_state='Pending', total_amount='10',
+                                                      company='C1')
+            site.readable.add(('pm@x', 'STE-1'))
+            site.settings['approval_amounts'] = 'Stock Entry: -'   # stored before the check, or written around it
+            self.assertEqual(api.approval('Stock Entry', 'STE-1')['money'], True)
+            self.assertEqual(len(site.errors), 1, 'the stored line is logged and the defaults apply')
+            with unittest.mock.patch.object(approvals, 'amount_table',
+                                            return_value=dict(rules.AMOUNTS, **{'Stock Entry': None})):
+                view = api.approval('Stock Entry', 'STE-1')
+                self.assertEqual((view['amount'], view['money']), ('10.00', True), 'the second guard')
+        finally:
+            del MODULES['Stock Entry'], WORKFLOWS['Stock Entry']
+        for doctype in rules.NOT_MONEY:
+            self.assertIsNone(rules.amounts('')[doctype])
+
+    def test_a_journal_entry_shows_its_amount(self):
+        site = Site()
+        MODULES['Journal Entry'], WORKFLOWS['Journal Entry'] = 'Accounts', WORKFLOWS['Payment Entry']
+        try:
+            site.docs[('Journal Entry', 'JV-1')] = Doc(doctype='Journal Entry', name='JV-1', owner='acc@x', modified=T0,
+                                                       docstatus=0, workflow_state='Pending', total_debit='7000',
+                                                       company='C1')
+            site.readable.add(('pm@x', 'JV-1'))
+            view = api.approval('Journal Entry', 'JV-1')
+            self.assertEqual((view['amount'], view['currency'], view['money']), ('7000.00', 'INR', True))
+        finally:
+            del MODULES['Journal Entry'], WORKFLOWS['Journal Entry']
+
+    def test_a_money_document_whose_amount_the_person_may_not_read_says_so(self):
+        Site()
+        Doc.hidden = {'grand_total'}
+        view = api.approval('Purchase Order', 'PO-1')
+        self.assertEqual((view['amount'], view['money']), (None, True), 'the app refuses: the amount is missing')
+
+
+ITEM_FIELDS = [Row(fieldname='item_code', label='Item', fieldtype='Link'),
+               Row(fieldname='qty', label='Quantity', fieldtype='Float'),
+               Row(fieldname='rate', label='Rate', fieldtype='Currency', options='currency'),
+               Row(fieldname='cost_center', label='Cost Center', fieldtype='Link', print_hide=1),
+               Row(fieldname='margin', label='Margin', fieldtype='Currency', options='Company:company:default_currency'),
+               Row(fieldname='fee', label='Fee', fieldtype='Currency', options='fee_currency'),
+               Row(fieldname='description', label='Description', fieldtype='Text Editor')]
+PO_FIELDS = [Row(fieldname='supplier', label='Supplier', fieldtype='Link'),
+             Row(fieldname='section_items', fieldtype='Section Break'),
+             Row(fieldname='items', label='Items', fieldtype='Table', options='Purchase Order Item'),
+             Row(fieldname='grand_total', label='Grand Total', fieldtype='Currency', options='currency'),
+             Row(fieldname='base_grand_total', label='Grand Total (Company Currency)', fieldtype='Currency',
+                 options='Company:company:default_currency'),
+             Row(fieldname='is_subcontracted', label='Subcontracted', fieldtype='Check'),
+             Row(fieldname='total_qty', label='Lines', fieldtype='Int'),
+             Row(fieldname='remarks', label='Remarks', fieldtype='Small Text'),
+             Row(fieldname='internal', label='Internal', fieldtype='Data', hidden=1)]
+
+
+class WholeDocument(Doc):
+    @property
+    def meta(self):
+        meta = Meta(self.doctype, PO_FIELDS)
+        meta.has_field = ({f.fieldname for f in PO_FIELDS} | {'title', 'currency', 'company'}).__contains__
+        return meta
+
+    def apply_fieldlevel_read_permissions(self):
+        for row in [self] + list(self.get('items') or []):
+            for field in Doc.hidden:
+                if field in row:
+                    row[field] = None
+
+
+class TheWholeDocument(unittest.TestCase):
+    """P238: the approval page's "Show the whole document": header, lines and attachments, as the person may read."""
+
+    def setUp(self):
+        self.site = Site()
+        fake.get_meta = lambda doctype: types.SimpleNamespace(fields=ITEM_FIELDS)
+        self.site.docs[('Purchase Order', 'PO-1')] = WholeDocument(po(
+            supplier='Cement Co', is_subcontracted=0, total_qty=2, remarks=None, internal='x', currency='USD',
+            base_grand_total=1040000,
+            items=[Doc(item_code='CEM', qty=200, rate='62.5', cost_center='Main', margin=5, fee=1,
+                       fee_currency='EUR'),
+                   Doc(item_code='SAND', qty=1.5, rate=1000, cost_center='Main', margin=None)]))
+        self.site.files = [{'name': 'F1', 'file_name': 'quote.pdf', 'file_url': '/private/files/quote.pdf',
+                            'file_size': 2048, 'is_private': 1, 'attached_to_name': 'PO-1'}]
+
+    def test_no_zero_total_on_the_page_where_the_approval_shows_no_amount(self):
+        columns = ITEM_FIELDS + [Row(fieldname='amount', label='Amount', fieldtype='Currency', options='currency')]
+        fake.get_meta = lambda doctype: types.SimpleNamespace(fields=columns)
+        doc = self.site.docs[('Purchase Order', 'PO-1')]
+        doc.update(grand_total=0, base_grand_total=0)
+        for row in doc['items']:
+            row['amount'] = 0
+        for hidden, value in ((set(), '1500'), ({'amount'}, 0)):   # a value in the lines, or one the person may not read
+            Doc.hidden = hidden
+            doc['items'][1]['amount'] = value
+            view, page = api.approval('Purchase Order', 'PO-1'), api.approval_document('Purchase Order', 'PO-1')
+            self.assertEqual((view['amount'], page['amount'], page['money']), (None, None, True), hidden)
+            self.assertEqual([f['field'] for f in page['fields'] if f['type'] == 'Currency'], [], 'no "0.00" total')
+        Doc.hidden = set()
+        doc['items'][1]['amount'] = 0
+        page = api.approval_document('Purchase Order', 'PO-1')
+        self.assertEqual((page['amount'], [f['value'] for f in page['fields'] if f['field'] == 'grand_total']),
+                         ('0.00', ['0.00']), 'a real 0 is shown as 0')
+
+    def test_a_manufacture_or_repack_page_never_shows_erpnexts_empty_total_as_its_amount(self):
+        # The owner's agent, 16 December 2026: ERPNext's own "Total Amount 0.00" header is not the amount here.
+        class StockEntry(WholeDocument):
+            meta = Doc.meta
+        MODULES['Stock Entry'], WORKFLOWS['Stock Entry'] = 'Buying', WORKFLOWS['Payment Entry']
+        try:
+            for purpose, given, amount, total in (('Manufacture', 0, '84000.50', []), ('Repack', 0, '84000.50', []),
+                                                  ('Manufacture', '10', '84000.50', ['10.00']),
+                                                  ('Material Transfer', 0, '0.00', ['0.00'])):
+                self.site.docs[('Stock Entry', 'STE-1')] = StockEntry(
+                    doctype='Stock Entry', name='STE-1', owner='acc@x', modified=T0, docstatus=0,
+                    workflow_state='Pending', purpose=purpose, total_amount=given, total_incoming_value='84000.5',
+                    company='C1')
+                self.site.readable.add(('pm@x', 'STE-1'))
+                page = api.approval_document('Stock Entry', 'STE-1')
+                self.assertEqual((page['amount'], [f['value'] for f in page['fields'] if f['field'] == 'total_amount']),
+                                 (amount, total), purpose)
+        finally:
+            del MODULES['Stock Entry'], WORKFLOWS['Stock Entry']
+
+    def test_a_table_the_person_may_not_read_never_gives_a_zero_on_the_page(self):
+        columns = ITEM_FIELDS + [Row(fieldname='amount', label='Amount', fieldtype='Currency', options='currency')]
+        fake.get_meta = lambda doctype: types.SimpleNamespace(fields=columns)
+        doc = self.site.docs[('Purchase Order', 'PO-1')]
+        doc.update(grand_total=0, base_grand_total=0)
+        Doc.hidden = {'items'}
+        for lines in ([Doc(item_code='CEM', amount='1500')], []):   # with lines or without: the same answer
+            doc['items'] = lines
+            view, page = api.approval('Purchase Order', 'PO-1'), api.approval_document('Purchase Order', 'PO-1')
+            self.assertEqual((view['amount'], page['amount'], page['money']), (None, None, True), len(lines))
+            self.assertEqual([f['field'] for f in page['fields'] if f['type'] == 'Currency'], [], 'no "0.00" total')
+            with self.assertRaisesRegex(fake.PermissionError, 'cannot be read by you'):
+                decide(request_id=f'{RID}-{len(lines)}')
+            self.assertEqual(code(), 'amount_missing')
+        Doc.hidden = set()
+
+    def test_header_lines_and_attachments_with_exact_numbers(self):
+        answer = api.approval_document('Purchase Order', 'PO-1')
+        self.assertEqual(answer['fields'], [
+            {'field': 'supplier', 'label': 'Supplier', 'type': 'Link', 'value': 'Cement Co'},
+            {'field': 'grand_total', 'label': 'Grand Total', 'type': 'Currency', 'value': '12500.50',
+             'currency': 'USD'},
+            {'field': 'base_grand_total', 'label': 'Grand Total (Company Currency)', 'type': 'Currency',
+             'value': '1040000.00', 'currency': 'INR'},
+            {'field': 'is_subcontracted', 'label': 'Subcontracted', 'type': 'Check', 'value': False},
+            {'field': 'total_qty', 'label': 'Lines', 'type': 'Int', 'value': 2}], 'no hidden, layout or empty field')
+        [items] = answer['tables']
+        self.assertEqual([c['field'] for c in items['columns']],
+                         ['item_code', 'qty', 'rate', 'margin', 'fee', 'description'], 'not what the print leaves out')
+        self.assertEqual(items['rows'], [{'item_code': 'CEM', 'qty': '200.00', 'rate': '62.50', 'margin': '5.00',
+                                          'fee': '1.00'},
+                                         {'item_code': 'SAND', 'qty': '1.50', 'rate': '1000.00'}])
+        self.assertEqual(items['currencies'], [{'rate': 'USD', 'margin': 'INR', 'fee': 'EUR'}, {'rate': 'USD'}],
+                         "each amount in its own field's currency: the document's, the company's, the line's own")
+        self.assertEqual((items['more'], items['truncated']), (False, []))
+        self.assertEqual(answer['attachments'], [{'name': 'F1', 'file_name': 'quote.pdf', 'size': 2048,
+                                                  'file_url': '/private/files/quote.pdf', 'private': True}])
+        self.assertEqual((answer['amount'], answer['currency'], answer['money'], answer['version'], answer['state'],
+                          answer['docstatus']), ('12500.50', 'USD', True, V0, 'Pending', 0))
+
+    def test_a_currency_the_person_may_not_read_is_null_never_another(self):
+        Doc.hidden = {'currency'}
+        answer = api.approval_document('Purchase Order', 'PO-1')
+        currencies = {f['field']: f.get('currency') for f in answer['fields']}
+        self.assertEqual((currencies['grand_total'], currencies['base_grand_total']), (None, 'INR'))
+        self.assertEqual(answer['tables'][0]['currencies'][1], {'rate': None})
+        self.assertIsNone(answer['currency'])
+
+    def test_long_texts_are_cut_and_said_so(self):
+        doc = self.site.docs[('Purchase Order', 'PO-1')]
+        doc['remarks'] = 'r' * (rules.DOCUMENT_TEXT + 1)
+        doc['items'][1]['description'] = '<p>' + 'd' * rules.DOCUMENT_TEXT + '</p>'
+        answer = api.approval_document('Purchase Order', 'PO-1')
+        [remarks] = [f for f in answer['fields'] if f['field'] == 'remarks']
+        self.assertEqual((len(remarks['value']), remarks['truncated']), (rules.DOCUMENT_TEXT, True))
+        [items] = answer['tables']
+        self.assertEqual(len(items['rows'][1]['description']), rules.DOCUMENT_TEXT)
+        self.assertEqual(items['truncated'], [{'row': 1, 'field': 'description'}])
+        self.assertNotIn('truncated', answer['fields'][0])
+
+    def test_the_answer_stays_under_its_size(self):
+        self.site.docs[('Purchase Order', 'PO-1')]['items'] = [
+            Doc(item_code=f'X{n}', description='d' * rules.DOCUMENT_TEXT) for n in range(rules.DOCUMENT_ROWS)]
+        with unittest.mock.patch.object(rules, 'DOCUMENT_BYTES', 200_000):   # the real bound is 3.5 MB
+            answer = api.approval_document('Purchase Order', 'PO-1')
+        [items] = answer['tables']
+        self.assertTrue(items['more'])
+        self.assertLess(len(items['rows']), rules.DOCUMENT_ROWS)
+        self.assertEqual(len(items['rows']), len(items['currencies']))
+        self.assertLess(len(json.dumps(answer)), 200_000 + 10_000, 'the bound holds, the header and the rest included')
+
+    def test_fields_the_person_may_not_read_are_left_out_in_the_header_and_the_lines(self):
+        Doc.hidden = {'grand_total', 'margin'}
+        answer = api.approval_document('Purchase Order', 'PO-1')
+        self.assertNotIn('grand_total', [f['field'] for f in answer['fields']])
+        self.assertEqual([sorted(r) for r in answer['tables'][0]['rows']], [['fee', 'item_code', 'qty', 'rate'], ['item_code', 'qty', 'rate']])
+        self.assertEqual((answer['amount'], answer['money']), (None, True))
+
+    def test_only_a_document_the_person_may_open(self):
+        fake.session.user = 'stranger@x'
+        with self.assertRaises(fake.PermissionError):
+            api.approval_document('Purchase Order', 'PO-1')
+        self.assertEqual(code(), 'not_allowed')
+        with self.assertRaises(fake.ValidationError):
+            api.approval_document('Field Worker Assignment', 'X-1')
+        self.assertEqual(code(), 'own_screen')
+
+    def test_a_long_table_is_cut_and_says_so(self):
+        self.site.docs[('Purchase Order', 'PO-1')]['items'] = [Doc(item_code='X', qty=1)] * (rules.DOCUMENT_ROWS + 1)
+        [items] = api.approval_document('Purchase Order', 'PO-1')['tables']
+        self.assertEqual((len(items['rows']), items['more']), (rules.DOCUMENT_ROWS, True))
+
+
+def amend(name='PO-0', version=V0, reason='Wrong supplier chosen', request_id=RID, doctype='Purchase Order'):
+    try:
+        return api.approval_amend(doctype, name, version=version, reason=reason, request_id=request_id)
+    except Exception:
+        log = Site.current.log
+        for key in [k for k, row in log.items() if row.outcome is None]:
+            del log[key]
+        raise
+
+
+class Amending(unittest.TestCase):
+    """P238: a mistaken decision is put right from the phone: the cancelled document is amended, never deleted."""
+
+    def setUp(self):
+        self.site = Site()
+        # Made by cfo@x here, so these tests are about the maker; who else may amend is tested in AmendingWho.
+        self.site.docs[('Purchase Order', 'PO-0')] = po(name='PO-0', docstatus=2, workflow_state='Cancelled',
+                                                        owner='cfo@x')
+        fake.session.user = 'cfo@x'
+
+    def test_a_cancelled_document_is_amended_once_into_a_draft_with_the_reason_kept(self):
+        answer = amend(reason='  Wrong   supplier chosen ')
+        self.assertEqual(answer, {'code': 'done', 'doctype': 'Purchase Order', 'name': 'PO-0-1', 'amended_from': 'PO-0',
+                                  'state': 'Draft', 'version': '2026-12-01 11:00:00.120000', 'request_id': RID})
+        new = self.site.docs[('Purchase Order', 'PO-0-1')]
+        self.assertEqual((new.docstatus, new.amended_from, new.owner, new.grand_total), (0, 'PO-0', 'cfo@x', 12500.5))
+        self.assertEqual(self.site.docs[('Purchase Order', 'PO-0')].docstatus, 2, 'the cancelled one stays')
+        self.assertEqual(self.site.notes, [('PO-0-1', 'Comment', 'Amended from PO-0 on the phone: Wrong supplier chosen')])
+        [log] = self.site.activity
+        self.assertEqual((log['user'], log['reference_name'], log['content']), ('cfo@x', 'PO-0', 'Wrong supplier chosen'))
+        self.assertEqual(amend(), dict(answer, repeated=True), 'the resend gets the first answer')
+        self.assertEqual(len(self.site.activity), 1)
+        fake.local.response = {}
+        with self.assertRaises(fake.ValidationError):
+            amend(request_id=RID2)
+        self.assertEqual(code(), 'already_amended')
+        self.assertNotIn('amended', fake.local.response, 'the draft is named only to someone who may read it')
+        self.site.readable.add(('cfo@x', 'PO-0-1'))
+        fake.local.response = {}
+        with self.assertRaises(fake.ValidationError):
+            amend(request_id=RID2)
+        self.assertEqual((code(), fake.local.response['amended']), ('already_amended', 'PO-0-1'))
+
+    def test_the_draft_keeps_the_lines_links_and_clears_what_the_desk_clears(self):
+        self.site.docs[('Purchase Order', 'PO-0')].update(
+            amendment_date='2026-12-01', cancel_reason='typo', items=[Row(item_code='CEM', material_request='MR-1',
+                                                                          material_request_item='MRI-1')])
+        amend()
+        new = self.site.docs[('Purchase Order', 'PO-0-1')]
+        self.assertEqual(new['items'], [Row(item_code='CEM', material_request='MR-1', material_request_item='MRI-1')])
+        self.assertEqual((new.amendment_date, new.cancel_reason, new.workflow_state), ('2026-12-13', None, 'Draft'),
+                         "as the Desk: today's amendment date, no cancel reason, the first state")
+        self.assertIs(self.site.lookups[0], False, 'no locking read: it would scan and lock the whole table')
+
+    def test_two_amends_at_once_the_second_is_already_amended(self):
+        self.site.docs[('Purchase Order', 'PO-0')]['race'] = True
+        self.site.docs[('Purchase Order', 'PO-0-1')] = po(name='PO-0-1', amended_from=None)
+        real, reads = self.site.get_value, []
+
+        def draft_appears_meanwhile(doctype, name, fields, as_dict=False, for_update=False):
+            if isinstance(name, dict) and doctype == 'Purchase Order':
+                reads.append(for_update)
+                if len(reads) == 2:   # the read after the insert failed: the other amend's draft is there now
+                    self.site.docs[('Purchase Order', 'PO-0-1')]['amended_from'] = 'PO-0'
+            return real(doctype, name, fields, as_dict, for_update)
+        fake.db.get_value = draft_appears_meanwhile
+        with self.assertRaises(fake.ValidationError):
+            amend()
+        self.assertEqual(code(), 'already_amended')
+        self.assertEqual(self.site.activity, [])
+        self.assertNotIn(True, reads, 'never a locking read of the whole table')
+
+    def test_a_taken_name_without_an_earlier_amendment_is_erpnexts_refusal(self):
+        self.site.docs[('Purchase Order', 'PO-0')]['race'] = True
+        with self.assertRaises(fake.ValidationError) as caught:
+            amend()
+        self.assertEqual((code(), str(caught.exception)), ('refused', 'taken'))
+
+    def test_the_amended_draft_is_the_amenders_own_document(self):
+        amend()
+        self.site.readable.add(('cfo@x', 'PO-0-1'))
+        view = api.approval('Purchase Order', 'PO-0-1')
+        self.assertEqual((view['own'], view['actions']), (True, []))
+        fake.local.response = {}
+        with self.assertRaises(fake.PermissionError):
+            decide(name='PO-0-1', state='Draft', version=view['version'], action='Send', request_id=RID2)
+        self.assertEqual(code(), 'own_document')
+
+    def test_the_same_id_for_another_document_is_refused(self):
+        amend()
+        self.site.docs[('Purchase Order', 'PO-9')] = po(name='PO-9', docstatus=2, workflow_state='Cancelled')
+        self.site.readable.add(('cfo@x', 'PO-9'))
+        with self.assertRaises(fake.ValidationError):
+            amend(name='PO-9')
+        self.assertEqual(code(), 'request_id_mismatch')
+
+    def test_what_is_refused(self):
+        cases = ((dict(name='PO-1'), 'not_cancelled'), (dict(reason=' no '), 'reason_needed'),
+                 (dict(version=None), 'version_needed'), (dict(request_id=None), 'request_id_needed'),
+                 (dict(version='2026-12-01 08:00:00.000000'), 'changed'),
+                 (dict(doctype='Payment Entry', name='PE-1'), 'amend_off'), (dict(doctype=None), 'amend_off'))
+        for given, expected in cases:
+            fake.local.response = {}
+            with self.assertRaises(Exception):
+                amend(**given)
+            self.assertEqual(code(), expected, given)
+        self.assertEqual(len(self.site.docs), 5, 'nothing made')
+
+    def test_who_may_amend_follows_the_document_types_permissions(self):
+        fake.session.user = 'pm@x'   # may amend, but not create a Purchase Order
+        with self.assertRaises(fake.PermissionError):
+            amend()
+        self.assertEqual(code(), 'not_allowed')
+        self.site.amenders.discard('cfo@x')   # may create, but not amend
+        fake.session.user, fake.local.response = 'cfo@x', {}
+        with self.assertRaises(fake.PermissionError):
+            amend()
+        self.assertEqual(code(), 'not_allowed')
+        fake.session.user, fake.local.response = 'stranger@x', {}
+        with self.assertRaises(fake.PermissionError):
+            amend()
+        self.assertEqual(code(), 'not_allowed', 'nor a document they may not read')
+
+    def test_erpnext_refusing_the_draft_comes_back_with_its_sentence(self):
+        self.site.docs[('Purchase Order', 'PO-0')]['fail'] = 'Supplier <b>Cement Co</b> is disabled'
+        with self.assertRaises(fake.ValidationError) as caught:
+            amend()
+        self.assertEqual((code(), str(caught.exception)), ('refused', 'Supplier Cement Co is disabled'))
+        self.assertEqual(self.site.activity, [])
+
+    def test_the_admin_chooses_the_types(self):
+        self.assertIn('Purchase Order', rules.amend_doctypes(''))
+        self.assertNotIn('Payment Entry', rules.amend_doctypes(None), 'payments are amended on the Desk only (owner, 16 December 2026)')
+        self.assertEqual(rules.amend_doctypes('none'), ())
+        self.assertEqual(rules.amend_doctypes('Purchase Order\nPurchase Order\n'), ('Purchase Order',))
+        for payment in rules.AMEND_NOT_YET:
+            with self.assertRaises(rules.RuleError):
+                rules.amend_doctypes(f'Purchase Order\n{payment}')
+        with self.assertRaises(rules.RuleError):
+            rules.amend_doctypes('payment entry')
+        for payroll in ('Payroll Entry', 'Salary Slip'):   # every paying type of the presence gates
+            self.assertIn(payroll, rules.AMEND_NOT_YET)
+            with self.assertRaises(rules.RuleError):
+                rules.amend_doctypes(payroll)
+        self.site.settings['approval_amend_doctypes'] = 'purchase order'
+        self.assertEqual(amend(request_id=RID2)['code'], 'done', 'the list is read without regard to capitals')
+        self.site.docs.pop(('Purchase Order', 'PO-0-1'))
+        self.site.settings['approval_amend_doctypes'] = ''
+        answer = amend(doctype='purchase order', request_id='0f8a0b1c-2d3e-4f50-8a6b-7c8d9e0f1a2b')
+        self.assertEqual((answer['code'], answer['doctype']), ('done', 'Purchase Order'), "the DocType's own name")
+        self.site.docs.pop(('Purchase Order', 'PO-0-1'))
+        self.site.settings['approval_amend_doctypes'] = 'Purchase Order\nPayment Entry'
+        fake.local.response = {}
+        with self.assertRaises(fake.PermissionError):
+            amend()
+        self.assertEqual((code(), len(self.site.errors)), ('amend_off', 1), 'a stored payment closes amending, logged')
+        fake.local.response = {}
+        self.site.settings['approval_amend_doctypes'] = 'none'
+        with self.assertRaises(fake.PermissionError):
+            amend()
+        self.assertEqual(code(), 'amend_off')
+
+
+class AmendingWho(unittest.TestCase):
+    """P238, the owner's rule (14 December 2026): the maker; or a colleague in the maker's department and in the
+    document's project who may create that type anyway (no project: the department alone); never anyone who approved
+    or would approve it. These fail if an approver, an outsider or a colleague outside the project amends."""
+
+    def setUp(self):
+        self.site = Site()
+        self.site.docs[('Purchase Order', 'PO-0')] = po(name='PO-0', docstatus=2, workflow_state='Cancelled',
+                                                        project='PRJ-1')
+        people = ('buyer@x', 'mate@x', 'far@x', 'out@x', 'boss@x', 'cfo@x')
+        self.site.readable |= {(u, 'PO-0') for u in people}
+        self.site.amenders |= set(people)
+        self.site.creators |= set(people)
+        self.site.roles.update({'mate@x': {'Purchase User'}, 'far@x': {'Purchase User'}, 'out@x': {'Purchase User'},
+                                'boss@x': {'Purchase User', 'Accounts Manager'}})
+        self.site.departments.update({'buyer@x': 'Purchase', 'mate@x': 'Purchase', 'far@x': 'Purchase',
+                                      'out@x': 'Stores', 'boss@x': 'Purchase', 'cfo@x': 'Purchase'})
+        self.site.project_users |= {('PRJ-1', u) for u in ('mate@x', 'out@x', 'boss@x', 'cfo@x')}
+        link = lambda name: Row(fieldname=name, fieldtype='Link', options='Project')   # noqa: E731
+        self.metas = {'Purchase Order': [link('project'), Row(fieldname='items', fieldtype='Table',
+                                                               options='Purchase Order Item'),
+                                         Row(fieldname='supplier', fieldtype='Link', options='Supplier')],
+                      'Purchase Order Item': [link('project')]}
+        fake.get_meta = lambda doctype: types.SimpleNamespace(
+            fields=self.metas[doctype], has_field=lambda f: any(x.fieldname == f for x in self.metas[doctype]))
+
+    def try_as(self, user, request_id=RID):
+        fake.session.user, fake.local.response = user, {}
+        try:
+            return amend(request_id=request_id)
+        except fake.PermissionError:
+            return code()
+
+    def test_the_maker_amends(self):
+        self.assertEqual(self.try_as('buyer@x')['name'], 'PO-0-1')
+
+    def test_a_colleague_of_the_same_department_and_project_amends_and_becomes_the_maker(self):
+        answer = self.try_as('mate@x')
+        new = self.site.docs[('Purchase Order', 'PO-0-1')]
+        self.assertEqual((answer['code'], new.owner, new.amended_from), ('done', 'mate@x', 'PO-0'))
+
+    def test_outside_the_project_or_the_department_is_refused(self):
+        self.assertEqual(self.try_as('far@x'), rules.AMEND_NOT_COLLEAGUE, 'same department, not in the project')
+        self.assertEqual(self.try_as('out@x'), rules.AMEND_NOT_COLLEAGUE, 'in the project, another department')
+        self.site.departments.pop('buyer@x')
+        self.assertEqual(self.try_as('mate@x'), rules.AMEND_NOT_COLLEAGUE, 'a maker without a department')
+        self.assertEqual(self.site.activity, [])
+
+    def test_a_project_named_only_in_the_lines_counts_and_without_one_the_department_is_enough(self):
+        doc = self.site.docs[('Purchase Order', 'PO-0')]
+        doc.pop('project')
+        doc['items'] = [Row(item_code='CEM', project='PRJ-1'), Row(item_code='SAND', project='PRJ-2')]
+        self.site.project_users.add(('PRJ-2', 'far@x'))
+        self.assertEqual(self.try_as('far@x'), rules.AMEND_NOT_COLLEAGUE, 'in one of the two projects only')
+        doc['items'] = [Row(item_code='CEM')]
+        self.assertEqual(self.try_as('far@x')['code'], 'done', 'no project: the same department')
+
+    def test_whoever_approved_or_would_approve_never_amends(self):
+        self.assertEqual(self.try_as('cfo@x'), rules.AMEND_APPROVER, 'a deciding role of the workflow')
+        self.assertEqual(self.try_as('boss@x'), rules.AMEND_APPROVER, 'a colleague who holds a deciding role too')
+        self.site.comments.append(Row(reference_name='PO-0', comment_type='Workflow', owner='mate@x', creation=T0))
+        self.assertEqual(self.try_as('mate@x'), rules.AMEND_APPROVER, 'moved its state once')
+        self.site.comments.append(Row(reference_name='PO-0', comment_type='Workflow', owner='buyer@x', creation=T0))
+        self.assertEqual(self.try_as('buyer@x')['code'], 'done', "the maker's own sending is no approval")
+
+    def test_frappe_hrs_approver_field_names_an_approver(self):
+        self.metas['Purchase Order'].append(Row(fieldname='expense_approver', fieldtype='Link', options='User'))
+        self.site.docs[('Purchase Order', 'PO-0')]['expense_approver'] = 'mate@x'
+        self.assertEqual(self.try_as('mate@x'), rules.AMEND_APPROVER)
+
+    def test_the_leave_approver_alone_is_an_approver(self):
+        self.metas['Purchase Order'].append(Row(fieldname='leave_approver', fieldtype='Link', options='User'))
+        self.site.docs[('Purchase Order', 'PO-0')]['leave_approver'] = 'mate@x'
+        self.assertEqual(self.try_as('mate@x'), rules.AMEND_APPROVER)
+
+    def test_whoever_approved_an_earlier_version_is_an_approver_of_this_one(self):
+        self.metas['Purchase Order'].append(Row(fieldname='expense_approver', fieldtype='Link', options='User'))
+        self.site.docs[('Purchase Order', 'PO-00')] = po(name='PO-00', docstatus=2, owner='buyer@x')
+        self.site.docs[('Purchase Order', 'PO-0')]['amended_from'] = 'PO-00'
+        self.site.comments.append(Row(reference_name='PO-00', comment_type='Workflow', owner='buyer@x', creation=T0))
+        self.assertEqual(self.try_as('mate@x')['code'], 'done', "the earlier maker's own sending is no approval")
+        self.site.docs.pop(('Purchase Order', 'PO-0-1'))
+        self.site.comments.append(Row(reference_name='PO-00', comment_type='Workflow', owner='mate@x', creation=T0))
+        self.assertEqual(self.try_as('mate@x', RID2), rules.AMEND_APPROVER, 'moved the earlier version\'s state')
+        self.site.comments.pop()
+        self.site.docs[('Purchase Order', 'PO-00')]['expense_approver'] = 'mate@x'
+        self.assertEqual(self.try_as('mate@x', RID2), rules.AMEND_APPROVER, "named the earlier version's approver")
+
+    def test_an_inactive_colleague_is_no_colleague(self):
+        self.site.inactive.add('mate@x')
+        self.assertEqual(self.try_as('mate@x'), rules.AMEND_NOT_COLLEAGUE)
+
+    def test_a_project_link_by_another_name_counts(self):
+        self.metas['Purchase Order'][0] = Row(fieldname='parent_project', fieldtype='Link', options='Project')
+        doc = self.site.docs[('Purchase Order', 'PO-0')]
+        doc['parent_project'] = doc.pop('project')
+        self.assertEqual(self.try_as('far@x'), rules.AMEND_NOT_COLLEAGUE, 'not in the project, whatever its field')
+        self.assertEqual(self.try_as('mate@x')['code'], 'done')
+
+    def test_the_rule_alone(self):
+        rule = rules.amend_refusal
+        self.assertIsNone(rule('a', 'a', {'a'}, ['Boss'], {'Boss'}, None, None, False), 'the maker always')
+        self.assertEqual(rule('b', 'a', set(), ['User'], {'Boss'}, 'D', 'D', True), None)
+        self.assertEqual(rule('b', 'a', set(), ['User'], {'Boss'}, 'D', 'E', True), rules.AMEND_NOT_COLLEAGUE)
+        self.assertEqual(rule('b', 'a', {'b'}, ['User'], set(), 'D', 'D', True), rules.AMEND_APPROVER)
+        self.assertEqual(rules.deciding_roles(WORKFLOWS['Purchase Order'].transitions),
+                         {'Projects Manager', 'Accounts Manager'}, 'sending and withdrawing decide nothing')
+
+
+class TheSettingsPage(unittest.TestCase):
+    """P238: what an admin writes is checked against the site on save."""
+
+    def setUp(self):
+        self.site = Site()
+        fields = {'Leave Application': {'leave_cost': Row(fieldtype='Currency'),
+                                        'currency': Row(fieldtype='Link', options='Currency'),
+                                        'employee': Row(fieldtype='Link', options='Employee')}}
+        fake.get_meta = lambda doctype: types.SimpleNamespace(
+            is_submittable=doctype != 'Sales Order', get_field=fields.get(doctype, {}).get)
+        self.site.exists = lambda doctype, name: doctype == 'DocType' and name in MODULES
+        fake.db.exists = self.site.exists
+
+    def check(self, **values):
+        approvals.check_settings(Row(values))
+
+    def test_good_lines_pass_and_the_defaults_are_not_checked(self):
+        self.check(approval_amounts='Leave Application: leave_cost, currency',
+                   approval_amend_doctypes='Leave Application\nPurchase Order')
+        self.check()
+        self.check(approval_amounts='Leave Application: -')   # a type without money: only the type is checked
+
+    def test_a_type_with_amounts_anywhere_is_never_marked_as_without_money(self):
+        MODULES['Travel Request'] = 'HR'
+        self.addCleanup(MODULES.pop, 'Travel Request')
+        metas = {'Travel Request': [Row(fieldname='purpose', fieldtype='Data'),
+                                    Row(fieldname='itinerary', fieldtype='Table', options='Travel Itinerary')],
+                 'Travel Itinerary': [Row(fieldname='fare', fieldtype='Currency')]}
+        fake.get_meta = lambda doctype: types.SimpleNamespace(
+            fields=metas[doctype], is_submittable=True,
+            get_table_fields=lambda: [f for f in metas[doctype] if f.fieldtype == 'Table'])
+        with self.assertRaises(fake.ValidationError):
+            self.check(approval_amounts='Travel Request: -')   # money only in its lines
+        with self.assertRaises(fake.ValidationError):
+            self.check(approval_amounts='Material Request: -')   # a built-in money type
+        metas['Travel Itinerary'] = [Row(fieldname='from_city', fieldtype='Data')]
+        self.check(approval_amounts='Travel Request: -')   # no Currency field anywhere: accepted
+
+    def test_bad_lines_are_refused_with_a_sentence(self):
+        for values in (dict(approval_amounts='Leave Application: employee'),
+                       dict(approval_amounts='Leave Application: leave_cost, money_kind'),
+                       dict(approval_amounts='Leave Application: leave_cost, employee'),
+                       dict(approval_amend_doctypes='Purchase Order\nJournal Entry'),
+                       dict(approval_amend_doctypes='Payment Order'),
+                       dict(approval_amounts='Field Worker Assignment: total'),
+                       dict(approval_amounts='No Such Type: total'), dict(approval_amounts='No Such Type: -'),
+                       dict(approval_amounts='Sales Order: -'), dict(approval_amounts='Journal Entry: -'),
+                       dict(approval_amounts='Payment Entry: -'), dict(approval_amounts='Salary Slip: -'),
+                       dict(approval_amounts='Leave Application'),
+                       dict(approval_amend_doctypes='Sales Order'),
+                       dict(approval_amend_doctypes='Field Worker Assignment')):
+            with self.assertRaises(fake.ValidationError, msg=values):
+                self.check(**values)
 
 
 class AttendanceReview(unittest.TestCase):

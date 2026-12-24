@@ -1,0 +1,40 @@
+# The host screen (P281): on a PC that is a host for desk VMs, sway shows each desk's window full screen on that desk's
+# own monitor, and nothing else but the owner's agreed texts ("Desk N is starting…", "Desk N could not start…"). It
+# takes no input at all: every keyboard and mouse is passed whole to its desk's VM (thinclient-host run). The
+# configuration is written at every start by thinclient-host mode (tchost.sway_config). Runs as the unprivileged user
+# "tchost", on the first console, as the kiosk does on a PC with one desk (the two never run together). Only once the
+# PC itself has its own enrolment and approval (owner, 17 December 2026: "The PC joins too"); until then the kiosk
+# shows the PC's own page, labelled "This PC", and thinclient-host.service starts this unit when the PC has joined.
+[Unit]
+Description=Thin client host screen (desk VMs on their monitors, P281)
+After=systemd-user-sessions.service systemd-logind.service dbus.socket thinclient-host-mode.service
+Wants=dbus.socket systemd-logind.service
+# Not Conflicts= with the kiosk: the settings service restarts the kiosk at every settings change, and a conflict
+# would stop this screen (and every desk window with it). thinclient-host.service stops the kiosk before it starts this.
+Conflicts=getty@tty1.service
+
+[Service]
+ExecCondition=/usr/local/sbin/thinclient-host screen-allowed
+User=tchost
+PAMName=thinclient-kiosk
+WorkingDirectory=/
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+# GL rendering always, never the processor-only renderer (pixman): with it wlroots drives one graphics card only, and a
+# PC with a second card would show nothing on it (found on the virtual PC, 18 December 2026). Where the PC has no GL
+# driver (a virtual PC), Mesa's software GL is allowed; a real PC uses its graphics chip.
+Environment=WLR_RENDERER_ALLOW_SOFTWARE=1
+RuntimeDirectory=thinclient-host-screen
+RuntimeDirectoryMode=0700
+Environment=SWAYSOCK=/run/thinclient-host-screen/ipc.sock
+ExecStart=/usr/bin/sway --config /run/thinclient/host/sway.config
+Restart=always
+RestartSec=2
+# No [Install]: never pulled in at start beside the kiosk (the two conflict); thinclient-host.service starts it.

@@ -9,7 +9,9 @@ and approved on a key phone.
 **The order, and the role each step is for** (`role` in the command):
 The server enforces the first step: no other founding role is approved before the first admin has a phone key.
 1. `first_admin`: the first admin. Open only while nobody has an enrolled phone key.
-2. `hr_head`: the first HR Head. Open only while no person holding the HR Head role has an enrolled key.
+2. `hr_head`: the first HR Head. Open only while no person holding the HR Head role, other than an admin, has an
+   enrolled key. Admins hold the HR Head role too, but for this step they do not count, and an admin cannot take it
+   (an admin comes in as `second_admin`) (owner, 7 December 2026).
 3. `second_admin`: a second admin. Open only while exactly one admin has an enrolled key (so at most two admins come
    in this way).
 4. `project_manager`: the first project manager of a site. Open only while that site (one the person is a project
@@ -57,7 +59,8 @@ Never to replace a key: a person who had a key re-keys the normal way.
 - **`bootstrap_closed`:** the condition of this step no longer holds (see the order above), or an earlier approval of
   this kind is still waiting for its phone. Use the normal approval on a key phone; or wait until the earlier invitation has run out, or refuse that
   request in the business system, then run it again.
-- **`not_an_admin`, `not_hr_head`, `not_a_project_manager`:** the account does not hold the role of the step.
+- **`not_an_admin`, `not_hr_head`, `not_a_project_manager`:** the account does not hold the role of the step. For
+  `hr_head`, also when the account is an admin: use `second_admin` for an admin.
 - **`bootstrap_role_unknown`:** the role is not one of the four.
 - **`check_code_wrong`:** read the code again from the phone that asked. A new request has a new code.
 - **`expired`:** the admin presses Request access again.

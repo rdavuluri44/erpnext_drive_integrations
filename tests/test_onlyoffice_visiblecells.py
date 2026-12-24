@@ -1,0 +1,111 @@
+"""P253: the "Visible cells" plugin for ONLYOFFICE spreadsheets.
+
+Runs the JavaScript unit tests of its logic (tests/onlyoffice_visiblecells.test.js) and checks that the plugin
+folder is complete and wired into the editor stack: its config, the icons the config names, the mount that puts it
+into the editor's plugin folder, and the register entry that reminds us to re-check it at every editor upgrade.
+"""
+import json
+import re
+import shutil
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PLUGIN = ROOT / 'integrations/onlyoffice/plugins/visiblecells'
+TARGET = '/var/www/onlyoffice/documentserver/sdkjs-plugins/visiblecells'
+sys.path.insert(0, str(ROOT / 'tools'))
+import runtime_mounts  # noqa: E402
+
+
+class VisibleCellsPlugin(unittest.TestCase):
+    def test_logic(self):
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not installed (CI runs these tests with Node 24)')
+        result = subprocess.run([node, '--test', str(ROOT / 'tests/onlyoffice_visiblecells.test.js')],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_config(self):
+        config = json.loads((PLUGIN / 'config.json').read_text(encoding='utf-8'))
+        self.assertRegex(config['guid'], r'^asc\.\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$')
+        self.assertRegex(config['version'], r'^\d+\.\d+\.\d+$')
+        variation = config['variations'][0]
+        self.assertEqual(variation['type'], 'background')       # starts with the document, no button needed
+        self.assertEqual(variation['EditorsSupport'], ['cell'])
+        self.assertIn('onContextMenuShow', variation['events'])
+        self.assertIn('onContextMenuClick', variation['events'])
+        self.assertTrue((PLUGIN / variation['url']).is_file())
+        # the icon template expands to light and dark icons at every scale
+        for theme in ('light', 'dark'):
+            for scale in ('', '@1.25x', '@1.5x', '@1.75x', '@2x'):
+                self.assertTrue((PLUGIN / f'resources/{theme}/icon{scale}.png').is_file(), (theme, scale))
+        for scale in ('', '@1.25x', '@1.5x', '@1.75x', '@2x'):
+            self.assertTrue((PLUGIN / variation['store']['icons']['light'] / f'icon{scale}.png').is_file())
+
+    def test_pages_load_the_local_runtime_and_their_scripts(self):
+        for page in ('index.html', 'paste.html'):
+            text = (PLUGIN / page).read_text(encoding='utf-8')
+            # installed on the document server: the runtime one folder up (no download from the internet)
+            self.assertIn('src="../v1/plugins.js"', text)
+            for script in re.findall(r'src="(scripts/[^"]+)"', text):
+                self.assertTrue((PLUGIN / script).is_file(), script)
+
+    def test_no_private_details_in_the_plugin(self):
+        # the plugin is also offered upstream: no host names, mail addresses or our deployment's details
+        for path in PLUGIN.rglob('*'):
+            if path.suffix in ('.js', '.html', '.json', '.md'):
+                text = path.read_text(encoding='utf-8')
+                self.assertNotRegex(text, r'https?://(?!onlyoffice\.github\.io|api\.onlyoffice\.com|www\.gnu\.org)',
+                                    path.name)
+                self.assertNotRegex(text, r'[\w.+-]+@[\w-]+\.[\w.]+', path.name)
+
+    def test_mounted_into_the_editor(self):
+        compose = json.loads((ROOT / 'deployment/stacks/editor-onlyoffice.compose.json').read_text())
+        volumes = compose['services']['onlyoffice']['volumes']
+        mounts = json.loads((ROOT / 'deployment/stacks/mounts.json').read_text())
+        entry = next(m for m in mounts if m['target'] == TARGET)
+        self.assertEqual(entry['stack'], 'editor')
+        self.assertEqual(entry['source_kind'], 'directory')
+        self.assertIn('${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/' + entry['path'] + ':' + TARGET + ':ro', volumes)
+        self.assertEqual(runtime_mounts.source_of(entry), 'integrations/onlyoffice/plugins/visiblecells')
+
+    def test_empty_value_clears_contents_only(self):
+        # P272: Clear() would also drop formatting, comments, validation and conditional formatting
+        code = (PLUGIN / 'scripts/code.js').read_text(encoding='utf-8')
+        self.assertIn('.ClearContents()', code)
+        self.assertNotRegex(code, r'\.Clear\(\)')
+
+    def test_p272_scripts_loaded_after_their_logic(self):
+        page = (PLUGIN / 'index.html').read_text(encoding='utf-8')
+        order = re.findall(r'src="scripts/([^"]+)"', page)
+        self.assertEqual(order, ['core.js', 'filterkeys.js', 'frozenview.js', 'sheetkeys.js', 'code.js'])
+        code = (PLUGIN / 'scripts/code.js').read_text(encoding='utf-8')
+        self.assertIn('VisibleCellsFilterKeys.attach(editor)', code)
+        self.assertIn('watchFrozenView(editor)', code)
+        # P275: no key tips after Alt with ONLYOFFICE's own sheet, list and filter keys
+        self.assertIn('VisibleCellsSheetKeys.attach(editor', code)
+
+    def test_p275_note_after_alt_semicolon_changes_nothing_in_the_file(self):
+        # owner, 20 December 2026: "N visible rows selected" for about 3 seconds, in the page only
+        code = (PLUGIN / 'scripts/code.js').read_text(encoding='utf-8')
+        self.assertIn('showNote(core.visibleRowsNote(rows));', code)
+        self.assertIn('var NOTE_MS = 3000;', code)
+        self.assertIn("note.setAttribute('aria-live', 'polite');", code)
+        note = code[code.index('function showNote(text)'):code.index('/** Paste a table of text')]
+        for writes in ('callCommand', 'run(', 'SetFillColor', 'SetValue', 'executeMethod'):
+            self.assertNotIn(writes, note)
+        keys = (PLUGIN / 'scripts/sheetkeys.js').read_text(encoding='utf-8')
+        self.assertNotIn('postMessage', keys)
+        self.assertNotIn('asc_showWorksheet', keys)
+
+    def test_register_entry(self):
+        register = (ROOT / 'docs/upstream-customizations.md').read_text(encoding='utf-8')
+        self.assertIn('Visible cells', register)
+        self.assertIn('P253', register)
+
+
+if __name__ == '__main__':
+    unittest.main()

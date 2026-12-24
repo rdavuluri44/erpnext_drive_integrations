@@ -14,8 +14,8 @@ on 30 November 2026). The services (`face_phone.py`, `face_sync.py`) apply them;
   watched allowance): a mark by hand or by a picked name needs
   `failed_checks_mark_by_hand` failed face checks **in a row of its own capture session** (one supervisor capturing
   one person, within `attempt_window_minutes`, each check recorded once by its ID: `session_counted`). Each such mark
-  is a `HAND` row; `hand_marks_before_reregistration` of them in a rolling 7 days open re-registration, and
-  `hand_mark_review_percent` of a supervisor's team marks in a rolling 7 days put the supervisor on review. The
+  is a `HAND` row; `hand_marks_before_reregistration` of them in the rolling `face_count_window_days` (7 by default) open
+  re-registration, and `hand_mark_review_percent` of a supervisor's team marks in the same window put the supervisor on review. The
   worker's standing also counts their failed checks in a row since their last recognition, hand mark or confirmed
   registration (what "mark by hand" means where the rules do not apply).
 * **A phone that has not synced** for `days_without_sync_stop` days marks nobody: the server refuses a capture taken
@@ -28,6 +28,7 @@ on 30 November 2026). The services (`face_phone.py`, `face_sync.py`) apply them;
 import math
 from datetime import timedelta
 
+from erpnext_drive_integrations.custom_hr import face_settings
 from erpnext_drive_integrations.custom_hr.domain import CLOCK_TOLERANCE, GPS_FRESHNESS, OFFLINE_LIMIT, RuleError
 
 # The codes every face refusal carries (P135, like attendance's `service.stop` codes), so the app can tell them apart
@@ -56,6 +57,8 @@ CODES = (
     'no_manual_removal',
     # Owner, 2 December 2026 (5.9 on #225): a re-registration is asked for within the worker's department only.
     'other_department',
+    # P290 (owner, 17 December 2026): HR's list of new face registrations asks for a page of 1 to 50 rows.
+    'paging_invalid',
 )
 DELETION_REASONS = {'employment_ended': 'Employment ended', 'wrong_face': 'Wrong face found'}
 
@@ -65,7 +68,7 @@ MATCH = 'match'                 # an online face check the server matched to a w
 PICK = 'pick'                   # a picked name (each one is also counted for the pick block)
 HAND = 'hand'                   # a team mark by hand, or by a picked name (P155)
 PICK_OUTCOMES = ('match', 'resembles', 'no_match', 'other_worker')
-WEEK_DAYS = 7                   # "a week" in the P155 rules is a rolling 7 days, never a calendar week
+WEEK_DAYS = face_settings.DEFAULTS['face_count_window_days']  # P310: the one setting's default; a rolling window, never a calendar week
 
 
 def deletion_reason(value):
@@ -185,7 +188,7 @@ def standing(now, failures, picks, checks, rules, cleared_at=None, reset_at=None
     recognition (`cleared_at`, `recognised_at`), the last hand mark and the last confirmed registration; no time
     window. It tells the worker's count;, a mark by hand or by a picked name is opened
     by its own capture session's failed checks (`session_counted`). `hand_marks_before_reregistration` hand marks
-    within a rolling 7 days (since the last confirmed registration) open re-registration too."""
+    within the rolling `face_count_window_days` (since the last confirmed registration) open re-registration too."""
     since = now - timedelta(days=rules['reregistration_days'])
     for moment in (cleared_at, reset_at):
         if moment and moment > since:
@@ -195,7 +198,7 @@ def standing(now, failures, picks, checks, rules, cleared_at=None, reset_at=None
     window = timedelta(minutes=rules['attempt_window_minutes'])
     span = timedelta(hours=rules['reregistration_min_hours'])
     needed = rules['reregistration_attempts']
-    window_start = now - timedelta(days=WEEK_DAYS)
+    window_start = now - timedelta(days=rules.get('face_count_window_days', WEEK_DAYS))
     hands = [t for t in hand_marks if t > window_start and (not reset_at or t > reset_at)
              and t <= now + CLOCK_TOLERANCE]
     hands_needed = rules['hand_marks_before_reregistration']
@@ -561,7 +564,7 @@ def phone_limits(rules):
     keys = ('match_line', 'match_margin', 'resembles_floor', 'reregistration_attempts', 'reregistration_days',
             'reregistration_min_hours', 'attempt_window_minutes', 'picks_before_block', 'failed_checks_mark_by_hand',
             'hand_marks_before_reregistration', 'days_without_sync_stop', 'days_without_contact_wipe',
-            'capture_per_hour', 'identify_per_hour')
+            'capture_per_hour', 'identify_per_hour', 'face_count_window_days')
     out = {key: rules[key] for key in keys}
     out.update(live_ok=rules['live_ok'], live_floor=rules['live_floor'])
     return out

@@ -57,3 +57,65 @@ chrome.runtime.sendMessage({type: 'web-token'}, (reply) => {
     window.postMessage({type: 'thinclient-web-token', token: reply.token}, location.origin);
   }
 });
+
+// 20 December 2026 (owner: "pl move that to within user menu. Also add TS ver. in user menu"): the desk's number and
+// the thin client's short number, for the Desk's own page (the background answers the Desk's origin only). They reach
+// the page through web-token.js, as the token does: window.thinclientInfo = {tc_desk, tc_version}, and the event
+// "thinclient-info".
+// Asked again until answered (23 December 2026: a desk's first start showed no calculator, clock or version until the
+// desk restarted; the page had asked once, before the extension had its helper or the Desk's address). The background
+// answers {retry: true} while it cannot answer yet, and nothing (null) to a page that is not the Desk, which then stops
+// asking. No answer at all (the background was restarting) is asked again too. The waits grow from 1 s to 15 s.
+(function askInfo(wait) {
+  let done = false;
+  const again = () => {
+    if (done) return;
+    done = true;
+    setTimeout(() => askInfo(Math.min(wait * 2, 15000)), wait);
+  };
+  const timer = setTimeout(again, 10000);   // no answer within 10 s: ask again
+  chrome.runtime.sendMessage({type: 'tc-info'}, (reply) => {
+    const failed = !!chrome.runtime.lastError;
+    if (done) return;
+    clearTimeout(timer);
+    if (reply && typeof reply.tc_desk === 'string' && typeof reply.tc_version === 'string') {
+      done = true;
+      window.postMessage({type: 'thinclient-info', tc_desk: reply.tc_desk, tc_version: reply.tc_version}, location.origin);
+      return;
+    }
+    if (failed || (reply && reply.retry === true)) { again(); return; }
+    done = true;   // null: not the Desk's page
+  });
+})(1000);
+
+// 22 December 2026 (owner: "give speaker icon to left of time / with dropdown volume ctrl with zero as mute"): the Desk
+// page asks for the sound level, or sets it, with window.postMessage({type: 'thinclient-volume-ask', id, level?}); the
+// answer comes back the same way as {type: 'thinclient-volume', id, ok, available, level}. Only messages the page posts
+// to itself are taken, and the background answers the Desk's own origin only (as the token).
+window.addEventListener('message', (e) => {
+  const d = e.data;
+  if (e.source !== window || !d || d.type !== 'thinclient-volume-ask' || typeof d.id !== 'string' || d.id.length > 64) return;
+  const ask = Number.isInteger(d.level) && d.level >= 0 && d.level <= 100 ? {type: 'volume', level: d.level} : {type: 'volume'};
+  chrome.runtime.sendMessage(ask, (reply) => {
+    void chrome.runtime.lastError;
+    const ok = !!(reply && reply.ok === true);
+    const level = ok && Number.isInteger(reply.level) ? reply.level : 0;
+    window.postMessage({type: 'thinclient-volume', id: d.id, ok, available: ok && reply.available === true, level},
+                       location.origin);
+  });
+});
+
+// The session lock (owner, 22 December 2026, Table 6: "Locked. <first name> is signed in."): the full name the Desk shows
+// on its user button and the Desk's user, for the lock screen. The background passes them on for the Desk's own page
+// only (its origin), to thinclient-lock through the helper.
+(() => {
+  const button = document.getElementById('ph-user');
+  let data = null;
+  try { data = JSON.parse((document.getElementById('ph-tc-data') || {}).textContent || 'null'); } catch (e) { data = null; }
+  const name = button && typeof button.title === 'string' ? button.title.trim() : '';
+  const user = data && typeof data.user === 'string' ? data.user.trim() : '';
+  if (name && user) {
+    chrome.runtime.sendMessage({type: 'tc-name', name: name.slice(0, 140), user: user.slice(0, 254)},
+      () => void chrome.runtime.lastError);
+  }
+})();

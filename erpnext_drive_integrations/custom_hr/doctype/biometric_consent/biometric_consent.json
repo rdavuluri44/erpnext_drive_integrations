@@ -23,7 +23,13 @@
     "ended_at",
     "end_reason",
     "end_code",
-    "ended_by"
+    "ended_by",
+    "registration_kind",
+    "registration_site",
+    "registration_state",
+    "closest_other_score",
+    "decided_by",
+    "decided_at"
   ],
   "fields": [
     {
@@ -136,6 +142,47 @@
       "fieldtype": "Link",
       "read_only": 1,
       "options": "User"
+    },
+    {
+      "fieldname": "registration_kind",
+      "label": "Registration kind (P290)",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "description": "`first` for a first face registration: listed for HR."
+    },
+    {
+      "fieldname": "registration_site",
+      "label": "Site when registered",
+      "fieldtype": "Link",
+      "options": "Field Site",
+      "read_only": 1
+    },
+    {
+      "fieldname": "registration_state",
+      "label": "Registration state",
+      "fieldtype": "Select",
+      "options": "\nWaiting\nConfirmed\nRejected",
+      "read_only": 1
+    },
+    {
+      "fieldname": "closest_other_score",
+      "label": "Closest score to another person's face",
+      "fieldtype": "Float",
+      "precision": "4",
+      "read_only": 1
+    },
+    {
+      "fieldname": "decided_by",
+      "label": "Decided by",
+      "fieldtype": "Link",
+      "options": "User",
+      "read_only": 1
+    },
+    {
+      "fieldname": "decided_at",
+      "label": "Decided at",
+      "fieldtype": "Datetime",
+      "read_only": 1
     }
   ],
   "permissions": [

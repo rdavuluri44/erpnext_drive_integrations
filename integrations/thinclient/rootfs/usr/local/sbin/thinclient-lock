@@ -1,0 +1,562 @@
+#!/usr/bin/python3
+"""The session lock, the root service (owner, 21 December 2026: "we didn't build a session lock. we need it and
+unlocking by the passkey again"; screens agreed 22 December 2026, Table 6).
+
+- Win+L locks at once (sway's only key binding runs "thinclient-lock now" as the kiosk user); the screen locks by itself
+  after lock.idle_minutes (15) without key, mouse or touchpad input. Only while someone is signed in whose session the
+  thin client knows (thinclient-profile-ctl's open Work or Personal session, with its user): with nobody signed in
+  Win+L does nothing and nothing locks.
+- The session ends after web.idle_minutes (60) without input, plus the Web app's save time: the session's end goes to
+  the log as "idle" and the kiosk starts again on the sign-in page (the Web window was saved and wiped by
+  thinclient-web-ctl before, as today). Screen off (power.screen_off_minutes) and power off stay as they are.
+- Locking: sway switches to an empty workspace of its own and to a binding mode without any key binding, so nothing of
+  the Desk or the Web window is on the screen from that moment and no key does anything but type into the lock. Then
+  the lock window opens there: a second Chromium as the kiosk user, with its own empty profile in memory, made full
+  screen over every monitor (sway's "fullscreen enable global") with the keyboard. While locked, every other service's
+  sway commands leave out focus, full screen and workspace switches (tcwindow reads /run/thinclient/locked), and this
+  service puts the lock back in front at once if anything else gets it.
+- The lock page (pages/lock.html) shows the organization's logo, "Locked. <first name> is signed in." and "Unlock".
+  Unlock opens the sign-in service's passkey page in the lock window, as at sign-in; when it is passed the page goes on
+  to the sign-in service's "who am I", and this service asks the sign-in service itself, with that session, who it is:
+  only the same e-mail address as the session's user, of the same sign-in account, unlocks (tclock.same_person; the
+  account's number is noted at the session's first unlock and must match at every later one; an answer given while an
+  administrator acts as someone else never unlocks). Then the lock window closes, its profile is deleted, and the Desk
+  (or Personal) is back exactly as it was. Another person's passkey: "Only <first name> can unlock this screen. To use
+  this PC now, restart it."; cancelled, failed or not finished within lock.unlock_seconds: "Unlock did not work. The
+  screen is still locked." The lock browser's cookies (and with them any sign-in it got) are deleted every time the
+  lock page is shown again, whatever brought it back, and right after the sign-in service's answer. The lock browser
+  never loads the Desk: a second sign-in to the business system would end the first. It starts without extensions
+  (the kiosk's flags less --load-extension, plus --disable-extensions): the consent extension would send a blocked page
+  to the Desk.
+- Never unlocked by a failure: if the lock window or its browser ends, its window cannot be found, or this service
+  starts and finds the screen was locked (it ended under it), the session ends (the kiosk starts again on the sign-in
+  page). Meanwhile the empty workspace stays on the screen with no key bindings. The same when thinclient-profile-ctl
+  says the session is no longer open (or another one is): the session ends through the same path. When
+  thinclient-profile-ctl does not answer, nothing is known and the screen stays locked (review of 22 December 2026:
+  before, no answer was read as "no session" and dropped the lock). The lock is only ever let go in two ways: the
+  unlock (sway back to its default mode and the person's workspace) or, after the session's end, once the kiosk has
+  started again and no session (or a new one) is open (sway back to its default mode; the workspace is left to the new
+  kiosk).
+- Keys that would close the lock window (Ctrl+W, Ctrl+Shift+W, Ctrl+F4, Ctrl+Q, Ctrl+Shift+Q, Alt+F4) do nothing: the
+  lock's sway mode binds each to "nop", so sway takes them before Chromium sees them (a page cannot cancel Chromium's
+  own close keys, and Chromium has no policy for them; the lock browser's control channel is browser level only, so it
+  cannot catch keys either). Not checked on a real PC yet: that sway matches the Shift forms with --to-code, and that
+  nothing else in Chromium 156 closes its last window. If the lock window still ends, the session ends, as above.
+- Each desk VM of a PC with several desks runs its own kiosk, sway and this service: each desk locks on its own.
+- Decision 2 (owner, 22 December 2026: "build but dont apply until mobile app is ready"): the phone-app unlock's hook,
+  switched off by lock.phone_unlock; its texts are pending (tclock.TEXT_PENDING_OWNER).
+
+    thinclient-lock serve        the service (root)
+    thinclient-lock now          Win+L (the kiosk user)
+    thinclient-lock call VERB [JSON]
+
+It listens on /run/thinclient/lock.sock for the kiosk user and root (peer credentials): "now" (lock), "name" (the
+consent helper hands over the full name the Desk shows for its user, for the lock's first name) and "status".
+Written with AI assistance (Claude).
+"""
+import json
+import os
+import pwd
+import shlex
+import shutil
+import signal
+import socket
+import socketserver
+import subprocess
+import sys
+import threading
+import time
+
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+sys.dont_write_bytecode = True
+import tclock  # noqa: E402
+import tcweb  # noqa: E402
+import tcwindow  # noqa: E402
+from tcweb import CtlError  # noqa: E402
+
+PROFILE_SOCK = os.environ.get('THINCLIENT_PROFILE_SOCK', os.path.join(tcweb.RUN, 'profile-ctl.sock'))
+BASE = os.environ.get('THINCLIENT_LOCK_BASE', '/run/thinclient-lock')
+DESK_URL = os.environ.get('THINCLIENT_DESK_URL_FILE', '/etc/thinclient/desk-url')
+FLAGS = os.environ.get('THINCLIENT_BROWSER_FLAGS', '/etc/thinclient/browser-flags')
+KIOSK_UNIT = 'thinclient-kiosk.service'
+KIOSK_USER = 'kiosk'
+WINDOW_WAIT = 30        # seconds for the lock window to appear before the session ends
+WINDOW_GONE = 3         # seconds the lock window may be missing (after it was there) before the session ends
+LOOK_SECONDS = 10       # while the sign-in service is not found, how often it is looked for again
+ENDING_SECONDS = 15     # after the session's end, how long the lock state is kept while the kiosk starts again
+NAMES_MAX = 16
+
+
+class System:
+    """What only root does, in one place (a fake stands in for it in the tests)."""
+
+    def __init__(self):
+        self.kiosk = pwd.getpwnam(KIOSK_USER)
+        self.profile = tcweb.Client(PROFILE_SOCK)
+        self.sway_ = tcwindow.Sway()
+
+    def presence(self):
+        try:
+            answer, _ = self.profile.call('presence')
+            return {'signed_in': answer.get('signed_in') is True, 'idle_seconds': int(answer.get('idle_seconds') or 0)}
+        except (CtlError, ValueError, TypeError):
+            return {'signed_in': False, 'idle_seconds': 0}
+
+    def current(self):
+        """The open session ({session_id, user, profile}, with a user) or None when thinclient-profile-ctl says none is
+        open. CtlError when it did not answer or its answer could not be read: then nothing is known, and the caller
+        must never read that as "no session" (a locked screen stays locked)."""
+        answer, _ = self.profile.call('status')
+        if not isinstance(answer, dict) or 'current' not in answer:
+            raise CtlError('failed', 'thinclient-profile-ctl gave no status', 502)
+        cur = answer['current']
+        return cur if isinstance(cur, dict) and isinstance(cur.get('user'), str) and cur['user'] else None
+
+    def end_session(self, reason):
+        try:
+            self.profile.call('end', {'reason': reason})
+        except CtlError:
+            pass
+        subprocess.run(['systemctl', 'restart', '--no-block', KIOSK_UNIT], capture_output=True)
+
+    def sway(self, command):
+        """A sway command of the lock's own (never filtered). False when sway refused it or is not there."""
+        try:
+            ipc = tcwindow.SwayIPC(tcwindow.SWAYSOCK)
+            try:
+                answer = ipc.request(tcwindow.RUN_COMMAND, command)
+            finally:
+                ipc.close()
+        except tcwindow.IpcError:
+            return False
+        return all(isinstance(a, dict) and a.get('success') for a in answer)
+
+    def views(self):
+        return self.sway_.views()
+
+    def desk_url(self):
+        try:
+            with open(DESK_URL, encoding='utf-8') as handle:
+                return handle.read().strip()
+        except OSError:
+            return ''
+
+    def signin_url(self, desk_url):
+        return tclock.signin_url(desk_url)
+
+    def whoami(self, origin, cookie):
+        return tclock.whoami(origin, cookie)
+
+    def start_browser(self, url):
+        """The lock browser as the kiosk user, on sway's Wayland socket, with a new empty profile in memory and its
+        control pipe on fds 3 and 4. (Popen, Cdp)."""
+        home = os.path.join(BASE, 'session')
+        shutil.rmtree(home, ignore_errors=True)
+        os.makedirs(BASE, mode=0o755, exist_ok=True)
+        os.makedirs(home, mode=0o700)
+        os.chown(home, self.kiosk.pw_uid, self.kiosk.pw_gid)
+        runtime = f'/run/user/{self.kiosk.pw_uid}'
+        display = tcwindow.wayland_display(runtime)
+        if not display:
+            raise OSError('sway\'s Wayland socket is not there')
+        try:
+            words = shlex.split(open(FLAGS, encoding='utf-8').read())
+        except (OSError, ValueError):
+            words = ['--kiosk', '--ozone-platform=wayland']
+        command = ['/usr/bin/chromium', *lock_flags(words), f'--user-data-dir={home}/profile', '--remote-debugging-pipe',
+                   f'--class={tclock.APP_ID}', '--no-first-run', '--disable-extensions', url]
+        to_chrome, from_us = os.pipe()        # we write, Chromium reads on fd 3
+        from_chrome, to_us = os.pipe()        # Chromium writes on fd 4, we read
+
+        def child():
+            os.dup2(to_chrome, 3)
+            os.dup2(to_us, 4)
+
+        env = {'HOME': home, 'XDG_RUNTIME_DIR': runtime, 'WAYLAND_DISPLAY': display, 'PATH': '/usr/bin:/bin',
+               'XDG_CONFIG_HOME': f'{home}/.config', 'XDG_CACHE_HOME': f'{home}/.cache', 'LANG': 'C.UTF-8'}
+        groups = [g for g in os.getgrouplist(KIOSK_USER, self.kiosk.pw_gid) if g != self.kiosk.pw_gid]
+        proc = subprocess.Popen(command, env=env, cwd=home, user=self.kiosk.pw_uid, group=self.kiosk.pw_gid,
+                                extra_groups=groups, pass_fds=(3, 4), preexec_fn=child, start_new_session=True,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        os.close(to_chrome)
+        os.close(to_us)
+        return proc, tclock.Cdp(from_us, from_chrome)
+
+    def stop_browser(self, proc, cdp):
+        if cdp is not None and not cdp.closed:
+            cdp.send('Browser.close')
+        if proc is not None:
+            try:
+                proc.wait(3)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+                try:
+                    proc.wait(3)
+                except subprocess.TimeoutExpired:
+                    pass
+        if cdp is not None:
+            cdp.close()
+        shutil.rmtree(os.path.join(BASE, 'session'), ignore_errors=True)
+
+
+def lock_flags(words):
+    """The kiosk browser's flags for the lock browser: without its window class, app, profile and extensions. The
+    consent extension must not load there: its blocked-page handler sends the tab to the Desk (review, 22 December
+    2026); --disable-extensions is added as well (start_browser)."""
+    drop = ('--class=', '--app=', '--user-data-dir=', '--load-extension=', '--disable-extensions-except=')
+    return [w for w in words if not w.startswith(drop)]
+
+
+class Locker:
+    def __init__(self, system, clock=time.monotonic, settings=tclock.settings, state=tclock.STATE):
+        self.system, self.clock, self.settings, self.state = system, clock, settings, state
+        self.lock = threading.RLock()
+        self.names = {}             # user (lower case) -> the full name the Desk shows
+        self.found = {}             # the Desk's address -> the sign-in service's passkey page (found once)
+        self.accounts = {}          # session id -> the sign-in account's number, noted at the session's first unlock
+        self.reset()
+
+    def reset(self):
+        self.locked = False
+        self.proc = self.cdp = None
+        self.user = self.name = self.profile = self.session = ''
+        self.signin = self.origin = ''
+        self.main = None            # the lock window's page (target id)
+        self.away_since = None      # when the page left the lock page for the sign-in service
+        self.started = self.seen = self.missing = self.looked = None
+        self.ending = None          # when the session's end was asked for (the kiosk then starts again)
+
+    # ---------- requests ----------
+
+    def now(self):
+        """Win+L: lock at once, if someone is signed in."""
+        return {'locked': self.lock_screen('win+l')}
+
+    def set_name(self, user, name):
+        if not isinstance(user, str) or not tclock.EMAIL.match(user.strip()) or not isinstance(name, str):
+            raise CtlError('bad-request', 'user and name', 400)
+        with self.lock:
+            if len(self.names) >= NAMES_MAX and user.strip().lower() not in self.names:
+                self.names.clear()
+            self.names[user.strip().lower()] = name.strip()[:140]
+        return {}
+
+    def status(self):
+        with self.lock:
+            return {'locked': self.locked, 'unlocking': self.away_since is not None}
+
+    # ---------- locking ----------
+
+    def lock_screen(self, why):
+        with self.lock:
+            if self.locked:
+                return True
+            try:
+                cur = self.system.current()
+            except CtlError:
+                cur = None                      # not known now: nobody to name or to unlock for; asked again next time
+            if not cur:
+                return False                    # nobody signed in: Win+L does nothing, nothing locks
+            s = self.settings()
+            self.locked, self.ending = True, None
+            self.user, self.profile = cur['user'].strip(), cur.get('profile') or 'work'
+            self.session = str(cur.get('session_id') or '')
+            self.name = tclock.first_name(self.names.get(self.user.lower(), ''), self.user)
+            tclock.write_state(0, self.state)
+            # The Desk out of sight and every key binding off at once, before the lock window is there.
+            self.system.sway(f'mode {tclock.MODE}; workspace {tclock.WORKSPACE}')
+            self._find_signin()
+            try:
+                self.proc, self.cdp = self.system.start_browser(
+                    tclock.page_url('locked', self.name, self.signin, tclock.phone_digits(s)))
+            except OSError as exc:
+                tclock.log(f'lock: the lock window could not start ({type(exc).__name__}); the session ends')
+                self._end('the lock window could not start')
+                return True
+            tclock.write_state(self.proc.pid, self.state)
+            self.cdp.send('Target.setDiscoverTargets', {'discover': True})
+            self.started = self.clock()
+            tclock.log(f'lock: locked ({why})' + ('' if self.signin else '; the sign-in service was not found yet'))
+            return True
+
+    def _end(self, why):
+        """The session ends (never an unlock). The lock workspace stays until the kiosk has started again."""
+        if self.ending is not None:
+            return
+        self.ending = self.clock()
+        tclock.log(f'lock: the session ends: {why}')
+        self.system.stop_browser(self.proc, self.cdp)
+        self.proc = self.cdp = None
+        self.system.end_session('idle' if why == 'idle' else 'unknown')
+
+    def _unlock(self):
+        tclock.log('lock: unlocked by the signed-in person')
+        self.system.stop_browser(self.proc, self.cdp)
+        workspace = 'personal' if self.profile == 'personal' else tcwindow.DESK
+        tclock.clear_state(self.state)
+        self.reset()
+        self.system.sway(f'mode default; workspace {workspace}')
+
+    def _over(self):
+        """After the session's end, once the kiosk has started again: the lock is let go. sway back to its default
+        mode (a new sway is in it already; the old one, if the kiosk did not start again, gets Win+L back); the
+        workspace is left as it is, so the ended session's Desk is never brought back."""
+        tclock.clear_state(self.state)
+        self.reset()
+        self.system.sway('mode default')
+
+    def _gone(self, cur):
+        """Whether thinclient-profile-ctl's answer says the locked session is over: none open, or another one."""
+        return not cur or bool(self.session) and str(cur.get('session_id') or '') != self.session
+
+    def _show(self, state):
+        """The lock page again, with the text for this state, in a new page of the lock window; the others close."""
+        s = self.settings()
+        if self.cdp is None:
+            return
+        # Nobody's sign-in stays in the lock browser, whatever brought the lock page back (a failed or unfinished unlock,
+        # the page leaving the sign-in service, another person's passkey).
+        self.cdp.call('Storage.clearCookies')
+        if not self.signin:
+            self._find_signin()
+        result, others = self.cdp.call('Target.createTarget',
+                                       {'url': tclock.page_url(state, self.name, self.signin, tclock.phone_digits(s))})
+        self._events(others)
+        new = (result or {}).get('targetId')
+        old, self.main = self.main, new or self.main
+        if old and new and old != new:
+            self.cdp.send('Target.closeTarget', {'targetId': old})
+        self.away_since = None
+
+    def _find_signin(self):
+        desk = self.system.desk_url()
+        if not self.found.get(desk):
+            self.found = {desk: self.system.signin_url(desk)}
+        self.signin = self.found[desk]
+        self.origin = tclock.origin_of(self.signin)
+
+    def _verify(self):
+        result, others = self.cdp.call('Storage.getCookies')
+        self._events(others)
+        cookie = tclock.cookie_header((result or {}).get('cookies'), self.origin)
+        me = self.system.whoami(self.origin, cookie)
+        self.cdp.call('Storage.clearCookies')       # nobody's sign-in stays in the lock browser
+        known = self.accounts.get(self.session) if self.session else None
+        if tclock.same_person(self.user, me, known):
+            if self.session and known is None:      # the session's first unlock: its sign-in account is noted
+                if len(self.accounts) >= NAMES_MAX:
+                    self.accounts.clear()
+                self.accounts[self.session] = tclock.account(me)
+            self._unlock()
+        elif me is None:
+            tclock.log('lock: the sign-in service did not say who it was; still locked')
+            self._show('failed')
+        else:
+            tclock.log('lock: another person\'s passkey; still locked')
+            self._show('other')
+
+    def _events(self, messages):
+        for msg in messages:
+            if not self.locked or self.cdp is None:
+                return
+            if msg.get('method') not in ('Target.targetCreated', 'Target.targetInfoChanged'):
+                continue
+            info = (msg.get('params') or {}).get('targetInfo') or {}
+            if info.get('type') != 'page':
+                continue
+            tid, url = info.get('targetId'), str(info.get('url') or '')
+            if self.main is None and url.startswith(tclock.PAGE):
+                self.main = tid
+            if tid != self.main:
+                if url and url != 'about:blank':
+                    self.cdp.send('Target.closeTarget', {'targetId': tid})     # no other page in the lock window
+                continue
+            if url.startswith(tclock.PAGE) or not url or url == 'about:blank':
+                continue
+            if self.origin and tclock.origin_of(url) == self.origin:
+                if self.away_since is None:
+                    self.away_since = self.clock()
+                if tclock.at_me(url, self.origin):
+                    self._verify()
+                    return
+                continue
+            tclock.log('lock: the lock window left the sign-in service; still locked')
+            self._show('failed')        # anything else (an error page, another site): back to the lock page
+
+    # ---------- every round ----------
+
+    def tick(self):
+        with self.lock:
+            s = self.settings()
+            if not self.locked:
+                if tclock.locked_pid(self.state) is not None:     # this service ended while the screen was locked
+                    tclock.log('lock: the screen was locked when this service started; the session ends')
+                    self.locked = True
+                    self._end('the lock ended')
+                    return
+                p = self.system.presence()
+                cur = None
+                if p['signed_in']:
+                    try:
+                        cur = self.system.current()
+                    except CtlError:
+                        pass            # not known this round: no user, so nothing locks now (ending needs none)
+                action = tclock.due(False, p['signed_in'], (cur or {}).get('user'), p['idle_seconds'], s)
+                if action == 'end':
+                    self.locked = True
+                    tclock.write_state(0, self.state)
+                    self.system.sway(f'mode {tclock.MODE}; workspace {tclock.WORKSPACE}')
+                    self._end('idle')
+                elif action == 'lock':
+                    self.lock_screen('idle')
+                return
+            if self.ending is not None:
+                # the kiosk started again and the session is over (kept a little while, so the kiosk's start is seen);
+                # while thinclient-profile-ctl does not answer, the lock stays
+                if self.clock() - self.ending > ENDING_SECONDS:
+                    try:
+                        if self._gone(self.system.current()):
+                            self._over()
+                    except CtlError:
+                        pass
+                return
+            try:
+                gone = self._gone(self.system.current())
+            except CtlError:
+                gone = False                        # not known: still locked, and the round goes on
+            if gone:                                # the session ended elsewhere: nothing to unlock to; it ends here too
+                self._end('the session ended elsewhere')
+                return
+            p = self.system.presence()
+            if tclock.due(True, p['signed_in'], self.user, p['idle_seconds'], s) == 'end':
+                self._end('idle')
+                return
+            if self.proc is None or self.proc.poll() is not None or self.cdp is None or self.cdp.closed:
+                self._end('the lock window ended')
+                return
+            self._events(self.cdp.poll(0))
+            if not self.locked or self.ending is not None:
+                return
+            self._keep_in_front()
+            if not self.signin and self.away_since is None and self.clock() - (self.looked or 0) > LOOK_SECONDS:
+                self.looked = self.clock()          # the sign-in service was not reachable: look again
+                self._find_signin()
+                if self.signin:
+                    self._show('locked')
+            if self.away_since is not None and self.clock() - self.away_since > s['unlock_seconds']:
+                tclock.log('lock: the unlock was not finished in time; still locked')
+                self._show('failed')
+
+    def _keep_in_front(self):
+        now = self.clock()
+        views = self.system.views()
+        mine = [v for v in views if v.get('pid') == self.proc.pid]
+        if not mine:
+            if self.seen is None:
+                if now - self.started > WINDOW_WAIT:
+                    self._end('the lock window did not appear')
+            else:
+                self.missing = self.missing or now
+                if now - self.missing > WINDOW_GONE:
+                    self._end('the lock window is gone')
+            return
+        self.seen, self.missing = self.seen or now, None
+        main = mine[0]
+        commands = []
+        if not main.get('fullscreen'):
+            commands.append(f"[con_id={main['id']}] fullscreen enable global")
+        focused = [v for v in views if v.get('focused')]
+        if not focused or any(v.get('pid') != self.proc.pid for v in focused):
+            commands.append(f"[con_id={main['id']}] focus")
+        if commands:
+            self.system.sway('; '.join(commands))
+
+
+def make_handler(locker, kiosk_uid):
+    class Handler(socketserver.StreamRequestHandler):
+        def handle(self):
+            try:
+                creds = self.request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+                uid = int.from_bytes(creds[4:8], sys.byteorder)
+                if uid not in (0, kiosk_uid):
+                    raise CtlError('not-allowed', 'only the kiosk user and root', 403)
+                header = tcweb.read_header(self.rfile)
+                verb, args = header.get('verb'), header.get('args') or {}
+                if not isinstance(args, dict):
+                    raise CtlError('bad-request', 'args must be an object', 400)
+                if verb == 'now':
+                    answer = locker.now()
+                elif verb == 'name':
+                    answer = locker.set_name(args.get('user'), args.get('name'))
+                elif verb == 'status':
+                    answer = locker.status()
+                else:
+                    raise CtlError('unknown', 'unknown request', 404)
+            except CtlError as exc:
+                tcweb.send_header(self.request, {'ok': False, 'status': exc.status, **exc.body()})
+                return
+            except Exception as exc:
+                tclock.log(f'lock: request failed: {type(exc).__name__}')
+                tcweb.send_header(self.request, {'ok': False, 'status': 500, 'error': 'failed',
+                                                 'message': 'this could not be done'})
+                return
+            tcweb.send_header(self.request, {'ok': True, **answer})
+    return Handler
+
+
+def serve():
+    system = System()
+    locker = Locker(system)
+    os.makedirs(os.path.dirname(tclock.SOCK), exist_ok=True)
+    try:
+        os.unlink(tclock.SOCK)
+    except FileNotFoundError:
+        pass
+
+    class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+        daemon_threads = True
+    server = Server(tclock.SOCK, make_handler(locker, system.kiosk.pw_uid))
+    os.chown(tclock.SOCK, 0, system.kiosk.pw_gid)
+    os.chmod(tclock.SOCK, 0o660)
+
+    def loop():
+        while True:
+            try:
+                locker.tick()
+            except Exception as exc:        # noqa: BLE001 - the loop must go on
+                tclock.log(f'lock: round failed: {type(exc).__name__}')
+            time.sleep(0.25 if locker.locked else 2)
+    threading.Thread(target=loop, daemon=True).start()
+    tclock.log('lock: ready')
+    server.serve_forever()
+
+
+def main(argv):
+    command = argv[1] if len(argv) > 1 else ''
+    client = tcweb.Client(tclock.SOCK)
+    if command == 'serve':
+        serve()
+        return 0
+    if command == 'now':
+        try:
+            client.call('now')
+        except CtlError:
+            pass                # the service is not running: nothing to lock with
+        return 0
+    if command == 'call' and len(argv) > 2:
+        try:
+            answer, _stream = client.call(argv[2], json.loads(argv[3]) if len(argv) > 3 else {})
+        except (CtlError, ValueError) as exc:
+            print(json.dumps({'error': getattr(exc, 'code', 'bad-request'), 'message': str(exc)}))
+            return 1
+        print(json.dumps(answer))
+        return 0
+    print(__doc__)
+    return 2
+
+
+if __name__ == '__main__':
+    raise SystemExit(main(sys.argv))

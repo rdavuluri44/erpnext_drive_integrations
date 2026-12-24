@@ -1,0 +1,15 @@
+rem The layout Windows Setup makes on a new PC: EFI, MSR, Windows, and a recovery partition after C:.
+select disk 0
+clean
+convert gpt
+create partition efi size=260
+format quick fs=fat32 label="System"
+create partition msr size=16
+create partition primary
+shrink minimum=1024
+format quick fs=ntfs label="Windows"
+create partition primary
+format quick fs=ntfs label="Recovery"
+set id="de94bbe4-06d1-4d40-a16a-bfd50179d6ac"
+gpt attributes=0x8000000000000001
+exit

@@ -27,7 +27,7 @@ CATEGORIES = ('adult', 'gambling', 'malware')
 DNS_ADDRESS, DNS_PORT = '127.0.0.1', 5353     # the DNS filter; the personal user's lookups are sent there
 TABLE = 'thinclient_personal'
 EXTENSION_ID = re.compile(r'^[a-p]{32}$')
-NOTICE = 'Nothing is saved. Your time here is recorded under your name.'
+NOTICE = 'Nothing is saved.'   # P236 follow-up (15 December 2026): the time-record notice is no longer shown
 # The warning before a planned end (owner, 13 December 2026): restricted hours starting get a 5-minute warning, a short
 # session during restricted hours a 1-minute one. The ERP says which with each answer; these are the fallbacks.
 ENDS = {'restricted-hours': 300, 'short-session': 60}

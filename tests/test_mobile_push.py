@@ -53,7 +53,12 @@ class Rules(unittest.TestCase):
             self.assertEqual(android['priority'], 'HIGH', kind)
             self.assertIn('collapse_key', android, kind)
         # `read` (P149, #226) refreshes the mail count and shows nothing either
-        self.assertEqual(rules.QUIET_KINDS, ('remove', 'read'), 'a reminder rings again on the phone: it stays high')
+        # P331: `test_report` asks a phone for one report and shows nothing either
+        self.assertEqual(rules.QUIET_KINDS, ('remove', 'read', 'test_report'),
+                         'a reminder rings again on the phone: it stays high')
+        ask = rules.message(TOKEN, rules.TEST_REPORT)['message']
+        self.assertEqual(ask['android']['priority'], 'NORMAL', 'the MD: a report request never goes at high priority')
+        self.assertEqual(ask['data'], {'v': '2', 'kind': 'test_report'}, 'nothing but its kind')
 
     def test_a_message_for_a_mark_carries_its_sequence(self):
         # S5 on #225: the phone compares a removal's `seq` with the alert's and ignores a late, older removal.

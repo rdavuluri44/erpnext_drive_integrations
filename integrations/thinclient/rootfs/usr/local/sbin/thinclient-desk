@@ -1,0 +1,371 @@
+#!/usr/bin/python3
+"""Inside a desk VM (P281): the desk's side of its channel to the host, its screen settings and its label.
+
+  thinclient-desk env          before the kiosk (thinclient-desk-env.service): the desk's screen settings in
+                               /run/thinclient/desk.env (the cursor drawn by sway; 2D drawing without the PC's 3D)
+  thinclient-desk run          thinclient-desk.service: tells the host the desk's version and when its first page is up;
+                               carries the sign-in page's asks for the PC's Bluetooth (the browser's helper, through
+                               /run/thinclient/desk-bt.sock; the Web app's helper through
+                               /run/thinclient-webbt/desk-bt.sock, P310) to the host and its answers back; asks the host for the
+                               PC's enrolment (P295) and the PC's node name when the desk's own services wait for them
+                               (tcdesks), and keeps the host's answers where they wait; tells the host whether the desk
+                               has joined its private network or shows its approval code
+  thinclient-desk bt           thinclient-desk-bt.service: while the host lends this desk the PC's Bluetooth, the desk
+                               has a Bluetooth controller of its own (tcbt.DeskRelay, /dev/vhci)
+  thinclient-desk label        the label's status command (the kiosk's sway bar "desk"), the owner's agreed text
+                               "This PC" on a host while it shows its own page; none in a desk VM since 20 December
+                               2026 (the desk's number is in the Desk page's user menu)
+  thinclient-desk show-label   sway runs it at start: the label is shown on a host's own page only
+
+env, run and bt only in a desk VM (tc_desk= on the kernel line, which the host sets); the units' conditions keep them off
+a PC.
+Written with AI assistance (Claude Code).
+"""
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+import tcbt  # noqa: E402
+import tcdesks  # noqa: E402  the PC's enrolment (P295) and the PC's node name, from the host
+import tchost  # noqa: E402
+
+PORT = os.environ.get('THINCLIENT_DESK_PORT', '/dev/virtio-ports/' + tchost.AGENT_PORT)
+ENV_FILE = os.environ.get('THINCLIENT_DESK_ENV', '/run/thinclient/desk.env')
+READY_AFTER = 15          # seconds the kiosk has been up before the desk says its first page is up
+RESEND = 30               # the desk's news are sent again this often (the host may have restarted)
+BT_PORT = os.environ.get('THINCLIENT_DESK_BT_PORT', '/dev/virtio-ports/' + tchost.BT_PORT)
+BT_SOCK = os.environ.get('THINCLIENT_DESK_BT_SOCK', '/run/thinclient/desk-bt.sock')   # the browser's helper asks here
+# P310 (owner, 20 December 2026): the Web app's browser (user tcweb; its sandbox hides /run/thinclient) asks here, for a
+# site's passkey prompt; only the tcweb group may connect.
+WEB_BT_SOCK = os.environ.get('THINCLIENT_DESK_WEB_BT_SOCK', '/run/thinclient-webbt/desk-bt.sock')
+BT_ASK_AGAIN = 2.0        # a sign-in page that keeps asking: the host is asked again at most this often
+BT_ANSWER_FRESH = 6.0     # the host's last answer counts this long
+BT_WAIT_MAX = 15.0        # no controller in the desk this long after the host lent it: "not available"
+WANT_RESEND = 10          # a desk waiting for the PC's enrolment or name asks the host again this often
+JOINED_FILE = os.environ.get('THINCLIENT_TAILNET_IP', '/run/thinclient/tailnet-ip')          # thinclient-tailnet
+APPROVAL_FLAG = os.environ.get('THINCLIENT_APPROVAL_FLAG', '/run/thinclient/approval-needed')   # thinclient-tailnet
+
+
+def desk_number():
+    value = tchost.cmdline_value(tchost.cmdline(), 'tc_desk')
+    return int(value) if value and value.isdigit() and 1 <= int(value) <= tchost.DESKS_LIMIT else 0
+
+
+def env_text(line):
+    """The kiosk's extra environment on a desk VM: sway draws the cursor itself (a desk's screen is a window on the
+    host, which cannot place a hardware cursor), and without the PC's 3D (tc_desk_gl=0) it draws with the processor."""
+    out = ['WLR_NO_HARDWARE_CURSORS=1']
+    if tchost.cmdline_value(line, 'tc_desk_gl') != '1':
+        out.append('WLR_RENDERER=pixman')
+    return '\n'.join(out) + '\n'
+
+
+def cmd_env():
+    if not desk_number():
+        return 0
+    os.makedirs(os.path.dirname(ENV_FILE), exist_ok=True)
+    with open(ENV_FILE, 'w', encoding='utf-8') as handle:
+        handle.write(env_text(tchost.cmdline()))
+    return 0
+
+
+def kiosk_up_since():
+    done = subprocess.run(['systemctl', 'show', '-p', 'ActiveState,ActiveEnterTimestampMonotonic', '--value',
+                           'thinclient-kiosk.service'], capture_output=True, text=True)
+    values = done.stdout.split('\n') + ['', '']
+    if values[0].strip() != 'active' or not values[1].strip().isdigit():
+        return None
+    return int(values[1]) / 1e6
+
+
+def news():
+    """What a desk tells its host: its version, that its first page is up (the kiosk has run READY_AFTER seconds), and
+    whether it has joined its private network (joined: true) or shows its approval code (joined: false; nothing while
+    neither is known yet). Nothing else: the host has its own settings, update address and report."""
+    out = [tchost.agent_message('hello', {'version': version()})]
+    since = kiosk_up_since()
+    if since is not None and time.monotonic() - since >= READY_AFTER:
+        out.append(tchost.agent_message('ready', True))
+    joined = joined_state()
+    if joined is not None:
+        out.append(tchost.agent_message('joined', joined))
+    return out
+
+
+def joined_state(joined_file=None, approval_flag=None):
+    """True once this desk has joined its private network at this start; False while it shows its approval code; None
+    before either is known (the host keeps what it knew from the desk's earlier starts)."""
+    if os.path.exists(joined_file or JOINED_FILE):
+        return True
+    if os.path.exists(approval_flag or APPROVAL_FLAG):
+        return False
+    return None
+
+
+def wants():
+    """{"enrol": "want"} and {"pcname": "want"} while the desk's own services wait for them."""
+    return [tchost.agent_message(kind, 'want') for kind in tcdesks.wanted()]
+
+
+def version():
+    info = tchost.read_json('/etc/thinclient/build.json', {}) or {}
+    value = info.get('version') if isinstance(info, dict) else ''
+    return value if isinstance(value, str) else ''
+
+
+class Bluetooth:
+    """What the desk answers its sign-in page about the PC's Bluetooth (tcbt.py). ask('want') gives:
+      'ready'        the desk has a controller that is on (its own USB adapter, or the PC's, lent by the host): the
+                     page goes on to the phone sign-in;
+      'wait'         the host was asked, or has lent it and the desk's controller is coming up: ask again shortly;
+      'busy'         another desk is signing in: the page shows tcbt.TEXT_BUSY and asks again by itself;
+      'unavailable'  the PC has no Bluetooth to share, or it did not come up: the page shows tcbt.TEXT_UNAVAILABLE.
+    ask('done') tells the host the sign-in is done with it. send: a function that sends one message to the host;
+    local: a function giving the desk's own controllers (tcbt.controllers, with 'up').
+    who (P310): 'desk' (the Desk's browser) or 'web' (the Web app's browser). The host is told "done" only when neither
+    still holds it; a holder that never said done counts for tcbt.HOLD_SECONDS at most (the host's own limit)."""
+
+    def __init__(self, send, local, clock=time.monotonic):
+        self.send, self.local, self.clock = send, local, clock
+        self.answer, self.answer_at = None, -1e9
+        self.asked_at = -1e9
+        self.first_ask = None
+        self.granted_at = None
+        self.holders = {}          # P310: who asked for it and has not said done: {'desk' | 'web': since when}
+
+    def from_host(self, value):
+        if value not in (tcbt.GRANTED, tcbt.BUSY, tcbt.UNAVAILABLE):
+            return
+        if value == tcbt.GRANTED and self.answer != tcbt.GRANTED:
+            self.granted_at = self.clock()
+        self.answer, self.answer_at = value, self.clock()
+
+    def ask(self, what, who='desk'):
+        now = self.clock()
+        self.holders = {k: t for k, t in self.holders.items() if now - t < tcbt.HOLD_SECONDS}
+        if what == 'done':
+            self.holders.pop(who, None)
+            if self.holders:
+                return 'done'          # the desk's other browser still uses it
+            if self.answer == tcbt.GRANTED or self.first_ask is not None:
+                self.send('bluetooth', 'done')
+            self.answer, self.granted_at, self.asked_at, self.first_ask = None, None, -1e9, None
+            return 'done'
+        self.holders.setdefault(who, now)
+        found = self.local()
+        if any(not c['virtual'] and c.get('up') for c in found):
+            return 'ready'        # the desk's own Bluetooth-only USB adapter, passed whole to it
+        if self.answer == tcbt.GRANTED:
+            if any(c['virtual'] and c.get('up') for c in found):
+                return 'ready'
+            if now - (self.granted_at or now) > BT_WAIT_MAX:
+                return 'unavailable'
+            return 'wait'
+        if self.first_ask is None:
+            self.first_ask = now
+        if now - self.asked_at >= BT_ASK_AGAIN:
+            self.send('bluetooth', 'want')
+            self.asked_at = now
+        if now - self.answer_at < BT_ANSWER_FRESH and self.answer in (tcbt.BUSY, tcbt.UNAVAILABLE):
+            return self.answer
+        if self.answer is None and now - self.first_ask > BT_WAIT_MAX:
+            return 'unavailable'      # the host never answered (an older host, or its service is down)
+        return 'wait'
+
+
+def local_controllers():
+    found = tcbt.controllers()
+    for c in found:
+        c['up'] = tcbt.controller_up(c['index'])
+    return found
+
+
+def bt_listener(path=None, group='kiosk'):
+    """The socket a browser's helper asks on: the kiosk user's group only (as the support gate's); P310: the Web app's
+    helper on its own socket, the tcweb group only."""
+    import grp
+    import socket
+    path = path or BT_SOCK
+    os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)   # P295: this runs early, before /run/thinclient
+    if os.path.exists(path):
+        os.unlink(path)
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_NONBLOCK)
+    sock.bind(path)
+    try:
+        os.chown(path, 0, grp.getgrnam(group).gr_gid)
+    except (KeyError, OSError):
+        pass
+    os.chmod(path, 0o660)
+    sock.listen(4)
+    return sock
+
+
+def cmd_bt():
+    if not desk_number():
+        return 0
+    subprocess.run(['modprobe', 'hci_vhci'], capture_output=True)
+    tcbt.DeskRelay(BT_PORT, log=lambda *a: print(*a, flush=True)).run()
+    return 0
+
+
+def cmd_run():
+    desk = desk_number()
+    if not desk:
+        return 0
+    import select
+    fd = None
+    pending = []                   # messages for the host not sent yet (its end may be closed)
+    bt = Bluetooth(lambda kind, value: pending.append(tchost.agent_message(kind, value)), local_controllers)
+    listeners = {}                 # socket -> who asks on it ('desk': the Desk's browser; 'web': the Web app's, P310)
+    for path, group, who in ((BT_SOCK, 'kiosk', 'desk'), (WEB_BT_SOCK, 'tcweb', 'web')):
+        try:
+            listeners[bt_listener(path, group)] = who
+        except OSError as exc:
+            print(f'Bluetooth asks ({who}): no socket ({exc})', flush=True)
+    host_buf = b''
+
+    def stopping(_sig, _frame):
+        # The desk is shutting down by itself (P251 at its sign-in page, or a person's restart ends in a power-off):
+        # the host then lets it sleep instead of starting it again.
+        try:
+            out = os.open(PORT, os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC)
+            os.write(out, tchost.agent_message('stopping', True))
+            os.close(out)
+        except OSError:
+            pass
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, stopping)
+    last_sent = {}
+    while True:
+        if fd is None:
+            try:
+                fd = os.open(PORT, os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC)
+            except OSError:
+                time.sleep(5)
+                continue
+        due = [m for m in news() if not last_sent.get(m) or time.monotonic() - last_sent[m] >= RESEND]
+        due += [m for m in wants() if not last_sent.get(m) or time.monotonic() - last_sent[m] >= WANT_RESEND]
+        for msg in due + pending[:]:
+            try:
+                os.write(fd, msg)
+                if msg in pending:
+                    pending.remove(msg)
+                else:
+                    last_sent[msg] = time.monotonic()
+            except BlockingIOError:
+                break                     # the host is not listening yet: next round
+            except OSError:
+                os.close(fd)
+                fd = None
+                break
+        del pending[:-8]                  # never more than a few asks waiting
+        if fd is None:
+            continue
+        waiting = [fd] + list(listeners)
+        ready, _, _ = select.select(waiting, [], [], 1.0)
+        if fd in ready:
+            try:
+                host_buf += os.read(fd, 65536)
+            except BlockingIOError:
+                pass
+            except OSError:
+                host_buf = b''
+            while b'\n' in host_buf:
+                line, host_buf = host_buf.split(b'\n', 1)
+                kept = tcdesks.answer(line)
+                if kept:
+                    if tcdesks.take(*kept):
+                        print(f'the host answered: {kept[0]} kept for this desk', flush=True)
+                    continue
+                got = host_answer(line)
+                if got:
+                    bt.from_host(got)
+            host_buf = host_buf[-tchost.AGENT_LINE_MAX:]
+        for listener, who in listeners.items():
+            if listener in ready:
+                serve_ask(listener, bt, who)
+
+
+def host_answer(line):
+    """The host's answer about the shared Bluetooth ({"bluetooth": "granted" | "busy" | "unavailable"}), or None."""
+    try:
+        msg = json.loads(line)
+    except ValueError:
+        return None
+    if isinstance(msg, dict) and len(msg) == 1 and msg.get('bluetooth') in (tcbt.GRANTED, tcbt.BUSY, tcbt.UNAVAILABLE):
+        return msg['bluetooth']
+    return None
+
+
+def serve_ask(listener, bt, who='desk'):
+    """One ask from the browser's helper: a line {"bluetooth": "want" | "done"}, answered with {"bluetooth": state}."""
+    try:
+        conn, _ = listener.accept()
+    except OSError:
+        return
+    try:
+        conn.settimeout(2)
+        data = conn.recv(256)
+        try:
+            ask = json.loads(data.split(b'\n', 1)[0]).get('bluetooth')
+        except (ValueError, AttributeError):
+            ask = None
+        if ask in ('want', 'done'):
+            conn.sendall(json.dumps({'bluetooth': bt.ask(ask, who)}).encode() + b'\n')
+    except OSError:
+        pass
+    finally:
+        conn.close()
+
+
+def desk_total():
+    """How many desks the PC runs (tc_desks on the kernel line; 2 when an older host did not say)."""
+    value = tchost.cmdline_value(tchost.cmdline(), 'tc_desks')
+    return int(value) if value and value.isdigit() else 2
+
+
+def label_text():
+    """The agreed label: "This PC" on a PC that is a host (its kiosk runs only while it shows its own first-start or
+    approval page). None in a desk VM: its "D1", "D2", ... (owner, 19 December 2026) moved into the Desk page's user menu
+    (owner, 20 December 2026: "pl move that to within user menu"; thinclient-consent-host "tc-info"). None on a PC with
+    one desk."""
+    if desk_number():
+        return ''
+    if (tchost.read_json(tchost.MODE_FILE, {}) or {}).get('mode') == tchost.HOST:
+        return tchost.TEXT_THIS_PC
+    return ''
+
+
+def cmd_label():
+    text = label_text()
+    print(json.dumps({'version': 1}), flush=True)
+    print('[', flush=True)
+    block = [] if not text else [{'full_text': ' ' + text + ' ', 'color': '#ffffff', 'background': '#1f2937cc',
+                                  'separator': False, 'separator_block_width': 0}]
+    print(json.dumps(block) + ',', flush=True)
+    while True:
+        time.sleep(3600)
+
+
+def cmd_show_label():
+    if label_text():
+        subprocess.run(['swaymsg', 'bar desk mode overlay'], capture_output=True)
+    return 0
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else ''
+    commands = {'env': cmd_env, 'run': cmd_run, 'bt': cmd_bt, 'label': cmd_label, 'show-label': cmd_show_label}
+    if cmd not in commands:
+        print(__doc__)
+        return 2
+    return commands[cmd]()
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

@@ -1,0 +1,14 @@
+# Inside a desk VM only (P281: tc_desk on the kernel line, set by the host): the kiosk's extra screen settings
+# (/run/thinclient/desk.env), before the kiosk starts.
+[Unit]
+Description=Thin client desk VM: screen settings (P281)
+ConditionKernelCommandLine=tc_desk
+Before=thinclient-kiosk.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/thinclient-desk env
+
+[Install]
+WantedBy=multi-user.target

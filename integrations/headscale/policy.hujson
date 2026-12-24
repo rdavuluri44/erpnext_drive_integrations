@@ -11,9 +11,12 @@
     "tag:phone": ["group:admins"],
     "tag:thinclient": ["group:admins"],
     "tag:server": ["group:admins"],
+    "tag:erp": ["group:admins"],
     "tag:buildvm": ["group:admins"],
     "tag:builddev": ["group:admins"],
-    "tag:signin-gate": ["group:admins"]
+    "tag:signin-gate": ["group:admins"],
+    "tag:admin-builder": ["group:admins"],
+    "tag:builder": ["group:admins"]
   },
   "acls": [
     // Administrators signed in through the sign-in service (group:admins; names from the profile) reach every node
@@ -21,14 +24,39 @@
     {"action": "accept", "src": ["group:admins"], "dst": ["*:*"]},
     // Administrators' devices reach every node (the admin desk's list of clients and its reach).
     {"action": "accept", "src": ["tag:admin"], "dst": ["*:*"]},
-    // Phones and thin clients reach only the servers' web ports, never each other or the admin devices.
-    {"action": "accept", "src": ["tag:phone", "tag:thinclient"], "dst": ["tag:server:443"]},
+    // Thin clients reach only the servers' web ports and, below, each other's LocalSend port; never the admin devices.
+    {"action": "accept", "src": ["tag:thinclient"], "dst": ["tag:server:443"]},
+    // LocalSend between thin clients only (owner, 20 December 2026): a thin client reaches another thin client's
+    // LocalSend port (53317) and nothing else of it; phones, servers and other nodes have no rule for it (P308).
+    {"action": "accept", "src": ["tag:thinclient"], "dst": ["tag:thinclient:53317"]},
+    // P374 (owner, 23 December 2026: LS_broadcast): the settings server tells the thin clients that new settings or an
+    // update are published, by one signed datagram to their LocalSend port; the thin client acts only on the settings
+    // key's signature and only fetches what is published. UDP only ("proto", Headscale 0.29): a server never reaches
+    // the thin client's LocalSend file server (TCP 53317) or anything else of it.
+    {"action": "accept", "src": ["tag:server"], "proto": "udp", "dst": ["tag:thinclient:53317"]},
+    // Phones reach the ERP only, on 443 (P241; owner, 14 December 2026: "the ERP only, no other server"). Only the
+    // ERP's node carries tag:erp (beside tag:server); phones never reach another server, each other or admin devices.
+    {"action": "accept", "src": ["tag:phone"], "dst": ["tag:erp:443"]},
     // A build VM for app test builds (owner, 8 December 2026): only the developer's PC reaches it, only on SSH. The VM
     // itself reaches nothing, and the developer's PC reaches nothing else.
     {"action": "accept", "src": ["tag:builddev"], "dst": ["tag:buildvm:22"]},
     // The sign-in gate (P193; owner, 9 December 2026): thin clients only, HTTPS only. The sign-in service admits a
     // member of the "thin client only" group only through the gate, so no other kind of node may reach it: not phones,
     // not servers, not the build machines. (Administrators reach every node, above; see the guide.)
-    {"action": "accept", "src": ["tag:thinclient"], "dst": ["tag:signin-gate:443"]}
+    {"action": "accept", "src": ["tag:thinclient"], "dst": ["tag:signin-gate:443"]},
+    // The admins' SSH into thin clients (P287; owner, 17 December 2026): only the admins' devices (tag:admin) reach a
+    // thin client's port 22; the thin client takes only the admin keys from its signed settings, by key only. Thin
+    // clients, phones and servers have no rule for it. Administrators already reach every node (the first two rules);
+    // this line keeps the port theirs if those rules are ever narrowed.
+    {"action": "accept", "src": ["tag:admin"], "dst": ["tag:thinclient:22"]},
+    // The build VMs on thin clients (P279; owner, 16 December 2026: "setup strict mechanism only admin can access it"):
+    // only the admin's build machines reach a thin client's build port (2222, where the thin client starts its VM and
+    // passes the connection to the VM's SSH), and nothing else of a thin client. Thin clients, phones and servers never
+    // reach it (they have no rule for it). Administrators reach every node (above), this port included.
+    {"action": "accept", "src": ["tag:admin-builder"], "dst": ["tag:thinclient:2222"]},
+    // The build VMs themselves (P279): each joins as its own machine (tag:builder, from the single-use key the admin
+    // makes for it; never the thin client's identity). Only the admin's build machines reach their SSH; a build VM
+    // reaches no node (it has no rule as a source), so a VM is never a way into the private network.
+    {"action": "accept", "src": ["tag:admin-builder"], "dst": ["tag:builder:22"]}
   ]
 }

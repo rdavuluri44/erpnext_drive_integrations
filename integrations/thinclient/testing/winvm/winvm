@@ -1,0 +1,130 @@
+#!/bin/bash
+# winvm: the Windows + BitLocker virtual PC for the thin-client test round (UEFI with Secure Boot, TPM 2.0, one disk).
+# Everything lives under $WINVM_HOME (a folder of its own). A "snapshot" is a folder snap/<name> holding the three things that make the
+# PC's state: disk.qcow2, OVMF_VARS.fd (firmware settings and boot order) and tpm/ (the TPM's state). A "run" is a
+# working copy under run/<name>: a thin overlay on a snapshot's disk plus its own copies of the other two.
+# The guest has no internet (restrict=on); the host reaches it by ssh on a local port. Written with AI assistance (Claude).
+set -euo pipefail
+W=${WINVM_HOME:?WINVM_HOME is not set (the Windows test PC folder)}
+CODE=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd
+VARS0=/usr/share/OVMF/OVMF_VARS_4M.ms.fd
+KEY=$W/keys/winvm-host
+# swtpm may only write under /var/lib/swtpm (AppArmor): a running PC keeps its TPM state, socket and log there.
+T=/var/lib/swtpm/winvm
+SSHOPT=(-i "$KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=60 -o BatchMode=yes)
+die() { echo "winvm: $*" >&2; exit 1; }
+rdir() { [ -n "${1:-}" ] || die "which run?"; R=$W/run/$1; TP=$T/$1; [ -d "$R" ] || die "no run '$1' (winvm ls)"; }
+alive() { [ -f "$R/qemu.pid" ] && kill -0 "$(cat "$R/qemu.pid")" 2>/dev/null; }
+hmp() { echo "$*" | socat - "UNIX-CONNECT:$R/mon.sock" | tr -d '\r' | grep -v -e '^QEMU ' -e '^(qemu)' || true; }
+qmp() { python3 - "$R/qmp.sock" "$1" <<'PY'
+import json, socket, sys
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); f = s.makefile('rw')
+f.readline(); f.write('{"execute":"qmp_capabilities"}\n'); f.flush(); f.readline()
+f.write(sys.argv[2] + '\n'); f.flush()
+while True:
+    r = json.loads(f.readline())
+    if 'return' in r or 'error' in r:
+        print(json.dumps(r)); sys.exit(1 if 'error' in r else 0)
+PY
+}
+port_of() { cat "$R/port"; }
+new_port() { local p; for p in $(seq 2301 2399); do grep -qsx "$p" "$W"/run/*/port || { echo "$p"; return; }; done; die "no free port"; }
+
+cmd=${1:-help}; shift || true
+case $cmd in
+ls)
+  echo "snapshots:"; for s in "$W"/snap/*/; do [ -d "$s" ] && echo "  $(basename "$s")  $(du -sh "$s" | cut -f1)  $(cat "$s/note" 2>/dev/null)"; done
+  echo "runs:"; for r in "$W"/run/*/; do [ -d "$r" ] || continue; R=${r%/}; echo "  $(basename "$R")  from=$(cat "$R/from" 2>/dev/null)  ssh-port=$(cat "$R/port")  $(alive && echo running || echo stopped)"; done ;;
+new)   # winvm new <run> <snapshot>
+  run=${1:?run name}; snap=${2:?snapshot name}; S=$W/snap/$snap; [ -d "$S" ] || die "no snapshot '$snap'"
+  R=$W/run/$run; [ -e "$R" ] && die "run '$run' exists (winvm rm $run)"
+  mkdir -p "$R"; new_port > "$R/port"; echo "$snap" > "$R/from"
+  qemu-img create -q -f qcow2 -F qcow2 -b "$S/disk.qcow2" "$R/disk.qcow2"
+  cp "$S/OVMF_VARS.fd" "$R/OVMF_VARS.fd"; chmod u+w "$R/OVMF_VARS.fd"; mkdir -p "$T"; cp -a "$S/tpm" "$T/$run"
+  echo "run $run made from $snap (ssh port $(cat "$R/port"))" ;;
+blank) # winvm blank <run> [sizeG]: an empty PC (for the install)
+  run=${1:?run name}; R=$W/run/$run; [ -e "$R" ] && die "run '$run' exists"
+  mkdir -p "$R" "$T/$run"; new_port > "$R/port"; echo blank > "$R/from"
+  qemu-img create -q -f qcow2 "$R/disk.qcow2" "${2:-64}G"; cp "$VARS0" "$R/OVMF_VARS.fd" ;;
+start) # winvm start <run> [-m MB] [-c cpus] [--cd iso]... [--usb img]... [--net]
+  rdir "${1:-}"; shift; alive && die "already running"
+  mem=${WINVM_MEM:-4096}; cpus=${WINVM_CPUS:-4}; net=restrict=on; extra=(); n=0
+  while [ $# -gt 0 ]; do case $1 in
+    -m) mem=$2; shift 2;; -c) cpus=$2; shift 2;; --net) net=restrict=off; shift;;
+    --cd) n=$((n+1)); extra+=(-drive "if=none,id=cd$n,media=cdrom,readonly=on,file=$2" -device "ide-cd,drive=cd$n,bus=ide.$n"); shift 2;;
+    --usb) n=$((n+1)); extra+=(-drive "if=none,id=usb$n,format=raw,snapshot=on,file=$2" -device "usb-storage,drive=usb$n,id=usbdev$n,removable=on"); shift 2;;
+    *) die "start: unknown option $1";; esac; done
+  # Shared machine (coordinator, 18 December 2026): at most 4 GB and 4 vCPUs unless WINVM_BIG=1 (the install, under the
+  # build lock), and never start when less than 1.5 GB would be left free.
+  if [ "${WINVM_BIG:-0}" != 1 ]; then
+    [ "$mem" -le 4096 ] && [ "$cpus" -le 4 ] || die "at most 4096 MB and 4 vCPUs (asked: $mem MB, $cpus)"
+    avail=$(free -m | awk "/^Mem:/ {print \$7}")
+    [ $((avail - mem)) -ge 1536 ] || die "not started: $avail MB available, $mem MB asked, less than 1.5 GB would be left. Try again later."
+  fi
+  cpu=host; [ "${WINVM_HV:-1}" = 1 ] && cpu=host,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_time
+  find "${R:?}" -maxdepth 1 -name '*.sock' -delete
+  [ -n "${WINVM_CPU:-}" ] && cpu=$WINVM_CPU     # for the thin client menu: WINVM_CPU=host,hypervisor=off
+  swtpm socket --tpm2 --tpmstate "dir=$TP" --ctrl "type=unixio,path=$TP/swtpm.sock" --terminate --daemon --log "file=$TP/swtpm.log"
+  qemu-system-x86_64 -name "winvm-$(basename "$R"),process=winvm-$(basename "$R")" \
+    -machine q35,accel=kvm,smm=on -cpu "$cpu" -smp "$cpus" -m "$mem" -nodefaults \
+    -global driver=cfi.pflash01,property=secure,value=on \
+    -drive "if=pflash,format=raw,unit=0,readonly=on,file=$CODE" -drive "if=pflash,format=raw,unit=1,file=$R/OVMF_VARS.fd" \
+    -chardev "socket,id=chrtpm,path=$TP/swtpm.sock" -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-crb,tpmdev=tpm0 \
+    -drive "if=none,id=d0,format=qcow2,cache=unsafe,discard=unmap,file=$R/disk.qcow2" -device ide-hd,drive=d0,bus=ide.0 \
+    -device qemu-xhci,id=xhci -device usb-tablet -device VGA -display none \
+    -netdev "user,id=n0,$net,hostfwd=tcp:127.0.0.1:$(port_of)-:22" -device e1000e,netdev=n0 \
+    -rtc base=localtime -serial "file:$R/serial.log" \
+    -qmp "unix:$R/qmp.sock,server=on,wait=off" -monitor "unix:$R/mon.sock,server=on,wait=off" \
+    -pidfile "$R/qemu.pid" -daemonize "${extra[@]}"
+  date +%s > "$R/started"; echo "started (pid $(cat "$R/qemu.pid"), ssh port $(port_of))" ;;
+keys)  # winvm keys <run> <key> [<key>...]   (QEMU key names: ret, esc, down, up, spc, f2, ctrl-alt-delete, a, shift-a ...)
+  rdir "${1:-}"; shift; for k in "$@"; do hmp "sendkey $k"; sleep 0.15; done ;;
+type)  # winvm type <run> 'text'   (US keyboard; letters, digits, space, - . / only)
+  rdir "${1:-}"; t=$2; for ((i=0;i<${#t};i++)); do c=${t:i:1}; case $c in
+    [a-z0-9]) k=$c;; [A-Z]) k=shift-${c,,};; ' ') k=spc;; -) k=minus;; .) k=dot;; /) k=slash;; *) die "type: cannot type '$c'";; esac
+    hmp "sendkey $k"; sleep 0.08; done ;;
+shot)  # winvm shot <run> [file.png]
+  rdir "${1:-}"; out=${2:-$W/shots/$(basename "$R")-$(date +%H%M%S).png}
+  qmp "{\"execute\":\"screendump\",\"arguments\":{\"filename\":\"$out\",\"format\":\"png\"}}" >/dev/null; echo "$out" ;;
+hmp)   rdir "${1:-}"; shift; hmp "$*" ;;
+qmp)   rdir "${1:-}"; qmp "$2" ;;
+ssh)   # winvm ssh <run> [command]
+  rdir "${1:-}"; shift; exec ssh "${SSHOPT[@]}" -p "$(port_of)" tcadmin@127.0.0.1 "$@" ;;
+ps)    # winvm ps <run> '<PowerShell>'   or   winvm ps <run> < script.ps1   (runs as administrator, elevated)
+  rdir "${1:-}"; shift
+  if [ $# -gt 0 ]; then s=$*; else s=$(cat); fi
+  b64=$(printf '%s' "\$ProgressPreference='SilentlyContinue'; $s" | iconv -t UTF-16LE | base64 -w0)
+  ssh "${SSHOPT[@]}" -p "$(port_of)" tcadmin@127.0.0.1 "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $b64" ;;
+put)   # winvm put <run> <host file or folder> <guest path, like C:/Users/tcadmin/x>
+  rdir "${1:-}"; scp -r "${SSHOPT[@]}" -P "$(port_of)" "$2" "tcadmin@127.0.0.1:$3" ;;
+get)   rdir "${1:-}"; scp -r "${SSHOPT[@]}" -P "$(port_of)" "tcadmin@127.0.0.1:$2" "$3" ;;
+wait-ssh) # winvm wait-ssh <run> [seconds]: until PowerShell answers in the guest
+  rdir "${1:-}"; end=$(( $(date +%s) + ${2:-900} ))
+  while [ "$(date +%s)" -lt "$end" ]; do
+    alive || die "the PC is not running"
+    if ssh "${SSHOPT[@]}" -o ConnectTimeout=5 -p "$(port_of)" tcadmin@127.0.0.1 "echo up" 2>/dev/null | grep -q up; then
+      echo "ssh answers after $(( $(date +%s) - $(cat "$R/started") )) s"; exit 0; fi
+    sleep 5; done; die "no ssh answer in time" ;;
+usb-add) # winvm usb-add <run> <image>: plug a stick in while the PC runs (writes go to a throwaway copy)
+  rdir "${1:-}"; hmp "drive_add 0 if=none,id=hotusb,format=raw,snapshot=on,file=$2"; hmp "device_add usb-storage,drive=hotusb,id=hotusbdev,removable=on" ;;
+usb-del) rdir "${1:-}"; hmp "device_del hotusbdev" ;;
+reset)  rdir "${1:-}"; hmp system_reset; date +%s > "$R/started" ;;
+stop)  # winvm stop <run> [--force]: Windows shuts down (ssh, else the power button); --force pulls the plug
+  rdir "${1:-}"; alive || { echo "not running"; exit 0; }
+  if [ "${2:-}" = --force ]; then hmp quit
+  else
+    ssh "${SSHOPT[@]}" -o ConnectTimeout=5 -p "$(port_of)" tcadmin@127.0.0.1 "shutdown /s /t 0 /f" >/dev/null 2>&1 || hmp system_powerdown
+    for _ in $(seq 180); do alive || break; sleep 2; done
+    alive && die "still running after 6 minutes (winvm stop $1 --force pulls the plug)"
+  fi
+  for _ in $(seq 20); do alive || break; sleep 0.5; done; echo stopped ;;
+snap)  # winvm snap <run> <name> [note]: the stopped run becomes a snapshot (the run folder is used up)
+  rdir "${1:-}"; alive && die "stop it first"; name=${2:?snapshot name}; S=$W/snap/$name; [ -e "$S" ] && die "snapshot '$name' exists"
+  mkdir -p "$W/snap"; mkdir "$S"; mv "$R/disk.qcow2" "$S/disk.qcow2"; cp "$R/OVMF_VARS.fd" "$S/"; mkdir "$S/tpm"; cp -a "$TP"/tpm2-00.permall "$S/tpm/"
+  echo "${3:-}" > "$S/note"; cat "$R/from" > "$S/parent"; chmod a-w "$S/disk.qcow2" "$S/OVMF_VARS.fd"
+  mv "$TP" "$R/tpm-state"; mv "$R" "$W/trash/$(basename "$R").$(date +%s)"
+  echo "snapshot $name saved"; qemu-img info "$S/disk.qcow2" | grep -E 'virtual size|disk size|backing file:' ;;
+rm)    # winvm rm <run>: the stopped run goes to trash/ (empty that folder by hand)
+  rdir "${1:-}"; alive && die "stop it first"; mv "$TP" "$R/tpm-state"; mv "$R" "$W/trash/$(basename "$R").$(date +%s)"; echo "moved to $W/trash" ;;
+*) sed -n '2,7p' "$0"; grep -E '^[a-z-]+\) +#' "$0" | sed 's/^/  /' ;;
+esac

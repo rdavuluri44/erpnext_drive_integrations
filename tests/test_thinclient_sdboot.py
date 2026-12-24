@@ -64,10 +64,20 @@ def started(folder, name):
     return new
 
 
+def _sd_key(entry_id):
+    """A sort key close to systemd-boot's strverscmp_improved for our ids: '-' sorts below any letter or digit, runs of
+    digits compare as numbers."""
+    out = []
+    for part in re.findall(r'\d+|[A-Za-z]+|-', entry_id):
+        out.append((0, 0, '') if part == '-' else (2, int(part), '') if part.isdigit() else (1, 0, part))
+    return out
+
+
 class Menu(unittest.TestCase):
-    def test_a_stick_starts_its_good_slot_with_the_install_lines_never_the_default(self):
+    def test_a_stick_starts_its_good_slot_and_has_no_tool_lines(self):
+        # P296 (owner, 18 December 2026): the tools are our own menu's lines (thinclient-menu), not systemd-boot's
         entries = SD.stick_entries({'slot': 'B'}, {'B': 'boot=live quiet'}, 'Unformat', {'B': 'v2'})
-        self.assertEqual(sorted(entries), ['tc-m0-makestick', 'tc-m1-remove', 'tc-m2-install', 'tc-m3-erase', 'tc-z1-good-B'])
+        self.assertEqual(sorted(entries), ['tc-z1-good-B'])
         tries, text = entries['tc-z1-good-B']
         self.assertEqual(tries, 0)
         self.assertIn('linux /EFI/thinclient/slots/B/vmlinuz', text)
@@ -75,7 +85,7 @@ class Menu(unittest.TestCase):
                       'tc_loader=sdboot', text)
         self.assertIn('version v2', text)
         self.assertTrue(text.startswith(SD.MARK + '\n'), 'our mark on the first line')
-        self.assertIn('tc_mode=install systemd.unit=thinclient-install.target', entries['tc-m2-install'][1])
+        self.assertIn('title Started from: USB stick\n', text)
 
     def test_a_trial_and_a_boot_file_trial_are_counted(self):
         entries = SD.stick_entries({'slot': 'A', 'trial': 'B', 'boot_trial': '1'}, {}, 'Unformat')
@@ -90,7 +100,130 @@ class Menu(unittest.TestCase):
         self.assertIn('linux /live-b/vmlinuz', text)
         self.assertIn('toram panic=10 live-media=/dev/disk/by-uuid/1A2B-3C4D live-media-path=/live-b tc_route=desktop '
                       'tc_slot=B tc_data=1A2B-3C4D tc_boot=current tc_loader=sdboot', text)
-        self.assertNotIn('tc-m2-install', entries, 'the install lines are a stick\'s')
+        # P313: the tools are lines of the PC's own list again, "Reset this thin client" and "Make a new stick"
+        self.assertEqual(sorted(entries), ['tc-m0-makestick', 'tc-m1-reset', 'tc-z1-good-A', 'tc-z2-trial-B'])
+        self.assertIn(' tc_list=1', text)
+
+    def test_the_screen_shown_for_a_wait_names_the_short_number(self):
+        # P296 follow-up (owner, 20 December 2026): "Thin client (v1.11)" beside "Windows"
+        state = {'slot': 'A', 'trial': 'B'}
+        entries = SD.desktop_entries(state, {}, 'x', '1A2B-3C4D', {'A': 'b-1', 'B': 'b-2'}, wait=5,
+                                     shorts={'A': 'v1.11', 'B': 'v1.12 test'})
+        self.assertIn('\ntitle Thin client (v1.11)\n', entries['tc-z1-good-A'][1])
+        self.assertIn('\ntitle Thin client (v1.12 test)\n', entries['tc-z2-trial-B'][1])
+        self.assertIn('\ntitle Thin client\n', SD.desktop_entries(state, {}, 'x', 'u', {}, wait=5)['tc-z1-good-A'][1])
+        # P313: the same words with a wait of 0 (Space shows the same list)
+        hidden = SD.desktop_entries(state, {}, 'x', 'u', {}, wait=0, shorts={'A': 'v1.11'})
+        self.assertIn('\ntitle Thin client (v1.11)\n', hidden['tc-z1-good-A'][1])
+
+    def test_the_pcs_own_list_has_the_tools_in_the_agreed_order(self):
+        # P313 (owner, 20 December 2026: "go, add it to this build"): Thin client (v1.N), Windows, Linux, Reset this thin
+        # client, Make a new stick; no "Thin client menu" (tc-n-menu) any more
+        import fnmatch
+        state = {'slot': 'B'}
+        for wait in (5, 0):
+            entries = SD.desktop_entries(state, {'B': 'boot=live quiet'}, 'x', '1A2B-3C4D', {'B': 'b-2'}, wait=wait,
+                                         shorts={'B': 'v1.13'})
+            self.assertNotIn('tc-n-menu', entries)
+            reset, stick = entries[SD.RESET_ID], entries[SD.MAKESTICK_ID]
+            for (tries, text), mode, title in ((reset, 'reset', SD.TITLE_RESET), (stick, 'makestick', SD.TITLE_MAKESTICK)):
+                self.assertEqual(tries, 0)
+                self.assertIn(f'\ntitle {title}\n', text)
+                self.assertNotIn('\nversion ', text)
+                self.assertIn('linux /live-b/vmlinuz', text)
+                self.assertIn('options boot=live quiet toram live-media=/dev/disk/by-uuid/1A2B-3C4D live-media-path=/live-b '
+                              f'tc_route=desktop tc_data=1A2B-3C4D tc_mode={mode} tc_check=B '
+                              'systemd.unit=thinclient-install.target '
+                              'vt.global_cursor_default=1\n', text)
+                self.assertNotIn('tc_slot', text, 'a tool starts no slot helpers, vault or private network')
+            good = entries['tc-z1-good-B'][1]
+            self.assertIn('\ntitle Thin client (v1.13)\n', good)
+            self.assertIn('tc_loader=sdboot tc_list=1' + (' tc_wait=5' if wait else '') + '\n', good)
+        self.assertEqual((SD.TITLE_RESET, SD.TITLE_MAKESTICK), ('Reset this thin client', 'Make a new stick'))
+        # systemd-boot's order (by id, highest first), as the owner's list reads
+        ids = ['tc-z1-good-B', SD.WINDOWS_ID, 'tc-o-fedora', SD.RESET_ID, SD.MAKESTICK_ID]
+        self.assertEqual(sorted(ids, key=_sd_key, reverse=True), ids)
+        for entry_id in (SD.RESET_ID, SD.MAKESTICK_ID):
+            self.assertTrue(SD.NAME.match(entry_id))
+            self.assertFalse(fnmatch.fnmatch(entry_id, SD.DEFAULT))
+            self.assertFalse(fnmatch.fnmatch(entry_id, SD.OTHER_DEFAULT))
+        self.assertIn('tc_list', SD.OWN_KEYS)
+        self.assertEqual(SD.base_cmdline('boot=live tc_list=1 quiet'), 'boot=live quiet')
+
+    def test_the_stick_layout_on_the_pcs_disk_has_the_same_list(self):
+        # P313: the PC's own disk with the thin client only; a stick keeps P296's one line
+        state = {'slot': 'A', 'trial': 'B'}
+        entries = SD.stick_entries(state, {'A': 'boot=live', 'B': 'boot=live'}, 'x', {'A': 'b-1', 'B': 'b-2'},
+                                   case='disk', wait=5, shorts={'A': 'v1.12', 'B': 'v1.13'})
+        self.assertEqual(sorted(entries), ['tc-m0-makestick', 'tc-m1-reset', 'tc-z1-good-A', 'tc-z2-trial-B'])
+        self.assertIn('\ntitle Thin client (v1.13)\n', entries['tc-z2-trial-B'][1])
+        self.assertEqual(entries['tc-z2-trial-B'][0], SD.TRIES, 'the trial is still counted')
+        self.assertIn('\ntitle Thin client (v1.12)\n', entries['tc-z1-good-A'][1])
+        self.assertIn('tc_slot=A tc_boot=current tc_loader=sdboot tc_list=1 tc_wait=5\n', entries['tc-z1-good-A'][1])
+        reset = entries[SD.RESET_ID][1]
+        self.assertIn('linux /EFI/thinclient/slots/A/vmlinuz', reset)
+        self.assertIn('options boot=live live-media=/dev/disk/by-label/TC_A tc_mode=reset tc_check=A '
+                      'systemd.unit=thinclient-install.target vt.global_cursor_default=1\n', reset)
+        self.assertIn('tc_mode=makestick ', entries[SD.MAKESTICK_ID][1])
+        zero = SD.stick_entries({'slot': 'A'}, {}, 'x', case='disk', wait=0)
+        self.assertIn('\ntitle Thin client\n', zero['tc-z1-good-A'][1])
+        self.assertIn('tc_list=1', zero['tc-z1-good-A'][1])
+        self.assertNotIn('tc_wait', zero['tc-z1-good-A'][1])
+        stick = SD.stick_entries(state, {}, 'x', case='stick', wait=5, shorts={'A': 'v1.12'})
+        self.assertEqual(sorted(stick), ['tc-z1-good-A', 'tc-z2-trial-B'], 'a stick is not changed')
+        self.assertIn('title Started from: USB stick\n', stick['tc-z1-good-A'][1])
+        self.assertNotIn('tc_list', stick['tc-z1-good-A'][1])
+
+    def test_every_line_that_starts_our_system_is_checked_and_no_tool_line_starts_a_slot(self):
+        # 20 December 2026: since P313 the tools are lines of the list; each starts the good slot without tc_slot (the
+        # slot helpers, the vault and the private network stay off) but with tc_check=, which the start-up image's
+        # check reads, so no line of ours starts an unchecked image
+        states = ({'slot': 'A'}, {'slot': 'B', 'trial': 'A', 'boot_trial': 'next'})
+        lists = []
+        for state in states:
+            for case in ('stick', 'disk'):
+                lists.append(SD.stick_entries(state, {'A': 'boot=live', 'B': 'boot=live'}, 'x', {'A': 'a', 'B': 'b'},
+                                              case=case, wait=5))
+            lists.append(SD.desktop_entries(state, {'A': 'boot=live', 'B': 'boot=live'}, 'x', '1A2B-3C4D',
+                                            {'A': 'a', 'B': 'b'}, wait=5))
+        tools = 0
+        for entries in lists:
+            for entry_id, (_, text) in entries.items():
+                options = next((line for line in text.splitlines() if line.startswith('options ')), None)
+                if options is None:
+                    continue   # another loader (GRUB as the way back), not our system
+                words = dict(w.split('=', 1) for w in options.split()[1:] if '=' in w)
+                with self.subTest(entry=entry_id):
+                    self.assertTrue(words.get('tc_slot') in ('A', 'B') or words.get('tc_check') in ('A', 'B'),
+                                    options)
+                    if 'tc_mode' in words:
+                        tools += 1
+                        self.assertNotIn('tc_slot', words, 'a tool line starts no slot helpers, vault or network')
+                        good = next(k for k in entries if k.startswith('tc-z1-good-'))[-1]
+                        self.assertEqual(words['tc_check'], good, 'the tool checks the image it starts')
+                    else:
+                        self.assertNotIn('tc_check', words)
+        self.assertEqual(tools, 8)
+        self.assertIn('tc_check', SD.OWN_KEYS)
+        self.assertEqual(SD.base_cmdline('boot=live tc_check=A quiet'), 'boot=live quiet')
+
+    def test_every_grub_line_that_starts_our_system_is_checked_and_no_tool_line_starts_a_slot(self):
+        # the BIOS list's "Reset this thin client" and "Make a new stick"; the desktop GRUB menu's two "Remove" lines
+        # and (P313, its screen shown for a wait) "Reset this thin client" and "Make a new stick"
+        for name, want in (('stick-grub.cfg', 2), ('desktop-grub.cfg', 4)):
+            text = (MODULE / 'templates' / name).read_text(encoding='utf-8')
+            tools = 0
+            for line in text.splitlines():
+                if not re.search(r'^\s*if linux /\S*vmlinuz ', line):
+                    continue
+                with self.subTest(template=name, line=line.strip()[:80]):
+                    words = dict(w.split('=', 1) for w in line.split() if '=' in w)
+                    self.assertTrue('tc_slot' in words or 'tc_check' in words, line)
+                    if 'tc_mode' in words:
+                        tools += 1
+                        self.assertNotIn('tc_slot', words)
+                        self.assertIn(words['tc_check'], ('$slot', '$tccheck'))
+            self.assertEqual(tools, want, name)
 
     def test_the_editor_is_off_and_the_default_is_ours(self):
         conf = SD.loader_conf(0)
@@ -98,7 +231,15 @@ class Menu(unittest.TestCase):
         self.assertIn('\ndefault tc-z*\n', conf)
         self.assertIn('\neditor no\n', conf, 'nobody changes the command line at the PC')
         self.assertIn('\ntimeout 7\n', SD.loader_conf(7))
-        self.assertIn('\ndefault auto-windows\n', SD.loader_conf(5, 'auto-windows'))
+        self.assertIn('\ndefault tc-o*\n', SD.loader_conf(5, SD.OTHER_DEFAULT))
+
+    def test_systemd_boots_own_lines_are_off(self):
+        # P249 (owner, 14 December 2026): no "EFI Default Loader", no "Reboot Into Firmware Interface". systemd-boot
+        # 257 has one switch for its Windows, EFI shell and fallback-copy lines together (auto-entries): all off.
+        for conf in (SD.loader_conf(0), SD.loader_conf(9, SD.OTHER_DEFAULT)):
+            self.assertIn('\nauto-entries no\n', conf)
+            self.assertIn('\nauto-firmware no\n', conf)
+            self.assertNotIn(' yes', conf.replace('editor no', ''))
 
     def test_the_versions_own_command_line_loses_what_a_start_adds(self):
         line = 'BOOT_IMAGE=/vmlinuz boot=live toram tc_slot=A tc_boot=next tc_loader=grub-efi panic=10 quiet splash'
@@ -109,15 +250,34 @@ class Menu(unittest.TestCase):
         self.assertFalse(SD.is_sdboot(GRUB))
         self.assertFalse(SD.is_sdboot(b''))
 
-    def test_other_systems_on_the_efi_partition_get_a_line_windows_is_systemd_boots_own(self):
+    def test_other_systems_on_the_efi_partition_get_a_line_windows_too(self):
         esp = Path(tempfile.mkdtemp())
         for folder, loader in (('Microsoft/Boot', 'bootmgfw.efi'), ('ubuntu', 'shimx64.efi'), ('fedora', 'grubx64.efi'),
-                               ('thinclient', 'shimx64.efi'), ('empty', 'readme.txt')):
+                               ('thinclient', 'shimx64.efi'), ('empty', 'readme.txt'), ('BOOT', 'BOOTX64.EFI')):
             (esp / 'EFI' / folder).mkdir(parents=True)
             (esp / 'EFI' / folder / loader).write_bytes(b'x')
         others = SD.other_entries(str(esp))
-        self.assertEqual(sorted(others), ['tc-o-fedora', 'tc-o-ubuntu'])
+        self.assertEqual(sorted(others), ['tc-o-fedora', 'tc-o-ubuntu', 'tc-ow-windows'], 'never the fallback copy')
         self.assertIn('efi /EFI/ubuntu/shimx64.efi', others['tc-o-ubuntu'][1])
+        # P249: Windows is our own line now (systemd-boot's own lines are off), the Boot Manager it started before
+        self.assertEqual(others['tc-ow-windows'][1],
+                         '# thinclient-sdboot\ntitle Windows\nefi /EFI/Microsoft/Boot/bootmgfw.efi\n')
+
+    def test_windows_is_found_whatever_the_letter_case_and_only_when_it_is_there(self):
+        esp = Path(tempfile.mkdtemp())
+        self.assertEqual(SD.other_entries(str(esp)), {})
+        (esp / 'efi' / 'MICROSOFT' / 'boot').mkdir(parents=True)
+        self.assertNotIn(SD.WINDOWS_ID, SD.other_entries(str(esp)), 'the folder without the Boot Manager')
+        (esp / 'efi' / 'MICROSOFT' / 'boot' / 'BOOTMGFW.EFI').write_bytes(b'x')
+        self.assertIn(SD.WINDOWS_ID, SD.other_entries(str(esp)))
+
+    def test_with_the_other_system_as_default_windows_is_picked_first(self):
+        # systemd-boot sorts lines without a sort key by name, highest first; "default tc-o*" picks the first match
+        names = ['tc-z1-good-A', 'tc-o-ubuntu', 'tc-o-fedora', SD.WINDOWS_ID, 'tc-m0-makestick']   # an old tool line
+        order = sorted(names, key=lambda n: [-ord(c) for c in n])
+        self.assertEqual(order[0], 'tc-z1-good-A', 'the thin client stays first in the list')
+        self.assertEqual(next(n for n in order if re.fullmatch(SD.OTHER_DEFAULT.replace('*', '.*'), n)), SD.WINDOWS_ID)
+        self.assertLess(order.index('tc-o-fedora'), order.index('tc-m0-makestick'))
 
 
 class Counting(unittest.TestCase):
@@ -155,7 +315,7 @@ class Counting(unittest.TestCase):
         (self.folder / 'auto-other.conf').write_text('title someone else\n', encoding='utf-8')
         self.write(SD.stick_entries({'slot': 'B'}, {}, 'Unformat'))
         names = sorted(os.listdir(self.folder))
-        self.assertEqual(names, ['auto-other.conf', 'tc-m0-makestick.conf', 'tc-m1-remove.conf', 'tc-m2-install.conf', 'tc-m3-erase.conf', 'tc-z1-good-B.conf'])
+        self.assertEqual(names, ['auto-other.conf', 'tc-z1-good-B.conf'])
         self.assertEqual(SD.bless(str(self.folder), 'tc-z1-good-B'), None, 'nothing counted left')
 
     def test_the_build_writes_a_new_sticks_menu(self):
@@ -164,8 +324,17 @@ class Counting(unittest.TestCase):
         out = self.folder / 'efi'
         self.assertEqual(SD.main(['tcsdboot.py', 'stick', str(out), 'v9', 'Unformat', str(line)]), 0)
         self.assertEqual(sorted(os.listdir(out / 'loader/entries')),
-                         ['tc-m0-makestick.conf', 'tc-m1-remove.conf', 'tc-m2-install.conf', 'tc-m3-erase.conf', 'tc-z1-good-A.conf'])
-        self.assertIn('timeout 0', (out / 'loader/loader.conf').read_text(encoding='utf-8'))
+                         ['tc-z1-good-A.conf'], 'a stick: P296\'s one line (P313 does not change sticks)')
+        self.assertIn('timeout menu-disabled', (out / 'loader/loader.conf').read_text(encoding='utf-8'), 'P313')
+        self.assertEqual(SD.main(['tcsdboot.py', 'desktop', str(out / 'd0'), 'v9', 'Unformat', str(line)]), 0)
+        self.assertIn('\ntimeout 0\n', (out / 'd0/loader/loader.conf').read_text(encoding='utf-8'), 'no TC_MENU_SECONDS')
+        # P313: the list shows "Windows" from the very first start: the bundle carries Windows' own line for the EFI
+        # partition (systemd-boot leaves it out where Windows is not there); the tools are on TC_DATA's list
+        self.assertEqual(os.listdir(out / 'd0/esp-entries'), ['tc-ow-windows.conf'])
+        self.assertEqual((out / 'd0/esp-entries/tc-ow-windows.conf').read_text(encoding='utf-8'), SD.windows_entry())
+        self.assertEqual(sorted(os.listdir(out / 'd0/loader/entries')),
+                         ['tc-m0-makestick.conf', 'tc-m1-reset.conf', 'tc-z1-good-A.conf'])
+        self.assertFalse((out / 'loader/esp-entries').exists() or (out / 'esp-entries').exists(), 'a stick has none')
         os.environ['TC_MENU_SECONDS'] = '9'
         self.addCleanup(os.environ.pop, 'TC_MENU_SECONDS', None)
         self.assertEqual(SD.main(['tcsdboot.py', 'desktop', str(out / 'd'), 'v9', 'Unformat', str(line)]), 0)
@@ -202,7 +371,13 @@ class StickMove(unittest.TestCase):
         def boot_esp():
             with mounted('TC_EFI') as folder:
                 yield folder, 'stick'
-        for name, fake in (('mounted', mounted), ('boot_esp', boot_esp)):
+        # P265: the stick's "Remove the thin client from this PC" line follows the PC's firmware entries; never this
+        # machine's own in a test.
+        installed = lambda: True  # noqa: E731
+        # P313: a stick (on a build machine the disk check would see this machine's fixed disk: the PC's own list)
+        case = lambda: 'stick'  # noqa: E731
+        for name, fake in (('mounted', mounted), ('boot_esp', boot_esp), ('installed_here', installed),
+                           ('boot_case', case)):
             patch = mock.patch.object(self.mod, name, fake)
             patch.start()
             self.addCleanup(patch.stop)
@@ -229,7 +404,7 @@ class StickMove(unittest.TestCase):
         self.assertEqual((self.efi / 'EFI/thinclient/grub/grubx64.efi').read_bytes(), GRUB, 'GRUB kept as the way back')
         self.assertEqual(self.env().get('sdboot'), 'trial')
         self.assertEqual(sorted(os.listdir(self.entries)),
-                         ['tc-m0-makestick.conf', 'tc-m1-remove.conf', 'tc-m2-install.conf', 'tc-m3-erase.conf', 'tc-z0-grub.conf', 'tc-z1-good-A+2-0.conf'])
+                         ['tc-z0-grub.conf', 'tc-z1-good-A+2-0.conf'])
         self.assertIn('efi /EFI/thinclient/grub/grubx64.efi', (self.entries / 'tc-z0-grub.conf').read_text())
         self.assertEqual((self.efi / 'EFI/thinclient/slots/A/vmlinuz').read_bytes(), b'kernel TC_A')
         self.assertIn('default tc-z*', (self.efi / 'loader/loader.conf').read_text())
@@ -251,7 +426,7 @@ class StickMove(unittest.TestCase):
         self.assertEqual(self.env().get('sdboot'), 'on')
         self.assertFalse((self.efi / 'EFI/thinclient/grub/grubx64.efi').exists(), 'GRUB\'s copy goes')
         self.assertEqual(sorted(os.listdir(self.entries)),
-                         ['tc-m0-makestick.conf', 'tc-m1-remove.conf', 'tc-m2-install.conf', 'tc-m3-erase.conf', 'tc-z1-good-A.conf'])
+                         ['tc-z1-good-A.conf'])
 
     def test_a_start_through_grub_puts_grub_back_and_it_stays(self):
         self.moved()
@@ -298,7 +473,7 @@ class StickMove(unittest.TestCase):
         self.cmdline('current', 'sdboot')
         self.mod.good()   # the good slot started: the trial is over, its line and its files go
         self.assertEqual(sorted(os.listdir(self.entries)),
-                         ['tc-m0-makestick.conf', 'tc-m1-remove.conf', 'tc-m2-install.conf', 'tc-m3-erase.conf', 'tc-z1-good-A.conf'])
+                         ['tc-z1-good-A.conf'])
         self.assertFalse((self.efi / 'EFI/thinclient/slots/B').exists())
 
     def test_a_boot_file_trial_whose_line_ran_out_is_over(self):
@@ -315,6 +490,35 @@ class StickMove(unittest.TestCase):
         self.mod.good()
         self.assertFalse(self.env().get('boot_trial'), 'those boot files failed here')
         self.assertFalse((self.efi / 'EFI/thinclient/boot/current/version').read_text().startswith('v3'))
+
+    def test_a_pc_started_by_systemd_boot_with_no_sdboot_value_still_gets_its_trial_line(self):
+        # 15 December 2026, the test VM: a boot state with no sdboot value on a PC systemd-boot started; the update's
+        # trial went into grubenv only and the PC kept starting the version before.
+        self.moved()
+        started(self.entries, picked(self.entries))
+        self.cmdline('current', 'sdboot')
+        self.mod.good()
+        state = self.env()
+        state.update(sdboot='', trial='B', tries='2', version_b='v3')
+        self.mod.write_state(str(self.state), state)
+        (self.parts['TC_B'] / 'version').write_text('v3\n', encoding='utf-8')
+        self.assertEqual(self.mod.sd_sync(), 0)
+        self.assertEqual(self.env().get('sdboot'), 'on', 'noted, so the next calls need no guess')
+        self.assertEqual(picked(self.entries), 'tc-z2-trial-B+2-0.conf')
+
+    def test_failed_or_unsupported_is_never_overridden_by_the_command_line(self):
+        self.moved()
+        started(self.entries, picked(self.entries))
+        self.cmdline('current', 'sdboot')
+        self.mod.good()
+        before = sorted(os.listdir(self.entries))
+        for value in ('failed', 'unsupported'):
+            state = self.env()
+            state.update(sdboot=value, trial='B', tries='2', version_b='v3')
+            self.mod.write_state(str(self.state), state)
+            self.assertEqual(self.mod.sd_sync(), 0)
+            self.assertEqual(self.env().get('sdboot'), value)
+            self.assertEqual(sorted(os.listdir(self.entries)), before, 'no trial line written')
 
     def test_nothing_is_written_on_a_stick_that_does_not_use_systemd_boot(self):
         self.cmdline('current', 'grub-efi')

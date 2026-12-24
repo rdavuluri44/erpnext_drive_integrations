@@ -41,7 +41,8 @@ class _Db:
         return [r for r in self._log.rows.values() if r.request_id == values[0]]
 
     def set_value(self, doctype, name, values, update_modified=True):
-        self._log.rows[name].update(values)
+        if name in self._log.rows:  # an update of a row that is gone changes nothing, as in the database
+            self._log.rows[name].update(values)
 
     def delete(self, doctype, filters):
         for name in [n for n, r in self._log.rows.items() if all(r.get(k) == v for k, v in filters.items())]:
@@ -50,10 +51,19 @@ class _Db:
     def count(self, doctype, filters):
         return 0
 
+    def rollback(self):
+        self._log.rolled_back += 1
+        self._log.on_rollback()
+
+    def commit(self):
+        self._log.on_commit()
+
 
 class RealLog:
     def __init__(self, base, headers=None):
         self.base, self.rows, self.points, self.headers = base, {}, {}, dict(headers or {})
+        self.rolled_back = 0  # whole rollbacks the log itself asked for; `rollback` below is the calls' own
+        self.on_rollback = self.on_commit = lambda: None  # what they do to a test's own tables
         self.response = getattr(getattr(base, 'local', None), 'response', None)
         if not isinstance(self.response, dict):
             self.response = {}
@@ -82,7 +92,7 @@ class RealLog:
                      UniqueValidationError=Duplicate, DuplicateEntryError=InProgress,
                      QueryTimeoutError=type('QueryTimeoutError', (Exception,), {}),
                      QueryDeadlockError=type('QueryDeadlockError', (Exception,), {}),
-                     clear_messages=lambda: None,
+                     clear_messages=lambda: None, logger=lambda: types.SimpleNamespace(error=lambda text: None),
                      get_request_header=lambda key, default=None: self.headers.get(key, default))
 
         class Proxy:

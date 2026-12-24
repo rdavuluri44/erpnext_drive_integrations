@@ -379,6 +379,103 @@
           "result": "added to the list (found by the daily search once it worked again); thread open, nothing from the maintainers recorded here"
         }
       ]
+    },
+    {
+      "id": "frappe-deferred-insert-fallback",
+      "url": "https://github.com/frappe/frappe/issues/49366",
+      "kind": "issue",
+      "posted": "2026-12-13",
+      "summary": "deferred_insert's fallback when Redis is unreachable iterates a single document's keys and inserts nothing, so an Access Log row is silently lost (reproduced on v16.63.1; earlier fix #43514 closed as stale)",
+      "p_items": [
+        "P232"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-12-13T16:00:00Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2026-12-13",
+          "result": "posted; the reproduction printed 0 rows on a v16.63.1 test site"
+        }
+      ]
+    },
+    {
+      "id": "onlyoffice-visible-cells-plugin",
+      "url": "https://github.com/ONLYOFFICE/onlyoffice.github.io/pull/788",
+      "kind": "pull_request",
+      "posted": "2026-12-14",
+      "summary": "Our \"Visible cells\" spreadsheet plugin (Alt+; selects visible cells; paste and fill into visible rows only), offered to ONLYOFFICE's plugin marketplace; asks upstream about the undocumented multi-area selection and a plugin shortcut API",
+      "p_items": [
+        "P253",
+        "P272"
+      ],
+      "status": "answered",
+      "watch": true,
+      "last_seen": "2026-12-16T20:30:00Z",
+      "thread_state": "open",
+      "next": "none from us: on 2026-12-16 the owner chose to leave #788 as it is (\"let it go. i dont see the point. take it or leave it its upto them\"): no contributor agreement, no publisher name, no further replies; watched only to record whether ONLYOFFICE merges or closes it",
+      "checks": [
+        {
+          "date": "2026-12-14",
+          "result": "opened (owner: \"when you succeed, share it on onlyoffice git\"); AI assistance disclosed"
+        },
+        {
+          "date": "2026-12-15",
+          "result": "maintainer review: asks for the CLA, removal of the keyboard part and of \"Select visible cells\" (internal API), ClearContents() instead of Clear(), and the publisher name"
+        },
+        {
+          "date": "2026-12-16",
+          "result": "made the three code changes (commit 025476a on the PR branch; description and title updated) and replied: https://github.com/ONLYOFFICE/onlyoffice.github.io/pull/788#issuecomment-7747170815 ; CLA and publisher name left for the account owner. Later the same day the owner decided to leave the marketplace offer as it is (no further changes or replies from us); our installed plugin keeps its keyboard part and took the ClearContents() fix (P272)"
+        }
+      ]
+    },
+    {
+      "id": "onlyoffice-autofilter-keyboard",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4013",
+      "kind": "feature request",
+      "posted": "2026-12-16",
+      "summary": "Spreadsheet AutoFilter window with the keyboard: Tab reaches the menu, arrows and Enter work there, C clears the column's filter (our plugin does this until upstream has it)",
+      "p_items": [
+        "P272"
+      ],
+      "register": [
+        "OFFICE-9"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-12-16T20:30:00Z",
+      "thread_state": "open",
+      "next": "when ONLYOFFICE ships it, drop scripts/filterkeys.js from the Visible cells plugin",
+      "checks": [
+        {
+          "date": "2026-12-16",
+          "result": "posted; no existing request found (searched autofilter, filter keyboard, accessibility)"
+        }
+      ]
+    },
+    {
+      "id": "onlyoffice-autofilter-keyboard-pr",
+      "url": "https://github.com/ONLYOFFICE/web-apps/pull/3241",
+      "kind": "pull request",
+      "posted": "2026-12-16",
+      "summary": "Draft pull request to web-apps AutoFilterDialog.js implementing the keyboard request (not built from source; the same logic tested as our plugin); the CLA is for the account owner to sign",
+      "p_items": [
+        "P272"
+      ],
+      "register": [
+        "OFFICE-9"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-12-16T20:30:00Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2026-12-16",
+          "result": "opened as a draft from the fork; CLA assistant check pending"
+        }
+      ]
     }
   ]
 }

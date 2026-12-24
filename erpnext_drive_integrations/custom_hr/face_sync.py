@@ -878,11 +878,11 @@ def after_pick(user, site, employee, standing_now, hr_told):
 
 def hand_review(user, site):
     """The supervisor review (P155): a supervisor's marks by hand (and by a picked name,
-    on) in a rolling 7 days, against their team marks in the same days. At `hand_mark_review_percent` the review is
+    on) in the rolling `face_count_window_days`, against their team marks in the same days. At `hand_mark_review_percent` the review is
     due (`supervisor_review_due`)."""
     limits = face_service.all_rules()
     window_to = now_datetime()
-    window_from = add_days(window_to, -face_offline.WEEK_DAYS)  # a rolling 7 days, never a calendar week
+    window_from = add_days(window_to, -limits['face_count_window_days'])  # rolling, never a calendar week (P310)
     hands = face_attempts.hand_count(user, window_from)
     marks = frappe.db.count('Field Attendance Entry', {'captured_by': user, 'entry_type': 'Team',
                                                        'captured_at': ['>=', window_from]})

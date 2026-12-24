@@ -62,6 +62,19 @@ for _feature in ("portal", "custom_hr", "onboarding", "drive_store", "chat_rooms
 
 # P150: old crash reports are deleted on time even while the phone_app feature is switched off.
 scheduler_events.setdefault("daily", []).append("erpnext_drive_integrations.phone_app.crash.clean_up")
+# P331: reports from phones are deleted after 14 days (and their screens while the owner has them off), even while the
+# phone_app feature is switched off. Uploads and reader calls do the same themselves.
+scheduler_events["daily"].append("erpnext_drive_integrations.phone_app.test_reports.clean_up")
+# P331: only an owner gives or takes the report reader role or changes its keys, whatever features are switched off.
+doc_events.setdefault("User", {}).setdefault("validate", []).append(
+    "erpnext_drive_integrations.phone_app.test_reports.guard_reader_account")
+for _event in ("before_insert", "on_trash"):
+    doc_events.setdefault("Has Role", {}).setdefault(_event, []).append(
+        "erpnext_drive_integrations.phone_app.test_reports.guard_reader_role_row")
+# P331: the report reader account never gets an interactive session (API key or bench only): refused at sign-in,
+# before the session is made, and again when one is made.
+on_login.append("erpnext_drive_integrations.phone_app.test_reports.refuse_reader_session")
+on_session_creation.append("erpnext_drive_integrations.phone_app.test_reports.refuse_reader_session")
 # P82: sign-up requests that waited too long expire every 5 minutes and their face photo is deleted, even while the
 # phone_app feature is switched off; enrolments of approved phones are found by the same job.
 scheduler_events.setdefault("cron", {}).setdefault("*/5 * * * *", []).append(
@@ -85,3 +98,6 @@ if _configured.get("onboarding", True):
 
 after_install.append("erpnext_drive_integrations.bootstrap.configure")
 after_migrate.append("erpnext_drive_integrations.bootstrap.configure")
+# The site's locale (owner, 22 December 2026): once at install; the patch portal.patches.locale_defaults does it
+# once at the update that brings it. Never at every migrate, so a format an admin chose is not written again.
+after_install.append("erpnext_drive_integrations.portal.site_locale.install_defaults")

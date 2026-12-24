@@ -105,3 +105,14 @@ def face_addon_manifest():
 def face_addon_file(name):
     from erpnext_drive_integrations.custom_hr import face_phone
     return face_phone.addon_file(name)
+
+
+# The limit below is fixed in code, not a setting: a safety limit against abuse of the face service, not an operating
+# choice (owner's agent, 22 December 2026).
+@frappe.whitelist(methods=['GET'])
+@face_settings.limited(30, methods=('GET',))  # a phone asks at app start and after a yes
+def own_face(version=None, consent_version=None):
+    """P349: the caller's own confirmed face for the phone's "Looks like you" hint; only to the phone app's own sign-in
+    (own_face.py). Takes no employee: the person is always the caller."""
+    from erpnext_drive_integrations.custom_hr import own_face as own
+    return own.own_face(version, consent_version)

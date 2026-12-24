@@ -102,11 +102,82 @@ def documents_network(profile):
     return name
 
 
+# P273: the shared virus scanner (ClamAV, the `scanner` stack) answers on its own internal network only, and only
+# the apps that hand it files join that network. The scanner itself has one other network, `updates`, its only way
+# out, for its signature updates; it is on no shared network.
+SCANNER_MEMBERS={('scanner','clamav'),('drive','ocis'),('drive','collaboration'),('mail','stalwart'),
+                 ('chat','synapse'),('dms','paperless')}
+SCANNER_NETWORKS={'scanner','updates'}
+
+
+def scanner_network(profile):
+    """Name of the internal network shared by the scanner and the apps it scans for: the profile's, or the
+    workspace's + -scanner."""
+    name=profile.get('scanner_network') or profile['network']+'-scanner'
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*',name) or name==profile['network']:
+        raise ValueError('scanner_network must be a plain network name other than the workspace network')
+    return name
+
+
+SCAN_SIZE=re.compile(r'([0-9]+)(KB|KiB|MB|MiB|GB|GiB)')
+POSTPROCESSING_STEPS={'virusscan','policies','delay'}
+
+
+def check_scanner_settings(values):
+    """P273: the scanner's settings and Drive's scan settings, checked when they are rendered (defaults in
+    deployment/stacks/inputs.json; ranges in docs/guides/virus-scanning.md)."""
+    def whole(name,low,high):
+        value=str(values.get(name,''))
+        if not value.isdigit() or not low<=int(value)<=high:
+            raise ValueError('%s must be a whole number from %d to %d'%(name,low,high))
+        return int(value)
+    limit=whole('CI_SCANNER_CLAMAV_MAX_SCAN_MB',1,1000)
+    whole('CI_SCANNER_CLAMAV_UPDATE_CHECKS',1,50)
+    if values.get('CI_SCANNER_CLAMAV_MAIL_WHEN_DOWN') not in ('tempfail','accept'):
+        raise ValueError('CI_SCANNER_CLAMAV_MAIL_WHEN_DOWN must be tempfail or accept')
+    try:
+        subnet=ipaddress.IPv4Network(str(values.get('CI_SCANNER_CLAMAV_SUBNET')))
+        address=ipaddress.IPv4Address(str(values.get('CI_SCANNER_CLAMAV_ADDRESS')))
+    except ValueError:
+        raise ValueError('CI_SCANNER_CLAMAV_SUBNET must be a network and CI_SCANNER_CLAMAV_ADDRESS an address in it')
+    if not subnet.is_private or not 16<=subnet.prefixlen<=28:
+        raise ValueError('CI_SCANNER_CLAMAV_SUBNET must be a private network from /16 to /28')
+    if address not in subnet or address in (subnet.network_address,subnet.broadcast_address,subnet.network_address+1):
+        raise ValueError('CI_SCANNER_CLAMAV_ADDRESS must be a host address inside the subnet, not its first (the '
+                         'gateway) or last')
+    match=SCAN_SIZE.fullmatch(str(values.get('CI_DRIVE_OCIS_ANTIVIRUS_MAX_SCAN_SIZE','')))
+    if not match:
+        raise ValueError('CI_DRIVE_OCIS_ANTIVIRUS_MAX_SCAN_SIZE must be a size such as 100MB')
+    size=int(match.group(1))*{'KB':1e3,'KiB':1024,'MB':1e6,'MiB':1<<20,'GB':1e9,'GiB':1<<30}[match.group(2)]
+    if not 1<<20<=size<=limit*(1<<20):
+        raise ValueError('CI_DRIVE_OCIS_ANTIVIRUS_MAX_SCAN_SIZE must be at least 1MiB and at most the scanner\'s '
+                         'CI_SCANNER_CLAMAV_MAX_SCAN_MB')
+    steps=[step.strip() for step in str(values.get('CI_DRIVE_OCIS_POSTPROCESSING_STEPS','')).split(',')]
+    if 'virusscan' not in steps or not set(steps)<=POSTPROCESSING_STEPS:
+        raise ValueError('CI_DRIVE_OCIS_POSTPROCESSING_STEPS must include virusscan (owner, 16 December 2026) and '
+                         'name only '+', '.join(sorted(POSTPROCESSING_STEPS)))
+    gateway=str(values.get('CI_DRIVE_OCIS_STORAGE_USERS_DATA_GATEWAY_URL',''))
+    if not re.fullmatch(r'https?://localhost:[0-9]{1,5}/data',gateway):
+        raise ValueError('CI_DRIVE_OCIS_STORAGE_USERS_DATA_GATEWAY_URL must be http(s)://localhost:<port>/data')
+    tls=str(values.get('CI_DRIVE_OCIS_PROXY_TLS','false')).lower()=='true'
+    if gateway.startswith('https://')!=tls:
+        raise ValueError('CI_DRIVE_OCIS_STORAGE_USERS_DATA_GATEWAY_URL must use https exactly when CI_DRIVE_OCIS_PROXY_TLS '
+                         'is true (P273: Drive\'s virus scan fetches uploads there)')
+    if str(values.get('CI_CHAT_CONFIGURE_VIRUS_SCAN','on')).lower() not in ('on','off'):
+        raise ValueError('CI_CHAT_CONFIGURE_VIRUS_SCAN must be on or off')
+
+
 def isolation_problems(compose,project):
-    """P164: services that join the documents network without belonging there, or an isolated service on more."""
+    """P164: services that join the documents network without belonging there, or an isolated service on more.
+    P273: the same for the scanner network, and the scanner on any network but its own two."""
     problems=[]
     for name,service in compose.get('services',{}).items():
         networks=set(service.get('networks') or {})
+        if 'scanner' in networks and (project,name) not in SCANNER_MEMBERS:
+            problems.append(project+'/'+name+' may not join the scanner network')
+        if project=='scanner' and networks-SCANNER_NETWORKS:
+            problems.append(project+'/'+name+' may only be on the scanner and updates networks, not '
+                            +', '.join(sorted(networks-SCANNER_NETWORKS)))
         if 'documents' in networks and (project,name) not in DOCUMENTS_MEMBERS:
             problems.append(project+'/'+name+' may not join the documents network')
         if (project,name) in ISOLATED_SERVICES and networks-{'default','documents'}:
@@ -226,6 +297,7 @@ def prepare(source, output, profile):
         raise ValueError('Unknown setting names: ' + ', '.join(sorted(unknown)))
     values.update({'RUNTIME_ROOT': str(output), 'WORKSPACE_NETWORK': profile['network'],
                    'DOCUMENTS_NETWORK': documents_network(profile),
+                   'SCANNER_NETWORK': scanner_network(profile),
                    'ERP_IMAGE': profile['erp_image'], 'MAIL_IMAGE': profile['mail_image']})
     # A deployment may use a different private bench site name. Cookie and Desk
     # behavior are selected by site flags rather than a particular site's name.
@@ -252,6 +324,7 @@ def prepare(source, output, profile):
     for name,spec in settings.items():
         if spec['kind']=='setting' and name not in profile.get('settings',{}) and isinstance(values[name],str):
             values[name]=public(values[name])
+    check_scanner_settings(values)
 
     def substitute(value):
         if isinstance(value, dict):
@@ -281,7 +354,7 @@ def prepare(source, output, profile):
     render(source, build, {'domain':profile['domain'], 'public_replacements':replacements,
                            'company_logo':profile.get('company_logo'),'company_favicon_dir':profile.get('company_favicon_dir'),'landing_url':profile.get('landing_url'),
                            'asset_version':profile.get('commit')})
-    projects = profile.get('projects',['erp','drive','editor','mail','dms','processing'])
+    projects = profile.get('projects',['scanner','erp','drive','editor','mail','dms','processing'])
     # The chat stack (P73) is opt-in and has two names of its own; without them the renderer would fall back to
     # the bare domain, which on a test site is not a test name.
     if 'chat' in projects and not {'chat','chat-auth'} <= hosts.keys():
@@ -400,6 +473,12 @@ def prepare(source, output, profile):
                 worker['users'] = []
                 write_private(path,json.dumps(worker,indent=2)+'\n')
                 if os.geteuid()==0:os.chown(path,10001,10001)
+        elif item['stack'] == 'editor' and target in runtime_mounts.editor_dirs:
+            # an editor plugin folder (P253): copied as it is, readable by the editor's web server
+            origin = source/runtime_mounts.editor_dirs[target]
+            shutil.copytree(origin, path, dirs_exist_ok=True)
+            for item_path in [path, *path.rglob('*')]:
+                item_path.chmod(0o755 if item_path.is_dir() else 0o644)
         elif item['stack'] == 'editor':
             origin = source/runtime_mounts.editor_files[target]
             shutil.copy2(origin, path)
@@ -533,7 +612,7 @@ def prepare(source, output, profile):
                     have.setdefault(network,{})
         problems=isolation_problems(compose,project)
         if problems:
-            raise ValueError('Gotenberg isolation (P164): '+'; '.join(problems))
+            raise ValueError('Network isolation (P164, P273): '+'; '.join(problems))
         write_private(output/'compose'/(project+'.json'),json.dumps(compose,indent=2)+'\n')
     # P99: record what each mount was made from, so the drift check can tell a mount that equals main, one that
     # is behind and one changed by hand. Persistent data, secrets and reused data folders are not recorded.

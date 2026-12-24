@@ -424,7 +424,8 @@ class OwnCheckIn(More):
         self.assertEqual(self.code(lambda: self.confirm('hr@x', doc=self.entry(hr_confirmation_required=0))),
                          'not_for_hr')
         s = self.m.service
-        self.assertIn("if doc.get('hr_confirmation_required'):", source('service', 'review_entry'))
+        self.assertIn("if doc.get('hr_confirmation_required'):", source('service', 'may_review'))  # P332: moved
+        self.assertIn('may_review(doc,user)', source('service', 'review_entry'))
         self.assertIn("if doc.get('hr_confirmation_required'):", source('service', 'approve_without_review'))
         self.assertIn('hr_confirmation_required == 0', source('api', 'approvals'))
         self.assertTrue(hasattr(s, 'hr_confirmations'))

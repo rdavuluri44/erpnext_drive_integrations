@@ -399,6 +399,41 @@ class Versions(SiteTest):
         self.assertEqual(self.a.location_max_age(NOW + timedelta(hours=3)), timedelta(minutes=2))  # now is stricter
 
 
+class SignatureException(SiteTest):
+    """P217 (S10), the owner's exception (owner, 14 December 2026: "ok"): phone-key signatures may be switched off on
+    a production site, by the owner only, logged as a settings version, with a standing notice in the alert inbox.
+    These fail if an admin can switch it off or back on, if a `no` written around the page is obeyed, or if the notice
+    is missing while it is off or stays open after it is on again."""
+
+    def test_the_owner_switches_it_off_on_production_and_the_notice_stands(self):
+        self.assertFalse(self.a.test_tier())  # a production site
+        with self.assertRaises(Refused):
+            self.save_page('Phone App Settings', {'decision_signature': 'no'}, 'admin@x')
+        self.assertEqual(self.site.alerts, [])
+        self.save_page('Phone App Settings', {'decision_signature': 'no'}, 'owner@x')
+        self.assertEqual(self.a.values()['decision_signature'], 'no')
+        self.assertEqual(self.site.alerts, [('decision-signature-off', 'open', 'warning')])  # at once, not in an hour
+        newest = json.loads(max(self.site.versions, key=lambda r: r.version).settings)
+        self.assertEqual(newest['app']['decision_signature'], 'no')  # logged as a numbered settings version
+        self.assertTrue(self.a.check_settings()['signature_off'])  # and kept standing hourly
+        self.assertEqual(self.site.alerts[1], ('decision-signature-off', 'open', 'warning'))
+        self.save_page('Phone App Settings', {'remind_hours': 4}, 'admin@x')  # the admin's other settings still save
+        with self.assertRaises(Refused):  # but not ending the owner's exception
+            self.save_page('Phone App Settings', {'decision_signature': 'yes'}, 'admin@x')
+        self.save_page('Phone App Settings', {'decision_signature': 'yes'}, 'owner@x')
+        self.assertEqual(self.site.alerts[-1], ('decision-signature-off', 'resolved', 'warning'))
+        self.assertFalse(self.a.check_settings()['signature_off'])
+
+    def test_a_no_written_around_the_page_is_not_obeyed(self):
+        self.save_page('Phone App Settings', {'remind_hours': 4}, 'admin@x')
+        self.site.singles['Phone App Settings']['decision_signature'] = 'no'  # a script wrote it
+        self.a.forget_newest()
+        self.assertEqual(self.a.values()['decision_signature'], 'yes')
+        report = self.a.check_settings()
+        self.assertEqual((report['held'], report['signature_off']), (['decision_signature'], False))
+        self.assertIn(('phone-app-settings-held', 'open', 'critical'), self.site.alerts)
+
+
 class AroundThePage(SiteTest):
     def test_a_security_value_written_without_the_page_is_not_used_and_alerted_hourly(self):
         self.save_page('Phone App Settings', {'lock_misses': 5}, 'admin@x')
@@ -433,6 +468,47 @@ class AroundThePage(SiteTest):
         self.frappe.conf['server_script_enabled'] = 1
         self.assertTrue(self.a.check_settings()['server_scripts'])
         self.assertIn(('server-scripts-on', 'open', 'warning'), self.site.alerts)
+
+    def test_an_install_or_migrate_never_makes_a_held_value_official_P311(self):
+        # P311 review (20 December 2026): the migrate's own settings version (setup.install, after the patches) used
+        # to record the raw stored values; held ones stay held now, on both pages, and the alert stays open.
+        self.save_page('Phone App Settings', {'decision_resend_hours': 6, 'decision_resend_hours_payments': 0},
+                       'owner@x')
+        self.site.singles['Phone App Settings'].update(decision_resend_hours=72, decision_resend_hours_payments=4)
+        self.site.singles['Field Face Settings']['match_line'] = 0.39  # scripts wrote them
+        self.a.forget_newest()
+        self.a.record_version('Install or migrate')  # what setup.install does on every migrate
+        for row in self.site.versions:
+            recorded = json.loads(row.settings)
+            self.assertEqual((recorded['app']['decision_resend_hours'], recorded['app']['decision_resend_hours_payments'],
+                              recorded['face']['match_line']), (6, 0, 0.45))
+        self.assertEqual(sorted(self.a.check_settings()['held']),
+                         ['decision_resend_hours', 'decision_resend_hours_payments', 'match_line'])
+        self.assertIn(('phone-app-settings-held', 'open', 'critical'), self.site.alerts)
+        setup = (ROOT / 'erpnext_drive_integrations/custom_hr/setup.py').read_text(encoding='utf-8')
+        self.assertIn("app_settings.record_version('Install or migrate')", setup)  # never trust_stored there
+        for page, part in (('phone_app_settings', 'app'), ('field_face_settings', 'face')):  # each save trusts its own
+            code = (ROOT / f'erpnext_drive_integrations/custom_hr/doctype/{page}/{page}.py').read_text(encoding='utf-8')
+            self.assertIn(f"record_version(self.doctype, trust=('{part}',))", code)
+
+    def test_a_face_page_save_never_makes_a_held_app_value_official_P311(self):
+        self.save_page('Phone App Settings', {'decision_resend_hours_payments': 0}, 'owner@x')
+        self.site.singles['Phone App Settings']['decision_resend_hours_payments'] = 4  # a script wrote it
+        self.a.forget_newest()
+        self.save_page('Field Face Settings', {'reregistration_days': 9}, 'admin@x')  # not the owner
+        newest = json.loads(max(self.site.versions, key=lambda r: r.version).settings)
+        self.assertEqual((newest['face']['reregistration_days'], newest['app']['decision_resend_hours_payments']), (9, 0))
+        self.assertEqual(self.a.check_settings()['held'], ['decision_resend_hours_payments'])
+        self.assertIn(('phone-app-settings-held', 'open', 'critical'), self.site.alerts)
+
+    def test_an_app_page_save_never_makes_a_held_face_value_official_P311(self):
+        self.save_page('Field Face Settings', {'reregistration_days': 9}, 'admin@x')
+        self.site.singles['Field Face Settings']['match_line'] = 0.39  # a script wrote it
+        self.a.forget_newest()
+        self.save_page('Phone App Settings', {'remind_hours': 4}, 'admin@x')
+        newest = json.loads(max(self.site.versions, key=lambda r: r.version).settings)
+        self.assertEqual((newest['app']['remind_hours'], newest['face']['match_line']), (4, 0.45))
+        self.assertEqual(self.a.check_settings()['held'], ['match_line'])
 
     def test_a_face_number_written_without_the_page_too(self):
         self.save_page('Field Face Settings', {'reregistration_days': 9}, 'admin@x')

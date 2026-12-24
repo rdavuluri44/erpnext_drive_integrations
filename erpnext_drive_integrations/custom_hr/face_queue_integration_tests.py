@@ -12,7 +12,7 @@ from pathlib import Path
 import frappe
 from frappe.utils import add_days, now_datetime, nowdate
 
-from erpnext_drive_integrations.custom_hr import face_queue, face_service, service, teams
+from erpnext_drive_integrations.custom_hr import app_settings, face_queue, face_service, service, teams
 
 ENGINE = 'erpnext_drive_integrations.custom_hr.face_queue_integration_tests.StandInEngine'
 
@@ -28,6 +28,7 @@ class StandInEngine:
 
 
 def run():
+    app_settings.require_test_tier()
     original, previous = frappe.session.user, frappe.conf.get('custom_hr_face')
     token = 'fq' + uuid.uuid4().hex[:10]
     checks, test_users, files = [], [], []

@@ -28,10 +28,12 @@
     if (text !== undefined && text !== null) node.textContent = String(text);
     return node;
   };
+  // Dates as dd-MMM-yy (22-Dec-26), the site's date format on our own pages (owner, 22 December 2026).
+  const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   const when = (stamp) => {
     if (!stamp) return '';
     const d = new Date(String(stamp).replace(' ', 'T'));
-    return isNaN(d) ? String(stamp) : d.toLocaleDateString(undefined, {day: 'numeric', month: 'short'});
+    return isNaN(d) ? String(stamp) : String(d.getDate()).padStart(2, '0') + '-' + MONTHS[d.getMonth()] + '-' + String(d.getFullYear() % 100).padStart(2, '0');
   };
 
   function open(path, url) {

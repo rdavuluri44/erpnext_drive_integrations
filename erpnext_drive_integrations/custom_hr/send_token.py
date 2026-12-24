@@ -14,8 +14,10 @@ person, but only for the calls in `CALLS`:
 * `self_check_out` with `offline: true` only (BG-S1, as the check-in);
 * `face_sync`; the late saves `self_correct`, `team_tasks.add` (only a task for the person themselves) and
   `team_tasks.act` (only `start`, `wait` and `done` on a task the person is responsible for: BG-S4);
-  `phone_heartbeat`; `request_status` (only for the person's own request IDs of these calls); `send_token_revoke`;
-  a number-check receiver's `number_check_receive` and `number_check_receiver_beat` (RV-S1).
+  `phone_heartbeat`; `fence_event` (P288: a site fence entry or exit, not signed: nobody is at the phone);
+  `request_status` (only for the person's own request IDs of these calls); `send_token_revoke`;
+  a number-check receiver's `number_check_receive` and `number_check_receiver_beat` (RV-S1); the Inbox's
+  `waiting`, which under the token answers only the count and each item's mark.
 
 **A signature per late save (BG-S6).** Under the token, `self_correct`, `self_check_out`, `team_tasks.add` and
 `team_tasks.act` each carry `late_signed` (base64url of the UTF-8 JSON document the phone signed when the entry was
@@ -47,6 +49,11 @@ came from has ended: sign-out, the sign-in service's logout, the sign-in's maxim
 session of the person ended: a suspension, an away-today incident, the admin's `person_block`), `kill_switch`
 (`end_other_sessions`), `rekeyed` (a new phone key: a re-key or a replacement enrolled, or the key the token was
 issued under is no longer the enrolled one), `expired`.
+
+**Idle (P311; owner and MD, 20 December 2026).** The token is refused `send_token_invalid` (and not ended) while the person
+has not opened the app with the fingerprint for the owner's setting `send_key_idle_days` (Phone App Settings, default
+3, 1 to 30; owner only): the time of the last request of the key phone's normal app sign-in, which the sign-in
+already keeps (`idle`). At the next opening it works again.
 
 **Refusal codes:** `send_only` (a call or use the token does not cover; also the header together with another
 sign-in), `send_token_invalid` (unknown, ended or expired: the app asks for a new one at its next unlocked
@@ -80,6 +87,9 @@ LOCAL = 'unformat_send_token'
 TOKEN_MAX = 200  # characters: a token longer than any we issue is not looked up
 USE_WRITE_EVERY = 60  # seconds: the record's last use is written at most once a minute
 
+# Not an end: the person has not opened the app with the fingerprint for `send_key_idle_days` (P311); refused
+# `send_token_invalid` until the next opening, the record stays live.
+IDLE = 'idle'
 # Why a token ended.
 REPLACED, REVOKED, SIGNED_OUT, USER_DISABLED, KEY_SUSPENDED, SESSIONS_ENDED, KILL_SWITCH, REKEYED, EXPIRED = (
     'replaced', 'revoked', 'signed_out', 'user_disabled', 'key_suspended', 'sessions_ended', 'kill_switch',
@@ -96,6 +106,9 @@ CALLS = {
     _P + 'team_tasks.api.add': 'team_tasks.add',
     _P + 'team_tasks.api.act': 'team_tasks.act',
     _P + 'custom_hr.api.phone_heartbeat': None,
+    # P288 (owner, 17 December 2026): a fence crossing happens with nobody at the phone, so it is sent by the job; not
+    # signed by the phone key (a signature needs a fingerprint), like the heartbeat (fence_times.record).
+    _P + 'custom_hr.api.fence_event': 'fence_event',
     _P + 'custom_hr.api.request_status': None,
     _P + 'custom_hr.api.send_token_revoke': None,
     # RV-S1 (10 December 2026): a receiver phone hands over the SMS it got and checks in while it is locked. Both
@@ -104,8 +117,13 @@ CALLS = {
     # 10 December 2026, option A), so a copied token alone marks nothing. The key is registered with the session only.
     _P + 'phone_app.api.number_check_receive': 'number_check_receive',
     _P + 'phone_app.api.number_check_receiver_beat': None,
+    # P297 (MD, 18 December 2026): the locked phone's background check reads how many decisions wait and their marks
+    # only; `waiting` answers nothing more under this token. The app home (`app_home`) needs the open app.
+    _P + 'notifications.api.waiting': None,
 }
 LOGGED = frozenset(name for name in CALLS.values() if name)
+# P241 (3d): the reasons that also remove the person's phone nodes from the private network.
+NODES_GO = (USER_DISABLED, KEY_SUSPENDED, SESSIONS_ENDED, REKEYED)  # not KILL_SWITCH: pressed on the key phone, the only phone with a node (review of #360)
 
 
 def call_names():
@@ -317,25 +335,46 @@ def key_mark(user):
 
 
 def sign_in_live(user, mark):
-    """Whether the phone app's sign-in the token was issued from is still live: an Active app token of the person
-    whose binding (portal.mobile) comes from the same browser sign-in and is itself active (not signed out, not
-    revoked at the sign-in service, not older than the native sign-in's maximum age, the user enabled). Frappe
-    revokes a token when it is refreshed and when the app signs out, so a live sign-in has a live token."""
+    """The binding of the phone app's sign-in the token was issued from, while it is still live (else None): an Active
+    app token of the person whose binding (portal.mobile) comes from the same browser sign-in and is itself active (not
+    signed out, not revoked at the sign-in service, not older than the native sign-in's maximum age, the user enabled).
+    Frappe revokes a token when it is refreshed and when the app signs out, so a live sign-in has a live token. When
+    more than one Active token shares that sign-in, the one opened last (P311: a stale one never makes the person
+    look idle)."""
     from erpnext_drive_integrations.portal import mobile, sso
     clients = mobile.clients()
     if not clients:
-        return False
+        return None
     mobile.init_state()
     names = frappe.get_all('OAuth Bearer Token', filters={'client': ['in', sorted(clients)], 'status': 'Active',
                                                          'user': user}, pluck='name')
+    live = []
     for name in names:
         with sso.registry() as db:
             binding = db.execute('SELECT * FROM mobile_tokens WHERE hash=? AND site=?',
                                  (mobile.digest(name), frappe.local.site)).fetchone()
         if binding is not None and binding['user'] == user and digest(binding['browser']) == mark and \
                 mobile.binding_device(binding) == 'phone' and mobile.active(binding):
-            return True
-    return False
+            live.append(binding)
+    return max(live, key=_opened_at, default=None)
+
+
+def _opened_at(binding):
+    """When the app was last opened on this sign-in (`last_seen`), else when it signed in."""
+    from erpnext_drive_integrations.portal import mobile
+    return int(binding['last_seen'] if 'last_seen' in binding.keys() and binding['last_seen'] else
+               mobile.signed_in_at(binding))
+
+
+def idle(binding, now=None):
+    """P311 (owner and MD, 20 December 2026): whether the person has not opened the app with the fingerprint for
+    `send_key_idle_days`. An opening is a request of the key phone's normal app sign-in (`presence.check_request`
+    writes the binding's `last_seen`, at most once a minute; a background renewal of the sign-in keeps it, and a
+    request under this token never touches it). No new personal data: the time the sign-in already keeps."""
+    from erpnext_drive_integrations.custom_hr import app_settings
+    from erpnext_drive_integrations.portal import mobile
+    days = int(app_settings.value('send_key_idle_days'))
+    return (now or time.time()) - _opened_at(binding) > days * mobile.DAY
 
 
 def _sign_in_ends_at(binding):
@@ -374,6 +413,10 @@ def end(user, why):
     own work (a sign-out, a suspension, the kill switch): an error is logged."""
     if not user:
         return 0
+    if why in NODES_GO:
+        # P241 (3d): the person's phone nodes on the private network go too (a job; nothing where phones do not join).
+        from erpnext_drive_integrations.private_network import phone
+        phone.remove_nodes_later(user, why)
     try:
         names = _live(user)
         for name in names:
@@ -455,7 +498,8 @@ def _overridden(method):
 
 
 def why_not(record):
-    """Why a live record can no longer be used (one of the end reasons), or None. A sign-in service that cannot say
+    """Why a live record can no longer be used (one of the end reasons, or IDLE: not now, but not ended), or None. A
+    sign-in service that cannot say
     which key is enrolled refuses this request (`key_check_unavailable`) without ending the token."""
     from erpnext_drive_integrations.custom_hr import presence
     user = record['user']
@@ -465,10 +509,13 @@ def why_not(record):
         return USER_DISABLED
     if presence.suspended(user):
         return KEY_SUSPENDED
-    if not sign_in_live(user, record['session_mark']):
+    binding = sign_in_live(user, record['session_mark'])
+    if binding is None:
         return SIGNED_OUT
     if key_mark(user) != record['key_mark']:
         return REKEYED
+    if idle(binding):
+        return IDLE
     return None
 
 
@@ -489,6 +536,10 @@ def authenticate():
         refuse(_('This phone must be opened and unlocked once before it can send.'), INVALID,
                frappe.AuthenticationError)
     why = why_not(record)
+    if why == IDLE:
+        # Not ended: it works again once the person opens the app with the fingerprint.
+        refuse(_('This phone must be opened and unlocked once before it can send.'), INVALID,
+               frappe.AuthenticationError)
     if why:
         # Ended by a job queued now, whatever this request does: the refusal rolls the request back, and nothing in
         # a request commits (as presence._enqueue).

@@ -17,7 +17,9 @@ import secrets
 import frappe
 from frappe import _
 from frappe.rate_limiter import rate_limit
-from frappe.utils import add_days, escape_html, format_datetime, get_datetime, now_datetime
+from frappe.utils import add_days, escape_html, get_datetime, now_datetime
+
+from erpnext_drive_integrations.portal.site_locale import display_date, display_datetime
 
 DOCTYPE = "Response Request"
 DEFAULT_VALID_DAYS = 7  # used only when the admin has not set link_valid_days on the Response Rule
@@ -172,7 +174,7 @@ def is_test_copy():
 
 
 def send_email(req, url, subject, intro):
-    expires = format_datetime(req.expires_on, "dd MMM yyyy")
+    expires = display_date(req.expires_on)
     message = (f"<p>Dear {escape_html(req.recipient_name or 'Sir / Madam')},</p><p>{intro}</p>"
                f'<p><a href="{url}" style="font-size:18px;font-weight:bold">Open</a></p>'
                f"<p>This link works on <b>one device only</b> (the first one you open it on) until {expires}. "
@@ -298,10 +300,10 @@ def open_link(key):
     if row:
         status, answered_on = frappe.db.get_value(DOCTYPE, row.parent, ["status", "answered_on"])
         if status == "Answered":
-            return {"state": "answered", "answered_on": format_datetime(answered_on, "dd MMM yyyy, HH:mm")}
+            return {"state": "answered", "answered_on": display_datetime(answered_on)}
     req, channel = guard(key, opening=True)
     return {"state": "open", "purpose": req.purpose, "for": req.recipient_name,
-            "expires_on": format_datetime(req.expires_on, "dd MMM yyyy"), **handler(req).form_spec(req)}
+            "expires_on": display_date(req.expires_on), **handler(req).form_spec(req)}
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])

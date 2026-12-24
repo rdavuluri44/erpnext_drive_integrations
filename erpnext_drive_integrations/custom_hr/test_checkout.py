@@ -12,12 +12,13 @@ class CheckoutTests(TestCase):
 
     def run_job(self, state='Submitted', status='Present', hours=12, already_closed=False):
         check_in=datetime(2026,11,6,7,0)
-        doc=SimpleNamespace(state=state, attendance_status=status, check_in_time=check_in,
+        doc=SimpleNamespace(employee='EMP-1', state=state, attendance_status=status, check_in_time=check_in,
                             check_out_time=check_in+timedelta(hours=12) if already_closed else None)
         with patch.object(checkout,'now_datetime',return_value=check_in+timedelta(hours=hours)), \
-             patch.object(checkout.frappe,'get_all',return_value=['test-entry']), \
+             patch.object(checkout.frappe,'get_all',return_value=[SimpleNamespace(name='test-entry',employee='EMP-1')]), \
              patch.object(checkout.frappe,'get_doc',return_value=doc), \
              patch.object(checkout.frappe.db,'sql'), \
+             patch.object(checkout.frappe.db,'commit'), \
              patch.object(checkout.frappe.db,'set_value') as write:
             count=checkout.close_due_entries()
             return count,write.call_args
@@ -43,3 +44,4 @@ class CheckoutTests(TestCase):
     def test_exclude_absent_and_unsubmitted(self):
         for state,status in [('Draft','Present'),('Returned','Present'),('Submitted','Absent')]:
             self.assertEqual(self.run_job(state=state,status=status)[0],0)
+

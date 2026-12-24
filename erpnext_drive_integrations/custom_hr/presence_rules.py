@@ -41,6 +41,9 @@ PHONE_ONLY_ACTIONS = (VERIFY, APPROVE, PAY)
 PHONE_ONLY = 'phone_only'
 PHONE_ONLY_TEXT = {VERIFY: 'Verify this on your phone.', APPROVE: 'Approve this on your phone.',
                    PAY: 'Make this payment on your phone.'}
+# Payment documents: submitting one pays (owner: "pay only on the phone"). Also the types never amended from the phone
+# for now: payments are amended on the Desk only (owner, 16 December 2026; notifications.rules.AMEND_NOT_YET).
+PAY_DOCTYPES = ('Payment Entry', 'Payment Order', 'Payroll Entry', 'Salary Slip')
 
 
 class RuleError(ValueError):
@@ -401,6 +404,18 @@ def body_digest(body):
     return hashlib.sha256(body or b'').hexdigest()
 
 
+def signed_moment(document, zone=None):
+    """When the phone signed the decision, on the server's clock: `signed_at + clock_offset_s` (as `decision_problem`
+    reads it); None when it cannot be read."""
+    from erpnext_drive_integrations.custom_hr import late_save
+    from erpnext_drive_integrations.custom_hr.domain import RuleError as TimeError
+    try:
+        return late_save.parse(document.get('signed_at'), zone) + datetime.timedelta(
+            seconds=late_save.offset(document.get('clock_offset_s'), 1))
+    except TimeError:
+        return None
+
+
 def decision_problem(document, sent, now, window_seconds, zone=None, resend_seconds=0):
     """Why a signed decision is refused, as (code, field), or None. `document`: what the phone signed; `sent`: the
     same four values as this request has them (DECISION_SIGNED); `now`: the server's clock. The time it was signed,
@@ -412,15 +427,199 @@ def decision_problem(document, sent, now, window_seconds, zone=None, resend_seco
         value = document.get(key)
         if not isinstance(value, str) or not value or value != sent.get(key):
             return 'signature_mismatch', key
-    from erpnext_drive_integrations.custom_hr import late_save
-    from erpnext_drive_integrations.custom_hr.domain import RuleError as TimeError
-    try:
-        signed_at = late_save.parse(document.get('signed_at'), zone)
-        offset = late_save.offset(document.get('clock_offset_s'), 1)
-    except TimeError:
+    corrected = signed_moment(document, zone)
+    if corrected is None:
         return 'signature_invalid', 'signed_at'
-    corrected = signed_at + datetime.timedelta(seconds=offset)
     age = (now - corrected).total_seconds()
     if age < -int(window_seconds) or age > max(int(window_seconds), int(resend_seconds or 0)):
         return 'signature_expired', 'signed_at'
     return None
+
+
+# ---------- how late a signed decision may still arrive, by kind (P311; owner and MD, 20 December 2026) ----------
+# The app resends a signed decision by itself after a lost answer or no signal (MD, 11 December 2026). How long after
+# the fingerprint that may still be depends on what is decided: an owner-only setting per kind (Phone App Settings,
+# `decision_resend_hours_<kind>`), within bounds fixed in code (app_settings.DECISION_WINDOWS: at most 24 hours, 4
+# for payments; owner, 21 December 2026). 0 means "only with signal": the decision must arrive within
+# `decision_signature_seconds`, never as a late resend. A call that is none of these kinds (OTHER) keeps
+# `decision_resend_hours`. Every pay (PAY) is a payment, whatever the call. A document of no kind, or none named, takes
+# the fewest hours of any kind (UNKNOWN: fail closed).
+DECISION_KINDS = ('attendance', 'team_marks', 'leave', 'tasks', 'machinery_hours', 'petty_cash', 'purchases',
+                  'expenses', 'store_issues', 'payments')
+PAYMENTS = 'payments'
+OTHER = 'other'
+UNKNOWN = 'unknown'
+# A call that must always arrive with signal, with no setting at all (0 hours, fixed in code): linking a staff
+# record to its account decides who the person is for HR's requests (P311 after #391).
+SIGNAL_ONLY = 'signal_only'
+BY_DOCUMENT = 'by_document'  # a call that decides any document: the kind of that document (DOCUMENT_KINDS)
+
+
+def window_setting(kind):
+    """The setting that holds a kind's hours (not for UNKNOWN or SIGNAL_ONLY: `window_hours`)."""
+    return 'decision_resend_hours' if kind == OTHER else 'decision_resend_hours_' + kind
+
+
+def window_hours(kind, read):
+    """The hours a decision of `kind` may arrive late; `read(key)` gives a setting's value. UNKNOWN: the fewest of any
+    kind (payments' 0 by default: only with signal); SIGNAL_ONLY: always 0."""
+    if kind == SIGNAL_ONLY:
+        return 0
+    if kind == UNKNOWN:
+        return min(int(read(window_setting(k))) for k in DECISION_KINDS)
+    return int(read(window_setting(kind)))
+
+
+# The one-use mark lasts this long: the highest any window may be set to, decision_resend_hours (1-72) for a call of
+# no kind (every kind of app_settings.DECISION_WINDOWS is at most 24).
+MOST_HOURS = 72
+
+
+def decision_hours(method, action, doctype, read):
+    """The hours a signed decision may arrive late: its kind's (`decision_kind`); when the document it decides is of a
+    known kind too, the fewer of the two, so a call of a fixed kind never carries a stricter document along."""
+    hours = window_hours(decision_kind(method, action, doctype), read)
+    if doctype in DOCUMENT_KINDS:
+        hours = min(hours, window_hours(DOCUMENT_KINDS[doctype], read))
+    return hours
+
+
+def window_seconds(hours, read):
+    """How old (seconds after the fingerprint, on the server's clock) a decision with `hours` may be when it arrives:
+    its hours, never less than the seconds a fresh signature counts."""
+    return max(int(read('decision_signature_seconds')), int(hours) * 3600)
+
+
+# Every call that takes a signed decision (a whitelisted function of ours that reaches a verify, approve or pay guard),
+# without the app's package prefix. tests/test_decision_windows.py finds them all in the code and fails when one is
+# missing here or one here no longer signs. A path not here (Frappe's own routes, a REST document route) is
+# BY_DOCUMENT.
+METHOD_KINDS = {
+    # attendance: a person's own days, HR's marks and corrections, the exceptions
+    'custom_hr.api.review': 'attendance',
+    'custom_hr.api.review_many': 'attendance',
+    'custom_hr.api.hr_confirm': 'attendance',
+    'custom_hr.api.attendance_exception_review': 'attendance',
+    'custom_hr.api.attendance_exception_record_day': 'attendance',
+    'custom_hr.api.hr_attendance_mark': 'attendance',
+    'custom_hr.api.hr_attendance_correct': 'attendance',
+    # team marks: a supervisor's marks of their team, verified; the face queue of those marks
+    'custom_hr.api.verify': 'team_marks',
+    'custom_hr.api.face_queue_resolve': 'team_marks',
+    'custom_hr.api.face_queue_reject': 'team_marks',
+    # HR's requests for another person (#391: Compensatory Leave Request, Attendance Request, Shift Assignment):
+    # attendance, and the fewer hours of the document's own kind when it has one (leave for a Compensatory Leave
+    # Request)
+    'custom_hr.api.hr_request_make': 'attendance',
+    'custom_hr.api.hr_request_decide': 'attendance',
+    'custom_hr.api.hr_request_cancel': 'attendance',
+    # leave
+    'custom_hr.api.hr_leave_apply': 'leave',
+    'custom_hr.api.hr_leave_cancel': 'leave',
+    'custom_hr.api.hr_leave_allocate': 'leave',
+    'custom_hr.api.hr_leave_allocation_decide': 'leave',
+    # payments: the payment apps' paying calls
+    'custom_hr.presence.pay_bulk_pay_and_submit': PAYMENTS,
+    'custom_hr.presence.pay_make_payout_with_razorpayx': PAYMENTS,
+    # any document: the kind of the document decided
+    'notifications.api.approval_decide': BY_DOCUMENT,
+    'notifications.api.approval_amend': BY_DOCUMENT,
+    'custom_hr.presence.bulk_workflow_approval': BY_DOCUMENT,
+    'custom_hr.presence.bulk_submit_cancel_or_update': BY_DOCUMENT,
+    'custom_hr.presence.run_doc_method': BY_DOCUMENT,
+    'custom_hr.presence.savedocs': BY_DOCUMENT,
+    'custom_hr.presence.data_import_start': BY_DOCUMENT,
+    'notifications.entry_points.bulk_submit_cancel_or_update': BY_DOCUMENT,
+    'notifications.entry_points.data_import_start': BY_DOCUMENT,
+    'notifications.entry_points.form_savedocs': BY_DOCUMENT,
+    'notifications.entry_points.run_doc_method': BY_DOCUMENT,
+    # other (decision_resend_hours): people, keys, devices, sites, settings, pay privacy, vendors, the private network
+    'custom_hr.api.admin_role_set': OTHER,
+    'custom_hr.api.admin_setting_set': OTHER,
+    'custom_hr.api.admin_user_enable': OTHER,
+    'custom_hr.api.create_shifts': OTHER,
+    'custom_hr.api.save_site': OTHER,
+    'custom_hr.api.face_registration_decide': OTHER,
+    'custom_hr.api.hr_employee_contact_save': OTHER,
+    'custom_hr.api.hr_employee_relink': SIGNAL_ONLY,  # who a staff record belongs to: only with signal, no setting
+    'custom_hr.api.person_block': OTHER,
+    'custom_hr.api.pn_join': OTHER,
+    'custom_hr.api.presence_incident_decide': OTHER,
+    'custom_hr.api.tablet_allow': OTHER,
+    'custom_hr.api.team_request_decide': OTHER,
+    'custom_hr.face_api.face_phone_lift': OTHER,
+    'custom_hr.face_api.face_unblock': OTHER,
+    # P311 (MD's standing rule, stricter only): bank details decide where money goes, so they are payments. Every
+    # employee document review too (the owner's agent, 21 December 2026, #459, within the owner's words "bank details
+    # counted as payments"): its types are not a fixed list on our side, so a bank proof (a cancelled cheque, a
+    # passbook) cannot be told from the others without a name match.
+    'custom_hr.pay_privacy.review_document': PAYMENTS,
+    'custom_hr.pay_privacy.review_request': PAYMENTS,
+    'custom_hr.site_boundary_service.close': OTHER,
+    'custom_hr.site_zones.decide_zone': OTHER,
+    'custom_hr.site_zones.propose_circle': OTHER,
+    'custom_hr.site_zones.propose_drawn': OTHER,  # P298: a zone drawn on the map, as propose_circle
+    'custom_hr.site_zones.retire_zone': OTHER,
+    'custom_hr.site_zones.zone_settings': OTHER,
+    'onboarding.amendment.approve': PAYMENTS,  # a vendor's bank details (P311)
+    'onboarding.vendor.approve': PAYMENTS,
+    'onboarding.vendor.reject': OTHER,
+    'phone_app.api.number_check_in_person': OTHER,
+    'phone_app.api.number_check_receiver_add': OTHER,
+    'phone_app.api.number_check_receiver_remove': OTHER,
+    'phone_app.mobile_signup.approve': OTHER,
+    'phone_app.mobile_signup.confirm_identity': OTHER,
+    'phone_app.mobile_signup.confirm_rekey': OTHER,
+    'phone_app.mobile_signup.refuse': OTHER,
+    'phone_app.mobile_signup.rekey_undo': OTHER,
+    'private_network.api.approve': OTHER,
+    'private_network.api.expire': OTHER,
+    'private_network.api.one_time_key': OTHER,
+    'private_network.api.remove': OTHER,
+    'private_network.waiting.approve': OTHER,
+    'private_network.waiting.refuse': OTHER,
+}
+# The kind of a document a BY_DOCUMENT call decides; a type not here is UNKNOWN (the strictest). Every paying type is a payment, and so
+# is a Journal Entry (a bank or cash entry pays when it is submitted).
+DOCUMENT_KINDS = {
+    **{doctype: 'attendance' for doctype in ('Attendance', 'Attendance Request', 'Employee Checkin', 'Shift Request',
+                                             'Field Attendance Entry', 'Field Attendance Exception')},
+    'Field Face Capture': 'team_marks',
+    **{doctype: 'leave' for doctype in ('Leave Application', 'Leave Allocation', 'Compensatory Leave Request')},
+    **{doctype: 'tasks' for doctype in ('Team Task', 'Task')},
+    **{doctype: 'petty_cash' for doctype in ('Employee Advance',)},
+    **{doctype: 'purchases' for doctype in ('Purchase Order', 'Purchase Invoice', 'Purchase Receipt', 'Material Request',
+                                            'Supplier Quotation', 'Request for Quotation')},
+    'Expense Claim': 'expenses',
+    'Stock Entry': 'store_issues',
+    **{doctype: PAYMENTS for doctype in PAY_DOCTYPES + ('Payment Request', 'Journal Entry')},
+}
+PACKAGE = 'erpnext_drive_integrations.'
+# Document types whose approval may pay at once (presence.pays: a Purchase Invoice paid at once); the page cannot tell
+# before, so the phone says "Needs signal" and keeps it no longer than the fewest hours. The server rechecks the pay.
+MAY_PAY_DOCTYPES = ('Purchase Invoice',)
+
+
+def decision_kind(method, action=None, doctype=None):
+    """The kind a signed decision is, for its late-resend window: PAY is always a payment; a call of METHOD_KINDS its
+    kind; a call that decides any document (BY_DOCUMENT, or a path not in the table) the kind of that document; else
+    UNKNOWN (the strictest window)."""
+    if action == PAY:
+        return PAYMENTS
+    method = str(method or '')
+    short = method[len(PACKAGE):] if method.startswith(PACKAGE) else method
+    kind = METHOD_KINDS.get(short, BY_DOCUMENT)
+    return DOCUMENT_KINDS.get(doctype, UNKNOWN) if kind == BY_DOCUMENT else kind
+
+
+def decision_windows(values):
+    """bootstrap's `decision_windows`: the hours of every kind (from the settings `values`), the kind of every call and
+    document type, and the seconds a fresh signature counts (`signal_seconds`), so the app can say "Needs signal"
+    before the fingerprint and keep a decision no longer than its kind allows. A call or document type the phone finds
+    in neither table takes the fewest hours (UNKNOWN). The server decides again at arrival."""
+    kinds = {kind: int(values[window_setting(kind)]) for kind in DECISION_KINDS + (OTHER,)}
+    kinds[SIGNAL_ONLY] = 0
+    return {'hours': kinds, 'signal_seconds': int(values['decision_signature_seconds']), 'pay_kind': PAYMENTS,
+            'methods': {PACKAGE + m: k for m, k in sorted(METHOD_KINDS.items())},
+            'documents': dict(sorted(DOCUMENT_KINDS.items())), 'other': OTHER, 'by_document': BY_DOCUMENT,
+            'unknown': UNKNOWN, 'may_pay': list(MAY_PAY_DOCTYPES)}

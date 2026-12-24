@@ -61,7 +61,7 @@ def setting(name, value):
         return default
     try:
         number = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise RuleError(f'{name.replace("_", " ").capitalize()} must be a whole number.') from None
     if not low <= number <= high:
         raise RuleError(f'{name.replace("_", " ").capitalize()} must be between {low} and {high}.')

@@ -1,0 +1,174 @@
+{
+  "doctype": "DocType",
+  "name": "Computer Change Request",
+  "module": "Custom HR",
+  "engine": "InnoDB",
+  "autoname": "hash",
+  "sort_field": "modified",
+  "sort_order": "DESC",
+  "description": "A settings change an admin started on a computer and confirms with the key phone (P364; owner, 22 December 2026). It changes nothing by itself: the setting is saved only by the signed call from the same person's key phone. A saved or stopped one stays as the record of who, what, when, from which computer sign-in and on which phone. Made and closed only through custom_hr/computer_changes.py.",
+  "field_order": [
+    "user",
+    "state",
+    "setting_page",
+    "setting_key",
+    "before_value",
+    "new_value",
+    "reason",
+    "expires_at",
+    "computer_mark",
+    "computer_signed_in_at",
+    "closed_at",
+    "closed_because",
+    "phone_mark",
+    "phone_signed_in_at",
+    "saved_request_id",
+    "public_id",
+    "computer_session",
+    "open_key"
+  ],
+  "fields": [
+    {
+      "fieldname": "user",
+      "label": "User",
+      "fieldtype": "Link",
+      "read_only": 1,
+      "options": "User",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "state",
+      "label": "State",
+      "fieldtype": "Select",
+      "read_only": 1,
+      "options": "Waiting\nDone\nCancelled",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "setting_page",
+      "label": "Settings page",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "reqd": 1
+    },
+    {
+      "fieldname": "setting_key",
+      "label": "Setting",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "before_value",
+      "label": "Value before",
+      "fieldtype": "Long Text",
+      "read_only": 1
+    },
+    {
+      "fieldname": "new_value",
+      "label": "New value",
+      "fieldtype": "Long Text",
+      "read_only": 1
+    },
+    {
+      "fieldname": "reason",
+      "label": "Reason",
+      "fieldtype": "Small Text",
+      "read_only": 1,
+      "reqd": 1
+    },
+    {
+      "fieldname": "expires_at",
+      "label": "Can be confirmed until",
+      "fieldtype": "Datetime",
+      "read_only": 1,
+      "reqd": 1
+    },
+    {
+      "fieldname": "computer_mark",
+      "label": "Computer sign-in",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "description": "The first 12 characters of the computer's session, as the kill switch lists it."
+    },
+    {
+      "fieldname": "computer_signed_in_at",
+      "label": "Computer signed in at",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "closed_at",
+      "label": "Closed at",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "closed_because",
+      "label": "Closed because",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "description": "saved, cancelled, replaced (the person started another change) or not_me."
+    },
+    {
+      "fieldname": "phone_mark",
+      "label": "Confirmed on phone sign-in",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "description": "The first 12 characters of the phone app's sign-in."
+    },
+    {
+      "fieldname": "phone_signed_in_at",
+      "label": "Phone signed in at",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "saved_request_id",
+      "label": "The phone's request",
+      "fieldtype": "Data",
+      "read_only": 1
+    },
+    {
+      "fieldname": "public_id",
+      "label": "Code",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "reqd": 1,
+      "unique": 1,
+      "description": "The random one-time ID in the QR code. It gives no right by itself.",
+      "permlevel": 1,
+      "hidden": 1
+    },
+    {
+      "fieldname": "computer_session",
+      "label": "Session",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "reqd": 1,
+      "permlevel": 1,
+      "hidden": 1
+    },
+    {
+      "fieldname": "open_key",
+      "label": "Open key",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "unique": 1,
+      "description": "Set while the change waits: one waiting change per person.",
+      "permlevel": 1,
+      "hidden": 1
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "report": 1,
+      "export": 1
+    }
+  ]
+}

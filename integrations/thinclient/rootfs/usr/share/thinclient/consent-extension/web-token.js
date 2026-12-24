@@ -7,3 +7,13 @@ window.addEventListener('message', (e) => {
   window.thinclientWebToken = e.data.token;
   window.dispatchEvent(new CustomEvent('thinclient-web-token'));
 });
+// 20 December 2026: the desk's number ("" on a PC with one desk) and the thin client's short number ("v1.13"), for the
+// Desk page's user menu, as window.thinclientInfo = {tc_desk, tc_version}; the event "thinclient-info" says they arrived.
+window.addEventListener('message', (e) => {
+  const d = e.data;
+  if (e.source !== window || !d || d.type !== 'thinclient-info') return;
+  const desk = typeof d.tc_desk === 'string' && /^[1-9]?$/.test(d.tc_desk) ? d.tc_desk : '';
+  const version = typeof d.tc_version === 'string' && /^(v1\.[1-9][0-9]{0,4}( test)?)?$/.test(d.tc_version) ? d.tc_version : '';
+  window.thinclientInfo = Object.freeze({tc_desk: desk, tc_version: version});
+  window.dispatchEvent(new CustomEvent('thinclient-info'));
+});

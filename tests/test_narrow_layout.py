@@ -83,7 +83,7 @@ class OtherAppsAtPhoneWidthTests(unittest.TestCase):
         dms = (ROOT / 'integrations/dms/cloud_session/session.js').read_text(encoding='utf-8')
         self.assertIn("#sidebarMenu ul.uf-group-items{display:flex!important;flex-direction:column}", dms)
         self.assertIn("#sidebarMenu ul.uf-group-items>li.uf-keep{order:99}", dms)
-        self.assertIn("/cloud-session.js?v=20261202-p153", (ROOT / 'integrations/dms/cloud_session/middleware.py').read_text(encoding='utf-8'))
+        self.assertIn("/cloud-session.js?v=20261224-p198", (ROOT / 'integrations/dms/cloud_session/middleware.py').read_text(encoding='utf-8'))
 
     def test_drive_menu_has_a_menu_icon_and_search_first(self):
         drive = (ROOT / 'integrations/drive/workspace.js').read_text(encoding='utf-8')
@@ -95,7 +95,7 @@ class OtherAppsAtPhoneWidthTests(unittest.TestCase):
         # and Search is drawn from an entry that is not the current place, like the entries under it
         self.assertIn("#mobile-nav-button{font-size:0!important;gap:0!important}#mobile-nav-button>.oc-icon{display:none!important}", drive)
         self.assertIn("const model=items.find(l=>!l.querySelector('.router-link-active,.active,[aria-current=\"page\"]'))||first;", drive)
-        self.assertIn("workspace-20261205-desk11.js", (ROOT / 'integrations/drive/config/web-with-picker.json').read_text(encoding='utf-8'))
+        self.assertIn("workspace-20261224-erp.js", (ROOT / 'integrations/drive/config/web-with-picker.json').read_text(encoding='utf-8'))
 
     def test_drive_details_pane_is_a_panel_from_the_right(self):
         drive = (ROOT / 'integrations/drive/workspace.js').read_text(encoding='utf-8')

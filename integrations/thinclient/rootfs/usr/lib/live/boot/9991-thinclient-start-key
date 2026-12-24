@@ -1,0 +1,28 @@
+#!/bin/sh
+# The stick's start screen gives way when live-boot fails (independent review, 22 December 2026). live-boot reads
+# every file in this folder in name order, so this one comes after its own 9990-initramfs-tools.sh, whose panic() it
+# wraps: before live-boot shows "BOOT FAILED!" and its reason (no medium, no system image, a mount that failed), and
+# before the start-up image's panic shell or its restart (panic=10 on our start lines), the keyboard helper of
+# init-top/thinclient-start-key is ended, the console gets its usual settings back and the screen is cleared
+# (Tc_screen_free, 0031-thinclient-verify), so the helper neither clears that text every second nor reads the keys
+# meant for the shell. Then live-boot's own panic() runs as before. A panic from initramfs-tools itself (outside
+# live-boot) ends the helper through scripts/panic/thinclient-start-key.
+# Only functions are defined here; nothing runs when it is read. Written with AI assistance (Claude Code).
+
+TC_LIVE_PANIC=${TC_LIVE_PANIC:-/lib/live/boot/9990-initramfs-tools.sh}   # live-boot's panic()
+
+panic ()
+{
+	if command -v Tc_screen_free > /dev/null 2>&1
+	then
+		Tc_screen_free
+	fi
+	# live-boot's panic() again (reading its file defines its functions anew), else initramfs-tools' own.
+	if [ -e "${TC_LIVE_PANIC}" ]
+	then
+		. "${TC_LIVE_PANIC}"
+	else
+		. /scripts/functions
+	fi
+	panic "$@"
+}

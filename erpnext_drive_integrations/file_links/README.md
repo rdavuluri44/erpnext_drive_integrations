@@ -88,12 +88,26 @@ points U4 to U7:
 |---|---|---|
 | `places` (GET) | nothing | `{projects: [{project, label, has_files, folders}]}`: the projects whose Drive space I may open, each with the folders of my own sites. `has_files` is false until the project's space exists. |
 | `drive_store.api.files` (GET; the photo store's call, unchanged) | `project`, `path` | the folders and files of one folder: `[{name, path, folder, size, modified, type}]`; with an empty `path`, my site folders. |
-| `details` (GET) | `project`, `path` | `{project, path, name, size, modified, type, version, image, sensitive, too_large}`. `version` changes when the file does (the app's cache key); `too_large` says `fetch` will refuse it. |
-| `fetch` (GET) | `project`, `path` | the file, as a download (`application/octet-stream`, attachment, `Content-Length`, `X-File-SHA256`, `Cache-Control: no-store`). The whole file; no `Range`. |
+| `details` (GET) | `project`, `path` | `{project, path, name, size, modified, type, version, image, sensitive, too_large, part_bytes, too_large_for_parts}`. `version` changes when the file does (the app's cache key); `too_large` says `fetch` will refuse the whole file (`max_file_mb`), `too_large_for_parts` that it refuses its parts too (`part_file_mb`); `part_bytes` is the length of one part (`part_mb`). |
+| `fetch` (GET) | `project`, `path`; for one part also `start` (a byte offset) and `version` (from `details`) | the file, as a download (`application/octet-stream`, attachment, `Content-Length`, `X-File-SHA256`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`). With `start`: bytes `start` to the end of the part (`part_bytes` long, shorter at the file's end), with the same headers but `X-Part-SHA256` (the part's) instead of `X-File-SHA256`, and `X-Part-Start`, `X-File-Size`, `X-File-Version`, `X-File-Checksum` (Drive's own checksums of the whole file, `SHA1:... MD5:... ADLER32:...`). The next part starts at `start` + `Content-Length`. See "A large file in parts" below. |
 | `chat_link` (POST) | `room` (the room's Matrix ID, `!...:server`), `project`, `path`, optional `always_latest`, `request_id` | `{link, state: open, inside: true, room, room_name, file_name, size, sha256, type, image, valid_until, valid_text, always_latest, address, message}`. Nothing is copied. Once per request ID. |
 | `chat_upload` (POST, multipart) | `room`, `name` (the file's name), the file in the part `file`, optional `always_latest`, `request_id` | as `chat_link`. The file is kept in the room's folder in Drive first. Once per request ID; the same ID with another file is refused (`request_id_mismatch`). |
 | `chat_file` (GET) | `link`, optional `preview=1` | the file, as `fetch` answers it; with `preview=1` a 256-pixel picture made by Drive (pictures only, shown inline). |
 
+- **A large file in parts** (P244, #225 need 11, 13 December 2026). A file larger than `max_file_mb` (or any file, over a
+  weak signal) reaches the phone in parts: the app reads `details`, then calls `fetch` with `start` = 0, 1 part,
+  2 parts ... and `version`, checks each part's `X-Part-SHA256`, keeps the parts in its encrypted cache and, after
+  a lost signal, goes on from the first byte it does not hold. Every part checks the person's folders again (a
+  person taken off a site stops getting parts at once), and Drive is asked for exactly that range of that version
+  (`Range` and `If-Match`): a file changed in between is refused (`file_changed`) and the app starts again; an
+  answer from Drive that is not exactly the range is never passed on. Only one part passes through this server at
+  a time (memory up to 8 MB, then a temporary file deleted when the answer is sent). Parts count against
+  `parts_per_person_hour`; opening a file in parts (a part at `start` 0, or the first part of a file version this
+  hour) also counts against `fetches_per_person_hour`, as a whole fetch does, while a resumed download does not. The
+  first opening of a file version by a person in an hour, whole or in parts, is written in Frappe's Access Log
+  (Project, the project, method `file_links.fetch`, the file's ending, the path in `page`); a log that cannot be
+  written fails the call, and the opening is marked only once the row is written, so the next try writes it. A PDF preview of office files is not built here
+  (OWNER-AGENT: later).
 - **The chat message.** The app posts `message` as the content of an ordinary `m.room.message`:
   `{msgtype: "m.text", body: "<name> (<size>)\n<address>\n<valid_text>", "com.unformat.file_link": {link, name,
   size, type, valid_until}}`. The app draws a file from the `com.unformat.file_link` part and opens it with
@@ -135,7 +149,10 @@ of wrong codes are saved with it.
   room now: never joined, only invited, left or removed), `no_chat_name` (the account has no chat name),
   `chat_unavailable` (the chat server cannot be asked, or chat is not set up on the site), `file_needed` (no part
   `file`), `file_empty`, `name_invalid`, `type_refused` (an ending of `chat_refused_types`), `not_an_image` (a
-  preview of something that is no picture), `not_found` (no such file sent in chat), and as ordinary answers of
+  preview of something that is no picture), `not_found` (no such file sent in chat), `part_invalid` (`fetch` with a
+  `start` that is no whole number inside the file, or without a `version`), `file_changed` (`fetch` in parts: the
+  file changed since `version`), `log_unavailable` (`fetch`: the Access Log could not be written; nothing is handed
+  over, the app tries again), and as ordinary answers of
   `chat_file`: `link_ended`, `link_revoked`, `file_changed`, `file_gone`, `file_too_large`, `drive_unavailable`.
 - Open calls: `not_available`, `rate_limited`, `link_not_found` (the same for every wrong secret), `link_ended`,
   `link_revoked`, `link_locked`, `download_limit`, `code_needed`, `code_expired`, `wrong_code` (with
@@ -270,9 +287,12 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `downloads_per_link_hour` | 20 | 5 to 200 | download tries on one link in an hour |
 | `links_per_person_day` | 50 | 1 to 1000 | links one person makes in a day |
 | `max_file_mb` | 100 | 1 to 2000 | the largest file a link hands over, in MB (also `fetch` and `chat_file`) |
-| `fetches_per_person_hour` | 120 | 10 to 2000 | files one signed-in person opens through the business system in an hour (`fetch`, `chat_file`) |
+| `fetches_per_person_hour` | 120 | 10 to 2000 | files one signed-in person opens through the business system in an hour (`fetch` whole or the opening of a file in parts, `chat_file`) |
 | `chat_files_per_person_day` | 200 | 1 to 5000 | files one person sends into chat in a day (`chat_link`, `chat_upload`) |
 | `chat_upload_mb` | 25 | 1 to 500 | the largest file uploaded into chat through the business system, in MB. Above 25 the site's own `max_file_size` and the proxy's request size must allow it too |
+| `part_file_mb` | 1000 | 1 to 10000 | the largest file the phone app fetches in parts, in MB (`fetch` with `start`) |
+| `part_mb` | 4 | 1 to 32 | the length of one part, in MB |
+| `parts_per_person_hour` | 600 | 10 to 10000 | parts one signed-in person fetches in an hour (counted apart from `fetches_per_person_hour`) |
 | `mail_recipients_max` | 20 | 1 to 100 | recipients one mail may send file links to |
 | `mail_files_max` | 10 | 1 to 50 | files one mail may carry as links |
 | `erp_mail_links_per_person_day` | 500 | 1 to 10000 | links one person sends with ERP mails in a day (counted apart from `links_per_person_day`) |
@@ -334,13 +354,19 @@ the site setting `cloud_test_mail_to` (a list; empty by default, so nothing goes
   else, not by browsing and not through the link page; an ended, a withdrawn and a changed link; the record of
   the room and of who opened; the upload's size limit, type list, empty and missing file; never writing over a
   file; the fetch and send limits; Drive's address, its token, a space's id and the bot's token in no answer, kept
-  answer or log; the feature switch; the records' new fields.
+  answer or log; the feature switch; the records' new fields. A large file in parts (`InParts`): the parts add up to
+  the file and resume from any part; each part checks the person's folders, its start and the version; a file
+  changed between parts, above `part_file_mb`, or Drive down; the parts limit apart from whole files; one Access
+  Log row per person and file version an hour; and at the wire, Drive asked by `Range` and `If-Match` and only an
+  exact 206 range passed on.
 - **Not tested here for chat and the project's space, to prove on the test site:** a real upload from the phone
   (multipart through the proxy and Frappe, up to `chat_upload_mb`); Drive's `PUT` with `If-None-Match: *` and the
   folder `Chat (rooms)` (a bracket in a path) at the pinned version; the company chat space being made; the bot's
   two reads against the real chat server, in a site room, a department room, a head-office room and a chat
   between two people; the message as Element Web and the phone app show it, and the address opened from the
-  Desk's chat screen; Drive's preview of a chat photo; that the document worker leaves both places alone; the real
+  Desk's chat screen; Drive's preview of a chat photo; Drive's `Range` and `If-Match` on a real large file at the
+  pinned version (206 with `Content-Range`, 412 for a changed file), and a resumed download on a phone over a weak
+  signal; the Access Log rows appearing after Frappe's flush; that the document worker leaves both places alone; the real
   request log (the same ID with another file); two people opening the same large file at once.
 - `tests/test_mail_erp_links.py` (the same fake Frappe and Drive; Frappe's mail and upload calls and its PDF
   maker stood in for): one link for a mail or one for each recipient; a sensitive file always with its code and

@@ -7,6 +7,11 @@ on:
 permissions:
   contents: read
   pull-requests: read
+# P312: a new push to a pull request cancels its superseded run. A description edit gets its own group, so it never
+# cancels a build, and a build never cancels the description check.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event.action == 'edited' && 'edit' || 'build' }}
+  cancel-in-progress: true
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -47,6 +52,9 @@ jobs:
             python tools/check_decisions_documented.py
           fi
       - run: python tools/check_repository.py
+      - name: A software TPM for the thin client's TPM proof (P366)
+        # the whole proof with tpm2-tools on swtpm (tests/test_thinclient_tpm_proof.py, SoftwareTpm)
+        run: sudo apt-get update -q && sudo apt-get install -y -q swtpm swtpm-tools tpm2-tools libtss2-tcti-swtpm0t64
       - run: python tools/run_unit_tests.py
       - run: python test_recovery_guard.py
         working-directory: integrations/authentik/invite-recovery
@@ -69,18 +77,91 @@ jobs:
 
   # The native Android app's own checks (P50; P100: the mobile app is checked in CI): logic tests, Android lint with
   # warnings as errors, the screen tests with the link robot and a debug build, with every library's checksum checked.
+  # P312: built once per push, only when an app file (or this workflow) changed, with Gradle's downloads kept between
+  # runs. A description edit (`edited`) never builds the app: only the `check` job reads the description.
   native-app:
+    if: ${{ github.event.action != 'edited' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: JDK 17 (installed on the runner)
-        run: echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
-      - name: Gradle 9.9.2, checksum checked (9.9.2 fixes the Gradle advisories published up to 19 November 2026)
+        with:
+          fetch-depth: 0
+      - name: Did an app file change?
+        id: changed
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          curl -sSfL -o "$RUNNER_TEMP/gradle.zip" https://services.gradle.org/distributions/gradle-9.9.2-bin.zip
+          # A push to main always builds. A pull request compares its head with its base; a push to another branch
+          # compares with main. The app's build reads only mobile-native/ (settings.gradle.kts includes :core and :app).
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          base="${BASE_SHA:-origin/main}"
+          # If the comparison cannot be made, build: a skipped build must never hide a change.
+          files=$(git diff --name-only "$base...$HEAD_SHA") || { echo "build=true" >> "$GITHUB_OUTPUT"; exit 0; }
+          if printf '%s\n' "$files" | grep -q -E '^(mobile-native/|\.github/workflows/check\.yml$)'; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "no app file changed: app build skipped"
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: JDK 17 (installed on the runner)
+        if: steps.changed.outputs.build == 'true'
+        run: echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+      # Only main's run saves: a pull request's copy (1.6 GB) can be read by no other one, and takes the room of main's
+      # copies in GitHub's 10 GB.
+      - name: Gradle's downloads kept between runs (P312)
+        id: gradle-kept
+        if: steps.changed.outputs.build == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.gradle/caches
+          key: gradle-${{ runner.os }}-${{ hashFiles('mobile-native/**/*.gradle.kts', 'mobile-native/gradle.properties', 'mobile-native/gradle/verification-metadata.xml') }}
+          restore-keys: gradle-${{ runner.os }}-
+      - name: Gradle 9.9.2, checksum checked (9.9.2 fixes the Gradle advisories published up to 19 November 2026)
+        if: steps.changed.outputs.build == 'true'
+        run: |
+          curl -sSfL --retry 5 --retry-all-errors --retry-max-time 600 -o "$RUNNER_TEMP/gradle.zip" https://services.gradle.org/distributions/gradle-9.9.2-bin.zip
           echo "971fcd7150ca4ba04852c0b2ca0d2d0ab9468e14b03473eab19528809914c76b  $RUNNER_TEMP/gradle.zip" | sha256sum -c -
           unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/gradle-9.9.2/bin" >> "$GITHUB_PATH"
+      - name: Robolectric's Android jars kept between runs (P312)
+        id: jars-kept
+        if: steps.changed.outputs.build == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/robolectric-jars
+          key: robolectric-${{ hashFiles('mobile-native/gradle/robolectric-jars.sha256') }}
+      - name: Robolectric's Android jars, checksum checked (downloaded only when not kept)
+        if: steps.changed.outputs.build == 'true'
+        run: |
+          # The folder is named by the hash of the pin list, as app/build.gradle.kts computes it; the build checks the jars again.
+          pins=mobile-native/gradle/robolectric-jars.sha256
+          dir="$HOME/robolectric-jars/$(tr -d '\r' < "$pins" | sha256sum | cut -d' ' -f1)"
+          mkdir -p "$dir"
+          tr -d '\r' < "$pins" | grep -v '^#' | grep . > "$RUNNER_TEMP/jars.sha256"
+          while read -r want jar; do
+            v="${jar#android-all-instrumented-}"; v="${v%.jar}"
+            # A kept jar with another hash is fetched again, or every later run would stop on it.
+            [ -f "$dir/$jar" ] && [ "$(sha256sum < "$dir/$jar" | cut -d' ' -f1)" = "$want" ] ||
+              curl -sSfL --retry 5 --retry-all-errors --retry-max-time 600 -o "$dir/$jar" "https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/$v/$jar"
+          done < "$RUNNER_TEMP/jars.sha256"
+          (cd "$dir" && sha256sum -c "$RUNNER_TEMP/jars.sha256")
+          echo "ORG_GRADLE_PROJECT_erpRobolectricJars=$HOME/robolectric-jars" >> "$GITHUB_ENV"
+      - name: Main's run keeps Robolectric's Android jars for every later run
+        if: steps.changed.outputs.build == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.jars-kept.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/robolectric-jars
+          key: ${{ steps.jars-kept.outputs.cache-primary-key }}
       - name: gradle checkAll
+        if: steps.changed.outputs.build == 'true'
         working-directory: mobile-native
         run: gradle checkAll --no-daemon --stacktrace
+      - name: Main's run keeps Gradle's downloads for every later run
+        if: steps.changed.outputs.build == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle-kept.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.gradle/caches
+          key: ${{ steps.gradle-kept.outputs.cache-primary-key }}

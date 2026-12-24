@@ -131,7 +131,44 @@ def worker_site(employee):
     if site or not employee:
         return site
     from erpnext_drive_integrations.custom_hr import teams
-    return teams.setup_site(employee)
+    # P285: a staff member (supervisor, engineer, HR Exec, project manager) is no deployed worker; their face belongs
+    # to the site where they serve, so its HR Exec registers it and its project manager confirms it.
+    return teams.setup_site(employee) or staff_site(employee)
+
+
+# P285 (owner's go, 16 December 2026): face check-in is for everyone (K6/D3, 2 December 2026), so the site's staff
+# members are registered like its workers. The team roles of a site's members (Field Site Member `team_role`).
+STAFF_TEAM_ROLES = ('Supervisor', 'Verifier', 'HR Exec', 'Approver')
+
+
+def staff_rows(sites=None, user=None):
+    """Enabled staff memberships of enabled sites, each with the member's active Employee: by site (`sites`) or by
+    person (`user`). Sorted by site, so a member of several sites always gets the same one."""
+    if not sites and not user:
+        return []
+    where, values = [], {'roles': STAFF_TEAM_ROLES}
+    if sites:
+        where.append('m.parent IN %(sites)s')
+        values['sites'] = tuple(sites)
+    if user:
+        where.append('m.user = %(user)s')
+        values['user'] = user
+    return frappe.db.sql(f'''SELECT e.name AS employee, m.parent AS site FROM `tabField Site Member` m
+        JOIN `tabField Site` s ON s.name = m.parent JOIN `tabEmployee` e ON e.user_id = m.user
+        WHERE m.parenttype = 'Field Site' AND m.enabled = 1 AND s.enabled = 1 AND m.team_role IN %(roles)s
+        AND e.status = 'Active' AND {' AND '.join(where)} ORDER BY m.parent, e.name''', values, as_dict=True)
+
+
+def staff_site(employee):
+    """The site where this staff member serves (the first by name when several), or None (P285)."""
+    user = frappe.db.get_value('Employee', employee, 'user_id')
+    rows = staff_rows(user=user) if user else []
+    return rows[0].site if rows else None
+
+
+def staff_of(site):
+    """The active staff members of this site's project, by Employee (P285)."""
+    return sorted({row.employee for row in staff_rows(sites=project_sites(site))})
 
 
 def worker_supervisor(employee):
@@ -171,15 +208,30 @@ def require_registrar(employee, user):
     # A project manager at any site registers no face at any site, whatever other roles they hold (owner,
     # 1 December 2026, G1).
     refuse_project_manager(user)
+    gap = registrar_gap(user, worker_user, worker_site(employee))
+    if gap:
+        refuse(gap, 'not_allowed', frappe.PermissionError)
+
+
+def registrar_gap(user, worker_user, site):
+    """Why this registrar, who is no project manager, may not register this person's face at this site, or None.
+    Shared by `require_registrar` and the people list's `may_enrol` for staff (P285), so the two never differ."""
     if is_manager(user) or is_hr_head(user):
-        return
+        return None
     # An HR person's own face (an HR Exec's, say) is registered by the HR Head or the admin, never by a fellow HR
     # Exec (review of P159, L11).
     if worker_user and HR_ROLES & set(frappe.get_roles(worker_user)):
-        refuse('An HR person’s face is registered by the HR Head or the admin.', 'not_allowed', frappe.PermissionError)
-    if not may_register(user, worker_site(employee)):
-        refuse('Only the HR Exec of the worker’s project, the HR Head or the admin registers a face.', 'not_allowed',
-               frappe.PermissionError)
+        return 'An HR person’s face is registered by the HR Head or the admin.'
+    if not may_register(user, site):
+        return 'Only the HR Exec of the worker’s project, the HR Head or the admin registers a face.'
+    return None
+
+
+def may_register_person(user, worker_user, site):
+    """`require_registrar` as a yes or no, for the people list (P285)."""
+    from erpnext_drive_integrations.custom_hr.access import project_manager_anywhere
+    return bool(worker_user != user and not project_manager_anywhere(user)
+                and registrar_gap(user, worker_user, site) is None)
 
 
 def may_remove(user):
@@ -272,6 +324,11 @@ def changed(employee, action='Changed'):
 
 def delete_templates(employee):
     if frappe.db.exists(ENROLMENT, employee):
+        # P290's alerts about this registration (open or closed) go with it, in the same transaction: closed and taken
+        # off the phones, then removed, because Frappe refuses to delete a record that a Notification Record still
+        # points to (found on the test site, 20 December 2026). Its history stays on its Biometric Consent.
+        resolve_alert(employee)
+        frappe.db.delete('Notification Record', {'reference_doctype': ENROLMENT, 'reference_name': employee})
         frappe.delete_doc(ENROLMENT, employee, ignore_permissions=True, delete_permanently=True,
                           flags=frappe._dict(field_service=True))
         changed(employee, 'Removed')
@@ -372,8 +429,13 @@ def hr_managers():
 
 
 def site_approvers(site):
-    return sorted(set(frappe.get_all('Field Site Member', filters={'parent': site, 'team_role': 'Approver',
-                                                                   'enabled': 1}, pluck='user'))) if site else []
+    """The site's project managers: enabled Approver members of an enabled site, whose user is enabled (P290 review: a
+    disabled user is nobody's second project manager)."""
+    if not site or not frappe.db.get_value('Field Site', site, 'enabled'):
+        return []
+    users = set(frappe.get_all('Field Site Member', filters={'parent': site, 'team_role': 'Approver', 'enabled': 1},
+                               pluck='user'))
+    return sorted(u for u in users if u and frappe.db.get_value('User', u, 'enabled'))
 
 
 def tell(people, title, doctype=None, name=None, skip=None):
@@ -496,11 +558,15 @@ def enrol(employee, photos, consent, live_step=None, override_reason=None, point
     if override and kind is None:
         kind = 'look_alike'
     second = kind is not None
+    # P290: a first registration is listed for HR (`registrations_list`), with the new face's closest score against
+    # every other confirmed face (only the score; whose face is never kept here).
+    listed = dict(registration_kind=FIRST, registration_site=worker_site(worker.name), registration_state='Waiting',
+                  closest_other_score=closest_other(templates, others, limits)) if kind == FIRST else {}
     end_consent(worker.name, 'Replaced', 'Enrolled again')
     record = save_doc(frappe.get_doc(dict(doctype=CONSENT, employee=worker.name, employee_name=worker.employee_name,
                                           status='Active', accepted_at=now_datetime(), recorded_by=user,
                                           identity_checked_by=user, live_step_passed=passed, **agreement,
-                                          **override)))
+                                          **override, **listed)))
     doc = frappe.get_doc(ENROLMENT, worker.name) if exists else frappe.new_doc(ENROLMENT)
     doc.update(dict(employee=worker.name, employee_name=worker.employee_name, site=worker_site(worker.name),
                     consent=record.name))
@@ -553,6 +619,54 @@ def has_confirmed_face(employee):
     return bool(frappe.db.exists(ENROLMENT, {'employee': employee, 'templates': ['is', 'set']}))
 
 
+def closest_other(templates, others, limits):
+    """P290: the new face's highest score against any other employee's confirmed face of this model, rounded to four
+    places; None when there is no other face. Only the number: never whose face it is."""
+    nearest = face.same_face_elsewhere(templates, others, dict(limits, same_face=-1.0))
+    return nearest[1] if nearest else None
+
+
+def check_in_needed(employee):
+    """P290 (owner, 17 December 2026, decision (a) on #225): a first registration waits for the project manager (P156),
+    and checking in needs a confirmed face, so a project manager without a confirmed face of their own could never
+    confirm the first faces of a new site. Deciding a waiting first registration therefore needs no check-in today
+    while the person deciding has an active employee record but no confirmed face. Every other decision, and this one
+    once their own face is confirmed, keeps "check in first" (P172). Review of P290 (no manual cheating): a first
+    registration that looked like someone else's face (`look_alike_first`) keeps it, and so does a decider whose own
+    face was found wrong or whose own first registration was rejected (`own_face_refused`)."""
+    from erpnext_drive_integrations.custom_hr import presence
+    user = frappe.session.user
+    waiting = frappe.db.get_value(ENROLMENT, employee, ['pending_kind', 'consent', 'pending_enrolled_by'], as_dict=True)
+    # Second Opus recheck: only the person who may decide it is ever exempt, so the answer (`no_check_in` or not) tells
+    # nobody else whether a worker has a waiting first or look-alike registration.
+    if not waiting or waiting.get('pending_kind') != FIRST or not may_confirm(employee, user, waiting.get('pending_enrolled_by'), FIRST):
+        return True
+    from erpnext_drive_integrations.custom_hr import teams
+    if not teams.is_project_manager(worker_site(employee), user):
+        return True  # the HR Head deciding a sole project manager's first face: the full gate (P290)
+    if look_alike_first(waiting.get('consent')):
+        return True
+    own = presence.employee_of(user)
+    return not own or has_confirmed_face(own) or own_face_refused(user, own)
+
+
+def look_alike_first(consent):
+    """A first registration registered anyway although it looked like another employee's face (P125: the consent's
+    `look_alike_of`): it keeps the check-in for its decision (review of P290)."""
+    return bool(consent and frappe.db.get_value(CONSENT, consent, 'look_alike_of'))
+
+
+def own_face_refused(user, employee):
+    """The person's own face was deleted as a wrong face, or a registration of their own face was rejected, of any kind
+    (review of P290): no exemption from the check-in for them. Every Employee record of the user counts (a rehire gets
+    a new record). A decision since P290 is marked `registration_state`; one before it is known by its end reason."""
+    employees = sorted(set(frappe.get_all('Employee', filters={'user_id': user}, pluck='name') or []) | {employee})
+    mine = {'employee': ['in', employees]}
+    return bool(frappe.db.exists(CONSENT, dict(mine, end_code='wrong_face'))
+                or frappe.db.exists(CONSENT, dict(mine, registration_state='Rejected'))
+                or frappe.db.exists(CONSENT, dict(mine, end_reason=['like', '%registration rejected%'])))
+
+
 def first_or(kind, employee):
     """The kind of a registration, with a first one named as such (owner, 1 December 2026: a first registration
     waits for the project manager's approval like a second one, and until then the worker is not registered).
@@ -581,7 +695,77 @@ def notify_confirmers(employee, user, kind=None):
              FIRST: 'A first face registration needs your approval',
              MODEL_CHANGE: 'A face registered again after the face model changed needs your approval'}.get(
         kind, 'A second face registration needs your confirmation')
-    tell(site_approvers(worker_site(employee)), title, ENROLMENT, employee, skip=user)
+    site = worker_site(employee)
+    tell(site_approvers(site), title, ENROLMENT, employee, skip=user)
+    if kind == FIRST:
+        alert_confirmers(employee, user, site)
+
+
+# The state a waiting first registration's alert is made for (notifications.service.state_now reads it back).
+ALERT_STATE = 'first'
+
+
+def confirmers(employee):
+    """P290: who may confirm this worker's waiting first registration now (`may_confirm`): the site's project managers,
+    and the HR Head only for a site's only project manager. Empty when no first registration waits."""
+    row = frappe.db.get_value(ENROLMENT, employee, ['awaiting_confirmation', 'pending_kind', 'pending_enrolled_by'],
+                              as_dict=True)
+    if not row or not row.awaiting_confirmation or row.pending_kind != FIRST:
+        return []
+    site = worker_site(employee)
+    return [u for u in sorted(set(site_approvers(site)) | set(hr_managers()))
+            if may_confirm(employee, u, row.pending_enrolled_by, FIRST)]
+
+
+def alert_confirmers(employee, user=None, site=None):
+    """P290 (owner's agent on #225, 17 December 2026): a waiting first registration rings on the phones of the people
+    who may confirm it (`confirmers`), as an approval (`decide`, high priority, like a team's marks), through the
+    notification service: data only, no name, no face, never the worker or the person who registered it. The alerts
+    follow who may decide (Opus review): run again on a re-registration, a move of the worker, a project manager joining
+    or leaving the site, and hourly (notifications.service.heal); whoever no longer may decide loses it. Closed when it
+    is decided (`resolve_alert`), and reminded hourly like every approval. `user` and `site` are kept for the callers."""
+    if (frappe.conf.get('cloud_features') or {}).get('notifications', True) is False:
+        return
+    try:
+        from erpnext_drive_integrations.notifications import rules as notice_rules
+        from erpnext_drive_integrations.notifications import service as notices
+        people = confirmers(employee)
+        notices.close_others(ENROLMENT, employee, people)
+        notices.notify(people, notice_rules.DECIDE, ENROLMENT, employee, reason='approval', state=ALERT_STATE,
+                       site=worker_site(employee))
+    except Exception:  # noqa: BLE001 - the bell (tell) and the list already reach them; never fail the registration
+        frappe.log_error(title='Face registration: the project managers were not alerted')
+
+
+def waiting_firsts(site=None):
+    """The workers whose first registration waits, of one site or all."""
+    filters = {'awaiting_confirmation': 1, 'pending_kind': FIRST}
+    if site:
+        filters['site'] = site
+    return frappe.get_all(ENROLMENT, filters=filters, pluck='name')
+
+
+def on_assignment_change(doc, method=None):
+    """A worker moved to another site (or their team ended): their waiting first face's alerts follow (P290)."""
+    if doc.get('employee') and doc.employee in set(waiting_firsts()):
+        alert_confirmers(doc.employee)
+
+
+def on_site_update(doc, method=None):
+    """A project manager joined or left the site (its member list), or the site was switched off: the alerts of the
+    site's waiting first faces follow (P290). The worker's own site is read again, not only the enrolment's."""
+    for employee in set(waiting_firsts(doc.name)) | {
+            e for e in waiting_firsts() if worker_site(e) == doc.name}:
+        alert_confirmers(employee)
+
+
+def resolve_alert(employee):
+    """The registration was decided (or is gone): its waiting alerts close and leave the phones."""
+    try:
+        from erpnext_drive_integrations.notifications import service as notices
+        notices.resolve(ENROLMENT, employee)
+    except Exception:  # noqa: BLE001 - the hourly check closes it (notifications.service.heal, state_now)
+        frappe.log_error(title='Face registration: the waiting alert was not closed')
 
 
 def may_confirm(employee, user, enrolled_by, kind=None, requested_by=None):
@@ -589,13 +773,24 @@ def may_confirm(employee, user, enrolled_by, kind=None, requested_by=None):
     second, look-alike, re-registration, after a deletion; owner, 1 December 2026: confirming is an approval, the
     project manager's job), and never the person who registered the face, nor the one who asked for the
     re-registration, nor the worker. A worker without a site has no project manager: nobody decides until they are
-    assigned (`confirm_registration` refuses with `worker_has_no_site`). `kind` is kept for the callers."""
-    if user in (enrolled_by, requested_by) or frappe.db.get_value('Employee', employee, 'user_id') == user:
+    assigned (`confirm_registration` refuses with `worker_has_no_site`). One narrow exception (P290, owner 17 December
+    2026): the first face of the site's only project manager is decided by the HR Head (`hr_head_decides`)."""
+    worker_user = frappe.db.get_value('Employee', employee, 'user_id')
+    if user in (enrolled_by, requested_by) or worker_user == user:
         return False
     site = worker_site(employee)
     # The project manager of the site, as a member: not the admin, not HR (P159: fixed in the code).
     from erpnext_drive_integrations.custom_hr import teams
-    return bool(site and teams.is_project_manager(site, user))
+    return bool(site and teams.is_project_manager(site, user)) or hr_head_decides(site, worker_user, user, kind)
+
+
+def hr_head_decides(site, worker_user, user, kind):
+    """P290 (owner, 17 December 2026, on #225): a site's only project manager cannot confirm their own first face, and
+    no other project manager of the site exists to do it, so in that one case the HR Head (HR Manager) confirms or
+    rejects it, with every rule of an approval (the day's check-in, the key phone, the signature: never the P290
+    check-in exemption). Any other worker, any other kind, or a second project manager on the site: no."""
+    return bool(kind == FIRST and site and worker_user and is_hr_head(user)
+                and site_approvers(site) == [worker_user])
 
 
 def may_confirm_somewhere(employee, user, enrolled_by, requested_by=None):
@@ -626,6 +821,8 @@ def registrations_to_confirm(site=None):
             continue
         look_alike = bool(row.consent and frappe.db.get_value(CONSENT, row.consent, 'look_alike_of'))
         found.append({'employee': row.employee, 'employee_name': row.employee_name, 'site': row.site,
+                      # P290 (Opus recheck): the site's name, for someone who is no member of it (the HR Head).
+                      'site_label': frappe.db.get_value('Field Site', row.site, 'site_name') if row.site else None,
                       'registered_by': row.pending_enrolled_by, 'registered_at': row.pending_enrolled_at,
                       'version': str(row.pending_enrolled_at) if row.pending_enrolled_at else None,
                       'look_alike': look_alike, 'replaces_a_face': bool(row.angle_count),
@@ -640,6 +837,48 @@ def registrations_to_confirm(site=None):
     for field in ('registered_by', 'requested_by'):
         service.with_names(found, field, cache=people)
     return {'registrations': found}
+
+
+LIST_MOST = 50  # P290: the most rows of `registrations_list` at a time
+
+
+def registrations_list(start=0, limit=20):
+    """P290: every first face registration, newest first, for HR (HR Manager, HR User): who, when, registered by
+    whom, the closest score against another person's face, and the state: `waiting`, `confirmed`, `rejected`, or
+    `stopped` (it waited and its consent ended: registered again, or the person left). The HR Head sees every site's;
+    an HR Exec their projects' sites. No templates, no photographs. Paged: `start`, `limit` (1 to 50); `more`."""
+    user = require_user()
+    if not is_hr(user):
+        refuse('Only HR sees the list of new face registrations.', 'not_allowed', frappe.PermissionError)
+    try:
+        start, limit = (0 if start in (None, '') else int(start)), (20 if limit in (None, '') else int(limit))
+    except (TypeError, ValueError):
+        start, limit = -1, 0
+    if start < 0 or not 1 <= limit <= LIST_MOST:
+        refuse(f'Ask for a page of 1 to {LIST_MOST} rows from 0 on.', 'paging_invalid')
+    filters = {'registration_kind': FIRST}
+    if not is_hr_head(user):
+        filters['registration_site'] = ['in', site_ids(user, 'HR Exec') or ['']]
+    rows = frappe.get_all(CONSENT, filters=filters, fields=['name', 'employee', 'employee_name', 'registration_site',
+                                                            'accepted_at', 'recorded_by', 'closest_other_score',
+                                                            'registration_state', 'status', 'decided_by',
+                                                            'decided_at'],
+                          order_by='accepted_at desc, name desc', limit_start=start, limit_page_length=limit + 1)
+    found = []
+    for row in rows[:limit]:
+        state = (row.registration_state or 'Waiting').lower()
+        if state == 'waiting' and row.status != 'Active':
+            state = 'stopped'
+        found.append({'employee': row.employee, 'employee_name': row.employee_name, 'site': row.registration_site,
+                      'site_label': frappe.db.get_value('Field Site', row.registration_site, 'site_name')
+                      if row.registration_site else None, 'registered_at': row.accepted_at, 'registered_by': row.recorded_by,
+                      'closest_other_score': row.closest_other_score, 'state': state,
+                      'decided_by': row.decided_by, 'decided_at': row.decided_at})
+    from erpnext_drive_integrations.custom_hr import service
+    people = {}
+    for field in ('registered_by', 'decided_by'):
+        service.with_names(found, field, cache=people)
+    return {'registrations': found, 'more': len(rows) > limit}
 
 
 def same_registration(waiting_since, version):
@@ -663,7 +902,7 @@ def confirm_registration(employee, decision, reason=None, version=None):
     # P172: approve only on the key phone, after the day's check-in; nobody away today.
     from erpnext_drive_integrations.custom_hr import presence
     presence.decides(ENROLMENT, employee, field='pending_enrolled_at')  # the list's `version` (fifth review, 4)
-    presence.guard('approve')
+    presence.guard('approve', check_in=check_in_needed(employee))  # P290: a first registration, see check_in_needed
     user = require_user()
     if not frappe.db.exists(ENROLMENT, employee):
         refuse('There is no face registration of this worker.', 'not_registered')
@@ -693,6 +932,9 @@ def confirm_registration(employee, decision, reason=None, version=None):
         doc.update(dict(model_id=doc.pending_model_id, angle_count=doc.pending_angle_count, enrolled_by=registered_by,
                         enrolled_at=doc.pending_enrolled_at, templates=doc.pending_templates, **afresh()))
     doc.update(dict(NOTHING_PENDING, confirmed_by=user, confirmed_at=now_datetime(), confirmation_remarks=reason))
+    if doc.get('consent'):  # P290: HR's list of new registrations, and a rejection of any kind marked (own_face_refused)
+        frappe.db.set_value(CONSENT, doc.consent, {'registration_state': 'Confirmed' if decision == 'Confirm'
+                                                   else 'Rejected', 'decided_by': user, 'decided_at': now_datetime()})
     removed = False
     if decision == 'Reject' and not doc.templates:
         removed = delete_templates(employee)
@@ -705,6 +947,7 @@ def confirm_registration(employee, decision, reason=None, version=None):
         frappe.db.set_value(REREGISTRATION, request, {'state': 'Approved' if decision == 'Confirm' else 'Rejected',
                                                       'decided_by': user, 'decided_at': now_datetime(),
                                                       'decision_remarks': reason})
+    resolve_alert(employee)  # P290: decided here, so the other project managers' alerts go
     from erpnext_drive_integrations.custom_hr.service import notify
     if registered_by and registered_by != user:
         notify(registered_by, f'{"First" if kind == FIRST else "Second"} face registration '
@@ -981,16 +1224,23 @@ def server_match(site, user, attempt_id, employee, score=None):
                                 attempt_id=attempt_id, outcome='match', score=score)
 
 
-def session_failed_check(site, user, attempt_id, probe=None):
+def session_failed_check(site, user, attempt_id, probe=None, outcome=None, score=None):
     """One online face check that recognised nobody the caller records, (P155):
     a failed face check of the capture session, by its `attempt_id` (once), naming no worker until a mark by hand or
-    by a picked name uses it. Its face numbers are kept (encrypted) for a re-registration it may lead to."""
+    by a picked name uses it. Its face numbers are kept (encrypted) for a re-registration it may lead to. P354: with
+    why it failed (`failed_reason`) and the engine's best score before the team filter, kept on the server only."""
     from erpnext_drive_integrations.custom_hr import face_attempts
     return face_attempts.record(None, face_offline.FAILED_CHECK, now_datetime(), False, 'Online', user, site=site,
-                                attempt_id=attempt_id, probe=probe)
+                                attempt_id=attempt_id, probe=probe, outcome=outcome, score=score)
 
 
 OTHER_TEAM = 'This face looks like a worker you do not record; send it as a team capture and the approvers decide.'
+FAILED_REASONS = {face.PHOTO_OF_A_PHOTO: 'photo_of_photo', face.NOT_SURE_LIVE: 'not_live', OTHER_TEAM: 'other_team'}
+
+
+def failed_reason(result):
+    """P354: why a check recognised nobody, from the engine's own note constants, else its decision (none/uncertain)."""
+    return FAILED_REASONS.get(result.get('note'), result['decision'])
 
 
 def trial_site():
@@ -1058,6 +1308,9 @@ def identify(site, photo, shift=None, live_step=None, employee=None, attempt_id=
         refuse('The face engine could not read this photograph. Try again; if it repeats, tell HR.', 'engine_failed')
     if employee:
         picked = pick_check(site, user, employee, result, everything, attempt_id)
+    # P354 (owner, #468): a failed check's row keeps the engine's best score before the team filter (no worker named),
+    # so a near miss with another team's worker is not lost. Server only: it never enters the answer.
+    raw_best = result['candidates'][0][1] if result['candidates'] else None
     # A recognition here records nothing, so it clears no failed attempts (review of #218): only a recorded match
     # does (a synced capture, or a face capture the server matched and recorded).
     if not (is_hr(user) and hr_may_capture()):
@@ -1070,10 +1323,11 @@ def identify(site, photo, shift=None, live_step=None, employee=None, attempt_id=
         if not result['candidates'] and result['decision'] == 'uncertain' and 'note' not in result:
             result['decision'] = 'none'
     if not employee and attempt_id:
+        # P354: the score is the candidate's own entry, the number the app is shown; kept on the server only.
         if result['decision'] == 'match':
-            server_match(site, user, attempt_id, result['employee'], result.get('score'))
+            server_match(site, user, attempt_id, result['employee'], dict(result['candidates']).get(result['employee']))
         else:
-            session_failed_check(site, user, attempt_id, result.get('probe'))
+            session_failed_check(site, user, attempt_id, result.get('probe'), failed_reason(result), raw_best)
     if not trial_site():
         result.pop('live', None)  # a score to aim at would help someone tune a photo of a screen
     names = dict(frappe.get_all('Employee', filters={'name': ['in', [e for e, _ in result['candidates']] or ['']]},
@@ -1114,10 +1368,14 @@ def people(site):
     if not (manager or site_access(site, None, user) or supervised_users(site, user)):
         refuse('You do not have access to this site.', 'not_allowed', frappe.PermissionError)
     employees = roster_for(site)
-    if not employees:
+    # P285: the registrars (the admin, the HR Head, the project's HR Exec) also see the project's staff members, never
+    # themselves; a staff member who is also a deployed worker is listed once, as a worker.
+    staff = [e for e in staff_of(site) if e not in set(employees)] if manager else []
+    if not employees and not staff:
         return {'workers': []}
     model_id = str(engine().model_id)
-    enrolments = frappe.get_all(ENROLMENT, filters={'employee': ['in', employees]},
+    everyone = employees + staff
+    enrolments = frappe.get_all(ENROLMENT, filters={'employee': ['in', everyone]},
                                 fields=['employee', 'model_id', 'angle_count', 'awaiting_confirmation',
                                         'face_replaced_at'])
     replaced = {row.employee: row.face_replaced_at for row in enrolments if row.get('face_replaced_at')}
@@ -1127,8 +1385,16 @@ def people(site):
     assignments = {row.employee: row for row in frappe.get_all(
         'Field Worker Assignment', filters={'employee': ['in', employees]}, fields=['employee', 'site', 'supervisor'])}
     workers = []
-    for row in frappe.get_all('Employee', filters={'name': ['in', employees]}, fields=['name', 'employee_name', 'designation'],
-                              order_by='employee_name asc'):
+    staff_set = set(staff)
+    for row in frappe.get_all('Employee', filters={'name': ['in', everyone]},
+                              fields=['name', 'employee_name', 'designation', 'user_id'], order_by='employee_name asc'):
+        if row.name in staff_set:
+            person = getattr(row, 'user_id', None)
+            if person == user:
+                continue  # nobody sees their own face in the list (R7); nobody registers it
+            here = worker_site(row.name)
+            workers.append(staff_entry(row, here, state, waiting, replaced, may_register_person(user, person, here)))
+            continue
         where = assignments.get(row.name)
         allowed = manager or bool(where and may_enrol(user, where.site, where.supervisor))
         if not allowed:
@@ -1144,6 +1410,17 @@ def people(site):
                         'face_event_at': str(replaced[row.name]) if row.name in replaced else None,
                         'may_enrol': bool(where and may_register(user, where.site, where.supervisor))})
     return {'workers': workers, 'removed': removed_faces(site, user, manager)}
+
+
+def staff_entry(row, site, state, waiting, replaced, may_register_them):
+    """A staff member in the people list (P285): the same fields as a worker, with `staff` true."""
+    face_now = state.get(row.name, 'not enrolled')
+    return {'employee': row.name, 'employee_name': row.employee_name, 'designation': row.designation, 'site': site,
+            'face': face_now, 'face_state': face_offline.face_state(face_now, row.name in waiting),
+            'awaiting_confirmation': row.name in waiting,
+            'face_event': 'replaced' if row.name in replaced else None,
+            'face_event_at': str(replaced[row.name]) if row.name in replaced else None,
+            'may_enrol': bool(may_register_them), 'staff': True}
 
 
 REMOVED_SHOWN_DAYS = 30  # how long a removed face stays in the people list, for the supervisor to learn of it

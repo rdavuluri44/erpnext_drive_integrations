@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The one folder the FileProvider may hand a file from: a project file opened from Drive, for one opening in
+     another app, read only (core DriveFiles DF10). Never the app's other files, never outside storage. -->
+<paths>
+    <files-path name="open" path="drive-open/" />
+</paths>

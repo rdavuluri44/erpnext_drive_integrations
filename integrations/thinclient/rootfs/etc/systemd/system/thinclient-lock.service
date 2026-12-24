@@ -1,0 +1,20 @@
+# The session lock (owner, 21 December 2026): Win+L and the lock after lock.idle_minutes without input, unlocked only by
+# the signed-in person's passkey; the session's end after web.idle_minutes without input. Listens on
+# /run/thinclient/lock.sock for the kiosk user and root only. If it ends while the screen is locked, it ends the session
+# when it starts again (never an unlock).
+[Unit]
+Description=Thin client session lock
+After=thinclient-settings.service thinclient-profile-ctl.service
+Wants=thinclient-profile-ctl.service
+Before=thinclient-kiosk.service
+
+[Service]
+ExecStart=/usr/local/sbin/thinclient-lock serve
+Restart=always
+RestartSec=1
+# Root without a mount namespace of its own: it starts the lock window as the kiosk user on sway's socket and talks to
+# sway's IPC socket and thinclient-profile-ctl. No NoNewPrivileges=: the lock window is a Chromium, started as the kiosk
+# user, and inherits it; the kiosk's own Chromium runs without it too (its sandbox is its own).
+
+[Install]
+WantedBy=multi-user.target

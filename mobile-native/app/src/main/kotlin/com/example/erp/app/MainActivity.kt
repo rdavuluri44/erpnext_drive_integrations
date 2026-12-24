@@ -1,15 +1,22 @@
 package com.example.erp.app
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.graphics.Color as AndroidColor
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.SystemBarStyle
@@ -23,6 +30,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -31,95 +39,572 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.fragment.app.FragmentActivity
-import com.example.erp.core.AccessRequest
+import androidx.lifecycle.lifecycleScope
+import com.example.erp.core.Spread
+import com.example.erp.core.Access
+import com.example.erp.core.ChatConnect
 import com.example.erp.core.AlertAction
-import com.example.erp.core.AppSettings
-import com.example.erp.core.Approval
-import com.example.erp.core.Format
+import com.example.erp.core.Door
+import com.example.erp.core.Grant
 import com.example.erp.core.KeyLoss
 import com.example.erp.core.KeyState
-import com.example.erp.core.Lead
 import com.example.erp.core.LockRules
+import com.example.erp.core.Maker
 import com.example.erp.core.OutdoorSwitch
-import com.example.erp.core.ParsedSettings
 import com.example.erp.core.Palettes
-import com.example.erp.core.Point
-import com.example.erp.core.Reply
-import com.example.erp.core.Saver
+import com.example.erp.core.SignIn
 import com.example.erp.core.Slot
+import com.example.erp.core.StartTimer
+import com.example.erp.core.StartWait
 import com.example.erp.core.Trace
 import com.example.erp.core.Tracer
-import com.example.erp.core.Transport
-import com.example.erp.core.welcomeFor
+import com.example.erp.core.Welcome
+import com.example.erp.core.signedOut
 import java.time.LocalDateTime
-import java.util.UUID
 import kotlin.concurrent.thread
+import kotlinx.coroutines.launch
+
+/** b77: a decision's fingerprint question failed to open (it threw before it answered); nothing was signed or sent. */
+internal const val FINGERPRINT_NOT_OPENED = "The fingerprint question did not open. Nothing was sent. Try again."
+
+/**
+ * b77: one fingerprint question, answered exactly once. [open] starts it, hands its answer to the callback and gives
+ * back how to close it. Only the first answer reaches [done]. A throw before any answer means the question did not
+ * open: [done] gets [notOpened] and a later answer is dropped; a throw after the answer, or while [erasing] says the
+ * lock is erasing its key, is passed on unchanged. Gives back how to close the question: [done] then gets [closed]
+ * at once (so nothing stays waiting even if the phone never answers), and the phone's later answer is dropped.
+ */
+internal fun <T> askOnce(open: ((T) -> Unit) -> () -> Unit, notOpened: T, closed: T, erasing: () -> Boolean, done: (T) -> Unit): () -> Unit {
+    val answered = java.util.concurrent.atomic.AtomicBoolean(false)
+    val close = try {
+        open { result -> if (answered.compareAndSet(false, true)) done(result) }
+    } catch (e: RuntimeException) {
+        if (erasing() || !answered.compareAndSet(false, true)) throw e
+        done(notOpened)
+        return {}
+    }
+    return {
+        if (answered.compareAndSet(false, true)) {
+            runCatching(close) // the phone's question may already be gone
+            done(closed)
+        }
+    }
+}
+
+/**
+ * b77: how to close the decision question that is open now (a no-op when none is). A page that asked and goes away
+ * calls [close], so the app's "a question is open" never stays set for the rest of its life. Main thread only.
+ */
+internal object FingerprintQuestion {
+    var close: () -> Unit = {}
+
+    /** For a page's DisposableEffect: [mine] is whether that page's own question is the open one. */
+    fun left(mine: Boolean) {
+        if (mine) close()
+    }
+}
 
 /** What the lock screen shows: read from the phone each time the app comes into sight and after every touch. */
-private class LockView(val key: KeyState, val loss: KeyLoss?, val misses: Int, val phone: PhoneCheck, val trouble: String? = null)
+private class LockView(val key: KeyState, val loss: KeyLoss?, val misses: Int, val phone: PhoneCheck, val trouble: String? = null, val oldKey: Boolean = false)
 
 // FragmentActivity: the fingerprint question of the AndroidX library needs it.
 class MainActivity : FragmentActivity() {
-    private val tracer = Tracer()
+    /** Who is signed in, for the whole app: a sign-in in the browser outlives this screen. */
+    private val account by lazy { Account.of(this) }
+
+    /** b34: the screens' reads, with the copies kept for reading offline (core OfflineCopies; only inside OfflineReads.read). */
+    private val copies by lazy { KeptCopies.of(this, account) }
+    private val keptReader by lazy { copies.around(account.reader) }
+
+    /** Attendance through the signed-in connection; offered only while someone is signed in. */
+    private val serverAttendance by lazy { ServerAttendance(keptReader, account.transport, account.tracer, withdrawFace = { com.example.erp.face.FaceKit.withdraw(applicationContext) }, kept = account::keptStart, picture = account::picture) }
+
+    /** Inbox through the signed-in connection; offered only while someone is signed in. */
+    // R11: an approval's attachments come through the same file lane as Drive's.
+    private val serverInbox by lazy {
+        ServerInbox(keptReader, account.transport, account.tracer, { method, args, part, size, progress, seen -> account.fetch(method, args, part, size, progress, seen = seen) }, picture = account::picture, contract = { (account.door as? Door.In)?.contract }) { (account.door as? Door.In)?.person?.user }
+    }
+
+    /** My HR (leave asked and cancelled online, R1) and Cockpit's figures through the signed-in connection; offered only while someone is signed in. */
+    private val serverHr by lazy {
+        ServerHr(
+            keptReader, account.transport, account.tracer, outbox, lateDays = { SettingsInUse.now.lateSaveMaxDays },
+            loadDraft = { Safe(this).get(ServerHr.DRAFT) },
+            saveDraft = { text -> if (text == null) true.also { Safe(this).remove(ServerHr.DRAFT) } else Safe(this).put(ServerHr.DRAFT, text) },
+        )
+    }
+    private val serverPresence by lazy { ServerPresence(account.reader, account.transport, account.tracer) }
+    private val serverExceptions by lazy { ServerExceptions(account.reader, account.transport, account.tracer, picture = account::picture) }
+    // A3, TR7: a team request without an answer is kept in the outbox (C58) and sent by itself.
+    private val serverTeams by lazy { ServerTeams(account.reader, account.transport, account.tracer, keep = { outbox.keep(it) }, me = { outbox.user() }, keptId = { outbox.idOf(it) }) }
+    private val serverFaceChecks by lazy { ServerFaceChecks(account.reader, account.transport, account.tracer, picture = account::picture) }
+    /** The kill switch (P183) through the signed-in connection; offered only while someone is signed in. */
+    private val serverSessions by lazy { ServerSessions(keptReader, account.transport, account.tracer) }
+    /** The mobile number check (P184): the messaging app opens with the text ready; the app never sends an SMS itself. */
+    private val serverNumberCheck by lazy { ServerNumberCheck(account.reader, account.transport, account.tracer, openSms = ::openSms) }
+    /** S6 (b88): the receiver key, its signed check-ins and hand-overs, one for the whole app. */
+    private val serverReceiver by lazy { ServerReceiver.of(this) }
+    /** AD5, AD6: the admin's Phones and Number-check receivers; the test message opens the messaging app like the number check. */
+    private val serverZones by lazy { ServerZones(account.reader, account.transport, account.tracer, isAdmin = { (account.door as? Door.In)?.facts?.manager == true }) }
+    /** b91: the site walk; the one walk kept sealed in the safe, signed by the app key (one fingerprint, BOUNDARY). */
+    private val serverWalk by lazy {
+        ServerWalk(
+            account.reader, account.transport, account.tracer, user = { (account.door as? Door.In)?.person?.user },
+            grants = { account.granted.filterIsInstance<Grant.SiteBoundary>() },
+            load = { Safe(this).read(ServerWalk.KEPT) },
+            save = { text ->
+                if (text == null) true.also { Safe(this).remove(ServerWalk.KEPT) } else Safe(this).put(ServerWalk.KEPT, text)
+            },
+            sign = { activity, signed, done ->
+                if (activity == null) done(KeyOutcome.Trouble("This screen cannot ask for the fingerprint."))
+                // b97: through the one guard, as every other question (one at a time, answered once).
+                else keySigned(SIGN_WALK, null, AppKey.Purpose.BOUNDARY, signed, plainIfNoKey = false) { o, r -> done(keyOutcome(o, r)) }
+            },
+            // b144: the fence drawn on the map, signed by the same key with its own question.
+            signDrawn = { activity, signed, done ->
+                if (activity == null) done(KeyOutcome.Trouble("This screen cannot ask for the fingerprint."))
+                else keySigned(SIGN_DRAWN, null, AppKey.Purpose.DRAWN_ZONE, signed, plainIfNoKey = false) { o, r -> done(keyOutcome(o, r)) }
+            },
+            loadDrawn = { Safe(this).get(ServerWalk.DRAWN) },
+            saveDrawn = { text ->
+                if (text == null) true.also { Safe(this).remove(ServerWalk.DRAWN) } else Safe(this).put(ServerWalk.DRAWN, text)
+            },
+            drawnStored = { Safe(this).sealed(ServerWalk.DRAWN) != null },
+            sessionOpen = { Session.isOpen },
+            siteMaps = ServerSiteMaps(account.reader, { m, a, part, size -> account.fetch(m, a, part, size, {}) }, ServerSiteMaps.dir(this), { use -> Session.withKey { use(it) } }),
+            // P298: one pass's sender stays with the sign-in it began under; the kept fences are under the wipe's own lock.
+            drawnWriter = { account.signedInAs()?.let { (made, _) -> account.transportFor(made) } },
+            drawnLock = account,
+        )
+    }
+    private val serverAdminLists by lazy { ServerAdminLists(account.reader, account.transport, account.tracer, openSms = ::openSms, user = { (account.door as? Door.In)?.person?.user }) }
+    /**
+     * Chat (P1b): the library's client and its sign-in round, on the chat server built in. [chatVersion] moves when a
+     * chat sign-in's return was used, so the Chat place starts chat again.
+     */
+    private val chatLink by lazy {
+        ChatLink(
+            this, ChatAttempt.CONFIG, connect = { MatrixChat(it) },
+            round = { dir, key, roots -> MatrixSignIn(dir, key, BuildConfig.CHAT_SERVER, roots, ChatAttempt.CONFIG, "https://" + BuildConfig.APP_LINK_HOST) },
+        )
+    }
+    private var chatVersion by mutableIntStateOf(0)
+
+    /**
+     * The person's chat name (C5): the start answer's `chat_name` (S3, CH-T2). A server without it gives none, so chat
+     * stays shut in a real build; a test build then uses a stand-in.
+     */
+    private fun chatName(): String? = ChatConnect.chatName(account.keptStart()) ?: if (BuildConfig.DEBUG) TEST_CHAT_NAME else null
+
+    private val serverCockpit by lazy { ServerCockpit(keptReader) }
+    /** R29: HR's area, read live as the person (never kept). */
+    private val serverHrPeople by lazy { ServerHrPeople(account.reader, serverAdminLists, writesOn = { com.example.erp.core.HrWrites.server((account.door as? Door.In)?.contract) }, markOn = { com.example.erp.core.HrWrites.mayMark(SettingsInUse.now) },
+        hrHead = { (account.door as? Door.In)?.facts?.hrHead == true }, requestsOn = { com.example.erp.core.HrRequests.server((account.door as? Door.In)?.contract) }, me = { (account.door as? Door.In)?.person?.user },
+        newFacesOn = { com.example.erp.core.NewFaces.server((account.door as? Door.In)?.contract) }) }
+    /** Tasks through the signed-in connection; offered only while someone is signed in. */
+    private val serverTasks by lazy { ServerTasks(keptReader, account.transport, account.tracer, outbox, lateDays = { SettingsInUse.now.lateSaveMaxDays }) }
+    /** Project files through the signed-in connection (Drive door A); offered only while someone is signed in. */
+    private val serverFiles by lazy {
+        ServerFiles(account.reader, account.transport, account.tracer, { method, args, part, size, progress, seen -> account.fetch(method, args, part, size, progress, seen = seen) }, DriveOpen.root(applicationContext), roomIn(applicationContext))
+    }
+
+    /** b61: mail, its own sign-in and its kept recent mail (core `Jmap`). */
+    private val mail by lazy { MailLink.of(this) }
+
+    /** b74: moves when a mail sign-in's return was used and when a mail alert arrives in the open app: Mail reads again. */
+    private var mailVersion by mutableIntStateOf(0)
+    private val inAppMail: () -> Unit = { runOnUiThread { mailVersion++ } }
+
+    /** The outbox (core `Outbox`): what waits on this phone is sent at unlock, at every return and when a network comes. */
+    private val outbox by lazy { OutboxStore.of(this) }
+
+    /**
+     * I6: sends what waits, by itself, under the sign-in open now; nothing while locked (a locked safe is unreadable), nor
+     * while a sign-out's wipe is due (P331: after one that failed, an unlock would send under the sign-in it ends).
+     */
+    private fun sendWaiting(wait: Boolean = false) {
+        if (!Session.isOpen || account.signOutDue) return
+        val made = account.signInNumber
+        // b110: a leave request sealed before an app stop joins the outbox first (MD 9 Dec: sent by itself).
+        work { serverHr.adoptUnsent(); outbox.flush(account.transportFor(made), account.readerFor(made), tracer, wait = wait) }
+    }
+
+    /**
+     * A network came (also at once when one is there): what waits goes, after the 2 s a returned network must stay
+     * (Recovery R1) plus 0 to 60 s at random (b56, core `Spread` S3b), so the phones of one site do not all send in the
+     * same second. Past the offline hours too (rule 7: sent, not shown). The unlock and the return to the front still
+     * send at once.
+     */
+    private val network = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            later.removeCallbacks(sendLater)
+            later.postDelayed(sendLater, com.example.erp.core.Recovery.SETTLE_MS + Spread.SHARED.firstSend())
+        }
+    }
+    private val later = android.os.Handler(android.os.Looper.getMainLooper())
+    private val sendLater = Runnable {
+        sendWaiting()
+        work { ChatStore.registerAgain() } // C21: only while chat runs, and only when its last try failed
+    }
+
+    /**
+     * S7 (BG-S9): Google's content-free `send_wake` ([AlertCenter.sendWake]): what waits goes as at a network's return,
+     * after 0 to 60 s at random (b56, `Spread` S3b), so the phones of one site do not all send in the same second. A send
+     * already waiting is kept ([WakeSend]), so wakes in a row never put it off.
+     */
+    private val wakeSend = WakeSend({ run, ms -> later.postDelayed(run, ms) }, { later.removeCallbacks(it) }, { Spread.SHARED.firstSend() }) { sendWaiting() }
+    private val sendWake: () -> Unit = { later.post { wakeSend.ask() } }
+
+    /** b56 review S1: the outbox's own later send (a hold's end, an own check-in's last call, OB12). */
+    private val sendHeld = Runnable {
+        heldAt = Long.MAX_VALUE
+        sendWaiting(wait = true)
+    }
+
+    /** When the posted [sendHeld] runs (uptime); the sooner of two asks wins. */
+    private var heldAt = Long.MAX_VALUE
+    private val sendInHook: (Long) -> Unit = { ms ->
+        later.post {
+            val at = android.os.SystemClock.uptimeMillis() + ms
+            if (at < heldAt) {
+                heldAt = at
+                later.removeCallbacks(sendHeld)
+                later.postAtTime(sendHeld, at)
+            }
+        }
+    }
+    private val tracer by lazy { account.tracer }
+
+    /** The P82 sign-up, the app's key and its own sign-in, while nobody is signed in. */
+    private val desk by lazy { SignupDesk.of(this, account) }
+    // b109: documents are signed only with the key the sign-up names as this person's enrolled one.
+    private val appKey by lazy { AppKey(this) { SignupStore.enrolledKey(this) } }
+
+    /** The fingerprint and the app's sign-in key for the sign-up, on this screen. */
+    private val keys = object : KeyAsk {
+        override fun confirm(what: String, done: (Boolean, String?) -> Unit) = withLockKey { problem -> if (problem != null) done(false, problem) else sign(what, done) }
+
+        override fun make(request: com.example.erp.core.CreateRequest, userName: String, done: (KeyOutcome<com.example.erp.core.Created>) -> Unit) =
+            withLockKey { problem ->
+                if (problem != null) done(KeyOutcome.Trouble(problem))
+                // The question names the account, so a key for someone else is never made unseen.
+                else appKey.makeCredential(this@MainActivity, request, title = "Make your key for $userName", done = done)
+            }
+
+        override fun sign(request: com.example.erp.core.GetRequest, done: (KeyOutcome<com.example.erp.core.Asserted>) -> Unit) =
+            appKey.getAssertion(this@MainActivity, request, route = AppKey.Route.OWN, done = done) // P173: the app's own sign-in, an odd counter
+
+        override fun confirmed(credentialId: ByteArray) = appKey.confirmed(credentialId)
+
+        override fun discard(credentialId: ByteArray) = appKey.discard(credentialId)
+
+        override fun giveUp(credentialId: ByteArray) = appKey.giveUp(credentialId)
+    }
+
+    /**
+     * The sign-up's fingerprint questions need the lock's key (the sign-in key's misses count in its row): made here
+     * first when the phone has none, and the app is then open. [next] gets null, or why it was not made.
+     */
+    private fun withLockKey(next: (String?) -> Unit) {
+        if (signingOut) return // as [readLock], for a sign-up link tapped meanwhile; no answer: its words would stay on the sign-up's page
+        if (lock.state() == KeyState.PRESENT) return next(null)
+        if (asking) return next("Another fingerprint question is open. Try again.")
+        asking = true
+        Session.askOnArrival = false
+        lock.make(this) { result ->
+            asking = false
+            if (result is LockResult.Opened) Session.open(result.dataKey)
+            readLock()
+            next(if (result is LockResult.Opened) null else (result as? LockResult.Trouble)?.sentence ?: "No key was made. Touch the sensor to make it.")
+        }
+    }
+    private var door by mutableStateOf<Door>(Door.Out())
+
+    /** P331: the reports' notice stands before the app's screens until this person's OK ([Account.reportsNoticeDue]). */
+    private var noticeDue by mutableStateOf(false)
+
+    /**
+     * The one stand-in left at the door: a test build without a server has nobody to sign in, so a phone without
+     * a key goes to "Make your key" as if someone had (cleanup list). Never in a real build, which signs in or
+     * says that it cannot. The access request of the Welcome screens has no server part yet and is in the preview only.
+     */
+    private val standIn by lazy { BuildConfig.DEBUG && !account.config.ready }
     private val outdoorSwitch = OutdoorSwitch()
     private val lock by lazy { PhoneLock(this) }
     private var lockView by mutableStateOf<LockView?>(null)
     private var asking = false
     private var traces by mutableStateOf(emptyList<Trace>())
 
-    /** Every call of the app goes through this one saving layer and this one connection. */
-    private val saver by lazy {
-        val server = BuildConfig.SERVER
-        Saver(tracer, if (server.isEmpty()) Transport { _, _, _ -> Reply.NoConnection("no server address is set in this build") } else HttpTransport(server))
+    /** b42: the connection watch, and what a recovery pass does outside the screens: a stuck start is asked again. */
+    private val watch by lazy { ConnectionWatch(this) { Session.isOpen } }
+    private val onPass: () -> Unit = { if ((account.door as? Door.Stuck)?.retry == true && Session.isOpen) starting { account.retry() } }
+
+    /** P298 (M1): signed fences drawn on the map go by themselves at every pass, whichever screen is open. */
+    private val drawnToken = Any()
+    private val drawnPass: () -> Unit = {
+        if (Session.isOpen && account.door is Door.In) Thread {
+            val left = serverWalk.sendDrawn()
+            runOnUiThread { Recover.mark(drawnToken, left) }
+        }.start()
     }
 
-    /** Test builds: one real call to the server's "are you there" function, so the path can be seen in Data trace. */
-    private fun tryConnection() {
-        // ponytail: one thread per tap is enough for a test button; real features get a shared worker with sign-in.
-        thread {
-            saver.save(UUID.randomUUID().toString(), "Connection test", "frappe.ping", emptyMap())
-            runOnUiThread { traces = tracer.all() }
+    /** b42: one start of the sign-in at a time: a pass or a "Try again" never starts a second one beside the unlock's. */
+    private val starting by lazy { OneAtATime(::work) }
+
+    /**
+     * b133 (core `StartWait`): the gate after a long time closed. A quick stuck start (past the offline hours, no answer,
+     * a 5xx) is tried again by itself after 2, 4, 8, 15, 30 s, then every 30 s while this screen is in front; the Welcome
+     * screen reads the count and the line. The recovery passes ([onPass]) and "Try again" still try too; [starting]
+     * keeps it to one. What is planned, cancelled and run is decided in core `StartTimer` (SW10).
+     */
+    private val startWait = StartWait(Spread.SHARED)
+    private var startWaitFailed by mutableIntStateOf(0)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val startAgain: Runnable = Runnable { if (startTimer.due(account.door)) starting { account.retry() } }
+    private val startTimer = StartTimer(startWait, { mainHandler.postDelayed(startAgain, it) }, { mainHandler.removeCallbacks(startAgain) }, { Session.isOpen })
+
+    /** The door that caused a change moved the gate: on the main thread. */
+    private fun planStartAgain(door: Door) {
+        startTimer.moved(door)
+        startWaitFailed = startWait.failed
+    }
+
+    /** The last start answer the outbox saw (OB10). */
+    private var startSeen: Door.In? = null
+
+    /** The sign-in moved on, on whichever thread: the screen follows. */
+    private val onAccount: () -> Unit = {
+        // P308: the door that caused this change, so two changes read late never count one try twice.
+        val changed = account.door
+        runOnUiThread {
+            door = account.door
+            // A tap waiting for the unlock goes with its person: signed out, or someone else. Not by the door alone: it is
+            // Out also in a just started app that still waits for the same person's fingerprint.
+            if (account.user != wishOf) wentThere()
+            noticeDue = account.reportsNoticeDue()
+            Recover.mark(onPass, (account.door as? Door.Stuck)?.retry == true)
+            planStartAgain(changed)
+            // Round 8: a new start answer sends the network rule's heartbeat; signed out, it stops (`PhoneBeat`).
+            PhoneBeat.of(this).follow(door)
+            // OB10 (b56): a new start answer sends what was refused without a lasting code again, once.
+            // Review S1: sent at once, after any run on its way (the unlock's send may still run).
+            (door as? Door.In)?.takeIf { it !== startSeen }?.let {
+                startSeen = it
+                followPrivateNetwork() // b94: the start answer carries the setting; first, so its hold rule is kept before anything goes
+                outbox.unpark()
+                sendWaiting(wait = true)
+            }
+            traces = tracer.all()
+            if (!asking) readLock()
+            alerts = alerts.copy(registered = registered())
         }
     }
+
+    /** Whether the server took this phone for the signed-in person's alerts; null when nobody is signed in. */
+    private fun registered(): Boolean? = if (account.door is Door.In) account.alertsRegistered else null
+
+    override fun onDestroy() {
+        if (sentOn) return super.onDestroy()
+        // The account outlives this screen; it must not hold on to it. (A newer screen may have taken over already.)
+        if (account.onChange === onAccount) account.onChange = {}
+        if (account.onSendsWaiting === inAppGone) account.onSendsWaiting = {}
+        if (PrivateLink.changed === onNetwork) PrivateLink.changed = {}
+        getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(network)
+        if (AlertCenter.sendWake === sendWake) AlertCenter.sendWake = null
+        wakeSend.cancel()
+        later.removeCallbacks(sendLater)
+        later.removeCallbacks(sendHeld)
+        heldAt = Long.MAX_VALUE
+        // Only this activity's own hook: an older instance ending late must not clear a newer one's.
+        if (outbox.sendIn === sendInHook) outbox.sendIn = {}
+        super.onDestroy()
+    }
+
+    /** Sign-in work talks to the server, so it runs off the main thread; the screen follows through [Account.onChange]. */
+    /**
+     * b94: the private network follows the setting and the open app ([PrivateLink]). Off (the default, B71) and never
+     * on in this process: nothing at all happens, not even a thread.
+     */
+    private fun followPrivateNetwork() {
+        val settings = SettingsInUse.now
+        val on = settings.privateNetwork
+        if (!on && PrivateLink.line == null) return
+        val host = java.net.URI(account.config.server).host ?: return
+        val made = account.signInNumber
+        work {
+            // b108: the pins only as the company system sent them (PN13, PN14).
+            PrivateLink.follow(applicationContext, on, account.signedIn, host, com.example.erp.core.PrivateNetwork.pins(settings)) {
+                // PN24: a join is a signed decision; only right after the person's fingerprint for it ([joinNetwork]),
+                // with a new request ID each time; otherwise nothing is sent and This phone offers "Join".
+                com.example.erp.core.PrivateNetwork.joinOrAsk(DECISIONS.armedFor()) {
+                    val id = java.util.UUID.randomUUID().toString()
+                    account.transportFor(made).call(com.example.erp.core.PrivateNetwork.JOIN_CALL, com.example.erp.core.PrivateNetwork.joinArgs(id), id)
+                }
+            }
+            // Joined: what was held meanwhile goes now, by itself (no tap).
+            if (PrivateLink.status == com.example.erp.core.PrivateNetwork.Status.ON) runOnUiThread { sendWaiting() }
+        }
+    }
+
+    /** PN24: This phone's "Join": one fingerprint for the join ([decide]), then the join right after. */
+    private fun joinNetwork() = act(com.example.erp.core.PrivateNetwork.JOIN_WHAT) { ok, why ->
+        // b109: a step that is not an approval; without the person's key the question does not open and nothing is sent.
+        if (ok) followPrivateNetwork() else why?.let(PrivateLink::tell)
+    }
+
+    private fun work(block: () -> Unit) {
+        thread { block() }
+    }
+
+    /** Test builds only (TestParts.browserSignIn): the phone's own browser opens the server's sign-in page. Never a page inside the app. */
+    private fun signIn() {
+        val address = account.begin() ?: return
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, address.toUri()).addCategory(Intent.CATEGORY_BROWSABLE))
+        } catch (e: ActivityNotFoundException) {
+            account.notStarted()
+        }
+    }
+
+    /**
+     * P184: the phone's messaging app with [to] and [text] filled in (`ACTION_SENDTO`, `smsto:`; no SMS permission, the
+     * person presses Send there). False: no app on this phone takes it.
+     */
+    private fun openSms(to: String, text: String): Boolean = try {
+        startActivity(Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", to, null)).putExtra("sms_body", text))
+        true
+    } catch (e: ActivityNotFoundException) {
+        false
+    }
+
+    /** P331: while a sign-out runs only [SigningOut] is shown, so no new work is begun and lost; the same in every screen of this process. */
+    private val signingOut get() = account.signingOut
+
+    /**
+     * The phone is wiped, off the main thread (P331: phone reports that wait are tried once first, at most 5 s); the
+     * server is told afterwards, when it can be reached. However it ends, the screen then in use reads the lock again
+     * ([onAccount]).
+     */
+    private fun signOut() {
+        if (!account.beginSignOut()) return
+        val tellMail = mail.beforeSignOut() // read before the wipe; runs after it
+        work {
+            val tellServer = try {
+                account.signOut()
+            } finally { // however it ends
+                account.signOutEnded()
+            }
+            tellServer()
+            tellMail()
+        }
+    }
+
+    /**
+     * A page in the phone's browser, only where the person asked for one (the chat sign-in, a link in a mail); never as
+     * the way to do something the app does not do (MD, 13 Dec 2026). [address]: one page of the
+     * server; without one, its home page.
+     * False: no browser on this phone takes it, or the one that would is not allowed to be started, so the caller says
+     * so ([NO_BROWSER]); nothing else is caught, so a real fault still shows.
+     */
+    private fun openWeb(address: String? = null): Boolean = try {
+        startActivity(Intent(Intent.ACTION_VIEW, (address ?: account.config.server).toUri()).addCategory(Intent.CATEGORY_BROWSABLE))
+        true
+    } catch (e: ActivityNotFoundException) {
+        false
+    } catch (e: SecurityException) {
+        false
+    }
+
     private var alerts by mutableStateOf(AlertsView())
+
+    /** b108: This phone's "Company network" row ([PrivateLink.shown]), read again at every change. */
+    private var companyNetwork by mutableStateOf(PrivateLink.shown())
+    private var networkAsks by mutableStateOf(false)
+    private val onNetwork: () -> Unit = { runOnUiThread { companyNetwork = PrivateLink.shown(); networkAsks = PrivateLink.asks } }
     private var goTo by mutableStateOf<Place?>(null)
     private var goTool by mutableStateOf<Tool?>(null)
     private var goItem by mutableStateOf<InboxJump?>(null)
 
+    /** Whose phone it was when an alert was tapped ([Account.user]; null: nobody's): the wish is never followed for another. */
+    private var wishOf: String? = null
+
+    private fun wentThere() {
+        goTo = null
+        goTool = null
+        goItem = null
+    }
+
     /** An alert that arrived while the app is open and unlocked: shown as a line at the top. */
     private var line by mutableStateOf<AlertAction.Show?>(null)
+
+    /** Up by one at each arrival while the app is open and when it comes back to the front: the frame reads Inbox's number again. */
+    private var inboxChanged by mutableIntStateOf(0)
+
+    /** What AlertCenter tells the open app: an arrival (its line) and, quietly, a `remove` of an Inbox alert (b11). */
+    private val inApp: (AlertAction.Show) -> Unit = { alert -> runOnUiThread { line = alert; inboxChanged++ } }
+    private val inAppGone: () -> Unit = { runOnUiThread { inboxChanged++ } }
     private var askedForAlerts = false
+
+    /** P334: Android's battery question and the maker's card, each once per install. */
+    private val battery by lazy { BatteryAsk(this) }
 
     private fun readAlerts() {
         val blocked = AlertCenter.blocked(this)
         val connected = AlertCenter.connect(this)
-        alerts = alerts.copy(blocked = blocked?.first, fix = blocked?.second, fullPage = AlertCenter.fullPageAllowed(this), onTop = AlertCenter.onTop(this), connected = connected)
-        // Test builds only: the delivery address, for one test signal from the owner.
-        if (connected && BuildConfig.DEBUG && alerts.address == null) AlertCenter.address { address -> alerts = alerts.copy(address = address) }
+        alerts = alerts.copy(
+            blocked = blocked?.first, fix = blocked?.second, fullPage = AlertCenter.fullPageAllowed(this), onTop = AlertCenter.onTop(this), connected = connected,
+            registered = registered(), maker = Maker.of(Build.MANUFACTURER, Build.BRAND), batteryFree = AlertCenter.batteryFree(this),
+        )
+        // The delivery address goes to the server for the signed-in person (the account says when). Test builds
+        // also show it on the Alerts screen, for one test signal from the owner.
+        if (connected && alerts.address == null) AlertCenter.address { address ->
+            // None: Google gave this phone no address (no Google Play services, or it failed); the screen says so.
+            alerts = alerts.copy(address = address, noAddress = address == null)
+            if (address != null) work { account.alertsAt(address) }
+        }
     }
 
-    /** Some phones lack one of the detailed settings pages; the app's own alert settings are always there. */
-    private fun openSetting(page: Intent) {
+    /** "Try again" on the Alerts screen: Google is asked again when it gave no address; the server is told again. */
+    private fun registerAgain() {
+        alerts = alerts.copy(noPage = null, noAddress = false)
+        val address = alerts.address
+        if (address == null) readAlerts() else work { account.alertsAt(address) }
+    }
+
+    /**
+     * Some phones lack one of the detailed settings pages; the app's own alert settings are always there. When none
+     * opens, the screen says so under [part], the part whose button it was.
+     */
+    private fun openSetting(page: Intent, part: Fix) {
         val appSetting = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-        runCatching { startActivity(page) }.onFailure { runCatching { startActivity(appSetting) } }
+        opened(listOf(page, appSetting), part)
+    }
+
+    /** The first page that opens; none: the screen's note under [part]. Any later button clears an earlier note. */
+    private fun opened(pages: List<Intent>, part: Fix): Boolean {
+        val opened = AlertCenter.openFirst(pages, ::startActivity)
+        alerts = alerts.copy(noPage = if (opened) null else part)
+        return opened
     }
 
     private fun fixAlerts(fix: Fix) {
+        alerts = alerts.copy(noPage = null)
         val appSetting = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
         when {
             // The phone shows its own question once or twice; after that only its settings can switch alerts on.
             fix == Fix.ALLOW && Build.VERSION.SDK_INT >= 33 && !askedForAlerts -> {
                 askedForAlerts = true
-                // The phone's own question. Asked the older way on purpose: the newer way needs a newer part than
-                // the fingerprint library brings, and one more library is not worth it for one question.
+                // The phone's own question, asked the older way. Since fragment 1.8.9 (1 Dec 2026) the newer way
+                // would work too; this one is kept because it works and is tested.
                 ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), ASK_ALERTS)
             }
-            fix == Fix.ON_TOP -> openSetting(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:$packageName".toUri()))
-            fix == Fix.FULL_PAGE -> if (Build.VERSION.SDK_INT >= 34) openSetting(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, "package:$packageName".toUri()))
+            fix == Fix.BATTERY -> opened(batteryPages(packageName), Fix.BATTERY)
+            fix == Fix.ON_TOP -> openSetting(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:$packageName".toUri()), fix)
+            fix == Fix.FULL_PAGE -> if (Build.VERSION.SDK_INT >= 34) openSetting(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, "package:$packageName".toUri()), fix)
             fix == Fix.KIND_SETTING -> openSetting(
-                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName).putExtra(Settings.EXTRA_CHANNEL_ID, AlertKind.APPROVALS.id),
+                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName).putExtra(Settings.EXTRA_CHANNEL_ID, AlertKind.APPROVALS.id), fix,
             )
-            else -> openSetting(appSetting)
+            else -> opened(listOf(appSetting), fix)
         }
     }
 
@@ -127,14 +612,40 @@ class MainActivity : FragmentActivity() {
     private fun opened(intent: Intent?) {
         // Reopened from the list of recent apps: the old alert's wish was followed once already.
         if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-        when (intent?.getStringExtra(AlertCenter.OPEN_PLACE)) {
-            Lead.INBOX.name -> { goTo = Place.INBOX; goTool = null }
-            Lead.CHAT.name -> { goTo = Place.CHAT; goTool = null }
-            Lead.MAIL.name -> { goTo = Place.MORE; goTool = Tool.MAIL } // mail lives under More (owner, 29 Nov)
-            else -> Unit
+        if (intent.action == Intent.ACTION_VIEW) {
+            // A link opened the app: the return from the sign-in in the browser, or something posing as it. The
+            // rules decide whether it is believed; nothing in it is used before that.
+            // An invitation link (P82, L9) goes to the sign-up only; everything else is a sign-in's return or nothing.
+            // A chat sign-in's return goes to chat only, never to the ERP sign-in (the owner, C2).
+            intent.dataString?.let { link ->
+                when {
+                    ChatAttempt.isChatReturn(link) -> chatLink.returned(link, SystemClock.elapsedRealtime()) { chatVersion++ }
+                    // b61: the mail sign-in's return goes to mail only.
+                    mail.isReturn(link) -> work { mail.returned(link); runOnUiThread { mailVersion++ } }
+                    !desk.link(link, keys) -> work { account.returned(link) }
+                    // b102 (test builds): an invitation link with no own request opens its test page (b121: signed out
+                    // too, in place of the Welcome screens).
+                    // Signed out, the page stands in for Welcome itself (core `inviteInstead`): no jump is left behind.
+                    desk.offered != null && account.user != null -> {
+                        goTo = Place.MORE
+                        goTool = Tool.INVITE
+                        goItem = null
+                        wishOf = account.user
+                    }
+                }
+            }
+            return
         }
-        // A shortcut of an alert: one thing to open. It only chooses the screen; the lock and the signing stay as they are.
-        AlertCenter.asked(this, intent)?.let { goItem = it }
+        // The place of the alert's slot, only with this app's own word; the frame opens it, or says why it cannot.
+        AlertCenter.placeAsked(this, intent)?.let { lead ->
+            val (place, tool) = alertPlace(lead)
+            wishOf = account.user
+            goTo = place
+            goTool = tool
+            // The one thing to open, or none: never an earlier tap's, still waiting for the unlock. It only chooses the
+            // screen; the lock and the signing stay as they are.
+            goItem = AlertCenter.asked(this, intent)
+        }
     }
 
     @Deprecated("The platform's older way of answering a permission question; see fixAlerts.")
@@ -150,87 +661,215 @@ class MainActivity : FragmentActivity() {
         opened(intent)
     }
 
-    private val safe by lazy { Safe(this) }
-    private var safeNote by mutableStateOf<String?>(null)
-
-    /** Test builds: the note is stored as a time and shown the app's way of writing times. */
-    private fun readSafeNote() {
-        val saved = safe.get(TEST_NOTE)?.let { runCatching { LocalDateTime.parse(it) }.getOrNull() }
-        safeNote = saved?.let { "A note saved ${Format.dateTime(it, LocalDateTime.now())} was read back from the safe." }
-    }
-
+    /**
+     * Not during a sign-out: its wipe runs off the main thread and takes the lock's key before the lock's file, which
+     * read in between looks like a key the phone removed ("a new fingerprint"). It is read when the wipe is done
+     * ([onAccount]). For the same reason [touch] asks nothing meanwhile.
+     */
     private fun readLock(trouble: String? = null) {
-        lockView = LockView(lock.state(), lock.loss, lock.misses, checkPhone(this), trouble)
+        if (signingOut) return
+        lockView = LockView(lock.state(), lock.loss, lock.misses, checkPhone(this), trouble, lock.lostEnrolled)
+        // RK24: a lock key the phone erased itself takes the re-key's cue and photos with it, before any tap.
+        if (lockView?.key == KeyState.LOST) desk.lockLost()
     }
 
     private fun touch(ask: (FragmentActivity, (LockResult) -> Unit) -> Unit) {
-        if (asking) return
+        if (asking || signingOut) return
         asking = true
         Session.askOnArrival = false
         ask(this) { result ->
             asking = false
-            if (result is LockResult.Opened) Session.open(result.dataKey)
-            readSafeNote()
+            if (result is LockResult.Opened) {
+                Session.open(result.dataKey)
+                Recover.arrived()
+                followPrivateNetwork() // b94: the node's sealed state can be read again
+                // What a sign-in left in memory goes into the safe now; then the server is asked again who this is.
+                // Review S1: with a sign-in to finish, what waits goes after its start answer (onAccount), not before it.
+                if (account.opened()) starting { account.start() } else sendWaiting()
+            }
             readLock((result as? LockResult.Trouble)?.sentence)
         }
     }
 
-    /** One decision, signed: the fingerprint question shows what is signed. Nothing is signed while another question is open. */
-    private fun sign(what: String, done: (Boolean, String?) -> Unit) {
+    /** One confirmation with the fingerprint (the lock's question): the question shows what is confirmed. Signs no decision. */
+    private fun sign(what: String, done: (Boolean, String?) -> Unit) = ask(what, decision = false, done)
+
+    /** S10 (SD4): one verify, approve or pay, from a decision screen only: its one question also unlocks its signature. */
+    private fun decide(what: String, done: (Boolean, String?) -> Unit) = ask(what, decision = true, done)
+
+    /** b109: the same signed question for a step that is not an approval; only its no-key sentence differs ([NO_KEY_ACTION]). */
+    private fun act(what: String, done: (Boolean, String?) -> Unit) = ask(what, decision = true, done, noKey = NO_KEY_ACTION)
+
+    /** One question at a time: nothing is confirmed while another question is open. */
+    private fun ask(what: String, decision: Boolean, done: (Boolean, String?) -> Unit, noKey: String = NO_KEY_DECISION) =
+        guarded({ answer -> if (decision) decisionQuestion(what, answer, noKey) else lock.confirm(this, what, answer) }) { result ->
+            // A miss does not end the phone's question; the person closes it. They are still told how many tries are left.
+            done(result is LockResult.Confirmed, (result as? LockResult.Trouble)?.sentence ?: missWords())
+        }
+
+    private fun missWords(): String? = LockRules.missWords(lock.misses, SettingsInUse.now.lockMisses)
+
+    /** Every question of the app goes through here: one at a time, answered once, closed when its page goes. */
+    private fun guarded(open: (answer: (LockResult) -> Unit) -> () -> Unit, done: (LockResult) -> Unit) {
         // Another question is open: this one is answered at once, so no screen waits for ever with its button switched off.
-        if (asking) { done(false, "Another fingerprint question is open. Try again."); return }
+        if (asking) { done(LockResult.Trouble("Another fingerprint question is open. Try again.")); return }
         asking = true
-        lock.confirm(this, what) { result ->
+        DECISIONS.disarm() // S10: a signature unlocked for an earlier question never signs this one
+        // b77 (askOnce): one answer per question; one that fails to open frees the app and tells the page, and one the
+        // page left is closed by it (FingerprintQuestion). A throw while the lock erases its key is passed on as before.
+        val close = askOnce(open = open, notOpened = LockResult.Trouble(FINGERPRINT_NOT_OPENED), closed = LockResult.Cancelled, erasing = { lock.erasing }) { result ->
             asking = false
+            FingerprintQuestion.close = {}
             // The misses allowed (a setting, 3 to 10) erase the key here too; the app is then locked and shows why.
             if (result is LockResult.Erased) readLock()
-            // A miss does not end the phone's question; the person closes it. They are still told how many tries are left.
-            done(result is LockResult.Confirmed, (result as? LockResult.Trouble)?.sentence ?: LockRules.missWords(lock.misses, SettingsInUse.now.lockMisses))
+            done(result)
         }
+        if (asking) FingerprintQuestion.close = close
     }
+
+    /**
+     * b97: one question in which the app key signs [document] under [purpose] ([askSigned]), through the same guard as
+     * every other question. [plainIfNoKey]: where the key cannot sign before asking, the lock's plain question instead.
+     */
+    private fun keySigned(title: String, what: String?, purpose: AppKey.Purpose, document: String, plainIfNoKey: Boolean, done: (KeyOutcome<ByteArray>?, LockResult) -> Unit) {
+        var outcome: KeyOutcome<ByteArray>? = null
+        guarded({ answer ->
+            askSigned(
+                { ask, signed -> appKey.sign(purpose, document, ask, title, signed) },
+                { t, signature, answered, onMatch -> lock.sign(this, t, signature, answered, onMatch, what = what) },
+                if (plainIfNoKey) { answered -> lock.confirm(this, what ?: title, answered) } else null,
+                { outcome = it }, answer,
+            )
+        }) { result -> done(outcome, result) }
+    }
+
+    /** b97: the app key's questions for the screens (the signed check-in; a save kept to send later). */
+    private val keyQuestions = KeyQuestions(
+        checkIn = { signed, done -> keySigned(SIGN_CHECK_IN, null, AppKey.Purpose.CHECK_IN, signed, plainIfNoKey = false) { o, r -> done(keyOutcome(o, r)) } },
+        late = { what, late, document, done ->
+            keySigned(PhoneLock.CONFIRM, what, AppKey.Purpose.of(late), document, plainIfNoKey = true) { o, r -> done(lateAnswer(o, r, ::missWords)) }
+        },
+    )
+
+    /** S10 (SD4, [askDecision]): the decision's one question is the app key's; without an enrolled app key, refused at the phone (b109). */
+    private fun decisionQuestion(what: String, answer: (LockResult) -> Unit, noKey: String): () -> Unit = askDecision(
+        what, { ask, done -> appKey.arm(ask, PhoneLock.CONFIRM, done) },
+        { title, signature, done, onMatch -> lock.sign(this, title, signature, done, onMatch, what = what) },
+        DECISIONS, answer, noKey,
+    )
 
     override fun onStart() {
         super.onStart()
         Session.back()
-        AlertCenter.inApp = { alert -> runOnUiThread { line = alert } }
+        Recover.listen(onPass)
+        Recover.listen(drawnPass)
+        // b133: a quick stuck start left from before is tried again now that the screen is in front (StartTimer).
+        startTimer.front()
+        outbox.sendIn = sendInHook
+        // b90 (Opus): a kept hand mark counts for K15 when the outbox has it saved, whichever screen is open.
+        outbox.saved = phoneHandMarks(applicationContext)
+        watch.start()
+        AlertCenter.inApp = inApp
+        AlertCenter.inAppGone = inAppGone
+        AlertCenter.inAppMail = inAppMail
+        DecisionReminder.back(this) // b137: the waiting-to-send entry goes; the app sends at its unlock
         if (!asking) readLock()
-        readSafeNote()
+        // P323: the storage refused the wipe's note (full, say), so only this run knows of the wipe: tried again each time
+        // the app comes back to the front, off the main thread; [Account] says how it went.
+        if (Account.noteStuck) work { if (!account.wipeHolds()) runOnUiThread { if (!asking) readLock() } }
         readAlerts()
     }
 
     override fun onResume() {
         super.onResume()
+        battery.back()
+        // P135 P4: the phone's faces are hidden and locked (never deleted) after `wipe_after_days` without an answer,
+        // whoever is signed in or not, locked or open (it needs no key and no signal); at every resume, so the time seen
+        // is kept often (B1).
+        com.example.erp.face.PhoneFaces.checkAge(this)
+        // P349: the person's own face is deleted past its days; the same look, on every door. A wipe still due deletes it all.
+        if (!Account.wipeDue(this)) com.example.erp.face.OwnFaceKeep.check(this)
+        // Back in front with the app still open: what waits may have changed meanwhile, and what waits here may go now.
+        if (Session.isOpen) inboxChanged++
+        Recover.arrived()
+        followPrivateNetwork() // first: its hold rule is kept before anything goes (PN20)
+        if (Session.isOpen) sendWaiting()
+        PhoneBeat.of(this).run()
+        // RK5: a re-key's cue that ended while the phone slept closes now.
+        desk.checkCue()
         // The daily path: arrive, touch the sensor. After the person closed the question it waits for a tap.
-        if (!Session.isOpen && Session.askOnArrival && lockView?.key == KeyState.PRESENT) touch(lock::open)
+        if (!Session.isOpen && Session.askOnArrival && lockView?.key == KeyState.PRESENT && door !is Door.Update) touch(lock::open)
     }
 
     override fun onStop() {
         super.onStop()
-        AlertCenter.inApp = null
+        // Only this activity's own hooks: an older instance stopping late must not clear a newer one's (as onAccount).
+        if (AlertCenter.inApp === inApp) AlertCenter.inApp = null
+        if (AlertCenter.inAppGone === inAppGone) AlertCenter.inAppGone = null
+        if (AlertCenter.inAppMail === inAppMail) AlertCenter.inAppMail = null
         line = null
+        watch.stop()
+        startTimer.stop()
+        Recover.unlisten(onPass)
+        Recover.mark(onPass, false)
+        Recover.unlisten(drawnPass)
+        Recover.mark(drawnToken, false)
+        // A re-key's camera and photos never wait in the background.
+        desk.left()
+        DecisionReminder.left(this) // b137: approvals still waiting to send: one plain entry (no details)
         Session.left()
+        Speed.flush() // P336
     }
+
+    /** P323: this screen only sent the person on to [EraseActivity]; nothing of it was set up. */
+    private var sentOn = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // P323: before anything asks for the account, which a wipe that hangs still holds.
+        if (Account.eraseOffered(this)) {
+            sentOn = true
+            startActivity(Intent(this, EraseActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+            finish()
+            return
+        }
         enableEdgeToEdge()
         // No screenshots, and a blank card in the app switcher: the app will show personal data.
         // Test builds allow screenshots while the app is being built and tested on made-up data (the developer's
         // decision of 28 November 2026). A build for people always blocks them.
         if (!BuildConfig.DEBUG) window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         val testBuild = BuildConfig.DEBUG
-        // The server's settings arrive with the bootstrap (not built yet): a real build uses the defaults until then, a
-        // test build a stand-in server's (cleanup list).
-        val serverSettings = if (testBuild) STAND_IN_SETTINGS else ParsedSettings(AppSettings.DEFAULTS, emptyList())
-        SettingsInUse.start(serverSettings.settings)
-        val settings = getSharedPreferences("display", Context.MODE_PRIVATE)
+        // The server's settings arrive with its start answer after sign-in. Until then: the defaults (a test build:
+        // a stand-in server's, cleanup list), with the lock numbers this phone kept from the last answer wherever
+        // those are stricter, so the door is never looser than the server asked.
+        SettingsInUse.start(account.doorSettings())
+        account.onChange = onAccount
+        account.onSendsWaiting = inAppGone // P353: alerts wait for this phone: Inbox is read again
+        PrivateLink.changed = onNetwork
+        PrivateLink.load(applicationContext)
+        PrivateLink.signedIn = { account.signedIn }
+        companyNetwork = PrivateLink.shown()
+        door = account.door
+        noticeDue = account.reportsNoticeDue()
+        planStartAgain(door) // P308: a stuck start from before this screen is tried at its front (StartTimer)
+        getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(network)
+        AlertCenter.sendWake = sendWake
+        val settings = displaySettings(this)
         val sensors = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         val lightSensor: Sensor? = sensors.getDefaultSensor(Sensor.TYPE_LIGHT)
         if (savedInstanceState == null) opened(intent)
+        // DF14, DF15: a project file opened from Drive goes whenever the app is locked, also while it is out of sight
+        // (the timer of B44), and at every start, which begins locked.
+        lifecycleScope.launch { DriveOpen.sweepAtLock(applicationContext) }
+        // b109: a confirmed sign-in key record the sign-up names neither as enrolled nor as the key being made (left
+        // over from "Ask for a new key" under older builds) is given up, so no computer sign-in can use it.
+        if (savedInstanceState == null) appKey.keepOnly(SignupStore.keysToKeep(this))
 
         setContent {
+            ResendLost(outbox, ::sendWaiting)
             var automatic by remember { mutableStateOf(settings.getBoolean("outdoor-automatic", true)) }
             var forced by remember { mutableStateOf(settings.getBoolean("outdoor-forced", false)) }
+            var textSize by remember { mutableStateOf(keptTextSize(this@MainActivity)) }
             var bright by remember { mutableStateOf(false) }
             var lux by remember { mutableStateOf<Float?>(null) }
 
@@ -257,106 +896,254 @@ class MainActivity : FragmentActivity() {
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
 
-            ErpTheme(palette) {
+            ErpTheme(palette, textSize) {
                 val view = lockView
-                if (!Session.isOpen) {
-                    if (view != null) Box(Modifier.fillMaxSize().background(Look.Ground).safeDrawingPadding()) { LockScreen(view) }
+                val now = door
+                // One rule decides what is in front of the app's own screens: the door, the sign-in, "update the app".
+                val signedOutFront = view?.let { SignIn.screen(it.key, it.loss, Session.isOpen, now, account.waiting, standIn) }
+                val front = signedOutFront?.let {
+                    // Signed out in a build that can sign up (P82): the sign-up's screens decide (core `signedOut`).
+                    if (it is Welcome.NeedsSignIn && desk.ready) signedOut(it, desk.hasKey, desk.record, desk.enrolling, desk.form, desk.words, desk.rekeyForm) else it
+                }
+                // b121, test builds only (TestParts.invitations): an invitation link while signed out opens its "Make my
+                // key" page in place of the Welcome screens (never in place of Unlock, a lost key or "update the app").
+                val inviteFront = com.example.erp.core.inviteInstead(signedOutFront, TestParts.invitations, desk.ready, desk.offered != null, desk.enrolling, desk.hasKey)
+                // Back leaves the invitation page for the Welcome screens: the link is dropped (never used).
+                androidx.activity.compose.BackHandler(enabled = inviteFront) { desk.dropOffered() }
+                if (signingOut) {
+                    Box(Modifier.fillMaxSize().background(Look.Ground).safeDrawingPadding()) { SigningOut() }
+                } else if (!Session.isOpen) {
+                    if (view != null && front != null) Box(Modifier.fillMaxSize().background(Look.Ground).safeDrawingPadding()) {
+                        if (inviteFront) TestParts.Invite(InviteHere(desk, keys)) else LockScreen(view, front)
+                    }
+                } else if (view != null && front != null) {
+                    // Open, but nobody is signed in (or the app is too old): no screen of the app is shown.
+                    Box(Modifier.fillMaxSize().background(Look.Ground).safeDrawingPadding()) {
+                        if (inviteFront) TestParts.Invite(InviteHere(desk, keys)) else LockScreen(view, front)
+                    }
+                } else if (view != null && noticeDue) {
+                    Box(Modifier.fillMaxSize().background(Look.Ground).safeDrawingPadding()) {
+                        // Any build that is not a production release says "-test" after its version (build.gradle.kts).
+                        ReportsNotice("-test" in BuildConfig.VERSION_NAME, Account.reportsContact) {
+                            account.reportsNoticeRead()
+                            noticeDue = false
+                        }
+                    }
                 } else if (view != null) AppFrame(
                     FrameState(
                         palette, testBuild, traces, view.phone, "${Build.MANUFACTURER} ${Build.MODEL}", BuildConfig.VERSION_NAME,
-                        hasLightSensor = lightSensor != null, automaticOutdoor = automatic, forcedOutdoor = forced, lux = lux,
-                        safeNote = safeNote,
+                        hasLightSensor = lightSensor != null, automaticOutdoor = automatic, forcedOutdoor = forced, lux = lux, textSize = textSize,
                         alerts = alerts,
+                        battery = if (now is Door.In) battery.step(alerts) else null,
                         settings = SettingsInUse.now,
-                        settingProblems = serverSettings.problems,
+                        settingProblems = (now as? Door.In)?.problems.orEmpty(),
+                        // "Name (Supervisor)" (P142): never the user ID, which is a mail address (handbook 7).
+                        signedIn = (now as? Door.In)?.let { "${it.person.label}, on ${account.config.host}" },
+                        updateNotice = (now as? Door.In)?.let { SignIn.updateNotice(BuildConfig.VERSION_NAME, it.person, account.config.server) },
+                        // What this person may be shown (piece 2): the server's facts, the face files, the modules.
+                        screens = (now as? Door.In)?.let { Access.screens(it.facts, com.example.erp.face.FaceKit.available(this), SettingsInUse.now.modules.toSet()) },
+                        attendance = if (now is Door.In) serverAttendance else null,
+                        inbox = if (now is Door.In) serverInbox else null,
+                        hr = if (now is Door.In) serverHr else null,
+                        cockpit = if (now is Door.In) serverCockpit else null,
+                        // P173: HR and the admin decide away-day incidents; the server refuses anyone else.
+                        presence = if ((now as? Door.In)?.facts?.let { it.hr || it.manager } == true) serverPresence else null,
+                        // Piece 2: only a site's project manager confirms faces and decides team photos (R17); the server decides each item.
+                        faceChecks = if (Access.faceChecks((now as? Door.In)?.facts)) serverFaceChecks else null,
+                        tasks = (now as? Door.In)?.let { serverTasks to it.person.user },
+                        sessions = if (now is Door.In) serverSessions else null,
+                        // P183: `tablet_allow` is the admin's; the start answer has no flag of its own for it, so the admin fact decides (the server refuses anyone else).
+                        sessionsAdmin = (now as? Door.In)?.facts?.manager == true,
+                        // AD0 (R16): the admin, a project manager and HR always; anyone else signed in (a line manager told of a new
+                        // phone, b104) only while `pending` lists them a request, read when More is shown. The server decides each item.
+                        accessRequests = if ((now as? Door.In)?.facts != null) serverInbox.signups else null,
+                        accessAlways = Access.accessRequests((now as? Door.In)?.facts),
+                        // AD3: the admin, HR and a project manager (R18); the server decides who reviews each one.
+                        exceptions = if (Access.exceptions((now as? Door.In)?.facts)) serverExceptions else null,
+                        // A3 (R20): who asks for team setups and changes; the server decides each request.
+                        teams = if (Access.teams((now as? Door.In)?.facts)) serverTeams else null,
+                        // R29: HR and the HR Head; ERPNext's permissions decide every row read.
+                        hrPeople = if (Access.hrArea((now as? Door.In)?.facts)) serverHrPeople else null,
+                        numberCheck = if (now is Door.In) serverNumberCheck else null,
+                        // S6 (b88): shown while the admin has this phone on as a receiver; the server decides each call.
+                        receiver = if (now is Door.In && ReceiverInbox.on) serverReceiver else null,
+                        files = if (now is Door.In) serverFiles else null,
+                        // AD5, AD6 (R17): the admin only; the server refuses anyone else and anything but the key phone.
+                        adminLists = if (Access.adminLists((now as? Door.In)?.facts)) serverAdminLists else null,
+                        // b113: People, Settings and Site setup only where the start answer's contract has their calls.
+                        adminPhone = com.example.erp.core.AdminPhone.server((now as? Door.In)?.contract),
+                        settingsVersion = (now as? Door.In)?.person?.settingsVersion,
+                        // P215 (S8, b86): the admin and a project manager; the admin sees every site and the settings.
+                        zones = if (Access.zones((now as? Door.In)?.facts)) serverZones else null,
+                        walk = if (now is Door.In) serverWalk else null,
+                        faceEverywhere = (now as? Door.In)?.facts?.let { it.hr || it.manager } == true,
+                        markByFace = markByFace(now),
+                        newerServer = (now as? Door.In)?.newerServer == true,
+                        // The name the server gave at sign-in, for the letters on Cockpit's account button (never the user ID).
+                        person = (now as? Door.In)?.person?.shownName,
+                        chat = if (now is Door.In) {
+                            ChatHere(chatLink, chatVersion, start = { chatLink.start(SettingsInUse.now.modules, chatName(), Session.isOpen, account.copiesHidden()) }, open = { openWeb(it) }, hiddenIn = account::copiesHiddenInMs)
+                        } else null,
+                        // b74: the real Mail only in a build with the mail values; the gate decides everything else each time.
+                        mail = if (now is Door.In && mail.config.ready) {
+                            MailHere(mail, mailVersion, gate = { mail.gate(SettingsInUse.now.modules, now.facts?.mailbox == true, Session.isOpen, account.copiesHidden()) }, mailboxes = now.facts?.mailboxes.orEmpty(), open = { openWeb(it) }, hiddenIn = account::copiesHiddenInMs)
+                        } else null,
+                        holdsKey = desk.hasKey,
+                        companyNetwork = companyNetwork,
+                        joinNetwork = if (networkAsks && now is Door.In) ({ joinNetwork() }) else null,
+                        // b102: test builds only (the tool is test-only; a real build's TestParts draws nothing).
+                        invite = if (testBuild && desk.ready) InviteHere(desk, keys) else null,
                     ),
                     sign = ::sign,
+                    decide = ::decide,
+                    act = ::act,
+                    keys = keyQuestions,
                     alertActions = AlertActions(
                         fix = ::fixAlerts,
                         openKind = { kind ->
-                            openSetting(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName).putExtra(Settings.EXTRA_CHANNEL_ID, kind.id))
+                            alerts = alerts.copy(noPage = null)
+                            openSetting(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName).putExtra(Settings.EXTRA_CHANNEL_ID, kind.id), Fix.KIND_SETTING)
                         },
                         // A test arrives after a short wait and through the phone's alarm service, so the phone can be
                         // locked or the app closed first, as with a real signal.
-                        signal = { data -> AlertCenter.schedule(applicationContext, data, TEST_WAIT_SECONDS) },
+                        signal = { data -> alerts = alerts.copy(noPage = null); AlertCenter.schedule(applicationContext, data, TEST_WAIT_SECONDS) },
+                        registerAgain = ::registerAgain,
+                        reread = ::readAlerts,
+                        askBattery = { battery.ask { opened(batteryQuestion(packageName), Fix.BATTERY) } },
+                        batteryCard = { page -> battery.card(!page || opened(batteryPages(packageName), Fix.BATTERY)) },
                         removeAll = { AlertCenter.clear(this) },
                         remind = { AlertCenter.remindLater(applicationContext, Slot.DECIDE, asked = true) },
-                        seen = { what -> AlertCenter.receive(applicationContext, mapOf("kind" to "read", "what" to what)) },
+                        seen = { what -> AlertCenter.receive(applicationContext, mapOf("kind" to "read", "what" to what), tell = false) },
+                        waitingMarks = { AlertCenter.waitingMarks(applicationContext) },
+                        noLongerWaiting = { known -> AlertCenter.noLongerWaiting(applicationContext, known) },
                     ),
                     goTo = goTo,
                     goTool = goTool,
                     goItem = goItem,
-                    onWent = { goTo = null; goTool = null; goItem = null },
+                    onWent = ::wentThere,
                     line = line?.words,
+                    inboxChanged = inboxChanged,
                     onLine = { open ->
                         val alert = line
                         line = null
                         if (open && alert != null) {
+                            wishOf = account.user
                             goTo = Place.INBOX
-                            goItem = alert.item?.let { InboxJump(it) }
+                            goItem = alert.item?.let { InboxJump(it, about = alert.about) }
                         }
                     },
                     onAddSample = { addSample(); traces = tracer.all() },
                     onAutomaticOutdoor = { automatic = it; settings.edit { putBoolean("outdoor-automatic", it) } },
                     onForcedOutdoor = { forced = it; settings.edit { putBoolean("outdoor-forced", it) } },
-                    onTryConnection = ::tryConnection,
-                    onSafeNote = { safe.put(TEST_NOTE, LocalDateTime.now().toString()); readSafeNote() },
+                    onTextSize = { textSize = it; settings.edit { putString(TEXT_SIZE_KEY, it.name) } },
                     onSettings = { SettingsInUse.now = it },
+                    // Q8 (`approve_off`): the start answer read again, as when the app comes to the front.
+                    onSettingsStale = { starting { account.start() } },
+                    onSignOut = if (now is Door.In) ::signOut else null,
                 )
             }
         }
     }
 
     /**
-     * The locked app. Which screen is shown is decided by the rule [welcomeFor], from this phone's key.
-     * Until sign-in exists (Phase 1 part 4) nothing can say "approved", so a phone without a key is treated as
-     * approved and goes straight to "Make your key" (cleanup list). A key made this way opens nothing but the
-     * app's own screens: there is no sign-in to protect yet.
+     * What is in front of the app's own screens. Which screen that is was decided by the rule [SignIn.screen], from
+     * this phone's key and from where the sign-in stands; this only draws it and wires its buttons.
      */
     @androidx.compose.runtime.Composable
-    private fun LockScreen(view: LockView) {
-        // The stand-in below must never reach people: a real build waits for sign-in.
-        check(BuildConfig.DEBUG || view.key != KeyState.NONE) { "sign-in is not built yet" }
-        val now = LocalDateTime.now()
-        val approved = AccessRequest(now, Approval.CONFIRMED, now, Approval.CONFIRMED, now)
+    private fun LockScreen(view: LockView, front: Welcome) {
+        val senses = rememberPhoneSenses()
         WelcomeScreen(
-            welcomeFor(view.key, view.loss, if (view.key == KeyState.NONE) approved else null),
+            front,
             WelcomeFacts(
-                account = "",
-                mobile = "",
-                now = now,
+                account = account.shownAs.orEmpty(),
+                user = account.user.orEmpty(),
+                now = LocalDateTime.now(),
                 triesLeft = if (view.misses > 0) LockRules.triesLeft(view.misses, SettingsInUse.now.lockMisses) else null,
                 keyProblem = if (view.phone.usable) null else "its fingerprint sensor is not ready. Save your fingerprint in the phone's Settings, then come back.",
-                trouble = view.trouble,
+                // P323: after a sign-out the person lands on "Request access", which draws only this: the sign-out's own
+                // sentence. "Not finished" on whichever page is in front (a key that could not be cleared), always as the door
+                // says it now: the desk's copy of it stays from its last try, also once the wipe has finished.
+                trouble = (view.trouble ?: desk.trouble?.takeIf { it != Account.SIGNOUT_UNFINISHED }
+                    ?: (door as? Door.Out)?.why?.takeIf { front == Welcome.RequestAccess || it == Account.SIGNOUT_UNFINISHED })
+                    ?.let { if (it == Account.SIGNOUT_UNFINISHED && Account.storageFull) Account.SIGNOUT_STORAGE_FULL else it },
+                busy = desk.busy,
+                canSignIn = account.config.ready && desk.ready,
+                server = account.config.host,
+                appName = com.example.erp.core.AppName.shown(BuildConfig.APP_NAME),
+                keyFor = if (front == Welcome.MakeAppKey) desk.enrolName else desk.name,
+                problems = desk.problems,
+                erases = desk.erases,
+                pollMs = desk.pollMs,
+                standIn = standIn,
+                newKey = desk.newKey,
+                oldKey = view.oldKey,
+                checking = account.user != null && PhoneLock.hasKey(this),
+                gate = if (front == Welcome.Working || (front is Welcome.Stuck && front.retry)) GateView(startWaitFailed, Recover.online, (door as? Door.Stuck)?.noAnswer == true) else null,
+                faceLocked = desk.faceLocked,
+                photosWaiting = desk.photosWaiting,
             ),
             WelcomeActions(
-                // The three request buttons belong to screens this rule cannot reach before the server part exists.
-                requestAccess = {},
-                checkAgain = {},
-                cancelRequest = {},
-                requestAgain = { lock.forgetLoss(); readLock() },
+                requestAccess = { desk.startOver(keys) },
+                send = { form -> desk.send(form, keys) },
+                closeForm = { desk.form = false; desk.rekeyForm = null; desk.trouble = null },
+                takePhoto = { done -> senses.photo.take(selfie = true, done) },
+                checkAgain = { desk.poll(keys) },
+                startAgain = { desk.startOver(keys) },
+                requestAgain = { lock.forgetLoss(); desk.keyLost(); readLock() },
                 makeKey = { touch(lock::make) },
+                makeAppKey = { desk.makeAgain(keys) },
                 unlock = { touch(lock::open) },
+                signIn = { desk.signIn(keys) },
+                // Test builds only (TestParts): the phone's browser, for a session made the old way.
+                signInBrowser = if (TestParts.browserSignIn && account.config.ready) ::signIn else null,
+                tryAgain = { starting { account.retry() } },
+                signOut = ::signOut,
+                // P172: from "Your key is gone" the lost key is forgotten first, as for "Ask for a new key".
+                rekey = { reason ->
+                    if (view.loss != null) {
+                        lock.forgetLoss()
+                        desk.keyLost()
+                    }
+                    desk.startOver(keys, Welcome.ReKey(reason))
+                    readLock()
+                },
+                sendRekey = { form -> desk.rekey(form, keys) },
+                faceCheck = desk::faceCheck,
+                sendPhotosAgain = desk::sendFace,
             ),
         )
+        senses.Camera()
+        // The re-key's camera while its cue lives (P172); the photos go to the server at once, never to a file.
+        desk.cue?.let { PairCamera(it.cue, onPair = desk::face, onBack = desk::closeCamera) }
     }
 
-    /** Test builds only: one failed and one complete trace, so the screen can be checked before real calls exist (Phase 1). */
-    private fun addSample(): Trace? = sampleTraces(tracer)
+    /** Test builds only: one failed and one complete trace, so the screen can be checked without a server. */
+    private fun addSample(): Trace? = TestParts.sampleTraces(tracer)
 }
 
-private const val TEST_NOTE = "test-note"
+/** Test builds' stand-in chat name, until the start answer carries the person's own (cleanup 2.87). */
+private const val TEST_CHAT_NAME = "test"
 private const val ASK_ALERTS = 7
 
-/** One failed and one complete made-up trace. Used by the test-build button and by the screen tests. */
-fun sampleTraces(tracer: Tracer): Trace? {
-    val bad = UUID.randomUUID().toString()
-    tracer.start(bad, "Sample: check-out refused")
-    listOf(Point.SCREEN, Point.PHONE_STORE, Point.GATEWAY).forEach { tracer.mark(bad, it, true) }
-    tracer.mark(bad, Point.NETWORK, true, tookMs = 420)
-    tracer.mark(bad, Point.SERVER, false, "refused by a server rule (417)", detail = "sample values: distance_m=180, radius_m=100")
-    val good = UUID.randomUUID().toString()
-    tracer.start(good, "Sample: check-in saved")
-    listOf(Point.SCREEN, Point.PHONE_STORE, Point.NETWORK, Point.GATEWAY, Point.SERVER).forEach { tracer.mark(good, it, true) }
-    return tracer.mark(good, Point.READ_BACK, true, "matches")
-}
+/**
+ * The closest pages to a closed app's battery and autostart switches, in order (b11): the app's own page (Battery,
+ * and Autostart on Xiaomi), the battery optimisation list, Settings. Android's own battery question is asked once by
+ * itself (P334, [batteryQuestion]), never by the buttons that open these pages.
+ */
+internal fun batteryPages(packageName: String): List<Intent> = listOf(
+    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()),
+    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+    Intent(Settings.ACTION_SETTINGS),
+)
+
+/** P317: where the text size picked on Display is kept, in the phone's display settings next to the Outdoor switches. */
+internal const val TEXT_SIZE_KEY = "text-size"
+
+/** P317: the text size picked on Display; Follow the phone when nothing is kept. */
+internal fun keptTextSize(context: Context): TextSize = TextSize.from(displaySettings(context).getString(TEXT_SIZE_KEY, null))
+
+/** The person's own Outdoor switch, for a page without the light sensor ([EraseActivity]). */
+internal fun keptOutdoor(context: Context): Boolean = displaySettings(context).getBoolean("outdoor-forced", false)
+
+/** The phone's display settings: the two Outdoor switches, the text size and what [BatteryAsk] asked; nothing about a person, kept at sign-out. */
+internal fun displaySettings(context: Context) = context.getSharedPreferences("display", Context.MODE_PRIVATE)

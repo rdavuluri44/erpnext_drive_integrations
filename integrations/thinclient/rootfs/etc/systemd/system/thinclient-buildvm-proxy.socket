@@ -1,0 +1,23 @@
+# The admin's way in to the build VM (P279; owner, 16 December 2026: "setup strict mechanism only admin can access
+# it"). Listens only on the private-network interface (tailscale0): never on the office network, never on this machine's
+# own addresses, so neither the kiosk nor anyone on the LAN can reach it; the private network's rules let only the
+# admin's build machines (tag:admin-builder) and the administrators reach this port. Not enabled in the image:
+# thinclient-buildvm check enables it for this start (--runtime) only when every condition holds, and it then follows
+# tailscale0. Each connection starts the VM (thinclient-buildvm-proxy@.service needs thinclient-buildvm.service).
+# Its name must be the connection template's (thinclient-buildvm-proxy@.service): with Accept=yes, systemd starts
+# <socket name>@.service for each connection (the virtual PC, 16 December 2026: a socket of another name failed).
+[Unit]
+Description=Thin client build VM, the admin's way in (private network only, P279)
+BindsTo=sys-subsystem-net-devices-tailscale0.device
+After=sys-subsystem-net-devices-tailscale0.device
+
+[Socket]
+ListenStream=2222
+BindToDevice=tailscale0
+Accept=yes
+MaxConnections=8
+MaxConnectionsPerSource=4
+NoDelay=yes
+
+[Install]
+WantedBy=sys-subsystem-net-devices-tailscale0.device

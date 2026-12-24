@@ -1,0 +1,189 @@
+#!/bin/sh
+# The system of the device this start came from (P274; owner, 16 December 2026: "Into this update").
+#
+# Thin-client sticks and the PC disks written by "Erase this PC and install the thin client only" carry the same
+# partition names (TC_EFI, TC_A, TC_B, TC_DATA, TC_VAULT). The menus name the system by its name
+# (live-media=/dev/disk/by-label/TC_A), so a stick started on such a PC, or two sticks in at one start, could run one
+# device's kernel with the other device's system. Here the start-up image takes the slot partition of the disk the
+# loader started from instead:
+#   GRUB (old BIOS PCs, and the way back on UEFI) passes tc_esp=, the ID of the EFI partition it read its menu from;
+#   systemd-boot (UEFI) keeps that ID in its EFI variable LoaderDevicePartUUID.
+# The slot the menu names (TC_A or TC_B) is then the partition of that name on the same disk (the kernel's PARTNAME),
+# and live-boot uses it (LIVE_MEDIA). TC_OWN_DISK tells 0031-thinclient-verify which disk its other partitions are on.
+# When the loader names no partition (a menu from before P274) or that disk is not found within TC_OWN_WAIT seconds,
+# live-boot finds the slot by its name, as before. Nothing is shown on the screen; the outcome goes to
+# /run/thinclient-own-device (kept into the running system). An office desktop (tc_route=desktop) names its partition
+# by its own ID already (P195): left alone.
+#
+# How it is hooked in: live-boot reads every file in this folder in name order, then Live (9990-main.sh) calls
+# Cmdline_old and then Debug (0010-debug). Debug is defined again here (live-boot's own body unchanged, after our step),
+# so the step runs once the start line is read and before live-boot looks for its medium. Register:
+# docs/upstream-customizations.md (live-boot).
+# Written with AI assistance (Claude Code).
+
+TC_OWN_WAIT=${TC_OWN_WAIT:-20}
+TC_LOADER_VAR=LoaderDevicePartUUID-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
+# Where the kernel's lists are (set otherwise by the tests only)
+TC_OWN_SYS=${TC_OWN_SYS:-/sys/class/block}
+TC_OWN_BYID=${TC_OWN_BYID:-/dev/disk/by-partuuid}
+TC_OWN_EFI=${TC_OWN_EFI:-/sys/firmware/efi}
+TC_OWN_RUN=${TC_OWN_RUN:-/run}
+
+Tc_own_value ()
+{
+	for _TC_P in ${LIVE_BOOT_CMDLINE:-$(cat /proc/cmdline)}
+	do
+		case "${_TC_P}" in
+			"${1}"=*) echo "${_TC_P#*=}"; return 0 ;;
+		esac
+	done
+	return 1
+}
+
+# A partition ID as the system writes it (lower case), or nothing when the text is not one.
+Tc_own_id ()
+{
+	_TC_ID=$(echo "${1}" | tr 'A-F' 'a-f')
+	case "${_TC_ID}" in
+		[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])
+			echo "${_TC_ID}"; return 0 ;;
+	esac
+	return 1
+}
+
+# "ID SOURCE": the EFI partition the loader started from (GRUB's tc_esp=, else systemd-boot's variable).
+Tc_own_esp ()
+{
+	_TC_E=$(Tc_own_value tc_esp || true)
+	if [ -n "${_TC_E}" ]
+	then
+		_TC_E=$(Tc_own_id "${_TC_E}") && { echo "${_TC_E} grub"; return 0; }
+		return 1
+	fi
+	[ -d "${TC_OWN_EFI}" ] || return 1
+	_TC_VARS="${TC_OWN_EFI}/efivars"
+	_TC_MOUNTED=''
+	if [ ! -r "${_TC_VARS}/${TC_LOADER_VAR}" ] && ! grep -q " ${_TC_VARS} " /proc/mounts 2>/dev/null
+	then
+		modprobe -q efivarfs 2>/dev/null
+		mount -t efivarfs efivarfs "${_TC_VARS}" 2>/dev/null && _TC_MOUNTED=1
+	fi
+	_TC_E=''
+	if [ -r "${_TC_VARS}/${TC_LOADER_VAR}" ]
+	then
+		# 4 bytes of attributes, then the ID in UTF-16 (every second byte zero). Read through a pipe: efivarfs files
+		# cannot be seeked (19 December 2026), so tail on the file itself can return nothing.
+		_TC_E=$(cat "${_TC_VARS}/${TC_LOADER_VAR}" 2>/dev/null | tail -c +5 | tr -d '\000')
+	fi
+	[ -n "${_TC_MOUNTED}" ] && umount "${_TC_VARS}" 2>/dev/null
+	_TC_E=$(Tc_own_id "${_TC_E}") && { echo "${_TC_E} sdboot"; return 0; }
+	return 1
+}
+
+# The whole disk (sdb, nvme0n1) that holds the partition with this ID, waiting for it to show up.
+Tc_own_disk ()
+{
+	_TC_I=0
+	while [ ! -e "${TC_OWN_BYID}/${1}" ] && [ "${_TC_I}" -lt "${TC_OWN_WAIT}" ]
+	do
+		sleep 1
+		_TC_I=$((_TC_I + 1))
+	done
+	[ -e "${TC_OWN_BYID}/${1}" ] || return 1
+	_TC_N=$(readlink -f "${TC_OWN_BYID}/${1}")
+	_TC_N=${_TC_N##*/}
+	[ -e "${TC_OWN_SYS}/${_TC_N}/partition" ] || return 1
+	_TC_N=$(readlink -f "${TC_OWN_SYS}/${_TC_N}/..")
+	echo "${_TC_N##*/}"
+}
+
+# The partition named ${2} (its GPT name) on disk ${1}, as /dev/NAME.
+Tc_own_part ()
+{
+	for _TC_U in "${TC_OWN_SYS}/${1}/${1}"*/uevent
+	do
+		if grep -qx "PARTNAME=${2}" "${_TC_U}" 2>/dev/null
+		then
+			_TC_U=${_TC_U%/uevent}
+			echo "/dev/${_TC_U##*/}"
+			return 0
+		fi
+	done
+	return 1
+}
+
+Tc_own_device ()
+{
+	TC_OWN_DISK=''
+	[ "$(Tc_own_value tc_route || true)" = desktop ] && return 0
+	case "${LIVE_MEDIA}" in
+		/dev/disk/by-label/TC_A|/dev/disk/by-label/TC_B) ;;
+		*) return 0 ;;
+	esac
+	_TC_LABEL=${LIVE_MEDIA##*/}
+	mkdir -p "${TC_OWN_RUN}"
+	if ! _TC_FOUND=$(Tc_own_esp)
+	then
+		printf 'result=by-name\nreason=the loader named no partition\n' > "${TC_OWN_RUN}/thinclient-own-device"
+		return 0
+	fi
+	_TC_ESP=${_TC_FOUND% *}
+	_TC_FROM=${_TC_FOUND#* }
+	if ! _TC_DISK=$(Tc_own_disk "${_TC_ESP}")
+	then
+		printf 'result=by-name\nreason=partition %s not found\nloader=%s\n' "${_TC_ESP}" "${_TC_FROM}" \
+			> "${TC_OWN_RUN}/thinclient-own-device"
+		return 0
+	fi
+	if ! _TC_PART=$(Tc_own_part "${_TC_DISK}" "${_TC_LABEL}")
+	then
+		printf 'result=by-name\nreason=no %s on %s\nloader=%s\n' "${_TC_LABEL}" "${_TC_DISK}" "${_TC_FROM}" \
+			> "${TC_OWN_RUN}/thinclient-own-device"
+		return 0
+	fi
+	LIVE_MEDIA="${_TC_PART}"
+	export LIVE_MEDIA
+	TC_OWN_DISK="${_TC_DISK}"
+	export TC_OWN_DISK
+	printf 'result=own\ndisk=%s\nslot=%s\nesp=%s\nloader=%s\n' "${_TC_DISK}" "${_TC_PART}" "${_TC_ESP}" "${_TC_FROM}" \
+		> "${TC_OWN_RUN}/thinclient-own-device"
+}
+
+# A partition of this start's own disk by its name (0031-thinclient-verify), else by its name anywhere (as before).
+Tc_own_or_label ()
+{
+	if [ -n "${TC_OWN_DISK:-}" ]
+	then
+		Tc_own_part "${TC_OWN_DISK}" "${1}" && return 0
+		echo "/dev/null/${1}"   # this disk has no such partition: never a namesake elsewhere
+		return 0
+	fi
+	echo "/dev/disk/by-label/${1}"
+}
+
+# live-boot's Debug (0010-debug), unchanged, after our step.
+Debug ()
+{
+	Tc_own_device
+
+	for _PARAMETER in ${LIVE_BOOT_CMDLINE}
+	do
+		case "${_PARAMETER}" in
+			live-boot.debug|debug)
+				LIVE_BOOT_DEBUG="true"
+				;;
+		esac
+	done
+
+	case "${LIVE_BOOT_DEBUG}" in
+		true)
+			;;
+
+		*)
+			return 0
+			;;
+	esac
+
+	# Write the trace output
+	set -x
+}

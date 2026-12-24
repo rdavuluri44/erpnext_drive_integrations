@@ -51,10 +51,15 @@ PAGE = 30                 # links or record rows answered at a time
 # links_per_person_day: links one person makes in a day.
 # max_file_mb: the largest file a link hands over; the file passes through the business system's server.
 # fetches_per_person_hour: files a signed-in person opens through the business system (a project's Drive space in
-#   the app, a file sent in chat); 120 lets a person page through a folder of photos, and stops a scraper.
+#   the app, whole or in parts, a file sent in chat); 120 lets a person page through a folder of photos, and stops a scraper.
 # chat_files_per_person_day: files one person sends into chat rooms in a day (chosen from Drive or uploaded).
 # chat_upload_mb: the largest file uploaded into chat through the business system. 25 MB is what Frappe accepts in
 #   one request unless the site's own `max_file_size` is raised, and holds a 60-second 720p clip (P106).
+# part_file_mb / part_mb / parts_per_person_hour (P244, #225 need 11, 13 December 2026): a large file of a project's
+#   Drive space reaches the phone in parts over a weak signal (`fetch` with `start`). Only one part passes through
+#   this server at a time, so the cap is above `max_file_mb`; 4 MB comes through in about a minute at 0.5 Mbit/s;
+#   600 parts an hour is 2.4 GB for one person and stops a scraper. Opening a file in parts (its first part, or the
+#   first part of a version this hour) also counts against fetches_per_person_hour; a resumed download does not.
 SETTINGS = (
     {'key': 'link_days', 'label': 'Days a new link is valid', 'default': 30, 'low': 1, 'high': 365},
     {'key': 'link_days_max', 'label': 'Longest life a person may give a link, in days', 'default': 90, 'low': 1,
@@ -86,6 +91,11 @@ SETTINGS = (
      'low': 1, 'high': 5000},
     {'key': 'chat_upload_mb', 'label': 'Largest file uploaded into chat through the business system, in MB',
      'default': 25, 'low': 1, 'high': 500},
+    {'key': 'part_file_mb', 'label': 'Largest file the phone app fetches in parts, in MB', 'default': 1000,
+     'low': 1, 'high': 10000},
+    {'key': 'part_mb', 'label': 'Size of one part the phone app fetches, in MB', 'default': 4, 'low': 1, 'high': 32},
+    {'key': 'parts_per_person_hour', 'label': 'Parts of files one signed-in person fetches in an hour',
+     'default': 600, 'low': 10, 'high': 10000},
     # Mail and ERP attachments (P17, P20; 5 December 2026). mail_recipients_max / mail_files_max: one mail's links.
     # erp_attachment_max_mb: an attached file passes through this server's memory on its way to Drive (25 MB is
     #   Frappe's own default for an upload). erp_attachments_per_person_day: files one person stores in a day.

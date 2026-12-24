@@ -7,6 +7,17 @@ from frappe.utils.oauth import get_oauth2_authorize_url
 no_cache = 1
 
 
+def chat_address(value):
+    """The chat screen's address from the site settings as the Desk opens it: https, a host name, ending in "/".
+
+    A missing slash at the end is added, and the host name is taken in any case (owner, 15 December 2026: a missing
+    slash must not hide an application); anything else (another scheme, a path, a port) gives None: no entry."""
+    if not isinstance(value, str):
+        return None
+    found = re.fullmatch(r'https://([A-Za-z0-9.-]+)/?', value.strip())
+    return 'https://' + found.group(1).lower() + '/' if found else None
+
+
 def get_context(context):
     if frappe.session.user == 'Guest':
         frappe.local.response['type'] = 'redirect'
@@ -58,8 +69,8 @@ def get_context(context):
     ])
     # The chat screen (P73) is one more application inside the Desk (P111); the proxy lets its sign-in pages
     # show there. Listed only where the site names its address.
-    chat = frappe.conf.get('cloud_chat_web_url')
-    if isinstance(chat, str) and re.fullmatch(r'https://[a-z0-9.-]+/', chat):
+    chat = chat_address(frappe.conf.get('cloud_chat_web_url'))
+    if chat:
         # P140: chat has calls, so its frame may use the camera, the microphone and screen sharing (the browser
         # still asks the person first); no other application's frame may.
         apps.append({'id': 'chat', 'name': 'Chat', 'url': chat, 'calls': True,
@@ -80,10 +91,28 @@ def get_context(context):
     # P189: each application only for the roles the admin named in Desk App Access (no row: everyone).
     from erpnext_drive_integrations.portal import app_access
     context.portal_apps = app_access.visible(apps)
+    # P294: a person the ERP knows has no mailbox gets "You don't have a mailbox yet. Ask your administrator." in Mail
+    # instead of webmail (whose sign-in would end on the sign-in service's error page). Not known: webmail as before.
+    if any(app.get('id') == 'mail' for app in context.portal_apps):
+        from erpnext_drive_integrations.custom_hr import mail_reach
+        from erpnext_drive_integrations.portal import no_mailbox
+        try:
+            boxes = mail_reach.reach(frappe.session.user)
+        except Exception:  # noqa: BLE001 - a wrong mail setting never stops the Desk; Mail then opens webmail
+            frappe.log_error(title='The Desk could not tell whether this person has a mailbox')
+            boxes = None
+        context.portal_apps = no_mailbox.apply(context.portal_apps, boxes)
     # P219: the Web app on thin clients. The page shows its button only in a browser the thin client marked; who may
     # use it is set in Desk App Access (application Web), and its settings come with it.
     from erpnext_drive_integrations.portal import web_app
     context.web_app = web_app.for_desk(bool(app_access.visible([{'id': 'web'}])))
+    # P277: how many files the Desk keeps open at once (Desk File Tab Settings, default 4, 2 to 12).
+    from erpnext_drive_integrations.portal import file_tabs
+    context.file_tabs = file_tabs.settings()
+    # The site's locale (Desk Web Settings, default India; owner, 22 December 2026): the office editor's region, told to
+    # Drive with the look message and handed by Drive to the editor's start page.
+    from erpnext_drive_integrations.portal import site_locale
+    context.locale = site_locale.for_desk()
     # P236: on a thin client the page asks for a session ticket (Work or Personal) for the person signed in; the call
     # changes something, so it carries this session's CSRF token.
     from frappe.sessions import get_csrf_token

@@ -30,7 +30,7 @@ http:
       - public-signin-restart
       tls: {}
     erp-public-login:
-      rule: Host(`erp.example.com`) && (Path(`/login`) || Path(`/signed-out`) || Path(`/signed-in`) || Path(`/mail-signed-in`) || Path(`/api/method/erpnext_drive_integrations.portal.sso.start_signin`)
+      rule: Host(`erp.example.com`) && (Path(`/login`) || Path(`/signed-out`) || Path(`/signed-in`) || Path(`/mail-signed-in`) || Path(`/chat-signed-in`) || Path(`/api/method/erpnext_drive_integrations.portal.sso.start_signin`)
         || PathPrefix(`/assets/`) || Path(`/api/method/erpnext_drive_integrations.portal.sso.finish_logout`)
         || Path(`/api/method/erpnext_drive_integrations.portal.sso.session_status`))
       entryPoints:
@@ -46,7 +46,7 @@ http:
       middlewares:
       - public-app-https
     erp-public-login-consolidated:
-      rule: Host(`erp.example.com`) && (Path(`/login`) || Path(`/signed-out`) || Path(`/signed-in`) || Path(`/mail-signed-in`) || Path(`/api/method/erpnext_drive_integrations.portal.sso.start_signin`)
+      rule: Host(`erp.example.com`) && (Path(`/login`) || Path(`/signed-out`) || Path(`/signed-in`) || Path(`/mail-signed-in`) || Path(`/chat-signed-in`) || Path(`/api/method/erpnext_drive_integrations.portal.sso.start_signin`)
         || PathPrefix(`/assets/`) || Path(`/api/method/erpnext_drive_integrations.portal.sso.finish_logout`)
         || Path(`/api/method/erpnext_drive_integrations.portal.sso.session_status`))
       entryPoints:

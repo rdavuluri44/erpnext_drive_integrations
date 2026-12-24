@@ -20,12 +20,13 @@ DOCTYPE = 'Field Face Settings'
 
 
 class Setting:
-    __slots__ = ('key', 'default', 'low', 'high', 'kind', 'owner_only', 'label', 'legacy', 'why')
+    __slots__ = ('key', 'default', 'low', 'high', 'kind', 'owner_only', 'label', 'legacy', 'why', 'phone')
 
-    def __init__(self, key, default, low, high, label, why, owner_only=False, legacy=None):
+    def __init__(self, key, default, low, high, label, why, owner_only=False, legacy=None, phone=True):
         self.key, self.default, self.low, self.high = key, default, low, high
         self.kind = float if isinstance(default, float) else int
         self.owner_only, self.label, self.legacy, self.why = owner_only, label, legacy, why
+        self.phone = phone  # False: the server's own, never in bootstrap's `settings` (app_settings.phone_values)
 
 
 # The match line: 0.45 for phone and server, the owner's decision of 1 December 2026 ("use 0.45 for both"): the
@@ -55,10 +56,14 @@ SETTINGS = (
             'in a row of one capture session (one supervisor capturing one person, within the minutes above); a '
             'picked name needs them too'),
     Setting('hand_marks_before_reregistration', 3, 3, 5, 'Hand marks that open re-registration', 'marks by hand (or '
-            'by a picked name) of one worker in a rolling 7 days'),
+            'by a picked name) of one worker within the counting days below'),
+    # P310 (proposal 9, phase 1): the rolling "week" of the P155 rules, held twice before (server and phone, 7 each).
+    Setting('face_count_window_days', 7, 7, 30, 'Days hand marks are counted over', 'a rolling window, never a '
+            'calendar week: the hand marks that open re-registration (on the phone too) and the supervisor review '
+            'below', owner_only=True),
     # The older picks watch (`supervisor_watch_percent`) is replaced by this review (owner, 1 December 2026: one
     # supervisor review, not two); a value a site stored for it is no field any more and is never read.
-    Setting('hand_mark_review_percent', 10, 5, 15, 'Supervisor review: hand marks, % of the team marks in 7 days',
+    Setting('hand_mark_review_percent', 10, 5, 15, 'Supervisor review: hand marks, % of the team marks in the counting days',
             'from here HR, the project manager and the admin are alerted, at most once in 7 days per supervisor'),
     Setting('days_without_sync_stop', 2, 1, 3, 'Days without a sync before the phone marks nobody', 'by face or by '
             'hand, until it syncs again; the server refuses what it marked later', owner_only=True),
@@ -87,11 +92,17 @@ SETTINGS = (
             'alerted'),
     Setting('recheck_stale_minutes', 5, 2, 30, 'Minutes before a waiting re-check is queued again', 'also the wait '
             'after each failed try (times the tries so far)'),
+    # P355 (owner, 21 December 2026, #225): the face check report's "Close", a failed check whose best score lies
+    # within this much under the match line. The report's alone: never sent to the phone.
+    Setting('report_close_margin', 0.05, 0.01, 0.20, 'Face check report: "Close" within this much under the match '
+            'line', 'a failed check scoring from the match line minus this up is shown as "Close", below as "Far"; '
+            'the score itself is never shown', owner_only=True, phone=False),
 )
 BY_KEY = {s.key: s for s in SETTINGS}
 OLD_DEFAULTS = {'match_line': 0.40}  # the site config defaults before P135 that give way to the new default
 DEFAULTS = {s.key: s.default for s in SETTINGS}
 OWNER_ONLY = tuple(s.key for s in SETTINGS if s.owner_only)
+SERVER_ONLY = tuple(s.key for s in SETTINGS if not s.phone)
 
 
 class SettingError(ValueError):
@@ -106,7 +117,7 @@ def cast(setting, raw):
         raise SettingError(f'{setting.label}: a number is needed.')
     try:
         number = float(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise SettingError(f'{setting.label}: a number is needed.')
     if not math.isfinite(number):
         raise SettingError(f'{setting.label}: a number is needed.')
@@ -225,8 +236,8 @@ def value(key):
 
 
 def limit(key):
-    """A callable for frappe's rate_limit(limit=...), read at each call."""
-    return lambda: value(key)
+    """A callable for frappe's rate_limit(limit=...), read at each call; a fixed number for a whole number (P349)."""
+    return (lambda: key) if isinstance(key, int) else (lambda: value(key))
 
 
 def limited(key, method=None, id_of=None, header=True, methods=('POST',)):

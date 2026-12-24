@@ -19,7 +19,8 @@ tested.
 2. **The pull request template** (`.github/pull_request_template.md`) with its "tested commit and result" line and the
    "Promotion plan" section.
 3. **"Offline checks"** (`.github/workflows/check.yml`) on every push and pull request: the client-identity check, the
-   outside-work check, the repository checks and the unit tests.
+   outside-work check, the repository checks and the unit tests. The phone app's build (`native-app`) runs once per
+   push and only when an app file changed (P312).
 4. **`deployment/promotion-map.json`** covering every tracked file (a test fails when a file matches no rule).
 5. **The drift check on production:** a read-only clone of `main`, its settings from
    `deployment/drift-check.example.json`, the nightly timer, reporting to the alert inbox (`docs/production-moves.md`).
@@ -114,7 +115,13 @@ tested.
   word; it is recorded as an incident the same day.** Owner, 1 December 2026 (decision "The owner's answers to the open points of the SOPs" (1 December 2026)); the same holds for the
   GitHub approval once P71 is built.
 
-- **Proxy version** (P163): Coolify's proxy runs the Traefik pinned in `deployment/coolify-proxy.json` (3.8.0); a change
+- **Every ERP role must reach the outgoing mail server after a release** (P261; 15 December 2026, after production
+  sent no mail for about a month: its ERP roles had no route to the mail server's private port). Right after
+  the migrate and restart, `tools/check_erp_mail.py` runs `release_checks.outgoing_mail()` (the noreply sender's own
+  TLS session and a NOOP; no message is sent) in each role that sends mail (backend, queue-short, queue-long,
+  scheduler); one failing or missing role fails the release step ([SOP](../sop/production-release.md), step 8).
+
+- **Proxy version** (P163): Coolify's proxy runs the Traefik pinned in `deployment/coolify-proxy.json` (3.8.3 since the security round of 20 December 2026); a change
   is applied with `tools/coolify_proxy_image.py --restart` and verified with `--check`.
 
 ## 5. In the code
@@ -126,6 +133,7 @@ tested.
 | Drift states | each stack: clean, **behind**, **not on main**, **unknown**; each mount: equal, **behind**, **changed by hand**, not compared |
 | Outside work | `tools/check_foreign_commits.py`, `.github/our-authors.txt` |
 | Logs | `tools/archive_container_logs.py` |
+| Mail after a release | `tools/check_erp_mail.py --site SITE --suffix STACK` (exit 1: a role cannot reach the mail server or is missing), `erpnext_drive_integrations/operations/release_checks.py` (`outgoing_mail`); test `tests/test_check_erp_mail.py` |
 | Tests | `tests/test_promotion_plan.py`, `tests/test_drift_mounts.py`, `tests/test_foreign_commits.py` |
 
 **Settings:**

@@ -1,0 +1,63 @@
+#!/usr/bin/python3
+"""Set the touchpad in the running sway (P247; owner, 14 December 2026): tap to click, the scroll direction and the
+touchpad ignored while typing, from the signed settings (touchpad.tap, touchpad.scroll in /etc/thinclient/touchpad.json,
+written by thinclient-settings). Mice and other pointers are never touched.
+
+Run twice over: by sway itself at every start (an "exec" in its configuration, as the kiosk user), and by
+thinclient-settings (as root) as soon as a new signed file changes the touchpad, so the change takes effect at once,
+without a restart. Without the file (an image whose first signed settings have not arrived yet) the defaults in
+tcsettings apply. When sway is not running there is nothing to do: its next start runs this again.
+Written with AI assistance (Claude).
+"""
+import json
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+sys.dont_write_bytecode = True
+import tcsettings  # noqa: E402
+
+SETTINGS = os.environ.get('THINCLIENT_TOUCHPAD', tcsettings.TOUCHPAD_FILE)
+SWAYSOCK = os.environ.get('SWAYSOCK') or '/run/thinclient-sway/ipc.sock'   # thinclient-kiosk.service
+
+
+def log(text):
+    print('tctouchpad: ' + text, file=sys.stderr, flush=True)
+
+
+def settings(path=SETTINGS):
+    """The touchpad settings in force: the file's, checked; the defaults when it is missing or refused."""
+    try:
+        with open(path, encoding='utf-8') as handle:
+            given = json.load(handle)
+    except FileNotFoundError:
+        given = {}
+    except (OSError, ValueError) as exc:
+        log(f'{path} cannot be read ({exc.__class__.__name__}); the defaults apply')
+        given = {}
+    try:
+        return tcsettings.check({'touchpad': given})
+    except tcsettings.SettingsError as exc:
+        log(str(exc).replace('\n', ' ') + '; the defaults apply')
+        return tcsettings.check({})
+
+
+def commands(s, sock=SWAYSOCK):
+    """One swaymsg call per sway command."""
+    return [['swaymsg', '-s', sock, '--', line] for line in tcsettings.touchpad_commands(s)]
+
+
+def main(run=subprocess.run):
+    failed = 0
+    for command in commands(settings()):
+        done = run(command, capture_output=True, text=True)
+        if done.returncode != 0:
+            failed += 1
+    if failed:
+        log(f'sway did not take {failed} touchpad command(s) (not running?); its next start sets them')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

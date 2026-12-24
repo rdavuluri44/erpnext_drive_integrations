@@ -1,0 +1,243 @@
+#!/usr/bin/python3
+"""The log kept across restarts (P296; owner, 18 December 2026: "agreed, add it to next update"; the admin needs the
+logs of earlier starts, for example of a "Make a new stick" that went wrong).
+
+Until now the log lived in memory only (P166: Storage=volatile) and was gone at every restart. Now, at each start, the
+log of the earlier starts is kept in a small file on this device's TC_DATA partition (journal.img), an ext4 file system
+mounted at /var/log/journal, where systemd-journald writes it once this has run (journalctl --flush; Storage=auto, so
+without the file the log stays in memory as before). Started by thinclient-journal.service at a normal start and in
+the menu's tool modes (thinclient-install.target), where the logs of those runs matter most.
+
+  - Where: this device's TC_DATA (a stick's on the disk this start came from, P274; an office desktop's by the ID its
+    menu passed, tc_data=), never a plugged-in stick's.
+  - How large: at most STICK_MB on a stick (TC_DATA is 64 MB there), at most DESKTOP_MB on an office desktop. It is
+    made only where there is room: a stick keeps STICK_RESERVE_MB free beside it; an office desktop keeps room for one
+    more version of today's size plus DESKTOP_MARGIN_MB, so an update always fits. Without that room nothing is
+    made and the log stays in memory.
+  - This start's part: journald.conf.d/thinclient.conf caps it (SystemMaxUse). The live system has a new machine ID
+    at every start, so each start writes its own folder; journald only trims its own. Earlier starts' folders are
+    trimmed here instead, oldest first, until THIS_START_MB is free for this start.
+  - Reading it (the admin, over the private network): journalctl -D /var/log/journal --list-boots, then
+    journalctl -D /var/log/journal -b -1 (the start before this one).
+Nothing is shown on the screen. What happened goes to this start's log. Never stops the start: on any failure the log
+stays in memory, as before.
+
+Written with AI assistance (Claude Code).
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+import tcown  # noqa: E402  P274: the partitions of the device this start came from
+
+CMDLINE = os.environ.get('THINCLIENT_CMDLINE', '/proc/cmdline')
+DATA = os.environ.get('THINCLIENT_DATA', '/run/thinclient-data')
+JOURNAL = os.environ.get('THINCLIENT_JOURNAL_DIR', '/var/log/journal')
+IMAGE = 'journal.img'
+MIB = 1048576
+STICK_MB = 32              # a stick's TC_DATA is 64 MB
+STICK_RESERVE_MB = 16      # kept free beside it on a stick (the update log, settings, Wi-Fi name, make-stick.log)
+DESKTOP_MB = 48            # the owner's cap: at most 50 MB
+DESKTOP_MARGIN_MB = 256    # on an office desktop, beyond room for one more version of today's size
+MIN_MB = 12                # smaller than this is not worth making
+THIS_START_MB = 18         # free for this start's own log (journald.conf.d: SystemMaxUse=16M, SystemKeepFree=1M)
+DESKTOP_DIRS = {'A': 'live', 'B': 'live-b'}
+UUID = re.compile(r'^([0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})$')
+MACHINE = re.compile(r'^[0-9a-f]{32}$')
+
+
+def log(text):
+    print('thinclient-journal: ' + text, flush=True)
+
+
+def run(command, check=True):
+    return subprocess.run(command, check=check, capture_output=True, text=True)
+
+
+def kernel_value(key):
+    try:
+        with open(CMDLINE, encoding='utf-8') as handle:
+            match = re.search(r'(?:^| )' + key + r'=(\S+)', handle.read())
+    except OSError:
+        return ''
+    return match.group(1) if match else ''
+
+
+def data_device():
+    """(kind, device): an office desktop's TC_DATA by the ID its menu passed, else a stick's on its own disk."""
+    uuid = kernel_value('tc_data')
+    if UUID.match(uuid):
+        return 'desktop', f'/dev/disk/by-uuid/{uuid}'
+    return 'stick', tcown.own_partition('TC_DATA')
+
+
+def is_mount(path):
+    try:
+        with open('/proc/mounts', encoding='utf-8') as handle:
+            return any(len(line.split()) > 1 and line.split()[1] == path for line in handle)
+    except OSError:
+        return os.path.ismount(path)
+
+
+def folder_mb(path):
+    total = 0
+    for base, _dirs, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.path.getsize(os.path.join(base, name))
+            except OSError:
+                pass
+    return total // MIB
+
+
+def free_mb(path):
+    stats = os.statvfs(path)
+    return stats.f_bavail * stats.f_frsize // MIB
+
+
+def size_mb(kind, free, running=0, idle=0):
+    """The size of a new journal file for this much room, or 0 when there is not enough (the log stays in memory).
+    A stick: STICK_RESERVE_MB stays free. An office desktop: free + the idle version's folder (an update replaces it)
+    must still hold one more version of the running one's size and DESKTOP_MARGIN_MB."""
+    if kind == 'stick':
+        size = min(STICK_MB, free - STICK_RESERVE_MB)
+    else:
+        size = min(DESKTOP_MB, free + idle - running - DESKTOP_MARGIN_MB, free - DESKTOP_MARGIN_MB)
+    return size if size >= MIN_MB else 0
+
+
+def make_image(path, size):
+    """journal.img: an ext4 file system of size MB, written beside and renamed in, so a stop halfway leaves none."""
+    new = path + '.new'
+    with open(new, 'wb') as handle:
+        handle.truncate(size * MIB)
+        handle.flush()
+        os.fsync(handle.fileno())
+    run(['mkfs.ext4', '-q', '-F', '-m', '0', '-J', 'size=1', '-L', 'tc-journal', new])
+    os.rename(new, path)
+
+
+def earlier_starts(folder, machine):
+    """[(mtime, path, bytes)] of the journal files of earlier starts (other machine IDs), oldest first."""
+    out = []
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return out
+    for name in names:
+        sub = os.path.join(folder, name)
+        if name == machine or not MACHINE.match(name) or not os.path.isdir(sub):
+            continue
+        for file_name in os.listdir(sub):
+            path = os.path.join(sub, file_name)
+            if os.path.isfile(path):
+                info = os.stat(path)
+                out.append((info.st_mtime, path, info.st_size))
+    return sorted(out)
+
+
+def trim(folder, machine, need_mb=THIS_START_MB, free=None):
+    """Earlier starts' files removed, oldest first, until need_mb is free for this start. Returns the files removed."""
+    free = free or (lambda: free_mb(folder))
+    removed = []
+    for _when, path, _size in earlier_starts(folder, machine):
+        if free() >= need_mb:
+            break
+        try:
+            os.remove(path)
+            removed.append(path)
+        except OSError:
+            pass
+    for name in os.listdir(folder) if os.path.isdir(folder) else []:
+        sub = os.path.join(folder, name)
+        if name != machine and MACHINE.match(name) and os.path.isdir(sub) and not os.listdir(sub):
+            os.rmdir(sub)
+    return removed
+
+
+def machine_id():
+    try:
+        with open('/etc/machine-id', encoding='ascii') as handle:
+            return handle.read().strip()
+    except OSError:
+        return ''
+
+
+def start():
+    if is_mount(JOURNAL):
+        log('the log is already kept on TC_DATA')
+        return 0
+    kind, device = data_device()
+    if not device or not os.path.exists(device):
+        log('no TC_DATA on this device: the log stays in memory')
+        return 0
+    if not is_mount(DATA):
+        os.makedirs(DATA, mode=0o700, exist_ok=True)
+        run(['mount', '-o', 'rw,nosuid,nodev,noexec', device, DATA])
+    image = os.path.join(DATA, IMAGE)
+    if not os.path.isfile(image):
+        running = idle = 0
+        if kind == 'desktop':
+            slot = kernel_value('tc_slot') or 'A'
+            running = folder_mb(os.path.join(DATA, DESKTOP_DIRS.get(slot, 'live')))
+            idle = folder_mb(os.path.join(DATA, DESKTOP_DIRS['B' if slot == 'A' else 'A']))
+        size = size_mb(kind, free_mb(DATA), running, idle)
+        if not size:
+            log(f'not enough room on TC_DATA ({free_mb(DATA)} MB free): the log stays in memory')
+            return 0
+        if os.path.exists(image + '.new'):
+            os.remove(image + '.new')
+        make_image(image, size)
+        log(f'made {IMAGE} ({size} MB) on TC_DATA')
+    # A start that stopped without unmounting it (power cut, stick pulled) is repaired first; one that cannot be is
+    # made again (the earlier logs are lost, the start is not).
+    if run(['e2fsck', '-p', image], check=False).returncode >= 4:
+        log(f'{IMAGE} was damaged and is made again')
+        size = os.path.getsize(image) // MIB
+        os.remove(image)
+        make_image(image, size)
+    os.makedirs(JOURNAL, exist_ok=True)
+    run(['mount', '-o', 'loop,nosuid,nodev,noexec', image, JOURNAL])
+    run(['systemd-tmpfiles', '--create', '--prefix', JOURNAL], check=False)
+    removed = trim(JOURNAL, machine_id())
+    if removed:
+        log(f'{len(removed)} file(s) of the oldest earlier starts removed to make room for this one')
+    run(['journalctl', '--flush'], check=False)
+    log(f'the log is kept on TC_DATA ({free_mb(JOURNAL)} MB free); earlier starts: '
+        f'journalctl -D {JOURNAL} --list-boots')
+    return 0
+
+
+def stop():
+    """At shutdown: journald writes to memory again, and the file is unmounted cleanly."""
+    if not is_mount(JOURNAL):
+        return 0
+    run(['journalctl', '--relinquish-var'], check=False)
+    run(['sync'], check=False)
+    for _ in range(5):
+        if run(['umount', JOURNAL], check=False).returncode == 0:
+            break
+        time.sleep(1)
+    return 0
+
+
+def main(argv):
+    action = argv[1] if len(argv) > 1 else 'start'
+    try:
+        return stop() if action == 'stop' else start()
+    except (OSError, subprocess.CalledProcessError) as exc:   # never stops the start: the log stays in memory
+        detail = (getattr(exc, 'stderr', '') or '').strip()[:200]
+        log(f'{action} failed ({type(exc).__name__}: {exc} {detail}); the log stays in memory')
+        if action == 'start' and is_mount(JOURNAL):
+            run(['umount', JOURNAL], check=False)
+        if action == 'start' and os.path.isdir(JOURNAL) and not is_mount(JOURNAL):
+            shutil.rmtree(JOURNAL, ignore_errors=True)
+        return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

@@ -1,0 +1,28 @@
+# A stick's start (P313; owner, 20 December 2026: "go with B, add it to this build"): "Starting the thin client… Press
+# Space for the start menu" on the console for the admin's wait (boot_menu.stick_seconds, on the line as tc_keywait=),
+# before anything of the thin client starts (before basic.target: no kiosk, no network, no vault). Space opens our start
+# menu in this same start (thinclient-start-key: /run/thinclient-menu, then thinclient-install.target). Only a stick's
+# line carries tc_keywait=; a tool's start (tc_mode=), a menu already chosen (tc_menu=) and a desk VM (tc_desk) never
+# show it. TimeoutStartSec bounds it whatever happens (no keyboard, no console: the program waits at most 10 s).
+# Written with AI assistance (Claude Code).
+[Unit]
+Description=Thin client: Press Space for the start menu (a stick, P313)
+DefaultDependencies=no
+After=systemd-udev-trigger.service systemd-vconsole-setup.service local-fs.target
+Before=basic.target thinclient-install.service
+ConditionKernelCommandLine=tc_slot
+ConditionKernelCommandLine=tc_keywait
+ConditionKernelCommandLine=!tc_mode
+ConditionKernelCommandLine=!tc_menu
+ConditionKernelCommandLine=!tc_desk
+ConditionPathExists=!/run/thinclient-menu
+IgnoreOnIsolate=yes
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=20
+ExecStart=/usr/local/sbin/thinclient-start-key
+
+[Install]
+WantedBy=basic.target

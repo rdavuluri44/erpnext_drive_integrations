@@ -24,7 +24,9 @@ you agree that your contribution is licensed the same way.
    Never put a client's name (in any form), logo, domains, mail addresses or people in this
    repository: not in code, tests, comments, file names, commit messages or the pull request text.
    They come from the private deployment profile. The client identity check fails if one appears.
-   GitHub runs the same "Offline checks" on your pull request.
+   GitHub runs the same "Offline checks" on your pull request. There a skipped test in `run_unit_tests.py` or in
+   the app's `checkAll` fails unless `tests/allowed-skips.txt` or `mobile-native/allowed-skips.txt` names it
+   (`test id | reason`). On your computer the Python skips are only listed.
 5. Open a **pull request** to `main`. Describe what changed, why,
    and how you tested it. Use the template.
 

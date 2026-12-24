@@ -51,6 +51,12 @@ An approval nobody checked lets an unknown PC in.
 5. If the stick was moved from another PC: delete the stick's old node (the same name, the older "last seen") on the
    Devices page or on the control server, as in SOP [thin-client image](thin-client-image.md), step 8.
 
+**A PC with a TPM 2.0 (P366, owner, 23 December 2026):** its code ends in six more characters from its TPM, and the
+admin types those last six as before. That approval also records the PC's TPM, so after an update, a reinstall, an
+expired or moved stick or a Secure Boot update the PC approves itself and does not wait here again. If such a PC does
+show the approval page, approve it as above; the reason is in its Activity Log row. SOP
+[A thin client's TPM](thin-client-tpm.md) takes a PC's trust away.
+
 Approve and Refuse follow the rule of every private-network change (P196, owner 7 December 2026): the admin's own
 account (not the built-in Administrator), and the presence rule of an approval (the key phone, a check-in today).
 
@@ -92,6 +98,31 @@ account (not the built-in Administrator), and the presence rule of an approval (
    message there. Nothing else changes on them.
 9. **Try it** with a thin client waiting (or a stand-in, as in the pull request's live test): approve one on the
    page, refuse one, and approve one with the typed code.
+
+### C2. The desks of a multi-desk PC (P295, owner, 18 and 19 December 2026)
+
+**One approval per desk, no service.** A PC with several desks (P281) is approved once, with its own code ("This
+PC"). Each of its desks then shows its own approval page on its own monitor ("This desk needs an administrator's
+approval. Send this code to your administrator." with the code), once: approve it as any thin client (A, or B with
+the typed code). The desk shows no first-start page (it takes the company from its PC), later starts need no code,
+and it is named after its PC: `<PC's node name>-d<N>` (for example `thinclient-71d070-d2`), so the waiting list and
+the node list show which PC it belongs to. Nothing is set up on the server for this.
+
+- **When a desk is removed** (the PC gets fewer desks, stops being a host, or is retired): its node stays in the node
+  list, offline. The admin deletes it there (`<PC's node name>-d<N>`; a desk approved before this update may still
+  carry a name of its own; its last-seen time shows it no longer connects). Record it as in "Record".
+- ~~**Optional: the desks' keys service** (the desks of an approved PC joined with keys the PC got from a service on
+  this server, with no code of their own; signed setting `host.desk_keys`).~~ **Replaced** (owner, 19 December 2026:
+  "i wanted that undone completely at the server level and at the client level", then "remove it completely"): the
+  service needed a Headscale API key with full control of the private network kept on the server; one-time approval
+  per desk instead. The service, its unit, the sign-in gate's port 8088, the policy line and the setting are gone
+  from the repository and the thin client.
+- **A server where the service was set up (a test server):** stop and remove it there in the same change window:
+  `systemctl disable --now headscale-thinclient-desks.service`; remove the unit, its drop-in folder
+  `headscale-thinclient-desks.service.d` and `/etc/headscale-thinclient-desks.env`, then `systemctl daemon-reload`;
+  render and load the policy and recreate the sign-in gate from the repository (both no longer have port 8088); delete
+  the Headscale API key it used (`headscale apikeys expire`, by its prefix) if it was made for it alone. Record what
+  was removed, as in "Record".
 
 ### D. Rotating the secret or the key (operator)
 

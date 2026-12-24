@@ -19,8 +19,11 @@ import dataclasses
 import datetime
 import hashlib
 import hmac
+import re
 from decimal import ROUND_HALF_UP, Decimal
 from urllib.parse import quote
+
+from erpnext_drive_integrations.custom_hr.presence_rules import PAY_DOCTYPES
 
 DECIDE, WORK, INFORM = 'decide', 'work', 'inform'
 KINDS = (DECIDE, WORK, INFORM)
@@ -68,6 +71,9 @@ LIMITS = {'reminder_hours': (1, 24), 'notice_mail_after_hours': (1, 48), 'notice
 DAY_HOURS = (5, 24)   # the day window is at least 5 hours long (a whole day at most)
 
 
+TIME = re.compile(r'([0-9]{1,2}):([0-9]{2})(?::[0-9]{2}(?:\.[0-9]{1,6})?)?')
+
+
 def _time(value, label):
     if isinstance(value, datetime.time):
         return value.replace(second=0, microsecond=0)
@@ -75,10 +81,10 @@ def _time(value, label):
         minutes = int(value.total_seconds() // 60)
         if 0 <= minutes < 24 * 60:
             return datetime.time(minutes // 60, minutes % 60)
-    if isinstance(value, str):
+    found = isinstance(value, str) and TIME.fullmatch(value.strip())   # nothing may follow the time
+    if found:
         try:
-            hour, minute = value.strip().split(':')[:2]
-            return datetime.time(int(hour), int(minute))
+            return datetime.time(int(found[1]), int(found[2]))
         except ValueError:
             pass
     raise RuleError(f'{label} must be a time of day, such as 07:00.')
@@ -96,14 +102,15 @@ def timing(values=None):
         if name in values:
             try:
                 number = int(values[name])
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 raise RuleError(f'{name.replace("_", " ").capitalize()} must be a whole number.') from None
             if not low <= number <= high:
                 raise RuleError(f'{name.replace("_", " ").capitalize()} must be between {low} and {high}.')
             fields[name] = number
     if 'notice_mail' in values:
-        fields['notice_mail'] = bool(int(values['notice_mail'])) if not isinstance(values['notice_mail'], bool) \
-            else values['notice_mail']
+        if str(values['notice_mail']) not in ('0', '1', 'True', 'False'):
+            raise RuleError('Mail notice: type 1 for on or 0 for off.')
+        fields['notice_mail'] = str(values['notice_mail']) in ('1', 'True')
     result = dataclasses.replace(DEFAULT, **fields)
     length = (datetime.datetime.combine(datetime.date.min, result.day_end)
               - datetime.datetime.combine(datetime.date.min, result.day_start)).total_seconds() / 3600
@@ -184,6 +191,21 @@ def expired(now, resolved_at, t=DEFAULT):
 
 # What follows is used by the service (service.py), still without Frappe.
 PHONE, INBOX, MAIL, OWN_MAIL = 'phone', 'inbox', 'mail', 'workflow mail'
+# P299 (S2 on #225): Google did not take the alert yet and the phone channel keeps trying (mobile_push/sender.py);
+# the mail goes only when the tries end without it, about an hour later.
+NOT_REACHED = 'phone not reached yet'
+# ... and once the mail went instead: the person has a phone, so the hourly reminder still rings it (before, a record
+# mailed after one failed send was never reminded).
+MAILED_INSTEAD = {MAIL: 'mail, phone not reached', OWN_MAIL: 'workflow mail, phone not reached'}
+ON_PHONE = (PHONE, NOT_REACHED, *MAILED_INSTEAD.values())   # records reminded, and whose alert is removed at the end
+# Nothing could be sent: no phone took it and the person has no mail address. Marked, so the minute sweep does not
+# queue it again and again (it still waits in the Inbox).
+NO_MAIL = 'not sent, no mail address'
+# A send job claims its record before it calls Google and writes the outcome after, so no lock is held across the
+# network. A claim older than this is a job that died midway: the record counts as unsent again.
+SENDING = 'sending'
+SENDING_STALE_MINUTES = 10
+TRYING_MINUTES = 70   # a record still not reached after this long is mailed by the hourly job, tries or not
 REMOVE, REMINDER = 'remove', 'reminder'
 ATTENDANCE = 'Field Attendance Entry'
 # Why an attendance entry waits for someone, by its state (owner, 26 November 2026): to approve, to verify, or it
@@ -218,7 +240,9 @@ ABOUT = {ATTENDANCE: 'attendance', 'Field Attendance Exception': 'attendance', '
          'Purchase Order': 'purchase', 'Purchase Invoice': 'purchase', 'Material Request': 'purchase',
          'Leave Application': 'leave', 'Expense Claim': 'petty_cash', 'Stock Entry': 'store', 'Team Task': 'task',
          # P82: a phone sign-up waits for the project manager's identity check or the admin's approval.
-         'Phone Sign-up Request': 'signup'}
+         'Phone Sign-up Request': 'signup',
+         # P290: a waiting first face registration, for the project manager who confirms it.
+         'Field Face Enrolment': 'face'}
 
 
 def about(doctype):
@@ -289,17 +313,179 @@ def desk_path(doctype, name):
 # Other approvals in the app (P118; owner, 28 November 2026: "for other ERPNext approvals the app shows the actions
 # each workflow has"). The amount the app shows comes from the document as it is now, never from an alert: for the
 # document types below, from this field, in this currency field (the company's currency when the document has none).
-# A document type that is not listed shows no amount.
+# A document type that is not listed shows no amount. P238 (13 December 2026): every money document type of
+# ERPNext and Frappe HR by default; an admin adds types or changes their fields in Notification Service Settings
+# (`approval_amounts`, see `amounts`). A field the document type lacks gives no amount, never an error.
 AMOUNTS = {'Payment Entry': ('paid_amount', 'paid_from_account_currency'),
+           'Payment Request': ('grand_total', 'currency'),
+           'Journal Entry': ('total_debit', None),
            'Purchase Order': ('grand_total', 'currency'),
            'Purchase Invoice': ('grand_total', 'currency'),
-           'Expense Claim': ('total_claimed_amount', 'currency')}
+           'Purchase Receipt': ('grand_total', 'currency'),
+           'Supplier Quotation': ('grand_total', 'currency'),
+           'Sales Order': ('grand_total', 'currency'),
+           'Sales Invoice': ('grand_total', 'currency'),
+           'Delivery Note': ('grand_total', 'currency'),
+           'Quotation': ('grand_total', 'currency'),
+           'Stock Entry': ('total_amount', None),
+           'Expense Claim': ('total_claimed_amount', 'currency'),
+           'Employee Advance': ('advance_amount', 'currency'),
+           # `table.column`: the lines' column summed exactly, shown to the field's decimals, in the currency the
+           # column's options give (Material Request has no currency field; its lines' amounts are the company's).
+           'Material Request': ('items.amount', None)}
+# The amount field by a document's purpose: ERPNext leaves a Stock Entry's `total_amount` empty (stored as 0) for
+# Manufacture and Repack (`StockEntry.set_total_amount`); the value received, consumed value plus added costs, is in
+# `total_incoming_value`. Used whenever the type's field is the built-in `total_amount`, also when an admin's line names
+# it again; an admin's line naming another field stays as written. Disassemble keeps `total_amount` (ERPNext fills it).
+PURPOSE_AMOUNTS = {('Stock Entry', 'Manufacture'): 'total_incoming_value',
+                   ('Stock Entry', 'Repack'): 'total_incoming_value'}
 APPROVALS_LIMIT = 100   # items in one answer of `approvals`; `more` says when there are others
+AMOUNT_LINES = 100      # lines an admin may write in `approval_amounts`
 
 
-def amount_field(doctype):
-    """(amount field, currency field) for the document type, or (None, None)."""
-    return AMOUNTS.get(doctype, (None, None))
+def lines_total(values, precision=2):
+    """The lines' amounts summed exactly (Decimal, never floating point) and shown to the field's decimals, as the
+    Desk shows every amount ('1500.50'); an empty line counts as 0."""
+    total = sum((Decimal(str(value)) for value in values if value not in (None, '')), Decimal(0))
+    return amount_text(total, precision)
+
+
+def amounts(text=None):
+    """The amount field of every money document type: the defaults (`AMOUNTS`) with the admin's lines
+    (`approval_amounts`) added or put in their place. One line per type: `Document Type: amount_field` or
+    `Document Type: amount_field, currency_field`, or `Document Type: -` for a type that carries no money (its value
+    is None, as for the defaults of `NOT_MONEY`); blank lines and lines starting with `#` are skipped. Raises
+    RuleError with a plain sentence for a line it cannot read; whether the fields exist is checked against the site
+    on save (`approvals.check_settings`)."""
+    found = dict(AMOUNTS, **{doctype: None for doctype in NOT_MONEY})
+    lines = [line.strip() for line in str(text or '').splitlines()]
+    lines = [line for line in lines if line and not line.startswith('#')]
+    if len(lines) > AMOUNT_LINES:
+        raise RuleError(f'At most {AMOUNT_LINES} amount lines.')
+    for line in lines:
+        doctype, _, fields = line.partition(':')
+        if doctype.strip() and fields.strip() == '-':
+            if doctype.strip().lower() in {name.lower() for name in (*AMOUNTS, *PAY_DOCTYPES)}:
+                raise RuleError(f'{doctype.strip()} carries money; it cannot be marked as a type without money.')
+            found[doctype.strip()] = None   # carries no money: no amount expected
+            continue
+        names = [name.strip() for name in fields.split(',')]
+        if not doctype.strip() or len(names) > 2 or not names[0] or not all(_fieldname(n) for n in names if n):
+            raise RuleError(f'Write each amount line as "Document Type: amount_field, currency_field": {line[:80]}')
+        found[doctype.strip()] = (names[0], names[1] if len(names) == 2 and names[1] else None)
+    return found
+
+
+def _fieldname(name):
+    return name.isascii() and name.isidentifier() and name == name.lower()
+
+
+# A workflow document type not in the amount table (any type an admin puts under a workflow) is money when it has a
+# Currency field anywhere (header or lines, read-only or not) or is a paying type; its amount is shown only when exactly
+# one header Currency field has one of these names, else the admin names it in `approval_amounts`.
+AMOUNT_NAMES = ('grand_total', 'base_grand_total', 'total', 'paid_amount', 'amount')
+# Types that carry no money to decide, so no amount is expected (`approval_amounts` line `Type: -` adds one; a line
+# with a field takes one off). Task: only computed costing and billing totals; the others have no Currency field.
+NOT_MONEY = ('Task', 'Leave Application', 'Shift Request', 'Attendance Request', 'Appraisal')
+
+
+def judged_amount(header, child_types, paying=False):
+    """(amount field or None, money) for a document type not in the amount table. `header`: its header fields as
+    (fieldname, fieldtype); `child_types`: the fieldtypes of every child table's fields. Fails closed: any Currency
+    field anywhere, or a paying type, is money; the amount is named only when exactly one header Currency field is
+    one of `AMOUNT_NAMES`, else it is null and the app does not decide."""
+    currency = [name for name, kind in header if kind == 'Currency']
+    money = bool(currency) or 'Currency' in set(child_types) or bool(paying)
+    named = [name for name in currency if name in AMOUNT_NAMES]
+    return (named[0] if money and len(named) == 1 else None), money
+
+
+def amount_field(doctype, table=None):
+    """(amount field, currency field) for the document type, or (None, None); `table` is `amounts()`'s answer."""
+    return (AMOUNTS if table is None else table).get(doctype) or (None, None)
+
+
+def purpose_field(doctype, field, purpose):
+    """The amount field for a document of this purpose (`PURPOSE_AMOUNTS`), when `field` is the built-in one."""
+    if field and field == amount_field(doctype)[0]:
+        return PURPOSE_AMOUNTS.get((doctype, purpose), field)
+    return field
+
+
+# The line columns that make up a document's value (ERPNext's item tables; Stock Entry Detail: `amount`,
+# `basic_amount`). Rates, price list rates, discounts and last purchase rates are not counted: a real 0 (free items,
+# a 100% discount) stays decidable.
+VALUE_COLUMNS = ('amount', 'base_amount', 'net_amount', 'base_net_amount', 'basic_amount')
+UNREAD = object()   # a value column the person may not read: counted as carrying value (fails closed)
+
+
+def empty_amount(amount, line_values):
+    """True when a money document's amount reads exactly 0 while a line carries value (a non-zero value column,
+    `VALUE_COLUMNS`, or one the person may not read, `UNREAD`): the amount field is not the one that carries the money,
+    so the app is never shown "0.00" for it and nothing is approved on it. `line_values` is read only for a 0 amount."""
+    if amount is None or not is_zero(amount):
+        return False
+    return any(value is UNREAD or (value not in (None, '') and not is_zero(value)) for value in line_values)
+
+
+def is_zero(value):
+    return Decimal(str(value)) == 0
+
+
+# P238: a cancelled document is amended from the phone only for these types by default; an admin changes the list in
+# Notification Service Settings (`approval_amend_doctypes`: one type per line; `none` for no type). Owner, 16 December
+# 2026: this list as proposed, without Payment Entry; payments are amended on the Desk only for now.
+AMEND_DOCTYPES = ('Purchase Order', 'Purchase Invoice', 'Purchase Receipt', 'Material Request', 'Stock Entry',
+                  'Expense Claim', 'Employee Advance', 'Leave Application')
+# Payments are never amended from the phone for now (owner, 14 and 16 December 2026); a list naming one is refused on save.
+# Every paying type of the presence gates (Payroll Entry and Salary Slip included), and the others.
+AMEND_NOT_YET = tuple(dict.fromkeys(PAY_DOCTYPES + ('Journal Entry', 'Payment Request', 'Payment Order')))
+AMEND_REASON = (5, 500)   # an amendment's reason: at least this many characters, at most this many kept
+DOCUMENT_ROWS = 500       # lines of one table sent by `approval_document`; `more` says when there are others
+DOCUMENT_TEXT = 2000      # characters of one text value sent by `approval_document`; `truncated` says it was cut
+DOCUMENT_BYTES = 3_500_000  # `approval_document` stops adding lines before its answer passes this (under 4 MB)
+
+
+def amend_doctypes(text=None):
+    """The document types amended from the phone: the admin's list, the default when blank, none for `none`. A
+    payment type is refused (RuleError)."""
+    lines = [line.strip() for line in str(text or '').splitlines()]
+    lines = [line for line in lines if line and not line.startswith('#')]
+    if not lines:
+        return AMEND_DOCTYPES
+    if [line.lower() for line in lines] == ['none']:
+        return ()
+    payments = [line for line in lines if line.lower() in {name.lower() for name in AMEND_NOT_YET}]
+    if payments:
+        raise RuleError(f'{payments[0]} is amended on the Desk only, not from the phone.')
+    return tuple(dict.fromkeys(lines))
+
+
+# P238, who amends (owner, 14 December 2026): the refusal codes, and Frappe HR's fields naming a document's approver.
+AMEND_APPROVER, AMEND_NOT_COLLEAGUE = 'amend_approver', 'amend_not_maker_colleague'
+APPROVER_FIELDS = ('leave_approver', 'expense_approver')
+
+
+def deciding_roles(transitions):
+    """The roles that decide a workflow's documents: those of every transition not marked "Sends for approval" or
+    "Withdraws the request" (a cancel and a send-back are decisions too)."""
+    return {t.get('allowed') for t in transitions or () if t.get('allowed')
+            and not (_flag(t.get(SENDS)) or _flag(t.get(WITHDRAWS)))}
+
+
+def amend_refusal(user, maker, approved_by, roles, deciding, maker_department, department, in_projects):
+    """Who may amend a cancelled document (owner, 14 December 2026): the person who made it; or a colleague in the
+    same department as the maker (each from their Employee record) who is also in every project the document names
+    (none named: the department alone); never anyone who approved it or would approve it (`approved_by`, or a role
+    among the workflow's `deciding` roles: approvers never transact). Frappe's own amend and create permission is
+    checked apart. None when the person may, else the refusal code."""
+    if user and user == maker:
+        return None
+    if user in set(approved_by or ()) or set(roles or ()) & set(deciding or ()):
+        return AMEND_APPROVER
+    if not maker_department or department != maker_department or not in_projects:
+        return AMEND_NOT_COLLEAGUE
+    return None
 
 
 def amount_text(value, precision=2):
@@ -378,6 +564,37 @@ def own_person_may(old_state, new_state, first_state, transitions, states):
         return True
     return any(_flag(t.get(SENDS)) or _flag(t.get(WITHDRAWS))
                for t in transitions_between(transitions, old_state, new_state))
+
+
+def moves_forward(moves, transitions, states):
+    """Whether a workflow action takes a document towards its approval (P238: then a money document needs its
+    amount). `moves`: the person's own transitions for that action from the state the document is in (Frappe may
+    have several, for other roles or conditions; any forward one counts); `transitions`, `states`: the workflow's.
+    Forward: a move into a submitted state (whatever its marks), or into a state from which a submitted state can
+    still be reached without going back to the first state. Not forward: a transition marked "Sends for approval"
+    or "Withdraws the request", a send-back to the first state, a cancel, and a reject (a state from which no
+    approval follows). Read from the workflow's own states and transitions, never from their names."""
+    states = states or []
+    first = states[0].get('state') if states else None
+    return any(_forward(move, first, transitions, states) for move in moves or ())
+
+
+def _forward(move, first, transitions, states):
+    target = move.get('next_state')
+    if state_status(states, target) == '1':
+        return True
+    if _flag(move.get(SENDS)) or _flag(move.get(WITHDRAWS)) or target == first or state_status(states, target) == '2':
+        return False
+    seen, todo = set(), [target]
+    while todo:
+        current = todo.pop()
+        if current in seen or current == first:
+            continue
+        if state_status(states, current) == '1':
+            return True
+        seen.add(current)
+        todo.extend(t.get('next_state') for t in transitions or [] if t.get('state') == current)
+    return False
 
 
 def docstatus_change_refused(old_docstatus, new_docstatus, states, transitions):

@@ -1,0 +1,16 @@
+# The USB rule once more just before the session (P309): a start that went through the start menu (P296: the menu's
+# "Thin client" line starts graphical.target in the same start) ends any "Make a new stick" window and blocks every
+# stick but the system's again, and the signed settings' usb.json (thinclient-settings) is in force.
+[Unit]
+Description=Thin client: the USB rule before the session (P309)
+After=thinclient-usb.service thinclient-settings.service
+Before=thinclient-kiosk.service thinclient-host-mode.service thinclient-host.service thinclient-host-screen.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/thinclient-usb apply --close
+TimeoutStartSec=30
+
+[Install]
+WantedBy=multi-user.target

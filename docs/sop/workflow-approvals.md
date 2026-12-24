@@ -76,10 +76,29 @@ would let them approve their own.
    payment apps). A workflow on one of our own modules' documents (attendance, face registrations, team assignments,
    tasks) is not decided in the app and does not change their own rules.
 
+10. **Amounts and amending from the phone** (P238). The phone shows the amount of every money document type (payments,
+    journal entries, purchases, sales, stock entries, expense claims, employee advances). For a money document type
+    of your own (a custom petty cash form, for example), add a line in **Notification Service Settings**, "More money
+    document types": `Petty Cash Voucher: total, currency` (the currency field, a link to Currency, may be left out). The approver roles
+    must be able to read that field (on the web too): a person who cannot read the amount cannot judge it, and the
+    phone does not let them decide. A **mistaken decision is put right** by cancelling the document through its
+    workflow and then amending it (the phone's "Amend", or the Desk's): the amended copy is a new draft that goes
+    through the approval again. Give the **Amend** permission only to the roles that should put mistakes right; list
+    in "Amended from the phone" the document types the phone may amend (one per line; `none` turns it off). **Who
+    amends** (owner, 14 December 2026): the person who made it, or a colleague in their department (Employee record)
+    and in the document's project (the project's Users table; no project: the department alone); never anyone who
+    approved or would approve it. Keep each person's department and each project's Users table current, and tick
+    **Sends for approval** on every sending step: otherwise the makers' own role counts as an approving one and every
+    colleague is refused (`amend_approver`). Keep a **Rejected** state a draft state (document status 0), never a
+    submitted one: a move into a submitted state counts as an approval, so the phone refuses it without the amount. Payments
+    (Payment Entry, Payment Order, Payroll Entry, Salary Slip, Journal Entry, Payment Request) cannot be listed: payments are amended on the Desk only for now (owner, 16 December 2026).
+
 ## What is recorded, and where
 
 - The workflow and its marks are in ERPNext (Workflow, Workflow Transition); changes are in the document's version
   history. Each decision is in the document's timeline (the workflow's comment, with who acted).
+- An amendment from the phone is in the Activity Log (who, which document, the new draft, the reason) and as a
+  comment on the new draft (P238).
 - Refusals are not recorded as documents: the person sees the sentence. A pattern of refusals is a sign of a missing
   or wrong mark: check the workflow.
 
@@ -100,5 +119,28 @@ would let them approve their own.
   (step 8).
 - **A person approved their own document:** a deciding transition has a mark. Untick it (step 3), tell the owner,
   and have another approver review the document. Record it as an incident.
+- **An approver sees "Someone else is deciding this right now. Try again in a minute."** (payments, and any kind set to
+  0 hours): their decision was not taken and is not kept. After a minute they look at the document again and decide
+  again, on the same page or from the list (P319).
+- **An approver sees "Someone else is deciding this right now ... Keep this page open":** they leave the page open; the
+  app sends the same decision again by itself. If they close it, nothing was decided: they open it and decide again
+  (P319).
+- **An approver sees "Approval saved on the phone":** nothing to do. The app sends it by itself while it is open; if
+  another approver decided first, it says "Not accepted: <document> was already decided by someone else" (P319).
+- **An approver's phone says "1 decision ran out of time":** they open the app where there is signal (without
+  signal it cannot check yet). It checks and says "Approval sent." or "This approval could not be sent in time. Please
+  approve again."; only after the second do they open the document and decide again. For a whole attendance sheet it may
+  say "Sent. 2 workers were not changed. ..." instead: see the next line (P319, P315).
+- **An approver sees "Sent. 1 worker was not changed. Read the sheet again."** (or "2 workers were not changed"): the
+  kept sheet went through, but the company system left some entries out (for example one with a warning). They open the
+  sheet again and look at what is left (P319, P315). The same for "Attendance sheet sent, but the app cannot tell
+  whether every entry was approved" (with a rejection in it: "was decided as you chose"): what the sheet still lists is
+  not decided. All done with a rejection in it, it says "Done: 11 approved, 1 rejected." (P315).
+- **An approver's phone says "1 decision is waiting to send":** the decision is kept on the phone. Open the app with
+  signal; it sends by itself. Past its kind's window it says "Please approve again" (P311, P319).
+- **An approver without signal decided a whole attendance sheet:** the phone keeps it, but the company system takes it only
+  within `decision_signature_seconds` of the fingerprint (120 by default), not for hours. Later the phone says "This
+  approval could not be sent in time. Open it again and decide again.": nothing was decided; with signal they open the
+  sheet and decide again (P315). A decision on one worker's own page keeps its hours.
 - **Someone needs to approve their own request in an emergency:** not possible by design; another approver of the role
   decides. Delegation (P110) is the planned way to name a stand-in.

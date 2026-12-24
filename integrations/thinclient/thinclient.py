@@ -8,7 +8,7 @@
   rootfs/     files copied over the Debian system before it is packed (kiosk, browser policy, printers, network)
   build.env   the shell variables build.sh reads (suite, mirrors, packages, compression); values are shell-quoted
   stick-cmdline.txt   the kernel command line of the stick and the desktop option
-  boot-name.txt       the name on the boot menu and the PC's boot list (brand_name)
+  boot-name.txt       the name on the boot menu and the PC's boot list (always "Thin Client", 15 December 2026)
 
 Every setting has a default (DEFAULTS) and a checked range (check_profile). Addresses and the Desk address come
 from the private profile only; the defaults and the example use reserved names (example.com, .example, 192.0.2.x).
@@ -28,6 +28,7 @@ from urllib.parse import urlsplit
 HERE = Path(__file__).resolve().parent
 TEMPLATES = HERE / 'templates'
 STATIC = HERE / 'rootfs'
+SELF_UNINSTALL = 'usr/local/share/thinclient/linux/uninstall-thinclient.sh'   # P265: thinclient-install's SELF_BUNDLE
 # The runtime settings rules live inside the image (P194: a signed settings file); the build uses the same module.
 sys.path.insert(0, str(STATIC / 'usr/local/lib/thinclient'))
 sys.dont_write_bytecode = True   # never a cache file inside the image's own folder
@@ -46,8 +47,12 @@ DEFAULTS = {
     # name comes from its private profile only.
     'brand_name': 'Unformat',
     'allowed_hosts': [],            # empty: the Desk's domain and its subdomains
-    'language': 'en-US',
-    'timezone': 'UTC',
+    # The locale (owner, 22 December 2026: "build 'locale' as configurable item with default set to india"): india or
+    # uk (tcsettings.LOCALES); it gives the browsers' language and the time zone. language and timezone, when set, win;
+    # '' = the locale's. Before 22 December 2026 the defaults were en-US and UTC.
+    'locale': 'india',
+    'language': '',
+    'timezone': '',
     'keyboard_layout': 'us',
     'ntp_servers': [],              # empty: Debian's pool
     'display_scale': 1.0,
@@ -83,14 +88,28 @@ DEFAULTS = {
                           'firmware-brcm80211',
                           # The screen: Intel's display and power firmware, and AMD's, without which amdgpu and
                           # radeon cards show nothing (first office PC, 2 December 2026).
-                          'firmware-intel-graphics', 'firmware-amd-graphics'],
+                          'firmware-intel-graphics', 'firmware-amd-graphics',
+                          # Laptop built-in microphones (owner, 22 December 2026: "go as recommended"): most Intel
+                          # laptops from about 2020 and some AMD ones record through the SOF audio DSP (sound/soc),
+                          # which loads its firmware and topology from this package.
+                          'firmware-sof-signed'],
     'extra_packages': [],
     # zstd (7 December 2026): the stick is read as the system runs, and zstd unpacks several times faster than xz on
     # an older PC, for an image about 15 percent larger.
     'compression': 'zstd',
     # Never all of kernel/drivers/media: every real graphics driver needs its cec module (through
     # drm_display_helper); dropping it left the first office PC without a screen (2 December 2026).
-    'drop_module_dirs': ['kernel/sound', 'kernel/drivers/media/usb', 'kernel/drivers/media/pci',
+    # Sound and USB cameras stay (owner, 22 December 2026: "make sure cam, mic, speaker work. we might use matrix voice
+    # calls and video conference in future"): before, all of kernel/sound and kernel/drivers/media/usb were left out,
+    # so no PC and no desk had a speaker, a microphone or a webcam driver. Left out now: the USB TV-tuner drivers;
+    # kept: the PCs' own sound (HDA), USB headsets (sound/usb) and USB webcams (media/usb/uvc, gspca). The
+    # system-on-chip sound drivers (sound/soc: SOF, the laptops' digital microphones, with sound/hda/ext and the
+    # SoundWire bus in drivers/soundwire) stay too since the same day (owner: "go as recommended"), with their firmware
+    # (firmware-sof-signed, above): without them a newer laptop's built-in microphone had no driver.
+    'drop_module_dirs': ['kernel/drivers/media/usb/dvb-usb', 'kernel/drivers/media/usb/dvb-usb-v2',
+                         'kernel/drivers/media/usb/em28xx', 'kernel/drivers/media/usb/cx231xx',
+                         'kernel/drivers/media/usb/pvrusb2', 'kernel/drivers/media/usb/au0828',
+                         'kernel/drivers/media/pci',
                          'kernel/drivers/media/dvb-frontends', 'kernel/drivers/media/tuners',
                          'kernel/drivers/media/radio', 'kernel/drivers/media/test-drivers',
                          'kernel/drivers/infiniband', 'kernel/drivers/net/wireless', 'kernel/drivers/isdn',
@@ -121,6 +140,7 @@ DEFAULTS = {
         'report_minutes': 60,            # how often the support report is sent (0 = never; see tcsettings)
     },
     'settings_interval_minutes': 5,  # how often the thin client fetches its settings file again
+    'settings_safety_minutes': 60,   # P374: the same with the LS_broadcast nudge (see tcsettings); 5 to 240
     # The first screen (owner, 7 December 2026). logo_file: the logo to publish with the signed settings (a path on the
     # signing computer, relative to the profile; an .svg or .png up to 2 MB); '' = the built-in logo. sign_settings.py
     # copies it next to settings.json and signs its SHA-256 into the file, so a new logo needs no new image.
@@ -133,11 +153,13 @@ DEFAULTS = {
         # again and again, the other way each time. 'alternate' (left to right, right to left, ...) or 'once'.
         'repeat': 'alternate',
     },
-    # P218: the office desktop's boot menu (in the signed file; see tcsettings): how long it waits (1 to 30 seconds)
-    # and which line starts when nobody chooses ('thinclient', or 'other': the first other system found).
+    # P218: the office desktop's boot menu (in the signed file; see tcsettings): how long it waits (0 to 30 seconds;
+    # P249: 0, the default, keeps it hidden until Space is held) and which line starts when nobody chooses
+    # ('thinclient', or 'other': the first other system found).
     'boot_menu': {
-        'seconds': 5,
+        'seconds': 5,               # 20 December 2026: the 5-second start screen next to another system
         'default': 'thinclient',
+        'stick_seconds': 3,         # P313: a stick's "Press Space for the start menu" screen (0 to 10)
     },
     'boot': {
         'serial_log': False,        # also show the kernel and journal on the serial port (a virtual PC's test)
@@ -151,6 +173,36 @@ DEFAULTS = {
     # P236: what this machine gives the personal profile (memory, its folder's size, ports, extension sources); who may
     # use it and when are the company's ERP settings.
     'personal': copy.deepcopy(tcsettings.DEFAULTS['personal']),
+    # P247: touchpads as on Windows (tap to click, natural scrolling); defaults and ranges in tcsettings.
+    'touchpad': copy.deepcopy(tcsettings.DEFAULTS['touchpad']),
+    # P251: the monitor goes off after screen_off_minutes without input (0 to 120; 0 = never), and the PC powers off
+    # after poweroff_minutes at the sign-in page with nobody signed in (0 to 1440; 0 = never). Defaults in tcsettings.
+    'power': copy.deepcopy(tcsettings.DEFAULTS['power']),
+    # P258: "Later" on the update notice hides it for update.remind_hours (1 to 24). Defaults in tcsettings.
+    'update': copy.deepcopy(tcsettings.DEFAULTS['update']),
+    # The clock: how long each start waits for the internet time before it asks our server (5 to 600 s). Defaults in
+    # tcsettings.
+    'clock': copy.deepcopy(tcsettings.DEFAULTS['clock']),
+    # The session lock: Win+L, the lock after lock.idle_minutes without input (1 to 120, default 15), the time an
+    # unlock may take, and the phone-app unlock switch (off). Defaults and ranges in tcsettings.
+    'lock': copy.deepcopy(tcsettings.DEFAULTS['lock']),
+    # The camera and the microphone without a question: the Desk's host and these hosts (each exactly, each one of
+    # ours, at most 10), for example the chat's. [] = the Desk's host only. Checks in tcsettings.
+    'media': copy.deepcopy(tcsettings.DEFAULTS['media']),
+    # P279: the build VM, off by default (switch, thin clients, shares, disk size); defaults and ranges in tcsettings.
+    'builds': copy.deepcopy(tcsettings.DEFAULTS['builds']),
+    # P287: the admins' SSH public keys: SSH on the private-network address only, root by key only. None: nothing
+    # listens. Defaults and checks in tcsettings.
+    'admin': copy.deepcopy(tcsettings.DEFAULTS['admin']),
+    # P281: the PC as a small host for up to 4 desk VMs (switch, memory floor, number of desks, each desk's memory,
+    # pinned seats). Defaults and ranges in tcsettings.
+    'host': copy.deepcopy(tcsettings.DEFAULTS['host']),
+    # P308: files to and from ordinary LocalSend apps while a person is signed in (receive, send, the size limit,
+    # the file types, who may send). Defaults and ranges in tcsettings.
+    'localsend': copy.deepcopy(tcsettings.DEFAULTS['localsend']),
+    # P309: USB ports for keyboards, mice, printers, sound, network and Bluetooth only; sticks blocked (switch, owner
+    # only, and the classes allowed). Defaults and checks in tcsettings.
+    'usb': copy.deepcopy(tcsettings.DEFAULTS['usb']),
 }
 
 # The packages every image has (fixed: what the thin client is). The profile can only add firmware and a short
@@ -168,12 +220,30 @@ CORE_PACKAGES = [
     # P194 (owner, 7 December 2026): the stick's node state is encrypted and sealed to the PC's TPM 2.0.
     'cryptsetup-bin', 'systemd-cryptsetup', 'e2fsprogs', 'ethtool',   # ethtool: the card's permanent address (no TPM)
     'libtss2-esys-3.0.2-0t64', 'libtss2-rc0t64', 'libtss2-mu-4.0.1-0t64', 'libtss2-tcti-device0t64', 'libtss2-tctildr0t64',
+    # P366 (owner, 23 December 2026: "steps 3 and 4 on from day 1"): the thin client proves itself with the PC's TPM
+    # (its endorsement key, an attestation key, a quote, the credential's activation): tpm2-tools, BSD-3-Clause
+    'tpm2-tools',
     # P218: the stick's install mode (a GPT, an EFI partition, the firmware's boot entry) and its TC_INSTALL drive
     'gdisk', 'efibootmgr', 'dosfstools',
+    # P287 (owner, 17 December 2026: "dont limit yourself. those are company owned computers"): the admins' SSH, on the
+    # private-network address only and by key only (thinclient-ssh), and what tc-diag reads (lspci, dmidecode)
+    'openssh-server', 'pciutils', 'dmidecode',
+    # P308: LocalSend's certificate is made by openssl at the PC's first start (already pulled in by ca-certificates;
+    # named so it stays when that changes)
+    'openssl',
     # P222: before new boot files go in, sbverify checks that this PC's firmware keys would start them
     'sbsigntool',
     # P235: the Universal Client reads its enrolment QR code from a camera frame (ZXingReader); zxing-cpp, Debian 13
     'zxing-cpp-tools',
+    # P281 (owner, 16-17 December 2026): one image that adapts to the PC: on a PC installed on its disk with
+    # virtualization, each desk is a thin client in a VM. QEMU for x86 (also the build VM's, P279) and its screen
+    # module (GTK and SDL displays, virgl); Recommends are never installed.
+    'qemu-system-x86', 'qemu-system-gui',
+    # P309 (owner, 20 December 2026: "let digital signature keys (usb) work", then "all go" for the smart-card software):
+    # the smart-card service and its USB CCID driver, and OpenSC's PKCS#11 module, which the kiosk's Chromium loads from
+    # its NSS database (the launcher writes it), so a token's certificate can sign in and sign where a site uses the
+    # browser's own certificate store. pcscd brings polkitd (access for the active session only). Not the OpenSC tools.
+    'pcscd', 'libccid', 'opensc-pkcs11',
 ]
 # P194: the private-network client is not in Debian. The publisher's static build, pinned by version and checked
 # against the SHA-256 the publisher lists beside it (https://pkgs.tailscale.com/stable/).
@@ -183,7 +253,10 @@ TAILNET_RESERVED_PORTS = {41641}
 COMPOSITOR = 'sway'   # the kiosk's compositor (thinclient-kiosk.service; owner, 11 December 2026: sway replaces cage)
 HOSTNAME_PREFIX = re.compile(r'^[a-z][a-z0-9-]{0,30}$')
 BLUETOOTH_PACKAGES = ['bluez']
-WIFI_PACKAGES = ['iwd', 'wireless-regdb']
+# P248 (owner, 14 December 2026): usb_modeswitch switches a USB Wi-Fi adapter out of its "driver CD" mode (a small disk
+# with its Windows driver; Realtek's is 0bda:1a2b, which the kernel's usb-storage ignores on purpose so usb_modeswitch
+# can switch it). Debian 13's usb-modeswitch-data has the rule; without the two packages such an adapter never shows.
+WIFI_PACKAGES = ['iwd', 'wireless-regdb', 'usb-modeswitch', 'usb-modeswitch-data']
 # The start-up image is built with the small network driver set (MODULES=netboot in its initramfs settings). A stick needs the drivers that make a USB disk
 # and its file systems visible (the first virtual-PC test found the stick as a USB device, never as a disk).
 STICK_MODULES = ['scsi_mod', 'sd_mod', 'usb_storage', 'uas', 'xhci_hcd', 'xhci_pci', 'ehci_hcd', 'ehci_pci',
@@ -195,10 +268,15 @@ STICK_MODULES = ['scsi_mod', 'sd_mod', 'usb_storage', 'uas', 'xhci_hcd', 'xhci_p
     # PCs have virtio. A module the kernel does not have is skipped by update-initramfs.
     'ata_piix', 'ata_generic', 'pata_acpi', 'pata_amd', 'pata_atiixp', 'pata_jmicron', 'pata_via', 'sata_nv',
     'sata_sil', 'sata_sis', 'sata_via', 'sata_promise', 'mmc_block', 'sdhci_pci', 'sdhci_acpi', 'virtio_blk',
-    'virtio_scsi']
+    'virtio_scsi'] + [
+    # P270 (owner, 15 December 2026: "add vmd driver to next update"): disks behind Intel VMD (shown in Windows as
+    # "Intel(R) ... RST Premium Controller") are seen only once the vmd driver is loaded; without it the installers
+    # listed no disk. Also loaded in the running system (rootfs/etc/modules-load.d/thinclient-disks.conf). Older RST
+    # "remapping" (2017-2020 PCs) has no Linux driver: those PCs still need the BIOS set to AHCI.
+    'vmd']
 FIRMWARE_ALLOWED = {'firmware-realtek', 'bluez-firmware', 'intel-microcode', 'amd64-microcode', 'firmware-atheros', 'firmware-iwlwifi', 'firmware-misc-nonfree',
                     'firmware-intel-misc', 'firmware-mediatek', 'firmware-brcm80211', 'firmware-amd-graphics',
-                    'firmware-intel-graphics', 'firmware-bnx2', 'firmware-netxen'}
+                    'firmware-intel-graphics', 'firmware-bnx2', 'firmware-netxen', 'firmware-sof-signed'}
 SUITES = {'trixie': {'security': 'trixie-security', 'updates': 'trixie-updates'}}
 COMPRESSION = {'xz': '-comp xz -Xbcj x86 -b 1M', 'zstd': '-comp zstd -Xcompression-level 19 -b 1M',
                'gzip': '-comp gzip -b 1M'}
@@ -220,7 +298,7 @@ LANGUAGE = re.compile(r'^[a-z]{2,3}(-[A-Z]{2})?$')
 TIMEZONE = re.compile(r'^(UTC|[A-Z][A-Za-z_]+(/[A-Z][A-Za-z0-9_+-]+){1,2})$')
 LAYOUT = re.compile(r'^[a-z]{2,8}(\([a-z0-9_-]{1,20}\))?$')
 PATH = re.compile(r'^/[A-Za-z0-9._/-]{1,120}$')
-MODULE_DIR = re.compile(r'^kernel/(sound|drivers/[a-z0-9_/-]+|net/[a-z0-9_/-]+)$')
+MODULE_DIR = re.compile(r'^kernel/(sound(/[a-z0-9_/-]+)?|drivers/[a-z0-9_/-]+|net/[a-z0-9_/-]+)$')
 VERSION = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
 # Network boot was retired on 7 December 2026 (see the decision log): a profile may still carry these old keys, and they are ignored.
 RETIRED_BOOT_KEYS = {'server', 'subnet', 'http_path', 'http_root', 'tftp_root', 'dnsmasq_tftp', 'interface', 'allowed_macs',
@@ -228,10 +306,14 @@ RETIRED_BOOT_KEYS = {'server', 'subnet', 'http_path', 'http_root', 'tftp_root', 
 KEEP_MODULE_DIRS = ('kernel/drivers/net/ethernet', 'kernel/drivers/gpu', 'kernel/drivers/hid', 'kernel/drivers/usb',
                     'kernel/drivers/bluetooth', 'kernel/net/bluetooth', 'kernel/drivers/media/cec',
                     'kernel/drivers/media/rc', 'kernel/drivers/media/mc', 'kernel/drivers/video',
-                    'kernel/drivers/acpi', 'kernel/drivers/platform', 'kernel/drivers/i2c')
+                    'kernel/drivers/acpi', 'kernel/drivers/platform', 'kernel/drivers/i2c',
+                    'kernel/drivers/pci/controller')   # P270: vmd (disks behind Intel VMD)
 
 
-UNIVERSAL_NAME = 'Universal Client'   # P235: the product's name on the boot menu and the PC's boot list
+UNIVERSAL_NAME = 'Universal Client'   # P235: the product's name (brand_name) for the Universal profile
+# The boot menus' and the PC's boot entry's name (owner, 15 December 2026: "its not <company> until its enrolled"):
+# the same on every image, whatever brand_name says. Replaces P206's brand-named boot entries (10 December 2026).
+BOOT_NAME = 'Thin Client'
 # What a company profile sets and a Universal Client image must not carry (P235): each comes from the enrolment.
 UNIVERSAL_REFUSED = ('update_url', 'printers', 'default_printer', 'allowed_hosts')
 
@@ -249,7 +331,9 @@ def merged(profile):
     for key, value in profile.items():
         if key == '_comment':
             continue
-        if key in ('debian', 'boot', 'tailnet', 'settings', 'support', 'start_screen', 'boot_menu', 'web', 'personal'):
+        if key in ('debian', 'boot', 'tailnet', 'settings', 'support', 'start_screen', 'boot_menu', 'web', 'personal',
+                   'touchpad', 'power', 'update', 'builds', 'admin', 'host', 'localsend', 'usb', 'clock', 'lock',
+                   'media'):
             if not isinstance(value, dict):
                 raise ProfileError(key + ' must be an object')
             if key == 'boot':   # network boot is retired: its old keys are ignored, not an error
@@ -317,10 +401,12 @@ def check_profile(profile):
                 errors.append(f'allowed_hosts: {h!r} is not a host name (a leading "*." is allowed)')
     if not isinstance(s['brand_name'], str) or not BRAND_NAME.match(s['brand_name']):
         errors.append('brand_name: a letter or digit, then letters, digits, space, . _ ( ) + - (up to 32)')
-    if not isinstance(s['language'], str) or not LANGUAGE.match(s['language']):
-        errors.append('language must look like en-US')
-    if not isinstance(s['timezone'], str) or not TIMEZONE.match(s['timezone']):
-        errors.append('timezone must be UTC or Area/City')
+    if s['locale'] not in tcsettings.LOCALES:
+        errors.append('locale must be one of ' + ', '.join(sorted(tcsettings.LOCALES)))
+    if not isinstance(s['language'], str) or (s['language'] and not LANGUAGE.match(s['language'])):
+        errors.append('language must look like en-IN, or be "" (the locale\'s)')
+    if not isinstance(s['timezone'], str) or (s['timezone'] and not TIMEZONE.match(s['timezone'])):
+        errors.append('timezone must be UTC or Area/City, or "" (the locale\'s)')
     if not isinstance(s['keyboard_layout'], str) or not LAYOUT.match(s['keyboard_layout']):
         errors.append('keyboard_layout must be an XKB layout such as us or de(nodeadkeys)')
     if _count(errors, 'ntp_servers', s['ntp_servers']):
@@ -394,7 +480,7 @@ def check_profile(profile):
     if _count(errors, 'drop_module_dirs', s['drop_module_dirs']):
         for d in s['drop_module_dirs']:
             if not isinstance(d, str) or not MODULE_DIR.match(d) or '..' in d:
-                errors.append(f'drop_module_dirs: {d!r} must be kernel/sound, kernel/drivers/... or kernel/net/...')
+                errors.append(f'drop_module_dirs: {d!r} must be kernel/sound(/...), kernel/drivers/... or kernel/net/...')
             elif any(d == k or d.startswith(k + '/') or k.startswith(d + '/') for k in KEEP_MODULE_DIRS):
                 errors.append(f'drop_module_dirs: {d} holds drivers the thin client needs (network, screen, '
                               'keyboard, USB, Bluetooth)')
@@ -527,19 +613,32 @@ def keyring_with_spare(main, spare):
 def operational(s):
     """The operational part of a profile: what the signed settings file carries (P194)."""
     return {
-        'desk_url': s['desk_url'], 'allowed_hosts': list(s['allowed_hosts']), 'language': s['language'],
+        'desk_url': s['desk_url'], 'allowed_hosts': list(s['allowed_hosts']), 'locale': s['locale'],
+        'language': s['language'], 'timezone': s['timezone'],
         'keyboard_layout': s['keyboard_layout'], 'display_scale': s['display_scale'],
         'silent_printing': s['silent_printing'], 'printers': copy.deepcopy(s['printers']),
         'default_printer': s['default_printer'], 'printer_retry_seconds': s['printer_retry_seconds'],
         'update_url': s['update_url'], 'update_max_kbps': s['update_max_kbps'], 'boot_server': '',
         'tailnet': dict(s['tailnet']), 'support': dict(s['support']),
         'settings_interval_minutes': s['settings_interval_minutes'],
+        'settings_safety_minutes': s['settings_safety_minutes'],
         'start_screen': {'logo': '', 'logo_sha256': '', 'style': s['start_screen']['style'],
                          'grid': s['start_screen']['grid'], 'seconds': s['start_screen']['seconds'],
                          'repeat': s['start_screen']['repeat']},
         'boot_menu': dict(s['boot_menu']),
         'web': copy.deepcopy(s['web']),
         'personal': copy.deepcopy(s['personal']),
+        'touchpad': dict(s['touchpad']),
+        'power': dict(s['power']),
+        'update': dict(s['update']),
+        'clock': dict(s['clock']),
+        'lock': dict(s['lock']),
+        'media': copy.deepcopy(s['media']),
+        'builds': copy.deepcopy(s['builds']),
+        'admin': copy.deepcopy(s['admin']),
+        'host': copy.deepcopy(s['host']),
+        'localsend': copy.deepcopy(s['localsend']),
+        'usb': copy.deepcopy(s['usb']),
     }
 
 
@@ -593,12 +692,12 @@ def build_env(s, version):
         'TC_PACKAGES': ','.join(packages(s)),
         'TC_SQUASHFS_OPTIONS': COMPRESSION[s['compression']],
         'TC_DROP_MODULE_DIRS': ' '.join(s['drop_module_dirs']),
-        'TC_TIMEZONE': s['timezone'],
+        'TC_TIMEZONE': tcsettings.timezone(s),
         'TC_BLUETOOTH': 'yes' if s['bluetooth'] else 'no',
         'TC_WIFI': 'yes' if s['wifi'] else 'no',
         'TC_UPDATE_KEYRING_B64': keyring_with_spare(s['update_keyring_b64'], s['update_spare_keyring_b64']),
         'TC_SETTINGS_KEYRING_B64': keyring_with_spare(s['settings']['keyring_b64'], s['settings']['spare_keyring_b64']),
-        'TC_LANGUAGE': s['language'],
+        'TC_LANGUAGE': tcsettings.language(s),
         'TC_TIME_WAIT': s['time_wait_seconds'],
         'TC_TAILSCALE_URL': f"{TAILSCALE['base']}/tailscale_{TAILSCALE['version']}_amd64.tgz",
         'TC_TAILSCALE_SHA256': TAILSCALE['sha256'],
@@ -656,6 +755,15 @@ def leave_out_defaults(out):
     hold their defaults: older images in use still take the file (sign_settings.py calls this again after adding a
     logo)."""
     out = dict(out)
+    # The locale (22 December 2026): images built before it refuse a language of "" and do not know locale or
+    # timezone. The file carries the language the locale gives (the same on a newer image), and leaves out the locale
+    # at its default and an empty timezone.
+    if out.get('language') == '':
+        out['language'] = tcsettings.language(out)
+    if out.get('timezone') == '':
+        del out['timezone']
+    if out.get('locale') == tcsettings.DEFAULTS['locale']:
+        del out['locale']
     # Images built before the start screen: leave the group out while it holds only defaults, so a file without a
     # logo still reaches them (sign_settings.py adds it with a logo).
     if out.get('start_screen') == tcsettings.DEFAULTS['start_screen']:
@@ -666,9 +774,19 @@ def leave_out_defaults(out):
     # The same for the support report's interval (10 December 2026): only when it is not the default.
     if out['support'].get('report_minutes') == tcsettings.DEFAULTS['support']['report_minutes']:
         out['support'] = {k: v for k, v in out['support'].items() if k != 'report_minutes'}
-    # The desktop's boot menu (P218, 10 December 2026): only when it is not the default.
-    if out.get('boot_menu') == tcsettings.DEFAULTS['boot_menu']:
-        del out['boot_menu']
+    # The desktop's boot menu (P218, 10 December 2026): only the keys that are not at their defaults, and no group at
+    # all while both hold them. P249 (14 December 2026): the wait's default is 0, which images from before P249 refuse
+    # (their range is 1 to 30, and a refused value refuses the whole file); left out, they keep their own default.
+    if 'boot_menu' in out:
+        menu = {k: v for k, v in out['boot_menu'].items() if v != tcsettings.DEFAULTS['boot_menu'][k]}
+        if menu:
+            out['boot_menu'] = menu
+        else:
+            del out['boot_menu']
+    # P374 (24 December 2026): the safety fetch's interval only when it is not the default, so images built before it
+    # (and before P222, which refuse names they do not know) still take the file.
+    if out.get('settings_safety_minutes') == tcsettings.DEFAULTS['settings_safety_minutes']:
+        del out['settings_safety_minutes']
     # The Web app (P219, 10 December 2026): only the keys that are not at their defaults, and no group at all while
     # every key holds its default (no sites: the Web app is off), so images built before it still take the file.
     if 'web' in out:
@@ -684,6 +802,85 @@ def leave_out_defaults(out):
             out['personal'] = personal
         else:
             del out['personal']
+    # The touchpad (P247, 14 December 2026): the same, so images built before it still take the file.
+    if 'touchpad' in out:
+        touchpad = {k: v for k, v in out['touchpad'].items() if v != tcsettings.DEFAULTS['touchpad'][k]}
+        if touchpad:
+            out['touchpad'] = touchpad
+        else:
+            del out['touchpad']
+    # The monitor and power-off times (P251, 14 December 2026): the same, so images built before P251 still take the
+    # file while both hold their defaults.
+    if 'power' in out:
+        power = {k: v for k, v in out['power'].items() if v != tcsettings.DEFAULTS['power'][k]}
+        if power:
+            out['power'] = power
+        else:
+            del out['power']
+    # The update notice's reminder (P258, 15 December 2026): the same, so images built before P258 (and before P222,
+    # which refuse names they do not know) still take the file while it holds its default.
+    if 'update' in out:
+        update = {k: v for k, v in out['update'].items() if v != tcsettings.DEFAULTS['update'][k]}
+        if update:
+            out['update'] = update
+        else:
+            del out['update']
+    # The clock (22 December 2026): the same, so images built before it (and before P222, which refuse names they do
+    # not know) still take the file while it holds its default.
+    if 'clock' in out:
+        clock = {k: v for k, v in out['clock'].items() if v != tcsettings.DEFAULTS['clock'][k]}
+        if clock:
+            out['clock'] = clock
+        else:
+            del out['clock']
+    # The session lock (22 December 2026): the same, so images built before it (and before P222, which refuse names they
+    # do not know) still take the file while it holds its defaults.
+    if 'lock' in out:
+        lock = {k: v for k, v in out['lock'].items() if v != tcsettings.DEFAULTS['lock'][k]}
+        if lock:
+            out['lock'] = lock
+        else:
+            del out['lock']
+    # The camera and microphone hosts (22 December 2026): the same, so images built before it still take the file while
+    # it is empty.
+    if 'media' in out and out['media'] == tcsettings.DEFAULTS['media']:
+        del out['media']
+    # The build VM (P279, 16 December 2026): the same, so images built before P279 still take the file while it is off
+    # with its defaults.
+    if 'builds' in out:
+        builds = {k: v for k, v in out['builds'].items() if v != tcsettings.DEFAULTS['builds'][k]}
+        if builds:
+            out['builds'] = builds
+        else:
+            del out['builds']
+    # The admins' SSH keys (P287, 17 December 2026): only when set, so images built before P287 (and before P222, which
+    # refuse names they do not know) still take the file.
+    if out.get('admin') == tcsettings.DEFAULTS['admin']:
+        del out['admin']
+    # The host and its desks (P281, 17 December 2026): only the keys that differ from their defaults, so images built
+    # before P281 (and before P222, which refuse names they do not know) still take the file.
+    if 'host' in out:
+        host = {k: v for k, v in out['host'].items() if v != tcsettings.DEFAULTS['host'][k]}
+        if host:
+            out['host'] = host
+        else:
+            del out['host']
+    # LocalSend (P308, 20 December 2026): only the keys that differ from their defaults, so images built before P308
+    # (and before P222, which refuse names they do not know) still take the file.
+    if 'localsend' in out:
+        localsend = {k: v for k, v in out['localsend'].items() if v != tcsettings.DEFAULTS['localsend'][k]}
+        if localsend:
+            out['localsend'] = localsend
+        else:
+            del out['localsend']
+    # The USB block (P309, 20 December 2026): only the keys that differ from their defaults, so images built before
+    # P309 (and before P222, which refuse names they do not know) still take the file.
+    if 'usb' in out:
+        usb = {k: v for k, v in out['usb'].items() if v != tcsettings.DEFAULTS['usb'][k]}
+        if usb:
+            out['usb'] = usb
+        else:
+            del out['usb']
     # The same for the sign-in gate (P193, 9 December 2026): its keys go in only when they are set.
     if not out['tailnet']['signin_address'] and not out['tailnet']['signin_hosts']:
         out['tailnet'] = {k: v for k, v in out['tailnet'].items() if k not in ('signin_address', 'signin_hosts')}
@@ -722,6 +919,15 @@ def render(s, out, version, logo=None):
             path = out / 'rootfs' / src.relative_to(STATIC)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(src.read_bytes().replace(b'\r\n', b'\n'))
+    # P265: an office desktop removes the thin client from its own start menu ("Remove the thin client from this PC")
+    # with the same uninstaller a stick's bundle carries.
+    own = out / 'rootfs' / SELF_UNINSTALL
+    own.parent.mkdir(parents=True, exist_ok=True)
+    own.write_bytes((HERE / 'linux' / 'uninstall-thinclient.sh').read_bytes().replace(b'\r\n', b'\n'))
+    # P296 follow-up (owner, 20 December 2026): the published updates' short numbers (v1.N), for the start menu
+    shorts = out / 'rootfs' / 'usr/local/lib/thinclient/versions.txt'
+    shorts.parent.mkdir(parents=True, exist_ok=True)
+    shorts.write_bytes((HERE / 'versions.txt').read_bytes().replace(b'\r\n', b'\n'))
     if logo:   # the deployment's own logo, shown until (or without) a signed one
         blob, name = logo
         pages = out / 'rootfs' / tcsettings.PAGES_DIR.lstrip('/')
@@ -729,7 +935,8 @@ def render(s, out, version, logo=None):
         (pages / 'logo.js').write_text(tcsettings.logo_script(name), encoding='utf-8', newline='\n')
     (out / 'build.env').write_text(build_env(s, version), encoding='utf-8', newline='\n')
     (out / 'stick-cmdline.txt').write_text(kernel_args(s, version, stick=True) + '\n', encoding='utf-8', newline='\n')
-    (out / 'boot-name.txt').write_text(s['brand_name'] + '\n', encoding='utf-8', newline='\n')   # the boot menus (P206)
+    # The boot menus and the PC's boot entry: always BOOT_NAME (15 December 2026; P206 named them by brand_name).
+    (out / 'boot-name.txt').write_text(BOOT_NAME + '\n', encoding='utf-8', newline='\n')
 
 
 def main(argv=None):

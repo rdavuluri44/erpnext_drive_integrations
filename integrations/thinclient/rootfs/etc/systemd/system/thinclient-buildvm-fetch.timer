@@ -1,0 +1,20 @@
+# Once a day (P279): whether a newer build VM system is published. On a PC that does not qualify the fetch only logs why.
+[Unit]
+Description=Thin client build VM system download, daily (P279)
+# Never in the install, remove, make-a-stick, erase or reset modes.
+ConditionKernelCommandLine=!tc_mode=install
+ConditionKernelCommandLine=!tc_mode=remove
+ConditionKernelCommandLine=!tc_mode=makestick
+ConditionKernelCommandLine=!tc_mode=erase
+ConditionKernelCommandLine=!tc_mode=reset
+# P293's check mode never starts them either.
+ConditionKernelCommandLine=!tc_mode=check
+ConditionPathExists=!/run/thinclient-menu
+
+[Timer]
+OnBootSec=45min
+OnUnitActiveSec=24h
+RandomizedDelaySec=2h
+
+[Install]
+WantedBy=timers.target

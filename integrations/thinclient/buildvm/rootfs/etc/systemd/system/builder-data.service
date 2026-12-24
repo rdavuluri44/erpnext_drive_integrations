@@ -1,0 +1,16 @@
+# The build VM's data disk (P279): the folders kept across image updates (the build user's home with its container
+# storage, the SSH host keys, the private-network node's state, the Android SDK), bound into place before SSH and
+# the private-network client start.
+[Unit]
+Description=Build VM data folders (P279)
+Requires=data.mount
+After=data.mount
+Before=ssh.service tailscaled.service builder-keys.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/builder-data
+
+[Install]
+WantedBy=multi-user.target

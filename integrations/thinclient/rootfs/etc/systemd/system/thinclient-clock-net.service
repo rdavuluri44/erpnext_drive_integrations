@@ -1,0 +1,15 @@
+# The time from the network at every start (approach agreed 22 December 2026): the usual internet time
+# (systemd-timesyncd); when it has not arrived within clock.server_wait_seconds, the time our own server gives over its
+# normal secure connection (the Date of an HTTPS answer, the certificate checked). Nothing waits for it and nothing
+# is shown; it ends once the clock is right or after about five minutes of tries. The hardware clock is never written.
+[Unit]
+Description=Thin client: the clock from the internet time, else from our server
+After=network.target systemd-timesyncd.service thinclient-settings.service thinclient-clock-rtc.service
+
+[Service]
+Type=exec
+ExecStart=/usr/local/sbin/thinclient-clock net
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

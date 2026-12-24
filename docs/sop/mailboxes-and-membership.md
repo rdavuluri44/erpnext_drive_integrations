@@ -1,6 +1,6 @@
 # Mailboxes: who may use which, and send as whom
 
-**Status:** in use · **Owner of this SOP:** admin · **Last reviewed:** 1 December 2026 (P162)
+**Status:** in use · **Owner of this SOP:** admin · **Last reviewed:** 18 December 2026 (P294)
 
 ## Purpose
 
@@ -36,8 +36,14 @@ mail meant for others, so the steps are written here.
 
 1. On the owner's word only; note who asked, which mailbox, which right (member, send-as).
 2. On the mail server, add the person to the mailbox's group, and give send-as only if the owner said so.
-3. For a person who signs in to Mail for the first time, set their signed mailbox claim in the sign-in service, so
-   the webmail and the phone app open the right account.
+3. **Give the person the mailbox in the sign-in service** (one list, owner, 18 December 2026): in its admin screens,
+   Directory, Users, the person, edit, Attributes, add the line `office_mailbox: <their mail login>` (the mail
+   server account they sign in as, for example a shared mailbox's address) and save. That one field lets them into
+   webmail (the `office_mail` scope mapping reads it) and tells the ERP they have a mailbox: the Desk's Mail opens
+   webmail and the phone app offers Mail, within five minutes. **Taking a mailbox away** is removing that line. A
+   person without it is refused at webmail and sees "You don't have a mailbox yet. Ask your administrator." in the
+   Desk's Mail. Only on a site whose ERP has no sign-in service account (`cloud_signup_authentik`) does the ERP fall
+   back to `cloud_mail_logins` and the mail server's list; keep that the same there.
 4. **Never give a person a password, an app password or an API key on a mailbox**: people sign in only through the
    sign-in service, in our own clients (owner, 29 November 2026, P18).
 5. Check: the person sees the mailbox in the webmail, and the phone app lists every mailbox they reach.
@@ -56,6 +62,13 @@ The mailbox, its members and send-as rights, who asked and when: in the private 
 - **Someone reads a mailbox they should not:** remove them at once and tell the owner; the archive reader's log and
   the mail server's sign-in log show what was opened.
 - **A person asks for a mail app on another device:** refused; only our webmail and our phone app can sign in.
+- **A person with a mailbox sees "You don't have a mailbox yet. Ask your administrator." in the Desk's Mail:** their
+  `office_mailbox` is missing or empty on their person in the sign-in service (step 3), or they are a different
+  person there (another account with the same address). Set it, then wait up to five minutes (the ERP keeps the
+  answer that long).
+- **A person without a mailbox reaches the sign-in service's error page from Mail:** the ERP could not ask the sign-in
+  service (it was away, or the ERP's account there is missing: the ERP's error log says "The sign-in service did not
+  say whether this person has a mailbox"), and then fell back to the mail server's list. The refusal itself is right.
 
 ## Decisions behind this SOP
 
@@ -65,6 +78,9 @@ The mailbox, its members and send-as rights, who asked and when: in the private 
 - 29 November 2026 (owner, P18): mail only in our own clients.
 - 1 December 2026 (P141, P149): the phone app lists every mailbox a person reaches, and a new-mail alert, without
   content, goes to everyone who reaches that mailbox.
+- 18 December 2026 (owner, P294, option B): one list of who has which mailbox, the person's `office_mailbox` in the
+  sign-in service, read by both the webmail sign-in and the ERP. Replaces the hand-written table in the scope mapping
+  and, where the ERP can ask the sign-in service, `cloud_mail_logins`.
 
 ## Private companion
 

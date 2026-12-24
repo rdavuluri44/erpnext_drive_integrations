@@ -1,0 +1,158 @@
+#!/usr/bin/python3
+"""Reset this thin client (P235 follow-up; owner, 15 December 2026: "Add 'Reset this thin client' to the start menu").
+
+Started by thinclient-install when the start menu's line "Reset this thin client" was chosen (tc_mode=reset; the menu
+shows with Space, Shift or Esc held while the PC starts). Nothing else of the thin client runs then: no kiosk, no
+network, no vault, no private network.
+
+It says what the reset removes and keeps, asks for RESET typed, and then leaves a mark (reset-requested) on this
+device's TC_DATA partition: a stick's by its label, an office desktop's by the ID its menu passed (tc_data=), never a
+plugged-in stick's. thinclient-install then restarts the PC. At that normal start, before the company's settings, the
+private network or the Wi-Fi start, thinclient-enrol removes the company and shows the first-start page:
+  removed: the company's enrolment and its pinned settings key, the private-network node state (its identity), the kept
+           settings and logo (the company's branding), the address hint, a single-use key not used yet;
+  kept:    the system slots and their updates, our update keys (in the image), saved Wi-Fi networks, the vault itself,
+           the support log. Nothing else is erased.
+The work is done at the normal start because only that start opens the vault (it is sealed to it, P224); this program
+writes nothing but the mark, and reads nothing on TC_DATA. Written with AI assistance (Claude Code).
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+import tcown  # noqa: E402  P274: the partitions of the device this start came from
+
+CMDLINE = os.environ.get('THINCLIENT_CMDLINE', '/proc/cmdline')
+MARK = 'reset-requested'          # thinclient-enrol's RESET_MARK
+WORD = 'RESET'
+# P296: the screen's title; the start menu's "Reset the installed thin client" (from a stick) titles it so
+TITLES = ('Reset this thin client', 'Reset the installed thin client')
+# Owner, 20 December 2026 ("go"): from a stick, an installed version from before the staged update may not know the
+# mark (20261214 does not); thinclient-menu update-for-reset then writes this stick's version into it, which does the
+# reset at its first start. Agreed texts (owner, 20 December 2026: "3= go to all = 5th point change company to organization"; guide section 18.9):
+MENU = os.environ.get('THINCLIENT_MENU', '/usr/local/sbin/thinclient-menu')
+UPDATING = "Updating the installed thin client from this stick… Don't remove the stick."   # thinclient-menu's, agreed
+DONE_TWICE = ('Done. The PC restarts now; the organization is removed after the PC has restarted twice, and the first-start '
+              'page follows.')   # agreed, 20 December 2026
+NOT_DONE = 'The reset could not be done on this PC. Nothing was changed.'   # agreed, 20 December 2026
+UUID = re.compile(r'^([0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})$')
+
+
+def say(text=''):
+    print(text, flush=True)
+
+
+def ask(prompt):
+    try:
+        return input(prompt).strip()
+    except EOFError:
+        return ''
+
+
+def run(command, check=True):
+    return subprocess.run(command, check=check, capture_output=True, text=True)
+
+
+def kernel_value(key):
+    try:
+        with open(CMDLINE, encoding='utf-8') as handle:
+            match = re.search(r'(?:^| )' + key + r'=(\S+)', handle.read())
+    except OSError:
+        return ''
+    return match.group(1) if match else ''
+
+
+def data_partition():
+    """This device's TC_DATA, as thinclient-tailnet's data_device: an office desktop's by its ID, a stick's on the disk
+    this start came from (P274), by label only when that disk is not known."""
+    uuid = kernel_value('tc_data')
+    return f'/dev/disk/by-uuid/{uuid}' if UUID.match(uuid) else tcown.own_partition('TC_DATA')
+
+
+def leave_mark(device):
+    folder = tempfile.mkdtemp(prefix='thinclient-data.')
+    try:
+        run(['mount', '-o', 'rw,nosuid,nodev,noexec', device, folder])
+        try:
+            with open(os.path.join(folder, MARK), 'w', encoding='utf-8') as handle:
+                json.dump({'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}, handle)
+                handle.flush()
+                os.fsync(handle.fileno())
+        finally:
+            run(['umount', folder], check=False)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def take_mark(device):
+    folder = tempfile.mkdtemp(prefix='thinclient-data.')
+    try:
+        run(['mount', '-o', 'rw,nosuid,nodev,noexec', device, folder])
+        try:
+            os.unlink(os.path.join(folder, MARK))
+        finally:
+            run(['umount', folder], check=False)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def installed_takes_it():
+    """From a stick: '' when the installed thin client does the reset (it knows the mark, or this stick's version was
+    written into it), its way when that version was written; None when it will not."""
+    try:
+        done = run([MENU, 'update-for-reset'], check=False)
+    except OSError:
+        return None
+    if done.returncode != 0:
+        return None
+    way = (done.stdout.strip().splitlines() or [''])[-1]
+    return '' if way == 'not needed' else way
+
+
+def main():
+    title = os.environ.get('THINCLIENT_SCREEN_TITLE', '')
+    say('\033[2J\033[H' + (title if title in TITLES else TITLES[0]))
+    say('=' * 60)
+    say("This removes the company from this thin client: its settings, its settings key, its place in the company's")
+    say("private network and its logo. The PC then shows the first-start page and asks for the company server's")
+    say("address; the company's administrator approves it again.")
+    say('It keeps the system, its updates and saved Wi-Fi networks. Nothing else is erased.')
+    say()
+    device = data_partition()
+    if not os.path.exists(device):
+        say('This thin client has no TC_DATA partition: it keeps no company, so there is nothing to reset.')
+        return 1
+    if ask(f'Type {WORD} (capital letters) to go ahead, or press Enter to stop: ') != WORD:
+        say('Stopped. Nothing was changed.')
+        return 1
+    try:
+        leave_mark(device)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        say(f'Stopped: TC_DATA could not be written ({exc.__class__.__name__}). Nothing was changed.')
+        return 1
+    way = ''
+    if title == TITLES[1]:   # from a stick: the installed version must know the mark
+        say(UPDATING)
+        way = installed_takes_it()
+        if way is None:
+            try:
+                take_mark(device)
+            except (OSError, subprocess.CalledProcessError):
+                pass
+            say(NOT_DONE)
+            return 1
+    if way == 'sealed':
+        say(DONE_TWICE)
+    else:
+        say('Done. The PC restarts now; the company is removed at this start, and the first-start page follows.')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -1,0 +1,13 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {"id": "S2B_T43QHV_20261218T051839_L2A", "properties": {"datetime": "2026-12-18T05:24:05Z", "eo:cloud_cover": 34.5},
+     "assets": {"visual": {"href": "https://example.org/a/TCI.tif"}}},
+    {"id": "S2A_T43QHV_20261213T051841_L2A", "properties": {"datetime": "2026-12-13T05:24:01Z", "eo:cloud_cover": 6.1},
+     "assets": {"visual": {"href": "https://example.org/b/TCI.tif"}}},
+    {"id": "S2C_T43QHV_20261215T051840_L2A", "properties": {"datetime": "2026-12-15T05:24:03Z", "eo:cloud_cover": 2.0},
+     "assets": {"red": {"href": "https://example.org/c/B04.tif"}}},
+    {"id": "S2B_T43QHV_20261208T051839_L2A", "properties": {"datetime": "2026-12-08T05:24:00Z", "eo:cloud_cover": 1.2},
+     "assets": {"visual": {"href": "https://example.org/d/TCI.tif"}}}
+  ]
+}

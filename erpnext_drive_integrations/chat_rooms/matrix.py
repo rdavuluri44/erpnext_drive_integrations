@@ -135,7 +135,11 @@ class Bot:
         return (answer or {}).get('alias')
 
     def exists(self, user_id):
-        """Whether this person has a chat account yet (it is made at their first sign-in)."""
+        """Whether this person has a chat account yet (it is made at their first sign-in). Checked on the test site
+        (Synapse 1.166, 1 December 2026): a deactivated account still answers here, so it counts as taken. An account
+        whose profile was erased would not; MAS refuses to link a taken name to anyone else in any case
+        (`on_conflict: fail`, integrations/chat/configure.py), so a wrong "free" only means that person's chat
+        sign-in fails, never that they reach someone else's account."""
         return self.call('GET', '/_matrix/client/v3/profile/' + urllib.parse.quote(user_id), missing_ok=True) is not None
 
     def invite(self, room_id, user_id):
@@ -143,6 +147,14 @@ class Bot:
 
     def remove(self, room_id, user_id, reason):
         self.call('POST', self._room(room_id, '/kick'), {'user_id': user_id, 'reason': reason})
+
+    def leave(self, room_id):
+        self.call('POST', self._room(room_id, '/leave'), {})
+
+    def delete_alias(self, alias):
+        """The bot owns the room addresses of its namespace, so it may remove one; a missing one is not an error."""
+        self.call('DELETE', '/_matrix/client/v3/directory/room/' + urllib.parse.quote(self.full_alias(alias)),
+                  missing_ok=True)
 
     def name(self, room_id):
         answer = self.call('GET', self._room(room_id, '/state/m.room.name'), missing_ok=True)

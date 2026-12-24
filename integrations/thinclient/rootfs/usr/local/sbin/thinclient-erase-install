@@ -44,11 +44,28 @@ import subprocess
 import sys
 import tempfile
 import time
+try:
+    import syslog   # the journal (a Linux system); absent where tests run on Windows
+except ImportError:
+    syslog = None
 
 SBIN = os.environ.get('THINCLIENT_SBIN', '/usr/local/sbin')
 EFIVARS = os.environ.get('THINCLIENT_EFIVARS', '/sys/firmware/efi/efivars')
 SYSFS = os.environ.get('THINCLIENT_SYSFS', '/sys/class/block')
 GO_WORD = 'ERASE'
+# P296 (19 December 2026): what a failure shows; the details (device paths, the tools' errors) go to the journal and
+# the stick's note. Before anything was written to the disk: the agreed general text.
+FAILED_NOTHING_CHANGED = 'It did not work. Nothing was changed.'
+# A failure after the disk was already erased (owner, 19 December 2026: the agreed text, word for word).
+FAILED_AFTER_ERASE = ('It did not work. The disk has already been erased. Start the PC from the stick again and choose '
+                      'the same line once more.')
+# The end of a finished erase and install on a UEFI PC (owner, 19 December 2026): the boot entry's number and name go
+# to the log only. An old BIOS PC (no boot entry is made there) ends with its own line (owner, 19 December 2026: "go,
+# both"; replaces "Boot: started the BIOS way: no firmware boot entry is needed ...").
+STARTS_FIRST = 'The PC now starts the thin client first.'
+BIOS_START = "Done. If the PC doesn't start the thin client, choose its disk in the BIOS start order."
+# P296: the screen's title; an old BIOS PC's "Install the thin client on this PC" (the start menu) titles it so
+TITLES = ('Erase this PC and install the thin client only', 'Install the thin client on this PC')
 MIB = 1048576
 CHUNK = 4 * MIB                       # a full erase writes this much at a time
 PROGRESS_SECONDS = 5                  # a full erase shows its progress this often
@@ -69,9 +86,24 @@ def _load_make_stick():
 
 
 ms = _load_make_stick()
+
+
+def _load_remove_system():
+    """thinclient-remove-system's agreed screens (P266): its second warning is this screen's second ERASE."""
+    path = os.path.join(SBIN, 'thinclient-remove-system')
+    loader = importlib.machinery.SourceFileLoader('thinclient_remove_system', path)
+    spec = importlib.util.spec_from_loader('thinclient_remove_system', loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+rs = _load_remove_system()
 ts = ms.ts
 Refused = ms.Refused
 say, ask, run = ms.say, ms.ask, ms.run
+rs.say = lambda text='': say(text)   # P266's screens through this screen's say and ask (its texts unchanged)
+rs.ask = lambda prompt: ask(prompt)
 
 
 # ---------- which disks ----------
@@ -133,6 +165,16 @@ LINUX_FS = {'ext2', 'ext3', 'ext4', 'btrfs', 'xfs', 'f2fs', 'jfs', 'reiserfs', '
 # A read-only look must not write either: no journal or log replay (the device is also set read-only first).
 NO_REPLAY = {'ext3': 'noload', 'ext4': 'noload', 'xfs': 'norecovery', 'btrfs': 'rescue=nologreplay'}
 FS_TYPE = {'ntfs': 'ntfs3'}
+
+
+def log(text):
+    """Device paths, serials and partition labels: to the journal, never the screen (P296)."""
+    if syslog is None:
+        return
+    try:
+        syslog.syslog(syslog.LOG_INFO, f'thinclient-erase-install: {text}')
+    except OSError:
+        pass
 
 
 def size_text(size):
@@ -241,17 +283,20 @@ def table(dev):
 
 
 def describe(dev):
+    """A disk by its model and size (P296, owner 19 December 2026: no device path or partition label on the screen;
+    the path, the serial and the partitions go to the log)."""
     model = (dev.get('model') or '').strip() or 'disk'
-    serial = (dev.get('serial') or '').strip()
-    return f"{dev['path']}  {model}  {size_text(dev.get('size'))}" + (f'  serial {serial}' if serial else '')
+    log(f"{dev.get('path')} = {model} {size_text(dev.get('size'))} serial {(dev.get('serial') or '').strip() or '-'}; "
+        f"partitions: {'; '.join(partition_lines(dev)) or 'none'}")
+    return f"{model}, {size_text(dev.get('size'))}"
 
 
 def show(dev, found):
     """The lines that describe a disk on the screen, under its number (found: its systems)."""
     lines = [f'partition table: {table(dev)}']
     lines.append('systems: ' + (', '.join(found) if found else 'none recognised'))
-    parts = partition_lines(dev)
-    lines += parts if parts else ['no partitions']
+    if not partition_lines(dev):   # the partitions themselves (names, labels) go to the log (describe)
+        lines.append('no partitions')
     return lines
 
 
@@ -383,9 +428,11 @@ def boot_order(text):
 
 def firmware_entry(disk, name, old_uuids):
     """The disk's boot entry, first in the boot order; entries that pointed at the erased partitions removed.
-    Returns what was done, in words for the screen."""
+    Returns the line for the screen; the entry's number and name, and what was removed, go to the log (owner,
+    19 December 2026). An entry the firmware does not keep first is a failure (Refused), shown as any failure after
+    the erase: no number there either."""
     if not uefi():
-        return 'started the BIOS way: no firmware boot entry is needed (the BIOS starts the disk from its first sector)'
+        return BIOS_START
     before = entries(run(['efibootmgr', '-v']).stdout)
     removed = []
     for number, line in before.items():
@@ -403,7 +450,8 @@ def firmware_entry(disk, name, old_uuids):
     if boot_order(run(['efibootmgr']).stdout)[:1] != [entry]:
         raise Refused('the firmware did not keep the thin client first in the boot order')
     gone = f'; {len(removed)} entr{"y" if len(removed) == 1 else "ies"} of the erased systems removed' if removed else ''
-    return f'firmware boot entry Boot{entry} "{name}", first in the boot order{gone}'
+    log(f'firmware boot entry Boot{entry} "{name}", first in the boot order{gone}')
+    return STARTS_FIRST
 
 
 # ---------- the screen ----------
@@ -493,8 +541,11 @@ def target_text(dev):
 
 
 def main():
-    say('\033[2J\033[H' + 'Erase this PC and install the thin client only')
+    # P296: started from the start menu's "Install the thin client on this PC" (an old BIOS PC with a blank disk)
+    title = os.environ.get('THINCLIENT_SCREEN_TITLE', '')
+    say('\033[2J\033[H' + (title if title in TITLES else TITLES[0]))
     say('=' * 60)
+    erased = False   # P296: from the first write to the disk on, a failure has its own text
     try:
         with ms.source() as src:
             if src['kind'] != 'stick':
@@ -525,7 +576,8 @@ def main():
             say(f'Erase:  {describe(dev)}  ({"full" if kind == FULL else "quick"} erase)')
             say('It holds: ' + (', '.join(dev.get('found') or []) or 'no system recognised') + '.')
             say('EVERYTHING ON THIS DISK IS ERASED, FOR GOOD.')
-            if not confirmed():
+            # P296 (owner, 19 December 2026): ERASE twice, with P266's second warning word for word (rs, above).
+            if not confirmed() or not rs.second_warning(describe(dev)):
                 say('Stopped. Nothing was changed.')
                 return 1
             again = next((d for d in block_devices() if d.get('path') == dev['path']), None)
@@ -538,9 +590,10 @@ def main():
             old_uuids = partition_uuids(again)
             target = target_text(dev)
             try:
+                erased = True
                 (full_erase if kind == FULL else quick_erase)(dev['path'], again)
-                line = ms.write_stick(dev['path'], info, src, code)
-                name = info['boot']['name'].decode('utf-8', 'replace').strip() or 'Unformat'
+                line = ms.write_stick(dev['path'], info, src, code, case='disk')   # P296: the PC-disk boot screen
+                name = 'Thin Client'   # tcsdboot.BOOT_NAME: the boot entry's name, never the company's (15 December 2026)
                 entry = firmware_entry(dev['path'], name, old_uuids)
             except (OSError, Refused, subprocess.SubprocessError) as exc:
                 ms.note(src, f'erase and install ({kind}): version {info["version"]} -> {target}: failed: {exc}')
@@ -549,7 +602,7 @@ def main():
                     f'it: {line}')
             say()
             say(f'The thin client is on this PC\'s disk: version {info["version"]}, image check on it: {line}.')
-            say(f'Boot: {entry}.')
+            say(entry)
             say(ms.first_start_text('it', ms.universal()))
             if not wait_for_stick_out(src['disk']):
                 say('The stick was not taken out.')
@@ -557,11 +610,9 @@ def main():
             say('Restarting...')
             restart_now()
             return 0
-    except Refused as exc:
-        say(f'Stopped: {exc}')
-        return 1
-    except (OSError, subprocess.SubprocessError) as exc:
-        say(f'Stopped: {exc}')
+    except (Refused, OSError, subprocess.SubprocessError) as exc:
+        log(f'stopped ({"after the disk was erased" if erased else "nothing written"}): {exc}')
+        say(FAILED_AFTER_ERASE if erased else FAILED_NOTHING_CHANGED)
         return 1
 
 

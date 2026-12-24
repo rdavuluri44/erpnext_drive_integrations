@@ -623,7 +623,7 @@ two phones: delegate one item and everything, decide as the receiver, end it ear
 - the keys and ranges are the developer's table on #212 (A3), minus the keys that only existed for two apps (`field_app_roles`): the app is **one app** (owner, 1 December 2026);
 - **Cockpit's figures come from ERPNext's own Number Cards**, read as the signed-in person; no new call (owner, 1 December 2026: "ok").
 - **Money in Cockpit (owner, 1 December 2026: "money yes"):** managers' Cockpit may show amounts, read as the signed-in person, so ERPNext's own permissions apply. Alerts, the locked screen and the phone's stored copy carry no amounts;
-- `date_format` (admin): default "26 Nov 2026" (the MD, 1 December 2026, #225);
+- `date_format` (admin): default "22-Dec-26" (P363, 22 December 2026; before, "26 Nov 2026", the MD, 1 December 2026, #225);
 - `time_format` (admin): `24h` ("18:04", the default) or `12h` ("6:04 pm"), how the app writes times (the MD, 1 December 2026, #225);
 - **who downloads the face files** becomes the setting `face_part_roles` (owner, 1 December 2026): its default is the MD's list, which is supervisors, engineers, HR and the Field Attendance Manager, **without project managers**. Project managers still decide registrations on the server. Since `d57a342` on #218 (owner: "1=a"), project managers no longer register faces (`may_register`) and get no face files (`needs_face_part`);
 - the custom-hr README lists every setting with its default and range.

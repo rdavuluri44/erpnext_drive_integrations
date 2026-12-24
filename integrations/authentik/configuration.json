@@ -344,7 +344,7 @@
       },
       "attrs": {
         "managed": null,
-        "expression": "mailboxes = {\"admin@example.com\": \"alex@example.com\"}\nmailbox = mailboxes.get(request.user.email.lower())\nif not mailbox:\n    raise ValueError(\"No office mailbox assigned to this identity\")\nreturn {\"office_mailbox\": mailbox}",
+        "expression": "# Discovery (/.well-known/openid-configuration) evaluates scope mappings for the\n# anonymous user (guardian's \"AnonymousUser\") to list the claims; nobody is signed in\n# there, so give no claim instead of an error. A signed-in person without a mailbox\n# is still refused below.\nif request.user is None or not request.user.is_authenticated or request.user.username == \"AnonymousUser\":\n    return {}\n# One list (P294): the person's office_mailbox attribute in the sign-in service; the ERP reads the same attribute.\nmailbox = request.user.attributes.get(\"office_mailbox\")\nif not mailbox:\n    raise ValueError(\"No office mailbox assigned to this identity\")\nreturn {\"office_mailbox\": mailbox}",
         "scope_name": "office_mail",
         "description": "Assigned office mailbox"
       }
@@ -392,7 +392,7 @@
         "access_code_validity": "minutes=1",
         "access_token_validity": "minutes=5",
         "refresh_token_validity": "days=30",
-        "refresh_token_threshold": "hours=1",
+        "refresh_token_threshold": "days=7",
         "include_claims_in_id_token": true,
         "signing_key": {
           "$certificate": "default"

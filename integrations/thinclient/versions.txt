@@ -1,0 +1,19 @@
+# The thin client's published updates and their short numbers (P296 follow-up, owner 20 December 2026): one line per
+# published update, "<build ID> v1.N", in the order they were published. The release step adds the line with
+# `python3 rootfs/usr/local/lib/thinclient/tcshort.py add <build ID>` before it signs the update's list, and commits it
+# with the release record. A build that is not here is a test build and shows "v1.N test" (N = the last number + 1).
+# Seeded on 20 December 2026 from the release records: every thin-client update published to production up to then.
+# Builds that were made or staged but never published (for example 20261219-010e9b5) are not here.
+20261209-f6000dd v1.1
+20261210-0f816b3 v1.2
+20261210-9fc05e7 v1.3
+20261212-a6cc331 v1.4
+20261213-88445c3 v1.5
+20261214-701852f v1.6
+20261214-e36ef8f v1.7
+20261215-a20c893 v1.8
+20261216-8eecb06 v1.9
+20261217-c907b33 v1.10
+20261218-01d5e0b v1.11
+20261219-635a278 v1.12
+20261220-02b4f65 v1.13

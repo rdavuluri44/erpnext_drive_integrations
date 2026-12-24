@@ -74,7 +74,7 @@ class GuardLeavesReturnPagesAlone(unittest.TestCase):
         guard = re.search(r"if \(\[(?P<paths>[^\]]*)\]\.includes\(location\.pathname[^)]*\)\)\) return;", js)
         self.assertIsNotNone(guard, "the guard's early return by path")
         paths = set(re.findall(r"'([^']+)'", guard.group("paths")))
-        self.assertEqual(paths, {"/signed-out", "/signed-in", "/mail-signed-in"})
+        self.assertEqual(paths, {"/signed-out", "/signed-in", "/mail-signed-in", "/chat-signed-in"})
         self.assertLess(guard.start(), js.index("location.replace('/signed-out')"),
                         "the early return comes before any hand-over to /signed-out")
 

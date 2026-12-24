@@ -231,6 +231,30 @@ class DrillImportTests(unittest.TestCase):
         self.assertEqual(report['databases']['identity']['errors'], ['psql: error: b'])
         self.assertIn('finished_at', report)
 
+    def test_a_dump_without_a_kind_fails_by_name_and_the_others_still_run(self):
+        tmp = Path(self.tmp.name)
+        scratch = tmp / 'scratch'
+        p = dict(profile(self.tmp.name), tier='test', scratch=str(scratch),
+                 database_kinds={'identity': 'postgres'}, images={'postgres': 'postgres@sha256:' + 'c' * 64})
+        real_run, real_import = restore_drill.subprocess.run, restore_drill.import_dump
+
+        def fake_run(argv, **kw):
+            dumps = scratch / 'backup' / 'staging' / 'databases'
+            dumps.mkdir(parents=True, exist_ok=True)
+            (dumps / 'identity.sql').write_text('select 1;')
+            (dumps / 'chat-mas.sql').write_text('select 1;')
+            return types.SimpleNamespace(returncode=0)
+        restore_drill.subprocess.run = fake_run
+        restore_drill.import_dump = lambda kind, image, name, dump: (0, [], 230)
+        try:
+            report = restore_drill.drill(p)
+        finally:
+            restore_drill.subprocess.run, restore_drill.import_dump = real_run, real_import
+        self.assertEqual(report['result'], 'failed')
+        self.assertEqual(report['import_failed'], {'chat-mas': 'no kind in the drill profile'})
+        self.assertEqual(report['databases']['identity']['tables'], 230)
+        self.assertIn('finished_at', report)
+
     def test_too_few_tables_still_fails(self):
         report = self.run_drill([(0, [], 3)])
         self.assertEqual((report['result'], report['too_few_tables']), ('failed', {'identity': 3}))

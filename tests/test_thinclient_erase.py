@@ -111,12 +111,14 @@ class Listing(unittest.TestCase):
         self.assertIs(chosen, WINDOWS7)
         self.assertNotIn('/dev/sdb', screen, 'the stick is not in the list')
         self.assertNotIn('USB Disk', screen)
-        self.assertIn('1.  /dev/sda  WDC WD2500  250.0 GB', screen)
+        # P296 (owner, 19 December 2026): the disk by its model and size; no device path or partition label on the
+        # screen (they go to the log).
+        self.assertIn('1.  WDC WD2500, 250.0 GB', screen)
         self.assertIn('partition table: MBR (old BIOS layout)', screen)
         self.assertIn('systems: Windows', screen)
-        self.assertIn('sda1: "System Reserved" ntfs, 100 MB', screen)
-        self.assertIn('sda2: ntfs, 249.0 GB', screen)
-        self.assertIn('-  /dev/sdc  Tiny  4.0 GB  serial WD-1: too small', screen, 'a small disk is shown with its reason, not offered')
+        for never in ('/dev/', 'sda1', 'System Reserved', 'serial'):
+            self.assertNotIn(never, screen)
+        self.assertIn('-  Tiny, 4.0 GB: too small', screen, 'a small disk is shown with its reason, not offered')
         self.assertEqual(WINDOWS7['found'], ['Windows'])
 
     def test_a_refused_disk_cannot_be_chosen_by_its_number(self):
@@ -229,7 +231,7 @@ class Run(unittest.TestCase):
         for target, name, value in (
                 (ms, 'source', source), (ms, 'check_source', lambda src: info),
                 (ms, 'started_from_disk', lambda: ''), (ms, 'start_code', lambda info, src: b'C' * 440),
-                (ms, 'write_stick', lambda d, i, s, c: self.done.append(('write', d)) or 'verified'),
+                (ms, 'write_stick', lambda d, i, s, c, case='stick': self.done.append(('write', d, case)) and False or 'verified'),
                 (ms, 'note', lambda src, text: self.done.append(('note', text))),
                 (self.mod, 'block_devices', lambda: [STICK, dict(WINDOWS7)]),
                 (self.mod, 'look_inside', lambda part: ''),
@@ -252,6 +254,29 @@ class Run(unittest.TestCase):
             with self.answers('1', '', word):
                 self.assertEqual(self.mod.main(), 1)
             self.assertEqual(self.done, [], word)
+            # P296 (owner, 19 December 2026): ERASE twice, as Remove Windows (P266); a wrong second word stops too.
+            self.done.clear()
+            with self.answers('1', '', 'ERASE', word):
+                self.assertEqual(self.mod.main(), 1)
+            self.assertEqual(self.done, [], word)
+
+    def test_the_second_erase_is_p266s_last_check_word_for_word(self):
+        out, prompts = [], []
+        def ask(prompt):
+            prompts.append(prompt)
+            return ['1', '', 'ERASE', ''][len(prompts) - 1]
+        with mock.patch.object(self.mod, 'ask', ask), mock.patch.object(self.mod, 'say', lambda text='': out.append(text)):
+            self.assertEqual(self.mod.main(), 1)
+        screen = '\n'.join(out)
+        rs = self.mod.rs
+        self.assertIn(f'{rs.BOLD}Last check.{rs.PLAIN} WDC WD2500, 250.0 GB and all its files will be erased now. '
+                      f'{rs.BOLD}This cannot be undone.{rs.PLAIN}', screen)
+        self.assertIn('Make sure nothing on WDC WD2500, 250.0 GB is still needed.', screen)
+        self.assertEqual(prompts[-1], 'type ERASE again: go ahead · Enter: stop  ')
+        self.assertIn('EVERYTHING ON THIS DISK IS ERASED, FOR GOOD.', screen)
+        self.assertLess(screen.index('EVERYTHING ON THIS DISK'), screen.index('Last check.'))
+        self.assertTrue(screen.rstrip().endswith('Stopped. Nothing was changed.'))
+        self.assertEqual(self.done, [])
 
     def test_stopping_at_the_disk_or_the_kind_changes_nothing(self):
         for answers in (('',), ('9',), ('1', '7')):
@@ -260,33 +285,86 @@ class Run(unittest.TestCase):
         self.assertEqual(self.done, [])
 
     def test_erase_writes_the_layout_and_the_boot_entry(self):
-        with self.answers('1', '', 'ERASE'):
+        with self.answers('1', '', 'ERASE', 'ERASE'):
             self.assertEqual(self.mod.main(), 0)
         kinds = [d[0] for d in self.done]
         self.assertEqual(kinds, ['quick', 'write', 'entry', 'note', 'out', 'restart'])
-        self.assertEqual(self.done[1], ('write', '/dev/sda'))
-        self.assertEqual(self.done[2][2], 'Unformat')
+        self.assertEqual(self.done[1], ('write', '/dev/sda', 'disk'), 'P296: the PC-disk boot screen')
+        self.assertEqual(self.done[2][2], 'Thin Client')
         self.assertEqual(len(self.done[2][3]), 2, 'the erased partitions, so their boot entries go')
         self.assertIn('erase and install (quick): version v9 -> WDC WD2500 250.0 GB serial WD-1: written', self.done[3][1])
         self.assertEqual(self.done[4], ('out', '/dev/sdb'))
 
     def test_full_erase_when_chosen(self):
-        with self.answers('1', '2', 'ERASE'):
+        with self.answers('1', '2', 'ERASE', 'ERASE'):
             self.assertEqual(self.mod.main(), 0)
         self.assertEqual(self.done[0], ('full', '/dev/sda'))
 
     def test_a_disk_that_changed_after_it_was_chosen_is_not_touched(self):
         calls = iter([[STICK, dict(WINDOWS7)]] * 2 + [[STICK, dict(WINDOWS7, serial='OTHER')]])
-        with mock.patch.object(self.mod, 'block_devices', lambda: next(calls)), self.answers('1', '', 'ERASE'):
+        with mock.patch.object(self.mod, 'block_devices', lambda: next(calls)), self.answers('1', '', 'ERASE', 'ERASE'):
             self.assertEqual(self.mod.main(), 1)
         self.assertEqual(self.done, [])
 
     def test_a_failure_is_noted(self):
-        def broken(d, i, s, c):
+        def broken(d, i, s, c, case='stick'):
             raise self.mod.Refused('the BIOS loader does not fit its partition')
-        with mock.patch.object(self.mod.ms, 'write_stick', broken), self.answers('1', '', 'ERASE'):
+        with mock.patch.object(self.mod.ms, 'write_stick', broken), self.answers('1', '', 'ERASE', 'ERASE'):
             self.assertEqual(self.mod.main(), 1)
         self.assertIn('failed: the BIOS loader does not fit', self.done[-1][1])
+
+    # P296 (19 December 2026): a failure shows no device path or tool error; before anything was written the agreed
+    # text, after the erase its own (owner, 19 December 2026, word for word), the details in the journal.
+    def test_a_failure_after_the_erase_shows_its_own_text_and_no_device_path(self):
+        out, logged = [], []
+        def broken(d, i, s, c, case='stick'):
+            raise self.mod.Refused("/dev/nvme0n1p2 could not be mounted: mount: fsconfig() failed: Can't lookup blockdev.")
+        with mock.patch.object(self.mod.ms, 'write_stick', broken), self.answers('1', '', 'ERASE', 'ERASE'), \
+                mock.patch.object(self.mod, 'say', lambda text='': out.append(text)), \
+                mock.patch.object(self.mod, 'log', logged.append):
+            self.assertEqual(self.mod.main(), 1)
+        self.assertEqual(out[-1], self.mod.FAILED_AFTER_ERASE)
+        self.assertEqual(out[-1], 'It did not work. The disk has already been erased. Start the PC from the stick again '
+                                  'and choose the same line once more.')
+        self.assertNotIn('/dev/', '\n'.join(out))
+        self.assertIn("Can't lookup blockdev", '\n'.join(logged))
+
+    def test_the_end_says_the_pc_starts_the_thin_client_first_and_no_entry_number(self):
+        # Owner, 19 December 2026: the boot entry's number and name go to the log only.
+        out = []
+        with mock.patch.object(self.mod, 'firmware_entry', lambda d, n, u: self.mod.STARTS_FIRST), \
+                self.answers('1', '', 'ERASE', 'ERASE'), \
+                mock.patch.object(self.mod, 'say', lambda text='': out.append(text)):
+            self.assertEqual(self.mod.main(), 0)
+        self.assertIn('The PC now starts the thin client first.', out)
+        screen = '\n'.join(out)
+        self.assertNotRegex(screen, r'Boot[0-9A-Fa-f]{4}')
+        self.assertNotIn('firmware boot entry', screen)
+        self.assertNotIn('Boot:', screen)
+        self.assertNotIn('/dev/', screen)
+
+    def test_an_entry_the_firmware_does_not_keep_first_shows_the_failure_text_and_no_number(self):
+        out, logged = [], []
+        def not_first(d, n, u):
+            raise self.mod.Refused('the firmware did not keep the thin client first in the boot order')
+        with mock.patch.object(self.mod, 'firmware_entry', not_first), self.answers('1', '', 'ERASE', 'ERASE'), \
+                mock.patch.object(self.mod, 'say', lambda text='': out.append(text)), \
+                mock.patch.object(self.mod, 'log', logged.append):
+            self.assertEqual(self.mod.main(), 1)
+        self.assertEqual(out[-1], self.mod.FAILED_AFTER_ERASE)
+        self.assertNotRegex('\n'.join(out), r'Boot[0-9A-Fa-f]{4}')
+        self.assertIn('did not keep the thin client first', '\n'.join(logged))
+
+    def test_a_failure_before_anything_was_written_says_nothing_was_changed(self):
+        out = []
+        def broken(src):
+            raise self.mod.Refused('the slot partition /dev/sdb2 could not be read')
+        with mock.patch.object(self.mod.ms, 'check_source', broken), self.answers(), \
+                mock.patch.object(self.mod, 'say', lambda text='': out.append(text)), \
+                mock.patch.object(self.mod, 'log', lambda text: None):
+            self.assertEqual(self.mod.main(), 1)
+        self.assertEqual(out[-1], 'It did not work. Nothing was changed.')
+        self.assertEqual(self.done, [])
 
     def test_only_from_a_stick(self):
         @contextlib.contextmanager
@@ -403,16 +481,34 @@ class FirmwareEntry(unittest.TestCase):
 
     def test_bios_start_needs_no_entry(self):
         with mock.patch.object(self.mod, 'EFIVARS', str(self.efivars / 'none')):
-            self.assertIn('BIOS way', self.mod.firmware_entry('/dev/sda', 'Unformat', set()))
+            self.assertEqual(self.mod.firmware_entry('/dev/sda', 'Unformat', set()), self.mod.BIOS_START)
+        self.assertEqual(self.mod.BIOS_START, "Done. If the PC doesn't start the thin client, choose its disk in the "
+                                              'BIOS start order.')   # owner, 19 December 2026
         self.assertEqual(self.calls, [])
 
     def test_the_new_entry_is_first_and_the_erased_systems_entries_go(self):
-        words = self.mod.firmware_entry('/dev/sda', 'Unformat', {'00000002-aaaa-bbbb-cccc-000000000002'})
+        logged = []
+        with mock.patch.object(self.mod, 'log', logged.append):
+            words = self.mod.firmware_entry('/dev/sda', 'Unformat', {'00000002-aaaa-bbbb-cccc-000000000002'})
         self.assertIn(['efibootmgr', '-q', '-b', '0000', '-B'], self.calls, 'Windows Boot Manager pointed at sda2')
         self.assertIn(['efibootmgr', '-q', '-c', '-d', '/dev/sda', '-p', '1', '-L', 'Unformat', '-l',
                        '\\EFI\\BOOT\\BOOTX64.EFI'], self.calls)
         self.assertEqual(self.state['order'], '0001,0003,0004')
-        self.assertIn('Boot0001 "Unformat", first in the boot order; 1 entry of the erased systems removed', words)
+        # Owner, 19 December 2026: the screen's line has no number and no name; both are in the log.
+        self.assertEqual(words, 'The PC now starts the thin client first.')
+        self.assertIn('Boot0001 "Unformat", first in the boot order; 1 entry of the erased systems removed', logged[-1])
+
+    def test_an_entry_that_is_not_first_afterwards_is_refused(self):
+        real = self.mod.run
+        def fake(command, check=True):
+            if command[0] == 'efibootmgr' and '-o' in command:
+                self.state['order'] = '0000,0001,0003,0004'   # the firmware puts its own entry first again
+                return mock.Mock(stdout=self.text(), returncode=0)
+            return real(command, check)
+        with mock.patch.object(self.mod, 'run', fake), mock.patch.object(self.mod, 'log', lambda text: None):
+            with self.assertRaises(self.mod.Refused) as caught:
+                self.mod.firmware_entry('/dev/sda', 'Unformat', set())
+        self.assertNotRegex(str(caught.exception), r'Boot[0-9A-Fa-f]{4}')
 
     def test_other_entries_stay(self):
         self.mod.firmware_entry('/dev/sda', 'Unformat', set())
@@ -453,32 +549,31 @@ class StickOut(unittest.TestCase):
 
 
 class Wiring(unittest.TestCase):
-    def test_the_menu_line_on_a_stick_only_never_the_default(self):
+    def test_the_line_is_on_the_sticks_menus_only(self):
+        # P296 (owner, 18 December 2026): back on the stick's start menus (our own menu, thinclient-menu), after
+        # "Install the thin client on this PC", or with the Remove lines when the thin client is installed; never on a
+        # blank PC (the install takes the whole disk) and never on a start from the PC's own disk
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import test_thinclient_menu as menu_tests
+        menu = menu_tests.load_menu()
+        line = ('Erase this PC and install the thin client only', ('tool', 'erase'))
+        for facts in (menu_tests.found(), menu_tests.found(uefi=False)):
+            self.assertIn(line, menu.lines(facts))
+        # Owner, 20 December 2026 ("just remove 2nd lane from bottom"): not with a thin client installed
+        for facts in (menu_tests.found('disk'), menu_tests.found(installed=menu_tests.SETUP),
+                      menu_tests.found(used=False, blank=True),
+                      menu_tests.found(uefi=False, used=False, blank=True)):
+            self.assertNotIn(line, menu.lines(facts))
+        texts = [t for t, _ in menu.lines(menu_tests.found())]
+        self.assertEqual(texts.index(line[0]), texts.index('Install the thin client on this PC') + 1)
+        self.assertEqual(texts[-1], 'Make a new stick')
         entries = tcsdboot.stick_entries({'slot': 'B', 'trial': 'A'}, {'A': 'boot=live', 'B': 'boot=live'}, 'Unformat')
-        tries, text = entries['tc-m3-erase']
-        self.assertEqual(tries, 0)
-        self.assertIn('title Erase this PC and install the thin client only', text)
-        self.assertIn('live-media=/dev/disk/by-label/TC_B tc_mode=erase systemd.unit=thinclient-install.target', text,
-                      'the good slot, never the trial')
-        self.assertNotIn('tc_slot', text)
-        self.assertFalse(tcsdboot.NAME.match('tc-m3-erase') is None)
-        import fnmatch
-        self.assertFalse(fnmatch.fnmatch('tc-m3-erase', tcsdboot.DEFAULT))
-        self.assertNotIn('tc-m3-erase', tcsdboot.desktop_entries({'slot': 'A'}, {'A': 'x'}, 'U', 'ABCD-1234'))
-
-    def test_the_grub_menu_has_the_line(self):
-        cfg = (MODULE / 'templates/stick-grub.cfg').read_text(encoding='utf-8')
-        body = cfg.split('menuentry "Erase this PC and install the thin client only" {')[1].split('\n}')[0]
-        self.assertIn('live-media=/dev/disk/by-label/TC_$slot tc_mode=erase systemd.unit=thinclient-install.target', body)
-        self.assertNotIn('tc_slot', body)
-        erase = cfg.index('menuentry "Erase this PC')
-        self.assertEqual(cfg.index('menuentry "Install on this PC"'), cfg.index('menuentry', erase + 1),
-                         'next to Install and Remove')
-        self.assertLess(cfg.index('menuentry "@NAME@"'), erase, 'never the default')
+        self.assertNotIn('tc_mode=erase', ''.join(t for _, t in entries.values()), 'not a systemd-boot line')
+        self.assertNotIn('tc_mode=erase', (MODULE / 'templates/stick-grub.cfg').read_text(encoding='utf-8'))
 
     def test_the_install_program_hands_it_over(self):
         text = (SBIN / 'thinclient-install').read_text(encoding='utf-8')
-        self.assertIn('tc_mode=(install|remove|makestick|erase)', text)
+        self.assertIn('tc_mode=(install|remove|makestick|erase|reset|check)', text)
         self.assertIn("if which == 'erase':", text)
         self.assertIn("'/usr/local/sbin/thinclient-erase-install'", text)
         mod = load('boot=live tc_mode=erase systemd.unit=thinclient-install.target\n', 'thinclient-install')

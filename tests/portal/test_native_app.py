@@ -9,6 +9,7 @@ import ast
 import json
 import os
 import pathlib
+import re
 import sys
 import types
 import unittest
@@ -371,6 +372,45 @@ class Gateway(unittest.TestCase):
         tree = ast.parse((ROOT / 'erpnext_drive_integrations/portal/mobile.py').read_text(encoding='utf-8'))
         check = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'check_access')
         self.assertEqual(ast.unparse(check.decorator_list[0]), "frappe.whitelist(methods=['GET', 'POST'])")
+
+    def send_token_route(self):
+        import yaml
+        http = yaml.safe_load((PROXY / 'cloud-native-clients.yaml').read_text(encoding='utf-8'))['http']
+        return http, http['routers']['cloud-native-send-token']
+
+    def test_p321_the_send_token_route_has_exactly_the_tokens_calls(self):
+        # Built from send_token.CALLS: a call added there without the route (or the reverse) fails here.
+        tree = ast.parse((ROOT / 'erpnext_drive_integrations/custom_hr/send_token.py').read_text(encoding='utf-8'))
+        calls = next(n.value for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], 'id', '') == 'CALLS')
+        # P184 keeps the number check off the proxy (tests/test_number_check.py): its receiver calls are left out.
+        paths = ['/api/method/erpnext_drive_integrations.' + key.right.value for key in calls.keys
+                 if 'number_check' not in key.right.value]
+        self.assertEqual(len(paths), len(calls.keys) - 2)
+        _, router = self.send_token_route()
+        self.assertEqual(re.findall(r'\bPath\(`([^`]+)`\)', router['rule']), paths)
+        self.assertNotIn('PathPrefix', router['rule'])
+        self.assertNotIn('Regexp(`/', router['rule'])
+        self.assertEqual(router['rule'], 'Host(`erp.example.com`) && ('
+                         + ' || '.join('Path(`' + path + '`)' for path in paths)
+                         + ') && HeaderRegexp(`X-Unformat-Send-Token`, `^[A-Za-z0-9_-]{1,200}$`)'
+                         ' && !HeaderRegexp(`Authorization`, `.*`) && !HeaderRegexp(`Cookie`, `.*`) && !QueryRegexp(`cmd`, `.*`)')
+
+    def test_p321_the_send_token_route_refuses_a_cookie_authorization_or_cmd_and_has_no_gate(self):
+        http, router = self.send_token_route()
+        rule = router['rule']
+        self.assertIn('HeaderRegexp(`X-Unformat-Send-Token`', rule)  # only with the token
+        self.assertIn('!HeaderRegexp(`Authorization`, `.*`)', rule)  # never with a Bearer or any Authorization
+        self.assertIn('!HeaderRegexp(`Cookie`, `.*`)', rule)  # never with a browser's session
+        self.assertIn('!QueryRegexp(`cmd`, `.*`)', rule)  # never the cmd= form
+        # The ERP checks the token itself; identity headers are always emptied.
+        self.assertEqual(router['middlewares'], ['cloud-native-clean-headers'])
+        self.assertEqual(router['service'], 'public-erp@file')
+        self.assertGreaterEqual(router['priority'], http['routers']['cloud-native-bearer']['priority'])
+        # Its own place in the order (#464's test-report route has 330; review of #473).
+        self.assertEqual(router['priority'], 331)
+        tree = ast.parse((ROOT / 'erpnext_drive_integrations/custom_hr/send_token.py').read_text(encoding='utf-8'))
+        header = next(n.value.value for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], 'id', '') == 'HEADER')
+        self.assertEqual(header, 'X-Unformat-Send-Token')
 
     def test_the_test_ingress_carries_the_route_with_its_middleware(self):
         from prepare_ingress import prepare

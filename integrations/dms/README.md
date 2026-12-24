@@ -8,7 +8,8 @@ Connects Paperless-ngx to the portal: a session adapter so the DMS follows the p
 
 ## Contents
 
-- `integrations/dms/**`
+- `integrations/dms/**`, including `virus_scan.py`, the pre-consume script that refuses a document the shared
+  virus scanner finds infected or could not check (P273; guide [Virus scanning](../../docs/guides/virus-scanning.md))
 - `deployment/stacks/dms.compose.json`
 
 ## Requirements

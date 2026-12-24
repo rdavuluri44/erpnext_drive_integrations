@@ -4,7 +4,13 @@
   "module": "Cloud Integrations",
   "issingle": 1,
   "custom": 0,
-  "field_order": ["help", "downloads_check_seconds", "handover_max_mb"],
+  "field_order": [
+    "help",
+    "downloads_check_seconds",
+    "handover_max_mb",
+    "locale_section",
+    "locale"
+  ],
   "fields": [
     {
       "fieldname": "help",
@@ -24,10 +30,28 @@
       "label": "Largest Drive file to add to the web browser (MB)",
       "default": "100",
       "description": "1 to 100. The thin client takes at most 100 MB per file."
+    },
+    {
+      "fieldname": "locale_section",
+      "fieldtype": "Section Break",
+      "label": "Locale"
+    },
+    {
+      "fieldname": "locale",
+      "fieldtype": "Select",
+      "label": "Locale",
+      "options": "India\nUnited Kingdom",
+      "default": "India",
+      "description": "India by default. Sets the ERP's date format (dd-mm-yyyy), number format (India: 12,34,56,789.00), first day of the week (Monday), and the office editor's region (India: lakhs and crores, the rupee). A value an admin already chose in System Settings is kept. Country, currency and time zone are only filled when empty. Our own pages and mails show dates as 22-Dec-26."
     }
   ],
   "permissions": [
-    {"role": "System Manager", "read": 1, "write": 1, "create": 1}
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 1,
+      "create": 1
+    }
   ],
   "track_changes": 1
 }

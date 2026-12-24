@@ -59,6 +59,8 @@ Rebuild order: prerequisite ERP image and native site → authentik/passkey flow
 
 For later code updates: fetch/review the chosen Git commit, render outside Git, build an immutable image, pause/drain processing and back up, run the native migration, save the matched image in the existing Coolify service definitions and deploy all ERP roles. Verify the record/app/SSO/UI checks before resuming work. Do not edit core vendor files or overwrite running source with an unreviewed git pull. Keep image/data/config rollback together.
 
+**Build once, release what was tested (P306).** `erp/Dockerfile.addon` patches and builds the Insights frontend and fetches the face models before it copies our app, so those layers depend only on the core image, `integrations/insights/patch_session.py` and the model list, and a change to our app reuses them from the build cache (measured on the test VM: 82 s before, 20 s after, for one changed app file) (a test keeps the order). Right after an ERP image's checks pass, `tools/erp_image_record.py record` writes its digest (image ID), commit, site, time, core image and Dockerfile hash to a small JSON file (`tested-image.json` on the test site, `release-image.json` in the production preparation); the release step runs `tools/erp_image_record.py verify --record release-image.json --tested tested-image.json` and refuses (exit 1) any other image, a commit whose files differ from the tested one, or another Dockerfile. A missing image or record is a refusal, not a skip. The two sites' images still have different digests: each is built from its own render (names and branding are written into the files) on its own core.
+
 ## Tests
 
 - `tests/test_promotion_plan.py`

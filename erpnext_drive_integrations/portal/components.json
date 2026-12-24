@@ -13,7 +13,7 @@
     },
     {
       "name": "Stalwart",
-      "version": "1.2.3",
+      "version": "1.3.2",
       "repository": "https://github.com/stalwartlabs/stalwart"
     },
     {
@@ -28,7 +28,7 @@
     },
     {
       "name": "Synapse",
-      "version": "1.166.0",
+      "version": "1.167.1",
       "repository": "https://github.com/element-hq/synapse"
     },
     {
@@ -38,7 +38,7 @@
     },
     {
       "name": "Matrix Authentication Service",
-      "version": "1.30.0",
+      "version": "1.31.1",
       "repository": "https://github.com/element-hq/matrix-authentication-service"
     },
     {
@@ -102,7 +102,7 @@
     },
     {
       "name": "Grafana",
-      "version": "13.3.2",
+      "version": "13.3.3",
       "repository": "https://github.com/grafana/grafana"
     },
     {
@@ -129,6 +129,11 @@
       "name": "Headscale",
       "version": "0.29.8",
       "repository": "https://github.com/juanfont/headscale"
+    },
+    {
+      "name": "ClamAV",
+      "version": "1.5.5",
+      "repository": "https://github.com/Cisco-Talos/clamav"
     }
   ]
 }

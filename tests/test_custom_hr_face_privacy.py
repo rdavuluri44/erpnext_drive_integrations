@@ -49,7 +49,7 @@ class Base(unittest.TestCase):
                'config', 'is_hr', 'is_manager', 'roster_for', 'site_access', 'supervised_users',
                'live_step_required', 'worker_site', 'enrolled_templates', 'require_registrar', 'end_consent', 'save_doc',
                'read', 'now_datetime', 'notify_confirmers', 'deleted_before', 'blocked_faces', 'changed', 'clear_count',
-               'is_hr_head')
+               'is_hr_head', 'staff_of', 'may_register_person')
 
     def setUp(self):
         self.saved = {n: getattr(face_service, n) for n in self.patched}
@@ -79,6 +79,7 @@ class Base(unittest.TestCase):
         face_service.is_manager = lambda user: user == 'manager'
         # P159: `hr` is the HR Head; HR's registrars are the HR Exec of the site, the HR Head and the admin.
         face_service.is_hr_head = lambda user: user == 'hr'
+        face_service.staff_of = lambda site: []  # P285: no staff members unless a test adds them
         from erpnext_drive_integrations.custom_hr import teams
         self.saved_teams = {n: getattr(teams, n) for n in ('is_hr_exec', 'may_register_at')}
         teams.is_hr_exec = lambda site, user: False
@@ -252,10 +253,108 @@ class People(Base):
                                               'face_state': 'none', 'face_event': 'removed',
                                               'code': 'employment_ended', 'face_event_at': '2026-11-29 08:00:00'}])
 
+    def with_staff(self):
+        # P285: the site's supervisor (EMP-SUP) and its HR Exec (EMP-HRX) are staff members, not deployed workers.
+        face_service.staff_of = lambda site: ['EMP-HRX', 'EMP-SUP']
+        face_service.worker_site = lambda employee: 'site-1'
+        face_service.may_register_person = lambda user, person, site: person == 'sup' and user in ('hr', 'hrx')
+        staff = [types.SimpleNamespace(name='EMP-SUP', employee_name='Supervisor', designation='Site Supervisor',
+                                       user_id='sup'),
+                 types.SimpleNamespace(name='EMP-HRX', employee_name='HR Exec', designation='HR Officer', user_id='hrx')]
+        self.rows['Employee'] = self.rows['Employee'] + staff
+
+    def test_a_registrar_sees_the_staff_members_too(self):
+        self.with_staff()
+        self.user = 'hr'
+        workers = {w['employee']: w for w in face_service.people('site-1')['workers']}
+        self.assertEqual(sorted(workers), ['EMP-HRX', 'EMP-MINE', 'EMP-OTHER', 'EMP-SUP'])
+        self.assertEqual((workers['EMP-SUP']['staff'], workers['EMP-SUP']['may_enrol'], workers['EMP-SUP']['site']),
+                         (True, True, 'site-1'))
+        self.assertEqual(workers['EMP-SUP']['face_state'], 'none')
+        self.assertFalse(workers['EMP-HRX']['may_enrol'])  # an HR person's face: the HR Head or the admin only
+        self.assertNotIn('staff', workers['EMP-MINE'])
+
+    def test_the_caller_never_sees_their_own_face(self):
+        self.with_staff()
+        self.user = 'hrx'
+        face_service.is_manager = lambda user: user in ('manager', 'hrx')  # the HR Exec registers at this site
+        employees = [w['employee'] for w in face_service.people('site-1')['workers']]
+        self.assertIn('EMP-SUP', employees)
+        self.assertNotIn('EMP-HRX', employees)
+
+    def test_a_supervisor_sees_no_staff(self):
+        self.with_staff()
+        self.assertEqual([w['employee'] for w in face_service.people('site-1')['workers']], ['EMP-MINE'])
+
+    def test_a_staff_member_who_is_also_a_worker_is_listed_once(self):
+        self.with_staff()
+        face_service.staff_of = lambda site: ['EMP-MINE', 'EMP-SUP']
+        self.user = 'hr'
+        employees = [w['employee'] for w in face_service.people('site-1')['workers']]
+        self.assertEqual(employees.count('EMP-MINE'), 1)
+        self.assertNotIn('staff', next(w for w in face_service.people('site-1')['workers'] if w['employee'] == 'EMP-MINE'))
+
+    def test_a_site_with_staff_and_no_workers_lists_the_staff(self):
+        self.with_staff()
+        face_service.roster_for = lambda site: []
+        self.rows['Employee'] = [r for r in self.rows['Employee'] if r.name in ('EMP-HRX', 'EMP-SUP')]
+        self.user = 'hr'
+        self.assertEqual(sorted(w['employee'] for w in face_service.people('site-1')['workers']), ['EMP-HRX', 'EMP-SUP'])
+
     def test_someone_without_the_site_is_refused(self):
         self.user = 'stranger'
         with self.assertRaises(Refused):
             face_service.people('site-1')
+
+
+class StaffRules(Base):
+    """P285: a staff member's face site is where they serve; the people list's `may_enrol` follows the registrar rule."""
+
+    def setUp(self):
+        super().setUp()
+        from erpnext_drive_integrations.custom_hr import access, teams
+        self.saved_more = {'setup_site': teams.setup_site, 'pm': access.project_manager_anywhere,
+                           'get_roles': getattr(FRAPPE, 'get_roles', None)}
+        teams.setup_site = lambda employee: None
+        access.project_manager_anywhere = lambda user: user == 'pm'
+        FRAPPE.get_roles = lambda user: ['HR User'] if user == 'hrx' else ['Employee']
+        memberships = {'sup': [types.SimpleNamespace(employee='EMP-SUP', site='site-a'),
+                               types.SimpleNamespace(employee='EMP-SUP', site='site-b')]}
+        users = {'EMP-SUP': 'sup', 'EMP-W': 'w'}
+        FRAPPE.db = types.SimpleNamespace(
+            get_value=lambda doctype, filters, field=None, **kw: (None if doctype == 'Field Worker Assignment'
+                                                                  else users.get(filters)),
+            sql=lambda query, values, as_dict=False: memberships.get(values.get('user'), []))
+
+    def tearDown(self):
+        from erpnext_drive_integrations.custom_hr import access, teams
+        teams.setup_site = self.saved_more['setup_site']
+        access.project_manager_anywhere = self.saved_more['pm']
+        if self.saved_more['get_roles'] is None:
+            if hasattr(FRAPPE, 'get_roles'):
+                del FRAPPE.get_roles
+        else:
+            FRAPPE.get_roles = self.saved_more['get_roles']
+        super().tearDown()
+
+    def test_a_staff_members_face_site_is_their_first_site(self):
+        self.assertEqual(self.saved['worker_site']('EMP-SUP'), 'site-a')
+
+    def test_someone_neither_worker_nor_staff_has_no_site(self):
+        self.assertIsNone(self.saved['worker_site']('EMP-W'))
+
+    def test_may_register_person_follows_the_registrar_rule(self):
+        may = self.saved['may_register_person']
+        self.assertTrue(may('hr', 'sup', 'site-a'))       # the HR Head
+        self.assertFalse(may('sup', 'sup', 'site-a'))     # nobody registers their own face
+        self.assertFalse(may('pm', 'sup', 'site-a'))      # a project manager registers no face
+        self.assertFalse(may('stranger', 'sup', 'site-a'))
+        from erpnext_drive_integrations.custom_hr import teams
+        teams.may_register_at = lambda site, user: user == 'hrx2' and site == 'site-a'
+        self.assertTrue(may('hrx2', 'sup', 'site-a'))     # the site's HR Exec
+        self.assertFalse(may('hrx2', 'sup', 'site-b'))    # not another site's
+        self.assertFalse(may('hrx2', 'hrx', 'site-a'))    # an HR person: the HR Head or the admin only
+        self.assertTrue(may('hr', 'hrx', 'site-a'))
 
 
 PASSED = {'challenge': ['blink', 'turn_left'], 'passed': True}

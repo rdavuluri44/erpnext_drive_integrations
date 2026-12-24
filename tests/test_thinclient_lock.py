@@ -1,0 +1,746 @@
+"""The session lock (owner, 21 December 2026: "we didn't build a session lock. we need it and unlocking by the passkey
+again"; screens agreed 22 December 2026, Table 6; Decision 2: the phone-app unlock built switched off).
+
+Win+L and the idle lock only while someone is signed in; the agreed texts; only the signed-in person's passkey unlocks
+(the sign-in service's own answer, asked by the service, never the page); never an unlock by a failure (the lock window
+ending, missing, or the service starting under a lock all end the session); the session's end after web.idle_minutes;
+other services' sway commands kept from the lock; the settings with their defaults and ranges; the sway binding. The
+service and its library are imported for real from the image's files; sway, Chromium and the sign-in service are
+faked. Written with AI assistance (Claude).
+"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import sys
+import tempfile
+import unittest
+import urllib.error
+import urllib.parse
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MODULE = ROOT / 'integrations' / 'thinclient'
+RFS = MODULE / 'rootfs'
+LIB = RFS / 'usr/local/lib/thinclient'
+sys.path.insert(0, str(MODULE))
+sys.path.insert(0, str(LIB))
+sys.dont_write_bytecode = True
+os.environ['THINCLIENT_LIB'] = str(LIB)
+import thinclient as tc  # noqa: E402
+import tclock  # noqa: E402
+import tcsettings  # noqa: E402
+import tcwindow  # noqa: E402
+
+CONFIG = RFS / 'usr/share/thinclient/sway/config'
+PAGE = RFS / 'usr/share/thinclient/pages/lock.html'
+SIGNIN = 'https://sso.example.org/if/flow/cloud-passkey-login/?next=%2Fapi%2Fv3%2Fcore%2Fusers%2Fme%2F'
+
+
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+lockd = load('thinclient_lock', RFS / 'usr/local/sbin/thinclient-lock')
+consent = load('thinclient_consent_host', RFS / 'usr/local/sbin/thinclient-consent-host')
+
+
+class TextsTest(unittest.TestCase):
+    def test_the_agreed_texts_of_table_6(self):
+        self.assertEqual(tclock.TEXTS['locked'].format(name='Asha'), 'Locked. Asha is signed in.')
+        self.assertEqual(tclock.TEXTS['other'].format(name='Asha'),
+                         'Only Asha can unlock this screen. To use this PC now, restart it.')
+        self.assertEqual(tclock.TEXTS['failed'], 'Unlock did not work. The screen is still locked.')
+        self.assertEqual(tclock.TEXTS['button'], 'Unlock')
+
+    def test_the_agreed_texts_without_a_name(self):
+        # owner, 22 December 2026: "yes, agree all four texts"
+        self.assertEqual(tclock.TEXTS['locked_no_name'], 'Locked.')
+        self.assertEqual(tclock.TEXTS['other_no_name'],
+                         'Only the person who is signed in can unlock this screen. To use this PC now, restart it.')
+        text = urllib.parse.unquote(tclock.page_url('other', '', '').split('#')[1].split('&')[0][2:])
+        self.assertEqual(text, tclock.TEXTS['other_no_name'])
+
+    def test_the_phone_unlock_texts_are_pending_and_off_by_default(self):
+        self.assertIn('phone', tclock.TEXT_PENDING_OWNER)
+        self.assertIs(tcsettings.DEFAULTS['lock']['phone_unlock'], False)
+        self.assertEqual(tclock.phone_digits(tclock.settings('/nonexistent')), '')
+        self.assertNotIn('p=', tclock.page_url('locked', 'Asha', SIGNIN, tclock.phone_digits({'phone_unlock': False})))
+        digits = tclock.phone_digits({'phone_unlock': True})
+        self.assertRegex(digits, r'^[0-9]{2}$')
+        self.assertIn('p=', tclock.page_url('locked', 'Asha', SIGNIN, digits))
+
+    def test_the_page_carries_its_text_and_where_unlock_goes(self):
+        url = tclock.page_url('locked', 'Asha', SIGNIN)
+        self.assertTrue(url.startswith(tclock.PAGE + '#'))
+        from urllib.parse import parse_qs
+        q = parse_qs(url.split('#', 1)[1])
+        self.assertEqual(q['t'], ['Locked. Asha is signed in.'])
+        self.assertEqual(q['b'], ['Unlock'])
+        self.assertEqual(q['u'], [SIGNIN])
+        self.assertEqual(q['f'], ['Unlock did not work. The screen is still locked.'])
+        self.assertNotIn('u', parse_qs(tclock.page_url('failed', 'Asha', '').split('#', 1)[1]))
+
+    def test_the_page_shows_only_what_it_is_given(self):
+        html = PAGE.read_text(encoding='utf-8')
+        self.assertIn('logo.js', html)
+        self.assertIn('textContent', html)
+        self.assertNotIn('innerHTML', html)
+        self.assertTrue((RFS / 'usr/share/thinclient/pages/lock.html').is_file())
+
+    def test_first_name(self):
+        self.assertEqual(tclock.first_name('Asha Rao', 'asha@example.org'), 'Asha')
+        self.assertEqual(tclock.first_name('', 'ravi.kumar@example.org'), 'Ravi')
+        self.assertEqual(tclock.first_name('', ''), '')
+        self.assertEqual(tclock.first_name('<b>x', ''), 'bx')
+        self.assertEqual(tclock.page_url('locked', '', '').split('#')[1].split('&')[0], 't=Locked.')
+
+
+class SamePersonTest(unittest.TestCase):
+    def me(self, email, active=True, pk=7, original=None):
+        return {'user': {'pk': pk, 'username': 'x', 'name': 'X', 'email': email, 'is_active': active},
+                'original': original}
+
+    def test_only_the_same_email_unlocks(self):
+        self.assertTrue(tclock.same_person('asha@example.org', self.me('asha@example.org')))
+        self.assertTrue(tclock.same_person('Asha@Example.org ', self.me('asha@example.org')))
+        self.assertFalse(tclock.same_person('asha@example.org', self.me('ravi@example.org')))
+        self.assertFalse(tclock.same_person('asha@example.org', self.me('asha@example.org', active=False)))
+
+    def test_fails_closed(self):
+        for me in (None, {}, {'user': None}, {'user': {}}, {'user': {'email': ''}}, {'user': {'email': 5}}, []):
+            self.assertFalse(tclock.same_person('asha@example.org', me))
+        for user in ('', 'Administrator', None, 'Guest'):
+            self.assertFalse(tclock.same_person(user, self.me('asha@example.org')))
+        for pk in (None, '7', True):        # no account number: not the same person
+            self.assertFalse(tclock.same_person('asha@example.org', self.me('asha@example.org', pk=pk)))
+
+    def test_the_same_account_once_it_is_known(self):
+        # review, 22 December 2026: the account's number is noted at the session's first unlock and must match later
+        self.assertTrue(tclock.same_person('asha@example.org', self.me('asha@example.org', pk=7), 7))
+        self.assertFalse(tclock.same_person('asha@example.org', self.me('asha@example.org', pk=8), 7))
+        self.assertEqual(tclock.account(self.me('asha@example.org', pk=7)), 7)
+        self.assertIsNone(tclock.account({'user': {'pk': False}}))
+
+    def test_never_while_an_administrator_acts_as_someone_else(self):
+        me = self.me('asha@example.org', original={'pk': 1, 'username': 'admin', 'email': 'admin@example.org'})
+        self.assertFalse(tclock.same_person('asha@example.org', me))
+
+
+class FakeOpener:
+    """Answers the Desk's redirects: each URL -> (status, Location)."""
+
+    def __init__(self, chain):
+        self.chain, self.asked = chain, []
+
+    def open(self, request, timeout=None):
+        url = request.full_url
+        self.asked.append(url)
+        self.assert_no_cookie(request)
+        status, location = self.chain.get(url, (200, None))
+        if status == 200:
+            return _Ok()
+        raise urllib.error.HTTPError(url, status, 'redirect', {'Location': location} if location else {}, None)
+
+    @staticmethod
+    def assert_no_cookie(request):
+        assert not request.get_header('Cookie')
+
+
+class _Ok:
+    status = 200
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class SigninTest(unittest.TestCase):
+    def test_the_flow_the_desk_uses_is_found_without_loading_the_desk(self):
+        opener = FakeOpener({
+            'https://erp.example.org/place_holder':
+                (302, 'https://erp.example.org/outpost.goauthentik.io/start?rd=x'),
+            'https://erp.example.org/outpost.goauthentik.io/start?rd=x':
+                (302, 'https://sso.example.org/application/o/authorize/?client_id=a'),
+            'https://sso.example.org/application/o/authorize/?client_id=a':
+                (302, '/if/flow/cloud-passkey-login/?next=%2Fapplication%2Fo%2Fauthorize%2F'),
+        })
+        self.assertEqual(tclock.signin_url('https://erp.example.org/place_holder', opener), SIGNIN)
+        self.assertEqual(len(opener.asked), 3)
+
+    def test_the_default_flow_when_none_is_named(self):
+        opener = FakeOpener({'https://erp.example.org/': (302, 'https://sso.example.org/application/o/authorize/')})
+        self.assertEqual(tclock.signin_url('https://erp.example.org/', opener),
+                         'https://sso.example.org/flows/-/default/authentication/?next=%2Fapi%2Fv3%2Fcore%2Fusers%2Fme%2F')
+
+    def test_nothing_found(self):
+        self.assertEqual(tclock.signin_url('https://erp.example.org/', FakeOpener({})), '')
+        self.assertEqual(tclock.signin_url('http://erp.example.org/', FakeOpener({})), '')
+        self.assertEqual(tclock.signin_url('', FakeOpener({})), '')
+        opener = FakeOpener({'https://erp.example.org/': (302, 'http://sso.example.org/')})
+        self.assertEqual(tclock.signin_url('https://erp.example.org/', opener), '')
+
+    def test_at_me_and_cookies(self):
+        origin = 'https://sso.example.org'
+        self.assertTrue(tclock.at_me('https://sso.example.org/api/v3/core/users/me/', origin))
+        self.assertFalse(tclock.at_me('https://evil.example.net/api/v3/core/users/me/', origin))
+        self.assertFalse(tclock.at_me('https://sso.example.org/if/flow/x/', origin))
+        cookies = [{'name': 'authentik_session', 'value': 'abc', 'domain': 'sso.example.org'},
+                   {'name': 'other', 'value': 'zzz', 'domain': '.example.net'},
+                   {'name': 'bad;name', 'value': 'v', 'domain': 'sso.example.org'},
+                   {'name': 'csrf', 'value': 'a;b', 'domain': 'sso.example.org'},
+                   {'name': 'parent', 'value': 'p', 'domain': '.example.org'}]
+        self.assertEqual(tclock.cookie_header(cookies, origin), 'authentik_session=abc; parent=p')
+
+    def test_whoami_asks_the_service_with_the_cookie(self):
+        seen = {}
+
+        def opener(request, timeout=None):
+            seen['url'], seen['cookie'] = request.full_url, request.get_header('Cookie')
+
+            class Answer(_Ok):
+                def read(self, n):
+                    return json.dumps({'user': {'email': 'asha@example.org'}}).encode()
+            return Answer()
+        me = tclock.whoami('https://sso.example.org', 'authentik_session=abc', opener)
+        self.assertEqual(me['user']['email'], 'asha@example.org')
+        self.assertEqual(seen, {'url': 'https://sso.example.org/api/v3/core/users/me/',
+                                'cookie': 'authentik_session=abc'})
+        self.assertIsNone(tclock.whoami('https://sso.example.org', '', opener))
+
+
+class DueTest(unittest.TestCase):
+    S = dict(tclock.DEFAULTS)
+
+    def test_lock_after_15_minutes_end_after_an_hour(self):
+        self.assertIsNone(tclock.due(False, True, 'a@b.c', 14 * 60, self.S))
+        self.assertEqual(tclock.due(False, True, 'a@b.c', 15 * 60, self.S), 'lock')
+        self.assertIsNone(tclock.due(True, True, 'a@b.c', 59 * 60, self.S))
+        self.assertEqual(tclock.due(True, True, 'a@b.c', 60 * 60 + 60, self.S), 'end')
+
+    def test_nobody_signed_in_nothing(self):
+        self.assertIsNone(tclock.due(False, False, '', 10 * 3600, self.S))
+        self.assertIsNone(tclock.due(False, True, '', 15 * 60, self.S))     # no user known: no lock
+
+
+class WhileLockedTest(unittest.TestCase):
+    def test_nothing_is_brought_forward(self):
+        self.assertEqual(tclock.while_locked('[con_id=5] move container to workspace desk; [con_id=5] focus'),
+                         '[con_id=5] move container to workspace desk')
+        self.assertEqual(tclock.while_locked('[con_id=5] fullscreen enable'), '')
+        self.assertEqual(tclock.while_locked('workspace desk; bar personal mode dock'), 'bar personal mode dock')
+        self.assertEqual(tclock.while_locked('[con_id=7] move scratchpad'), '[con_id=7] move scratchpad')
+        self.assertEqual(tclock.while_locked('mode default'), '')
+        self.assertEqual(tclock.while_locked('[con_id=5] fullscreen disable'), '[con_id=5] fullscreen disable')
+
+    def test_tcwindow_keeps_to_it(self):
+        sent = []
+
+        class Ipc:
+            def request(self, kind, payload=''):
+                sent.append(payload)
+                return [{'success': True}]
+
+            def close(self):
+                pass
+        with tempfile.TemporaryDirectory() as tmp:
+            sway = tcwindow.Sway(connect=lambda: Ipc(), proc=tmp)
+            sway.lock_state = os.path.join(tmp, 'locked')
+            sway.command('[con_id=5] focus')
+            self.assertEqual(sent, ['[con_id=5] focus'])
+            tclock.write_state(4242, sway.lock_state)
+            self.assertEqual(sway.command('[con_id=5] focus'), [])
+            sway.command('[con_id=5] move container to workspace desk; [con_id=5] fullscreen enable')
+            self.assertEqual(sent[-1], '[con_id=5] move container to workspace desk')
+            self.assertIsNone(sway.place({'id': 9, 'pid': 4242}, 1, 2))     # the lock window: left alone
+            self.assertIsNone(sway.refuse_fullscreen({'id': 9, 'pid': 4242, 'fullscreen_mode': 0}, 1, 2))
+            self.assertEqual(len(sent), 2)
+            tclock.clear_state(sway.lock_state)
+            self.assertIsNone(sway.locked())
+
+    def test_a_broken_state_file_still_means_locked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'locked')
+            self.assertIsNone(tclock.locked_pid(path))
+            Path(path).write_text('{', encoding='utf-8')
+            self.assertEqual(tclock.locked_pid(path), 0)
+
+
+class CdpTest(unittest.TestCase):
+    @unittest.skipUnless(hasattr(os, 'pipe') and os.name == 'posix', 'pipes and select on files: Linux')
+    def test_messages_over_the_pipe(self):
+        to_chrome_r, to_chrome_w = os.pipe()
+        from_chrome_r, from_chrome_w = os.pipe()
+        cdp = tclock.Cdp(to_chrome_w, from_chrome_r)
+        n = cdp.send('Target.setDiscoverTargets', {'discover': True})
+        self.assertEqual(json.loads(os.read(to_chrome_r, 4096).rstrip(b'\0')),
+                         {'id': n, 'method': 'Target.setDiscoverTargets', 'params': {'discover': True}})
+        os.write(from_chrome_w, b'{"method":"Target.targetCreated","params":{}}\0{"id":2,"res')
+        self.assertEqual(cdp.poll(1), [{'method': 'Target.targetCreated', 'params': {}}])
+        os.write(from_chrome_w, b'ult":{"ok":true}}\0')
+        self.assertEqual(cdp.poll(1), [{'id': 2, 'result': {'ok': True}}])
+        os.close(from_chrome_w)
+        cdp.poll(1)
+        self.assertTrue(cdp.closed)
+        cdp.close()
+        os.close(to_chrome_r)
+
+
+# ---------- the service ----------
+
+class FakeProc:
+    def __init__(self, pid=4242):
+        self.pid, self.code = pid, None
+
+    def poll(self):
+        return self.code
+
+
+class FakeCdp:
+    def __init__(self):
+        self.sent, self.inbox, self.closed, self.cookies = [], [], False, []
+        self.next_target = 100
+
+    def send(self, method, params=None):
+        self.sent.append((method, params or {}))
+        return len(self.sent)
+
+    def poll(self, seconds=0):
+        out, self.inbox = self.inbox, []
+        return out
+
+    def call(self, method, params=None, seconds=5):
+        self.send(method, params)
+        if method == 'Target.createTarget':
+            self.next_target += 1
+            return {'targetId': f'T{self.next_target}'}, []
+        if method == 'Storage.getCookies':
+            return {'cookies': self.cookies}, []
+        return {}, []
+
+    def page(self, tid, url, created=False):
+        self.inbox.append({'method': 'Target.targetCreated' if created else 'Target.targetInfoChanged',
+                           'params': {'targetInfo': {'targetId': tid, 'type': 'page', 'url': url}}})
+
+    def close(self):
+        self.closed = True
+
+
+class FakeSystem:
+    def __init__(self):
+        self.signed_in, self.idle, self.cur = True, 0, {'user': 'asha@example.org', 'profile': 'work'}
+        self.sway_cmds, self.ended, self.stopped, self.me = [], [], 0, None
+        self.proc, self.cdp, self.views_ = FakeProc(), FakeCdp(), []
+        self.started_urls = []
+
+    def presence(self):
+        return {'signed_in': self.signed_in, 'idle_seconds': self.idle}
+
+    def current(self):
+        if self.cur == 'no answer':
+            raise lockd.CtlError('failed', 'thinclient-profile-ctl did not answer', 502)
+        return self.cur
+
+    def end_session(self, reason):
+        self.ended.append(reason)
+        self.cur, self.signed_in = None, False
+
+    def sway(self, command):
+        self.sway_cmds.append(command)
+        return True
+
+    def views(self):
+        return self.views_
+
+    def desk_url(self):
+        return 'https://erp.example.org/place_holder'
+
+    def signin_url(self, desk):
+        return SIGNIN
+
+    def whoami(self, origin, cookie):
+        self.asked = (origin, cookie)
+        return self.me
+
+    def start_browser(self, url):
+        self.started_urls.append(url)
+        return self.proc, self.cdp
+
+    def stop_browser(self, proc, cdp):
+        self.stopped += 1
+
+
+class LockerTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.state = os.path.join(self.tmp.name, 'locked')
+        self.now = [1000.0]
+        self.system = FakeSystem()
+        self.locker = lockd.Locker(self.system, clock=lambda: self.now[0], settings=lambda: dict(tclock.DEFAULTS),
+                                   state=self.state)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def locked_with_window(self):
+        self.locker.set_name('asha@example.org', 'Asha Rao')
+        self.assertEqual(self.locker.now(), {'locked': True})
+        self.system.cdp.page('T1', self.system.started_urls[0], created=True)
+        self.system.views_ = [{'id': 5, 'pid': 1, 'focused': False, 'fullscreen': False},
+                              {'id': 9, 'pid': 4242, 'focused': False, 'fullscreen': False}]
+        self.locker.tick()
+
+    def test_nobody_signed_in_win_l_does_nothing(self):
+        self.system.cur = None
+        self.assertEqual(self.locker.now(), {'locked': False})
+        self.assertEqual(self.system.sway_cmds, [])
+        self.assertIsNone(tclock.locked_pid(self.state))
+
+    def test_win_l_hides_the_desk_at_once_then_the_lock_window_comes_in_front(self):
+        self.locked_with_window()
+        self.assertEqual(self.system.sway_cmds[0], 'mode thinclient-lock; workspace thinclient-lock')
+        self.assertIn('Locked.%20Asha%20is%20signed%20in.', self.system.started_urls[0])
+        self.assertEqual(tclock.locked_pid(self.state), 4242)
+        self.assertEqual(self.system.sway_cmds[-1], '[con_id=9] fullscreen enable global; [con_id=9] focus')
+        self.assertIn(('Target.setDiscoverTargets', {'discover': True}), self.system.cdp.sent)
+
+    def test_the_same_persons_passkey_unlocks_back_where_they_were(self):
+        self.locked_with_window()
+        self.system.cdp.cookies = [{'name': 'authentik_session', 'value': 'abc', 'domain': 'sso.example.org'}]
+        self.system.me = {'user': {'pk': 7, 'email': 'asha@example.org'}}
+        self.system.cdp.page('T1', SIGNIN)
+        self.locker.tick()
+        self.assertTrue(self.locker.locked)
+        self.system.cdp.page('T1', 'https://sso.example.org/api/v3/core/users/me/')
+        self.locker.tick()
+        self.assertFalse(self.locker.locked)
+        self.assertEqual(self.system.asked, ('https://sso.example.org', 'authentik_session=abc'))
+        self.assertIsNone(tclock.locked_pid(self.state))
+        self.assertEqual(self.system.sway_cmds[-1], 'mode default; workspace desk')
+        self.assertEqual(self.system.ended, [])
+        self.assertIn(('Storage.clearCookies', {}), self.system.cdp.sent)
+
+    def test_personal_goes_back_to_its_workspace(self):
+        self.system.cur = {'user': 'asha@example.org', 'profile': 'personal'}
+        self.locked_with_window()
+        self.system.me = {'user': {'pk': 7, 'email': 'asha@example.org'}}
+        self.system.cdp.page('T1', 'https://sso.example.org/api/v3/core/users/me/')
+        self.locker.tick()
+        self.assertEqual(self.system.sway_cmds[-1], 'mode default; workspace personal')
+
+    def test_another_persons_passkey_keeps_it_locked(self):
+        self.locked_with_window()
+        self.system.me = {'user': {'email': 'ravi@example.org'}}
+        self.system.cdp.page('T1', 'https://sso.example.org/api/v3/core/users/me/')
+        self.locker.tick()
+        self.assertTrue(self.locker.locked)
+        create = [p for m, p in self.system.cdp.sent if m == 'Target.createTarget'][-1]
+        self.assertIn('Only%20Asha%20can%20unlock%20this%20screen.', create['url'])
+        self.assertIn(('Target.closeTarget', {'targetId': 'T1'}), self.system.cdp.sent)
+        self.assertIn(('Storage.clearCookies', {}), self.system.cdp.sent)
+        self.assertEqual(tclock.locked_pid(self.state), 4242)
+
+    def test_no_answer_or_too_long_is_a_failed_unlock(self):
+        self.locked_with_window()
+        self.system.cdp.page('T1', SIGNIN)
+        self.locker.tick()
+        self.now[0] += 121
+        self.locker.tick()
+        create = [p for m, p in self.system.cdp.sent if m == 'Target.createTarget'][-1]
+        self.assertIn('Unlock%20did%20not%20work.', create['url'])
+        self.assertTrue(self.locker.locked)
+        self.system.me = None
+        self.system.cdp.page('T101', 'https://sso.example.org/api/v3/core/users/me/')
+        self.locker.tick()
+        self.assertTrue(self.locker.locked)
+
+    def test_another_page_or_site_never_stays(self):
+        self.locked_with_window()
+        self.system.cdp.page('T9', 'https://erp.example.org/place_holder', created=True)
+        self.locker.tick()
+        self.assertIn(('Target.closeTarget', {'targetId': 'T9'}), self.system.cdp.sent)
+        self.system.cdp.page('T1', 'https://erp.example.org/')
+        self.locker.tick()
+        self.assertTrue(self.locker.locked)
+        create = [p for m, p in self.system.cdp.sent if m == 'Target.createTarget'][-1]
+        self.assertIn('Unlock%20did%20not%20work.', create['url'])
+
+    def test_the_lock_window_ending_ends_the_session_never_unlocks(self):
+        self.locked_with_window()
+        self.system.proc.code = 0
+        self.locker.tick()
+        self.assertEqual(self.system.ended, ['unknown'])
+        self.assertEqual(tclock.locked_pid(self.state), 4242)       # still locked until the kiosk has started again
+        self.locker.tick()
+        self.assertTrue(self.locker.locked)
+        self.now[0] += lockd.ENDING_SECONDS + 1
+        self.locker.tick()
+        self.assertFalse(self.locker.locked)
+        self.assertIsNone(tclock.locked_pid(self.state))
+        self.assertNotIn('mode default; workspace desk', self.system.sway_cmds)
+        self.assertEqual(self.system.sway_cmds[-1], 'mode default')     # the lock's mode is left, the workspace not
+
+    def test_the_lock_window_gone_or_never_there_ends_the_session(self):
+        self.locked_with_window()
+        self.system.views_ = [{'id': 5, 'pid': 1, 'focused': True, 'fullscreen': False}]
+        self.locker.tick()
+        self.assertEqual(self.system.ended, [])
+        self.now[0] += lockd.WINDOW_GONE + 1
+        self.locker.tick()
+        self.assertEqual(self.system.ended, ['unknown'])
+        other = FakeSystem()
+        locker = lockd.Locker(other, clock=lambda: self.now[0], settings=lambda: dict(tclock.DEFAULTS),
+                              state=os.path.join(self.tmp.name, 'l2'))
+        locker.now()
+        self.now[0] += lockd.WINDOW_WAIT + 1
+        locker.tick()
+        self.assertEqual(other.ended, ['unknown'])
+
+    def test_something_else_in_front_is_put_back(self):
+        self.locked_with_window()
+        self.system.sway_cmds.clear()
+        self.system.views_ = [{'id': 5, 'pid': 1, 'focused': True, 'fullscreen': True},
+                              {'id': 9, 'pid': 4242, 'focused': False, 'fullscreen': True}]
+        self.locker.tick()
+        self.assertEqual(self.system.sway_cmds, ['[con_id=9] focus'])
+        self.system.sway_cmds.clear()
+        self.system.views_ = [{'id': 9, 'pid': 4242, 'focused': False, 'fullscreen': True},
+                              {'id': 11, 'pid': 4242, 'focused': True, 'fullscreen': False}]   # its passkey dialog
+        self.locker.tick()
+        self.assertEqual(self.system.sway_cmds, [])
+
+    def test_a_lock_found_at_start_ends_the_session(self):
+        tclock.write_state(4242, self.state)
+        self.locker.tick()
+        self.assertEqual(self.system.ended, ['unknown'])
+
+    def test_idle_locks_then_ends_the_session(self):
+        self.system.idle = 15 * 60
+        self.locker.tick()
+        self.assertTrue(self.locker.locked)
+        self.system.idle = 60 * 60 + 60
+        self.locker.tick()
+        self.assertEqual(self.system.ended, ['idle'])
+
+    def test_idle_with_nobody_signed_in_does_nothing(self):
+        self.system.signed_in, self.system.cur, self.system.idle = False, None, 10 * 3600
+        self.locker.tick()
+        self.assertFalse(self.locker.locked)
+        self.assertEqual(self.system.ended, [])
+
+    def test_the_session_ended_elsewhere_ends_it_here_then_lets_go(self):
+        self.locked_with_window()
+        self.system.cur = None
+        self.locker.tick()
+        self.assertEqual(self.system.ended, ['unknown'])        # through the session's end, never an unlock
+        self.assertEqual(self.system.stopped, 1)
+        self.assertTrue(self.locker.locked)
+        self.now[0] += lockd.ENDING_SECONDS + 1
+        self.locker.tick()
+        self.assertFalse(self.locker.locked)
+        self.assertIsNone(tclock.locked_pid(self.state))
+        self.assertEqual(self.system.sway_cmds[-1], 'mode default')
+        self.assertNotIn('mode default; workspace desk', self.system.sway_cmds)
+
+    def test_another_session_open_ends_the_locked_one(self):
+        self.system.cur = {'session_id': 's1', 'user': 'asha@example.org', 'profile': 'work'}
+        self.locked_with_window()
+        self.system.cur = {'session_id': 's2', 'user': 'ravi@example.org', 'profile': 'work'}
+        self.locker.tick()
+        self.assertEqual(self.system.ended, ['unknown'])
+        self.system.cur = {'session_id': 's3', 'user': 'ravi@example.org', 'profile': 'work'}   # someone signed in
+        self.now[0] += lockd.ENDING_SECONDS + 1
+        self.locker.tick()
+        self.assertFalse(self.locker.locked)
+        self.assertIsNone(tclock.locked_pid(self.state))
+
+    def test_no_answer_about_the_session_keeps_it_locked(self):
+        # review, 22 December 2026: thinclient-profile-ctl not answering is not "no session"
+        self.locked_with_window()
+        self.system.cur = 'no answer'
+        for _ in range(3):
+            self.now[0] += 5
+            self.locker.tick()
+        self.assertTrue(self.locker.locked)
+        self.assertEqual(tclock.locked_pid(self.state), 4242)
+        self.assertEqual(self.system.ended, [])
+        self.assertEqual(self.system.stopped, 0)
+        self.assertNotIn('mode default', ' '.join(self.system.sway_cmds))
+        self.system.proc.code = 0                   # the lock window still ending ends the session
+        self.locker.tick()
+        self.assertEqual(self.system.ended, ['unknown'])
+        self.system.cur = 'no answer'
+        self.now[0] += lockd.ENDING_SECONDS + 1
+        self.locker.tick()
+        self.assertTrue(self.locker.locked, 'after the end, still no answer: the lock stays')
+        self.system.cur = None
+        self.locker.tick()
+        self.assertFalse(self.locker.locked)
+
+    def test_no_answer_while_unlocked_locks_nothing_and_ends_nothing(self):
+        self.system.cur, self.system.idle = 'no answer', 15 * 60
+        self.locker.tick()
+        self.assertFalse(self.locker.locked)
+        self.assertEqual(self.locker.now(), {'locked': False})
+        self.assertEqual(self.system.ended, [])
+
+    def test_cookies_go_whenever_the_lock_page_shows_again(self):
+        # review, 22 December 2026: the timeout and "left the sign-in service" paths kept them before
+        self.locked_with_window()
+        self.system.cdp.page('T1', SIGNIN)
+        self.locker.tick()
+        self.system.cdp.sent.clear()
+        self.now[0] += 121
+        self.locker.tick()                          # not finished in time
+        methods = [m for m, _ in self.system.cdp.sent]
+        self.assertIn('Storage.clearCookies', methods)
+        self.assertLess(methods.index('Storage.clearCookies'), methods.index('Target.createTarget'))
+        self.system.cdp.sent.clear()
+        self.system.cdp.page('T101', 'https://elsewhere.example.net/')
+        self.locker.tick()                          # left the sign-in service
+        methods = [m for m, _ in self.system.cdp.sent]
+        self.assertLess(methods.index('Storage.clearCookies'), methods.index('Target.createTarget'))
+
+    def test_the_account_is_noted_at_the_first_unlock_and_must_match_later(self):
+        self.system.cur = {'session_id': 's1', 'user': 'asha@example.org', 'profile': 'work'}
+        self.locked_with_window()
+        self.system.me = {'user': {'pk': 7, 'email': 'asha@example.org'}, 'original': None}
+        self.system.cdp.page('T1', 'https://sso.example.org/api/v3/core/users/me/')
+        self.locker.tick()
+        self.assertFalse(self.locker.locked)
+        self.assertEqual(self.locker.accounts, {'s1': 7})
+        self.system.cdp = FakeCdp()
+        self.system.started_urls.clear()
+        self.locked_with_window()
+        self.system.me = {'user': {'pk': 8, 'email': 'asha@example.org'}, 'original': None}   # another account
+        self.system.cdp.page('T1', 'https://sso.example.org/api/v3/core/users/me/')
+        self.locker.tick()
+        self.assertTrue(self.locker.locked)
+        create = [p for m, p in self.system.cdp.sent if m == 'Target.createTarget'][-1]
+        self.assertIn('Only%20Asha%20can%20unlock%20this%20screen.', create['url'])
+
+    def test_an_administrator_acting_as_the_person_never_unlocks(self):
+        self.locked_with_window()
+        self.system.me = {'user': {'pk': 7, 'email': 'asha@example.org'}, 'original': {'pk': 1, 'username': 'admin'}}
+        self.system.cdp.page('T1', 'https://sso.example.org/api/v3/core/users/me/')
+        self.locker.tick()
+        self.assertTrue(self.locker.locked)
+
+    def test_the_lock_browser_starts_without_extensions(self):
+        words = ['--kiosk', '--disable-features=Translate,MediaRouter,DisableLoadExtensionCommandLineSwitch',
+                 '--load-extension=/usr/share/thinclient/consent-extension', '--disable-extensions-except=/x',
+                 '--class=thinclient-desk', '--app=https://x', '--user-data-dir=/home/kiosk/p', '--ozone-platform=wayland']
+        self.assertEqual(lockd.lock_flags(words),
+                         ['--kiosk', '--disable-features=Translate,MediaRouter,DisableLoadExtensionCommandLineSwitch',
+                          '--ozone-platform=wayland'])
+        source = (RFS / 'usr/local/sbin/thinclient-lock').read_text(encoding='utf-8')
+        self.assertIn("'--no-first-run', '--disable-extensions', url]", source)
+
+    def test_the_real_current_tells_no_answer_from_no_session(self):
+        class Profile:
+            def __init__(self, answer):
+                self.answer = answer
+
+            def call(self, verb, args=None):
+                if isinstance(self.answer, Exception):
+                    raise self.answer
+                return self.answer, None
+        system = lockd.System.__new__(lockd.System)
+        system.profile = Profile(lockd.CtlError('failed', 'down', 502))
+        with self.assertRaises(lockd.CtlError):
+            system.current()
+        system.profile = Profile({'available': True})
+        with self.assertRaises(lockd.CtlError):
+            system.current()
+        system.profile = Profile({'current': None})
+        self.assertIsNone(system.current())
+        system.profile = Profile({'current': {'session_id': 's1', 'profile': 'work', 'user': 'a@b.c'}})
+        self.assertEqual(system.current()['session_id'], 's1')
+
+    def test_names_only_for_an_email_user(self):
+        with self.assertRaises(lockd.CtlError):
+            self.locker.set_name('Administrator', 'X')
+        self.locker.set_name('Asha@example.org', 'Asha Rao')
+        self.assertEqual(self.locker.names, {'asha@example.org': 'Asha Rao'})
+
+    def test_without_a_name_the_email_gives_it(self):
+        self.locker.now()
+        self.assertIn('Locked.%20Asha%20is%20signed%20in.', self.system.started_urls[0])
+
+
+class ConsentHostTest(unittest.TestCase):
+    def test_the_desk_name_goes_to_the_lock(self):
+        calls = []
+        self.assertTrue(consent.lock_name({'name': 'Asha Rao', 'user': 'asha@example.org'},
+                                          lambda verb, args: calls.append((verb, args))))
+        self.assertEqual(calls, [('name', {'user': 'asha@example.org', 'name': 'Asha Rao'})])
+        self.assertFalse(consent.lock_name({'name': '', 'user': 'a@b.c'}, lambda *a: None))
+        self.assertFalse(consent.lock_name({'name': 5, 'user': 'a@b.c'}, lambda *a: None))
+
+
+class SettingsTest(unittest.TestCase):
+    def test_defaults_and_ranges(self):
+        s = tcsettings.check({})
+        self.assertEqual(s['lock'], {'idle_minutes': 15, 'unlock_seconds': 120, 'phone_unlock': False})
+        self.assertEqual(s['web']['idle_minutes'], 60)
+        self.assertEqual(tcsettings.LIMITS['web.idle_minutes'], (5, 240))
+        for bad in ({'idle_minutes': 0}, {'idle_minutes': 121}, {'unlock_seconds': 29}, {'unlock_seconds': 601},
+                    {'phone_unlock': 'yes'}, {'idle_minutes': True}):
+            with self.assertRaises(tcsettings.SettingsError):
+                tcsettings.check({'lock': bad})
+        with self.assertRaises(tcsettings.SettingsError):
+            tcsettings.check({'lock': {'nope': 1}})
+
+    def test_the_lock_file(self):
+        s = tcsettings.check({'lock': {'idle_minutes': 10}, 'web': {'idle_minutes': 90}})
+        text, group = tcsettings.files(s)['etc/thinclient/lock.json']
+        self.assertEqual(group, 'lock')
+        data = json.loads(text)
+        self.assertEqual(data, {'idle_minutes': 10, 'unlock_seconds': 120, 'phone_unlock': False,
+                                'session_minutes': 90, 'save_seconds': 60})
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'lock.json')
+            Path(path).write_text(text, encoding='utf-8')
+            self.assertEqual(tclock.settings(path)['session_minutes'], 90)
+            Path(path).write_text('{"idle_minutes": 999, "phone_unlock": 1}', encoding='utf-8')
+            self.assertEqual(tclock.settings(path), tclock.DEFAULTS)
+
+    def test_left_out_of_the_signed_file_at_its_defaults(self):
+        profile = tc.merged({})
+        out = tc.leave_out_defaults(tcsettings.check(tc.operational(profile)))
+        self.assertNotIn('lock', out)
+        profile['lock']['idle_minutes'] = 20
+        out = tc.leave_out_defaults(tcsettings.check(tc.operational(profile)))
+        self.assertEqual(out['lock'], {'idle_minutes': 20})
+
+
+class SwayConfigTest(unittest.TestCase):
+    def test_win_l_is_the_only_binding_and_the_lock_mode_has_none_that_acts(self):
+        lines = [raw.strip() for raw in CONFIG.read_text(encoding='utf-8').splitlines()
+                 if raw.strip() and not raw.strip().startswith('#')]
+        binds = [line for line in lines if line.startswith(('bindsym', 'bindcode', 'bindswitch', 'bindgesture'))]
+        # review, 22 December 2026: in the lock's mode the keys that close or quit Chromium do nothing either
+        closing = ['bindsym --to-code ' + key + ' nop' for key in
+                   ('Mod4+l', 'Ctrl+w', 'Ctrl+Shift+w', 'Ctrl+F4', 'Ctrl+q', 'Ctrl+Shift+q', 'Mod1+F4')]
+        self.assertEqual(binds, ['bindsym --to-code Mod4+l exec /usr/local/sbin/thinclient-lock now'] + closing)
+        start = lines.index('mode "thinclient-lock" {')
+        self.assertEqual(lines[start + 1:start + 2 + len(closing)], closing + ['}'])
+        self.assertTrue(all(line.endswith(' nop') for line in lines[start + 1:start + 1 + len(closing)]))
+        self.assertEqual(tclock.MODE, 'thinclient-lock')
+
+    def test_the_service_is_enabled_and_installed(self):
+        customize = (MODULE / 'customize.sh').read_text(encoding='utf-8')
+        self.assertIn('systemctl enable thinclient-lock.service', customize)
+        unit = (RFS / 'etc/systemd/system/thinclient-lock.service').read_text(encoding='utf-8')
+        self.assertIn('ExecStart=/usr/local/sbin/thinclient-lock serve', unit)
+        self.assertIn('Restart=always', unit)
+
+
+if __name__ == '__main__':
+    unittest.main()

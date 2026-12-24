@@ -1,0 +1,126 @@
+{
+  "doctype": "DocType",
+  "name": "Mobile Push Send",
+  "module": "Mobile Push",
+  "engine": "InnoDB",
+  "autoname": "hash",
+  "title_field": "kind",
+  "sort_field": "modified",
+  "sort_order": "DESC",
+  "in_create": 1,
+  "description": "P299: phone alerts Google has not taken yet, tried again until 60 minutes have passed (Firebase's rules), kept in the database so a worker or queue restart loses none. A row is deleted once Google takes the alert.",
+  "field_order": [
+    "state",
+    "user",
+    "kind",
+    "attempts",
+    "first_try",
+    "next_try",
+    "last_answer",
+    "device",
+    "token_hash",
+    "record",
+    "alert_id",
+    "message"
+  ],
+  "fields": [
+    {
+      "fieldname": "state",
+      "label": "State",
+      "fieldtype": "Select",
+      "read_only": 1,
+      "options": "retry\nfailed",
+      "in_list_view": 1,
+      "in_standard_filter": 1,
+      "description": "retry: Google has not taken it yet and it is tried again at Next try. failed: given up (60 minutes, or an answer that is never retried)."
+    },
+    {
+      "fieldname": "user",
+      "label": "User",
+      "fieldtype": "Link",
+      "read_only": 1,
+      "options": "User",
+      "in_list_view": 1,
+      "in_standard_filter": 1
+    },
+    {
+      "fieldname": "kind",
+      "label": "Kind",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "attempts",
+      "label": "Tries",
+      "fieldtype": "Int",
+      "read_only": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "first_try",
+      "label": "First try",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "next_try",
+      "label": "Next try",
+      "fieldtype": "Datetime",
+      "read_only": 1,
+      "in_list_view": 1,
+      "search_index": 1
+    },
+    {
+      "fieldname": "last_answer",
+      "label": "Last answer",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "description": "Google's answer (a status code) or the kind of network trouble; never the address or the message."
+    },
+    {
+      "fieldname": "device",
+      "label": "Phone",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "description": "The Mobile Device record of the last try. Each try goes to the person's current phone (P352); its push address is read from there and never copied here."
+    },
+    {
+      "fieldname": "token_hash",
+      "label": "Address fingerprint",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "hidden": 1,
+      "description": "P352: a fingerprint of the push address of the last try, so Google's 'address gone' removes only that phone, never a newer one."
+    },
+    {
+      "fieldname": "record",
+      "label": "Notification Record",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "search_index": 1
+    },
+    {
+      "fieldname": "alert_id",
+      "label": "Alert ID",
+      "fieldtype": "Data",
+      "read_only": 1
+    },
+    {
+      "fieldname": "message",
+      "label": "Message",
+      "fieldtype": "Long Text",
+      "read_only": 1,
+      "hidden": 1,
+      "description": "The data message without the push address (kind, sort, mark, sequence, event ID, short fields)."
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "report": 1,
+      "delete": 1
+    }
+  ]
+}

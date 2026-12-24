@@ -67,7 +67,9 @@ class Settings(unittest.TestCase):
             self.assertTrue(s.low <= s.default <= s.high, s.key)
         self.assertEqual(set(face_settings.OWNER_ONLY), {'match_line', 'match_margin', 'resembles_floor',
                                                          'adaptive_templates', 'days_without_sync_stop',
-                                                         'days_without_contact_wipe', 'attestation_list_max_days'})
+                                                         'days_without_contact_wipe', 'attestation_list_max_days',
+                                                         'face_count_window_days',  # P310, the owner's agent on #458
+                                                         'report_close_margin'})
         self.assertGreaterEqual(face_settings.BY_KEY['match_line'].low, 0.38, 'never below the trial’s danger zone')
 
     def test_values_out_of_range_are_refused_not_clamped(self):
@@ -173,6 +175,14 @@ class Attempts(unittest.TestCase):
         s = face_offline.standing(NOW, [at(200), at(100), at(1)], [], [], rules(reregistration_attempts=4))
         self.assertFalse(s['reregistration_open'])
         self.assertEqual(s['attempts_needed'], 4)
+
+    def test_the_hand_marks_window_is_the_setting_p310(self):
+        # Three hand marks 10, 9 and 1 days ago: outside the default 7 days two do not count; with 14 all three do.
+        marks = [at(m * 24 * 60) for m in (10, 9, 1)]
+        self.assertFalse(face_offline.standing(NOW, [], [], [], rules(), hand_marks=marks)['reregistration_open'])
+        self.assertTrue(face_offline.standing(NOW, [], [], [], rules(face_count_window_days=14),
+                                              hand_marks=marks)['reregistration_open'])
+        self.assertEqual(face_offline.phone_limits(rules(face_count_window_days=14))['face_count_window_days'], 14)
 
 
 class Picks(unittest.TestCase):

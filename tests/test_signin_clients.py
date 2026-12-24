@@ -59,6 +59,63 @@ class OfficeMailClient(unittest.TestCase):
         # Stalwart accepts one issuer (lenientIssuerMatch False): the app joins this client instead of a new one.
         self.assertEqual(client('office-mail')['issuer_mode'], 'per_provider')
 
+    def test_the_app_gets_refresh_tokens_as_a_public_client(self):
+        # ML-2 on #225 (owner, 6 December 2026): offline_access, explicit lifetimes, no secret on the phone.
+        attrs = client('office-mail')
+        self.assertEqual(attrs['client_type'], 'public')
+        mapped = {e['id']: e['attrs'].get('scope_name') for e in GRAPH if 'scope_name' in e.get('attrs', {})}
+        scopes = {mapped[m['$ref']] for m in attrs['property_mappings'] if m.get('$ref') in mapped}
+        self.assertTrue({'openid', 'email', 'profile', 'offline_access'} <= scopes, scopes)
+        self.assertEqual((attrs['access_token_validity'], attrs['refresh_token_validity'],
+                          attrs['refresh_token_threshold']), ('minutes=5', 'days=30', 'days=7'))
+
+
+def load_client_helpers():
+    """The pure helpers of configure_test_clients.py, without the sign-in service's own modules it imports."""
+    import ast
+    source = (ROOT / 'integrations/authentik/configure_test_clients.py').read_text(encoding='utf-8')
+    wanted = {'MAIL_TOKEN_SETTINGS', 'MAIL_GRANT_TYPES', 'mail_token_lifetimes', 'grant_types'}
+    nodes = [n for n in ast.parse(source).body
+             if (isinstance(n, ast.FunctionDef) and n.name in wanted)
+             or (isinstance(n, ast.Assign) and {getattr(t, 'id', '') for t in n.targets} & wanted)]
+    space = {}
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), 'configure_test_clients.py', 'exec'), space)
+    return space
+
+
+class TestMailClient(unittest.TestCase):
+    """The test site's copy (`test-office-mail`), made by configure_test_clients.py from production's provider."""
+
+    def setUp(self):
+        self.helpers = load_client_helpers()
+
+    def test_the_lifetimes_match_the_fresh_install_by_default(self):
+        attrs = client('office-mail')
+        self.assertEqual(self.helpers['mail_token_lifetimes']({}),
+                         {k: attrs[k] for k in ('access_token_validity', 'refresh_token_validity',
+                                                'refresh_token_threshold')})
+        self.assertEqual(self.helpers['mail_token_lifetimes']({'refresh_renew_days': 0})['refresh_token_threshold'],
+                         'seconds=0')
+
+    def test_lifetimes_outside_their_range_are_refused(self):
+        for bad in ({'access_token_minutes': 0}, {'access_token_minutes': 61}, {'refresh_token_days': 91},
+                    {'refresh_token_days': '30'}, {'access_token_minutes': True}, {'refresh_renew_days': -1},
+                    {'refresh_token_days': 7, 'refresh_renew_days': 7}):
+            with self.assertRaises(ValueError, msg=bad):
+                self.helpers['mail_token_lifetimes'](bad)
+
+    def test_never_the_password_grant(self):
+        grants = self.helpers['grant_types']
+        self.assertEqual(grants('office-mail', ['password', 'authorization_code', 'authorization_code']),
+                         ['authorization_code', 'refresh_token'])
+        self.assertEqual(grants('erpnext', ['authorization_code', 'password', 'authorization_code']),
+                         ['authorization_code'])
+
+    def test_public_with_offline_access(self):
+        source = (ROOT / 'integrations/authentik/configure_test_clients.py').read_text(encoding='utf-8')
+        self.assertIn("attrs['client_type']='public'", source)
+        self.assertIn("managed='goauthentik.io/providers/oauth2/scope-offline_access'", source)
+
 
 if __name__ == '__main__':
     unittest.main()

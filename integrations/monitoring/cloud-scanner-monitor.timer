@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the shared virus scanner every five minutes (P273)
+
+[Timer]
+OnCalendar=*-*-* *:0/5:00
+AccuracySec=1s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -25,7 +25,12 @@ by default, a per-site switch that is on by default, restricted hours, and short
 **What is recorded, for both profiles:** who, which thin client, which site, which profile, the start, the end, the
 duration and how it ended. **Never** the sites visited, page titles, searches, downloads or anything typed. The thin
 client has no record of them to send: the DNS filter counts refusals but keeps no names, and the profile is wiped. The
-start screen says under each button: "Your time here is recorded under your name."; Personal adds "Nothing is saved".
+start screen said under each button: "Your time here is recorded under your name."; Personal adds "Nothing is saved".
+**Replaced on 15 December 2026** (owner: the notices go into one user agreement, accepted at registration and once a
+month, which is not built yet; until then they are not shown, a known exception on the private record): the start
+screen, the Personal bar, the Personal start page and the Desk's note on a thin client no longer say that time or use
+is recorded. Personal still says "Nothing is saved". The record itself is unchanged. The Desk's part reaches the
+screen with the next ERP release; the thin client's part with the next thin-client update.
 
 ## 2. Setting it up from scratch
 
@@ -114,6 +119,7 @@ memory folder (profile, extensions, cache, downloads) is unmounted and removed, 
 | Extensions: every Web Store extension by default; the admin may allow only some or block some | owner, 13 December 2026 | "a full Chromium" |
 | One log for both profiles; never what the person does; kept 90 days by default (30 to 365) | owner, 13 December 2026 | time spent, not surveillance |
 | The ERP decides; the thin client only carries out | design, 13 December 2026 | roles, sites and hours are kept where the people are |
+| A session ticket lasts 24 hours (admin setting `ticket_max_hours`, 1 to 24: shorter, never longer), counted from the time signed inside it (the session's start), with 5 minutes' allowance for a clock ahead; older, too far ahead or without a signed time: refused (`tc_old_ticket`, `tc_bad_ticket`), no grace for an older format. A Work session still open after 24 hours is no longer heard from and is closed as `unknown` at the first run of the hourly job once it has been silent for 30 minutes; its LocalSend reports after that are refused. The next sign-in gets a fresh ticket | MD, 21 December 2026 ("ok go with private network and 24 hours"); owner agreed (P350) | an old ticket can no longer add sessions or LocalSend records for its person |
 
 ## 5. In the code
 
@@ -135,6 +141,7 @@ history records who changed what and when):
 | `extensions_allowed`, `extensions_blocked` | empty | at most 200 IDs each; none in both |
 | `retention_days` | 90 | 30 to 365 |
 | `log_reader_roles` | empty | existing roles |
+| `ticket_max_hours` (P350) | 24 | 1 to 24: shorter, never longer |
 
 The role: **Personal profile on thin clients** (no Desk access). Refusal codes when saving: `tc_setting_out_of_range`,
 `tc_setting_not_a_number`, `tc_bad_time`, `tc_bad_days`, `tc_bad_level`, `tc_bad_site`, `tc_duplicate_site`,
@@ -145,7 +152,7 @@ offered or not, and until when), `ticket` (the person signed in), `event` (the t
 beat, end; for Personal the answer is the policy: `allowed`, `idle_minutes`, `ends_at`, `end_reason`, `warn_seconds`,
 the extension lists), `live`, `totals`, `sessions` (log readers). Refusal codes: `tc_not_signed_in`, `tc_bad_request`,
 `tc_session_taken`, `tc_personal_off`, `tc_personal_not_for_you`, `tc_personal_outside_hours`, `tc_short_limit`,
-`tc_short_gap`, `tc_bad_ticket`, `tc_not_allowed`. Jobs: hourly `close_stale` (30 minutes unheard: `unknown`), daily
+`tc_short_gap`, `tc_bad_ticket`, `tc_old_ticket` (P350: the ticket is older than `ticket_max_hours`), `tc_not_allowed`. Jobs: hourly `close_stale` (30 minutes unheard: `unknown`), daily
 `purge` (retention).
 
 The admin page `/thin-client-sessions` (log readers): who is on Personal now (person, thin client, site, since when);

@@ -11,6 +11,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -131,6 +132,7 @@ fun DelegationScreen(
     var trouble by remember { mutableStateOf<String?>(null) }
     // A fingerprint question is open: a second tap asks and sends nothing.
     var busy by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) { onDispose { FingerprintQuestion.left(busy) } } // b78: its open fingerprint question is closed when the page goes
     var said by remember { mutableStateOf<Pair<StatusKind, String>?>(null) }
     if (choosing) {
         DelegateChooser(null, facts, now, trouble, onBack = { choosing = false; trouble = null }) { choice ->

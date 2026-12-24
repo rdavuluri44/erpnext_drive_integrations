@@ -13,7 +13,17 @@ handover folder and the internet. This service owns everything around it:
   the folder; it asks here);
 - the Web browser's own Wayland socket, with a security context (tcwayland: no screen capture, no fake input, no
   background clipboard), and where each window goes (tcwindow's watch): the Web window under the Desk bar, shown or
-  hidden as the Desk asks (P231: "Web" on the Desk bar shows it, any other app hides it; its pages stay);
+  hidden as the Desk asks (P231: "Web" on the Desk bar shows it, any other app hides it; its pages stay); since P257 a
+  tab strip (the Web browser's first window) and one window per open site, each opened here (chromium --app=SITE),
+  only the site in front shown under the strip, the others kept with their pages;
+- P276 (owner, 16 December 2026): an address of the Desk (our own ERP) never opens in the Web browser (its policy
+  refuses the Desk's host); when a Web page tries, the Web extension asks for it through the strip's title, and it
+  opens in the Desk instead: the Web window is hidden and the address is handed to the kiosk browser, whose extension
+  loads it in the Desk's own window;
+- P374 (owner, 24 December 2026): the addresses a listed site's own page asked for and the policy refused, which the
+  Web extension counts (host name, site, count, time; never a person's name): taken from the Web browser's runtime
+  folder every few seconds and sent to the ERP with the Work session's ticket (tcblocked.py), for the admin's page
+  "Web sites on thin clients";
 - the end: the Desk's sign-out, idle (no input in the Web window for web.idle_minutes), the Web browser ending by
   itself (its last window closed), and every kiosk start. There is no Close button (owner, 12 December 2026).
 
@@ -44,6 +54,7 @@ import time
 
 sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
 sys.dont_write_bytecode = True
+import tcblocked  # noqa: E402  P374
 import tcsettings  # noqa: E402
 import tcweb  # noqa: E402
 import tcwindow  # noqa: E402
@@ -56,6 +67,9 @@ UNIT = 'thinclient-web.service'
 WEB_USER, KIOSK_USER = 'tcweb', 'kiosk'
 SETTLE_SECONDS = 2          # a download must not have changed for this long to count as finished
 TICK_SECONDS = 5
+DESK_ORIGIN = os.environ.get('THINCLIENT_DESK_ORIGIN', '/etc/thinclient/desk-origin')    # thinclient-settings
+PROFILE_SOCK = os.environ.get('THINCLIENT_PROFILE_SOCK', '/run/thinclient/profile-ctl.sock')   # P374: the Work ticket
+KIOSK_FLAGS = os.environ.get('THINCLIENT_KIOSK_FLAGS', '/etc/thinclient/browser-flags')
 SEAT_SECONDS_MAX = 600      # the idle hook says how long the seat had been idle already (swayidle's timeout)
 ROOT_ONLY = {'kiosk-start', 'wipe'}
 O_NOFOLLOW = getattr(os, 'O_NOFOLLOW', 0)
@@ -126,7 +140,8 @@ class System:
 
     def open_url(self, url):
         """A site in the running Web browser: a second browser process inside the sandbox's own file view hands the
-        address to the running one and ends (the extension puts it in the Web window)."""
+        address to the running one and ends. P257: as an app window of its own (--app), which the extension takes as
+        the site's tab and tcwindow places under the strip."""
         done = subprocess.run(['systemctl', 'show', '-p', 'MainPID', '--value', UNIT], capture_output=True, text=True)
         pid = (done.stdout or '').strip()
         if not pid.isdigit() or pid == '0':
@@ -141,7 +156,46 @@ class System:
             pass
         return self.run(['nsenter', '--target', pid, '--mount', '--setuid', str(self.web.pw_uid), '--setgid',
                          str(self.web.pw_gid), '--', 'env', '-i'] + [f'{k}={v}' for k, v in env.items()] +
-                        ['/usr/bin/chromium'] + flags + ['--user-data-dir=' + tcsettings.WEB_HOME + '/.profile-web', url])
+                        ['/usr/bin/chromium'] + flags + ['--user-data-dir=' + tcsettings.WEB_HOME + '/.profile-web',
+                                                         '--app=' + url])
+
+
+    def open_in_desk(self, url):
+        """P276: an address of the Desk in the kiosk browser: a second browser process as the kiosk user hands it to the
+        running one and ends; the kiosk's extension loads it in the Desk's own window and closes the window it came
+        in."""
+        home = self.kiosk.pw_dir
+        runtime = f'/run/user/{self.kiosk.pw_uid}'
+        display = tcwindow.wayland_display(runtime)
+        if not display:
+            log('link: the Desk address was not opened (no Wayland display)')
+            return False
+        try:
+            flags = [f for f in open(KIOSK_FLAGS, encoding='utf-8').read().split() if f != '--kiosk']
+        except OSError:
+            flags = ['--ozone-platform=wayland']
+        env = {'HOME': home, 'XDG_RUNTIME_DIR': runtime, 'WAYLAND_DISPLAY': os.path.basename(display),
+               'PATH': '/usr/bin:/bin'}
+        try:
+            done = subprocess.run(['/usr/bin/chromium'] + flags + ['--user-data-dir=' + home + '/.browser', url],
+                                  env=env, user=self.kiosk.pw_uid, group=self.kiosk.pw_gid, extra_groups=[],
+                                  cwd=home, capture_output=True, timeout=30)
+        except (OSError, subprocess.SubprocessError) as exc:
+            log(f'link: the Desk address was not opened ({type(exc).__name__})')
+            return False
+        if done.returncode != 0:
+            log(f'link: the Desk address was not opened (exit {done.returncode})')
+        return done.returncode == 0
+
+
+def desk_origin(path=DESK_ORIGIN):
+    """The Desk's origin ("https://" and its host, with any port) from the signed settings, or '' when there is no Desk."""
+    try:
+        with open(path, encoding='utf-8') as handle:
+            origin = handle.read().strip()
+    except OSError:
+        return ''
+    return origin if origin.startswith('https://') and '/' not in origin[len('https://'):] else ''
 
 
 def web_xdg():
@@ -268,6 +322,15 @@ class Ctl:
         # a session opened without input never ended by idle).
         self.seat_idle = False
         self._reset()
+        # P257: the tab strip asks for a site (a tile, or the Desk's site at the start): its window is opened here
+        self.window.on_open = self.open_from_strip
+        # P276: a Web page tried to open an address of the Desk: it opens in the Desk
+        self.window.on_desk = self.open_in_desk
+        # 20 December 2026: Ctrl+Tab in a Web window goes to the Desk, whose page shows its own Ctrl+Tab switcher
+        self.switched = 0           # how many times; /web/status "switched", for the Desk page
+        self.window.on_switch = self.switch_to_desk
+        self.desk_origin = desk_origin
+        self.blocked = tcblocked.Reporter(threading.Lock())    # P374: what a site's page needed and was refused
 
     def _reset(self):
         self.ledger = {}            # id -> {'name', 'ino', 'mtime_ns', 'kind' ('in' or 'download'), 'size', 'time',
@@ -323,8 +386,10 @@ class Ctl:
 
     def wipe(self, show_desk=True):
         """Everything of the session goes: the browser (its whole control group), any process of the Web user, both
-        folders in memory, the record of the files. Nothing is kept anywhere."""
+        folders in memory, the record of the files. Nothing is kept anywhere (P374: the counts of refused addresses
+        are taken first; they hold no person's name)."""
         with self.lock:
+            self.blocked.collect(os.path.join(self.session, 'run'))
             # First the Web socket: sway stops accepting on it and lets go of its file, which otherwise keeps the
             # session's folder busy (seen in the virtual PC, 11 December 2026: "umount: target is busy").
             if self.sandbox is not None:
@@ -339,6 +404,7 @@ class Ctl:
             self.system.umount(self.session)
             shutil.rmtree(self.session, ignore_errors=True)
             self._reset()
+            self.window.reset_tabs()
             if show_desk:
                 self.window.show_desk()
 
@@ -465,29 +531,76 @@ class Ctl:
             return {'available': self.available(), 'open': self.browser,
                     'shown': bool(self.browser and self.window.web_shown()), 'sites': self.sites(),
                     'unsaved': self.unsaved() if self.has_session() else [],
-                    'ending': self.ending['reason'] if self.ending else None}
+                    'ending': self.ending['reason'] if self.ending else None, 'switched': self.switched}
+
+    def site_url(self, site):
+        match = [s for s in self.settings()['sites'] if s['id'] == site]
+        if not match:
+            raise CtlError('unknown-site', 'no such site', 404)
+        return match[0]['url']
+
+    def open_site(self, site, url):
+        """P257: a site in the running Web browser: its tab to the front when it is open, else its own window."""
+        if self.window.activate(site) or self.window.is_open(site):
+            return
+        self.window.expect(site)
+        self.system.open_url(url)
+
+    def open_from_strip(self, site):
+        """P257: the strip asked for a site (tcwindow read it from the strip's title): its window, if the Web browser
+        runs and the site is in the settings."""
+        try:
+            url = self.site_url(site)
+        except CtlError:
+            return
+        with self.lock:
+            if self.browser and self.system.unit_active():
+                self.system.open_url(url)
+
+    def open_in_desk(self, path):
+        """P276: an address of the Desk (a path on the Desk's own site, checked by tcwindow) that a Web page tried to
+        open: the Web window is hidden and the address opens in the Desk. Logged with the host only."""
+        origin = self.desk_origin()
+        if not origin or not isinstance(path, str) or not path.startswith('/') or path.startswith('//'):
+            log('link: a Desk address from the Web browser was refused (no Desk, or not an address of the Desk)')
+            return False
+        log(f"link: a Web page asked for an address of the Desk ({origin.split('://', 1)[1]}): it opens in the Desk")
+        self.window.show_desk()
+        thread = threading.Thread(target=self.system.open_in_desk, args=(origin + path,), daemon=True)
+        thread.start()
+        return True
+
+    def switch_to_desk(self):
+        """20 December 2026 (Alt+Tab until 24 December 2026, then Ctrl+Tab, P198): Ctrl+Tab in a Web window (the Web
+        extension's keys.js, through the strip's title): the Web window is hidden, its pages kept, and the Desk gets the
+        keyboard with Ctrl still held. "switched" in the status
+        goes up by one, so the Desk page knows the Web window left by Ctrl+Tab (not by its own buttons) and opens its
+        Ctrl+Tab switcher, with "Web" as the most recent app."""
+        with self.lock:
+            if not self.browser:
+                return False
+            self.window.show_desk()
+            self.switched += 1
+        log('switch: Ctrl+Tab in the Web window: the Desk is in front')
+        return True
 
     def show(self, site=None, top=None):
-        """The Desk's "Web" button or a site in its menu: start the Web browser (on the tiles page or the site) if it is
-        not running, open the site in it if it is, and show it under the Desk bar. top: the Desk bar's height in the
-        screen's pixels, as the Desk measured it (tcwindow keeps the last one; out of range: clamped)."""
+        """The Desk's "Web" button or a site in its menu: start the Web browser (on the tab strip, with the site as its
+        first tab) if it is not running; if it is, bring the site's tab to the front, or open it as a new tab (P257);
+        and show it under the Desk bar. top: the Desk bar's height in the screen's pixels, as the Desk measured it
+        (tcwindow keeps the last one; out of range: clamped)."""
         if not self.available():
             raise CtlError('not-available', 'the Web app is not available on this thin client', 409)
-        url = tcsettings.WEB_TILES
-        if site:
-            match = [s for s in self.settings()['sites'] if s['id'] == site]
-            if not match:
-                raise CtlError('unknown-site', 'no such site', 404)
-            url = match[0]['url']
+        url = self.site_url(site) if site else None
         with self.lock:
             self.ensure_session()
             self.ending = None
             self.last_input = self.clock()
             if self.browser and self.system.unit_active():
                 if site:
-                    self.system.open_url(url)
+                    self.open_site(site, url)
             else:
-                self._write_env(url)
+                self._write_env(tcsettings.WEB_STRIP + (f'#open={site}' if site else ''))
                 if not self.system.start_unit():
                     raise CtlError('failed', 'the Web browser did not start', 500)
                 self.browser = True
@@ -519,6 +632,7 @@ class Ctl:
         with self.lock:
             if not self.has_session():
                 return
+            self.blocked.collect(os.path.join(self.session, 'run'))    # P374
             now = self.clock()
             if self.browser and not self.system.unit_active():
                 self.browser = False           # its last window was closed (Ctrl+W), or the browser stopped
@@ -639,6 +753,24 @@ def serve(ctl, system):
                 log(f'tick failed: {type(exc).__name__}')
 
     threading.Thread(target=ticks, daemon=True).start()
+
+    def blocked_reports():
+        """P374: every tcblocked.SEND_SECONDS, the waiting counts to the ERP with the Work session's ticket (none while
+        nobody is signed in to Work: they wait, in memory)."""
+        profile = tcweb.Client(PROFILE_SOCK)
+        while True:
+            time.sleep(tcblocked.SEND_SECONDS)
+            try:
+                if not ctl.blocked.pending:
+                    continue
+                answer, _ = profile.call('work-ticket')
+                ticket = answer.get('ticket') if isinstance(answer, dict) else ''
+                if ticket:
+                    ctl.blocked.send(ticket, desk_origin())
+            except Exception as exc:   # noqa: BLE001 - the counts wait for the next round
+                log(f'blocked addresses not sent: {type(exc).__name__}')
+
+    threading.Thread(target=blocked_reports, daemon=True).start()
     ctl.window.users(system.web.pw_uid, system.kiosk.pw_uid)
     # Every new window where it belongs, by the user its program runs as (tcwindow; nothing to do with cage).
     threading.Thread(target=ctl.window.watch, args=(system.web.pw_uid, system.kiosk.pw_uid, threading.Event()),

@@ -20,13 +20,16 @@ ended. **Never** the sites visited, page titles or anything typed (owner, 13 Dec
   (`offer`, `decide`, `policy`), the ticket, and the session log's arithmetic (events, stale sessions, totals,
   retention). No Frappe; unit-tested.
 - `api.py`: the calls (below) and the two jobs.
-- `desk.py`: the Desk menu entry "Thin client sessions", only for the log's readers.
+- `desk.py`: the Desk menu entry "Thin client sessions", only for the log's readers; P329: "LocalSend transfers"
+  (`/app/localsend-transfer`), only for System Manager.
+- `localsend.py` (no Frappe) and `localsend_api.py`: P329, the LocalSend transfer record (below).
 - `setup.py`: the role "Personal profile on thin clients": given to each new user (User `before_insert`) and, once, to
   everyone at the first migrate (`install`).
 - `hooks.py`: the role's two hooks, the daily retention job and the hourly job for sessions no longer heard from.
 - Doctypes (in `cloud_integrations/doctype/`): **Thin Client Profile Settings** (single, System Manager; Frappe's
   version history records who changed what and when), its tables **Thin Client Site**, **Thin Client Device** and
-  **Thin Client Restricted Hours**, and **Thin Client Session** (read only; written by the calls).
+  **Thin Client Restricted Hours**, **Thin Client Session** (read only; written by the calls), and P329's **LocalSend
+  Transfer** (read only, System Manager only; written by the thin clients' reports).
 - `../www/thin-client-sessions.html`, `../www/thin_client_sessions.py`, `../public/thin_client_sessions/sessions.js`: the
   admin page `/thin-client-sessions`.
 - `../www/place_holder.html` (block "P236") and `place_holder.py`: the Desk page's half on a thin client.
@@ -40,8 +43,8 @@ ended. **Never** the sites visited, page titles or anything typed (owner, 13 Dec
 
 ## Configuration
 
-Everything is in the admin screen below; there are no site_config keys. The feature can be switched off with
-`cloud_features.thinclient_sessions: false`.
+Everything is in the admin screen below; the one site_config key is P374's `cloud_thinclient_settings_publisher`
+(below). The feature can be switched off with `cloud_features.thinclient_sessions: false`.
 
 ## Who may use Personal: the role
 
@@ -74,9 +77,14 @@ Frappe's version history records who changed what and when.
 | `extensions_blocked` | empty | at most 200 extension IDs; none also in the allowed list | Never these extensions in Personal. |
 | `retention_days` | 90 | 30 to 365 | Session rows that started earlier are deleted every day. |
 | `log_reader_roles` | empty | existing role names, one per line | Who may read the session log, besides System Manager. |
+| `localsend_retention_days` | 365 | 30 to 3650 | P329: LocalSend transfer records older than this are deleted every day. |
+| `ticket_max_hours` | 24 | 1 to 24 (never longer) | A session ticket older than this, counted from the time signed inside it (the session's start), is refused (`tc_old_ticket`): that session's events and LocalSend reports are no longer taken; the next sign-in gets a new ticket (MD, 21 December 2026). |
 | `role_backfill_done` | off (hidden, read only) | set by the migrate | The role was given to existing users once. |
 
-A stored value out of range falls back to its default; a row that does not pass the checks is left out. Refusals when
+Every migrate stores the default of each setting not stored yet (`setup.store_defaults`; never changes a saved value):
+the settings form loads a single from the database once any value of it is stored, and Frappe showed a number never
+stored as 0 (found on the test site, 20 December 2026). A stored value out of range falls back to its default; a row
+that does not pass the checks is left out. Refusals when
 saving: `tc_setting_out_of_range`, `tc_setting_not_a_number`, `tc_bad_time`, `tc_bad_days`, `tc_bad_level`,
 `tc_bad_site`, `tc_duplicate_site`, `tc_bad_extension_id`, `tc_bad_role`, `tc_bad_device`.
 
@@ -113,23 +121,100 @@ saving: `tc_setting_out_of_range`, `tc_setting_not_a_number`, `tc_bad_time`, `tc
 Refusals: `tc_not_signed_in` (403), `tc_bad_request` (400), `tc_session_taken` (409, the session id is another
 person's), `tc_personal_off`, `tc_personal_not_for_you`, `tc_personal_outside_hours`, `tc_short_limit`,
 `tc_short_gap` (403), `tc_bad_ticket` (403, not
-signed by this site, or not for this session), `tc_not_allowed` (the reads, for anyone but System Manager and the
+signed by this site, without a signed time, or not for this session), `tc_old_ticket` (403, its signed time is more
+than `ticket_max_hours` before the server's clock or more than 5 minutes after it), `tc_not_allowed` (the reads, for anyone but System Manager and the
 roles named).
 
 **The ticket** is `v1.<contents>.<signature>`: the session id, the person, the profile, the thin client, its time zone,
 when it was issued and whether it is a short session, signed (HMAC-SHA256) with a key derived from the site's own encryption key, used for nothing
 else. Only this server can make or check one; the thin client keeps it for the session's events.
+**A ticket lasts `ticket_max_hours`** (24 by default; MD, 21 December 2026), counted from the issue time signed inside it,
+which is the session's start (a ticket asked again for the same session carries the same time). The caller never
+supplies the time. A ticket without a signed time is refused; there is no grace for an older format. So an old ticket
+cannot add events or LocalSend records for its person later; a Work session still open after 24 hours is no longer
+heard from, and it is closed as `unknown` at the first run of the hourly job once it has been silent for 30 minutes. The next sign-in gets a fresh ticket.
 
 **Every event may come more than once** (the thin client keeps it until it gets an answer, also across a lost network
 and a restart): a start keeps the earliest time, a beat the latest, an end only the first; a session the server closed
 as `unknown` gets the thin client's own end when it arrives. A time more than two minutes ahead of the server's clock is
 held back. A row missing (deleted) is written again from the ticket.
 
+## The LocalSend transfer record (P329)
+
+Owner, 20 December 2026: "LS: server need to keep a track of who sent whom and what"; on the record: "copy not
+requried", "only admin", then "go, add it to this build". Each thin client's LocalSend service (P326,
+`integrations/thinclient/`, `thinclient-localsend`) reports every send and receive of the person signed in there, as it
+happens; it keeps a report on its data partition while the ERP cannot be reached and sends it later.
+
+**What a record holds** (doctype **LocalSend Transfer**, list `/app/localsend-transfer`, newest first; filters: person,
+thin client, file name, result, direction, and the time; search by file name, name or LocalSend name):
+
+| Field | Example |
+|:--|:--|
+| Time | 20 Dec 2026, 16:05 (the thin client's time, held back to the server's clock plus two minutes) |
+| From | `Ravi Kumar ✓ (thinclient-a1b2c3)` (ours: the full name and the thin client), or `LS_john ? (192.168.1.20)` |
+| To | `Priya Shah ✓ (100.64.0.7)` (a colleague on one of our thin clients, over the private network) or `LS_xyz ? (address)` |
+| File | name, size in bytes, SHA-256 fingerprint |
+| Result | `sent`, `accepted`, `declined`, `cancelled`, `failed`, `virus found`, with a short detail (for example "no answer in 60 seconds"); and for an offer refused before the person is asked (no fingerprint: no file arrived): `refused: type not allowed`, `refused: too large`, `refused: busy`, `refused: receiving off`, `refused: outside the organization`, `refused: nobody signed in` (at most 20 a minute per sender address; the thin client counts the rest and puts the count in that address's next record) |
+| Saved in Drive | for an accepted file received by one of ours: `Personal/Downloads/<name>` of the receiver, and Drive's link when Drive gave the file's id |
+
+**Never** a copy of the file. Transfers between two devices that are not ours are not seen. A transfer between two of
+our thin clients is two records (the sender's "Sent" and the receiver's "Received").
+
+**Who:** System Manager only, read only (no edit, no delete; the list's report and export are allowed). Only the
+daily job deletes. The doctype is not marked "read only" in Frappe (Frappe then gives it no list page: "Page
+localsend-transfer not found", found on the test site on 20 December 2026); its permissions give System Manager read,
+report and export only, and its controller refuses (`ls_read_only`) any insert but the report's, any change, and any
+delete but the daily job's.
+
+**The call** `erpnext_drive_integrations.thinclient_sessions.localsend_api.report` POST (JSON): `ticket` (the Work
+session's ticket the thin client already holds for the session log), `id` (32 hex, made by the thin client), `at`
+(unix seconds), `direction` (`sent`, `received`), `result` (sent: `sent`, `declined`, `cancelled`, `failed`;
+received: `accepted`, `declined`, `cancelled`, `failed`, `virus`, `refused-type`, `refused-size`, `refused-busy`,
+`refused-off`, `refused-outside`, `refused-signed-out`), `file_name`, `file_size`, `sha256`, `detail`,
+`peer_alias`, `peer_address`, `peer_fingerprint`, `peer_verified`, `peer_full_name` (kept only when verified),
+`drive_path`, `drive_link` (https only; kept only for a received, accepted file), and optionally `user` and `device`.
+Answers `{ok}`, or `{ok, duplicate}` for an id already recorded. The person and the thin client come from the ticket
+alone (signed by this site, P236); the report cannot choose them.
+
+Refusals: `tc_bad_ticket` (403, not a ticket from this site), `tc_old_ticket` (403, the ticket is older than
+`ticket_max_hours`), `ls_not_work` (403, a Personal session's ticket),
+`ls_other_user` (403, the report names someone other than the ticket's person), `ls_other_device` (403, another thin
+client), `ls_id_taken` (409, the id is another thin client's or person's report), `ls_outside_session` (403, a time
+more than 30 minutes after the session's recorded end or more than a day before its start: an old ticket cannot add
+transfers later), `ls_bad_request` (400).
+
+## The web sites list (P374)
+
+The page **Web sites on thin clients** (`/thin-client-web-sites`, System Manager; on the Desk's menu) keeps the thin
+clients' Web window sites: each site (name, address), its other addresses (indented beneath it), the "Camera and
+microphone" tick, and the addresses a listed site's own page asked for and the thin client refused ("blocked", with
+Add and Ignore). Guide: [Thin clients](../../docs/guides/thin-clients.md), section 23a.
+
+| Setting | Default | Range | Who |
+|:--|:--|:--|:--|
+| sites | none (read once from the settings in force) | 0 to 20; a name of up to 40 letters, digits, spaces and `.,()&/-`; a plain `https://` address with a host name | System Manager, on the page |
+| addresses per site | the site's own host | 1 to 20 host names (with their subdomains), at most 100 together; no IP addresses, no private names | same |
+| Camera and microphone | off | per site | same |
+| blocked addresses kept | | 50 per site (more are not recorded); 200 in one report from a thin client | fixed in code |
+| site config `cloud_thinclient_settings_publisher` | not set: Save answers "Not saved" | `url` `http://` to a private address or `https://`, no path; `token` 32 to 200 of `A-Za-z0-9._~-` | the deployment profile |
+
+**Calls** (`thinclient_sessions.web_sites_api`): `get` (GET), `save` (POST `{sites: [{id, name, address, media,
+addresses}]}`; answers `{ok, message, sites}` or `{ok: false, error, message}`: `not_address` for an address that is not one,
+`not_saved` for anything else, a limit included, and when the publisher did not take it), `ignore` (POST `{site, host}`), and the thin client's `blocked` (guest, POST `{ticket, items: [{site,
+host, count, last}]}`, at most 600 calls a minute per address, refused (`ws_unavailable`, 503) on a Frappe without its rate limiter; answers `{ok, new}`; `tc_bad_ticket`, `tc_old_ticket` and
+`ws_not_work`, all 403). The texts are the agreed ones: "Saved. Thin clients use it within a minute.", "Not saved.
+Nothing was changed. Try again.", "This is not a web address: {text}.", and the alert line "{site} needed an address
+that is not allowed: {host}." (source `thinclient-web`, linked to the page; one per site and address). No person is
+stored with a blocked address. Changes to the list are in the doctype's version history (who, what, when).
+
 ## Jobs
 
 - **Hourly** `close_stale`: an open session not heard from for 30 minutes is closed as `unknown` at its last beat
   (a power cut, a lost network).
 - **Daily** `purge`: sessions that started more than `retention_days` ago are deleted.
+- **Daily** `localsend_api.purge` (P329): LocalSend transfer records older than `localsend_retention_days` (365 by
+  default) are deleted.
 
 ## Tests
 
@@ -140,7 +225,10 @@ overnight, the thin client's time zone); short sessions (their end and warning, 
 client's own day); a session crossing into restricted hours (its end at their start, the five-minute warning, a stable
 end when they were added while it ran); the ticket (a changed or foreign one refused); Work and Personal sessions
 logged, every end reason, resends without duplicates, a cut connection, the stale and retention jobs, the live view,
-totals per day and week, readers only; the Desk page's calls in order (run with node).
+totals per day and week, readers only; the Desk page's calls in order (run with node). P329: the LocalSend record
+(the ticket's person and thin client, another person or thin client refused, a Personal ticket refused, the same id
+twice, another's id, an old ticket after its session, bad values, an unverified full name never kept, the retention
+job and its setting, System Manager only, read only, the menu entry).
 
 ## Reuse
 

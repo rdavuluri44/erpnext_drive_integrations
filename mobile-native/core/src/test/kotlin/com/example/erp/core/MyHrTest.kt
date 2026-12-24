@@ -97,7 +97,7 @@ class MyHrTest {
         fun with(vararg requests: LeaveRequest) = facts.copy(requests = requests.toList())
         val open = MyHr.refusal(form(dec2), with(request(dec2.minusDays(1), dec2.plusDays(1))), today)!!
         assertEquals(LeaveRule.OVERLAP, open.rule)
-        assertEquals("You already asked for leave on some of these days (1 Dec 2026 to 3 Dec 2026, waiting). Change the dates, or cancel that request first.", open.sentence)
+        assertEquals("You already asked for leave on some of these days (01-Dec-26 to 03-Dec-26, waiting). Change the dates, or cancel that request first.", open.sentence)
         assertEquals(LeaveRule.OVERLAP, rule(form(dec2), with(request(dec2, state = LeaveState.APPROVED))))
         assertNull(rule(form(dec2), with(request(dec2, state = LeaveState.REJECTED), request(dec2, state = LeaveState.CANCELLED))))
         // Someone else's leave on the same days is not mine (R2: a different person).
@@ -203,7 +203,7 @@ class MyHrTest {
             Payslip("SS-2", LocalDate.of(2026, 8, 1), null, null),
         )
         assertEquals(listOf("SS-3", "SS-1", "SS-2"), MyHr.payslips(slips).map { it.id })
-        assertEquals("1,50,000.00", MyHr.netPay(slips[0]))
+        assertEquals("₹1,50,000.00", MyHr.netPay(slips[0]))
         assertNull(MyHr.netPay(slips[1]))
         assertNull(MyHr.netPay(slips[2]))
         assertEquals("October 2026", MyHr.month(slips[1].start))
@@ -231,5 +231,107 @@ class MyHrTest {
         assertEquals("1 day", MyHr.days(BigDecimal("1.0")))
         assertEquals("0.5 days", MyHr.days(BigDecimal("0.5")))
         assertEquals("2 days", MyHr.days(BigDecimal("2.00")))
+    }
+
+    // ---- LeaveSend (R1, P145 with P237): one test per row LS1-LS6 ----
+
+    private fun row(name: String = "LA-1", employee: String = "EMP-A", status: String = "Open") = mapOf(
+        "name" to name, "employee" to employee, "leave_type" to "Casual Leave", "from_date" to "2026-12-10", "to_date" to "2026-12-11",
+        "total_leave_days" to 2.0, "half_day" to 0, "status" to status, "docstatus" to 0, "modified" to "2026-12-01 10:00:00.000001",
+    )
+
+    @Test
+    fun ls1MyLeave() {
+        val page = LeaveSend.page(mapOf("requests" to listOf(row()), "start" to 0, "limit" to 50, "more" to true), "EMP-A")!!
+        assertEquals(listOf("LA-1"), page.requests.map { it.id })
+        assertEquals("2026-12-01 10:00:00.000001", page.requests[0].modified)
+        assertTrue(page.more)
+        // As the transport hands them: text.
+        assertEquals(false, LeaveSend.page(mapOf("requests" to emptyList<Any>(), "start" to "50", "more" to "false"), "EMP-A")!!.more)
+        assertNull(LeaveSend.page(mapOf("requests" to listOf(row(employee = "EMP-B")), "start" to 0, "more" to false), "EMP-A"))
+        assertNull(LeaveSend.page(mapOf("requests" to "damaged", "start" to 0, "more" to false), "EMP-A"))
+        assertNull(LeaveSend.page(mapOf("requests" to listOf(row()), "start" to 0), "EMP-A"))
+        assertNull(LeaveSend.page(mapOf("requests" to listOf(row()), "more" to false), "EMP-A"))
+    }
+
+    @Test
+    fun ls2WhatIsSent() {
+        assertEquals(
+            mapOf("payload" to """{"leave_type":"Casual Leave","from_date":"2026-12-02","to_date":"2026-12-02","half_day":0,"description":"Family","work_from_home":0,"request_id":"R-1"}"""),
+            LeaveSend.applyArgs(form(dec2, reason = " Family "), "R-1"),
+        )
+        val half = form(dec2, dec2.plusDays(2), halfDay = true, halfDayDate = dec2.plusDays(1)).copy(workFromHome = true)
+        assertEquals(
+            """{"leave_type":"Casual Leave","from_date":"2026-12-02","to_date":"2026-12-04","half_day":1,"half_day_date":"2026-12-03","work_from_home":1,"request_id":"R-2","made_at":"2026-12-02T09:00:00+05:30","clock_offset_s":-3}""",
+            LeaveSend.applyArgs(half, "R-2", mapOf("made_at" to "2026-12-02T09:00:00+05:30", "clock_offset_s" to "-3"))["payload"],
+        )
+        // No half day: no half-day date, even one left in the form; never the employee.
+        val whole = LeaveSend.applyArgs(form(dec2, dec2.plusDays(1), halfDayDate = dec2), "R-3")["payload"]!!
+        assertFalse(whole.contains("half_day_date"))
+        assertFalse(whole.contains("description"))
+        assertFalse(whole.contains("employee"))
+        assertFalse(whole.contains("leave_approver"))
+    }
+
+    @Test
+    fun ls3TheCancel() {
+        val open = request(dec2).copy(id = "LA-1", modified = "m1")
+        assertEquals(mapOf("name" to "LA-1", "modified" to "m1", "request_id" to "R-1"), LeaveSend.cancelArgs(open, "R-1"))
+        assertEquals(
+            mapOf("name" to "LA-1", "modified" to "m1", "request_id" to "R-1", "made_at" to "t", "clock_offset_s" to "0"),
+            LeaveSend.cancelArgs(open, "R-1", mapOf("made_at" to "t", "clock_offset_s" to "0")),
+        )
+    }
+
+    @Test
+    fun ls4Refusals() {
+        for (code in listOf("leave_apply_off", "leave_approver_invalid", "wfh_not_for_supervisors", "wfh_approver_not_on_record", "wfh_approver_only", "wfh_own_request", "wfh_dates_invalid", "no_employee", "leave_type_needed", "leave_dates_needed", "leave_dates_invalid", "leave_invalid", "not_yours", "leave_changed", "leave_decided",
+            "request_id_needed", "request_id_mismatch", "request_id_used", "in_progress", "too_old_to_save", "time_future", "time_invalid", "clock_invalid")) {
+            val words = LeaveSend.refusal(code)
+            assertTrue(code, words != null && words.endsWith(".") && !words.contains("_"))
+        }
+        assertEquals("Leave requests in the app are switched off by your company. Ask HR.", LeaveSend.refusal("leave_apply_off"))
+        // Frappe HR's own refusals come without a code: the server's sentence is shown.
+        assertNull(LeaveSend.refusal(null))
+        assertNull(LeaveSend.refusal("something_new"))
+        // Kept on the phone: a leave refusal with or without a code is final, told in these words.
+        assertTrue("Frappe HR's own refusal (its JSON frame, 417 or 403)", Outbox.lasting(MyHr.APPLY, null, framed = true))
+        assertFalse("a gateway's page or a proxy's code-less refusal: kept", Outbox.lasting(MyHr.APPLY, null))
+        assertTrue("any code the server named", Outbox.lasting(MyHr.APPLY, "something_new"))
+        assertTrue(MyHr.APPLY in Outbox.LATE_SAVES && MyHr.CANCEL in Outbox.LATE_SAVES)
+        assertTrue(Outbox.lasting(MyHr.CANCEL, "leave_decided"))
+        assertFalse(Outbox.lasting(MyHr.APPLY, "in_progress"))
+        assertTrue(Outbox.keeps(MyHr.APPLY))
+        assertTrue(Outbox.keeps(MyHr.CANCEL))
+    }
+
+    @Test
+    fun ls5ApprovedLeave() {
+        assertFalse(MyHr.canCancel(request(dec2, state = LeaveState.APPROVED), "EMP-A"))
+        assertTrue(MyHr.canCancel(request(dec2), "EMP-A"))
+        assertEquals("Approved leave can only be cancelled by your leave approver or HR.", LeaveSend.APPROVED_NOT_YOURS)
+    }
+
+    @Test
+    fun ls7WhichServer() {
+        assertTrue(LeaveSend.served("b0a2a89e096e"))
+        assertTrue("a newer server than any known", LeaveSend.served("0123456789ab"))
+        assertFalse("an older known one", LeaveSend.served("2fcbbe845df8"))
+        assertFalse("none", LeaveSend.served(null))
+        // b118 (14 Dec 2026): #359 (leave) merged before #364, #360, #362, so the owner's main after each has the leave calls.
+        for (main in listOf("3d64c8d6d057", "29d3a1b6e527", "215c6c8cbc7d", "a3beb9083b9d")) assertTrue(main, LeaveSend.served(main) && main in LeaveSend.CONTRACTS && main in SignIn.KNOWN_CONTRACTS)
+        // my_leave answers are kept for reading offline, as Frappe HR's list was; leave never goes with the send-only token.
+        assertTrue(LeaveSend.MINE in OfflineCopies.KEPT)
+        val kept = Pending("R-1", MyHr.APPLY, LeaveSend.applyArgs(form(dec2), "R-1"), "Leave", "leave|new|R-1", "leave|new|R-1", "u@example.com", 0)
+        assertFalse(BackgroundSend.may(kept, "u@example.com"))
+        assertFalse(BackgroundSend.may(kept.copy(method = MyHr.CANCEL, args = mapOf("name" to "LA-1")), "u@example.com"))
+    }
+
+    @Test
+    fun ls6OlderRequests() {
+        val rows = List(50) { request(dec2).copy(id = "LA-$it") }
+        assertEquals(50, LeaveSend.next(LeavePage(rows, 0, more = true)))
+        assertEquals(150, LeaveSend.next(LeavePage(rows, 100, more = true)))
+        assertNull(LeaveSend.next(LeavePage(rows, 0, more = false)))
     }
 }

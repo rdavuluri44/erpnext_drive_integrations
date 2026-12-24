@@ -1,0 +1,250 @@
+#!/usr/bin/python3
+"""The PC's clock at every start: the hardware clock read as local time where Windows is present, then the time from
+the network (owner, 21 December 2026: "detect and correct time to local in next update"; the approach agreed
+22 December 2026). Why and how are in tcclock.py.
+
+  thinclient-clock rtc      early in every start, before systemd-timesyncd (thinclient-clock-rtc.service): Windows
+                            present -> /etc/adjtime LOCAL and the system clock set from the hardware clock read as
+                            local time; the thin client only -> /etc/adjtime UTC, the clock as the kernel set it
+  thinclient-clock net      after the start (thinclient-clock-net.service): waits clock.server_wait_seconds for the
+                            internet time; without it, sets the clock from our own server's HTTPS answer
+  thinclient-clock status   one JSON line: Windows found or not, the mode, the internet time in use or not
+
+Nothing is shown on the screen; every step goes to the journal (and the support report). Nothing here stops the start:
+a failure is logged and the command ends with 0. The hardware clock is never written. Written with AI assistance
+(Claude Code).
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import zoneinfo
+from urllib.parse import urlsplit
+
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+sys.dont_write_bytecode = True
+import tcclock  # noqa: E402
+import tcsettings  # noqa: E402
+
+SYS_BLOCK = os.environ.get('THINCLIENT_SYS_BLOCK', '/sys/block')
+RTC_EPOCH = os.environ.get('THINCLIENT_RTC_EPOCH', '/sys/class/rtc/rtc0/since_epoch')
+ADJTIME = os.environ.get('THINCLIENT_ADJTIME', '/etc/adjtime')
+LOCALTIME = os.environ.get('THINCLIENT_LOCALTIME', '/etc/localtime')
+TIMEZONE = os.environ.get('THINCLIENT_TIMEZONE_FILE', '/etc/timezone')
+SYNCED = os.environ.get('THINCLIENT_TIMESYNC_SYNCED', '/run/systemd/timesync/synchronized')
+RUN = os.environ.get('THINCLIENT_CLOCK_RUN', '/run/thinclient/clock')
+CLOCK_FILE = os.environ.get('THINCLIENT_CLOCK_FILE', tcsettings.CLOCK_FILE)
+SOURCE = os.environ.get('THINCLIENT_SETTINGS_SOURCE', '/etc/thinclient/settings-source.json')
+DESK_URL = os.environ.get('THINCLIENT_DESK_URL_FILE', '/etc/thinclient/desk-url')
+UPDATE = os.environ.get('THINCLIENT_UPDATE_CONF', '/etc/thinclient/update.json')
+SETTLE_SECONDS = 3            # udev's first events (the PC's own disks appear) before the partitions are looked at
+POLL_SECONDS = 2              # how often the internet time is looked for while waiting
+RETRY_SECONDS = 15            # our servers did not answer: the next try (the internet time is looked for first)
+RETRIES = 20                  # then the clock stays as it is (about five minutes)
+REQUEST_SECONDS = 10
+
+
+def log(text):
+    print('thinclient-clock: ' + text, flush=True)
+
+
+class System:
+    """What the command does to the machine; the tests replace it."""
+
+    def run(self, command, timeout=10):
+        try:
+            return subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+        except (OSError, subprocess.SubprocessError):
+            return None
+
+    def probe(self, dev):
+        done = self.run(['blkid', '-p', '-o', 'export', dev], timeout=5)
+        return done.stdout if done is not None and done.returncode == 0 else ''
+
+    def settle(self):
+        self.run(['udevadm', 'settle', f'--timeout={SETTLE_SECONDS}'], timeout=SETTLE_SECONDS + 2)
+
+    def now(self):
+        return time.time()
+
+    def set_clock(self, seconds):
+        time.clock_settime(time.CLOCK_REALTIME, seconds)
+
+    def sleep(self, seconds):
+        time.sleep(seconds)
+
+    def synced(self):
+        return os.path.exists(SYNCED)
+
+    def ask(self, url):
+        """(Date header, sent, received) of one HTTPS request to our server, or None. The certificate is checked as for
+        any other request; an answer with an error status still carries the server's Date."""
+        request = urllib.request.Request(url, method='HEAD', headers={'User-Agent': 'thinclient-clock'})
+        sent = self.now()
+        try:
+            with urllib.request.urlopen(request, timeout=REQUEST_SECONDS) as answer:
+                date = answer.headers.get('Date')
+        except urllib.error.HTTPError as exc:
+            date = exc.headers.get('Date') if exc.headers else None
+        except (OSError, ValueError):
+            return None
+        return date, sent, self.now()
+
+
+def read(path):
+    try:
+        with open(path, encoding='utf-8') as handle:
+            return handle.read()
+    except OSError:
+        return ''
+
+
+def read_json(path):
+    try:
+        return json.loads(read(path) or 'null') or {}
+    except ValueError:
+        return {}
+
+
+def write_atomic(path, text):
+    if read(path) == text:
+        return
+    folder = os.path.dirname(path) or '.'
+    os.makedirs(folder, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix='.clock-')
+    with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+        handle.write(text)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+
+
+def local_zone():
+    """The image's time zone (its profile's timezone), and its name for the log."""
+    name = read(TIMEZONE).strip() or 'the image\'s zone'
+    try:
+        with open(LOCALTIME, 'rb') as handle:
+            return zoneinfo.ZoneInfo.from_file(handle, key=name), name
+    except (OSError, ValueError):
+        return zoneinfo.ZoneInfo('UTC'), 'UTC'
+
+
+def rtc(system):
+    system.settle()
+    dev = tcclock.windows_present(SYS_BLOCK, system.probe)
+    mode = tcclock.mode_for(dev)
+    write_atomic(ADJTIME, tcclock.ADJTIME[mode])
+    if mode == 'UTC':
+        log('no Windows on this PC: the hardware clock is read as UTC')
+        return 0
+    zone, name = local_zone()
+    done = os.path.join(RUN, 'rtc-done')
+    if os.path.exists(done) or system.synced():
+        log(f'Windows found ({dev}): the hardware clock is local time ({name}) and is never written; the clock was '
+            'already set at this start')
+        return 0
+    raw = read(RTC_EPOCH).strip()
+    if not raw.isdigit():
+        log(f'Windows found ({dev}): the hardware clock is local time ({name}) and is never written; it could not be '
+            'read, the clock waits for the network')
+        return 0
+    real = tcclock.rtc_as_local(int(raw), zone)
+    before = system.now()
+    system.set_clock(real)
+    os.makedirs(RUN, exist_ok=True)
+    write_atomic(done, f'{real}\n')
+    log(f'Windows found ({dev}): the hardware clock is local time ({name}) and is never written; the clock moved by '
+        f'{real - before:+.0f} s')
+    return 0
+
+
+def server_wait():
+    value = read_json(CLOCK_FILE).get('server_wait_seconds')
+    low, high = tcsettings.LIMITS['clock.server_wait_seconds']
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        return tcsettings.DEFAULTS['clock']['server_wait_seconds']
+    return value
+
+
+def our_servers():
+    return tcclock.server_urls(read_json(SOURCE).get('url'), read(DESK_URL), read_json(UPDATE).get('update_url'))
+
+
+def from_server(system, urls):
+    """True when one of our servers answered (the clock set, or already right)."""
+    for url in urls:
+        answer = system.ask(url)
+        if answer is None:
+            continue
+        date, sent, received = answer
+        seconds = tcclock.http_date(date)
+        if seconds is None:
+            continue
+        offset = tcclock.server_time(seconds, sent, received) - received
+        host = urlsplit(url).hostname or url
+        if system.synced():
+            log('the internet time arrived meanwhile; the clock is left to it')
+        elif tcclock.needs_step(offset):
+            system.set_clock(system.now() + offset)
+            log(f'no internet time: the clock was set from our server ({host}), moved by {offset:+.0f} s')
+        else:
+            log(f'no internet time: the clock matches our server ({host}) within {tcclock.SERVER_STEP_SECONDS} s')
+        return True
+    return False
+
+
+def net(system):
+    wait = server_wait()
+    deadline = system.now() + wait
+    while True:
+        if system.synced():
+            log('the internet time is in use')
+            return 0
+        if system.now() >= deadline:
+            break
+        system.sleep(POLL_SECONDS)
+    urls = our_servers()
+    if not urls:
+        log(f'no internet time after {wait} s and no https address of our servers here; the clock stays as it is')
+        return 0
+    for attempt in range(RETRIES):
+        if attempt:
+            system.sleep(RETRY_SECONDS)
+            if system.synced():
+                log('the internet time is in use')
+                return 0
+        if from_server(system, urls):
+            return 0
+    log(f'no internet time and no answer from our servers after {RETRIES} tries; the clock stays as it is')
+    return 0
+
+
+def status(system):
+    dev = tcclock.windows_present(SYS_BLOCK, system.probe)
+    print(json.dumps({'windows': dev, 'mode': tcclock.mode_for(dev), 'adjtime': (read(ADJTIME).strip().splitlines() or [''])[-1],
+                      'internet_time': system.synced(), 'server_wait_seconds': server_wait()}))
+    return 0
+
+
+def main(argv, system=None):
+    system = system or System()
+    command = argv[1] if len(argv) > 1 else ''
+    try:
+        if command == 'rtc':
+            return rtc(system)
+        if command == 'net':
+            return net(system)
+        if command == 'status':
+            return status(system)
+    except Exception as exc:   # noqa: BLE001  never stop the start
+        log(f'{command}: {type(exc).__name__}: {exc}')
+        return 0
+    print(__doc__.strip(), file=sys.stderr)
+    return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

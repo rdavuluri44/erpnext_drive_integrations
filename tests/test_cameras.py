@@ -212,6 +212,30 @@ class TestSiteTests(unittest.TestCase):
         self.assertLess(source.index("call('-A',staging,*local_proxy_rule(bridge_gateway()))"),
                         source.index("call('-A',staging,'-j','REJECT')"), 'before the final refusal')
 
+    def test_the_workspace_reaches_google_push_only_when_turned_on(self):
+        # P289 (owner, 17 December 2026): the test ERP rings the test phones through Google's push service; the
+        # firewall opens only its two hosts, on 443, and only when the profile turns it on.
+        sys.path.insert(0, str(ROOT / 'tools'))
+        import test_egress
+        resolve = lambda host: {'oauth2.googleapis.com': {'192.0.2.10'}, 'fcm.googleapis.com': {'192.0.2.11', '192.0.2.10'}}[host]
+        self.assertEqual(test_egress.allowed_push_addresses({}, resolve), set())
+        self.assertEqual(test_egress.allowed_push_addresses({'test_push': {'enabled': False}}, resolve), set())
+        self.assertEqual(test_egress.allowed_push_addresses({'test_push': {'enabled': True}}, resolve),
+                         {'192.0.2.10', '192.0.2.11'})
+        self.assertEqual(test_egress.PUSH_HOSTS, ('oauth2.googleapis.com', 'fcm.googleapis.com'))
+        with self.assertRaises(ValueError):
+            test_egress.allowed_push_addresses({'test_push': {'enabled': True}}, lambda host: {'::1'})
+        source = (ROOT / 'tools/test_egress.py').read_text()
+        self.assertLess(source.index("push=allowed_push_addresses(profile)"), source.index("call('-A',staging,'-j','REJECT')"),
+                        'before the final refusal')
+        self.assertIn("call('-A',staging,'-d',address,'-p','tcp','--dport','443','-j','ACCEPT')", source)
+
+    def test_a_rerun_removes_only_this_instance_s_old_staging_chains(self):
+        sys.path.insert(0, str(ROOT / 'tools'))
+        import test_egress
+        rules = '-N CTEST-abc\n-N CTEST-abc-111111\n-N CTEST-abc-222222\n-N CTEST-other-333333\n-N DOCKER-USER\n'
+        self.assertEqual(test_egress.stale_staging_chains(rules, 'CTEST-abc', 'CTEST-abc-222222'), ['CTEST-abc-111111'])
+
     def test_example_profile_feeds_valid_settings(self):
         example = json.loads((ROOT / 'deployment/test-runtime.example.json').read_text())['test_cameras']
         raw = dict(example, recorder_password='y' * 20)

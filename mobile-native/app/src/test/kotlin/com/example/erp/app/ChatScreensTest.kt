@@ -15,7 +15,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -122,10 +122,10 @@ class ChatScreensTest {
         }
     }
 
-    private val rooms = mapOf("Head office" to listOf("Engineering", "Notices-Announcements"), "Project 1" to listOf("Site A", "Stores"))
+    private val rooms = mapOf("Head office" to listOf("Engineering", "Site rules"), "Project 1" to listOf("Site A", "Stores"))
     private val threads = mapOf(
         "Engineering" to listOf("Revised drawings for block B"),
-        "Notices-Announcements" to listOf("The office is closed on Friday"),
+        "Site rules" to listOf("Helmets and safety shoes"),
         "Site A" to listOf("The concrete arrives at 11:00", "Incident: a worker slipped", "Water tanker comes on Monday"),
     )
 
@@ -165,7 +165,7 @@ class ChatScreensTest {
                     shown("This creates a task in Tasks with this message as its source.")
                     checkLayout("$name / make a task")
                     assertEquals(1, backs())
-                    tap("Store keeper")
+                    tap("Store keeper, M. Example")
                     tap("Make the task with your fingerprint")
                     shown(STAND_IN_TASK)
                     checkLayout("$name / task made")
@@ -197,7 +197,11 @@ class ChatScreensTest {
     fun onlyTheRoomsThePersonIsInAreShownAndUnreadFollowsWhatIsRead() {
         show()
         compose.waitForIdle()
-        assertEquals("the bar: 2 in Site A and 1 announcement; a room the person is not in does not count", 3, count)
+        // Walk R12: the bar's number is what the spaces show added up (no notices room, walk R14).
+        assertEquals("the bar: 2 in Site A; a room the person is not in does not count", 2, count)
+        absent("Notices")
+        reach(compose.onNode(hasText("Head office") and hasClickAction())).assertIsDisplayed()
+        assertEquals("Head office has nothing new", 1, compose.onAllNodes(hasText("new", substring = true) and hasClickAction()).fetchSemanticsNodes().size)
         absent("Project 2")
         tap("Head office")
         absent("Accounts")
@@ -213,7 +217,7 @@ class ChatScreensTest {
         back()
         compose.waitForIdle()
         absent("2 new")
-        assertEquals(1, count)
+        assertEquals(0, count)
     }
 
     @Test
@@ -222,7 +226,8 @@ class ChatScreensTest {
         tap("Project 1")
         tap("Site A")
         tap("The concrete arrives at 11:00", substring = true)
-        assertEquals("nothing to send yet, so no Send button", 0, nodes("Send"))
+        // Walk F2: Send is always there, switched off while there is nothing to send.
+        compose.onNode(hasText("Send") and hasClickAction()).assertIsNotEnabled()
         reach(compose.onNode(hasSetTextAction())).performTextInput("On my way")
         tap("Send")
         shown("On my way")
@@ -247,7 +252,7 @@ class ChatScreensTest {
         absent("Quiet for 72 hours")
         // A new conversation: no button until something is typed; then it opens, and is in the list.
         tap("Start a new conversation")
-        assertEquals(0, nodes("Start the conversation"))
+        compose.onNode(hasText("Start the conversation") and hasClickAction()).assertIsNotEnabled()
         reach(compose.onNode(hasSetTextAction())).performTextInput("Crane needed on Tuesday")
         tap("Start the conversation")
         heading("Crane needed on Tuesday")
@@ -256,14 +261,14 @@ class ChatScreensTest {
     }
 
     @Test
-    fun announcementsCanBeReadButNotWrittenWhenTheServerSaysSo() {
+    fun aRoomCanBeReadButNotWrittenWhenTheServerSaysSo() {
         show()
         tap("Head office")
-        tap("Notices-Announcements")
-        shown("You can read the announcements. The server has not let you post in this room.")
+        tap("Site rules")
+        shown("Only the company posts in this room.")
         assertEquals(0, nodes("Start a new conversation"))
-        tap("The office is closed on Friday", substring = true)
-        shown("You can read this conversation.")
+        tap("Helmets and safety shoes", substring = true)
+        shown("Only the company posts in this room.")
         assertEquals(0, compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().size)
         // A department room the person may write in has the writing line.
         back()
@@ -402,7 +407,7 @@ class ChatScreensTest {
         tap("Head office")
         tap("Engineering")
         tap("Revised drawings for block B", substring = true)
-        shown("Not sent: the chat server did not take it.")
+        shown("Not sent: the chat did not take it.")
         assertEquals("not on a message the server does not have", 2, nodes("Make a task"))
         tap("Signal: on (stand-in)")
         tap("Try again")
@@ -441,17 +446,17 @@ class ChatScreensTest {
         shown(Format.date(now.toLocalDate()))
         tap("1 day later")
         shown(Format.date(now.toLocalDate().plusDays(1)))
-        tap("Engineer")
+        tap("Engineer, A. Example")
         // No fingerprint: nothing is made, and the page stays.
         fingerprintMatches = false
         tap("Make the task with your fingerprint")
         shown("Not recognised. Nothing was signed.")
-        assertEquals(listOf("Add a task for Engineer: Pour on Friday?"), signed)
+        assertEquals(listOf("Add a task for Engineer, A. Example: Pour on Friday?"), signed)
         assertEquals(emptyList<String>(), calls)
         // Signed, but the answer was lost: the page is locked as sent, and says only what may have happened.
         fingerprintMatches = true
         tap("Make the task with your fingerprint")
-        shown("No answer from the server, so this task may already have been made. Look in Tasks before you try again")
+        shown("No answer came, so this task may already have been made. Look in Tasks before you try again")
         absent("same request")
         tap("Try again with your fingerprint")
         shown("Made: a task for Engineer.")
@@ -470,12 +475,12 @@ class ChatScreensTest {
         val calls = mutableListOf<String>()
         showScreen(mutableListOf(), mutableListOf(TaskResult.NoConnection, TaskResult.Saved(null, "Made.")), calls)
         tapFirst("Make a task")
-        tap("Site supervisor")
+        tap("Site supervisor, K. Example")
         tap("1 day later")
         tap("Make the task with your fingerprint")
         shown("may already have been made")
         // Locked: who and when are shown, not chosen.
-        assertEquals(0, nodes("Engineer"))
+        assertEquals(0, nodes("Engineer, A. Example"))
         assertEquals(0, nodes("1 day later"))
         assertEquals(0, nodes("Make the task with your fingerprint"))
         shown("Site supervisor")
@@ -498,7 +503,7 @@ class ChatScreensTest {
         val calls = mutableListOf<String>()
         showScreen(mutableListOf(), mutableListOf(TaskResult.NoConnection, TaskResult.Saved(null, "Made.")), calls)
         tapFirst("Make a task")
-        tap("Engineer")
+        tap("Engineer, A. Example")
         tap("Make the task with your fingerprint")
         shown("The first try may already have made it: look in Tasks before you make it again.")
         tap("Discard")
@@ -506,7 +511,7 @@ class ChatScreensTest {
         tapFirst("Make a task")
         tap("Make the task with your fingerprint")
         shown("Choose who does it.")
-        tap("Engineer")
+        tap("Engineer, A. Example")
         tap("Make the task with your fingerprint")
         assertEquals(2, calls.size)
         // "task <room> <message> <request ID> <who> <date>": a new request ID.
@@ -523,7 +528,7 @@ class ChatScreensTest {
     @Test
     fun aSecondTapOnSendOrTryAgainSendsNothingMore() {
         val calls = mutableListOf<String>()
-        val notSent = Message("c-1", "You", mine = true, text = "Can we meet?", at = now.minusMinutes(2), notSent = "the chat server did not take it.", clientId = "c-1")
+        val notSent = Message("c-1", "You", mine = true, text = "Can we meet?", at = now.minusMinutes(2), notSent = "the chat did not take it.", clientId = "c-1")
         showScreen(mutableListOf(SendResult.Accepted("t"), SendResult.Accepted("t")), mutableListOf(), calls, listOf(notSent))
         reach(compose.onNode(hasSetTextAction())).performTextInput("On my way")
         twice("Send")
@@ -540,7 +545,7 @@ class ChatScreensTest {
         holdFingerprint = { answer = it }
         showScreen(mutableListOf(), mutableListOf(TaskResult.Saved(null, "Made.")), calls)
         tapFirst("Make a task")
-        tap("Engineer")
+        tap("Engineer, A. Example")
         twice("Make the task with your fingerprint")
         // The same words, switched off, while the question is open.
         compose.onNode(hasText("Make the task with your fingerprint") and hasClickAction()).assertIsNotEnabled()
@@ -573,27 +578,31 @@ class ChatScreensTest {
         // The new chat's room, ready for a first message.
         heading("Project manager")
         shown("Start a new conversation")
-        back()
+        // Opened from the list, so Back returns to the list (walk F14).
         back()
         shown("One-to-one")
     }
 
     @Test
     fun thePinnedRoomAndTheOwnSiteComeFirstAndFollowTheirSettings() {
-        showWith(AppSettings.DEFAULTS)
+        // Nothing is pinned by default (the stand-in has no announcements room, walk R14): a room named by the server.
+        showWith(AppSettings.DEFAULTS.with(AppSettings.CHAT_PINNED_ROOMS, listOf("ho-rules"))!!)
         shown("PINNED")
-        // The pinned announcements room first, then the person's own site, then the rest in the server's order.
-        assertEquals(listOf("Notices-Announcements", "Project 1", "Head office"), titles().filter { it in setOf("Notices-Announcements", "Project 1", "Head office") })
-        tap("Notices-Announcements")
-        heading("Notices-Announcements")
+        // The pinned room first, then the person's own site, then the rest in the server's order.
+        assertEquals(listOf("Site rules", "Project 1", "Head office"), titles().filter { it in setOf("Site rules", "Project 1", "Head office") })
+        tap("Site rules")
+        heading("Site rules")
+        // Walk F14: Back from a pinned room returns to the list it was opened from, not into its space.
+        back()
+        shown("PINNED")
+        heading("Chat")
     }
 
     @Test
     fun withNothingPinnedAndTheServersOrderTheListIsAsTheServerSentIt() {
         showWith(AppSettings.DEFAULTS.with(AppSettings.CHAT_PIN_ANNOUNCEMENTS, false)!!.with(AppSettings.CHAT_OWN_SITE_FIRST, false)!!)
         absent("PINNED")
-        absent("Notices-Announcements")
-        assertEquals(listOf("Head office", "Project 1"), titles().filter { it in setOf("Notices-Announcements", "Project 1", "Head office") })
+        assertEquals(listOf("Head office", "Project 1"), titles().filter { it in setOf("Project 1", "Head office") })
     }
 
     @Test

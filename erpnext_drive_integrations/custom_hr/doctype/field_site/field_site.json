@@ -21,6 +21,11 @@
     "zone_approver",
     "outside_zones",
     "zone_max_distance_km",
+    "drawn_needs_site_confirm",
+    "site_map_file",
+    "site_map_version",
+    "site_map_made_at",
+    "site_map_info",
     "engineer_verification",
     "members",
     "assets"
@@ -137,6 +142,39 @@
       "fieldtype": "Float",
       "default": "30",
       "description": "P215: a new zone's centre lies within this distance of the site's point (1 to 200 km)."
+    },
+    {
+      "fieldname": "drawn_needs_site_confirm",
+      "label": "A zone drawn on the map counts only once confirmed on site",
+      "fieldtype": "Check",
+      "default": "1",
+      "description": "P298: admin setting (zone_settings). Default: required."
+    },
+    {
+      "fieldname": "site_map_file",
+      "label": "Site map file",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "description": "P298: the private PMTiles file (File name) made by tools/site_map; set only by site_map.upload."
+    },
+    {
+      "fieldname": "site_map_version",
+      "label": "Site map version",
+      "fieldtype": "Int",
+      "read_only": 1
+    },
+    {
+      "fieldname": "site_map_made_at",
+      "label": "Site map made at",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "site_map_info",
+      "label": "Site map details",
+      "fieldtype": "Small Text",
+      "read_only": 1,
+      "description": "P298: JSON: bounds, zooms, scene, credit, size and SHA-256 of the current map file."
     },
     {
       "fieldname": "engineer_verification",

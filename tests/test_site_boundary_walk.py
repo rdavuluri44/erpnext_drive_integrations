@@ -78,7 +78,8 @@ def fake_frappe():
         if doctype == 'Field Site Boundary Session':
             Walk.locked.append(('open sessions', for_update))
             rows = [s for s in Walk.sessions.values() if matches(s, filters)]
-            return Bag(name=rows[0].name, started_at=rows[0].started_at) if rows else None
+            # Only the fields asked for: a field taken out of `start`'s list is then missing here too.
+            return Bag({f: rows[0].get(f) for f in fields}) if rows else None
         if doctype == 'Field Site Boundary Token':
             return next((t.get(fields) for t in Walk.tokens if t.name == filters), None)
         return None
@@ -370,10 +371,10 @@ class Walk(unittest.TestCase):
     def closing(self, session, shape_error=None):
         s = self.s
         self.patch(s, 'phone_key_spki', lambda user: 'key')
-        self.patch(s.site_boundary, 'verify_recording', lambda key, signed, signature: {})
+        self.patch(s.site_boundary, 'verify_recording', lambda key, signed_, signature, *_: {})
         self.patch(s.site_boundary, 'matches_signed', lambda *a: None)
 
-        def validate(raw, limits):
+        def validate(raw, limits, corners=False):
             if shape_error:
                 raise s.RuleError('Too small.', shape_error)
             return [(p['latitude'], p['longitude'], p['accuracy_m']) for p in raw], 1234.0
@@ -413,6 +414,252 @@ class Walk(unittest.TestCase):
         Walk.tokens[0].status = 'Cancelled'
         self.assertEqual(self.closing(session)['code'], 'token_cancelled')
         self.assertEqual(Walk.sessions[session].status, 'Open', 'left open: the person cancels it, or it ends idle')
+
+
+    # ---------- P302: corner points ----------
+    def corners_on(self, on=True, longest=50.0, by_hand=15.0, least=3):
+        self.patch(self.s, 'corner_settings', lambda: (on, longest, by_hand))
+        self.patch(self.s, 'min_stood', lambda: least)
+
+    def test_the_corner_way_follows_the_admins_switch(self):
+        self.corners_on(False)
+        answer = self.s.start('SITE-1', way='corners')
+        self.assertEqual((answer['ok'], answer['code']), (False, 'corner_points_off'))
+        self.assertIn('switched off', answer['message'])
+        self.assertEqual(Walk.sessions, {}, 'nothing opened')
+        self.assertTrue(self.s.start('SITE-1')['ok'], 'walking still works while the corners are off')
+        Walk.sessions.clear()
+        self.corners_on()
+        answer = self.s.start('SITE-1', way='Corners')
+        self.assertEqual((answer['ok'], answer['way']), (True, 'corners'))
+        self.assertEqual(Walk.sessions[answer['session']].way, 'Corners')
+        again = self.s.start('SITE-1')
+        self.assertEqual((again['code'], again['way']), ('session_open', 'corners'), 'the phone goes on in that way')
+        self.assertEqual(self.s.start('SITE-2', way='drawn')['code'], 'way_invalid')
+
+    def test_a_typed_corner_keeps_where_one_stood_its_distance_and_direction(self):
+        self.corners_on()
+        session = self.s.start('SITE-1', way='corners')['session']
+        points = walk(3)
+        points[1].update(offset_m=12.345, offset_bearing=90, offset_by='compass')
+        self.assertEqual(self.add(session, points, seq=1), {'ok': True, 'count': 3})
+        kept = Walk.sessions[session].points
+        self.assertEqual((kept[1].latitude, kept[1].offset_m, kept[1].offset_bearing, kept[1].offset_by),
+                         (points[1]['latitude'], 12.35, 90.0, 'compass'))
+        self.assertIsNone(kept[0].offset_m)
+        self.assertTrue(self.add(session, points, seq=1)['repeated'], 'sent again: nothing twice')
+        points[1]['offset_m'] = 13
+        self.assertEqual(self.add(session, points, seq=1)['code'], 'seq_mismatch', 'another distance is another point')
+
+    def test_a_typed_corner_is_refused_outside_the_corner_way_and_beyond_the_limit(self):
+        self.corners_on(longest=30.0)
+        walked = self.started()
+        typed = walk(1)
+        typed[0].update(offset_m=10, offset_bearing=0, offset_by='compass')
+        answer = self.add(walked, typed, seq=1)
+        self.assertEqual(answer['code'], 'way_mismatch', 'only when tapping corners; not a corner to record again')
+        self.assertNotIn('bad', answer)
+        Walk.sessions.clear()
+        session = self.s.start('SITE-1', way='corners')['session']
+        typed[0].update(offset_m=30.5)
+        self.assertEqual(self.add(session, typed, seq=1)['code'], 'offset_too_far')
+        typed[0].update(offset_m=10, offset_bearing=None)
+        self.assertEqual(self.add(session, typed, seq=1)['code'], 'offset_invalid')
+        typed[0].update(offset_bearing=0, accuracy_m=90.0)
+        self.assertEqual(self.add(session, typed, seq=1)['code'], 'point_inaccurate', 'the standing spot is checked too')
+        self.assertEqual(Walk.sessions[session].points, [])
+
+    def test_a_direction_picked_by_hand_is_taken_only_up_to_its_own_limit(self):
+        self.corners_on(longest=50.0, by_hand=15.0)
+        session = self.s.start('SITE-1', way='corners')['session']
+        typed = walk(2)
+        typed[0].update(offset_m=15, offset_bearing=45, offset_by='hand')
+        typed[1].update(offset_m=16, offset_bearing=45, offset_by='hand')
+        answer = self.add(session, typed, seq=1)
+        self.assertEqual((answer['code'], answer['bad'], answer['count']), ('offset_too_far', [2], 0))
+        self.assertIn('Without the compass, a corner may be at most 15 m away.', answer['message'])
+        typed[1]['offset_by'] = 'compass'
+        self.assertEqual(self.add(session, typed, seq=1), {'ok': True, 'count': 2}, 'with the compass up to 50 m')
+
+    def test_the_server_names_only_the_corners_to_record_again(self):
+        self.corners_on(longest=50.0)
+        session = self.s.start('SITE-1', way='corners')['session']
+        self.add(session, walk(3), seq=1)
+        batch = walk(4, 3)
+        batch[1].update(offset_m=60, offset_bearing=10, offset_by='compass')  # corner 5
+        batch[3].update(offset_m=70, offset_bearing=10, offset_by='compass')  # corner 7
+        answer = self.add(session, batch, seq=4)
+        self.assertEqual((answer['code'], answer['bad'], answer['count']), ('offset_too_far', [5, 7], 3))
+        batch[2].update(offset_m=5, offset_bearing='x', offset_by='compass')  # corner 6 cannot be read: said first
+        answer = self.add(session, batch, seq=4)
+        self.assertEqual((answer['code'], answer['bad']), ('offset_invalid', [6]))
+        self.assertEqual(len(Walk.sessions[session].points), 3, 'nothing of the batch kept')
+        # The app keeps the others and sends them again without the failed ones, then those recorded again.
+        good = [batch[0], batch[2]]
+        good[1].update(offset_bearing=10)
+        self.assertEqual(self.add(session, good, seq=4), {'ok': True, 'count': 5})
+
+    def test_a_kept_corner_is_never_named_again_after_the_limit_was_lowered(self):
+        self.corners_on(longest=50.0)
+        session = self.s.start('SITE-1', way='corners')['session']
+        batch = walk(2)
+        batch[1].update(offset_m=40, offset_bearing=10, offset_by='compass')
+        self.add(session, batch, seq=1)
+        self.corners_on(longest=30.0)
+        self.assertEqual(self.add(session, batch + walk(1, 2), seq=1), {'ok': True, 'count': 3},
+                         'a resend after a lost answer: the kept corner is not checked against the new limit')
+
+    def test_close_computes_typed_corners_and_marks_them_in_the_boundary(self):
+        from erpnext_drive_integrations.custom_hr import site_boundary
+        self.corners_on()
+        session = self.s.start('SITE-1', way='corners')['session']
+        square = [(17.4, 78.4), (17.4, 78.401), (17.401, 78.401), (17.401, 78.4)]
+        stood = site_boundary.corner(*square[2], 20, 180)  # 20 m south of the third corner
+        points = [dict(latitude=a, longitude=b, accuracy_m=5.0, device_captured_at=f'2026-12-10T09:0{i}:00Z')
+                  for i, (a, b) in enumerate(square)]
+        points[2].update(latitude=stood[0], longitude=stood[1], offset_m=20, offset_bearing=0, offset_by='compass')
+        self.add(session, points, seq=1)
+        signed = []
+        self.patch(self.s, 'phone_key_spki', lambda user: 'key')
+        self.patch(self.s.site_boundary, 'verify_recording', lambda key, signed_, signature, *_: {})
+        self.patch(self.s.site_boundary, 'matches_signed', lambda payload, user, site, name, stored: signed.extend(stored))
+        self.patch(self.s, '_tell_project_managers', lambda site, doc: None)
+        answer = self.s.close(session, 'signed', 'signature')
+        self.assertTrue(answer['ok'], answer)
+        self.assertEqual(signed[2][4:], (20.0, 0.0, 'compass'), 'the signature covers the distance, direction and source')
+        self.assertEqual(len(signed[0]), 4)
+        boundary = next(d for d in Walk.sessions.values() if d.get('doctype') == 'Field Site Boundary')
+        rows = boundary.points
+        self.assertAlmostEqual(rows[2].latitude, square[2][0], places=6)
+        self.assertAlmostEqual(rows[2].longitude, square[2][1], places=6)
+        self.assertEqual((rows[2].offset_m, rows[2].offset_bearing, rows[2].offset_by), (20.0, 0.0, 'compass'),
+                         'marked as a typed corner')
+        self.assertIsNone(rows[0].get('offset_m'))
+        stood_row = Walk.sessions[session].points[2]
+        self.assertEqual((stood_row.latitude, stood_row.longitude), stood, 'the recording keeps where one stood')
+        self.assertTrue(11_700 < answer['area_m2'] < 11_900, answer)  # 111 m x 106 m
+
+    def test_a_typed_corner_that_crosses_the_edge_is_refused_by_the_shape_check(self):
+        self.corners_on()
+        session = self.s.start('SITE-1', way='corners')['session']
+        points = [dict(latitude=a, longitude=b, accuracy_m=5.0, device_captured_at=f'2026-12-10T09:0{i}:00Z')
+                  for i, (a, b) in enumerate([(17.4, 78.4), (17.401, 78.401), (17.4, 78.401), (17.4005, 78.4)])]
+        points[3].update(offset_m=50, offset_bearing=0, offset_by='compass')  # 50 m north of a spot on the west side: the sides cross
+        self.add(session, points, seq=1)
+        self.patch(self.s, 'phone_key_spki', lambda user: 'key')
+        self.patch(self.s.site_boundary, 'verify_recording', lambda key, signed_, signature, *_: {})
+        self.patch(self.s.site_boundary, 'matches_signed', lambda *a: None)
+        answer = self.s.close(session, 'signed', 'signature')
+        self.assertEqual(answer['code'], 'boundary_crosses')
+        # Owner, 21 December 2026 (#430): a corner walk is told in its own words.
+        self.assertEqual(answer['message'], 'The corners cross over each other. Tap them in order around the site.')
+        self.assertEqual(Walk.sessions[session].status, 'Refused')
+
+    def test_a_corner_walk_started_before_the_switch_went_off_still_finishes_or_cancels(self):
+        self.corners_on()
+        session = self.s.start('SITE-1', way='corners')['session']
+        square = [(17.4, 78.4), (17.4, 78.401), (17.401, 78.401), (17.401, 78.4)]
+        self.add(session, [dict(latitude=a, longitude=b, accuracy_m=5.0, device_captured_at=f'2026-12-10T09:0{i}:00Z')
+                           for i, (a, b) in enumerate(square)], seq=1)
+        self.corners_on(False)
+        answer = self.s.start('SITE-1', way='corners')
+        self.assertEqual((answer['code'], answer['session'], answer['count'], answer['way']),
+                         ('session_open', session, 4, 'corners'), 'resumed, not refused corner_points_off')
+        self.patch(self.s, 'phone_key_spki', lambda user: 'key')
+        self.patch(self.s.site_boundary, 'verify_recording', lambda key, signed_, signature, *_: {})
+        self.patch(self.s.site_boundary, 'matches_signed', lambda *a: None)
+        self.patch(self.s, '_tell_project_managers', lambda site, doc: None)
+        self.assertTrue(self.s.close(session, 'signed', 'signature')['ok'])
+        self.assertEqual(self.s.start('SITE-2', way='corners')['code'], 'corner_points_off', 'a new one is refused')
+
+    def test_a_corner_walk_open_while_the_switch_is_off_may_be_cancelled(self):
+        self.corners_on()
+        session = self.s.start('SITE-1', way='corners')['session']
+        self.add(session, walk(4), seq=1)
+        self.corners_on(False)
+        self.assertEqual(self.s.start('SITE-1', way='corners')['session'], session)
+        self.assertEqual(self.s.cancel(session), {'ok': True})
+        self.assertEqual(self.s.start('SITE-1', way='corners')['code'], 'corner_points_off')
+
+    def corner_walk(self, typed, least=3, count=4):
+        """A corner walk of `count` corners around a square, those in `typed` typed 1 m east of where one stood."""
+        self.corners_on(least=least)
+        session = self.s.start('SITE-1', way='corners')['session']
+        shape = [(17.4, 78.4), (17.4, 78.401), (17.4005, 78.4015), (17.401, 78.401), (17.401, 78.4)][:count]
+        points = [dict(latitude=a, longitude=b, accuracy_m=5.0, device_captured_at=f'2026-12-10T09:0{i}:00Z')
+                  for i, (a, b) in enumerate(shape)]
+        for i in typed:
+            points[i].update(offset_m=1, offset_bearing=90, offset_by='compass')
+        self.add(session, points, seq=1)
+        self.patch(self.s, 'phone_key_spki', lambda user: 'key')
+        self.patch(self.s.site_boundary, 'verify_recording', lambda key, signed_, signature, *_: {})
+        self.patch(self.s.site_boundary, 'matches_signed', lambda *a: None)
+        self.patch(self.s, '_tell_project_managers', lambda site, doc: None)
+        return session, self.s.close(session, 'signed', 'signature')
+
+    def test_a_corner_walk_with_too_few_corners_stood_on_is_refused_and_stays_open(self):
+        session, answer = self.corner_walk(typed=[1, 2])  # 2 stood on, 3 needed
+        self.assertEqual((answer['ok'], answer['code'], answer['least']), (False, 'too_few_stood', 3))
+        self.assertEqual(answer['message'], 'Stand on at least 3 corners. Type a corner only when you cannot reach it.')
+        self.assertEqual(Walk.sessions[session].status, 'Open', 'the walk stays open to tap more corners')
+
+    def test_too_few_corners_stood_on_is_said_before_any_signature_is_asked_for(self):
+        self.corners_on()
+        session = self.s.start('SITE-1', way='corners')['session']
+        points = [dict(latitude=a, longitude=b, accuracy_m=5.0, device_captured_at=f'2026-12-10T09:0{i}:00Z')
+                  for i, (a, b) in enumerate([(17.4, 78.4), (17.4, 78.401), (17.401, 78.401), (17.401, 78.4)])]
+        for i in (1, 2):
+            points[i].update(offset_m=1, offset_bearing=90, offset_by='compass')
+        self.add(session, points, seq=1)
+        answer = self.s.close(session, None, None)
+        self.assertEqual(answer['code'], 'too_few_stood', 'checked before the signature (not signature_needed)')
+        self.assertEqual(Walk.sessions[session].status, 'Open')
+
+    def test_standing_on_one_spot_again_and_again_counts_once(self):
+        # #430 (the owner's agent): tap at A, type, tap at A, type, tap at A does not reach 3.
+        self.corners_on()
+        session = self.s.start('SITE-1', way='corners')['session']
+        a = (17.4, 78.4)
+        points = [dict(latitude=a[0], longitude=a[1], accuracy_m=5.0, device_captured_at=f'2026-12-10T09:0{i}:00Z')
+                  for i in range(5)]
+        points[1].update(offset_m=40, offset_bearing=90, offset_by='compass')
+        points[3].update(offset_m=40, offset_bearing=0, offset_by='compass')
+        self.add(session, points, seq=1)
+        answer = self.s.close(session, None, None)
+        self.assertEqual((answer['code'], answer['least']), ('too_few_stood', 3))
+
+    def test_exactly_the_fewest_corners_stood_on_finishes(self):
+        self.assertTrue(self.corner_walk(typed=[1])[1]['ok'])  # 3 stood on, 3 needed
+
+    def test_more_corners_stood_on_than_the_fewest_finishes(self):
+        self.assertTrue(self.corner_walk(typed=[], least=3)[1]['ok'])  # 4 stood on
+
+    def test_the_admins_number_is_the_one_asked_for(self):
+        answer = self.corner_walk(typed=[], least=5)[1]  # 4 stood on, 5 needed
+        self.assertEqual((answer['code'], answer['least']), ('too_few_stood', 5))
+        self.assertIn('Stand on at least 5 corners.', answer['message'])
+
+    def test_typed_corners_alone_are_refused(self):
+        self.assertEqual(self.corner_walk(typed=[0, 1, 2, 3])[1]['code'], 'too_few_stood')
+
+    def test_a_walk_along_the_edge_has_no_fewest_corners_stood_on(self):
+        self.patch(self.s, 'min_stood', lambda: 20)
+        session = self.s.start('SITE-1')['session']
+        self.add(session, walk(4), seq=1)
+        self.patch(self.s, 'phone_key_spki', lambda user: 'key')
+        self.patch(self.s.site_boundary, 'verify_recording', lambda key, signed_, signature, *_: {})
+        self.patch(self.s.site_boundary, 'matches_signed', lambda *a: None)
+        self.patch(self.s, '_tell_project_managers', lambda site, doc: None)
+        self.assertNotEqual(self.s.close(session, 'signed', 'signature').get('code'), 'too_few_stood')
+
+    def test_the_fewest_corners_stood_on_is_an_admin_setting_from_3_to_20(self):
+        from erpnext_drive_integrations.custom_hr import app_settings
+        setting = app_settings.BY_KEY['boundary_corner_min_stood']
+        self.assertEqual(setting.default, 3)
+        self.assertEqual((app_settings.check(setting, 3), app_settings.check(setting, 20)), (3, 20))
+        for wrong in (2, 21, 'x'):
+            with self.subTest(wrong=wrong), self.assertRaises(app_settings.SettingError):
+                app_settings.check(setting, wrong)
 
 
 if __name__ == '__main__':

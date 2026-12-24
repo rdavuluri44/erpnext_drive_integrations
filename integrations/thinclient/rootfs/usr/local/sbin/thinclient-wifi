@@ -14,6 +14,7 @@ Without a vault (no stick data) the password stays in this PC's memory only, as 
   thinclient-wifi serve    serve the page on 127.0.0.1 only; when there is still no network after the wait (20 s, or
                            45 s when this stick has a saved network) and a Wi-Fi adapter exists, it marks
                            /run/thinclient/wifi-needed and restarts the kiosk (the kiosk never waits for this)
+  thinclient-wifi adapters print the Wi-Fi adapters and the network state (the support report's lines; tcnet)
 
 - Each start leaves a short note on the stick's data partition (wifi-start.log, the last 200 lines): whether the vault
   was open, how many networks were put back, and whether the PC got a network or the page was shown. No password is
@@ -23,6 +24,15 @@ Without a vault (no stick data) the password stays in this PC's memory only, as 
 - Before it scans, the Wi-Fi card is switched on: a soft block is lifted and iwd's adapter and device are powered.
   A card that still cannot be used (no driver in this system, a hardware switch, or held by Windows' Fast startup)
   is named on the page instead of an empty list (owner, 8 December 2026).
+- A USB Wi-Fi adapter without a working driver counts as an adapter: the page shows and names it with its USB ID,
+  also when it is still in its "driver CD" mode (P248, owner, 14 December 2026: a TP-Link dongle stayed at 0bda:1a2b
+  and no Wi-Fi page appeared). usb_modeswitch, in every image with Wi-Fi, normally switches such an adapter first.
+- The page does not give up after one scan (P248 follow-up, owner's real-dongle test, 14 December 2026: iwd's first
+  scan was not finished and the page said "No networks found" until "Look again" was pressed). An empty list is
+  scanned again by itself (SCAN_RETRIES times, SCAN_RETRY_SECONDS apart) while the page says "Looking for Wi-Fi
+  networks", and a USB adapter that is still being switched out of its driver CD mode, or whose driver is still
+  starting, is waited for (up to ADAPTER_WAIT_SECONDS) before its reason is shown. These are fixed timings, not admin
+  settings: they only cover how long a card takes to come up.
 - Listens on 127.0.0.1 only; accepts a request only from the page it serves (Host and Origin checked).
 - The password is never logged or put on a command line: it is written to iwd's file for that network (mode 600, in
   memory), and to the vault only after the network accepted it. A refused password is not kept.
@@ -40,6 +50,10 @@ import sys
 import tempfile
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+import tcnet  # noqa: E402   (P248: what network and which Wi-Fi adapters; shared with the enrolment page)
+import tcown  # noqa: E402   (P274: the partitions of the device this start came from)
 
 PORT = int(os.environ.get('THINCLIENT_WIFI_PORT', '8766'))
 IWD_DIR = os.environ.get('THINCLIENT_IWD_DIR', '/var/lib/iwd')
@@ -59,6 +73,11 @@ PLAIN = re.compile(r'^[A-Za-z0-9_-]+$')
 BUSCTL = os.environ.get('THINCLIENT_BUSCTL', 'busctl')
 IWD = 'net.connman.iwd'
 SECURITY = {'psk': '.psk', 'open': '.open', '8021x': '.8021x'}
+# P248 follow-up (14 December 2026): how the page waits for a card that is still coming up. Fixed, in one place.
+SCAN_RETRIES = 4            # an empty list is scanned again this many times before "No networks found"
+SCAN_RETRY_SECONDS = 3      # between two of those scans, and between two looks for an adapter that is coming up
+ADAPTER_WAIT_SECONDS = 60   # how long the page waits for a USB adapter being switched, or a card not ready yet
+SWITCH_GAP_SECONDS = 5      # at the end of the start wait: a USB adapter re-appears this soon after its switch
 
 REASONS = {
     'no-card': 'This PC has no Wi-Fi card. Connect a network cable.',
@@ -67,7 +86,12 @@ REASONS = {
     'switched-off': 'The Wi-Fi card is switched off by the PC itself: check a Wi-Fi switch or key. On a PC that also '
                     'runs Windows, start Windows once, choose Restart (not Shut down), and start this system again.',
     'not-ready': 'The Wi-Fi card is not ready. Wait a moment and try again.',
+    # P248: named with its USB ID, so the administrator can tell which adapter it is.
+    'usb-no-driver': 'A USB Wi-Fi adapter was found but has no working driver: {ids}. Connect a network cable, and '
+                     'tell the administrator this number.',
 }
+# Reasons that can clear by themselves within a minute: the page waits for them before it shows the reason.
+WAIT_REASONS = {'not-ready', 'no-card', 'usb-no-driver'}
 ERRORS = {
     f'{IWD}.Failed': 'Could not connect. Check the password and try again.',
     f'{IWD}.NotFound': 'That network is not in range any more.',
@@ -79,12 +103,12 @@ ERRORS = {
     f'{IWD}.InProgress': 'Already connecting. Wait a moment.',
 }
 
-PAGE = """<!doctype html><meta charset=utf-8><title>Wi-Fi</title>
+PAGE_TEMPLATE = """<!doctype html><meta charset=utf-8><title>Wi-Fi</title>
 <style>body{font:22px sans-serif;margin:6vh 12vw;color:#222}h1{font-size:34px;margin:0 0 .3em}
 #list{list-style:none;padding:0;margin:.6em 0;max-height:46vh;overflow:auto;border:1px solid #ddd;border-radius:8px}
 #list li{display:flex;justify-content:space-between;padding:.55em .8em;border-bottom:1px solid #eee;cursor:pointer}
 #list li:last-child{border-bottom:0}#list li.sel{background:#e8efff}#list li:focus{outline:3px solid #9bc5e5}
-.bars{letter-spacing:-2px;color:#1a56db}.lock{margin-left:.5em}
+.bars{letter-spacing:-2px;color:#1a56db}.lock{margin-left:.5em;vertical-align:-2px;color:#555}
 input,button{font:inherit;padding:.45em;margin:.3em 0;box-sizing:border-box}input{width:100%}
 button{background:#1a56db;color:#fff;border:0;border-radius:6px;padding:.45em 1.2em}button.plain{background:#eee;color:#222}
 #m{color:#555;min-height:2em}#m.err{color:#b42318}</style>
@@ -96,7 +120,11 @@ button{background:#1a56db;color:#fff;border:0;border-radius:6px;padding:.45em 1.
 <label id=pl>Password for <b id=chosen></b><input id=p type=password autocomplete=off></label>
 <button>Connect</button></form><p id=m></p>
 <script>
-const $=id=>document.getElementById(id),m=$('m');let pick=null;
+const $=id=>document.getElementById(id),m=$('m');let pick=null,gen=0;
+const RETRIES=@SCAN_RETRIES@,GAP=@SCAN_RETRY_SECONDS@*1000,WAIT=@ADAPTER_WAIT_SECONDS@*1000;
+// The padlock is drawn, not a character: the image's fonts (DejaVu, Liberation) have no padlock (P248 follow-up).
+const LOCK='<svg class=lock role=img aria-label=password width=14 height=16 viewBox="0 0 14 16">'+
+ '<title>password</title><path fill=currentColor d="M3 7V5a4 4 0 0 1 8 0v2h1.5v9h-11V7zm2 0h4V5a2 2 0 0 0-4 0z"/></svg>';
 function say(t,err){m.textContent=t;m.className=err?'err':''}
 function go(d){if(!d.desk||d.desk==='/'){say('Connected. Waiting for the settings of this computer...');return}
  say('Connected. Opening the Desk...');location=d.desk}
@@ -105,14 +133,19 @@ function choose(n,li){pick=n;for(const x of document.querySelectorAll('#list li'
  if(li)li.classList.add('sel');$('f').hidden=false;$('nl').hidden=!!n.name;$('pl').hidden=n.security==='open';
  $('chosen').textContent=n.name||'';$('p').value='';(n.name?$('p'):$('s')).focus();
  if(n.security==='open'&&n.name)say('This network has no password.')}
-async function look(){say('Looking for networks...');$('list').textContent='';
- const d=await (await fetch('/networks')).json();if(d.online)return go(d);
- if(!d.card.ok)return say(d.card.text,true);
- if(!d.networks.length)return say('No networks found. Look again, or choose Other network.',true);
+function look(){const g=++gen;$('list').textContent='';say('Looking for Wi-Fi networks\\u2026');scan(g,0,Date.now())}
+// An empty list is scanned again RETRIES times; a card that is still coming up is waited for (P248 follow-up).
+async function scan(g,empty,since){let d=null;try{d=await (await fetch('/networks')).json()}catch(e){}
+ if(g!==gen)return;if(d&&d.online)return go(d);
+ const again=n=>setTimeout(()=>{if(g===gen)scan(g,n,since)},GAP);
+ if(d&&!d.card.ok){if(d.card.wait&&Date.now()-since<WAIT){say('Waiting for the Wi-Fi adapter to get ready\\u2026');
+  return again(empty)}return say(d.card.text,true)}
+ if(!d||!d.networks.length){if(empty<RETRIES){say('Looking for Wi-Fi networks\\u2026');return again(empty+1)}
+  return say('No networks found. Look again, or choose Other network.',true)}
  say('');for(const n of d.networks){const li=document.createElement('li');li.tabIndex=0;
   li.innerHTML='<span></span><span><span class=bars></span><span class=lock></span></span>';
   li.firstChild.textContent=n.name;li.querySelector('.bars').textContent=bars(n.signal);
-  li.querySelector('.lock').textContent=n.security==='open'?'':'\\uD83D\\uDD12';
+  li.querySelector('.lock').outerHTML=n.security==='open'?'':LOCK;
   li.onclick=()=>choose(n,li);li.onkeydown=e=>{if(e.key==='Enter')choose(n,li)};$('list').append(li)}
  if(d.preferred){const i=d.networks.findIndex(n=>n.name===d.preferred);if(i>=0)choose(d.networks[i],$('list').children[i])}}
 async function poll(n){const d=await (await fetch('/status')).json();if(d.online)return go(d);
@@ -127,20 +160,19 @@ fetch('/status').then(r=>r.json()).then(d=>{if(d.online)go(d);else look()});
 // A saved network can connect while this page is up: move on by itself then (owner's HP, 9 December 2026).
 setInterval(async()=>{try{const d=await (await fetch('/status')).json();if(d.online)go(d)}catch(e){}},3000);
 </script>"""
+PAGE = (PAGE_TEMPLATE.replace('@SCAN_RETRIES@', str(SCAN_RETRIES))
+        .replace('@SCAN_RETRY_SECONDS@', str(SCAN_RETRY_SECONDS))
+        .replace('@ADAPTER_WAIT_SECONDS@', str(ADAPTER_WAIT_SECONDS)))
 
 
 # ---- the card ----
 
 def default_route():
-    try:
-        with open('/proc/net/route', encoding='ascii') as handle:
-            return any(line.split()[1] == '00000000' for line in handle.read().splitlines()[1:] if line.split())
-    except OSError:
-        return False
+    return tcnet.default_route()
 
 
 def wifi_devices():
-    return sorted(os.path.basename(p.rsplit('/wireless', 1)[0]) for p in glob.glob('/sys/class/net/*/wireless'))
+    return tcnet.wifi_devices()
 
 
 def read(path):
@@ -153,10 +185,12 @@ def read(path):
 
 def card_without_driver():
     """A PCI network controller of class 0x0280 (wireless) that no driver took."""
-    for device in glob.glob('/sys/bus/pci/devices/*'):
-        if read(os.path.join(device, 'class')).startswith('0x0280') and not os.path.exists(os.path.join(device, 'driver')):
-            return True
-    return False
+    return tcnet.pci_wifi_without_driver()
+
+
+def usb_without_driver():
+    """P248: the USB Wi-Fi adapters without a working driver, [(USB ID, 'driver-cd' or 'no-driver')]."""
+    return tcnet.usb_wifi_without_driver()
 
 
 def unblock():
@@ -215,9 +249,20 @@ def find(objs, interface):
 
 
 def card():
-    """Make the card usable; {'ok': bool, 'reason', 'text', 'station'}."""
+    """Make the card usable; {'ok': bool, 'reason', 'text', 'station', 'wait'}. 'wait' is true when the reason can
+    clear by itself soon (a USB adapter being switched or its driver starting, iwd not ready yet), so the page waits."""
+    state = card_state()
+    state['wait'] = not state['ok'] and state['reason'] in WAIT_REASONS
+    return state
+
+
+def card_state():
     hard = unblock()
     if not wifi_devices():
+        usb = usb_without_driver()
+        if usb:
+            return {'ok': False, 'reason': 'usb-no-driver', 'station': '',
+                    'text': REASONS['usb-no-driver'].format(ids=tcnet.usb_text(usb))}
         reason = 'no-driver' if card_without_driver() else 'no-card'
         return {'ok': False, 'reason': reason, 'text': REASONS[reason], 'station': ''}
     if hard:
@@ -396,11 +441,12 @@ def kernel_value(key):
 
 def data_device():
     """TC_DATA: on an office desktop by the ID its menu passed (tc_data=), never by the label, which a thin-client
-    stick plugged into the PC also has (owner, 10 December 2026); else (a stick) by the label."""
+    stick plugged into the PC also has (owner, 10 December 2026); else (a stick) the one on the disk this start came
+    from (P274), by the label only when that disk is not known."""
     uuid = kernel_value('tc_data')
     if re.match(r'^([0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})$', uuid):
         return f'/dev/disk/by-uuid/{uuid}'
-    return '/dev/disk/by-label/TC_DATA'
+    return tcown.own_partition('TC_DATA')
 
 
 def stick_ssid():
@@ -524,7 +570,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, json.dumps({'online': default_route(), 'desk': desk_url()}))
         if self.path == '/networks':
             state, found = networks()
-            card_view = {k: state[k] for k in ('ok', 'reason', 'text')}
+            card_view = {k: state.get(k, False) for k in ('ok', 'reason', 'text', 'wait')}
             return self._send(200, json.dumps({
                 'online': default_route(), 'desk': desk_url(), 'card': card_view, 'preferred': preferred(),
                 'networks': [{k: n[k] for k in ('name', 'security', 'signal')} for n in found]}))
@@ -573,6 +619,9 @@ def watch():
     """After the wait: no network and a Wi-Fi adapter: show the page (the start page opens it). Online: clear it."""
     started = time.time()
     if needed() == 0:
+        usb = usb_without_driver()
+        if usb and not wifi_devices():
+            note('a USB Wi-Fi adapter has no working driver: ' + tcnet.usb_text(usb))
         note(f'no network after {int(time.time() - started)} s: the Wi-Fi page is shown')
         show_page(True)
         while not default_route():
@@ -588,13 +637,27 @@ def wait_seconds():
     return SAVED_WAIT_SECONDS if saved_names() else WAIT_SECONDS
 
 
+def adapter_present():
+    """A Wi-Fi card, a built-in one without a driver, or a USB adapter in its driver CD mode or without a working
+    driver: each one gets the Wi-Fi page, which waits for an adapter that is still being switched."""
+    return bool(wifi_devices() or card_without_driver() or usb_without_driver())
+
+
 def needed():
     deadline = time.time() + wait_seconds()
     while time.time() < deadline:
         if default_route():
             return 1
         time.sleep(1)
-    return 0 if wifi_devices() or card_without_driver() else 1
+    # P248 follow-up: an adapter that usb_modeswitch is switching leaves the USB bus for a moment and comes back as a
+    # Wi-Fi adapter. Looking only once could fall in that gap and answer "no Wi-Fi card"; look a little longer.
+    for _ in range(SWITCH_GAP_SECONDS + 1):
+        if default_route():
+            return 1
+        if adapter_present():
+            return 0
+        time.sleep(1)
+    return 1
 
 
 def cmd_restore():
@@ -609,6 +672,9 @@ def main(argv):
         return needed()
     if len(argv) == 2 and argv[1] == 'restore':
         return cmd_restore()
+    if len(argv) == 2 and argv[1] == 'adapters':
+        print(tcnet.adapters_text())
+        return 0
     if len(argv) == 2 and argv[1] == 'serve':
         import threading
         unblock()

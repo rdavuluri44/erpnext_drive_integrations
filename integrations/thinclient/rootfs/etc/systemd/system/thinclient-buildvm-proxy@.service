@@ -1,0 +1,21 @@
+# One connection to the build VM (P279): started by thinclient-buildvm-proxy.socket, it starts the VM when it is not running,
+# logs the connection's source address (never what passes) and passes it to the VM's SSH on this machine's loopback,
+# which the firewall rule opens to this user only.
+[Unit]
+Description=Thin client build VM connection (P279)
+Requires=thinclient-buildvm.service
+After=thinclient-buildvm.service
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/local/sbin/thinclient-buildvm proxy
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+User=tcbuildproxy
+Group=tcbuildproxy
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes

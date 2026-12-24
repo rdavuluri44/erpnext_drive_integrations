@@ -20,7 +20,9 @@
 	const call = "/api/method/erpnext_drive_integrations.file_links.public.";
 	const say = (text, kind) => { $("said").textContent = text; $("said").className = kind || ""; };
 	const size = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : n >= 1024 ? Math.ceil(n / 1024) + " KB" : n + " bytes";
-	const day = (text) => { const d = new Date(String(text).replace(" ", "T")); return isNaN(d) ? text : d.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }); };
+	// Dates as dd-MMM-yy (22-Dec-26), the site's date format on our own pages (owner, 22 December 2026).
+	const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+	const day = (text) => { const d = new Date(String(text).replace(" ", "T")); return isNaN(d) ? text : String(d.getDate()).padStart(2, "0") + "-" + MONTHS[d.getMonth()] + "-" + String(d.getFullYear() % 100).padStart(2, "0"); };
 	// No cookie is sent: the page works the same for a visitor and for someone signed in to this site.
 	const post = (method, body) => fetch(call + method, { method: "POST", credentials: "omit",
 		headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body) });

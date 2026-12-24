@@ -1,0 +1,17 @@
+# Whether this thin client offers the build VM (P279; owner, 16 December 2026), at every start and whenever the
+# signed settings change (thinclient-settings restarts it). Holds nothing: when every condition holds it lets
+# thinclient-buildvm-proxy.socket listen on the private-network interface; otherwise it stops the socket and the VM and
+# writes why to the journal and the support report (never to the screen). Started at boot, before anyone signs in
+# (owner, 21 December 2026: "buildvm should always be available even before anyone signsin"). After the vault: next
+# to Windows it reads the installer's choice on TC_DATA (mounted by thinclient-tailnet prepare).
+[Unit]
+Description=Thin client build VM check (P279)
+After=thinclient-settings.service local-fs.target thinclient-host-mode.service thinclient-vault.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/thinclient-buildvm check
+PrivateMounts=yes
+
+[Install]
+WantedBy=multi-user.target

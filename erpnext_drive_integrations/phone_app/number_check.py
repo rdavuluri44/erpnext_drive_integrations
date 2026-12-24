@@ -686,8 +686,8 @@ def beat(battery_pct=None, charging=None, request_id=None, sent_at=None, signatu
     (option A: a copied token alone cannot keep a dead receiver alive) over `rules.signed_beat`, with its own
     `request_id` and `sent_at` (UTC, within BEAT_WINDOW_SECONDS of the server's clock). A repeat of a request ID
     counts once. Answers how often to check in (`every_s`), after how long a silence the admin is told
-    (`silent_after_s`), the word a message must carry to be handed over (`word`), and whether this receiver is in use
-    yet (`state`: `testing` or `confirmed`)."""
+    (`silent_after_s`), the word a message must carry to be handed over (`word`), whether this receiver is in use
+    yet (`state`: `testing` or `confirmed`) and how long it keeps a message that waits (`keep_s`, P310)."""
     from erpnext_drive_integrations.custom_hr import request_log
     row = _receiver()
     if not request_log.clean(request_id):
@@ -711,7 +711,8 @@ def beat(battery_pct=None, charging=None, request_id=None, sent_at=None, signatu
     minutes = signup.settings()['number_check_receiver_beat_minutes']
     state = frappe.db.get_value(RECEIVER, row['name'], 'state')
     return {'ok': True, 'every_s': minutes * 60, 'silent_after_s': rules.silent_after(minutes) * 60,
-            'word': rules.WORD, 'state': rules.RECEIVER_STATE.get(state, 'testing')}
+            'word': rules.WORD, 'state': rules.RECEIVER_STATE.get(state, 'testing'),
+            'keep_s': signup.settings()['number_check_late_hours'] * 3600}
 
 
 def wake(users=None):
@@ -808,9 +809,10 @@ def receive(sender, text, received_at=None, receiver=None):
 
 
 def sweep():
-    """Hourly: a check still `Waiting` a day after its code ended becomes `Expired`. Until then it stays, so a
-    message the receiver phone hands over late (it had no data) is still matched by when it arrived."""
-    before = now_datetime() - timedelta(hours=rules.LATE_HOURS)
+    """Hourly: a check still `Waiting` `number_check_late_hours` (a day by default, P310) after its code ended becomes
+    `Expired`. Until then it stays, so a message the receiver phone hands over late (it had no data) is still matched
+    by when it arrived."""
+    before = now_datetime() - timedelta(hours=signup.settings()['number_check_late_hours'])
     done = 0
     for row in frappe.get_all(DOCTYPE, filters={'state': rules.WAITING}, fields=['name', 'expires_at']):
         if not row.get('expires_at') or get_datetime(row['expires_at']) >= before:

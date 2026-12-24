@@ -32,12 +32,17 @@ copy_files = {
     '/app/document-worker.py': 'integrations/document-worker/document-worker.py',
     '/etc/nginx/conf.d/default.conf': 'integrations/website/nginx-default.conf',
     '/configure.py': 'integrations/chat/configure.py',
+    '/alerts_filter.py': 'integrations/chat/alerts_filter.py',
     '/app/config.json': 'integrations/chat/element-config.json',
+    '/scanner/start.sh': 'integrations/scanner/start.sh',
 }
-# Mount name -> repository file (the two identity proxies share the target /etc/nginx/nginx.conf).
+# Mount name -> repository file, where mounts of different stacks share one target (the two identity proxies
+# share /etc/nginx/nginx.conf; the chat stack's link files server shares the website's
+# /etc/nginx/conf.d/default.conf).
 identity_proxy_files = {
     'identity_support_gateway_0': 'integrations/authentik/identity-support/nginx.conf',
     'identity_support_invitations_1': 'integrations/authentik/invite-recovery/nginx.conf',
+    'chat_links_0': 'integrations/chat/links-nginx.conf',
 }
 # Mount target -> repository folder, copied (and branded) as a whole.
 copy_dirs = {'/opt/cloud-extension': 'integrations/dms',
@@ -52,6 +57,10 @@ editor_files = {
     '/var/www/onlyoffice/documentserver/web-apps/apps/api/wopi/editor-wopi.ejs': 'integrations/onlyoffice/editor-wopi.ejs',
     '/opt/cloud/patch_sdkjs.py': 'integrations/onlyoffice/patch_sdkjs.py',
 }
+# Mount target -> repository folder, copied unchanged (office editor plugins; P253).
+editor_dirs = {
+    '/var/www/onlyoffice/documentserver/sdkjs-plugins/visiblecells': 'integrations/onlyoffice/plugins/visiblecells',
+}
 
 RECORD = 'mount-record.json'
 
@@ -63,7 +72,7 @@ def source_of(item):
         return identity_proxy_files[item['path']]
     target = item['target']
     if item['stack'] == 'editor':
-        return editor_files.get(target)
+        return editor_files.get(target) or editor_dirs.get(target)
     return copy_files.get(target) or copy_dirs.get(target)
 
 

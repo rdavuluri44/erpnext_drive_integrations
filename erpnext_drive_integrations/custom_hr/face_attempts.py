@@ -42,7 +42,8 @@ def standing(employee, rules, now=None):
     now = now or now_datetime()
     row = _enrolment(employee)
     reset_at = get_datetime(row.standing_reset_at or row.enrolled_at) if (row.standing_reset_at or row.enrolled_at) else None
-    days = max(int(rules['reregistration_days']), face_offline.WEEK_DAYS, 1)  # the hand marks' rolling 7 days too
+    window = int(rules.get('face_count_window_days', face_offline.WEEK_DAYS))  # the hand marks' window too (P310)
+    days = max(int(rules['reregistration_days']), window, 1)
     since = add_days(now, -days)
     rows = frappe.get_all(LOG, filters={'employee': employee, 'at': ['>=', min(since, reset_at) if reset_at else since]},
                           fields=['kind', 'at', 'counts_as_failure', 'withdrawn'], order_by='at asc', limit=5000)

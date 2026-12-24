@@ -49,9 +49,9 @@ the phone syncs.
    1 December 2026), the phone opens **Mark by hand** and **Pick a name**. A hand mark or a picked name:
    - takes a photo, which the server compares afterwards with the worker's registered face;
    - **always waits for the project manager**, even at a site that approves automatically;
-   - counts: **`hand_marks_before_reregistration`** of them for one worker in a rolling 7 days (default 3, range 3
+   - counts: **`hand_marks_before_reregistration`** of them for one worker in the counting days (`face_count_window_days`, owner only; default 7, a rolling window) (default 3, range 3
      to 5) opens re-registration of that worker's face, and when your hand marks reach
-     **`hand_mark_review_percent`** of your team marks in a rolling 7 days (default 10 %, range 5 to 15) you are put
+     **`hand_mark_review_percent`** of your team marks in the same counting days (default 10 %, range 5 to 15) you are put
      on a supervisor review (HR and the project manager are told; P156).
    - Every picked name counts as a failed attempt, a match included (owner, 1 December 2026).
 4. **At the hourly limit of face checks** (`identify_per_hour`, `capture_per_hour`, default 120) the phone waits; the

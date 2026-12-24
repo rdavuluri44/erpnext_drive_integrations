@@ -7,7 +7,8 @@ sock_path=$1
 # The kiosk user's own runtime folder (a system unit's %U is the service manager's UID, not User=).
 XDG_RUNTIME_DIR=/run/user/$(id -u)
 export XDG_RUNTIME_DIR
-# The kiosk's Wayland screen (sway's main socket; wayvnc is not sandboxed, so sway gives it screen capture and input),
+# The kiosk's Wayland screen (sway's main socket; wayvnc is not sandboxed, so sway would give it screen capture and input;
+# --disable-input below keeps it to the screen),
 # in the kiosk user's runtime folder. The Web browser's own socket is elsewhere (the Web session's folder).
 sock=''
 for _ in $(seq 1 30); do
@@ -21,4 +22,8 @@ done
 [ -n "$sock" ] || { echo "thinclient-vnc: the kiosk screen is not there" >&2; exit 1; }
 export WAYLAND_DISPLAY="$sock"
 echo "thinclient-vnc: sharing $sock for an accepted support session"
-exec /usr/bin/wayvnc --unix-socket "$sock_path"
+# View-only, the baseline (owner, 21 December 2026: "only the screen is shared. remote admin can't operate or execute
+# any commands in the remote session. thats the baseline"). --disable-input ("Disable all remote input", wayvnc
+# src/main.c, in 0.9.1, the version in Debian 13): wayvnc binds no seat, virtual pointer, virtual keyboard or
+# clipboard, so a viewer's keys, clicks and pasted text never reach the thin client, whatever viewer is used.
+exec /usr/bin/wayvnc --disable-input --unix-socket "$sock_path"

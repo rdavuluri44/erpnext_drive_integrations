@@ -34,9 +34,23 @@ class HeadscaleModuleTest(unittest.TestCase):
         for rule in policy["acls"]:
             self.assertEqual(rule["action"], "accept")
         client_rules = [r for r in policy["acls"] if "tag:phone" in r["src"]]
-        self.assertEqual(len(client_rules), 1)
-        self.assertEqual(client_rules[0]["dst"], ["tag:server:443"])
-        for tag in ("tag:admin", "tag:phone", "tag:thinclient", "tag:server"):
+        self.assertEqual(client_rules, [{"action": "accept", "src": ["tag:phone"], "dst": ["tag:erp:443"]}],
+                         "P241: phones reach the ERP only, on 443")
+        self.assertEqual([r for r in policy["acls"] if r["src"] == ["tag:thinclient"]][0]["dst"], ["tag:server:443"])
+        self.assertEqual(policy["tagOwners"]["tag:erp"], ["group:admins"])
+        # P308 (owner, 20 December 2026): LocalSend between thin clients only, on its port only.
+        to_thin = [r for r in policy["acls"] if any(d.startswith("tag:thinclient:") for d in r["dst"])
+                   and r["src"] == ["tag:thinclient"]]
+        self.assertEqual(to_thin, [{"action": "accept", "src": ["tag:thinclient"], "dst": ["tag:thinclient:53317"]}])
+        self.assertFalse([d for r in policy["acls"] if r["src"] in (["tag:phone"], ["tag:erp"])
+                          for d in r["dst"] if d.startswith("tag:thinclient")])
+        # P374: a server reaches a thin client only by the signed nudge, one UDP datagram to its LocalSend port
+        self.assertEqual([r for r in policy["acls"] if r["src"] == ["tag:server"]
+                          and any(d.startswith("tag:thinclient") for d in r["dst"])],
+                         [{"action": "accept", "src": ["tag:server"], "proto": "udp", "dst": ["tag:thinclient:53317"]}])
+        self.assertEqual(sorted(d for r in policy["acls"] if r["src"] == ["tag:thinclient"] for d in r["dst"]),
+                         ["tag:server:443", "tag:signin-gate:443", "tag:thinclient:53317"])
+        for tag in ("tag:admin", "tag:phone", "tag:thinclient", "tag:server", "tag:erp"):
             self.assertIn(tag, policy["tagOwners"])
 
 
@@ -89,7 +103,7 @@ class RenderTest(unittest.TestCase):
         policy = _policy(render.render_policy(PROFILE))
         self.assertEqual(policy["groups"]["group:admins"], ["admin@", "admin-person@example.com"])
         self.assertIn({"action": "accept", "src": ["group:admins"], "dst": ["*:*"]}, policy["acls"])
-        self.assertEqual([r for r in policy["acls"] if "tag:phone" in r["src"]][0]["dst"], ["tag:server:443"])
+        self.assertEqual([r for r in policy["acls"] if "tag:phone" in r["src"]][0]["dst"], ["tag:erp:443"])
 
     def test_the_build_vm_is_reached_only_by_the_developer_pc_on_ssh(self):
         policy = _policy((MODULE / "policy.hujson").read_text(encoding="utf-8"))

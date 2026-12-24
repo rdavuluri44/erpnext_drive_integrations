@@ -12,7 +12,7 @@
   {
     "name": "Office mail identity mapping",
     "scope_name": "office_mail",
-    "expression": "mailboxes = {\"alex@example.com\": \"alex@example.com\"}\nmailbox = mailboxes.get(request.user.email.lower())\nif not mailbox:\n    raise ValueError(\"No office mailbox assigned to this identity\")\nreturn {\"office_mailbox\": mailbox}"
+    "expression": "# Discovery (/.well-known/openid-configuration) evaluates scope mappings for the\n# anonymous user (guardian's \"AnonymousUser\") to list the claims; nobody is signed in\n# there, so give no claim instead of an error. A signed-in person without a mailbox\n# is still refused below.\nif request.user is None or not request.user.is_authenticated or request.user.username == \"AnonymousUser\":\n    return {}\n# One list (P294): the person's office_mailbox attribute in the sign-in service; the ERP reads the same attribute.\nmailbox = request.user.attributes.get(\"office_mailbox\")\nif not mailbox:\n    raise ValueError(\"No office mailbox assigned to this identity\")\nreturn {\"office_mailbox\": mailbox}"
   },
   {
     "name": "Office Files group membership",
@@ -22,6 +22,6 @@
   {
     "name": "Chat name",
     "scope_name": "chat",
-    "expression": "name = request.user.attributes.get(\"chat_name\")\nif not name:\n    raise ValueError(\"No chat name assigned to this identity\")\nreturn {\"chat_name\": name}"
+    "expression": "# Discovery (/.well-known/openid-configuration) evaluates scope mappings for the\n# anonymous user (guardian's \"AnonymousUser\") to list the claims; nobody is signed in\n# there, so give no claim instead of an error. A signed-in person without a chat name\n# is still refused.\nuser = request.user\nif user is None or not user.is_authenticated or user.username == \"AnonymousUser\":\n    return {}\nname = user.attributes.get(\"chat_name\")\nif not name:\n    raise ValueError(\"No chat name assigned to this identity\")\nreturn {\"chat_name\": name}"
   }
 ]

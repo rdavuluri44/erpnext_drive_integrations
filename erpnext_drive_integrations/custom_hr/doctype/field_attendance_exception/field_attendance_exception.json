@@ -34,6 +34,10 @@
     "state",
     "cause",
     "action_taken",
+    "action_choice",
+    "action_choice_by",
+    "action_choice_at",
+    "closed_at_reject",
     "attendance_record",
     "correction_reason",
     "column_review",
@@ -239,6 +243,33 @@
       "label": "Action taken",
       "fieldtype": "Small Text",
       "description": "What was done so the lapse does not repeat (at most 2,000 characters)."
+    },
+    {
+      "fieldname": "action_choice",
+      "fieldtype": "Data",
+      "label": "What was done (tapped)",
+      "read_only": 1
+    },
+    {
+      "fieldname": "action_choice_by",
+      "fieldtype": "Link",
+      "options": "User",
+      "label": "Tapped by",
+      "read_only": 1
+    },
+    {
+      "fieldname": "action_choice_at",
+      "fieldtype": "Datetime",
+      "label": "Tapped at",
+      "read_only": 1
+    },
+    {
+      "fieldname": "closed_at_reject",
+      "fieldtype": "Check",
+      "label": "Closed at the rejection",
+      "default": "0",
+      "read_only": 1,
+      "description": "P316: closed at once by the project manager's Reject with the cause Supervisor (the supervisor's mistake)."
     },
     {
       "fieldname": "attendance_record",

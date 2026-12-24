@@ -1,0 +1,33 @@
+{
+  "doctype": "DocType",
+  "name": "Mail Check Settings",
+  "module": "Onboarding",
+  "issingle": 1,
+  "custom": 0,
+  "field_order": ["help", "stuck_after_minutes", "bell_repeat_hours"],
+  "fields": [
+    {
+      "fieldname": "help",
+      "fieldtype": "HTML",
+      "options": "<p>The hourly email check tells the System Managers (bell) and the admin alert inbox when the business system's mail stops: the mail server does not answer, sending is suspended or muted, mail fails, or mail waits too long.</p>"
+    },
+    {
+      "fieldname": "stuck_after_minutes",
+      "fieldtype": "Int",
+      "label": "Report mail still not sent after (minutes)",
+      "default": "60",
+      "description": "15 to 1440. Mail waiting for a later send time does not count."
+    },
+    {
+      "fieldname": "bell_repeat_hours",
+      "fieldtype": "Int",
+      "label": "Repeat the bell notification at most every (hours)",
+      "default": "6",
+      "description": "1 to 24. The alert inbox keeps one open alert meanwhile and closes it when mail works again."
+    }
+  ],
+  "permissions": [
+    {"role": "System Manager", "read": 1, "write": 1, "create": 1}
+  ],
+  "track_changes": 1
+}

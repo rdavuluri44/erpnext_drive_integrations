@@ -237,7 +237,8 @@ def binding_last_seen(binding,now):
     return now
 
 def touch(binding):
-    """A tablet's native token was used now (P172: idle time); written at most once a minute."""
+    """A native token was used now (P172: a tablet's idle time; P311: the key phone's app opened, for the
+    send-only token's `send_key_idle_days`); written at most once a minute."""
     now=int(time.time())
     if 'last_seen' in binding.keys() and binding['last_seen'] and now-int(binding['last_seen'])<sso.TOUCH_EVERY:return
     with sso.registry() as db:

@@ -22,6 +22,15 @@ redundant or irrelevant.
 
 ## Steps
 
+0. **Phone app: the weekly plan** (owner, 19 December 2026; P300; `AGENTS.md`, "Phone app: one plan a week"). Phone-app
+   work is agreed once a week, on Sunday, by the owner, the MD and both agents. Proposals come in two parts (the
+   problem or objective, then the solution), reviewed beforehand by the owner's agent (agree or disagree, the better
+   way if any). The owner's agent writes the week's plan in the private records and opens a P item for each agreed
+   piece, with an `**Agreed by:**` line naming the meeting. During the week the owner's agent merges planned pull
+   requests without asking the owner when they are in scope, both agents agree, checks are green, its review has no
+   blocker and nothing conflicts; anything else stops that and goes back to the owner and the MD. The developer's agent
+   builds the app and the server side it needs; both agents review every pull request, and a disagreement stops the
+   work and goes to the owner and the MD. Production releases stay with the owner.
 1. **Which list** (owner, 28 November 2026): a **P item** for work in the public repository; a **PP item** for anything
    about accounts, clients, commercial matters or anything that must stay private. If unclear, ask the owner. PP work
    that needs a public change gets its own public-safe P item; public text never names a PP item.

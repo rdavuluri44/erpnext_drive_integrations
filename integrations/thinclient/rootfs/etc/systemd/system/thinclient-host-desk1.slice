@@ -1,0 +1,11 @@
+# Desk 1's slice (P281; owner, 16 December 2026: "1st priority to desk-1, 2nd to desk-2 and build.vm gets least
+# priority on resources"). Processor and disk weights: desk 1 1000, desk 2 400, desk 3 200, desk 4 100, the build VM
+# idle. Its memory protection (MemoryLow) is set when the desk starts, from the desk's memory (tchost.slice_properties):
+# desk 1 whole, desk 2 half, desks 3 and 4 none.
+[Unit]
+Description=Thin client desk 1 (P281)
+Before=slices.target
+
+[Slice]
+CPUWeight=1000
+IOWeight=1000

@@ -62,4 +62,6 @@ override_whitelisted_methods = {
 auth_hooks = [_entry + "check_rest"]
 # The marks on workflow transitions, and HRMS's own blocks on approving one's own leave and expense claims (P118).
 after_migrate = "erpnext_drive_integrations.notifications.setup.install"
-scheduler_events = {"hourly": [_service + "remind", _service + "mail_notices"], "daily": [_service + "purge"]}
+scheduler_events = {"hourly": [_service + "remind", _service + "mail_notices"], "daily": [_service + "purge"],
+                    # P299: a decision or work whose send job was lost is queued again
+                    "cron": {"* * * * *": [_service + "sweep"]}}

@@ -131,9 +131,10 @@ def notices(logs=(), records=(), waiting=(), alerts=()):
     state, site, at, read}. waiting: keys (doctype/name) of things already under "Needs my decision"; they are not
     repeated here. alerts: open system alerts (see `alerts_first`). A notice clears when it is read, so read ones
     are left out. A notification and a record about the same thing are one notice; the notification keeps its
-    subject.
+    subject, and the record's reason (P325: the word the phone app knows a notice by).
     """
     skip, items, seen = set(waiting), [], set()
+    reasons = {_key(r.get('doctype'), r.get('name')): r.get('reason') for r in records if r.get('reason')}
     for row in logs:
         thing = _key(row.get('doctype'), row.get('docname'))
         has_thing = bool(row.get('doctype') and row.get('docname'))
@@ -147,7 +148,8 @@ def notices(logs=(), records=(), waiting=(), alerts=()):
         seen.add(key)
         items.append({'key': key, 'source': 'notification', 'kind': 'notice', 'doctype': row.get('doctype') or None,
                       'name': row.get('docname') or None, 'subject': row.get('subject') or '',
-                      'reason': None, 'state': None, 'site': None, 'at': _stamp(row.get('at')), 'unread': True})
+                      'reason': reasons.get(thing) if has_thing else None, 'state': None, 'site': None,
+                      'at': _stamp(row.get('at')), 'unread': True})
     for row in records:
         thing = _key(row.get('doctype'), row.get('name'))
         if thing in skip or thing in seen or not row.get('doctype') or not row.get('name') or row.get('read'):

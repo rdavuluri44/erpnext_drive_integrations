@@ -58,7 +58,9 @@ when nothing that runs changed: owner, 26 November 2026, P91); never on the oper
    them with the files installed on the proxy, and install every difference; a route on test that production lacks is
    part of this release (owner, 8 December 2026).
 8. **Check what test could not cover**, right after promotion: a browser and protocol check of the affected apps
-   (production-only route files, sign-in).
+   (production-only route files, sign-in). **Every ERP release:** `python3 tools/check_erp_mail.py --site <site>
+   --suffix <ERP stack suffix>` on the ERP host must end in `SUMMARY 4 of 4 roles reach the outgoing mail server`
+   (P261); a FAIL is a failed step (see "When it goes wrong").
 9. **Drift check.** Run `tools/drift_check.py` on production with its config. Every stack must be clean (exit 0).
    The release is not finished while it reports drift. It also compares the mounted runtime files (P99): a file
    "changed by hand" or "behind" is drift; "not compared" means no record yet (listed, not a failure).

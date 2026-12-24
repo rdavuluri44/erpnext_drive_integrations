@@ -39,7 +39,7 @@ Render the example domain and deploy these public files through the native oCIS 
 | config/app-registry.yaml | Office MIME registry (default app ONLYOFFICE); DOCX/XLSX/PPTX creation enabled, ODF creation disabled |
 | config/csp.yaml | Native Web CSP; only the retained portal origin is included in the example |
 | config/apps.yaml | Native external-app registry |
-| workspace.js | Serve as `/assets/apps/cloud-workspace/workspace-20261205-desk11.js` |
+| workspace.js | Serve as `/assets/apps/cloud-workspace/workspace-20261224-erp.js` |
 | mail-picker.js | Serve as `/assets/apps/office-mail-picker/bridge.js` |
 
 The native oCIS Web config and app-registry environment variables must point to these mounted files. Preserve upstream CSP directives when adapting hosts; frame ancestors, WOPI hosts and cross-window message origins must match the intended installation.
@@ -48,10 +48,27 @@ Create the Drive web provider with public client ID `office-web`, global issuer 
 
 Deploy ONLYOFFICE Docs on `office.example.com` (module `onlyoffice-editor`, `integrations/onlyoffice/README.md`) and the oCIS collaboration service with matching WOPI configuration: the editor's `ipfilter` names the collaboration service, and both use the same JWT. The editor's layout and private sheet views come from its patched WOPI start page, re-applied on every editor upgrade (register entry OFFICE-1 in `docs/upstream-customizations.md`). Collabora was used until November 2026 and retired with P42.
 
+File tabs (P277): inside the Desk the workspace adapter tells the Desk what its page shows (a file open in an
+editor, whether its changes are still saving, or the place it is at) and, once the Desk keeps file tabs, offers a
+file about to open in a page that already holds another file to the Desk first (through ownCloud Web's router), so
+every open file keeps its own page and editor; a file Drive would open in a new window (its Open dialog, a link)
+becomes a file tab too. Ctrl+PageUp / Ctrl+PageDown (Alt+PageUp / Alt+PageDown until 20 December 2026) and Ctrl+Tab (Alt+Tab until 24 December 2026, P198) pressed in Drive go to the Desk. File tabs are for thin clients
+only (owner, 18 December 2026): on a PC the Desk says "new-tabs" instead, and a file about to open in Drive's page in
+the Desk opens in a new browser tab from the person's click; the page stays where it was. See `docs/guides/desk-portal.md`, "Files open at once", and register DRIVE-1.
+
 Thin clients (P190, P219): inside the Desk the workspace adapter saves a file the Desk hands over into the person's
 Personal space, folder Downloads (`save-download`), and for the Desk's "Add a file from Drive" lists the person's
 spaces and folders (`web-files`) and reads one file up to the Desk's limit (`web-file`), always with the person's own
 sign-in and reading only; see `docs/guides/thin-client-web.md`.
+
+The Open dialog over the editor (Drive's ⋮ → Open, P275): the workspace adapter makes it cover about 75% of the
+screen (87% of the width and height), lets Esc close it like its Cancel button, and lists the person's ten files
+changed recently in its left pane (Drive's own search, newest first, opened through `/f/<file id>` in a new tab);
+see `docs/guides/office-editor.md`.
+
+Recent files in Drive's left pane (P268): under the pane's entries, "Recent" lists the ten files changed last
+(the same search as the Open dialog's list), each with its name and time; a click opens `/f/<file id>` through
+`window.open`, which the file-tabs block hands to the Desk; see `docs/guides/drive-and-work-photos.md`.
 
 The workspace adapter hides duplicate Drive chrome in editors, retains filename/actions, slims TXT/Markdown headers and checks exact editor origins before processing messages. The attachment bridge never transfers an OIDC token to Mail. The native Office hostname remains required for WOPI/editing even without an Office launcher.
 
@@ -62,6 +79,8 @@ Per-owner worker credentials and application data remain private. Editing-format
 ## Tests
 
 - `tests/test_rebuild_templates.py`
+- `tests/test_drive_open_dialog.py` (the Open dialog over the editor, P275)
+- `tests/test_drive_recent.py` (recent files in Drive's left pane, P268)
 
 Run all suites offline with `python tools/run_unit_tests.py` in the matching ERP Python environment.
 

@@ -102,6 +102,8 @@ class Bootstrap(unittest.TestCase):
         self.assertIn('data_epoch=handshake.data_epoch()', body)
         self.assertIn('contract=contract.FINGERPRINT', body)
         self.assertIn("minimum_app_version=contract.minimum(frappe.conf.get('mobile_minimum_app_version'))", body)
+        # P298: the phone offers drawing a zone on the map only when this is there.
+        self.assertIn('drawn_zones=site_zones.drawn_capability()', body)
 
     def test_the_handshake_is_documented_for_the_apps(self):
         readme = (APP / 'custom_hr/README.md').read_text(encoding='utf-8')

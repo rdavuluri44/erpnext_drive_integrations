@@ -154,6 +154,10 @@ sessions = types.ModuleType('frappe.sessions')
 sessions.get_csrf_token = lambda: 'token-for-' + SITE.user
 frappe.sessions = sessions
 sys.modules.update({'frappe': frappe, 'frappe.utils': utils, 'frappe.sessions': sessions})
+# P297: notices marked read drop the person's phone app home; the home itself is tested in test_app_home.py.
+HOMES = []
+HOME = types.SimpleNamespace(changed=HOMES.append)
+sys.modules['erpnext_drive_integrations.phone_app.home'] = HOME
 
 from erpnext_drive_integrations.team_tasks import api, inbox, inbox_rules, rules  # noqa: E402
 
@@ -221,6 +225,7 @@ class Grouping(unittest.TestCase):
         self.assertEqual([(n['key'], n['name']) for n in found],
                          [('record/R2', 'F-1'), ('log/N1', 'L-1')], 'a read notice has cleared')
         self.assertEqual(found[1]['subject'], 'Your leave was approved')
+        self.assertEqual(found[1]['reason'], 'approved', "P325: the log keeps the record's reason (the app's word)")
         read_log = inbox_rules.notices(logs=[{'name': 'N1', 'doctype': 'Leave Application', 'docname': 'L-1',
                                               'read': 1, 'at': stamp(1)}],
                                        records=[{'record': 'R1', 'doctype': 'Leave Application', 'name': 'L-1',
@@ -293,6 +298,8 @@ class Calls(unittest.TestCase):
     """The real calls over the stand-in site."""
 
     def setUp(self):
+        # Another test file run in the same process may have left its own stand-in of the home here.
+        sys.modules['erpnext_drive_integrations.phone_app.home'] = HOME
         SITE.conf = {}
         SITE.fields = {}
         SITE.doctypes = {'Notification Record', 'System Alert'}
@@ -402,6 +409,25 @@ class Calls(unittest.TestCase):
         self.assertEqual(SITE.store['Notification Log']['N2']['read'], 0)
         self.assertEqual(inbox.home()['inform'], [])
         self.assertEqual(inbox.read('["log/N1"]')['marked'], 1, 'the keys may come as JSON text')
+        self.assertEqual(HOMES[-2:], [[MECH], [MECH]], 'the home counts unread notices: dropped at each read')
+        HOMES.clear()
+        self.assertEqual(inbox.read(['log/N2'])['marked'], 0)
+        self.assertEqual(HOMES, [], 'nothing marked: nothing dropped')
+
+    def test_reading_a_notification_reads_the_persons_record_about_the_same_thing_so_no_mail_follows(self):
+        # P325: the HR notice (and the project manager change's) is a bell plus an `inform` record, one notice
+        # under the bell's key; the 4-hour mail goes only for records without `read_at`.
+        SITE.fields = {'Notification Record': ('read_at',)}
+        records = SITE.store['Notification Record']
+        SITE.store['Notification Log']['N3'] = {'for_user': MECH, 'subject': 'A rejected day', 'read': 0,
+                                                'document_type': 'Leave Application', 'document_name': 'L-1',
+                                                'creation': stamp(0, 1)}
+        records['R5'] = dict(records['R3'], user=OTHER)
+        self.as_user(MECH)
+        self.assertEqual(inbox.read(['log/N3'])['marked'], 1)
+        self.assertEqual((records['R3'].get('read_at'), records['R5'].get('read_at')), (NOW, None),
+                         "the person's own record only")
+        self.assertEqual(inbox.read(['log/N1'])['marked'], 1, 'a notification without a record reads as before')
 
     def test_without_a_read_mark_on_the_services_records_only_the_notifications_clear(self):
         self.as_user(MECH)

@@ -6,7 +6,8 @@
 # another app is in front; thinclient-web-ctl places, shows and hides it over sway's IPC socket (tcwindow.py), when
 # the person presses "Web" or another app on the Desk bar. No bar of sway's own.
 #
-# There are no key bindings at all: no key switches workspaces, reloads this file or ends sway, and no mode exists.
+# One key binding only, Win+L (the session lock, below): no key switches workspaces, reloads this file or ends sway.
+# While the screen is locked sway is in the lock's own mode, which has no binding at all.
 # Written with AI assistance (Claude).
 
 # No X11 programs (the image has no Xwayland); no sway messages or dialogs on the screen.
@@ -22,6 +23,9 @@ focus_follows_mouse no
 mouse_warping none
 floating_modifier none
 tiling_drag disable
+# P257: the Web app's tab strip is a floating window only its row high (40 CSS pixels); sway's default smallest floating
+# window (75 x 50) would make it taller than the row.
+floating_minimum_size 75 x 20
 
 # The first workspace on every screen is the Desk's.
 workspace desk output *
@@ -30,10 +34,48 @@ workspace desk output *
 # srvrkeys:none: Ctrl+Alt+F1 to F12 are plain function keys, never a switch to another console (sway switches
 # consoles on the XF86Switch_VT keys only; sway/input/keyboard.c).
 input type:keyboard xkb_options srvrkeys:none
+# Num Lock is on when the session starts (owner's order for this build, 20 December 2026; sway 1.10.1 in Debian 13, sway-input(5): "xkb_numlock enabled|disabled ... Initially enables or disables NumLock on startup").
+input type:keyboard xkb_numlock enabled
+
+# Touchpads (P247; owner, 14 December 2026): as on Windows, a tap clicks, two fingers scroll the "natural" way and the
+# touchpad is ignored while typing. tctouchpad sends "input type:touchpad ..." from the signed settings (touchpad.tap,
+# touchpad.scroll; defaults in tcsettings) at every start, and thinclient-settings runs it again when they change.
+exec /usr/local/lib/thinclient/tctouchpad
+
+# Pointer speed (owner, 21 December 2026: "the mouse is bit slow. its too much to build a setting in TC what we do
+# instead is increase the mouse speed by lets say 25%", mice and touchpads: "both"). Fixed in the image, no setting.
+# libinput's speed is a number from -1 to 1 (0 is its default), not a percentage: 0.25 is a quarter step up, with
+# libinput's own adaptive acceleration kept (sway-input(5): "pointer_accel [<-1|1>] Changes the pointer acceleration
+# for the specified input device"). tctouchpad never sends pointer_accel, so the two do not overwrite each other.
+input type:pointer pointer_accel 0.25
+input type:touchpad pointer_accel 0.25
 
 # Idle: no key or mouse anywhere for 30 seconds tells thinclient-web-ctl, which counts the Web app's idle time
-# (web.idle_minutes) from the last input, and thinclient-profile-ctl, which counts the personal profile's (P236).
-exec swayidle timeout 30 '/usr/local/sbin/thinclient-web-ctl seat idle 30; /usr/local/sbin/thinclient-profile-ctl seat idle 30' resume '/usr/local/sbin/thinclient-web-ctl seat active; /usr/local/sbin/thinclient-profile-ctl seat active'
+# (web.idle_minutes) from the last input, and thinclient-profile-ctl, which counts the personal profile's (P236) and
+# tells thinclient-power (P251: the monitor off after power.screen_off_minutes, the PC off at the sign-in page after
+# power.poweroff_minutes). The first input after that turns every output on again at once (thinclient-power may have
+# turned them off), then tells both services.
+exec swayidle timeout 30 '/usr/local/sbin/thinclient-web-ctl seat idle 30; /usr/local/sbin/thinclient-profile-ctl seat idle 30' resume 'swaymsg "output * power on"; /usr/local/sbin/thinclient-web-ctl seat active; /usr/local/sbin/thinclient-profile-ctl seat active'
+
+# P251 (owner, 14 December 2026): the power-off notice, hidden until thinclient-power shows it above the sign-in page in
+# the last minute before the PC powers off ("bar power mode overlay": over the page, taking no room and no input).
+bar {
+  id power
+  mode invisible
+  hidden_state hide
+  modifier none
+  position top
+  workspace_buttons no
+  binding_mode_indicator no
+  tray_output none
+  font pango:DejaVu Sans Bold 16
+  status_command /usr/local/lib/thinclient/tcpower-bar
+  colors {
+    background #b3261e
+    statusline #ffffff
+    separator #b3261e
+  }
+}
 
 # P236 (owner, 13 December 2026): the personal profile has its own workspace, "personal", and this bar, hidden until
 # thinclient-profile-ctl shows it with the personal session ("bar personal mode dock") and hides it at the end. It
@@ -54,6 +96,75 @@ bar {
     statusline #ffffff
     separator #ce93d8
   }
+}
+
+# P281 (owner's agreed texts, 17 December 2026): on a host, "This PC" on the PC's own first-start and approval pages
+# (thinclient-desk show-label shows it only there). It floats over the page ("overlay"), takes no room and no input.
+# Inside a desk VM there is no label since 20 December 2026: its "D1", "D2", ... (19 December) moved into the Desk
+# page's user menu (owner: "pl move that to within user menu. Also add TS ver. in user menu").
+bar {
+  id desk
+  mode invisible
+  hidden_state hide
+  modifier none
+  position top
+  workspace_buttons no
+  binding_mode_indicator no
+  tray_output none
+  font pango:DejaVu Sans Bold 11
+  status_command /usr/local/sbin/thinclient-desk label
+  colors {
+    background #00000000
+    statusline #ffffff
+    separator #00000000
+  }
+}
+exec /usr/local/sbin/thinclient-desk show-label
+
+# Owner, 22 December 2026 (Table 3 of the next thin-client update, option B): on a PC that runs one desk directly, a
+# second monitor shows "This PC can run one desk only." over the whole monitor. This bar starts on no monitor (the
+# output named here never exists); thinclient-host onedesk-watch adds every monitor but the Desk's to it at run time
+# and shows it ("mode overlay": over the screen, taking no room and no input). On a host, in a desk VM and at an install
+# or other special start the watcher ends at once and the bar stays on no monitor.
+bar {
+  id onedesk
+  output thinclient-no-output
+  mode invisible
+  hidden_state hide
+  modifier none
+  position top
+  workspace_buttons no
+  binding_mode_indicator no
+  tray_output none
+  separator_symbol ""
+  font pango:DejaVu Sans 28
+  status_command /usr/local/sbin/thinclient-host onedesk
+  colors {
+    background #000000
+    statusline #ffffff
+    separator #000000
+  }
+}
+exec /usr/local/sbin/thinclient-host onedesk-watch
+
+# The session lock (owner, 21 December 2026: "setup win+L for locking"; screens agreed 22 December 2026). Win+L asks
+# thinclient-lock to lock now; it does nothing while nobody is signed in. While locked, thinclient-lock puts sway in the
+# mode "thinclient-lock", in which no key binding does anything (Win+L does nothing there; sway makes a mode only from
+# a binding in it, so it holds Win+L doing nothing, "nop"), shows the empty workspace "thinclient-lock" and the lock
+# window above everything; it puts sway back in the default mode at unlock. --to-code: the same key whatever the
+# keyboard layout. In the lock's mode the keys that close a Chromium window or tab, or quit it, do nothing either
+# (review, 22 December 2026): sway takes them before the lock window sees them, so a passer-by cannot close the lock
+# window (that would end the person's session). A page cannot cancel these keys, and Chromium has no policy for them.
+# Not checked on a real PC yet: that the Shift forms match with --to-code.
+bindsym --to-code Mod4+l exec /usr/local/sbin/thinclient-lock now
+mode "thinclient-lock" {
+  bindsym --to-code Mod4+l nop
+  bindsym --to-code Ctrl+w nop
+  bindsym --to-code Ctrl+Shift+w nop
+  bindsym --to-code Ctrl+F4 nop
+  bindsym --to-code Ctrl+q nop
+  bindsym --to-code Ctrl+Shift+q nop
+  bindsym --to-code Mod1+F4 nop
 }
 
 # The kiosk browser, as before. When it ends, sway ends, and thinclient-kiosk.service starts both again.

@@ -34,7 +34,32 @@ Make a new stick (P226, tc_mode=makestick): handed to thinclient-make-stick, whi
 client's own version onto a second, removable disk.
 Erase this PC and install the thin client only (P233, tc_mode=erase): handed to thinclient-erase-install, which erases
 one internal disk and writes the thin client onto it with the stick's own layout (an old BIOS PC with an MBR disk
-included). Written with AI assistance (Claude Code).
+included).
+Reset this thin client (P235 follow-up, owner, 15 December 2026; tc_mode=reset): handed to thinclient-reset, which
+asks for RESET typed and leaves a mark on TC_DATA; then the PC restarts and the company is removed at that start.
+Remove Windows from this PC (P266, owner 15 December 2026; tc_mode=remove with tc_os=<the system partition's ID>, a
+line of the menu of a PC with the thin client next to Windows or Linux): handed to thinclient-remove-system, which asks
+for ERASE typed twice. When it failed ("Enter: back to the menu") the PC restarts into its start menu.
+Check PC compatibility to install Thin Client alongside your OS (P293, tc_mode=check, a stick only): handed to thinclient-check-pc, which checks the PC and shows the
+agreed result; when it is "All fine" and the person chooses "Install next to Windows", the install screens follow here
+in the same start (as "Install on this PC (keep Windows)").
+Remove the thin client from this PC, from the office desktop's own menu (P265; tc_mode=remove on a desktop,
+tc_route=desktop): the same remove screen as from a stick, for this PC's own setup only (the one whose TC_DATA started
+this), with the uninstaller the image carries (/usr/local/share/thinclient/linux). Refused when no other system is on
+the PC: a thin-client-only PC would start nothing (it goes back to Windows only through Windows' own installer).
+Install, erase and remove never offer the disk the PC started from (a stick, or the PC's own disk written by "Erase
+this PC and install the thin client only"); the desktop's own removal above is the one exception, by design.
+The P274 update (owner, 16 December 2026: "agreed. add it to this update"): both removal lines are on the stick's menu
+now, shown only on a PC with the thin client next to another system; the stick's "Remove the thin client from this PC"
+shows the desktop's remove screens for the PC's setup (do_remove). The desktop's own menu no longer offers them (its
+code stays for menus written before).
+P296 (owner, 18 December 2026: "agreed, add both to next update"): the start menu (Space while the PC starts) is our own
+program, thinclient-menu. A start whose menu was opened runs thinclient-install.target with the mark
+/run/thinclient-menu and no tc_mode: this program hands over to it. The menu's tools come back here with tc_mode= on
+a command line of their own (THINCLIENT_CMDLINE) and show the screens above; "Erase this PC and install the thin
+client only" is a line of the stick's menu (not on a blank PC, never on a disk start), and an old BIOS PC's "Install
+the thin client on this PC", shown when a disk is blank, runs the same erase-install screens under that title.
+Written with AI assistance (Claude Code).
 """
 import json
 import os
@@ -44,6 +69,13 @@ import subprocess
 import sys
 import tempfile
 import time
+try:
+    import syslog   # the journal (a Linux system); absent where tests run on Windows
+except ImportError:
+    syslog = None
+
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+import tcothers  # noqa: E402  P265: the other systems on the PC (a desktop's own removal needs one left)
 
 CMDLINE = os.environ.get('THINCLIENT_CMDLINE', '/proc/cmdline')
 RUN = '/run/thinclient-install'
@@ -60,17 +92,45 @@ STICK_LABELS = {'TC_EFI', 'TC_A', 'TC_B', 'TC_VAULT', 'TC_INSTALL'}   # a thin-c
 GO = {'install': 'INSTALL', 'remove': 'REMOVE'}
 MAKE_STICK = os.environ.get('THINCLIENT_MAKE_STICK', '/usr/local/sbin/thinclient-make-stick')   # P226
 ERASE_INSTALL = os.environ.get('THINCLIENT_ERASE_INSTALL', '/usr/local/sbin/thinclient-erase-install')   # P233
+RESET = os.environ.get('THINCLIENT_RESET', '/usr/local/sbin/thinclient-reset')   # P235 follow-up
+REMOVE_SYSTEM = os.environ.get('THINCLIENT_REMOVE_SYSTEM', '/usr/local/sbin/thinclient-remove-system')   # P266
+CHECK_PC = os.environ.get('THINCLIENT_CHECK_PC', '/usr/local/sbin/thinclient-check-pc')   # P293
+CHECK_INSTALL = 10          # thinclient-check-pc's exit code when "Install next to Windows" was chosen
+SELF_BUNDLE = os.environ.get('THINCLIENT_SELF_BUNDLE', '/usr/local/share/thinclient')   # P265: linux/uninstall-...
+MENU_WAIT = 30              # P266: seconds the start menu waits after a failed removal ("back to the menu")
 SYSRQ = os.environ.get('THINCLIENT_SYSRQ', '/proc/sysrq-trigger')   # the kernel's restart (P226 fix, as P233)
 REBOOT_WAIT = 90            # seconds systemd's reboot may take before the kernel restarts the PC instead
+MENU = os.environ.get('THINCLIENT_MENU', '/usr/local/sbin/thinclient-menu')   # P296: the start menu
+MENU_MARK = os.environ.get('THINCLIENT_MENU_MARK', '/run/thinclient-menu')   # thinclient-menu-generator's mark
 
 
 def mode():
     try:
         with open(CMDLINE, encoding='utf-8') as handle:
-            match = re.search(r'(?:^| )tc_mode=(install|remove|makestick|erase)(?: |$)', handle.read().strip())
+            match = re.search(r'(?:^| )tc_mode=(install|remove|makestick|erase|reset|check)(?: |$)', handle.read().strip())
     except OSError:
         return ''
     return match.group(1) if match else ''
+
+
+def kernel_value(key):
+    try:
+        with open(CMDLINE, encoding='utf-8') as handle:
+            match = re.search(r'(?:^| )' + key + r'=(\S+)', handle.read())
+    except OSError:
+        return ''
+    return match.group(1) if match else ''
+
+
+def log(text):
+    """P296 (owner, 19 December 2026): device paths and partition labels go to the log (the journal), never to the
+    screen."""
+    if syslog is None:
+        return
+    try:
+        syslog.syslog(syslog.LOG_INFO, f'thinclient-install: {text}')
+    except OSError:
+        pass
 
 
 def say(text=''):
@@ -130,8 +190,8 @@ def classify(dev, free, bitlocker_anywhere):
     if not parts and not dev.get('pttype') and not dev.get('fstype'):
         if size_mb < ESP_MB + FLOOR_MB + 16:
             return 'small', f'blank, but too small ({size_mb} MB)'
-        return 'blank', (f'blank: a new GPT, an EFI partition ({ESP_MB} MB) and TC_DATA ({data_mb(size_mb - ESP_MB - 16)} '
-                         'MB); the rest of the disk stays unallocated')
+        return 'blank', (f'blank: a new GPT, an EFI partition ({ESP_MB} MB) and the thin client\'s data '
+                         f'({data_mb(size_mb - ESP_MB - 16)} MB); the rest of the disk stays unallocated')
     if dev.get('pttype') != 'gpt':
         return 'not-gpt', 'not GPT-partitioned (an old BIOS layout): not supported'
     if any((c.get('label') or '') == 'TC_DATA' for c in parts):
@@ -143,8 +203,9 @@ def classify(dev, free, bitlocker_anywhere):
         return 'no-room', (f'only {free} MB unallocated ({NEED_MB} MB needed); nothing is shrunk here: run the installer '
                            'from the stick\'s TC_INSTALL drive inside this PC\'s own system (Windows: install.cmd, '
                            'which takes the room from C:; Linux: linux/install-thinclient.sh, after freeing space)')
-    return 'free', (f'adds TC_DATA ({data_mb(free)} MB) in the unallocated space and uses the EFI partition '
-                    f"{esp[0]['path']}; nothing else on the disk changes")
+    log(f"{dev.get('path')}: TC_DATA ({data_mb(free)} MB) would go in {free} MB unallocated; EFI partition {esp[0]['path']}")
+    return 'free', (f'adds the thin client\'s data ({data_mb(free)} MB) in the free space and uses the PC\'s start-up '
+                    'partition; nothing else on the disk changes')
 
 
 def data_mb(room_mb):
@@ -154,10 +215,30 @@ def data_mb(room_mb):
 
 
 def describe(dev):
+    """A disk by its model and size (P296, owner 19 December 2026: no device path or partition label on the screen;
+    they go to the log)."""
     size = int(dev.get('size') or 0) / 1e9
     model = (dev.get('model') or '').strip() or 'disk'
-    systems = sorted({c.get('fstype') for c in children(dev) if c.get('fstype')})
-    return f"{dev['path']}  {model}  {size:.0f} GB" + (f"  ({', '.join(systems)})" if systems else '')
+    parts = ', '.join(f"{c.get('path')} {c.get('label') or c.get('partlabel') or ''} {c.get('fstype') or ''}".strip()
+                      for c in children(dev))
+    log(f"{dev.get('path')} = {model} {size:.0f} GB; partitions: {parts or 'none'}")
+    return f"{model}, {size:.0f} GB"
+
+
+def holds(dev, others, kind):
+    """The install screen's bracket for a disk (owner, 19 December 2026): " (has Windows)", " (has Linux)",
+    " (has Windows and Linux)" from the systems the start menu finds (tcothers), " (blank)" for a blank disk. A disk
+    with data but neither system recognised gets no bracket: its text is not agreed yet."""
+    kinds = {s['kind'] for s in others if (s.get('disk') or {}).get('path') == dev.get('path')}
+    if {'windows', 'linux'} <= kinds:
+        return ' (has Windows and Linux)'
+    if 'windows' in kinds:
+        return ' (has Windows)'
+    if 'linux' in kinds:
+        return ' (has Linux)'
+    if kind == 'blank' or (not children(dev) and not dev.get('pttype') and not dev.get('fstype')):
+        return ' (blank)'
+    return ''
 
 
 def candidates(devices, medium):
@@ -268,7 +349,7 @@ def grubenv(text):
 
 def sysfs(part, name):
     try:
-        with open(f'/sys/class/block/{os.path.basename(part)}/{name}', encoding='ascii') as handle:
+        with open(f'/sys/class/block/{os.path.basename(part)}/{name}', encoding='utf-8') as handle:
             return int(handle.read().strip())
     except (OSError, ValueError):
         return None
@@ -404,29 +485,43 @@ def setup_line(found, mine):
 
 
 def choose(found, bundle):
-    """The one screen for a PC that already has the thin client: Upgrade, Remove or Cancel."""
+    """The one screen for a PC that already has the thin client: Upgrade, Remove or Cancel. A setup that stopped part-way
+    (P296, owner 18 December 2026) gets only "it has to be removed", 1 Remove or 2 Cancel: it is never upgraded."""
     mine = stick_version(bundle)
     record = found['record']
-    say()
-    say(f"The thin client is on {describe(found['disk'])} ({ORIGINS.get(found['origin'], 'set up')}).")
-    say(f"  Installed: {found['version'] or 'unknown'} \u00b7 This stick: {mine}")
+    part_way = record['stage'] != 'done'
+    if found['bitlocker'] or found['part'] is None or not part_way:
+        say()
+        say(f"The thin client is on {describe(found['disk'])} ({ORIGINS.get(found['origin'], 'set up')}).")
+        say(f"  Installed: {found['version'] or 'unknown'} \u00b7 This stick: {mine}")
     if found['bitlocker']:
-        say('This PC uses BitLocker: nothing is changed from the stick. Start Windows, open the stick\'s TC_INSTALL drive '
+        say('This PC uses BitLocker: nothing is changed from the stick. Start Windows, open the installer stick '
             'and run install.cmd as administrator: it offers the same choice (and suspends BitLocker for one restart).')
         return 1
     if found['part'] is None:
-        say('Its TC_DATA partition was not found: nothing is changed from the stick. Remove it inside the PC\'s own '
-            'system with the uninstaller on the stick\'s TC_INSTALL drive.')
+        say('The thin client\'s data was not found: nothing is changed from the stick. Remove it inside the PC\'s own '
+            'system with the uninstaller on the installer stick.')
         return 1
-    part_way = record['stage'] != 'done'
-    same = bool(found['version']) and found['version'] == mine
     if part_way:
-        say(f"  Its setup stopped part-way (stage {record['stage']}): it can only be removed.")
+        say()
+        say("The thin client's setup on this PC stopped part-way. It has to be removed before it can be set up again.")
+        say('  1. Remove (the PC starts its own system as before)')
+        say('  2. Cancel')
+        if ask('Type 1 or 2: ') != '1':
+            say('Stopped. Nothing was changed.')
+            return 1
+        os.makedirs(RUN, mode=0o700, exist_ok=True)
+        write = os.path.join(RUN, 'install.json')
+        with open(write, 'w', encoding='utf-8') as handle:
+            handle.write(record_text(record))
+        # The uninstaller shows its own lines, and its own failure text ("The removal did not finish. ...").
+        return subprocess.run(uninstall_command(bundle, write)).returncode
+    same = bool(found['version']) and found['version'] == mine
     say('  1. Upgrade (keeps the PC\'s approval and its saved Wi-Fi)' + (' - already this version' if same else ''))
     say('  2. Remove (the PC starts its own system as before)')
     say('  3. Cancel')
     answer = ask('Type 1, 2 or 3: ')
-    if answer == '1' and not part_way and not same:
+    if answer == '1' and not same:
         write = os.path.join(RUN, 'install.json')
         os.makedirs(RUN, mode=0o700, exist_ok=True)
         with open(write, 'w', encoding='utf-8') as handle:
@@ -434,11 +529,17 @@ def choose(found, bundle):
         say('Upgrading (the script checks the files against SHA256SUMS first)...')
         return subprocess.run(upgrade_command(bundle, found['disk']['path'], write)).returncode
     if answer == '1':
-        say('Nothing to upgrade.' if same else 'A setup that stopped part-way is not upgraded: choose Remove.')
+        say('Nothing to upgrade.')
         return 1
     if answer != '2':
         say('Stopped. Nothing was changed.')
         return 1
+    return remove_setup(found, bundle)
+
+
+def remove_setup(found, bundle):
+    """The remove screen for one setup (from choose(), and from a desktop's own menu, P265)."""
+    record = found['record']
     say('This removes the thin client\'s boot entry (the PC\'s own system starts first again), its boot files and menu, '
         'and TC_DATA (wiped, then deleted; its space stays unallocated). Nothing else changes.')
     if found['origin'] == 'windows':
@@ -460,6 +561,11 @@ def do_install(devices, medium, bundle):
     setups = find_setups(devices, medium)
     taken = {s['disk']['path'] for s in setups}
     mine = stick_version(bundle)
+    try:
+        others = tcothers.find(other_devices(), run)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        log(f'the other systems could not be looked for: {exc}')
+        others = []
     options, number = [], 0
     say('The disks of this PC:')
     for found in setups:
@@ -477,9 +583,9 @@ def do_install(devices, medium, bundle):
         if kind in ('blank', 'free'):
             number += 1
             options.append((number, d, kind, free))
-            say(f'  {number}. {describe(d)}')
+            say(f'  {number}. {describe(d)}{holds(d, others, kind)}')
         else:
-            say(f'  -  {describe(d)}')
+            say(f'  -  {describe(d)}{holds(d, others, kind)}')
         say(f'       {words}')
     say()
     if not options:
@@ -496,12 +602,12 @@ def do_install(devices, medium, bundle):
     say()
     say(f'On {describe(dev)}:')
     if kind == 'blank':
-        say(f'  - a new GPT partition table, an EFI partition ({ESP_MB} MB) and TC_DATA ({size} MB)')
+        say(f'  - a new GPT partition table, an EFI partition ({ESP_MB} MB) and the thin client\'s data ({size} MB)')
     else:
-        say(f'  - TC_DATA ({size} MB) in the unallocated space; the EFI partition is used as it is')
+        say(f'  - the thin client\'s data ({size} MB) in the free space; the PC\'s start-up partition is used as it is')
     if size < PARTITION_MB:
         say(f'    ({size} MB holds two versions of today\'s size; a later, larger version may need it set up again)')
-    say('  - the signed boot files in \\EFI\\thinclient (systemd-boot), its settings in \\loader\\loader.conf')
+    say('  - the start-up files on the PC\'s start-up partition')   # owner, 19 December 2026 (no folder, no loader name)
     say('  - a boot entry, first in the boot order; the menu lists Windows and the PC\'s other systems')
     say('  Nothing of this stick is copied but the system itself: the PC is approved by an administrator at its first start.')
     say()
@@ -517,33 +623,78 @@ def do_install(devices, medium, bundle):
 
 
 def do_remove(devices, medium, bundle):
+    """The stick's "Remove the thin client from this PC" (the P274 update's menu change, owner 16 December 2026: "agreed.
+    add it to this update"): the line is on the stick's menu only on a PC with the thin client next to another system,
+    and shows the desktop's own remove screens (P265), acting on the PC's disk: no upgrade choice here ("Install on
+    this PC (keep Windows)" still offers it). A PC with several setups gets the list to pick from first, as before."""
     setups = find_setups(devices, medium)
     if not setups:
         say('The thin client was not found on this PC. Nothing was changed.')
         return 1
-    mine = stick_version(bundle)
-    options = []
-    for number, found in enumerate(setups, 1):
-        options.append((number, found['disk']))
-        say(f'  {number}. {setup_line(found, mine)}')
-    say()
-    dev = pick(options)
-    if dev is None:
-        say('Stopped. Nothing was changed.')
+    if not tcothers.find(other_devices(), run):
+        say('This PC has no other system to start: the thin client stays. Nothing was changed.')
         return 1
-    return choose(next(s for s in setups if s['disk'] is dev), bundle)
+    found = setups[0]
+    if len(setups) > 1:
+        mine = stick_version(bundle)
+        options = []
+        for number, setup in enumerate(setups, 1):
+            options.append((number, setup['disk']))
+            say(f'  {number}. {setup_line(setup, mine)}')
+        say()
+        dev = pick(options)
+        if dev is None:
+            say('Stopped. Nothing was changed.')
+            return 1
+        found = next(s for s in setups if s['disk'] is dev)
+    if found['bitlocker'] or found['part'] is None:
+        return choose(found, bundle)   # its own words for both (nothing is changed from here)
+    return remove_setup(found, bundle)
+
+
+def other_devices():
+    """The disks as tcothers needs them (with PARTUUID, RM and MOUNTPOINTS: block_devices() has none of them, so
+    tcothers.find() skipped every partition and a desktop next to Windows was told it had no other system; virtual-PC
+    test, 16 December 2026)."""
+    return json.loads(run(tcothers.LSBLK).stdout)['blockdevices']
+
+
+def do_remove_self(devices, bundle):
+    """P265: "Remove the thin client from this PC" on the office desktop's own menu: only the setup whose TC_DATA
+    started this, and only when another system is on the PC to start instead."""
+    uuid = kernel_value('tc_data').lower()
+    setups = [s for s in find_setups(devices, '') if uuid and (s['record'].get('data_uuid') or '').lower() == uuid]
+    if not setups:
+        say('The thin client was not found on this PC. Nothing was changed.')
+        return 1
+    if not tcothers.find(other_devices(), run):
+        say('This PC has no other system to start: the thin client stays. Nothing was changed.')
+        return 1
+    found = setups[0]
+    if found['bitlocker'] or found['part'] is None:
+        return choose(found, bundle)   # its own words for both (nothing is changed from here)
+    return remove_setup(found, bundle)
 
 
 def kernel_restart():
     """Restart through the kernel: sync (s), every file system read-only (u), reset (b). /proc/sysrq-trigger works
-    whatever kernel.sysrq says. P233 found that systemd cannot restart a PC whose start medium was taken out."""
-    for key, pause in (('s', 1), ('u', 1), ('b', 0)):
-        with open(SYSRQ, 'w', encoding='ascii') as handle:
-            handle.write(key)
+    whatever kernel.sysrq says. P233 found that systemd cannot restart a PC whose start medium was taken out.
+    Bytes through os.open and os.write only (P264): with the stick the system runs from taken out, Python cannot load
+    a text codec from it any more (the HP of 15 December 2026 stopped here with "LookupError: unknown encoding:
+    ascii"), so nothing here may need one. A key that fails is skipped; the reset is always tried."""
+    for key, pause in ((b's', 1), (b'u', 1), (b'b', 0)):
+        try:
+            handle = os.open(SYSRQ, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                os.write(handle, key)
+            finally:
+                os.close(handle)
+        except OSError:
+            pass
         time.sleep(pause)
 
 
-def restart_after(medium):
+def restart_after(medium, menu=False):
     """The restart after "Make a new stick" (P226; fixed 13 December 2026 with P233's finding): the person was asked to
     take out the stick this started from. Once it is gone, "systemctl reboot" hangs (its reboot target and units are
     read from the stick's system image: input/output errors), so the kernel restarts the PC. With the medium still
@@ -552,8 +703,11 @@ def restart_after(medium):
     if medium and not os.path.exists(medium):
         kernel_restart()
         return
+    command = ['systemctl', 'reboot'] + ([f'--boot-loader-menu={MENU_WAIT}'] if menu else [])
     try:
-        code = subprocess.run(['systemctl', 'reboot'], timeout=60).returncode
+        code = subprocess.run(command, timeout=60).returncode
+        if code != 0 and menu:   # a PC that GRUB starts: thinclient-remove-system asked it for the menu (menu_once)
+            code = subprocess.run(['systemctl', 'reboot'], timeout=60).returncode
     except (OSError, subprocess.SubprocessError):
         code = 1
     if code == 0:
@@ -563,16 +717,40 @@ def restart_after(medium):
 
 def main():
     which = mode()
+    if not which and os.path.exists(MENU_MARK):
+        # P296: the start menu was opened (Space while the PC starts; thinclient-menu-generator): its program shows the
+        # lines that apply and runs a tool here again with the tool's mode on a command line of its own
+        return subprocess.run([MENU]).returncode
     if not which:
-        say('thinclient-install runs only in the stick\'s install mode (tc_mode=install, remove, makestick or erase).')
+        say('thinclient-install runs only in the stick\'s install mode (tc_mode=install, remove, makestick, erase, '
+            'reset or check).')
         return 2
+    if which == 'check':   # P293: "Check PC compatibility to install Thin Client alongside your OS"; on "All fine" the person may go straight on to the install screens
+        try:
+            code = subprocess.run([CHECK_PC]).returncode
+        except (OSError, subprocess.SubprocessError):
+            code = 3
+        if code != CHECK_INSTALL:
+            restart_after(None)   # the stick stays in: the PC starts the thin client again
+            return code
+        which = 'install'   # "Install next to Windows": the agreed install screens, in this same start
+    if which == 'reset':   # P235 follow-up: its own program (only it touches TC_DATA); the stick stays in for the restart
+        code = subprocess.run([RESET]).returncode
+        if code != 0:
+            ask('Press Enter to restart the PC. ')
+        else:
+            time.sleep(3)
+        restart_after(None)
+        return code
     if which == 'makestick':   # P226: its own program; no TC_INSTALL needed (an office desktop has none)
-        medium = medium_disk()   # before the stick is taken out: its device is gone afterwards
-        code = subprocess.run([MAKE_STICK]).returncode
-        say()
-        say('Done.' if code == 0 else 'Not done (see above).')
-        ask('Take out the stick or disk this started from (keep the new stick in to try it), then press Enter to '
-            'restart the PC. ')
+        # P264: thinclient-make-stick shows every text itself, Done and Failed included, and never asks for the stick
+        # this PC started from to be taken out; here the PC only restarts. The medium is found first: should that stick
+        # be taken out anyway, its device is gone afterwards and the kernel restarts the PC.
+        medium = medium_disk()
+        try:
+            code = subprocess.run([MAKE_STICK]).returncode
+        except (OSError, subprocess.SubprocessError):
+            code = 3
         restart_after(medium)
         return code
     if which == 'erase':   # P233: its own program; once the disk is written it waits for the stick to be taken out and
@@ -585,8 +763,25 @@ def main():
             ask('Press Enter to restart the PC. ')
         restart_after(medium)   # the stick may have been taken out meanwhile: then the kernel restarts the PC
         return code
+    if which == 'remove' and kernel_value('tc_os'):   # P266: "Remove Windows from this PC", its own program
+        code = subprocess.run([REMOVE_SYSTEM]).returncode
+        restart_after(None, menu=code == 3)
+        return code
+    if which == 'remove' and kernel_value('tc_route') == 'desktop':   # P265: the desktop's own menu
+        say('\033[2J\033[H' + 'Remove the thin client from this PC')
+        say('=' * 60)
+        try:
+            code = do_remove_self(block_devices(), SELF_BUNDLE)
+        except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as exc:
+            say(f'Stopped: {exc}')
+            code = 1
+        say()
+        say('Done.' if code == 0 else 'Not done (see above).')
+        ask('Press Enter to restart the PC. ')
+        restart_after(None)
+        return code
     say('\033[2J\033[H' + ('Install the thin client on this PC (or upgrade or remove it)' if which == 'install' else
-                           'Remove or upgrade the thin client on this PC'))
+                           'Remove the thin client from this PC'))   # the P274 update: the desktop's remove screens
     say('=' * 60)
     code = 1
     bundle = ''

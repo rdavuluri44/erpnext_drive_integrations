@@ -85,7 +85,7 @@ def current_release():
     return {'version': version, 'sha256': found, 'size': os.path.getsize(path), 'name': name}
 
 
-def qr_svg(text):
+def qr_svg(text, title='QR code for this page'):
     """The QR code of `text` as inline SVG, or None when the QR library is missing (the page then shows the address)."""
     try:
         import pyqrcode
@@ -93,7 +93,7 @@ def qr_svg(text):
         return None
     stream = io.BytesIO()
     pyqrcode.create(text, error='M').svg(stream, scale=6, background='#ffffff', module_color='#000000',
-                                         xmldecl=False, svgns=True, title='QR code for this page')
+                                         xmldecl=False, svgns=True, title=title)
     return stream.getvalue().decode()
 
 

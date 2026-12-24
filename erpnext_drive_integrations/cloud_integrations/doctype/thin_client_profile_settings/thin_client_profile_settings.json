@@ -7,7 +7,8 @@
   "field_order": ["help", "personal_section", "idle_minutes", "sites_section", "sites", "devices",
                   "restricted_section", "restricted_hours", "short_sessions", "short_minutes", "short_per_day",
                   "short_gap_minutes", "extensions_section", "extensions_allowed", "extensions_blocked",
-                  "log_section", "retention_days", "log_reader_roles", "role_backfill_done"],
+                  "log_section", "retention_days", "log_reader_roles", "localsend_retention_days", "ticket_max_hours",
+                  "role_backfill_done"],
   "fields": [
     {"fieldname": "help", "fieldtype": "HTML",
      "options": "<p>A thin client offers two profiles at its start screen: <b>Work</b> (the Desk) and <b>Personal</b>, a separate browser for the person's own use that reaches only the internet and is wiped at sign-out, at idle and at restart. Opening Personal needs a company sign-in, only to record who used it and when.</p><p><b>Who:</b> the people with the role <b>Personal profile on thin clients</b>. Everyone has it by default; remove it from a person (their user's roles) to keep them out of Personal.</p><p>The session log keeps who, which thin client, which site, which profile and when, for both profiles. Never the sites visited, page titles or anything typed.</p>"},
@@ -41,6 +42,10 @@
      "description": "30 to 365. Older rows are deleted every day."},
     {"fieldname": "log_reader_roles", "fieldtype": "Small Text", "label": "Roles that may read the session log",
      "description": "One role per line. System Manager always may."},
+    {"fieldname": "localsend_retention_days", "fieldtype": "Int", "label": "Keep LocalSend transfer records for (days)", "default": "365",
+     "description": "30 to 3650. Older records of who sent whom which file are deleted every day (P311)."},
+    {"fieldname": "ticket_max_hours", "fieldtype": "Int", "label": "Session ticket lasts (hours)", "default": "24",
+     "description": "1 to 24 (never longer). A thin client's session ticket older than this is refused: that session's events and LocalSend reports are no longer taken. The next sign-in gets a new ticket."},
     {"fieldname": "role_backfill_done", "fieldtype": "Check", "label": "Role given to existing users",
      "read_only": 1, "hidden": 1, "default": "0",
      "description": "Set at the first migrate, so a later one never gives the role back to someone it was taken from."}

@@ -1,0 +1,12 @@
+# The thin client's nightly full round (P303). Installed by tc-round.sh install-timer, which fills in @HARNESS@ and
+# @CONFIG@. Written with AI assistance (Claude Code).
+[Unit]
+Description=Thin client: nightly build with a fresh base and the full test round
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Nice=10
+ExecStart=/bin/bash @HARNESS@/tc-nightly.sh --config @CONFIG@
+TimeoutStartSec=14h

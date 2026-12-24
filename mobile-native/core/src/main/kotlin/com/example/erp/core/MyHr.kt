@@ -47,7 +47,7 @@ import java.util.Locale
  * Calls the screens will use (checked against the earlier Expo app in mobile/src/lib/my-hr.ts, not against HRMS 16):
  * `hrms.api.get_leave_balance_map`, `hrms.api.get_leave_applications`, `hrms.api.get_holidays_for_employee`,
  * `frappe.client.get_list` on Salary Slip, and `erpnext_drive_integrations.custom_hr.api.my_attendance`. The two
- * saves ([APPLY], [CANCEL]) do not exist on the server yet.
+ * saves ([APPLY], [CANCEL]) are the owner's P237; the real HR's arguments are `LeaveSend`'s (this file's end).
  */
 
 /** A kind of leave and what is left of it, in days as the server counts them (half days included). */
@@ -101,6 +101,8 @@ data class LeaveForm(
     /** Which day is the half day, when the leave is longer than one day. */
     val halfDayDate: LocalDate? = null,
     val reason: String = "",
+    /** P174: work from home on the days of this leave; the leave approver decides it with the leave (never supervisors). */
+    val workFromHome: Boolean = false,
 )
 
 enum class LeaveRule { NO_TYPE, UNKNOWN_TYPE, NO_DATES, TO_BEFORE_FROM, IN_PAST, HALF_DAY_DATE, REASON_TOO_LONG, ONLY_HOLIDAYS, OVERLAP, NOT_ENOUGH }
@@ -145,9 +147,9 @@ data class HrFacts(
 object MyHr {
     const val MAX_REASON = 500
 
-    /** Proposed server calls, not on the server yet (the launch review: applying is "missing for now"). */
-    const val APPLY = "erpnext_drive_integrations.custom_hr.api.apply_leave"
-    const val CANCEL = "erpnext_drive_integrations.custom_hr.api.cancel_leave"
+    /** The owner's leave calls (P237 with P145, contract b0a2a89e096e); the real HR sends through `LeaveSend`. */
+    const val APPLY = "erpnext_drive_integrations.custom_hr.api.leave_apply"
+    const val CANCEL = "erpnext_drive_integrations.custom_hr.api.leave_cancel"
 
     /** The words for a check-in's state, as the stand-in and the tests use them; not yet checked against `my_attendance`. */
     const val APPROVED = "Approved"
@@ -167,7 +169,7 @@ object MyHr {
     fun month(month: YearMonth): String = MONTH.format(month)
 
     /** The half day: the one day itself, or the day the person chose. */
-    private fun halfDayOf(form: LeaveForm): LocalDate? = if (form.from != null && form.from == form.to) form.from else form.halfDayDate
+    internal fun halfDayOf(form: LeaveForm): LocalDate? = if (form.from != null && form.from == form.to) form.from else form.halfDayDate
 
     /**
      * How many leave days the form asks for: every day from the first to the last, without holidays (unless the
@@ -227,7 +229,7 @@ object MyHr {
         return null
     }
 
-    /** "2 Dec 2026", or "2 Dec 2026 to 4 Dec 2026". */
+    /** "02-Dec-26", or "02-Dec-26 to 04-Dec-26". */
     fun span(from: LocalDate, to: LocalDate): String = if (from == to) Format.date(from) else "${Format.date(from)} to ${Format.date(to)}"
 
     /** Only the person's own open request may be cancelled; everything else is the leave approver's or HR's. */
@@ -296,9 +298,130 @@ object MyHr {
     fun payslips(slips: List<Payslip>): List<Payslip> = slips.sortedByDescending { it.start }
 
     /** The net pay the Indian way, or null when the server's amount cannot be read: then no amount is shown at all. */
-    fun netPay(slip: Payslip): String? = slip.netPay?.let { runCatching { Money.indian(Money.parse(it)) }.getOrNull() }
+    fun netPay(slip: Payslip): String? = slip.netPay?.let { runCatching { Money.rupees(Money.parse(it)) }.getOrNull() }
 
     /** The next holidays, from today on, in date order. */
     fun upcoming(holidays: List<Holiday>, today: LocalDate, limit: Int = 5): List<Holiday> =
         holidays.filter { !it.date.isBefore(today) }.sortedBy { it.date }.take(limit)
+}
+
+/*
+ * Asking for leave and cancelling one's own request against the real server (R1, P145 with the owner's P237; 13
+ * December 2026; contract b0a2a89e096e). Our server's calls over Frappe HR's own Leave Application, as the signed-in
+ * person: `leave_apply` (POST `payload`) makes the person's draft, status Open, which HRMS sends to the leave approver;
+ * `leave_cancel` (POST) turns the person's own Open draft to Cancelled; `my_leave` (GET, `start`, `limit` at most 100)
+ * lists the person's requests with `more`. Every write carries its `request_id`, so a resend is done once (`repeated`),
+ * and may be kept on the phone and sent later as a late save (`made_at`, `clock_offset_s`; core Outbox C51, C52).
+ * Frappe HR's own refusals (balance, overlap, blocked days) come without a code: their sentence is shown.
+ *
+ * Path table (one test per row in MyHrTest, named by its number):
+ *
+ * | #   | Part              | Valid row                                             | Invalid row / edge                                 |
+ * |-----|-------------------|-------------------------------------------------------|----------------------------------------------------|
+ * | LS1 | `my_leave`        | `requests[]` of mine, `start`, `more`; each with its  | a row of someone else, a damaged row, no list, no  |
+ * |     |                   | `modified` (sent back by the cancel)                  | `more`: unreadable (null), never empty             |
+ * | LS2 | what is sent      | `payload`: the form's fields, half day 1/0, work from | no half-day date without a half day; no reason: no |
+ * |     |                   | home 1/0, the request ID; a late copy also `made_at`  | description; the employee and the leave approver   |
+ * |     |                   | and `clock_offset_s` inside it                        | are never sent (the server takes the signed-in     |
+ * |     |                   |                                                       | person and the Employee's own approver)            |
+ * | LS3 | the cancel        | `name`, `modified` as read, the request ID            | the late fields only on a late copy                |
+ * | LS4 | refusals          | each code its plain sentence                          | an unknown code or none: null (the server's words) |
+ * | LS5 | approved leave    | the person cannot cancel it: plain words              | an open one may be cancelled                       |
+ * | LS6 | older requests    | "Show older requests" while `more`, from the next     | no `more`: nothing offered                         |
+ * |     |                   | `start`                                               |                                                    |
+ * | LS7 | which server      | contract b0a2a89e096e, or one newer than any known    | an older known contract or none: Frappe HR's list, |
+ * |     |                   |                                                       | nothing asked for or cancelled                     |
+ */
+
+/** One page of `my_leave`: the person's requests and whether older ones exist. */
+data class LeavePage(val requests: List<LeaveRequest>, val start: Int, val more: Boolean)
+
+object LeaveSend {
+    private const val API = "erpnext_drive_integrations.custom_hr.api."
+    const val APPLY = MyHr.APPLY
+    const val CANCEL = MyHr.CANCEL
+    const val MINE = API + "my_leave"
+
+    /** LS6: the requests read at once (the server's default and the app's page). */
+    const val PAGE = 50
+
+    /**
+     * LS7 (b110, Opus): the servers with the leave calls (P237): this contract, or one newer than any this app knows.
+     * 14 Dec 2026: the owner's main after #359 (P237) then #364, #360, #362 (`3d64c8d6d057`, `29d3a1b6e527`, `215c6c8cbc7d`);
+     * 15 Dec 2026: #383 on that main (`ca1b57b0b8a3`, HR's writes). 17 Dec 2026: P299 on it (`4eb884e227ec` (the owner's main with P284, 18 Dec) and `3048e22cb2b4` (P299 on it; `70f315748538` after the P293-to-P299 renumber, 19 Dec), alert retries).
+     * P288 (site entry and exit times) `db4e6b1afd16` (the owner's main 28cdbc4b, after P284 `4eb884e227ec`), `8ae66ec98b64` (his mains 916d33b6 and 4304fa58) `3e67820e6eab` (his main d24a8c70, 19 Dec 2026) and `272004e00d84` (P288 on his main b3d1db70, 20 Dec 2026).
+     * Any older server (or one without a contract): Frappe HR's own list only, and nothing is asked for or cancelled.
+     */
+    val CONTRACTS = setOf("b0a2a89e096e", "3d64c8d6d057", "29d3a1b6e527", "215c6c8cbc7d", "ca1b57b0b8a3", "a3beb9083b9d", "04853b047267", "e364eb40225b", "4eb884e227ec", "3048e22cb2b4", "70f315748538", "b00727192a23", "0a9857c26983", "fd05fb30087d", "d594da4ad1f9", "db4e6b1afd16", "8ae66ec98b64", "3e67820e6eab", "272004e00d84", "fedeecfdd66f", "ca564738c547", "84283ae39460", "fc2bda881496", "16a549d1e82a", "0fa4b2bb04ff", "2f58301064fe", "c6c9bc675119", "020a21ee72f5", "cd5d3d2ab7ee", "8e95269e8bd6", "2d87382645f9", "fe2180b24980", "1311a1388d16", "6798e23f5201", "490ec160f0ec", "b1d0ba18307e", "72a591ce189d", "b931936690b6", "cf96263c3e3f", "98e28489cc68", "45c1662f4a50", "6fb98e0d2abf", "274a0b14753c", "3318ed07602a", "1c7fd88a7909", "bfb2db5c9d8d", "dc89fc661a31", "e3f44921a022", "6dbc54010b83", "21970997e75f", "3140ae79b584", "18bc581c5304", "5612f99a564c", "95a2582b83b6", "29eb5338091d", "b71032abb88e", "132a8f3b2130", "253800c10e1c", "0286ab0788c0", "38d2e50222a1", "d9f69f66ef7c", "cbed8e6f3223", "a425e6c41bbe", "dd07727b38fe", "329b15b3ff9e", "89153dbb3a2b", "6b84afbca833", "015040a7ec2c", "e48a71ca195e", "43c4b34fe2cb", "0d1b73eaf3e8", "e793d4c20318", "670cb2b9816b", "af5aaa1d110a", "fc477f994ced", "adeba4b6ab75", "f23f9c9640d5")
+
+    fun served(contract: String?): Boolean = contract != null && contract !in SignIn.KNOWN_CONTRACTS - CONTRACTS
+
+    /** R2: asking for leave is not possible here (the admin's setting, or a server without the leave calls). */
+    const val OFF = "Leave requests in the app are switched off by your company. Ask HR."
+
+    /**
+     * A server that lacks the call answers Frappe's own "Failed to get method" (a 417 without a code): told as [OFF].
+     * ponytail: a text match, because Frappe gives this refusal no code; cleanup list row (b110). Drop it when the
+     * contract gate alone decides (every server in use has a known contract).
+     */
+    fun noMethod(message: String?): Boolean = message?.trimStart()?.startsWith("Failed to get method") == true
+
+    /** LS5: an approved leave is not the person's to cancel. */
+    const val APPROVED_NOT_YOURS = "Approved leave can only be cancelled by your leave approver or HR."
+
+    /** LS1: `my_leave`'s answer, only [me]'s rows; anything damaged makes it unreadable. */
+    fun page(fields: Map<String, Any?>, me: String): LeavePage? {
+        val more = when (val value = fields["more"]) {
+            is Boolean -> value
+            "true", "1", 1 -> true
+            "false", "0", 0 -> false
+            else -> return null
+        }
+        val start = (fields["start"] as? Number)?.toInt() ?: (fields["start"] as? String)?.toIntOrNull() ?: return null
+        val requests = HrRead.requests(fields["requests"], me) ?: return null
+        return LeavePage(requests, start, more)
+    }
+
+    /** LS2: `leave_apply`'s one argument. [late]: `made_at` and `clock_offset_s` of a copy kept to send later. */
+    fun applyArgs(form: LeaveForm, requestId: String, late: Map<String, String> = emptyMap()): Map<String, String?> {
+        val doc = linkedMapOf<String, Any?>(
+            "leave_type" to form.type,
+            "from_date" to form.from?.toString(),
+            "to_date" to form.to?.toString(),
+            "half_day" to if (form.halfDay) 1 else 0,
+        )
+        if (form.halfDay) MyHr.halfDayOf(form)?.let { doc["half_day_date"] = it.toString() }
+        form.reason.trim().takeIf { it.isNotEmpty() }?.let { doc["description"] = it }
+        doc["work_from_home"] = if (form.workFromHome) 1 else 0
+        doc["request_id"] = requestId
+        late["made_at"]?.let { doc["made_at"] = it }
+        late["clock_offset_s"]?.toLongOrNull()?.let { doc["clock_offset_s"] = it }
+        return mapOf("payload" to Attendance.json(doc))
+    }
+
+    /** LS3: `leave_cancel`'s arguments; [late] as in [applyArgs]. */
+    fun cancelArgs(request: LeaveRequest, requestId: String, late: Map<String, String> = emptyMap()): Map<String, String?> =
+        mapOf("name" to request.id, "modified" to request.modified, "request_id" to requestId) + late
+
+    /** LS4: each refusal code of `leave_apply` and `leave_cancel` in plain words; null: the server's own sentence. */
+    fun refusal(code: String?): String? = when (code) {
+        "leave_apply_off" -> OFF
+        "no_employee" -> "Your account has no employee record, so leave cannot be asked for. Ask HR."
+        "leave_type_needed" -> "Choose the kind of leave."
+        "leave_dates_needed" -> "Choose the first and the last day."
+        "leave_dates_invalid" -> "These dates cannot be used. Check the first and the last day."
+        "leave_invalid" -> "This request cannot be sent as it is. Check the kind, the days and the half day."
+        "leave_approver_invalid" -> "Your leave approver is not set up rightly in the company system. Ask HR to set your leave approver."
+        "wfh_not_for_supervisors" -> "Work from home is not for supervisors. Ask for the leave without it."
+        "wfh_approver_not_on_record", "wfh_approver_only" -> "Work from home is decided only by your leave approver on record. Ask HR to set your leave approver."
+        "wfh_own_request" -> "You cannot be the approver of your own work from home. Ask HR to set your leave approver."
+        "wfh_dates_invalid" -> "The work-from-home days must be days of this leave. Check the first and the last day."
+        "not_yours" -> "This request is not yours or no longer exists. Read My requests again."
+        "leave_changed" -> "This request changed meanwhile. Read My requests again, then decide."
+        "leave_decided" -> "This request was decided meanwhile, so it cannot be cancelled here."
+        else -> Outbox.lateRefusal(code) ?: Requests.sentence(code)
+    }
+
+    /** LS6: the `start` of the next older page after [shown] requests. */
+    fun next(page: LeavePage): Int? = if (page.more) page.start + page.requests.size else null
 }

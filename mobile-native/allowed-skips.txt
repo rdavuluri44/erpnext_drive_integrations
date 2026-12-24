@@ -1,0 +1,3 @@
+# App tests that may be skipped, one per line: test id | reason. Read by checkSkippedTests (build.gradle.kts, P312).
+# Any other ignored or assumption-skipped test fails `gradle checkAll`.
+com.example.erp.face.RulesTest.everyPath | the real stranger numbers need the face models folder, never in this repository (-PerpFaceModelsForTests=<folder>); everyPathOnMadeUpStrangers runs the same cases

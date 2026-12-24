@@ -1,0 +1,15 @@
+# Inside a desk VM only (P281): the PC's Bluetooth, while the host lends it to this desk for a phone sign-in. The host
+# connects the desk's Bluetooth channel (virtio-serial in.unformat.bt); this then makes the desk a Bluetooth controller
+# of its own (/dev/vhci) that carries the PC's controller, and removes it when the host takes it back (tcbt.py).
+# Enabled only in images with Bluetooth on.
+[Unit]
+Description=Thin client desk VM: the PC's shared Bluetooth (P281)
+ConditionKernelCommandLine=tc_desk
+
+[Service]
+ExecStart=/usr/local/sbin/thinclient-desk bt
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -15,7 +15,9 @@ A request is answered only when all of these hold:
   own extension gives it to the Desk's page as window.thinclientWebToken).
 
     GET  /web/status                  {available, open, shown, sites: [{id, name, url, icon}], unsaved: [{id, name, size}],
-                                      ending}
+                                      ending, switched}; switched (20 December 2026): how many times Ctrl+Tab in the
+                                      Web window sent the person to the Desk since the thin client started (it only
+                                      goes up)
     POST /web/show                    {"site": id, "top": px}, both optional: start the Web window or show it under
                                       the Desk bar; top: the bar's height in screen pixels (CSS px x devicePixelRatio,
                                       an integer from 24 to 400)
@@ -191,7 +193,8 @@ class Handler(BaseHTTPRequestHandler):
             path = urlsplit(self.path).path
             if path == '/session/status':
                 try:
-                    answer, _ = self.profile.call('status')
+                    # desk: the Desk asks (only a signed-in person gets its page); P251 counts it as signed in
+                    answer, _ = self.profile.call('status', {'desk': True})
                 except CtlError as exc:
                     if exc.code != 'not-running':
                         raise
@@ -201,7 +204,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/web/status':
                 answer, _ = self.ctl.call('status')
                 return self._json(200, {k: answer.get(k) for k in ('available', 'open', 'shown', 'sites', 'unsaved',
-                                                                    'ending')})
+                                                                    'ending', 'switched')})
             if path == '/web/downloads':
                 answer, _ = self.ctl.call('downloads')
                 return self._json(200, answer['downloads'])

@@ -7,7 +7,10 @@
     "latitude",
     "longitude",
     "accuracy_m",
-    "device_captured_at"
+    "device_captured_at",
+    "offset_m",
+    "offset_bearing",
+    "offset_by"
   ],
   "fields": [
     {
@@ -34,6 +37,25 @@
       "label": "Captured on the phone",
       "fieldtype": "Data",
       "description": "Exactly as the phone sent it; part of the signed recording (N16)."
+    },
+    {
+      "fieldname": "offset_m",
+      "label": "Typed distance to the corner (m)",
+      "fieldtype": "Float",
+      "description": "P302: empty for a point stood on. In a recording: the distance typed for a corner nobody could reach; the latitude and longitude are where the person stood. In a boundary or a zone: this corner was computed from that spot (see the recording)."
+    },
+    {
+      "fieldname": "offset_bearing",
+      "label": "Direction to the corner (degrees from true north)",
+      "fieldtype": "Float",
+      "description": "P302: with the typed distance; 0 north, 90 east, 180 south, 270 west."
+    },
+    {
+      "fieldname": "offset_by",
+      "label": "Direction from",
+      "fieldtype": "Select",
+      "options": "\ncompass\nhand",
+      "description": "P302: with the typed distance; compass: the phone's compass (true north); hand: one of eight directions picked by the person."
     }
   ],
   "track_changes": 0,

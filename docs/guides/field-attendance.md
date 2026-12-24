@@ -13,7 +13,7 @@ can be minimized", with "a small allowance ... to avoid workers suffering from a
 | Role | In the system | Does | Never |
 |:--|:--|:--|:--|
 | Admin | System Manager (the user Administrator approves nothing) | sets up sites, members, settings, the approval screen | approves attendance, confirms faces, confirms a project manager's away check-in |
-| HR Head | HR Manager, every project | approves team requests (per the screen), confirms a project manager's away check-in, removes and lifts phones | marks attendance |
+| HR Head | HR Manager, every project | approves team requests (per the screen), confirms a project manager's away check-in, removes and lifts phones; P290's one narrow exception to "only the project manager confirms faces" (P159): confirms or rejects the first face of a site's **only** project manager, checked in, on the key phone, signed | marks attendance; confirms any other face |
 | HR Exec | HR User named "HR Exec" on a site's member list, that project only | asks for teams and team changes, registers faces, may mark a few support employees | approves; registers their own face |
 | Project manager | the site's Approver member | approves or rejects attendance, decides the face queue, confirms every face registration, reviews exceptions | marks anyone, registers or removes faces, moves workers, at any site |
 | Engineer | Verifier member | marks their team (may lead one), checks supervisors' marks where the site asks | checks their own marks |
@@ -36,6 +36,41 @@ Follow [field project setup](../sop/field-project-setup.md) in order. In short:
 5. Every person who marks: a **field attendance phone** ([field phones](../sop/field-phones.md)).
 6. Release checks before going live: `service.sites_with_project_managers_who_mark`,
    `service.project_managers_who_mark_anywhere`, `service.teams_outside_departments` (all read-only).
+7. **Once, only for the first deploy that brings the 22 December 2026 change** (P325 follow-up; a new site skips
+   this): before that deploy, on the version still running, settle the draft Attendance records that nobody can submit
+   after it. The two read-only queries below, for `bench --site <site> mariadb`, list them:
+   - The day was worked: HR **submits** the draft, never one who marked or verified that worker that day (the version
+     still running does not check who submits, so HR checks it).
+   - The day is already paid (`payroll_done`: a submitted salary slip covers it): the submit is refused. HR discards
+     the draft, and the pay is put right in the next payroll.
+   - The worker was on leave (an **On Leave** draft without an approved leave application): HR discards the draft; the
+     leave is applied for and approved in Frappe HR, which makes the day's attendance itself.
+   - Any other draft: HR discards it (Frappe's **Discard**; a linked draft cannot be deleted).
+
+   Then both lists are empty. On a version without `closed_at_reject` (before P316) leave out the last `OR (...)` of
+   the second query.
+
+   ```sql
+   -- drafts linked to a closed problem
+   SELECT a.name, a.employee, a.attendance_date, e.name AS problem
+   FROM `tabField Attendance Exception` e JOIN `tabAttendance` a ON a.name = e.attendance_record
+   WHERE e.state = 'Closed' AND a.docstatus = 0;
+
+   -- drafts of field workers with no problem HR may still record (Frappe HR's own leave days left out)
+   SELECT a.name, a.employee, a.attendance_date
+   FROM `tabAttendance` a JOIN `tabEmployee` w ON w.name = a.employee
+   WHERE a.docstatus = 0 AND IFNULL(a.custom_field_entry, '') = ''
+     AND (w.custom_field_attendance_required = 1
+          OR EXISTS (SELECT 1 FROM `tabField Worker Assignment` t WHERE t.employee = a.employee))
+     AND NOT (IFNULL(a.leave_type, '') <> '' AND a.status IN ('On Leave', 'Half Day')
+          AND EXISTS (SELECT 1 FROM `tabLeave Application` l WHERE l.employee = a.employee AND l.docstatus = 1
+                      AND l.status = 'Approved' AND a.attendance_date BETWEEN l.from_date AND l.to_date
+                      AND (a.status = 'Half Day' OR IFNULL(l.half_day, 0) = 0 OR l.half_day_date IS NULL
+                           OR l.half_day_date <> a.attendance_date)))
+     AND NOT EXISTS (SELECT 1 FROM `tabField Attendance Exception` e WHERE e.kind = 'Rejection'
+          AND e.employee = a.employee AND e.attendance_date = a.attendance_date
+          AND (e.state <> 'Closed' OR (e.closed_at_reject = 1 AND e.cause = 'Supervisor')));
+   ```
 
 ## 3. The workflow
 
@@ -50,6 +85,36 @@ Follow [field project setup](../sop/field-project-setup.md) in order. In short:
 5. **Teams** change only by request and approval ([teams](../sop/field-teams.md)); **faces** are registered and
    re-registered by the HR Exec and confirmed by the project manager; a face goes only when the employee is set to
    Left ([leavers](../sop/leaver-offboarding.md)).
+
+### The face check report (P355)
+
+The admin and the HR Head open **Face Check Results** in the Desk (`/app/query-report/Face Check Results`) to see how
+the online face checks went, by day and site or one failed check at a time:
+
+1. Pick **Show** (Counts or Failed checks), the days and, if wanted, one site.
+2. **Counts** gives, per day and site, all face checks, the matched ones and each reason a check failed: No one close
+   enough, Not sure who it is, Not a live face, Photo of a photo, Looks like a worker from another team.
+3. **Failed checks** gives each failed check: the time, the site, the worker only when a later mark named one
+   (otherwise "Not known"), the reason, and how close it came: "Close" (just under the match line), "Far", or "No face
+   came close" (empty for a photo of a photo: nobody was compared). The score number is never shown in this report; a close
+   call is judged by the words. Field Face Attempt's own list, report view and API still show `score` to the HR Head
+   and the admin, and the admin (System Manager, whom Frappe lets export any list) can export that list with the
+   score from its report view; the HR Head has no export right on it. The owner decided on 21 December 2026 to keep
+   them readable until the staff-trial review. At most 92 days at a time: a fixed safety limit in code, not a setting, so
+   a run stays short.
+4. Anyone else is refused by the server ("You are not allowed to see this report."). Every view is written in the
+   Access Log (who, which view and
+   filters, when). Frappe queues that row rather than writing it at once, so a view is refused only when the queueing
+   itself fails; a row can be lost if the server stops before the queue is written.
+5. **There is no export.** Inside a web request the report runs only through Frappe's on-screen run, whoever asks
+   (the admin too, whom Frappe would otherwise let export any report). Every other path gets "This report opens on
+   screen only.": Export, "Export in background", the PDF Frappe makes on the server, and Auto Email Report's
+   "Download" and "Send Now". Print opens on screen and its PDF button is refused too; only the browser's own print
+   (or save as PDF) of the screen cannot be stopped.
+6. The report is never a prepared (background) report: its record keeps `prepared_report` off and
+   `disable_prepared_report_automation` on. Each run reads every check of the period; the site column has no index.
+   That is fine at today's numbers; a database count and an index come if the rows grow large.
+7. There is no phone screen for it yet.
 
 ## 4. The rules (logic)
 
@@ -85,8 +150,9 @@ Follow [field project setup](../sop/field-project-setup.md) in order. In short:
 - **Hand marking only after N failed checks in a row of one capture session** (owner, 1 December 2026; "in a row" per
   session settled the same day), with a photo compared afterwards, always approved by the project manager; a picked
   name counts as a hand mark; every pick counts as a failed attempt, a match included (owner, 1 December 2026).
-- **The weekly watch** (owner, 1 December 2026): 3 hand marks of a worker in a rolling 7 days open re-registration;
-  10 % of a supervisor's marks by hand put them on review (an exception, P156). "A week" is a rolling 7 days.
+- **The weekly watch** (owner, 1 December 2026): 3 hand marks of a worker in the counting days (`face_count_window_days`, owner only; default 7, a rolling window) open
+  re-registration; 10 % of a supervisor's marks by hand put them on review (an exception, P156). "A week" is those
+  counting days (P310), never a calendar week.
 - **The hourly limit never opens hand marking** (owner, 1 December 2026).
 - **A phone not synced for 2 days marks nobody** (owner, 1 December 2026; default 2 "a site without signal needs a
   day of slack", range 1 to 3; ~~3, 1 to 14~~).
@@ -95,6 +161,10 @@ Follow [field project setup](../sop/field-project-setup.md) in order. In short:
   0.45 for both"); captures older than a day are never recorded alone.
 - **A mark by face is the server's word** (1 December 2026): an online "matched" mark must name the server's own
   match (`match_not_confirmed`).
+- **Each online check's row keeps its score and why it failed** (owner, 21 December 2026, P354): a match keeps the
+  matched worker's score; a failed check keeps one of five reasons (`none`, `uncertain`, `not_live`, `photo_of_photo`,
+  `other_team`) and the engine's best score before the team filter, with no worker named. Server only: the phone's
+  answer gains neither.
 - **A made-up location is refused** for team marks as for one's own check-in (owner, 30 November 2026; P136).
 - **Marks of someone removed since** reach the project manager, marked (owner, 1 December 2026, G4).
 - **The supervisor is told early when a phone's marks can never go** (TM-W1, 10 December 2026, the MD's yes): when
@@ -110,6 +180,15 @@ Follow [field project setup](../sop/field-project-setup.md) in order. In short:
   re-registering a face => HR Exec => pm ONLY"), every kind, the first included (P156: a worker starts work only
   after the confirmation). Kept on 2 December 2026 (5.8): no engineer registers at a remote site; the HR Exec
   registers the worker there once they arrive, and the worker starts after the confirmation.
+- **Staff faces are registered the same way** (P285, owner's go, 16 December 2026; face check-in for everyone, K6/D3,
+  2 December 2026): the people list (`face_people`) shows the registrars (the HR Exec of the project, the HR Head, the
+  admin) the project's staff members too (enabled Supervisor, Verifier, HR Exec and Approver members of its enabled
+  sites, with an active Employee), marked `staff`, never the person asking. A staff member's face belongs to the site
+  where they serve (the first by name when several): its HR Exec registers it and its project manager confirms it,
+  as for a worker. An HR person's face is still registered by the HR Head or the admin; nobody registers their own.
+  Code: `face_service.staff_of`, `staff_site` (used by `worker_site` when the person has no team), `staff_entry`,
+  `registrar_gap` (shared by `require_registrar` and the list's `may_enrol`). Found on the test site on 16 December
+  2026: before, no supervisor or engineer could ever be registered.
 - **Who asks for a re-registration** (owner, 2 December 2026, 5.9): the worker's own team (supervisor, assigned
   engineer, an engineer who leads the team) and, flagged for the project manager, a supervisor or engineer of another
   team of the worker's department at the site; never across departments. The team screen offers the request only on
@@ -127,8 +206,37 @@ Follow [field project setup](../sop/field-project-setup.md) in order. In short:
   (owner, 1 December 2026).
 
 **Approval and exceptions**
-- **A rejection is final** (owner, 30 November 2026), **needs no reason** (owner, 1 December 2026; ~~a reason on every
+- **A rejection is final** (owner, 30 November 2026; a rejected entry is neither captured nor sent again,
+  `rejected_final`), **needs no reason** (owner, 1 December 2026; ~~a reason on every
   reject~~), and **opens an attendance exception** (owner, 1 December 2026; P156).
+- **Why, at the rejection** (P316; owner and MD, 20 December 2026): with Reject the project manager may send the
+  exception's cause (`cause`: `Supervisor`, `Process`, `Technical` or `Other`; not needed). `Supervisor` needs no
+  follow-up: the exception opens **Closed** at once and nobody reviews it; the HR Heads and the site's HR Execs, who
+  may still record that worked day, get one silent notice "A rejected day was closed as the supervisor's mistake. If
+  the worker worked that day, record it before payroll." (P325; owner and MD, 21 December 2026): bell, Inbox "For my
+  information" (web and app), the 4-hour notice mail; none after that day's payroll, and a failure to tell never
+  fails the rejection. **Two sites, one day** (P325; owner, 22 December 2026): when a worker has problems at two
+  sites on the same day, each site's HR Exec is told of, and records, the day of their own site's problem:
+  `record_day` checks that one exception, and the Desk's Attendance form accepts any matching problem of that worker
+  and day. **Nobody records a day they marked** (review of #484, 22 December 2026): a person who captured or verified
+  any of that worker's entries of that day, at any site, is refused (`own_record`) on the phone and in the Desk,
+  whichever problem they use, and gets no notice when a day is closed at Reject (an open problem of their site is still
+  shown to them); an HR Head, or another HR Exec of the site, who did neither records it. In the
+  Desk this holds for whoever creates the Attendance, submits a draft, or changes a draft's employee, date or status
+  (22 December 2026). A leave day is left to Frappe HR and not asked, only while an approved leave application covers
+  that day: **On Leave** (the whole day) or a **Half Day**, with a leave type. Without one, or once it is cancelled, the
+  day is asked, and checked for payroll, like any other (owner, 22 December 2026). A Half Day of leave made or submitted
+  by hand is still asked the two rules below, because its other half is worked. The **other
+  half of a submitted Half Day** (Frappe HR's **Employee Attendance Tool**, or an approved **Attendance Request**, also
+  one that turns the Half Day into a full day) follows
+  the same two rules: not by who captured or verified the worker that day, and not once payroll for the day is done. In
+  the tool one refused person refuses the whole list, by name, and nobody is marked (22 December 2026). **Cancelling** a
+  submitted day by hand follows them too, one day at a time in the list's bulk cancel; cancelling the leave or the
+  attendance request that made the day goes on as before. A day made by an approved field entry cannot be cancelled. A problem links only a **submitted** Attendance
+  (`attendance_not_submitted`): nobody can submit a draft once its problem is closed by a review. The other three open it **Under review** until
+  the action taken is written; for `Technical` and `Process` a tapped choice (`action_choice`) may stand for it. A
+  `cause` with Approve is refused with `cause_not_for_approve`, an unknown one with `cause_unknown`; nothing is
+  decided, and in a batch (`review_many`, the app's **Reject all**) the whole batch is refused before any entry.
 - **No sending back** anywhere (owner, 1 December 2026; ~~the site setting `return_for_correction`~~); the engineer
   verifies or flags (`Flag` with a remark), never returns.
 - **The engineer's check is a site setting**, off by default (owner, 30 November 2026); nobody checks their own marks.
@@ -143,7 +251,9 @@ Follow [field project setup](../sop/field-project-setup.md) in order. In short:
   the approval is refused `photo_not_seen` until the project manager opened it. The web page no longer shows it. The
   photo is not a file in the ERP's file list: it is kept apart under a random name and deleted with the capture.
 - **A rejected day is not counted**; HR records a corrected day in HR's own screen while the exception is open
-  (owner, 1 December 2026).
+  (owner, 1 December 2026). From the key phone too, only while the owner's setting `exception_record_day_on_phone` is
+  yes (no by default; P243). A rejected face capture's photo opens on the exception page for its reviewer while
+  the exception is open.
 - **The approval screen** (owner, 1 December 2026): team setup, team change, a project manager's away check-in, the
   supervisor review, and (2 December 2026) the no-location review; project manager, HR Head or either; never "none", never one's own, every change logged
   ("PERFECT").
@@ -176,6 +286,9 @@ Follow [field project setup](../sop/field-project-setup.md) in order. In short:
   was given, never more than `check_in_cue_seconds` before arrival, never after its arrival. Why:
   the person checked in when they did; a lost answer should not move the time. Limit: past the step's window the
   check-in is still refused (`cue_expired`) and the person checks in again.
+- **The automatic check-out** (P141; P332 follow-up, 22 December 2026): a present entry left open is checked out at the
+  time fixed at its check-in (`auto_check_out_hours`, default 12). A job looks every minute and closes each due entry on
+  its own; one that fails is logged and tried again at the next run, and the others are still closed.
 - **A project manager's own check-in** inside the fence needs no approval (owner, 25 November 2026); outside the
   fence, or without a location (at a Poor GPS site only), it is accepted and the HR Head confirms it (owner,
   1 December 2026), the check-out too. A check-out inside the fence after a confirmed away check-in waits for nobody
@@ -194,9 +307,15 @@ Follow [field project setup](../sop/field-project-setup.md) in order. In short:
   work-from-home entry is corrected by the same rule as its check-in; one whose day is no longer approved cannot be
   approved (`wfh_not_approved`; rejected, the day is put right in its attendance exception). Every own-face check (a site that requires it, without a location, from home)
   refuses a photograph without a live reading. No delegation is needed
-  for it. An approver the person set themselves does not count (fail closed: an HR Manager who set their own
-  approver, or who may edit their department's approvers, gets work from home only once someone else sets their
-  leave approver on their Employee record). The approved check-in is linked to Frappe HR's "On Leave" attendance of
+  for it. An approver the person set themselves does not count. **Changed by #391 (P283, 17 December 2026; the owner's rule that the approver on record decides):** who is a
+  person's leave approver on record is now read as Frappe HR's `get_approvers` reads it, and only the person's own
+  hand is skipped. (1) A leave approver the person set themselves in their own field is skipped, and their
+  department's leave approver rows then count (before: nobody, so HR decided). (2) An HR person's own leave goes to
+  their department's leave approver rows (before: HR write on Departments made it nobody, so HR decided). (3) The rows
+  are dropped (HR decides) only when the person had a hand in them: added, changed or removed a row, disabled or
+  moved their department or one above it, disabled a listed approver, or put themselves in the department. (4)
+  Departments above count, disabled departments and users do not. One who shaped who approves never decides
+  (`work_from_home.who_shaped`). The approved check-in is linked to Frappe HR's "On Leave" attendance of
   the day, so the day stays leave (an open point for the owner and HR). Why: legitimate work away from the site,
   while nobody works in the system on a day they are absent. The
   work-from-home SOP is P172's (`docs/sop/work-from-home.md`, in the records pull request).
@@ -220,11 +339,26 @@ Follow [field project setup](../sop/field-project-setup.md) in order. In short:
   Field Face Change, Field Face Reregistration, Blocked Face, Field Attendance Exception, App Request.
 - **Calls:** own attendance `self_check_in`, `self_correct`, `self_check_out`, `my_attendance`; team `team`,
   `save_capture`, `submit`, `my_records`, `entry`, `entry_photo`; engineer `verifications`, `verify`; project manager
-  `approvals`, `review`, `review_many`; HR `hr_confirmations`, `hr_confirm`; teams `team_request`, `team_requests`,
+  `approvals` (P315: a `has_photo` flag per row, never the photo's path), `review`, `review_many` (P315: a decision
+  per entry, `[{name, revision, decision}]`, the old form unchanged; with the optional `site`, an entry of another site
+  refuses the whole call before any change, `mixed_sites`; an entry decided by someone else first answers `changed`
+  with `decided_by_name` from `refusal()`, which only `review_many` uses: the one-entry `review` refusal does not carry
+  it; an Approve of an entry with a warning is skipped, P332, so in the app's site list a worker with a warning can
+  only be rejected there, and is approved on the single review page; the app keeps a Reject of the list with the
+  entry's revision while that page is open: an entry that changed meanwhile is not approved with the rest, it is shown
+  as changed, before and after the step, never as one to approve; a rejected worker someone else decided meanwhile is
+  named with the same sentence; after the step it names the workers still waiting for their own page. The app locking,
+  or leaving Inbox, closes the list and drops the Rejects chosen in it. A photo check of "No clear face" is a warning
+  too (P315), and the app also keeps an entry out of the step for any value it does not know); HR `hr_confirmations`, `hr_confirm`; teams `team_request`, `team_requests`,
   `team_request_decide`, `approval_settings`; exceptions `attendance_exceptions`, `attendance_exception_detail`,
-  `attendance_exception_review`; faces `face_enrol`, `face_identify`, `face_people`, `face_registrations_pending`,
+  `attendance_exception_review`, `attendance_exception_photo` (a rejected capture's photo for the reviewer, batch
+  S-D), `attendance_exception_record_day` (HR records the worked day from the key phone, only while the owner's setting
+  `exception_record_day_on_phone` is yes); faces `face_enrol`, `face_identify`, `face_people`, `face_registrations_pending`,
   `face_registration_decide`, `face_agreement`, `face_capture`, `face_queue_pending`, `face_queue_resolve`,
   `face_queue_reject`, `face_queue_photo`; phones in [the phone app guide](phone-app.md).
+- **Face check report (P355):** `custom_hr/report/face_check_results/` (Script Report on Field Face Attempt;
+  `execute`, `allowed`, `counts`, `failed`, `how_close`); refusal code `not_allowed`; the view's row in Frappe's
+  Access Log.
 - **Work from home (P174):** `work_from_home.py` and `wfh_rules.py`, Frappe HR's Leave Application and Attendance
   Request document events (register HRMS-7); refusal codes `wfh_not_for_supervisors`, `wfh_approver_not_on_record`,
   `wfh_own_request`, `wfh_approver_only`, `wfh_dates_invalid`, `attendance_exists` and `wfh_not_approved` (its approval), and at a work-from-home check-in `location_needed`,
@@ -262,6 +396,8 @@ Follow [field project setup](../sop/field-project-setup.md) in order. In short:
 | Field Face Settings | `match_margin` (owner) | 0.05 | 0.02 to 0.20 |
 | Field Face Settings | `resembles_floor` (owner) | 0.30 | 0.20 to 0.40, below the line |
 | Field Face Settings | `adaptive_templates` (owner) | 3 | 0 to 10 |
+| Field Face Settings | `report_close_margin` (owner; the face check report's "Close", not sent to the phone) | 0.05 | 0.01 to 0.20 |
+| Phone App Settings | `face_report_roles` (owner; who may open the face check report) | System Manager, HR Manager | System Manager, HR Manager |
 | Field Face Settings | `reregistration_attempts`, `_days`, `_min_hours` | 3, 7, 1 | 2 to 10, 1 to 30, 0 to 48 |
 | Field Face Settings | `attempt_window_minutes` | 10 | 1 to 120 |
 | Field Face Settings | `picks_before_block` | 5 | 1 to 20 |

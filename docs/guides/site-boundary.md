@@ -14,6 +14,28 @@
    own check-ins and team marks. Sites from before P215 keep refusing until the admin switches them; new sites start
    at review. Such entries are approved one by one, never in a batch.
 8. **From the phone:** the admin sees the open invitations, searches people to invite, and changes the zone settings.
+9. **Corner points (P302):** instead of walking the whole edge, the person may tap the corners: stand at each corner
+   and tap "This is a corner"; only those taps become points. For a corner nobody can reach (inside a neighbour's
+   fence, on a slope, in water, by a busy road or a viaduct), stand at the nearest spot one can reach, type the
+   distance in metres and point the phone at the corner (its compass gives the direction; or pick one of eight
+   directions, then only up to 15 m). If the admin's limit changed meanwhile, only the corners the server names are
+   recorded again; the rest stay. The server computes the corner, and keeps the spot stood on, the distance and the direction. The same
+   checks, margin, approval and one fingerprint at the end apply as for a walk. The admin may switch this way off
+   (`boundary_corner_points`).
+10. **Draw on the map (P298):** whoever may walk the edge (the admin, or a person with an invitation) may instead draw
+   the zone's corners on the site's map, with a generous margin (the picture is 10 m per dot and may sit up to 20 m
+   off). The drawing is signed by the phone key and goes to the zone approver as any proposal.
+11. **Confirm on site (P298):** a drawn zone starts "not confirmed on site". Someone walks its corners (a walk that
+   confirms it; the walked corners replace the drawn ones and the approver approves the new shape), or its drawer or
+   the project manager checks in inside it with a good GPS fix. Until then, by default, it does not count for
+   attendance (site setting `drawn_needs_site_confirm`). When the check-in that confirmed it is rejected later, it
+   always goes back to "not confirmed on site", until a check-in or a corner walk confirms it again.
+12. **Site maps (P298):** a map-maker job (any Linux machine; the owner decides where) builds each site's small map
+   file from the newest clear Sentinel-2 picture, open building outlines and the ground's relief, and sends it to the
+   server; in the monsoon the last clear map stays. Only the admin and the site's people can open it.
+   **Privacy:** to build a site's map the map-maker sends that site's area (a box around it) to Earth Search (run
+   on AWS) to find the pictures, and fetches the picture, relief and building tiles from public storage on AWS S3 and
+   Microsoft Azure. No person's location goes anywhere new: check-ins and walks stay on the company system.
 
 ## Logic
 | Rule | Decided by | When | Why |
@@ -34,6 +56,18 @@
 | A new zone lies within 30 km of the site (a setting, 1–200 km) | agent, setting | 10 Dec 2026 | A mistyped centre opens no far fence |
 | Open invitations list and people search for the admin's phone | MD (NP-5 on #225) | 10 Dec 2026 | Every admin action on the phone |
 | One open invitation per person and site (`token_already_open`); people rows carry the department | agent (app review) | 11 Dec 2026 | A resend makes no second invitation; same names told apart |
+| Corner points: a point only on a "This is a corner" tap, a typed distance and direction for a corner nobody can reach, through the same calls, checks, margin, approval and signature; an admin switch, on by default | owner and MD (#225, P302) | 19 Dec 2026 | Accurate to a few metres in about ten minutes, no map; drawing on a map (P298) is the other choice |
+| A typed corner is computed by the server, which keeps the spot stood on, the distance and the direction in the recording, and marks the corner in the boundary or zone | agent (P302) | 19 Dec 2026 | So every typed corner can be checked later |
+| The direction comes from the phone's compass corrected to true north, or one of eight directions picked by hand; at most 50 m typed (a setting, 5–100 m) | agent (P302), setting | 19 Dec 2026 | No new library; compass error grows with distance |
+| A direction picked by hand only up to 15 m (a setting, 5–30 m), checked on the server too; the source (`compass`, `hand`) is kept and signed | owner's agent (P302 texts review) | 19 Dec 2026 | Eight directions are about ±22°: beyond 15 m the compass is needed |
+| A refused typed corner never throws the walk away: the server names the corners (`bad`), the app asks only for those again, in their places | owner's agent (P302 texts review) | 19 Dec 2026 | One changed limit must not cost the whole walk |
+| A zone may be drawn on the map by those who may walk the edge; the zone approver approves | MD, owner (yes on #225) | 19 Dec 2026 | Drawing is faster than walking a large site; the same people and approval as a walk |
+| A drawn zone counts only once confirmed on site (corner walk, or a check-in inside it by its drawer or the PM); per-site setting `drawn_needs_site_confirm`, default on | MD (recommendation adopted), owner | 19 Dec 2026 | A line drawn on a 10 m picture can be 20-40 m off; it must not decide pay before someone stood there |
+| A drawing is signed once by the phone key (context `unformat-drawn-zone-v1`) and kept once per request ID | agent | 19 Dec 2026 | Same proof as a walk; a resend after a lost answer makes no second zone |
+| A confirming walk's new shape goes back to the approver unless the walker may approve it | agent | 19 Dec 2026 | The approver approves the shape that counts |
+| A drawn zone is at most 200,000 m² (20 hectares), an admin setting `drawn_max_area_m2`; walked zones keep `max_area_m2` | owner, MD (#225) | 22 Dec 2026 | A line 20-40 m off takes in much more on a large drawing |
+| When the check-in that confirmed a drawn zone is rejected, the zone goes back to "not confirmed on site" | owner, MD (#225) | 22 Dec 2026 | A rejected check-in no longer shows that someone stood there |
+| Site maps from free open data only (Sentinel-2, Copernicus DEM, Microsoft building outlines), no Google, no AI sharpening; private per site; uploaded with a token that opens nothing else | MD, owner | 19 Dec 2026 | Free, offline, our own; Google's terms forbid tracing; sharpening invents detail |
 
 ## Code
 - Rules: `custom_hr/site_boundary.py`. Calls: `custom_hr/site_boundary_service.py` (`issue_token`, `cancel_token`,
@@ -43,27 +77,57 @@
   open invitation for the site; its name and expiry, never its token), `token_invalid`, `token_not_yours`, `token_used`,
   `token_cancelled`, `token_expired`, `token_not_open`, `boundary_locked`, `session_open`, `session_closed`,
   `site_unknown`, `outside_fence`, `signature_needed`, `signature_invalid`, `signature_mismatch`,
-  `signature_unavailable`, `seq_invalid`, `seq_gap`, `seq_mismatch`, `too_many_tries`, `token_used`, `busy` (a row lock could not be had: nothing kept, sent again); zones (P215, `custom_hr/site_zones.py`): `zone_label_invalid`, `zone_label_taken`,
+  `signature_unavailable`, `seq_invalid`, `seq_gap`, `seq_mismatch`, `too_many_tries`, `corner_points_off`,
+  `way_invalid`, `offset_invalid`, `offset_too_far`, `way_mismatch`, `too_few_stood` (P302), `token_used`, `busy` (a row lock could not be had: nothing kept, sent again); zones (P215, `custom_hr/site_zones.py`): `zone_label_invalid`, `zone_label_taken`,
   `zone_limit_reached`, `circle_invalid`, `zone_not_open`, `zone_unknown`, `decision_invalid`, `reason_needed`,
   `phone_only` (and the guard's other codes: `key_suspended`, `away_today`, `no_check_in`, `send_only`),
   `setting_invalid`, `query_too_short`, `zone_too_far`, `site_point_missing`, `not_allowed`
-  (403); at `close` a taken name or a full site answers `walk_open: true` (the walk is kept); a batch approval skips an entry outside every zone with
-  `review_one_by_one`.
+  (403); P298: `drawing_off`, `drawn_too_large` (approving a drawing over a limit lowered since), `request_id_needed`, `request_id_mismatch` (a request ID already used with other corners, or a
+  tracking header that is not the drawing's request ID), `points_invalid`, `zone_invalid`, and for site maps `map_invalid`,
+  `map_credit_missing`, `map_wrong_place`, `map_too_large`, `map_missing`; at `close` a taken name or a full site answers
+  `walk_open: true` (the walk is kept); a batch approval skips an entry outside every zone (and, P313, one
+  checked out away from the site; P332, one with any warning the app shows) with `review_one_by_one`, naming the
+  warnings in `warnings`.
 - Settings (site config `custom_hr_boundary`; default, range): `point_accuracy_m` 20 (3–50), `margin_m` 25
   (0–200), `min_area_m2` 100 (10–1,000,000), `max_area_m2` 50,000,000 (10,000–500,000,000), `max_points` 500
   (3–2000), `token_hours` 24 (1–72), `lock_hours` 24 (0–168), `idle_hours` 24 (6–168),
   `tries_per_invitation` 5 (1–20), `max_zones` 20 (1–100). Per site (Field Site,
   `zone_settings`): `zone_approver` `project_manager` (or `admin`), `outside_zones` `review` or `refuse` (empty, a
-  site from before P215: `refuse`; a new site: `review`), `zone_max_distance_km` 30 (1–200).
+  site from before P215: `refuse`; a new site: `review`), `zone_max_distance_km` 30 (1–200). The phone app's settings
+  (Phone App Settings, the admin; P302): `boundary_corner_points` yes (yes or no), `boundary_corner_offset_max_m` 50
+  (5–100), `boundary_corner_offset_manual_max_m` 15 (5–30), `boundary_corner_min_stood` 3 (3–20: the fewest corners stood on in a
+  corner walk; typed corners do not count, and a corner stood on counts only 5 m or more from every one counted
+  before it, so standing on one spot again and again counts once; fewer are refused at finish, `too_few_stood`).
+  Switching off stops new corner walks; one already open may finish. A direction picked by hand is one of the eight
+  (north, north-east, ... north-west); any other is `offset_invalid`.
+- Corner points (P302): `start` takes `way` (`walk` or `corners`; the session's `way`); `add_points` takes
+  `offset_m`, `offset_bearing` and `offset_by` on a point of a `corners` recording (a refusal names the corners in
+  `bad`); the point table (Field Site Boundary Point)
+  keeps them, in the recording beside the spot stood on and in the boundary or zone beside the computed corner;
+  `site_boundary.offset` and `site_boundary.corner` hold the rules and the maths; the app's rules are core
+  `BoundaryWalk` (W27-W32).
+- Drawn zones (P298): per site (Field Site, `zone_settings`) `drawn_needs_site_confirm` on (`1`/`0`). Phone App Settings
+  (the admin) `drawn_max_area_m2` 200,000 (10,000–500,000,000: the largest zone drawn on the map, never above
+  `max_area_m2`, which walks and circles keep; a limit that cannot be used switches off drawing only; the same key left in the site config `custom_hr_boundary` is ignored). Site maps (site config `custom_hr_site_map`): `upload_token_sha256`
+  (none: no upload), `max_mb` 25 (1–256; Frappe's own `max_file_size` is 25 MB too and stays as it is).
+- Drawn zones and site maps (P298): `custom_hr/site_zones.py` (`propose_drawn`, `confirm_by_check_in`,
+  `confirm_by_walk`), `custom_hr/site_boundary_service.py` (`start` with `confirm`), `custom_hr/service.py`
+  (`confirm_drawn_zones` after an own check-in), `custom_hr/site_map.py` (`upload`, `site_map`, `site_map_file`),
+  `tools/site_map/make_site_map.py`.
 - Zone decisions follow the key-phone rule (P172; owner review on #319): `decide_zone`, `retire_zone` and
   `zone_settings` are approvals under `presence.guard` (its codes above), only from the person's key phone
   (`phone_only`), each with a reason of 5 to 1,000 characters (`reason`; `reason_needed`), and each is recorded in the
   Activity Log (subject `site-zone`). A zone proposed by someone who may decide it is approved at once only when the
   proposal meets the same rule (`propose_circle` and a zone walk's `close` take an optional `reason`); otherwise it
-  waits as `Proposed`, so proposing from a computer still works (the guard's `no_check_in` and `send_only` leave it
-  waiting; `away_today` and `key_suspended` refuse the proposal).
+  waits as `Proposed`, so proposing from a computer still works (the guard's `no_check_in`, `send_only` and
+  `signature_needed` leave it waiting; `away_today`, `key_suspended` and a signed decision that does not hold refuse the
+  proposal). While signed decisions are on, a zone drawn or walked in the phone app waits also with a reason: the app
+  signs the drawing or the walk, not the approval. Approve it in the site's list of zones.
 
 ## Setup checklist
 1. Give each site's project manager the Approver role on the site.
 2. Walk each site's edge (SOP: [recording a site's boundary](../sop/site-boundary.md)).
 3. Review each boundary on the map.
+4. Site maps (P298): choose the machine that runs `tools/site_map/make_site_map.py` (README there), make an upload
+   token, keep only its SHA-256 in the site config `custom_hr_site_map` (`upload_token_sha256`), and run it for each
+   site every few days (cron).

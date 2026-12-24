@@ -1,0 +1,52 @@
+#!/usr/bin/python3
+"""USB ports for keyboards, mice, printers, sound, network and Bluetooth only (P309; owner, 20 December 2026: "usb ports
+shouldn't work except printer, keyboard, mouse, wifi/bt dongle. usb.sticks are specifically restricted"). The rule and
+why it is built on the kernel's interface authorization are in tcusb.py.
+
+  thinclient-usb apply [--close]   set every bus and every interface there now (thinclient-usb.service early in the
+                                   start, thinclient-usb-session.service before the session, thinclient-settings when
+                                   usb.json changes); --close also ends a "Make a new stick" window
+  thinclient-usb udev DEVPATH      the udev rule (70-thinclient-usb.rules): a new bus or interface
+  thinclient-usb bound DEVPATH DRIVER   the udev rule: a storage driver bound to an interface (taken off again)
+  thinclient-usb open PID          "Make a new stick" (PID) starts, before sign-in only: mass storage allowed while it runs
+  thinclient-usb close             it ended: the window closes and every stick but the system's is blocked again
+  thinclient-usb report            the support report's "USB devices" section
+
+A blocked device shows nothing on the screen; it goes to the journal (thinclient-usb) and the report. Nothing here
+ever stops: a failure is logged and the command ends with 0, except open (1 when refused). Written with AI assistance
+(Claude Code).
+"""
+import os
+import sys
+
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+sys.dont_write_bytecode = True
+import tcusb  # noqa: E402
+
+
+def main(argv):
+    command = argv[1] if len(argv) > 1 else ''
+    try:
+        if command == 'apply':
+            tcusb.apply(close='--close' in argv[2:])
+        elif command == 'udev' and len(argv) == 3:
+            tcusb.udev(argv[2])
+        elif command == 'bound' and len(argv) == 4:
+            tcusb.bound(argv[2], argv[3])
+        elif command == 'open' and len(argv) == 3 and argv[2].isdigit():
+            return 0 if tcusb.open_window(int(argv[2])) else 1
+        elif command == 'close':
+            tcusb.apply(close=True)
+        elif command == 'report':
+            print(tcusb.report())
+        else:
+            print(__doc__.split('\n\n')[1], file=sys.stderr)
+            return 2
+    except Exception as exc:   # noqa: BLE001 - logged; the start and udev go on
+        tcusb.log(f'{command} failed: {exc.__class__.__name__}: {exc}')
+        return 1 if command == 'open' else 0
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

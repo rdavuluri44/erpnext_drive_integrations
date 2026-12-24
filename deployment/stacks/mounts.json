@@ -217,6 +217,13 @@
     "source_kind": "file"
   },
   {
+    "stack": "editor",
+    "service": "onlyoffice",
+    "path": "editor_onlyoffice_3",
+    "target": "/var/www/onlyoffice/documentserver/sdkjs-plugins/visiblecells",
+    "source_kind": "directory"
+  },
+  {
     "stack": "website",
     "service": "web",
     "path": "website_web_0",
@@ -264,5 +271,26 @@
     "path": "chat_mas_0",
     "target": "/cloud-templates",
     "source_kind": "directory"
+  },
+  {
+    "stack": "chat",
+    "service": "links",
+    "path": "chat_links_0",
+    "target": "/etc/nginx/conf.d/default.conf",
+    "source_kind": "file"
+  },
+  {
+    "stack": "chat",
+    "service": "alerts-filter",
+    "path": "chat_alerts_filter_0",
+    "target": "/alerts_filter.py",
+    "source_kind": "file"
+  },
+  {
+    "stack": "scanner",
+    "service": "clamav",
+    "path": "scanner_clamav_0",
+    "target": "/scanner/start.sh",
+    "source_kind": "file"
   }
 ]

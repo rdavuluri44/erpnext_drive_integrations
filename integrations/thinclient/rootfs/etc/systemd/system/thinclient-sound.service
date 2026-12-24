@@ -1,0 +1,21 @@
+# The sound level (owner, 22 December 2026: the Desk bar's speaker icon, 0 = mute): sets the level stored for this PC
+# (TC_DATA) on its sound card at the start and whenever a card comes or goes, turns the microphone on, and answers the
+# kiosk's consent helper on /run/thinclient/sound.sock (the kiosk user and root only). On a PC, in a desk VM and on the
+# PC under its desks alike. See tcsound.py.
+[Unit]
+Description=Thin client sound level
+After=thinclient-journal.service thinclient-settings.service systemd-udevd.service
+Before=thinclient-kiosk.service
+
+[Service]
+ExecStart=/usr/local/sbin/thinclient-sound serve
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=-/run/thinclient -/run/thinclient-data
+
+[Install]
+WantedBy=multi-user.target

@@ -1,4 +1,9 @@
 # The stick (P166): the start worked, so this slot becomes the good one. Without it, a bad update falls back.
+# P296 follow-up (owner, 19 December 2026: "go, add both fixes to this update"): the boot files (the start menu among
+# them) are written at once, not only by thinclient-stick-boot.timer seven minutes into the start. A new version's boot
+# files are written in its first good start and used from the start after (P222); on an old BIOS PC with the thin
+# client on its own disk, 19 December 2026, they came seven minutes into that start, so a restart within those minutes
+# kept the old menu one start more. The timer stays as the second try.
 [Unit]
 Description=Mark this stick slot good
 After=thinclient-kiosk.service
@@ -7,3 +12,4 @@ ConditionKernelCommandLine=tc_slot
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/thinclient-stick good
+ExecStartPost=-/usr/bin/systemctl --no-block start thinclient-stick-boot.service

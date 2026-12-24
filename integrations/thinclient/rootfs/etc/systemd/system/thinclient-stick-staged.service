@@ -1,0 +1,19 @@
+# P296 (owner, 18 December 2026): a version that "Update the installed thin client from this stick" wrote into this
+# thin client's idle slot becomes the next start's trial once this start has opened the vault (it is sealed for it
+# here), and the PC restarts into it before the kiosk starts. Nothing to do without the mark on TC_DATA.
+[Unit]
+Description=Thin client: start a version written from a stick
+After=local-fs.target thinclient-vault.service thinclient-settings.service
+Before=thinclient-kiosk.service thinclient-tailscaled.service thinclient-stick-good.service
+ConditionKernelCommandLine=tc_slot
+ConditionPathExists=!/run/thinclient-menu
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+SuccessExitStatus=1
+TimeoutStartSec=600
+ExecStart=/usr/local/sbin/thinclient-stick staged
+
+[Install]
+WantedBy=multi-user.target

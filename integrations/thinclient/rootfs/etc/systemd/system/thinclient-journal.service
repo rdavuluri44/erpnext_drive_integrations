@@ -1,0 +1,16 @@
+# The log kept across restarts on this device's TC_DATA (P296; owner, 18 December 2026). Runs at a normal start and
+# in the menu's tool modes (thinclient-install.target); never stops the start: without room the log stays in memory.
+[Unit]
+Description=Thin client: keep the log across restarts
+After=local-fs.target systemd-udev-trigger.service systemd-journald.service
+Before=thinclient-settings.service thinclient-install.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=60
+ExecStart=/usr/local/sbin/thinclient-journal start
+ExecStop=/usr/local/sbin/thinclient-journal stop
+
+[Install]
+WantedBy=multi-user.target thinclient-install.target

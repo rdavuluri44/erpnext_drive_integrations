@@ -1,0 +1,89 @@
+#!/usr/bin/python3
+"""Install the Android SDK in the build VM (P279), run once by the admin as the build user.
+
+    builder-android-sdk [--accept-licences]
+
+The Android SDK is not in the VM's image: Google's licence for it does not allow passing it on, so each admin fetches
+it from Google and accepts Google's licences themselves. This fetches the pinned command-line tools (address, size and
+SHA-256 from /usr/share/builder/builder-lock.json), shows Google's licences and installs only after the admin accepts
+them (sdkmanager asks; --accept-licences answers yes to all of them, only when the admin gives it), then the platform,
+build tools and platform tools named in the lock, into /data/android-sdk (the data disk: kept across image updates).
+ANDROID_HOME and the tools' folders are already in every build login's environment. Written with AI assistance
+(Claude Code).
+"""
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+import zipfile
+
+LOCK = os.environ.get('BUILDER_LOCK', '/usr/share/builder/builder-lock.json')
+SDK = os.environ.get('ANDROID_HOME', '/data/android-sdk')
+JAVA_HOME = '/opt/jdk-17'
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def fetch_tools(item, sdk):
+    """The command-line tools into SDK/cmdline-tools/latest, checked against the lock first."""
+    latest = os.path.join(sdk, 'cmdline-tools', 'latest')
+    if os.path.isfile(os.path.join(latest, 'bin', 'sdkmanager')):
+        print('command-line tools: already there')
+        return latest
+    with tempfile.TemporaryDirectory(dir=sdk) as work:
+        archive = os.path.join(work, 'tools.zip')
+        print(f"fetching {item['name']} from Google")
+        with urllib.request.urlopen(item['url'], timeout=120) as response, open(archive, 'wb') as out:  # noqa: S310
+            shutil.copyfileobj(response, out, 1 << 20)
+        if os.path.getsize(archive) != item['size'] or sha256(archive) != item['sha256']:
+            print('the download is not the pinned file (size or SHA-256 differs); nothing installed', file=sys.stderr)
+            sys.exit(1)
+        with zipfile.ZipFile(archive) as packed:
+            packed.extractall(work)
+        os.makedirs(os.path.dirname(latest), exist_ok=True)
+        os.replace(os.path.join(work, 'cmdline-tools'), latest)
+    for name in os.listdir(os.path.join(latest, 'bin')):
+        os.chmod(os.path.join(latest, 'bin', name), 0o755)
+    return latest
+
+
+def main(argv):
+    accept = '--accept-licences' in argv[1:]
+    if [a for a in argv[1:] if a != '--accept-licences']:
+        print(__doc__.strip().splitlines()[2].strip(), file=sys.stderr)
+        return 2
+    if os.geteuid() == 0:
+        print('run this as the build user, not as root', file=sys.stderr)
+        return 2
+    with open(LOCK, encoding='utf-8') as handle:
+        android = json.load(handle)['android']
+    os.makedirs(SDK, exist_ok=True)
+    latest = fetch_tools(android['cmdline_tools'], SDK)
+    env = dict(os.environ, JAVA_HOME=JAVA_HOME, ANDROID_HOME=SDK)
+    sdkmanager = [os.path.join(latest, 'bin', 'sdkmanager'), f'--sdk_root={SDK}']
+    print("Google's licences for the Android SDK follow. They are between you and Google.")
+    licences = subprocess.run(sdkmanager + ['--licenses'], env=env, check=False,
+                              input=('y\n' * 50) if accept else None, text=True)
+    if licences.returncode:
+        print('the licences were not accepted; nothing more installed', file=sys.stderr)
+        return 1
+    done = subprocess.run(sdkmanager + android['packages'], env=env, check=False)
+    if done.returncode:
+        print('sdkmanager did not finish', file=sys.stderr)
+        return 1
+    print(f"installed into {SDK}: " + ', '.join(android['packages']))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

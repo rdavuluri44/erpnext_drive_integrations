@@ -1,6 +1,7 @@
 [Unit]
 Description=Bring the boot files up to the good slot's version (P222)
 ConditionKernelCommandLine=tc_slot
+ConditionPathExists=!/run/thinclient-menu
 
 [Timer]
 OnBootSec=7min

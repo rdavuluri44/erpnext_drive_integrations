@@ -2,7 +2,7 @@
 
 **Status:** the server side is built (P82, on test from 2 December 2026; the re-key, P172, built for test on
 2 December 2026); it applies to real people when the phone app's key and the sign-in service's enrolment flow are
-released with it · **Owner of this SOP:** HR · **Last reviewed:** 2 December 2026
+released with it · **Owner of this SOP:** HR · **Last reviewed:** 19 December 2026
 
 ## Purpose
 
@@ -141,8 +141,10 @@ request can confirm without the phone.
   project manager); HR adds them to their site, or the HR Head checks the identity. The admin gets an alert when a
   request has nobody to check it.
 - **The admin cannot approve:**
-  - "no account in the business system yet" (`no_erp_user`): HR makes the employee's user (the full mail address)
-    and links it to the employee record, then the admin approves.
+  - "no account in the business system yet" (`no_erp_user`): HR makes the employee's user (the full mail address);
+    the **HR Head or the admin** (working as the Administrator) links it to the employee record ("User ID"), then the
+    admin approves. A link set by an ordinary HR user does not count for HR's requests (#391): that person is refused
+    on their own requests until the HR Head links it again (SOP [HR's requests for other people](hr-requests-for-someone.md)).
   - "the sign-in service is not set up" or "did not make the invitation": tell the operator; nothing was approved.
 - **The link was lost** (the app never got it, for example the network dropped): the app fetches it once more by
   itself within 10 minutes (the setting `link_refetch_minutes`); after that, the admin approves the same request

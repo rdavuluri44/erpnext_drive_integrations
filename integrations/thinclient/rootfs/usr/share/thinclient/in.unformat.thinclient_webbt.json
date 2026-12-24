@@ -1,0 +1,7 @@
+{
+  "name": "in.unformat.thinclient_webbt",
+  "description": "Thin client Web app: a site's passkey prompt borrows the PC's shared Bluetooth (P310)",
+  "path": "/usr/local/sbin/thinclient-web-bt-host",
+  "type": "stdio",
+  "allowed_origins": ["chrome-extension://lhoaaknafkhmaobgejemdbnnmagkahfd/"]
+}

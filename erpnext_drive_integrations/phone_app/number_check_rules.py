@@ -21,7 +21,6 @@ import re
 from erpnext_drive_integrations.phone_app import signup_rules
 
 RECEIVER_ROLE = 'SMS Receiver'   # the account signed in on the receiver phone (owner, 5 December 2026)
-LATE_HOURS = 24                  # a message the receiver phone hands over late is still matched this long
 MISSED_BEATS = 3                 # check-ins the receiver phone may miss before the admin is alerted (fixed in code)
 NEVER_HEARD, SILENT, NONE_ALIVE = 'never_heard', 'silent', 'none_alive'
 RECEIVER_PROBLEMS = {

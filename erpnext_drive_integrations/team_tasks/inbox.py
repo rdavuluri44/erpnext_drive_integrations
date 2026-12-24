@@ -157,7 +157,7 @@ def _decide_and_inform(me, today, mine=None, tasks=None):
     """Both lists for this person. `mine` and `tasks`: the task rules' answers when the caller has them already."""
     user = me['user']
     tasks = service.rows() if tasks is None else tasks
-    mine = rules.my_tasks(me, tasks, today) if mine is None else mine
+    mine = rules.my_tasks(me, tasks, today, service.soon_days()) if mine is None else mine
     unassigned = []
     if me['level'] in rules.MANAGERS:
         unassigned = [t for t in rules.visible(me, tasks) if t.get('state') in rules.PENDING and not t.get('responsible')]
@@ -179,7 +179,7 @@ def _label(people, user):
 
 
 def _team(me, today, people, tasks):
-    result = rules.board(me, tasks, today)
+    result = rules.board(me, tasks, today, soon_days=service.soon_days())
     for row in result['by_person']:
         row['label'] = _label(people, row['user'])
     since = today - datetime.timedelta(days=rules.TURNAROUND_DAYS)
@@ -210,7 +210,7 @@ def home():
     me, today = _me(), service.today()
     people = service.assignable()
     tasks = service.rows()
-    mine = rules.my_tasks(me, tasks, today)
+    mine = rules.my_tasks(me, tasks, today, service.soon_days())
     groups = {key: [_out(t, today, me, people) for t in found] for key, found in mine['groups'].items()
               if key != 'to_confirm'}
     work = {'counts': mine['counts'], 'groups': groups,
@@ -249,15 +249,29 @@ def _read(keys):
         except ValueError:
             keys = [keys]
     wanted = inbox_rules.read_keys(keys if isinstance(keys, list) else [])
-    marked = 0
+    marked, along = 0, []
+    with_records = _exists(RECORD) and _has_field(RECORD, READ_FIELD)
     for name in wanted['log']:
-        if frappe.db.get_value(LOG, name, 'for_user') == me['user']:
+        log = frappe.db.get_value(LOG, name, ['for_user', 'document_type', 'document_name'], as_dict=True) or {}
+        if log.get('for_user') == me['user']:
             frappe.db.set_value(LOG, name, 'read', 1, update_modified=False)
             marked += 1
-    if wanted['record'] and _exists(RECORD) and _has_field(RECORD, READ_FIELD):
+            # P325: the Inbox shows a notification and the person's `inform` record about the same thing as one
+            # notice under the notification's key; reading it reads the record too, so no 4-hour mail follows.
+            if with_records and log.get('document_type') and log.get('document_name'):
+                along += frappe.get_all(RECORD, filters={
+                    'user': me['user'], 'kind': 'inform', 'reference_doctype': log['document_type'],
+                    'reference_name': log['document_name']}, pluck='name')
+    if with_records and (wanted['record'] or along):
         now = frappe.utils.now_datetime()
         for name in wanted['record']:
             if frappe.db.get_value(RECORD, name, 'user') == me['user']:
                 frappe.db.set_value(RECORD, name, READ_FIELD, now, update_modified=False)
                 marked += 1
+        for name in along:
+            frappe.db.set_value(RECORD, name, READ_FIELD, now, update_modified=False)
+    if marked:
+        # P297: the phone app's home counts the unread notices.
+        from erpnext_drive_integrations.phone_app import home
+        home.changed([me['user']])
     return {'ok': True, 'marked': marked}

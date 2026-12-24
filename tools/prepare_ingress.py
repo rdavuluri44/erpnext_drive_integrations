@@ -17,6 +17,29 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from signin_pkce import rule as pkce_rule  # noqa: E402
 
 
+# The chat sign-in requests the proxy refuses (CHAT-17). Traefik matches a query rule when any value of the key
+# matches, so a second, bad value is caught by matching the bad values themselves.
+PKCE_NOT_S256 = '(?s)^(.{0,3}|.{5,}|[^S].{3}|S[^2].{2}|S2[^5].|S25[^6])$'
+PKCE_BAD_CHALLENGE = '(?s)^(.{0,42}|.{129,}|.*[^A-Za-z0-9_-].*)$'
+PKCE_REFUSED = ('PathRegexp(`(?i)^/+(authorize|%61uthorize)`) && (!Method(`GET`)'
+                ' || !QueryRegexp(`code_challenge_method`, `^S256$`)'
+                ' || QueryRegexp(`code_challenge_method`, `' + PKCE_NOT_S256 + '`)'
+                ' || !QueryRegexp(`code_challenge`, `^[A-Za-z0-9_-]{43,128}$`)'
+                ' || QueryRegexp(`code_challenge`, `' + PKCE_BAD_CHALLENGE + '`))')
+# Routes no generated file with the chat sign-in host may lack (N2). Production's chat route file
+# (deployment/production/chat.traefik.yaml, P73) is kept equal to these routes by tests/test_rebuild_templates.py.
+CHAT_GUARDS = ('chat-auth-registration', 'chat-auth-pkce')
+
+
+def check_chat_guards(result, prefix):
+    routers = result['http']['routers']
+    if any(name.startswith(prefix + '-chat-auth') for name in routers):
+        missing = [name for name in CHAT_GUARDS if prefix + '-' + name not in routers]
+        if missing:
+            raise ValueError('The chat sign-in routes lack their guards: ' + ', '.join(missing))
+    return result
+
+
 def test_identity_origin(profile):
     origin = profile.get('erp_test_identity_origin')
     if origin and (profile.get('tier') != 'test' or not re.fullmatch(r'https://test[.-][a-z0-9.-]+', origin)):
@@ -153,8 +176,10 @@ def prepare(source, profile):
     # These app endpoints perform their own signed OIDC / CSRF / token checks.
     # Only the exact public bootstrap/static endpoints bypass the outpost.
     method='/api/method/erpnext_drive_integrations.portal.'
-    # P148: /mail-signed-in is the phone app's mail sign-in return page (static; it drops the sign-in answer).
-    public=['Path(`/login`)','Path(`/signed-out`)','Path(`/mail-signed-in`)','PathPrefix(`/assets/`)']
+    # P148, P147: /mail-signed-in and /chat-signed-in are the phone app's mail and chat sign-in return pages (static;
+    # they drop the sign-in answer).
+    public=['Path(`/login`)','Path(`/signed-out`)','Path(`/mail-signed-in`)','Path(`/chat-signed-in`)',
+            'PathPrefix(`/assets/`)']
     public += ['Path(`'+method+name+'`)' for name in ['sso.start_signin','sso.finish_logout',
                 'sso.session_status','sso.backchannel','push.worker']]
     route('erp-bootstrap',hosts['erp'],'erp',250,'('+' || '.join(public)+')',middleware=['identity-clean'])
@@ -208,6 +233,30 @@ def prepare(source, profile):
         middlewares['chat-auth-closed']={'ipAllowList':{'sourceRange':['127.0.0.1/32']}}
         route('chat-auth-registration',hosts['chat-auth'],'chat-auth',300,'PathPrefix(`/oauth2/registration`)',
               middleware=['chat-auth-closed'])
+        # Review of 2b243b4 and 3233775 (1 December 2026): MAS 1.30 accepts a sign-in request from our public clients
+        # with no PKCE, with "plain", with a challenge but no method (which means plain), and with a challenge of any
+        # length, so a sign-in code caught on the way back could be used without the app's secret. Both our clients
+        # use S256. The sign-in address passes only as a GET whose every method is S256 and whose every challenge is
+        # 43 to 128 URL-safe characters; anything else on it (another method, a missing or second value, another
+        # spelling of the path) is refused here (CHAT-17).
+        route('chat-auth-pkce',hosts['chat-auth'],'chat-auth',400,'('+PKCE_REFUSED+')',middleware=['chat-auth-closed'])
+        # The phone app's chat sign-in returns to https://<ERP host>/chat-signed-in (owner, 6 December 2026, C2), not
+        # to the chat address, so nothing of the stack's `links` server is routed on the chat address.
+        chat_settings=profile.get('settings') or {}
+        # The discovery files name the chat address: it must be exactly this host's address.
+        chat_url=chat_settings.get('CI_CHAT_CONFIGURE_CHAT_PUBLIC_URL')
+        if chat_url is not None and str(chat_url).rstrip('/')+'/'!='https://'+hosts['chat']+'/':
+            raise ValueError('CI_CHAT_CONFIGURE_CHAT_PUBLIC_URL must be https://<the chat host>/')
+        # P146: where the server name is the company's own domain rather than the chat address, chat apps find the
+        # chat service through the discovery files on that domain's address. That address usually belongs to
+        # another application (the company website), so the route is made only where the profile says so.
+        server_name=str(chat_settings.get('CI_CHAT_CONFIGURE_CHAT_SERVER_NAME') or hosts['chat'])
+        if not re.fullmatch(r'[a-z0-9]([a-z0-9.-]*[a-z0-9])?',server_name):
+            raise ValueError('CI_CHAT_CONFIGURE_CHAT_SERVER_NAME must be a host name')
+        if server_name!=hosts['chat'] and profile.get('chat_server_name_route') is True:
+            service('chat-links','http://chat-links:8080')
+            route('chat-server-name',server_name,'chat-links',6000,
+                  '(Path(`/.well-known/matrix/client`) || Path(`/.well-known/matrix/server`))')
     # The browser's chat screen (Element Web) has a name of its own, never the chat server's: files people
     # upload are served from the server's name and must not share an origin with the screen. It may be shown
     # inside the Desk and inside no other page.
@@ -319,7 +368,7 @@ def prepare(source, profile):
     if tcp_routers:
         result['tcp']={'routers':{prefix+'-'+k:dict(v,service=prefix+'-'+v['service']) for k,v in tcp_routers.items()},
                        'services':{prefix+'-'+k:v for k,v in tcp_services.items()}}
-    return result
+    return check_chat_guards(result,prefix)
 
 
 if __name__=='__main__':

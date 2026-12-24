@@ -16,10 +16,11 @@ import secrets
 
 import frappe
 
-from erpnext_drive_integrations.custom_hr import presence
+from erpnext_drive_integrations.custom_hr import app_settings, presence
 
 
 def run():
+    app_settings.require_test_tier()
     checks = []
 
     def check(label, condition):

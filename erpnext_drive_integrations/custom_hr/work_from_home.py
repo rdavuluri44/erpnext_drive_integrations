@@ -26,6 +26,7 @@ from erpnext_drive_integrations.custom_hr.domain import RuleError
 
 LEAVE = 'Leave Application'
 ENTRY = 'Field Attendance Entry'
+TEAM_REQUEST = 'Field Team Request'  # its approved moves change a department with no version row (department_set_by)
 
 # The "Work from home" part of Frappe HR's Leave Application (P174). The state fields are read-only and never copied
 # into an amendment: the server writes them (validate and before_submit).
@@ -61,6 +62,20 @@ def install():
         return
     from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
     create_custom_fields({LEAVE: FIELDS}, update=True)
+    # #391 (Opus recheck of 11e3552b): Department keeps its version history, so who added or removed the approver rows
+    # that decide a request is traced like the Employee's field (`who_shaped`). ERPNext v16 ships it off.
+    from frappe.custom.doctype.property_setter.property_setter import make_property_setter
+    for doctype in HISTORY:  # owner's agent's review of c15f519b, 5: Employee and User too
+        make_property_setter(doctype, None, 'track_changes', 1, 'Check', for_doctype=True)
+
+
+# The version histories who approves is read from (`who_shaped`, `approvers_with_source`).
+HISTORY = ('Employee', 'User', 'Department')
+
+
+def history_on():
+    """Every history `who_shaped` reads is kept (`track_changes`); else who shaped who approves cannot be told."""
+    return all(frappe.get_meta(doctype).track_changes for doctype in HISTORY)
 
 
 def stop(error):
@@ -104,9 +119,12 @@ def _tail(number):
 
 
 def same_human(user, employee):
-    """Whether this user is the employee themselves under any account: their linked user, another employee record
-    linked to the user with the same mail or mobile, or the user's mail address or mobile number on the employee's
-    record."""
+    """Whether this user is the employee themselves under any account, only through what HR keeps or the sign-in
+    proves: the employee's linked user; the user's login (its verified mail, the User's name) written as a mail on the
+    employee's record; or another employee record linked to the user with the same mail or mobile on both records.
+    Never the User's own editable fields (`email`, `mobile_no`): a user who copies someone's mobile into their own
+    account is not that person (#391, the coordinator after the owner's agent's recheck of 8def14db; affects P174
+    and #383)."""
     if not user or not employee:
         return False
     row = frappe.db.get_value('Employee', employee, ['user_id', 'company_email', 'personal_email', 'prefered_email',
@@ -115,16 +133,11 @@ def same_human(user, employee):
         return False
     if row.get('user_id') == user:
         return True
-    if frappe.db.exists('Employee', {'user_id': user, 'name': employee}):
-        return True
-    account = frappe.db.get_value('User', user, ['email', 'mobile_no'], as_dict=True) or {}
     mails = {str(m).strip().lower() for m in (row.get('company_email'), row.get('personal_email'),
                                               row.get('prefered_email')) if m}
-    if {str(user).lower(), str(account.get('email') or '').lower()} & mails:
+    if str(user).strip().lower() in mails:
         return True
     theirs = _tail(row.get('cell_number'))
-    if theirs and theirs == _tail(account.get('mobile_no')):
-        return True
     for other in frappe.get_all('Employee', filters={'user_id': user}, pluck='name'):
         mine = frappe.db.get_value('Employee', other, ['company_email', 'personal_email', 'cell_number'],
                                    as_dict=True) or {}
@@ -134,19 +147,25 @@ def same_human(user, employee):
     return False
 
 
+
 def _last_change_by(doctype, name, touches, field):
     """Who made the newest change of `field`, in Frappe's version log (`touches(data)` confirms it); None. The
     query asks for that field itself, so other edits never push the change out of view."""
+    return (_last_change(doctype, name, touches, field) or {}).get('owner')
+
+
+def _last_change(doctype, name, touches, field):
+    """The version row (`owner`, `creation`) of the newest change of `field`, or None (`_last_change_by`)."""
     import json
     for row in frappe.get_all('Version', filters={'ref_doctype': doctype, 'docname': name,
                                                   'data': ['like', f'%"{field}"%']},
-                              fields=['owner', 'data'], order_by='creation desc'):
+                              fields=['owner', 'data', 'creation'], order_by='creation desc'):
         try:
             data = json.loads(row.get('data') or '{}')
         except ValueError:
             continue
         if touches(data):
-            return row.get('owner')
+            return row
     return None
 
 
@@ -154,39 +173,180 @@ def _changed(field):
     return lambda data: any(isinstance(c, (list, tuple)) and c and c[0] == field for c in data.get('changed') or ())
 
 
-def approver_set_by_person(employee, department=None):
-    """Whether the person set their own approver on record (an HR user can edit their own Employee record): the
-    newest change of the Employee's leave approver, or, when the department's approvers count, of the Employee's
-    department, was made by the same human (ERPNext keeps the Employee's versions). Department keeps no versions, so
-    its approver list cannot be traced: when it counts and the person may edit Departments, it does not count
-    (fail closed; someone else sets their own leave approver on their Employee record)."""
-    who = _last_change_by('Employee', employee, _changed('leave_approver'), 'leave_approver')
-    if who and same_human(who, employee):
-        return True
-    if department:
-        who = _last_change_by('Employee', employee, _changed('department'), 'department')
-        if who and same_human(who, employee):
-            return True
-        user = employee_user(employee)
-        if user and frappe.has_permission('Department', 'write', user=user):
-            return True
-    return False
+def _by_person(who, employee):
+    """[who] (a hand from the version log) is the person themselves, under any account."""
+    return bool(who) and same_human(who, employee)
 
 
-def approvers_on_record(employee):
-    """The person's leave approvers as Frappe HR keeps them: the Employee's own leave approver; when none, the leave
-    approvers of their department (Department Approver rows). Never the person themselves, and none at all when the
-    person set them themselves (Frappe's version log)."""
-    row = frappe.db.get_value('Employee', employee, ['leave_approver', 'department'], as_dict=True) or {}
-    found = [row.get('leave_approver')] if row.get('leave_approver') else []
-    department = None
-    if not found and row.get('department'):
-        department = row.get('department')
-        found = frappe.get_all('Department Approver', filters={'parent': department,
-                                                               'parentfield': 'leave_approvers'}, pluck='approver')
-    if found and approver_set_by_person(employee, department):
+def approvers_on_record(employee, field='leave_approver', table='leave_approvers'):
+    """The person's approvers as Frappe HR keeps them: the Employee's own [field] (the leave approver; #391 also the
+    shift request approver); when none, the [table] rows of their department and every department above it. Never
+    the person themselves, and none at all when the person set them themselves (Frappe's version log).
+
+    Who counts follows HRMS's own `get_approvers` (hrms/hr/doctype/department_approver/department_approver.py,
+    v16.60.1, the version the site runs): the Employee's field only when that user is enabled; the department rows of
+    the employee's department and its ancestors (`lft <= own lft`, `rgt >= own rgt`), disabled departments skipped,
+    only enabled users. One difference, kept on purpose (P174): HRMS lists the Employee's own approver and the
+    departments' together; here the Employee's own, when set and enabled, is the only one (the department's count
+    only when the Employee has none)."""
+    return approvers_with_source(employee, field, table)[0]
+
+
+def approvers_with_source(employee, field='leave_approver', table='leave_approvers'):
+    """`approvers_on_record`, with where they came from: (approvers, source); source `field` (the Employee's own
+    approver), `rows_count` (the department rows supply them: the field is empty, its user disabled, or set by the
+    person themselves), `departments` (then: the department and those above it) and `table`.
+
+    The person's own hand is skipped, nothing else (owner's agent's review of c15f519b, 6; Opus review of 28da603c,
+    1): an approver they set in their own field; every department row when they put themselves in that department or
+    had any hand on the department path (`_department_path_hands`: a row added, changed or removed, a department
+    disabled or moved, a listed approver or their field's user disabled). Otherwise the department's approvers still
+    count for an HR person's own request although HR may write Departments."""
+    row = frappe.db.get_value('Employee', employee, [field, 'department'], as_dict=True) or {}
+    own = row.get(field)
+    found = [] if _by_person(field_set_by(employee, field, creator=True), employee) else _enabled([own])
+    from_field = bool(found)
+    department, chain = row.get('department'), []
+    if not found and department:
+        chain = _department_and_above(department)
+        # Opus review of 28da603c, 1: any hand of the person on the department path (a row they added, changed or
+        # removed, a department they disabled or moved, the field's user they disabled) drops the rows: HR decides.
+        if not _by_person(field_set_by(employee, 'department', creator=True), employee) and not any(
+                _by_person(who, employee) for who in _department_path_hands(department, table, own)):
+            rows, _, _ = _row_hands(chain, table)
+            found = _enabled(sorted({r.get('approver') for r in rows}))
+    # Owner's agent's recheck of 8def14db, 3: whether the rows count follows where the approvers came from (the
+    # field supplied them, or not), never a comparison of values.
+    source = {'field': own, 'rows_count': not from_field, 'departments': chain,
+              'table': table}
+    return sorted({u for u in found if u and u not in ('Administrator', 'Guest')
+                   and not same_human(u, employee)}), source
+
+
+def _row_hands(departments, table):
+    """The [table] rows of [departments], who added each ({(department, approver): hand}; a row with no history: its
+    creator, the row's `owner`) and every hand that added, removed or changed such a row (Department's history, on
+    since #391: `install`)."""
+    import json
+    added, hands = {}, set()
+    for department in departments:
+        for version in frappe.get_all('Version', filters={'ref_doctype': 'Department', 'docname': department,
+                                                          'data': ['like', f'%"{table}"%']},
+                                      fields=['owner', 'data'], order_by='creation asc'):
+            try:
+                data = json.loads(version.get('data') or '{}')
+            except ValueError:
+                continue
+            mine = {key: [entry for entry in data.get(key) or ()
+                          if isinstance(entry, (list, tuple)) and entry and entry[0] == table]
+                    for key in ('added', 'removed', 'row_changed')}
+            if any(mine.values()):
+                hands.add(version.get('owner'))
+            for entry in mine['added']:
+                if len(entry) > 1 and isinstance(entry[1], dict):
+                    added[(department, entry[1].get('approver'))] = version.get('owner')
+    rows = frappe.get_all('Department Approver', filters={'parent': ['in', departments or ['']], 'parentfield': table},
+                          fields=['parent', 'approver', 'owner']) if departments else []
+    for row in rows:
+        added.setdefault((row.get('parent'), row.get('approver')), row.get('owner'))
+    return rows, added, hands
+
+
+def who_shaped(employee, field='leave_approver', table='leave_approvers'):
+    """Everyone who shaped who approves the person (#391: they never decide), from Frappe's version logs:
+    - who made the newest change of the Employee's [field] (whatever its value; its maker when set at creation) or of
+      its `department` (an approved Field Team Request's move counts too, its asker and decider: `department_set_by`);
+    - when the field's user is disabled (so the department's rows count, HRMS's `get_approvers`), who made the newest
+      change of that user's `enabled`;
+    - while the department's rows supply the approvers: who added, removed or changed [table] rows of those
+      departments (Department's history, on since #391: `install`); for a row with no such history yet (made before
+      it was on), its creator (the row's `owner`; Frappe may set a child row's owner to its parent's, so rows made
+      before this was deployed are not reliably traced: the owner reviews the existing approver rows once at deploy);
+    - while the department's rows count: who last changed `disabled` or `parent_department` of the department or any
+      department above it, disabled ones included (disabling or moving one changes whose rows count), and who last
+      changed `enabled` of a now disabled user listed on their approver rows.
+    Department's DocPerm (ERPNext v16, erpnext/setup/doctype/department/department.json): HR User, HR Manager and
+    Academics User may write it, so Department write alone says nothing; only the traced hands count."""
+    approvers, source = approvers_with_source(employee, field, table)
+    rows_supply = source['rows_count'] and bool(approvers)
+    # Owner's agent's review of c15f519b, 4: a department set when the Employee was made counts its maker, while that
+    # department's rows supply the approvers (otherwise HR decides whatever the department).
+    found = {field_set_by(employee, field, creator=True)} | department_set_by(employee, creator=rows_supply)
+    user = source['field']
+    if user and not _enabled([user]):
+        found.add(_last_change_by('User', user, _changed('enabled'), 'enabled'))
+    department = frappe.db.get_value('Employee', employee, 'department')
+    if department and source['rows_count']:
+        found |= _department_path_hands(department, table)
+    return {who for who in found if who}
+
+
+def _department_path_hands(department, table, field_user=None):
+    """Every hand that shaped whose department rows count: who last disabled or moved the department or one above it
+    (Opus recheck of 128c6612; disabled ones included: disabling one is the change); who last disabled a user listed
+    on those rows (Opus recheck of af305ccb; ERPNext v16 also disables a User itself when its Employee leaves Active,
+    saved as the one who changed the Employee's status) or [field_user] when disabled; who added, removed or changed
+    a row (`_row_hands`)."""
+    walk = _department_and_above(department, disabled_too=True)
+    found = {_last_change_by('Department', one, _changed(key), key) for one in walk
+             for key in ('disabled', 'parent_department')}
+    listed = set(frappe.get_all('Department Approver', filters={'parent': ['in', walk or ['']],
+                                                                'parentfield': table}, pluck='approver'))
+    if field_user:
+        listed.add(field_user)
+    for one in listed - set(_enabled(sorted(listed))):
+        found.add(_last_change_by('User', one, _changed('enabled'), 'enabled'))
+    _, added, hands = _row_hands(_department_and_above(department), table)
+    return {who for who in found | hands | set(added.values()) if who}
+
+
+def _department_and_above(department, disabled_too=False):
+    """The department and every department above it, disabled ones left out (HRMS's `get_approvers`); [disabled_too]:
+    with them (who disabled or moved one shaped who approves: `who_shaped`)."""
+    own = frappe.db.get_value('Department', department, ['lft', 'rgt'], as_dict=True)
+    if not own:
         return []
-    return sorted({u for u in found if u and u not in ('Administrator', 'Guest') and not same_human(u, employee)})
+    filters = {'lft': ['<=', own.get('lft')], 'rgt': ['>=', own.get('rgt')]}
+    if not disabled_too:
+        filters['disabled'] = 0
+    return frappe.get_all('Department', filters=filters, pluck='name')
+
+
+def _enabled(users):
+    """The enabled users of [users] (HRMS's `get_approvers` lists enabled users only)."""
+    users = [u for u in users if u]
+    return frappe.get_all('User', filters={'name': ['in', users], 'enabled': 1}, pluck='name') if users else []
+
+
+def field_set_by(employee, field, creator=False):
+    """Who made the newest change of the Employee's [field] (Frappe's version log), or None (#391: one who set the
+    approver never decides). [creator]: a field set when the Employee was made has no change in the log; its maker
+    (the Employee's `owner`) set it."""
+    who = _last_change_by('Employee', employee, _changed(field), field)
+    if who or not creator:
+        return who
+    row = frappe.db.get_value('Employee', employee, [field, 'owner'], as_dict=True) or {}
+    return row.get('owner') if row.get(field) else None
+
+
+def department_set_by(employee, creator=False):
+    """Who made the newest change of the Employee's department, as a set: the newest change in the version log, or,
+    when it is newer, the newest approved Field Team Request that moved the person to another department, whose
+    asker and decider both count (`teams.apply` writes the department without a version row; owner's agent's review
+    of b615fc88, 1). An older changer is then no longer a hand: the move replaced their value. [creator]: as
+    `field_set_by`."""
+    version = _last_change('Employee', employee, _changed('department'), 'department')
+    for move in frappe.get_all(TEAM_REQUEST, filters={'employee': employee, 'state': 'Approved'},  # approval_rules.APPROVED
+                               fields=['department', 'new_department', 'requested_by', 'decided_by', 'decided_at'],
+                               order_by='decided_at desc'):
+        if not move.get('new_department') or move.get('new_department') == move.get('department'):
+            continue  # no move: this request left the department as it was
+        if not version or str(move.get('decided_at') or '') >= str(version.get('creation') or ''):
+            return {move.get('requested_by'), move.get('decided_by')}
+        break
+    if version:
+        return {version.get('owner')}
+    return {field_set_by(employee, 'department', creator=creator)}
 
 
 # ---------- the leave application (doc events) ----------

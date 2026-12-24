@@ -109,8 +109,8 @@ The native Android app signs in in the phone's browser with Frappe's own OAuth (
   (`checked_token`, `refresh_reused`). The patch `mobile_push.patches.native_sign_in_chains` closes the renewal
   tokens from before the rule (each sign-in keeps its newest pair). Other OAuth clients are not touched.
 - **The admin's request trace (TR-1, P216).** `trace.after_request` keeps one row per phone app request in App Request
-  Trace (time, person, device kind, call name, outcome code, HTTP status, request ID, app version; no values,
-  places, record names or tokens); the gateway's passing `check_access` is not kept. Swept daily after
+  Trace (time, person, device kind, call name, outcome code, HTTP status, request ID, app version
+  and, since P336, the server's own time in whole ms, `server_ms`; no values, places, record names or tokens); the gateway's passing `check_access` is not kept. Swept daily after
   `trace_keep_days`. Read by the admin's phone (`custom_hr.api.admin_request_trace`) and the Desk report "App
   Request Trace" (System Manager).
 - **For the app's developer: do not rely on the id_token.** Frappe signs the `id_token` with HS256 using the
@@ -184,6 +184,26 @@ About, font size, mode and Sign out. There is no search box and no bell.
   `/place_holder#open:/desk/...` a page of the business system. The proxy sends a person's page visit to an
   application's own address there (P112, register PROXY-7).
 
+### Files open at once: the file tabs (P277)
+
+On thin clients only (owner, 18 December 2026: "tabbed editor i asked only in thinstation. looks like miscommunication. on OS browser dont need it"; P219's thin-client mark decides). On a PC each file Drive
+opens goes to a new browser tab and Drive's page in the Desk stays where it was; no tab row, no ▦, and
+Alt+PageUp / Alt+PageDown do nothing in the Desk. On a thin client: with two or more files open in the editor, a row of file tabs under the Desk bar: ▦ (every open file as a tile),
+then one tab per file; a click switches, × closes that file (after its changes are saved:
+"Saving… the file closes when it's saved."); Ctrl+PageUp / Ctrl+PageDown move between the tabs (Alt+PageUp / Alt+PageDown until 20 December 2026; see docs/guides/desk-portal.md for Drive as the fixed first tab and Ctrl+Tab, which replaced Alt+Tab on 24 December 2026). Each open file keeps
+its own Drive page and editor alive. At most `files_open_max` files are open at once (default 4); one more is refused
+with "Close a file first: up to 4 files can be open at once." (the number is the setting's). Workflow, rules, messages
+and code: `docs/guides/desk-portal.md`, "Files open at once"; tests `tests/test_desk_file_tabs.py`.
+
+Settings (Single doctype **Desk File Tab Settings**, System Manager, every change kept in the record's versions: who,
+what, when; checked on save, refusals `file_tabs_setting_out_of_range` and `file_tabs_setting_not_a_number`; a stored
+value out of range falls back to the default; rules in `portal/file_tabs.py`):
+
+| Setting | Default | Range | Meaning |
+|---|---|---|---|
+| Files open at once (at most) (`files_open_max`) | 4 | 2 to 12, refused on save | How many files a person can have open at once in the Desk. One more is refused: the tab row says "Close a file first: up to <n> files can be open at once." and the file does not open. Why 4: every open file keeps its own Drive page and editor in the browser, and a 4 GB thin client is the tight case (owner, 16 December 2026) |
+
+
 ### The Desk's own search, focused with "/" (P31)
 
 The earlier custom "Command" field was removed (owner, 2 December 2026: "lets live with default search as it was
@@ -234,6 +254,7 @@ Settings (Single doctype **Desk Web Settings**, System Manager; checked on save,
 |---|---|---|---|
 | `downloads_check_seconds` | 4 | 2 to 60 | How often the Desk looks for new downloads while the web window is open (also on every return to the front) |
 | `handover_max_mb` | 100 | 1 to 100 | The largest Drive file a person may add to the web browser |
+| `locale` | India | India, United Kingdom (refusal `locale_not_offered`) | The site's locale (owner, 22 December 2026): System Settings' date format, number format (India `#,##,###.##`) and first day of the week while untouched, and the office editor's region (India en-IN); `site_locale.py`, `tests/test_site_locale.py`, guide `docs/guides/office-editor.md` |
 
 `tests/test_desk_web_app.py`.
 

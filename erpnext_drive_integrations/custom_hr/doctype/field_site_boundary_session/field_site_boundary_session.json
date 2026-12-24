@@ -8,6 +8,8 @@
     "recorded_by",
     "token",
     "zone_label",
+    "way",
+    "confirms_zone",
     "status",
     "started_at",
     "closed_at",
@@ -47,6 +49,22 @@
       "fieldtype": "Data",
       "read_only": 1,
       "description": "P215: the name of the new zone this walk records; empty for the site's boundary."
+    },
+    {
+      "fieldname": "way",
+      "label": "Way of recording",
+      "fieldtype": "Select",
+      "options": "Walk\nCorners",
+      "default": "Walk",
+      "description": "P302: Walk, a point every few metres along the edge; Corners, a point only where the person tapped \"This is a corner\" (and typed corners)."
+    },
+    {
+      "fieldname": "confirms_zone",
+      "label": "Confirms zone",
+      "fieldtype": "Link",
+      "options": "Field Site Zone",
+      "read_only": 1,
+      "description": "P298: this walk confirms a zone drawn on the map; its walked corners replace the drawn ones."
     },
     {
       "fieldname": "status",

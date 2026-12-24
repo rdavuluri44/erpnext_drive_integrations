@@ -20,6 +20,7 @@ place; checked when **Field Attendance Exception Settings** is saved), who may r
 may change, when a reminder is due, and the alert texts, which carry no person's name.
 """
 import math
+import unicodedata
 from datetime import timedelta
 
 from erpnext_drive_integrations.custom_hr.domain import RuleError
@@ -28,6 +29,19 @@ DOCTYPE = 'Field Attendance Exception'
 SETTINGS_DOCTYPE = 'Field Attendance Exception Settings'
 
 CAUSES = ('Supervisor', 'Process', 'Technical', 'Other')
+# P316 (owner, 20 December 2026, #225): a cause that needs no follow-up closes without an action taken; the others
+# (a way of working to change, a phone or app to fix, a reason not yet known) stay open until it is written.
+NO_FOLLOW_UP = ('Supervisor',)
+FOLLOW_UP = tuple(c for c in CAUSES if c not in NO_FOLLOW_UP)
+# P316 (owner, 20 December 2026, #225 7886191915): what was done, tapped instead of typed, by cause. The words are
+# stored in `action_choice` with who tapped it and when (`action_choice_by`, `action_choice_at`), so a report tells a
+# choice from a typed note; free text stays, and `Other` has none.
+ACTION_CHOICES = {
+    'Technical': ('Phone camera cleaned or fixed', 'GPS / location switched on', 'App updated', 'Phone replaced'),
+    'Process': ('Site rule changed', 'Supervisor told'),
+}
+# Written only by `review` with a choice; the Desk form never changes them.
+CHOICE_FIELDS = ('action_choice', 'action_choice_by', 'action_choice_at')
 OPEN, UNDER_REVIEW, CLOSED = 'Open', 'Under review', 'Closed'
 STATES = (OPEN, UNDER_REVIEW, CLOSED)
 NOT_CLOSED = (OPEN, UNDER_REVIEW)
@@ -77,7 +91,7 @@ def _whole(value, default, low, high, what, code):
         raise RuleError(f'{what} must be a whole number.', code)
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise RuleError(f'{what} must be a whole number.', code)
     if not math.isfinite(number) or number != int(number):
         raise RuleError(f'{what} must be a whole number.', code)
@@ -100,7 +114,7 @@ def reminder_days(value):
         raise RuleError('The days before a reminder must be a whole number.', 'reminder_days_range')
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise RuleError('The days before a reminder must be a whole number.', 'reminder_days_range')
     if not math.isfinite(number) or number != int(number):
         raise RuleError('The days before a reminder must be a whole number.', 'reminder_days_range')
@@ -140,7 +154,7 @@ def _count(value, label):
         raise RuleError(f'{label} must be a whole number.', 'supervisor_review_invalid')
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise RuleError(f'{label} must be a whole number.', 'supervisor_review_invalid')
     if not math.isfinite(number) or number != int(number) or number < 0:
         raise RuleError(f'{label} must be a whole number, not below 0.', 'supervisor_review_invalid')
@@ -157,7 +171,7 @@ def supervisor_review(supervisor, site, hand_marks, team_marks, percent, window_
         raise RuleError('The hand marks cannot be more than the team marks.', 'supervisor_review_invalid')
     try:
         share = float(percent)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         share = float('nan')
     if isinstance(percent, bool) or not math.isfinite(share) or not 0 <= share <= 100:
         raise RuleError('The percent lies between 0 and 100.', 'supervisor_review_invalid')
@@ -193,8 +207,10 @@ def correction(kind, attendance_record, reason, found, employee, attendance_date
     reason, and the exception links to it; nothing is created here).
 
     `found` is the linked Attendance as {employee, attendance_date, docstatus}, or None when there is none. It must
-    be for the rejected entry's employee and date, and not cancelled; a link needs a reason (at most 500
-    characters). Only a rejection has an attendance to correct."""
+    be for the rejected entry's employee and date, and submitted: a draft counts for nothing in HR, and nobody may
+    submit it once the exception is closed (guards.validate_attendance). A link needs a reason (at most 500
+    characters). Only a rejection has an attendance to correct. Asked at every review, so an exception that a draft
+    was linked to earlier is not closed until HR submits it or the link is replaced or removed."""
     record = str(attendance_record or '').strip() or None
     reason = str(reason or '').strip()
     if len(reason) > CORRECTION_LIMIT:
@@ -212,15 +228,24 @@ def correction(kind, attendance_record, reason, found, employee, attendance_date
     if found.get('employee') != employee or str(found.get('attendance_date')) != str(attendance_date):
         raise RuleError('The attendance record must be for the same employee and date as the rejected entry.',
                         'attendance_mismatch')
+    if int(found.get('docstatus') or 0) != 1:
+        raise RuleError('Only a submitted attendance record can be linked.', 'attendance_not_submitted')
     return record, reason
+
+
+def visible(text):
+    """Whether `text` has a character a person can see (#460 review), the same rule as the app's `Exceptions.blank`: a
+    letter, number, punctuation or symbol (Unicode L, N, P, S). Spaces, zero-width and other format, control or
+    private-use characters, and combining marks alone are no note."""
+    return any(unicodedata.category(ch)[0] in 'LNPS' for ch in str(text or ''))
 
 
 def review_change(current_state, state, cause, action_taken):
     """(state, cause, action_taken) after a review, or a refusal.
 
     A closed exception is final. `state` is where the reviewer moves it: `Under review` or `Closed`; none keeps it
-    where it is, except that the first review of an open one puts it under review. Closing needs a cause and the
-    action taken. Nobody moves an exception back to `Open`."""
+    where it is, except that the first review of an open one puts it under review. Closing needs a cause, and the
+    action taken unless the cause needs no follow-up (P316). Nobody moves an exception back to `Open`."""
     if current_state == CLOSED:
         raise RuleError('This exception is closed. A closed exception is final.', 'exception_closed')
     if state in (None, ''):
@@ -231,19 +256,55 @@ def review_change(current_state, state, cause, action_taken):
     if cause is not None and cause not in CAUSES:
         raise RuleError('The cause is Supervisor, Process, Technical or Other.', 'cause_unknown')
     action_taken = str(action_taken or '').strip()
+    if not visible(action_taken):
+        action_taken = ''
     if len(action_taken) > ACTION_LIMIT:
         raise RuleError('Keep the action taken under 2,000 characters.', 'action_too_long')
     if state == CLOSED:
         if not cause:
             raise RuleError('Say what caused the rejection before closing the exception.', 'cause_needed')
-        if not action_taken:
+        if not action_taken and cause not in NO_FOLLOW_UP:
             raise RuleError('Say what was done before closing the exception.', 'action_needed')
     return state, cause, action_taken
 
 
+def action_choice(cause, choice):
+    """A tapped choice of what was done (P316): none, or one of `ACTION_CHOICES` for the cause it is sent with."""
+    choice = str(choice or '').strip() or None
+    if choice is not None and choice not in ACTION_CHOICES.get(cause, ()):
+        raise RuleError('That choice of what was done is not one for this cause.', 'action_choice_unknown')
+    return choice
+
+
+def reject_cause(decision, cause):
+    """The cause sent with an approver's decision (P316): none, or one of the causes, and only with Reject."""
+    cause = str(cause or '').strip() or None
+    if cause is None:
+        return None
+    if decision != 'Reject':
+        raise RuleError('A reason goes only with Reject. Nothing was decided.', 'cause_not_for_approve')
+    if cause not in CAUSES:
+        raise RuleError('The cause is Supervisor, Process, Technical or Other.', 'cause_unknown')
+    return cause
+
+
+def answered_at_reject(cause):
+    """The state of a rejection's exception answered with `cause` at the rejection itself (P316): closed when the
+    cause needs no follow-up, else under review until someone writes what was done."""
+    return CLOSED if cause in NO_FOLLOW_UP else UNDER_REVIEW
+
+
+def day_recordable(state, cause, closed_at_reject=False, paid=False):
+    """Whether HR may still record a rejection's worked day: never once payroll for that day is done (`paid`: a submitted
+    salary slip covers it, hr_writes.payroll_done; #460 review); while it is open; and, once closed, only when it was
+    closed at the rejection itself as the supervisor's mistake (`closed_at_reject`, set by the server at that close,
+    never by a later review; P316; owner, 21 December 2026)."""
+    return not paid and (state != CLOSED or bool(closed_at_reject and cause in NO_FOLLOW_UP))
+
+
 def fixed_unchanged(before, after):
     """A review in the Desk form changes only the review: what the rejection wrote stays as it was."""
-    for field in FIXED:
+    for field in FIXED + CHOICE_FIELDS + ('closed_at_reject',):
         if (before.get(field) or None) != (after.get(field) or None):
             raise RuleError('What the rejection recorded cannot be changed; only the review.', 'fixed_field')
 
@@ -267,6 +328,11 @@ SUPERVISOR_TITLE = 'Many workers marked by hand: a supervisor review to do'
 SUPERVISOR_ALERT_TITLE = 'Supervisor review: an exception to review'
 NO_LOCATION_TITLE = 'Many check-ins or check-outs without a location: a review to do'
 NO_LOCATION_ALERT_TITLE = 'No-location review: an exception to review'
+# P325 (owner and MD, 21 December 2026): HR's notice when a rejection closes its exception at once as the supervisor's
+# mistake; the sentence carries the next step and names nobody. The reason is the one word the phone app knows it by.
+HR_CLOSED_TEXT = ("A rejected day was closed as the supervisor's mistake. If the worker worked that day, record it "
+                  'before payroll.')
+HR_CLOSED_REASON = 'supervisor_mistake'
 
 
 def opened_title(kind):

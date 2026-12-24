@@ -40,6 +40,12 @@ around a refusal for one person.
    defaults to use your own table), and the short list of methods a Custom card may call (empty by default; only
    whitelisted GET methods outside `frappe.client`). Both pages log every change.
 
+6. **The own-face hint** (`own_face_hint`, the owner only, default no; P349): yes offers "Looks like you" at one's own
+   check-in. Each person is asked once on their phone; a yes downloads the face model and a sealed copy of their own
+   face to that phone (never into backups). Turning it back to no stops new copies; each phone deletes its copy
+   at the next start (the offer is gone). A new consent sentence is a code change (`own_face.CONSENT_VERSION`), and
+   every phone asks again.
+
 ## Checks
 
 - A new settings version exists, with the time and your name.

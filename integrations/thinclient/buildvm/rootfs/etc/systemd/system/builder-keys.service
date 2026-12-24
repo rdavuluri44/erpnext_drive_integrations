@@ -1,0 +1,13 @@
+# The admins' SSH keys and this VM's name, from the thin client (QEMU's fw_cfg), at every start (P279).
+[Unit]
+Description=Build VM admin keys and name (P279)
+After=systemd-modules-load.service builder-data.service
+Before=ssh.service builder-join.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/builder-keys
+
+[Install]
+WantedBy=multi-user.target

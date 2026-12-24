@@ -1,5 +1,6 @@
 """P177: a site's boundary walked as a polygon, and the check-in fence on it (no live site needed)."""
 import json
+import math
 import pathlib
 import unittest
 
@@ -57,6 +58,15 @@ class Geometry(unittest.TestCase):
                 site_boundary.validate(raw, self.values)
             self.assertEqual(caught.exception.code, code)
 
+    def test_a_drawing_over_the_corner_cap_is_refused_before_any_corner_is_read(self):
+        # P298 (the review of 2ac542d9a): the cap comes first for a drawing; no corner is read.
+        from unittest import mock
+        over = [dict(latitude=17.4, longitude=78.4)] * (self.values['max_points'] + 1)
+        with mock.patch.object(site_boundary, 'drawn_point') as read, self.assertRaises(RuleError) as caught:
+            site_boundary.validate(over, self.values, drawn=True)
+        self.assertEqual(caught.exception.code, 'too_many_points')
+        read.assert_not_called()
+
     def test_settings_have_defaults_and_refuse_out_of_range(self):
         self.assertEqual(site_boundary.settings()['token_hours'], 24)
         self.assertEqual(site_boundary.settings({'margin_m': 40})['margin_m'], 40)
@@ -69,6 +79,101 @@ class Geometry(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(RuleError):
                 site_boundary.settings(bad)
 
+
+
+class Corners(unittest.TestCase):
+    """P302: a corner nobody can reach, typed as a distance and a direction from the nearest spot one can stand on."""
+
+    def test_the_corner_lies_the_typed_distance_away_in_each_main_direction(self):
+        lat, lon = 17.4, 78.4
+        m_lat = 1 / (site_boundary.EARTH_M * math.pi / 180)  # degrees of latitude per metre
+        m_lon = m_lat / math.cos(math.radians(lat))
+        cases = {0: (lat + 30 * m_lat, lon), 90: (lat, lon + 30 * m_lon), 180: (lat - 30 * m_lat, lon),
+                 270: (lat, lon - 30 * m_lon)}
+        for bearing, (want_lat, want_lon) in cases.items():
+            with self.subTest(bearing=bearing):
+                got = site_boundary.corner(lat, lon, 30, bearing)
+                self.assertAlmostEqual(got[0], want_lat, places=6)
+                self.assertAlmostEqual(got[1], want_lon, places=6)
+                self.assertAlmostEqual(domain.distance_metres(lat, lon, *got), 30, delta=0.05)
+
+    def test_a_diagonal_corner_and_the_date_line(self):
+        got = site_boundary.corner(17.4, 78.4, 50, 45)
+        self.assertAlmostEqual(domain.distance_metres(17.4, 78.4, *got), 50, delta=0.05)
+        self.assertGreater(got[0], 17.4)
+        self.assertGreater(got[1], 78.4)
+        self.assertTrue(-180 <= site_boundary.corner(0, 179.99999, 50, 90)[1] < -179.9)
+
+    def test_distance_direction_and_its_source_all_or_none(self):
+        self.assertIsNone(site_boundary.offset({}))
+        self.assertIsNone(site_boundary.offset({'offset_m': '', 'offset_bearing': None}))
+        self.assertEqual(site_boundary.offset({'offset_m': '12.345', 'offset_bearing': 359.94, 'offset_by': 'compass'}),
+                         (12.35, 359.9, 'compass'))
+        self.assertEqual(site_boundary.offset({'offset_m': 0.996, 'offset_bearing': 0, 'offset_by': 'hand'}), (1.0, 0.0, 'hand'),
+                         'checked as kept: 0.996 is kept as 1.0')
+        for raw in ({'offset_m': 10}, {'offset_bearing': 10, 'offset_by': 'compass'}, {'offset_m': 10, 'offset_bearing': 1},
+                    {'offset_m': 0, 'offset_bearing': 10, 'offset_by': 'compass'},
+                    {'offset_m': 0.99, 'offset_bearing': 10, 'offset_by': 'compass'},
+                    {'offset_m': 10, 'offset_bearing': 359.96, 'offset_by': 'compass'},
+                    {'offset_m': -5, 'offset_bearing': 10, 'offset_by': 'compass'},
+                    {'offset_m': 10, 'offset_bearing': 360, 'offset_by': 'compass'},
+                    {'offset_m': 10, 'offset_bearing': -1, 'offset_by': 'compass'},
+                    {'offset_m': 10, 'offset_bearing': 1, 'offset_by': 'map'},
+                    {'offset_m': 'x', 'offset_bearing': 1, 'offset_by': 'compass'},
+                    {'offset_m': float('nan'), 'offset_bearing': 1, 'offset_by': 'compass'}):
+            with self.subTest(raw=raw), self.assertRaises(RuleError) as caught:
+                site_boundary.offset(raw)
+            self.assertEqual(caught.exception.code, 'offset_invalid')
+
+    def test_a_direction_picked_by_hand_is_one_of_the_eight(self):
+        # #430 (the owner's agent): the phone offers north, north-east, ... west, north-west and nothing between.
+        for bearing in (0, 45, 90, 135, 180, 225, 270, 315):
+            self.assertEqual(site_boundary.offset({'offset_m': 10, 'offset_bearing': bearing, 'offset_by': 'hand'}),
+                             (10.0, float(bearing), 'hand'))
+        for bearing in (10, 44.9, 46, 359.9):
+            with self.subTest(bearing=bearing), self.assertRaises(RuleError) as caught:
+                site_boundary.offset({'offset_m': 10, 'offset_bearing': bearing, 'offset_by': 'hand'})
+            self.assertEqual(caught.exception.code, 'offset_invalid')
+        self.assertEqual(site_boundary.offset({'offset_m': 10, 'offset_bearing': 10, 'offset_by': 'compass'})[1], 10.0,
+                         'any direction from the compass')
+
+    def test_corners_stood_on_count_only_5_m_apart(self):
+        a, b, c = (17.4, 78.4), (17.4, 78.401), (17.401, 78.401)
+        # Tap at A, type, tap at A, type, tap at A: one corner stood on, not three.
+        same = [a + (None,), a + ((20.0, 0.0, 'compass'),), a + (None,), a + ((20.0, 90.0, 'compass'),), a + (None,)]
+        self.assertEqual(site_boundary.stood_corners(same), 1)
+        self.assertIsNotNone(site_boundary.too_few_stood(same, 3))
+        apart = [a + (None,), b + (None,), c + (None,)]
+        self.assertEqual(site_boundary.stood_corners(apart), 3)
+        self.assertIsNone(site_boundary.too_few_stood(apart, 3))
+        near = site_boundary.corner(*a, 4.9, 90)
+        self.assertEqual(site_boundary.stood_corners([a + (None,), near + (None,), b + (None,)]), 2, '4.9 m apart: once')
+        far = site_boundary.corner(*a, 5.1, 90)
+        self.assertEqual(site_boundary.stood_corners([a + (None,), far + (None,), b + (None,)]), 3)
+
+    def test_the_limits_and_the_tighter_one_for_a_direction_picked_by_hand(self):
+        self.assertIsNone(site_boundary.too_far((50.0, 0.0, 'compass'), 50, 15))
+        self.assertIn('at most 50 m', site_boundary.too_far((50.01, 0.0, 'compass'), 50, 15))
+        self.assertIsNone(site_boundary.too_far((15.0, 0.0, 'hand'), 50, 15))
+        self.assertEqual(site_boundary.too_far((15.5, 0.0, 'hand'), 50, 15),
+                         'Without the compass, a corner may be at most 15 m away.')
+        self.assertIn('at most 10 m', site_boundary.too_far((12.0, 0.0, 'hand'), 10, 15), 'never above the main limit')
+
+    def test_computed_corners_pass_the_same_shape_checks(self):
+        # The L site's far corner typed from 20 m south of it: the same boundary as walking there.
+        stood = site_boundary.corner(*L_SITE[4], 20, 180)
+        corners = L_SITE[:4] + [site_boundary.corner(*stood, 20, 0)] + L_SITE[5:]
+        kept, area = site_boundary.validate(walked(corners), site_boundary.settings())
+        _, walked_area = site_boundary.validate(walked(L_SITE), site_boundary.settings())
+        self.assertAlmostEqual(area, walked_area, delta=1)
+        with self.assertRaises(RuleError) as caught:
+            site_boundary.validate(walked([L_SITE[0], L_SITE[2], L_SITE[1], site_boundary.corner(*L_SITE[3], 10, 0)]),
+                                   site_boundary.settings())
+        self.assertEqual(caught.exception.code, 'boundary_crosses')
+        self.assertEqual(str(caught.exception), 'The boundary crosses itself. Walk the edge in one direction and record it again.')
+        with self.assertRaises(RuleError) as caught:
+            site_boundary.validate(walked([L_SITE[0], L_SITE[2], L_SITE[1], L_SITE[3]]), site_boundary.settings(), corners=True)
+        self.assertEqual(str(caught.exception), 'The corners cross over each other. Tap them in order around the site.')
 
 class Fence(unittest.TestCase):
     """domain.validate_location keeps the point+radius rule and uses the polygon only when one is given."""
@@ -170,6 +275,35 @@ class Signature(unittest.TestCase):
             with self.subTest(args=args[:3]), self.assertRaises(RuleError) as caught:
                 site_boundary.matches_signed(got, *args)
             self.assertEqual(caught.exception.code, 'signature_mismatch')
+
+
+    def test_a_typed_corner_is_signed_with_its_distance_and_direction(self):
+        """P302: the signed row of a typed corner carries [..., offset_m, bearing, by]; a plain row stays five long."""
+        stored = list(self.stored)
+        stored[2] = stored[2] + (12.5, 225.0, 'compass')
+        payload = dict(self.payload, points=[list(r) for r in self.payload['points']])
+        payload['points'][2] += [12.5, 225.0, 'compass']
+        got = site_boundary.verify_recording(self.spki, *self.sign(payload))
+        site_boundary.matches_signed(got, 'eng@test', 'S1', 'abc', stored)
+        for typed in ((12.5, 226.0, 'compass'), (13.5, 225.0, 'compass'), (12.5, 225.0, 'hand')):
+            other = list(stored)
+            other[2] = self.stored[2] + typed
+            with self.subTest(typed=typed), self.assertRaises(RuleError) as caught:
+                site_boundary.matches_signed(got, 'eng@test', 'S1', 'abc', other)
+            self.assertEqual(caught.exception.code, 'signature_mismatch')
+        with self.assertRaises(RuleError):  # a typed corner's signed row checked as a plain point
+            site_boundary.matches_signed(got, 'eng@test', 'S1', 'abc', self.stored)
+        plain = site_boundary.verify_recording(self.spki, *self.sign(self.payload))
+        with self.assertRaises(RuleError):
+            site_boundary.matches_signed(plain, 'eng@test', 'S1', 'abc', stored)
+
+    def test_a_signed_list_nested_too_deep_is_refused_not_an_error(self):
+        from unittest import mock
+        signed, sig = self.sign(self.payload)  # really signed, so the reading is reached
+        with mock.patch.object(site_boundary.json, 'loads', side_effect=RecursionError), \
+                self.assertRaises(RuleError) as caught:
+            site_boundary.verify_recording(self.spki, signed, sig)
+        self.assertEqual(caught.exception.code, 'signature_invalid')
 
 
 class DocTypes(unittest.TestCase):

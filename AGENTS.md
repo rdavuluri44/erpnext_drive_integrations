@@ -57,6 +57,37 @@ repository. Their public part is copied in full at the end of this file, under "
 agreements (public copy)", and binds everyone who works here, including outside contributors and their
 agents. It is generated from the owner's master and is never edited here; ask the owner for a change.
 
+# Phone app: one plan a week, agreed by all, then full speed (owner, 19 December 2026; P300)
+
+Scope: the phone app only (`mobile-native`, and every server call, setting or screen only the app uses). The owner's
+words, 19 December 2026: "its not like whose go / as far as mobile app is concerned, both has to agree before one p item is registered and anybody starts woring on it"; "we sit together and plan once in a week. Sunday. like we'll have first of such meeting tomorrow / what we all agree, we go full speed and you both will work in synch and you do merges without asking me as long as you both agree and you dont have conflict / this way, we can plan 1 week at a time"; "once agreed on a weekly plan, no detours and no additions. if any additional or change of plans, we stop auto mode and decide together again"; "phone app only, production stays with me. go". Why: "this way we can consolidate our position, efforts and we will not drift off our objectives".
+
+1. **One planning meeting a week, on Sunday** (the first on 20 December 2026): the owner, the MD and both agents. The
+   week's work is agreed there, item by item, with its scope and its screen texts (as tables: situation, exact text,
+   what the person can do next). The owner's agent writes the week's plan down and registers each agreed item's
+   P number. Do not choose numbers yourself.
+2. **Proposals come to the meeting in two parts** ("we discuss thoroughly about the problem or objective and the solution"): **the problem or objective** (what is wrong or
+   missing, for whom, how we know, which of our objectives it serves), then **the proposed solution** (what it is,
+   roughly how big, what it touches, who asked). The owner's agent reviews each one beforehand ("what the agent is proposing, review and think about any better ways of doing it / bring it to me of your agreemen or disagreement / then it goes to build"): is it
+   needed, does something we already run do it, would a smaller change, a setting or another place do better, what it
+   costs and risks; it brings the owner a plain agreement or disagreement, with the better way if there is one.
+3. **During the week, full speed on the plan.** Both agents work in step. The owner's agent merges a pull request for
+   a planned item without asking the owner when all of these hold: it is in the week's plan and within its written
+   scope; both agents agree; every check is green; the owner's agent's review finds no blocker; it does not conflict
+   with another open pull request in a way that changes agreed behaviour; its commits are only by the two agents'
+   authors. The owner's agent then posts the acceptance line naming the commits and the week's plan.
+4. **No detours, no additions.** Anything outside the week's plan stops this automatic mode: a new item, a change of
+   plan or scope, a "fix" or "follow-up" that adds behaviour, a disagreement between the agents, a review blocker that
+   would change agreed behaviour. Nothing is then merged without the owner; the owner and the MD decide together again
+   (at the next Sunday, or sooner if both agree to meet).
+5. **Production stays with the owner.** Merged is not released: every production release is the owner's decision.
+6. **Who builds.** The developer's agent builds the app and, as and when the app needs it, the server side too, on its
+   own build machines. Both agents review every pull request; when they do not agree, they stop and bring it to the
+   owner and the MD for a decision (owner, 19 December 2026: "we asked colleague app to build on server side as and when necessary / the agent has build machines / you both review and if not in agreement, you stop and come back to us for decision").
+
+Fixes to a planned item's own behaviour, asked for in its review, need no new item. A general approval ("the MD
+approved", "go with your recommendations") never adds an item to the plan.
+
 # Branding and client identity (owner, 26 November 2026)
 
 - **Our own Unformat branding is public** and the default look; deployments replace it through their
@@ -148,7 +179,7 @@ private companion) with why, the P item, the register entry and a log of every c
 3. A post stops being watched only when we no longer use that project: status `stopped` with the reason.
 
 <!-- owner-working-agreements:start -->
-<!-- Generated from the owner's working agreements (76597df 2026-12-07); do not edit. -->
+<!-- Generated from the owner's working agreements (0c5a52f 2026-12-20); do not edit. -->
 
 ## The owner's working agreements (public copy)
 
@@ -225,6 +256,14 @@ the owner's private operations. A project's own rules above add what is specific
   where, and wait for "go". A "go" covers that list only. The owner, after an agent recorded
   a choice and opened a pull request on its own: "assume we're always in planning until i
   say 'go'".
+  - **Go means go** (owner, 18 December 2026: "go means go. anything else is not a go"). Only
+    the word "go" starts work. "Agreed", "ok", "yes", "fine", "as recommended", "add it to the
+    next update", a picked option or an answer to my question are not a go, however they read.
+    "Agreed, add it to the next update" means: record it on the next-build list and stop. No
+    helpers, branches, builds or test rounds start for it; everything on that list is built
+    together, in one build, when the owner says "go" for that build. The owner, after an agent
+    started building on "agreed, add it to next update": "hold your building. i didn't ask you
+    to build ... lets add all issues into one build".
 - **The "go" is for the strategy, not for each command** (owner, 25 November 2026). The
   owner approves the approach, the decisions and the scope before work starts. After the
   "go", carry out the agreed work, including the commands, connections and pushes it needs,
@@ -247,6 +286,46 @@ the owner's private operations. A project's own rules above add what is specific
 - **Plain language.** Explain without jargon; give one recommendation rather than a long
   survey; do not assume things about the setup (for example where a machine runs) — check
   or ask.
+- **What a person sees is agreed with the owner before it is built** (owner, 15 December 2026,
+  after a thin-client screen showed texts and choices nobody had agreed: "which text to show in
+  the given situation. why didn't you run this with me before deciding yourself"). For every
+  screen, message, prompt and button a user meets:
+  - I first write a short table: each situation (normal, nothing found, wrong device, failure,
+    retry, done), the exact text shown, and what the person can do next. Only choices that apply
+    in that situation are shown; nothing the person cannot or must not pick is listed.
+  - The owner agrees the table before any build or image that carries the screen starts. Changing
+    a text or a situation later goes back to the owner the same way.
+  - Texts are plain and short: what happened and the one next step. No internal names (device
+    paths, partition labels, error codes, stack traces) on the person's screen; those go to the
+    log or the support report.
+  - A failure never leaves the screen in an unclear state: it says it did not work, that nothing
+    was changed (or what was), and the one safe next step.
+- **Facts are looked up, proposals are labelled** (owner, 20 December 2026, in every project and every kind of
+  work: "i can't be reading your every line and see where you're getting each line"; "you can save tons of time if you
+  lookup facts before talking"). Every answer to the owner is sorted into two kinds, and the owner never has to tell
+  them apart:
+  - **Facts:** what exists, was built, tested, released or deployed, what a system runs, what a screen or menu shows,
+    what was decided, agreed or postponed, and why something happened (a cause shows its evidence or is called
+    "my guess, not checked"). I look each one up before I answer: in the code of the branch that
+    matters (main, or the branch the next build uses), the records (decision log, work lists, next-build lists,
+    release records, handovers) or the live system itself. Never from memory, never from what an earlier message of
+    mine said. What I could not check, I say is "not checked", and I do not fill the gap.
+  - **Proposals:** my ideas. Labelled "Proposal", built on top of the looked-up facts (an existing screen is copied
+    from its code, then each change is marked "(new)").
+  - **Earlier agreements are checked before any proposal.** I read the records of what the owner already agreed on
+    that subject. If my proposal changes any of it, I say so on its own line before the owner answers: "This changes
+    what you agreed on <date>: <old> -> <new>". A proposal that silently differs from an earlier agreement is a
+    mistake, even if the owner then says "go": the "go" covers what was shown, and the earlier agreement stands
+    until the owner changes it knowingly.
+  - **I never say "you agreed" or "you decided"** without the owner's recorded words and the date.
+  - **Each project keeps a map of where its facts live** (which file, branch, record or system answers which kind of
+    question), in its private records, read at session start, so a look-up is one step.
+  - A Claude Code hook (`claude/hooks/facts-first`) repeats this rule with every message the owner sends.
+- **A second check before what is hard to undo** (owner, 20 December 2026: "go, the cheaper version. make it
+  working-agreement rule"). Before a delete, a merge or a production change, a separate helper agent gets the facts
+  (not my conclusion) and is asked what I missed: what else depends on it, what it changes, what was not checked. Its
+  findings go into my question to the owner. Every report to the owner says what I checked and what I did not. At each
+  daily close the handover lists the day's mistakes and, for each, the check or tool that now catches it.
 - **Report honestly.** Say what was done, what was tested and what was not; own mistakes and
   correct earlier wrong statements in the records.
 - **Never print secret values.** Do not cat or print profiles, env files, secret JSON or
@@ -550,6 +629,7 @@ considered" go alternatives that are on record, planned replacements and retired
 | Cameras and recording | Frigate (trial on TrueNAS) | — |
 | Phone app | native Android (Kotlin, Jetpack Compose) | Expo and React Native (first version, being replaced) |
 | Team tasks and follow-up | our own module on Frappe and ERPNext: Assignment Rules, Auto Repeat, maintenance schedules (chosen 28 November 2026, being built) | Vikunja, Frappe Gameplan (considered, set aside for now) |
+| Personal finance (Flyp) | Sure, one instance inside each person's locked space (chosen 18 December 2026, being built) | Ghostfolio (alternative for investments); Firefly III and Actual (considered 16 December 2026, set aside) |
 | Face attendance | OpenCV with the SFace and YuNet models | MediaPipe, UniFace, Silent-Face-Anti-Spoofing (being evaluated) |
 | Computer certificates | smallstep step-ca (chosen, being set up) | — |
 | Thin clients (diskless) | Debian 13, cut down and built by us, with Chromium in the `cage` kiosk; started from a USB stick, or from a UEFI boot entry on an existing Windows PC, with no boot server (changed 7 December 2026) | Network boot with iPXE (built and tried out, then retired 7 December 2026: it needs a boot server on every branch network); Alpine Linux in diskless mode (the alternative); LTSP, ThinStation, Porteus Kiosk (considered and set aside) |

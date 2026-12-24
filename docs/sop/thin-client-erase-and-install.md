@@ -3,6 +3,12 @@
 **Status:** draft, applies when released (P233; built and tried on virtual PCs, 13 December 2026) · **Owner of this
 SOP:** operator · **Last reviewed:** 13 December 2026
 
+> **P296 (owner, 18 December 2026):** the line **"Erase this PC and install the thin client only"** is on the stick's
+> start menu (our own menu: Space while the stick starts, then Enter on "Started from: USB stick"; on an old BIOS PC
+> Space opens it at once), on UEFI and BIOS PCs, whenever a PC disk has something on it. It is not shown on a blank PC
+> ("Install the thin client on this PC" takes the whole disk there, with the same screens) and never on a start from the
+> PC's own disk. The screens and the two ERASE confirmations are unchanged.
+
 ## Purpose
 
 An old office PC that runs the kiosk well (for example a Windows 7 PC from around 2010 on an MBR disk) is turned into a
@@ -11,9 +17,9 @@ thin client that starts from its own disk, so it needs no stick plugged in for g
 it with the stick's own layout. It erases **everything** on that disk (Windows, programs, files): a person decides that
 the PC's old system and files are no longer needed, and backs them up first. No code can decide that, so this SOP exists.
 
-Use "Install on this PC" instead when the PC's own system must stay (it adds the thin client beside Windows or Linux,
+Use "Install on this PC (keep Windows)" instead when the PC's own system must stay (it adds the thin client beside Windows or Linux,
 never erases). Use this procedure when the PC is to be a thin client only, and always for an old BIOS PC with an MBR
-disk, which "Install on this PC" does not touch.
+disk, which "Install on this PC (keep Windows)" does not touch.
 
 ## Who
 
@@ -40,8 +46,10 @@ wrong").
 
 1. Plug the stick into the PC and start it from the stick (an old BIOS PC: USB first in the BIOS setup's boot order,
    see "An old BIOS PC" in the [thin-client image SOP](thin-client-image.md)).
-2. Hold **Space** while the stick starts (**Shift** or Esc on an old BIOS PC) and choose
-   **"Erase this PC and install the thin client only"**.
+2. Hold **Space** while the stick starts, press Enter on "Started from: USB stick" (on an old BIOS PC the start menu
+   opens at once) and choose **"Erase this PC and install the thin client only"** (after "Install the thin client on this
+   PC", or, when the thin client is installed on the PC, after the Remove lines). On a blank disk the line is "Install
+   the thin client on this PC" instead: the same screens, under that title.
 3. The screen shows the stick's version and its image check ("verified" is expected; "unverified" means the PC starts
    unchecked until its first update online: carry on only if no current stick is at hand).
 4. The screen lists the PC's **internal** disks only (the stick and every USB disk are never listed): each with its
@@ -59,8 +67,10 @@ wrong").
      from 2010; the PC must stay on. Use it when the disk held personal or confidential data (HR, accounts, mail).
 7. Read the line "Erase: …" and type **ERASE** (capital letters). Anything else stops with nothing changed.
 8. The screen shows each step and ends with "The thin client is on this PC's disk: version …, image check on it:
-   verified" and the boot line: on a UEFI PC "firmware boot entry … first in the boot order"; on a BIOS PC "no firmware
-   boot entry is needed".
+   verified" and the boot line: on a UEFI PC "The PC now starts the thin client first." (since 19 December 2026; the
+   boot entry's number and name are in the log); on a BIOS PC "no firmware boot entry is needed". If it fails after
+   the disk was erased, the screen says "It did not work. The disk has already been erased. Start the PC from the
+   stick again and choose the same line once more.": do that.
 9. **Take the stick out**, then press Enter. The screen waits until the stick is out: the PC's disk and the stick have
    the same partition names, and the thin client must not see both.
 10. The PC restarts from its own disk and shows its **approval code**. Approve it as for any new stick (step 8 of "A

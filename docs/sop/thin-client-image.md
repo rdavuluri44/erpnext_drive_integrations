@@ -57,8 +57,11 @@ The office's thin clients start from a USB stick that stays in the PC, or from a
 
 1. Make the stick image of the version (`stick_in_container.sh --out <folder>/out --version <version>`; for a try, no
    `--authkey-file`; optional `--menu-seconds N` for installed desktops' menu, `--install-mb N` for TC_INSTALL). It
-   prints the **install bundle's fingerprint** (the SHA-256 of `SHA256SUMS`): write it in the release record, build the same commit once more with the **test profile** (reserved addresses, `boot.serial_log`
-   true, and `boot.software_render` true so sway draws with the processor in the virtual PC, which has no GPU; see the private companion) if the profile differs, and run
+   prints the **install bundle's fingerprint** (the SHA-256 of `SHA256SUMS`): write it in the release record, and test **these same files** (P303, build once; owner, 19 December 2026): never build the commit a second
+   time with a test profile. Record the six files' SHA-256 as the tested set (`release_scan.py sums`) and run the
+   cleanliness scan (`release_scan.py scan`). The round's stick is a test stick: a copy of the six files, a list signed
+   with the throwaway test key, `--no-xz`, and the test add-on laid on it (`test_addon.py build` and `apply`: the test
+   key's public part, the test shell, the software renderer, in memory only; guide section 17). For a quick look, run
    `sudo integrations/thinclient/qemu_stick_test.sh --out <folder>/out --version <version>`. It starts a virtual PC
    with UEFI Secure Boot on (Microsoft keys enrolled, as a real PC ships); `--no-secure-boot` repeats it without.
 2. Pass when `summary.txt` shows the stick starting as a USB disk, the system loaded into memory, the kiosk started and
@@ -79,7 +82,12 @@ The office's thin clients start from a USB stick that stays in the PC, or from a
 
 ### 3. Roll out (owner's go)
 
-1. **The sticks:** write `latest.json` and its signature for the version with
+1. **Before signing (P303):** compare the six files with the tested set (`release_scan.py compare <folder> <tested
+   set>`) and run the cleanliness scan (`release_scan.py scan <folder> --profile <production profile>`); either one
+   refusing stops the release: bring it to the owner, never re-sign or rebuild to make it pass. **After signing**, run
+   the release check (guide section 17, step 6): the signed list with the production public keys only, the files
+   served locally, and the release stick started in a virtual PC without the test add-on ("verified <version>", no
+   test shell). The sticks: write `latest.json` and its signature for the version with
    `integrations/thinclient/stick_manifest.py --out <folder>/out --version <version> --gpg-key <key id>` (the private
    key stays with the operator; the public keyring is the profile's `update_keyring_b64`), and publish `latest.json`,
    `latest.json.sig` and the `<version>/` folder at the profile's `update_url`. The folder holds the three system files,
@@ -103,6 +111,10 @@ The office's thin clients start from a USB stick that stays in the PC, or from a
      `GNUPGHOME=/root/thinclient-update-gnupg python3 integrations/thinclient/stick_manifest.py --out <Headscale
      folder>/thinclient-updates --version <version> --gpg-key "Thin client updates (production)"`. Check that
      `https://<vpn host>/thinclient/updates/latest.json` answers with the new version.
+   - **Tell the PCs at once (P374):** then, on the host, as root, `python3 integrations/thinclient/settings_publisher.py
+     nudge update` (with the publisher's environment: `SIGNING_KEY`, `GNUPGHOME`). Each PC on the private network
+     downloads the update straight away and switches at its next start; a PC that was off the private network takes it
+     at its daily run. The command prints how many PCs were told; it prints no key.
    - **Delta updates (P240):** the same command first writes the system image's piece index,
      `thinclient-updates/<version>/filesystem.squashfs.chunks`, and the list names it under `chunks`; it needs no other
      step. Check that the list has a `chunks` entry, that `https://<vpn host>/thinclient/updates/<version>/filesystem.squashfs.chunks`
@@ -117,7 +129,9 @@ The office's thin clients start from a USB stick that stays in the PC, or from a
    - **The stick image of the release** (P225; owner, 12 December 2026: keep each release's stick image downloadable,
      "project sites has flaky internet. make the download resumable"). With every thin-client release the stick image
      is built again from the released version, with the signed list just published (`stick_in_container.sh
-     --signed-list`, so a new stick's first slot starts "verified"), and kept in two places:
+     --signed-list`, so a new stick's first slot starts "verified"; since P250 the build stops with "SIGNED LIST
+     MISMATCH: ..." when install.tar, boot.tar or a system file is not the file the list names: then build the stick
+     from the released version's own folder, never sign a new list to make it pass), and kept in two places:
      - **compressed** (P239; owner, 13 December 2026: "stop the download and do it now / should've done it long ago"):
        the release stick is 6.7 GB raw but about 1.5 GB of data, so the build (a stick made with `--signed-list`, or
        with `--xz`) also writes `stick.img.xz` (`stick_xz.py compress`: multi-threaded xz in 64 MiB blocks, at most a
@@ -227,8 +241,8 @@ write the `.xz` directly.
    the stick, then delete the image file too (each key works once).
 4. Start the PC from the stick. Within a minute the node appears on the control server as
    `<hostname_prefix>-<6 hex digits>` with the `tag:thinclient` tag, and the key is gone from the stick.
-5. Check from an administrator's device on the private network: a VNC viewer on `<node address>:5900` shows the
-   kiosk. From the office network, the same port does not answer.
+5. Check from an administrator's computer signed in to the private network: a VNC viewer on `<node address>:5900`
+   shows the kiosk after the person accepts. From the office network, the same port does not answer.
 6. **A stick is lost or retired:** remove its node on the control server (`headscale nodes delete -i <id>`). Record
    it with the device record. A lost stick is useless elsewhere anyway: its node state is in a vault sealed to the PC
    it was first started in (step 7), and its node expires after 30 days (step 9).
@@ -258,7 +272,15 @@ write the `.xz` directly.
     approval code**: approve it as in step 8 only when you know the PC is the one at its place and someone is at it.
     A Wi-Fi network is not saved either (it lives in the vault): give such a PC a cable where you can.
     Each start makes a new node: delete the PC's older `-weak` nodes that are offline (`headscale nodes list`, then
-    `headscale nodes delete -i <id>`). A vault such a PC had before is wiped at its next start.
+    `headscale nodes delete -i <id>`). A vault such a PC had before is wiped once the new version is marked good (not
+    while it is on trial, so a fallback to the old version needs no approval; P227 follow-up, 14 December 2026). The
+    support report's `hardware IDs found:` line names which IDs the PC has, by label: the missing ones are what makes
+    it weak.
+    - **Started from a stick** (P227 follow-up, owner, 14 December 2026): when the PC has fewer than two of those IDs,
+      the stick's own USB serial number counts as one (`stick_serial` in that line). Such a PC is not weak: it keeps
+      its vault and is approved once, like any PC, but only with that stick: a copy on another stick asks for
+      approval. A stick whose serial is empty or generic does not help; use another stick model. A PC that moves to
+      this rule from an older version asks for one approval, at the start after the new version is marked good.
     - **At set-up:** check whether the maker left the IDs empty (a `-weak` name at the first approval); record it
       with the device record. If the PC is to stay a thin client, prefer one with a TPM 2.0 or with real IDs: a
       weak PC needs an administrator at every start.
@@ -327,7 +349,7 @@ usb stick image and thats it". **Any current stick is the installer.** Who: IT o
    PC" below.
 3. **A PC with no system, or with unallocated space** (a new PC, a spare disk): start the PC from the stick and **hold
    Space** (or press it repeatedly) as it starts; the stick's menu shows (P223: systemd-boot's menu; on an old BIOS PC
-   GRUB's, with Shift or Esc). Choose **"Install on this PC"** (never the default: the
+   GRUB's, which also opens on Space since P249, and on Shift or Esc). Choose **"Install on this PC"** (never the default: the
    thin client is). A text screen lists the PC's disks and what it would do on each:
    - a **blank disk**: a new GPT, an EFI partition (512 MB) and `TC_DATA` (4 GB; 2 GB when that is all the room, with
      a note); the rest stays unallocated;
@@ -344,8 +366,13 @@ usb stick image and thats it". **Any current stick is the installer.** Who: IT o
 4. Then as for any new PC: the approval code on the screen, `approve-thinclient.sh 'CODE'`, the device record. Nothing
    of the stick's identity was copied: not its vault, node, Wi-Fi network or settings.
 5. **A PC that already has the thin client** (owner, 11 December 2026), set up from a stick, inside Windows or inside
-   Linux: start from the stick, hold Space (Shift on a BIOS PC), choose **"Remove from this PC"** (or "Install on this PC": it lists it too),
-   pick the disk. The screen shows **"Installed: X · This stick: Y"** and **1 Upgrade, 2 Remove, 3 Cancel**:
+   Linux: start from the stick, hold **Space** while the PC starts and press Enter on the one line that shows ("Started from: USB stick"; on an old BIOS PC Space opens the start menu at once). Since P296 (owner, 18 December 2026) the start menu sees the installed thin
+   client and offers **"Update the installed thin client from this stick"** (only when the stick is newer: "Updating
+   the installed thin client from this stick… Don't remove the stick.", then "Done. The new version starts at the next
+   restart. Press Enter to restart."; the PC restarts twice, the second time by itself; no new approval) and
+   **"Remove the installed thin client"** (the Remove screens below). Before P296: choose **"Remove from this PC"** (or
+   "Install on this PC": it lists it too), pick the disk. The screen shows **"Installed: X · This stick: Y"** and
+   **1 Upgrade, 2 Remove, 3 Cancel**:
    - **Upgrade** (type 1): the new system goes into the slot not in use and is checked, the boot files and the menu are
      replaced, the boot entry is put first, and the trial is written last. Restart: the new version starts; **no new
      approval**; if it does not start twice, the version before starts again. A `TC_DATA` smaller than 4 GB grows when
@@ -357,13 +384,17 @@ usb stick image and thats it". **Any current stick is the installer.** Who: IT o
      Windows, open the stick's TC_INSTALL drive and run `.\uninstall-thinclient.ps1` as administrator, which gives the
      space back to C: and sets Fast startup back (or Disk Management: right-click C:, "Extend Volume").
    - **Refused from the stick:** a PC with BitLocker (use `install.cmd` in Windows: the same choice), a setup whose
-     `TC_DATA` is not found (remove it inside its own system), the same version (nothing to upgrade), a setup that
-     stopped part-way (only Remove).
+     `TC_DATA` is not found (remove it inside its own system), the same version (nothing to upgrade). A setup that
+     stopped part-way shows only "The thin client's setup on this PC stopped part-way. It has to be removed before it
+     can be set up again.", 1 Remove or 2 Cancel (P296): type 1, then set it up again.
    Delete the PC's node on the private network's server after a Remove.
 6. **The menu on the installed PC** lists every system the PC has, found at each start (Windows, a Linux, others).
-   Its wait and default line are the signed settings `boot_menu.seconds` (1 to 30, default 5) and `boot_menu.default`
-   (`thinclient` or `other`); change them in the private profile and sign the settings again (below). Set them only
-   once every thin client runs a P218 image (an older image refuses a file that carries them).
+   It is hidden (P249): **hold Space** while the PC starts and press Enter on "Started from: this PC (installed thin
+   client)" to open the start menu (P296: Thin client · Windows or Linux · Reset this thin client · Make a new stick).
+   Its wait and default line are the signed settings `boot_menu.seconds` (0 to 30, default 0: hidden) and
+   `boot_menu.default` (`thinclient` or `other`); change them in the private profile and sign the settings again
+   (below). Set them only once every thin client runs a P218 image (an older image refuses a file that carries them);
+   a 0 is never written into the file (it is the default), so images from before P249 keep their 5 seconds.
 
 **A stick without TC_INSTALL** (written before P218): after its first update to a P218 version it adds TC_INSTALL as
 partition 6 by itself when the stick has room after its last partition (a stick larger than the image). Without room,
@@ -384,8 +415,8 @@ administrator. It needs at least 4 GB of memory.
 
 1. In the PC's BIOS setup (often F10, F2 or Del at power-on), put USB first in the boot order, save.
 2. Plug in a current stick and start the PC. The thin client starts from the stick, as on any PC; the stick stays in.
-   The PC's own system is untouched: hold Shift while the stick starts and choose "This PC's own system", or take the
-   stick out.
+   The PC's own system is untouched: hold Space while the stick starts (the start menu opens at once, P296) and choose
+   its line ("Windows" or "Linux": it starts once, at the next start), or take the stick out.
 3. The first start shows a code: approve it as for any new stick (step 8 of "A USB stick that joins the private
    network"). Record the PC with the device record, with "BIOS" in its notes.
 4. Check the support report after the first start: `start: BIOS`, `vault lock:` (a TPM 2.0 seal or the hardware IDs),
@@ -404,34 +435,35 @@ When it goes wrong:
 
 When a stick is needed and the downloaded image is not at hand (lost, or no internet at a project site). Who: the
 operator (IT or the administrator). It needs a running thin client (a stick or an office desktop) and an empty USB
-stick of 8 GB or more; everything on that stick is erased.
+stick of 8 GB or more; everything on that stick is erased. The screen texts are the agreed table (P264) in
+`integrations/thinclient/README.md`.
 
-1. A stick: start the PC from it and hold Space while it starts (Shift on an old BIOS PC), then choose
-   **"Make a new stick"**. An office desktop: choose **"Make a new stick"** in its start menu.
-2. The screen shows the version and its image check. "verified": the new stick starts checked too. "unverified":
-   it starts unchecked until its first update online; carry on only if no current stick or download is at hand.
-   "Stopped: the image check refused this slot": the stick is changed or damaged; do not use it, and tell the
-   administrator (an incident).
-3. Plug in the empty stick **now** (not before: a thin-client stick that was in at the start is refused), and press
-   Enter. The screen lists the disks; the one to write has a number, every other one says why it is refused. Check
-   the model and size against the stick in your hand.
-4. Type its number, read the line "Write the new stick on: …", and type **ERASE**. Writing takes a few minutes; the
-   screen ends with "The new stick is ready: version …, image check on it: verified".
-5. Take out the stick or disk the PC started from, press Enter: the PC restarts from the new stick, which shows an
-   approval code. Approve it as for any new stick (step 8 of "A USB stick that joins the private network"), and record
-   the stick with the device record.
+1. A stick or an office desktop: start the PC, hold **Space** while the PC starts and press Enter on the one line that shows ("Started from: ..."; on an old BIOS PC Space opens the start menu at once),
+   then choose **"Make a new stick"**, the last line of the start menu (P296).
+2. The screen says "Make a new thin-client stick. Plug in the USB stick you want to make (at least 8 GB). Everything
+   on it will be erased." Plug in the empty stick and press Enter. Leave the stick the PC started from where it is:
+   the screen never offers it and never asks for it.
+3. With one stick in, the screen says "Found: <maker model>, N GB. Make the new stick on it?". Check the maker and
+   size against the stick in your hand, then type **YES** and Enter (Enter alone goes back to the start). With several
+   sticks in, type the number of the one to make, then YES.
+4. "Making the new stick… about 5 minutes. Don't remove any stick." Wait.
+5. "Done. Remove the new stick and press Enter to restart the PC." Take out the new stick and press Enter (with the
+   new stick still in, Enter only shows the same screen again: the PC does not restart until it is out). Start a
+   PC from the new stick: it shows an approval code. Approve it as for any new stick (step 8 of "A USB stick that
+   joins the private network"), and record the stick with the device record.
 
 What to record: the new stick in the device record; the support report of the thin client it was made from lists the
-run under "Sticks made from this thin client".
+run under "Sticks made from this thin client" (with the stick's serial and, after a failure, the step and the error).
 
 When it goes wrong:
-- **"No disk can be written"**: each disk's reason is on the screen. "too small": use an 8 GB stick or larger; "not a
-  removable (USB) disk": the program never writes a PC's own disk; "plug it in again": take the stick out, press
-  Enter, plug it in, press Enter.
-- **"this version carries no set of boot files"** (a version from before 11 December 2026): let the thin client update
-  first, or write a stick from the image.
-- **"Stopped" while writing, or "did not read back as written":** the new stick is not usable; try another stick.
-  The run is in `make-stick.log`.
+- **"No new USB stick found"**: the stick is not seen. Plug it into another port and press Enter. A thin-client stick
+  that was already in when the PC started is not offered on a PC started from a stick: take it out, press Enter, plug
+  it in again, press Enter. A read-only or broken stick is not offered either: try another one.
+- **"This stick is too small"**: use a stick of 8 GB or more.
+- **"The new stick could not be made"**: Enter goes back to the start; try another stick. If it fails again with a
+  good stick, tell the administrator: the support report of this thin client says why (for example a version from
+  before 11 December 2026, which has no set of boot files: let it update first, or write a stick from the image, or a
+  slot the image check refused, which is an incident).
 
 ### Office desktop without a stick (P195)
 
@@ -447,7 +479,8 @@ partition. One partition is also the simplest to remove.
 
 **The bundle is on every stick** (P218, 10 December 2026; **replaces** the separate download, P195): the stick image
 from `stick_in_container.sh` carries it on its TC_INSTALL drive, which Windows shows as a drive (read-only). The
-menu's wait is `--menu-seconds N` there (default 5, 1 to 30) until the signed `boot_menu.seconds` says otherwise. It
+menu's wait is `--menu-seconds N` there (default 0, hidden until Space is held; 0 to 30; P249) until the signed
+`boot_menu.seconds` says otherwise. It
 holds **no key**: each desktop's first join is approved by an administrator.
 
 **On each desktop** (owner or IT, signed in to Windows as an administrator):
@@ -489,13 +522,23 @@ holds **no key**: each desktop's first join is approved by an administrator.
 - **A Windows update can rewrite the boot order** so the PC starts Windows. The task `ThinClientBootOrder` puts the
   thin client first again at the next Windows start; the restart after that is the thin client.
 - **No room to shrink C:** the script stops before any change. Free space or run Disk Cleanup, then try again.
+- **The vault file (`vault.img` on `TC_DATA`) is not moved or deleted by hand** (P203 follow-up, 22 December 2026).
+  Without it the desktop keeps no Wi-Fi network and its node state lies on `TC_DATA` in the clear. If it was moved
+  anyway (as on a laptop on 20 December 2026), the next start that is not a trial makes it again by itself (an empty
+  vault: saved Wi-Fi networks are chosen once more) and moves the node state and the enrolment into it, so no new
+  approval is needed. The journal of that start says `the vault file was missing on TC_DATA: made it again`, or
+  `none is made at this start:` and why (a weak PC without a TPM 2.0, a trial start, too little room on `TC_DATA`).
+  A file moved aside is never put back or opened by the system; delete it only with the owner's word.
 
 **Undo:** start Windows (the menu's "Windows" entry), then as administrator `.\uninstall-thinclient.ps1`. It removes
 the entry, the task and the boot files, wipes `TC_DATA` inside its own volume (each file overwritten with zeros and
 deleted, then Windows' `cipher /w` over its free space, a few minutes; P218, 11 December 2026), deletes it and gives the
-space back to C:. It says how much it wiped. **If the wipe fails**, it stops before deleting `TC_DATA` and says so;
-nothing of `TC_DATA` or C: has changed: run `.\uninstall-thinclient.ps1` again, or tell IT. Then delete the PC's node on
-the private network's server.
+space back to C:. It says how much it wiped. A `TC_DATA` on which BitLocker has started (also one BitLocker locked after
+a restart, which keeps a drive letter such as T:), or one that cannot be read, is deleted without a wipe; **a wipe that
+fails** is noted in `C:\ProgramData\ThinClient\install-errors.log` and `TC_DATA` is deleted all the same (P296, 19
+December 2026). Only a partition that is not `TC_DATA` stops it before the delete. "The removal did not finish. Run it
+again to complete it.": run it again, or tell IT and send that log. Then delete the PC's node on the private network's
+server.
 
 **Upgrade a desktop set up before** (owner, 10 December 2026: "allow upgrading to the new image if it already has
 earlier efi image"). Who: the owner or IT, signed in to Windows as an administrator.
@@ -514,8 +557,21 @@ earlier efi image"). Who: the owner or IT, signed in to Windows as an administra
    - last, writes the trial into `TC_DATA\grubenv`. Until that step, the PC still starts the version it had.
 2. Restart. The new version starts; **no new approval** (the vault is kept). If it does not start twice, the PC goes
    back to the version before by itself.
-3. A setup that stopped part-way is not upgraded: choose Remove (or run `.\uninstall-thinclient.ps1`), then
-   `install.cmd`.
+3. **A setup that stopped part-way** (P296, owner, 18 December 2026; also when its note is empty or damaged, P271):
+   `install.cmd` shows only "The thin client's setup on this PC stopped part-way. It has to be removed before it can be
+   set up again.", "1. Remove (the PC starts Windows as before)", "2. Cancel". Type 1; when it says Done, run
+   `install.cmd` again to set it up (a new approval is needed afterwards). Upgrade is never offered then.
+   - "The removal did not finish. Run it again to complete it.": run `install.cmd` again and type 1 again. A PC whose
+     Windows had started its device encryption (BitLocker) on the thin client's partition is removed too: that
+     partition is deleted without a wipe, and C: grows back; C:'s own BitLocker is not changed.
+   - "It did not work. Nothing was changed." with "Run install.cmd again, or tell IT.": run it once more; if it says so
+     again, tell the administrator.
+   - "The update did not finish. The thin client still starts its previous version.": the PC still starts the
+     version it had; run `install.cmd` again and choose Upgrade, or tell IT.
+   - Telling the administrator: send `C:\ProgramData\ThinClient\install-errors.log` (what failed, in detail),
+     `install-log.txt`, `install-checks.txt` and, if there is one, `install.json.damaged`.
+   **The installed version shown is the one the PC really starts** (the slot it starts from), not the note's: a
+   version whose trial fell back is offered as an upgrade again.
 4. If the script says TC_DATA has no room for a second version, free space on C: and run `install.cmd` again (an
    upgrade makes it 4 GB when C: can give the room), or remove it and set it up again (4 GB by default). A new setup
    needs a new approval.
@@ -659,17 +715,57 @@ the thin clients use (the Desk, hosts, printers, control server, consent rules, 
 
 ### Support with the person's consent (P194)
 
-1. The administrator connects with a VNC viewer to the thin client's private-network address (from a `tag:admin`
-   device only).
-2. The person at the thin client sees "Support wants to see your screen: Accept / Decline" with the administrator's
-   device and name. Nothing is shown unless they accept; no answer within `support.consent_timeout_seconds` (30) is a
-   refusal.
-3. While it runs, a red banner shows with **End now**; the session also ends when the administrator disconnects or
+Who may look (P348; owner, 21 December 2026): a **signed-in administrator**, on whatever computer they use. What they
+reach comes from their own sign-in (`group:admins` in the private network's rules), not from the computer; the
+computer is not tagged `tag:admin`. Administrators view for now; a support role with a narrower privilege comes
+later. **View-only is the baseline:** the screen is shared, nothing else; the administrator never types, clicks or
+runs anything on the thin client.
+
+**Once per administrator and computer, before the first session:**
+
+1. **Join the private network as yourself:** install the Tailscale client, then
+   `tailscale login --login-server <the network's address>` and sign in in the browser with your own account through
+   the sign-in service. The computer joins under your user, with no tag; nobody makes a key for it. If the sign-in is
+   refused, you are not in the administrators' group: the owner decides who is.
+2. **Install the viewer (UltraVNC Viewer, the version in the decision log, 64-bit):**
+   - Download the x64 installer from the official site's release page (uvnc.com, Downloads, UltraVNC), into an empty
+     folder.
+   - Check its SHA-256 against the one printed on that release page (`Get-FileHash <file>` in PowerShell), and its
+     signature (`Get-AuthenticodeSignature <file>`: "Valid", a Certum "Open Source Developer" certificate). Either
+     one different: do not run it, tell the owner.
+   - Run it and pick **"UltraVNC Viewer Only"**. Never install the UltraVNC server or its service on this computer.
+   - Record the version, the SHA-256 and the computer in the private records.
+
+**Each session:**
+
+3. Start the viewer view-only, with the thin client's private-network name or address and its port (5900 unless the
+   private network's settings say otherwise): `vncviewer.exe /viewonly <thin client>::5900`. Keep "View only" ticked
+   in the viewer's menu; never untick it.
+4. The viewer asks whether to trust a server without a password (the thin client's gate has none; the person is the
+   lock). Answer yes: the private network carries and encrypts the session.
+5. The person at the thin client sees "Support wants to see your screen: Accept / Decline" with the administrator's
+   computer and sign-in name. Nothing is shown unless they accept; no answer within
+   `support.consent_timeout_seconds` (30) is a refusal.
+6. While it runs, a red banner shows with **End now**; the session also ends when the administrator disconnects or
    after `support.max_session_minutes` (60).
-4. **Record:** every request and answer is logged on the thin client (journal, and `support-log.jsonl` on a stick's or
+7. **Record:** every request and answer is logged on the thin client (journal, and `support-log.jsonl` on a stick's or
    desktop's `TC_DATA` partition). The log is not sent anywhere yet: when a support
    session matters (a complaint, an incident), the administrator copies the PC's log line into the incident record.
-5. **Nobody at the screen** (overnight, a stuck screen): support cannot look. Restart the PC (it reloads the image).
+8. **Nobody at the screen** (overnight, a stuck screen): support cannot look. Restart the PC (it reloads the image).
+
+**Who enforces view-only:** the viewer's `/viewonly` is the administrator's own switch and can be turned off in its
+menu. From the next thin-client update, the thin client itself refuses keys and clicks from a support session
+(wayvnc with its input disabled), so the baseline no longer depends on the viewer. Until a thin client has that
+update, keeping "View only" on is the rule above.
+
+**Keeping the viewer current:** a new release goes through the same SHA-256 and signature check and the usual
+advisories check before it is used, and the decision log's version is updated by a pull request. TigerVNC's viewer is
+the alternative on record.
+
+**When it goes wrong:** the viewer says the connection was refused or closed at once: the person declined or did not
+answer, or the thin client is not on the private network (check it on the control server); try again only after
+talking to the person. The sign-in to the private network fails: check that your account is in the administrators'
+group in the sign-in service.
 
 ### The support report (owner, 10 December 2026)
 
@@ -704,6 +800,30 @@ the one `headscale nodes list` shows. A thin client that has not joined, or has 
 
 **Turn it off:** set `support.report_minutes` to 0 in the profile and sign the settings again.
 
+### A Windows job given up (owner, 21 December 2026)
+
+**Replaced (owner, 23 December 2026):** the Windows jobs were removed from the image in the update after v1.14 (guide
+`docs/guides/thin-clients.md`, section 27). No PC restarts into Windows for a job any more and the support report has no
+"Windows jobs" section, so this procedure has nothing left to do. A PC that ran an earlier version may still hold a job
+note on TC_DATA (`windows-job.json`): it is not read and can stay. The procedure as it was is kept at the tag
+`archive/tc-next-to-windows-20261223`.
+
+### Sound and camera devices in the support report (24 December 2026)
+
+**Who:** the administrator who reads the support reports. **When:** a person says the speaker, the microphone or the
+camera does not work on a thin client. Nothing about it is shown on the PC's screen.
+1. Open the PC's latest support report, section "Sound and camera devices (whether a driver took each)", or run
+   `ssh root@<its address> tc-diag media` (SOP [Looking inside a thin client](thin-client-look-inside.md)).
+2. Read the `summary:` line first:
+   - "N WITHOUT A DRIVER": a device was found but the image has no driver for it (`driver (none)` on its line). Note
+     the device's line (bus, address, vendor:product ID) in a work item for the image; nothing can be fixed at the PC.
+   - all with a driver but "sound cards made: 0" or "cameras made: 0": the driver took the device and failed to start
+     it. Read the kernel lines below the list (the sound and camera driver messages) and add them to the work item.
+   - "no sound or camera device found on the PCI or USB bus": the PC has none, it is switched off in the PC's firmware
+     setup, or it is on a bus the report does not read (such as some laptops' built-in cameras); check the firmware
+     setup before a work item.
+3. Record the PC, what the report said and the work item with the device record.
+
 ### The Web app's sites (P219)
 
 **Who:** the operator, after the owner's written approval of each site or domain. **When:** a site is added, changed
@@ -729,6 +849,40 @@ or removed.
 If it goes wrong: a thin client that keeps an old list has an older image or did not accept the file (the support
 report shows the refusal); a site that breaks inside the Web app (a payment page in a frame, a third-party captcha)
 needs another domain, which goes back to step 1.
+
+### The web sites list from the ERP (P374)
+
+**Who:** the operator installs it once, after the owner's go for the release; then the admin (System Manager) keeps the
+list on the ERP page "Web sites on thin clients" (guide [Thin clients](../guides/thin-clients.md), section 23a). **When:**
+once per settings server; again when the token is changed.
+
+1. **The update with P374 on the PCs first.** Older images ignore `web.media_sites` and `settings_safety_minutes` and
+   do not hear the nudge (they fetch every `settings_interval_minutes` as before).
+2. **On the settings server, as root:** create the system user `thinclient-publisher` (no shell, no home) and give it
+   read access to the profile, write access to the settings folder and use of the settings signing key's `GNUPGHOME`
+   only. The key stays on this host; never copy it to the ERP or a laptop.
+3. **The token:** make a random token of 48 characters on the host, write its SHA-256 (hex) to
+   `/etc/thinclient-settings-publisher/erp-token-sha256` (root-only, mode 0600; the unit reads it as a credential) and hand the token itself to the ERP's
+   site config `cloud_thinclient_settings_publisher` (`{"url": "http://<this host's private address>:8088", "token":
+   "..."}`) on the server, never through a chat, a ticket or Git.
+4. **The unit:** copy `integrations/headscale/systemd/thinclient-settings-publisher.service`, set `PUBLISH_BIND` (this
+   host's private-network address), `PUBLISH_ALLOW_FROM` (the ERP's private-network address), `THINCLIENT_PROFILE`,
+   `SETTINGS_FOLDER`, `SIGNING_KEY` and `GNUPGHOME` in a drop-in, `systemctl daemon-reload`, `systemctl enable --now
+   thinclient-settings-publisher`. Check `curl http://<private address>:8088/healthz` answers `{"ok": true}`.
+5. **The private network's policy:** the rule `tag:server` to `tag:thinclient:53317` (in
+   `integrations/headscale/policy.hujson`) is applied with the policy, as every policy change (Headscale README). The
+   settings server must carry `tag:server`.
+6. **Check:** open the page; it shows the list in force (read once from the publisher). Save without a change: "Saved.
+   Thin clients use it within a minute." On a thin client the support report or the journal shows "fetching at once:
+   the server said new settings are published" within seconds.
+7. **Without the ERP** (the page down, or a fix by hand): `python3 integrations/thinclient/settings_publisher.py sign`
+   signs and publishes the list the publisher last kept; then `settings_publisher.py nudge settings` tells the PCs.
+
+If it goes wrong: "Not saved. Nothing was changed. Try again." means the publisher did not take the list: its journal
+(`journalctl -u thinclient-settings-publisher`) names the refusal code (`unauthorised`, `not_allowed_from`,
+`bad_request`, `refused` with the settings check's own message, `sign_failed`, `busy`); the thin clients keep what they
+have. A blocked
+address the admin adds counts only after Save.
 
 ### Roll back
 

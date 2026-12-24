@@ -14,7 +14,10 @@ class PhoneSignupSettings(Document):  # Frappe's class name: the DocType name wi
     def validate(self):
         stored = {spec['key']: self.get(spec['key']) for spec in signup_rules.SETTINGS}
         previous = frappe.db.get_singles_dict(signup_rules.SETTINGS_DOCTYPE, cast=False) or {}
-        changed = signup_rules.owner_only_changed(stored, previous)
+        try:
+            changed = signup_rules.owner_only_changed(stored, previous)
+        except ValueError as error:  # a security number that cannot be read: the setting's own sentence
+            frappe.throw(str(error))
         if changed:
             from erpnext_drive_integrations.custom_hr.access import is_owner
             if not is_owner():

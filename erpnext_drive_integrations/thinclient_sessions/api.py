@@ -210,11 +210,11 @@ def event(ticket=None, kind=None, at=None, reason=None):
         data = _body()
         ticket, kind, at, reason = data.get('ticket'), data.get('kind'), data.get('at'), data.get('reason')
     try:
-        claim = rules.read_ticket(_key(), ticket)
+        now = int(clock())
+        s = settings()
+        claim = rules.read_ticket(_key(), ticket, now, s['ticket_max_hours'])
     except rules.Refused as exc:
         return _refuse(exc.code, exc.message, 403)
-    now = int(clock())
-    s = settings()
     try:
         row = _load(claim['s'])
         if row is None:          # the row was lost (or deleted by the retention job): written again from the ticket

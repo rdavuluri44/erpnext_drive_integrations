@@ -5,9 +5,28 @@
                             there and write what the settings service needs (the settings address and the company's
                             key; tcenrol.install). A device updated from a company-built system takes its company from
                             that system (migration). Otherwise the enrolment page is needed (/run/thinclient/enrol-needed).
-  thinclient-enrol serve    the enrolment page on 127.0.0.1:8769 while it is needed: the company's server address and
-                            enrolment code, typed or read from a QR code by a USB camera
+  thinclient-enrol serve    the first-start page on 127.0.0.1:8769 while it is needed: the company's server address
+                            only (P235 follow-up, owner, 15 December 2026: one code). The PC then asks that server to
+                            join its private network and shows its one approval code (thinclient-tailnet).
+  thinclient-enrol complete after every join (thinclient-tailnet.service, ExecStartPost): when the PC was waiting for its
+                            first approval, fetch the company's bundle again, check that it is the key seen before the
+                            approval, and keep it (the company's settings key is pinned from then on)
   thinclient-enrol status   one line: enrolled or not, the company's name and code (nothing secret)
+
+Trust comes from the approval (tcenrol, "One code"): nothing is kept and no settings are used until the company's
+administrator approved the PC on the private-network server at the address typed, and the key is taken from that same
+server. A PC enrolled before keeps its company and key unchanged.
+
+"Reset this thin client" (the start menu shown with Space or Shift; tc_mode=reset, thinclient-install) leaves a mark on
+TC_DATA and restarts; at that start `start` removes the company (its enrolment and pinned key, the private-network node
+state, the kept settings and logo, the address hint, a single-use key) and shows the first-start page. The system
+slots, updates, our update keys, saved Wi-Fi networks and the vault itself stay. After a reset the earlier system's
+company is never taken again (migration).
+
+Before it asks the company's server, the page checks that the PC has a network at all (P248; owner, 14 December 2026:
+an old PC whose USB Wi-Fi had no driver said "The server could not be reached" at enrolment). Without one it says so
+and offers the Wi-Fi page when there is a Wi-Fi card to use, or names the adapter that has no working driver; "could
+not be reached" is kept for a server that does not answer while the PC has a network.
 
 An image built for one company (its settings address built in; build.json without "universal") never enrols: start does
 nothing there. The enrolment is kept where the device keeps its saved state: in the vault (sealed to this PC, see
@@ -16,37 +35,81 @@ keeps no vault, in memory only, so it enrols again at every start, as it is appr
 company: moving it to another means erasing it (P233) and enrolling again. Written with AI assistance (Claude).
 """
 import contextlib
+import html
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+import tcdesks  # noqa: E402   (P295: a desk takes the PC's enrolment from its host)
 import tcenrol  # noqa: E402
+import tcnet  # noqa: E402   (P248: does the PC have a network, and which Wi-Fi adapters)
+import tcown  # noqa: E402   (P274: the partitions of the device this start came from)
 
 ROOT = os.environ.get('THINCLIENT_ROOT', '/')
 RUN = os.environ.get('THINCLIENT_RUN', '/run/thinclient')
+# P281: left by thinclient-host when this PC started from a stick but could run several desks if installed on its disk;
+# the page then shows the owner's agreed line (17 December 2026).
+MORE_DESKS = os.environ.get('THINCLIENT_HOST_SUGGEST', '/run/thinclient/host/suggest-install')
 DATA = os.environ.get('THINCLIENT_DATA', '/run/thinclient-data')
 VAULT = os.environ.get('THINCLIENT_VAULT', '/run/thinclient-vault')
 BUILD = os.environ.get('THINCLIENT_BUILD_INFO', '/etc/thinclient/build.json')
 CMDLINE = os.environ.get('THINCLIENT_CMDLINE', '/proc/cmdline')
 TAILNET = os.environ.get('THINCLIENT_TAILNET', '/usr/local/sbin/thinclient-tailnet')
 VERIFY_SLOT = os.environ.get('THINCLIENT_VERIFY_SLOT', '/usr/local/lib/thinclient/tc-verify-slot')
+VERIFY_RESULT = os.environ.get('THINCLIENT_VERIFY_RESULT', '/run/thinclient-verify')   # this start's own image check
 PAGES = os.environ.get('THINCLIENT_PAGES', '/usr/share/thinclient/pages')
-READER = os.environ.get('THINCLIENT_QR_READER', '/usr/bin/ZXingReader')
 # Test images only: the files of an old system that name its settings (a test image keeps its own beside them).
 MIGRATE_FILES = os.environ.get('THINCLIENT_MIGRATE_FILES', '')
 PORT = int(os.environ.get('THINCLIENT_ENROL_PORT', '8769'))   # its own port: 8768 is the Web app's helper (P219)
 FLAG = os.path.join(RUN, 'enrol-needed')
 MARKER = 'enrol-needed.js'        # the start page's sign (as thinclient-wifi's wifi-needed.js)
 HINT = 'enrol-hint.json'          # on TC_DATA: the last server typed, to fill the field in again (not trusted)
+EARLIER_HINT = 'enrol-hint-earlier.json'   # in RUN: the settings server the earlier system named (not trusted)
+NOT_MIGRATED = 'earlier-company-not-taken'   # in RUN: the earlier system named a company that was not taken; a trial
+                                             # then waits for the enrolment before it is marked good (thinclient-stick)
+# tc-verify-slot's exit codes that let the earlier system's company be taken (P235 fix, 14 December 2026): exactly the
+# ones this device's own start accepts for a slot it starts (0031-thinclient-verify). A release stick or a desktop
+# installed from one starts only a verified slot; any other device also starts a slot without a signed list
+# ("unverified", 10 or 11), so its company is taken from such a slot too. Every "refused" stays refused.
+TAKEN_CHECKS = {True: (0,), False: (0, 10, 11)}
+WIFI_PAGE = 'http://127.0.0.1:8766/'   # thinclient-wifi's page, in every image built with Wi-Fi
+# P248: what the page says when the PC has no network, by what tcnet finds (wifi_state).
+NO_NETWORK = {
+    'wifi': 'No network. Connect a network cable, or choose a Wi-Fi network.',
+    'wifi-off': 'No network. Connect a network cable. This system is built without Wi-Fi.',
+    'usb-no-driver': 'No network. Connect a network cable. A USB Wi-Fi adapter was found but has no working driver: '
+                     '{ids}. Tell the administrator this number.',
+    'pci-no-driver': 'No network. Connect a network cable. This PC\'s Wi-Fi card has no driver in this system. Tell the '
+                     'administrator the PC\'s model.',
+    'no-wifi': 'No network. Connect a network cable. This PC has no Wi-Fi card.',
+}
 FETCH_TIMEOUT = 20
-SCAN_MAX = 3 * 1024 * 1024        # one camera frame as PNG or JPEG
+# One code (P235 follow-up, 15 December 2026)
+TAILNET_CONF = os.environ.get('THINCLIENT_TAILNET_CONF', '/etc/thinclient/tailnet.json')
+TAILSCALE = '/usr/bin/tailscale'
+SOCKET = '/run/tailscale/tailscaled.sock'
+PENDING = os.path.join(RUN, tcenrol.PENDING_NAME)
+REFUSED = os.path.join(RUN, tcenrol.REFUSED_NAME)
+COMPLETE_TRIES = 6                # fetches of the bundle after the approval, COMPLETE_WAIT seconds apart; then the
+COMPLETE_WAIT = 10                # private-network service fails and systemd tries again (Restart=on-failure)
+# The reset (start menu, "Reset this thin client"; owner, 15 December 2026)
+RESET_MARK = 'reset-requested'    # on TC_DATA, written by thinclient-install (tc_mode=reset)
+RESET_DONE = 'company-reset'      # on TC_DATA: the earlier system's company is never taken again
+# What the reset removes: in the saved state (vault, or TC_DATA on a stick made before the vault) ...
+RESET_STATE = (tcenrol.FOLDER, 'tailscale', tcenrol.NODE_NAME)
+# ... and on TC_DATA: the node state of a stick made before the vault, the last settings and logo, the address hint, a
+# single-use key not used yet. Nothing else: not the slots, the vault, Wi-Fi, the vault's salt or the support log.
+RESET_DATA = ('tailscale', 'settings', HINT, 'tailnet-authkey')
 DESKTOP_DIRS = {'A': 'live', 'B': 'live-b'}
 UUID = re.compile(r'^[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}$|^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$')
 
@@ -65,6 +128,11 @@ def read_json(path, default=None):
 
 def universal():
     return bool((read_json(BUILD, {}) or {}).get('universal'))
+
+
+def wifi_built():
+    """The image has the Wi-Fi page (build.json's wifi; on by default since 7 December 2026)."""
+    return bool((read_json(BUILD, {}) or {}).get('wifi'))
 
 
 def cmdline_value(key):
@@ -154,8 +222,8 @@ def other_slot():
             return
         yield folder, os.path.join(folder, 'filesystem.squashfs')
         return
-    device = f'/dev/disk/by-label/TC_{other}'
-    if not os.path.exists(device):
+    device = tcown.own_partition(f'TC_{other}')   # P274: the other slot of this stick, never another stick's
+    if not device or not os.path.exists(device):
         yield None, None
         return
     with mount(device) as folder:
@@ -163,11 +231,36 @@ def other_slot():
         yield (folder, image) if os.path.isfile(image) else (None, None)
 
 
+def release_device():
+    """True when this start's own image check found the stick (or the desktop) marked a release stick (P221)."""
+    try:
+        with open(VERIFY_RESULT, encoding='utf-8') as handle:
+            return any(line.strip() == 'release=1' for line in handle)
+    except OSError:
+        return False
+
+
+def keep_earlier_hint(data):
+    """The earlier system's settings server, to fill in the enrolment page when its company is not taken. Only a hint:
+    the code the person types still has to match the key that server's bundle is signed with."""
+    try:
+        url = urlsplit(json.loads(data.decode('utf-8'))['settings_url'])
+        server = tcenrol.normalise_server(url.hostname + (f':{url.port}' if url.port else ''))
+        with open(os.path.join(RUN, EARLIER_HINT), 'w', encoding='utf-8') as handle:
+            json.dump({'server': server}, handle)
+    except (OSError, ValueError, KeyError, TypeError, tcenrol.EnrolError):
+        pass
+
+
 def migrate(base):
     """A device updated from a system built for its company: that system (the other slot) names the settings address
-    and key it trusted. Taken only when that system checks out against our signed list (tc-verify-slot, the check
-    every start makes), and kept as this device's enrolment. Returns True when it was."""
+    and key it trusted. Taken only when that system passes the check this device's own start makes before it starts a
+    slot (tc-verify-slot; TAKEN_CHECKS), and kept as this device's enrolment. Never after a reset (RESET_DONE): the
+    person removed the company on purpose. Returns True when it was."""
+    if mounted(DATA) and os.path.exists(os.path.join(DATA, RESET_DONE)):
+        return False
     files = [p for p in MIGRATE_FILES.split(':') if p] or [tcenrol.SOURCE_FILE, tcenrol.KEYRING_FILE]
+    release = release_device()
     try:
         with other_slot() as (folder, image):
             if not folder:
@@ -176,17 +269,53 @@ def migrate(base):
                 found = tcenrol.from_old_system(system, *files[:2])
             if not found:
                 return False
-            check = run([VERIFY_SLOT, 'check', folder, image], timeout=900)
+            check = run([VERIFY_SLOT, 'check', folder, image] + (['release'] if release else []), timeout=900)
             result = check.stdout.decode(errors='replace').strip()
-            if check.returncode != 0:
+            if check.returncode not in TAKEN_CHECKS[release]:
                 log('the earlier system names a company, but it is not taken: ' + result)
+                keep_earlier_hint(found[0])
+                with open(os.path.join(RUN, NOT_MIGRATED), 'w', encoding='utf-8') as handle:
+                    handle.write(result + '\n')
                 return False
     except (OSError, subprocess.SubprocessError) as exc:
         log(f'the earlier system could not be read ({exc})')
         return False
     data, code, logo = found
-    tcenrol.store(base, data, None, code, '', 'migrated', logo, now())
+    tcenrol.store(base, data, None, code, '', 'migrated', logo, now(), checked=result)
     log(f'enrolment taken from the earlier system ({result}); code {code}')
+    return True
+
+
+# ---------- a desk of a multi-desk PC (P295) ----------
+
+DESK_ENROL_WAIT = 120   # seconds a desk waits for its host's answer before it shows the first-start page as a PC would
+
+
+def from_host(base, wait=DESK_ENROL_WAIT):
+    """A desk VM (P281) of a Universal Client takes its PC's company from its host (owner, 18 December 2026: "approval
+    per desk is not necessary"): the host passes the enrolment it keeps, over the desk's channel, and the desk keeps it
+    in its own vault as the PC did, checked the same way (tcenrol.load). Returns True when it was kept."""
+    for path in (tcdesks.ENROL_FILE,):
+        remove(path)
+    open(tcdesks.ENROL_WANTED, 'w').close()
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline and not os.path.exists(tcdesks.ENROL_FILE):
+        time.sleep(1)
+    got = read_json(tcdesks.ENROL_FILE, {}) or {}
+    remove(tcdesks.ENROL_FILE)
+    remove(tcdesks.ENROL_WANTED)
+    if not got or got.get('none'):
+        log('desk: the host passed no enrolment' + ('' if got else ' in time'))
+        return False
+    try:
+        import base64
+        data = base64.b64decode(got['bundle'], validate=True)
+        signature = base64.b64decode(got['signature'], validate=True) or None
+        tcenrol.store(base, data, signature, got['code'], got['server'], got['source'], None, now())
+    except (KeyError, ValueError, TypeError, OSError, tcenrol.EnrolError) as exc:
+        log(f'desk: the host\'s enrolment was not kept ({exc.__class__.__name__})')
+        return False
+    log('desk: the PC\'s enrolment taken from the host')
     return True
 
 
@@ -205,19 +334,64 @@ def show_page(on):
             pass
 
 
+def remove(path):
+    """A file or a folder, gone; True when there was something."""
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path, ignore_errors=True)
+        return True
+    try:
+        os.unlink(path)
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def reset_company(base, where):
+    """The start menu's "Reset this thin client" (owner, 15 December 2026): remove the company and nothing else. Runs
+    before the node, the settings and the Wi-Fi start (thinclient-enrol.service). Returns what was removed."""
+    gone = []
+    if where != 'memory':
+        gone += [f'{where}: {name}' for name in RESET_STATE if remove(os.path.join(base, name))]
+    if mounted(DATA):
+        gone += [f'TC_DATA: {name}' for name in RESET_DATA if remove(os.path.join(DATA, name))]
+    for name in (EARLIER_HINT, NOT_MIGRATED, tcenrol.PENDING_NAME, tcenrol.REFUSED_NAME):
+        remove(os.path.join(RUN, name))
+    return gone
+
+
+def reset_if_asked():
+    """Do the reset the start menu asked for. The mark stays while the vault could not be opened (its company would
+    come back once it opens), so the next start tries again."""
+    if not mounted(DATA) or not os.path.exists(os.path.join(DATA, RESET_MARK)):
+        return False
+    base, where = state_base()
+    gone = reset_company(base, where)
+    if vault_status() == 'locked':
+        log('reset: the vault could not be opened; it is tried again at the next start')
+        return True
+    with open(os.path.join(DATA, RESET_DONE), 'w', encoding='utf-8') as handle:
+        json.dump({'at': now()}, handle)
+    remove(os.path.join(DATA, RESET_MARK))
+    log('reset: the company was removed (' + (', '.join(gone) or 'nothing was kept') + ')')
+    return True
+
+
 def cmd_start():
     if not universal():
         log('this image was built for one company: no enrolment')
         return 0
     os.makedirs(RUN, exist_ok=True)
     open_vault()
+    reset_if_asked()
     base, where = state_base()
     got = tcenrol.load(base, workdir())
     if got is None and migrate(base):
         got = tcenrol.load(base, workdir())
+    if got is None and tcdesks.desk_number() and from_host(base):
+        got = tcenrol.load(base, workdir())
     if got is None:
         show_page(True)
-        log(f'not enrolled: the enrolment page is shown (it would be kept in the {where})')
+        log(f'not enrolled: the first-start page is shown (it would be kept in the {where})')
         return 0
     bundle, info, logo = got
     tcenrol.install(bundle, info, ROOT, logo)
@@ -228,22 +402,63 @@ def cmd_start():
 
 def cmd_status():
     info = tcenrol.runtime_info(ROOT)
+    pending = read_json(PENDING, {}) or {}
     if not universal():
         print('built for one company')
     elif info:
-        print(f"enrolled: {info.get('name') or 'company'} ({info.get('source')}), code {info.get('code')}")
+        checked = f", earlier system {info['checked']}" if info.get('checked') else ''
+        print(f"enrolled: {info.get('name') or 'company'} ({info.get('source')}{checked}), code {info.get('code')}")
+    elif pending.get('server'):
+        print(f"not enrolled: waiting for an administrator's approval at {pending['server']}")
     else:
         print('not enrolled')
     return 0
 
 
-# ---------- the enrolment ----------
+# ---------- the network (P248) ----------
+
+def has_network():
+    return tcnet.default_route()
+
+
+def network():
+    """{'online', 'state', 'text', 'wifi_page'}: whether the PC has a way out, and if not, what to do about it. The
+    Wi-Fi page is offered only when there is a Wi-Fi card it can use and the image has the page."""
+    if has_network():
+        return {'online': True, 'state': 'online', 'text': '', 'wifi_page': ''}
+    if tcnet.wifi_devices():
+        state = 'wifi' if wifi_built() else 'wifi-off'
+        return {'online': False, 'state': state, 'text': NO_NETWORK[state],
+                'wifi_page': WIFI_PAGE if state == 'wifi' else ''}
+    usb = tcnet.usb_wifi_without_driver()
+    if usb:
+        return {'online': False, 'state': 'usb-no-driver', 'wifi_page': '',
+                'text': NO_NETWORK['usb-no-driver'].format(ids=tcnet.usb_text(usb))}
+    state = 'pci-no-driver' if tcnet.pci_wifi_without_driver() else 'no-wifi'
+    return {'online': False, 'state': state, 'text': NO_NETWORK[state], 'wifi_page': ''}
+
+
+# ---------- the first start: the server address, then the approval (P235 follow-up, one code) ----------
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect is not followed: the bundle is served where the settings are, and a server that sends the PC
+    elsewhere (a sign-in page in front of an ERP, say) is not the company's settings server."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedirect)
+RETRY = ('unreachable', 'not-found', 'no-place')   # after the approval: tried again, never a refusal
+
 
 def fetch(url, limit):
     try:
-        with urllib.request.urlopen(url, timeout=FETCH_TIMEOUT) as answer:
+        with OPENER.open(url, timeout=FETCH_TIMEOUT) as answer:
             blob = answer.read(limit + 1)
     except urllib.error.HTTPError as exc:
+        if 300 <= exc.code < 400:
+            raise tcenrol.EnrolError('not-settings-server', f'it sends the PC elsewhere, {exc.code}') from None
         raise tcenrol.EnrolError('not-found' if exc.code in (403, 404, 410) else 'unreachable', str(exc.code)) from None
     except (OSError, ValueError) as exc:
         raise tcenrol.EnrolError('unreachable', type(exc).__name__) from None
@@ -252,35 +467,175 @@ def fetch(url, limit):
     return blob
 
 
-def enrol(server, code):
-    """Fetch, check and keep the company's bundle, then hand over to the settings. Returns the bundle."""
-    server = tcenrol.normalise_server(server)
-    code = tcenrol.normalise_code(code)
-    base, where = state_base()
-    if tcenrol.load(base, workdir()) is not None or tcenrol.runtime_info(ROOT):
-        raise tcenrol.EnrolError('enrolled')
+def fetch_bundle(server):
+    """(data, signature) of the bundle at the address typed."""
     url = tcenrol.bundle_url(server)
     data = fetch(url, tcenrol.BUNDLE_MAX)
-    signature = fetch(url + '.sig', 64 * 1024)
-    bundle = tcenrol.verify(data, signature, code, workdir())
+    if not data.lstrip().startswith(b'{'):
+        raise tcenrol.EnrolError('not-settings-server', 'it answers with a page, not an enrolment')
+    return data, fetch(url + '.sig', 64 * 1024)
+
+
+def enrolled():
+    base, _where = state_base()
+    return tcenrol.load(base, workdir()) is not None or bool(tcenrol.runtime_info(ROOT))
+
+
+def provisional_desk(bundle):
+    """The Desk the company's signed settings name, read before the approval only so the waiting PC can tell the ERP
+    that it waits (P234's page "Thin clients waiting"). Never applied: the settings are taken only after the approval.
+    '' when it cannot be read."""
+    import tcsettings
+    keyring = os.path.join(workdir(), 'provisional-keyring.gpg')
+    try:
+        data = fetch(bundle['settings_url'], 256 * 1024)
+        signature = fetch(bundle['settings_url'] + '.sig', 64 * 1024)
+        with open(keyring, 'wb') as handle:
+            handle.write(tcenrol.keyring_of(bundle))
+        desk = tcsettings.load_signed(data, signature, keyring, workdir()).get('desk_url') or ''
+    except (tcenrol.EnrolError, tcsettings.SettingsError, OSError, ValueError):
+        return ''
+    finally:
+        remove(keyring)
+    return desk if re.fullmatch(r'https://[^\s"\'<>\\]+', desk) else ''
+
+
+def node_dir(base, where):
+    """The private-network node's state folder (as thinclient-tailnet's state_dir)."""
+    return os.path.join(RUN, 'tailscale') if where == 'memory' else os.path.join(base, 'tailscale')
+
+
+def write_json(path, value, mode=0o600):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + '.new', 'w', encoding='utf-8') as handle:
+        json.dump(value, handle, indent=1)
+        handle.write('\n')
+    os.chmod(path + '.new', mode)
+    os.replace(path + '.new', path)
+
+
+def write_tailnet_conf(login_server):
+    """The private-network server to join, in the image's own defaults (no other value changes). The signed settings
+    write this file again once they arrive."""
+    conf = read_json(TAILNET_CONF, {}) or {}
+    conf = conf if isinstance(conf, dict) else {}
+    conf.setdefault('hostname_prefix', 'thinclient')
+    conf.setdefault('vnc_port', 5900)
+    conf['login_server'] = login_server
+    write_json(TAILNET_CONF, conf, 0o644)
+
+
+def begin(server):
+    """The address typed: fetch the company's bundle there, check what can be checked before the approval, keep it in
+    memory, and ask that server to let this PC join (the approval code follows on screen). Nothing is kept and no
+    settings are used before the approval. Returns the pending record."""
+    server = tcenrol.normalise_server(server)
+    if enrolled():
+        raise tcenrol.EnrolError('enrolled')
+    if not has_network():            # P248: no network is not "the server could not be reached"
+        raise tcenrol.EnrolError('no-network')
+    data, signature = fetch_bundle(server)
+    bundle = tcenrol.verify_signed(data, signature, workdir())
+    login_server = tcenrol.login_server_for(server, bundle)
+    pending = tcenrol.pending_record(server, bundle, login_server, provisional_desk(bundle), now())
+    open_vault()                     # made now if this device had none yet: the node's state goes there
+    base, where = state_base()
+    run(['systemctl', 'stop', 'thinclient-tailnet.service', 'thinclient-tailscaled.service'], timeout=120)
+    node = (read_json(os.path.join(base, tcenrol.NODE_NAME), {}) or {}) if where != 'memory' else {}
+    if node.get('login_server') and node.get('login_server') != login_server:
+        remove(node_dir(base, where))   # the node of another server (a wrong address typed before) is of no use here
+        log('the private-network node of the address typed before was removed')
+    if where != 'memory':
+        write_json(os.path.join(base, tcenrol.NODE_NAME), {'login_server': login_server})
+    remove(REFUSED)
+    write_json(PENDING, pending)
+    write_tailnet_conf(login_server)
+    keep_hint(server)
+    run(['systemctl', '--no-block', 'start', 'thinclient-tailscaled.service', 'thinclient-tailnet.service'])
+    log(f"asking {server} to let this PC join; it waits for an administrator's approval")
+    return pending
+
+
+def tailscale_json(*args):
+    done = run([TAILSCALE, '--socket', SOCKET] + list(args), timeout=30)
+    try:
+        got = json.loads(done.stdout.decode('utf-8')) if done.returncode == 0 else {}
+    except (UnicodeDecodeError, ValueError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def joined(login_server):
+    """True when this PC's node is in the private network of that server: an administrator approved it there."""
+    if tailscale_json('status', '--json').get('BackendState') != 'Running':
+        return False
+    control = tailscale_json('debug', 'prefs').get('ControlURL') or ''
+    try:
+        return tcenrol.normalise_server(control) == tcenrol.normalise_server(login_server)
+    except tcenrol.EnrolError:
+        return False
+
+
+def finish(pending):
+    """After the approval: the bundle again from the same server, the same key, kept; the settings follow."""
+    server = pending['server']
+    data, signature = fetch_bundle(server)
+    bundle, code = tcenrol.check_after_approval(server, data, signature, pending, workdir())
     logo = None
     if bundle['logo']:
-        logo = fetch(url.rsplit('/', 1)[0] + '/' + bundle['logo'], tcenrol.LOGO_MAX)
+        logo = fetch(tcenrol.bundle_url(server).rsplit('/', 1)[0] + '/' + bundle['logo'], tcenrol.LOGO_MAX)
         if not tcenrol.logo_ok(logo, bundle):
             raise tcenrol.EnrolError('bad-logo')
-    open_vault()                     # made now if this device had none yet
     base, where = state_base()
     if where == 'memory':
         log('this device keeps no saved state (a weak PC, or none to keep it on): the enrolment lasts until it stops')
     clear_old_settings()
-    tcenrol.store(base, data, signature, code, server, 'enrolled', logo, now())
+    tcenrol.store(base, data, signature, code, server, tcenrol.APPROVED, logo, now())
     got = tcenrol.load(base, workdir())
     if got is None:
         raise tcenrol.EnrolError('no-place')
     tcenrol.install(got[0], got[1], ROOT, got[2])
-    keep_hint(server)
-    log(f"enrolled with the company at {server}; code {tcenrol.group(code)}")
+    log(f"enrolled with the company at {server} after an administrator's approval; code {code}")
     return bundle
+
+
+def refuse_after_approval(exc):
+    """The approved join is not kept (another key, another server, a bad signature or logo): leave that private
+    network and go back to the first-start page, which says why."""
+    log(f'the approved join was not kept: {exc.code}')
+    write_json(REFUSED, {'refusal': exc.code, 'error': str(exc)})
+    remove(PENDING)
+    write_tailnet_conf('')
+    run(['systemctl', '--no-block', 'stop', 'thinclient-tailnet.service', 'thinclient-tailscaled.service'])
+    run(['systemctl', '--no-block', 'restart', 'thinclient-kiosk.service'])
+
+
+def cmd_complete():
+    pending = read_json(PENDING, {}) or {}
+    if not universal() or not isinstance(pending, dict) or not pending.get('server'):
+        return 0
+    if enrolled():
+        remove(PENDING)
+        return 0
+    if not joined(pending.get('login_server', '')):
+        log('the PC has not joined the private network of the address typed: nothing is kept')
+        return 0
+    for attempt in range(1, COMPLETE_TRIES + 1):
+        try:
+            finish(pending)
+        except tcenrol.EnrolError as exc:
+            if exc.code not in RETRY:
+                refuse_after_approval(exc)
+                return 0
+            if attempt == COMPLETE_TRIES:
+                log(f'the bundle could not be fetched after the approval ({exc.code}); tried again later')
+                return 1
+            time.sleep(COMPLETE_WAIT)
+            continue
+        break
+    remove(PENDING)
+    after_enrolment()
+    return 0
 
 
 def clear_old_settings():
@@ -305,150 +660,188 @@ def keep_hint(server):
 
 
 def hint():
-    got = read_json(os.path.join(DATA, HINT), {}) if mounted(DATA) else {}
-    try:
-        return tcenrol.normalise_server(got.get('server', '')) if isinstance(got, dict) else ''
-    except tcenrol.EnrolError:
-        return ''
+    """The server to fill in: the one this device last typed, else the settings server the earlier system named (its
+    company was not taken), else none."""
+    for got in (read_json(os.path.join(DATA, HINT), {}) if mounted(DATA) else {},
+                read_json(os.path.join(RUN, EARLIER_HINT), {})):
+        try:
+            if isinstance(got, dict) and got.get('server'):
+                return tcenrol.normalise_server(got['server'])
+        except tcenrol.EnrolError:
+            pass
+    return ''
 
 
 def after_enrolment():
-    """The settings service starts at once with the new address; the kiosk follows when the settings arrive, and the
-    private network then asks for an administrator's approval (thinclient-tailnet)."""
+    """The settings service starts at once with the new address; the kiosk follows when the settings arrive."""
     show_page(False)
     run(['systemctl', 'restart', 'thinclient-settings-watch.service'])
+    # A trial held back from the good mark while it had no company (thinclient-stick good) is marked good now.
+    run(['systemctl', 'start', '--no-block', 'thinclient-stick-good.service'])
 
 
-def scan(image):
-    """The enrolment QR code in one camera frame: (server, code), or None when there is none."""
-    if not os.path.exists(READER):
-        return None
-    fd, path = tempfile.mkstemp(dir=workdir(), prefix='frame-')
-    try:
-        with os.fdopen(fd, 'wb') as handle:
-            handle.write(image)
-        done = run([READER, '-formats', 'QRCode', '-single', '-bytes', path], timeout=10)
-    except subprocess.SubprocessError:
-        return None
-    finally:
-        os.unlink(path)
-    try:
-        return tcenrol.parse_qr(done.stdout.decode('utf-8', 'strict').strip())
-    except (UnicodeDecodeError, tcenrol.EnrolError):
-        return None
+def known_address():
+    """The organization's own server address, shown greyed in the empty field (its placeholder; round finding, owner,
+    20 December 2026: "go, 1 & 3 as proposed": the organization's real address from the settings, or an empty field,
+    instead of the sample "vpn.example.com"). From the signed settings this PC kept (thinclient-settings' last good
+    copy on TC_DATA: tailnet.login_server, the server a PC enrols at), else the image's own private-network settings
+    (tailnet.json, from the profile); '' when the PC has neither, so the field is empty. Only shown, never used: the
+    person still types or confirms the address, and the approval decides."""
+    kept = read_json(os.path.join(DATA, 'settings', 'settings.json'), {}) if mounted(DATA) else {}
+    for got in ((kept or {}).get('tailnet') if isinstance(kept, dict) else None, read_json(TAILNET_CONF, {})):
+        try:
+            if isinstance(got, dict) and got.get('login_server'):
+                return tcenrol.normalise_server(got['login_server'])
+        except tcenrol.EnrolError:
+            pass
+    return ''
+
+
+def page_status():
+    pending = read_json(PENDING, {}) or {}
+    refused = read_json(REFUSED, {}) or {}
+    return {'enrolled': bool(tcenrol.runtime_info(ROOT)), 'waiting': pending.get('server', ''),
+            'name': pending.get('name', ''), 'error': refused.get('error', ''),
+            'approval': os.path.exists(os.path.join(RUN, 'approval-needed')),
+            # P281: started from a stick on a PC that could run several desks (thinclient-host mode leaves the sign)
+            'more_desks': os.path.exists(MORE_DESKS), 'address': known_address()}
 
 
 PAGE = '''<!doctype html><meta charset="utf-8"><title>Set up this Universal Client</title>
 <style>body{font:22px sans-serif;margin:6vh auto;max-width:34em;color:#222;background:#f3f4f6}
 img{height:72px}label{display:block;margin:1em 0 .3em}input{font:24px monospace;width:100%;padding:.4em;box-sizing:border-box}
 button{font:22px sans-serif;padding:.5em 1.4em;margin-top:1em}#m{min-height:2.5em;margin-top:1em}#m.err{color:#b42318}
-video{width:100%;max-height:30vh;background:#000;margin-top:1em}small{color:#555}</style>
+#net{background:#fff4e5;border:1px solid #f0b46c;border-radius:8px;padding:.6em .9em;margin:1em 0}
+#net a:not([hidden]){display:inline-block;margin-top:.5em;padding:.4em 1.2em;background:#1a56db;color:#fff;border-radius:6px;text-decoration:none}
+#again:not([hidden]){display:inline-block;margin-top:1em;color:#1a56db}small{color:#555}</style>
 <img src="/logo.svg" alt="">
 <h1>Set up this Universal Client</h1>
-<p>Type your company's server address and enrolment code from your administrator's sheet, or hold the sheet's QR code
-in front of the camera.</p>
-<form id=f><label>Company server address<input id=s autofocus autocomplete=off spellcheck=false placeholder="vpn.example.com"></label>
-<label>Enrolment code<input id=c autocomplete=off spellcheck=false placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"></label>
+<p id=intro>Type your company's server address, as your administrator gave it.</p>
+<div id=net hidden><span id=nt></span><br><a id=wl href="http://127.0.0.1:8766/" hidden>Choose a Wi-Fi network</a></div>
+<form id=f><label>Company server address<input id=s autofocus autocomplete=off spellcheck=false placeholder=""></label>
 <button id=go>Set up</button></form>
-<video id=v muted playsinline hidden></video><p id=m></p>
-<p><small>Universal Client. The code only tells this PC which company's settings to trust; an administrator still
-approves it before it joins the company's network.</small></p>
+<p id=m></p><a id=again href="#" hidden>Type another address</a>
+<p id=more hidden>This PC can run more desks. Ask your administrator to install the thin client on it.</p>
+<p><small>Universal Client. This PC then shows one approval code. It trusts the company only once the company's
+administrator approves that code.</small></p>
 <script>
-const $=id=>document.getElementById(id),m=$('m');let busy=false,cam=null;
+const $=id=>document.getElementById(id),m=$('m');let busy=false,asked=Date.now(),typing=false,told='';
 function say(t,err){m.textContent=t;m.className=err?'err':''}
-fetch('/hint').then(r=>r.json()).then(d=>{if(d.server&&!$('s').value){$('s').value=d.server;$('c').focus()}});
-async function send(server,code){if(busy)return;busy=true;$('go').disabled=true;say('Checking with the company\\'s server...');
- try{const r=await fetch('/enrol',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({server,code})});
-  const d=await r.json();if(!r.ok){say(d.error,true);return}
-  if(cam)cam.getTracks().forEach(t=>t.stop());$('v').hidden=true;$('f').hidden=true;
-  say('This PC now belongs to '+(d.name||'your company')+'. Getting its settings...')}
- catch(e){say('This PC could not reach its own enrolment service. Restart it and try again.',true)}
- finally{busy=false;$('go').disabled=false}}
-$('f').onsubmit=e=>{e.preventDefault();send($('s').value,$('c').value)};
-async function camera(){try{const all=await navigator.mediaDevices.enumerateDevices();
- if(!all.some(d=>d.kind==='videoinput'))return;
- cam=await navigator.mediaDevices.getUserMedia({video:{width:1280,height:720}});const v=$('v');v.srcObject=cam;v.hidden=false;await v.play();
- const c=document.createElement('canvas');
- setInterval(()=>{if(busy||!v.videoWidth)return;c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);
-  c.toBlob(async b=>{try{const r=await fetch('/scan',{method:'POST',body:b});const d=await r.json();
-   if(d.server){$('s').value=d.server;$('c').value=d.code;send(d.server,d.code)}}catch(e){}},'image/png')},900)}
+// P248: no network is said plainly, with the Wi-Fi page when there is a card to use, before the server is asked.
+function shownet(n){$('net').hidden=n.online;$('nt').textContent=n.text||'';$('wl').hidden=!n.wifi_page;
+ if(n.wifi_page)$('wl').href=n.wifi_page;return n.online}
+async function net(){try{return shownet(await (await fetch('/network')).json())}catch(e){return true}}
+net();setInterval(net,5000);
+fetch('/hint').then(r=>r.json()).then(d=>{if(d.server&&!$('s').value)$('s').value=d.server});
+function waiting(server){$('f').hidden=true;$('intro').hidden=true;$('again').hidden=false;
+ say('Asking '+server+' for this PC\\'s approval code...'+(Date.now()-asked>120000?' The server has not given a code yet: check the address, or type another one.':''))}
+// While the PC waits the page says so; an approved join that was not kept (another key) brings the form back with why.
+async function status(){if(busy)return;try{const d=await (await fetch('/status')).json();$('more').hidden=!d.more_desks;
+ if(d.waiting&&!typing)waiting(d.waiting);
+ else if(!d.waiting&&d.error&&d.error!==told){told=d.error;$('f').hidden=false;$('intro').hidden=false;$('again').hidden=true;say(d.error,true)}}
  catch(e){}}
-camera();
+setInterval(status,3000);status();
+async function send(server){if(busy)return;busy=true;$('go').disabled=true;
+ try{if(!(await net())){say('');return}
+  say('Checking with the company\\'s server...');
+  const r=await fetch('/enrol',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({server})});
+  const d=await r.json();if(!r.ok){if(d.network){shownet(d.network);say('')}else say(d.error,true);return}
+  asked=Date.now();typing=false;waiting(d.waiting)}
+ catch(e){say('This PC could not reach its own set-up service. Restart it and try again.',true)}
+ finally{busy=false;$('go').disabled=false}}
+$('f').onsubmit=e=>{e.preventDefault();send($('s').value)};
+$('again').onclick=e=>{e.preventDefault();typing=true;$('f').hidden=false;$('intro').hidden=false;$('again').hidden=true;say('');$('s').focus()};
 </script>'''
 
 
-def serve():
-    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+def page_html(status):
+    """The page as first shown. P235 follow-up (owner, 17 December 2026: "yes add it to next update"): when the server
+    address is already known (this PC is waiting for that server's approval code), the page shows only "Asking
+    <address> for this PC's approval code..." and "Type another address", without the sentence asking for the address;
+    with no address known it is as before. The script hides and shows the sentence the same way afterwards.
+    The empty field shows the organization's address greyed when the PC knows it (known_address), else nothing."""
+    page = PAGE
+    if status.get('address'):
+        page = page.replace('placeholder=""', f'placeholder="{html.escape(status["address"], quote=True)}"', 1)
+    if status.get('waiting'):
+        return (page.replace('<p id=intro>', '<p id=intro hidden>', 1).replace('<form id=f>', '<form id=f hidden>', 1)
+                .replace('<a id=again href="#" hidden>', '<a id=again href="#">', 1))
+    return page
 
-    class Page(BaseHTTPRequestHandler):
-        def log_message(self, *args):
-            pass
 
-        def _local(self):
-            own = f'127.0.0.1:{PORT}'
-            origin = self.headers.get('Origin')
-            return self.headers.get('Host') == own and (origin is None or origin == 'http://' + own)
+class Page(BaseHTTPRequestHandler):
+    """The first-start page and its calls, on 127.0.0.1 only."""
 
-        def _send(self, code, body, kind='application/json'):
-            data = body if isinstance(body, bytes) else body.encode('utf-8')
-            self.send_response(code)
-            self.send_header('Content-Type', kind)
-            self.send_header('Cache-Control', 'no-store')
-            self.send_header('Content-Length', str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
+    def log_message(self, *args):
+        pass
 
-        def do_GET(self):
-            if not self._local():
-                return self._send(403, '{"error":"not allowed"}')
-            if self.path == '/':
-                return self._send(200, PAGE, 'text/html; charset=utf-8')
-            if self.path == '/logo.svg':
-                try:
-                    with open(os.path.join(PAGES, 'default-logo.svg'), 'rb') as handle:
-                        return self._send(200, handle.read(), 'image/svg+xml')
-                except OSError:
-                    return self._send(404, '{}')
-            if self.path == '/hint':
-                return self._send(200, json.dumps({'server': hint()}))
-            if self.path == '/status':
-                return self._send(200, json.dumps({'enrolled': bool(tcenrol.runtime_info(ROOT))}))
-            return self._send(404, '{"error":"unknown"}')
+    def _local(self):
+        own = f'127.0.0.1:{PORT}'
+        origin = self.headers.get('Origin')
+        return self.headers.get('Host') == own and (origin is None or origin == 'http://' + own)
 
-        def do_POST(self):
-            if not self._local() or self.path not in ('/enrol', '/scan'):
-                return self._send(403, '{"error":"not allowed"}')
-            length = int(self.headers.get('Content-Length') or 0)
-            if length <= 0 or length > (SCAN_MAX if self.path == '/scan' else 4096):
-                return self._send(413, '{"error":"too large"}')
-            body = self.rfile.read(length)
-            if self.path == '/scan':
-                found = scan(body)
-                return self._send(200, json.dumps({'server': found[0], 'code': found[1]} if found else {}))
+    def _send(self, code, body, kind='application/json'):
+        data = body if isinstance(body, bytes) else body.encode('utf-8')
+        self.send_response(code)
+        self.send_header('Content-Type', kind)
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if not self._local():
+            return self._send(403, '{"error":"not allowed"}')
+        if self.path == '/':
+            return self._send(200, page_html(page_status()), 'text/html; charset=utf-8')
+        if self.path == '/logo.svg':
             try:
-                asked = json.loads(body.decode('utf-8'))
-                bundle = enrol(str(asked.get('server', '')), str(asked.get('code', '')))
-            except tcenrol.EnrolError as exc:
-                log(f'refused: {exc.code}')
-                return self._send(400, json.dumps({'error': str(exc), 'refusal': exc.code}))
-            except (ValueError, AttributeError):
-                return self._send(400, json.dumps({'error': tcenrol.REFUSALS['code-format'], 'refusal': 'code-format'}))
-            self._send(200, json.dumps({'ok': True, 'name': bundle['name']}))
-            after_enrolment()
-            done.append(True)
+                with open(os.path.join(PAGES, 'default-logo.svg'), 'rb') as handle:
+                    return self._send(200, handle.read(), 'image/svg+xml')
+            except OSError:
+                return self._send(404, '{}')
+        if self.path == '/hint':
+            return self._send(200, json.dumps({'server': hint()}))
+        if self.path == '/status':
+            return self._send(200, json.dumps(page_status()))
+        if self.path == '/network':
+            return self._send(200, json.dumps(network()))
+        return self._send(404, '{"error":"unknown"}')
 
-    done = []
-    server = ThreadingHTTPServer(('127.0.0.1', PORT), Page)
+    def do_POST(self):
+        if not self._local() or self.path != '/enrol':
+            return self._send(403, '{"error":"not allowed"}')
+        length = int(self.headers.get('Content-Length') or 0)
+        if length <= 0 or length > 4096:
+            return self._send(413, '{"error":"too large"}')
+        body = self.rfile.read(length)
+        try:
+            asked = json.loads(body.decode('utf-8'))
+            pending = begin(str(asked.get('server', '')))
+        except tcenrol.EnrolError as exc:
+            log(f'refused: {exc.code}')
+            if exc.code == 'no-network':
+                state = network()
+                return self._send(400, json.dumps({'error': state['text'] or str(exc), 'refusal': exc.code,
+                                                   'network': state}))
+            return self._send(400, json.dumps({'error': str(exc), 'refusal': exc.code}))
+        except (ValueError, AttributeError):
+            return self._send(400, json.dumps({'error': tcenrol.REFUSALS['server'], 'refusal': 'server'}))
+        self._send(200, json.dumps({'ok': True, 'waiting': pending['server'], 'name': pending['name']}))
+
+
+def serve():
     import threading
+    server = ThreadingHTTPServer(('127.0.0.1', PORT), Page)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     # Listening first, then the sign: the start page opens this page only once it answers.
     os.makedirs(PAGES, exist_ok=True)
     marker = os.path.join(PAGES, MARKER)
     with open(marker + '.tmp', 'w', encoding='utf-8') as handle:
-        handle.write('// the enrolment page is needed (thinclient-enrol, P235)\n')
+        handle.write('// the first-start page is needed (thinclient-enrol, P235)\n')
     os.replace(marker + '.tmp', marker)
     log('the enrolment page is ready')
-    while not done:
+    while os.path.exists(FLAG):      # until the enrolment is kept (complete, after the approval)
         time.sleep(1)
     time.sleep(30)   # the page keeps answering its last questions while the settings arrive
     server.shutdown()
@@ -462,7 +855,7 @@ def cmd_serve():
 
 
 def main(argv):
-    commands = {'start': cmd_start, 'serve': cmd_serve, 'status': cmd_status}
+    commands = {'start': cmd_start, 'serve': cmd_serve, 'complete': cmd_complete, 'status': cmd_status}
     if len(argv) != 2 or argv[1] not in commands:
         print(__doc__, file=sys.stderr)
         return 2

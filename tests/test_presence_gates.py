@@ -194,6 +194,7 @@ fake.enqueue = enqueue
 sys.modules.update({'frappe': fake, 'frappe.utils': utils, 'frappe.utils.oauth': oauth, 'frappe.sessions': sessions})
 
 from erpnext_drive_integrations.custom_hr import presence, presence_rules as rules, signin_service  # noqa: E402
+from erpnext_drive_integrations.custom_hr import app_settings  # noqa: E402
 from erpnext_drive_integrations.portal import mobile, sso  # noqa: E402
 
 SETTINGS = {'check_in_grace_minutes': 60, 'presence_day_start_hour': 9, 'check_in_cue_seconds': 30,
@@ -203,7 +204,9 @@ SETTINGS = {'check_in_grace_minutes': 60, 'presence_day_start_hour': 9, 'check_i
             # P217: the device rules here are checked on cookie sessions (a web page on the phone, an Apple sign-in),
             # which cannot sign; the class SignedDecisions checks the signature with the stricter defaults.
             'decision_signature': 'yes', 'decision_signature_seconds': 120, 'decision_resend_hours': 24, 'pay_resend_after_rollback': 'no',
-            'decision_web_view_unsigned': 'yes'}
+            'decision_web_view_unsigned': 'yes',
+            # P311 (owner and MD, 20 December 2026): how late each kind of signed decision may arrive, at the defaults.
+            **{key: value for key, value in app_settings.DEFAULTS.items() if key.startswith('decision_resend_hours_')}}
 
 
 def b64(data):
@@ -572,6 +575,27 @@ class NoCheckInNoWork(Site):
         self.sign_in('phone')
         self.refused('no_check_in', presence.guard, 'approve')
 
+    def test_p290_leaves_out_only_the_check_in_and_is_not_remembered(self):
+        # P290: face_registration_decide on a first registration, while the deciding person has no confirmed face.
+        self.sign_in('phone')
+        presence.checked_in.return_value = False
+        presence.guard('approve', check_in=False)
+        self.refused('no_check_in', presence.guard, 'approve')  # the next approve of the request is checked again
+        self.sign_in('qr', sid='s2')
+        self.refused('phone_only', presence.guard, 'approve', None, None, None, False)
+
+    def test_p290_keeps_the_suspension_and_the_away_day(self):
+        presence.checked_in.return_value = False
+        fake.db.incidents['INC-9'] = Incident(name='INC-9', user='pm@x', day=datetime.date(2026, 12, 2), state='Suspended')
+        self.sign_in('phone')
+        self.refused('key_suspended', presence.guard, 'approve', None, None, None, False)
+        fake.db.incidents.clear()
+        fake.cache = Cache()  # the suspension is cached for a few minutes
+        presence.away_today.return_value = 'on_leave'
+        self.sign_in('phone', sid='sid-2')
+        self.refused('away_today', presence.guard, 'approve', None, None, None, False)
+        self.assertEqual(len(fake.db.incidents), 1, 'the day is flagged as for any approve')
+
 
 class QueuedCheckIn(Site):
     """D1: an own check-in waiting to sync on the key phone counts, when the phone shows it signed."""
@@ -769,6 +793,51 @@ class TheCheckIn(Site):
         self.assertEqual((proof['key_signed'], proof['cue_offline'], proof['cue']), (1, 0, cue['cue']))
         self.refused('cue_invalid', presence.check_in_proof, data, photo)  # the same cue again
 
+    def test_a_check_in_the_database_undid_may_be_sent_again_with_its_cue(self):
+        class Callbacks(list):
+            add = list.append
+
+            def run(self):
+                while self:
+                    self.pop(0)()
+        fake.db.after_rollback = Callbacks()
+        self.addCleanup(delattr, fake.db, 'after_rollback')
+        self.sign_in('phone')
+        fake.local.response = {}
+        cue = presence.issue_cue()
+        data, photo = self.payload(cue_id=cue['cue_id'], cue=cue['cue'])
+        presence.check_in_proof(data, photo)
+        fake.db.after_rollback.run()  # the database undid the call
+        self.assertEqual(presence.check_in_proof(data, photo)['cue_id'], cue['cue_id'], "the app's resend")
+        fake.local.response['code'] = 'face_mismatch'  # refused: the cue stays used up
+        fake.db.after_rollback.run()
+        fake.local.response.clear()
+        self.refused('cue_invalid', presence.check_in_proof, data, photo)
+        cue = presence.issue_cue()
+        data, photo = self.payload(cue_id=cue['cue_id'], cue=cue['cue'])
+        fake.local.response.clear()
+        presence.check_in_proof(data, photo)
+        fake.db.after_rollback.run()
+        fake.cache.data['p172:cue:' + cue['cue_id']]['at'] -= 31
+        self.refused('cue_expired', presence.check_in_proof, data, photo)  # its own time limit stays
+
+    def test_a_cue_comes_back_for_the_rest_of_its_time_only(self):
+        self.sign_in('phone')
+        fake.local.response, given = {}, int(time.time())
+        for passed, lives in ((0, 90), (20, 70), (89, 1), (90, None), (200, None)):  # 30 seconds and a minute in all
+            with self.subTest(passed=passed):
+                undone, kept = [], []
+                fake.db.after_rollback = types.SimpleNamespace(add=undone.append)
+                self.addCleanup(fake.db.__dict__.pop, 'after_rollback', None)
+                with mock.patch.object(presence.time, 'time', side_effect=lambda: given):
+                    cue = presence.issue_cue()['cue_id']
+                    self.assertTrue(presence.take_cue(cue))
+                with mock.patch.object(presence.time, 'time', side_effect=lambda: given + passed), mock.patch.object(
+                        fake.cache, 'set_value', side_effect=lambda key, value, expires_in_sec=None:
+                        kept.append(expires_in_sec)):
+                    undone.pop()()
+                self.assertEqual(kept, [lives] if lives else [])
+
     def test_a_cue_that_is_late_or_someone_elses(self):
         self.sign_in('phone', user='hr@x', sid='hr')
         cue = presence.issue_cue()
@@ -831,11 +900,11 @@ class WhereItIsChecked(unittest.TestCase):
     CALLS = {
         'custom_hr/service.py': {'submit_entry': 'submit', 'verify_entry': 'verify', 'hr_confirm': 'approve',
                                  'review_many': 'approve', 'review_entry': 'approve'},
-        'custom_hr/attendance_exception.py': {'review': 'approve'},
+        'custom_hr/attendance_exception.py': {'review': 'approve', 'record_day': 'approve'},  # P243 (R18)
         'custom_hr/face_service.py': {'confirm_registration': 'approve'},
         'custom_hr/face_queue.py': {'resolve': 'verify', 'reject': 'verify'},
         'custom_hr/teams.py': {'decide': 'approve'},
-        'notifications/approvals.py': {'decide': 'approve'},
+        'notifications/approvals.py': {'decide': 'approve', 'amend': 'approve'},  # P238: amend from the phone
         'phone_app/signup.py': {'confirm_identity': 'verify', 'approve': 'approve', 'refuse_request': 'approve',
                                 'confirm_rekey': 'approve'},  # P174's re-key: the project manager's confirmation
         # the independent review (H1): vendor onboarding, KYC and bank changes, profile requests, face phone rights
@@ -849,12 +918,29 @@ class WhereItIsChecked(unittest.TestCase):
         'private_network/api.py': {'approve': 'approve', 'remove': 'approve', 'expire': 'approve', 'one_time_key': 'approve'},
         # P234: the admin's page of waiting thin clients, after the admin check and the site's setup
         'private_network/waiting.py': {'approve': 'approve', 'refuse': 'approve'},
+        # P2xx (R29): HR's writes for other people from the key phone
+        'custom_hr/hr_writes.py': {'leave_apply': 'approve', 'leave_cancel': 'approve', 'attendance_mark': 'approve',
+                                   'attendance_correct': 'approve', 'contact_save': 'approve',
+                                   'leave_allocate': 'approve', 'allocation_decide': 'approve'},
+        # Needs 8, 9, 10 on #225: the admin's people, settings and site setup changes from the key phone
+        'custom_hr/admin_phone.py': {'set_role': 'approve', 'set_enabled': 'approve', 'change_setting': 'approve',
+                                     'site_change': 'approve'},
+        # P364: a settings change started on the admin's computer, confirmed on the key phone
+        'custom_hr/computer_changes.py': {'confirm': 'approve'},
+        # Q6 on #383: HR's requests for other people from the key phone
+        'custom_hr/hr_requests.py': {'make': 'approve', 'decide': 'approve', 'cancel': 'approve'},
     }
     # The whitelisted decisions that reach a guarded function above (the phone app's calls), by name.
     DELEGATES = {('custom_hr/api.py', n) for n in (
-        'verify', 'review', 'hr_confirm', 'review_many', 'attendance_exception_review', 'team_request_decide',
-        'face_registration_decide', 'face_queue_resolve', 'face_queue_reject', 'presence_incident_decide')} | {
-        ('notifications/api.py', 'approval_decide')} | {
+        'verify', 'review', 'hr_confirm', 'review_many', 'attendance_exception_review',
+        'attendance_exception_record_day', 'team_request_decide',
+        'face_registration_decide', 'face_queue_resolve', 'face_queue_reject', 'presence_incident_decide',
+        # needs 8, 9, 10 on #225 (admin_phone; save_site and create_shifts only on the key phone's path)
+        'admin_role_set', 'admin_user_enable', 'admin_setting_set', 'save_site', 'create_shifts',
+        # Q5/Q6 on #383: the second HR manager's decision on leave days (hr_writes.allocation_decide) and another
+        # HR person's decision on a request (hr_requests.decide)
+        'hr_leave_allocation_decide', 'hr_request_decide')} | {
+        ('notifications/api.py', 'approval_decide'), ('notifications/api.py', 'approval_amend')} | {
         ('phone_app/mobile_signup.py', n) for n in ('confirm_identity', 'approve', 'refuse', 'confirm_rekey')}
 
     def test_no_whitelisted_decision_is_left_out(self):
@@ -863,7 +949,7 @@ class WhereItIsChecked(unittest.TestCase):
         import re
         decision = re.compile(r'^(approve|reject|refuse|decide|review|verify|hr_confirm|confirm_identity|lift|'
                               r'.*_decide|.*_review|.*_lift|.*unblock|.*_resolve|.*_reject|.*_approve|.*_confirm|'
-                              r'confirm_.*|review_.*|approve_.*|reject_.*)$')
+                              r'confirm_.*|review_.*|approve_.*|reject_.*|amend|.*_amend)$')
         app = ROOT / 'erpnext_drive_integrations'
         for path in sorted(app.rglob('*.py')):
             if 'test' in path.name:
@@ -1183,14 +1269,14 @@ class SigninService(unittest.TestCase):
         self.assertIsNone(fake.cache.get_value(signin_service._key_cache('pm@x')), 'a held key is never cached')
 
 
-DECIDED = ('Field Team Request', 'Field Attendance Entry')
+DECIDED = ('Field Team Request', 'Field Attendance Entry', 'Purchase Order')
 
 
 class SignedDecisions(Site):
     """P217 (S10), part 1: a verify, approve or pay from the key phone's app carries the phone key's signature over that
     very request. These fail if an unsigned, changed, moved, late, reused or wrongly kinded signature passes; if a
-    web page or an Apple sign-in passes while their owner-only switch has its stricter default; or if the switch
-    `decision_signature = no` is obeyed outside a test site."""
+    web page or an Apple sign-in passes while their owner-only switch has its stricter default; or if an unsigned
+    decision is refused while the owner's switch `decision_signature` is no (the owner's exception, any site)."""
 
     METHOD = 'erpnext_drive_integrations.custom_hr.api.verify'
 
@@ -1212,8 +1298,8 @@ class SignedDecisions(Site):
         if version is not None:
             fake.local.form_dict['version'] = version
         fake.local.headers = {} if header is None else {rules.DECISION_HEADER: header}
-        for name in ('p172_passed', presence.SIGNED_DECISION_LOCAL, presence.NO_RELEASE_LOCAL,
-                     presence.NEW_ENTRIES_LOCAL, presence.DECIDES_LOCAL):
+        for name in ('p172_passed', presence.SIGNED_DECISION_LOCAL, presence.SIGNED_AGE_LOCAL, presence.NO_RELEASE_LOCAL,
+                     presence.NEW_ENTRIES_LOCAL, presence.DECIDES_LOCAL, presence.WINDOW_DOCTYPE_LOCAL):
             if hasattr(fake.local, name):
                 delattr(fake.local, name)
 
@@ -1233,6 +1319,54 @@ class SignedDecisions(Site):
         self.app_request(header=value)
         self.refused('signature_used', presence.guard, 'verify')
 
+    def test_a_strict_signature_counts_once_even_with_a_kept_answer_P241(self):
+        # pn_join: its answer (a join key) is never kept, so a kept App Request under the same ID never lets it repeat.
+        value = self.header()
+        with mock.patch.object(fake.db, 'exists', side_effect=lambda doctype, filters=None: doctype == 'App Request'):
+            self.app_request(header=value)
+            presence.require_signed_decision('approve', strict=True)
+            self.app_request(header=value)
+            presence.require_signed_decision('approve')  # a decision: the kept answer lets the resend pass
+            self.app_request(header=value)
+            self.refused('signature_used', lambda: presence.require_signed_decision('approve', strict=True))
+
+    def test_pn_join_through_the_real_signed_decision_P241(self):
+        # Review of #360: the join key is made only after the real P217 check passed, and once per signature.
+        from erpnext_drive_integrations.custom_hr import app_settings, send_token
+        from erpnext_drive_integrations.private_network import phone
+        method = 'erpnext_drive_integrations.custom_hr.api.pn_join'
+        body = b'{"request_id":"rrrrrrrrrrrrrrrrrrrr"}'
+        made = []
+        maker = types.SimpleNamespace(
+            phone_key=lambda tag, seconds, ephemeral: made.append(seconds) or ('one-time-key-value', '17'),
+            expire_phone_key=lambda *a: None)
+        values = {'private_network': 'yes', 'private_network_roles': [], 'private_network_key_minutes': 10,
+                  'private_network_joins_per_day': 6}
+        config = {'phones': {'control_url': 'https://vpn.example.com', 'server_address': '100.100.0.1:443'}}
+        for patch in (mock.patch.object(app_settings, 'values', return_value=values),
+                      mock.patch.object(phone, '_config', return_value=config),
+                      mock.patch.object(phone, '_maker', return_value=maker),
+                      mock.patch.object(phone, 'count_join', return_value=1),
+                      mock.patch.object(send_token, 'in_use', return_value=False),
+                      mock.patch.object(send_token, 'key_mark', return_value='f' * 64),
+                      mock.patch.object(send_token, '_sign_in_ends_at',
+                                        return_value=NOW[0] + datetime.timedelta(days=1)),
+                      mock.patch.object(presence, 'suspended', return_value=False),
+                      mock.patch.object(fake, 'get_roles', create=True, return_value=['Employee'])):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.app_request(body=body, path='/api/method/' + method)
+        self.refused('signature_needed', phone.join)
+        self.app_request(body=body, path='/api/method/' + method, header=self.header(body=b'{}', method=method))
+        self.refused('signature_mismatch', phone.join)
+        self.assertEqual(made, [], 'no key without a valid signature')
+        value = self.header(body=body, method=method)
+        self.app_request(body=body, path='/api/method/' + method, header=value)
+        self.assertEqual(phone.join()['key'], 'one-time-key-value')
+        self.app_request(body=body, path='/api/method/' + method, header=value)
+        self.refused('signature_used', phone.join)
+        self.assertEqual(len(made), 1, 'one key per signature')
+
     def test_the_one_use_mark_outlives_every_time_the_signature_could_still_pass_M5(self):
         kept = []
         real = fake.cache.set
@@ -1240,8 +1374,8 @@ class SignedDecisions(Site):
                                kept.append(ex) or real(key, value, ex=ex, nx=nx)):
             self.app_request(header=self.header())
             presence.guard('verify')
-        self.assertEqual(kept, [2 * 120 + 24 * 3600 + 60], 'signed_at may lie a window ahead: twice the window, the '
-                         'resend time and a minute')
+        self.assertEqual(kept, [2 * 120 + 72 * 3600 + 60], 'signed_at may lie a window ahead: twice the window, the '
+                         'longest resend time any kind may be set to (P311) and a minute')
 
     def test_a_decision_refused_after_its_signature_passed_may_be_sent_again_S10(self):
         class Callbacks(list):
@@ -1286,8 +1420,12 @@ class SignedDecisions(Site):
 
     def test_a_lost_approve_and_a_lost_pay_are_resent_by_the_app_and_go_through_once_MD(self):
         # MD, 11 December 2026: approved with the fingerprint, then the network failed; the app resends by itself.
+        # P311 (owner and MD, 20 December 2026): a payment only with signal by default; here the owner allows it the
+        # most the code lets him, 4 hours.
         rollbacks = self.rollbacks()
         self.revision_is(3)
+        SETTINGS['decision_resend_hours_payments'] = 4
+        self.addCleanup(SETTINGS.__setitem__, 'decision_resend_hours_payments', 0)
         for action in ('approve', 'pay'):
             request_id = action[0] * 20
             body = action.encode()
@@ -1295,7 +1433,7 @@ class SignedDecisions(Site):
             self.app_request(header=value, request_id=request_id, body=body)
             presence.guard(action)
             rollbacks.run()  # the server failed mid-way: rolled back, nothing kept
-            NOW[0] = datetime.datetime(2026, 12, 3, 10, 0)  # no signal for a day: 23 hours after the fingerprint
+            NOW[0] = datetime.datetime(2026, 12, 2, 14, 0)  # no signal for three hours after the fingerprint
             self.addCleanup(NOW.__setitem__, 0, datetime.datetime(2026, 12, 2, 11, 0))
             self.app_request(header=value, request_id=request_id, body=body, version='3')
             self.refused('decision_too_old', presence.guard, action)  # past the window: only a named document
@@ -1320,11 +1458,104 @@ class SignedDecisions(Site):
         self.revision_is(3)
         self.app_request(header=self.header(), version='3')
         self.refused('signature_expired', presence.guard, 'verify')
+        # P311: `verify` is a team mark, so its own setting decides (decision_resend_hours: calls of no kind).
         SETTINGS['decision_resend_hours'] = 72
         self.addCleanup(SETTINGS.__setitem__, 'decision_resend_hours', 24)
         self.app_request(header=self.header(), version='3')
+        self.refused('signature_expired', presence.guard, 'verify')
+        # Its own 24 hours (at most 24 since the owner's limits of 21 December 2026): a minute inside them, accepted.
+        NOW[0] = datetime.datetime(2026, 12, 3, 10, 58, 30)
+        self.app_request(header=self.header(), version='3')
         presence.decides('Field Team Request', 'FTR-1')
         presence.guard('verify')
+
+    def test_each_kind_has_its_own_late_window_on_the_servers_clock_P_next(self):
+        # P311 (owner and MD, 20 December 2026): admin settings per kind, never hard-coded; checked here against the server's
+        # clock, after the phone's measured clock difference, in the same age check.
+        self.addCleanup(NOW.__setitem__, 0, datetime.datetime(2026, 12, 2, 11, 0))
+        self.revision_is(3)
+        approve = 'erpnext_drive_integrations.notifications.api.approval_decide'
+        body = b'{"request_id":"rrrrrrrrrrrrrrrrrrrr"}'
+
+        def sent_after(hours, action, doctype, method=approve, offset=0):
+            NOW[0] = datetime.datetime(2026, 12, 2, 10, 59, 30) + datetime.timedelta(hours=hours)
+            self.app_request(body=body, path='/api/method/' + method, version='3',
+                             header=self.header(body=body, method=method, clock_offset_s=offset))
+            presence.decides(doctype, 'PO-1' if doctype == 'Purchase Order' else 'FTR-1')
+            return lambda: presence.guard(action)
+
+        # A purchase approval: 4 hours by default.
+        sent_after(3.9, 'approve', 'Purchase Order')()
+        self.refused('signature_expired', sent_after(4.1, 'approve', 'Purchase Order'))
+        # A phone 30 minutes slow (measured): its signature is 30 minutes older on the server's clock.
+        self.refused('signature_expired', sent_after(3.9, 'approve', 'Purchase Order', offset=-1800))
+        SETTINGS['decision_resend_hours_purchases'] = 8
+        self.addCleanup(SETTINGS.__setitem__, 'decision_resend_hours_purchases', 4)
+        sent_after(7.9, 'approve', 'Purchase Order')()
+        # A payment: only with signal by default (0), whatever the call; within the signature's seconds it passes.
+        error = self.refused('signature_expired', sent_after(0.05, 'pay', 'Purchase Order'))
+        self.assertIn('needs signal', str(error))
+        sent_after(60 / 3600, 'pay', 'Purchase Order')()
+        # A call of no kind keeps decision_resend_hours.
+        other = 'erpnext_drive_integrations.custom_hr.api.person_block'
+        sent_after(23.9, 'approve', 'Field Team Request', method=other)()
+        self.refused('signature_expired', sent_after(24.1, 'approve', 'Field Team Request', method=other))
+        # A document of no kind takes the fewest hours of any kind (payments' 0): only with signal (fail closed).
+        self.refused('signature_expired', sent_after(0.05, 'approve', 'Sales Order'))
+        sent_after(60 / 3600, 'approve', 'Sales Order')()
+
+    def test_hr_makes_a_request_within_the_requests_own_kind_P311(self):
+        # P311 (Opus review of b69e89b5a): hr_requests.make decides the Employee (no kind) and makes a request of its
+        # own kind; a Compensatory Leave Request takes the fewer hours of attendance and leave.
+        from erpnext_drive_integrations.custom_hr import hr_requests
+        self.addCleanup(NOW.__setitem__, 0, datetime.datetime(2026, 12, 2, 11, 0))
+        for key, value in (('decision_resend_hours_leave', 2), ('decision_resend_hours_attendance', 24)):
+            self.addCleanup(SETTINGS.__setitem__, key, SETTINGS[key])
+            SETTINGS[key] = value
+        method = 'erpnext_drive_integrations.custom_hr.api.hr_request_make'
+        body = b'{"request_id":"rrrrrrrrrrrrrrrrrrrr"}'
+
+        class Passed(Exception):
+            pass
+
+        def made_after(hours, doctype):
+            NOW[0] = datetime.datetime(2026, 12, 2, 10, 59, 30) + datetime.timedelta(hours=hours)
+            self.app_request(body=body, path='/api/method/' + method,
+                             header=self.header(body=body, method=method))
+
+            def make():
+                with mock.patch.object(hr_requests, '_fresh', side_effect=Passed):  # past the guard
+                    hr_requests.make('EMP-2', doctype, '{}', 'r')
+            return make
+
+        error = self.refused('signature_expired', made_after(3, 'Compensatory Leave Request'))
+        self.assertIn('too long ago', str(error))
+        self.assertRaises(Passed, made_after(3, 'Attendance Request'))
+        self.assertRaises(Passed, made_after(1.9, 'Compensatory Leave Request'))
+
+    def test_a_late_decision_never_carries_a_stricter_kind_along_in_the_same_request_P311(self):
+        # P311 (fail closed): the signature is checked once per request; a later guard of the same request (a bulk
+        # call, a hook that pays) is checked against its own kind with the same age.
+        self.addCleanup(NOW.__setitem__, 0, datetime.datetime(2026, 12, 2, 11, 0))
+        self.revision_is(3)
+        approve = 'erpnext_drive_integrations.notifications.api.approval_decide'
+        body = b'{"request_id":"rrrrrrrrrrrrrrrrrrrr"}'
+
+        def request(hours):
+            NOW[0] = datetime.datetime(2026, 12, 2, 10, 59, 30) + datetime.timedelta(hours=hours)
+            self.app_request(body=body, path='/api/method/' + approve, version='3',
+                             header=self.header(body=body, method=approve))
+            presence.decides('Purchase Order', 'PO-1')
+            presence.guard('approve', 'Purchase Order')
+
+        request(3)  # a purchase, 3 hours late: inside its 4 hours
+        self.refused('signature_expired', presence.guard, 'pay', 'Payment Entry')  # the pay it reaches: needs signal
+        request(3)
+        self.refused('signature_expired', presence.guard, 'verify', 'Sales Order')  # a document of no kind
+        request(3)
+        presence.guard('approve', 'Leave Application')  # a kind with more hours passes
+        request(60 / 3600)
+        presence.guard('pay', 'Payment Entry')  # within the signature's own seconds: with signal, it passes
 
     def test_a_late_resend_over_a_changed_record_is_refused_stale_decision_Q(self):
         # Third review, Q: never over newer server data. Past the window the resend names the revision it decided on;
@@ -1369,7 +1600,11 @@ class SignedDecisions(Site):
     def test_a_late_resend_compares_modified_as_the_app_got_it_fifth_review_5(self):
         moment = datetime.datetime(2026, 12, 2, 10, 0)  # str() drops the zero microseconds; rules.stamp keeps them
         self.stored({'modified': moment})
-        for doctype in ('Phone Sign-up Request', 'Vendor Onboarding', 'Payment Entry'):
+        # P311: a late approve of a Payment Entry is refused before this check (payments: only with signal).
+        self.late()
+        presence.decides('Payment Entry', 'DOC-1')
+        self.refused('signature_expired', presence.require_signed_decision, 'approve')
+        for doctype in ('Phone Sign-up Request', 'Vendor Onboarding'):
             for form in ({'version': '2026-12-02 10:00:00.000000'}, {'modified': '2026-12-02 10:00:00.000000'},
                          {'modified': '2026-12-02T10:00:00'}, {'version': str(moment)}):
                 self.late(**form)
@@ -1397,6 +1632,20 @@ class SignedDecisions(Site):
         self.late()
         presence.decides('Phone Sign-up Request', 'PSU-1')
         self.refused('stale_decision', presence.require_signed_decision, 'approve')
+
+    def test_a_late_resend_says_when_it_was_made_offline_Q8(self):
+        # Owner's answer Q8 on #383: a decision sent past the window carries the moment the phone made it.
+        self.stored({'modified': datetime.datetime(2026, 12, 2, 14, 0)})
+        fake.local.p217_made_offline = None
+        self.late()
+        presence.decides('Employee', 'EMP-1', protective=True)
+        presence.require_signed_decision('approve')
+        self.assertEqual(presence.made_offline_at(), '2026-12-02 10:59')  # signed at 10:59:30
+        fake.local.p217_made_offline = None
+        NOW[0] = datetime.datetime(2026, 12, 2, 11, 0)
+        self.app_request(header=self.header())  # within the window: not made offline
+        presence.require_signed_decision('approve')
+        self.assertIsNone(presence.made_offline_at())
 
     def test_every_call_in_the_late_resend_table_names_its_document_fifth_review_6(self):
         # Sixth review, 3: per call, the document it names and the field it is compared on, as the table says.
@@ -1483,7 +1732,8 @@ class SignedDecisions(Site):
                                kept.append(ex) or real(key, value, ex=ex, nx=nx)):
             self.app_request(header=self.header())
             presence.guard('verify')
-        self.assertEqual(kept, [2 * 120 + 24 * 3600 + 60], 'a carried-out decision is never carried out again')
+        self.assertEqual(kept, [2 * 120 + 72 * 3600 + 60], 'a carried-out decision is never carried out again, even '
+                         'after the owner raises a kind to its most hours (P311)')
 
     def test_a_payout_that_went_out_before_a_rollback_is_resent_only_with_the_owners_setting(self):
         # Third review, 3: RazorpayX pays on the Payment Entry's submit, keyed by the entry's name, before the request
@@ -1630,6 +1880,11 @@ class SignedDecisions(Site):
                                and filters == {'request_id': 'r' * 20, 'user': 'pm@x'}):
             presence.guard('verify')
 
+    def test_p290_an_exempt_decision_is_still_signed(self):
+        presence.checked_in.return_value = False
+        self.app_request()
+        self.refused('signature_needed', presence.guard, 'approve', None, None, None, False)
+
     def test_unsigned_is_refused_and_submit_is_never_signed(self):
         self.app_request()
         self.refused('signature_needed', presence.guard, 'approve')
@@ -1658,12 +1913,16 @@ class SignedDecisions(Site):
         self.refused('signature_invalid', presence.guard, 'verify')
 
     def test_the_time_window_after_the_clock_difference(self):
-        SETTINGS['decision_resend_hours'] = 0  # the window alone (the resend time has its own tests)
-        self.addCleanup(SETTINGS.__setitem__, 'decision_resend_hours', 24)
+        SETTINGS['decision_resend_hours_team_marks'] = 0  # the window alone (the resend time has its own tests)
+        self.addCleanup(SETTINGS.__setitem__, 'decision_resend_hours_team_marks', 24)
         self.app_request(header=self.header(signed_at='2026-12-02T10:57:59'))
         self.refused('signature_expired', presence.guard, 'verify')
+        self.assertNotIn('reason', fake.local.response, 'too old: no reason, the phone says its own words')
         self.app_request(header=self.header(signed_at='2026-12-02T11:02:01'))
-        self.refused('signature_expired', presence.guard, 'verify')
+        error = self.refused('signature_expired', presence.guard, 'verify')
+        self.assertIn("clock is ahead", str(error), 'P311: a phone clock ahead is said as such, never "needs signal"')
+        # P311 (owner's review of b5cff820): the app tells the two apart by this field, never by the sentence.
+        self.assertEqual(fake.local.response.get('reason'), presence.CLOCK_AHEAD)
         self.app_request(header=self.header(signed_at='2026-12-02T10:57:59', clock_offset_s=60))  # phone 1 min slow
         presence.guard('verify')
         self.app_request(header=self.header(signed_at='yesterday'))
@@ -1711,14 +1970,21 @@ class SignedDecisions(Site):
                     recorded.assert_called_once()  # in the owner's daily summary (apple_daily_digest)
             self.forget_device()
 
-    def test_switched_off_only_on_a_test_site_O1(self):
+    def test_switched_off_by_the_owners_exception_on_any_site(self):
+        # O1 (no only on a test site) replaced by the owner's exception (owner, 14 December 2026: "ok"): the setting
+        # as it applies (the owner's own save; a write around the page is held, app_settings.values) is obeyed on
+        # every tier, and an unsigned decision passes while it is no.
         from erpnext_drive_integrations.custom_hr import app_settings
-        SETTINGS['decision_signature'] = 'no'
         self.app_request()
-        self.refused('signature_needed', presence.guard, 'verify')  # production: a stored no is not obeyed
-        with mock.patch.object(app_settings, 'test_tier', return_value=True):
-            self.app_request()
-            presence.guard('verify')
+        self.refused('signature_needed', presence.guard, 'verify')  # the default: signed
+        SETTINGS['decision_signature'] = 'no'
+        for tier in (False, True):
+            with mock.patch.object(app_settings, 'test_tier', return_value=tier):
+                self.app_request()
+                presence.guard('verify')
+        SETTINGS['decision_signature'] = 'yes'
+        self.app_request()
+        self.refused('signature_needed', presence.guard, 'verify')
         with mock.patch.dict('os.environ', {'CLOUD_DEPLOYMENT_TIER': 'test'}):
             fake.conf = Bag(cloud_sso_enforced=True, cloud_test_copy=True)
             self.assertTrue(app_settings.test_tier())

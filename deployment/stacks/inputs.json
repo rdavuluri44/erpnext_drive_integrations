@@ -721,7 +721,7 @@
   },
   "CI_CHAT_CONFIGURE_APP_REDIRECT": {
     "kind": "setting",
-    "default": "in.unformat.erp:/chat"
+    "default": "https://erp.example.com/chat-signed-in"
   },
   "CI_CHAT_CONFIGURE_CALLS": {
     "kind": "setting",
@@ -754,5 +754,41 @@
   "CI_CHAT_CALL_AUTH_LIVEKIT_URL": {
     "kind": "setting",
     "default": "wss://chat-call.example.com/livekit/sfu"
+  },
+  "CI_SCANNER_CLAMAV_MAX_SCAN_MB": {
+    "kind": "setting",
+    "default": "100"
+  },
+  "CI_SCANNER_CLAMAV_UPDATE_CHECKS": {
+    "kind": "setting",
+    "default": "12"
+  },
+  "CI_SCANNER_CLAMAV_MAIL_WHEN_DOWN": {
+    "kind": "setting",
+    "default": "tempfail"
+  },
+  "CI_SCANNER_CLAMAV_SUBNET": {
+    "kind": "setting",
+    "default": "172.30.252.0/24"
+  },
+  "CI_SCANNER_CLAMAV_ADDRESS": {
+    "kind": "setting",
+    "default": "172.30.252.10"
+  },
+  "CI_DRIVE_OCIS_POSTPROCESSING_STEPS": {
+    "kind": "setting",
+    "default": "virusscan"
+  },
+  "CI_DRIVE_OCIS_ANTIVIRUS_MAX_SCAN_SIZE": {
+    "kind": "setting",
+    "default": "100MB"
+  },
+  "CI_CHAT_CONFIGURE_VIRUS_SCAN": {
+    "kind": "setting",
+    "default": "on"
+  },
+  "CI_DRIVE_OCIS_STORAGE_USERS_DATA_GATEWAY_URL": {
+    "kind": "setting",
+    "default": "http://localhost:9200/data"
   }
 }

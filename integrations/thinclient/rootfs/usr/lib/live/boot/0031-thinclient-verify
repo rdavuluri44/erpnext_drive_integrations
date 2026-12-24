@@ -21,7 +21,46 @@
 # way (deleting a slot's list) and an accident. The TPM seal (P224) is what keeps a changed stick out of our network.
 # Start options that make live-boot take a system from elsewhere (module=, plainroot, toram=NAME, persistence, fetch=,
 # findiso=, httpfs=, ftpfs=, iscsi=, netboot=) are refused, on every stick: none of our menus uses them.
+# P274: the stick's other partitions (TC_EFI, the other slot) are those of the disk this start came from
+# (Tc_own_or_label, 0032-thinclient-own-device, read before Verify_checksums runs), never a namesake on another disk.
+# The check's result is not shown on the screen (owner, 22 December 2026, Table 5: the stick's start screen shows
+# "Starting the thin client… Press Space for the start menu" from the first second, init-top/thinclient-start-key): it
+# goes to the kernel log (the journal kept on TC_DATA has it) and to a serial console when the start line names one
+# (the virtual PC's test rounds read it there). A refusal ends that start screen first, so its texts stay readable.
 # Written with AI assistance (Claude).
+
+# The check's own line: the log, and a serial console named on the start line; never the PC's screen.
+Tc_log ()
+{
+	echo "<5>thinclient-verify: ${1}" > /dev/kmsg 2>/dev/null || true
+	for _TC_C in $(cat /proc/cmdline)
+	do
+		case "${_TC_C}" in
+			console=ttyS*)
+				_TC_C="${_TC_C#console=}"
+				echo "${1}" > "/dev/${_TC_C%%,*}" 2>/dev/null || true
+				;;
+		esac
+	done
+}
+
+# The start screen's keyboard helper (init-top/thinclient-start-key) ends, and the screen is cleared, before a refusal
+# is shown.
+Tc_screen_free ()
+{
+	_TC_KPID=$(cat /run/thinclient-start-key.pid 2>/dev/null)
+	case "${_TC_KPID}" in
+		''|*[!0-9]*) ;;
+		*)
+			kill "${_TC_KPID}" 2>/dev/null
+			rm -f /run/thinclient-start-key.pid
+			# It may have been stopped inside a read that switched the keyboard's echo off: the console's usual
+			# settings again, before any text or shell needs them.
+			stty sane 2>/dev/null < /dev/tty1 || true
+			printf '\033[2J\033[H\033[?25h' > /dev/console
+			;;
+	esac
+}
 
 Tc_value ()
 {
@@ -63,6 +102,7 @@ Tc_get_env ()
 
 Tc_stop ()
 {
+	Tc_screen_free
 	echo "${1}" > /dev/console
 	echo "" > /dev/console
 	echo "This PC is not started from it. Write the stick again from the current download, or ask IT." > /dev/console
@@ -85,13 +125,13 @@ Tc_release ()
 	[ -e "${_TC_MEDIUM}/release-stick" ] && return 0
 	_TC_FOUND=1
 	mkdir -p /run/tc-mark
-	if mount -t vfat -o ro /dev/disk/by-label/TC_EFI /run/tc-mark 2>/dev/null
+	if mount -t vfat -o ro "$(Tc_own_or_label TC_EFI)" /run/tc-mark 2>/dev/null
 	then
 		[ -e /run/tc-mark/EFI/thinclient/release-stick ] && _TC_FOUND=0
 		umount /run/tc-mark
 	fi
 	_TC_M=B; [ "${_TC_SLOT}" = B ] && _TC_M=A
-	if [ "${_TC_FOUND}" = 1 ] && mount -o ro /dev/disk/by-label/TC_${_TC_M} /run/tc-mark 2>/dev/null
+	if [ "${_TC_FOUND}" = 1 ] && mount -o ro "$(Tc_own_or_label "TC_${_TC_M}")" /run/tc-mark 2>/dev/null
 	then
 		[ -e /run/tc-mark/release-stick ] && _TC_FOUND=0
 		umount /run/tc-mark
@@ -118,7 +158,14 @@ Tc_unsafe_options ()
 Verify_checksums ()
 {
 	_TC_MEDIUM="${1}"
-	_TC_SLOT=$(Tc_value tc_slot) || return 0          # the install and remove modes start no slot of their own
+	# The slot whose image this start boots: tc_slot= on the thin client's lines. A tool's line (tc_mode=) carries no
+	# tc_slot (the slot helpers, the vault and the private network stay off) but tc_check=, the slot of the image it
+	# boots, read here only: a tool start is checked as a normal start is (20 December 2026, after P313 put the tools on
+	# the PC's own start list). A start with neither (the stick's install bundle) has no slot of its own to check.
+	if ! _TC_SLOT=$(Tc_value tc_slot)
+	then
+		Tc_value tc_mode > /dev/null && _TC_SLOT=$(Tc_value tc_check) || return 0
+	fi
 	_TC_ROUTE=$(Tc_value tc_route || true)
 	if [ "${_TC_ROUTE}" = desktop ]
 	then
@@ -140,10 +187,11 @@ Verify_checksums ()
 	mkdir -p /run
 	printf 'slot=%s\nresult=%s\nseconds=%s\nrelease=%s\n' "${_TC_SLOT}" "${_TC_OUT}" "${_TC_SECONDS}" \
 		"$([ -n "${_TC_RELEASE}" ] && echo 1 || echo 0)" > /run/thinclient-verify
-	echo "Image check, slot ${_TC_SLOT}: ${_TC_OUT} (${_TC_SECONDS} s)" > /dev/console
+	Tc_log "Image check, slot ${_TC_SLOT}: ${_TC_OUT} (${_TC_SECONDS} s)"
 	case "${_TC_RC}" in
 		0|10|11) return 0 ;;
 	esac
+	Tc_screen_free
 	echo "The system in slot ${_TC_SLOT} was not started: ${_TC_OUT#refused }." > /dev/console
 
 	# Where the boot state lives: the stick's TC_EFI, or the desktop's TC_DATA (the medium itself).
@@ -155,10 +203,10 @@ Verify_checksums ()
 		_TC_OTHER_IMAGE="${_TC_OTHER_DIR}/filesystem.squashfs"
 	else
 		mkdir -p /run/tc-efi /run/tc-other
-		mount -t vfat /dev/disk/by-label/TC_EFI /run/tc-efi 2>/dev/null || Tc_stop "The stick's boot partition was not found."
+		mount -t vfat "$(Tc_own_or_label TC_EFI)" /run/tc-efi 2>/dev/null || Tc_stop "The stick's boot partition was not found."
 		_TC_ENV=/run/tc-efi/EFI/debian/grubenv
 		_TC_OTHER=B; [ "${_TC_SLOT}" = B ] && _TC_OTHER=A
-		mount -o ro /dev/disk/by-label/TC_${_TC_OTHER} /run/tc-other 2>/dev/null
+		mount -o ro "$(Tc_own_or_label "TC_${_TC_OTHER}")" /run/tc-other 2>/dev/null
 		_TC_OTHER_DIR=/run/tc-other
 		_TC_OTHER_IMAGE=/run/tc-other/live/filesystem.squashfs
 	fi

@@ -11,7 +11,7 @@ The role has no Desk access, so a website user stays a website user. Written wit
 """
 import frappe
 
-from erpnext_drive_integrations.thinclient_sessions.rules import ROLE
+from erpnext_drive_integrations.thinclient_sessions.rules import ROLE, SETTINGS as DEFAULTS, SWITCHES
 
 SETTINGS = 'Thin Client Profile Settings'
 NOT_PEOPLE = ('Guest', 'Administrator')
@@ -33,8 +33,24 @@ def give_role(doc, method=None):
     doc.append('roles', {'role': ROLE})
 
 
+def store_defaults():
+    """after_migrate (P311 test-site finding, 20 December 2026): every setting not stored yet gets its default from
+    rules.py. A single that already has a stored value (role_backfill_done, written by the first migrate) is loaded
+    from the database, and Frappe then shows a number never stored as 0 (the settings form showed idle_minutes,
+    retention_days and localsend_retention_days as 0). A value the admin saved is never changed."""
+    stored = set(frappe.db.sql_list('select field from `tabSingles` where doctype=%s', (SETTINGS,)))
+    added = []
+    for key, value in [(k, v[0]) for k, v in DEFAULTS.items()] + [(k, 1 if v[0] else 0) for k, v in SWITCHES.items()]:
+        if key not in stored:
+            frappe.db.set_single_value(SETTINGS, key, value)
+            added.append(key)
+    return added
+
+
 def install():
-    """after_migrate: the role exists; everyone who existed before the feature gets it, once."""
+    """after_migrate: the settings' defaults are stored; the role exists; everyone who existed before the feature
+    gets it, once."""
+    store_defaults()
     ensure_role()
     if frappe.db.get_single_value(SETTINGS, 'role_backfill_done'):
         return 0

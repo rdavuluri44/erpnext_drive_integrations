@@ -188,6 +188,62 @@ div {
             });
             innerAlert("App ready");
             cloudInstallViewFilterGuard();
+            cloudFileTabKeys();
+        };
+
+        /* cloud-integrations (P277; owner, 20 December 2026): Ctrl+PageUp / Ctrl+PageDown move between the Desk's tabs
+           (Drive and its files; they replace Alt+PageUp / Alt+PageDown, which this page no longer takes) in every
+           editor, spreadsheets too, where the tab switch wins over ONLYOFFICE's own Ctrl+PageUp / Ctrl+PageDown
+           between sheets (Alt+PageUp / Alt+PageDown switch sheets there, ONLYOFFICE's own): the keys are taken before
+           ONLYOFFICE sees them and the page around (window.top) is told
+           {source: 'cloud-editor-keys', type: 'file-tab', step: -1 | 1}. In every editor, Ctrl+Tab
+           goes to the Desk's application switcher, with the release of Ctrl that follows:
+           {source: 'cloud-desk-keys', type: 'app-switch', key: 'ctrl-tab' | 'ctrl-up'} (P198, 24 December
+           2026: Ctrl+Tab replaces Alt+Tab, the same keys as the Windows client; ONLYOFFICE's own Ctrl+Tab is only the
+           browser's next tab, so the editor loses nothing; Alt+PageUp / Alt+PageDown stay ONLYOFFICE's). That release
+           is kept from ONLYOFFICE. Outside the Desk on a thin client nothing listens to them.
+           Ctrl+PageUp / Ctrl+PageDown are taken only on a thin client (the Desk keeps tabs there): Drive's page says so
+           ({source: 'cloud-desk-tabs', on: true} from window.parent, once the Desk told Drive "file-tabs"); on a PC
+           they stay ONLYOFFICE's (and the browser's), as before. */
+        var cloudDeskTabs = false;
+        window.addEventListener('message', function (e) {
+            if (e.source === window.parent && e.data && e.data.source === 'cloud-desk-tabs' && e.data.on === true) cloudDeskTabs = true;
+        }, false);
+        var cloudFileTabKeys = function () {
+            var tries = 0, timer = setInterval(function () {
+                var frame = document.querySelector('iframe[name="frameEditor"]');
+                var w = frame && frame.contentWindow, doc = null;
+                try { doc = w && w.document; } catch (e) {}
+                if (++tries > 120) clearInterval(timer);
+                if (!doc || !doc.body) return;
+                clearInterval(timer);
+                if (w.__cloudFileTabKeys) return;
+                w.__cloudFileTabKeys = true;
+                var swallow = false;
+                var tell = function (data) { try { w.top.postMessage(data, '*'); } catch (x) {} };
+                w.addEventListener('keydown', function (e) {
+                    if (e.key === 'Tab' && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey) {
+                        e.preventDefault();
+                        e.stopImmediatePropagation();
+                        swallow = true;
+                        tell({ source: 'cloud-desk-keys', type: 'app-switch', key: 'ctrl-tab' });
+                        return;
+                    }
+                    if (!cloudDeskTabs || !e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || (e.key !== 'PageUp' && e.key !== 'PageDown')) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.stopImmediatePropagation();
+                    tell({ source: 'cloud-editor-keys', type: 'file-tab', step: e.key === 'PageUp' ? -1 : 1 });
+                }, true);
+                w.addEventListener('keyup', function (e) {
+                    if (swallow && (e.key === 'Control' || e.keyCode === 17)) {
+                        e.preventDefault();
+                        e.stopImmediatePropagation();
+                        swallow = false;
+                        tell({ source: 'cloud-desk-keys', type: 'app-switch', key: 'ctrl-up' });
+                    }
+                }, true);
+            }, 250);
         };
 
         /* SHEET-VIEW-FILTER-GUARD-BEGIN */
@@ -258,6 +314,10 @@ div {
         };
 
         var onDocumentStateChange = function (event) {
+            /* cloud-integrations (P277): the Desk keeps a file tab open until its changes are saved, so the
+               start page tells Drive when changes are saving (true) and when they are saved (false). */
+            try { window.parent.postMessage({ source: 'cloud-editor-ui', type: 'saving', value: !!event.data }, '*'); } catch (e) {}
+            if (!fileInfo.EditNotificationPostMessage) return;
             if (event.data) {
                 documentChanged = true;
                 if (sendNotificationTimer===undefined) {
@@ -280,8 +340,10 @@ div {
            header avatar and search button are hidden and the side strips merged
            into one on the right, in the (same-origin) editor frame.
            In spreadsheets each person works in their own sheet view
-           ("Private - <name>") on every sheet, reused when the file is opened
-           again, so filters and sorting do not change what others see. */
+           ("Private - <name>"), made at their first filter or sort on a sheet and
+           reused when the file is opened again, so their filters do not change what
+           others see. Sorting changes the row order for everyone (ONLYOFFICE limit,
+           owner, 22 December 2026). */
         /* LOGO-ABOUT-BEGIN */
         var cloudLogoAbout = function (doc) {
             var open = function (e) {
@@ -618,8 +680,12 @@ div {
                 clearInterval(timer);
                 var name = 'Private - ' + (user.fullname || user.name || 'user');
                 /* PRIVATE-VIEWS-BEGIN */
-                /* Owner (23 November 2026): a private view isolates each person's filters and sorting from
-                   everyone else's work; others may see the views. One private view per person and sheet.
+                /* Owner (23 November 2026): a private view isolates each person's filters from everyone else's
+                   work; others may see the views. One private view per person and sheet.
+                   Sorting is not isolated (owner, 22 December 2026, decision "Sorting is shared"): ONLYOFFICE's sort
+                   rewrites the cells themselves, in every view (sdkjs v10.0.0.169 WorksheetView.sortRange ->
+                   Workbook._doSort, no view check). So the person's first sort after opening the file asks first
+                   (owner, 22 December 2026): "Sort" runs it (then as a filter: in their own view), "Cancel" drops it.
                    - Creating a view fires the sheet-changed event before the rename shows in the list; looking
                      the name up again then created another view, in a loop (22 "Temporary View N" in one
                      workbook). So: no new attempt while one is in flight, and a view this visit created is
@@ -632,14 +698,104 @@ div {
                 /* Cap (P61 g): never add a view to a sheet that already has MAX_VIEWS views; the
                    person then works in the sheet's normal view. An existing own view is still used. */
                 var MAX_VIEWS = 20;
-                var makePrivateViewKeeper = function (api, name, w) {
+                /* Owner (22 December 2026, replacing "every person is kept in their own view" of 23 November 2026): a
+                   person's own view is made (or named) only when they first filter or sort on that sheet, not at every
+                   visit. A visit only moves them into their own view when they already have one. Their filters still
+                   never reach other people (their sorting does: see above): a filter or sort asked for outside their own view is held, their own view
+                   is made, and the filter or sort is applied there. When it cannot be made within 20 s (another person
+                   has View manager open), the filter or sort is not applied and the notice says so; the view is still
+                   tried for in the background, as before.
+                   A sheet at the cap or a protected sheet keeps the earlier rule: the person works in the normal view. */
+                var FILTER_CALLS = ['asc_applyAutoFilter', 'asc_applyAutoFilterByType', 'asc_reapplyAutoFilter', 'asc_sortColFilter',
+                                    'asc_clearFilter', 'asc_clearFilterColumn', 'asc_sortCells', 'asc_setSortProps'];
+                var SORT_CALLS = ['asc_sortColFilter', 'asc_sortCells', 'asc_setSortProps'];   /* these change the order for everyone */
+                /* The question before the first sort since the file was opened (owner, 22 December 2026, "go" to the
+                   agreed table). Our own dialog over the editor: Sort or Cancel, Esc = Cancel, Tab stays on its two
+                   buttons, Cancel has the focus first. While it is open no key reaches the sheet: the editor takes the
+                   focus back after its filter menu closes (test site, 22 December 2026: Esc then went to the sheet),
+                   so the keys are taken at the frame's window, before the editor's own handlers, wherever the focus is. */
+                var SORT_QUESTION = 'This file may be used by other people, and sorting can\'t be kept private: it changes the row ' +
+                                    'order for everyone. Sort only if this is your own file. Do you still want to sort?';
+                var makeSortQuestion = function (doc) {
+                    var open = false;
+                    return function (onSort) {
+                        if (open) return;
+                        open = true;
+                        var before = doc.activeElement;
+                        var back = doc.createElement('div');
+                        back.id = 'cloud-sort-question';
+                        back.style.cssText = 'position:fixed;inset:0;z-index:10001;display:flex;align-items:center;' +
+                            'justify-content:center;background:rgba(0,0,0,.35)';
+                        var box = doc.createElement('div');
+                        box.setAttribute('role', 'alertdialog');
+                        box.setAttribute('aria-modal', 'true');
+                        box.setAttribute('aria-labelledby', 'cloud-sort-question-text');
+                        box.style.cssText = 'max-width:min(440px,92vw);background:#FFFFFF;color:#1F1F1F;border:1px solid #8A6D00;' +
+                            'border-radius:6px;padding:16px;font:14px/1.45 system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.3)';
+                        var text = doc.createElement('p');
+                        text.id = 'cloud-sort-question-text';
+                        text.style.cssText = 'margin:0 0 16px';
+                        text.textContent = SORT_QUESTION;
+                        var row = doc.createElement('div');
+                        row.style.cssText = 'display:flex;gap:8px;justify-content:flex-end';
+                        var button = function (label, dark) {
+                            var b = doc.createElement('button');
+                            b.type = 'button';
+                            b.textContent = label;
+                            b.style.cssText = 'min-height:32px;min-width:80px;padding:6px 12px;border-radius:4px;font:inherit;cursor:pointer;' +
+                                (dark ? 'border:0;background:#1F1F1F;color:#FFFFFF' : 'border:1px solid #1F1F1F;background:#FFFFFF;color:#1F1F1F');
+                            return b;
+                        };
+                        var cancel = button('Cancel', false), sort = button('Sort', true);
+                        var done = function (yes) {
+                            if (!open) return;
+                            open = false;
+                            KEYS.forEach(function (type) { win.removeEventListener(type, onKey, true); });
+                            if (back.parentNode) back.parentNode.removeChild(back);
+                            try { if (before && before.focus) before.focus(); } catch (e) {}
+                            if (yes) onSort();
+                        };
+                        var win = doc.defaultView || window, KEYS = ['keydown', 'keypress', 'keyup'];
+                        var onKey = function (e) {
+                            e.stopImmediatePropagation();        /* nothing reaches the sheet while asking */
+                            e.preventDefault();
+                            if (e.type !== 'keydown') return;
+                            var on = doc.activeElement === cancel || doc.activeElement === sort ? doc.activeElement : null;
+                            if (e.key === 'Escape' || e.key === 'Esc') done(false);
+                            else if (e.key === 'Tab') (on === cancel ? sort : cancel).focus();
+                            else if (e.key === 'Enter' || e.key === ' ') { if (on) on.click(); else cancel.focus(); }
+                        };
+                        cancel.onclick = function () { done(false); };
+                        sort.onclick = function () { done(true); };
+                        KEYS.forEach(function (type) { win.addEventListener(type, onKey, true); });
+                        row.appendChild(cancel);
+                        row.appendChild(sort);
+                        box.appendChild(text);
+                        box.appendChild(row);
+                        back.appendChild(box);
+                        doc.body.appendChild(back);
+                        cancel.focus();
+                        [0, 300].forEach(function (ms) {           /* again after the editor took the focus back */
+                            win.setTimeout(function () { if (open && doc.activeElement !== sort) cancel.focus(); }, ms);
+                        });
+                    };
+                };
+                var makePrivateViewKeeper = function (api, name, w, ask) {
                     var MAX_TRIES = 10, RETRY_MS = 4000;
-                    var busy = false, created = {}, tries = {}, pending = null;
+                    var busy = false, created = {}, tries = {}, pending = null, wanted = {}, touched = {}, failed = {};
+                    var sortAgreed = false;                          /* "Sort" pressed once since the file was opened */
+                    var HOLD_MS = 20000;                            /* the longest a filter or sort waits for the view */
+                    var held = null, heldTimer = null;
                     var views = function () { return api.asc_getNamedSheetViews() || []; };
                     var mineIn = function (list) { return list.filter(function (v) { return v.asc_getName() === name; })[0]; };
                     var sheetKey = function () {
                         try { return String(api.asc_getActiveWorksheetIndex ? api.asc_getActiveWorksheetIndex() : 'sheet'); }
                         catch (e) { return 'sheet'; }
+                    };
+                    var isMine = function (v) { return v.asc_getName() === name || v === created[sheetKey()]; };
+                    var inOwn = function () {
+                        var active = views().filter(function (v) { return v.asc_getIsActive(); })[0];
+                        return !!(active && isMine(active));
                     };
                     var later = function (ms) {
                         if (pending) w.clearTimeout(pending);
@@ -651,6 +807,7 @@ div {
                             if (api.asc_isProtectedSheet && api.asc_isProtectedSheet()) return;
                             var list = views(), mine = mineIn(list), key = sheetKey();
                             if (mine) { delete created[key]; if (!mine.asc_getIsActive()) api.asc_setActiveNamedSheetView(name); return; }
+                            if (!wanted[key]) return;                   /* no filter or sort yet on this sheet: no view */
                             if ((tries[key] || 0) >= MAX_TRIES) return;
                             tries[key] = (tries[key] || 0) + 1;
                             var own = created[key];
@@ -685,12 +842,65 @@ div {
                             }, 250);
                         } catch (e) { busy = false; }
                     };
+                    /* The held filter or sort runs once the person is in their own view; it is dropped when the sheet
+                       changes or the retries are used up, never applied in a view that is not theirs. */
+                    var release = function () {
+                        if (heldTimer) { w.clearInterval(heldTimer); heldTimer = null; }
+                        var go = held; held = null; return go;
+                    };
+                    var hold = function (key, go) {
+                        release();
+                        held = go; wanted[key] = true; delete failed[key];
+                        if ((tries[key] || 0) >= MAX_TRIES) tries[key] = 0;   /* a new filter or sort: a fresh round */
+                        run();
+                        var since = Date.now();
+                        heldTimer = w.setInterval(function () {
+                            try {
+                                if (sheetKey() !== key) { release(); return; }
+                                if (inOwn()) { var go = release(); if (go) go(); return; }
+                                if (Date.now() - since > HOLD_MS || ((tries[key] || 0) >= MAX_TRIES && !busy)) { release(); failed[key] = true; }
+                            } catch (e) { release(); }
+                        }, 250);
+                    };
+                    var passes = function () {
+                        if (api.asc_isProtectedSheet && api.asc_isProtectedSheet()) return true;
+                        if (inOwn()) return true;
+                        var list = views();
+                        return !mineIn(list) && list.length >= MAX_VIEWS;   /* the cap (P61 g): the normal view */
+                    };
+                    FILTER_CALLS.forEach(function (method) {
+                        var original = api[method];
+                        if (typeof original !== 'function' || original.cloudHeld) return;
+                        var wrapped = function () {
+                            var self = this, args = arguments;
+                            if (method === 'asc_setSortProps' && args[1]) return original.apply(self, args);   /* a cancel */
+                            var key = sheetKey();
+                            var go = function () {
+                                touched[key] = true;
+                                if (passes()) return original.apply(self, args);
+                                hold(key, function () { original.apply(self, args); });
+                                return undefined;
+                            };
+                            /* The first sort since opening asks before anything else (before a view is made or the
+                               sort is held). Cancel: nothing happens. A sort answered after the person moved to
+                               another sheet is dropped: it was asked for that sheet. */
+                            if (ask && !sortAgreed && SORT_CALLS.indexOf(method) >= 0) {
+                                ask(function () { sortAgreed = true; if (sheetKey() === key) go(); });
+                                return undefined;
+                            }
+                            return go();
+                        };
+                        wrapped.cloudHeld = true;
+                        api[method] = wrapped;
+                    });
                     return {
                         run: run,
                         schedule: function () { later(300); },
                         /* "Back to my view": a fresh round of attempts on this sheet */
-                        back: function () { tries[sheetKey()] = 0; run(); },
-                        isMine: function (v) { return v.asc_getName() === name || v === created[sheetKey()]; }
+                        back: function () { var key = sheetKey(); tries[key] = 0; wanted[key] = true; delete failed[key]; run(); },
+                        isMine: isMine,
+                        touched: function () { return !!touched[sheetKey()]; },
+                        failed: function () { return !!failed[sheetKey()]; }
                     };
                 };
                 /* A notice while the person works in a view that is not their own (the shared Default view or
@@ -726,17 +936,19 @@ div {
                     var check = function () {
                         try {
                             if (api.asc_isProtectedSheet && api.asc_isProtectedSheet()) return hide();
+                            if (keeper.failed()) return show('Your filter did not work just now. Try again.');
+                            if (!keeper.touched()) return hide();   /* only after the person filters or sorts here */
                             var active = (api.asc_getNamedSheetViews() || []).filter(function (v) { return v.asc_getIsActive(); })[0];
                             if (active && keeper.isMine(active)) return hide();
                             if (++misses < 3) return;
-                            show(active ? 'You are in "' + active.asc_getName() + '", another person’s view: filters and sorting you change here change it for them.'
-                                        : 'You are in the shared Default view: filters and sorting you change here change it for everyone.');
+                            show(active ? 'You are in "' + active.asc_getName() + '", another person’s view: filters you change here change it for them.'
+                                        : 'You are in the shared Default view: filters you change here change it for everyone.');
                         } catch (e) {}
                     };
                     return { check: check };
                 };
                 /* PRIVATE-VIEWS-END */
-                var keeper = makePrivateViewKeeper(api, name, w);
+                var keeper = makePrivateViewKeeper(api, name, w, makeSortQuestion(doc));
                 var ensure = keeper.run;
                 /* Owner: row and column headers two shades darker than ONLYOFFICE's
                    light grey (#F3F3F3) and the selected row/column header darker
@@ -769,6 +981,11 @@ div {
                 };
                 neutralHeaders();
                 window.__cloudSkin = neutralHeaders;
+                /* cloud-integrations (owner, 22 December 2026: "when we open a file first time in editor, it shows a
+                   dialogue on private views and it repeats if not clicked on it ... make this goaway"): ONLYOFFICE's
+                   "You are in Sheet View mode" tip is off for everyone, as its own ✕ does for one visit. Key checked in
+                   web-apps v10.0.0.169, controller/Statusbar.js (InternalSettings 'sse-hide-sheet-view-tip'). */
+                try { w.Common.Utils.InternalSettings.set('sse-hide-sheet-view-tip', true); } catch (e) {}
                 ensure();
                 api.asc_registerCallback && api.asc_registerCallback('asc_onActiveSheetChanged', keeper.schedule);
                 var notice = makeViewNotice(api, keeper, doc);
@@ -886,9 +1103,15 @@ div {
            follows Drive's mode, and Drive follows the Desk's. Before the editor starts it asks Drive (its parent
            page) once; without an answer within 0.8 s it starts light, as before. A change while the file is open
            is applied in place when the editor allows it, otherwise at the next opening. */
+        /* cloud-integrations (locale, owner 22 December 2026: "let all this captured and configured in onlyoffice / as
+           default"): the region new and "General" cells follow (dates, digit grouping, currency). The site's locale
+           setting (ERP, Desk Web Settings, default India) reaches it through Drive's answer to "mode?"; oCIS never
+           sends rs, so without an answer the region is India's, not the language's (en-US). */
+        var CLOUD_REGION_DEFAULT = "en-IN", cloudRegion = "";
         var cloudDark = false, cloudModeKnown = false, cloudModeWaiters = [], cloudModeApply = null;
         window.addEventListener && window.addEventListener('message', function (e) {
             if (e.source !== window.parent || !e.data || e.data.source !== 'cloud-drive' || e.data.type !== 'mode') return;
+            if (typeof e.data.region === 'string' && /^[a-z]{2}-[A-Z]{2}$/.test(e.data.region)) cloudRegion = e.data.region;
             var dark = e.data.dark === true, changed = cloudModeKnown && dark !== cloudDark;
             cloudDark = dark; cloudModeKnown = true;
             var waiting = cloudModeWaiters; cloudModeWaiters = [];
@@ -985,7 +1208,7 @@ div {
 				"editorConfig": {
 					"mode": userAuth.mode,
 					"lang": queryParams.lang || queryParams.ui || "en-US",
-					"region": queryParams.rs,
+					"region": cloudRegion || queryParams.rs || CLOUD_REGION_DEFAULT, /* cloud-integrations (locale) */
 					"callbackUrl": JSON.stringify(userAuth),
 					"user": {
 						"id": fileInfo.UserId,
@@ -1023,7 +1246,7 @@ div {
 				},
 				"events": {
                     "onAppReady": onAppReady,
-                    "onDocumentStateChange": fileInfo.EditNotificationPostMessage ? onDocumentStateChange : undefined,
+                    "onDocumentStateChange": onDocumentStateChange, /* cloud-integrations (P277): always, for the saving state */
                     'onRequestEditRights': fileInfo.EditModePostMessage || fileInfo.HostEditUrl ? onRequestEditRights : undefined,
                     'onRequestSaveAs': customizationSaveAs ? onRequestSaveAs : undefined,
                     "onError": onError,

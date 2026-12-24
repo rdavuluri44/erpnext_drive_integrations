@@ -72,6 +72,34 @@ class Stick(unittest.TestCase):
         state = self.mod.read_state(str(self.state))
         self.assertEqual((state['slot'], state['trial'], state['tries']), ('A', '', '0'))
 
+    def test_a_trial_without_its_company_back_is_not_marked_good_until_enrolled(self):
+        """P235 fix (14 December 2026): a Universal Client trial whose earlier system's company was not taken shows the
+        enrolment page; marked good there, the PC would stay on that page at every start with no way back."""
+        run = self.root / 'run'
+        run.mkdir()
+        self.mod.ENROL_NEEDED, self.mod.NOT_MIGRATED = str(run / 'enrol-needed'), str(run / 'earlier-company-not-taken')
+        (run / 'enrol-needed').write_text('')
+        (run / 'earlier-company-not-taken').write_text('unverified no signed list in this slot\n')
+        self.mod.write_state(str(self.state), {'slot': 'B', 'trial': 'A', 'tries': '1'})
+        self.mod.good()
+        state = self.mod.read_state(str(self.state))
+        self.assertEqual((state['slot'], state['trial'], state['tries']), ('B', 'A', '1'), 'the trial keeps counting')
+        (run / 'enrol-needed').unlink()   # enrolled on the page
+        self.mod.good()
+        state = self.mod.read_state(str(self.state))
+        self.assertEqual((state['slot'], state['trial']), ('A', ''))
+
+    def test_a_device_with_no_company_to_take_is_marked_good_as_before(self):
+        """A new stick, a weak PC (no vault) or an update from one Universal Client to the next: no company to take,
+        so the enrolment page does not hold the good mark (else such a PC could never update)."""
+        run = self.root / 'run'
+        run.mkdir()
+        self.mod.ENROL_NEEDED, self.mod.NOT_MIGRATED = str(run / 'enrol-needed'), str(run / 'earlier-company-not-taken')
+        (run / 'enrol-needed').write_text('')
+        self.mod.write_state(str(self.state), {'slot': 'B', 'trial': 'A', 'tries': '1'})
+        self.mod.good()
+        self.assertEqual(self.mod.read_state(str(self.state))['slot'], 'A')
+
     def test_a_signed_update_goes_into_the_idle_slot_as_a_trial(self):
         conf = self.serve()
         with mock.patch.object(self.mod, 'verify_manifest', return_value=True):
@@ -103,6 +131,64 @@ class Stick(unittest.TestCase):
             before = sorted(p.name for p in self.parts['TC_B'].rglob('*'))
             self.assertEqual(self.mod.update(conf), 0)
         self.assertEqual(sorted(p.name for p in self.parts['TC_B'].rglob('*')), before)
+
+    def test_an_update_written_before_the_good_mark_keeps_its_trial(self):
+        """P259: an update started by hand in the first 90 seconds wrote slot B as the next start's trial; the good
+        mark that follows used to clear it, and the PC never tried that version ("already on it")."""
+        conf = self.serve()
+        with mock.patch.object(self.mod, 'verify_manifest', return_value=True):
+            self.assertEqual(self.mod.update(conf), 0)
+        self.mod.good()
+        state = self.mod.read_state(str(self.state))
+        self.assertEqual((state['slot'], state['trial'], state['tries']), ('A', 'B', '2'), 'the trial stays')
+
+    def test_a_started_trial_of_the_other_slot_is_still_cleared(self):
+        # GRUB counted it down (tries 1): it was started and the PC came back to A, so it is over, as before.
+        self.mod.write_state(str(self.state), {'slot': 'A', 'trial': 'B', 'tries': '1', 'version_b': 'v2'})
+        self.mod.good()
+        state = self.mod.read_state(str(self.state))
+        self.assertEqual((state['slot'], state['trial']), ('A', ''))
+
+    def test_on_systemd_boot_a_used_trial_line_is_cleared_and_an_unused_one_kept(self):
+        entries = self.root / 'entries'
+        entries.mkdir()
+
+        @contextlib.contextmanager
+        def esp():
+            yield str(self.root), 'stick'
+
+        @contextlib.contextmanager
+        def sd(_esp, _kind):
+            yield str(entries)
+        cmd = self.root / 'cmdline'
+        cmd.write_text('boot=live tc_slot=A tc_loader=sdboot\n', encoding='utf-8')
+        with mock.patch.object(self.mod, 'boot_esp', esp), mock.patch.object(self.mod, 'sd_entries', sd):
+            (entries / 'tc-z2-trial-B+2-0.conf').write_text('x')
+            self.assertEqual(self.mod.trial_pending({'slot': 'A', 'trial': 'B', 'tries': '2'}, 'A'), 'B')
+            (entries / 'tc-z2-trial-B+2-0.conf').rename(entries / 'tc-z2-trial-B+0-2.conf')
+            self.assertEqual(self.mod.trial_pending({'slot': 'A', 'trial': 'B', 'tries': '2'}, 'A'), '',
+                             'systemd-boot started it twice and came back: over')
+
+    def test_a_version_whose_trial_was_cleared_unstarted_is_tried_again_without_fetching(self):
+        conf = self.serve()
+        with mock.patch.object(self.mod, 'verify_manifest', return_value=True):
+            with mock.patch.object(self.mod, 'sealed_for_next', return_value=False):
+                self.assertEqual(self.mod.update(conf), 5)   # held: the vault could not be sealed for it
+            state = self.mod.read_state(str(self.state))
+            self.assertEqual((state['trial'], state.get('untried')), ('', 'B'))
+            with mock.patch.object(self.mod, 'fetch_file', side_effect=AssertionError('not fetched again')):
+                self.assertEqual(self.mod.update(conf), 0)
+        state = self.mod.read_state(str(self.state))
+        self.assertEqual((state['trial'], state['tries'], state.get('untried')), ('B', '2', None))
+
+    def test_a_version_that_failed_its_trial_is_not_tried_again(self):
+        conf = self.serve()
+        with mock.patch.object(self.mod, 'verify_manifest', return_value=True):
+            self.mod.update(conf)
+            self.mod.write_state(str(self.state), {'slot': 'A', 'trial': '', 'tries': '0', 'version_a': 'v1',
+                                                   'version_b': 'v2'})   # GRUB ran its tries out
+            self.assertEqual(self.mod.update(conf), 0)
+        self.assertEqual(self.mod.read_state(str(self.state))['trial'], '')
 
     def test_the_manifest_lists_sizes_and_checksums(self):
         self.serve()
@@ -336,6 +422,21 @@ class StickDrivers(unittest.TestCase):
         text = tc.rootfs_files(self.profile(stick=True))['etc/initramfs-tools/modules']
         for name in ('usb_storage', 'sd_mod', 'ext4', 'xhci_pci'):
             self.assertIn(name, text.split())
+
+
+class VmdDriver(unittest.TestCase):
+    """P270: disks behind Intel VMD need the vmd driver, in the start-up image and in the running system."""
+
+    def test_the_start_up_image_loads_vmd(self):
+        self.assertIn('vmd', tc.STICK_MODULES)
+
+    def test_the_running_system_loads_vmd(self):
+        conf = MODULE / 'rootfs/etc/modules-load.d/thinclient-disks.conf'
+        lines = [l.strip() for l in conf.read_text(encoding='utf-8').splitlines() if l.strip() and not l.startswith('#')]
+        self.assertEqual(lines, ['vmd'])
+
+    def test_a_profile_cannot_drop_the_vmd_driver(self):
+        self.assertTrue(any('kernel/drivers/pci/controller'.startswith(k) for k in tc.KEEP_MODULE_DIRS))
 
 
 class UpdateSettings(unittest.TestCase):

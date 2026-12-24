@@ -31,7 +31,11 @@
   "column_mail_numbers",
   "mail_max_age_seconds",
   "mail_owners_seconds",
-  "mail_group_max_members"
+  "mail_group_max_members",
+  "section_approvals",
+  "approval_amounts",
+  "column_approvals",
+  "approval_amend_doctypes"
  ],
  "fields": [
   {
@@ -189,6 +193,28 @@
    "default": "50",
    "non_negative": 1,
    "description": "2 to 500. Mail read in a shared mailbox refreshes its members' phones; a larger group (a department list) is left out, so one click does not wake hundreds of phones."
+  },
+  {
+   "fieldname": "section_approvals",
+   "fieldtype": "Section Break",
+   "label": "Approvals in the phone app",
+   "description": "P238. What the approval screens show and what may be put right from the phone."
+  },
+  {
+   "fieldname": "approval_amounts",
+   "fieldtype": "Small Text",
+   "label": "More money document types",
+   "description": "One line per document type: \"Document Type: amount_field, currency_field\" (the currency field, a link to Currency, may be left out: the company's currency then). Adds a type or changes its fields; the built-in types (payments, journal entries, purchases, sales, stock entries, expense claims, employee advances) need no line. \"Document Type: -\" marks a type that carries no money (by default Task, Leave Application, Shift Request, Attendance Request, Appraisal); never a built-in money type or a payment. Any other type with a Currency field is money, and the phone does not decide it until its amount can be read (one field named grand_total, base_grand_total, total, paid_amount or amount), so name its amount field here. Checked on save."
+  },
+  {
+   "fieldname": "column_approvals",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "approval_amend_doctypes",
+   "fieldtype": "Small Text",
+   "label": "Amended from the phone",
+   "description": "One document type per line whose cancelled documents may be amended from the phone (Frappe's own amend permission still applies). Empty: Purchase Order, Purchase Invoice, Purchase Receipt, Material Request, Stock Entry, Expense Claim, Employee Advance, Leave Application. \"none\": no type. Payment Entry, Payment Order, Payroll Entry, Salary Slip, Journal Entry and Payment Request are refused: payments are amended on the Desk only."
   }
  ],
  "permissions": [
@@ -200,7 +226,7 @@
   }
  ],
  "creation": "2026-11-30 17:00:00.000000",
- "modified": "2026-12-01 18:00:00.000000",
+ "modified": "2026-12-13 12:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "sort_field": "modified",

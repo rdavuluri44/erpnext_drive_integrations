@@ -227,5 +227,20 @@ class EditorFileNameTests(unittest.TestCase):
         self.assertIn('min-width:76px', page)                        # room for the file menu and the close button
 
 
+
+class SheetViewTipTests(unittest.TestCase):
+    """Owner, 22 December 2026: ONLYOFFICE's "You are in Sheet View mode" tip is off for everyone."""
+
+    def test_the_tip_is_switched_off_before_the_first_view_is_entered(self):
+        line = "try { w.Common.Utils.InternalSettings.set('sse-hide-sheet-view-tip', true); } catch (e) {}"
+        self.assertIn(line, PATCHED)
+        self.assertLess(PATCHED.index(line), PATCHED.index('                ensure();'))
+
+    def test_the_key_is_the_one_the_pinned_editor_reads(self):
+        # web-apps v10.0.0.169, apps/spreadsheeteditor/main/app/controller/Statusbar.js: the tip shows unless
+        # Common.localStorage "sse-hide-sheet-view-tip" or Common.Utils.InternalSettings of the same key is set.
+        self.assertEqual(RECORD['version'], '10.0.0 build 169', 're-check the key in Statusbar.js after an upgrade')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

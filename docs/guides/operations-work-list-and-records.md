@@ -23,20 +23,24 @@ replaced, closed when done, and tied to the decision log, the SOPs and these gui
 
 ## 3. The workflow
 
-1. **A new piece of work** becomes a P item before a pull request: why, what, how it is tested, what it depends on,
+1. **Phone app only, before anything else:** the weekly Sunday plan (P300, `AGENTS.md`, "Phone app: one plan a
+   week"): proposals (problem, then solution) reviewed by the owner's agent, agreed by the owner, the MD and both agents
+   at the Sunday meeting; only then the P item. During the week, planned pull requests are merged by the owner's agent
+   under the conditions in `AGENTS.md`; any change stops that and goes back to the owner and the MD.
+2. **A new piece of work** becomes a P item before a pull request: why, what, how it is tested, what it depends on,
    and its state (open, in progress, blocked, parked, recurring, done, closed). Its home is one app; the `**App:**`
    line names the other apps it touches.
-2. **Related items** (same module, stack or decision, or one depends on the other) are built on one branch, tested
+3. **Related items** (same module, stack or decision, or one depends on the other) are built on one branch, tested
    together and merged as one release; each keeps its own state.
-3. **Every change to an item:** edit it in its app list, run `tools/p_index.py` (the index), then regenerate the
+4. **Every change to an item:** edit it in its app list, run `tools/p_index.py` (the index), then regenerate the
    public copy with the private `tools/publish_p_list.py --public-docs <this repository's docs>`, read its report, and
    open a pull request here for the owner.
-4. **An item finished, redundant or irrelevant:** close it in the same session with `tools/p_close.py --finished` or
+5. **An item finished, redundant or irrelevant:** close it in the same session with `tools/p_close.py --finished` or
    `--item Pnn --outcome completed|redundant|irrelevant|superseded --reason "..."`; it leaves one line in the closed
    log, and numbers are never reused. Then refresh and publish.
-5. **Every decision** goes into the decision log in the same change that implements it, into the SOP when it creates
+6. **Every decision** goes into the decision log in the same change that implements it, into the SOP when it creates
    or changes a manual step, and into the workflow guide of that workflow.
-6. **Commits, pull requests, release records and handovers** refer to the P numbers.
+7. **Commits, pull requests, release records and handovers** refer to the P numbers.
 
 **Exceptions:**
 - **The leak scan finds a sensitive token:** the tool refuses to publish; fix the rules or the text, never shorten the
@@ -50,6 +54,13 @@ replaced, closed when done, and tied to the decision log, the SOPs and these gui
   contributors and agents without replaying conversations; a stack is changed and promoted once.
 - **The P list is published in full, with identifiers replaced; never shortened or summarised.** Decision log, "The P
   list is published in full, with identifiers replaced" (owner, 21 November 2026).
+- **Phone app: one plan a week, agreed on Sunday by the owner, the MD and both agents; full speed on it during the
+  week, no detours and no additions; production stays with the owner.** Owner, 19 December 2026: "we sit together and plan once in a week. Sunday. like we'll have first of such meeting tomorrow / what we all agree, we go full speed and you both will work in synch and you do merges without asking me as long as you both agree and you dont have conflict / this way, we can plan 1 week at a time"; then
+  "once agreed on a weekly plan, no detours and no additions. if any additional or change of plans, we stop auto mode and decide together again"; then "phone app only, production stays with me. go". Decision log, "Phone app: one plan a week" (P300). It builds on the earlier rule of the
+  same day:
+- **Phone app: a work item only when the owner and the MD both agree, after the owner's agent has reviewed the
+  proposal; nobody works on it before.** Owner, 19 December 2026: "app's gone so much beyond the original plan / colleagues agent is aggressively building so much features i'm not aware of / best if we could discuss and agreed on the plan whenever theres a change"; then "its not like whose go / as far as mobile app is concerned, both has to agree before one p item is registered and anybody starts woring on it"; then "what the agent is proposing, review and think about any better ways of doing it / bring it to me of your agreemen or disagreement / then it goes to build"; and
+  "this way we can consolidate our position, efforts and we will not drift off our objectives". Decision log, "Phone app: a work item only when the owner and the MD both agree" (P300).
 - **The P list is organised by app.** Decision log, "The P list is organised by app" (owner, 21 November 2026).
 - **Only open work stays in the list; numbers are never reused.** Decision log, "Only open work stays in the P list"
   (owner, 21 November 2026).

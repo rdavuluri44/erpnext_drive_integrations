@@ -30,9 +30,31 @@ saves and recovers stuck files.
 2. The ONLYOFFICE icon at the far left of the header opens About (developer, modification, licence). The tabs
    follow. Drive's ⋮ sits between the file name and the editor's ✕, which closes the file. If a file never
    loads, leave it with the browser's Back.
-3. In a spreadsheet, each person works in their own sheet view ("Private - <name>"), so their filters and sorting
-   don't change what others see.
+3. In a spreadsheet, each person works in their own sheet view, so their filters don't change what others see.
+   Sorting changes the row order for everyone. Before a person's first sort in a file, the editor asks whether to go
+   ahead. (Owner, 22 December 2026; decision "Sorting is shared".)
+   - **The question:** "This file may be used by other people, and sorting can't be kept private: it changes the row order for everyone. Sort only if this is your own file. Do you still want to sort?" with **Sort** and **Cancel**. Cancel (or Esc) changes nothing and shows nothing
+     more. Sort runs the sort; no more questions until the file is opened again. If the sort itself fails,
+     ONLYOFFICE's own message shows, as before. Filters never ask.
 4. Changes reach Drive every 2 to 3 minutes while the file is open, and within seconds of closing it.
+5. In a filtered spreadsheet, **Alt+;** selects only the visible cells, and Ctrl+V or Ctrl+D on that selection writes
+   only into the visible rows (our plugin, P253): [visible cells](visible-cells.md).
+6. **Open another file from the editor:** Drive's ⋮ → **Open** shows Drive's file list over the editor (P275). It
+   covers about three quarters of the screen. Its left pane lists **Files changed recently**: the ten files the
+   person can reach in Drive that changed last, newest first, only kinds the editor opens, and not the file already
+   open; the list is left out when there are none. A click on one, or on a file in the list, opens it in a new tab;
+   **Esc** or **Cancel** closes the window (Esc first closes one of Drive's own menus if one is open in it).
+7. **Keys in spreadsheets** (P275, 20 December 2026; the same on a PC and a thin client): Alt+PageUp / Alt+PageDown
+   previous and next sheet (ONLYOFFICE's own); Alt+↑ / Alt+↓ as before (drop-down lists, pick from list, a column's
+   filter). ~~Alt+Home / Alt+End~~ (16 December 2026) replaced: Chrome takes Alt+Home. After Alt+; a note says
+   "N visible rows selected" for about 3 seconds. **Ctrl+PageUp / Ctrl+PageDown** move between the Desk's tabs (Drive
+   and its open files; thin clients only), in every editor, taken by the editor's start page before ONLYOFFICE; in
+   spreadsheets the tab switch wins over ONLYOFFICE's own Ctrl sheet keys (owner, 20 December 2026, P277: "these both
+   will change with my present request Ctrl+Pg.up/down"; on a PC Chrome keeps these keys for its own tabs).
+   **Ctrl+Tab** in any editor goes to the Desk's application switcher on a thin client (Alt+Tab until 24 December
+   2026, P198; ONLYOFFICE itself uses Ctrl+Tab only as the browser's next tab, so nothing of the editor's is lost).
+   **Alt+PageUp / Alt+PageDown** stay ONLYOFFICE's own: the previous / next sheet in spreadsheets. Details:
+   [visible cells](visible-cells.md), [Desk](desk-portal.md).
 
 **Exceptions:**
 - **Before uploading a spreadsheet, clear its filters** ([spreadsheet upload](../sop/spreadsheet-upload.md)).
@@ -42,10 +64,17 @@ saves and recovers stuck files.
   2. `unstick` (forced save and rescue);
   3. `unstick --yes` (closes the file for everyone);
   4. `sheetview_sanitize.py` for an unreadable sheet view, or restore an earlier version in Drive.
+- **A person's own view is made at their first filter or sort on a sheet** (owner, 22 December 2026). Opening a file
+  or moving between sheets makes no view; a person who already has a view on that sheet is moved into it. The filter
+  or sort waits until the own view exists and is applied there.
 - **Another person has View manager open,** so a private view can't be made: the editor tries again every 4 s (at
-  most 10 times per sheet and visit). A notice "Back to my view" shows when a person stays in a view that isn't
-  their own.
-- **A sheet already has 20 views:** no view is added, and the person works in the normal view.
+  most 10 times per sheet and visit). A filter or sort waits at most 20 s; then it is not applied and the notice
+  says "Your filter did not work just now. Try again." (owner, 22 December 2026; it replaced "Your filter or sort was not applied: your own view
+  could not be made just now. Try again in a moment."), with
+  "Back to my view" to try again. After a person filtered or sorted on a sheet, the notice also shows when they stay
+  in a view that isn't their own.
+- **A sheet already has 20 views:** no view is added, and the person works in the normal view (their filter or sort
+  is applied there, as before).
 - **A planned host reboot:** stop the editor first (`docker stop -t 300`), because Docker gives containers only
   15 seconds at shutdown.
 
@@ -67,8 +96,20 @@ saves and recovers stuck files.
   modified** (owner, 3 December 2026; P61). It never links to the vendor. ~~At the far right, with no action~~ (P42).
   About also stays in the side strip.
 - **Phones use the desktop editor,** because the free edition's touch editor is view-only (P42; register OFFICE-6).
-- **Private sheet views isolate filters; every person is kept in their own view** (owner, 23 November 2026;
-  decision "Private sheet views isolate filters", P61).
+- **Private sheet views isolate filters; a person's own view is made at their first filter or sort** (owner,
+  22 December 2026; decision "A private sheet view only from the first filter or sort"). Their filters never reach
+  other people. ~~Their sorting never reaches other people~~ (replaced 22 December 2026: see the next point). ~~Every person is kept in their own view, made at every sheet visit~~ (owner,
+  23 November 2026; decision "Private sheet views isolate filters", P61; replaced 22 December 2026: a view on every
+  sheet anyone opened).
+- **Sorting is shared; the editor asks before the first sort** (owner, 22 December 2026; decision "Sorting is shared
+  (ONLYOFFICE limit)"). ONLYOFFICE's sort rewrites the cells themselves, in every view, so a sort changes the row order
+  for everyone in the file, also in a private view. The first sort after opening a spreadsheet asks first (the question
+  in section 3), in our own dialog over the editor (Cancel has the focus; Tab moves between the two buttons; Esc is
+  Cancel). The question comes before anything else: before a view is made or the sort waits for it. After Sort, the
+  sort waits for the person's own view, as a filter does. ~~A one-time notice after the first sort~~ (built and
+  replaced the same day, never released). The texts outside one's own view no longer name sorting: "You are in "<view name>", another person’s view:
+  filters you change here change it for them." and "You are in the shared Default view: filters you change here change
+  it for everyone."
 - **One header row in every editor; a new view is recognised by being new** (owner, 28 November 2026; decision
   "One header row in every office editor", P117). The "Editing" mode button of text documents is hidden, and
   Track changes stays on the Collaboration tab.
@@ -76,10 +117,52 @@ saves and recovers stuck files.
   decision "Editor file safety", P61).
 - **The editor stays registered with Drive after every Drive restart** (decision of 25 November 2026, P80).
 - **Filters are cleared before a spreadsheet is uploaded** (owner, 3 December 2026; P61). Why: with an active date
-  filter on a sheet, a new sheet view makes the save fail, and private views are made automatically.
+  filter on a sheet, a new sheet view makes the save fail, and private views are made at the first filter or sort.
 - **File name at the bottom** (owner, 4 December 2026): the file name is in the bottom bar, left of "Filter mode" in
   spreadsheets and left of the language and zoom controls in documents and presentations; the top right keeps the
   ⋮ and the ✕ on every screen size.
+
+- **The Open dialog is large, closes with Esc and lists files changed recently** (owner, 16 December 2026, "agreed,
+  go"; P275, first version of P268). The size: about 75% of the screen (87% of its width and height; before, Drive's
+  own 80% by 60%). "Changed", not "opened": Drive keeps no record of who opened a file, and its search has no
+  "changed by" either, so the list holds the files the person can reach (own, shared and spaces) that changed last,
+  by whoever. It is read from Drive's own search (`mtime:"last 7 days"`, widened to 30 days, this year and last year
+  until ten are found). Opening uses Drive's own link `/f/<file id>` in a new tab, as a pick in the dialog does.
+- **No "Sheet View mode" tip** (owner, 22 December 2026: "when we open a file first time in editor, it shows a
+  dialogue on private views and it repeats if not clicked on it. if possible make this goaway. we dont need it first
+  time neither want it to annoy users"). ONLYOFFICE's tip "You are in Sheet View mode ..." never shows, for anyone.
+- **Sheet keys** (owner, 16 December 2026, P275): see [visible cells](visible-cells.md).
+
+- **Locale: India by default, set once for the ERP and the editor** (owner, 22 December 2026: "build 'locale' as
+  configurable item with default set to india / force date format in dd-mmm-yy format as far as possible / give
+  thousand separator in indian style (lakhs and crores, not in millions) xx,xx,xx,xxx / add few more locale
+  parameters specific to india / let all this captured and configured in onlyoffice / as default"). ~~US formats in
+  the editor~~ (oCIS sends no region, so the editor followed the language, en-US).
+  - **Where it is set:** Desk Web Settings, field "Locale" (System Manager): India (default) or United Kingdom.
+    Refused otherwise (`locale_not_offered`). Every change is in the document's history.
+  - **The editor:** new and "General" cells follow the locale's region (India: en-IN, lakh and crore grouping,
+    Indian dates, the rupee). A cell or column already formatted in a file (for example m/d/yyyy) keeps its format;
+    pick the cells and choose the format again to change them. When Drive is opened outside the Desk before the Desk
+    has told it the locale, the editor uses en-IN.
+  - **Typed dates in India read dd-mmm-yy** (owner, 22 December 2026: "i want dd-mmm-yy to be default date format in
+    spreadsheet"; "go, add 22-Dec-26 to this release"). With the India region, a date typed as 22-12-26, 22/12/2026,
+    22-Dec-26 or 2026-12-22 becomes a date shown as 22-Dec-26. Day first: 05-01-27 is 5 January 2027. dd-mmm-yy is
+    first in English (India)'s list of date formats (Format cells, Date, after the short and long date). While a date
+    is being edited, the formula bar shows it as 22-12-2026, with the full year, so a year is never cut to two
+    digits. TODAY() and DATE() still show 22-12-2026 (the region's short date) unless formatted. Other regions are
+    unchanged. If an editor upgrade changes ONLYOFFICE's code, the editor starts without this and its start log says
+    "NOT applied (register OFFICE-11)"; typed dates then read 22-12-2026 again.
+  - **The ERP:** System Settings' date format dd-mm-yyyy (Frappe offers no dd-MMM-yy), number format
+    `#,##,###.##` (amounts in words then read in lakhs and crores), first day of the week Monday; country India,
+    currency INR and time zone Asia/Kolkata only when empty. A format an admin chose in System Settings is kept: only
+    an empty value, Frappe's own fallback (yyyy-mm-dd, #,###.##, Sunday) or the previous locale's value is replaced.
+    Applied once at install, once at the update that brings it, and when the setting changes. Time is 24-hour in
+    Frappe (both of its choices are).
+  - **Our own pages and mails:** dates read dd-MMM-yy (22-Dec-26), date and time "22-Dec-26, 14:05": onboarding mails
+    and pages, the shared-file page, the team Inbox, the private network pages, the thin-client session log and the
+    test-refresh panel. Reports drawn by Frappe's Desk follow System Settings (dd-mm-yyyy).
+  - **Financial year April to March:** ERPNext keeps it in its Fiscal Year records, made with the company; the locale
+    does not make company data.
 
 ## 5. In the code
 
@@ -87,14 +170,15 @@ saves and recovers stuck files.
 |:--|:--|
 | Patched start page and the unchanged original | `integrations/onlyoffice/editor-wopi.ejs`, `editor-wopi.original.ejs`, `upstream.json` |
 | Stack and editor config | `deployment/stacks/editor-onlyoffice.compose.json`, `deployment/config/onlyoffice-local-production-linux.json` |
-| Drive's side while the editor is open | `integrations/drive/workspace.js` |
+| Drive's side while the editor is open | `integrations/drive/workspace.js` (the Open dialog: its last block, P275) |
 | File safety | `tools/editor_safety.py` (`forgotten`, `rescue`, `unstick KEY [--yes]`, `watch`), examples in `integrations/onlyoffice/` |
 | Repair of unreadable sheet views | `sheetview_sanitize.py` |
 | Upgrade helper | `tools/refresh_editor_original.py` |
 | Date-filter re-check | `tools/onlyoffice_filter_check.py`, record `integrations/onlyoffice/filter-view-check.json` |
-| Tests | `tests/test_onlyoffice_editor.py`, `test_onlyoffice_private_views.py`, `test_onlyoffice_sheetview_filter.py`, `test_editor_safety.py` |
-| Date-filter correction | `integrations/onlyoffice/patch_sdkjs.py`, run before the editor starts |
-| Upstream register | OFFICE-1 to OFFICE-8 |
+| Tests | `tests/test_onlyoffice_editor.py`, `test_onlyoffice_private_views.py`, `test_onlyoffice_sheetview_filter.py`, `test_editor_safety.py`, `test_drive_open_dialog.py`, `test_site_locale.py` |
+| Locale (ERP and editor region) | `erpnext_drive_integrations/portal/site_locale.py`, Desk Web Settings, patch `portal/patches/locale_defaults.py` |
+| Date-filter correction, India typed dates (dd-mmm-yy) | `integrations/onlyoffice/patch_sdkjs.py`, run before the editor starts |
+| Upstream register | OFFICE-1 to OFFICE-11 |
 
 **Settings:**
 
@@ -104,6 +188,9 @@ saves and recovers stuck files.
 | Private views per sheet | at most 20 (`MAX_VIEWS`) | start page |
 | Retry of a refused view | every 4 s, at most 10 per sheet and visit | start page |
 | Light/dark answer wait | 0.8 s, then light | start page |
+| Region of new and "General" cells | the site's locale (Desk Web Settings `locale`, default India: en-IN); en-IN when Drive does not answer | start page, `workspace.js`, Desk page |
+| Open dialog: files changed recently | 10, newest first; search windows 7 days, 30 days, this year, last year; up to 500 results each | `workspace.js` (fixed) |
+| Open dialog size | 87% of the width and height | `workspace.js` (fixed) |
 | Editor stop time | 5 minutes | stack |
 | Safety watch | every 5 minutes; disk alarm at 80 %; cache alarm at 2048 MB | `editor-safety.example.json` |
 | Cache expiry | ONLYOFFICE's own: folders older than one day, hourly | image default (not changed) |
@@ -121,4 +208,4 @@ document or a Drive file.
   [planned-reboot.md](../sop/planned-reboot.md),
   [spreadsheet-upload.md](../sop/spreadsheet-upload.md).
 - Guides: [drive-and-work-photos.md](drive-and-work-photos.md), [admin-alerts.md](admin-alerts.md).
-- Work items: P42, P61, P80, P117.
+- Work items: P42, P61, P80, P117, P275.

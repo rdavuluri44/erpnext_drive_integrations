@@ -49,6 +49,7 @@ def _match(doc, filters):
 class Store:
     def __init__(self):
         self.rows = {}
+        self.transfers = {}      # P311: LocalSend Transfer
 
     def get_all(self, doctype, filters=None, fields=None, limit=None, order_by=None, limit_start=0,
                 limit_page_length=None, pluck=None):
@@ -56,8 +57,9 @@ class Store:
             return list(FRAPPE.users)
         if doctype == 'Has Role':
             return [user for user, roles in FRAPPE.roles.items() if filters['role'] in roles]
-        assert doctype == 'Thin Client Session'
-        out = [dict(d) for d in self.rows.values() if _match(d, filters)]
+        assert doctype in ('Thin Client Session', 'LocalSend Transfer')
+        rows = self.transfers if doctype == 'LocalSend Transfer' else self.rows
+        out = [dict(d) for d in rows.values() if _match(d, filters)]
         if order_by == 'started_at desc':
             out.sort(key=lambda d: d['started_at'], reverse=True)
         if limit_page_length:
@@ -96,8 +98,9 @@ def make_frappe():
                 frappe.existing_roles.add(self['role_name'])
                 frappe.inserted.append(dict(self))
                 return self
-            assert self['name'] not in store.rows, 'a duplicate row'
-            store.rows[self['name']] = {k: v for k, v in self.items() if k != 'doctype'}
+            rows = store.transfers if self['doctype'] == 'LocalSend Transfer' else store.rows
+            assert self['name'] not in rows, 'a duplicate row'
+            rows[self['name']] = {k: v for k, v in self.items() if k != 'doctype'}
             return self
 
         def db_insert(self):
@@ -114,8 +117,25 @@ def make_frappe():
     def set_single_value(doctype, field, value):
         frappe.single[field] = value
     frappe.db = types.SimpleNamespace(set_value=set_value, exists=exists, set_single_value=set_single_value,
-                                      get_single_value=lambda doctype, field: frappe.single.get(field))
-    frappe.delete_doc = lambda doctype, name, **kw: store.rows.pop(name)
+                                      get_single_value=lambda doctype, field: frappe.single.get(field),
+                                      sql_list=lambda query, values=(): [k for k in frappe.single
+                                                                         if not isinstance(frappe.single[k], list)])
+    model = types.ModuleType('frappe.model')
+    document = types.ModuleType('frappe.model.document')
+
+    class Document(dict):
+        def __init__(self, data=None, new=True):
+            super().__init__(data or {})
+            self.new = new
+
+        def is_new(self):
+            return self.new
+    document.Document = Document
+    model.document = document
+    frappe.model = model
+    sys.modules.update({'frappe.model': model, 'frappe.model.document': document})
+    frappe.delete_doc = lambda doctype, name, **kw: (store.transfers if doctype == 'LocalSend Transfer'
+                                                     else store.rows).pop(name)
     utils = types.ModuleType('frappe.utils')
     utils.get_fullname = lambda user: {'ann@example.com': 'Ann Example'}.get(user, user)
     utils.get_system_timezone = lambda: 'UTC'
@@ -129,6 +149,7 @@ def make_frappe():
 
 FRAPPE = make_frappe()
 from erpnext_drive_integrations.thinclient_sessions import api, rules, setup  # noqa: E402
+from erpnext_drive_integrations.thinclient_sessions import desk, localsend, localsend_api  # noqa: E402
 
 SID = 'a' * 32
 SID2 = 'b' * 32
@@ -166,7 +187,8 @@ class Settings(unittest.TestCase):
     def test_defaults_in_one_place(self):
         self.assertEqual({k: v[:3] for k, v in rules.SETTINGS.items()},
                          {'idle_minutes': (10, 2, 60), 'retention_days': (90, 30, 365), 'short_minutes': (5, 1, 30),
-                          'short_per_day': (3, 1, 20), 'short_gap_minutes': (30, 0, 240)})
+                          'short_per_day': (3, 1, 20), 'short_gap_minutes': (30, 0, 240),
+                          'localsend_retention_days': (365, 30, 3650), 'ticket_max_hours': (24, 1, 24)})
         self.assertEqual({k: v[0] for k, v in rules.SWITCHES.items()}, {'short_sessions': True})
         s = rules.clean({})
         self.assertTrue(s['short_sessions'])              # short sessions on by default
@@ -202,6 +224,8 @@ class Settings(unittest.TestCase):
             self.assertEqual(self.code({key: low - 1}), 'tc_setting_out_of_range', key)
             self.assertEqual(self.code({key: high + 1}), 'tc_setting_out_of_range', key)
             self.assertEqual(self.code({key: 'soon'}), 'tc_setting_not_a_number', key)
+        rules.check({'ticket_max_hours': 24})
+        self.assertEqual(self.code({'ticket_max_hours': 25}), 'tc_setting_out_of_range')   # P350: never past 24
         rules.check({'short_sessions': 0})
         rules.check({'short_sessions': True})
         self.assertEqual(self.code({'short_sessions': 2}), 'tc_setting_out_of_range')
@@ -428,7 +452,7 @@ class Ticket(unittest.TestCase):
 
     def test_a_ticket_is_read_back_and_a_changed_one_refused(self):
         t = rules.make_ticket(self.KEY, SID, 'ann@example.com', 'personal', 'thinclient-a1b2c3', 'Asia/Kolkata', 1)
-        self.assertEqual(rules.read_ticket(self.KEY, t)['u'], 'ann@example.com')
+        self.assertEqual(rules.read_ticket(self.KEY, t, 1, 24)['u'], 'ann@example.com')
         version, body, mac = t.split('.')
         claim = json.loads(rules._unb64(body))
         claim['u'] = 'boss@example.com'
@@ -437,8 +461,49 @@ class Ticket(unittest.TestCase):
                     rules.make_ticket(rules.ticket_key('another key'), SID, 'ann@example.com', 'work',
                                       'thinclient-a1b2c3', '', 1)):
             with self.assertRaises(rules.Refused) as caught:
-                rules.read_ticket(self.KEY, bad)
+                rules.read_ticket(self.KEY, bad, 1, 24)
             self.assertEqual(caught.exception.code, 'tc_bad_ticket')
+
+    def _signed(self, claim):
+        body = json.dumps(claim, separators=(',', ':'), sort_keys=True).encode()
+        return 'v1.' + rules._b64(body) + '.' + rules._b64(rules.hmac.new(self.KEY, b'v1.' + body,
+                                                                          rules.hashlib.sha256).digest())
+
+    def test_the_ticket_age_counts_from_its_signed_time(self):
+        """MD, 21 December 2026: a ticket older than 24 hours, or more than 5 minutes ahead, is refused."""
+        issued = 1_800_000_000
+        t = rules.make_ticket(self.KEY, SID, 'ann@example.com', 'work', 'thinclient-a1b2c3', '', issued)
+        self.assertEqual(rules.read_ticket(self.KEY, t, issued + 23 * 3600 + 59 * 60, 24)['u'], 'ann@example.com')
+        self.assertEqual(rules.read_ticket(self.KEY, t, issued - 300, 24)['t'], issued)   # 5 min ahead: allowed
+        for now, hours in ((issued + 24 * 3600 + 60, 24), (issued - 301, 24), (issued - 3600, 24),
+                           (issued + 2 * 3600, 1)):
+            with self.assertRaises(rules.Refused) as caught:
+                rules.read_ticket(self.KEY, t, now, hours)
+            self.assertEqual(caught.exception.code, 'tc_old_ticket', (now - issued, hours))
+
+    def test_a_changed_time_or_a_ticket_without_one_is_refused(self):
+        issued = 1_800_000_000
+        t = rules.make_ticket(self.KEY, SID, 'ann@example.com', 'work', 'thinclient-a1b2c3', '', issued)
+        version, body, mac = t.split('.')
+        claim = json.loads(rules._unb64(body))
+        claim['t'] = issued + 30 * 86400            # a newer time, kept under the old signature
+        forged = '.'.join([version, rules._b64(json.dumps(claim, separators=(',', ':'), sort_keys=True).encode()),
+                           mac])
+        good = dict(claim, t=issued)
+        no_time = {k: v for k, v in good.items() if k != 't'}
+        for bad in (forged, self._signed(no_time), self._signed(dict(good, t=str(issued))),
+                    self._signed(dict(good, t=float(issued))), self._signed(dict(good, t=True))):
+            with self.assertRaises(rules.Refused) as caught:
+                rules.read_ticket(self.KEY, bad, issued, 24)
+            self.assertEqual(caught.exception.code, 'tc_bad_ticket')
+
+    def test_the_age_is_an_admin_setting_of_24_hours_by_default(self):
+        self.assertEqual(rules.clean({})['ticket_max_hours'], 24)
+        self.assertEqual(rules.clean({'ticket_max_hours': 8})['ticket_max_hours'], 8)
+        self.assertEqual(rules.clean({'ticket_max_hours': 0})['ticket_max_hours'], 24)
+        self.assertEqual(rules.clean({'ticket_max_hours': 1})['ticket_max_hours'], 1)
+        self.assertEqual(rules.clean({'ticket_max_hours': 25})['ticket_max_hours'], 24)   # never longer than 24
+        self.assertEqual(rules.clean({'ticket_max_hours': 1000})['ticket_max_hours'], 24)
 
 
 # ---------- the calls, end to end on a small Frappe ----------
@@ -448,6 +513,7 @@ class CallsBase(unittest.TestCase):
 
     def setUp(self):
         FRAPPE.store.rows.clear()
+        FRAPPE.store.transfers.clear()
         FRAPPE.single = {'devices': [{'device': 'thinclient-a1b2c3', 'site': 'Head office', 'company': 'Co A'}],
                          'sites': [], 'restricted_hours': []}
         FRAPPE.roles = {'ann@example.com': ['Employee', ROLE], 'boss@example.com': ['System Manager', ROLE],
@@ -537,7 +603,7 @@ class Calls(CallsBase):
         self.assertEqual((first['short'], first['policy']['ends_at'], first['policy']['end_reason'],
                           first['policy']['warn_seconds']), (True, self.now + 300, 'short-session', 60))
         self.assertTrue(self.row(f'{1:032x}')['short'])
-        self.assertEqual(rules.read_ticket(api._key(), first['ticket'])['h'], 1)
+        self.assertEqual(rules.read_ticket(api._key(), first['ticket'], self.now, 24)['h'], 1)
         self.event(first['ticket'], 'start', self.now)
         self.assertEqual(self.ticket('personal', f'{2:032x}')['error'], 'tc_short_gap')      # one still open
         self.now += 300
@@ -597,6 +663,19 @@ class Role(unittest.TestCase):
         FRAPPE.users.append('later@example.com')
         self.assertEqual(setup.install(), 0)
         self.assertNotIn(ROLE, FRAPPE.roles['old@example.com'])
+
+    def test_the_settings_defaults_are_stored_and_never_overwritten(self):
+        """P311 test-site finding (20 December 2026): the form showed 0 for idle_minutes, retention_days and
+        localsend_retention_days, never stored; the migrate stores each missing setting's default."""
+        FRAPPE.single = {'role_backfill_done': 1, 'idle_minutes': 25}
+        added = setup.store_defaults()
+        self.assertEqual(FRAPPE.single['idle_minutes'], 25)                  # the admin's value stays
+        self.assertEqual((FRAPPE.single['retention_days'], FRAPPE.single['localsend_retention_days']), (90, 365))
+        self.assertEqual(FRAPPE.single['short_sessions'], 1)
+        self.assertNotIn('idle_minutes', added)
+        self.assertEqual(setup.store_defaults(), [])                         # the next migrate: nothing to add
+        setup.install()
+        self.assertEqual(FRAPPE.single['localsend_retention_days'], 365)
 
     def test_a_new_person_gets_it_when_created(self):
         class User(dict):
@@ -665,6 +744,7 @@ class CallsMore(CallsBase):
         row = self.row()
         self.assertEqual((row['started'], row['ended'], row['duration']), (self.T0, self.T0 + 1800, 1800))
         FRAPPE.store.rows.clear()
+        FRAPPE.store.transfers.clear()
         self.event(answer['ticket'], 'end', self.T0 + 1800, 'sign-out')
         self.event(answer['ticket'], 'end', self.T0 + 1800, 'sign-out')
         self.assertEqual(len(FRAPPE.store.rows), 1)
@@ -675,6 +755,27 @@ class CallsMore(CallsBase):
         got = self.event('v1.e30.AAAA', 'start', self.T0)
         self.assertEqual((got['ok'], got['error']), (False, 'tc_bad_ticket'))
         self.assertEqual(FRAPPE.local.response['http_status_code'], 403)
+
+    def test_an_old_ticket_adds_nothing_and_the_setting_counts(self):
+        t = self.ticket('work')['ticket']
+        self.now = self.T0 + 23 * 3600 + 59 * 60
+        self.assertTrue(self.event(t, 'beat', self.now)['ok'])
+        FRAPPE.store.rows.clear()                           # deleted: an old ticket must not write it again
+        self.now = self.T0 + 24 * 3600 + 60
+        got = self.event(t, 'beat', self.now)
+        self.assertEqual((got['ok'], got['error']), (False, 'tc_old_ticket'))
+        self.assertEqual(FRAPPE.local.response['http_status_code'], 403)
+        self.assertEqual(FRAPPE.store.rows, {})
+        FRAPPE.single['ticket_max_hours'] = 48              # out of range: the 24-hour default is kept
+        try:
+            self.assertEqual(self.event(t, 'beat', self.now)['error'], 'tc_old_ticket')
+            FRAPPE.single['ticket_max_hours'] = 1           # the admin's shorter limit is applied
+            self.now = self.T0 + 3601
+            self.assertEqual(self.event(t, 'beat', self.now)['error'], 'tc_old_ticket')
+            self.now = self.T0 + 3599
+            self.assertTrue(self.event(t, 'beat', self.now)['ok'])
+        finally:
+            FRAPPE.single.pop('ticket_max_hours')
 
     def test_a_clock_far_ahead_is_held_back(self):
         answer = self.ticket('work')
@@ -812,6 +913,207 @@ console.log(JSON.stringify(out));})();
 """
 
 
+# ---------- P311: the LocalSend transfer record ----------
+
+def ls_report(**over):
+    data = {'id': 'c' * 32, 'at': CallsBase.T0 + 60, 'direction': 'sent', 'result': 'sent', 'file_name': 'Quote.pdf',
+            'file_size': 2048, 'sha256': 'AB' * 32, 'peer_alias': 'LS_john', 'peer_address': '192.168.1.20',
+            'peer_fingerprint': 'f' * 64, 'peer_verified': False}
+    data.update(over)
+    return data
+
+
+class LocalSendRecord(CallsBase):
+    """P311 (owner, 20 December 2026: "LS: server need to keep a track of who sent whom and what"; "copy not
+    requried", "only admin"): the thin client reports each send and receive with its Work session's ticket."""
+
+    def report(self, ticket, **over):
+        FRAPPE.local.response = {}
+        FRAPPE.session.user = 'Guest'
+        FRAPPE.form_dict = dict(ls_report(**over), ticket=ticket)
+        try:
+            return localsend_api.report()
+        finally:
+            FRAPPE.form_dict = {}
+
+    def test_a_send_is_recorded_with_the_tickets_person_and_thin_client(self):
+        t = self.ticket('work')['ticket']
+        self.now = self.T0 + 120
+        self.assertEqual(self.report(t), {'ok': True})
+        row = FRAPPE.store.transfers['c' * 32]
+        self.assertEqual((row['user'], row['full_name'], row['device'], row['session']),
+                         ('ann@example.com', 'Ann Example', 'thinclient-a1b2c3', SID))
+        self.assertEqual((row['direction'], row['result'], row['file_name'], row['file_size'], row['sha256']),
+                         ('Sent', 'sent', 'Quote.pdf', 2048, 'ab' * 32))
+        self.assertEqual(row['from_party'], 'Ann Example \u2713 (thinclient-a1b2c3)')
+        self.assertEqual(row['to_party'], 'LS_john ? (192.168.1.20)')
+        self.assertEqual(row['at'], api._dt(self.T0 + 60))
+        self.assertEqual((row['drive_path'], row['drive_link']), ('', ''))      # only a received, accepted file
+
+    def test_a_receive_from_a_verified_colleague_with_the_drive_copy(self):
+        t = self.ticket('work')['ticket']
+        self.report(t, direction='received', result='accepted', peer_verified=True, peer_full_name='Priya Shah',
+                    peer_address='100.64.0.7', drive_path='Personal/Downloads/Quote.pdf',
+                    drive_link='https://drive.example.com/f/abc')
+        row = FRAPPE.store.transfers['c' * 32]
+        self.assertEqual((row['from_party'], row['to_party']),
+                         ('Priya Shah \u2713 (100.64.0.7)', 'Ann Example \u2713 (thinclient-a1b2c3)'))
+        self.assertEqual((row['result'], row['drive_path'], row['drive_link']),
+                         ('accepted', 'Personal/Downloads/Quote.pdf', 'https://drive.example.com/f/abc'))
+        self.report(t, id='d' * 32, direction='received', result='virus')
+        self.assertEqual(FRAPPE.store.transfers['d' * 32]['result'], 'virus found')
+
+    def test_a_report_naming_another_person_or_thin_client_is_refused(self):
+        t = self.ticket('work')['ticket']
+        got = self.report(t, user='boss@example.com')
+        self.assertEqual((got['error'], FRAPPE.local.response['http_status_code']), ('ls_other_user', 403))
+        got = self.report(t, device='thinclient-other')
+        self.assertEqual((got['error'], FRAPPE.local.response['http_status_code']), ('ls_other_device', 403))
+        self.assertEqual(self.report(t, user='ann@example.com', device='thinclient-a1b2c3'), {'ok': True})
+        self.assertEqual(len(FRAPPE.store.transfers), 1)
+
+    def test_an_old_ticket_adds_no_transfer(self):
+        t = self.ticket('work')['ticket']
+        self.now = self.T0 + 24 * 3600 + 60
+        got = self.report(t, at=self.now)
+        self.assertEqual((got['error'], FRAPPE.local.response['http_status_code']), ('tc_old_ticket', 403))
+        self.assertEqual(FRAPPE.store.transfers, {})
+
+    def test_a_forged_ticket_or_a_personal_session_is_refused(self):
+        self.assertEqual(self.report('v1.e30.AAAA')['error'], 'tc_bad_ticket')
+        t = self.ticket('personal', SID2)['ticket']
+        self.assertEqual(self.report(t)['error'], 'ls_not_work')
+        self.assertEqual(FRAPPE.store.transfers, {})
+
+    def test_the_same_id_twice_changes_nothing_and_anothers_id_is_refused(self):
+        t = self.ticket('work')['ticket']
+        self.assertEqual(self.report(t), {'ok': True})
+        self.assertEqual(self.report(t, file_name='Other.pdf'), {'ok': True, 'duplicate': True})
+        self.assertEqual(FRAPPE.store.transfers['c' * 32]['file_name'], 'Quote.pdf')
+        other = self.ticket('work', SID2, user='boss@example.com', device='thinclient-other')['ticket']
+        got = self.report(other)
+        self.assertEqual((got['error'], FRAPPE.local.response['http_status_code']), ('ls_id_taken', 409))
+        self.assertEqual(len(FRAPPE.store.transfers), 1)
+
+    def test_an_old_ticket_cannot_add_transfers_after_its_session(self):
+        t = self.ticket('work')['ticket']
+        self.now = self.T0 + 600
+        self.event(t, 'end', self.T0 + 600, 'sign-out')
+        self.now = self.T0 + 86400
+        self.assertEqual(self.report(t, at=self.T0 + 600 + 1700), {'ok': True})     # a late report of its session
+        got = self.report(t, id='d' * 32, at=self.T0 + 600 + 1900)
+        self.assertEqual(got['error'], 'ls_outside_session')
+        got = self.report(t, id='e' * 32, at=self.T0 - 2 * 86400)
+        self.assertEqual(got['error'], 'ls_outside_session')
+
+    def test_bad_values(self):
+        t = self.ticket('work')['ticket']
+        for bad in ({'id': 'short'}, {'direction': 'both'}, {'result': 'accepted'}, {'result': 'virus'},
+                    {'file_name': ''}, {'file_size': -1}, {'file_size': 'big'}, {'sha256': 'xyz'}, {'at': 'soon'},
+                    {'peer_address': 'not an address'}, {'direction': 'received', 'result': 'accepted',
+                                                         'drive_link': 'http://plain'}):
+            got = self.report(t, **bad)
+            self.assertEqual((got['error'], FRAPPE.local.response['http_status_code']), ('ls_bad_request', 400), bad)
+        self.assertEqual(FRAPPE.store.transfers, {})
+        self.assertEqual(self.report(t, file_name='a\x00b.pdf'), {'ok': True})       # control characters go
+        self.assertEqual(FRAPPE.store.transfers['c' * 32]['file_name'], 'ab.pdf')
+
+    def test_an_offer_refused_before_the_person_is_asked(self):
+        """Coordinator, 20 December 2026, on the owner's "who sent whom and what": refused offers are recorded too."""
+        t = self.ticket('work')['ticket']
+        self.assertEqual(self.report(t, direction='received', result='refused-type', file_name='tool.exe', sha256='',
+                                     detail='file type not allowed'), {'ok': True})
+        row = FRAPPE.store.transfers['c' * 32]
+        self.assertEqual((row['result'], row['sha256'], row['from_party'], row['detail']),
+                         ('refused: type not allowed', '', 'LS_john ? (192.168.1.20)', 'file type not allowed'))
+        self.assertEqual(self.report(t, id='d' * 32, result='refused-size')['error'], 'ls_bad_request')   # not sent
+        for code in localsend.REFUSED:
+            self.report(t, id=f'{len(FRAPPE.store.transfers):032x}', direction='received', result=code)
+        self.assertEqual(len(FRAPPE.store.transfers), 1 + len(localsend.REFUSED))
+
+    def test_an_unverified_full_name_is_never_kept(self):
+        t = self.ticket('work')['ticket']
+        self.report(t, peer_full_name='The Boss')
+        row = FRAPPE.store.transfers['c' * 32]
+        self.assertEqual((row['other_full_name'], row['other_verified'], row['to_party']),
+                         ('', 0, 'LS_john ? (192.168.1.20)'))
+
+    def test_the_retention_job(self):
+        for n, days_ago in enumerate((10, 364, 366, 4000)):
+            self.now = self.T0 - days_ago * 86400 + 10
+            FRAPPE.store.rows.clear()                       # the session's row is gone: no window to check
+            t = self.ticket('work')['ticket']               # a ticket of that day (a ticket lasts 24 hours)
+            FRAPPE.store.rows.clear()
+            self.report(t, id=f'{n:032x}', at=self.now)
+        self.now = self.T0
+        self.assertEqual(localsend_api.purge(), 2)
+        self.assertEqual(sorted(FRAPPE.store.transfers), [f'{0:032x}', f'{1:032x}'])
+        FRAPPE.single['localsend_retention_days'] = 5      # out of range: the default 365 is kept
+        self.assertEqual(localsend_api.purge(), 0)
+        FRAPPE.single['localsend_retention_days'] = 30
+        self.assertEqual(localsend_api.purge(), 1)
+        self.assertEqual(sorted(FRAPPE.store.transfers), [f'{0:032x}'])
+
+    def test_admins_only_read_only_and_no_copy(self):
+        folder = ROOT / 'erpnext_drive_integrations/cloud_integrations/doctype/localsend_transfer'
+        doc = json.loads((folder / 'localsend_transfer.json').read_text(encoding='utf-8'))
+        self.assertEqual(doc['permissions'], [{'role': 'System Manager', 'read': 1, 'report': 1, 'export': 1}])
+        # P311 test-site finding: a "read only" doctype gets no list page in Frappe; the records stay immutable
+        # through the permissions above (no create, write or delete) and the controller's guard
+        self.assertNotIn('read_only', doc)
+        self.assertEqual(doc['in_create'], 1)
+        fields = {f['fieldname']: f for f in doc['fields']}
+        self.assertTrue(all(f.get('read_only') for f in fields.values() if f['fieldtype'] != 'Section Break'))
+        self.assertEqual(set(doc['field_order']), set(fields))
+        for name in ('user', 'file_name', 'result', 'direction', 'device', 'at'):
+            self.assertEqual(fields[name].get('in_standard_filter'), 1, name)
+        self.assertEqual(fields['at']['fieldtype'], 'Datetime')
+        self.assertEqual(fields['result']['options'].split('\n')[:6],
+                         ['sent', 'accepted', 'declined', 'cancelled', 'failed', 'virus found'])
+        self.assertEqual(sorted(localsend.RESULTS.values()), sorted(fields['result']['options'].split('\n')))
+        self.assertFalse({'Attach', 'Attach Image', 'Long Text'} & {f['fieldtype'] for f in fields.values()})
+        self.assertIn('erpnext_drive_integrations.thinclient_sessions.localsend_api.purge',
+                      (ROOT / 'erpnext_drive_integrations/thinclient_sessions/hooks.py').read_text(encoding='utf-8'))
+
+    def test_nobody_creates_changes_or_deletes_a_record_but_the_report_and_the_job(self):
+        from erpnext_drive_integrations.cloud_integrations.doctype.localsend_transfer.localsend_transfer import \
+            LocalSendTransfer
+        FRAPPE.local.flags = types.SimpleNamespace()
+        for call, new in (('before_insert', True), ('validate', False), ('on_trash', False)):
+            with self.assertRaises(PermissionError_) as caught:
+                getattr(LocalSendTransfer({}, new=new), call)()
+            self.assertIn('ls_read_only', str(caught.exception), call)
+        LocalSendTransfer({}, new=True).validate()                    # a new one passes validate
+        FRAPPE.local.flags.localsend_report = True
+        LocalSendTransfer({}, new=True).before_insert()
+        FRAPPE.local.flags = types.SimpleNamespace(localsend_purge=True)
+        LocalSendTransfer({}, new=False).on_trash()
+        FRAPPE.local.flags = types.SimpleNamespace()
+        source = (ROOT / 'erpnext_drive_integrations/thinclient_sessions/localsend_api.py').read_text(encoding='utf-8')
+        self.assertIn('frappe.local.flags.localsend_report = True', source)
+        self.assertIn('frappe.local.flags.localsend_purge = True', source)
+        t = self.ticket('work')['ticket']
+        self.assertEqual(self.report(t), {'ok': True})
+        self.assertFalse(FRAPPE.local.flags.localsend_report)            # set only around the insert
+
+    def test_the_menu_entry_only_for_system_manager(self):
+        FRAPPE.session.user = 'boss@example.com'
+        self.assertIn('/app/localsend-transfer', [e['url'] for e in desk.entries()])
+        FRAPPE.session.user = 'reader@example.com'
+        FRAPPE.single['log_reader_roles'] = 'HR Manager'
+        self.assertEqual([e['url'] for e in desk.entries()], ['/thin-client-sessions'])
+        FRAPPE.session.user = 'ann@example.com'
+        self.assertEqual(desk.entries(), [])
+
+    def test_every_refusal_code_and_the_setting_are_in_the_readme(self):
+        readme = (ROOT / 'erpnext_drive_integrations/thinclient_sessions/README.md').read_text(encoding='utf-8')
+        source = (ROOT / 'erpnext_drive_integrations/thinclient_sessions/localsend.py').read_text(encoding='utf-8') + \
+            (ROOT / 'erpnext_drive_integrations/thinclient_sessions/localsend_api.py').read_text(encoding='utf-8')
+        for code in sorted(set(re.findall(r"'(ls_[a-z_]+)'", source))):
+            self.assertIn(code, readme, code)
+        self.assertIn('localsend_retention_days', readme)
+
+
 class DeskPage(unittest.TestCase):
     def test_the_block_runs_only_on_a_marked_thin_client_and_before_p219(self):
         self.assertTrue(BLOCK.startswith('/* P236'))
@@ -820,8 +1122,9 @@ class DeskPage(unittest.TestCase):
         self.assertIn('<script id="ph-tc-data" type="application/json">{{ (thinclient_sessions or {}) | tojson }}'
                       '</script>', PAGE)
         self.assertIn("context.thinclient_sessions = {'user': frappe.session.user, 'csrf': get_csrf_token()}", CODE)
-        self.assertIn("'Your time here is recorded under your name.'", BLOCK)
-        self.assertIn("'Personal is starting. Nothing is saved. Your time here is recorded under your name.'", BLOCK)
+        # P236 follow-up (owner, 15 December 2026): no "your time is recorded" notice; the record itself goes on
+        self.assertNotIn('Your time here is recorded', BLOCK.split('*/', 1)[1])
+        self.assertIn("'Personal is starting. Nothing is saved.'", BLOCK)
         self.assertIn("credentials:'omit'", BLOCK)                   # no cookies to the thin client's helper
         self.assertIn('sessions_desk.entries()', CODE)
 
@@ -838,7 +1141,7 @@ class DeskPage(unittest.TestCase):
             ['/session/status', None],
             ['api.ticket', {'profile': 'work', 'session_id': sid, 'device': 'thinclient-a1b2c3', 'tz': 'Asia/Kolkata'}],
             ['/session/begin', {'session_id': sid, 'ticket': 'TK', 'profile': 'work', 'user': 'ann@example.com'}]])
-        self.assertEqual(out['work']['note'], ['Your time here is recorded under your name.'])
+        self.assertEqual(out['work']['note'], [], 'P236 follow-up: Work starts without a notice')
         self.assertEqual(out['work']['headers'][0], {'X-Thinclient-Web-Token': 'T0'})
         self.assertEqual(out['work']['headers'][1]['X-Frappe-CSRF-Token'], 'tok')
         self.assertEqual(out['work']['finished'], 0)

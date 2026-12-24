@@ -74,12 +74,18 @@ def in_range(version, text):
     span = (re.fullmatch(r'v?([\d.]+)\s*(?:–|-|to)\s*v?([\d.]+)', text) or
             re.fullmatch(r'v?(\d[\w.+-]*)\s+(?:–|-|to)\s+v?(\d[\w.+-]*)', text))
     parts = ['>=' + span[1], '<=' + span[2]] if span else [p for p in re.split(r'\s*,\s*', text) if p]
+    released = not re.search(PRE_LABEL, str(version), re.I)
     result = True
     for part in parts:
         match = re.fullmatch(r'(>=|<=|>|<|==|=)?\s*v?(\d[\w.+-]*)', part.strip())
         if not match:
             return None
         k, op = vkey(match[2]), match[1] or '='
+        if released and k == ours and re.search(PRE_LABEL, match[2], re.I):
+            # A release comes after its own pre-releases (P292: '<= v3.8.0-rc.3' does not contain 3.8.0); the
+            # numbers alone would read the bound as 3.8.0 itself.
+            result &= op in ('>=', '>')
+            continue
         result &= {'>=': ours >= k, '<=': ours <= k, '>': ours > k, '<': ours < k, '=': ours == k, '==': ours == k}[op]
     return result
 

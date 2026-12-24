@@ -1,0 +1,14 @@
+[Unit]
+Description=Check the shared virus scanner: daemon, mail filter and signature age (P273)
+
+[Service]
+Type=oneshot
+# Runs through the alert sender (tools/send_alert.py), which reports to the alert inbox; without
+# /etc/cloud-alerts/config.json it just runs the check. 48: the signature age setting (6 to 240 hours).
+ExecStart=/usr/bin/python3 /opt/cloud-alerts/send_alert.py run --if-configured --key virus-scanner --title "Virus scanner down or its signatures are old" --severity critical -- /usr/bin/python3 /opt/cloud-monitoring/scanner_probe.py --max-age-hours 48
+TimeoutStartSec=90s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# No PrivateNetwork: the sender needs the network to reach the inbox; the probe asks the scanner through Docker.

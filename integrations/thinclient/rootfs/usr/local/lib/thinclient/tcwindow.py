@@ -27,6 +27,18 @@ The compositor in use is named in /etc/thinclient/build.json ("compositor"), wri
   kept out of full screen; any other kiosk window (a page the Desk opened in a new window) is made full screen, so it
   shows no browser bars either, as a new tab of the full-screen kiosk did before. Driven over sway's IPC socket (the
   i3 IPC protocol), as root, from this module only.
+- P276 (owner, 16 December 2026): the Desk is the only window ever tiled on its workspace, so the Desk bar always keeps
+  the screen's full width. sway tiles every new window beside the one there until it is placed, and ends a full screen
+  when another window gets the keyboard: a page the Desk had opened in a new (ordinary) window was made full screen,
+  lost it when the Web window was shown, and was tiled beside the Desk (the owner's photos, 16 December 2026: the Desk
+  bar on the left half, an ordinary browser window with the Desk's Drive on the right). Now such a window floats under
+  the Desk bar before it is made full screen (where it goes back to when it leaves full screen), and after every window
+  event any window tiled beside the Desk is placed again: a Web window as the Web app is, a kiosk window under the
+  Desk bar. Every new and closed window, and every such correction, is logged ("window: ...", for the support report)
+  with who opened it and the host only: never a title, a path or a page's contents.
+- The session lock (22 December 2026): while /run/thinclient/locked exists (thinclient-lock, root), every command sent
+  here leaves out focus, full screen and workspace switches (tclock.while_locked), and the lock browser's windows (its
+  pid, in that file) are never placed, closed or refused: thinclient-lock places them itself.
 - cage, the kiosk's compositor until P219 (retired 11 December 2026), shows one window only and cannot switch: an image
   that names it reports the Web app as unavailable, and the Desk shows no "Web" button.
 
@@ -36,12 +48,14 @@ import glob
 import json
 import math
 import os
+import re
 import select
 import socket
 import struct
 import threading
 import time
 
+import tclock
 import tcwayland
 
 SWAYSOCK = os.environ.get('THINCLIENT_SWAYSOCK', '/run/thinclient-sway/ipc.sock')   # thinclient-kiosk.service
@@ -56,7 +70,47 @@ RUN_COMMAND, GET_WORKSPACES, SUBSCRIBE, GET_OUTPUTS, GET_TREE = 0, 1, 2, 3, 4
 # is refused by the helper and clamped here.
 TOP_DEFAULT, TOP_MIN, TOP_MAX = 44, 24, 400
 REPLACE_SECONDS = 0.5     # how long after a refused full screen the Web window is placed once more
+# P257: the Web app's tab strip (the Web extension's page tabs.html). Its window is known by its app id, which Chromium
+# makes from the address it was opened with (the extension's id; a site's window can never have it), and it says what
+# to show in its title: "tcweb-tabs ACTIVE HEIGHT OPEN" (tabs.js).
+STRIP_APP = 'lhoaaknafkhmaobgejemdbnnmagkahfd'      # tcsettings.WEB_EXTENSION_ID
+# P276: a fifth word, "SEQ:PATH" (PATH in base64url), asks for an address of the Desk that a Web page tried to open: it
+# opens in the Desk (thinclient-web-ctl), never in the Web browser. "-" or no fifth word: nothing asked.
+# 20 December 2026: a sixth word, "SEQ", counts Ctrl+Tab presses in the Web windows that ask for the Desk: a new number
+# hides the Web window (thinclient-web-ctl), so the Desk page's own Ctrl+Tab switcher takes over. "-": none yet.
+STRIP_TITLE = re.compile(r'^tcweb-tabs (-|[a-z][a-z0-9-]{0,31}) ([0-9]{1,4}) (-|([a-z][a-z0-9-]{0,31}):([0-9]{1,9}))'
+                         r'(?: (-|([0-9]{1,9}):([A-Za-z0-9_-]{1,2800})))?(?: (-|[0-9]{1,9}))?$')
+DESK_PATH_MAX = 2000      # the longest Desk address (path, query and fragment) handed over from the Web browser
+STRIP_MIN, STRIP_MAX = 24, 200      # the row's height in screen pixels (out of range: clamped)
+PENDING_SECONDS = 60      # a site's window that thinclient-web-ctl opened is expected for this long
 IPC_MAX = 16 * 1024 * 1024
+
+
+def log(text):
+    print(text, flush=True)
+
+
+def app_host(app_id):
+    """The host in a Chromium app window's app id ("chrome-HOST__PATH-Profile"), for the log: never the path."""
+    app_id = str(app_id or '')
+    if not app_id.startswith('chrome-'):
+        return ''
+    host = app_id[len('chrome-'):].split('__', 1)[0]
+    return host if re.fullmatch(r'[A-Za-z0-9.-]{1,253}', host) else ''
+
+
+def desk_path(encoded):
+    """P276: the Desk address a Web page asked for (base64url in the strip's title): a path on the Desk's own site
+    ("/..."), or None when it is not one."""
+    import base64
+    try:
+        path = base64.urlsafe_b64decode(encoded + '=' * (-len(encoded) % 4)).decode('utf-8')
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not path.startswith('/') or path.startswith('//') or len(path) > DESK_PATH_MAX or \
+            any(c in path for c in '\\ \t\r\n') or any(ord(c) < 32 or ord(c) == 127 for c in path):
+        return None
+    return path
 
 
 class NotAvailable(RuntimeError):
@@ -84,6 +138,23 @@ class Compositor:
 
     def users(self, web_uid, kiosk_uid):
         """Nothing to tell: one window only."""
+
+    # P257: the Web app's tabs (sway only; elsewhere a site has no window of its own to bring to the front)
+    on_open = None
+    on_desk = None      # P276: an address of the Desk a Web page asked for (thinclient-web-ctl opens it in the Desk)
+    on_switch = None    # 20 December 2026: Ctrl+Tab in a Web window (thinclient-web-ctl hides the Web window)
+
+    def activate(self, site):
+        return False
+
+    def is_open(self, site):
+        return False
+
+    def expect(self, site):
+        """Nothing to expect."""
+
+    def reset_tabs(self):
+        """Nothing to forget."""
 
     def sandbox_socket(self, path, gid):
         return None
@@ -221,11 +292,48 @@ class Sway(Compositor):
         self.shown = False              # whether the Web window belongs on the screen (a new one is placed so)
         # runs a call a moment later, off the event loop (tests run it at once)
         self.later = lambda seconds, call: threading.Timer(seconds, call).start()
+        # P257: the tab strip and the site each Web window belongs to. Until a strip window is there, every Web window
+        # is placed as one (P231's behaviour).
+        self.lock = threading.RLock()
+        self.strip = None               # the strip's window (con id)
+        self.groups = {}                # con id -> site id (None: not known) of every other Web window
+        self.app_ids = {}               # con id -> app id (a site's second window has its first window's app id)
+        self.pending = {}               # site id -> when thinclient-web-ctl opened its window
+        self.active = ''                # the site in front ('': the strip's tiles)
+        self.strip_px = 0               # the strip's row, in screen pixels (from its title)
+        self.open_seq = None            # the last request to open a site that was handed on
+        self.on_open = None             # thinclient-web-ctl: open a site's window (called with the site id)
+        self.clock = time.time
+        # P276: an address of the Desk a Web page asked for (the strip's title), handed to thinclient-web-ctl once
+        self.desk_seq = None
+        self.desk_link = None
+        self.on_desk = None
+        # 20 December 2026: Ctrl+Tab in a Web window asked for the Desk (the strip's title), handed on once
+        self.switch_seq = None
+        self.switch_wanted = False
+        self.on_switch = None
+        self.log = log
+        self.labels = {}                # con id -> what the window is, for the log ("desk", "web site tax", ...)
+        self.lock_state = tclock.STATE  # the session lock's state file (thinclient-lock, root)
 
     def users(self, web_uid, kiosk_uid):
         self.web_uid, self.kiosk_uid = web_uid, kiosk_uid
 
+    def locked(self):
+        """The session lock: None when the screen is not locked, else the lock browser's pid (0 before it runs)."""
+        return tclock.locked_pid(self.lock_state)
+
+    def is_lock_window(self, pid):
+        """A window of the lock browser (thinclient-lock places it itself; nothing here touches it)."""
+        locked = self.locked()
+        return bool(locked) and pid == locked
+
     def command(self, text):
+        if self.locked() is not None:
+            # The screen is locked: nothing is brought forward, given the keyboard, made full screen or switched to.
+            text = tclock.while_locked(text)
+            if not text:
+                return []
         ipc = self.connect()
         try:
             answer = ipc.request(RUN_COMMAND, text)
@@ -252,18 +360,22 @@ class Sway(Compositor):
             tree = self._query(GET_TREE)
         except IpcError:
             return []
-        out, stack = [], [(tree, None)]
+        out, stack = [], [(tree, None, False)]
         while stack:
-            node, ws = stack.pop()
+            node, ws, floating = stack.pop()
             if node.get('type') == 'workspace':
                 ws = node.get('name')
+            floating = floating or node.get('type') == 'floating_con'
             if node.get('pid') and isinstance(node.get('id'), int):
                 out.append({'id': node['id'], 'pid': node.get('pid'), 'uid': owner_uid(node.get('pid'), self.proc),
                             'app_id': str(node.get('app_id') or ''), 'workspace': ws,
                             'focused': bool(node.get('focused')), 'fullscreen': bool(node.get('fullscreen_mode')),
-                            'app': str(node.get('app_id') or '').startswith('chrome-')})
-            for child in reversed(node.get('nodes', []) + node.get('floating_nodes', [])):
-                stack.append((child, ws))
+                            'app': str(node.get('app_id') or '').startswith('chrome-'),
+                            'title': str(node.get('name') or ''), 'floating': floating})
+            for child in reversed(node.get('floating_nodes', [])):
+                stack.append((child, ws, True))
+            for child in reversed(node.get('nodes', [])):
+                stack.append((child, ws, floating))
         return sorted(out, key=lambda v: v['id'])
 
     def _web(self, views=None):
@@ -285,9 +397,8 @@ class Sway(Compositor):
     def web_focused(self):
         return any(v['focused'] for v in self._web())
 
-    def area(self):
-        """Where the Web window goes, relative to the Desk's workspace: (y, width, height) in sway's pixels. The Desk
-        bar's height is in the screen's pixels; sway's are those divided by the screen's scale."""
+    def _screen(self):
+        """The Desk's workspace (width, height) in sway's pixels and the screen's scale, or None."""
         width = height = None
         output, scale = None, 1.0
         try:
@@ -302,8 +413,25 @@ class Sway(Compositor):
             pass
         if not isinstance(width, int) or not isinstance(height, int) or width <= 0 or height <= 0:
             return None
+        return width, height, scale
+
+    def area(self):
+        """Where the Web window goes, relative to the Desk's workspace: (y, width, height) in sway's pixels. The Desk
+        bar's height is in the screen's pixels; sway's are those divided by the screen's scale."""
+        screen = self._screen()
+        if screen is None:
+            return None
+        width, height, scale = screen
         top = min(math.ceil(self.top / scale), height - 1)
         return top, width, height - top
+
+    def strip_height(self, area):
+        """P257: the strip's row in sway's pixels (its title gives it in screen pixels), never all of the area."""
+        screen = self._screen()
+        if area is None or screen is None or not self.strip_px:
+            return 0
+        px = max(STRIP_MIN, min(STRIP_MAX, self.strip_px))
+        return min(math.ceil(px / screen[2]), area[2] - 1)
 
     def _web_commands(self, view, show, area):
         """The commands that put one Web window where it belongs: floating, never full screen, under the Desk bar;
@@ -323,6 +451,199 @@ class Sway(Compositor):
         if not show and view['workspace'] != SCRATCH:
             cmds.append(f'{c} move scratchpad')
         return cmds
+
+    # ---------- P257: the tab strip ----------
+
+    def _is_strip(self, app_id):
+        return STRIP_APP in str(app_id or '')
+
+    def _assign(self, cid, app_id, title=''):
+        """A new Web window: the strip (by its app id), or a site's. A site's window is the one thinclient-web-ctl
+        opened for it (expected), or another window of the same app (a site's second window), or else it belongs to
+        the site in front (a window a site opened)."""
+        if cid == self.strip or cid in self.groups:
+            return
+        if self._is_strip(app_id):
+            if self.strip is None:
+                self.strip, self.open_seq = cid, None
+                self._strip_title(title)
+                return
+        app_id = str(app_id or '')
+        self.app_ids[cid] = app_id
+        same = [self.groups[c] for c, a in self.app_ids.items() if c != cid and a and a == app_id and c in self.groups]
+        now = self.clock()
+        for site in [s for s, t in self.pending.items() if now - t > PENDING_SECONDS]:
+            del self.pending[site]
+        if same:
+            self.groups[cid] = same[0]
+        elif self.pending:
+            site = min(self.pending, key=self.pending.get)
+            del self.pending[site]
+            self.groups[cid] = site
+        else:
+            self.groups[cid] = self.active or None
+
+    def take_switch(self):
+        """20 December 2026: True once after Ctrl+Tab in a Web window asked for the Desk."""
+        with self.lock:
+            wanted, self.switch_wanted = self.switch_wanted, False
+            return wanted
+
+    def take_desk_link(self):
+        """P276: the Desk address a Web page asked for since the last call, or None."""
+        with self.lock:
+            link, self.desk_link = self.desk_link, None
+            return link
+
+    def _forget(self, cid):
+        if cid == self.strip:
+            self.strip, self.active, self.strip_px, self.open_seq = None, '', 0, None
+        self.groups.pop(cid, None)
+        self.app_ids.pop(cid, None)
+
+    def _strip_title(self, title):
+        """The strip's title: the site in front, the row's height, and a request to open a site. Returns the site to
+        open (once per request), or None."""
+        m = STRIP_TITLE.match(title or '')
+        if not m:
+            return None
+        self.active = '' if m.group(1) == '-' else m.group(1)
+        self.strip_px = int(m.group(2))
+        if m.group(9) and m.group(9) != '-' and m.group(9) != self.switch_seq:
+            self.switch_seq = m.group(9)         # Ctrl+Tab in a Web window: to the Desk (once per press)
+            self.switch_wanted = True
+        if m.group(7) and m.group(7) != self.desk_seq:
+            # P276: a Web page tried to open an address of the Desk: it goes to the Desk (once per request)
+            self.desk_seq = m.group(7)
+            self.desk_link = desk_path(m.group(8))
+        if m.group(4) and m.group(5) != self.open_seq:
+            self.open_seq = m.group(5)
+            site = m.group(4)
+            if site not in self.groups.values() and site not in self.pending:
+                self.pending[site] = self.clock()
+                return site
+        return None
+
+    def expect(self, site):
+        """thinclient-web-ctl is opening this site's window: the next new Web window of a new app is it, and it is the
+        one in front."""
+        with self.lock:
+            self.pending[site] = self.clock()
+            self.active = site
+
+    def reset_tabs(self):
+        """The Web session was wiped: no strip, no sites, nothing expected."""
+        with self.lock:
+            self.strip, self.active, self.strip_px, self.open_seq = None, '', 0, None
+            self.desk_seq = self.desk_link = None
+            self.switch_seq, self.switch_wanted = None, False
+            self.groups.clear()
+            self.app_ids.clear()
+            self.pending.clear()
+
+    def is_open(self, site):
+        with self.lock:
+            return site in self.groups.values() or site in self.pending
+
+    def activate(self, site):
+        """The Desk's menu asked for a site that is open: it comes to the front (the strip follows, through Chromium's
+        focus). False when it has no window."""
+        with self.lock:
+            if self.strip is None or site not in self.groups.values():
+                return False
+            self.active = site
+            if self.shown:
+                self._apply()
+            return True
+
+    def _layout(self, views=None, focus=True):
+        """Every Web window where it belongs. With the strip: the strip under the Desk bar (all of the area on the tiles,
+        its row only while a site is in front), the site in front under the row, every other site in the scratchpad
+        with its pages. Without it: every Web window under the Desk bar, as before P257."""
+        web = self._web(views)
+        area = self.area()
+        cmds = []
+        strip = [v for v in web if v['id'] == self.strip]
+        if not strip:
+            for view in web:
+                cmds += self._web_commands(view, self.shown, area)
+            if self.shown and web and focus:
+                cmds.append(f"[con_id={web[-1]['id']}] focus")      # the newest: a site's second window, if open
+            return cmds
+        row = self.strip_height(area)
+        front = [v for v in web if v['id'] != self.strip and self.active and self.groups.get(v['id']) == self.active]
+        strip_area = area
+        if area and front and row:
+            strip_area = (area[0], area[1], row)
+        if self.shown or strip[0]['workspace'] != SCRATCH:
+            cmds += self._web_commands(strip[0], self.shown, strip_area)
+        site_area = (area[0] + row, area[1], area[2] - row) if area else None
+        for view in web:
+            if view['id'] == self.strip:
+                continue
+            show = self.shown and view in front
+            if not show and view['workspace'] == SCRATCH:
+                continue        # already waiting (sway refuses any change to a hidden scratchpad window)
+            cmds += self._web_commands(view, show, site_area)
+        if self.shown and focus:
+            target = front[-1] if front else strip[0]
+            cmds.append(f"[con_id={target['id']}] focus")
+        return cmds
+
+    def _apply(self, views=None, focus=True):
+        cmds = self._layout(views, focus)
+        if cmds:
+            self.command('; '.join(cmds))
+        return cmds
+
+    def relayout(self):
+        """Place every Web window again (a moment after a window opened: Chromium sets its own size)."""
+        try:
+            with self.lock:
+                if self.shown:
+                    self._apply(focus=False)
+        except (IpcError, OSError):
+            pass
+
+    def on_event(self, change, con):
+        """P257: a Web window's title changed (the strip's), it got the keyboard, or it closed. Returns the site to
+        open, if the strip asked for one (the caller hands it to thinclient-web-ctl outside the lock)."""
+        cid = con.get('id')
+        if not isinstance(cid, int):
+            return None
+        with self.lock:
+            if change == 'close':
+                was = cid == self.strip or cid in self.groups
+                self._forget(cid)
+                if was and self.shown:
+                    self._apply(focus=False)
+                return None
+            if self.web_uid is None or owner_uid(con.get('pid'), self.proc) != self.web_uid:
+                return None
+            if change == 'title':
+                if cid != self.strip and self.strip is None and self._is_strip(con.get('app_id')):
+                    self._forget(cid)
+                    self._assign(cid, con.get('app_id'), str(con.get('name') or ''))
+                    if self.shown:
+                        self._apply()
+                    return None
+                if cid != self.strip:
+                    return None
+                before = self.active
+                site = self._strip_title(str(con.get('name') or ''))
+                if self.shown:
+                    try:
+                        self._apply(focus=self.active != before or site is not None)
+                    except IpcError:
+                        pass            # the site to open is handed on all the same
+                return site
+            if change == 'focus' and cid == self.strip and self.active and self.shown:
+                # the person clicked the strip while a site is in front: the site keeps the keyboard and stays on top
+                front = [v for v in self._web() if v['id'] != self.strip and self.groups.get(v['id']) == self.active
+                         and v['workspace'] != SCRATCH]
+                if front:
+                    self.command(f"[con_id={front[-1]['id']}] focus")
+        return None
 
     # ---------- the interface ----------
 
@@ -344,15 +665,8 @@ class Sway(Compositor):
         self.shown = True
         try:
             self._query(GET_WORKSPACES)             # sway is there (the browser may still be starting)
-            web = self._web()
-            area = self.area()
-            cmds = []
-            for view in web:
-                cmds += self._web_commands(view, True, area)
-            if web:
-                cmds.append(f"[con_id={web[-1]['id']}] focus")      # the newest: a site's second window, if open
-            if cmds:
-                self.command('; '.join(cmds))
+            with self.lock:
+                self._apply()
         except IpcError as exc:
             raise NotAvailable(str(exc)) from None
 
@@ -377,7 +691,7 @@ class Sway(Compositor):
         closed."""
         cid = container.get('id')
         uid = owner_uid(container.get('pid'), self.proc)
-        if not isinstance(cid, int):
+        if not isinstance(cid, int) or self.is_lock_window(container.get('pid')):
             return None
         c = f'[con_id={cid}]'
         if self.personal_uid is not None and uid == self.personal_uid:
@@ -385,19 +699,32 @@ class Sway(Compositor):
             cmd = (f'{c} move container to workspace {PERSONAL}; {c} fullscreen disable; {c} floating disable; '
                    f'{c} layout tabbed; {c} focus')
         elif uid == web_uid:
-            view = {'id': cid, 'workspace': None, 'fullscreen': bool(container.get('fullscreen_mode'))}
-            cmds = self._web_commands(view, self.shown, self.area())
-            if self.shown:
-                cmds.append(f'{c} focus')
-            cmd = '; '.join(cmds)
+            with self.lock:
+                self._assign(cid, container.get('app_id'), str(container.get('name') or ''))
+                if self.strip is None:
+                    view = {'id': cid, 'workspace': None, 'fullscreen': bool(container.get('fullscreen_mode'))}
+                    cmds = self._web_commands(view, self.shown, self.area())
+                    if self.shown:
+                        cmds.append(f'{c} focus')
+                    cmd = '; '.join(cmds)
+                else:
+                    # P257: every Web window again (the strip, the site in front, the others hidden); the new window
+                    # gets the keyboard only when it is the strip or belongs to the site in front
+                    front = cid == self.strip or (self.active and self.groups.get(cid) == self.active)
+                    try:
+                        cmd = '; '.join(self._layout(focus=bool(front)))
+                    except IpcError:
+                        cmd = ''
         elif uid == kiosk_uid:
             cmd = f'{c} move container to workspace {DESK}'
             desk = self.desk_window()
             if desk is None or desk['id'] == cid:           # the Desk's own window
                 if str(container.get('app_id') or '').startswith('chrome-'):
                     cmd += f'; {c} floating disable; {c} fullscreen disable'
-            elif desk['app']:                               # a page the Desk opened in a new window
-                cmd += f'; {c} fullscreen enable'
+            elif desk['app']:
+                # a page the Desk opened in a new window: under the Desk bar first (P276: where it stays when sway ends
+                # its full screen), then full screen, so it shows no browser bars
+                cmd += '; ' + '; '.join(self._under_bar(cid)) + f'; {c} fullscreen enable'
         else:
             cmd = f'{c} kill'
         try:
@@ -406,13 +733,84 @@ class Sway(Compositor):
             pass
         return cmd
 
+    def _under_bar(self, cid):
+        """P276: a kiosk window other than the Desk floats under the Desk bar, the screen's full width (as the Web
+        window), never tiled beside the Desk."""
+        c = f'[con_id={cid}]'
+        cmds = [f'{c} floating enable']
+        area = self.area()
+        if area:
+            top, width, height = area
+            cmds += [f'{c} resize set width {width} px height {height} px', f'{c} move position 0 {top}']
+        return cmds
+
+    def label(self, view, web_uid, kiosk_uid):
+        """What a window is, for the log: never its title or path."""
+        uid, cid = view.get('uid'), view.get('id')
+        if uid == web_uid and web_uid is not None:
+            if cid == self.strip:
+                return 'web tab strip'
+            site = self.groups.get(cid)
+            host = app_host(view.get('app_id'))
+            kind = 'app window' if host or str(view.get('app_id') or '').startswith('chrome-') else 'browser window'
+            return f"web {kind} of site {site or '-'}" + (f' ({host})' if host else '')
+        if uid == kiosk_uid and kiosk_uid is not None:
+            desk = self.desk_window()
+            if desk is None or desk['id'] == cid:
+                return 'desk'
+            host = app_host(view.get('app_id'))
+            return 'desk ' + ('app window' + (f' ({host})' if host else '') if view.get('app')
+                              else 'browser window')
+        if self.personal_uid is not None and uid == self.personal_uid:
+            return 'personal'
+        return 'stranger'
+
+    def keep_desk_alone(self, web_uid, kiosk_uid, views=None):
+        """P276: the Desk is the only window tiled on its workspace, so the Desk bar keeps the screen's full width.
+        A Web window found tiled there is placed as the Web app is; a kiosk window floats under the Desk bar; anything
+        else is closed. Only while the Desk is an app window (with the Web app): a full-screen kiosk Desk covers its
+        workspace anyway. Returns the commands sent."""
+        views = self.views() if views is None else views
+        desk = self.desk_window(views)
+        if desk is None or not desk['app']:
+            return []
+        sent = []
+        for v in views:
+            if v['workspace'] != DESK or v['floating'] or v['fullscreen'] or v['id'] == desk['id'] or \
+                    self.is_lock_window(v['pid']):
+                continue
+            what = self.labels.get(v['id']) or self.label(v, web_uid, kiosk_uid)
+            self.log(f'window: tiled beside the Desk, placed again: {what}')
+            if v['uid'] == web_uid:
+                sent.append(self.place({'id': v['id'], 'pid': v['pid'], 'app_id': v['app_id']}, web_uid, kiosk_uid))
+                continue
+            cmd = '; '.join(self._under_bar(v['id'])) if v['uid'] == kiosk_uid else f"[con_id={v['id']}] kill"
+            try:
+                self.command(cmd)
+            except IpcError:
+                pass
+            sent.append(cmd)
+        return sent
+
     def refuse_fullscreen(self, container, web_uid, kiosk_uid):
         """A window asked for full screen: a Web window never gets it (it is placed again under the Desk bar); the
         Desk's app window neither (the Web window could not float above it). Returns the command, or None."""
         cid = container.get('id')
-        if not isinstance(cid, int) or not container.get('fullscreen_mode'):
+        if not isinstance(cid, int) or self.is_lock_window(container.get('pid')):
             return None
         uid = owner_uid(container.get('pid'), self.proc)
+        if not container.get('fullscreen_mode'):
+            # P276: a page the Desk opened in a new window left its full screen (sway ends it when another window
+            # gets the keyboard): it stays under the Desk bar, never tiled beside the Desk
+            desk = self.desk_window() if uid == kiosk_uid and kiosk_uid is not None else None
+            if desk and desk['id'] != cid and desk['app']:
+                cmd = '; '.join(self._under_bar(cid))
+                try:
+                    self.command(cmd)
+                except IpcError:
+                    pass
+                return cmd
+            return None
         if self.personal_uid is not None and uid == self.personal_uid:
             cmd = f'[con_id={cid}] fullscreen disable'
             try:
@@ -465,12 +863,30 @@ class Sway(Compositor):
         """Every window already there is placed as if it were new: windows made while the watch was not connected
         (sway and the kiosk browser start together, and a kiosk restart starts both again; seen in the virtual PC,
         12 December 2026: the Desk stayed full screen)."""
-        return [self.place({'id': v['id'], 'pid': v['pid'], 'app_id': v['app_id'],
+        return [self.place({'id': v['id'], 'pid': v['pid'], 'app_id': v['app_id'], 'name': v.get('title', ''),
                             'fullscreen_mode': 1 if v['fullscreen'] else 0}, web_uid, kiosk_uid) for v in self.views()]
 
+    def _log_new(self, con, web_uid, kiosk_uid):
+        """P276: who opened a window, for the support report (never its title or path)."""
+        cid = con.get('id')
+        if not isinstance(cid, int):
+            return
+        view = {'id': cid, 'uid': owner_uid(con.get('pid'), self.proc), 'app_id': con.get('app_id'),
+                'app': str(con.get('app_id') or '').startswith('chrome-')}
+        with self.lock:
+            what = self.label(view, web_uid, kiosk_uid)
+        self.labels[cid] = what
+        self.log(f'window: new {what}')
+
+    def _log_close(self, con):
+        cid = con.get('id')
+        what = self.labels.pop(cid, None)
+        if what:
+            self.log(f'window: closed {what}')
+
     def watch(self, web_uid, kiosk_uid, stop, retry_seconds=2):
-        """Follow sway's window events: place every new window, and refuse full screen where it does not belong.
-        Reconnects after a kiosk restart; returns when stop is set."""
+        """Follow sway's window events: place every new window, refuse full screen where it does not belong, and
+        follow the Web app's tab strip (P257: its title, a click on it, a window closed). Reconnects after a kiosk restart; returns when stop is set."""
         self.users(web_uid, kiosk_uid)
         while not stop.is_set():
             ipc = None
@@ -479,6 +895,7 @@ class Sway(Compositor):
                 if not ipc.request(SUBSCRIBE, json.dumps(['window'])).get('success'):
                     raise IpcError('sway refused the subscription')
                 self.sweep(web_uid, kiosk_uid)
+                self.keep_desk_alone(web_uid, kiosk_uid)
                 while not stop.is_set():
                     if not ipc.wait(1.0):
                         continue
@@ -486,11 +903,36 @@ class Sway(Compositor):
                     if not kind & 0x80000000 or not isinstance(event, dict):
                         continue
                     con = event.get('container') or {}
-                    if event.get('change') == 'new':
+                    change = event.get('change')
+                    if change == 'new':
                         if self.place(con, web_uid, kiosk_uid) and owner_uid(con.get('pid'), self.proc) == web_uid:
                             self.settle(con, web_uid, kiosk_uid)
-                    elif event.get('change') == 'fullscreen_mode':
+                        self._log_new(con, web_uid, kiosk_uid)
+                    elif change == 'fullscreen_mode':
                         self.refuse_fullscreen(con, web_uid, kiosk_uid)
+                    elif change in ('title', 'focus', 'close'):
+                        if change == 'close':
+                            self._log_close(con)
+                        site = self.on_event(change, con)
+                        if site and self.on_open:
+                            try:
+                                self.on_open(site)      # thinclient-web-ctl opens its window (outside the lock)
+                            except Exception:           # noqa: BLE001 - the watch must go on
+                                with self.lock:
+                                    self.pending.pop(site, None)
+                        if change == 'title' and self.take_switch() and self.on_switch:
+                            try:
+                                self.on_switch()        # Ctrl+Tab: thinclient-web-ctl hides the Web window
+                            except Exception:           # noqa: BLE001 - the watch must go on
+                                self.log('switch: the Web window could not be hidden for Ctrl+Tab')
+                        link = self.take_desk_link() if change == 'title' else None
+                        if link and self.on_desk:
+                            try:
+                                self.on_desk(link)      # P276: thinclient-web-ctl opens it in the Desk
+                            except Exception:           # noqa: BLE001 - the watch must go on
+                                self.log('link: the Desk address from the Web browser could not be opened')
+                    if change in ('new', 'fullscreen_mode', 'floating', 'move'):
+                        self.keep_desk_alone(web_uid, kiosk_uid)    # P276: the Desk bar keeps its full width
             except IpcError:
                 pass
             finally:

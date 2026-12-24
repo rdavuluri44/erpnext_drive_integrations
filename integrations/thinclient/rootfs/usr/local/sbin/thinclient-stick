@@ -6,13 +6,17 @@ option since 10 December 2026, owner: "capability for admin to push live upgrade
                             minute after the kiosk is up)
   thinclient-stick update   fetch a newer system from the update address, check it, write it into the idle slot and
                             make it the next start's trial (grub falls back to the good slot after two failed tries)
-  thinclient-stick status   print the slot we are running and grub's state
+  thinclient-stick status   print where this start came from (USB stick, or installed on this PC's disk with its
+                            connection), the slot we are running and grub's state with each slot's version (P250: a
+                            boot state that cannot be read is reported as such, the rest is still printed)
   thinclient-stick install  (a stick) bring the TC_INSTALL drive up to the good slot's version (P218): its install
                             bundle (install.tar, kept in the slot with the update) and the slot's system files; on a
                             stick made before P218, first add TC_INSTALL as partition 6 when there is room after the
                             last partition (else it is logged and skipped: such a stick is rewritten once)
-  thinclient-stick menu     (a desktop) write the boot menu's wait and default line from the signed settings
-                            (/etc/thinclient/boot-menu.json) into TC_DATA/grubenv, where the menu reads them (P218)
+  thinclient-stick menu     (a desktop; P313 also a stick and the PC's own disk: their start lines) write the boot
+                            menu's wait and default line from the signed settings
+                            (/etc/thinclient/boot-menu.json) into TC_DATA/grubenv, where the menu reads them (P218;
+                            P249: a wait of 0, the default, keeps the menu hidden until Space, Shift or Esc is held)
   thinclient-stick boot     (a stick or a desktop) take the good slot's boot files (shim, grub, the menu) when they
                             are newer: the menu is tried at the next starts and falls back by itself; shim and grub
                             only when this PC's firmware would start them (P222)
@@ -20,6 +24,8 @@ option since 10 December 2026, owner: "capability for admin to push live upgrade
                             "update" and "boot" do it themselves)
   thinclient-stick giveup   (thinclient-tailnet, P224) the vault does not open for a trial: give the trial up and
                             restart into the good start instead of making a new vault
+  thinclient-stick trial    (thinclient-tailnet, P227 follow-up) exit 0 when this start is a trial (a new version, or
+                            new boot files, not yet marked good), 1 when it is not, 3 when it cannot tell
 
 The stick's boot partition keeps grub's small state file (EFI/debian/grubenv): slot (good), trial (a slot just
 written), tries (starts left), version_a, version_b. Nothing secret is on the stick.
@@ -85,6 +91,10 @@ sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient')
 import tcsdboot  # noqa: E402  (P223: systemd-boot's menu)
 import tcseal  # noqa: E402  P224: the vault's seal to what started
 import tcchunks  # noqa: E402  P240: the system image's pieces, for delta updates
+import tcfwentry  # noqa: E402  the firmware boot entry named "Thin Client" (15 December 2026)
+import tcothers  # noqa: E402  P265/P266: the other systems on the PC, for the start menu
+import tcown  # noqa: E402  P274: the partitions of the device this start came from
+import tcshort  # noqa: E402  P296 follow-up: the short numbers (v1.N) the start screens show
 
 CONF = os.environ.get('THINCLIENT_UPDATE_CONF', '/etc/thinclient/update.json')
 KEYRING = os.environ.get('THINCLIENT_UPDATE_KEYRING', '/etc/thinclient/update-keyring.gpg')
@@ -103,7 +113,10 @@ INSTALL_MAX = 64 * 1024 * 1024       # the install bundle without its system fil
 BASIC_DATA = 'ebd0a0a2-b9e5-4433-87c0-68b6b72699c7'
 SHA256 = re.compile(r'^[0-9a-f]{64}$')
 MENU_CONF = os.environ.get('THINCLIENT_MENU_CONF', '/etc/thinclient/boot-menu.json')
-MENU_DEFAULTS = {'seconds': 5, 'default': 'thinclient'}   # as tcsettings.DEFAULTS['boot_menu']
+MENU_DEFAULTS = {'seconds': 5, 'default': 'thinclient', 'stick_seconds': 3}   # as tcsettings.DEFAULTS['boot_menu']
+MENU_SECONDS = (0, 30)                                     # as tcsettings.LIMITS['menu_seconds']
+STICK_SECONDS = (0, 10)                                    # as tcsettings.LIMITS['stick_seconds'] (P313)
+STICK_WAIT = 'stick_wait'   # a stick's grubenv (P313): boot_menu.stick_seconds for GRUB's line (stick-grub.cfg)
 LIST_NAMES = ('latest.json', 'latest.json.sig')   # P221: the signed list kept in each slot
 RELEASE_MARK = 'release-stick'   # P221 (owner, 12 December 2026): a slot without a signed list is refused on such a stick
 PARTIAL = '.download.json'   # P225: in the idle slot, what a broken-off update was fetching (version and checksums)
@@ -113,6 +126,13 @@ DOWNLOAD_PAUSE = float(os.environ.get('THINCLIENT_DOWNLOAD_PAUSE', '30'))   # se
 FETCHED = 'update-fetched.json'   # P240: in the slot an update wrote: how its files were fetched (support report)
 CHUNKS_KEPT = '.chunks'          # P240: in the idle slot while an update runs: the new image's piece index
 VERIFY = os.environ.get('THINCLIENT_VERIFY', '/run/thinclient-verify')
+RUN = os.environ.get('THINCLIENT_RUN', '/run/thinclient')
+# P235 fix (14 December 2026): a Universal Client trial that did not get its company back from the system it updated
+# from (thinclient-enrol leaves both signs) is not marked good while the enrolment page is shown: it goes back to that
+# system after its two starts, unless someone enrols it first (enrolling asks for the good mark again).
+ENROL_NEEDED = os.path.join(RUN, 'enrol-needed')
+NOT_MIGRATED = os.path.join(RUN, 'earlier-company-not-taken')
+UPDATE_READY = os.environ.get('THINCLIENT_UPDATE_READY', os.path.join(RUN, 'update-ready.json'))   # P258
 MEDIUM = os.environ.get('THINCLIENT_MEDIUM', '/run/live/medium')   # live-boot's mount of the running slot (a stick)
 UUID = re.compile(r'^[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}$|^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$')
 
@@ -135,9 +155,10 @@ def desktop():
 
 
 def data_device():
-    """The desktop's TC_DATA, by the ID its menu passed (tc_data=); the label only for a desktop set up before."""
+    """The desktop's TC_DATA, by the ID its menu passed (tc_data=); a stick's (and a desktop's set up before), the one
+    on the disk this start came from (P274: never a namesake on another stick or disk)."""
     uuid = cmdline_value('tc_data')
-    return f'/dev/disk/by-uuid/{uuid}' if UUID.match(uuid) else '/dev/disk/by-label/TC_DATA'
+    return f'/dev/disk/by-uuid/{uuid}' if UUID.match(uuid) else tcown.own_partition('TC_DATA')
 
 
 def read_state(path):
@@ -164,6 +185,20 @@ def write_state(path, state):
         os.fsync(handle.fileno())
 
 
+def mount_point(device, mounts='/proc/self/mounts'):
+    """Where a partition is mounted already ('' when it is not): the first line of the mount table for its device."""
+    want = os.path.realpath(device)
+    try:
+        with open(mounts, encoding='utf-8', errors='replace') as handle:
+            for line in handle:
+                fields = line.split()
+                if len(fields) >= 2 and fields[0].startswith('/dev/') and os.path.realpath(fields[0]) == want:
+                    return fields[1].replace('\\040', ' ')
+    except OSError:
+        pass
+    return ''
+
+
 @contextlib.contextmanager
 def mounted(label, rw=True):
     if label == 'TC_DATA':
@@ -173,9 +208,17 @@ def mounted(label, rw=True):
             return
         device = data_device()
     else:
-        device = f'/dev/disk/by-label/{label}'
-    if not os.path.exists(device):
+        device = tcown.own_partition(label)   # P274: on the disk this start came from
+    if not device or not os.path.exists(device):
         raise RuntimeError(f'the stick partition {label} is not there')
+    if not rw:
+        # P250: a partition that is mounted already (an update or a menu refresh writing to it at this moment) cannot be
+        # mounted a second time read-only (the kernel refuses another mount of it with other read-only flags): read it
+        # where it is. "thinclient-stick status" stopped with a traceback there.
+        where = mount_point(device)
+        if where:
+            yield where
+            return
     with tempfile.TemporaryDirectory() as folder:
         opts = ('rw' if rw else 'ro') + ',nosuid,nodev,noexec'
         subprocess.run(['mount', '-o', opts, device, folder], check=True, capture_output=True)
@@ -226,12 +269,38 @@ def good():
     slot = my_slot()
     if not slot:
         return 0   # not started from a stick
+    with mounted(state_label(), rw=False) as efi:
+        pending = trial_pending(read_state(state_path(efi)), slot)
     with mounted(state_label()) as efi:
         state = read_state(state_path(efi))
-        if state.get('slot') != slot or state.get('trial'):
+        if state.get('trial') == slot and os.path.exists(ENROL_NEEDED) and os.path.exists(NOT_MIGRATED):
+            print(f'slot {slot} is on trial and did not get its company back from the version before (the enrolment '
+                  'page is shown): not marked good. It is marked good once enrolled; else the PC goes back to the '
+                  'version before after its tries', file=sys.stderr)
+            return 0
+        if pending and state.get('trial') == pending:
+            # P259: an update started by hand before this mark wrote the other slot and made it the next start's trial;
+            # that trial is left alone (it was cleared here before, and the PC never tried that version).
+            if state.get('slot') != slot:
+                state['slot'] = slot
+                write_state(state_path(efi), state)
+                print(f'slot {slot} is now the good slot')
+            print(f'slot {pending} stays the next start\'s trial (an update written during this start)')
+        elif state.get('slot') != slot or state.get('trial'):
             state.update(slot=slot, trial='', tries='0')
             write_state(state_path(efi), state)
             print(f'slot {slot} is now the good slot')
+        try:   # this version started: an earlier give-way of the same version is no longer news
+            with open(gave_way_path(efi), encoding='utf-8') as handle:
+                if json.load(handle).get('version') == state.get('version_' + slot.lower()):
+                    os.unlink(gave_way_path(efi))
+        except (OSError, ValueError):
+            pass
+    try:   # 20 December 2026: a line written from a stick has done its work once its slot is the good one
+        if stick_lines_remove():
+            print('the line a stick wrote for this version is removed: this slot\'s own lines start it now')
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:   # never stops the good mark
+        print(f'the line written from a stick was not removed: {exc}', file=sys.stderr)
     try:
         backfill_list(slot)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:   # never stops the good mark
@@ -250,20 +319,70 @@ def good():
                     write_state(state_path(efi), state)
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:   # never stops the good mark
             print(f'boot files not moved to current: {exc}', file=sys.stderr)
-    if desktop():
-        try:
+    try:
+        if desktop():
             menu()
-        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:   # never stops the good mark
-            print(f'boot menu settings not written: {exc}', file=sys.stderr)
+        else:
+            stick_wait_state(boot_case())   # P313: GRUB's waits (sd_sync below writes systemd-boot's)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:   # never stops the good mark
+        print(f'boot menu settings not written: {exc}', file=sys.stderr)
     try:
         sd_sync()   # P223: systemd-boot's entries follow the new state (the trial's entry goes, the good one stays)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:   # never stops the good mark
         print(f'systemd-boot entries not written: {exc}', file=sys.stderr)
+    try:   # P265/P266: GRUB's menus show what applies to how this PC started
+        grub_menu_files()
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:   # never stops the good mark
+        print(f'start menu files not written: {exc}', file=sys.stderr)
+    try:   # 15 December 2026: the PC's firmware boot entry named "Thin Client", once
+        firmware_name()
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:   # never stops the good mark
+        print(f'firmware boot entry not renamed: {exc}', file=sys.stderr)
+    try:   # P296 (owner, 19 December 2026): the start menu of a stick reads that this version takes a staged update
+        staged_note()
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:   # never stops the good mark
+        print(f'staged-update note not written: {exc}', file=sys.stderr)
+    try:   # P296 follow-up: a GRUB desktop's start screen shows the short number (v1.11)
+        short_note()
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:   # never stops the good mark
+        print(f'short-number note not written: {exc}', file=sys.stderr)
     try:   # P224: this start was good; seal the vault to it and to every start that can come next (after sd_sync)
         seal_refresh()
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, tcseal.SealError) as exc:
         print(f'vault seal not brought up to date: {exc}', file=sys.stderr)
+    try:   # P274: a stick written from the image gets partition IDs of its own, once (after the seal: nothing uses them)
+        own_ids()
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:   # never stops the good mark
+        print(f'partition IDs not made this stick\'s own: {exc}', file=sys.stderr)
+    if os.path.exists(WEAK_KEPT):   # P227 follow-up: a weak PC kept its old vault for the trial; now it is good
+        try:
+            subprocess.run([TAILNET, 'weak-wipe'], timeout=120)
+        except (OSError, subprocess.SubprocessError) as exc:   # never stops the good mark; the next start wipes it
+            print(f'the weak PC\'s old vault not wiped yet: {exc}', file=sys.stderr)
     return 0
+
+
+UNTRIED = 'untried'   # P259: grubenv: the slot whose new version was written but whose trial was cleared unstarted
+
+
+def trial_pending(state, slot):
+    """P259: the other slot when it is on trial and has not been started yet (an update written during this start,
+    before the good mark), else ''. GRUB counts a trial's tries down at each start (update writes 2); systemd-boot
+    counts in its entry's name (+2-0 until it is started), so on a PC systemd-boot started the entry is looked at too.
+    A trial that was started and did not come up (systemd-boot went back to this slot) is not pending: it is cleared,
+    as before. When it cannot be told, it is cleared as before."""
+    trial = state.get('trial') or ''
+    if trial not in ('A', 'B') or trial == slot or state.get('tries') != str(tcsdboot.TRIES):
+        return ''
+    if loader_running() != 'sdboot':
+        return trial
+    try:
+        with boot_esp() as (esp, kind), sd_entries(esp, kind) as folder:
+            name = tcsdboot.existing(folder).get(f'tc-z2-trial-{trial}', '')
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        print(f'the trial\'s line could not be read ({exc}): the trial is cleared', file=sys.stderr)
+        return ''
+    return trial if name == f'tc-z2-trial-{trial}+{tcsdboot.TRIES}-0.conf' else ''
 
 
 def throttled(response, kbps):
@@ -647,87 +766,105 @@ def update(conf=None):
         idle = 'B' if good_slot == 'A' else 'A'
         if state.get('trial') or state.get('boot_trial'):
             return 0   # a trial (of a slot or of boot files) is still running: one at a time
-        if version in (state.get('version_a'), state.get('version_b')):
+        # P259: a version written into the idle slot whose trial was cleared before it was ever started (the vault
+        # could not be sealed for it) is tried again, without fetching it again when the slot still holds it whole.
+        again = state.get(UNTRIED) == idle and state.get(f'version_{idle.lower()}') == version
+        if version in (state.get('version_a'), state.get('version_b')) and not again:
             return 0   # already on it
-        with slot_folder(idle) as target:
-            need = sum(int(files[f]['size']) for f in FILES) + (int(bundle['size']) if bundle else 0) + \
-                (int(boot_set['size']) if boot_set else 0)
-            if shutil.disk_usage(target).free + used(target) < need * 1.05:
-                print('update skipped: the idle slot is too small', file=sys.stderr)
-                return 4
-            wanted = [(name, file_path(target, name), files[name]) for name in FILES]
-            if bundle:   # P218: kept in the slot; TC_INSTALL is refreshed from it once this version has started well
-                wanted.append((INSTALL_TAR, os.path.join(target, INSTALL_TAR), bundle))
-            if boot_set:   # P222: kept in the slot; the boot files are taken from it once this version started well
-                wanted.append((BOOT_TAR, os.path.join(target, BOOT_TAR), boot_set))
-            # P225: a download that broke off is continued, not started again, while the slot still holds the same
-            # version and the same checksums; anything else in the idle slot (an older version, another try) goes.
-            key = {'version': version, 'files': {name: expect['sha256'] for name, _, expect in wanted}}
-            partial = read_partial(target)
-            if {k: partial.get(k) for k in key} != key:
-                clear(target)
-                partial = dict(key, done=[])
-                write_partial(target, partial)
-            if not desktop():
-                os.makedirs(os.path.join(target, 'live'), exist_ok=True)
-            # P240: what the running slot already holds is copied or reused, not fetched; the tally is kept across
-            # tries in .download.json, so the note at the end counts every byte this update took from the network.
-            tally = {'fetched': int(partial.get('fetched', 0)), 'kept': int(partial.get('kept', 0))}
-            ways = dict(partial.get('ways', {}))
-            with running_files(target) as running:
-                for name, dest, expect in wanted:
-                    if name in partial.get('done', []) and os.path.exists(dest):
-                        continue
-                    try:
-                        if copy_unchanged(running(name), dest, expect, tally):
-                            ways[name] = 'kept'
-                        else:
-                            ways[name] = fetch_file(base, version, target, name, dest, expect, chunks,
-                                                    running(name), kbps, tally)
-                    except ValueError:
-                        print(f'update refused: {name} does not match its signed checksum', file=sys.stderr)
-                        clear(target)
-                        return 3
-                    except Broken as exc:
+        if again:
+            with slot_folder(idle) as target:
+                held = read_or_empty(os.path.join(target, 'version')).decode('ascii', 'replace').strip()
+                again = held == version and slot_matches(target, info)
+            if again:
+                print(f'version {version} is still whole in slot {idle}: tried again without fetching it')
+        if not again:
+            with slot_folder(idle) as target:
+                need = sum(int(files[f]['size']) for f in FILES) + (int(bundle['size']) if bundle else 0) + \
+                    (int(boot_set['size']) if boot_set else 0)
+                if shutil.disk_usage(target).free + used(target) < need * 1.05:
+                    print('update skipped: the idle slot is too small', file=sys.stderr)
+                    return 4
+                wanted = [(name, file_path(target, name), files[name]) for name in FILES]
+                if bundle:   # P218: kept in the slot; TC_INSTALL is refreshed from it once this version has started well
+                    wanted.append((INSTALL_TAR, os.path.join(target, INSTALL_TAR), bundle))
+                if boot_set:   # P222: kept in the slot; the boot files are taken from it once this version started well
+                    wanted.append((BOOT_TAR, os.path.join(target, BOOT_TAR), boot_set))
+                # P225: a download that broke off is continued, not started again, while the slot still holds the same
+                # version and the same checksums; anything else in the idle slot (an older version, another try) goes.
+                key = {'version': version, 'files': {name: expect['sha256'] for name, _, expect in wanted}}
+                partial = read_partial(target)
+                if {k: partial.get(k) for k in key} != key:
+                    clear(target)
+                    partial = dict(key, done=[])
+                    write_partial(target, partial)
+                if not desktop():
+                    os.makedirs(os.path.join(target, 'live'), exist_ok=True)
+                # P240: what the running slot already holds is copied or reused, not fetched; the tally is kept across
+                # tries in .download.json, so the note at the end counts every byte this update took from the network.
+                tally = {'fetched': int(partial.get('fetched', 0)), 'kept': int(partial.get('kept', 0))}
+                ways = dict(partial.get('ways', {}))
+                with running_files(target) as running:
+                    for name, dest, expect in wanted:
+                        if name in partial.get('done', []) and os.path.exists(dest):
+                            continue
+                        try:
+                            if copy_unchanged(running(name), dest, expect, tally):
+                                ways[name] = 'kept'
+                            else:
+                                ways[name] = fetch_file(base, version, target, name, dest, expect, chunks,
+                                                        running(name), kbps, tally)
+                        except ValueError:
+                            print(f'update refused: {name} does not match its signed checksum', file=sys.stderr)
+                            clear(target)
+                            return 3
+                        except Broken as exc:
+                            partial.update(fetched=tally['fetched'], kept=tally['kept'], ways=ways)
+                            write_partial(target, partial)
+                            print(f'update paused: {name}: {exc}; it continues at the next try', file=sys.stderr)
+                            return 5
+                        os.replace(dest + PART, dest)
+                        partial.setdefault('done', []).append(name)
                         partial.update(fetched=tally['fetched'], kept=tally['kept'], ways=ways)
                         write_partial(target, partial)
-                        print(f'update paused: {name}: {exc}; it continues at the next try', file=sys.stderr)
-                        return 5
-                    os.replace(dest + PART, dest)
-                    partial.setdefault('done', []).append(name)
-                    partial.update(fetched=tally['fetched'], kept=tally['kept'], ways=ways)
-                    write_partial(target, partial)
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink(os.path.join(target, CHUNKS_KEPT))
-            whole = sum(int(expect['size']) for _, _, expect in wanted)
-            write_fetched(target, {'version': version, 'size': whole, 'fetched': tally['fetched'],
-                                   'kept': tally['kept'], 'ways': ways})
-            print(f'update {version}: fetched {megabytes(tally["fetched"])} of {megabytes(whole)} '
-                  f'({100 * tally["fetched"] / max(whole, 1):.0f}%), {megabytes(tally["kept"])} from the running '
-                  'system; ' + ', '.join(f'{n} {w}' for n, w in ways.items()))
-            for name, path in zip(LIST_NAMES, (manifest, signature)):   # P221: checked again at every start
-                shutil.copyfile(path, os.path.join(target, name))
-            if release_stick():   # a release stick stays one: the slot it updates carries the mark too
-                with open(os.path.join(target, RELEASE_MARK), 'w', encoding='utf-8') as handle:
-                    handle.write(f'release stick, updated to {version}\n')
-            with open(os.path.join(target, 'version'), 'w', encoding='utf-8') as handle:
-                handle.write(version + '\n')
-            os.unlink(os.path.join(target, PARTIAL))
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(os.path.join(target, CHUNKS_KEPT))
+                whole = sum(int(expect['size']) for _, _, expect in wanted)
+                write_fetched(target, {'version': version, 'size': whole, 'fetched': tally['fetched'],
+                                       'kept': tally['kept'], 'ways': ways})
+                print(f'update {version}: fetched {megabytes(tally["fetched"])} of {megabytes(whole)} '
+                      f'({100 * tally["fetched"] / max(whole, 1):.0f}%), {megabytes(tally["kept"])} from the running '
+                      'system; ' + ', '.join(f'{n} {w}' for n, w in ways.items()))
+                for name, path in zip(LIST_NAMES, (manifest, signature)):   # P221: checked again at every start
+                    shutil.copyfile(path, os.path.join(target, name))
+                if release_stick():   # a release stick stays one: the slot it updates carries the mark too
+                    with open(os.path.join(target, RELEASE_MARK), 'w', encoding='utf-8') as handle:
+                        handle.write(f'release stick, updated to {version}\n')
+                with open(os.path.join(target, 'version'), 'w', encoding='utf-8') as handle:
+                    handle.write(version + '\n')
+                os.unlink(os.path.join(target, PARTIAL))
         with mounted(state_label()) as efi:
             state = read_state(state_path(efi))
             state.update(trial=idle, tries='2')
             state[f'version_{idle.lower()}'] = version
+            state.pop(UNTRIED, None)
             write_state(state_path(efi), state)
         sd_sync()   # P223: the trial's entry (and, on a stick, its kernel copied to TC_EFI)
         if not sealed_for_next('update'):   # P224: after sd_sync, so the trial's entry and kernel are there to seal
             with mounted(state_label()) as efi:
                 state = read_state(state_path(efi))
                 state.update(trial='', tries='0')
+                state[UNTRIED] = idle   # P259: never started, so the next update check tries it again
                 write_state(state_path(efi), state)
             sd_sync()
             print(f'update held: version {version} is in slot {idle}, but the vault could not be sealed for its start; '
                   'tried again at the next update check', file=sys.stderr)
             return 5
+        try:   # P258: the kiosk now shows "An update is ready. Restart to finish it." (never stops the update)
+            if os.path.isdir(os.path.dirname(UPDATE_READY)):   # made by the thin client's services at every start
+                import tcupdate   # (imported here: the notice is not needed for anything else in this helper)
+                tcupdate.write_ready(version, idle, UPDATE_READY)
+        except OSError as exc:
+            print(f'the restart notice not shown: {exc.__class__.__name__}', file=sys.stderr)
         print(f'version {version} written to slot {idle}; it starts at the next restart')
     return 0
 
@@ -836,24 +973,102 @@ def menu_settings():
             conf = json.load(handle)
     except (OSError, ValueError):
         return dict(MENU_DEFAULTS)
-    seconds, default = conf.get('seconds'), conf.get('default')
-    if isinstance(seconds, bool) or not isinstance(seconds, int) or not 1 <= seconds <= 30:
+    if not isinstance(conf, dict):
+        return dict(MENU_DEFAULTS)
+    seconds, default, stick = conf.get('seconds'), conf.get('default'), conf.get('stick_seconds')
+    if isinstance(seconds, bool) or not isinstance(seconds, int) or not MENU_SECONDS[0] <= seconds <= MENU_SECONDS[1]:
         seconds = MENU_DEFAULTS['seconds']
     if default not in ('thinclient', 'other'):
         default = MENU_DEFAULTS['default']
-    return {'seconds': seconds, 'default': default}
+    if isinstance(stick, bool) or not isinstance(stick, int) or not STICK_SECONDS[0] <= stick <= STICK_SECONDS[1]:
+        stick = MENU_DEFAULTS['stick_seconds']
+    return {'seconds': seconds, 'default': default, 'stick_seconds': stick}
+
+
+def menu_wait(wanted, others):
+    """The wait the start screen shows for (20 December 2026): the admin's boot_menu.seconds (default 5) where
+    another system is found on the PC, so "Thin client" and "Windows" or "Linux" can be chosen; 0 (hidden until Space)
+    on a PC with the thin client only, where there is nothing to choose."""
+    return wanted['seconds'] if others else 0
+
+
+def list_wait():
+    """P313 (owner, 20 December 2026: "go, add it to this build"): systemd-boot's list on the PC's own disk shows at every
+    start for the admin's boot_menu.seconds (default 5), with or without another system; 0 keeps it hidden until Space.
+    (menu_wait above stays for a desktop that still starts GRUB.)"""
+    return menu_settings()['seconds']
+
+
+def other_lines():
+    """The other systems' lines for the PC's EFI partition (tcsdboot.other_entries), {} when it cannot be read."""
+    try:
+        with boot_esp() as (esp, _):
+            return tcsdboot.other_entries(esp)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, StopIteration):
+        return {}
+
+
+def others_found():
+    """True when the PC's EFI partition has another system's loader (Windows, Linux)."""
+    return bool(other_lines())
+
+
+def windows_found():
+    """True when the PC's EFI partition has Windows' loader: boot_menu.default "other" means Windows (owner,
+    24 December 2026, Windows first, the remaining cases); a PC with Linux next to the thin client keeps the thin client
+    first."""
+    return tcsdboot.WINDOWS_ID in other_lines()
+
+
+def stick_wait_state(case='stick'):
+    """P313: GRUB's waits in a stick's grubenv (stick-grub.cfg). A stick: stick_wait only when the admin's
+    boot_menu.stick_seconds is not the default (3), so a stick at the default keeps its grubenv as before. The stick's
+    layout on the PC's own disk (an old BIOS PC): menu_wait, the admin's boot_menu.seconds, the wait of its list."""
+    settings = menu_settings()
+    with mounted(state_label()) as folder:
+        state = read_state(state_path(folder))
+        new = dict(state)
+        if case == 'disk':
+            new.pop(STICK_WAIT, None)
+            new['menu_wait'] = str(settings['seconds'])
+        else:
+            new.pop('menu_wait', None)
+            if settings['stick_seconds'] == MENU_DEFAULTS['stick_seconds']:
+                new.pop(STICK_WAIT, None)
+            else:
+                new[STICK_WAIT] = str(settings['stick_seconds'])
+        if new != state:
+            write_state(state_path(folder), new)
+            print(f"start waits written: {new.get('menu_wait') or new.get(STICK_WAIT) or 'the defaults'}")
+
+
+def menu_state(wanted):
+    """grubenv's menu keys for the signed boot_menu. menu_wait (P249) is the wait the menu reads, 0 to 30 (0: hidden
+    until Space, Shift or Esc is held). menu_seconds stays for a menu from before P249 (still the menu of a boot-file
+    set kept as the way back): it reads only menu_seconds and would start at once at 0, with no key that shows it, so
+    it gets 1 second there."""
+    return {'menu_wait': str(wanted['seconds']), 'menu_seconds': str(max(1, wanted['seconds'])),
+            'menu_default': wanted['default']}
 
 
 def menu():
-    """Write menu_seconds and menu_default into the desktop's grubenv when they differ (a desktop only)."""
-    if not desktop() or not my_slot():
+    """Write menu_wait, menu_seconds and menu_default into the desktop's grubenv when they differ (a desktop only). P313:
+    on the stick's layout on the PC's own disk, systemd-boot's list follows the settings too (its wait and default)."""
+    if not my_slot():
         return 0
-    wanted = menu_settings()
+    if not desktop():
+        stick_wait_state(boot_case())   # P313: GRUB's waits on an old BIOS PC (stick-grub.cfg)
+        sd_sync()   # P313: systemd-boot's lines (a stick's tc_keywait=; the PC's own disk's wait and default)
+        return 0
+    wanted = dict(menu_settings())
+    wanted['seconds'] = menu_wait(wanted, others_found())
+    if wanted['default'] == 'other' and not windows_found():
+        wanted['default'] = 'thinclient'   # Linux (not Windows) next to the thin client: the thin client stays first
     with mounted('TC_DATA') as data:
         path = state_path(data)
         state = read_state(path)
         new = dict(state)
-        new.update(menu_seconds=str(wanted['seconds']), menu_default=wanted['default'])
+        new.update(menu_state(wanted))
         if new != state:
             new.setdefault('slot', my_slot())
             write_state(path, new)
@@ -881,7 +1096,11 @@ def lsblk(device):
 
 
 def stick_disk(slot):
-    """The whole disk this stick's running slot is on (never another stick's: found from the slot we started)."""
+    """The whole disk this stick's running slot is on (never another stick's: found from the slot we started; P274:
+    the disk of the slot live-boot mounted, by the name only when that is not known)."""
+    disk = tcown.own_disk()
+    if disk:
+        return disk
     device = os.path.realpath(f'/dev/disk/by-label/TC_{slot}')
     parent = run(['lsblk', '-ndo', 'PKNAME', device]).stdout.strip()
     if not parent:
@@ -1015,14 +1234,26 @@ def fill_install(drive, slot_dir, members):
             write_file(os.path.join(drive, name), blob)
     for name in FILES:
         write_file(os.path.join(drive, 'live', name), source=file_path(slot_dir, name))
-    for name in LIST_NAMES + (RELEASE_MARK,):   # P221: an office desktop installed from it is checked the same way
+    # P221: an office desktop installed from it is checked the same way. The short number's file (tcshort.FILE) when the
+    # slot has one (a slot an online update wrote has none: the screens read the signed list's "short" first); never
+    # required, and the bundle's SHA256SUMS does not list it (build_desktop.sh, 20 December 2026).
+    for name in LIST_NAMES + (RELEASE_MARK, tcshort.FILE):
         if os.path.isfile(os.path.join(slot_dir, name)):
             write_file(os.path.join(drive, 'live', name), source=os.path.join(slot_dir, name))
+    sums = []
     for line in members['SHA256SUMS'].decode('ascii', 'replace').splitlines():
-        if not line.strip():
-            continue
-        digest, _, rel = line.partition(' ')
-        rel = rel.lstrip(' *')
+        if line.strip():
+            digest, _, rel = line.partition(' ')
+            sums.append((digest, rel.lstrip(' *')))
+    # Every other live/ file the bundle's list names comes from the slot too, when the slot holds it (install.tar never
+    # carries live/): bundles built on 20 December 2026 before the fix listed live/short-version, and the check below
+    # refused every "Make a new stick", Erase and TC_INSTALL refresh. A listed file the slot lacks is still refused.
+    for _digest, rel in sums:
+        name = rel[len('live/'):] if rel.startswith('live/') else ''
+        if name and '/' not in name and name not in FILES and INSTALL_NAME.match(rel) and \
+                os.path.isfile(os.path.join(slot_dir, name)):
+            write_file(os.path.join(drive, 'live', name), source=os.path.join(slot_dir, name))
+    for digest, rel in sums:
         if not INSTALL_NAME.match(rel) or not os.path.isfile(os.path.join(drive, rel)) or \
                 file_sha256(os.path.join(drive, rel)) != digest.lower():
             return f'{rel} does not match the bundle\'s SHA256SUMS'
@@ -1537,11 +1768,14 @@ def boot():
 
 SEAL_ENTRIES = 'loader/entries'
 SEAL_SKIP = ('tc-z0-grub', 'tc-m')   # the way back to GRUB (never sealed: GRUB measures differently), install/remove
-VAULT_PART = os.environ.get('THINCLIENT_VAULT_PART', '/dev/disk/by-partlabel/TC_VAULT')
+VAULT_PART = os.environ.get('THINCLIENT_VAULT_PART') or tcown.own_partition('TC_VAULT')   # P274: this device's
 VAULT_FILE = 'vault.img'
 
 
 VAULT_OPEN = os.path.join(os.environ.get('THINCLIENT_RUN', '/run/thinclient'), 'vault-lock')   # thinclient-tailnet
+# P227 follow-up: thinclient-tailnet notes that a weak PC kept its old vault untouched because this start is a trial
+WEAK_KEPT = os.path.join(os.environ.get('THINCLIENT_RUN', '/run/thinclient'), 'weak-vault-kept')
+TAILNET = os.environ.get('THINCLIENT_TAILNET', '/usr/local/sbin/thinclient-tailnet')
 
 
 def vault_target():
@@ -1573,13 +1807,14 @@ def seal_starts(esp, kind):
             if not name.endswith('.conf') or not name.startswith('tc-z') or name.startswith(SEAL_SKIP):
                 continue
             kernel, initrds, cmdline = tcseal.entry(root, os.path.join(folder, name))
-            initrd = hashlib.sha256()
-            for path in initrds:   # systemd-boot hands the kernel all initrd lines as one
+            blobs = []
+            for path in initrds:   # systemd-boot hands the kernel all initrd lines as one, padded between them
                 with open(path, 'rb') as handle:
-                    initrd.update(handle.read())
+                    blobs.append(handle.read())
+            initrd = tcseal.initrd_digest(blobs)
             for label, shim, loader in programs:
                 starts.append((name[:-5] + label, tcseal.file_hash(shim, pe=True), tcseal.file_hash(loader, pe=True),
-                               tcseal.file_hash(kernel, pe=True), initrd.digest(), cmdline))
+                               tcseal.file_hash(kernel, pe=True), initrd, cmdline))
     return starts
 
 
@@ -1604,6 +1839,92 @@ def seal():
     return 0
 
 
+def trial_kind(state, slot):
+    """'slot' when this start is a new version on trial, 'boot' when it came from new boot files on trial, 'stick'
+    when it came from the line a stick wrote for an installed version from before the staged update (STICK_LINE),
+    else ''."""
+    if state.get('trial') == slot:
+        return 'slot'
+    if cmdline_value('tc_boot') == 'next' and state.get('boot_trial'):
+        return 'boot'
+    if cmdline_value('tc_boot') == STICK_BOOT and state.get('slot') != slot:
+        return 'stick'
+    return ''
+
+
+# ---------- a version written from a stick into an installed version from before the staged update ----------
+# (owner, 20 December 2026: "go, add the fix to next update"). thinclient-menu on the stick wrote the version into the
+# idle slot and a systemd-boot line of its own, STICK_LINE (tc_boot=stick, sorted first), and asked systemd-boot to start
+# the good line once: that start (the version from before) sealed the vault for every tc-z* line, this one included.
+# This start came from that line. Its good mark makes its slot the good one and removes the line; a vault that does
+# not open gives way (giveup below): the line goes, the PC restarts into the version it had, and the marker GAVE_WAY
+# says so in the support report and on the stick's menu.
+STICK_LINE = 'tc-z9-Stick-'           # thinclient-menu's STICK_ENTRY without its slot
+STICK_BOOT = 'stick'                  # thinclient-menu's STICK_BOOT
+STICK_FILES = 'EFI/thinclient/stick-'   # thinclient-menu's STICK_FILES without its slot (a stick-layout disk)
+GAVE_WAY = 'update-gave-way.json'    # beside the boot state (grubenv): the last start of a new version that gave way
+
+
+def stick_lines_remove():
+    """Remove STICK_LINE lines and their files (once the slot is the good one, or the start gave way). True when one
+    was there."""
+    found = False
+    with boot_esp() as (esp, kind):
+        with sd_entries(esp, kind) as entries:
+            for name in (os.listdir(entries) if os.path.isdir(entries) else []):
+                if name.startswith(STICK_LINE) and name.endswith('.conf'):
+                    os.unlink(os.path.join(entries, name))
+                    found = True
+        folder = os.path.dirname(os.path.join(esp, STICK_FILES))
+        for name in (os.listdir(folder) if os.path.isdir(folder) else []):
+            if name.startswith(os.path.basename(STICK_FILES)):
+                shutil.rmtree(os.path.join(folder, name), ignore_errors=True)
+    return found
+
+
+def gave_way_path(folder):
+    return os.path.join(os.path.dirname(state_path(folder)), GAVE_WAY)
+
+
+def gave_way_note(folder, what, slot, version):
+    """The marker: which version gave way, when and why, beside the boot state."""
+    path = gave_way_path(folder)
+    with open(path + '.new', 'w', encoding='utf-8') as handle:
+        json.dump({'version': version, 'slot': slot, 'what': what, 'why': 'the vault did not open for it',
+                   'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}, handle)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(path + '.new', path)
+
+
+def gave_way_line(folder):
+    """The support report's line (thinclient-stick status), '' without the marker."""
+    try:
+        with open(gave_way_path(folder), encoding='utf-8') as handle:
+            info = json.load(handle)
+    except (OSError, ValueError):
+        return ''
+    return (f"A NEW VERSION GAVE WAY: {info.get('what', '?')} (version {info.get('version', '?')}, slot "
+            f"{info.get('slot', '?')}) at {info.get('at', '?')}: {info.get('why', '?')}; the PC went back to the version "
+            'it had, nothing was changed')
+
+
+def trial():
+    """thinclient-stick trial (P227 follow-up, 14 December 2026, called by thinclient-tailnet): is this start a trial,
+    not yet marked good? Exit 0 when it is, 1 when it is not (or not started from a slot), 3 when the state cannot be
+    read. Changes nothing. A weak PC keeps its old vault untouched during a trial, so a fallback needs no approval."""
+    slot = my_slot()
+    if not slot:
+        return 1
+    try:
+        with mounted(state_label(), rw=False) as folder:
+            state = read_state(state_path(folder))
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        print(f'the start state could not be read: {exc}', file=sys.stderr)
+        return 3
+    return 0 if trial_kind(state, slot) else 1
+
+
 def giveup():
     """thinclient-stick giveup (P224, called by thinclient-tailnet): this start is a trial and the vault does not open
     for it. The trial is given up as a failed one (the version or boot files stay recorded, so they are not tried
@@ -1614,15 +1935,29 @@ def giveup():
         return 1
     with mounted(state_label()) as folder:
         state = read_state(state_path(folder))
-        if state.get('trial') == slot:
+        kind = trial_kind(state, slot)
+        if kind == 'slot':
             state.update(trial='', tries='0')
             what = f'version {state.get("version_" + slot.lower(), "?")} in slot {slot}'
-        elif cmdline_value('tc_boot') == 'next' and state.get('boot_trial'):
+        elif kind == 'boot':
             what = f'boot files {state["boot_trial"]}'
             state.update(boot_trial='', boot_tries='0')
+        elif kind == 'stick':
+            what = f'version {state.get("version_" + slot.lower(), "?")} in slot {slot}, written from a stick'
         else:
             return 1
         write_state(state_path(folder), state)
+        if kind in ('slot', 'stick'):   # a version that gave way leaves its marker (20 December 2026)
+            try:
+                gave_way_note(folder, what, slot, state.get('version_' + slot.lower(), ''))
+            except OSError as exc:   # never stops the way back
+                print(f'the give-way marker was not written: {exc}', file=sys.stderr)
+    if kind == 'stick':
+        try:
+            stick_lines_remove()   # the default is the good line again
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+            print(f'the line written from a stick was not removed ({exc}): systemd-boot gives it up after its tries',
+                  file=sys.stderr)
     sd_sync()
     print(f'{what}: the vault does not open for this trial; it gives way, and the PC restarts into the good start',
           file=sys.stderr)
@@ -1630,14 +1965,106 @@ def giveup():
     return 0
 
 
-def sealed_for_next(what):
-    """After an update or new boot files were staged: True when every coming start has its seal (or none is needed)."""
+LUKS_MAGIC = b'LUKS\xba\xbe'   # the first bytes of a LUKS header
+SEAL_HELD = 'seal-held.json'   # beside the boot state (grubenv): the last switch held because no seal was made
+
+
+def vault_on_device():
+    """The vault this device has, opened at this start or not: the stick's TC_VAULT partition, or the desktop's vault
+    file on TC_DATA; '' when it has none (no private network set up, or a weak PC, P227)."""
+    if desktop():
+        try:
+            with mounted('TC_DATA', rw=False) as data:
+                path = os.path.join(data, VAULT_FILE)
+                return path if os.path.isfile(path) else ''
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            return ''
+    return VAULT_PART if VAULT_PART and os.path.exists(VAULT_PART) else ''
+
+
+def boot_sealed(target):
+    """True when a TPM token of the vault is sealed to what started (PCR 4 or 9 among its PCRs): such a vault opens for
+    a new version only with a seal made for it. Read from the LUKS2 header, without opening the vault. A partition with
+    no vault in it (a weak PC's, P227, or one never made) or a vault bound to the hardware fingerprint is not."""
     try:
-        seal_refresh()
-        return True
+        with open(target, 'rb') as handle:
+            if handle.read(6) != LUKS_MAGIC:
+                return False
+    except OSError:
+        return False   # nothing there to read: no vault
+    try:
+        tokens = tcseal.tpm_tokens(target)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, tcseal.SealError):
+        return True   # cannot tell: treated as sealed to what started, so the switch waits
+    return any({4, 9} & set(pcrs) for _, pcrs in tokens.values())
+
+
+def seal_held_note(what, why):
+    """The marker the support report shows (status): the last switch that was held because no seal was made."""
+    try:
+        with mounted(state_label()) as folder:
+            path = os.path.join(os.path.dirname(state_path(folder)), SEAL_HELD)
+            with open(path + '.new', 'w', encoding='utf-8') as handle:
+                json.dump({'what': what, 'why': why, 'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}, handle)
+            os.replace(path + '.new', path)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:   # never stops the hold itself
+        print(f'the seal-held marker was not written: {exc}', file=sys.stderr)
+
+
+def seal_held_line(folder):
+    """The support report's line (thinclient-stick status), '' without the marker."""
+    try:
+        with open(os.path.join(os.path.dirname(state_path(folder)), SEAL_HELD), encoding='utf-8') as handle:
+            info = json.load(handle)
+    except (OSError, ValueError):
+        return ''
+    return (f"A NEW VERSION WAITS FOR ITS SEAL: {info.get('what', '?')} at {info.get('at', '?')}: "
+            f"{info.get('why', '?')}; the PC stays on the version it runs")
+
+
+def seal_held_clear():
+    try:
+        with mounted(state_label()) as folder:
+            path = os.path.join(os.path.dirname(state_path(folder)), SEAL_HELD)
+            if os.path.exists(path):
+                os.unlink(path)
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        pass
+
+
+def sealed_for_next(what):
+    """After an update or new boot files were staged: True only when every coming start has its seal, or none is
+    needed (no vault on this device, or a vault sealed to the Secure Boot state alone, PCR 7, which a new version
+    does not change). A seal step that quietly did nothing ("no vault" because the vault was not opened at this start,
+    "kept the Secure Boot seal" while the vault is sealed to what started) is a seal not made: the caller then stays
+    on the running slot (owner, 23 December 2026: never switch slots without a seal; found on a laptop the same day,
+    where v1.13's staged start made no seal and still restarted into v1.14, which gave way). The seal step's result
+    is always logged, and a hold is also shown in the support report."""
+    try:
+        result = seal_refresh()
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, tcseal.SealError) as exc:
+        why = f'the seal could not be made ({exc})'
         print(f'vault seal for the {what} not made: {exc}', file=sys.stderr)
+        seal_held_note(what, why)
         return False
+    print(f'vault seal for the {what}: {result}')
+    why = ''
+    if result == 'no vault':
+        target = vault_on_device()
+        if target and my_slot() and boot_sealed(target):
+            why = ('this PC\'s vault is sealed to what started, but it was not opened at this start, so it could not be '
+                   'sealed for it')
+    elif result.startswith('kept the Secure Boot seal'):
+        target = vault_target() or vault_on_device()
+        if target and boot_sealed(target):
+            why = ('the vault is sealed to what started, but this start cannot predict the new start ('
+                   + result.split(': ', 1)[-1] + ')')
+    if why:
+        print(f'vault seal for the {what} not made: {why}', file=sys.stderr)
+        seal_held_note(what, why)
+        return False
+    seal_held_clear()
+    return True
 
 
 def promote():
@@ -1807,7 +2234,19 @@ def slot_info(slot):
     if not line:
         with open(CMDLINE, encoding='utf-8') as handle:
             line = handle.read()
-    return version, tcsdboot.base_cmdline(line), name or 'Unformat'
+    # The boot name is always tcsdboot.BOOT_NAME (15 December 2026): a slot's boot set from before names the brand.
+    return version, tcsdboot.base_cmdline(line), tcsdboot.BOOT_NAME
+
+
+def slot_short(slot, table=None):
+    """P296 follow-up (owner, 20 December 2026): a slot's short number (v1.N, "v1.N test"), or '' when not known."""
+    try:
+        with slot_reader(slot) as folder:
+            version = read_or_empty(os.path.join(folder, 'version')).decode('ascii', 'replace').strip()
+            return tcshort.of_folder(folder, version, tcshort.load() if table is None else table,
+                                     own=slot == my_slot())
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        return ''
 
 
 def copy_slot_files(efi, slot):
@@ -1863,11 +2302,154 @@ def apply_plan(folder, wanted):
                 os.unlink(os.path.join(folder, file_name))
 
 
-def sd_wanted(state, kind, data_uuid=''):
+# ---------- P274: partition IDs of its own for a stick written from the image ----------
+
+def removable_disk(disk):
+    """True only when the kernel says the disk is removable or on USB (a stick); False when it cannot tell."""
+    words = run(['lsblk', '-ndo', 'RM,TRAN', disk], check=False).stdout.split()
+    return bool(words) and (words[0] == '1' or 'usb' in words[1:])
+
+
+def own_ids():
+    """P274 (owner, 16 December 2026): sticks written from the downloaded image are copies of one image and share its
+    partition IDs, which the start-up image uses to find the disk the loader started from (0032-thinclient-own-device).
+    So a stick's first good start gives its disk new IDs (tcown.new_ids: the GPT's disk and partition GUIDs, in both
+    copies of the table; names, places, the start code and every file stay as they are), and notes it in the stick's
+    state (tc_ids=own) so it is done once. Only on a stick the kernel calls removable or USB: a PC's own disk keeps its
+    IDs (its firmware entry names its EFI partition by its ID, and nothing at a start rewrites its GPT, P221), and an
+    office desktop is not concerned. The loaders read the IDs at each start, so nothing else is written."""
+    if desktop() or not my_slot():
+        return 0
+    disk = tcown.own_disk()
+    if not disk or not removable_disk(disk):
+        return 0
+    with mounted('TC_EFI', rw=False) as efi:
+        if read_state(state_path(efi)).get(tcown.IDS_KEY) == tcown.IDS_OWN:
+            return 0
+    before, after = tcown.new_ids(disk, tcown.sector_size(disk))
+    with mounted('TC_EFI') as efi:
+        state = read_state(state_path(efi))
+        state[tcown.IDS_KEY] = tcown.IDS_OWN
+        write_state(state_path(efi), state)
+    run(['udevadm', 'trigger', '--action=change', disk], check=False)
+    print(f'partition IDs: this stick has its own now ({len(after[1])} partitions; '
+          f'EFI partition {before[1][0] if before[1] else "?"} -> {after[1][0] if after[1] else "?"})')
+    return 0
+
+
+# ---------- what the start menu shows, by how the PC started (P265, P266) ----------
+
+MENU_EXTRA = 'menu-extra.cfg'   # a desktop's TC_DATA: GRUB's "Remove" lines (desktop-grub.cfg sources it)
+CASE_KEY = 'tc_case'            # a stick's grubenv: "disk" on the PC's own disk (thin client only); stick-grub.cfg
+_found = {}                     # what was found once in this run (the disks do not change within one run)
+
+
+def running_disk():
+    """The whole disk the running system started from: live-boot's medium's disk, else the running slot's."""
+    source = run(['findmnt', '-nvo', 'SOURCE', MEDIUM], check=False).stdout.strip()
+    if source.startswith('/dev/'):
+        parent = run(['lsblk', '-ndo', 'PKNAME', source], check=False).stdout.strip()
+        if parent:
+            return '/dev/' + parent
+    return stick_disk(my_slot())
+
+
+def boot_case():
+    """P265: 'desktop' (the thin client next to another system, or after it was removed), 'disk' (the stick's layout
+    on the PC's own disk: "Erase this PC and install the thin client only") or 'stick'. A disk that cannot be told is
+    a stick: its menu is the fuller one, and install, erase and remove refuse the disk the PC started from anyway."""
+    if desktop():
+        return 'desktop'
+    if 'case' not in _found:
+        try:
+            _found['case'] = 'disk' if fixed_disk(running_disk()) else 'stick'
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+            _found['case'] = 'stick'
+    return _found['case']
+
+
+def installed_here():
+    """P265, a stick: the thin client is installed on this PC (a firmware entry starts \\EFI\\thinclient\\shimx64.efi from
+    a partition on the PC's own disk), so the stick's menu offers "Remove the thin client from this PC". The menu is
+    written while the stick runs, so it shows what the PC the stick last started on has. Unknown (a PC started the BIOS
+    way, efibootmgr failing): the line is shown, as before; the remove screen then says when there is nothing."""
+    if 'installed' in _found:
+        return _found['installed']
+    answer = True
+    if os.path.isdir(EFIVARS):
+        try:
+            answer = False
+            for entry in tcfwentry.parse(efibootmgr(['-v'])):
+                if entry['path'].lower() == tcfwentry.DESKTOP_LOADER.lower():
+                    disk = partuuid_disk(entry['uuid'])
+                    if disk and fixed_disk(disk):
+                        answer = True
+                        break
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+            answer = True
+    _found['installed'] = answer
+    return answer
+
+
+def other_systems():
+    """P266, a desktop: the other systems on the PC (tcothers.find), each once per run; [] when they cannot be looked
+    at (then no "Remove" line is offered: never one for a system not really found)."""
+    if 'others' not in _found:
+        if hasattr(os, 'geteuid') and os.geteuid() != 0:   # the look mounts partitions: root only (the good mark is)
+            _found['others'] = []
+            return _found['others']
+        try:
+            devices = json.loads(run(tcothers.LSBLK).stdout)['blockdevices']
+            _found['others'] = tcothers.find(devices, run)
+        except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as exc:
+            print(f'the other systems on this PC could not be looked at: {exc}', file=sys.stderr)
+            _found['others'] = []
+    return _found['others']
+
+
+def grub_extra():
+    """P265/P266: a desktop's GRUB lines for "Remove" (desktop-grub.cfg defines the two functions). Since the P274
+    update (owner, 16 December 2026: "agreed. add it to this update") the "Remove" lines are on the stick's menu, so
+    the file holds none: a desktop's GRUB menu shows Thin Client, its other systems, Make a new stick and Reset."""
+    lines = ['# thinclient-desktop: the start menu\'s "Remove" lines (P265, P266), written by thinclient-stick at each',
+             '# good start. Since the P274 update (owner, 16 December 2026) they are on the stick\'s menu: none here.',
+             '# Written with AI assistance (Claude Code).']
+    return ('\n'.join(lines) + '\n').encode()
+
+
+def grub_menu_files():
+    """P265/P266: what GRUB's menus read besides the boot files: a stick's tc_case in its grubenv ("disk" on the PC's
+    own disk), a desktop's menu-extra.cfg on TC_DATA. Written when they differ; GRUB menus from before ignore them."""
+    if not my_slot():
+        return 0
+    if desktop():
+        blob = grub_extra()
+        with mounted('TC_DATA') as data:
+            path = os.path.join(data, MENU_EXTRA)
+            if read_or_empty(path) != blob:
+                safe_write(path, blob)
+        return 0
+    case = boot_case()
+    with mounted(state_label()) as folder:
+        state = read_state(state_path(folder))
+        if (state.get(CASE_KEY) or 'stick') != case:
+            if case == 'stick':
+                state.pop(CASE_KEY, None)
+            else:
+                state[CASE_KEY] = case
+            write_state(state_path(folder), state)
+            print('start menu: written for ' + ("the PC's own disk (thin client only)" if case == 'disk' else 'a stick'))
+    return 0
+
+
+def sd_wanted(state, kind, data_uuid='', wait=0):
+    """(slots, entries, the lines for the EFI partition) for systemd-boot. P313: on the PC's own disk (a desktop, or a
+    stick's layout there, case 'disk') the whole list: the thin client's lines "Thin client (v1.N)", then (sd_write)
+    the other systems, then "Reset this thin client" and "Make a new stick"; wait is the admin's boot_menu.seconds."""
     good = state.get('slot') or 'A'
     trial = state.get('trial') or ''
     slots = [good] + ([trial] if trial in ('A', 'B') and trial != good else [])
-    versions, lines, name = {}, {}, 'Unformat'
+    versions, lines, name = {}, {}, tcsdboot.BOOT_NAME
     for slot in slots:
         version, line, slot_name = slot_info(slot)
         versions[slot], lines[slot] = version, line
@@ -1875,27 +2457,110 @@ def sd_wanted(state, kind, data_uuid=''):
             name = slot_name
     fallback = state.get('sdboot') == 'trial'
     if kind == 'stick':
-        entries = tcsdboot.stick_entries(state, lines, name, versions, grub_fallback=fallback)
+        # P296 (owner, 18 December 2026): only the lines that start the thin client, called by where the PC started
+        # from; the tools and the other systems are started once from our menu (thinclient-menu), which looks at the PC
+        # itself (before, the stick's menu showed what the PC it last started on had: installed_here, other_systems)
+        case = boot_case()
+        shorts = {}
+        if case == 'disk':   # P313: the PC's own disk shows the whole list, "Thin client (v1.13)" first
+            table = tcshort.load()
+            shorts = {slot: slot_short(slot, table) for slot in slots}
+        entries = tcsdboot.stick_entries(state, lines, name, versions, grub_fallback=fallback, case=case, wait=wait,
+                                         shorts=shorts, keywait=menu_settings()['stick_seconds'])
         if fallback:   # the first start through systemd-boot is a trial too
             good_id = f'tc-z1-good-{good}'
             entries[good_id] = (tcsdboot.TRIES, entries[good_id][1])
         return slots, entries, {}
-    entries = tcsdboot.desktop_entries(state, lines, name, data_uuid, versions)
+    # P296 follow-up and P313 (owner, 20 December 2026): the thin client's lines read "Thin client (v1.11)", at any wait
+    table = tcshort.load()
+    shorts = {slot: slot_short(slot, table) for slot in slots}
+    entries = tcsdboot.desktop_entries(state, lines, name, data_uuid, versions, wait=wait, shorts=shorts)
     if fallback:
         good_id = f'tc-z1-good-{good}'
         entries[good_id] = (tcsdboot.TRIES, entries[good_id][1])
-    return slots, entries, ({'tc-z0-grub': (0, tcsdboot._efi_entry(f'{name} (GRUB)', '/' + GRUB_KEPT))}
+    return slots, entries, ({'tc-z0-grub': (0, tcsdboot._efi_entry(tcsdboot.HEADING_DISK, '/' + GRUB_KEPT))}
                             if fallback else {})
 
 
-def sd_conf(state, kind):
-    if kind == 'stick':
-        return tcsdboot.loader_conf(0)
-    wanted = menu_settings()
+def sd_conf(state, kind, others=None):
+    """loader.conf: a stick stays hidden (0); the PC's own disk (a desktop, or the stick's layout there) waits the
+    admin's boot_menu.seconds (P313: whether or not another system is found), with Windows (or the first other
+    system) as the default when the admin chose "other", one is there and nothing is on trial. "other" means Windows
+    (owner, 24 December 2026): on a PC with Linux but not Windows next to the thin client, the thin client stays first."""
+    if kind == 'stick' and boot_case() != 'disk':
+        return tcsdboot.loader_conf(0, menu=False)   # P313: no loader screen on a stick (thinclient-start-key's)
+    wanted = dict(menu_settings())
     default = tcsdboot.DEFAULT
-    if wanted['default'] == 'other' and not state.get('trial') and not state.get('boot_trial'):
-        default = 'auto-windows'
+    if wanted['default'] == 'other' and tcsdboot.WINDOWS_ID in (others or {}) and not state.get('trial') \
+            and not state.get('boot_trial'):
+        default = tcsdboot.OTHER_DEFAULT   # P249: our own lines (Windows first); systemd-boot's own lines are off
     return tcsdboot.loader_conf(wanted['seconds'], default)
+
+
+FW_NAMED = 'fw_name'   # grubenv: the firmware boot entries were named "Thin Client" (once; 15 December 2026)
+EFIVARS = os.environ.get('THINCLIENT_EFIVARS', '/sys/firmware/efi/efivars')
+RECORD_ON_ESP = 'EFI/thinclient-record/install.json'   # install-thinclient.sh's record copy (P218)
+
+
+def efibootmgr(args):
+    return run(['efibootmgr'] + list(args)).stdout
+
+
+def partuuid_disk(uuid):
+    device = f'/dev/disk/by-partuuid/{uuid}'
+    if not os.path.exists(device):
+        return ''
+    parent = run(['lsblk', '-ndo', 'PKNAME', os.path.realpath(device)], check=False).stdout.strip()
+    return '/dev/' + parent if parent else ''
+
+
+def partuuid_label(uuid):
+    """The partition's label, or '' on a removable or USB disk: a stick's TC_EFI may have an entry the firmware made
+    for it while it was plugged in, which is not this PC's own (only an erased PC's internal disk counts, P233)."""
+    device = f'/dev/disk/by-partuuid/{uuid}'
+    disk = partuuid_disk(uuid)
+    if not disk:
+        return ''
+    removable, _, transport = run(['lsblk', '-ndo', 'RM,TRAN', disk], check=False).stdout.strip().partition(' ')
+    if removable.strip() == '1' or transport.strip() == 'usb':
+        return ''
+    return run(['blkid', '-s', 'LABEL', '-o', 'value', device], check=False).stdout.strip()
+
+
+def firmware_name():
+    """Once, after a good start: the PC's firmware entries that start our loader are named tcsdboot.BOOT_NAME, each
+    in its old place in the boot order (tcfwentry). A record of install-thinclient.sh on the EFI partition follows
+    the new entry number, so "Remove from this PC" still finds it. Nothing on a PC started the BIOS way."""
+    with mounted(state_label(), rw=False) as folder:
+        if read_state(state_path(folder)).get(FW_NAMED):
+            return 0
+    if os.path.isdir(EFIVARS):
+        done = tcfwentry.relabel(efibootmgr, partuuid_disk, partuuid_label)
+        if done['renamed'] and desktop():
+            with contextlib.suppress(OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                with boot_esp() as (esp, _kind):
+                    record_follows(os.path.join(esp, RECORD_ON_ESP), dict(done['renamed']))
+        if done['windows']:
+            print('firmware boot entries managed by Windows keep their name until install.cmd runs again: '
+                  + ', '.join(done['windows']))
+    with mounted(state_label()) as folder:
+        state = read_state(state_path(folder))
+        state[FW_NAMED] = '1'
+        write_state(state_path(folder), state)
+    return 0
+
+
+def record_follows(path, renamed):
+    """install-thinclient.sh's record copy names the entry by number: the renamed one's new number."""
+    try:
+        with open(path, encoding='utf-8') as handle:
+            record = json.load(handle)
+    except (OSError, ValueError):
+        return
+    entry = str(record.get('entry') or '').upper()
+    if entry in renamed:
+        record['entry'] = renamed[entry]
+        safe_write(path, (json.dumps(record, indent=2) + '\n').encode())
 
 
 def sd_sync():
@@ -1905,9 +2570,8 @@ def sd_sync():
     if not my_slot():
         return 0
     try:
-        with mounted(state_label(), rw=False) as folder:
-            if read_state(state_path(folder)).get('sdboot') not in ('on', 'trial'):
-                return 0
+        if not sd_in_use():
+            return 0
         with boot_esp() as (esp, kind):
             if sdboot_live(esp, kind):
                 sd_write(esp, kind)
@@ -1917,13 +2581,39 @@ def sd_sync():
     return 0
 
 
+def sd_in_use():
+    """grubenv says systemd-boot starts this PC (sdboot on or trial). 15 December 2026 (P235 follow-up, found on the
+    test VM): a boot state with no sdboot value at all, on a PC that systemd-boot did start (tc_loader=sdboot), is
+    noted as "on" here. Without it an update wrote its slot and its trial into grubenv only, systemd-boot never saw a
+    trial line and the PC kept starting the version before. "failed" and "unsupported" are never overridden."""
+    with mounted(state_label(), rw=False) as folder:
+        value = read_state(state_path(folder)).get('sdboot') or ''
+    if value in ('on', 'trial'):
+        return True
+    if value or loader_running() != 'sdboot':
+        return False
+    with mounted(state_label()) as folder:
+        state = read_state(state_path(folder))
+        if state.get('sdboot'):
+            return state['sdboot'] in ('on', 'trial')
+        state['sdboot'] = 'on'
+        write_state(state_path(folder), state)
+    print('systemd-boot started this PC but its boot state did not say so: noted (sdboot=on)')
+    return True
+
+
 def sd_write(esp, kind):
     """systemd-boot's files on a mounted EFI partition (and TC_DATA on a desktop), from grubenv's state: the slots'
     files first, then the entries, then loader.conf, so a stop half-way leaves a menu that still starts."""
     with state_at(esp, kind) as folder:
         state = read_state(state_path(folder))
+    others = {}
     if kind == 'stick':
-        slots, entries, _ = sd_wanted(state, kind)
+        disk = boot_case() == 'disk'
+        slots, entries, _ = sd_wanted(state, kind, wait=list_wait() if disk else 0)
+        if disk:   # P313: the other systems on this EFI partition are lines of the list too (Windows when it is there)
+            others = tcsdboot.other_entries(esp)
+            entries.update(others)
         for slot in slots:
             copy_slot_files(esp, slot)
         apply_plan(os.path.join(esp, tcsdboot.ENTRIES), entries)
@@ -1932,12 +2622,15 @@ def sd_write(esp, kind):
                 shutil.rmtree(os.path.join(esp, SD_SLOTS, slot), ignore_errors=True)
     else:
         uuid = cmdline_value('tc_data')
-        slots, entries, on_esp = sd_wanted(state, kind, uuid)
+        others = tcsdboot.other_entries(esp)
+        slots, entries, on_esp = sd_wanted(state, kind, uuid, list_wait())
         with sd_entries(esp, kind) as folder:
             apply_plan(folder, entries)
-        on_esp.update(tcsdboot.other_entries(esp))
+        # P313 (owner, 20 December 2026): the list shows each other system at every start, so Windows' line (and each
+        # Linux line) is written whenever its loader is there (before: only for a wait above 0 or the default "other")
+        on_esp.update(others)
         apply_plan(os.path.join(esp, tcsdboot.ENTRIES), on_esp)
-    conf = sd_conf(state, kind).encode()
+    conf = sd_conf(state, kind, others).encode()
     path = os.path.join(esp, tcsdboot.LOADER_CONF)
     if read_or_empty(path) != conf:
         safe_write(path, conf)
@@ -2022,6 +2715,14 @@ def sd_good():
         sd_sync()
 
 
+def why(error):
+    """One line for a failure: a mount's own message rather than the command line."""
+    if isinstance(error, subprocess.CalledProcessError):
+        text = error.stderr.decode('utf-8', 'replace') if isinstance(error.stderr, bytes) else (error.stderr or '')
+        return (text.strip().splitlines() or [f'exit {error.returncode}'])[-1]
+    return str(error) or type(error).__name__
+
+
 def fetched_line(slot):
     """P240: how the running slot's update was fetched (update-fetched.json), for the support report."""
     try:
@@ -2037,13 +2738,56 @@ def fetched_line(slot):
         return 'no note (written by hand, or by a system from before P240)'
 
 
+TRANSPORTS = {'sata': 'SATA', 'nvme': 'NVMe', 'ata': 'ATA', 'scsi': 'SCSI', 'sas': 'SAS', 'mmc': 'eMMC',
+              'usb': 'USB', 'virtio': 'virtio', 'spi': 'SPI'}
+
+
+def disk_transport(disk):
+    """How the disk is connected, as lsblk's TRAN says it (SATA, NVMe, ...), or '' when it does not say."""
+    tran = run(['lsblk', '-ndo', 'TRAN', disk], check=False).stdout.strip().lower() if disk else ''
+    return TRANSPORTS.get(tran, tran.upper())
+
+
+def running_line(slot):
+    """The report's first "system:" line (owner, 19 December 2026: the report said "running stick slot B" on a PC
+    whose thin client is installed on its own SATA disk): where this start really came from, by the same check the
+    start menu's "Started from:" line uses (boot_case): "running: USB stick, slot B", or "running: installed on this
+    PC's disk (SATA), slot B" (a desktop next to another system says the same). Report text only, never on a
+    screen."""
+    case = boot_case()
+    if case == 'stick':
+        return f'running: USB stick, slot {slot}'
+    try:
+        tran = disk_transport(running_disk() if case == 'disk' else
+                              '/dev/' + run(['lsblk', '-ndo', 'PKNAME', os.path.realpath(data_device())],
+                                            check=False).stdout.strip())
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        tran = ''
+    where = "installed on this PC's disk" + (f' ({tran})' if tran else '')
+    return f'running: {where}, slot {slot}'
+
+
 def status():
     slot = my_slot()
-    print('not started from a stick or a desktop slot' if not slot else
-          f"running {'desktop' if desktop() else 'stick'} slot {slot}")
+    if not slot:
+        print('not started from a stick or a desktop slot')
+    else:
+        try:
+            print(running_line(slot))
+        except Exception as error:  # noqa: BLE001 - P250: the status never stops; the rest is still printed
+            print(f'running: slot {slot} (where it started from: not read: {why(error)})')
     if slot:
-        with mounted(state_label(), rw=False) as efi:
-            print(read_state(state_path(efi)))
+        try:
+            with mounted(state_label(), rw=False) as efi:
+                print(read_state(state_path(efi)))
+                note = gave_way_line(efi)
+                if note:
+                    print(note)
+                held = seal_held_line(efi)
+                if held:
+                    print(held)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:   # P250: never a traceback
+            print(f'boot state: not read ({state_label()}: {why(error)})')
         print(f"started by {loader_running() or 'a menu from before P223'}")
         check = verify_result()
         print('image check at start: ' + (f"{check.get('result', '')} ({check.get('seconds', '?')} s)" if check
@@ -2052,9 +2796,129 @@ def status():
     return 0
 
 
+# ---------- a version written from a stick (P296) ----------
+
+STAGED = 'update-staged.json'   # P296: on TC_DATA, written by thinclient-menu's "Update the installed thin client
+VERIFY_SLOT = os.environ.get('THINCLIENT_VERIFY_SLOT', '/usr/local/lib/thinclient/tc-verify-slot')   # from this stick"
+
+
+STAGED_OK = 'staged_ok'   # the boot state (grubenv): "1" while the version marked good carries the staged step
+STAGED_UNIT = os.environ.get('THINCLIENT_STAGED_UNIT', '/etc/systemd/system/thinclient-stick-staged.service')
+
+
+def staged_note():
+    """P296 (owner, 19 December 2026): at each good start, the boot state says whether this version can finish an
+    update written from a stick (it carries thinclient-stick-staged.service, as every version from this one on).
+    thinclient-menu on a stick reads it from the installed thin client's boot state, mounted read-only, without the
+    vault, and shows "Update the installed thin client from this stick" only then: a version from before has no
+    such value, and would never take what the stick wrote. Written only when it changes."""
+    want = '1' if os.path.isfile(STAGED_UNIT) else ''
+    with mounted(state_label(), rw=False) as folder:
+        if (read_state(state_path(folder)).get(STAGED_OK) or '') == want:
+            return 0
+    with mounted(state_label()) as folder:
+        state = read_state(state_path(folder))
+        if want:
+            state[STAGED_OK] = want
+        else:
+            state.pop(STAGED_OK, None)
+        write_state(state_path(folder), state)
+    return 0
+
+
+SHORT_KEYS = {'A': 'short_a', 'B': 'short_b'}   # a desktop's grubenv: desktop-grub.cfg's "Thin client (v1.11)"
+
+
+def short_note():
+    """P296 follow-up (owner, 20 December 2026): a desktop that GRUB starts shows "Thin client (v1.11)" on the start
+    screen shown for a wait (desktop-grub.cfg reads short_a and short_b from grubenv). Written at each good start,
+    only when it changes. P313: also the stick's layout on the PC's own disk, whose GRUB list (an old BIOS PC) reads
+    "Thin client (v1.13)"; a stick's GRUB shows no screen."""
+    if not desktop() and boot_case() != 'disk':
+        return 0
+    table = tcshort.load()
+    want = {key: slot_short(slot, table) for slot, key in SHORT_KEYS.items()}
+    with mounted(state_label(), rw=False) as folder:
+        state = read_state(state_path(folder))
+    if all((state.get(key) or '') == value for key, value in want.items()):
+        return 0
+    with mounted(state_label()) as folder:
+        state = read_state(state_path(folder))
+        for key, value in want.items():
+            if value:
+                state[key] = value
+            else:
+                state.pop(key, None)
+        write_state(state_path(folder), state)
+    return 0
+
+
+def staged():
+    """P296 (owner, 18 December 2026): "Update the installed thin client from this stick" wrote the stick's version
+    into this thin client's idle slot, checked, and left STAGED on its TC_DATA. A stick cannot seal this PC's vault
+    for the new version (only this start can open it), so this start finishes what a delta update does at its end:
+    the slot is checked again, becomes the next start's trial, its systemd-boot line is written, the vault is sealed
+    for it, and the PC restarts at once into it (before the kiosk). The mark is used once; anything that does not fit
+    (another slot, a trial running, a slot that fails its check, a seal that cannot be made) leaves this PC on the
+    version it runs, and says why in the log. 1: the PC restarts now."""
+    slot = my_slot()
+    if not slot:
+        return 0
+    with mounted('TC_DATA') as data:
+        mark = os.path.join(data, STAGED)
+        if not os.path.isfile(mark):
+            return 0
+        try:
+            with open(mark, encoding='utf-8') as handle:
+                info = json.load(handle)
+        except (OSError, ValueError):
+            info = {}
+        os.unlink(mark)   # used once: whatever happens below, the next start does not try it again
+    info = info if isinstance(info, dict) else {}
+    version, target = str(info.get('version') or ''), str(info.get('slot') or '')
+    with mounted(state_label()) as efi:
+        state = read_state(state_path(efi))
+    good_slot = state.get('slot') or 'A'
+    idle = 'B' if good_slot == 'A' else 'A'
+    if not VERSION.match(version) or target != idle or slot != good_slot or state.get('trial') or \
+            state.get('boot_trial'):
+        print(f'version from a stick not used: slot {target or "?"} version {version or "?"} (good slot {good_slot}, '
+              f'running {slot}, trial {state.get("trial") or "none"})', file=sys.stderr)
+        return 0
+    with slot_folder(idle) as folder:
+        held = read_or_empty(os.path.join(folder, 'version')).decode('ascii', 'replace').strip()
+        check = subprocess.run([VERIFY_SLOT, 'check', folder, file_path(folder, 'filesystem.squashfs')],
+                               capture_output=True, text=True)
+    result = (check.stdout.strip().splitlines() or [''])[-1]
+    if held != version or check.returncode not in (0, 10, 11):
+        print(f'version from a stick not used: slot {idle} holds "{held}", its check said "{result}" '
+              f'(exit {check.returncode})', file=sys.stderr)
+        return 0
+    with mounted(state_label()) as efi:
+        state = read_state(state_path(efi))
+        state.update(trial=idle, tries='2')
+        state[f'version_{idle.lower()}'] = version
+        state.pop(UNTRIED, None)
+        write_state(state_path(efi), state)
+    sd_sync()
+    if not sealed_for_next('version from a stick'):
+        with mounted(state_label()) as efi:
+            state = read_state(state_path(efi))
+            state.update(trial='', tries='0')
+            state[UNTRIED] = idle
+            write_state(state_path(efi), state)
+        sd_sync()
+        print(f'version {version} from a stick is in slot {idle}, but the vault could not be sealed for it: this PC '
+              'stays on the version it runs', file=sys.stderr)
+        return 0
+    print(f'version {version} from a stick is the next start\'s trial (slot {idle}, check: {result}); restarting')
+    subprocess.run(['systemctl', 'reboot'])
+    return 1
+
+
 def main(argv):
     commands = {'good': good, 'update': update, 'status': status, 'install': install, 'menu': menu, 'boot': boot,
-                'seal': seal, 'giveup': giveup}
+                'seal': seal, 'giveup': giveup, 'trial': trial, 'staged': staged}
     if len(argv) == 2 and argv[1] in commands:
         return commands[argv[1]]()
     print(__doc__.split('\n\n')[0], file=sys.stderr)

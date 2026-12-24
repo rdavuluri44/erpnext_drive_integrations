@@ -11,6 +11,8 @@ What the phone app needs from the server that is not attendance (P150; owner, 1 
   identity check, the admin's approval, and the single-use invitation the app enrols its key with; and the **re-key**
   (P172, owner, 2 December 2026) for a person who had a key: the server's live face check, then the project manager's
   confirmation.
+- **Reports from phones** (P331; owner and the MD, 21 December 2026): the app's own log and one screen picture, read
+  only by the agents' reader account.
 
 ## Contents
 
@@ -30,6 +32,9 @@ What the phone app needs from the server that is not attendance (P150; owner, 1 
   `number_check_receiver_add` and `number_check_receiver_remove`), part of the contract fingerprint.
 - `doctype/`: **App Crash Report**, **App Crash Settings**, **Cockpit Settings** and its row **Cockpit Card**;
   **Phone Sign-up Request** and **Phone Sign-up Settings**; **Phone Number Check**.
+- `test_report_rules.py` (the rules without Frappe) and `test_reports.py` (on the site): reports from phones (P331);
+  the upload `upload_test_report` is in `api.py` (part of the contract fingerprint), the reader's calls are not.
+- `speed_rules.py` (without Frappe): speed records from phones (P336), taken by the same upload and `test_reports.py`.
 - `hooks.py`: the hourly "rising" check, the daily clean-up, and making the default cards at migrate. The sign-up sweep
   (every 5 minutes) is registered in the app's `hooks.py`, outside the feature switch.
 
@@ -183,6 +188,29 @@ deleted. A card that cannot be made is logged and never stops the migrate:
 | Accounts Manager | paid this month |
 | System Manager (admin) | open admin alerts; crashes this week; open exceptions; paid this month |
 
+## The app home (P297)
+
+`GET` or `POST /api/method/erpnext_drive_integrations.phone_app.api.app_home` with optional `versions` (a JSON object
+of part to version), signed in (never with the send-only token). Answers `{cockpit, inbox, alerts, ttl_s}`:
+
+- `cockpit`: `cockpit_cards`' answer; each `get_result` card whose function is Count also carries its count as
+  `value` (null: it could not be read). Any other card (a sum, an amount) has no `value`: the phone reads it with
+  `call` as before. A refused count is not logged; another failure is logged once an hour per card.
+- `inbox`: `notifications.api.waiting`'s answer.
+- `alerts`: `{unread}`, the person's unread notices in the bell (Notification Log).
+
+Each part carries `version`; a part whose version the phone sent comes back as `{unchanged: true, version}`.
+`versions` longer than 2,048 characters, not an object, or with other parts or values that are no text count as
+none. The Inbox and the bell are kept per person for `ttl_s` (60) seconds; the cache keys carry a format version
+(`app_home:v1:`). They are dropped by the notification service when it opens or closes a person's waiting records
+(`service.notify`, `_close`, `forget`; a decision also drops the requester's: the document's `owner` and its
+`employee`'s user, `home.requesters`; a failure there is logged and never stops the service), by a new bell notice
+for its person and by notices marked read (`team_tasks.inbox.read`). An answer is kept only if the person's
+generation did not move while it was computed. Cockpit's counts are kept 10 seconds and not dropped. A drop queues
+the data message `home_changed` (nothing else in it, normal priority) to their phones, at most once per person every
+10 seconds (`home.tickle`); a change inside that window is marked pending and `home.sweep` (every minute) sends one
+more. Refusals: `not_available`, `not_signed_in`. Tests: `tests/test_app_home.py`.
+
 ## Phone sign-up (P82)
 
 The whole flow, the calls and their refusal codes are in [`custom_hr/API.md`](../custom_hr/API.md), "Phone sign-up";
@@ -286,6 +314,7 @@ origin). Without it, approving is refused with `signin_service_not_configured`.
 | `number_check_tries_day`: number checks a person may start in a day, each a new code; after them the project manager verifies in person (**owner only**) | 5 | 3 to 10 | the owner's five |
 | `number_check_inbound_per_sender_hour`: messages read from one sending number in an hour; the rest are dropped unread | 10 | 3 to 60 | a person needs one or two; a phone trying codes is stopped |
 | `number_check_receiver_beat_minutes`: minutes between a receiver phone's check-ins; the admin is told after three missed ones | 5 | 1 to 30 | fifteen minutes of silence is more than a short loss of signal |
+| `number_check_late_hours` (**owner only**): hours a message the receiver phone hands over late still counts after its code ended; the receiver phone keeps a waiting message as long (`keep_s` in the check-in's answer); P310 | 24 | 1 to 72 | a receiver without data for a day still hands its messages over |
 | `number_check_receivers_max`: receiving numbers that may be on at once | 5 | 1 to 10 | a few share the load and stand in for one another |
 | `vendor_check_tries_day`: vendor number checks that may be started for one typed number in a day (P184) | 5 | 3 to 10 | a vendor needs one or two; a person cannot be told from someone typing another's number, so the number is limited |
 | `vendor_check_per_address_hour`: vendor number checks that may be started from one internet address in an hour | 20 | 5 to 200 | an office or a shared phone network may hold several vendors |
@@ -368,8 +397,8 @@ fallback is the SOP [number check in person](../../docs/sop/number-check-in-pers
   (the last four digits only of a sender that is not the person's) and, for the fallback, who verified in person
   and why. It never holds the code: a random seed and a keyed hash only. Changed only by its service; the admin
   reads it.
-- **The hourly sweep** (`number_check.sweep`): a check still waiting a day after its code ended becomes
-  `Expired`. Until then it stays, so a message a receiver's phone hands over late is still matched.
+- **The hourly sweep** (`number_check.sweep`): a check still waiting `number_check_late_hours` (a day by default)
+  after its code ended becomes `Expired`. Until then it stays, so a message a receiver's phone hands over late is still matched.
 - **Settings:** the five `number_check_*` rows in the table above (Phone Sign-up Settings).
 - **Fixed in code:** the code is 8 characters without 0, 1, I and O; a used code stays used; one waiting code per
   person; at most five codes are looked up from one message.
@@ -408,6 +437,87 @@ and, once used, `attached_to` and `attached_at`.
 - **Fixed in code:** a vendor check matches nothing but the typed number; a token attaches once. SOP:
   [the vendor's number check](../../docs/sop/vendor-number-check.md).
 
+## Reports from phones (P331)
+
+Guide: [reports from phones](../../docs/guides/test-phone-reports.md).
+
+`upload_test_report` (POST, the phone's sign-in, header `X-Request-ID` = `report_id` when sent): one JSON object,
+every value text or null, at most 2.5 MB in all.
+
+| Field | Rule |
+|:--|:--|
+| `report_id` | UUID v4; a resend carries the same one (answered `repeated: true`; other content under it: `request_id_mismatch`) |
+| `kind` | `request`, `crash`, `anr` or `native` |
+| `occurred_at`, `taken_at` | ISO 8601 with a zone; at most 10 minutes ahead, 31 days back |
+| `app_version` | 1 to 40 of letters, digits and `. + _ -` |
+| `app_build` | 1 to 10 digits |
+| `android_sdk` | 2 digits, 21 to 60 |
+| `device` | maker and model (as `report_crash`), or null |
+| `screen` | the screen's code name, 1 to 60 of letters, digits and `. _ -`, or null |
+| `screen_captured` | `1` (then `screenshot` is given and `screen_note` is null) or `0` (then no `screenshot`, and `screen_note` says why: `not_open`, `app_ended`, `busy`, `too_large`, `failed`, `private_screen`, `camera`) |
+| `screenshot` | base64 of one JPEG, at most 1.5 MB |
+| `process_started_ms` | digits, or null |
+| `log` | text, at most 2 MB (UTF-8); redacted again on the server |
+| `log_cut` | `1` or `0` |
+| `exits` | a JSON array as text, at most 10 objects with only `at`, `reason`, `status`, `importance`, `pid`, `pss_kb`, `rss_kb`, `description` (redacted again), or null |
+
+Any other field: `report_field_not_allowed`. While `phone_report_screens` is no the picture is dropped, the log is
+kept and the answer says `screen_kept: false` (`screen_note` stored as `server_off`).
+
+The reader's calls (`test_reports.py`; only the account named in site config `phone_report_reader`, holding only
+`Phone Report Reader`, a Website User, signed in by its API key, at the call's own `/api/method/` path (never the `cmd` form), from an address in `phone_report_reader_networks`,
+without `X-authentik-*` headers): `reports(user)`
+(GET, metadata), `report_log(name)` (GET, `{report, log, exits}`), `report_screen(name)` (GET, `image/jpeg`;
+`screens_off` while the owner has the screen part off), `send_now(user)` (POST, the data message `test_report`, normal
+priority, at most one a minute per phone, 30 an hour per reader). `read_log()` (a bench command) lists every reader
+call (separate append-only file, one year); `test_report_reads.report_reads()` (GET, System Manager only) answers
+the same read log on the desk, never a report. On the server, `bench_reports`, `bench_report_log`,
+`bench_report_screen` and `bench_send_now` do the same with bench (no web request; logged as `bench`). The public ERP
+host refuses `.../phone_app.test_reports.*` at the gateway (`cloud-native-phone-report-reader-denied`; path forms only, the `cmd` form is refused in
+the code); the upload has its own bearer router with a 3 MB body cap (`cloud-native-phone-report-upload`). Only an owner gives or takes the reader role or changes its keys
+(`guard_reader_account`, User validate).
+
+## Speed records (P336, step 1)
+
+`upload_test_report` with `kind` = `speed`: how fast the app worked on one phone, once a day. **Times, sizes, counts and
+fixed code words only**: every field of a row has its own check in `speed_rules.py` (`ROWS`), and a row with anything
+else is dropped whole and counted.
+
+| Field | Rule |
+|:--|:--|
+| `report_id`, `occurred_at` (the first row), `taken_at`, `app_version`, `app_build`, `android_sdk`, `device` | as a report's; the two times by the server's clock (the phone adds `clock_offset_s` when it knows it), as a time more than 10 minutes ahead is refused |
+| `clock_offset_s` | server clock minus phone clock, whole seconds as text, or null |
+| `rows_dropped` | rows the phone dropped (its own caps, a write that failed), digits |
+| `speed` | base64 of gzip (one or more members) of the rows, one JSON object a line: at most 1 MB zipped, 20 MB and 30,000 rows unpacked (never unpacked further), 1,000 characters a row; more than 1 % bad rows refuse the batch |
+
+A server call (`k` = `call`):
+
+| Field | What |
+|:--|:--|
+| `call` | the method's name (`erpnext_drive_integrations.`, `frappe.` or `hrms.`), or `mail`, `mail_file`, `signin:token`, `signin:revoke` (the mail sign-in's own), `other`. Checked by its form only, not against the calls that exist: data from the phone, never an instruction. The steps of the app's sign-in are never recorded: nobody is signed in yet |
+| `id` | the call's `X-Request-ID` (a UUID); left out for mail and its sign-in |
+| `at` | when it began, the phone's clock, epoch ms |
+| `turn`, `connect`, `out`, `first`, `ms` | from the beginning, in ms: its turn among the app's own calls came (at most 4 at once, decisions and sign-in steps 2 more), connected (name lookup and TLS included), the body written, the answer's first byte, the end; the first four left out when not reached. A connection that was still open connects in a few ms |
+| `up`, `down` | bytes of the body sent and of the answer read (after unzipping) |
+| `sent` | 1 when the request was written, 0 when it was not |
+| `status`, `end`, `err` | the answer's status; why it has none or was cut: `no_answer`, `unsafe`, `past_limit`, `held` (the app waited for a busy server and did not ask); the error's class name from a fixed list |
+| `net`, `metered`, `band`, `signal` | `wifi`, `mobile`, `other`, `none`; 0 or 1; the phone's own estimate of the downlink in six bands; Wi-Fi bars 0 to 4 where Android gives them. Never a network's name |
+| `private`, `open` | its connection was opened through the private network (0 also when none was opened); the app was in front |
+
+A wait of the offline send queue (`k` = `wait`): `call`, `id`, `at` (when it left the queue), `waited` (ms since the tap),
+`end` (`done`, `refused`, `past_limit`, `dropped`), `offline` (it was made without signal), `open`.
+
+On arrival each row is matched with that person's own App Request Trace rows by request ID and call name; the nearest
+in time when a resend used the ID again. A matched row gets `server_ms`; the batch keeps the counts `matched`,
+`answer_lost`, `not_arrived` and `slow_outside` (on Wi-Fi, more than 3 seconds outside the server, `turn` aside).
+
+At most 4 uploads a day per account (all its phones together), not counted with the reports; at most 512 MB on the site, apart from the reports'
+cap. Kept as the reports are (`private/test-phone-report/speed/sp-<32 hex>`, rows encrypted, 14 days). Refusals: the
+reports' codes, and `speed_off` (417) while the owner has `speed_record` off for all or for this person.
+
+Reader call: `speed_batches(user, name)` (GET, the reports' reader rules): the batches' metadata and counts; with `name`
+that batch and its rows. With bench: `bench_speed_batches`. Every read is in the read log.
+
 ## Tests
 
 Each file runs on its own, as CI runs them (`tools/run_unit_tests.py`): each fakes Frappe for itself, so the two do
@@ -418,6 +528,8 @@ not run together in one process.
     PYTHONPATH=. python tests/test_phone_signup.py
     PYTHONPATH=. python tests/test_number_check.py
     PYTHONPATH=. python tests/test_vendor_number_check.py
+    PYTHONPATH=. python tests/test_phone_test_reports.py
+    PYTHONPATH=. python tests/test_phone_speed.py
 
 ### Not tested here
 

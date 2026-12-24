@@ -16,6 +16,17 @@ export function CloudSessionGuard() {
     window.addEventListener('focus', check); window.addEventListener('pageshow', check);
     return () => { clearInterval(timer); window.removeEventListener('focus', check); window.removeEventListener('pageshow', check); };
   }, []);
+  // P277 (owner, 20 December 2026), P198 (24 December 2026: Ctrl+Tab replaces Alt+Tab): inside the Desk, Ctrl+Tab
+  // and the release of Ctrl go to the Desk's application switcher (thin clients; on a PC the browser
+  // keeps Ctrl+Tab and the Desk ignores these).
+  useEffect(() => {
+    if (window.self === window.top) return;
+    const toDesk = (extra: Record<string, unknown>) => { try { window.top?.postMessage({ source: 'cloud-desk-keys', type: 'app-switch', ...extra }, DESK); } catch { /* no Desk */ } };
+    const down = (e: KeyboardEvent) => { if (e.key === 'Tab' && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey) { e.preventDefault(); e.stopImmediatePropagation(); toDesk({ key: 'ctrl-tab' }); } };
+    const up = (e: KeyboardEvent) => { if (e.key === 'Control') toDesk({ key: 'ctrl-up' }); };
+    window.addEventListener('keydown', down, true); window.addEventListener('keyup', up, true);
+    return () => { window.removeEventListener('keydown', down, true); window.removeEventListener('keyup', up, true); };
+  }, []);
   // P53: sign-out lives on the Desk. Inside the Desk every sign-out control of this app is hidden and the
   // Desk's two questions are answered; opened on its own, the control becomes the way back to the Desk.
   useEffect(() => {

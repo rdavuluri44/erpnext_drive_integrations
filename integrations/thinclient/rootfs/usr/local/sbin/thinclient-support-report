@@ -7,13 +7,17 @@
 
 The report is plain text: the node's name, which system and slot it runs, how long it has been up, the Wi-Fi start
 note (wifi-start.log on TC_DATA; never a password or a network name), the PC's model and its Bluetooth state (P205: the
-adapter, its driver and firmware, whether it is blocked or switched off, with every Bluetooth address masked), and this
+adapter, its driver and firmware, whether it is blocked or switched off, with every Bluetooth address masked), its
+Wi-Fi adapters (P248: each Wi-Fi interface and its driver, and a USB Wi-Fi adapter without a working driver by its USB
+ID, for example one still in its "driver CD" mode), the USB devices the USB block blocked (P309: port, vendor:product,
+name, interface classes), and this
 start's log lines of the thin client's own services (never iwd's, which name the networks it sees). It goes to the settings server's /thinclient/reports/<node
 name>/report.txt with an HTTP PUT, through the sign-in gate on the private network (tailnet.signin_address), never over
 the internet: the server takes a report only from the gate's address, so only an approved thin client can send one.
-Nothing is sent when the gate is not set or support.report_minutes is 0. A node that has not joined yet, or a send that
-fails, is tried again every RETRY_SECONDS for up to WAIT_SECONDS (P205, 10 December 2026: the first report of a new
-laptop was due a few seconds before its node joined, was skipped, and the next try was an hour later).
+Nothing is sent while the gate is not set, or when support.report_minutes is 0. A node that has not joined yet, settings
+that have not named the gate yet (P287), or a send that fails, is tried again every RETRY_SECONDS for up to WAIT_SECONDS
+(P205, 10 December 2026: the first report of a new laptop was due a few seconds before its node joined, was skipped,
+and the next try was an hour later). Besides the timer, thinclient-tailnet.service starts a report after every join.
 """
 import json
 import os
@@ -26,16 +30,31 @@ import time
 from http.client import HTTPSConnection
 from urllib.parse import urlsplit
 
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+import tcnet  # noqa: E402   (P248: the Wi-Fi adapters, as the Wi-Fi and enrolment pages see them)
+import tcmedia  # noqa: E402   (the sound and camera devices, and whether a driver took each)
+
 SOURCE = os.environ.get('THINCLIENT_SETTINGS_SOURCE', '/etc/thinclient/settings-source.json')
 TAILNET = os.environ.get('THINCLIENT_TAILNET_CONF', '/etc/thinclient/tailnet.json')
 SUPPORT = os.environ.get('THINCLIENT_SUPPORT_CONF', '/etc/thinclient/support.json')
 DATA = os.environ.get('THINCLIENT_DATA', '/run/thinclient-data')
 NOTE = 'wifi-start.log'
 MAKE_STICK_NOTE = 'make-stick.log'   # P226: each "Make a new stick" (time, version, the disk, the result)
+CHECK_PC = 'check-pc.txt'              # P293: the last "Check PC compatibility to install Thin Client alongside your OS" full result
+CHECK_PC_LOG = 'check-pc.log'          # P293: one line per check
+CHECK_PC_MAX = 48 * 1024               # the part of the full result the report carries (the report's end is kept)
 MAX_BYTES = 200 * 1024        # the server takes at most 256 KB
 UNITS = ('thinclient-wifi-restore', 'thinclient-wifi', 'thinclient-vault', 'thinclient-tailnet', 'thinclient-settings',
          'thinclient-kiosk', 'thinclient-stick-update', 'thinclient-stick-good', 'thinclient-report',
-         'thinclient-bluetooth-on@*')
+         'thinclient-bluetooth-on@*', 'thinclient-enrol', 'thinclient-enrol-page',   # P235: the enrolment and migration
+         'thinclient-power',   # P251
+         'thinclient-clock-rtc', 'thinclient-clock-net',   # the clock: Windows found or not, where the time came from
+         'thinclient-buildvm', 'thinclient-buildvm-check', 'thinclient-buildvm-proxy@*',   # P279: starts, stops,
+         'thinclient-buildvm-idle',   # connections' sources (never what passes)
+         'thinclient-ssh',   # P287: every admin SSH session: the key, the source, the time
+         'thinclient-host-mode', 'thinclient-host', 'thinclient-desk@*',   # P281: the mode, the host, each desk
+         'thinclient-desk',   # P281: a desk VM's channel to its host
+         'thinclient-usb', 'thinclient-usb-session')   # P309: the USB block applied (what it allowed and blocked)
 NODE = re.compile(r'^[a-z][a-z0-9-]{0,62}$')
 WAIT_SECONDS = 600            # how long one run waits for the node to join, or for a send that failed to go through
 RETRY_SECONDS = 30
@@ -156,6 +175,32 @@ def bluetooth():
     return masked('\n'.join(out))
 
 
+def wifi_adapters():
+    """tcnet's lines, then the kernel's own lines about a USB adapter's mode switch and the Wi-Fi drivers (P248). Never a
+    network name: iwd's log is not read."""
+    try:
+        text = tcnet.adapters_text()
+    except OSError as exc:
+        text = f'(could not be read: {exc})'
+    kernel = run(['journalctl', '-k', '-b', '--no-pager', '-o', 'short-iso', '--grep',
+                  '(?i)usb_modeswitch|rtw88|rtw89|rtl8|mt76|ath9k|iwlwifi|brcmfmac|cfg80211', '-n', '40']).strip()
+    switch = run(['journalctl', '-b', '--no-pager', '-o', 'short-iso', '-u', 'usb_modeswitch@*', '-n', '20']).strip()
+    return masked('\n'.join([text, '-- kernel lines --', kernel or '(none)', '-- usb_modeswitch --', switch or '(none)']))
+
+
+
+def media_devices():
+    """tcmedia's lines (owner, 22 December 2026: which sound and camera devices the PC has and whether a driver took
+    them), then the kernel's own lines about sound and camera drivers (a missing firmware file shows here)."""
+    try:
+        text = tcmedia.devices_text(SYS)
+    except OSError as exc:
+        text = f'(could not be read: {exc})'
+    kernel = run(['journalctl', '-k', '-b', '--no-pager', '-o', 'short-iso', '--grep',
+                  tcmedia.KERNEL_LINES, '-n', '40']).strip()
+    return '\n'.join([text, '-- kernel lines --', kernel or '(none)'])
+
+
 EFI = os.environ.get('THINCLIENT_EFI_DIR', '/sys/firmware/efi')
 RUN = os.environ.get('THINCLIENT_RUN', '/run/thinclient')
 LOCKS = {   # P221: what binds the stick's saved state to this PC (thinclient-tailnet writes vault-lock)
@@ -202,6 +247,32 @@ def vault_lock():
     return text
 
 
+IDS_LINE = re.compile(r'^hardware IDs found: [a-z_, ]+ \((not )?weak:[a-z0-9_, ]+\)$')
+
+
+def hardware_ids():
+    """P227 follow-up (14 December 2026): the hardware IDs this PC has, by label only, as thinclient-tailnet noted
+    them at this start. A line that is not made of labels alone is not shown, so a value can never reach the report."""
+    try:
+        with open(os.path.join(RUN, 'hardware-ids'), encoding='utf-8') as handle:
+            line = handle.read().strip()
+    except OSError:
+        return 'hardware IDs found: not noted at this start (no private network set up, or a system from before the P227 follow-up)'
+    return line if IDS_LINE.match(line) else 'hardware IDs found: not shown (the note is not in the expected form)'
+
+
+NAME_SOURCES = re.compile(r'^(wired card|Wi-Fi card|hardware ID [a-z_]+|random, kept on the data partition|'
+                          r'random, for this start only)$')
+
+
+def name_source():
+    """P287: where this start's node name came from (thinclient-tailnet notes it, by label only)."""
+    got = read_text(os.path.join(RUN, 'node-name-source'))
+    if not got:
+        return 'name from: not noted at this start (not joined yet, or a system from before P287)'
+    return 'name from: ' + (got if NAME_SOURCES.match(got) else '(not in the expected form)')
+
+
 def report(name):
     parts = [f'node: {name or "(not joined)"}', 'time: ' + time.strftime('%Y-%m-%dT%H:%M:%S%z')]
     try:
@@ -213,6 +284,10 @@ def report(name):
     parts.append('report: ' + run(['/usr/local/sbin/thinclient-report']).strip())
     parts.append('start: ' + start_mode())
     parts.append('vault lock: ' + vault_lock())
+    if os.path.exists('/usr/local/sbin/thinclient-enrol'):   # P235: the Universal Client's company (nothing secret)
+        parts.append('enrolment: ' + run(['/usr/local/sbin/thinclient-enrol', 'status']).strip())
+    parts.append(hardware_ids())
+    parts.append(name_source())
     note = os.path.join(DATA, NOTE)
     parts.append('\n== Wi-Fi start note (wifi-start.log, the last starts) ==')
     try:
@@ -226,8 +301,44 @@ def report(name):
             parts.append('\n'.join(handle.read().strip().splitlines()[-10:]) or '(empty)')
     except OSError:
         parts.append('(none)')
+    # P293 (owner, 17 December 2026): "Check PC compatibility to install Thin Client alongside your OS" from the stick's menu keeps its full result on TC_DATA; it goes
+    # to the administrator here, once this thin client is approved (the report is sent only then).
+    parts.append('\n== Check PC compatibility to install Thin Client alongside your OS (check-pc.log and the last full result, check-pc.txt, P293) ==')
+    try:
+        with open(os.path.join(DATA, CHECK_PC_LOG), encoding='utf-8', errors='replace') as handle:
+            parts.append('\n'.join(handle.read().strip().splitlines()[-10:]) or '(empty)')
+        with open(os.path.join(DATA, CHECK_PC), 'rb') as handle:
+            parts.append(handle.read(CHECK_PC_MAX).decode('utf-8', errors='replace').strip() or '(empty)')
+    except OSError:
+        parts.append('(none)')
     parts.append('\n== Bluetooth (for phone sign-in) ==')
     parts.append(bluetooth())
+    parts.append('\n== Wi-Fi adapters (P248) ==')
+    parts.append(wifi_adapters())
+    parts.append('\n== Sound and camera devices (whether a driver took each) ==')
+    parts.append(media_devices())
+    # P281: one desk on this PC or several desk VMs, and why; on a host each desk, its monitor and devices, the slices.
+    parts.append('\n== Desks (P281) ==')
+    parts.append(run(['/usr/local/sbin/thinclient-host', 'report']).strip() or '(not known)')
+    # P276 (owner, 16 December 2026): which windows opened and where links went (who opened a window, the host only;
+    # never a title, an address's path or a page's contents), to trace a window that ended up in the wrong place.
+    parts.append('\n== The Web app\'s windows and links (P276) ==')
+    # (the last 150 kept here: journalctl's own -n with --grep printed them newest first on the virtual PC, 16 December
+    # 2026)
+    lines = run(['journalctl', '-b', '--no-pager', '-o', 'short-iso', '-u', 'thinclient-web-ctl.service', '--grep',
+                 '^(window|link): ']).strip().splitlines()
+    parts.append('\n'.join(lines[-150:]) or '(none)')
+    parts.append(run(['journalctl', '-b', '--no-pager', '-o', 'short-iso', '-n', '50', '-t', 'thinclient-links']
+                     ).strip() or '(none)')
+    # P309 (owner, 20 December 2026): a blocked USB device shows nothing to the person; the administrator sees it here,
+    # by port, vendor:product, name and interface class, with the journal's lines (also those from the udev rule).
+    parts.append('\n== USB devices (P309: the USB block) ==')
+    parts.append(run(['/usr/local/sbin/thinclient-usb', 'report']).strip() or '(no answer)')
+    parts.append(run(['journalctl', '-b', '--no-pager', '-o', 'short-iso', '-n', '60', '-t', 'thinclient-usb']
+                     ).strip() or '(no journal lines)')
+    # P279: the build VM (on demand): on or not, KVM, disk space, waiting for the admin, running, why not.
+    parts.append('\n== Build VM (P279) ==')
+    parts.append(run(['/usr/local/sbin/thinclient-buildvm', 'status']).strip() or '(no answer)')
     parts.append('\n== this start: the thin client\'s own services ==')
     command = ['journalctl', '-b', '--no-pager', '-o', 'short-iso', '-n', '600']
     for unit in UNITS:
@@ -250,25 +361,37 @@ class GateConnection(HTTPSConnection):
         self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
 
 
-def send():
-    if read_json(SUPPORT).get('report_minutes', 60) == 0:
-        return 0
+def destination():
+    """(the sign-in gate's private address, the settings server's name); either is '' until the settings name it."""
     gate = read_json(TAILNET).get('signin_address') or ''
     url = read_json(SOURCE).get('url') or ''
     host = urlsplit(url).hostname if url.startswith('https://') else ''
-    if not gate or not host:
-        print('support report: not sent (no sign-in gate or no settings address)')
-        return 0
+    return gate, host or ''
+
+
+def send():
+    """P287 (17 December 2026): a Universal Client has no gate and no settings address until it is enrolled and its
+    first settings arrive. The run at four minutes came before that, gave up at once, and the next was an hour later,
+    so a newly enrolled PC sent nothing for that hour. A missing gate or address is now waited for like a node that has
+    not joined, and thinclient-tailnet.service starts a report after every join (so after the enrolment too)."""
     deadline = time.monotonic() + WAIT_SECONDS
     while True:
+        if read_json(SUPPORT).get('report_minutes', 60) == 0:
+            return 0
+        gate, host = destination()
         name = node_name()
-        why = put(host, gate, name) if name else 'the node has not joined yet'
+        if not gate or not host:
+            why = 'no sign-in gate or no settings address yet (the settings have not arrived)'
+        elif not name:
+            why = 'the node has not joined yet'
+        else:
+            why = put(host, gate, name)
         if why is None:
             print(f'support report: sent as {name}')
             return 0
         if time.monotonic() + RETRY_SECONDS > deadline:
             print(f'support report: not sent ({why}); the timer tries again later', file=sys.stderr)
-            return 0 if not name else 1
+            return 0 if not (name and gate and host) else 1
         print(f'support report: not sent yet ({why}); trying again in {RETRY_SECONDS} s')
         time.sleep(RETRY_SECONDS)
 

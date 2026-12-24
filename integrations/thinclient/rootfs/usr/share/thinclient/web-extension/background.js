@@ -1,15 +1,49 @@
-// The Web app's own extension (P219; owner, 10 December 2026). The Web browser shows one window (--app: no address bar,
-// no tabs). A site may open one second window, for a payment or sign-in page, only when its address is on the allowed
-// list (sites.json, from the signed settings); it shows in the Web workspace and closing it goes back to the first.
-// Never a tab. Anything else that opens (Ctrl+N, Ctrl+T, a window to a site not on the list, a third window) is closed:
-// a new tab or window that no page opened is closed at once, whichever window is in front (the site's second window
-// included; owner, 11 December 2026).
-// An address the Web app is asked to open from outside (the Desk's site tile) loads in the first window. The browser's
-// policy is the wall for where a page may go; this extension decides only which windows stay. Written with AI
-// assistance (Claude).
-let cfg = {hosts: [], tiles: ''};
-fetch(chrome.runtime.getURL('sites.json')).then((r) => r.json()).then((d) => { cfg = Object.assign(cfg, d || {}); })
-  .catch(() => {});
+// The Web app's own extension (P219; owner, 10 December 2026; tabs P257, owner, 15 December 2026).
+//
+// Windows: the Web browser shows no address bar and no tabs of Chromium's own (--app). Its first window is the tab
+// strip (tabs.html, our page). Each open site has a window of its own, an app window that thinclient-web-ctl opened
+// (chromium --app=SITE): the strip shows one tab per such window, and tcwindow shows only the site in front, under the
+// strip; the others wait with their pages loaded. A site may open one second window, for a payment or sign-in page,
+// only when its address is on the allowed list; it belongs to the site that opened it. Never a tab. Anything else that
+// opens (Ctrl+N, Ctrl+T, a window to a site not on the list, a third window) is closed at once.
+//
+// P276 (owner, 16 December 2026): the second window is never an ordinary browser window with tabs and an address bar
+// of Chromium's own: a page's link to a new window from an app window opens one, and its tab is moved into a window
+// of its own without tabs. An address of the Desk (our own ERP) never opens here (the policy refuses its host): the
+// strip's title asks thinclient-web-ctl to open it in the Desk. Ctrl+PageUp / Ctrl+PageDown move to the previous / next
+// tab of the strip (the tiles first, then the sites in their order, round; owner, 20 December 2026, replacing P276's
+// Alt+PageUp / Alt+PageDown). keys.js and the strip's page read the keys and ask for "step".
+//
+// The state (which window is which site, the site in front, the last request to open a site) is kept in session
+// storage, in memory: the strip draws itself from it, and the worker may be stopped and started again at any time.
+// The browser's policy is the wall for where a page may go; this extension decides only which windows stay.
+// Written with AI assistance (Claude).
+let cfg = {hosts: [], tiles: '', sites: [], strip: '', desk: ''};
+let cfgText = '';
+const loaded = fetch(chrome.runtime.getURL('sites.json'), {cache: 'no-store'}).then((r) => r.text())
+  .then((text) => { cfgText = text; cfg = Object.assign(cfg, JSON.parse(text) || {}); }).catch(() => {});
+
+// P374 (owner, 24 December 2026: "Saved. Thin clients use it within a minute."): the sites can change while the Web
+// window is open (thinclient-settings writes sites.json again). Read it again every 30 seconds; when it changed, the
+// new sites and addresses count at once, and an open page of the old tiles (tiles.html, before P257's strip) is loaded
+// again so it shows them; the strip draws its tiles again by itself (tabs.js). A site's own pages are never reloaded.
+// Chromium reads its policy files again by itself.
+const SITES_SECONDS = 30;
+function reloadSites() {
+  fetch(chrome.runtime.getURL('sites.json'), {cache: 'no-store'}).then((r) => r.text()).then((text) => {
+    if (!text || text === cfgText) return;
+    const fresh = JSON.parse(text) || {};
+    cfgText = text;
+    cfg = Object.assign({hosts: [], tiles: '', sites: [], strip: '', desk: ''}, fresh);
+    if (!cfg.tiles) return;
+    chrome.tabs.query({}, (tabs) => {
+      for (const tab of tabs || []) if (tab.url && tab.url.startsWith(cfg.tiles)) chrome.tabs.reload(tab.id);
+    });
+  }).catch(() => {});
+}
+setInterval(reloadSites, SITES_SECONDS * 1000);
+
+function stripUrl() { return cfg.strip || chrome.runtime.getURL('tabs.html'); }
 
 function allowed(url) {
   try {
@@ -23,60 +57,192 @@ function allowed(url) {
   }
 }
 
-let main = null;      // {win, tab}: the Web window
-let second = null;    // {win, tab}: the one second window a site may open
+// The site an address belongs to: the one whose own address it starts with, else the first whose hosts cover it.
+function siteFor(url) {
+  const sites = cfg.sites || [];
+  const exact = sites.find((s) => s.url && url.startsWith(s.url));
+  if (exact) return exact.id;
+  try {
+    const h = new URL(url).hostname.toLowerCase();
+    const s = sites.find((x) => (x.hosts || []).some((d) => h === d || h.endsWith('.' + d)));
+    return s ? s.id : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function known(site) { return (cfg.sites || []).some((s) => s.id === site); }
+
+// st.tabs: [{site, win, tab}] in the order they were opened (win null while the site's window is on its way);
+// st.active: the site in front ('' : the tiles); st.second: {win, tab, site}; st.open: {site, seq}, the last request
+// to open a site, which tcwindow reads from the strip's title and hands to thinclient-web-ctl.
+// st.desk: {seq, path}, the last address of the Desk a page here tried to open (P276), for thinclient-web-ctl.
+// st.sw: how many times Ctrl+Tab here asked to go to the Desk (20 December 2026), for thinclient-web-ctl (the title).
+let st = {strip: null, tabs: [], active: '', second: null, open: null, seq: 0, desk: null, dseq: 0, sw: 0};
 const waiting = new Set();   // new tabs whose address is not known yet
 
-// The service worker may be stopped and started again at any time: which window is which is kept in session storage
-// (in memory, gone with the browser). The worker is woken by the very event it must judge (a Ctrl+N after a quiet
-// minute), so every event waits until the state is back; otherwise the new window would be taken for the first one
-// (seen on the virtual PC, 11 December 2026).
-function remember() { chrome.storage.session.set({main, second}); }
-const ready = new Promise((resolve) => {
-  chrome.storage.session.get(['main', 'second'], (got) => {
-    main = main || (got && got.main) || null;
-    second = second || (got && got.second) || null;
-    if (main) { resolve(); return; }
+function save() { chrome.storage.session.set({st}); }
+
+const ready = loaded.then(() => new Promise((resolve) => {
+  chrome.storage.session.get(['st'], (got) => {
+    if (got && got.st) st = Object.assign(st, got.st);
     chrome.tabs.query({}, (tabs) => {
-      if (tabs && tabs.length && !main) { main = {win: tabs[0].windowId, tab: tabs[0].id}; remember(); }
+      const strip = (tabs || []).find((t) => (t.url || t.pendingUrl || '').startsWith(stripUrl()));
+      if (strip && !st.strip) { st.strip = {win: strip.windowId, tab: strip.id}; save(); }
+      // The Web browser opens the strip before this extension is loaded, and Chromium refuses the page then
+      // (ERR_BLOCKED_BY_CLIENT; Chromium 156 in the virtual PC, 15 December 2026): loaded once more from here.
+      if (strip && !/^tcweb-tabs /.test(strip.title || '')) reloadStrip(strip);
       resolve();
     });
   });
-});
+}));
 
-function close(tab) {
-  waiting.delete(tab.id);
-  chrome.tabs.remove(tab.id, () => void chrome.runtime.lastError);
+let stripLoads = 0;
+function reloadStrip(tab) {
+  if (stripLoads >= 5) return;      // at most five times per start of this worker
+  stripLoads += 1;
+  chrome.tabs.update(tab.id, {url: tab.url || tab.pendingUrl || stripUrl()}, () => void chrome.runtime.lastError);
+}
+
+function closeTab(id) {
+  waiting.delete(id);
+  chrome.tabs.remove(id, () => void chrome.runtime.lastError);
+}
+
+function entryOf(win) { return st.tabs.find((t) => t.win === win); }
+
+function activate(site) {
+  if (site && !st.tabs.some((t) => t.site === site)) return;
+  if (st.active !== site) { st.active = site; save(); }
+}
+
+// The site after the one that went away (or before it, or the tiles).
+function neighbour(index) {
+  const next = st.tabs[index] || st.tabs[index - 1];
+  return next ? next.site : '';
+}
+
+function forget(site) {
+  const i = st.tabs.findIndex((t) => t.site === site);
+  if (i < 0) return;
+  st.tabs.splice(i, 1);
+  if (st.second && st.second.site === site) st.second = null;
+  if (st.active === site) st.active = neighbour(i);
+  save();
+}
+
+function requestOpen(site) {
+  if (!known(site)) return;
+  const there = st.tabs.find((t) => t.site === site);
+  if (!there) {
+    st.tabs.push({site, win: null, tab: null});
+    st.seq += 1;
+    st.open = {site, seq: st.seq};
+  }
+  st.active = site;
+  save();
+}
+
+// P276: an address of the Desk goes to the Desk (through the strip's title); never opened here.
+function deskPath(url) {
+  if (!cfg.desk || !url) return '';
+  try {
+    const u = new URL(url);
+    if (u.origin !== cfg.desk) return '';
+    const path = u.pathname + u.search + u.hash;
+    return path.length <= 2000 ? path : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+let lastDesk = {path: '', at: 0};
+function toDesk(url) {
+  const path = deskPath(url);
+  if (!path) return false;
+  // one request per address: a refused page is reported both as its new address and as its error
+  const now = Date.now();
+  if (lastDesk.path === path && now - lastDesk.at < 5000) return true;
+  lastDesk = {path, at: now};
+  st.dseq = (st.dseq || 0) + 1;
+  st.desk = {seq: st.dseq, path};
+  save();
+  return true;
+}
+
+// Ctrl+PageUp / Ctrl+PageDown (P276's Alt keys until 20 December 2026): the previous / next tab of the strip (the tiles, then the open sites), round.
+function step(by) {
+  const order = [''].concat(st.tabs.map((t) => t.site));
+  const at = Math.max(0, order.indexOf(st.active || ''));
+  activate(order[(at + by + order.length) % order.length]);
+}
+
+function closeSite(site) {
+  const there = st.tabs.find((t) => t.site === site);
+  if (!there) return;
+  const wins = [there.win, st.second && st.second.site === site ? st.second.win : null].filter((w) => w !== null);
+  forget(site);
+  for (const w of wins) chrome.windows.remove(w, () => void chrome.runtime.lastError);
+}
+
+function adopt(tab, url, type) {
+  const site = siteFor(url);
+  if (!site || type !== 'app') {
+    // Not one of thinclient-web-ctl's site windows (an address handed over as a plain tab): closed; a site's address
+    // becomes a request to open it as a tab of its own.
+    closeTab(tab.id);
+    if (site) requestOpen(site);
+    return;
+  }
+  const there = st.tabs.find((t) => t.site === site);
+  if (there && there.win !== null && there.win !== tab.windowId) {   // already open: the new window goes
+    closeTab(tab.id);
+    activate(site);
+    return;
+  }
+  if (there) Object.assign(there, {win: tab.windowId, tab: tab.id});
+  else st.tabs.push({site, win: tab.windowId, tab: tab.id});
+  st.active = site;
+  save();
 }
 
 function decide(tab, url) {
-  if (!main) { main = {win: tab.windowId, tab: tab.id}; remember(); return; }
-  if (tab.id === main.tab || (second && tab.id === second.tab)) return;
-  // No page opened it and it has no address of its own (Ctrl+N, Ctrl+Shift+N, Ctrl+T, from any window): closed now.
-  if (tab.openerTabId === undefined && (!url || url === 'about:blank' || !allowed(url))) { close(tab); return; }
-  if (!url || url === 'about:blank') { waiting.add(tab.id); return; }   // its address comes with the next update
-  waiting.delete(tab.id);
-  if (!allowed(url)) { close(tab); return; }
-  if (tab.openerTabId === undefined) {
-    // From outside (the Desk asked for a site): the first window goes there.
-    chrome.tabs.update(main.tab, {url}, () => void chrome.runtime.lastError);
-    chrome.windows.update(main.win, {focused: true}, () => void chrome.runtime.lastError);
-    close(tab);
+  if (st.strip && (tab.id === st.strip.tab)) return;
+  if (st.tabs.some((t) => t.tab === tab.id) || (st.second && tab.id === st.second.tab)) return;
+  if (toDesk(url)) { closeTab(tab.id); return; }   // P276: our own ERP opens in the Desk
+  if (url && url.startsWith(stripUrl())) {
+    if (!st.strip) { st.strip = {win: tab.windowId, tab: tab.id}; save(); } else closeTab(tab.id);   // one strip
     return;
   }
-  if (second) { close(tab); return; }   // one second window at most
+  // No page opened it and it has no address of its own (Ctrl+N, Ctrl+Shift+N, Ctrl+T, from any window): closed now.
+  if (tab.openerTabId === undefined && (!url || url === 'about:blank' || !allowed(url))) { closeTab(tab.id); return; }
+  if (!url || url === 'about:blank') { waiting.add(tab.id); return; }   // its address comes with the next update
+  waiting.delete(tab.id);
+  if (!allowed(url)) { closeTab(tab.id); return; }
+  if (tab.openerTabId === undefined) {
+    // From outside: thinclient-web-ctl opened a site (the Desk's menu, or a tile or tab of the strip).
+    chrome.windows.get(tab.windowId, {populate: true}, (w) => {
+      if (chrome.runtime.lastError || !w) return;
+      adopt(tab, url, w.type);
+    });
+    return;
+  }
+  if (st.second) { closeTab(tab.id); return; }   // one second window at most
+  const opener = st.tabs.find((t) => t.tab === tab.openerTabId);
+  const site = opener ? opener.site : st.active;
   chrome.windows.get(tab.windowId, {populate: true}, (w) => {
     if (chrome.runtime.lastError || !w) return;
-    if (w.id !== main.win && w.tabs.length === 1) {
-      second = {win: w.id, tab: tab.id};
-      remember();
+    if (!entryOf(w.id) && !(st.strip && w.id === st.strip.win) && w.tabs.length === 1 && w.type !== 'normal') {
+      st.second = {win: w.id, tab: tab.id, site};
+      save();
       return;
     }
-    // A tab inside an existing window: it moves into a window of its own (never a tab).
+    // A tab inside an existing window, or alone in an ordinary browser window (tabs and an address bar; P276): it moves
+    // into a window of its own without them (never a tab).
     chrome.windows.create({tabId: tab.id, type: 'popup', focused: true}, (nw) => {
-      if (chrome.runtime.lastError || !nw) { close(tab); return; }
-      second = {win: nw.id, tab: tab.id};
-      remember();
+      if (chrome.runtime.lastError || !nw) { closeTab(tab.id); return; }
+      st.second = {win: nw.id, tab: tab.id, site};
+      save();
     });
   });
 }
@@ -84,33 +250,155 @@ function decide(tab, url) {
 chrome.tabs.onCreated.addListener((tab) => ready.then(() => decide(tab, tab.pendingUrl || tab.url)));
 chrome.tabs.onUpdated.addListener((tabId, change, tab) => ready.then(() => {
   if (waiting.has(tabId) && change.url) decide(tab, change.url);
+  else if (change.url && tabId !== (st.strip && st.strip.tab) && toDesk(change.url)) {
+    // P276: a site's page went to an address of the Desk: it opens in the Desk; the page here goes back
+    chrome.tabs.goBack(tabId, () => void chrome.runtime.lastError);
+    return;
+  }
   // The second window may only stay on the allowed sites.
-  if (second && tabId === second.tab && change.url && change.url !== 'about:blank' && !allowed(change.url)) close(tab);
+  if (st.second && tabId === st.second.tab && change.url && change.url !== 'about:blank' && !allowed(change.url)) {
+    closeTab(tabId);
+  }
 }));
 chrome.windows.onRemoved.addListener((id) => ready.then(() => {
-  if (second && id === second.win) {
-    second = null;
-    if (main) chrome.windows.update(main.win, {focused: true}, () => void chrome.runtime.lastError);
-  } else if (main && id === main.win) {
-    main = second;   // the second window, if any, becomes the Web window
-    second = null;
+  if (st.strip && id === st.strip.win) {
+    // The strip closed (Ctrl+W in it): the Web app ends, as when its last window closed (thinclient-web-ctl wipes).
+    st.strip = null;
+    save();
+    chrome.windows.getAll({}, (all) => {
+      for (const w of all || []) chrome.windows.remove(w.id, () => void chrome.runtime.lastError);
+    });
+    return;
   }
-  remember();
+  if (st.second && id === st.second.win) {
+    st.second = null;
+    save();
+    return;
+  }
+  const entry = entryOf(id);
+  if (entry) forget(entry.site);
+}));
+// A site's window came to the front (tcwindow focused it: the Desk's menu, or the person clicked in it): its tab is
+// the one in front.
+chrome.windows.onFocusChanged.addListener((id) => ready.then(() => {
+  if (id === chrome.windows.WINDOW_ID_NONE) return;
+  const entry = entryOf(id);
+  if (entry) activate(entry.site);
+  else if (st.second && id === st.second.win) activate(st.second.site);
 }));
 
-// A page the Web app may not open (blocked by its policy): the first window goes back, or to the tiles page; any
-// other window closes. At most three times a minute, so a site that keeps leading to a refused page never loops.
+// The strip's requests (only our own pages can send them).
+// P310 (owner, 20 December 2026: lend the PC's Bluetooth to the desk whose website asks for a passkey, the same way as
+// for our own sign-in): a site's ask (bluetooth.js, the same file as the consent extension's) goes to the one native
+// helper this browser may start (thinclient-web-bt-host), which asks the desk. No helper or no answer: "none", and the
+// passkey prompt opens at once. An ask from a frame inside the page: the agreed text is drawn in the top frame.
+function askBluetooth(ask, sender, reply) {
+  chrome.runtime.sendNativeMessage('in.unformat.thinclient_webbt', {type: 'bluetooth', ask}, (answer) => {
+    void chrome.runtime.lastError;
+    const got = answer && typeof answer.state === 'string' ? answer : {type: 'bluetooth', state: 'none'};
+    if (sender.frameId && sender.tab) {
+      const state = ask === 'done' ? '' : got.state;
+      chrome.tabs.sendMessage(sender.tab.id, {type: 'bluetooth-show', state}, {frameId: 0},
+        () => void chrome.runtime.lastError);
+    }
+    reply(got);
+  });
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (sender.id !== chrome.runtime.id || !msg || typeof msg !== 'object') return false;
+  if (msg.type === 'bluetooth') {   // P310
+    if (!sender.tab || (msg.ask !== 'want' && msg.ask !== 'done')) { reply(null); return false; }
+    askBluetooth(msg.ask, sender, reply);
+    return true;   // the answer comes later
+  }
+  ready.then(() => {
+    if (msg.cmd === 'activate' && (msg.site === '' || st.tabs.some((t) => t.site === msg.site))) activate(msg.site);
+    else if (msg.cmd === 'open' && typeof msg.site === 'string') requestOpen(msg.site);
+    else if (msg.cmd === 'close' && typeof msg.site === 'string') closeSite(msg.site);
+    else if (msg.cmd === 'step' && (msg.by === 1 || msg.by === -1)) step(msg.by);   // Ctrl+PageUp / Ctrl+PageDown
+    else if (msg.cmd === 'to-desk') { st.sw = (st.sw || 0) + 1; save(); }   // Ctrl+Tab: to the Desk (thinclient-web-ctl)
+    reply({ok: true});
+  });
+  return true;
+});
+
+// A page the Web app may not open (blocked by its policy): a site's window goes back, or to the site's own address;
+// any other window closes. At most three times a minute, so a site that keeps leading to a refused page never loops.
 const backs = new Map();
 chrome.webNavigation.onErrorOccurred.addListener((e) => ready.then(() => {
-  if (e.frameId !== 0 || e.error !== 'net::ERR_BLOCKED_BY_ADMINISTRATOR') return;
-  // Only the first window goes back; any other tab on a refused page closes.
-  if (!main || e.tabId !== main.tab) { close({id: e.tabId}); return; }
+  if (e.frameId !== 0) return;
+  if (st.strip && e.tabId === st.strip.tab) {     // the strip is never closed here; refused at the start: again
+    if (e.error === 'net::ERR_BLOCKED_BY_CLIENT') setTimeout(() => reloadStrip({id: e.tabId, url: e.url}), 300);
+    return;
+  }
+  if (e.error !== 'net::ERR_BLOCKED_BY_ADMINISTRATOR') return;
+  toDesk(e.url);      // P276: refused because it is the Desk's: it opens in the Desk
+  const entry = st.tabs.find((t) => t.tab === e.tabId);
+  if (!entry) { closeTab(e.tabId); return; }
   const now = Date.now();
   const recent = (backs.get(e.tabId) || []).filter((t) => now - t < 60000);
   if (recent.length >= 3) return;
   recent.push(now);
   backs.set(e.tabId, recent);
   chrome.tabs.goBack(e.tabId, () => {
-    if (chrome.runtime.lastError && cfg.tiles) chrome.tabs.update(e.tabId, {url: cfg.tiles});
+    const site = (cfg.sites || []).find((s) => s.id === entry.site);
+    if (chrome.runtime.lastError && site) chrome.tabs.update(e.tabId, {url: site.url});
   });
 }));
+
+// P374 (owner, 24 December 2026: "if the site is blocked on user for want of dependent site, its captured and shown on
+// admin panel so admin can add it", then "go"): an address a listed site's own page asked for (a picture, a script, a
+// frame, a connection) and the browser's policy refused (net::ERR_BLOCKED_BY_ADMINISTRATOR) is counted here: the
+// address's host name, the site, how many times and when, nothing else (no path, no page, no person). Never a page the
+// person typed or followed (main_frame), never a request from a page that is not the site's own (another host). The
+// person sees nothing new. Every BLOCKED_SECONDS the counts go to the one native helper (thinclient-web-bt-host), which
+// leaves them for thinclient-web-ctl; the ERP's page "Web sites on thin clients" shows them to the admin.
+const BLOCKED_SECONDS = 30;
+const BLOCKED_MAX = 200;           // addresses counted between two hand-overs; more are dropped
+const blocked = new Map();         // "site host" -> {site, host, count, last}
+
+function httpsHost(url) {
+  try {
+    const u = new URL(url);
+    return (u.protocol === 'https:' || u.protocol === 'wss:') ? u.hostname.toLowerCase() : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+function siteCovers(site, host) {
+  const s = (cfg.sites || []).find((x) => x.id === site);
+  return !!s && (s.hosts || []).some((d) => host === d || host.endsWith('.' + d));
+}
+
+// The site whose window (or second window) the request came from, or ''.
+function siteOfTab(tabId) {
+  const entry = st.tabs.find((t) => t.tab === tabId);
+  if (entry) return entry.site;
+  return st.second && st.second.tab === tabId ? st.second.site : '';
+}
+
+function noteBlocked(d) {
+  if (d.error !== 'net::ERR_BLOCKED_BY_ADMINISTRATOR' || d.type === 'main_frame' || d.tabId < 0) return;
+  const site = siteOfTab(d.tabId);
+  const from = httpsHost(d.initiator || d.documentUrl || '');
+  if (!site || !from || !siteCovers(site, from)) return;      // only the listed site's own page
+  const host = httpsHost(d.url);
+  if (!host || !host.includes('.') || /^[0-9.]+$/.test(host) || host.includes(':')) return;   // names, no addresses
+  if (allowed('https://' + host) || deskPath(d.url)) return;  // allowed after all, or our own Desk (P276)
+  const key = site + ' ' + host;
+  const got = blocked.get(key);
+  if (got) { got.count += 1; got.last = Math.floor(Date.now() / 1000); return; }
+  if (blocked.size >= BLOCKED_MAX) return;
+  blocked.set(key, {site, host, count: 1, last: Math.floor(Date.now() / 1000)});
+}
+
+chrome.webRequest.onErrorOccurred.addListener((d) => ready.then(() => noteBlocked(d)), {urls: ['<all_urls>']});
+
+setInterval(() => {
+  if (!blocked.size) return;
+  const items = Array.from(blocked.values());
+  blocked.clear();
+  chrome.runtime.sendNativeMessage('in.unformat.thinclient_webbt', {type: 'blocked', items}, () => void chrome.runtime.lastError);
+}, BLOCKED_SECONDS * 1000);

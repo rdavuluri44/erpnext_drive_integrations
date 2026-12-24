@@ -1,0 +1,110 @@
+#!/bin/sh
+# A stick's start screen from the first second (owner, 21 December 2026: "ok", replacing the 3 s window of P330; the
+# screens agreed 22 December 2026, Table 5: "agree all eight screens and option a").
+#
+# The start-up image's first step on a stick's line (tc_keywait=N): "Starting the thin client… Press Space for the start
+# menu" is drawn on the screen at once and stays through the image check (0031-thinclient-verify, about 25 s on the
+# Lenovo V15 G4 of 21 December 2026, where the screen was blank before). A helper in the background reads the keyboard
+# as soon as the kernel has one; a Space marks /run/thinclient-start-key.space, which is kept into the running system,
+# where thinclient-start-key opens the start menu at once. The helper redraws the line every second (a message or a
+# change of screen mode may cover it) and is stopped by init-bottom/thinclient-start-key, before the running system
+# starts; then thinclient-start-key shows the same line for boot_menu.stick_seconds more and reads the keyboard itself.
+# When the start fails instead, it is stopped before the failure's text (independent review, 22 December 2026), so it
+# neither clears that text every second nor reads the keys meant for a shell: by live/boot/9991-thinclient-start-key
+# before live-boot's "BOOT FAILED!" (no medium, no system image; then its shell, or its restart with panic=10), by
+# scripts/panic/thinclient-start-key before initramfs-tools' own panic shell, and by 0031-thinclient-verify before an
+# image check's refusal; each gives the console its usual settings back (stty sane).
+#
+# Shown only where thinclient-start-key shows it: a line with tc_slot= and tc_keywait= (1 or more), never with tc_mode=,
+# tc_menu=, tc_desk or tc_route=desktop. No keyboard, or a shell without the read options: the line shows, nothing is
+# read, the start carries on. Nothing goes to the log here (the running system's thinclient-start-key logs the start).
+# Written with AI assistance (Claude Code).
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "$1" in prereqs) prereqs; exit 0 ;; esac
+
+TC_KEY_TTY=${TC_KEY_TTY:-/dev/tty1}
+TC_KEY_IN=${TC_KEY_IN:-${TC_KEY_TTY}}   # where the keys are read (the same console; the tests give a file)
+TC_KEY_RUN=${TC_KEY_RUN:-/run}
+TC_KEY_CMDLINE=${TC_KEY_CMDLINE:-/proc/cmdline}
+TC_KEY_UPTIME=${TC_KEY_UPTIME:-/proc/uptime}
+TC_KEY_LIMIT=${TC_KEY_LIMIT:-180}   # the helper ends by itself after this many seconds (init-bottom normally ends it)
+TC_KEY_TEXT='Starting the thin client… Press Space for the start menu'   # agreed, owner, 20 December 2026 (P330)
+TC_KEY_WIDTH=56                     # its width on the screen ("…" is one character)
+
+_TC_SHOW=''
+_TC_WAIT=''
+for _TC_W in $(cat "${TC_KEY_CMDLINE}" 2>/dev/null)
+do
+	case "${_TC_W}" in
+		tc_slot=*) _TC_SHOW=1 ;;
+		tc_keywait=*) [ -n "${_TC_WAIT}" ] || _TC_WAIT="${_TC_W#tc_keywait=}" ;;
+		tc_mode|tc_mode=*|tc_menu|tc_menu=*|tc_desk|tc_desk=*|tc_route=desktop) exit 0 ;;
+	esac
+done
+[ -n "${_TC_SHOW}" ] || exit 0
+case "${_TC_WAIT}" in
+	''|*[!0-9]*) exit 0 ;;
+esac
+[ "${#_TC_WAIT}" -le 2 ] && [ "${_TC_WAIT}" -gt 0 ] || exit 0
+[ -e "${TC_KEY_TTY}" ] || exit 0
+
+# Hundredths of a second since the kernel started.
+Tc_key_now ()
+{
+	read -r _TC_UP _TC_REST < "${TC_KEY_UPTIME}" 2>/dev/null || { echo 0; return; }
+	_TC_S=${_TC_UP%.*}
+	_TC_F=${_TC_UP#*.}
+	echo "${_TC_S}${_TC_F}" | sed 's/^0*//; s/^$/0/'
+}
+
+Tc_key_draw ()
+{
+	_TC_SIZE=$(stty size 2>/dev/null < "${TC_KEY_TTY}")
+	_TC_ROWS=${_TC_SIZE% *}
+	_TC_COLS=${_TC_SIZE#* }
+	case "${_TC_ROWS}${_TC_COLS}" in
+		''|*[!0-9]*) _TC_ROWS=25; _TC_COLS=80 ;;
+	esac
+	_TC_ROW=$(( _TC_ROWS / 2 ))
+	[ "${_TC_ROW}" -ge 1 ] || _TC_ROW=1
+	_TC_COL=$(( (_TC_COLS - TC_KEY_WIDTH) / 2 + 1 ))
+	[ "${_TC_COL}" -ge 1 ] || _TC_COL=1
+	printf '\033[2J\033[%s;%sH%s\033[?25l' "${_TC_ROW}" "${_TC_COL}" "${TC_KEY_TEXT}" 2>/dev/null > "${TC_KEY_TTY}"
+}
+
+Tc_key_watch ()
+{
+	_TC_END=$(( $(Tc_key_now) + TC_KEY_LIMIT * 100 ))
+	_TC_DRAWN=-1000
+	while :
+	do
+		_TC_NOW=$(Tc_key_now)
+		[ "${_TC_NOW}" -lt "${_TC_END}" ] || return 0
+		if [ $(( _TC_NOW - _TC_DRAWN )) -ge 100 ]
+		then
+			Tc_key_draw
+			_TC_DRAWN=${_TC_NOW}
+		fi
+		_TC_K=''
+		IFS= read -r -s -n 1 -t 1 _TC_K 2>/dev/null < "${TC_KEY_IN}"
+		_TC_RC=$?
+		if [ "${_TC_K}" = ' ' ]
+		then
+			echo 'how=key, during the image check' > "${TC_KEY_RUN}/thinclient-start-key.space"
+			return 0
+		fi
+		# A read that ended at once without a key (no keyboard yet, or a shell without these options): wait instead
+		# of turning round and round.
+		if [ "${_TC_RC}" -ne 0 ] && [ $(( $(Tc_key_now) - _TC_NOW )) -lt 50 ]
+		then
+			sleep 1
+		fi
+	done
+}
+
+mkdir -p "${TC_KEY_RUN}"
+Tc_key_draw
+( exec < /dev/null > /dev/null 2>&1; Tc_key_watch ) &   # exec: no copy of the old outputs is kept open
+echo "$!" > "${TC_KEY_RUN}/thinclient-start-key.pid"
+exit 0

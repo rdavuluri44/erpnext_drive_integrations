@@ -201,6 +201,10 @@ SETTINGS = (
      'low': 1, 'high': 10},
     {'key': 'number_check_receiver_beat_minutes', 'label': 'Number check: minutes between the receiver phone\'s check-ins',
      'default': 5, 'low': 1, 'high': 30},
+    #   number_check_late_hours (P310): a message the receiver phone hands over late (it had no data) is still matched
+    #   this long after its code ended; the receiver phone keeps a message waiting just as long (one number, sent to it).
+    {'key': 'number_check_late_hours', 'label': 'Number check: hours a late message from the receiver phone still counts',
+     'default': 24, 'low': 1, 'high': 72, 'owner_only': True},
     # P184, the vendor's number check from a web page (owner, 4 December 2026: "vendors ... the same reverse SMS from a
     #   web page"). The page is open to the internet, so every number is a limit:
     #   vendor_check_tries_day: checks that may be started for one typed number in a day (a person typing a number

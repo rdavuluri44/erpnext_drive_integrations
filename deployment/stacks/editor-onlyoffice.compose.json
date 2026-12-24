@@ -19,6 +19,7 @@
         "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/editor_onlyoffice_0:/etc/onlyoffice/documentserver/local-production-linux.json:ro",
         "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/editor_onlyoffice_1:/var/www/onlyoffice/documentserver/web-apps/apps/api/wopi/editor-wopi.ejs:ro",
         "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/editor_onlyoffice_2:/opt/cloud/patch_sdkjs.py:ro",
+        "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/editor_onlyoffice_3:/var/www/onlyoffice/documentserver/sdkjs-plugins/visiblecells:ro",
         "editor-onlyoffice-data:/var/www/onlyoffice/Data",
         "editor-onlyoffice-lib:/var/lib/onlyoffice",
         "editor-onlyoffice-db:/var/lib/postgresql",

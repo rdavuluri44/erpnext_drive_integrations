@@ -1,0 +1,543 @@
+#!/usr/bin/python3
+"""Check PC compatibility to install Thin Client alongside your OS (P293; owner, 17 December 2026: "lets build a 'verify compatibility of this pc to run thinclient as an
+installed beside your windows' ... this could avoid failed runs"; "include virtualization support and multiple desks in
+the report also. if all goes nice, you let me install in the same session").
+
+Started on the text screen by thinclient-install when the stick's start menu line "Check PC compatibility to install Thin Client alongside your OS" was chosen
+(tc_mode=check; on a stick only). Nothing else of the thin client runs then: no kiosk, no network service, no vault, no
+private network. It changes nothing on the PC: disks are only read (Windows' partitions mounted read-only for the full
+result, as tc-diag does); a wired card is switched on for a few seconds to see whether a cable is in, then off again.
+
+What it checks:
+  - the disk controller and its mode (AHCI, Intel VMD, Intel RST "remapping"/RAID: tc-diag's storage_mode);
+  - the PC's disks as "Install on this PC (keep Windows)" sees them (thinclient-install's classify: free space next to
+    Windows, its layout, BitLocker), and whether the PC started the UEFI way (that install needs it);
+  - Secure Boot and TPM (full result only);
+  - virtualization: supported, and switched on (/dev/kvm) or off in the firmware;
+  - how many desks the PC could run (P281's rules: virtualization, at least host.min_memory_gb of memory and
+    host.second_desk_memory_gb for desk 2, the monitors its graphics drive at once, host.desks_max);
+  - Wi-Fi (a card with a working driver: tcnet), a wired link, Bluetooth, the graphics outputs.
+
+What the screen says: only the agreed texts (owner, 17 December 2026; the table is in the module's README and the
+guide), one result: All fine (with "Install next to Windows", which goes straight into the install screens of
+"Install on this PC (keep Windows)" in the same start), Stick only, No disk (owner, 18 December 2026) or Can't run,
+each with the plain reasons, and the last line about the administrator. The full result (every fact, and tc-diag's hardware, storage, disks, boot and
+Windows sections) is kept on the stick's TC_DATA (check-pc.txt, and one line per check in check-pc.log), and the
+support report sends it at the stick's next normal start, once the PC is approved and joined.
+
+Exit codes: 0 the person chose restart; 10 the person chose "Install next to Windows" (thinclient-install then runs the
+install screens). A check that breaks gives its cautious value (no network, no disk seen, ...), so the screen still
+ends on one of the agreed results, and the failure is named in the full result.
+Written with AI assistance (Claude Code).
+"""
+import datetime
+import importlib.machinery
+import importlib.util
+import os
+import re
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+SBIN = os.environ.get('THINCLIENT_SBIN', '/usr/local/sbin')
+LIB = os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient')
+sys.path.insert(0, LIB)
+import tcnet  # noqa: E402  P248: Wi-Fi adapters, as the Wi-Fi page and the support report see them
+import tcown  # noqa: E402  P274: the stick's own TC_DATA
+
+SYS = os.environ.get('THINCLIENT_SYS', '/sys')
+CPUINFO = os.environ.get('THINCLIENT_CPUINFO', '/proc/cpuinfo')
+MEMINFO = os.environ.get('THINCLIENT_MEMINFO', '/proc/meminfo')
+KVM = os.environ.get('THINCLIENT_KVM', '/dev/kvm')
+BUILD_INFO = os.environ.get('THINCLIENT_BUILD_INFO', '/etc/thinclient/build.json')
+RESULT = 'check-pc.txt'       # on TC_DATA: the last check's full result
+LOG = 'check-pc.log'          # on TC_DATA: one line per check
+LOG_KEEP = 50
+RESULT_MAX = 256 * 1024
+INSTALL_CHOSEN = 10           # the exit code that hands over to the install screens
+LINK_WAIT = 6                 # seconds a wired card is given to see a cable
+# P281's rules (tchost.py, tcsettings' host defaults): used from tchost when the image carries it, else these.
+DESKS_LIMIT = 4               # the owner's cap: up to 4 desks on one PC
+DESKS_MAX = 2                 # host.desks_max's default
+MIN_MEMORY_GB = 8             # host.min_memory_gb's default
+SECOND_DESK_MEMORY_GB = 16    # host.second_desk_memory_gb's default (owner, 21 December 2026): desk 2 and more from it
+MIN_CPU_CORES = 4             # host.min_cpu_cores' default (owner, 19 December 2026); host.min_monitors (1 since
+#                               21 December 2026) is checked at each start with the monitors then connected, so not here
+MEMORY_SOLD_SHARE = 90        # a PC sold as N GB shows at least this share of it
+
+
+def _load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    spec = importlib.util.spec_from_loader(name, loader)
+    module = importlib.util.module_from_spec(spec)
+    sys.dont_write_bytecode = True
+    loader.exec_module(module)
+    return module
+
+
+install = _load('thinclient_install', os.path.join(SBIN, 'thinclient-install'))   # one rule for what can be installed
+diag = _load('tc_diag', os.path.join(SBIN, 'tc-diag'))                             # P287's collectors
+try:
+    import tchost  # noqa: E402  P281 (the same update): its monitor count
+except ImportError:   # an image without P281: the same count from the ports alone
+    tchost = None
+
+
+# ---------- the agreed texts (owner, 17 December 2026; P293's table) ----------
+
+BOLD, PLAIN = '\033[1m', '\033[0m'
+CLEAR = '\033[2J\033[H'
+MENU_TITLE = 'Check PC compatibility to install Thin Client alongside your OS'
+TEXTS = {
+    'checking': 'Checking this PC… about one minute.',
+    'fine': f'{BOLD}This PC is ready.{PLAIN} The thin client can be installed next to Windows.',
+    # "It can run N desks." is no longer shown (owner, 18 December 2026: "not necessary. how many desks to run is
+    # dependent on the resources. its not a decision nor a commitment"); the count stays in the full result only.
+    'stick': "This PC can run the thin client from the stick, but it can't be installed next to Windows yet: {reason}.",
+    'cannot': "This PC can't run the thin client: {reason}.",
+    # owner, 18 December 2026 (replaces the Stick only text with "no disk was found inside it"): no disk at all
+    'nodisk': ('No disk was found inside it. This PC can run the thin client from the stick however, installing on a '
+               'hard disk will give you advantage of running multiple desks. Contact your Administrator.'),
+    'last': 'The full result goes to your administrator once this PC is approved.',
+}
+CHOICES = {'fine': 'I: Install next to Windows · Enter: restart', 'stick': 'Enter: restart', 'cannot': 'Enter: restart',
+           'nodisk': 'Enter: restart'}
+INSTALL_KEY = 'i'
+REASONS = {
+    'rst': 'the disk uses Intel RST: switch the storage mode to AHCI in the BIOS',
+    'space': 'only {n} GB free next to Windows; it needs at least {m} GB',
+    'bitlocker': 'BitLocker is on: turn it off first, or have the recovery key ready',
+    'wifi': "no Wi-Fi driver for this PC's Wi-Fi: use a network cable or a USB Wi-Fi adapter",
+    'network': 'no network found',
+    # Agreed by the owner, 18 December 2026 (first proposed 17 December, for situations the first table had none for)
+    'bios': 'it starts the old way (BIOS): switch it to UEFI in the BIOS',
+    'layout': "Windows' disk is not set up the UEFI way",
+    'no-disk': 'no disk was found inside it',   # the report only: the screen is TEXTS['nodisk'] (owner, 18 December)
+}
+# Owner, 18 December 2026: "somewhere in the dialogues, the user should be guided to switch on virtualization in bios
+# if its set to off"; the line agreed the same day. On every result screen when the processor has virtualization but the
+# firmware switched it off; replaces the informational reason "virtualization is switched off in the BIOS: it runs one
+# desk only". Nothing extra when the processor has none.
+NOTES = {'virt-off': "Virtualization is switched off in this PC's BIOS. Switch it on to run more than one desk."}
+
+
+def say(text=''):
+    print(text, flush=True)
+
+
+def ask(prompt):
+    try:
+        return input(prompt).strip()
+    except EOFError:
+        return ''
+
+
+def run(command, timeout=60):
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=timeout, errors='replace')
+        return done.stdout
+    except (OSError, subprocess.SubprocessError):
+        return ''
+
+
+def read_text(path, limit=1 << 20):
+    try:
+        with open(path, encoding='utf-8', errors='replace') as handle:
+            return handle.read(limit).strip()
+    except OSError:
+        return ''
+
+
+# ---------- the facts ----------
+
+def firmware():
+    """{'uefi', 'secure_boot' ('on', 'off', 'unknown', ''), 'tpm' ('2.0', 'present', 'none')}."""
+    efi = os.path.join(SYS, 'firmware/efi')
+    out = {'uefi': os.path.isdir(efi), 'secure_boot': ''}
+    if out['uefi']:
+        out['secure_boot'] = 'unknown'
+        try:
+            for name in os.listdir(os.path.join(efi, 'efivars')):
+                if name.startswith('SecureBoot-'):
+                    with open(os.path.join(efi, 'efivars', name), 'rb') as handle:
+                        out['secure_boot'] = 'on' if handle.read()[-1:] == b'\x01' else 'off'
+        except OSError:
+            pass
+    tpm = os.path.join(SYS, 'class/tpm/tpm0')
+    out['tpm'] = (('2.0' if read_text(os.path.join(tpm, 'tpm_version_major')) == '2' else 'present')
+                  if os.path.isdir(tpm) else 'none')
+    return out
+
+
+def storage(devices=None, kernel=None):
+    """{'lines': tc-diag's line per controller, 'rst': why the PC's disks are behind Intel RST ('' when not),
+    'intel_raid': an Intel controller in RAID mode}."""
+    devices = diag.pci_devices() if devices is None else devices
+    if kernel is None:
+        kernel = run(['journalctl', '-k', '-b', '--no-pager', '-o', 'cat', '--grep', '(?i)remapped'], 30)
+    rst, intel_raid = '', False
+    for _address, vendor, device, klass, driver in devices:
+        if not klass.startswith('01'):
+            continue
+        if vendor == '8086' and (device in diag.VMD_IDS or driver == 'vmd'):
+            if driver != 'vmd':
+                rst = 'Intel VMD without a driver: its disks are hidden'
+        elif klass.startswith('0104'):
+            if vendor == '8086':
+                intel_raid = True
+            if not driver:
+                rst = rst or 'a RAID controller without a driver: its disks are hidden'
+    if re.search(r'(?i)remapped nvme', kernel or ''):
+        rst = 'Intel RST remapping: NVMe disks hidden behind the SATA controller'
+    return {'lines': diag.storage_mode(devices), 'rst': rst, 'intel_raid': intel_raid}
+
+
+def disks(devices=None, medium=None, free=None):
+    """The PC's disks as "Install on this PC (keep Windows)" sees them: [{'path', 'kind', 'words', 'free_mb', 'raw',
+    'windows'}], 'raw' being the kind BitLocker aside (so the free space is told too), and whether BitLocker is on."""
+    devices = install.block_devices() if devices is None else devices
+    medium = install.medium_disk() if medium is None else medium
+    free = free or install.free_mb
+    found = [d for d in install.candidates(devices, medium) if not (d.get('path') or '').startswith(('/dev/fd', '/dev/ram'))]
+    locked = install.bitlocker(found)
+    out = []
+    for d in found:
+        room = free(d['path']) if d.get('pttype') == 'gpt' else 0
+        kind, words = install.classify(d, room, locked)
+        if kind == 'skip':
+            continue
+        raw, _ = install.classify(d, room, False)
+        windows = any((c.get('fstype') or '').lower() in ('ntfs', 'bitlocker') for c in install.children(d))
+        out.append({'path': d['path'], 'kind': kind, 'words': words, 'free_mb': room, 'raw': raw, 'windows': windows,
+                    'describe': f"{d.get('path')} {install.describe(d)}"})   # the report keeps the path (P296)
+    return out, locked
+
+
+def virtualization(cpuinfo=None, kvm=None, kernel=None, load=True):
+    """'on' (/dev/kvm: the desks can run), 'off' (the processor has it, the firmware switched it off) or 'none'."""
+    cpuinfo = read_text(CPUINFO) if cpuinfo is None else cpuinfo
+    flag = bool(re.search(r'\b(vmx|svm)\b', cpuinfo))
+    has = os.path.exists(KVM) if kvm is None else kvm
+    if not has and load and flag:
+        if hasattr(tchost, 'kvm_present'):
+            # the same check as thinclient-host mode (the module loaded, a bounded wait): the two cannot disagree
+            has = tchost.kvm_present(cpuinfo, exists=lambda: os.path.exists(KVM))
+        else:   # an image without it
+            for module in ('kvm_intel', 'kvm_amd'):
+                run(['modprobe', '-q', module], 30)
+            has = os.path.exists(KVM)
+    if has:
+        return 'on'
+    if kernel is None:
+        kernel = run(['journalctl', '-k', '-b', '--no-pager', '-o', 'cat', '--grep', '(?i)disabled by bios|svm.*disabled'],
+                     30)
+    if flag or re.search(r'(?i)(vmx|svm|virtuali[sz]ation).*disabled by bios|disabled by bios.*(vmx|svm)', kernel or ''):
+        return 'off'
+    return 'none'
+
+
+def cpu_cores():
+    """The processor's cores (tchost.cpu_cores when the image carries it, else the thread count)."""
+    return tchost.cpu_cores() if tchost is not None else (os.cpu_count() or 1)
+
+
+def memory_mb(meminfo=None):
+    text = read_text(MEMINFO) if meminfo is None else meminfo
+    match = re.search(r'^MemTotal:\s+(\d+)\s+kB', text, re.M)
+    return int(match.group(1)) // 1024 if match else 0
+
+
+def graphics():
+    """{'outputs': [port names], 'connected': [...], 'monitors': how many monitors the graphics drive at once}."""
+    if tchost is not None:
+        found = tchost.outputs()
+        monitors = tchost.capacity(found)
+    else:
+        found = []
+        base = os.path.join(SYS, 'class/drm')
+        for entry in sorted(os.listdir(base)) if os.path.isdir(base) else []:
+            match = re.fullmatch(r'(card\d+)-(.+)', entry)
+            if match and not match.group(2).startswith('Writeback') and os.path.exists(os.path.join(base, entry,
+                                                                                                    'status')):
+                found.append({'name': match.group(2), 'card': match.group(1),
+                              'connected': read_text(os.path.join(base, entry, 'status')) == 'connected'})
+        monitors = len(found)
+    return {'outputs': [o['name'] for o in found], 'connected': [o['name'] for o in found if o.get('connected')],
+            'monitors': monitors}
+
+
+SIOCGIFFLAGS, SIOCSIFFLAGS, IFF_UP = 0x8913, 0x8914, 0x1
+
+
+def _flags(sock, name, value=None):
+    import fcntl   # Linux only (the tests also run elsewhere)
+    packed = struct.pack('16sH14s', name.encode()[:15], value or 0, b'')
+    if value is None:
+        return struct.unpack('16sH14s', fcntl.ioctl(sock, SIOCGIFFLAGS, packed))[1]
+    fcntl.ioctl(sock, SIOCSIFFLAGS, packed)
+    return value
+
+
+def wired_links(wait=LINK_WAIT):
+    """[(card, cable in)] for each wired card. A card that is off is switched on for up to wait seconds to see its
+    carrier, then off again (no address is taken: no network service runs here)."""
+    base = os.path.join(SYS, 'class/net')
+    names = [n for n in (sorted(os.listdir(base)) if os.path.isdir(base) else [])
+             if n != 'lo' and os.path.exists(os.path.join(base, n, 'device'))
+             and not os.path.exists(os.path.join(base, n, 'wireless'))
+             and not os.path.exists(os.path.join(base, n, 'phy80211'))]
+    out = []
+    for name in names:
+        carrier = read_text(os.path.join(base, name, 'carrier')) == '1'
+        switched = False
+        sock = None
+        try:
+            if not carrier:
+                sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                flags = _flags(sock, name)
+                if not flags & IFF_UP:
+                    _flags(sock, name, flags | IFF_UP)
+                    switched = True
+                end = time.monotonic() + wait
+                while time.monotonic() < end and not carrier:
+                    time.sleep(0.5)
+                    carrier = read_text(os.path.join(base, name, 'carrier')) == '1'
+                if switched:
+                    _flags(sock, name, flags)
+        except (OSError, ImportError):
+            pass
+        finally:
+            if sock is not None:
+                sock.close()
+        out.append((name, carrier))
+    return out
+
+
+def network(links=None):
+    """{'wifi': Wi-Fi interfaces, 'wifi_no_driver': a Wi-Fi card or adapter without a working driver, 'wired': [(card,
+    cable in)], 'bluetooth': adapters}."""
+    try:
+        bluetooth = sorted(os.listdir(os.path.join(SYS, 'class/bluetooth')))
+    except OSError:
+        bluetooth = []
+    return {'wifi': tcnet.wifi_devices(),
+            'wifi_no_driver': bool(tcnet.pci_wifi_without_driver() or tcnet.usb_wifi_without_driver()),
+            'wired': wired_links() if links is None else links, 'bluetooth': bluetooth}
+
+
+def _safe(maker, fallback, failed):
+    try:
+        return maker()
+    except Exception as exc:   # noqa: BLE001 - one check that breaks must not stop the others; it is in the result
+        failed.append(f'{getattr(maker, "__name__", "check")}: {exc.__class__.__name__}: {exc}')
+        return fallback
+
+
+def collect():
+    """Every fact; a check that breaks gives its cautious value (no Wi-Fi, no disk, ...) and is named in 'failed'."""
+    failed = []
+    facts = {'firmware': _safe(firmware, {'uefi': False, 'secure_boot': '', 'tpm': 'none'}, failed),
+             'storage': _safe(storage, {'lines': [], 'rst': '', 'intel_raid': False}, failed),
+             'virtualization': _safe(virtualization, 'none', failed),
+             'memory_mb': _safe(memory_mb, 0, failed),
+             'cores': _safe(cpu_cores, 0, failed),
+             'graphics': _safe(graphics, {'outputs': [], 'connected': [], 'monitors': 0}, failed),
+             'network': _safe(network, {'wifi': [], 'wifi_no_driver': False, 'wired': [], 'bluetooth': []}, failed)}
+    facts['disks'], facts['bitlocker'] = _safe(disks, ([], False), failed)
+    facts['failed'] = failed
+    return facts
+
+
+# ---------- the result ----------
+
+def gb_down(mb):
+    tenths = int(mb) * 1048576 // 100000000
+    return str(tenths // 10) if tenths % 10 == 0 else f'{tenths // 10}.{tenths % 10}'
+
+
+def gb_up(mb):
+    tenths = -(-int(mb) * 1048576 // 100000000)
+    return str(tenths // 10) if tenths % 10 == 0 else f'{tenths // 10}.{tenths % 10}'
+
+
+def desk_count(facts, desks_max=DESKS_MAX, min_memory_gb=MIN_MEMORY_GB,
+               second_desk_memory_gb=SECOND_DESK_MEMORY_GB):
+    """P281's rules: virtualization on, at least min_memory_gb (as sold), at least MIN_CPU_CORES processor cores, the
+    monitors the graphics drive at once, desks_max and the owner's cap of 4; and desk 2 only from second_desk_memory_gb
+    (as sold; owner, 21 December 2026). One desk otherwise."""
+    floor = min_memory_gb * 1024 * MEMORY_SOLD_SHARE // 100
+    second = second_desk_memory_gb * 1024 * MEMORY_SOLD_SHARE // 100
+    if facts['virtualization'] != 'on' or facts['memory_mb'] < max(floor, second) \
+            or facts.get('cores', 0) < MIN_CPU_CORES:
+        return 1
+    return max(1, min(desks_max, facts['graphics']['monitors'], DESKS_LIMIT))
+
+
+def decide(facts):
+    """{'verdict': 'fine' | 'stick' | 'cannot', 'reasons': [keys of REASONS, in the order shown], 'values': for the
+    space reason, 'desks', 'note': the informational reason or ''}."""
+    out = {'verdict': 'fine', 'reasons': [], 'values': {}, 'desks': desk_count(facts),
+           'note': 'virt-off' if facts['virtualization'] == 'off' else ''}
+    net = facts['network']
+    if not net['wifi'] and not any(cable for _card, cable in net['wired']):
+        out['verdict'] = 'cannot'
+        out['reasons'] = ['wifi' if net['wifi_no_driver'] else 'network']
+        return out
+    reasons = []
+    found = facts['disks']
+    installable = any(d['kind'] in ('blank', 'free', 'installed') for d in found)
+    if not facts['firmware']['uefi']:
+        reasons.append('bios')
+    if facts['storage']['rst'] or (facts['storage']['intel_raid'] and not installable):
+        reasons.append('rst')
+    if facts['bitlocker']:
+        reasons.append('bitlocker')
+    if not installable:
+        windows = [d for d in found if d['windows']] or found
+        raws = {d['raw'] for d in windows}
+        if 'no-room' in raws or 'small' in raws:
+            room = max(d['free_mb'] for d in windows if d['raw'] in ('no-room', 'small'))
+            reasons.append('space')
+            out['values'] = {'n': gb_down(room), 'm': gb_up(install.FLOOR_NEED_MB)}
+        elif raws & {'not-gpt', 'no-esp'}:
+            reasons.append('layout')
+        elif not found and 'rst' not in reasons:
+            reasons.append('no-disk')
+    if reasons:
+        # no disk at all has its own agreed screen (owner, 18 December 2026); other reasons then go to the report only
+        out['verdict'] = 'nodisk' if 'no-disk' in reasons else 'stick'
+        out['reasons'] = reasons
+    return out
+
+
+def reason_text(result):
+    return '; '.join(REASONS[key].format(**result['values']) for key in result['reasons'])
+
+
+def screen_lines(result):
+    """The result screen's lines, then its choices."""
+    verdict = result['verdict']
+    if verdict == 'fine':
+        lines = [TEXTS['fine']]
+    elif verdict == 'nodisk':
+        lines = [TEXTS['nodisk']]
+    else:
+        lines = [TEXTS[verdict].format(reason=reason_text(result))]
+    if result['note']:   # on every result screen (P293, 18 December 2026)
+        lines.append(NOTES[result['note']])
+    lines.append(TEXTS['last'])
+    return lines, CHOICES[verdict]
+
+
+def full_text(facts, result, sections=True):
+    """Everything, for TC_DATA and the support report."""
+    version = read_text('/run/live/medium/version') or '(unknown)'
+    fw, net, gfx = facts['firmware'], facts['network'], facts['graphics']
+    lines = [f'check this PC (P293), {datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S%z")}, stick version {version}',
+             f'result: {result["verdict"]}; reasons: {", ".join(result["reasons"]) or "none"}'
+             + (f'; note: {result["note"]}' if result['note'] else ''),
+             'shown: ' + ' | '.join(re.sub(r'\x1b\[[0-9;]*m', '', line) for line in screen_lines(result)[0]),
+             f'start: {"UEFI" if fw["uefi"] else "BIOS (legacy)"}'
+             + (f', Secure Boot {fw["secure_boot"]}' if fw['uefi'] else '') + f'; TPM: {fw["tpm"]}',
+             f'virtualization: {facts["virtualization"]}; memory: {facts["memory_mb"]} MB; desks it could run (the full result only): '
+             f'{result["desks"]} (P281: virtualization, at least {MIN_MEMORY_GB} GB and {SECOND_DESK_MEMORY_GB} GB '
+             f'for desk 2, processor cores {facts.get("cores", 0)} of at least {MIN_CPU_CORES}, monitors at once '
+             f'{gfx["monitors"]}, desks_max {DESKS_MAX}; desk 2 starts when its monitor is plugged in)',
+             f'graphics outputs: {", ".join(gfx["outputs"]) or "none seen"}; connected: '
+             f'{", ".join(gfx["connected"]) or "none"}',
+             f'Wi-Fi: {", ".join(net["wifi"]) or "no interface"}; an adapter without a working driver: '
+             f'{"yes" if net["wifi_no_driver"] else "no"}',
+             'wired: ' + (', '.join(f'{card} cable {"in" if cable else "out"}' for card, cable in net['wired'])
+                          or 'no wired card'),
+             f'Bluetooth: {", ".join(net["bluetooth"]) or "none"}',
+             f'storage: RST: {facts["storage"]["rst"] or "no"}; Intel RAID mode: '
+             f'{"yes" if facts["storage"]["intel_raid"] else "no"}']
+    lines += ['  ' + line for line in facts['storage']['lines']]
+    lines += [f'CHECK FAILED: {line}' for line in facts.get('failed', [])]
+    lines.append(f'BitLocker on a disk: {"yes" if facts["bitlocker"] else "no"}')
+    lines.append(f'install from the stick needs at least {install.FLOOR_NEED_MB} MB unallocated next to an EFI '
+                 f'partition ({install.NEED_MB} MB for a full-size TC_DATA)')
+    for d in facts['disks']:
+        lines.append(f'disk {d["describe"]}: {d["kind"]} (without BitLocker: {d["raw"]}), {d["free_mb"]} MB '
+                     f'unallocated: {d["words"]}')
+    if not facts['disks']:
+        lines.append('disks: none of the PC\'s own disks seen')
+    text = '\n'.join(lines) + '\n'
+    if sections:
+        for name, maker in (('hardware', diag.section_hardware), ('storage', diag.section_storage),
+                            ('disks', diag.section_disks), ('boot', diag.section_boot),
+                            ('windows', diag.section_windows)):
+            try:
+                body = maker()
+            except Exception as exc:   # noqa: BLE001 - one section that fails must not hide the others
+                body = f'(this section failed: {exc.__class__.__name__}: {exc})'
+            text += f'\n===== tc-diag {name} =====\n{body}\n'
+    return text.encode('utf-8', errors='replace')[:RESULT_MAX]
+
+
+def keep(text, line):
+    """The full result and one log line on the stick's TC_DATA; never stops the check."""
+    device = tcown.own_partition('TC_DATA')
+    if not device:
+        return False
+    folder = tempfile.mkdtemp(prefix='thinclient-data.')
+    try:
+        if subprocess.run(['mount', '-o', 'rw,nosuid,nodev,noexec', device, folder], capture_output=True).returncode:
+            return False
+        try:
+            with open(os.path.join(folder, RESULT), 'wb') as handle:
+                handle.write(text)
+                handle.flush()
+                os.fsync(handle.fileno())
+            path = os.path.join(folder, LOG)
+            old = read_text(path).splitlines()
+            with open(path, 'w', encoding='utf-8') as handle:
+                handle.write('\n'.join((old + [line])[-LOG_KEEP:]) + '\n')
+                handle.flush()
+                os.fsync(handle.fileno())
+            return True
+        finally:
+            subprocess.run(['umount', folder], capture_output=True)
+    except OSError:
+        return False
+    finally:
+        try:
+            os.rmdir(folder)
+        except OSError:
+            pass
+
+
+def show(result):
+    lines, choices = screen_lines(result)
+    say(CLEAR + lines[0])
+    for line in lines[1:]:
+        say(line)
+    say()
+    while True:
+        answer = ask(f'{choices}  ').lower()
+        if result['verdict'] == 'fine' and answer == INSTALL_KEY:
+            return INSTALL_CHOSEN
+        if answer == '':
+            return 0
+
+
+def main():
+    say(CLEAR + TEXTS['checking'])
+    facts = collect()
+    result = decide(facts)
+    text = full_text(facts, result)
+    keep(text, f'{datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")} {result["verdict"]}: '
+               f'{",".join(result["reasons"]) or "-"}; desks {result["desks"]}'
+               + (f'; {result["note"]}' if result['note'] else ''))
+    return show(result)
+
+
+if __name__ == '__main__':
+    try:
+        CODE = main()
+    except KeyboardInterrupt:
+        CODE = 0
+    sys.exit(CODE)

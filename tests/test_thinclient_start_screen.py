@@ -89,6 +89,17 @@ class OneBrowser(unittest.TestCase):
         self.assertIn("if (await sign('wifi-needed.js')) { location.replace(WIFI_PAGE); return; }", page)
         self.assertIn("const WIFI_PAGE = 'http://127.0.0.1:8766/';", page)
 
+    def test_the_checks_start_at_once_and_the_messages_wait_for_the_logo(self):
+        # Owner, 21 December 2026 ("are you holding up booting to let user see the logo animation?"): the next page is
+        # looked for from the first moment and opens as soon as it is ready; the logo no longer has to finish first.
+        page = (PAGES / 'start.html').read_text(encoding='utf-8')
+        self.assertIn('img.onload = () => tiles(img, logoDone);', page)
+        self.assertNotIn('tiles(img, go)', page)
+        script = page[page.rindex('<script>'):]
+        self.assertGreater(script.rindex('go();'), script.index("img.src = logoFile;"), 'go() runs at load, not later')
+        self.assertIn('if (logoAt) show(text, dots);', page)
+        self.assertIn('next && logoAt && Date.now() - logoAt > 8000', page)
+
     def test_the_wifi_program_raises_a_sign_instead_of_restarting_the_browser(self):
         text = (MODULE / 'rootfs/usr/local/sbin/thinclient-wifi').read_text(encoding='utf-8')
         watch = text[text.index('def watch():'):text.index('def wait_seconds')]
@@ -208,7 +219,7 @@ class Image(unittest.TestCase):
             logo = Path(d, 'rootfs/usr/share/thinclient/pages/default-logo.svg')
             self.assertEqual(logo.read_bytes(), (ROOT / 'branding/unformat/logo.svg').read_bytes())
             self.assertEqual(sorted(p.name for p in logo.parent.iterdir()),
-                             ['config.js', 'default-logo.svg', 'logo.js', 'start.html', 'wifi.js'])
+                             ['config.js', 'default-logo.svg', 'lock.html', 'logo.js', 'start.html', 'wifi.js'])
 
     def test_a_refused_page_goes_back_to_the_desk(self):
         manifest = json.loads((EXTENSION / 'manifest.json').read_text(encoding='utf-8'))

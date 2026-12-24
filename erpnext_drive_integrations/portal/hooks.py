@@ -4,7 +4,9 @@ app_publisher = "Cloud"
 app_description = "Approved SSO and shared-browser logout"
 app_email = "postmaster@example.com"
 app_license = "MIT"
-before_request = ["erpnext_drive_integrations.portal.guard.refuse_rpc_cmd", "erpnext_drive_integrations.portal.sso.before_request",
+before_request = ["erpnext_drive_integrations.portal.guard.refuse_rpc_cmd",
+                  "erpnext_drive_integrations.portal.trace.before_request",  # P336: the start of `server_ms`
+                  "erpnext_drive_integrations.portal.sso.before_request",
                   "erpnext_drive_integrations.portal.mobile.refuse_expired_refresh",  # P134: maximum sign-in age
                   "erpnext_drive_integrations.portal.mobile.guard_refresh",  # RT-1: renewal grace and reuse
                   "erpnext_drive_integrations.portal.mobile.renew_stale_browser_sign_in"]
@@ -14,8 +16,8 @@ on_logout = ["erpnext_drive_integrations.portal.push.on_logout", "erpnext_drive_
 override_whitelisted_methods = {
     "frappe.integrations.oauth2_logins.custom": "erpnext_drive_integrations.portal.sso.callback",
 }
-app_include_js = ['/assets/erpnext_drive_integrations/push-client.js?v=20261106-push2', '/assets/erpnext_drive_integrations/session.js?v=20261119-marker']
-web_include_js = ['/assets/erpnext_drive_integrations/push-client.js?v=20261106-push2', '/assets/erpnext_drive_integrations/session.js?v=20261119-marker']
+app_include_js = ['/assets/erpnext_drive_integrations/push-client.js?v=20261106-push2', '/assets/erpnext_drive_integrations/session.js?v=20261224-p198']
+web_include_js = ['/assets/erpnext_drive_integrations/push-client.js?v=20261106-push2', '/assets/erpnext_drive_integrations/session.js?v=20261224-p198']
 
 after_request = ['erpnext_drive_integrations.portal.sso.after_request',
                  'erpnext_drive_integrations.portal.trace.after_request']  # TR-1: the admin's trace
@@ -54,6 +56,8 @@ website_route_rules += [{'from_route':'/signed-in','to_route':'signed_in'}]
 
 # P148: the phone app's mail sign-in return address, when it opens in a browser (www/mail_signed_in).
 website_route_rules += [{'from_route':'/mail-signed-in','to_route':'mail_signed_in'}]
+# P147: the phone app's chat sign-in return address, when it opens in a browser (www/chat_signed_in).
+website_route_rules += [{'from_route':'/chat-signed-in','to_route':'chat_signed_in'}]
 
 # P31 (owner, 2 December 2026): the keyword "Command" field is removed; the Desk keeps its own search.
 # A small helper lets "/" focus that search, as in many web apps.

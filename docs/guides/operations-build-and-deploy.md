@@ -47,11 +47,17 @@ Follow `docs/deployment.md` and `docs/test-rebuild-runbook.md` for the exact com
 **A normal code release** (after the test site validated the branch and the owner merged it):
 
 1. Fetch the chosen commit from `main`; never pull source into a running container.
-2. Render the runtime and build an immutable image tagged with the commit.
+2. Render the runtime and build an immutable image tagged with the commit. Record it right after its checks pass:
+   `tools/erp_image_record.py record` (the image's digest, the commit, the site, the time, the core image and the
+   Dockerfile). The test site's build writes `tested-image.json`, the production preparation `release-image.json`.
 3. Pause and drain processing, back up, archive container logs (`tools/archive_container_logs.py`), migrate.
-4. Deploy the **same image to every ERP role** (web, websocket, workers, scheduler); the frontend serves assets from
+4. Before any role is switched, `tools/erp_image_record.py verify --record release-image.json --tested
+   tested-image.json` must pass: it refuses an image rebuilt or retagged since it was recorded, one of another
+   commit than the tested one (a commit with the same files counts as the same), or one built from another
+   Dockerfile. A missing image or record is a refusal.
+5. Deploy the **same image to every ERP role** (web, websocket, workers, scheduler); the frontend serves assets from
    that same release.
-5. Run the release steps in [release and promotion](operations-release-and-promotion.md).
+6. Run the release steps in [release and promotion](operations-release-and-promotion.md).
 
 **Moving a hand-made service onto the repository build** (`docs/production-moves.md`): private profile with
 `existing_volumes`, `existing_mounts`, `extra_networks` and production-only bindings; carry every setting from the
@@ -95,6 +101,13 @@ registers again.
 - **The proxy runs a pinned Traefik image.** Decision log, 26 November 2026, "Coolify's proxy runs a pinned Traefik
   image: 3.7.20 (P90)": a moving tag made the running version depend on the last pull, and 3.7.19 had a high
   advisory.
+- **Build once, release what was tested (P306).** Owner, 20 December 2026: "go, set up 1 and 2 for erp build".
+  The Insights frontend is patched and built in a layer above our app's files, so a change to our app reuses it from
+  the build cache; the built image is recorded and the release refuses any other. Decision log, 20 December 2026,
+  "ERP image: Insights built before our app; the release refuses an image other than the recorded one (P306)". The
+  test image and the production image still differ (each carries its site's rendered names and is built on its own
+  core), so the check ties production to the tested commit and Dockerfile and to the one image built in its
+  preparation.
 - **Infrastructure images are pinned by version and digest.** Owner, 26 November 2026 (working agreements, release
   rule).
 - **A patch on an upstream file must match exactly once, and a replaced file is tied to its upstream checksum.**
@@ -114,13 +127,13 @@ registers again.
 | Part | Where |
 |:--|:--|
 | Pins | `deployment/upstream-lock.json`, `deployment/build-lock.json`, `deployment/native-clients-lock.json`, `deployment/coolify-proxy.json`, `deployment/python-constraints.txt` |
-| Build | `tools/prepare_erp_image.py`, `tools/build_erp_core.py`, `deployment/erp/Dockerfile.addon`, `tools/prepare_mail.py` |
+| Build | `tools/prepare_erp_image.py`, `tools/build_erp_core.py`, `deployment/erp/Dockerfile.addon`, `tools/prepare_mail.py`, `tools/erp_image_record.py` (record and verify the built image, P306) |
 | Render | `tools/prepare_runtime.py` (`NETWORK_PEERS` keeps the editor bridge on every network oCIS is on), `tools/render_runtime.py`, `tools/runtime_mounts.py` |
 | Register and route | `tools/coolify_native.py`, `tools/prepare_ingress.py`, `tools/prepare_auth_bridge.py`, `deployment/production/*.traefik.yaml`, `deployment/stacks/*.compose.json` |
 | First site | `tools/initialize_erp.py`, `tools/verify_erp_assets.py`, `tools/migrate_asset_references.py` |
 | Host checks | `tools/host_check.py` (`boot`, `watch`, `network`, `editor`, `editor-restart`, `editor-setup`), `tools/render_host_checks.py`, `deployment/host-checks.example.json` |
 | Logs | `tools/archive_container_logs.py` |
-| Checks | `tools/check_repository.py`, `tools/run_unit_tests.py`, `.github/workflows/check.yml` ("Offline checks", on every push and pull request) |
+| Checks | `tools/check_repository.py`, `tools/run_unit_tests.py`, `.github/workflows/check.yml` ("Offline checks", on every push and pull request; a new push cancels the superseded run; `native-app` builds only when a file under `mobile-native/` or the workflow changed, never on a description edit, and keeps Gradle's downloads and Robolectric's pinned Android jars between runs (every run reads the kept copies, only a push to main saves them); a skipped test in `run_unit_tests.py` or `checkAll` fails unless `tests/allowed-skips.txt` or `mobile-native/allowed-skips.txt` names it with a reason, P312) |
 
 **Settings** (private profile; defaults in code):
 

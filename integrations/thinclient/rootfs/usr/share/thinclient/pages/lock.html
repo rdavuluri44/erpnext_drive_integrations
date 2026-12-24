@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<!-- The session lock's page (owner, 21 December 2026; texts agreed 22 December 2026, Table 6). thinclient-lock opens it
+     in the lock window and says what to show in its address's fragment: the text (t), the button's word (b), the
+     failed text (f), where "Unlock" goes (u: the sign-in service's passkey page, as at sign-in) and, with the
+     phone-app unlock switched on only, its line (p; texts pending the owner). The logo is the organization's, as on
+     the start page (logo.js, written by thinclient-settings). The page itself decides nothing: who may unlock is
+     checked by thinclient-lock with the sign-in service. Written with AI assistance (Claude). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Locked</title>
+<style>
+  html,body{margin:0;height:100%;background:#fff;color:#1f2328;font:20px/1.4 system-ui,"DejaVu Sans",sans-serif}
+  body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;user-select:none}
+  .logo{width:min(30vw,38vh);height:min(18vw,22vh);background:center/contain no-repeat}
+  p{margin:0;max-width:640px;text-align:center}
+  .phone{font-size:17px;color:#57606a}
+  a.unlock{display:inline-block;padding:12px 34px;border-radius:8px;background:#1f3a5f;color:#fff;
+    text-decoration:none;font-weight:600}
+  a.unlock:focus{outline:3px solid #6ea8fe;outline-offset:3px}
+</style>
+<script src="logo.js"></script>
+</head>
+<body>
+<div class="logo" id="logo"></div>
+<p id="text"></p>
+<a class="unlock" id="unlock" hidden></a>
+<p class="phone" id="phone" hidden></p>
+<script>
+const q = new URLSearchParams(location.hash.slice(1));
+document.getElementById('logo').style.backgroundImage = 'url("' + (window.TC_LOGO || 'default-logo.svg') + '")';
+document.getElementById('text').textContent = q.get('t') || 'Locked.';
+const u = q.get('u') || '';
+const b = document.getElementById('unlock');
+b.textContent = q.get('b') || 'Unlock';
+if (/^https:\/\/[^\s]+$/.test(u)) b.href = u;
+// The sign-in service could not be reached yet (thinclient-lock keeps looking and opens this page again when it is):
+// the button says the unlock did not work (f), the agreed text for a failed unlock.
+else {
+  b.href = '#';
+  b.addEventListener('click', (e) => { e.preventDefault(); document.getElementById('text').textContent = q.get('f'); });
+}
+b.hidden = false;
+b.focus();
+const p = q.get('p') || '';
+if (p) { const e = document.getElementById('phone'); e.textContent = p; e.hidden = false; }
+// No other key does anything here: Enter or Space on the button opens the passkey page, as a click does.
+addEventListener('keydown', (e) => { if (e.target !== b || (e.key !== 'Enter' && e.key !== ' ')) e.preventDefault(); });
+</script>
+</body>
+</html>

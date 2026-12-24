@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Encrypted connections only, and whom the app's own connections trust (owner, CH3, 6 Dec 2026): only the four roots
+     of the authority the app's servers use (ISRG Root YR and X1, backups X2 and YE; the same files as chat's, from
+     letsencrypt.org, SHA-256 as the ISRG CP/CPS publishes them). So the ERP and mail connections, and anything the app
+     reaches without a rule below, trust neither the phone's other authorities nor any a person or an app installed.
+     No host names of ours here: the servers are set privately for each build. If a server moves to another authority,
+     the app cannot connect to it until it is updated. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="@raw/chat_root_isrg_yr" />
+            <certificates src="@raw/chat_root_isrg_x1" />
+            <certificates src="@raw/chat_root_isrg_x2" />
+            <certificates src="@raw/chat_root_isrg_ye" />
+        </trust-anchors>
+    </base-config>
+    <!-- Google's own services the app reaches itself, under Google's authority: the alert address (Firebase
+         Installations, FCM registrations; the alerts themselves arrive through Google Play services) and the relay
+         of the own QR route (Hybrid.RELAY_HOST). The phone's built-in authorities only, never user-installed ones. -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">firebaseinstallations.googleapis.com</domain>
+        <domain includeSubdomains="false">fcmregistrations.googleapis.com</domain>
+        <domain includeSubdomains="false">cable.ua5v.com</domain>
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </domain-config>
+    <!-- None at all to Google's and Microsoft's logging addresses: MediaPipe's own engine carries an uploader for usage
+         statistics that the manifest's block may not cover, so the app refuses those addresses outright (MD, 30 November
+         2026). The pin can match no certificate. -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">play.googleapis.com</domain>
+        <domain includeSubdomains="true">firebaselogging.googleapis.com</domain>
+        <domain includeSubdomains="true">firebaselogging-pa.googleapis.com</domain>
+        <!-- ONNX Runtime's usage statistics to Microsoft (the voice engine; 1 Dec 2026). -->
+        <domain includeSubdomains="true">events.data.microsoft.com</domain>
+        <pin-set>
+            <pin digest="SHA-256">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=</pin>
+            <!-- A second pin that can match no certificate either: lint asks for a backup pin. -->
+            <pin digest="SHA-256">//////////////////////////////////////////8=</pin>
+        </pin-set>
+    </domain-config>
+</network-security-config>

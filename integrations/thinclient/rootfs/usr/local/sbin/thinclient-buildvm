@@ -1,0 +1,777 @@
+#!/usr/bin/python3
+"""The build VM on a thin client (P279; owner, 16 December 2026), on demand. The rules are in tcbuildvm.py.
+
+    thinclient-buildvm check    thinclient-buildvm-check.service, at start and when the settings change: decide; make
+                                TC_BUILD in free space when it is the first thing missing; start the fetch when only
+                                the VM's system is missing; when every condition holds, let the socket listen (on the
+                                private-network interface only); otherwise stop the socket and the VM and write why to
+                                the journal and the status file
+    thinclient-buildvm fetch    thinclient-buildvm-fetch.service (and its daily timer): download the VM's system from
+                                the update server once, checked against the signed list, when the PC qualifies
+    thinclient-buildvm run      thinclient-buildvm.service, started by a connection: decide again, set the service's
+                                ceilings, load the firewall rule, write the admin's keys, its name and a pending join,
+                                make its data disk the first time, and become QEMU
+    thinclient-buildvm started  the VM service's ExecStartPost: once QEMU runs, delete the join key's copy it has read
+    thinclient-buildvm join     the admin, as root over SSH (P287): the single-use private-network key for the VM on
+                                standard input, kept on TC_BUILD (root only) until the VM's next start; join --forget
+                                deletes it
+    thinclient-buildvm proxy    thinclient-buildvm-proxy@.service (one per connection, user tcbuildproxy): log the
+                                source address, wait for the VM's SSH, pass the connection through (never logged)
+    thinclient-buildvm idle     thinclient-buildvm-idle.timer, every minute while the VM runs: stop it after
+                                builds.idle_stop_minutes without a connection or work; its memory follows sign-in
+                                (tcbuildvm.memory_step: the night ceiling while nobody is signed in, given back by
+                                the balloon when someone signs in, or stopped)
+    thinclient-buildvm stop     the VM service's ExecStop: ask the VM to shut down (QMP system_powerdown) and wait
+    thinclient-buildvm status   the support report's "Build VM (P279)" section
+
+Nothing is ever shown on the screen. Written with AI assistance (Claude Code).
+"""
+import json
+import os
+import select
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+sys.dont_write_bytecode = True
+import tcbuildvm  # noqa: E402
+import tchost  # noqa: E402
+import tcown  # noqa: E402
+import tcpower  # noqa: E402
+import tcsettings  # noqa: E402
+import tcweb  # noqa: E402
+
+STOP_SECONDS = 120        # how long stop waits for the VM to shut down (the unit's TimeoutStopSec is longer)
+STARTED_SECONDS = 60      # how long started waits for QEMU to run before it deletes the join key's copy anyway
+UPDATE_CONF = os.environ.get('THINCLIENT_UPDATE_CONF', '/etc/thinclient/update.json')
+UPDATE_KEYRING = os.environ.get('THINCLIENT_UPDATE_KEYRING', '/etc/thinclient/update-keyring.gpg')
+CHECK_UNIT = 'thinclient-buildvm-check.service'
+PROFILE_SOCK = os.environ.get('THINCLIENT_PROFILE_SOCK', os.path.join(tcweb.RUN, 'profile-ctl.sock'))
+
+
+def log(text):
+    print('thinclient-buildvm: ' + text, flush=True)
+
+
+def run(command, **kw):
+    return subprocess.run(command, capture_output=True, text=True, **kw)
+
+
+def mounted(path):
+    return tcown.mount_source(path) != ''
+
+
+def facts(cfg, mount=False):
+    """What this PC offers the build VM: the disks are looked at read only; with mount, TC_BUILD is mounted in the
+    service's own mount namespace (PrivateMounts) to read image.json."""
+    name, short = tcbuildvm.machine()
+    line = tchost.cmdline()
+    # Next to Windows the build VM is never offered (tcbuildvm.decide; owner, 23 December 2026): its disk is not looked
+    # for, and a TC_BUILD an earlier version made there is left as it is.
+    desktop = tchost.cmdline_value(line, 'tc_route') == 'desktop'
+    out = {'selected': tcbuildvm.selected(cfg, name, short), 'name': name,
+           'kvm': os.path.exists(tcbuildvm.KVM), 'qemu': os.access(tcbuildvm.QEMU, os.X_OK),
+           'mem_mb': tcbuildvm.memory_mb(), 'threads': tcbuildvm.threads(), 'chassis': tcbuildvm.chassis_type(),
+           'desktop': desktop,
+           'disk': '', 'internal': False, 'build_part': '', 'build_bytes': 0, 'free_bytes': None, 'image': None}
+    out['too_small'] = too_small()
+    disk = '' if desktop else tcown.own_disk()
+    out['disk'] = disk
+    out['short'] = short
+    if not disk:
+        return out
+    out['internal'] = tcbuildvm.disk_internal(disk)
+    out['sector'] = tcown.sector_size(disk)
+    part = build_part(disk, out['sector'])
+    out['build_part'] = part
+    out['build_bytes'] = tcbuildvm.partition_bytes(part) if part else 0
+    if not part:
+        out['free_bytes'] = tcbuildvm.largest_free(disk, out['sector'])
+    elif mount and out['internal']:
+        if mount_build(part):
+            out['image'] = tcbuildvm.image_info(tcbuildvm.MOUNT)
+            out['join'] = os.path.exists(os.path.join(tcbuildvm.MOUNT, tcbuildvm.JOIN_FILE))
+            stat = os.statvfs(tcbuildvm.MOUNT)
+            out['fs_bytes'] = stat.f_blocks * stat.f_frsize
+    return out
+
+
+def too_small():
+    """Why this PC is under the desks' minimums (host.min_cpu_cores, host.min_monitors connected), '' when it is not
+    (owner, 19 December 2026: the build VM stays only on PCs that could run desks). Unreadable: '' (the other
+    conditions still decide)."""
+    try:
+        ok, why = tchost.minimums_met(tchost.settings(tcsettings.HOST_FILE), tchost.cpu_cores(),
+                                      tchost.connected_monitors(tchost.outputs()))
+    except (OSError, ValueError, KeyError, TypeError):
+        return ''
+    return '' if ok else why
+
+
+def build_part(disk, sector):
+    """TC_BUILD on this disk: by the kernel's partition name, or (made during this start: partx tells the kernel of the
+    partition, not its name) by the GPT entry's name read from the disk itself."""
+    part = tcown.partitions(os.path.basename(disk)).get(tcbuildvm.PART, '')
+    if part:
+        return part
+    number = tcbuildvm.partition_number(disk, tcbuildvm.PART, sector)
+    device = tcbuildvm.partition_device(disk, number) if number else ''
+    if device and os.path.exists(device) and tcown.disk_of(device) == os.path.basename(disk):
+        return device
+    return ''
+
+
+def fs_type(device):
+    return run(['blkid', '-p', '-o', 'value', '-s', 'TYPE', device]).stdout.strip()
+
+
+def mount_build(part):
+    """TC_BUILD at MOUNT, in this service's own mount namespace (PrivateMounts). A TC_BUILD with no filesystem at all
+    (its making was cut short) gets one; a partition with any filesystem is never formatted."""
+    os.makedirs(tcbuildvm.MOUNT, mode=0o700, exist_ok=True)
+    if mounted(tcbuildvm.MOUNT):
+        return True
+    if not fs_type(part):
+        log(f'{tcbuildvm.PART} ({part}) has no filesystem yet: making it')
+        run(['mkfs.ext4', '-q', '-F', '-L', tcbuildvm.PART, '-m', '0', part])
+    if run(['mount', '-o', 'nosuid,nodev,noexec', part, tcbuildvm.MOUNT]).returncode == 0:
+        os.chmod(tcbuildvm.MOUNT, 0o700)
+        return True
+    log(f'{tcbuildvm.PART} ({part}) could not be mounted')
+    return False
+
+
+def make_partition(cfg, found):
+    """TC_BUILD in the disk's largest free space, exactly builds.disk_gb; every other partition stays as it is. True
+    when it was made (its filesystem too)."""
+    disk, sector = found['disk'], found.get('sector') or 512
+    gap = tcbuildvm.largest_gap(disk, sector)
+    plan = tcbuildvm.plan_partition(gap[0], gap[1], cfg['disk_gb'], sector) if gap else None
+    if not plan:
+        log(f'{tcbuildvm.PART} not made: no free space of {cfg["disk_gb"]} GB on {disk}')
+        return False
+    first, last = plan
+    log(f'making {tcbuildvm.PART} on {disk}: sectors {first} to {last} ({cfg["disk_gb"]} GB) in free space; no other '
+        'partition is touched')
+    commands = tcbuildvm.partition_commands(disk, first, last)
+    done = run(commands[0])
+    if done.returncode:
+        log(f'{tcbuildvm.PART} not made: sgdisk refused ({done.stderr.strip()[:200]})')
+        return False
+    number = tcbuildvm.partition_number(disk, tcbuildvm.PART, sector)
+    if not number:
+        log(f'{tcbuildvm.PART} not found in the table after sgdisk')
+        return False
+    run([str(number) if a == '{number}' else a for a in commands[1]])
+    run(['udevadm', 'settle', '--timeout=20'])
+    device = tcbuildvm.partition_device(disk, number)
+    if not os.path.exists(device):
+        log(f'{tcbuildvm.PART} made as entry {number}; the kernel sees it after a restart')
+        return False
+    if fs_type(device):
+        log(f'{tcbuildvm.PART} ({device}) already has a filesystem: not formatted')
+        return True
+    done = run([device if a == '{part}' else a for a in commands[2]])
+    if done.returncode:
+        log(f'{tcbuildvm.PART} ({device}): its filesystem could not be made ({done.stderr.strip()[:200]})')
+        return False
+    log(f'{tcbuildvm.PART} made: {device}')
+    return True
+
+
+def write_status(state, reason, extra=None):
+    os.makedirs(tcbuildvm.RUN, mode=0o700, exist_ok=True)
+    os.chmod(tcbuildvm.RUN, 0o700)
+    data = dict(extra or {}, state=state, reason=reason, time=int(time.time()))
+    with open(tcbuildvm.STATUS_FILE + '.new', 'w', encoding='utf-8') as handle:
+        json.dump(data, handle)
+    os.replace(tcbuildvm.STATUS_FILE + '.new', tcbuildvm.STATUS_FILE)
+
+
+def drop_firewall():
+    run(['nft', 'delete', 'table', 'inet', tcbuildvm.TABLE])
+
+
+def mark_offered(on, path=None):
+    """P251: the mark that keeps this PC from powering itself off while the build VM is offered (tcpower.busy)."""
+    path = path or tcpower.BUILDVM_ON_FILE
+    if on:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', encoding='ascii') as handle:
+            handle.write('on\n')
+        return
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+
+
+def desks_running():
+    """P281's desks run on this PC (thinclient-host's mode): each has its own sign-in."""
+    return (tchost.read_json(tchost.MODE_FILE, {}) or {}).get('mode') == tchost.HOST
+
+
+def signed_in():
+    """Whether someone is signed in at the kiosk (thinclient-profile-ctl's presence, as P251's power-off asks it); None
+    when it does not answer (then the VM keeps its day share)."""
+    try:
+        answer, _ = tcweb.Client(PROFILE_SOCK).call('presence')
+    except (tcweb.CtlError, OSError, ValueError):
+        return None
+    value = answer.get('signed_in') if isinstance(answer, dict) else None
+    return value if isinstance(value, bool) else None
+
+
+def night_now():
+    return tcbuildvm.wants_night(signed_in(), desks_running())
+
+
+def write_json(path, data):
+    with open(path + '.new', 'w', encoding='utf-8') as handle:
+        json.dump(data, handle)
+    os.replace(path + '.new', path)
+
+
+def decision():
+    cfg = tcbuildvm.settings()
+    if not cfg['enabled']:     # off: nothing else is looked at
+        state, reason = tcbuildvm.decide(cfg, {})
+        return cfg, {}, state, reason
+    found = facts(cfg, mount=True)
+    state, reason = tcbuildvm.decide(cfg, found)
+    return cfg, found, state, reason
+
+
+def cmd_check():
+    """Make TC_BUILD or fetch the VM's system when that is all that is missing; let the socket listen when every
+    condition holds; otherwise nothing listens and nothing runs."""
+    cfg, found, state, reason = decision()
+    if found and tcbuildvm.wants_partition(cfg, found) and make_partition(cfg, found):
+        cfg, found, state, reason = decision()
+    if found and not found.get('image') and found.get('build_part') and tcbuildvm.qualifies(cfg, found):
+        run(['systemctl', 'start', '--no-block', 'thinclient-buildvm-fetch.service'])
+        reason = tcbuildvm.NO_IMAGE + ': fetching it now'
+    # P251 (owner, 21 December 2026: "suspend is set to off on systems with buildvm enabled. only screen off"): offered,
+    # or only its system still to come, and the PC stays on
+    mark_offered(state == tcbuildvm.READY or bool(found and tcbuildvm.qualifies(cfg, found)))
+    if state == tcbuildvm.READY:
+        if run(['nft', '-f', '-'], input=tcbuildvm.input_rules()).returncode:
+            write_status(tcbuildvm.REFUSED, 'the build port\'s firewall rule could not be loaded')
+            log('not offered: the build port\'s firewall rule could not be loaded')
+            return 1
+        run(['systemctl', 'enable', '--runtime', tcbuildvm.SOCKET_UNIT])   # with tailscale0, whenever it is there
+        if os.path.exists(os.path.join(tcbuildvm.SYS_NET, tcbuildvm.INTERFACE)):
+            run(['systemctl', 'start', '--no-block', tcbuildvm.SOCKET_UNIT])
+        write_status('waiting', reason, {'join': bool(found.get('join')),
+                                         'image': (found.get('image') or {}).get('version', '')})
+        log(f'waiting for the admin: port {tcbuildvm.PORT} on {tcbuildvm.INTERFACE} only; the VM starts on a '
+            f"connection and stops after {cfg['idle_stop_minutes']} min idle")
+        return 0
+    # Only what an earlier check of this start turned on: a "disable" of a unit that is not enabled still reloads
+    # systemd at every start (seen in the virtual PC, 16 December 2026).
+    if run(['systemctl', 'is-enabled', tcbuildvm.SOCKET_UNIT]).stdout.strip() == 'enabled-runtime':
+        run(['systemctl', 'disable', '--runtime', tcbuildvm.SOCKET_UNIT])
+    if run(['systemctl', 'is-active', tcbuildvm.SOCKET_UNIT, tcbuildvm.UNIT]).stdout.split().count('active'):
+        run(['systemctl', 'stop', '--no-block', tcbuildvm.SOCKET_UNIT, tcbuildvm.UNIT])
+    run(['nft', 'delete', 'table', 'inet', tcbuildvm.TABLE + '_in'])
+    write_status(state, reason, {'join': bool(found.get('join'))})
+    log(('not started: ' if state == tcbuildvm.REFUSED else '') + reason)
+    return 0
+
+
+def cmd_run():
+    cfg, found, state, reason = decision()
+    if state != tcbuildvm.READY:
+        write_status(state, reason)
+        drop_firewall()
+        log(('not started: ' if state == tcbuildvm.REFUSED else '') + reason)
+        return 0
+    share = tcbuildvm.shares(cfg, found['mem_mb'], found['threads'])
+    night = night_now()
+    done = run(['systemctl', 'set-property', '--runtime', tcbuildvm.UNIT] + tcbuildvm.properties(share, night))
+    if done.returncode:
+        write_status(tcbuildvm.REFUSED, 'the ceilings could not be set: ' + (done.stderr.strip() or 'systemctl failed'))
+        log('not started: the ceilings could not be set')
+        return 1
+    try:
+        import pwd   # Linux only; imported here so the tests run on other systems too
+        uid = pwd.getpwnam(tcbuildvm.USER).pw_uid
+        proxy_uid = pwd.getpwnam(tcbuildvm.PROXY_USER).pw_uid
+    except KeyError:
+        write_status(tcbuildvm.REFUSED, 'the build VM users are missing from this image')
+        log('not started: the build VM users are missing')
+        return 1
+    done = run(['nft', '-f', '-'], input=tcbuildvm.firewall_rules(uid, proxy_uid))
+    if done.returncode:
+        write_status(tcbuildvm.REFUSED, 'the firewall rule could not be loaded')
+        log('not started: the firewall rule could not be loaded: ' + done.stderr.strip()[:200])
+        return 1
+    write_private(tcbuildvm.KEYS_FILE, tcbuildvm.keys_text(cfg))
+    write_private(tcbuildvm.HOSTNAME_FILE, tcbuildvm.builder_name(found.get('short', '')) + '\n')
+    data = os.path.join(tcbuildvm.MOUNT, tcbuildvm.DATA_FILE)
+    if not os.path.exists(data):
+        size = tcbuildvm.data_bytes(found.get('fs_bytes', 0))
+        fd = os.open(data, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.ftruncate(fd, size)       # sparse: it takes space only as the VM writes
+        os.close(fd)
+        log(f'the VM\'s data disk made: {size // tcbuildvm.GB} GB (sparse; the VM makes its filesystem)')
+    join = None
+    kept = os.path.join(tcbuildvm.MOUNT, tcbuildvm.JOIN_FILE)
+    if os.path.exists(kept):
+        try:
+            with open(kept, encoding='utf-8') as handle:
+                record = json.load(handle)
+            write_private(tcbuildvm.JOIN_RUN_FILE, json.dumps({'login_server': record['login_server'],
+                                                               'key': record['key']}))
+            join = tcbuildvm.JOIN_RUN_FILE
+            log('a private-network join key goes to the VM at this start (single use; deleted here once read)')
+        except (OSError, ValueError, KeyError, TypeError):
+            log('the kept join key could not be read: deleted; the admin hands a new one over')
+        os.unlink(kept)
+    command = tcbuildvm.qemu_command(share, found['image'], data, join=join)
+    write_status('running', 'started', {'cpus': share['cpus'], 'guest_mb': share['guest_mb'],
+                                        'image': found['image'].get('version', '')})
+    try:
+        os.unlink(tcbuildvm.IDLE_FILE)
+    except FileNotFoundError:
+        pass
+    # memory follows sign-in: the day share is reached through the balloon once QEMU runs (started)
+    write_json(tcbuildvm.MEMORY_FILE, {'want': 'night', 'since': int(time.time()), 'pending': False} if night else
+               {'want': 'day', 'since': int(time.time()), 'pending': True})
+    held = 'nobody signed in' if night else f"{share['guest_mb']} MB through the balloon while someone is signed in"
+    log(f"starting: {share['cpus']} processors, {share['night_guest_mb']} MB ({held}), CPUQuota {share['cpu_quota']} %, "
+        f"MemoryMax {share['night_max_mb'] if night else share['memory_max_mb']} MB, "
+        f"system {found['image'].get('version') or '(no version)'}, "
+        f"{len(cfg['admin_keys'])} admin key(s), name {tcbuildvm.builder_name(found.get('short', ''))}")
+    os.execv(command[0], command)
+    return 1
+
+
+def write_private(path, text):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+        handle.write(text)
+
+
+def forget_join_copy():
+    try:
+        os.unlink(tcbuildvm.JOIN_RUN_FILE)
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def qmp(commands, timeout=5):
+    """Send QMP commands to the VM's control socket; the answers (dicts) in order. OSError when it does not answer. A
+    command is its name, or {'execute': name, 'arguments': {...}}."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(timeout)
+        sock.connect(tcbuildvm.QMP_SOCKET)
+        stream = sock.makefile('rwb')
+        stream.readline()                                 # the greeting
+        answers = []
+        for command in ['qmp_capabilities'] + list(commands):
+            stream.write(json.dumps(command if isinstance(command, dict) else {'execute': command}).encode() + b'\n')
+            stream.flush()
+            while True:
+                line = json.loads(stream.readline() or b'{}')
+                if 'event' not in line:
+                    break
+            answers.append(line)
+        return answers[1:]
+
+
+def cmd_started():
+    """Once QEMU runs the VM (it read its fw_cfg files at its start), the join key's copy in memory is deleted. With
+    Type=exec, systemd runs this as soon as "thinclient-buildvm run" has started, before it has written the copy and
+    become QEMU (the virtual PC, 18 December 2026: the copy stayed): so it always waits for QEMU first."""
+    deadline = time.time() + STARTED_SECONDS
+    while time.time() < deadline:
+        try:
+            if qmp(['query-status'])[0].get('return', {}).get('status') == 'running':
+                break
+        except (OSError, ValueError, IndexError):
+            pass
+        time.sleep(1)
+    if forget_join_copy():
+        log('the join key\'s copy is deleted from this thin client (the VM has it)')
+    try:
+        with open(tcbuildvm.MEMORY_FILE, encoding='utf-8') as handle:
+            want = json.load(handle).get('want')
+    except (OSError, ValueError, AttributeError):
+        want = 'day'
+    mem = tcbuildvm.memory_mb()
+    if want != 'night' and mem:      # someone is signed in: the VM starts at its day share (the balloon)
+        share = tcbuildvm.shares(tcbuildvm.settings(), mem, tcbuildvm.threads())
+        balloon(share['guest_mb'])
+    return 0
+
+
+def balloon(guest_mb):
+    """Ask the VM to hold guest_mb of memory (QMP balloon); False when it did not answer."""
+    try:
+        answer = qmp([{'execute': 'balloon', 'arguments': {'value': guest_mb * tcbuildvm.MIB}}])
+        return 'error' not in answer[0]
+    except (OSError, ValueError, IndexError):
+        return False
+
+
+def balloon_mb():
+    """The VM's memory now (QMP query-balloon), None when unknown."""
+    try:
+        actual = qmp(['query-balloon'])[0].get('return', {}).get('actual')
+    except (OSError, ValueError, IndexError, AttributeError):
+        return None
+    return actual // tcbuildvm.MIB if isinstance(actual, int) else None
+
+
+def follow_signin(cfg, idle_state, now, usage):
+    """One round of memory following sign-in (tcbuildvm.memory_step), while the VM runs. True when it stopped the VM."""
+    try:
+        with open(tcbuildvm.MEMORY_FILE, encoding='utf-8') as handle:
+            state = json.load(handle)
+    except (OSError, ValueError):
+        state = {}
+    state = state if isinstance(state, dict) else {}
+    mem = tcbuildvm.memory_mb()
+    if not mem:          # the PC's memory unknown: nothing is changed
+        return False
+    share = tcbuildvm.shares(cfg, mem, tcbuildvm.threads())
+    state, act = tcbuildvm.memory_step(state, now, night_now(), tcbuildvm.working(idle_state, now, usage),
+                                       balloon_mb(), share, cfg['give_back_minutes'])
+    write_json(tcbuildvm.MEMORY_FILE, state)
+    if act['stop']:
+        log('stopping: ' + act['stop'] + '; the admin runs the build again')
+        run(['systemctl', 'stop', '--no-block', tcbuildvm.UNIT])
+        return True
+    if act['max'] and act['balloon'] and state['want'] == 'night':     # up: the ceiling first, then the memory
+        run(['systemctl', 'set-property', '--runtime', tcbuildvm.UNIT] + tcbuildvm.memory_properties(act['max']))
+        balloon(act['balloon'])
+        log(f"nobody is signed in: the VM may use up to {act['max']} MB")
+    elif act['balloon']:
+        if state.get('since') == now:
+            log(f"someone signed in: the VM gives memory back, down to {act['balloon']} MB")
+        balloon(act['balloon'])
+    elif act['max']:                                                   # down: the memory first, then the ceiling
+        run(['systemctl', 'set-property', '--runtime', tcbuildvm.UNIT] + tcbuildvm.memory_properties(act['max']))
+        log(f"the VM gave its memory back: ceiling {act['max']} MB again")
+    return False
+
+
+def cmd_proxy():
+    """One connection (systemd passes it as standard input): log where it came from, wait for the VM's SSH, then pass
+    the bytes both ways until either side ends. What passes is never logged."""
+    source = f"{os.environ.get('REMOTE_ADDR', '?')}:{os.environ.get('REMOTE_PORT', '?')}"
+    client = socket.socket(fileno=os.dup(0))
+    log(f'connection from {source}')
+    deadline = time.time() + tcbuildvm.BOOT_WAIT_SECONDS
+    upstream, first = None, b''
+    while time.time() < deadline:
+        try:
+            upstream = socket.create_connection(('127.0.0.1', tcbuildvm.SSH_PORT), timeout=10)
+            first = upstream.recv(256)
+            if first.startswith(b'SSH-'):
+                break
+        except OSError:
+            pass
+        if upstream:
+            upstream.close()
+        upstream, first = None, b''
+        time.sleep(3)
+    if not upstream:
+        log(f'connection from {source}: the VM did not answer within {tcbuildvm.BOOT_WAIT_SECONDS} s; closed')
+        client.close()
+        return 1
+    upstream.settimeout(None)
+    client.sendall(first)
+    sent = received = 0
+    pair = {client: upstream, upstream: client}
+    try:
+        done = False
+        while not done:
+            ready, _, _ = select.select(list(pair), [], [])
+            for sock in ready:
+                data = sock.recv(65536)
+                if not data:
+                    done = True
+                    break
+                pair[sock].sendall(data)
+                if sock is client:
+                    sent += len(data)
+                else:
+                    received += len(data)
+    except OSError:
+        pass
+    finally:
+        client.close()
+        upstream.close()
+    log(f'connection from {source} ended ({sent} bytes in, {received} bytes out)')
+    return 0
+
+
+def cmd_idle():
+    """Stop the VM after builds.idle_stop_minutes with no connection open and no work."""
+    cfg = tcbuildvm.settings()
+    active = run(['systemctl', 'is-active', tcbuildvm.UNIT]).stdout.strip() == 'active'
+    if not active:
+        return 0
+    listed = run(['systemctl', 'list-units', '--plain', '--no-legend', '--state=active', tcbuildvm.PROXY_UNITS])
+    connections = len([line for line in listed.stdout.splitlines() if line.strip()])
+    try:
+        with open(tcbuildvm.IDLE_FILE, encoding='utf-8') as handle:
+            state = json.load(handle)
+    except (OSError, ValueError):
+        state = {}
+    before = state if isinstance(state, dict) else {}
+    now, usage = time.time(), tcbuildvm.cpu_usage()
+    if follow_signin(cfg, before, now, usage):
+        return 0
+    state, stop = tcbuildvm.idle_step(before, now, active, connections, usage, cfg['idle_stop_minutes'])
+    with open(tcbuildvm.IDLE_FILE + '.new', 'w', encoding='utf-8') as handle:
+        json.dump(state, handle)
+    os.replace(tcbuildvm.IDLE_FILE + '.new', tcbuildvm.IDLE_FILE)
+    if stop:
+        log(f"stopping: no connection and no work for {cfg['idle_stop_minutes']} min; its memory and processor time "
+            'go back to the thin client')
+        run(['systemctl', 'stop', '--no-block', tcbuildvm.UNIT])
+    return 0
+
+
+def cmd_stop():
+    """Ask the VM to shut down and wait for QEMU to end; nothing to do when it does not run."""
+    path = tcbuildvm.QMP_SOCKET
+    forget_join_copy()
+    if not os.path.exists(path):
+        drop_firewall()
+        return 0
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(5)
+            sock.connect(path)
+            sock.recv(4096)
+            for command in ('qmp_capabilities', 'system_powerdown'):
+                sock.sendall(json.dumps({'execute': command}).encode() + b'\n')
+                sock.recv(4096)
+    except OSError as error:
+        log(f'stop: the VM did not take the shutdown request ({error.__class__.__name__}); it is ended')
+        drop_firewall()
+        return 0
+    main = os.environ.get('MAINPID', '')
+    deadline = time.time() + STOP_SECONDS
+    while main.isdigit() and os.path.exists(f'/proc/{main}') and time.time() < deadline:
+        time.sleep(2)
+    log('stop: the VM shut down' if not (main.isdigit() and os.path.exists(f'/proc/{main}'))
+        else f'stop: the VM did not shut down within {STOP_SECONDS} s; it is ended')
+    drop_firewall()
+    return 0
+
+
+def download(url, dest, entry, kbps):
+    """One file of the VM's system into dest, continuing a part already there (HTTP Range), then checked against its
+    size and SHA-256 from the signed list. True when it matches."""
+    part = dest + '.part'
+    have = os.path.getsize(part) if os.path.exists(part) else 0
+    if have > entry['size']:
+        os.unlink(part)
+        have = 0
+    if have < entry['size']:
+        request = urllib.request.Request(url, headers={'Range': f'bytes={have}-'} if have else {})
+        with urllib.request.urlopen(request, timeout=60) as response:   # noqa: S310 (the address is a setting)
+            if have and response.status != 206:
+                have = 0
+            start, done = time.time(), 0
+            with open(part, 'ab' if have else 'wb') as handle:
+                for chunk in iter(lambda: response.read(1 << 16), b''):
+                    handle.write(chunk)
+                    done += len(chunk)
+                    if have + done > entry['size']:
+                        break
+                    if kbps > 0:
+                        wait = done / (kbps * 1024) - (time.time() - start)
+                        if wait > 0:
+                            time.sleep(wait)
+    if not tcbuildvm.file_matches(part, entry):
+        os.unlink(part)
+        return False
+    os.replace(part, dest)
+    return True
+
+
+def cmd_fetch():
+    """The VM's system from the update server, once (and again only when a newer one is published), when the PC
+    qualifies: the signed list (gpgv, the built-in update keyring), each file by its SHA-256, then image.json."""
+    cfg, found, state, reason = decision()
+    if not found or not found.get('build_part') or not tcbuildvm.qualifies(cfg, found):
+        log('fetch: not now: ' + reason)
+        return 0
+    try:
+        with open(UPDATE_CONF, encoding='utf-8') as handle:
+            conf = json.load(handle)
+    except (OSError, ValueError):
+        conf = {}
+    base = str(conf.get('update_url') or '').rstrip('/')
+    kbps = int(conf.get('update_max_kbps') or 0)
+    if not base:
+        log('fetch: no update address on this thin client')
+        return 0
+    folder = tcbuildvm.MOUNT
+    current = (found.get('image') or {}).get('version', '')
+    with tempfile.TemporaryDirectory() as work:
+        paths = [os.path.join(work, name) for name in tcbuildvm.LIST_NAMES]
+        try:
+            for name, path in zip(tcbuildvm.LIST_NAMES, paths):
+                with urllib.request.urlopen(f'{base}/{tcbuildvm.LIST_PATH}/{name}', timeout=60) as response, \
+                        open(path, 'wb') as handle:   # noqa: S310 (the address is a setting)
+                    handle.write(response.read(1 << 20))
+        except OSError as error:
+            log(f'fetch: the list could not be fetched ({error.__class__.__name__}); tried again later')
+            return 0
+        if run(['gpgv', '--keyring', UPDATE_KEYRING, paths[1], paths[0]]).returncode:
+            log('fetch refused: the list is not signed by our update key')
+            return 3
+        try:
+            with open(paths[0], encoding='utf-8') as handle:
+                info = json.load(handle)
+        except ValueError:
+            info = None
+    if not tcbuildvm.builder_list_ok(info):
+        log('fetch refused: the list is not in the expected shape')
+        return 3
+    version, files = info['version'], info['files']
+    active = run(['systemctl', 'is-active', tcbuildvm.UNIT]).stdout.strip() == 'active'
+    keep = {current, version} if active else {version}
+    for old in tcbuildvm.stale_versions(folder, keep):
+        shutil.rmtree(os.path.join(folder, old), ignore_errors=True)
+    if version == current:
+        log(f'fetch: the VM\'s system {version} is the newest')
+        return 0
+    incoming = os.path.join(folder, tcbuildvm.INCOMING, version)
+    os.makedirs(incoming, mode=0o700, exist_ok=True)
+    for name in os.listdir(os.path.dirname(incoming)):
+        if name != version:
+            shutil.rmtree(os.path.join(folder, tcbuildvm.INCOMING, name), ignore_errors=True)
+    need = sum(entry['size'] for entry in files.values())
+    if shutil.disk_usage(folder).free < need * 1.02:
+        log(f'fetch: not enough room on {tcbuildvm.PART} for the VM\'s system {version} ({need // tcbuildvm.MIB} MiB)')
+        return 4
+    log(f'fetch: the VM\'s system {version} ({need // tcbuildvm.MIB} MiB) from {base}/{tcbuildvm.LIST_PATH}/')
+    for name in tcbuildvm.IMAGE_FILES:
+        dest = os.path.join(incoming, name)
+        if os.path.exists(dest) and tcbuildvm.file_matches(dest, files[name]):
+            continue
+        try:
+            ok = download(f'{base}/{tcbuildvm.LIST_PATH}/{version}/{name}', dest, files[name], kbps)
+        except OSError as error:
+            log(f'fetch: {name} broke off ({error.__class__.__name__}); continued at the next try')
+            return 0
+        if not ok:
+            log(f'fetch refused: {name} does not match the signed list; it is deleted')
+            return 3
+    target = os.path.join(folder, version)
+    if os.path.exists(target):
+        shutil.rmtree(target)
+    os.replace(incoming, target)
+    with open(os.path.join(folder, tcbuildvm.IMAGE_INFO + '.new'), 'w', encoding='utf-8') as handle:
+        json.dump({'version': version}, handle)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(os.path.join(folder, tcbuildvm.IMAGE_INFO + '.new'), os.path.join(folder, tcbuildvm.IMAGE_INFO))
+    log(f'fetch: the VM\'s system {version} is ready' + (' (used from the VM\'s next start)' if active else ''))
+    run(['systemctl', 'restart', '--no-block', CHECK_UNIT])
+    return 0
+
+
+def cmd_join(argv):
+    """The admin's single-use private-network key for the VM, on standard input (never an argument: it would show in
+    the process list and the shell history). Kept on TC_BUILD, root only, until the VM's next start. --forget deletes
+    a kept key. Neither the key nor any part of it is ever printed or logged."""
+    forget = argv[2:] == ['--forget']
+    if argv[2:] and not forget:
+        print('usage: thinclient-buildvm join < keyfile   |   thinclient-buildvm join --forget', file=sys.stderr)
+        return 2
+    cfg = tcbuildvm.settings()
+    found = facts(cfg)
+    if not found.get('build_part') or not found.get('internal'):
+        print(f'no {tcbuildvm.PART} on this thin client: the build VM cannot run here', file=sys.stderr)
+        return 1
+    text = ''
+    if not forget:
+        text = sys.stdin.read(1024)
+    try:
+        with open(tcbuildvm.TAILNET_CONF, encoding='utf-8') as handle:
+            server = str(json.load(handle).get('login_server') or '')
+    except (OSError, ValueError, AttributeError):
+        server = ''
+    record = None if forget else tcbuildvm.join_record(text, server, time.time())
+    if not forget and not record:
+        print('refused: give one single-use key (one line) on standard input; this thin client must have an https '
+              'private-network server', file=sys.stderr)
+        return 1
+    where = tempfile.mkdtemp(prefix='buildvm-join-', dir='/run')
+    os.chmod(where, 0o700)
+    try:
+        if run(['mount', '-o', 'nosuid,nodev,noexec', found['build_part'], where]).returncode:
+            print(f'{tcbuildvm.PART} could not be mounted', file=sys.stderr)
+            return 1
+        try:
+            path = os.path.join(where, tcbuildvm.JOIN_FILE)
+            if forget:
+                existed = os.path.exists(path)
+                if existed:
+                    os.unlink(path)
+                log('join key deleted by the admin' if existed else 'join --forget: no key was kept')
+                print('deleted' if existed else 'no key was kept')
+                return 0
+            write_private(path + '.new', json.dumps(record))
+            os.replace(path + '.new', path)
+        finally:
+            run(['umount', where])
+    finally:
+        os.rmdir(where)
+    log(f"join key kept for the VM's next start (name {tcbuildvm.builder_name(found.get('short', ''))}); single use")
+    run(['systemctl', 'restart', '--no-block', CHECK_UNIT])   # the report says a key is waiting
+    print(f"kept: {tcbuildvm.builder_name(found.get('short', ''))} joins the private network at the VM's next start"
+          + (' (it runs now: it joins after it has stopped and started again)'
+             if run(['systemctl', 'is-active', tcbuildvm.UNIT]).stdout.strip() == 'active' else ''))
+    return 0
+
+
+def cmd_status():
+    cfg = tcbuildvm.settings()
+    found = facts(cfg)
+    active = run(['systemctl', 'is-active', tcbuildvm.UNIT]).stdout.strip() == 'active'
+    listening = run(['systemctl', 'is-active', tcbuildvm.SOCKET_UNIT]).stdout.strip() == 'active'
+    try:
+        with open(tcbuildvm.STATUS_FILE, encoding='utf-8') as handle:
+            last = json.load(handle)
+    except (OSError, ValueError):
+        last = {}
+    found['join'] = bool(last.get('join'))
+    if last.get('state') in ('waiting', 'running') and found.get('build_part'):
+        found['image'] = {'version': last.get('image', '')}   # the service read TC_BUILD; the report does not mount it
+    state, reason = tcbuildvm.decide(cfg, found)
+    if last.get('state') == tcbuildvm.REFUSED and last.get('reason'):
+        reason = last['reason']      # what the service itself found (it read TC_BUILD)
+    since = time.strftime('%Y-%m-%dT%H:%M:%S%z', time.localtime(last['time'])) if active and last.get('time') else ''
+    print(tcbuildvm.report(cfg, found, state, reason, listening, active, since))
+    return 0
+
+
+def main(argv):
+    commands = {'check': cmd_check, 'run': cmd_run, 'proxy': cmd_proxy, 'idle': cmd_idle, 'stop': cmd_stop,
+                'status': cmd_status, 'fetch': cmd_fetch, 'started': cmd_started}
+    if len(argv) >= 2 and argv[1] == 'join':
+        return cmd_join(argv)
+    if len(argv) != 2 or argv[1] not in commands:
+        print('usage: thinclient-buildvm check|run|proxy|idle|stop|status|fetch|started|join', file=sys.stderr)
+        return 2
+    return commands[argv[1]]()
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

@@ -44,6 +44,7 @@
   "number_check_tries_day",
   "number_check_inbound_per_sender_hour",
   "number_check_receiver_beat_minutes",
+  "number_check_late_hours",
   "number_check_receivers_max",
   "vendor_check_section",
   "vendor_check_tries_day",
@@ -221,6 +222,14 @@
    "default": "5",
    "reqd": 1,
    "description": "1 to 30; default 5. The admin is alerted after three missed check-ins."
+  },
+  {
+   "fieldname": "number_check_late_hours",
+   "fieldtype": "Int",
+   "label": "Number check: hours a late message from the receiver phone still counts",
+   "default": "24",
+   "reqd": 1,
+   "description": "Owner only. 1 to 72; default 24. A message the receiver phone hands over late (it had no data) is still matched this long after its code ended; the receiver phone keeps it waiting as long."
   },
   {
    "fieldname": "number_check_receivers_max",

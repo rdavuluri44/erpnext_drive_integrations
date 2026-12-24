@@ -43,3 +43,13 @@ def users_restricted_to_network(network):
     import frappe
     rows = frappe.get_all('User', filters={'enabled': 1, 'restrict_ip': ['is', 'set']}, fields=['name', 'restrict_ip'])
     return [{'user': r.name, 'restrict_ip': r.restrict_ip} for r in rows if names_network(r.restrict_ip, network)]
+
+
+def outgoing_mail():
+    """P261 (15 December 2026): the outgoing mail server answers from this ERP role (the noreply sender's own TLS
+    session and a NOOP; no message is sent). Production sent no mail for a month while its ERP roles had no route
+    to the mail server; this check runs after every release in each ERP role that sends mail
+    (`tools/check_erp_mail.py`). Answers {"ok": bool, "problem": text or None} and changes nothing."""
+    from erpnext_drive_integrations.onboarding import monitor
+    problem = monitor.sender_problem()
+    return {'ok': problem is None, 'problem': problem}

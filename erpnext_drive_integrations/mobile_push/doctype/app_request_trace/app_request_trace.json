@@ -3,7 +3,7 @@
   "name": "App Request Trace",
   "module": "Mobile Push",
   "engine": "InnoDB",
-  "description": "TR-1: what each phone app request got (call, outcome code, request ID, app version). Written by the server only; no values sent or answered, no place, no token. Kept for the days set in Native Sign-in Settings (default 14).",
+  "description": "TR-1: what each phone app request got (call, outcome code, request ID, app version, server time). Written by the server only; no values sent or answered, no place, no token. Kept for the days set in Native Sign-in Settings (default 14).",
   "field_order": [
     "user",
     "device",
@@ -11,7 +11,8 @@
     "code",
     "http_status",
     "request_id",
-    "app_version"
+    "app_version",
+    "server_ms"
   ],
   "fields": [
     {
@@ -61,7 +62,8 @@
       "label": "Request ID",
       "fieldtype": "Data",
       "length": 90,
-      "read_only": 1
+      "read_only": 1,
+      "search_index": 1
     },
     {
       "fieldname": "app_version",
@@ -69,6 +71,13 @@
       "fieldtype": "Data",
       "length": 40,
       "read_only": 1
+    },
+    {
+      "fieldname": "server_ms",
+      "label": "Server time (ms)",
+      "fieldtype": "Int",
+      "read_only": 1,
+      "description": "How long the server worked on the request, in milliseconds. Not the network, nor the gateway in front."
     }
   ],
   "permissions": [
@@ -86,7 +95,7 @@
   "sort_field": "creation",
   "sort_order": "DESC",
   "creation": "2026-12-10 09:00:00.000000",
-  "modified": "2026-12-10 09:00:00.000000",
+  "modified": "2026-12-22 18:00:00.000000",
   "modified_by": "Administrator",
   "owner": "Administrator",
   "states": []

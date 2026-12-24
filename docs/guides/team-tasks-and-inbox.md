@@ -49,7 +49,8 @@ The HR Manager (with the System Manager as stand-in) keeps the levels and each p
 1. **Cards:** approvals waiting for me; the gist of my unread mail; my chat mentions.
 2. **Needs my decision:** approvals, checks and returned entries; open system alerts for admins.
 3. **My work:** overdue, today, this week, later, waiting for my confirmation, given by me. Supervisors and above
-   switch between **Mine** and **Team**.
+   switch between **Mine** and **Team**. "This week" and "due soon" are the next `tasks_soon_days` days (admin
+   setting, default 7, from 1 to 30; P310); the phone suggests the same days as the due date of a new task.
 4. **For my information:** notices from the last 30 days. A read notice leaves the list.
 5. **Dashboards.**
 

@@ -9,6 +9,9 @@ case "$1" in prereqs) prereqs; exit 0 ;; esac
 mkdir -p "${DESTDIR}/usr/local/lib/thinclient" "${DESTDIR}/etc/thinclient"
 cp -p /usr/local/lib/thinclient/tc-verify-slot "${DESTDIR}/usr/local/lib/thinclient/tc-verify-slot"
 copy_exec /usr/bin/gpgv /usr/bin/gpgv
+# P274: the EFI variables' file system, so the start-up image reads which EFI partition systemd-boot started from
+# (0032-thinclient-own-device)
+manual_add_modules efivarfs
 for keyring in /etc/thinclient/update-keyring*.gpg; do
   [ -s "$keyring" ] && cp -p "$keyring" "${DESTDIR}/etc/thinclient/"
 done

@@ -141,6 +141,18 @@ def today():
     return getdate(nowdate())
 
 
+def soon_days():
+    """P310: the admin setting `tasks_soon_days` ("due soon" and "this week"), read once per request."""
+    local = getattr(frappe, 'local', None)
+    found = getattr(local, 'team_tasks_soon_days', None)
+    if found is None:
+        from erpnext_drive_integrations.custom_hr import app_settings
+        found = int(app_settings.value('tasks_soon_days'))
+        if local is not None:
+            local.team_tasks_soon_days = found
+    return found
+
+
 def _trail(doc, action, by, reason=None, old=None, new=None):
     doc.append('trail', rules.step(action, by, now_datetime(), reason, old, new))
 

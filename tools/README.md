@@ -47,6 +47,7 @@ refresh worker) do not change; this index groups them by module.
 ## Reproducible build and deployment (`deployment`)
 
 - `build_erp_core.py` — Build the prepared public ERP core with the pinned official apps_json input.
+- `check_erp_mail.py` — After-release check (P261): every ERP role that sends mail reaches the outgoing mail server (`release_checks.outgoing_mail`, no message sent); exit 1 when a role fails or is missing.
 - `check_repository.py` — Offline syntax, schema, import (P68: imports of our own modules and names must exist) and publication checks. Never reads a live site.
 - `check_decisions_documented.py` — Every decision written down (P161; the owner's working agreements, 1 December 2026). In CI on every push and pull request, forks included. A pull request fails when:
   - a decision-log entry it adds or changes has no Where line naming an SOP (`docs/sop/`) or a guide (`docs/guides/`), and does not say "no manual step: <reason>";
@@ -68,10 +69,11 @@ refresh worker) do not change; this index groups them by module.
 - `prepare_ingress.py` — Render complete workspace ingress for a controller's existing Traefik proxy.
 - `prepare_runtime.py` — Prepare portable native service mounts/configuration from a Git checkout.
 - `promotion_plan.py` — List the stacks, steps, live settings and restarts a change reaches, and what test cannot cover (P59).
+- `erp_image_record.py` — Build once, release what was tested (P306): records an ERP image's digest, commit, site and time when it is built, and refuses (exit 1) any other image in the release step.
 - `drift_check.py` — Read-only check on production that every stack runs what `main` says, that the mounted runtime files equal main or their deployment record (P99), and that served pages match (P59).
 - `runtime_mounts.py` — Which runtime mount is made from which repository file; the record of what was mounted, and `record` for a one-file promotion (P99).
 - `render_runtime.py` — Render public deployment URLs into a build tree; never edit the Git checkout.
-- `run_unit_tests.py` — Run mock-based rules/security suites in separate processes, without a live site.
+- `run_unit_tests.py` — Run mock-based rules/security suites in separate processes, without a live site. Names every skipped test; in CI a skip that is not in `tests/allowed-skips.txt` fails (P312).
 - `test_host_aliases.py` — Resolve this test host's own HTTPS services locally, retaining TLS checks.
 - `verify_erp_assets.py` — Read-only native-bench asset manifest/hook check; run inside the ERP image.
 

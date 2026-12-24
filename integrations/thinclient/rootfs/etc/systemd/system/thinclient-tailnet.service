@@ -1,4 +1,5 @@
-# Join the private network (P194): with the saved state, or once with the stick's single-use key.
+# Join the private network (P194): with the saved state, or once with the stick's single-use key. On a Universal
+# Client before its first approval (P235 one code), with the company server's address typed on the first-start page.
 [Unit]
 Description=Thin client joins the private network
 After=thinclient-tailscaled.service network-online.target
@@ -8,12 +9,22 @@ ConditionKernelCommandLine=!tc_mode=install
 ConditionKernelCommandLine=!tc_mode=remove
 ConditionKernelCommandLine=!tc_mode=makestick
 ConditionKernelCommandLine=!tc_mode=erase
+ConditionKernelCommandLine=!tc_mode=reset
+ConditionKernelCommandLine=!tc_mode=check
+ConditionPathExists=!/run/thinclient-menu
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 ExecCondition=/usr/local/sbin/thinclient-tailnet enabled
 ExecStart=/usr/local/sbin/thinclient-tailnet up
+# P235 one code: a Universal Client that waited for its first approval keeps its company now (thinclient-enrol
+# complete; nothing to do on any other join). A failure here (the bundle not fetched yet) restarts the join later.
+ExecStartPost=/usr/local/sbin/thinclient-enrol complete
+# P287 (17 December 2026): a report shortly after every join, so after the enrolment too, without waiting for the timer
+# (it waits for the first settings itself); and the admins' SSH (thinclient-ssh) on the new address.
+ExecStartPost=-/usr/bin/systemctl --no-block start thinclient-support-report.service
+ExecStartPost=-/usr/bin/systemctl --no-block try-restart thinclient-ssh.service
 Restart=on-failure
 RestartSec=30
 

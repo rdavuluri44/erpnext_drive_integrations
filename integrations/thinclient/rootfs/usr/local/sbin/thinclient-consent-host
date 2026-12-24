@@ -1,7 +1,32 @@
 #!/usr/bin/python3
 """The consent prompt's helper (P194): Chromium starts it for our consent extension through native messaging (a web
 page cannot reach it). It joins the extension to the support gate's socket (/run/thinclient/consent.sock, only the
-kiosk user's group may open it) and passes messages both ways: requests, answers, the banner and "End now"."""
+kiosk user's group may open it) and passes messages both ways: requests, answers, the banner and "End now".
+
+P258: it also carries the update notice's questions to thinclient-profile-ctl (/run/thinclient/profile-ctl.sock, the
+kiosk user's group): "update-status", "update-later" and "update-restart", and gives back its answers ("update",
+"update-restart").
+
+P276: it writes the kiosk extension's link log ("link: ...", which window went where) to the system log under
+"thinclient-links", for the support report: only a fixed event name and the Desk's host, never an address or a page's
+contents.
+
+P281: in a desk VM it carries the sign-in page's asks for the PC's shared Bluetooth ("bluetooth": want, done) to
+thinclient-desk (/run/thinclient/desk-bt.sock, the kiosk user's group) and gives back its answer (ready, wait, busy,
+unavailable). Anywhere else there is no such socket and the answer is "none": the page goes on as before.
+
+20 December 2026 (owner: "pl move that to within user menu. Also add TS ver. in user menu"): "tc-info" gives the Desk's
+page (the extension asks for the Desk's origin only) tc_desk, the desk's number when the PC runs two or more desks
+(else ""), and tc_version, the thin client's short number (tcshort.running: "v1.13", "v1.14 test"; "" when not
+known). The page shows them in its user menu; the sway bar's "D1" label is gone.
+
+22 December 2026 (owner: "give speaker icon to left of time / with dropdown volume ctrl with zero as mute"): "volume"
+({"type": "volume"} to read, {"type": "volume", "level": N} to set, N 0 to 100, 0 = mute) is carried to thinclient-sound
+(/run/thinclient/sound.sock, the kiosk user's group) and its answer comes back as {"type": "volume", "ok", "available",
+"level"}. The extension asks for the Desk's page only.
+
+The session lock (22 December 2026): "tc-name" carries the full name the Desk shows and its user (the extension sends it
+for the Desk's origin only) to thinclient-lock (/run/thinclient/lock.sock), for "Locked. <first name> is signed in."."""
 import json
 import os
 import socket
@@ -10,10 +35,142 @@ import sys
 import threading
 import time
 
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+sys.dont_write_bytecode = True
+import tcshort  # noqa: E402  the short number (tc_version)
+import tcweb  # noqa: E402  P258: thinclient-profile-ctl's socket
+
 SOCK = os.environ.get('THINCLIENT_CONSENT_SOCK', '/run/thinclient/consent.sock')
 # P219: the Web app's token, made at every kiosk start by thinclient-web-ctl; only the kiosk user can read it. The
 # extension asks for it for the Desk's page only.
 WEB_TOKEN = os.environ.get('THINCLIENT_WEB_TOKEN', '/run/thinclient/web-token')
+PROFILE_SOCK = os.environ.get('THINCLIENT_PROFILE_SOCK', '/run/thinclient/profile-ctl.sock')
+LINK_EVENTS = {'desk-link-moved-into-the-desk': 'an address of the Desk opened in a new window was loaded in the Desk'}
+HOST = __import__('re').compile(r'^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$')
+DESK_BT_SOCK = os.environ.get('THINCLIENT_DESK_BT_SOCK', '/run/thinclient/desk-bt.sock')   # P281, desk VMs only
+BT_STATES = ('ready', 'wait', 'busy', 'unavailable', 'done')
+SOUND_SOCK = os.environ.get('THINCLIENT_SOUND_SOCK', '/run/thinclient/sound.sock')   # 22 December 2026
+LOCK_SOCK = os.environ.get('THINCLIENT_LOCK_SOCK', '/run/thinclient/lock.sock')   # the session lock (thinclient-lock)
+UPDATE_VERBS = {'update-status': 'update', 'update-later': 'update-later', 'update-restart': 'update-restart'}
+
+
+def update_answer(msg, call=None):
+    """P258: one of the update notice's questions, asked of thinclient-profile-ctl. The answer for the extension:
+    {"type": "update", ...the notice's state} or {"type": "update-restart", "ok", ...}."""
+    call = call or (lambda verb, args: tcweb.Client(PROFILE_SOCK).call(verb, args)[0])
+    kind = msg.get('type')
+    args = {'signout': msg.get('signout') is True} if kind == 'update-restart' else {}
+    try:
+        answer = call(UPDATE_VERBS[kind], args)
+    except tcweb.CtlError as exc:
+        if kind == 'update-restart':
+            return {'type': 'update-restart', 'ok': False, 'error': exc.code, 'message': exc.message}
+        return {'type': 'update', 'ready': False, 'show': False}
+    keep = ('ready', 'version', 'text', 'show', 'pending', 'restart', 'later_seconds')
+    out = {k: answer[k] for k in keep if k in answer}
+    return dict(out, type='update-restart', ok=True) if kind == 'update-restart' else dict(out, type='update')
+
+
+def tc_info(line=None, medium=None):
+    """{"type": "tc-info", "tc_desk", "tc_version"} for the Desk page's user menu (20 December 2026)."""
+    if line is None:
+        try:
+            with open(os.environ.get('THINCLIENT_CMDLINE', '/proc/cmdline'), encoding='utf-8', errors='replace') as f:
+                line = f.read()
+        except OSError:
+            line = ''
+    words = dict(w.split('=', 1) for w in line.split() if '=' in w)
+    desk, desks = words.get('tc_desk', ''), words.get('tc_desks', '2')   # 2 when an older host did not say
+    many = desks.isdigit() and int(desks) >= 2
+    desk = desk if desk.isdigit() and 1 <= int(desk) <= 9 and many else ''
+    try:
+        short = tcshort.running(line, medium or os.environ.get('THINCLIENT_MEDIUM', '/run/live/medium'))
+    except (OSError, ValueError):
+        short = ''
+    return {'type': 'tc-info', 'tc_desk': desk, 'tc_version': short}
+
+
+def volume_answer(msg, sock_path=None):
+    """The Desk bar's speaker (22 December 2026): read or set the sound level through thinclient-sound.
+    {"type": "volume", "ok": false, "available": false} when the service does not answer (an older image, no card)."""
+    level = msg.get('level')
+    if 'level' in msg and (isinstance(level, bool) or not isinstance(level, (int, float))):
+        return {'type': 'volume', 'ok': False, 'available': False, 'level': 0}
+    ask = {'set': level} if 'level' in msg else {'get': True}
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(3)
+            conn.connect(sock_path or SOUND_SOCK)
+            conn.sendall(json.dumps(ask).encode() + b'\n')
+            data = b''
+            while b'\n' not in data and len(data) < 512:
+                chunk = conn.recv(512)
+                if not chunk:
+                    break
+                data += chunk
+        answer = json.loads(data.split(b'\n', 1)[0])
+    except (OSError, ValueError, AttributeError):
+        answer = None
+    if not isinstance(answer, dict) or answer.get('ok') is not True:
+        return {'type': 'volume', 'ok': False, 'available': False, 'level': 0}
+    got = answer.get('level')
+    got = got if isinstance(got, int) and not isinstance(got, bool) and 0 <= got <= 100 else 0
+    return {'type': 'volume', 'ok': True, 'available': answer.get('available') is True, 'level': got}
+
+
+def bluetooth_answer(msg, sock_path=None):
+    """P281: the desk's answer to the sign-in page's ask about the PC's Bluetooth: {"type": "bluetooth", "state"}.
+    "none" when this is not a desk VM (no socket) or the desk did not answer: the page goes on as before."""
+    ask = msg.get('ask')
+    if ask not in ('want', 'done'):
+        return {'type': 'bluetooth', 'state': 'none'}
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(2)
+            conn.connect(sock_path or DESK_BT_SOCK)
+            conn.sendall(json.dumps({'bluetooth': ask}).encode() + b'\n')
+            data = b''
+            while b'\n' not in data and len(data) < 256:
+                chunk = conn.recv(256)
+                if not chunk:
+                    break
+                data += chunk
+        state = json.loads(data.split(b'\n', 1)[0]).get('bluetooth')
+    except (OSError, ValueError, AttributeError):
+        state = None
+    return {'type': 'bluetooth', 'state': state if state in BT_STATES else 'none'}
+
+
+def lock_name(msg, call=None):
+    """The session lock: the full name the Desk shows and its user, handed to thinclient-lock for the lock screen's
+    first name. Nothing comes back; a lock service that is not there changes nothing."""
+    name, user = msg.get('name'), msg.get('user')
+    if not isinstance(name, str) or not isinstance(user, str) or not name.strip() or len(name) > 140 or len(user) > 254:
+        return False
+    call = call or (lambda verb, args: tcweb.Client(LOCK_SOCK).call(verb, args))
+    try:
+        call('name', {'user': user, 'name': name})
+    except tcweb.CtlError:
+        return False
+    return True
+
+
+def link_line(msg):
+    """P276: the log line for the extension's link event, or None when it is not one we know."""
+    text = LINK_EVENTS.get(msg.get('event'))
+    if not text:
+        return None
+    host = msg.get('host')
+    return f'link: {text}' + (f' ({host})' if isinstance(host, str) and HOST.match(host) else '')
+
+
+def write_log(line):
+    try:
+        import syslog
+        syslog.openlog('thinclient-links')
+        syslog.syslog(syslog.LOG_INFO, line)
+    except (ImportError, OSError):
+        pass
 
 
 def web_token():
@@ -75,8 +232,22 @@ def main():
         msg = read_native(sys.stdin.buffer)
         if msg is None:
             return 0
-        if isinstance(msg, dict) and msg.get('type') == 'web-token':
+        if isinstance(msg, dict) and msg.get('type') in UPDATE_VERBS:     # P258
+            write_native(out, update_answer(msg), lock)
+        elif isinstance(msg, dict) and msg.get('type') == 'log':      # P276
+            line = link_line(msg)
+            if line:
+                write_log(line)
+        elif isinstance(msg, dict) and msg.get('type') == 'bluetooth':   # P281
+            write_native(out, bluetooth_answer(msg), lock)
+        elif isinstance(msg, dict) and msg.get('type') == 'web-token':
             write_native(out, {'type': 'web-token', 'token': web_token()}, lock)
+        elif isinstance(msg, dict) and msg.get('type') == 'tc-name':   # the session lock's first name
+            lock_name(msg)
+        elif isinstance(msg, dict) and msg.get('type') == 'tc-info':   # the Desk page's user menu (20 December 2026)
+            write_native(out, tc_info(), lock)
+        elif isinstance(msg, dict) and msg.get('type') == 'volume':    # the Desk bar's speaker (22 December 2026)
+            write_native(out, volume_answer(msg), lock)
         elif isinstance(msg, dict) and msg.get('type') in ('answer', 'end') and joined.get('gate'):
             joined['gate'].sendall((json.dumps({k: msg[k] for k in ('type', 'id', 'answer') if k in msg}) + '\n').encode())
 

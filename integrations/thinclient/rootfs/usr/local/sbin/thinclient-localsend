@@ -1,0 +1,413 @@
+#!/usr/bin/python3
+"""LocalSend on the thin client (P308; owner, 20 December 2026): files to and from ordinary LocalSend apps.
+
+  thinclient-localsend serve    the service (thinclient-localsend.service)
+  thinclient-localsend close    the firewall rule closed (the unit's ExecStopPost)
+
+While a person is signed in to the Desk (a Work session, from thinclient-profile-ctl), it answers LocalSend's HTTPS API
+on TCP 53317 on the private network, asks the private network's other thin clients (register), and serves the Desk page
+on 127.0.0.1:8770 (the guide's "local API"). Nothing on the office network since 24 December 2026 (owner: "TC sessions
+not showing users on lan. i see this as a security risk anyway. lets stop this"): no multicast announcement there and its
+interfaces closed by the firewall rule. Nobody signed in, a Personal session, or both switches off: it announces nothing,
+refuses everything and its TCP port is closed by the firewall rule. In every state it listens on UDP 53317 of the
+private network for the server's signed nudge, LS_broadcast (P374): a good one makes the PC fetch its settings or its
+update at once (tclocalsend.nudge_parts, NudgeGate; /run/thinclient/settings-nudge and update-nudge). The certificate is the PC's own, made at its first start and
+kept in the vault; received files stay in memory until the Desk has saved them in Drive. See tclocalsend.py and
+docs/guides/thin-client-localsend.md. P311: every finished send and receive is reported to the ERP with the Work
+session's ticket (thinclient-profile-ctl's "work-ticket"), kept on TC_DATA until the ERP has it (Reporter, ls.Journal).
+Written with AI assistance (Claude).
+"""
+import copy
+import json
+import os
+import socket
+import tempfile
+import ssl
+import subprocess
+import sys
+import threading
+import time
+
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+sys.dont_write_bytecode = True
+import tclocalsend as ls  # noqa: E402
+import tcsettings  # noqa: E402
+import tcweb  # noqa: E402
+
+RUN = os.environ.get('THINCLIENT_RUN', '/run/thinclient')
+VAULT = os.environ.get('THINCLIENT_VAULT', '/run/thinclient-vault')
+SETTINGS = os.environ.get('THINCLIENT_LOCALSEND_FILE', tcsettings.LOCALSEND_FILE)
+ORIGIN_FILE = os.environ.get('THINCLIENT_DESK_ORIGIN_FILE', '/etc/thinclient/desk-origin')
+PROFILE_SOCK = os.path.join(RUN, 'profile-ctl.sock')
+TAILSCALE = ['/usr/bin/tailscale', '--socket', '/run/tailscale/tailscaled.sock']
+DATA = os.environ.get('THINCLIENT_DATA', '/run/thinclient-data')   # TC_DATA (P311: the reports wait there)
+TICK_SECONDS = 2
+HOST_MODE_FILE = os.environ.get('THINCLIENT_HOST_MODE_FILE', '/run/thinclient/host/mode.json')   # tchost.MODE_FILE
+CMDLINE = os.environ.get('THINCLIENT_CMDLINE', '/proc/cmdline')
+KEYRING = os.environ.get('THINCLIENT_SETTINGS_KEYRING', '/etc/thinclient/settings-keyring.gpg')   # P374: the nudge's key
+
+
+def log(text):
+    print(f'thinclient-localsend: {text}', flush=True)
+
+
+# ---------- the certificate ----------
+
+def mounted(folder):
+    try:
+        with open('/proc/mounts', encoding='utf-8') as handle:
+            return any(len(line.split()) > 1 and line.split()[1] == folder for line in handle)
+    except OSError:
+        return False
+
+
+def certificate():
+    """The PC's own certificate: made at its first start and kept in the vault (sealed to the PC), else made for this
+    start only. (cert path, key path, where)."""
+    folder, where = (os.path.join(VAULT, 'localsend'), 'kept in the vault') if mounted(VAULT) else \
+        (os.path.join(RUN, 'localsend'), 'made for this start only (no vault open)')
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    os.chmod(folder, 0o700)
+    cert, key = os.path.join(folder, 'cert.pem'), os.path.join(folder, 'key.pem')
+    if not (os.path.exists(cert) and os.path.exists(key)):
+        subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '3650', '-subj',
+                        '/CN=LocalSend User', '-keyout', key + '.new', '-out', cert + '.new'],
+                       check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        os.chmod(key + '.new', 0o600)
+        os.replace(key + '.new', key)
+        os.replace(cert + '.new', cert)
+    return cert, key, where
+
+
+# ---------- what the service reads ----------
+
+def read_settings():
+    """/etc/thinclient/localsend.json over the defaults; a file that fails the checks counts as off."""
+    s = copy.deepcopy(tcsettings.DEFAULTS['localsend'])
+    try:
+        with open(SETTINGS, encoding='utf-8') as handle:
+            s.update(json.load(handle))
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError):
+        return dict(s, receive=False, send=False)
+    if tcsettings.localsend_errors({'localsend': s}):
+        return dict(s, receive=False, send=False)
+    return s
+
+
+def signed_in_user(client):
+    """The person signed in to the Desk in a Work session ('' for nobody or a Personal session)."""
+    try:
+        answer, _ = client.call('status')
+    except tcweb.CtlError:
+        return ''
+    current = answer.get('current') or {}
+    return current.get('user') or '' if current.get('profile') == 'work' else ''
+
+
+def work_ticket(client):
+    """P311: the open Work session's {session_id, ticket, user, device} from thinclient-profile-ctl, or {}."""
+    try:
+        answer, _ = client.call('work-ticket')
+    except tcweb.CtlError:
+        return {}
+    return answer if isinstance(answer, dict) and answer.get('ticket') else {}
+
+
+class Reporter:
+    """P311 (owner, 20 December 2026: "LS: server need to keep a track of who sent whom and what"): each finished send
+    or receive goes into the journal with the Work session's ticket, person and thin client current when it happened,
+    and is sent to the ERP from a thread of its own; while the ERP does not answer, the wait grows to five minutes."""
+
+    def __init__(self, journal, origin):
+        self.journal, self.origin = journal, origin
+        self.current = {}
+        self.failures, self.next_send = 0, 0.0
+        self.thread = None
+
+    def record(self, event):
+        c = self.current
+        self.journal.add(event, c.get('user'), c.get('ticket'), c.get('device'))
+
+    def update(self, current, user):
+        """current: work_ticket()'s answer; user: the person signed in now (before a ticket arrived)."""
+        self.current = current if current.get('user') == user and user else {'user': user}
+        if current.get('ticket'):
+            self.journal.attach(current.get('user'), current['ticket'], current.get('device', ''))
+
+    def _run(self):
+        _sent, left = self.journal.send(lambda item: ls.post_report(self.origin(), item))
+        if left and any(i.get('ticket') for i in list(self.journal.items)):
+            self.failures += 1
+            waits = ls.REPORT_SEND_SECONDS
+            self.next_send = time.monotonic() + waits[min(self.failures - 1, len(waits) - 1)]
+        else:
+            self.failures, self.next_send = 0, 0.0
+
+    def tick(self):
+        if self.journal.waiting() and time.monotonic() >= self.next_send and \
+                (self.thread is None or not self.thread.is_alive()):
+            thread = threading.Thread(target=self._run, daemon=True)
+            try:
+                thread.start()
+            except RuntimeError:        # no thread to be had: the reports wait for the next round
+                return
+            self.thread = thread
+
+
+def read_text(path):
+    try:
+        with open(path, encoding='utf-8') as handle:
+            return handle.read().strip()
+    except OSError:
+        return ''
+
+
+def tailnet_status():
+    try:
+        result = subprocess.run(TAILSCALE + ['status', '--json'], capture_output=True, timeout=15)
+        return json.loads(result.stdout or b'{}')
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {}
+
+
+def host_desk_ports():
+    """{desk: port} on a PC that runs desks (thinclient-host's mode.json), else {}."""
+    try:
+        with open(HOST_MODE_FILE, encoding='utf-8') as handle:
+            return ls.desk_ports(json.load(handle))
+    except (OSError, ValueError):
+        return {}
+
+
+def firewall(mode, desk_ports=()):
+    try:
+        subprocess.run(['nft', '-f', '-'], input=ls.firewall_rules(mode, desk_ports).encode(), check=True, timeout=20)
+        return True
+    except (OSError, subprocess.SubprocessError) as exc:
+        log(f'firewall rule not set ({mode}): {type(exc).__name__}')
+        return False
+
+
+# ---------- datagrams: LS_broadcast (P374) and the protocol's own on the private network ----------
+
+def nudge_signed(payload, signature, keyring=None):
+    """True when gpgv accepts the nudge's detached signature with the settings keyring (the key that signs the
+    settings file). The two go to this service's own temporary folder (PrivateTmp), which is also gpgv's home (the
+    unit hides /root), and are deleted at once."""
+    keyring = keyring or KEYRING
+    if not os.path.exists(keyring):
+        return False
+    with tempfile.TemporaryDirectory(prefix='nudge-') as work:
+        data_path, sig_path = os.path.join(work, 'nudge'), os.path.join(work, 'nudge.sig')
+        for path, blob in ((data_path, payload), (sig_path, signature)):
+            with open(path, 'wb') as handle:
+                handle.write(blob)
+        try:
+            done = subprocess.run(['gpgv', '--homedir', work, '--keyring', keyring, sig_path, data_path],
+                                  capture_output=True, timeout=20)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return done.returncode == 0
+
+
+def on_nudge(parts, address, gate, run=RUN, signed=nudge_signed):
+    """A datagram that is an LS_broadcast nudge: from the private network only, with a good signature; then the
+    fetchers of what it names are told (at most once per kind every NUDGE_GAP_SECONDS). Returns the kinds acted on."""
+    if not ls.in_tailnet(address) or not signed(*parts):
+        return []
+    kinds = gate.accept(ls.nudge_message(parts[0]))
+    for kind in kinds:
+        try:
+            ls.touch_nudge(run, kind)
+        except OSError:
+            return []
+    if kinds:
+        log('LS_broadcast: fetching ' + ', '.join(kinds))
+    return kinds
+
+
+class Datagrams:
+    """UDP 53317: bound on every address, but the firewall rule lets datagrams in from the private network only. No
+    multicast group is joined and nothing is announced by multicast (24 December 2026)."""
+
+    def __init__(self, core):
+        self.core = core
+        self.gate = ls.NudgeGate()
+        self.pool = ls.Pool()
+        self.pool.ensure()
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind(('', ls.PORT))
+
+    def send(self, data):
+        """The protocol's multicast answer has nowhere to go: the office network is not served."""
+        return None
+
+    def listen(self):
+        """Each message goes to the worker pool (a flood is dropped there); nothing here can end the loop."""
+        while True:
+            try:
+                raw, (address, _port) = self.sock.recvfrom(65535)
+                parts = ls.nudge_parts(raw)
+                if parts is not None:
+                    self.pool.submit(on_nudge, parts, address, self.gate)
+                    continue
+                self.pool.submit(self.core.on_datagram, raw[:16384], address, self.core.register_with, self.send)
+            except Exception:   # noqa: BLE001
+                time.sleep(1)
+
+
+# ---------- the servers ----------
+
+class TLSServer(ls.CappedServer):
+    """The office network's HTTPS server: at most LAN_CONNECTIONS_MAX connections; the TLS handshake runs in the
+    connection's own thread, never the accept loop."""
+    connections_max = ls.LAN_CONNECTIONS_MAX
+    tls = None
+
+    def finish_request(self, request, client_address):
+        request.settimeout(20)
+        try:
+            tls = self.tls.wrap_socket(request, server_side=True)
+        except (OSError, ssl.SSLError):
+            return
+        try:
+            super().finish_request(tls, client_address)
+        finally:
+            try:
+                tls.close()
+            except OSError:
+                pass
+
+
+def probe_tailnet(core):
+    """Ask the private network's other thin clients (register): multicast does not cross the private network."""
+    status = tailnet_status()
+    addresses, thin = ls.tailnet_peers(status)
+    core.tailnet = addresses
+    core.thin_clients = {p['address'] for p in thin}
+    own = read_text(os.path.join(RUN, 'tailnet-ip'))
+    for peer in thin[:200]:
+        if peer['address'] == own or not core.active():
+            continue
+        try:
+            core.register_with(ls.Peer(peer['address']), 'private-network')
+        except Exception:   # noqa: BLE001 - a device that does not answer is normal
+            pass
+
+
+def serve():
+    cert, key, where = certificate()
+    with open(cert, encoding='ascii') as handle:
+        fp = ls.fingerprint(ssl.PEM_cert_to_DER_cert(handle.read()))
+    log(f'certificate {where}; fingerprint {fp}')
+    server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    server_ctx.load_cert_chain(cert, key)
+    core = ls.Core(fp, ctx=ls.client_context(cert, key))
+    core.settings = read_settings()
+    profile = tcweb.Client(PROFILE_SOCK)
+    journal = ls.Journal(ls.reports_dir(DATA, RUN))
+    reporter = Reporter(journal, lambda: read_text(ORIGIN_FILE).rstrip('/'))
+    core.record = reporter.record
+    log(f'{journal.waiting()} transfer reports waiting for the ERP')
+
+    import pwd   # Linux only (the tests load this file elsewhere too)
+    try:
+        kiosk = pwd.getpwnam('kiosk').pw_uid
+    except KeyError:
+        kiosk = None
+
+    def peer_uid(client, port):
+        try:
+            with open('/proc/net/tcp', encoding='ascii') as handle:
+                return tcweb.tcp_peer_uid(handle.read(), client, port)
+        except OSError:
+            return None
+
+    api = ls.CappedServer(('127.0.0.1', ls.API_PORT), ls.api_handler(
+        core, lambda: read_text(ORIGIN_FILE), lambda: kiosk, peer_uid, lambda: tcweb.read_token()))
+    TLSServer.tls = server_ctx
+    lan = TLSServer(('0.0.0.0', ls.PORT), ls.lan_handler(core))
+    datagrams = Datagrams(core)
+    threads = {}
+
+    def keep_running():
+        """The two servers and the multicast listener: started, and started again if one has stopped."""
+        for name, target in (('api', api.serve_forever), ('lan', lan.serve_forever), ('datagrams', datagrams.listen)):
+            if name not in threads or not threads[name].is_alive():
+                thread = threading.Thread(target=target, daemon=True)
+                try:
+                    thread.start()
+                except RuntimeError:
+                    continue
+                if name in threads:
+                    log(f'{name} started again')
+                threads[name] = thread
+        datagrams.pool.ensure()
+
+    state = {'mode': None, 'probe': 0.0, 'probing': None}
+    log('ready (the private network only)' + (' (a desk)' if ls.is_desk(read_text(CMDLINE)) else ''))
+    while True:
+        try:
+            keep_running()
+            tick(core, profile, state, reporter)
+        except Exception as exc:   # noqa: BLE001 - the loop never ends; what is held stays held
+            log(f'tick failed: {type(exc).__name__}')
+        time.sleep(TICK_SECONDS)
+
+
+def tick(core, profile, state, reporter):
+    """One round: the settings, who is signed in, the firewall, the transfer reports (P311) and the private network's
+    list."""
+    core.settings = read_settings()
+    user = signed_in_user(profile)
+    alias = ls.alias_for(user)
+    if alias != core.alias:
+        if core.alias:
+            core.end()          # (its reports still carry the session that just ended)
+        core.alias = alias
+        state['probe'] = 0.0
+        log('signed in: announcing on the private network' if alias else 'nobody signed in: silent')
+    want = (ls.firewall_mode(core.settings, bool(alias)), tuple(sorted(host_desk_ports().values())))
+    if want != state['mode'] and firewall(*want):
+        state['mode'] = want
+    reporter.update(work_ticket(profile) if user else {}, user)
+    core.tick()
+    reporter.tick()
+    now = time.monotonic()
+    if core.active():
+        probing = state['probing']
+        if (core.refresh.is_set() or now - state['probe'] >= ls.PROBE_SECONDS) and \
+                (probing is None or not probing.is_alive()):
+            probing = threading.Thread(target=probe_tailnet, args=(core,), daemon=True)
+            try:
+                probing.start()
+                state['probing'], state['probe'] = probing, now
+            except RuntimeError:
+                pass
+    elif core.settings.get('peers') == 'organization' and now - state['probe'] >= ls.PROBE_SECONDS:
+        addresses, thin = ls.tailnet_peers(tailnet_status())
+        core.tailnet, core.thin_clients = addresses, {p['address'] for p in thin}
+        state['probe'] = now
+    core.refresh.clear()
+
+
+def main(argv):
+    command = argv[1] if len(argv) > 1 else ''
+    if command == 'serve':
+        try:
+            serve()
+        finally:
+            firewall('closed', host_desk_ports().values())
+        return 0
+    if command == 'close':
+        return 0 if firewall('closed', host_desk_ports().values()) else 1
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

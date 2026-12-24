@@ -40,6 +40,7 @@ companion. A pull request that changes a workflow's behaviour updates its guide 
 |:--|:--|
 | [Field attendance](field-attendance.md) | Own check-in, team marking, faces, teams, approvals and exceptions |
 | [The phone app](phone-app.md) | Sign-in, the start answer, settings, alerts, the outbox and downloads |
+| [Reports from phones](test-phone-reports.md) | The app's log and screen picture for the agents, without a cable (P331) |
 
 **Workspace apps**
 
@@ -47,6 +48,7 @@ companion. A pull request that changes a workflow's behaviour updates its guide 
 |:--|:--|
 | [Drive and work photos](drive-and-work-photos.md) | Drive, and site photos stored from the business system |
 | [Office editor](office-editor.md) | Editing documents, spreadsheets and presentations |
+| [Visible cells (Alt+;)](visible-cells.md) | Selecting, pasting and filling only the visible rows of a filtered spreadsheet |
 | [Documents](documents-dms.md) | The document system and the document worker |
 | [Mail](mail.md) | The mail server, webmail and mail from the business system |
 | [Chat](chat.md) | Chat, its rooms and its alerts |
@@ -57,6 +59,7 @@ companion. A pull request that changes a workflow's behaviour updates its guide 
 | [Cameras](cameras.md) | Recording and watching through the business system |
 | [Insights and the front page](insights-and-website.md) | Reports and the company front page |
 | [Thin clients](thin-clients.md) | Diskless office PCs that start from the network into one full-screen browser |
+| [Sharing files with LocalSend on thin clients](thin-client-localsend.md) | Thin clients send and take files with ordinary LocalSend apps on the office and private network (P326) |
 | [The Web app on thin clients](thin-client-web.md) | Government sites in a separate window beside the Desk; files from Drive; downloads saved to Drive (P219) |
 | [The "thin client only" group](thin-client-only.md) | Members sign in only on our thin clients, through the sign-in gate (P193) |
 | [Work and Personal on thin clients](thin-client-personal.md) | A sealed personal browser next to Work; the role, site switch, restricted hours and short sessions; the session log of both (P236) |
@@ -68,6 +71,9 @@ companion. A pull request that changes a workflow's behaviour updates its guide 
 |:--|:--|
 | [Files and links](files-and-links.md) | Drive as the one home, and links that expire (P181, P182) |
 | [Approvals on the phone](phone-approvals.md) | Push from the computer and the kill switch (P183) |
+| [Site entry and exit times](fence-times.md) | The key phone notes only entering and leaving the person's own site during the shift, as evidence for a missed check-in the approver decides; [its texts](fence-times-texts.md) (P288) |
+| [HR acting for someone](hr-writes.md) | HR's leave, leave days, days and contact changes for other people; the second approver; [its texts](hr-writes-texts.md) (#383, P282) |
+| [HR's requests for other people](hr-requests.md) | HR's day off for holiday work, attendance requests and shifts for other people; [its texts](hr-requests-texts.md) (#391, P283) |
 | [Checking a mobile number](number-verification.md) | Reverse SMS and vendor QR (P184) |
 | [Vendor page and view by contact](vendor-and-contact-view.md) | Next release (P185, P186) |
 | [Letters](correspondence.md) | Paper correspondence through the system (P21) |
@@ -81,6 +87,7 @@ companion. A pull request that changes a workflow's behaviour updates its guide 
 | [The test site](operations-test-site.md) | The permanent test site and its one-way refresh |
 | [Backups and recovery](operations-backups-and-recovery.md) | Backups, restore drills and the quarterly check |
 | [Monitoring and alerts](operations-monitoring-and-alerts.md) | Checks, metrics, logs and alert mail |
+| [Virus scanning](virus-scanning.md) | The shared scanner: what happens to an infected file in Drive, mail, chat and documents (P273) |
 | [The upstream watch and our copies](operations-upstream-watch-and-copies.md) | Findings, our own copies, licence changes |
 | [Our changes upstream and our posts](operations-upstream-changes-and-posts.md) | The register, upstream posts, the open-source list |
 | [Branding and client identity](operations-branding-and-client-identity.md) | Our branding, replacing it, keeping client identity out |

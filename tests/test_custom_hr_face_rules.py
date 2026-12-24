@@ -8,6 +8,7 @@ Each test fails without the code it names. The live part runs on the test site.
 """
 import ast
 import json
+import re
 import sys
 import types
 import unittest
@@ -646,7 +647,7 @@ class OnlinePick(Base):
 
     def test_a_check_that_recognises_nobody_is_kept_as_a_failed_check_of_the_session(self):
         failed = []
-        self.patch(self.m.fs, 'session_failed_check', lambda site, user, attempt_id, probe=None:
+        self.patch(self.m.fs, 'session_failed_check', lambda site, user, attempt_id, probe=None, *rest:
                    failed.append((site, user, attempt_id, probe)))
         self.identify(employee=None)
         self.assertEqual(failed, [('SITE-1', 'sup@x', 'a' * 20, [1.0, 0.0])])
@@ -663,6 +664,64 @@ class OnlinePick(Base):
         self.identify(employee=None)
         self.assertEqual(matched, [], "another team's worker backs nothing")
         self.assertEqual(len(failed), 1)
+
+    # ---------- P354: the attempt rows keep the score and why a check failed, on the server only ----------
+
+    def kept(self):
+        (args, kw), = self.recorded
+        self.recorded.clear()
+        return args[1], kw['outcome'], kw['score']
+
+    def test_a_match_row_keeps_the_winning_score(self):
+        self.result.update(decision='match', employee='EMP-1', candidates=[('EMP-1', 0.61), ('EMP-2', 0.3)])
+        self.identify(employee=None)
+        self.assertEqual(self.kept(), ('match', 'match', 0.61))
+
+    def test_each_failed_check_keeps_its_reason_and_the_best_score(self):
+        face = self.m.fs.face
+        for change, expected in (
+                (dict(decision='none', note=face.PHOTO_OF_A_PHOTO, live=0.1), 'photo_of_photo'),
+                (dict(decision='uncertain', note=face.NOT_SURE_LIVE, candidates=[('EMP-1', 0.66)]), 'not_live'),
+                (dict(decision='uncertain', candidates=[('EMP-2', 0.42), ('EMP-1', 0.4)]), 'uncertain'),
+                (dict(decision='none'), 'none')):
+            base = {k: v for k, v in self.result.items() if k not in ('note', 'live')}
+            self.result = {**base, 'candidates': [], **change}
+            self.identify(employee=None)
+            best = change.get('candidates', [(None, None)])[0][1]
+            self.assertEqual(self.kept(), ('failed_check', expected, best), expected)
+        self.patch(self.m.fs, 'recordable', lambda site, user, employees, shift=None: {'EMP-1'})
+        self.result = dict(self.result, decision='match', employee='EMP-9', candidates=[('EMP-9', 0.62), ('EMP-1', 0.3)])
+        answer = self.identify(employee=None)
+        self.assertEqual(self.kept(), ('failed_check', 'other_team', 0.62), "the engine's best, before the team filter")
+        self.assertEqual((answer['candidates'], answer['employee']), ([], None))
+        self.assertNotIn('0.62', json.dumps(answer), 'the score stays on the server')
+        self.result = dict(self.result, decision='uncertain', employee=None, candidates=[('EMP-9', 0.44), ('EMP-1', 0.41)])
+        answer = self.identify(employee=None)
+        self.assertEqual(self.kept(), ('failed_check', 'uncertain', 0.44), 'a nearer face outside the list counts')
+        self.assertEqual([c['employee'] for c in answer['candidates']], ['EMP-1'])
+
+    def test_every_engine_note_has_its_own_reason(self):
+        # A new note in face.py must get its own reason here, never fall back silently to uncertain / none.
+        face = self.m.fs.face
+        named = re.findall(r"'note':\s*([^,}]+)", (HR / 'face.py').read_text(encoding='utf-8'))
+        self.assertTrue(named and all(n.strip().isidentifier() for n in named), f'every note is a constant: {named}')
+        notes = {getattr(face, n.strip()) for n in named}
+        self.assertEqual(notes, {face.PHOTO_OF_A_PHOTO, face.NOT_SURE_LIVE})
+        self.assertEqual(set(self.m.fs.FAILED_REASONS), notes | {self.m.fs.OTHER_TEAM})
+        self.assertEqual(sorted(self.m.fs.FAILED_REASONS.values()), ['not_live', 'other_team', 'photo_of_photo'])
+
+    def test_the_phone_answer_carries_no_reason_or_score_and_production_no_live_score(self):
+        self.result.update(decision='uncertain', note=self.m.fs.face.NOT_SURE_LIVE, live=0.4,
+                           candidates=[('EMP-1', 0.66)])
+        for trial in (False, True):
+            self.patch(self.m.fs, 'trial_site', lambda trial=trial: trial)
+            answer = self.identify(employee=None)
+            self.assertEqual(self.kept()[1], 'not_live', 'the row keeps the reason')
+            self.assertEqual(set(answer) - {'live'}, {'decision', 'employee', 'candidates', 'deployed', 'not_enrolled',
+                                                       'needs_re_enrolment', 'note'})
+            self.assertEqual('live' in answer, trial, 'the live score only on the trial site')
+            self.assertNotIn('outcome', answer)
+            self.assertNotIn('score', answer)
 
     def test_a_pick_always_needs_its_session_no_site_decides_otherwise(self):
         # The owner, 1 December 2026: identification runs only where face attendance is on, and there the rules
