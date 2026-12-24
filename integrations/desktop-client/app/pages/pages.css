@@ -1,0 +1,56 @@
+/* The Windows client's own pages, in the thin client's look: its start page, buttons and support banner. */
+:root{color-scheme:light dark;--back:#f3f4f6;--card:#fff;--text:#1f2328;--soft:#4b5563;--line:#d0d7de;--main:#1f3a5f;
+  --main-text:#fff;--other:#d0d7de;--other-text:#111;--focus:#0b62d6;--stop:#cf222e;--yes:#1a7f37}
+@media (prefers-color-scheme:dark){:root{--back:#14181d;--card:#1f252c;--text:#f0f3f6;--soft:#b6c0ca;--line:#3b444e;
+  --main:#a9c7ee;--main-text:#10243c;--other:#3b444e;--other-text:#f0f3f6;--focus:#ffd37a}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;min-height:100%;background:var(--back);color:var(--text);
+  font:clamp(22px,1.7vw,34px)/1.45 "Segoe UI",system-ui,sans-serif}
+body{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5vh;padding:4vh 5vw}
+main{display:flex;flex-direction:column;align-items:center;gap:1.1em;max-width:34em;text-align:center}
+main:focus{outline:none}
+h1,p{margin:0;max-width:100%;overflow-wrap:anywhere}
+h1{font-size:1.35em;font-weight:600;line-height:1.3}
+.logo{position:relative;width:min(24vw,34vh);flex:none}
+.logo img{display:block;width:100%;height:auto}
+.start .logo{width:min(40vw,52vh)}
+.code{font:600 2.6em/1.2 Consolas,monospace;letter-spacing:.08em;padding:.25em .6em;border:2px solid var(--line);
+  border-radius:12px;background:var(--card);user-select:all}
+.buttons{display:flex;flex-wrap:wrap;gap:.7em;justify-content:center}
+button{font:inherit;font-weight:600;min-height:2.4em;padding:.45em 1.5em;border:2px solid transparent;border-radius:10px;
+  background:var(--main);color:var(--main-text);cursor:pointer}
+button.other{background:var(--other);color:var(--other-text)}
+button.yes{background:var(--yes);color:#fff}
+button.stop{background:var(--stop);color:#fff}
+button:focus-visible{outline:4px solid var(--focus);outline-offset:3px}
+button:disabled{opacity:.55;cursor:default}
+.card{background:var(--card);border-radius:16px;padding:1.6em 1.8em;box-shadow:0 8px 30px rgba(0,0,0,.25)}
+/* The last-read lists */
+.lists{width:min(100%,50em);max-width:none;text-align:left;align-items:stretch}
+.lists section+section{margin-top:1.6em}
+.lists>p{text-align:center}
+.lists section p{font-weight:600}
+.lists ul{list-style:none;margin:.6em 0 0;padding:0;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+.lists li{padding:.6em .9em;overflow-wrap:anywhere}
+.lists li+li{border-top:1px solid var(--line)}
+.lists small{display:block;font-size:.8em;color:var(--soft)}
+/* The support banner: one strip as high as the app makes it */
+.bar{min-height:0;height:100vh;padding:0 1em;font-size:18px;background:var(--stop);color:#fff}
+.bar main{width:100%;max-width:none;flex-direction:row;justify-content:space-between;text-align:left;gap:1em}
+.bar p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar button{min-height:0;padding:.2em 1.1em;background:#fff;color:#8b1018;flex:none}
+.bar button:focus-visible{outline-color:#ffd37a;outline-offset:1px}
+/* The logo of the start page, from thin lines (as on the thin client) */
+.logo.lines{perspective:900px}
+.lines div{position:absolute;top:0;background-repeat:no-repeat;opacity:0;transform:rotateY(-90deg);
+  transform-origin:left center;transition:opacity .5s ease-out,transform .8s cubic-bezier(.25,.9,.35,1)}
+.lines div.in{opacity:1;transform:none}
+.lines div.in.turn{transform:rotateY(-90deg)}
+.lines div.in.turn.back{transform:rotateY(90deg)}
+.dots::after{content:'';display:inline-block;width:1.2em;text-align:left;animation:dots 1.5s steps(4) infinite}
+@keyframes dots{0%{content:''}25%{content:'.'}50%{content:'..'}75%{content:'...'}}
+/* Logos are drawn for a light ground: keep one under them in the dark */
+@media (prefers-color-scheme:dark){.logo{background:#f3f4f6;border-radius:18px;padding:18px}}
+@media (prefers-reduced-motion:reduce){.dots::after{content:'...';animation:none}}
+@media (forced-colors:active){button{border-color:ButtonText}}
