@@ -280,6 +280,11 @@ real document):
 - on GitHub's Windows: the setup, update, going back and removal with a stand-in app; the node with Tailscale's own test
   control server, LocalSend both ways against the thin client's code, support viewing of a window.
 
+**Does not work yet** (its check on GitHub's Windows, 24 December 2026, commit `6dad931f7`; P198): the window of the first
+version starts, shows its start and approval pages and runs with the sandbox on, but **it does not load the Desk through
+the private network's port** (the engine reports -338, the port's password not accepted), so keys, bridge and sites could not be
+checked. Its "Close" on the page "not set up" ended the program with an error.
+
 **Not tried yet** (P198, step 1's test on two PCs):
 - the finished window with the real node, control server, approval service and ERP;
 - ERP Mobile as the passkey on the phone;
