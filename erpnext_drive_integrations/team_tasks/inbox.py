@@ -16,7 +16,7 @@ import json
 
 import frappe
 
-from erpnext_drive_integrations.team_tasks import inbox_rules, rules, service
+from erpnext_drive_integrations.team_tasks import inbox_rules, offline_copy, rules, service
 from erpnext_drive_integrations.team_tasks.api import _me, _out
 
 RECORD = 'Notification Record'      # the notification service (P108), when installed
@@ -205,8 +205,9 @@ def _csrf():
 
 
 @frappe.whitelist(methods=['GET'])
-def home():
-    """The Desk's Inbox for the signed-in person (see the module's text)."""
+def home(offline=None):
+    """The Desk's Inbox for the signed-in person (see the module's text). `offline` (P198, asked only by the Desk in the
+    Windows client): the answer also names the lines that may be kept for reading without a connection."""
     me, today = _me(), service.today()
     people = service.assignable()
     tasks = service.rows()
@@ -221,6 +222,8 @@ def home():
                               team=_team(me, today, people, tasks) if can_team else None,
                               dashboards=_dashboards(), today=today)
     answer['csrf_token'] = _csrf()
+    if str(offline or '') == '1':
+        answer['offline'] = offline_copy.lines(decide, groups)
     return answer
 
 

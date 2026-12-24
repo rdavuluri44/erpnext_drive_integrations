@@ -375,6 +375,13 @@ class Calls(unittest.TestCase):
         self.assertEqual(answer['cards']['approvals'], {'example': False, 'count': 2, 'alerts': 0})
         self.assertEqual([d['name'] for d in answer['dashboards']], list(inbox_rules.DEFAULT_DASHBOARDS))
 
+    def test_the_windows_client_is_told_which_lines_it_may_keep(self):   # P198
+        self.as_user(MECH)
+        self.assertNotIn('offline', inbox.home(), 'every other caller gets the same answer as before')
+        answer = inbox.home(offline='1')
+        self.assertEqual(answer['offline']['tasks'], ['T1'], 'own open work; T2 is done')
+        self.assertNotIn('PO-1', str(answer['offline']), 'a purchase order carries money')
+
     def test_system_alerts_reach_only_those_who_may_read_them(self):
         self.as_user(ADMIN)
         answer = inbox.home()

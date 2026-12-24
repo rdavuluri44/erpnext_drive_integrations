@@ -128,24 +128,41 @@
     fill('chat', c.mentions, 'mentions', c.lines, c.example);
   }
 
+  // The small line under a decision and under a task; also what the Windows client keeps (keepCopy).
+  const decideDetail = (item) => [KIND[item.kind] || item.kind, item.state, item.site,
+    item.deadline ? 'by ' + when(item.deadline) : (item.since ? 'since ' + when(item.since) : '')].filter(Boolean).join(' · ');
+  const taskDetail = (t) => [t.project, t.department, t.due_date ? 'due ' + when(t.due_date) : '',
+    t.days_late ? t.days_late + (t.days_late === 1 ? ' day late' : ' days late') : '', t.state].filter(Boolean).join(' · ');
+
+  // P198: the Windows client (window.desktopClient) keeps the last-read Inbox and tasks in its memory, for reading without
+  // a connection. The server names the lines that may be kept (team_tasks/offline_copy.py: no pay, no amounts); without
+  // that answer nothing is kept. Each line is {title, detail}, the words shown here.
+  const keeps = () => { try { return typeof window.desktopClient.keepOffline === 'function'; } catch (_) { return false; } };
+  function keepCopy(data) {
+    if (!keeps()) return;
+    const ok = data.offline || {}, may = {inbox: new Set(ok.inbox || []), tasks: new Set(ok.tasks || [])};
+    const text = (title, detail) => ({title: String(title || '').slice(0, 200), detail: String(detail || '').slice(0, 200)});
+    const tasks = GROUPS.flatMap(([id]) => ((data.work || {}).groups || {})[id] || []);
+    try {
+      window.desktopClient.keepOffline(
+        data.decide.filter((i) => may.inbox.has(i.key)).map((i) => text(i.title || i.name, decideDetail(i))),
+        tasks.filter((t) => may.tasks.has(t.name)).map((t) => text(t.title, taskDetail(t))));
+    } catch (_) { /* the Desk goes on without it */ }
+  }
+
   function drawDecide(data) {
     const body = part('decide');
     body.replaceChildren();
     if (!data.decide.length) { body.append(el('p', 'ph-ib-quiet', 'Nothing waits for your decision.')); return; }
     for (const item of data.decide) {
-      const detail = [KIND[item.kind] || item.kind, item.state, item.site,
-                      item.deadline ? 'by ' + when(item.deadline) : (item.since ? 'since ' + when(item.since) : '')]
-        .filter(Boolean).join(' · ');
+      const detail = decideDetail(item);
       const mark = item.days_late ? el('span', 'ph-ib-late', 'late') : null;
       body.append(line(item.title || item.name, detail, item.path ? () => open(item.path) : null, mark));
     }
   }
 
   function taskLine(t) {
-    const detail = [t.project, t.department, t.due_date ? 'due ' + when(t.due_date) : '',
-                    t.days_late ? t.days_late + (t.days_late === 1 ? ' day late' : ' days late') : '', t.state]
-      .filter(Boolean).join(' · ');
-    return line(t.title, detail, () => open('/desk/team-task/' + encodeURIComponent(t.name)),
+    return line(t.title, taskDetail(t), () => open('/desk/team-task/' + encodeURIComponent(t.name)),
                 t.days_late ? el('span', 'ph-ib-late', 'late') : null);
   }
 
@@ -265,10 +282,10 @@
     if (loading || !box) return;
     loading = true;
     try {
-      const r = await fetch(CALL, {credentials: 'same-origin', headers: {Accept: 'application/json'}});
+      const r = await fetch(CALL + (keeps() ? '?offline=1' : ''), {credentials: 'same-origin', headers: {Accept: 'application/json'}});
       if (!r.ok) throw new Error(String(r.status));
       const data = (await r.json()).message;
-      if (data && data.ok) draw(data); else failed();
+      if (data && data.ok) { draw(data); keepCopy(data); } else failed();
     } catch (_) { failed(); } finally { loading = false; }
   }
 
