@@ -1,5 +1,15 @@
 # Change log
 
+## 1.4.0
+
+- After Alt+; the selected cells turn purple at once. When a command is given on them (Ctrl+C, Ctrl+X, Ctrl+V, the
+  paste into visible rows, Ctrl+D, Delete, or a toolbar, menu or Ctrl key change that changes the cells) they turn
+  green, and stay green until the next click or key. Without a command the colour goes as soon as the selection
+  changes, on Esc, on typing into a cell, or when another sheet is chosen. Only this person's screen is coloured
+  (a CSS filter on the editor's own selection canvas); nothing is written into the cells (P275).
+- The note "N visible rows selected" after Alt+; is gone (replaced by the colour) (P275).
+- A lighter purple and green, fill and borders in one 15% shade (was a 28% fill with solid borders), after trying it on the test site (P275).
+
 ## 1.3.0
 
 - Alt+PageUp / Alt+PageDown are ONLYOFFICE's own previous / next sheet again; the plugin no longer takes Alt+Home /

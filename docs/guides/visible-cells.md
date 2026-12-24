@@ -25,10 +25,30 @@ selection write only into the visible rows. The admin installs it once with the 
 2. Select the cells to work on: a block, whole columns, or the whole sheet.
 3. Press **Alt+;**. The selection now holds only the visible cells; hidden rows (and hidden columns) are left out.
    The same command is in the cell menu (right-click): **Select visible cells (Alt+;)**.
-4. A short note at the bottom of the editor says **"N visible rows selected"** ("1 visible row selected" for one) for
-   about 3 seconds, so it is clear the selection worked (P275, owner, 20 December 2026). The note is only on the
-   screen: the file and the cells' formatting are not changed. It does not show when the plugin is installed from
-   the marketplace (another origin, menus only).
+4. The selected cells turn **purple** at once (fill and border in one pale purple shade), so it is clear the
+   selection worked and the next command goes to the visible cells only (P275, owner, 23 December 2026). The colour
+   is only on this person's screen: the file, the cells' formatting and the undo steps are not changed. It does not
+   show when the plugin is installed from the marketplace (another origin, menus only).
+5. ~~A short note at the bottom of the editor says "N visible rows selected" for about 3 seconds~~ (P275, owner,
+   20 December 2026; replaced 23 December 2026, owner: "build it how i asked").
+
+**The colour, situation by situation** (owner, 23 December 2026: "i asked the selection to turn some purple color so
+the user knows instantly to apply the command with confidence", and "doesn't disapper, it stays until other click or
+some activity")
+
+| Situation | The selection looks | What the person can do next |
+|---|---|---|
+| Alt+; (or **Select visible cells** in the cell menu) has selected the visible cells | Purple | Give the command: Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D, Delete, or a toolbar or menu action |
+| A command on that selection: Ctrl+C, Ctrl+X, Ctrl+V (also the paste into visible rows), Ctrl+D, Delete, copy or cut from a menu, or a toolbar, menu or Ctrl key action (bold, a format) that changes the cells | Green | The same command again keeps it green; anything else ends it |
+| After green: the next click (anywhere in the editor) or key | As usual (the editor's grey) | Carry on as usual |
+| Purple, and the selection changes without a command (a click on other cells, the arrows, Shift+arrows) | As usual, at once | Alt+; again to select the visible cells of the new selection |
+| Purple, and Esc, typing into a cell, or another sheet is chosen | As usual, at once | Alt+; again when needed |
+| Purple, and the sheet is scrolled or zoomed | Still purple, on the same cells (the editor draws the selection itself; the plugin only colours it) | Give the command |
+| Alt+; finds no visible cell, or the editor version has no selection layer the plugin knows | No colour (for no visible cell, the message "The selection has no visible cells.") | As before |
+
+Backspace is not a command on the selection: in ONLYOFFICE, as in Excel, it empties the active cell and starts typing
+in it, so the colour goes. Typing in a field of the editor's own windows (for example Format cells, opened from the
+toolbar) leaves the colour as it is.
 
 **Then, on that selection:**
 
@@ -138,7 +158,19 @@ the next letter typed went to them instead of the filter's search box).
   the selection ("pl give some other pale color shade so user can be sure of the selection is working"): the editor
   draws a selection of several areas in a fixed grey at 15% and has no setting or public call for its colour, and a
   fill written into the cells would change the file, so a short note "N visible rows selected" was recommended and
-  agreed instead.
+  agreed instead. ~~The note~~ replaced 23 December 2026 (next entry).
+- **A colour on the Alt+; selection, purple, then green after the command** (P275, owner, 23 December 2026). The
+  owner, about the note: "i see this in action but its too slow and very confusing. i can nver be sure of what i'm
+  doing. build it how i asked"; and then, on green for a second: "doesn't disapper, it stays until other click or
+  some activity". The colour is drawn without writing anything into the cells and without the editor's compiled
+  names: the editor draws every selection on a canvas of its own (`ws-canvas-overlay`, above the cells canvas; sdkjs
+  v10.0.0.169 `cell/api.js`); while the colour is on, the plugin gives that canvas a CSS filter (an SVG colour
+  matrix) that paints what is drawn there purple or green and gives every drawn pixel, fill or border, the same 15% shade. Because the editor
+  keeps drawing the selection itself, the colour stays on the right cells when the sheet is scrolled, zoomed, resized
+  or has frozen panes. Set aside: drawing our own rectangles over the cells (no public call gives a cell's place on
+  the screen except the active cell's, so the plugin would have to add up row heights and columns itself and could
+  misplace the colour on scrolling, zoom and frozen panes); changing the editor's selection colour (fixed in its
+  compiled code, `new CColor(110, 110, 110)` in `_drawMultiSelectionRange`); a fill in the cells (changes the file).
 - ~~**Sheets with Alt+Home / Alt+End, files with Alt+PageUp / Alt+PageDown**~~ (replaced 20 December 2026 by the entry
   above) (owner, 16 December 2026, P275): one set
   of keys on every PC and thin client. ~~Alt+↑ / Alt+↓ for sheets~~ (agreed first the same day, replaced: they open
@@ -154,12 +186,16 @@ the next letter typed went to them instead of the filter's search box).
 - **Code:** `integrations/onlyoffice/plugins/visiblecells` (`scripts/core.js`: the logic, no editor needed;
   `scripts/code.js`: the commands, menu and keyboard; `paste.html` and `scripts/paste.js`: the paste window;
   `scripts/filterkeys.js`: the filter window's keys; `scripts/frozenview.js`: frozen panes frozen again from the
-  top; `scripts/sheetkeys.js`: no key tips after Alt with ONLYOFFICE's own sheet, list and filter keys, P275; the note
-  after Alt+; is `showNote` in `scripts/code.js`, its text `visibleRowsNote` in `scripts/core.js`).
+  top; `scripts/sheetkeys.js`: no key tips after Alt with ONLYOFFICE's own sheet, list and filter keys, P275;
+  `scripts/selectiontint.js`: the purple and green colour of the Alt+; selection, P275, 23 December 2026;
+  ~~the note after Alt+;, `showNote` and `visibleRowsNote`~~, removed 23 December 2026).
   Register entry OFFICE-9 in `docs/upstream-customizations.md` lists what it relies on.
 - ~~**The message for the file tabs (P275, for P277)**~~ (replaced 20 December 2026): the plugin no longer posts
   `{source: 'cloud-editor-keys', type: 'file-tab', step}`; the file tabs use Ctrl+PageUp / Ctrl+PageDown (P277).
-- **Settings:** none. The note after Alt+; shows for 3 seconds (`NOTE_MS`, fixed in the code). Two limits are fixed in the code: at most 5,000 separate areas in one selection, and 200,000
+- **Settings:** none. The colours and times are fixed at the top of `scripts/selectiontint.js`: purple
+  `rgb(150, 70, 220)` and green `rgb(40, 175, 90)` (`PURPLE`, `GREEN`), fill and borders in one shade at 15% (`FILL_ALPHA`, an SVG alpha table after the colour matrix; owner, 24 December 2026: "if you can make the color shade a bit lighter", then "make it a bit lighter and make the boarders match the same shade"),
+  a toolbar or menu click or a Ctrl key counts as the command when the cells change within 1.5 seconds
+  (`COMMAND_WINDOW_MS`), and changes in the first 0.3 seconds after Alt+; are its own (`QUIET_MS`). Two limits are fixed in the code: at most 5,000 separate areas in one selection, and 200,000
   rows looked at in one go (a filtered list of 5,000 rows takes about a quarter of a second).
 - **Tests:** `tests/test_onlyoffice_visiblecells.py` and `tests/onlyoffice_visiblecells.test.js`.
 - **Checklist after every editor upgrade** (test site, a filtered sheet with made-up data, a "payments" layout with
@@ -178,5 +214,6 @@ the next letter typed went to them instead of the filter's search box).
   9. (P275) a workbook of four sheets (the second hidden) with a filter and a drop-down list on the first:
      Alt+PageDown goes to the next shown sheet, Alt+PageUp back, with no key tips after Alt; Alt+↓ on the drop-down cell opens its
      list and on the filter heading the filter, typing then goes into the filter's search box, with no key tips;
-     Alt+; shows "N visible rows selected" for about 3 seconds, the file is not marked as changed, and no key tips
-     show; Ctrl+PageUp / Ctrl+PageDown are not stopped by the plugin.
+     Alt+; turns the selection purple, the file is not marked as changed, and no key tips show; scroll down and back:
+     the purple stays on the same cells; Ctrl+C turns it green, and it stays green until the next click or key; Alt+;
+     again, then a click on another cell: the colour goes at once; Alt+; again, then Bold from the toolbar: green; Ctrl+PageUp / Ctrl+PageDown are not stopped by the plugin.

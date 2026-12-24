@@ -4,6 +4,33 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Editor: the Alt+; selection turns purple, and green after the command — P275 (owner, 23 December 2026)
+
+- **Decided (owner):** "i asked the selection to turn some purple color so the user knows instantly to apply the
+  command with confidence. and the color to go away (or turn green for a second before go away) soon after the
+  command is given. ... build it how i asked"; then, on the green: "doesn't disapper, it stays until other click or
+  some activity".
+- **What it does** (plugin "Visible cells" 1.4.0): after Alt+; the selected areas are purple, fill and border in one 15% shade (made lighter on the owner's "if you can make the color shade a bit lighter"
+  and "make it a bit lighter and make the boarders match the same shade", 24 December 2026). A command on them (Ctrl+C, Ctrl+X, Ctrl+V and the paste into visible rows, Ctrl+D, Delete, copy or cut from
+  a menu, or a toolbar, menu or Ctrl key action that changes the cells within 1.5 seconds) turns them green, and green
+  stays until the next click or key. Without a command the colour goes at once when the selection changes, on Esc, on
+  typing into a cell and on another sheet. Backspace is not counted as a command: it empties the active cell only.
+- **How, and why this way:** the editor draws every selection on its own canvas `ws-canvas-overlay`; while the colour
+  is on, the plugin gives that canvas a CSS filter (an SVG colour matrix). Nothing is written into the cells, the
+  file or the undo steps, only this person's screen changes, and no compiled editor name is used. Because the editor
+  keeps drawing the selection, the colour stays on the right cells on scrolling, zoom, resizing and frozen panes
+  (tried in Chrome with the plugin's own script over a canvas drawn as the editor draws it; not yet in the editor).
+- **Replaces:** item 2 of "Editor: sheets with ONLYOFFICE's own Alt+PageUp / Alt+PageDown, a note after Alt+;"
+  (20 December 2026): the note "N visible rows selected" for about 3 seconds. The owner: "its too slow and very
+  confusing. i can nver be sure of what i'm doing."
+- **Set aside:** rectangles of our own over the cells (only the active cell's place on the screen has a public call;
+  adding up rows and columns ourselves could misplace them on scrolling, zoom and frozen panes); changing the editor's
+  selection colour (fixed in its compiled code); a fill in the cells (changes the file).
+- **Where:** `docs/guides/visible-cells.md` (the colour table in section 3, the logic in section 4, the settings in
+  section 5); `integrations/onlyoffice/plugins/visiblecells/scripts/selectiontint.js`, `scripts/code.js`; tests
+  `tests/onlyoffice_visiblecells.test.js`, `tests/test_onlyoffice_visiblecells.py`; register OFFICE-9.
+  AI-assisted by Claude Code.
+
 ### Thin clients: the screen lock off until the phone-app unlock exists (owner, 23 December 2026, P373)
 
 - **Decided (owner):** "disable the lock until phone unlock comes through", with no new switch in a build: the

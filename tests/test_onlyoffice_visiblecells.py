@@ -58,7 +58,9 @@ class VisibleCellsPlugin(unittest.TestCase):
         for path in PLUGIN.rglob('*'):
             if path.suffix in ('.js', '.html', '.json', '.md'):
                 text = path.read_text(encoding='utf-8')
-                self.assertNotRegex(text, r'https?://(?!onlyoffice\.github\.io|api\.onlyoffice\.com|www\.gnu\.org)',
+                # www.w3.org/2000/svg: the SVG namespace of the colour filter (P275), not an address that is called
+                self.assertNotRegex(text, r'https?://(?!onlyoffice\.github\.io|api\.onlyoffice\.com|www\.gnu\.org|'
+                                          r'www\.w3\.org/2000/svg\b)',
                                     path.name)
                 self.assertNotRegex(text, r'[\w.+-]+@[\w-]+\.[\w.]+', path.name)
 
@@ -81,22 +83,33 @@ class VisibleCellsPlugin(unittest.TestCase):
     def test_p272_scripts_loaded_after_their_logic(self):
         page = (PLUGIN / 'index.html').read_text(encoding='utf-8')
         order = re.findall(r'src="scripts/([^"]+)"', page)
-        self.assertEqual(order, ['core.js', 'filterkeys.js', 'frozenview.js', 'sheetkeys.js', 'code.js'])
+        self.assertEqual(order, ['core.js', 'filterkeys.js', 'frozenview.js', 'sheetkeys.js', 'selectiontint.js',
+                                 'code.js'])
         code = (PLUGIN / 'scripts/code.js').read_text(encoding='utf-8')
         self.assertIn('VisibleCellsFilterKeys.attach(editor)', code)
         self.assertIn('watchFrozenView(editor)', code)
         # P275: no key tips after Alt with ONLYOFFICE's own sheet, list and filter keys
         self.assertIn('VisibleCellsSheetKeys.attach(editor', code)
 
-    def test_p275_note_after_alt_semicolon_changes_nothing_in_the_file(self):
-        # owner, 20 December 2026: "N visible rows selected" for about 3 seconds, in the page only
+    def test_p275_colour_after_alt_semicolon_changes_nothing_in_the_file(self):
+        # owner, 23 December 2026: "build it how i asked" (purple, then green after the command); the note of
+        # 20 December 2026 is gone
         code = (PLUGIN / 'scripts/code.js').read_text(encoding='utf-8')
-        self.assertIn('showNote(core.visibleRowsNote(rows));', code)
-        self.assertIn('var NOTE_MS = 3000;', code)
-        self.assertIn("note.setAttribute('aria-live', 'polite');", code)
-        note = code[code.index('function showNote(text)'):code.index('/** Paste a table of text')]
-        for writes in ('callCommand', 'run(', 'SetFillColor', 'SetValue', 'executeMethod'):
-            self.assertNotIn(writes, note)
+        self.assertIn("if (done === 'ok' && tint) {", code)
+        self.assertIn('tint.selected();', code)
+        self.assertIn('VisibleCellsTint.attach(editor', code)
+        # attached before the keys of code.js, which stop Ctrl+D and the paste
+        self.assertLess(code.index('VisibleCellsTint.attach(editor'), code.index("editor.addEventListener('keydown', onKey"))
+        self.assertNotIn('showNote', code)
+        self.assertNotIn('visibleRowsNote', (PLUGIN / 'scripts/core.js').read_text(encoding='utf-8'))
+        tint = (PLUGIN / 'scripts/selectiontint.js').read_text(encoding='utf-8')
+        # only a CSS filter on the editor's selection canvas: nothing written into the cells or the file
+        self.assertIn("var OVERLAY_ID = 'ws-canvas-overlay';", tint)
+        for writes in ('callCommand', 'executeMethod', 'SetFillColor', 'SetValue', 'Select(', 'getContext'):
+            self.assertNotIn(writes, tint)
+        # colours and times at the top of the file
+        self.assertIn('var PURPLE = { r: 150, g: 70, b: 220 };', tint)
+        self.assertIn('var GREEN = { r: 40, g: 175, b: 90 };', tint)
         keys = (PLUGIN / 'scripts/sheetkeys.js').read_text(encoding='utf-8')
         self.assertNotIn('postMessage', keys)
         self.assertNotIn('asc_showWorksheet', keys)

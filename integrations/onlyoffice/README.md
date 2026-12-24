@@ -93,7 +93,8 @@ Editor (this module, `editor-wopi.ejs`):
 - **Sheet keys (P275, 20 December 2026):** Alt+PageUp / Alt+PageDown are ONLYOFFICE's own previous and next sheet
   again; Alt+↑ / Alt+↓ stay ONLYOFFICE's own (drop-down lists, pick from list, filter); the "Visible cells" plugin
   (`scripts/sheetkeys.js`) only keeps ONLYOFFICE's key tips away after them and no longer takes Alt+Home / Alt+End or
-  posts file-tab messages. After Alt+; the plugin shows "N visible rows selected" for about 3 seconds. Guide
+  posts file-tab messages. After Alt+; the selected cells turn purple, and green once a command is given on them, until the next
+  click or key (23 December 2026; it replaced the note "N visible rows selected"). Guide
   `docs/guides/visible-cells.md`.
 
 Drive (`integrations/drive/workspace.js`, while `/external-onlyoffice/` is open):
