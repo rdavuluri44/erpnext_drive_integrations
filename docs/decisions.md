@@ -4,6 +4,57 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### The Windows client ("WC"): our own desktop app, module `desktop-client` (owner, 24 December 2026, P198)
+
+- **Decided (owner):** we build a Windows app with its own browser window and its own private-network node. It is one
+  more module of this repository, as the entry "One repository, with the phone app, the thin client and the Windows
+  client as modules" (P375, below) says. People say "WC". "MC" stays the phone app; macOS and Linux come later as other
+  builds of the same module. The owner said "build" for step 0, a trial. **Nothing is released.**
+- **Why:** a person with an ordinary Windows PC gets the same apps, keys and private network as on a thin client,
+  without a restart or a stick. When the WC works, people on Windows PCs use it for our apps instead of a browser
+  (owner: "when wc is operational, we retire browser"); the date and what a browser shows then are decided later.
+- **What it does:**
+  - **Pages and calls:** it shows ERPNext's own pages. Its own frame uses only our own server calls, the ones the phone
+    app uses, with one call list per client. No separate service with a cache of its own.
+  - **Sign-in** by phone only, as on thin clients. It needs Bluetooth on the PC; a desktop without it gets a USB
+    adapter. **Expected from the source, not yet proven** in this kind of window: the first thing step 0 tests.
+  - **Browser engine:** CEF (the Chromium Embedded Framework) in Chrome style; plain Chromium is the fallback. CEF has
+    one main maintainer; the owner accepted that.
+  - **Private network** from the first version, with a tag of the WC's own. That tag never reaches the thin clients'
+    sign-in gate, so "thin client only" (P193) still holds. An administrator approves each Windows user, not each PC.
+    The node's port on the PC asks a password made new at each start.
+  - **Support** sees the WC's own window only, after the person taps Allow, each time.
+  - **Offline:** a "No connection" screen. The last-read Inbox and tasks stay in the running WC's memory only, up to 12
+    hours by a clock that counts sleep, and go at close, sign-out or restart. No pay and no amounts.
+  - **Approvals:** as in any browser on the Desk today. Decisions the phone signs stay on the phone; no key on the PC.
+  - **Copy and paste** with other programs is allowed.
+  - **Window and keys:** full screen by default with a minimise button. The keys are the same on the WC and the thin
+    client: Ctrl+Tab switches apps, Ctrl+PageDown / Ctrl+PageUp tabs, Alt+PageDown / Alt+PageUp sheets, Alt+Home opens
+    the Desk. Windows keeps Alt+Tab, the Win key, Ctrl+Alt+Del and Win+L, so there is no keyboard hook.
+  - **Updates:** Chromium security fixes within days; a WC that is too old stops until it is updated. Every update is
+    checked against our own key.
+  - **Signature:** no paid code signing. The free signing of SignPath Foundation is looked at in step 0; until there is
+    a signature, the WC goes on test PCs only.
+- **Why not WebView2:** Microsoft keeps it up to date for us, but its runtime is closed source, which our rule for
+  choosing a tool excludes. It has an open bug where a passkey sign-in with Windows Hello fails
+  ([WebView2Feedback #5663](https://github.com/MicrosoftEdge/WebView2Feedback/issues/5663), open on 24 December 2026),
+  and Microsoft offers no Linux version. The price of CEF is that we ship every Chromium security fix ourselves.
+- **Replaces:**
+  - "Parked" (owner, 7 December 2026: installing an app was too much for the people it would serve).
+  - The developer's side builds it (24 December 2026). Now our side does; the owner, the same day: "colleague is busy
+    with mobile client. lets build windows client ourself".
+  - The trial on "Windows PCs (10 and 11)". Now **Windows 11 only**; the owner, the same day: "make all of them as
+    win.11 pcs. we dont have 10s".
+  - A sealed offline copy on the PC (24 December 2026). Now memory only: a file on a PC can be opened by any program
+    running as the same person, and after a restart nobody can sign in offline anyway.
+  - Alt+Tab taken by the WC in full screen (24 December 2026). Now Windows keeps it; the owner: "cant take windows
+    trusted /widely used shortcuts".
+- **Found in step 0's reading (24 December 2026), not decided:** which CEF branch a release follows, the installer and
+  the signature. Facts and recommendations are in the guide, section 7; the owner decides after the trial.
+- **Where:** guide `docs/guides/desktop-client.md`; `integrations/desktop-client/` (README; the browser shell and the
+  node come from step 0's own branches); `modules.json`; `docs/open-source.json`; test `tests/test_desktop_client.py`.
+  AI-assisted by Claude Code.
+
 ### Phone app: Chat and Mail open again by themselves when the signal is back (24 December 2026)
 
 - **Decided:** the proposal of 23 December 2026 on #225 (comment 8007498679). The owner, 24 December 2026, on our open items,
