@@ -9,7 +9,8 @@ a new one.
 
   expire_thinclients.py [--days N] [--tag tag:thinclient] [--container NAME] [--dry-run]
 
-DAYS: the setting `HEADSCALE_THINCLIENT_EXPIRY_DAYS` (environment), default 30, allowed 1 to 365. Run it from a timer
+DAYS: the setting `HEADSCALE_THINCLIENT_EXPIRY_DAYS` (environment), default 30, allowed 1 to 365; for `--tag
+tag:desktopclient` (the Windows clients, P198) `HEADSCALE_DESKTOPCLIENT_EXPIRY_DAYS`, the same default and range. Run it from a timer
 on the Headscale host (hourly is enough). Prints counts and node ids only, never keys.
 """
 import argparse
@@ -22,6 +23,7 @@ import sys
 DEFAULT_DAYS = 30
 DAYS_RANGE = (1, 365)
 DEFAULT_TAG = 'tag:thinclient'
+DESKTOP_TAG = 'tag:desktopclient'
 DEFAULT_CONTAINER = 'headscale-trial-headscale-1'
 
 
@@ -64,12 +66,13 @@ def headscale(container, *args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('--days', default=os.environ.get('HEADSCALE_THINCLIENT_EXPIRY_DAYS', DEFAULT_DAYS))
+    parser.add_argument('--days')
     parser.add_argument('--tag', default=DEFAULT_TAG)
     parser.add_argument('--container', default=os.environ.get('HEADSCALE_CONTAINER', DEFAULT_CONTAINER))
     parser.add_argument('--dry-run', action='store_true')
     args = parser.parse_args(argv)
-    days = days_setting(args.days)
+    setting = 'HEADSCALE_DESKTOPCLIENT_EXPIRY_DAYS' if args.tag == DESKTOP_TAG else 'HEADSCALE_THINCLIENT_EXPIRY_DAYS'
+    days = days_setting(args.days if args.days is not None else os.environ.get(setting, DEFAULT_DAYS))
     listed = headscale(args.container, 'nodes', 'list', '-o', 'json')
     if listed.returncode:
         print('listing the nodes failed', file=sys.stderr)

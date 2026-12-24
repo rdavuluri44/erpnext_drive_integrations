@@ -1,12 +1,13 @@
 package main
 
-// The whole program as the shell runs it: a real child process (this test binary started again), its pipes, and
+// The whole program as the app runs it: a real child process (this test binary started again), its pipes, and
 // tailscale's own in-process test control server and relay. Everything listens on 127.0.0.1 only: the nodes are told
 // to open no UDP port, so Windows' firewall has nothing to ask.
 
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net"
@@ -15,14 +16,19 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"example.com/erp/wc-node/support"
 	"tailscale.com/derp/derpserver"
 	"tailscale.com/envknob"
 	"tailscale.com/ipn"
+	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/ipn/store/mem"
 	"tailscale.com/net/netns"
 	"tailscale.com/tailcfg"
@@ -37,10 +43,16 @@ func TestMain(m *testing.M) {
 	envknob.Setenv("TS_DEBUG_ALWAYS_USE_DERP", "1") // no UDP socket
 	netns.SetEnabled(false)                         // loopback, as tailscale's own tests
 	if os.Getenv(childMark) != "" {
-		os.Exit(run(os.Stdin, os.Stdout, os.Stderr, func(string) error { return nil })) // the test control server is http
+		os.Exit(run(os.Stdin, os.Stdout, os.Stderr, checks{anyURL, anyURL})) // the test control server is http
+	}
+	// The state folder must be inside the user's local app data. %TEMP% is, but may be written the short way (RUNNER~1).
+	if base, err := localAppData(); err == nil {
+		os.Setenv("TMP", filepath.Join(base, "Temp"))
 	}
 	os.Exit(m.Run())
 }
+
+func anyURL(string) error { return nil }
 
 func startControl(t *testing.T) *testcontrol.Server {
 	t.Helper()
@@ -54,15 +66,43 @@ func startControl(t *testing.T) *testcontrol.Server {
 			DERPPort: relayHTTP.Listener.Addr().(*net.TCPAddr).Port, InsecureForTests: true,
 		}}}}},
 	}
-	control.HTTPTestServer = httptest.NewServer(control)
+	control.HTTPTestServer = httptest.NewUnstartedServer(control)
+	control.HTTPTestServer.Listener = &cutter{Listener: control.HTTPTestServer.Listener}
+	control.HTTPTestServer.Start()
 	t.Cleanup(func() { control.HTTPTestServer.CloseClientConnections(); control.HTTPTestServer.Close() })
 	return control
+}
+
+// cutter can cut every connection made so far; the nodes' own are upgraded ones, which httptest no longer knows.
+type cutter struct {
+	net.Listener
+	mu    sync.Mutex
+	conns []net.Conn
+}
+
+func (l *cutter) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err == nil {
+		l.mu.Lock()
+		l.conns = append(l.conns, c)
+		l.mu.Unlock()
+	}
+	return c, err
+}
+
+func (l *cutter) cut() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, c := range l.conns {
+		c.Close()
+	}
+	l.conns = nil
 }
 
 type child struct {
 	cmd    *exec.Cmd
 	stdin  io.WriteCloser
-	stdout *bufio.Reader
+	lines  chan map[string]any // the messages on stdout; closed at its end
 	stderr bytes.Buffer
 }
 
@@ -72,48 +112,75 @@ func startChild(t *testing.T, line string) *child {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := &child{cmd: exec.Command(exe)}
+	c := &child{cmd: exec.Command(exe), lines: make(chan map[string]any, 100)}
 	c.cmd.Env = append(os.Environ(), childMark+"=1")
 	c.cmd.Stderr = &c.stderr
 	c.stdin, _ = c.cmd.StdinPipe()
 	out, _ := c.cmd.StdoutPipe()
-	c.stdout = bufio.NewReader(out)
 	if err := c.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { c.cmd.Process.Kill(); c.cmd.Wait() })
-	io.WriteString(c.stdin, line+"\n")
+	go func() {
+		defer close(c.lines)
+		for s := bufio.NewScanner(out); s.Scan(); {
+			var m map[string]any
+			if json.Unmarshal(s.Bytes(), &m) != nil || m["t"] == nil {
+				m = map[string]any{"t": "not a message: " + s.Text()}
+			}
+			c.lines <- m
+		}
+	}()
+	c.say(line)
 	return c
 }
 
-// port reads the one line on stdout.
-func (c *child) port(t *testing.T) string {
+func (c *child) say(line string) { io.WriteString(c.stdin, line+"\n") }
+
+// next waits for a message of type t (and state, when given) and gives it; the others are skipped.
+func (c *child) next(t *testing.T, typ, state string) map[string]any {
 	t.Helper()
-	line, err := c.stdout.ReadString('\n')
-	if err != nil {
-		c.cmd.Wait()
-		t.Fatalf("no port: %v, stderr %q", err, c.stderr.String())
+	late := time.After(60 * time.Second)
+	for {
+		select {
+		case m, ok := <-c.lines:
+			if !ok {
+				t.Fatalf("ended while waiting for %s %s; stderr %q", typ, state, c.stderr.String())
+			}
+			if m["t"] == typ && (state == "" || m["state"] == state) {
+				return m
+			}
+			t.Log("skipped:", m["t"], m["state"])
+		case <-late:
+			t.Fatalf("no %s %s", typ, state)
+		}
 	}
-	var out struct{ Port int }
-	if err := json.Unmarshal([]byte(line), &out); err != nil || out.Port == 0 {
-		t.Fatalf("not the port line: %q", line)
-	}
-	return net.JoinHostPort("127.0.0.1", strconv.Itoa(out.Port))
 }
 
-// ended waits for the process and gives its exit status and the rest of its stdout.
-func (c *child) ended(t *testing.T, within time.Duration) (int, string) {
+// ports gives the addresses of the proxy and the helper.
+func (c *child) ports(t *testing.T) (proxy, helper string) {
+	t.Helper()
+	m := c.next(t, "ports", "")
+	at := func(name string) string { return net.JoinHostPort("127.0.0.1", strconv.Itoa(int(m[name].(float64)))) }
+	return at("proxy"), at("helper")
+}
+
+// ended waits for the process and gives its exit status and its last message.
+func (c *child) ended(t *testing.T, within time.Duration) (int, map[string]any) {
 	t.Helper()
 	timer := time.AfterFunc(within, func() { c.cmd.Process.Kill() })
-	rest, _ := io.ReadAll(c.stdout)
+	var last map[string]any
+	for m := range c.lines {
+		last = m
+	}
 	c.cmd.Wait()
 	if !timer.Stop() {
 		t.Fatalf("still running after %v", within)
 	}
-	return c.cmd.ProcessState.ExitCode(), string(rest)
+	return c.cmd.ProcessState.ExitCode(), last
 }
 
-func asLine(t *testing.T, in input) string {
+func asLine(t *testing.T, in config) string {
 	t.Helper()
 	b, err := json.Marshal(in)
 	if err != nil {
@@ -122,11 +189,23 @@ func asLine(t *testing.T, in input) string {
 	return string(b)
 }
 
+const testToken = "helper-token-0123456789abcdef-0123456789"
+
 func TestEndToEnd(t *testing.T) {
 	control := startControl(t)
-	const authKey = "made-up-one-time-key"
+	control.AllOnline = true
+	var removed, down atomic.Bool
+	control.MaybeRejectRequest = func(r *http.Request) (int, string, string) {
+		if removed.Load() && r.URL.Path == "/machine/map" {
+			return http.StatusNotFound, "", "node not found" // as Headscale answers for a device that was removed
+		}
+		if down.Load() {
+			return http.StatusServiceUnavailable, "", "down"
+		}
+		return 0, "", ""
+	}
 
-	// The "ERP": a made-up server node on the private network.
+	// The "ERP": a made-up server node on the private network. It is also a thin client, for LocalSend.
 	server := &tsnet.Server{Dir: t.TempDir(), Store: new(mem.Store), Ephemeral: true, Hostname: "test-server", ControlURL: control.HTTPTestServer.URL, UserLogf: quiet, Logf: quiet}
 	// Not waited for: without a UDP socket (TestMain) the library's Close does not return. wc-node has closeWait for that.
 	defer func() { go server.Close() }()
@@ -134,6 +213,7 @@ func TestEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal("server node:", err)
 	}
+	serverIP := st.TailscaleIPs[0].String()
 	ln, err := server.Listen("tcp", ":443")
 	if err != nil {
 		t.Fatal(err)
@@ -143,26 +223,30 @@ func TestEndToEnd(t *testing.T) {
 		from <- r.RemoteAddr
 		io.WriteString(w, "wc-ok")
 	}))
-	control.RequireAuthKey = authKey
-
-	dir := filepath.Join(t.TempDir(), "node")
-	in := input{ProxyPassword: testPassword, ControlURL: control.HTTPTestServer.URL, StateDir: dir, Hosts: []string{
-		"erp.example.test:443=" + st.TailscaleIPs[0].String() + ":443",
-		"gone.example.test:443=100.127.255.250:443", // an address no peer has: never tried over the PC's own network
-	}}
-
-	// Not enrolled and no key.
-	c := startChild(t, asLine(t, in))
-	if code, out := c.ended(t, 20*time.Second); code != 1 || out != "" || c.stderr.String() != "wc-node: needs_key\n" {
-		t.Fatalf("no key: %d %q %q", code, out, c.stderr.String())
+	for _, n := range control.AllNodes() {
+		n.Tags = []string{"tag:thinclient"}
+		control.UpdateNode(n)
 	}
-	// A key the control server refuses.
-	in.AuthKey = "another-made-up-key"
-	c = startChild(t, asLine(t, in))
-	if code, out := c.ended(t, 90*time.Second); code != 1 || out != "" || c.stderr.String() != "wc-node: needs_key\n" {
-		t.Fatalf("refused key: %d %q %q", code, out, c.stderr.String())
-	}
+	control.RequireAuth = true // from here on an administrator approves
 
+	// Where a waiting client says so, over the ordinary internet.
+	var saidMu sync.Mutex
+	var said []string
+	desk := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.ParseForm()
+		saidMu.Lock()
+		defer saidMu.Unlock()
+		said = append(said, strings.Join([]string{r.Method, r.URL.Path, r.PostForm.Get("code"), r.PostForm.Get("name"), r.PostForm.Get("device"), strconv.Itoa(len(r.PostForm.Get("machine_key")))}, " "))
+	}))
+	defer desk.Close()
+
+	dir, downloads := filepath.Join(t.TempDir(), "node"), t.TempDir()
+	in := config{T: "config", V: 1, ProxyPassword: testPassword, HelperToken: testToken, ControlURL: control.HTTPTestServer.URL, StateDir: dir, DeviceName: "Front office",
+		SupportAdmins: []string{"admin@example.test"}, SupportConsentSeconds: 20,
+		DownloadsDir: downloads, ApprovalURL: desk.URL + "/announce", Hosts: []string{
+			"erp.example.test:443=" + serverIP + ":443",
+			"gone.example.test:443=100.127.255.250:443", // an address no peer has: never tried over the PC's own network
+		}}
 	good := proxyUser + ":" + testPassword
 	through := func(addr string) {
 		t.Helper()
@@ -179,10 +263,26 @@ func TestEndToEnd(t *testing.T) {
 		}
 	}
 
-	// First enrolment.
-	in.AuthKey = authKey
-	c = startChild(t, asLine(t, in))
-	addr := c.port(t)
+	// First start: a code, told to the person and to the ERP; it waits as long as it takes.
+	c := startChild(t, asLine(t, in))
+	if m := <-c.lines; m["state"] != "starting" {
+		t.Fatal("first message:", m)
+	}
+	addr, helperAddr := c.ports(t)
+	code := c.next(t, "state", "needs_approval")["code"].(string)
+	want := "POST /announce " + code + " " + hostname() + " Front office 32"
+	until(t, "told the ERP", func() bool { saidMu.Lock(); defer saidMu.Unlock(); return slices.Contains(said, want) })
+	if code, _, _ := ask(t, addr, "CONNECT", "erp.example.test:443", good, ""); code != 502 {
+		t.Error("before the approval:", code)
+	}
+	approve := func(code string) {
+		t.Helper()
+		if !control.CompleteAuth("/auth/" + code) {
+			t.Fatal("not a code of the control server:", code)
+		}
+	}
+	approve(code)
+	c.next(t, "state", "connected")
 	through(addr)
 	for _, x := range []struct {
 		target, auth string
@@ -194,50 +294,200 @@ func TestEndToEnd(t *testing.T) {
 	}
 	loopbackOnly(t, uint32(c.cmd.Process.Pid), addr)
 
+	localSendOverTheNetwork(t, c, control, server, desk.URL, helperAddr, downloads)
+	supportOverTheNetwork(t, c, control, server, filepath.Join(dir, supportRecordFile))
+
 	// A second one on the same state folder.
 	twin := startChild(t, asLine(t, in))
-	if code, _ := twin.ended(t, 20*time.Second); code != 1 || twin.stderr.String() != "wc-node: already_running\n" {
-		t.Fatalf("a second one: %d %q", code, twin.stderr.String())
+	if code, last := twin.ended(t, 20*time.Second); code != 1 || twin.stderr.String() != "wc-node: already_running\n" || last["state"] != "failed" || last["code"] != "already_running" {
+		t.Fatalf("a second one: %d %v %q", code, last, twin.stderr.String())
 	}
 
-	// The shell ends: stdin closes, the node ends by itself.
+	// The app ends: stdin closes, the node ends by itself.
 	c.stdin.Close()
-	code, rest := c.ended(t, 10*time.Second)
-	if code != 0 || rest != "" || c.stderr.String() != "" {
-		t.Fatalf("after stdin closed: %d %q %q", code, rest, c.stderr.String())
+	if code, _ := c.ended(t, 10*time.Second); code != 0 || c.stderr.String() != "" {
+		t.Fatalf("after stdin closed: %d %q", code, c.stderr.String())
 	}
 	if conn, err := net.Dial("tcp", addr); err == nil {
 		conn.Close()
 		t.Fatal("the port still answers")
 	}
 
-	// The next start: the kept state, no key.
-	control.RequireAuthKey = ""
-	in.AuthKey = ""
+	// The next start: the kept state, no approval.
 	c = startChild(t, asLine(t, in))
-	through(c.port(t))
-	if n := control.NumNodes(); n != 2 {
-		t.Fatal("a new node instead of the kept one:", n)
+	addr, _ = c.ports(t)
+	if m := c.next(t, "state", ""); m["state"] != "connected" {
+		t.Fatal("asked again:", m)
+	}
+	through(addr)
+
+	// The control server is gone for a moment.
+	down.Store(true)
+	control.HTTPTestServer.Listener.(*cutter).cut()
+	c.next(t, "state", "lost")
+	down.Store(false)
+	c.next(t, "state", "connected")
+
+	// Its time runs out, then an administrator removes it: back to a new code each time, and approved again.
+	expiry := func(at time.Time) {
+		for _, n := range control.AllNodes() {
+			if n.Hostinfo.Hostname() == hostname() {
+				n.KeyExpiry = at
+				control.UpdateNode(n)
+			}
+		}
+	}
+	for _, what := range []string{"expired", "removed"} {
+		if what == "expired" {
+			expiry(time.Now().Add(-time.Minute))
+		} else {
+			removed.Store(true)
+			control.HTTPTestServer.Listener.(*cutter).cut()
+		}
+		again := c.next(t, "state", "needs_approval")["code"].(string)
+		if again == code {
+			t.Fatal(what, "with the old code")
+		}
+		code = again
+		removed.Store(false)
+		expiry(time.Time{}) // as the approval service gives a new one
+		approve(code)
+		c.next(t, "state", "connected")
+		t.Log(what, "and approved again")
 	}
 	c.stdin.Close()
 	if code, _ := c.ended(t, 10*time.Second); code != 0 {
 		t.Fatal("after stdin closed:", code)
 	}
 
-	// What is left on the disk: the sealed file, and no key or password readable anywhere.
+	// What is left on the disk: sealed files, and no key, password, ticket or person readable anywhere.
 	filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
 		if err != nil || info.IsDir() {
 			return err
 		}
 		b, _ := os.ReadFile(path)
 		t.Logf("left: %s, %d bytes", info.Name(), len(b))
-		for _, s := range []string{authKey, testPassword, "privkey:", "PrivateNodeKey"} {
+		for _, s := range []string{testPassword, testToken, testTicket, "asha", "privkey:", "PrivateNodeKey"} {
 			if bytes.Contains(b, []byte(s)) {
 				t.Errorf("%s holds %q in clear", info.Name(), s)
 			}
 		}
 		return nil
 	})
+}
+
+// localSendOverTheNetwork: the running program and a "thin client" on the private network send each other a file, as
+// the Desk's page asks for it.
+func localSendOverTheNetwork(t *testing.T, c *child, control *testcontrol.Server, other *tsnet.Server, desk, helperAddr, downloads string) {
+	call := func(method, path, body string) (int, map[string]any) {
+		t.Helper()
+		r, _ := http.NewRequest(method, "http://"+helperAddr+path, strings.NewReader(body))
+		r.Header.Set("Origin", desk)
+		r.Header.Set(helperToken, testToken)
+		resp, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var m map[string]any
+		json.NewDecoder(resp.Body).Decode(&m)
+		return resp.StatusCode, m
+	}
+	me := ""
+	for _, n := range control.AllNodes() {
+		if n.Hostinfo.Hostname() == hostname() {
+			n.Tags = []string{"tag:desktopclient"}
+			control.UpdateNode(n)
+			me = n.Addresses[0].Addr().String()
+		}
+	}
+	dial := func(ctx context.Context, address string) (net.Conn, error) { return other.Dial(ctx, "tcp", address) }
+	knock := func() bool {
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		conn, err := dial(ctx, net.JoinHostPort(me, strconv.Itoa(lsPort)))
+		if err == nil {
+			conn.Close()
+		}
+		return err == nil
+	}
+	if knock() {
+		t.Fatal("LocalSend's port is open with nobody signed in")
+	}
+
+	store, _ := openSealed(t.TempDir(), localSendFile)
+	cert, err := ownCertificate(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs, theirDir := &reports{}, t.TempDir()
+	peer := newLocalSend(cert, dial, func(name string, data []byte) (string, error) { return saveDownload(theirDir, name, data) }, theirs.add)
+	peer.setOurs(map[string]bool{me: true})
+	peer.begin("ravi@example.test")
+	peer.setFullName("Ravi Kumar")
+	ln, err := other.Listen("tcp", ":"+strconv.Itoa(lsPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go peer.servePeers(ln)
+
+	_, st := call("GET", "/session/status", "")
+	begin, _ := json.Marshal(map[string]any{"session_id": st["next_id"], "ticket": testTicket, "profile": "work", "user": "asha@example.test"})
+	if status, m := call("POST", "/session/begin", string(begin)); status != 200 {
+		t.Fatal(status, m)
+	}
+	call("POST", "/localsend/me", `{"full_name":"Asha K"}`)
+	to := ""
+	until(t, "the thin client in the list", func() bool {
+		_, m := call("GET", "/localsend/peers", "")
+		list, _ := m["peers"].([]any)
+		if len(list) == 1 {
+			to = list[0].(map[string]any)["to"].(string)
+		}
+		return to != ""
+	})
+
+	status, m := call("POST", "/localsend/send?to="+to+"&name=out.txt", "from the WC")
+	if status != 200 {
+		t.Fatal(status, m)
+	}
+	until(t, "their prompt", func() bool {
+		in := peer.status()["incoming"].([]map[string]any)
+		if len(in) == 1 {
+			if in[0]["full_name"] != "Asha K" {
+				t.Error("their prompt:", in[0])
+			}
+			peer.answer(in[0]["id"].(string), true)
+		}
+		return len(in) == 1
+	})
+	theirs.wants(t, "received accepted out.txt")
+
+	if _, err := peer.ask(t.Context(), me, lsPort); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.startSend(me, "in.txt", []byte("to the WC")); err != nil {
+		t.Fatal(err)
+	}
+	until(t, "our prompt", func() bool {
+		_, st := call("GET", "/localsend/status", "")
+		in, _ := st["incoming"].([]any)
+		if len(in) == 1 {
+			call("POST", "/localsend/incoming/"+in[0].(map[string]any)["id"].(string)+"/accept", "")
+		}
+		return len(in) == 1
+	})
+	theirs.wants(t, "sent sent in.txt")
+	if b, _ := os.ReadFile(filepath.Join(downloads, "in.txt")); string(b) != "to the WC" {
+		t.Fatalf("in Downloads: %q", b)
+	}
+
+	c.say(`{"t":"something new"}`)
+	c.say(`not JSON`)
+	c.say(`{"t":"signed_out"}`)
+	until(t, "forgotten", func() bool { _, st := call("GET", "/localsend/status", ""); return st["signed_in"] == false })
+	until(t, "closed again", func() bool { return !knock() })
 }
 
 // loopbackOnly asks Windows for every TCP listener and UDP port of the process.
@@ -266,52 +516,202 @@ func loopbackOnly(t *testing.T, pid uint32, addr string) {
 	}
 }
 
-func TestEndsWhenStdinClosesWhileJoining(t *testing.T) {
+// supportOverTheNetwork: the running program asks the person before a viewer gets a byte, and hears administrators only.
+// No real window: what a viewer sees is tested in support/.
+func supportOverTheNetwork(t *testing.T, c *child, control *testcontrol.Server, viewer *tsnet.Server, record string) {
+	me := ""
+	for _, n := range control.AllNodes() {
+		if n.Hostinfo.Hostname() == hostname() {
+			me = n.Addresses[0].Addr().String()
+		}
+	}
+	dial := func() net.Conn {
+		t.Helper()
+		conn, err := viewer.Dial(t.Context(), "tcp", net.JoinHostPort(me, strconv.Itoa(support.Port)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn.SetDeadline(time.Now().Add(30 * time.Second))
+		return conn
+	}
+	c.say(`{"t":"window","hwnd":"1","visible":true}`)
+	conn := dial() // a thin client
+	if b, _ := io.ReadAll(conn); len(b) != 0 {
+		t.Fatalf("a thin client got %q", b)
+	}
+	if b, _ := os.ReadFile(record); !strings.Contains(string(b), "not an administrator") {
+		t.Fatalf("the record: %q", b)
+	}
+	for _, n := range control.AllNodes() {
+		if n.Hostinfo.Hostname() != hostname() {
+			n.Tags = []string{"tag:admin"}
+			control.UpdateNode(n)
+		}
+	}
+	time.Sleep(time.Second) // until the node has heard of it
+	conn = dial()
+	id := c.next(t, "support_ask", "")["id"].(string)
+	c.say(`{"t":"support_answer","id":"` + id + `","allow":false}`)
+	if b, _ := io.ReadAll(conn); len(b) != 0 {
+		t.Fatalf("after Decline the viewer got %q", b)
+	}
+	if m := c.next(t, "support_ended", ""); m["id"] != id {
+		t.Fatal(m)
+	}
+	conn = dial()
+	id = c.next(t, "support_ask", "")["id"].(string)
+	c.say(`{"t":"support_answer","id":"` + id + `","allow":true}`)
+	c.next(t, "support_started", "")
+	hello := make([]byte, 12)
+	if _, err := io.ReadFull(conn, hello); err != nil || !strings.HasPrefix(string(hello), "RFB 003.") {
+		t.Fatalf("after Allow: %q %v", hello, err)
+	}
+	c.say(`{"t":"signed_out"}`)
+	if m := c.next(t, "support_ended", ""); m["id"] != id {
+		t.Fatal(m)
+	}
+	io.ReadAll(conn)
+	until(t, "the record", func() bool {
+		b, _ := os.ReadFile(record)
+		return strings.Contains(string(b), `"decline"`) && strings.Contains(string(b), `"accept"`) && strings.Contains(string(b), "session over (signed out)")
+	})
+}
+
+func TestSupportRecordIsLimited(t *testing.T) {
+	r := &supportRecord{path: filepath.Join(t.TempDir(), supportRecordFile)}
+	for i := range supportRecordLines + 5 {
+		r.add(support.Entry{Answer: strconv.Itoa(i)})
+	}
+	b, _ := os.ReadFile(r.path)
+	lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	if len(lines) != supportRecordLines || !strings.Contains(lines[0], `"answer":"5"`) || !strings.Contains(lines[len(lines)-1], `"answer":"1004"`) {
+		t.Fatal(len(lines), lines[0], lines[len(lines)-1])
+	}
+}
+
+// slow is an app that does not read.
+type slow struct{ gate chan struct{} }
+
+func (s slow) Write(b []byte) (int, error) { <-s.gate; return len(b), nil }
+
+func TestSendNeverWaits(t *testing.T) {
+	s := slow{make(chan struct{})}
+	defer close(s.gate)
+	a, start := newApp(s), time.Now()
+	for range 10000 {
+		a.state(stateStarting, "")
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatal(d)
+	}
+}
+
+func TestEndsWhenStdinClosesWhileStarting(t *testing.T) {
 	silent, err := net.Listen("tcp", "127.0.0.1:0") // a control server that never answers
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer silent.Close()
-	c := startChild(t, asLine(t, input{ProxyPassword: testPassword, ControlURL: "http://" + silent.Addr().String(), AuthKey: "k", StateDir: filepath.Join(t.TempDir(), "node"), Hosts: []string{"a.example.test:443=100.100.0.5:443"}}))
-	time.Sleep(2 * time.Second)
+	c := startChild(t, asLine(t, config{T: "config", V: 1, ProxyPassword: testPassword, HelperToken: testToken, ControlURL: "http://" + silent.Addr().String(),
+		ApprovalURL: "http://" + silent.Addr().String(), DownloadsDir: t.TempDir(), StateDir: filepath.Join(t.TempDir(), "node"), Hosts: []string{"a.example.test:443=100.100.0.5:443"}}))
+	time.Sleep(3 * time.Second)
 	c.stdin.Close()
-	if code, out := c.ended(t, 10*time.Second); code != 0 || out != "" {
-		t.Fatal(code, out)
+	if code, last := c.ended(t, 10*time.Second); code != 0 || last["t"] != "ports" {
+		t.Fatal(code, last)
 	}
 }
 
 func TestBadInput(t *testing.T) {
 	base, _ := localAppData()
-	good := input{ProxyPassword: testPassword, ControlURL: "https://control.example.test", StateDir: filepath.Join(base, "wc-node-test-never-made"), Hosts: []string{"a.example.test:443=100.100.0.5:443"}}
-	change := func(f func(*input)) string { in := good; f(&in); return asLine(t, in) }
+	good := config{T: "config", V: 1, ProxyPassword: testPassword, HelperToken: testToken, ControlURL: "https://control.example.test", ApprovalURL: "https://erp.example.test/x",
+		DownloadsDir: base, StateDir: filepath.Join(base, "wc-node-test-never-made"), Hosts: []string{"a.example.test:443=100.100.0.5:443"}}
+	change := func(f func(*config)) string { in := good; f(&in); return asLine(t, in) }
 	for what, line := range map[string]string{
 		"not JSON":              "secret-looking-text",
-		"an unknown field":      `{"password": "secret-looking-text"}`,
-		"short password":        change(func(i *input) { i.ProxyPassword = "short" }),
-		"no control server":     change(func(i *input) { i.ControlURL = "" }),
-		"control server http":   change(func(i *input) { i.ControlURL = "http://control.example.test" }),
-		"the vendor's server":   change(func(i *input) { i.ControlURL = "https://controlplane.tailscale.com" }),
-		"no hosts":              change(func(i *input) { i.Hosts = nil }),
-		"relative folder":       change(func(i *input) { i.StateDir = "node" }),
-		"folder elsewhere":      change(func(i *input) { i.StateDir = `C:\wc-node-test-never-made` }),
-		"folder climbing out":   change(func(i *input) { i.StateDir = base + `\..\x` }),
-		"local app data itself": change(func(i *input) { i.StateDir = base }),
+		"an unknown field":      strings.Replace(asLine(t, good), "{", `{"auth_key":"secret-looking-text",`, 1),
+		"another message":       change(func(i *config) { i.T = "window" }),
+		"another version":       change(func(i *config) { i.V = 2 }),
+		"short password":        change(func(i *config) { i.ProxyPassword = "short" }),
+		"short token":           change(func(i *config) { i.HelperToken = "short" }),
+		"no control server":     change(func(i *config) { i.ControlURL = "" }),
+		"control server http":   change(func(i *config) { i.ControlURL = "http://control.example.test" }),
+		"the vendor's server":   change(func(i *config) { i.ControlURL = "https://controlplane.tailscale.com" }),
+		"approval http":         change(func(i *config) { i.ApprovalURL = "http://erp.example.test/x" }),
+		"no hosts":              change(func(i *config) { i.Hosts = nil }),
+		"relative downloads":    change(func(i *config) { i.DownloadsDir = "Downloads" }),
+		"relative folder":       change(func(i *config) { i.StateDir = "node" }),
+		"folder elsewhere":      change(func(i *config) { i.StateDir = `C:\wc-node-test-never-made` }),
+		"folder climbing out":   change(func(i *config) { i.StateDir = base + `\..\x` }),
+		"local app data itself": change(func(i *config) { i.StateDir = base }),
 		"too long":              strings.Repeat("x", maxInput+1),
 	} {
 		var out, errOut bytes.Buffer
-		if code := run(strings.NewReader(line+"\n"), &out, &errOut, checkControlURL); code != 1 || out.Len() != 0 || errOut.String() != "wc-node: bad_config\n" {
+		const failed = `{"t":"state","state":"failed","code":"bad_config"}` + "\n"
+		if code := run(strings.NewReader(line+"\n"), &out, &errOut, checks{checkControlURL, checkHTTPS}); code != 1 || out.String() != failed || errOut.String() != "wc-node: bad_config\n" {
 			t.Errorf("%s: %d %q %q", what, code, out.String(), errOut.String())
 		}
+	}
+	if _, _, desk, err := readConfig([]byte(asLine(t, good)), checks{checkControlURL, checkHTTPS}); err != nil || desk != "https://erp.example.test" {
+		t.Error("a good line:", desk, err)
 	}
 	if _, err := os.Stat(good.StateDir); err == nil {
 		t.Error("a refused start made the folder")
 	}
 }
 
+type fakeSupport struct{ said []string }
+
+func (f *fakeSupport) Close() {}
+
+func (f *fakeSupport) Window(h uintptr, visible bool) {
+	f.said = append(f.said, "window "+strconv.Itoa(int(h))+" "+strconv.FormatBool(visible))
+}
+func (f *fakeSupport) Answer(id string, allow bool) {
+	f.said = append(f.said, "answer "+id+" "+strconv.FormatBool(allow))
+}
+func (f *fakeSupport) End(id string) { f.said = append(f.said, "end "+id) }
+func (f *fakeSupport) SignedOut()    { f.said = append(f.said, "signed out") }
+
+func TestSupportGetsItsMessages(t *testing.T) {
+	f := &fakeSupport{}
+	a := &app{support: f}
+	for _, line := range []string{`{"t":"window","hwnd":"1234","visible":true}`, `{"t":"window","hwnd":"x","visible":true}`, `{"t":"support_answer","id":"a","allow":true}`,
+		`{"t":"support_answer","id":"b"}`, `{"t":"support_end","id":"a"}`, `{"t":"signed_out"}`, `{"t":"support_answer","id":5,"allow":true}`} {
+		a.line([]byte(line))
+	}
+	if got := strings.Join(f.said, ", "); got != "window 1234 true, window 0 false, answer a true, answer b false, end a, signed out" {
+		t.Error(got)
+	}
+}
+
+func TestStates(t *testing.T) {
+	for _, x := range []struct {
+		backend, url string
+		online       bool
+		was          string
+		state, code  string
+	}{
+		{"NoState", "", false, "starting", "starting", ""},
+		{"NeedsLogin", "https://control.example.test/register/hskey-authreq-LAzpnEyHxUd6DONgq7bDVkLW", false, "starting", "needs_approval", "LAzpnEyHxUd6DONgq7bDVkLW"},
+		{"NeedsLogin", "https://control.example.test/register/LAzpnEyHxUd6DONgq7bDVkLW", false, "connected", "needs_approval", "LAzpnEyHxUd6DONgq7bDVkLW"},
+		{"NeedsLogin", "", false, "connected", "", ""},
+		{"NeedsLogin", "https://control.example.test/register/<b>", false, "starting", "", ""},
+		{"Starting", "", false, "needs_approval", "", ""},
+		{"Running", "", true, "needs_approval", "connected", ""},
+		{"Running", "", false, "connected", "lost", ""},
+		{"Running", "", false, "lost", "lost", ""},
+	} {
+		st := &ipnstate.Status{BackendState: x.backend, AuthURL: x.url, Self: &ipnstate.PeerStatus{Online: x.online}}
+		if state, code := stateOf(st, x.was); state != x.state || code != x.code {
+			t.Errorf("%+v: %q %q", x, state, code)
+		}
+	}
+}
+
 func TestSealedState(t *testing.T) {
 	dir := t.TempDir()
-	s, err := openSealed(dir)
-	if err != nil || !s.empty() {
+	s, err := openSealed(dir, nodeFile)
+	if err != nil || len(s.m) != 0 {
 		t.Fatal(err)
 	}
 	if err := s.WriteState("k", []byte("value-in-clear")); err != nil {
@@ -321,7 +721,7 @@ func TestSealedState(t *testing.T) {
 	if bytes.Contains(raw, []byte("value-in-clear")) || bytes.Contains(raw, []byte("dmFsdWUtaW4tY2xlYXI")) {
 		t.Fatal("kept in clear")
 	}
-	again, err := openSealed(dir)
+	again, err := openSealed(dir, nodeFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,7 +733,7 @@ func TestSealedState(t *testing.T) {
 	}
 	raw[len(raw)/2] ^= 1
 	os.WriteFile(s.path, raw, 0600)
-	if _, err := openSealed(dir); err != errState {
+	if _, err := openSealed(dir, nodeFile); err != errState {
 		t.Fatal("a damaged file was accepted:", err)
 	}
 	if h := hostname(); h != hostname() || !strings.HasPrefix(h, "wc-") || len(h) != 11 {
