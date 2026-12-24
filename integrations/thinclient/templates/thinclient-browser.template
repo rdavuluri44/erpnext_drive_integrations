@@ -30,7 +30,13 @@ if [ -n "$url" ]; then
     *'?'*) sep='&' ;;
     *) sep='?' ;;
   esac
-  url="$base${sep}thinclient=1$fragment"
+  mark=thinclient=1
+  # P172: the last Work session here was ended by the person's sign-in on another computer (thinclient-profile-ctl's
+  # note, removed at the next sign-in here): the Desk shows the sign-in page with the agreed line.
+  if [ "$(cat /run/thinclient/signin-note 2>/dev/null || true)" = other-computer ]; then
+    mark="$mark&signed_out=other-computer"
+  fi
+  url="$base${sep}$mark$fragment"
 fi
 flags=$(cat /etc/thinclient/browser-flags 2>/dev/null || echo --kiosk --ozone-platform=wayland)
 {{wifi_check}}# P194: a stick that waits for an administrator's approval shows its code instead (thinclient-tailnet).

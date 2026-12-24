@@ -498,7 +498,12 @@ const tcTokenReady=()=>window.thinclientWebToken?Promise.resolve():new Promise(r
 (async()=>{await tcTokenReady();let st;try{st=await tcStatus();}catch(_){return;}if(!st||typeof T.user!=='string'||!T.user)return;const cur=st.current;
 if(cur&&cur.user===T.user&&cur.profile==='work')return;if(st.chosen==='personal')tcPersonal(st);else tcWork(st);})();
 /* The Desk's sign-out ends the Work session ("sign-out"); a Personal start signs out without it. */
-signoutEnds.push(()=>{if(personalStarting)return;try{void fetch(HELP+'/session/end',{method:'POST',cache:'no-store',credentials:'omit',keepalive:true,headers:tcHeaders({'Content-Type':'application/json'}),body:JSON.stringify({reason:'sign-out'})}).catch(()=>{});}catch(_){}});}
+signoutEnds.push(()=>{if(personalStarting)return;try{void fetch(HELP+'/session/end',{method:'POST',cache:'no-store',credentials:'omit',keepalive:true,headers:tcHeaders({'Content-Type':'application/json'}),body:JSON.stringify({reason:'sign-out'})}).catch(()=>{});}catch(_){}});
+/* P172: the session ended without the Desk's sign-out (session.js marks the leave): the Work session ends as the page
+   leaves, so a locked screen ends too; after a sign-in on another computer the thin client keeps the note that its
+   next start shows the sign-in page with the agreed line. */
+addEventListener('pagehide',()=>{if(!window.__cloudSessionEnded||personalStarting)return;const other=document.cookie.split(';').some(v=>v.trim()==='cloud_signed_out_elsewhere=1');
+try{void fetch(HELP+'/session/end',{method:'POST',cache:'no-store',credentials:'omit',keepalive:true,headers:tcHeaders({'Content-Type':'application/json'}),body:JSON.stringify(other?{reason:'sign-out',note:'other-computer'}:{reason:'sign-out'})}).catch(()=>{});}catch(_){}});}
 /* P219 (owner, 10 December 2026): the Web app on a thin client. A second, sandboxed browser window on the thin client
    shows the allowed government sites; the Desk talks only to the thin client's own helper (127.0.0.1:8768), and only
    in a browser the thin client marked (thinClient, above). The Web button opens a menu: the web window, its sites, and
@@ -636,8 +641,9 @@ if(c==='save'){busy(true,'Saving to Drive → Downloads…');for(const f of list
 await look();listed=state.unsaved;}return true;}finally{checking=false;choose=null;if(leaveBox.open)leaveBox.close();}});
 const end=keep=>{try{void fetch(WEB+'/web/end',{method:'POST',cache:'no-store',credentials:'omit',keepalive:!!keep,headers:headers()}).catch(()=>{});}catch(_){}};
 signoutEnds.push(()=>end(false));
-/* A sign-out the Desk did not start (the session ended elsewhere) ends the web session too, as the page leaves. */
-addEventListener('pagehide',()=>{if(window.__cloudSigningOut)end(true);});}}
+/* A sign-out the Desk did not start (the session ended elsewhere) ends the web session too, as the page leaves
+   (P172: session.js marks such a leave with __cloudSessionEnded; a reload ends nothing). */
+addEventListener('pagehide',()=>{if(window.__cloudSigningOut||window.__cloudSessionEnded)end(true);});}}
 /* P308 (owner, 20 December 2026: "you're building context menu for sending a file. give a small lookup there for the
    sender to find recipient with name ... get this in the current build"): LocalSend on a thin client, the Desk's half.
    Thin clients only (thinClient, P219's mark): on a PC nothing is called and nothing shows. The Desk talks only to the

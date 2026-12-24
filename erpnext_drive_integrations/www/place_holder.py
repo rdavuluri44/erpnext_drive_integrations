@@ -21,6 +21,15 @@ def chat_address(value):
 def get_context(context):
     if frappe.session.user == 'Guest':
         frappe.local.response['type'] = 'redirect'
+        # P172: a computer signed out because its person signed in on another one shows the sign-in page with the
+        # agreed line, until the next sign-in there. A thin client whose kiosk started again (a new browser) opens the
+        # Desk with `signed_out=other-computer` (thinclient-browser); that sets the mark here.
+        from erpnext_drive_integrations.portal import sso
+        if frappe.form_dict.get(sso.ELSEWHERE_PARAM) == sso.ELSEWHERE_VALUE:
+            sso.note_signed_out_elsewhere()
+        if sso.enabled() and sso.signed_out_elsewhere():
+            frappe.local.response['location'] = sso.signin_page()
+            raise frappe.Redirect
         # P219: a thin client's mark (?thinclient=1) survives the sign-in, so the Desk sees it on its first start.
         back = '/place_holder?thinclient=1' if frappe.form_dict.get('thinclient') == '1' else '/place_holder'
         frappe.local.response['location'] = get_oauth2_authorize_url('authentik', back)
