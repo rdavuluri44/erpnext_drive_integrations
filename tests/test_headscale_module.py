@@ -42,8 +42,12 @@ class HeadscaleModuleTest(unittest.TestCase):
         to_thin = [r for r in policy["acls"] if any(d.startswith("tag:thinclient:") for d in r["dst"])
                    and r["src"] == ["tag:thinclient"]]
         self.assertEqual(to_thin, [{"action": "accept", "src": ["tag:thinclient"], "dst": ["tag:thinclient:53317"]}])
-        self.assertFalse([d for r in policy["acls"] if r["src"] in (["tag:phone"], ["tag:server"], ["tag:erp"])
+        self.assertFalse([d for r in policy["acls"] if r["src"] in (["tag:phone"], ["tag:erp"])
                           for d in r["dst"] if d.startswith("tag:thinclient")])
+        # P374: a server reaches a thin client only by the signed nudge, one UDP datagram to its LocalSend port
+        self.assertEqual([r for r in policy["acls"] if r["src"] == ["tag:server"]
+                          and any(d.startswith("tag:thinclient") for d in r["dst"])],
+                         [{"action": "accept", "src": ["tag:server"], "proto": "udp", "dst": ["tag:thinclient:53317"]}])
         self.assertEqual(sorted(d for r in policy["acls"] if r["src"] == ["tag:thinclient"] for d in r["dst"]),
                          ["tag:server:443", "tag:signin-gate:443", "tag:thinclient:53317"])
         for tag in ("tag:admin", "tag:phone", "tag:thinclient", "tag:server", "tag:erp"):

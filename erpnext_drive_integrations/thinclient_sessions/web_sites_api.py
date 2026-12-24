@@ -181,10 +181,13 @@ def blocked(**_ignored):
     data = _body()
     try:
         now = int(sessions.clock())
-        rules.read_ticket(sessions._key(), data.get('ticket'), now, sessions.settings()['ticket_max_hours'])
+        claim = rules.read_ticket(sessions._key(), data.get('ticket'), now, sessions.settings()['ticket_max_hours'])
     except rules.Refused as exc:
         frappe.local.response['http_status_code'] = 403
         return {'ok': False, 'error': exc.code, 'message': exc.message}
+    if claim.get('p') != 'work':      # the Web window runs only in a Work session
+        frappe.local.response['http_status_code'] = 403
+        return {'ok': False, 'error': 'ws_not_work', 'message': 'the Web window runs only in a Work session'}
     doc = frappe.get_single(DOCTYPE)
     sites, kept = _rows(doc)
     new = web_sites.merge_blocked(kept, data.get('items'), sites, now)

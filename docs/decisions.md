@@ -4,6 +4,36 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Thin clients: the web sites list in the admin panel, signed within seconds, sent at once (P374, 24 December 2026)
+
+- **Decided:** the owner, 23 December 2026: "make the allow-list in admin configuration. so they can hand managed. and
+  make the change quicker. like almost immediately", and "yes" to the camera and microphone for a listed video site;
+  24 December 2026: "yes to 13,14,16,17", "1-9, go as recommended", the additions on dependent and blocked addresses,
+  "go", and "can you start building tc?". Screens agreed 24 December 2026.
+- **Now:** an ERP page "Web sites on thin clients" (System Manager) holds the Web window's sites, each site's other
+  addresses (indented beneath it) and a "Camera and microphone" tick. A save goes to a small publisher on the settings
+  server, which checks it as the thin client will, signs it with the same key and tool as every settings file and
+  publishes it, then sends each online thin client a signed nudge (LS_broadcast) on LocalSend's UDP port of the private
+  network. The PC fetches at once (and at start, and every `settings_safety_minutes`, 60, as a safety net). The same
+  nudge, sent after an update is published, makes the PC download it straight away; it switches at the next start.
+- **Camera and microphone:** Chromium's capture lists for the ticked sites only, no question; the rest refused with no
+  question. The tick is a key of the `web` group so older images ignore it.
+- **Blocked addresses:** the Web window's own extension counts what a listed site's own page asked for and the policy
+  refused (host, site, count, time; never what the person typed or followed, never a person's name), sends it with the
+  Work session's ticket (the path the session beats and LocalSend reports already use), and the ERP shows it beneath
+  the site with Add and Ignore, plus one alert-inbox line per new address.
+- **Why this way:** the signing key never leaves the settings server; the nudge carries no settings, so a forged or
+  replayed one can at most make a PC fetch what is already published; the existing port and the private network's
+  existing policy need one more rule only (`tag:server` to `tag:thinclient:53317`, UDP only).
+- **Replaced:** editing `web.sites` in the private profile and waiting for the 5-minute fetch (that way stays while the
+  publisher is not installed); P326's announcing of thin clients and their desks on the office network (LocalSend now
+  announces and answers on the private network only; owner, 23 December 2026: "lets stop this").
+- **Where:** guide `docs/guides/thin-clients.md` (section 23a), `docs/guides/thin-client-web.md`,
+  `docs/guides/thin-client-localsend.md`; SOP `docs/sop/thin-client-image.md` ("The web sites list from the ERP", "Tell the
+  PCs at once"); register THINCLIENT-23; code `erpnext_drive_integrations/thinclient_sessions/web_sites.py`,
+  `web_sites_api.py`, `integrations/thinclient/settings_publisher.py`, `tclocalsend.py`, `tcsettings.py`, `tcblocked.py`.
+  AI-assisted by Claude Code.
+
 ### One repository, with the phone app, the thin client and the Windows client as modules (owner, 24 December 2026, P375)
 
 - **Decided (owner):** the code stays in one public repository, with one private companion, and the coming Windows

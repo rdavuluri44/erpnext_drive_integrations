@@ -4,6 +4,17 @@
 peer on one machine; not yet in an image, not yet tried with real LocalSend apps or on the test site. The Desk page's side (the questions, the search box, the Drive uploads) is built
 separately and must match the local API in section 5 exactly. Written with AI assistance (Claude).
 
+**Since the update after 20261222-b91c841 (owner, 23 December 2026: "TC sessions not showing users on lan. i see this as a
+security risk anyway. lets stop this"; 24 December 2026: "yes to 13,14,16,17", then "1-9, go as recommended"):** a thin
+client announces and answers LocalSend **only on the private network**. Nothing is sent or answered on the office
+network: no multicast there, and the firewall rule never opens the office network's interfaces. People on the office
+network no longer see thin clients in their LocalSend apps; LocalSend apps on the private network (our thin clients,
+and devices the company enrolled there) still do. The same UDP port on the private network now also carries the
+server's signed nudge, **LS_broadcast** (P374, guide [Thin clients](thin-clients.md), "Web sites from the admin panel
+and LS_broadcast"). Where the text below still speaks of the office network, it describes the earlier versions.
+**Replaced:** P326's desks announced on the office network by their PC (`DeskRelay`) are gone with it: a desk is its own
+node on the private network and is found there like any thin client.
+
 ## 1. What it is for, and who uses it
 
 People on a thin client need to pass a file to someone who is not on a thin client (a phone, a laptop) on the same
@@ -79,9 +90,8 @@ sends to them.
 the service's `Reporter`, `thinclient-profile-ctl`'s `work-ticket`; settings in `tcsettings.py` (`localsend` group). Tests:
 `tests/test_thinclient_localsend.py`.
 
-**The protocol** ([LocalSend protocol v2](https://github.com/localsend/protocol)): UDP multicast 224.0.0.167 port
-53317 (announce at sign-in, every 5 minutes and on the search box's refresh; another device's announcement is answered
-with `POST /api/localsend/v2/register`, else a multicast reply with `announce: false`); HTTPS on TCP 53317 with
+**The protocol** ([LocalSend protocol v2](https://github.com/localsend/protocol)): until 24 December 2026, UDP multicast
+224.0.0.167 port 53317 on the office network (no longer: nothing is announced by multicast, and no group is joined); HTTPS on TCP 53317 with
 `/api/localsend/v2/register`, `/info`, `/prepare-upload`, `/upload`, `/cancel`. The certificate is the PC's own: made
 at its first start (RSA 2048, self-signed, 10 years) and kept in the vault (`/run/thinclient-vault/localsend`, sealed
 to the PC); with no vault open, one is made for this start only. The fingerprint is the SHA-256 of the certificate
@@ -89,24 +99,19 @@ to the PC); with no vault open, one is made for this start only. The fingerprint
 it announced. The private network's other thin clients (peers with the tag `tag:thinclient` in `tailscale status
 --json`: only an administrator's approval gives it, while the name a device reports for itself proves nothing) are asked with `POST /register` every 2 minutes, because multicast does not cross the private network. They can be reached because the private network's access policy (`integrations/headscale/policy.hujson`) has one rule for it: `{"action": "accept", "src": ["tag:thinclient"], "dst": ["tag:thinclient:53317"]}` (owner, 20 December 2026: LocalSend between thin clients only); `tests/test_headscale_module.py` checks it is the only way a thin client reaches another thin client.
 
-**Desks (P326 with P281)**: a desk VM is behind its PC on QEMU's user network (`-netdev user`: outbound only, no
-multicast in or out). Each desk's QEMU forwards one port of the PC to the desk's 53317 (`hostfwd`; desk N:
-`host.localsend_port` + N − 1, so 53318 and 53319 by default; `tchost.localsend_ports`, `tchost.qemu_command`;
-`thinclient-host mode` writes them into `/run/thinclient/host/mode.json` as `localsend_ports`). The PC's own
-`thinclient-localsend` (`tclocalsend.DeskRelay`) asks each desk through its port every 10 seconds (`GET
-/api/localsend/v2/info` from 127.0.0.1, 3-second limit): a desk answers only while someone is signed in there and its
-own settings take files from the office network (receive on, `peers: "all"`). Each desk that answers, with the
-fingerprint its certificate has, is announced on the office network by the PC under the desk's own name and
-fingerprint, with the desk's port: at once when it comes, then every 5 minutes; another device's announcement is
-answered for each desk by a multicast reply (`announce: false`; 20 a minute per address). The other device then talks
-to the desk itself through that port: TLS is end to end (the PC passes encrypted bytes and keeps nothing), and the desk
-sees the device's own address, so registering, the Accept question, the record (P329) and sending back work as on a
-thin client of its own. A desk does not announce itself (`tc_desk=` on its kernel line: its multicast cannot leave the
-PC and would carry the wrong port). Over the private network nothing changes: each desk is its own node and is asked
-there directly. Not chosen: bridging the desks onto the office network (does not work over Wi-Fi); a relay of our own
-on the PC (it would copy every byte for nothing the forward does not do). If a desk's port is taken on the PC when the
-desk starts, QEMU cannot start that desk: change `host.localsend_port` (its range check keeps LocalSend's own port, the
-build VM's SSH forward and the local APIs free).
+**Desks (P281)**: a desk VM is its own node on the private network and is found there like any thin client. Its QEMU
+still forwards one port of the PC to the desk's 53317 (`host.localsend_port` + N − 1; `tchost.localsend_ports`), and the
+PC's firewall rule accepts that port from the PC itself only. **Replaced 24 December 2026:** the PC no longer asks its
+desks whether they are announcing nor announces them on the office network (P326's `DeskRelay`, `desk_info`), because
+LocalSend no longer speaks on the office network at all.
+
+**LS_broadcast (P374)**: a UDP datagram to port 53317 from the private network that starts with `{"ls_broadcast"` is the
+server's nudge, not a LocalSend message (`tclocalsend.nudge_parts`, `nudge_message`, `NudgeGate`, the service's
+`on_nudge` and `nudge_signed`). It is acted on only when gpgv accepts its signature with the settings keyring
+(`/etc/thinclient/settings-keyring.gpg`), its time is within 600 s of the PC's clock (`NUDGE_AGE_SECONDS`), its id was
+not seen before (the last 64), and at most once per kind every 20 s (`NUDGE_GAP_SECONDS`). Acting is only writing
+`/run/thinclient/settings-nudge` or `update-nudge`, so the PC fetches what is published (itself signed) sooner. It is
+listened for in every state, also while nobody is signed in.
 
 **Refusals to a sender** (the protocol's codes): 403 declined, no answer in 60 s, a file (or the files together) over
 `max_mb`, a file type not allowed (any one file refuses the whole transfer, before the person is asked), nobody signed in, receive off, or a sender not allowed by `peers`; 409 another transfer is under way; 429 too
@@ -131,20 +136,20 @@ is refused. A name without an extension is refused unless `any` is allowed.
 characters and leading dots are removed, it is cut to 255 bytes, and an empty result becomes `file`. The Desk saves it
 in Drive under that name.
 
-**Firewall** (nftables table `inet thinclient_localsend`, input hook): TCP and UDP 53317 are accepted on the office
-network's interfaces (`en*`, `eth*`, `wl*`) and on the private network (`tailscale0`), and dropped everywhere else.
-`peers: "organization"`: on `tailscale0` only. Receive off: TCP is dropped, UDP stays open for discovery while send is
-on. Nobody signed in, both off, or the service stopped: both are dropped. On a PC that runs desks, each desk's port
-is accepted from the PC itself, from `en*`, `eth*`, `wl*` only while that desk is announced, and dropped everywhere else
-(the private network included); while any desk is announced, UDP 53317 is accepted on the office network too. The
-service's stop closes the desks' ports with the rest.
+**Firewall** (nftables table `inet thinclient_localsend`, input hook): since 24 December 2026 the private network only.
+UDP 53317 is accepted on `tailscale0` in every state (LS_broadcast and the protocol's own messages there); TCP 53317 is
+accepted on `tailscale0` while a person is signed in and receive is on; both are dropped everywhere else, the office
+network's interfaces (`en*`, `eth*`, `wl*`) always. `peers` no longer changes the rule (the private network is the only
+one either way). On a PC that runs desks, each desk's port is accepted from the PC itself only and dropped everywhere
+else. The service's stop closes the desks' ports with the rest. Before 24 December 2026 the office network's interfaces
+were opened too (**replaced**).
 
 **Limits:** one incoming transfer at a time; 20 requests a minute from one address; at most twice `max_mb` held in
 memory waiting for the Desk, and at most 160 MB of file bytes in memory at once (incoming, held and going out
 together: a new offer or send above it is refused, `busy`); held files go after 10 minutes, at sign-out and when the
 service stops. At most 24 office-network connections and 16 Desk connections at once (more are closed at once), each
-closed after 30 s without a byte; multicast messages go to 4 worker threads through a queue of 64 (a flood is
-dropped). A server or the multicast listener that stops is started again within seconds, and the main loop never
+closed after 30 s without a byte; datagrams (UDP 53317) go to 4 worker threads through a queue of 64 (a flood is
+dropped). A server or the datagram listener that stops is started again within seconds, and the main loop never
 ends on an error, so held files are not lost. The service runs
 as root with every capability dropped except `CAP_NET_ADMIN` (the firewall rule), a read-only file system, no shell,
 and at most 400 MB of memory.
@@ -259,7 +264,7 @@ file while all hold their defaults, so images built before P326 still take the f
 | `localsend.send` | `true` | true, false | the person may send from Drive |
 | `localsend.max_mb` | `10` | 1 to 100 | the largest file (and all files of one transfer together) in either direction |
 | `localsend.allowed_types` | `["documents", "images"]` | 1 to 5 of `documents`, `images`, `audio`, `video`, `archives`, each once; or `["any"]` alone | the file types taken and sent (the table above) |
-| `localsend.peers` | `"all"` | `"all"`, `"organization"` | `all`: anyone on the office network and the private network; `organization`: the private network only (section 4) |
+| `localsend.peers` | `"all"` | `"all"`, `"organization"` | `all`: any device on the private network (since 24 December 2026; before, the office network too); `organization`: our thin clients only, by the tag only an administrator's approval gives (section 4) |
 
 On a PC that runs desks, one more, in the `host` group (it is bound when a desk starts, so it applies at the next start):
 

@@ -4512,6 +4512,85 @@ Alt+tab rotation along with other apps". The Desk page's half (the bar, the cale
 
 Written with AI assistance (Claude).
 
+## 23a. Web sites from the admin panel and LS_broadcast; camera and microphone per site; updates at once (P374; update after 20261222-b91c841)
+
+**State:** code on branch `tc/next-1224-c` (24 December 2026), unit-tested; not yet on the test site, in an update or on
+a PC. Decided by the owner, 23 December 2026: "make the allow-list in admin configuration. so they can hand managed. and
+make the change quicker. like almost immediately", "yes" to the camera and microphone for Zoom; 24 December 2026: "yes to
+13,14,16,17", "1-9, go as recommended", the additions on blocked addresses ("sites need to be added because of dependance
+will be shown beneath the main site with an indent"; "if the site is blocked on user for want of dependent site, its
+captured and shown on admin panel so admin can add it"), then "go", and "can you start building tc?". Screens agreed
+24 December 2026. Written with AI assistance (Claude).
+
+### Workflow
+
+| Who | Does |
+|:--|:--|
+| Admin (System Manager) | opens **Web sites on thin clients** on the Desk's menu (`/thin-client-web-sites`): adds a site (name, address), removes one, ticks **Camera and microphone**, adds the other addresses a site needs (**Add an address it needs**, shown indented beneath it, each with **Remove**), and presses **Save** |
+| The ERP | checks the list (the same limits as the thin client), keeps it, and sends it to the settings publisher; answers "Saved. Thin clients use it within a minute." or, when the publisher did not take it, "Not saved. Nothing was changed. Try again." (nothing is kept then). An address that is not one: "This is not a web address: {text}." |
+| Settings publisher (on the settings server, next to the signing key) | merges the list into the profile's settings, checks it as the thin client will, signs it with `sign_settings.py` (the key never leaves that host), publishes it with a new serial, then sends every online thin client a signed nudge |
+| Thin client | on the nudge fetches the settings at once (as at start, and every `settings_safety_minutes` as a safety net), checks the signature as always, and applies it |
+| Web window (the person) | nothing new on the screen. A ticked site gets the camera and microphone with no question; any other site is refused with no question, as before |
+| Web window's own extension | counts the addresses a listed site's own page asked for and the policy refused: only the host name, the site, how many times and when |
+| Admin | sees each such address beneath its site, indented and marked "blocked" ("↳ zoomcdn.com · blocked · needed by Zoom · 14 times, last today 10:42"), with **Add** (moves it to the site's addresses; it counts once **Save** is pressed) and **Ignore** (not shown again). The alert inbox gets one line per new address: "Zoom needed an address that is not allowed: zoomcdn.com.", linked to the page |
+
+**Updates at once:** after an update is published (SOP [thin-client image](../sop/thin-client-image.md), step 3), the
+operator runs `settings_publisher.py nudge update` on the settings server. Each PC that hears it downloads the update
+straight away into its idle slot (`thinclient-stick-update`, the same checks as the daily run) and switches at its next
+start. Nothing new is shown while it downloads; the existing notice "An update is ready. Restart to finish it." (Restart
+now, Later; section 10) stays. With nobody signed in, the PC switches at its next start.
+
+### Logic
+
+| Rule | Who, when, why |
+|:--|:--|
+| The sites list is an admin setting on the ERP page, not a file edited by hand. Replaces editing `web.sites` in the private profile (SOP "The Web app's sites", still the way while the publisher is not installed). | Owner, 23 December 2026 (above). |
+| A save is signed on the settings server by the same key and tool as every settings file; the ERP holds only the publisher's token and address (site config). | Design: the signing key never leaves the server that holds it; one signing path for everything the thin clients apply. |
+| The server tells the PCs with a signed nudge (LS_broadcast) on LocalSend's UDP port of the private network. The nudge carries no settings: it only makes the PC fetch sooner. It is accepted only when its signature verifies with the settings keyring, from the private network, at most 10 minutes old, never twice, at most once every 20 s per kind. | Owner, 24 December 2026: "1-9, go as recommended" on the proposal (signed nudge on the existing port, then fetch). A forged or replayed nudge can at worst make a PC fetch what is already published. |
+| Fetch at start, at once on the nudge, and every `settings_safety_minutes` (60, 5 to 240). Replaces the 5-minute fetch on images that have the listener (`settings_interval_minutes` stays for older ones). | Same; the safety net covers a PC that was off the private network when the nudge went. |
+| Camera and microphone only for ticked sites, with no question; the rest refused with no question. The tick is a key of the `web` group (`web.media_sites`), not of each site, so an older image ignores it instead of refusing the file (P222's rule). | Owner, 23 and 24 December 2026; design for older images. |
+| The Web browser's unit gets the sound and camera devices and the audio and video groups only while at least one site has the tick. | Design: no device for the sandbox that no site may use. |
+| Blocked addresses: only what a listed site's own page asked for (a picture, a script, a frame, a call; never the page itself), and only a host under that site's addresses as the asker. Never an address the person typed or followed off the site; never a person's name; never a full address with its path. | Owner, 24 December 2026 (above). |
+| How the counts reach the ERP: the Work session's ticket path the PC already uses for its session beats and LocalSend's transfer reports (`thinclient-profile-ctl` `work-ticket`, a POST to the Desk's address). A count is sent only while someone is signed in; it waits on the PC otherwise. | Asked to choose the existing status path (24 December 2026); this one already proves "one of our thin clients, in a Work session". |
+| LocalSend announces and answers only on the private network. | Section "LocalSend" in [the LocalSend guide](thin-client-localsend.md). |
+
+### Code
+
+- ERP: `erpnext_drive_integrations/thinclient_sessions/web_sites.py` (the rules: addresses, ids, limits, the agreed
+  texts, merging blocked counts, the alert line, the publisher's site config), `web_sites_api.py` (`get`, `save`,
+  `ignore`; guest `blocked` with the Work session's ticket, at most 600 calls a minute), the page
+  `www/thin-client-web-sites.html` with `public/thin_client_sessions/web_sites.js`, the Desk menu entry in
+  `thinclient_sessions/desk.py`; doctypes **Thin Client Web Sites** (single, changes logged), **Thin Client Web Site**,
+  **Thin Client Web Address** (state Address, Blocked or Ignored). Site config `cloud_thinclient_settings_publisher`:
+  `{"url": "http://<the settings server's private address>:<port>", "token": "<32 to 200 letters, digits, ._~->"}`;
+  plain `http://` only to a private address (the private network's 100.64.0.0/10 included), else `https://`; no path. Without it the page shows the list but Save answers "Not saved".
+  The first time the page opens it reads the list in force from the publisher (`GET /sites`).
+- Settings server: `integrations/thinclient/settings_publisher.py` (`serve`: `POST /publish`, `GET /sites`,
+  `GET /healthz`; `sign`; `nudge settings|update`), unit `integrations/headscale/systemd/thinclient-settings-publisher.service`
+  (its own user, the token's SHA-256 as a systemd credential, private network only). Its settings, from the unit's
+  environment: `PUBLISH_BIND` (a private-network address, required), `PUBLISH_PORT` (8088, 1024 to 65535),
+  `PUBLISH_ALLOW_FROM` (the ERP's private address or addresses, required), `PUBLISH_PER_HOUR_MAX` (120, 1 to 600),
+  `THINCLIENT_PROFILE`, `SETTINGS_FOLDER`, `SIGNING_KEY` (key id; the key stays in that host's `GNUPGHOME`),
+  `TAILSCALE`. The private network's policy lets `tag:server` reach `tag:thinclient:53317` over UDP only, for the nudge.
+- Thin client: `tclocalsend.py` (`make_nudge`, `nudge_datagram`, `nudge_parts`, `nudge_message`, `NudgeGate`,
+  `touch_nudge`), `thinclient-localsend` (`on_nudge`, `nudge_signed`: gpgv with `/etc/thinclient/settings-keyring.gpg`),
+  `thinclient-settings` (`wait`, `interval_seconds`), `thinclient-update-nudge.path`; `tcsettings.py`
+  (`web.media_sites`, `web_media_urls`, `web_media_dropin`, `settings_safety_minutes`); the Web extension's
+  `background.js` (`noteBlocked`; flushed every 30 s, at most 200 addresses) and `manifest.json` (`webRequest`,
+  `host_permissions`), `thinclient-web-bt-host` (`blocked`), `tcblocked.py`, `thinclient-web-ctl` (`blocked_reports`,
+  every 60 s).
+- A changed list is on the PC within a minute of the save. Chromium reads its policy files again while it runs, so
+  new addresses should apply in an open Web window (not yet checked on a PC); the camera and microphone devices of the
+  Web browser's unit apply at the Web window's next start.
+- Tests: `tests/test_thinclient_web_sites.py`, `tests/test_thinclient_web.py` (`CameraAndMicrophone`, the blocked
+  scenario), `tests/test_thinclient_localsend.py` (`Nudge`, the firewall rule).
+
+**Setup checklist:** (1) the update with P374 on the PCs; (2) on the settings server, the publisher's user, unit,
+token credential and `PUBLISH_*` settings (SOP [thin-client image](../sop/thin-client-image.md), "The web sites list
+from the ERP"); (3) the private network's policy with the `tag:server` rule; (4) the ERP's site config
+`cloud_thinclient_settings_publisher`; (5) open the page, check the list read from the publisher, Save once, and see a
+thin client fetch within seconds.
+
 ## 24. The locale: India by default; dates as dd-MMM-yy (owner, 22 December 2026)
 
 The owner's words, 22 December 2026: "build 'locale' as configurable item with default set to india / force date format

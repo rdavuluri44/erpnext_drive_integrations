@@ -111,6 +111,10 @@ The office's thin clients start from a USB stick that stays in the PC, or from a
      `GNUPGHOME=/root/thinclient-update-gnupg python3 integrations/thinclient/stick_manifest.py --out <Headscale
      folder>/thinclient-updates --version <version> --gpg-key "Thin client updates (production)"`. Check that
      `https://<vpn host>/thinclient/updates/latest.json` answers with the new version.
+   - **Tell the PCs at once (P374):** then, on the host, as root, `python3 integrations/thinclient/settings_publisher.py
+     nudge update` (with the publisher's environment: `SIGNING_KEY`, `GNUPGHOME`). Each PC on the private network
+     downloads the update straight away and switches at its next start; a PC that was off the private network takes it
+     at its daily run. The command prints how many PCs were told; it prints no key.
    - **Delta updates (P240):** the same command first writes the system image's piece index,
      `thinclient-updates/<version>/filesystem.squashfs.chunks`, and the list names it under `chunks`; it needs no other
      step. Check that the list has a `chunks` entry, that `https://<vpn host>/thinclient/updates/<version>/filesystem.squashfs.chunks`
@@ -848,6 +852,40 @@ or removed.
 If it goes wrong: a thin client that keeps an old list has an older image or did not accept the file (the support
 report shows the refusal); a site that breaks inside the Web app (a payment page in a frame, a third-party captcha)
 needs another domain, which goes back to step 1.
+
+### The web sites list from the ERP (P374)
+
+**Who:** the operator installs it once, after the owner's go for the release; then the admin (System Manager) keeps the
+list on the ERP page "Web sites on thin clients" (guide [Thin clients](../guides/thin-clients.md), section 23a). **When:**
+once per settings server; again when the token is changed.
+
+1. **The update with P374 on the PCs first.** Older images ignore `web.media_sites` and `settings_safety_minutes` and
+   do not hear the nudge (they fetch every `settings_interval_minutes` as before).
+2. **On the settings server, as root:** create the system user `thinclient-publisher` (no shell, no home) and give it
+   read access to the profile, write access to the settings folder and use of the settings signing key's `GNUPGHOME`
+   only. The key stays on this host; never copy it to the ERP or a laptop.
+3. **The token:** make a random token of 48 characters on the host, write its SHA-256 (hex) to
+   `/etc/thinclient-settings-publisher/erp-token-sha256` (root-only, mode 0600; the unit reads it as a credential) and hand the token itself to the ERP's
+   site config `cloud_thinclient_settings_publisher` (`{"url": "http://<this host's private address>:8088", "token":
+   "..."}`) on the server, never through a chat, a ticket or Git.
+4. **The unit:** copy `integrations/headscale/systemd/thinclient-settings-publisher.service`, set `PUBLISH_BIND` (this
+   host's private-network address), `PUBLISH_ALLOW_FROM` (the ERP's private-network address), `THINCLIENT_PROFILE`,
+   `SETTINGS_FOLDER`, `SIGNING_KEY` and `GNUPGHOME` in a drop-in, `systemctl daemon-reload`, `systemctl enable --now
+   thinclient-settings-publisher`. Check `curl http://<private address>:8088/healthz` answers `{"ok": true}`.
+5. **The private network's policy:** the rule `tag:server` to `tag:thinclient:53317` (in
+   `integrations/headscale/policy.hujson`) is applied with the policy, as every policy change (Headscale README). The
+   settings server must carry `tag:server`.
+6. **Check:** open the page; it shows the list in force (read once from the publisher). Save without a change: "Saved.
+   Thin clients use it within a minute." On a thin client the support report or the journal shows "fetching at once:
+   the server said new settings are published" within seconds.
+7. **Without the ERP** (the page down, or a fix by hand): `python3 integrations/thinclient/settings_publisher.py sign`
+   signs and publishes the list the publisher last kept; then `settings_publisher.py nudge settings` tells the PCs.
+
+If it goes wrong: "Not saved. Nothing was changed. Try again." means the publisher did not take the list: its journal
+(`journalctl -u thinclient-settings-publisher`) names the refusal code (`unauthorised`, `not_allowed_from`,
+`bad_request`, `refused` with the settings check's own message, `sign_failed`, `busy`); the thin clients keep what they
+have. A blocked
+address the admin adds counts only after Save.
 
 ### Roll back
 

@@ -262,7 +262,8 @@ default (in `thinclient.py`, `DEFAULTS`) and a range checked before anything is 
 | `settings.url` | `""` | **The image's only operational address** (P194, owner, 7 December 2026): where the thin client fetches its signed settings file (`http://` or `https://`; the signature is the check, so plain HTTP would do too). With it, the Desk address, hosts, printers, control server, consent rules and update address are **not** in the image but in the file (see "The signed settings file"). `""` (development only) writes the profile's values into the image. |
 | `settings.keyring_b64` | `""` | Base64 of the public gpg keyring that signs the settings file (a public key, not a secret). Required with `settings.url`. |
 | `settings.spare_keyring_b64` | `""` | P222: the same for the settings file: a spare public key, private half offline, in the same keyring as `settings.keyring_b64`. Needs `settings.keyring_b64`. |
-| `settings_interval_minutes` | `5` | 1 to 60: how often a running thin client fetches the settings file again (in the file). |
+| `settings_interval_minutes` | `5` | 1 to 60: how often a running thin client fetches the settings file again (in the file). Images from the update after 20261222-b91c841 use `settings_safety_minutes` instead and keep this one for older images. |
+| `settings_safety_minutes` | `60` | 5 to 240 (P374, 24 December 2026): images that listen for the server's signed nudge (LS_broadcast) fetch at start, at once on the nudge, and every this many minutes as a safety net, in case a nudge was missed (in the file; older images ignore it). |
 | `support.consent_timeout_seconds` | `30` | 10 to 120: a support request the person has not answered by then is refused (in the file). |
 | `support.max_session_minutes` | `60` | 5 to 480: a support session ends by itself after this (in the file). |
 | `support.report_minutes` | `60` | 0 to 1440: how often the support report is sent (see "Support report"); 0 = never. Left out of the signed file while it is the default, so images built before 10 December 2026 still take the file. |
@@ -279,6 +280,7 @@ default (in `thinclient.py`, `DEFAULTS`) and a range checked before anything is 
 | `web.save_seconds` | `60` | 10 to 300: how long the Desk has to save unsaved downloads after the idle time, before they are deleted with the session (in the file). |
 | `web.handover_mb` | `256` | 32 to 1024: the size of the handover folder in memory (files from Drive and the downloads together). One file from Drive is at most 100 MB (fixed, the contract with the Desk) (in the file). |
 | `web.memory_max_mb` | `1200` | 400 to 3000: the Web browser's memory ceiling (its unit's `MemoryMax`, and the size of the session's memory folder), so it can never push the Desk out of memory. To be measured on a 4 GB PC on the test VM's virtual PC and on a real thin client (in the file). |
+| `web.media_sites` | `[]` | P374 (owner, 23 and 24 December 2026): 0 to 20 ids of `web.sites` with the "Camera and microphone" tick. Those sites and their `hosts` (with subdomains) get the camera and microphone in the Web window with no question (Chromium's `AudioCaptureAllowedUrls`, `VideoCaptureAllowedUrls`), and the Web browser's unit gets the sound and camera devices only while the list is not empty; every other site is refused with no question. Each id must be in `web.sites`, once. A key of the group, not of each site, so older images ignore it rather than refuse the file. Set from the ERP page "Web sites on thin clients". |
 | `web.ports` | `[80, 443]` | 1 to 10 different ports from 1 to 65535: the outside ports the Web browser may reach, over TCP and UDP (UDP 443 is HTTP/3). Everything else, and every address on this machine, the office networks and the private network, is refused by its firewall rule (in the file). |
 | `web.pdf_download` | `true` | `true`: a PDF is downloaded (and saved to the person's Drive), never opened in the Web browser (owner, 10 December 2026); `false`: Chromium's PDF viewer opens it (in the file). |
 | `personal.memory_max_mb` | `1500` | 400 to 4000: P236, the personal browser's memory ceiling (its unit's `MemoryMax`), so it can never push the kiosk out (in the file). Whether Personal is offered, to whom and when are the company's ERP settings (Thin Client Profile Settings), not here. |
@@ -644,7 +646,10 @@ switch** (owner: "i decided against switchable"). They are off until the profile
   11 December 2026); the Desk's own pop-up windows and links stay. It needs no further permission.
 - **The signed settings file** (owner, 7 December 2026): the image holds only `settings.url` and the key that signs
   it. `thinclient-settings once` (before the kiosk and the private network) applies the last good copy and fetches;
-  `thinclient-settings-watch` fetches again every `settings_interval_minutes`. A file is applied only when gpgv accepts
+  `thinclient-settings-watch` fetches again every `settings_safety_minutes` (60), and at once when the server's
+  signed nudge (LS_broadcast, on LocalSend's UDP port of the private network; P374) touches
+  `/run/thinclient/settings-nudge` (images before the update after 20261222-b91c841: every
+  `settings_interval_minutes`). A nudge carries no settings: the file it makes the PC fetch is checked as always. A file is applied only when gpgv accepts
   its signature, every setting passes the same checks as here (`rootfs/usr/local/lib/thinclient/tcsettings.py`), and
   its `serial` is not lower than the one in force; only the services whose files changed are restarted (a new Desk
   address restarts the kiosk). The last good copy (file and signature, checked again when read) is kept on `TC_DATA`,

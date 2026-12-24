@@ -43,8 +43,8 @@ ended. **Never** the sites visited, page titles or anything typed (owner, 13 Dec
 
 ## Configuration
 
-Everything is in the admin screen below; there are no site_config keys. The feature can be switched off with
-`cloud_features.thinclient_sessions: false`.
+Everything is in the admin screen below; the one site_config key is P374's `cloud_thinclient_settings_publisher`
+(below). The feature can be switched off with `cloud_features.thinclient_sessions: false`.
 
 ## Who may use Personal: the role
 
@@ -183,6 +183,30 @@ Refusals: `tc_bad_ticket` (403, not a ticket from this site), `tc_old_ticket` (4
 client), `ls_id_taken` (409, the id is another thin client's or person's report), `ls_outside_session` (403, a time
 more than 30 minutes after the session's recorded end or more than a day before its start: an old ticket cannot add
 transfers later), `ls_bad_request` (400).
+
+## The web sites list (P374)
+
+The page **Web sites on thin clients** (`/thin-client-web-sites`, System Manager; on the Desk's menu) keeps the thin
+clients' Web window sites: each site (name, address), its other addresses (indented beneath it), the "Camera and
+microphone" tick, and the addresses a listed site's own page asked for and the thin client refused ("blocked", with
+Add and Ignore). Guide: [Thin clients](../../docs/guides/thin-clients.md), section 23a.
+
+| Setting | Default | Range | Who |
+|:--|:--|:--|:--|
+| sites | none (read once from the settings in force) | 0 to 20; a name of up to 40 letters, digits, spaces and `.,()&/-`; a plain `https://` address with a host name | System Manager, on the page |
+| addresses per site | the site's own host | 1 to 20 host names (with their subdomains), at most 100 together; no IP addresses, no private names | same |
+| Camera and microphone | off | per site | same |
+| blocked addresses kept | | 50 per site (more are not recorded); 200 in one report from a thin client | fixed in code |
+| site config `cloud_thinclient_settings_publisher` | not set: Save answers "Not saved" | `url` `http://` to a private address or `https://`, no path; `token` 32 to 200 of `A-Za-z0-9._~-` | the deployment profile |
+
+**Calls** (`thinclient_sessions.web_sites_api`): `get` (GET), `save` (POST `{sites: [{id, name, address, media,
+addresses}]}`; answers `{ok, message, sites}` or `{ok: false, error, message}`: `not_address` for an address that is not one,
+`not_saved` for anything else, a limit included, and when the publisher did not take it), `ignore` (POST `{site, host}`), and the thin client's `blocked` (guest, POST `{ticket, items: [{site,
+host, count, last}]}`, at most 600 calls a minute; answers `{ok, new}`; `tc_bad_ticket`, `tc_old_ticket` and
+`ws_not_work`, all 403). The texts are the agreed ones: "Saved. Thin clients use it within a minute.", "Not saved.
+Nothing was changed. Try again.", "This is not a web address: {text}.", and the alert line "{site} needed an address
+that is not allowed: {host}." (source `thinclient-web`, linked to the page; one per site and address). No person is
+stored with a blocked address. Changes to the list are in the doctype's version history (who, what, when).
 
 ## Jobs
 
