@@ -91,6 +91,7 @@ class App {
   void Refresh();
   std::string PageNow(Json& state);
   void ShowPage(std::shared_ptr<View>& slot, View::Role role, const std::string& page, const Json& state);
+  void HidePage(std::shared_ptr<View>& slot);
   bool DeskInFront() const;
   void Act(const std::string& action);
   void SignedOut();

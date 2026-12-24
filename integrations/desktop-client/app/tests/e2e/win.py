@@ -229,6 +229,17 @@ foreach ($e in $root.FindAll([Windows.Automation.TreeScope]::Descendants, $is)) 
     return sorted(((k.removeprefix("ControlType."), int(x), int(y)) for k, x, y in found), key=lambda f: f[2])
 
 
+def role(window):
+    """What Windows itself tells screen readers a control is: (kind, name). 43 is a push button."""
+    out = _powershell(f"""
+Add-Type -ReferencedAssemblies Accessibility -TypeDefinition 'using System; using System.Runtime.InteropServices; public class A {{
+  [DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr h, uint o, ref Guid i, [MarshalAs(UnmanagedType.IUnknown)] out object a);
+  public static string Say(long h) {{ var g = new Guid("618736e0-3c3d-11cf-810c-00aa00389b71"); object a; AccessibleObjectFromWindow(new IntPtr(h), 0xFFFFFFFC, ref g, out a);
+    var x = (Accessibility.IAccessible)a; return x.get_accRole(0) + " " + x.get_accName(0); }} }}'
+[A]::Say({window})""")
+    return tuple(out.strip().split(" ", 1))
+
+
 def picture(path):
     _powershell(f"""
 Add-Type -AssemblyName System.Drawing

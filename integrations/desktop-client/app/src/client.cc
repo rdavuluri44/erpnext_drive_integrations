@@ -154,6 +154,9 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
     return true;
   }
   bool OnChromeCommand(CefRefPtr<CefBrowser>, int id, cef_window_open_disposition_t) override { return !MayRun(id); }
+  // None of the engine's own signs over the page: a download has our strip.
+  bool IsChromeToolbarButtonVisible(cef_chrome_toolbar_button_type_t) override { return false; }
+  bool IsChromePageActionIconVisible(cef_chrome_page_action_icon_type_t) override { return false; }
   void OnBeforeContextMenu(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefContextMenuParams>, CefRefPtr<CefMenuModel> menu) override {
     bool line = true;     // no line at the end, at the start, or twice
     for (size_t i = menu->GetCount(); i-- > 0;) {
@@ -284,7 +287,7 @@ void OnWindowThread(std::function<void()> act, int wait_ms) {
 void SetPreferences(const Config& config) {
   auto context = CefRequestContext::GetGlobalContext();
   for (const char* off : {"credentials_enable_service", "autofill.profile_enabled", "autofill.credit_card_enabled", "translate.enabled", "search.suggest_enabled",
-                          "alternate_error_pages.enabled", "spellcheck.use_spelling_service", "safebrowsing.enabled", "signin.allowed", "download.prompt_for_download"})
+                          "alternate_error_pages.enabled", "spellcheck.use_spelling_service", "safebrowsing.enabled", "signin.allowed", "download.prompt_for_download", "download_bubble.partial_view_enabled"})
     Prefer(context, off, Flag(false));
   Prefer(context, "net.network_prediction_options", Number(2));     // nothing is fetched before it is asked for
   Prefer(CefPreferenceManager::GetGlobalPreferenceManager(), "devtools.remote_debugging.user-enabled", Flag(false));

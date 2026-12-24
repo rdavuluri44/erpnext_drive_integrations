@@ -85,13 +85,13 @@ void App::Layout() {
   if (r.bottom <= 0 || IsIconic(window_)) return;
   int strip = Scaled(window_, kStrip), button = Scaled(window_, kStripButton), top = strip;
   SetWindowPos(close_, nullptr, r.right - button, 0, button, strip, SWP_NOZORDER | SWP_NOACTIVATE);
-  if (bar_) {
+  if (bar_ && !bar_->page.empty()) {
     int height = Scaled(window_, kBarHeight);
     SetWindowPos(bar_->host, nullptr, 0, top, r.right, height, SWP_NOZORDER | SWP_NOACTIVATE);
     top += height;
   }
   int bottom = r.bottom;
-  if (note_) {
+  if (note_ && !note_->page.empty()) {
     bottom -= Scaled(window_, kBarHeight);
     SetWindowPos(note_->host, nullptr, 0, bottom, r.right, r.bottom - bottom, SWP_NOZORDER | SWP_NOACTIVATE);
   }
@@ -114,7 +114,7 @@ void App::DrawClose(HDC dc, const RECT& r, bool pressed, bool hot) {
 }
 
 void App::Focus() {
-  auto& v = page_ && IsWindowVisible(page_->host) ? page_ : desk_;
+  auto& v = page_ && !page_->page.empty() ? page_ : desk_;
   if (v && v->browser) v->browser->GetHost()->SetFocus(true);
 }
 
@@ -294,7 +294,6 @@ void App::Created(View& view) {
   if (ending_) { view.browser->GetHost()->CloseBrowser(true); return; }
   if (auto next = std::exchange(view.next, ""); !next.empty()) view.browser->GetMainFrame()->LoadURL(next);
   if (view.role != View::kPopup && GetForegroundWindow() == window_) Focus();
-  if (view.role == View::kBar) OnWindowThread([] { if (g_app) g_app->Refresh(); });    // it may no longer be wanted
 }
 
 void App::Closed(View& view) {
@@ -352,7 +351,7 @@ void App::Title(View& view, const std::wstring& title) {
 }
 
 bool App::DeskInFront() const {
-  return desk_ && desk_->browser && !(page_ && IsWindowVisible(page_->host));
+  return desk_ && desk_->browser && !(page_ && !page_->page.empty());
 }
 
 // ---- what is in front -----------------------------------------------------------------------------------------------
@@ -402,27 +401,32 @@ void App::Refresh() {
   Json state = Json::Object();
   auto page = PageNow(state);
   if (page.empty()) {
-    if (page_ && IsWindowVisible(page_->host)) {
-      ShowWindow(page_->host, SW_HIDE);
-      page_->page.clear();
-      page_->state.clear();     // the last copy does not stay in a page nobody sees
-      page_->ready = false;
-      if (page_->browser) page_->browser->GetMainFrame()->LoadURL("about:blank");
-      if (GetForegroundWindow() == window_) Focus();
-    }
+    HidePage(page_);
   } else {
     ShowPage(page_, View::kPage, page, state);
   }
   if (on_id_.empty()) {
-    if (bar_ && bar_->browser) bar_->browser->GetHost()->CloseBrowser(true);
+    HidePage(bar_);
   } else {
     ShowPage(bar_, View::kBar, "support-bar", Json::Object().Set("name", on_name_));
   }
   if (!note_left_) {
-    if (note_ && note_->browser) note_->browser->GetHost()->CloseBrowser(true);
+    HidePage(note_);
   } else {
     ShowPage(note_, View::kBar, "download", Json::Object().Set("code", note_saved_ ? "saved" : "failed"));
   }
+}
+
+// Hidden and emptied, never closed: when an area inside our window closes, the engine sends "close" to the whole window.
+void App::HidePage(std::shared_ptr<View>& slot) {
+  if (!slot || slot->page.empty()) return;
+  ShowWindow(slot->host, SW_HIDE);
+  slot->page.clear();
+  slot->state.clear();     // the last copy does not stay in a page nobody sees
+  slot->ready = false;
+  Browse(*slot, "about:blank");
+  Layout();
+  if (GetForegroundWindow() == window_) Focus();
 }
 
 void App::ShowPage(std::shared_ptr<View>& slot, View::Role role, const std::string& page, const Json& more) {
@@ -430,8 +434,7 @@ void App::ShowPage(std::shared_ptr<View>& slot, View::Role role, const std::stri
   state.Set("page", page);
   for (auto& [name, value] : more.object) state.Set(name, value);
   auto text = state.Write();
-  bool made = !slot;
-  if (made) { slot = MakeView(role); Layout(); }
+  if (!slot) slot = MakeView(role);
   if (slot->page != page) {
     Log("page: " + page);
     slot->page = page;
@@ -442,11 +445,11 @@ void App::ShowPage(std::shared_ptr<View>& slot, View::Role role, const std::stri
     slot->state = text;
     if (slot->ready) Tell(*slot, "state", text);
   }
-  if (!IsWindowVisible(slot->host)) {
+  if (!(GetWindowLongPtrW(slot->host, GWL_STYLE) & WS_VISIBLE)) {
     SetWindowPos(slot->host, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    Layout();
     if (role == View::kPage && GetForegroundWindow() == window_) Focus();
   }
-  if (made) Layout();
 }
 
 void App::Moved(View& view, const std::string& address) {

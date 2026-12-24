@@ -97,6 +97,10 @@ class Sites:
         self.port = self.server.server_port
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
+    def fresh(self):
+        """The way to the pages broke: what waits on it may no longer take a job."""
+        self.jobs = {who: queue.Queue() for who in self.jobs}
+
     def run(self, who, js, seconds=20):
         number = next(self.number)
         waiting = self.answers.setdefault(number, queue.Queue())

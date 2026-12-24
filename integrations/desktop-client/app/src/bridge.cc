@@ -77,7 +77,7 @@ class PageSide : public CefApp, public CefRenderProcessHandler {
   void OnBrowserCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDictionaryValue> extra) override {
     if (extra && extra->HasKey("role")) pages_[browser->GetIdentifier()] = {extra->GetString("role"), extra->GetString("origin"), extra->GetString("version"), nullptr, nullptr};
   }
-  void OnBrowserDestroyed(CefRefPtr<CefBrowser> browser) override { pages_.erase(browser->GetIdentifier()); }
+  // Nothing at OnBrowserDestroyed: it comes for a page that is gone, under the number of the one that took its place.
 
   void OnContextCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) override {
     auto found = pages_.find(browser->GetIdentifier());

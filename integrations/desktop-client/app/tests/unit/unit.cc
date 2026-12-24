@@ -111,6 +111,9 @@ static void Sites() {
   std::string why;
   auto c = *ParseConfig(With(",\"sites\":[\"https://sso.example.com\"]"), why);
   auto go = [&](const char* a, bool frame, bool click, bool redirect) { return Decide(c, {a, frame, click, redirect}); };
+  CHECK(go("chrome-untrusted://print/1/0/print.pdf", true, false, false) == Go::kLoad);
+  CHECK(go("chrome-untrusted://print/1/0/print.pdf", false, true, false) == Go::kBlock);
+  CHECK(go("chrome-untrusted://other/", true, true, false) == Go::kBlock);
   CHECK(go("https://erp.example.com/x?y", false, false, false) == Go::kLoad);
   CHECK(go("https://sso.example.com/", true, false, true) == Go::kLoad);
   CHECK(go("blob:https://erp.example.com/1", false, false, false) == Go::kLoad);
