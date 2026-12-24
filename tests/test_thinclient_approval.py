@@ -658,12 +658,14 @@ class AdminSetting(unittest.TestCase):
 class TypedCodeFallback(unittest.TestCase):
     """approve-thinclient.sh, the administrator's command on the control server, unchanged: run with a fake docker."""
 
-    def run_script(self, code):
+    def run_script(self, code, known=''):
         folder = Path(tempfile.mkdtemp())
         calls = folder / 'calls'
         fake = folder / 'docker'
+        refuse = (f'case "$*" in *"auth register"*) case "$*" in *"hskey-authreq-{known} "*) ;; *) exit 1 ;; esac ;; '
+                  'esac\n') if known else ''
         fake.write_text('#!/bin/sh\n'
-                        f'echo "$*" >> "{calls.as_posix()}"\n'
+                        f'echo "$*" >> "{calls.as_posix()}"\n' + refuse +
                         'case "$*" in *"auth register"*) echo \'{"node": {"id": "31"}}\' ;; esac\n', encoding='utf-8')
         fake.chmod(0o755)
         env = dict(os.environ, PATH=f'{folder.as_posix()}{os.pathsep}{os.environ.get("PATH", "")}')
@@ -676,6 +678,14 @@ class TypedCodeFallback(unittest.TestCase):
         self.assertIn('node 31 is now tag:thinclient', result.stdout)
         self.assertIn('headscale auth register --auth-id hskey-authreq-LAzpnEyHxUd6DONg --user admin -o json', calls[0])
         self.assertIn('headscale nodes tag -i 31 -t tag:thinclient', calls[1])
+
+    def test_a_code_with_the_tpms_six_is_approved_by_its_control_server_part(self):
+        # P366: the PC's page adds its TPM's six characters; the control server knows only its own part
+        result, calls = self.run_script('LAzp nEyH xUd6 DONg ABCD EF', known='LAzpnEyHxUd6DONg')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('--auth-id hskey-authreq-LAzpnEyHxUd6DONgABCDEF ', calls[0])
+        self.assertIn('--auth-id hskey-authreq-LAzpnEyHxUd6DONg ', calls[1])
+        self.assertIn('headscale nodes tag -i 31 -t tag:thinclient', calls[2])
 
     def test_a_bad_code_changes_nothing(self):
         result, calls = self.run_script('bad code!')

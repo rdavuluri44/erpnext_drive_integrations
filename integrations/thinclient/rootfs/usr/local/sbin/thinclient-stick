@@ -999,13 +999,25 @@ def list_wait():
     return menu_settings()['seconds']
 
 
-def others_found():
-    """True when the PC's EFI partition has another system's loader (Windows, Linux)."""
+def other_lines():
+    """The other systems' lines for the PC's EFI partition (tcsdboot.other_entries), {} when it cannot be read."""
     try:
         with boot_esp() as (esp, _):
-            return bool(tcsdboot.other_entries(esp))
+            return tcsdboot.other_entries(esp)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, StopIteration):
-        return False
+        return {}
+
+
+def others_found():
+    """True when the PC's EFI partition has another system's loader (Windows, Linux)."""
+    return bool(other_lines())
+
+
+def windows_found():
+    """True when the PC's EFI partition has Windows' loader: boot_menu.default "other" means Windows (owner,
+    24 December 2026, Windows first, the remaining cases); a PC with Linux next to the thin client keeps the thin client
+    first."""
+    return tcsdboot.WINDOWS_ID in other_lines()
 
 
 def stick_wait_state(case='stick'):
@@ -1050,6 +1062,8 @@ def menu():
         return 0
     wanted = dict(menu_settings())
     wanted['seconds'] = menu_wait(wanted, others_found())
+    if wanted['default'] == 'other' and not windows_found():
+        wanted['default'] = 'thinclient'   # Linux (not Windows) next to the thin client: the thin client stays first
     with mounted('TC_DATA') as data:
         path = state_path(data)
         state = read_state(path)
@@ -1793,13 +1807,14 @@ def seal_starts(esp, kind):
             if not name.endswith('.conf') or not name.startswith('tc-z') or name.startswith(SEAL_SKIP):
                 continue
             kernel, initrds, cmdline = tcseal.entry(root, os.path.join(folder, name))
-            initrd = hashlib.sha256()
-            for path in initrds:   # systemd-boot hands the kernel all initrd lines as one
+            blobs = []
+            for path in initrds:   # systemd-boot hands the kernel all initrd lines as one, padded between them
                 with open(path, 'rb') as handle:
-                    initrd.update(handle.read())
+                    blobs.append(handle.read())
+            initrd = tcseal.initrd_digest(blobs)
             for label, shim, loader in programs:
                 starts.append((name[:-5] + label, tcseal.file_hash(shim, pe=True), tcseal.file_hash(loader, pe=True),
-                               tcseal.file_hash(kernel, pe=True), initrd.digest(), cmdline))
+                               tcseal.file_hash(kernel, pe=True), initrd, cmdline))
     return starts
 
 
@@ -1950,14 +1965,106 @@ def giveup():
     return 0
 
 
-def sealed_for_next(what):
-    """After an update or new boot files were staged: True when every coming start has its seal (or none is needed)."""
+LUKS_MAGIC = b'LUKS\xba\xbe'   # the first bytes of a LUKS header
+SEAL_HELD = 'seal-held.json'   # beside the boot state (grubenv): the last switch held because no seal was made
+
+
+def vault_on_device():
+    """The vault this device has, opened at this start or not: the stick's TC_VAULT partition, or the desktop's vault
+    file on TC_DATA; '' when it has none (no private network set up, or a weak PC, P227)."""
+    if desktop():
+        try:
+            with mounted('TC_DATA', rw=False) as data:
+                path = os.path.join(data, VAULT_FILE)
+                return path if os.path.isfile(path) else ''
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            return ''
+    return VAULT_PART if VAULT_PART and os.path.exists(VAULT_PART) else ''
+
+
+def boot_sealed(target):
+    """True when a TPM token of the vault is sealed to what started (PCR 4 or 9 among its PCRs): such a vault opens for
+    a new version only with a seal made for it. Read from the LUKS2 header, without opening the vault. A partition with
+    no vault in it (a weak PC's, P227, or one never made) or a vault bound to the hardware fingerprint is not."""
     try:
-        seal_refresh()
-        return True
+        with open(target, 'rb') as handle:
+            if handle.read(6) != LUKS_MAGIC:
+                return False
+    except OSError:
+        return False   # nothing there to read: no vault
+    try:
+        tokens = tcseal.tpm_tokens(target)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, tcseal.SealError):
+        return True   # cannot tell: treated as sealed to what started, so the switch waits
+    return any({4, 9} & set(pcrs) for _, pcrs in tokens.values())
+
+
+def seal_held_note(what, why):
+    """The marker the support report shows (status): the last switch that was held because no seal was made."""
+    try:
+        with mounted(state_label()) as folder:
+            path = os.path.join(os.path.dirname(state_path(folder)), SEAL_HELD)
+            with open(path + '.new', 'w', encoding='utf-8') as handle:
+                json.dump({'what': what, 'why': why, 'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}, handle)
+            os.replace(path + '.new', path)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:   # never stops the hold itself
+        print(f'the seal-held marker was not written: {exc}', file=sys.stderr)
+
+
+def seal_held_line(folder):
+    """The support report's line (thinclient-stick status), '' without the marker."""
+    try:
+        with open(os.path.join(os.path.dirname(state_path(folder)), SEAL_HELD), encoding='utf-8') as handle:
+            info = json.load(handle)
+    except (OSError, ValueError):
+        return ''
+    return (f"A NEW VERSION WAITS FOR ITS SEAL: {info.get('what', '?')} at {info.get('at', '?')}: "
+            f"{info.get('why', '?')}; the PC stays on the version it runs")
+
+
+def seal_held_clear():
+    try:
+        with mounted(state_label()) as folder:
+            path = os.path.join(os.path.dirname(state_path(folder)), SEAL_HELD)
+            if os.path.exists(path):
+                os.unlink(path)
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        pass
+
+
+def sealed_for_next(what):
+    """After an update or new boot files were staged: True only when every coming start has its seal, or none is
+    needed (no vault on this device, or a vault sealed to the Secure Boot state alone, PCR 7, which a new version
+    does not change). A seal step that quietly did nothing ("no vault" because the vault was not opened at this start,
+    "kept the Secure Boot seal" while the vault is sealed to what started) is a seal not made: the caller then stays
+    on the running slot (owner, 23 December 2026: never switch slots without a seal; found on a laptop the same day,
+    where v1.13's staged start made no seal and still restarted into v1.14, which gave way). The seal step's result
+    is always logged, and a hold is also shown in the support report."""
+    try:
+        result = seal_refresh()
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, tcseal.SealError) as exc:
+        why = f'the seal could not be made ({exc})'
         print(f'vault seal for the {what} not made: {exc}', file=sys.stderr)
+        seal_held_note(what, why)
         return False
+    print(f'vault seal for the {what}: {result}')
+    why = ''
+    if result == 'no vault':
+        target = vault_on_device()
+        if target and my_slot() and boot_sealed(target):
+            why = ('this PC\'s vault is sealed to what started, but it was not opened at this start, so it could not be '
+                   'sealed for it')
+    elif result.startswith('kept the Secure Boot seal'):
+        target = vault_target() or vault_on_device()
+        if target and boot_sealed(target):
+            why = ('the vault is sealed to what started, but this start cannot predict the new start ('
+                   + result.split(': ', 1)[-1] + ')')
+    if why:
+        print(f'vault seal for the {what} not made: {why}', file=sys.stderr)
+        seal_held_note(what, why)
+        return False
+    seal_held_clear()
+    return True
 
 
 def promote():
@@ -2378,12 +2485,14 @@ def sd_wanted(state, kind, data_uuid='', wait=0):
 def sd_conf(state, kind, others=None):
     """loader.conf: a stick stays hidden (0); the PC's own disk (a desktop, or the stick's layout there) waits the
     admin's boot_menu.seconds (P313: whether or not another system is found), with Windows (or the first other
-    system) as the default when the admin chose "other", one is there and nothing is on trial."""
+    system) as the default when the admin chose "other", one is there and nothing is on trial. "other" means Windows
+    (owner, 24 December 2026): on a PC with Linux but not Windows next to the thin client, the thin client stays first."""
     if kind == 'stick' and boot_case() != 'disk':
         return tcsdboot.loader_conf(0, menu=False)   # P313: no loader screen on a stick (thinclient-start-key's)
     wanted = dict(menu_settings())
     default = tcsdboot.DEFAULT
-    if wanted['default'] == 'other' and others and not state.get('trial') and not state.get('boot_trial'):
+    if wanted['default'] == 'other' and tcsdboot.WINDOWS_ID in (others or {}) and not state.get('trial') \
+            and not state.get('boot_trial'):
         default = tcsdboot.OTHER_DEFAULT   # P249: our own lines (Windows first); systemd-boot's own lines are off
     return tcsdboot.loader_conf(wanted['seconds'], default)
 
@@ -2674,6 +2783,9 @@ def status():
                 note = gave_way_line(efi)
                 if note:
                     print(note)
+                held = seal_held_line(efi)
+                if held:
+                    print(held)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:   # P250: never a traceback
             print(f'boot state: not read ({state_label()}: {why(error)})')
         print(f"started by {loader_running() or 'a menu from before P223'}")

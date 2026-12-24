@@ -1,0 +1,36 @@
+{
+  "doctype": "DocType",
+  "name": "Thin Client TPM",
+  "module": "Cloud Integrations",
+  "custom": 0,
+  "autoname": "field:ek_sha256",
+  "in_create": 1,
+  "sort_field": "approved_on",
+  "sort_order": "DESC",
+  "title_field": "node_name",
+  "search_fields": "node_name,tpm_code",
+  "description": "P366: a thin client's TPM that the admin approved (its first approval). A TPM listed here, state Approved, approves its thin client again by itself and renews its private-network key, when its proof and start log pass. Blocked: never by itself. Delete a row to make the next approval the admin's again. Written only by the admin's approval of a waiting thin client.",
+  "field_order": ["ek_sha256", "node_name", "tpm_code", "state", "approved_by", "approved_on", "maker", "ek_certificate", "firmware_programs", "last_proof_on", "last_result"],
+  "fields": [
+    {"fieldname": "ek_sha256", "fieldtype": "Data", "label": "TPM", "reqd": 1, "unique": 1, "read_only": 1, "length": 64,
+     "description": "SHA-256 of the TPM's endorsement key: the TPM's own identity."},
+    {"fieldname": "node_name", "fieldtype": "Data", "label": "Thin client", "reqd": 1, "read_only": 1, "in_list_view": 1, "in_standard_filter": 1, "length": 80},
+    {"fieldname": "tpm_code", "fieldtype": "Data", "label": "TPM's code", "read_only": 1, "in_list_view": 1, "length": 6,
+     "description": "The six characters the approval page added to the code; the admin typed them."},
+    {"fieldname": "state", "fieldtype": "Select", "label": "State", "options": "Approved\nBlocked", "default": "Approved", "reqd": 1, "in_list_view": 1, "in_standard_filter": 1,
+     "description": "Blocked: this TPM never approves or renews its thin client by itself (our own list of blocked TPMs)."},
+    {"fieldname": "approved_by", "fieldtype": "Data", "label": "Approved by", "read_only": 1, "length": 140},
+    {"fieldname": "approved_on", "fieldtype": "Datetime", "label": "Approved on", "read_only": 1},
+    {"fieldname": "maker", "fieldtype": "Data", "label": "Maker", "read_only": 1, "length": 140,
+     "description": "As the thin client read it from its TPM (manufacturer, vendor, firmware, kind)."},
+    {"fieldname": "ek_certificate", "fieldtype": "Check", "label": "Has the maker's certificate", "read_only": 1},
+    {"fieldname": "firmware_programs", "fieldtype": "Small Text", "label": "Firmware's own programs", "read_only": 1,
+     "description": "The programs the PC's firmware ran before ours when it was approved (start log, PCR 4); a start with others waits for the admin."},
+    {"fieldname": "last_proof_on", "fieldtype": "Datetime", "label": "Last proof", "read_only": 1, "in_list_view": 1},
+    {"fieldname": "last_result", "fieldtype": "Data", "label": "Last result", "read_only": 1, "length": 40}
+  ],
+  "permissions": [
+    {"role": "System Manager", "read": 1, "write": 1, "delete": 1, "report": 1, "export": 1}
+  ],
+  "track_changes": 1
+}

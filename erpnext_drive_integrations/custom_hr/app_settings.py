@@ -288,6 +288,15 @@ SETTINGS = (
     Setting('thinclient_waiting_minutes', 30, 'number', 'Minutes a waiting thin client stays on the admin\'s page',
             'from its first message; after it the entry has expired (entry_expired) and the person restarts the thin '
             'client for a new code', 5, 120, phone=False),
+    # P366 (owner, 23 December 2026: "steps 3 and 4 on from day 1 / we do this way"): a thin client proves itself with
+    # its PC's TPM (private_network/tpm.py). Both on by default; a failed proof is always today's approval page.
+    Setting('thinclient_tpm_self_approve', 'yes', 'yes_no', 'Thin clients whose TPM the admin approved approve '
+            'themselves', 'after an update, a reinstall, an expired or moved stick or a Secure Boot update, when the '
+            'TPM proof and the start log pass; no: every one waits for the admin, with the TPM\'s code',
+            owner_only=True, phone=False),
+    Setting('thinclient_tpm_renew', 'yes', 'yes_no', 'Proven thin clients renew their private-network key at start',
+            'so the person always meets the sign-in screen; no: the key runs out after its days and the admin '
+            'approves again (or the TPM does, above)', owner_only=True, phone=False),
     # P302 (owner and MD, 19 December 2026, #225): a site's edge recorded by tapping its corners, with a typed distance
     # and direction for a corner nobody can reach (site_boundary_service `start` with `way=corners`).
     Setting('boundary_corner_points', 'yes', 'yes_no', 'Site edges may be recorded by tapping the corners',

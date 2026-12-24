@@ -314,10 +314,40 @@ class StartedOnce(unittest.TestCase):
 
     def start(self, facts, action, listing=LISTING):
         calls = []
+        self.efivars = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.efivars, True)
         with mock.patch.object(self.mod, 'efibootmgr', side_effect=lambda args: calls.append(args) or listing), \
+                mock.patch.object(self.mod, 'EFIVARS', str(self.efivars)), \
                 mock.patch.object(self.mod.subprocess, 'run') as run:
             result = self.mod.start_once(facts, action)
         return result, calls, run
+
+    def one_shot(self):
+        path = self.efivars / f'LoaderEntryOneShot-{self.mod.LOADER_GUID}'
+        return path.read_bytes()[4:].decode('utf-16-le').rstrip('\0') if path.exists() else ''
+
+    def test_the_installed_thin_client_starts_its_own_line_once_not_the_lists_default(self):
+        # Windows first, the remaining cases (owner, 24 December 2026): with boot_menu.default "other" the installed
+        # thin client's list starts Windows by default, so the stick's route names the thin client's good line too
+        self.start(found(installed=SETUP, state={'slot': 'B'}), ('installed',))
+        self.assertEqual(self.one_shot(), 'tc-z1-good-B')
+        self.start(found(installed=SETUP, state={'slot': 'A', 'trial': 'B'}), ('installed',))
+        self.assertEqual(self.one_shot(), '', 'a version on trial: the list starts the trial by itself')
+        self.start(found(), ('system', system('Windows')))
+        self.assertEqual(self.one_shot(), '', 'Windows chosen: no line of ours')
+
+    def test_after_an_update_from_the_stick_the_thin_client_starts_once(self):
+        self.efivars = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.efivars, True)
+        for way, want in (('staged', 'tc-z1-good-A'), ('sealed', 'tc-z1-good-A'), ('trial', '')):
+            facts = found(installed=SETUP, state={'slot': 'A'})
+            facts['way'] = way
+            for name in os.listdir(self.efivars):
+                os.unlink(self.efivars / name)
+            with mock.patch.object(self.mod, 'efibootmgr', return_value=LISTING), \
+                    mock.patch.object(self.mod, 'EFIVARS', str(self.efivars)):
+                self.mod.start_installed_next(facts)
+            self.assertEqual(self.one_shot(), want, way)
 
     def test_windows_linux_and_the_installed_thin_client_through_the_firmware(self):
         result, calls, run = self.start(found(), ('system', system('Windows')))

@@ -46,6 +46,17 @@ Development is assisted by AI agents (Claude Code).
   approval service next to Headscale (`integrations/headscale/thinclient_approval.py`). The ERP holds no Headscale
   key: only the service's address and its secret. Every approval, refusal and refused attempt goes to the Activity
   Log. Guide `docs/guides/thin-clients.md`, section 4; SOP `docs/sop/thin-client-approval.md`.
+- `tpm_proof.py` (no Frappe; unit-tested) and `tpm.py`: a thin client proves itself with its PC's TPM (P366 steps 1-4;
+  owner, 23 December 2026: "steps 3 and 4 on from day 1 / we do this way"). `challenge` and `prove` (open to anyone,
+  POST, 120 per address per hour; a challenge lasts two minutes and is used once) check the TPM's keys, its quote and
+  start log against the released starts (doctype Thin Client Released Start); a TPM the admin approved once (doctype
+  Thin Client TPM, pinned by `waiting.approve` when the waiting entry carries the TPM's six characters) then approves
+  itself through the approval service, or renews its key (`Service.renew`). Off switches
+  `thinclient_tpm_self_approve` and `thinclient_tpm_renew` (the owner). A failed proof refuses with a code and the PC
+  shows today's approval page. Removing or expiring a thin client on this page drops its pin (`tpm.forget`). Every
+  proof is an Activity Log row; a weekly line goes to the admins' alert inbox. `register_released_start` (the admin)
+  takes a version's `starts.json` (`integrations/thinclient/release_starts.py`). Guide `docs/guides/thin-clients.md`,
+  section 27; SOP `docs/sop/thin-client-tpm.md`.
 - `../www/thinclient-approvals.html`, `../www/thinclient_approvals.py`, `../public/private_network/waiting.js`: the
   page "Thin clients waiting" (`/thinclient-approvals`), in the Desk menu for the admin on sites with the service.
 - `../www/private-network.html`, `../www/private_network.py`: the page (`/private-network`).
@@ -100,6 +111,8 @@ Site settings (`site_config.json`, written by the deployment profile), never in 
 | `url` | none (required) | https on any name; http only on a private or tailnet address | operator |
 | `token` | none (required) | 32 to 200 characters of `A-Z a-z 0-9 . _ ~ -` (secret; never shown, logged or returned) | operator |
 | `thinclient_waiting_minutes` (Phone App Settings) | 30 | 5 to 120 | admin |
+| `thinclient_tpm_self_approve` (Phone App Settings) | yes | yes or no | owner |
+| `thinclient_tpm_renew` (Phone App Settings) | yes | yes or no | owner |
 
 The API key: `headscale apikeys create --expiration 90d` on the control server, kept in the password manager and the
 deployment profile; rotate it before it expires (`docs/sop/private-network-devices.md`).
@@ -109,6 +122,9 @@ deployment profile; rotate it before it expires (`docs/sop/private-network-devic
 `tests/test_private_network.py`: the settings and their ranges, who may act, codes and confirmations, the REST calls
 against a fake control server, and the page's calls on a fake site with the real module (the API key and the
 one-time key never reach a record).
+`tests/test_thinclient_tpm_proof.py` and `tests/test_thinclient_tpm_erp.py` (P366): the proof's checks against a TPM
+made in software (and on CI with tpm2-tools on swtpm), each refusal code, the PC's side, `/renew`, and the ERP's calls
+on a fake site.
 `tests/test_thinclient_approval.py`: the approval service, the rules, and `announce`, `waiting_list`, `approve`
 and `refuse` on a fake site (the admin, the typed match, the expiry, the listing, the log).
 

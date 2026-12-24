@@ -577,7 +577,13 @@ switch** (owner: "i decided against switchable"). They are off until the profile
   approval" and a code (a local page, `127.0.0.1:8767`), and an administrator approves it with
   `integrations/headscale/approve-thinclient.sh CODE`, or on the ERP's page "Thin clients waiting" (P234: while it
   waits the PC sends the ERP its code, name and machine key's public half once a minute, `lib/thinclient/tcwaiting.py`;
-  the admin approves after typing the last six characters the person reads out over the phone). Once the 30 days pass (set on the control server), the stick goes to the
+  the admin approves after typing the last six characters the person reads out over the phone). **P366** (owner, 23
+  December 2026): on a PC with a TPM 2.0 the code ends in six characters from its TPM, and the admin's approval records
+  that TPM; at later starts the PC proves itself (`lib/thinclient/tctpm.py`, tpm2-tools: a credential only its TPM
+  opens, a quote of PCRs 4, 7 and 9 and the start log), so an update, a reinstall, an expired or moved stick or a
+  Secure Boot update needs no approval, and its key renews itself before sign-in. A failed proof is the approval page
+  as before. `sbin/thinclient-tpm report` reads the TPM (step 1); `release_starts.py` lists a version's starts for the
+  ERP (guide `docs/guides/thin-clients.md`, section 27). Once the 30 days pass (set on the control server), the stick goes to the
   same approval: the code on screen, one command, no new key on the stick. **A PC without a TPM 2.0** binds the vault to
   its hardware fingerprint instead: SHA-256 over its labelled, stable IDs in a fixed order (DMI product UUID, board
   serial, CPU identifier, the first internal disk's serial, the first wired card's permanent address; never RAM),

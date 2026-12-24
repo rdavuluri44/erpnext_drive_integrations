@@ -692,6 +692,7 @@ def start_once(found, action):
             start_once_bios()
         else:
             if action[0] == 'installed':
+                installed_once(found)   # Windows first, the remaining cases: the thin client, not the list's default
                 setup = found['installed']
                 loaders = {tcfwentry.DESKTOP_LOADER.lower()} if setup['layout'] == 'desktop' else \
                     {tcfwentry.FALLBACK_LOADER.lower()}
@@ -1094,9 +1095,29 @@ def make_desk_room(found):
     return True
 
 
+def installed_once(found):
+    """Windows first, the remaining cases (owner, 24 December 2026: "go"): the firmware's BootNext starts the installed
+    thin client's own start list, and on a PC whose admin chose boot_menu.default "other" that list's default is
+    Windows, so the route would end there. So its systemd-boot also starts the thin client's good line once
+    (LoaderEntryOneShot, which it removes when it reads it). Not while a new version is on trial (the list's default is
+    the trial then), nor after an update that a GRUB start tries (way 'trial': GRUB does not read the variable). A
+    variable that cannot be written changes nothing else: the PC starts what its list starts."""
+    if not found.get('uefi') or not found.get('installed'):
+        return
+    state = found.get('state') or {}
+    if state.get('trial') or state.get('boot_trial') or found.get('way') == 'trial':
+        return
+    try:
+        one_shot(f"tc-z1-good-{state.get('slot') or 'A'}")
+    except OSError as exc:
+        log(f'the installed thin client\'s one-time start line was not written: {exc}')
+
+
 def start_installed_next(found):
     """The installed thin client starts at the next start (the stick may stay in): the firmware's BootNext (UEFI) or
-    GRUB's tc_once (BIOS). Not set up: the PC starts what it starts by default, as after any restart."""
+    GRUB's tc_once (BIOS), and its systemd-boot starts the thin client once (installed_once). Not set up: the PC starts
+    what it starts by default, as after any restart."""
+    installed_once(found)
     try:
         if found['uefi']:
             loaders = {tcfwentry.DESKTOP_LOADER.lower()} if found['installed']['layout'] == 'desktop' else \

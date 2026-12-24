@@ -1177,6 +1177,8 @@ browser's home page is the Desk). If a page ever fills the screen with no way ba
 - SOP: [Enrolling a company's thin clients](../sop/thin-client-enrolment.md) (P235: the company's enrolment, a PC's
   first start with the address and one approval code, the reset, the refusals).
 - SOP: [Approving a thin client](../sop/thin-client-approval.md) (on the page, over the phone, or with the typed code; P234).
+- SOP: [A thin client's TPM](../sop/thin-client-tpm.md) (P366: reading a PC's TPM, taking its trust away, registering a
+  release's starts).
 - SOP: [Removing Windows or Linux from a thin-client PC](../sop/thin-client-remove-other-system.md) (P266).
 - SOP: [Looking inside a thin client](../sop/thin-client-look-inside.md) (P287: the admins' SSH on the private network,
   by key, and `tc-diag`).
@@ -4813,3 +4815,121 @@ uses the same BootNext); and how long the round trip takes.
 3. With someone signed in to Windows by itself (auto sign-in): the result says "not restarted", the PC stays in Windows.
 
 Written with AI assistance (Claude Code).
+
+## 27. The PC proves itself with its TPM: no repeat approvals, on the private network before sign-in (P366 steps 1-4)
+
+The owner, 22 and 23 December 2026: "i) skip admin approve ii) login to vpn well before user signin"; "steps 3 and 4 on
+from day 1 / we do this way". Condition (d), two weeks report-only first, was dropped by the owner; step 2's reports
+still run, so every proof is recorded. A failed proof always means today's approval page, never a blocked PC.
+
+### Workflow
+
+- **A new PC, first approval (unchanged for people).** The PC asks the control server to join and shows today's
+  approval page with the same texts. On a PC with a TPM 2.0 the code ends in six more characters, taken from the TPM's
+  own endorsement key (condition a). The person reads the code out; the admin types its last six on "Thin clients
+  waiting", as before (`docs/sop/thin-client-approval.md`). That approval also records ("pins") this exact TPM in the
+  ERP (doctype Thin Client TPM): the TPM's identity, its six characters, the node's name, who approved and when, and the
+  firmware's own start programs seen at that start.
+- **An approved PC after an update, a reinstall, an expired or moved stick, a Secure Boot update, a vault that did not
+  open (new).** The PC asks to join and, before the page shows, proves itself with its TPM. When the ERP knows this
+  TPM for this name and the start is one of ours, the approval service approves it at once: no approval page, the PC
+  goes straight to the start screen and the sign-in. If it has not joined within a minute after that, the approval page
+  shows as today.
+- **The proof fails** (another TPM, a TPM nobody approved, a start that is not ours, Secure Boot off, no ERP, no TPM):
+  today's approval page, as for a first approval. The reason is in the Activity Log and the PC's own log.
+- **Before sign-in (new).** A PC that joins with its saved node proves itself too, and the ERP moves its key's expiry
+  on (the setting's days, as an approval does), so the person always meets the sign-in screen.
+- **Step 1, reading the TPMs.** `thinclient-tpm report` (root, over SSH, P287) prints the TPM's maker, vendor strings,
+  firmware version, firmware TPM or chip, its six characters, whether the maker's EK certificate is in it, and the start
+  log's programs. Changes nothing.
+- **Step 2, the reports.** Every proof writes an Activity Log row "Thin client TPM proof: <result>: <name>", and once a
+  week the admins' alert inbox gets one line with the week's counts by result.
+
+### Logic
+
+- **What the proof is.** The ERP gives a one-time challenge: a secret only the TPM with that endorsement key can open,
+  and only for an attestation key held in that same TPM (TPM2_MakeCredential / ActivateCredential, condition b). The PC
+  answers with the secret and a TPM quote of PCRs 4, 7 and 9 over a value made of the secret, the control server's
+  code, the machine key and the name, signed by the attestation key, together with its start log and command line.
+  The ERP checks, in this order, and refuses with the first code that fails (table below): the challenge, the secret,
+  the quote and its signer, the quoted value, the PCRs, the start log against the quote, Secure Boot on, and the start.
+  A challenge lasts two minutes and is used once.
+- **What counts as our start (condition c).** Allowed without approval: a change of PCR 7 (a Secure Boot key or
+  block-list update), any released version's programs, and the firmware's own start programs seen at the first
+  approval. Not allowed: a shim, boot loader or kernel (the last three start programs in PCR 4), start-up files or a
+  command line that no released version has (PCR 9), a tool's or the menu's start (a command line with a reset, a
+  wipe, a shell or another target), and Secure Boot off. A vault that does not open never alone gets a new network
+  key: only a passing proof does.
+- **What the ERP knows.** A TPM is known only after an admin approved its PC with the TPM's six characters. A TPM
+  approved under one name approves only that name; a PC removed or expired on the Devices page loses its pin, so it
+  needs the admin again; a pin marked Blocked never approves itself. Removing or expiring a node directly on the
+  control server (its command line) does not remove the pin: use the Devices page, or block the pin (SOP).
+- **Makers' certificates (condition e).** Not yet checked: the PCs' certificates are read in step 1 first. Until then
+  the PC is pinned by its key at the first approval, as condition (e) allows.
+- **Released starts.** A version's starts are listed in the ERP (doctype Thin Client Released Start) when it is
+  released: `integrations/thinclient/release_starts.py` writes them from the release folder, and the release
+  registers them (`tpm.register_released_start`, System Manager). With no released start listed, every proof falls
+  back to the approval page.
+- **What it does not prove.** How the PC started and which TPM it is; not what runs an hour later, nor who sits at the
+  PC. Anyone with the firmware setup can switch the TPM or Secure Boot off; that only loses the trust (today's
+  approval), it cannot fake it.
+
+### Code
+
+| Where | What |
+|---|---|
+| `erpnext_drive_integrations/private_network/tpm_proof.py` | the checks, pure: keys (`check_ek`, `check_ak`, `tpm_code`), `make_credential`, `verify`, the start rules (`released_start`, `base_cmdline`), `released_entry` |
+| `erpnext_drive_integrations/private_network/tpm.py` | the ERP calls: `challenge`, `prove` (guests, rate-limited), `pin_after_approval`, `forget`, `register_released_start`, `weekly_line` (hooks, weekly) |
+| `private_network/waiting.py`, `thinclient_approval.py`, `api.py`, `rules.py` | the six characters on the waiting page and in the typed code; the pin at the admin's approval; the pin dropped on remove and expire; a typed code with the six still approves |
+| `integrations/headscale/thinclient_approval.py` | `/renew`: a thin-client node with this machine key and name gets its expiry moved on; its own daily limit (`renew_per_day`, 500, 1 to 2000) |
+| `integrations/headscale/approve-thinclient.sh` | a code with the TPM's six is tried again without them |
+| `integrations/thinclient/rootfs/usr/local/lib/thinclient/tctpm.py`, `sbin/thinclient-tpm`, `sbin/thinclient-tailnet` (`tpm_proof`, `shown_code`, `wait_for_approval`, `cmd_up`) | the PC's side, with tpm2-tools; never raises; not on a desk VM |
+| `integrations/thinclient/release_starts.py` | a version's starts, for the ERP |
+| tests | `tests/test_thinclient_tpm_proof.py` (the checks with a TPM made in software; on CI the whole proof with tpm2-tools on swtpm), `tests/test_thinclient_tpm_erp.py` |
+
+Refusal codes (the PC's log and the Activity Log): `challenge_unknown`, `secret_mismatch`, `quote_malformed`,
+`quote_signer`, `quote_signature`, `quote_nonce`, `quote_pcrs`, `log_malformed`, `log_mismatch`, `secure_boot_off`,
+`start_programs`, `start_kernel`, `start_initrd`, `start_cmdline`; at the challenge `ek_malformed`, `ek_not_standard`,
+`ak_malformed`, `ak_not_attestation`; and `tpm_blocked`, `tpm_other_name`, `renew_off`, the approval service's
+`unknown_node` and `node_expired`. Results that are not refusals: `approved`, `renewed`, `recorded` (a TPM nobody
+approved yet: the page shows).
+
+| Setting | Default | Range | Who |
+|---|---|---|---|
+| `thinclient_tpm_self_approve` (Phone App Settings) | yes | yes or no | the owner; no: every PC waits for the admin |
+| `thinclient_tpm_renew` (Phone App Settings) | yes | yes or no | the owner; no: keys run out after their days |
+| `renew_per_day` (approval service) | 500 | 1 to 2000 | the operator |
+
+### Setup checklist
+
+1. The approval service is updated (its `/renew`), and the control server's approval command.
+2. The ERP has the two doctypes (migrate) and the settings at their defaults.
+3. Each released version's starts are registered (`release_starts.py`, then `tpm.register_released_start`).
+4. Each PC is approved once by the admin with its TPM's six characters (`docs/sop/thin-client-approval.md`).
+5. To take one PC's trust away: `docs/sop/thin-client-tpm.md`.
+
+## 28. The update's seal before a slot switch, the seal's prediction, and the thin client first once (update after 20261224)
+
+### The seal before a slot switch (owner, 23 December 2026)
+
+- **Before:** the stick's update could switch slots although the step that seals the vault for the new slot had quietly
+  done nothing: the switch went on with no seal, the new slot's vault did not open, and the start gave way.
+- **Now:** `thinclient-stick` (`sealed_for_next`) lets the switch go only when the seal was made, or when this device's
+  vault needs none (no vault, or a vault not sealed to what started). When the vault is sealed to what started and the
+  seal step made nothing, or failed, the switch is held: the PC stays on the version it runs, and `thinclient-stick
+  status` prints "A NEW VERSION WAITS FOR ITS SEAL: ... the PC stays on the version it runs" (support and SSH only; no
+  new text on any screen). The next update tries again.
+- **The prediction (owner, 22 December 2026):** systemd-boot joins several start-up files into one and pads each but
+  the last to 4 bytes before the kernel measures them; the seal's prediction (`seal_starts`, `tcseal.initrd_digest`)
+  now does the same, so an entry with two start-up files is sealed right.
+
+### The thin client first, once, from the stick (owner, 23 December 2026)
+
+- The stick's "Start installed thin client", and the restart after "Update the installed thin client from this
+  stick", start the installed thin client once (a one-time entry for the next start), whatever the PC's list starts
+  first; later starts follow the list as before.
+- On a PC with Linux, not Windows, next to the thin client, `boot_menu.default` `other` keeps the thin client first:
+  "Windows first" is only for Windows.
+- **Code:** `thinclient-menu` (`installed_once`), `thinclient-stick` (`windows_found`, `menu`, `sd_conf`,
+  `sealed_for_next`, `boot_sealed`), `tcseal.py` (`initrd_digest`); tests `tests/test_thinclient_menu.py`,
+  `tests/test_thinclient_install.py`, `tests/test_thinclient_seal.py`.

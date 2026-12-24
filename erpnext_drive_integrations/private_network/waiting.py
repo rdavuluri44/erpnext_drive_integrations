@@ -142,12 +142,13 @@ def _logged(action, entry_id, fn):
 
 @_whitelist(allow_guest=True, methods=['POST'])
 @_limited
-def announce(code=None, machine_key=None, name=None):
-    """A waiting thin client's message. Answers {"ok": true}; it never says whether an entry is new."""
+def announce(code=None, machine_key=None, name=None, tpm=None):
+    """A waiting thin client's message. Answers {"ok": true}; it never says whether an entry is new. tpm (P366): the
+    six characters a PC with a TPM 2.0 adds to its code; the admin then types those."""
     if not frappe.conf.get('cloud_thinclient_approval'):
         _refuse('Not available.', 'not_available')
     try:
-        fields = rules.announced(code, machine_key, name)
+        fields = rules.announced(code, machine_key, name, tpm)
     except rules.RuleError as error:
         _refuse(str(error), error.code)
     now = time.time()
@@ -165,6 +166,8 @@ def announce(code=None, machine_key=None, name=None):
                     'too_many_waiting')
         entry = dict(fields, id=key, first_seen=now, status='waiting')
     entry.update(last_seen=now, address=str(getattr(frappe.local, 'request_ip', '') or '')[:45])
+    if fields.get('tpm'):
+        entry['tpm'] = fields['tpm']
     frappe.cache.hset(CACHE, key, entry)
     return {'ok': True}
 
@@ -207,7 +210,7 @@ def _approve(config, entry_id, last6):
                 'client; it shows a new code.', 'entry_expired')
     if state != 'waiting':
         _refuse('This thin client is no longer waiting. Refresh the list.', 'not_waiting')
-    if not rules.matches(entry['code'], last6):
+    if not rules.matches(rules.shown(entry), last6):
         _refuse(f'The {rules.TYPED} characters you typed are not the end of this code. Ask the person to read the '
                 'code on the screen again; approve only when it matches.', 'code_mismatch')
     if not frappe.db.sql('SELECT GET_LOCK(%s, %s)', (LOCK, LOCK_SECONDS))[0][0]:
@@ -228,6 +231,9 @@ def _approve(config, entry_id, last6):
         frappe.db.sql('SELECT RELEASE_LOCK(%s)', (LOCK,))
     _record('approved', result['name'], f'Thin client {result["name"]} (device {result["node_id"]}) was approved '
             f'and is on the network until {result["until"] or "its expiry"}.')
+    if entry.get('tpm'):   # P366: the admin approved this exact TPM; pinned when the PC proved it just before
+        from erpnext_drive_integrations.private_network import tpm
+        tpm.pin_after_approval(entry)
     return {'ok': True, 'name': result['name'], 'node_id': result['node_id'], 'until': result['until']}
 
 

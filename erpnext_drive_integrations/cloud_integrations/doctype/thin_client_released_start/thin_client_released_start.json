@@ -1,0 +1,24 @@
+{
+  "doctype": "DocType",
+  "name": "Thin Client Released Start",
+  "module": "Cloud Integrations",
+  "custom": 0,
+  "autoname": "field:version",
+  "in_create": 1,
+  "sort_field": "version",
+  "sort_order": "DESC",
+  "description": "P366: what a released thin-client version starts with (its starts.json, from release_starts.py), registered by the release. A thin client approves itself only when its start log shows programs, a kernel, start-up files and a command line listed here.",
+  "field_order": ["version", "shim", "loader", "kernel", "initrd", "cmdline"],
+  "fields": [
+    {"fieldname": "version", "fieldtype": "Data", "label": "Version", "reqd": 1, "unique": 1, "read_only": 1, "in_list_view": 1, "length": 64},
+    {"fieldname": "shim", "fieldtype": "Data", "label": "shim (Authenticode SHA-256)", "reqd": 1, "read_only": 1, "length": 64},
+    {"fieldname": "loader", "fieldtype": "Data", "label": "systemd-boot (Authenticode SHA-256)", "reqd": 1, "read_only": 1, "length": 64},
+    {"fieldname": "kernel", "fieldtype": "Data", "label": "Kernel (Authenticode SHA-256)", "reqd": 1, "read_only": 1, "length": 64},
+    {"fieldname": "initrd", "fieldtype": "Data", "label": "Start-up files (SHA-256)", "reqd": 1, "read_only": 1, "length": 64},
+    {"fieldname": "cmdline", "fieldtype": "Small Text", "label": "Command line", "reqd": 1, "read_only": 1}
+  ],
+  "permissions": [
+    {"role": "System Manager", "read": 1, "delete": 1, "report": 1, "export": 1}
+  ],
+  "track_changes": 0
+}

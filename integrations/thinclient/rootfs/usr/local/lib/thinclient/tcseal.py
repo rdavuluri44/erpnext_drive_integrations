@@ -224,6 +224,21 @@ def entry(root, path):
     return files[0], files[1:], ' '.join(words)
 
 
+def initrd_digest(blobs):
+    """What the kernel's EFI stub measures into PCR 9 for an entry's initrd lines: systemd-boot hands the kernel all of
+    them as one, each but the last padded with zeros to a multiple of 4 bytes (systemd `src/boot/boot.c`
+    `initrd_prepare()`; the last one's pad is kept out of the size since systemd issue 35439). Found in the test of
+    22 December 2026: a start with two initrd lines (a test stick's add-on last) was predicted without the padding, so
+    its seal did not open. A release boot line has one initrd line: nothing is padded."""
+    joined = hashlib.sha256()
+    blobs = list(blobs)
+    for i, blob in enumerate(blobs):
+        joined.update(blob)
+        if i < len(blobs) - 1 and len(blob) % 4:
+            joined.update(b'\0' * (4 - len(blob) % 4))
+    return joined.digest()
+
+
 def cmdline_digest(cmdline):
     """What the kernel's EFI stub (PCR 9) and systemd-boot 257 (PCR 12) measure for a Type #1 entry: the command line
     as systemd-boot passes it, in UTF-16 with its closing NUL (seen in the event log, 12 December 2026; systemd's own

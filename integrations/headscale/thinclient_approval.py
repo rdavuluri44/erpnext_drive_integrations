@@ -3,14 +3,23 @@
 admin's approvals of waiting thin clients in the ERP, next to the control server.
 
 Why a service: Headscale v0.29.8 has no scoped API keys; any key can do everything (users, keys, policy, every node).
-The ERP must not hold one. This service holds it, on the control server's host, and offers two operations only:
+The ERP must not hold one. This service holds it, on the control server's host, and offers three operations only:
 
   POST /approve   {"code": "<the code the thin client shows>", "machine_key": "<32 hex>", "name": "<node name>"}
   POST /reject    {"code": "<the code>"}: the waiting request is turned down (Headscale's auth/reject)
+  POST /renew     {"machine_key": "<32 hex>", "name": "<node name>"}: P366 step 4 (owner, 23 December 2026: "steps 3
+                  and 4 on from day 1"), a thin client the ERP found proven by its TPM gets its expiry moved on, so it
+                  stays on the private network; only a node that is a thin client, has that machine key and name, and
+                  has not run out yet
   GET  /healthz
 
 Headscale 0.29.8 cannot list waiting requests, so the ERP's list of waiting thin clients comes from the thin clients
 themselves (each sends the ERP its code, name and machine key while it waits); this service only acts on a code.
+
+`/renew` finds the one node with that machine key and name, checks it has the thin-client tag and no other and that its
+expiry has not passed (a node that ran out is approved again, by the admin or by its TPM proof through `/approve`), and
+sets its expiry HEADSCALE_THINCLIENT_EXPIRY_DAYS from now. It counts its own renewals per UTC day and refuses past
+`RENEWALS_PER_DAY_MAX`.
 
 `/approve` registers the waiting request under one Headscale user (`HEADSCALE_USER`, which the policy gives no rights,
 so a node is nothing until it is tagged), checks that the node it got is the thin client that announced itself (its
@@ -32,6 +41,7 @@ Settings (environment, `/etc/headscale-thinclient-approval.env`; the unit `syste
   HEADSCALE_USER          thinclient-approvals: the Headscale user the waiting node is registered under
   THINCLIENT_NAME_PREFIX  thinclient: the thin clients' `hostname_prefix`; names are <prefix>[-<6 hex>][-weak]
   APPROVALS_PER_DAY_MAX   100 (1 to 100)
+  RENEWALS_PER_DAY_MAX    500 (1 to 2000): P366, thin clients renew once per start
   HEADSCALE_THINCLIENT_EXPIRY_DAYS  30 (1 to 365), the same setting as expire_thinclients.py
 
 Secrets come as systemd credentials (`LoadCredential=`), never in the environment: `headscale-api-key` (the Headscale
@@ -59,6 +69,7 @@ NAME = re.compile(r'[a-z][a-z0-9-]{0,62}')
 BODY_MAX = 1024
 TIMEOUT = 15
 PER_DAY = (1, 100, 100)
+RENEW_PER_DAY = (1, 2000, 500)
 EXPIRY_DAYS = (1, 365, 30)
 PORT = (1024, 65535, 8087)
 
@@ -139,6 +150,7 @@ def settings(env, credentials):
     return {'bind': str(bind), 'port': _number(env, 'APPROVAL_PORT', PORT), 'allow': allow,
             'headscale': headscale_url(env.get('HEADSCALE_URL')), 'user': user, 'prefix': prefix,
             'per_day': _number(env, 'APPROVALS_PER_DAY_MAX', PER_DAY),
+            'renew_per_day': _number(env, 'RENEWALS_PER_DAY_MAX', RENEW_PER_DAY),
             'expiry_days': _number(env, 'HEADSCALE_THINCLIENT_EXPIRY_DAYS', EXPIRY_DAYS),
             'api_key': api_key, 'token_sha256': token_sha256}
 
@@ -160,6 +172,20 @@ def request_fields(body):
             and isinstance(name, str) and NAME.fullmatch(name)):
         raise Refused(400, 'bad_request', 'a field is not in its form')
     return code, key, name
+
+
+def renew_fields(body):
+    """The two fields of a renewal (P366), checked; anything else in the request is refused."""
+    try:
+        data = json.loads(body.decode('utf-8'))
+    except (UnicodeDecodeError, ValueError):
+        raise Refused(400, 'bad_request', 'not JSON')
+    if not isinstance(data, dict) or set(data) != {'machine_key', 'name'}:
+        raise Refused(400, 'bad_request', 'exactly machine_key and name')
+    key, name = data['machine_key'], data['name']
+    if not (isinstance(key, str) and MACHINE_KEY.fullmatch(key) and isinstance(name, str) and NAME.fullmatch(name)):
+        raise Refused(400, 'bad_request', 'a field is not in its form')
+    return key, name
 
 
 def reject_fields(body):
@@ -274,6 +300,44 @@ def approve(config, client, counter, code, machine_key, name, now=None):
             'approved_today': count}
 
 
+def _expiry(value):
+    """Headscale's expiry (RFC 3339, nanoseconds possible) as an aware datetime; None for none (no expiry)."""
+    text = str(value or '')
+    match = re.fullmatch(r'(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})', text)
+    if not match or text.startswith('0001-'):
+        return None
+    zone = '+00:00' if match.group(3) == 'Z' else match.group(3)
+    return datetime.datetime.fromisoformat(match.group(1) + zone)
+
+
+def renew(config, client, counter, machine_key, name, now=None):
+    """P366 step 4: move a proven thin client's expiry on. Returns its id and the new expiry."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    if not thin_client_name(name, config['prefix']):
+        raise Refused(409, 'not_a_thin_client', 'the name is not a thin client\'s')
+    if counter.today(now)[1] >= config['renew_per_day']:
+        raise Refused(429, 'daily_limit', 'the service\'s own daily limit of renewals is reached')
+    nodes = client.call('GET', 'node').get('nodes') or []
+    found = [n for n in nodes if isinstance(n, dict)
+             and str(_field(n, 'machineKey', 'machine_key') or '').startswith('mkey:' + machine_key)
+             and str(_field(n, 'name', 'givenName', 'given_name') or '') == name]
+    if len(found) != 1:
+        raise Refused(404, 'unknown_node', 'no single node has this machine key and name')
+    node = found[0]
+    node_id = str(_field(node, 'id') or '')
+    tags = [t for t in (node.get('tags') or []) if isinstance(t, str)]
+    if not re.fullmatch(r'[0-9]{1,12}', node_id) or set(tags) != {TAG}:
+        raise Refused(409, 'not_a_thin_client', 'the node is not a thin client')
+    ends = _expiry(node.get('expiry'))
+    if ends is not None and ends <= now:
+        raise Refused(409, 'node_expired', 'the node ran out: it is approved again, not renewed')
+    until = now + datetime.timedelta(days=config['expiry_days'])
+    client.call('POST', f'node/{node_id}/expire', query={'expiry': until.strftime('%Y-%m-%dT%H:%M:%SZ')})
+    count = counter.add(now)
+    log(f'renewed: node {node_id} ({name}) until {until:%Y-%m-%d}; {count} today')
+    return {'ok': True, 'node_id': node_id, 'name': name, 'until': until.strftime('%Y-%m-%d')}
+
+
 def reject(client, code):
     """Turn the waiting request down. Headscale answers an error for a code it does not have: unknown_code."""
     try:
@@ -303,7 +367,7 @@ def authorised(config, address, header):
     return None if hmac.compare_digest(given, config['token_sha256']) else 'unauthorised'
 
 
-def handler(config, client, counter):
+def handler(config, client, counter, renewals=None):
     class Approval(BaseHTTPRequestHandler):
         timeout = 10
         server_version = 'thinclient-approval'
@@ -327,7 +391,7 @@ def handler(config, client, counter):
             self.answer(404, {'ok': False, 'code': 'not_found'})
 
         def do_POST(self):
-            if self.path not in ('/approve', '/reject'):
+            if self.path not in ('/approve', '/reject', '/renew'):
                 return self.answer(404, {'ok': False, 'code': 'not_found'})
             problem = authorised(config, self.client_address[0], self.headers.get('Authorization'))
             if problem:
@@ -343,11 +407,14 @@ def handler(config, client, counter):
                 body = self.rfile.read(length)
                 if self.path == '/reject':
                     return self.answer(200, reject(client, reject_fields(body)))
+                if self.path == '/renew':
+                    key, name = renew_fields(body)
+                    return self.answer(200, renew(config, client, renewals or counter, key, name))
                 code, key, name = request_fields(body)
                 return self.answer(200, approve(config, client, counter, code, key, name))
             except Refused as error:
                 if error.code in ('bad_request', 'daily_limit', 'unknown_code', 'headscale_unreachable',
-                                  'headscale_refused'):
+                                  'headscale_refused', 'unknown_node', 'node_expired'):
                     log(f'refused {error.code}')
                 return self.answer(error.status, {'ok': False, 'code': error.code})
 
@@ -367,7 +434,8 @@ def main():
     state = os.environ.get('STATE_DIRECTORY') or '/var/lib/headscale-thinclient-approval'
     client = Headscale(config['headscale'], config['api_key'])
     counter = Counter(os.path.join(state.split(':')[0], 'approvals-per-day.json'))
-    server = HTTPServer((config['bind'], config['port']), handler(config, client, counter))   # one request at a time
+    renewals = Counter(os.path.join(state.split(':')[0], 'renewals-per-day.json'))
+    server = HTTPServer((config['bind'], config['port']), handler(config, client, counter, renewals))   # one at a time
     log(f'listening on {config["bind"]}:{config["port"]} for {len(config["allow"])} address(es); '
         f'at most {config["per_day"]} approvals a day')
     server.serve_forever()
