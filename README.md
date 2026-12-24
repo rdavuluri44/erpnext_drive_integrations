@@ -85,12 +85,12 @@ key attestation sample library by The Android Open Source Project (Apache-2.0), 
 (play-services-location), Gradle, Synapse, Matrix Authentication Service, matrix-rust-sdk, Sygnal, Firebase
 Cloud Messaging (Google service), Element Web, LiveKit server, lk-jwt-service, Element Call, Kokoro-82M by
 hexgrad (Apache-2.0), ONNX by onnx-community, misaki by hexgrad (Apache-2.0), ICT FaceKit by the USC Institute
-for Creative Technologies (MIT), Chromium (FIDO hybrid test vectors), sway, UltraVNC Viewer, TPM makers'
-certificates (Microsoft's TrustedTpm.cab), QEMU, StevenBlack/hosts, ClamAV, Eclipse Temurin (OpenJDK builds by
-Adoptium), Podman, rasterio, GDAL, NumPy, Pillow, PMTiles (format specification v3), Sentinel-2 Level-2A
-(Copernicus), through Earth Search, Copernicus DEM GLO-30, Microsoft Global ML Building Footprints and
-LocalSend (its open file-sharing protocol). Used before: Raven (removed from the ERP image in P108 (owner, 27
-November 2026); Matrix replaces it as the internal chat (P73)), Collabora Online (used until November 2026,
+for Creative Technologies (MIT), Chromium (FIDO hybrid test vectors), sway, UltraVNC Viewer, tpm2-tss, TPM
+makers' certificates (Microsoft's TrustedTpm.cab), QEMU, StevenBlack/hosts, ClamAV, Eclipse Temurin (OpenJDK
+builds by Adoptium), Podman, rasterio, GDAL, NumPy, Pillow, PMTiles (format specification v3), Sentinel-2
+Level-2A (Copernicus), through Earth Search, Copernicus DEM GLO-30, Microsoft Global ML Building Footprints
+and LocalSend (its open file-sharing protocol). Used before: Raven (removed from the ERP image in P108 (owner,
+27 November 2026); Matrix replaces it as the internal chat (P73)), Collabora Online (used until November 2026,
 replaced by ONLYOFFICE Docs, P42), cage (thin clients (P166): the Wayland kiosk compositor that showed one
 full-screen browser; retired 11 December 2026 (P219): it shows one window only, so the Web app needs sway, and
 its Debian package pulls in Xwayland), iPXE (thin clients (P166): the network boot loader served over TFTP by

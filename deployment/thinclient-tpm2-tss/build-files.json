@@ -1,0 +1,40 @@
+{
+  "_comment": "Owner, 24 December 2026 (\"b\": build the fixed tpm2-tss ourselves): the publisher's files our build of tpm2-tss 4.1.7 for the thin-client image is made from (integrations/thinclient/packages/tpm2-tss/build-debs.sh, register THINCLIENT-24): upstream's signed release tarball and its signature, and Debian's 4.1.3-1.2 source package from the image's Debian snapshot, each with its publisher URL and SHA-256. Read by tools/upstream_copies.py, which keeps our own copy of each file (P124), so a rebuild never depends on GitHub or snapshot.debian.org still serving them. The source our .debs are built from (the orig tarball made from the signed tag, and our .dsc and .debian.tar.xz) is in that folder itself.",
+  "files": [
+    {
+      "name": "tpm2-tss-4.1.7.tar.gz",
+      "url": "https://github.com/tpm2-software/tpm2-tss/releases/download/4.1.7/tpm2-tss-4.1.7.tar.gz",
+      "sha256": "d54293e9dab7f6457783c229ed63737912cfed22443aa52534af3498a70f45c3",
+      "size": 1828406,
+      "licence": "BSD-2-Clause"
+    },
+    {
+      "name": "tpm2-tss-4.1.7.tar.gz.asc",
+      "url": "https://github.com/tpm2-software/tpm2-tss/releases/download/4.1.7/tpm2-tss-4.1.7.tar.gz.asc",
+      "sha256": "def2c280c061962fb96e880f1d243bb131e8dfef05979b884c9fcbfb628a8d3a",
+      "size": 659,
+      "licence": "BSD-2-Clause"
+    },
+    {
+      "name": "tpm2-tss_4.1.3-1.2.dsc",
+      "url": "https://snapshot.debian.org/archive/debian/20261221T000000Z/pool/main/t/tpm2-tss/tpm2-tss_4.1.3-1.2.dsc",
+      "sha256": "84d79c94764446b6c7ff8d32ec739642646f6e9ddb98976c9b5609f06479c5fa",
+      "size": 3743,
+      "licence": "BSD-2-Clause; Debian packaging GPL-3"
+    },
+    {
+      "name": "tpm2-tss_4.1.3.orig.tar.gz",
+      "url": "https://snapshot.debian.org/archive/debian/20261221T000000Z/pool/main/t/tpm2-tss/tpm2-tss_4.1.3.orig.tar.gz",
+      "sha256": "8a389bda64690910e7af7deaf64703a3faed416dc538c9c3e4f893f24893524d",
+      "size": 1231980,
+      "licence": "BSD-2-Clause"
+    },
+    {
+      "name": "tpm2-tss_4.1.3-1.2.debian.tar.xz",
+      "url": "https://snapshot.debian.org/archive/debian/20261221T000000Z/pool/main/t/tpm2-tss/tpm2-tss_4.1.3-1.2.debian.tar.xz",
+      "sha256": "8fd8d4c04b343b9554dd92ae0736aeefa2d41e442f8b7a389a9d6188d0ce517a",
+      "size": 22388,
+      "licence": "GPL-3 (Debian packaging)"
+    }
+  ]
+}

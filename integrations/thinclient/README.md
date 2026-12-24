@@ -28,6 +28,10 @@ systemd -> thinclient-kiosk.service: user "kiosk" -> sway -> Chromium --kiosk on
 - **System:** Debian 13 (trixie), built by `build.sh` with `mmdebstrap` from a pinned snapshot of the Debian
   archive (`snapshot.debian.org`), so one profile and one commit give the same package versions. Packages are
   installed without "recommends"; manuals, documentation (except the copyright files) and translations are left out.
+  One exception, built by us: tpm2-tss 4.1.7 (`packages/tpm2-tss/`, Debian's own packaging on the signed upstream
+  tag) replaces Debian 13's 4.1.3-1.2, which has open upstream advisories; its .debs are pinned by SHA-256 in
+  `thinclient.py` (`OWN_DEBS`), and the build stops if any other tpm2-tss version is in the image (24 December 2026,
+  register THINCLIENT-24).
 - **Boot: Debian's `live-boot`.** The stick reads its system as it runs (no `toram` since 7 December 2026: copying
   the whole system into memory first made the start slow; the stick stays in anyway, it holds TC_DATA). The desktop
   option keeps `toram`, because its system sits on TC_DATA, which must be free for the vault file. Chosen over mkosi: live-boot's initramfs keeps the

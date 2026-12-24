@@ -249,6 +249,40 @@ CORE_PACKAGES = [
 # against the SHA-256 the publisher lists beside it (https://pkgs.tailscale.com/stable/).
 TAILSCALE = {'version': '1.104.4', 'sha256': '624ea093d47d62cf56f17b8332d74b8decda4a1faa610ebc60a1de334b2b3dc9',
              'base': 'https://pkgs.tailscale.com/stable'}
+# Debian packages built by us (owner, 24 December 2026: "b", build the fixed tpm2-tss ourselves). Debian 13 has
+# tpm2-tss 4.1.3-1.2, with upstream advisories (three high) fixed in 4.1.4 and later, and no fixed trixie build. Our
+# 4.1.7 build (packages/tpm2-tss: Debian's own packaging on the signed upstream tag, by build-debs.sh) replaces every
+# installed package of that source in the base (customize-base.sh), each .deb checked against its SHA-256 here, and
+# the base refuses an image holding any other version of the source. Retire when Debian 13 ships 4.1.4 or later
+# (docs/upstream-customizations.md THINCLIENT-24).
+OWN_DEBS = {
+    'tpm2-tss': {'version': '4.1.7-0unformat1~deb13', 'folder': 'packages/tpm2-tss', 'files': {
+        'libtss2-esys-3.0.2-0t64_4.1.7-0unformat1~deb13_amd64.deb':
+            '00038f83922be845e712bd38f41eb6dc7703d9bbd10b2a25589e2fda59c753dc',
+        'libtss2-fapi1t64_4.1.7-0unformat1~deb13_amd64.deb':
+            'db03934c7383bdbf18e679cc78c27ce9fcf9f3c0ed25b25084ef530d3f6e4721',
+        'libtss2-mu-4.0.1-0t64_4.1.7-0unformat1~deb13_amd64.deb':
+            'e039ed4b5b3bb7f6be0d255cb6ea7d31a965a2c02d49bd9c6cdc581afb671be3',
+        'libtss2-rc0t64_4.1.7-0unformat1~deb13_amd64.deb':
+            '035d2e67bd3c6217682ac735bcfa4b951d187118a54de1b4d7e870a7ec8782c8',
+        'libtss2-sys1t64_4.1.7-0unformat1~deb13_amd64.deb':
+            '0112afa24a1958ebc11204217830f55379857026b482938bccda47b2ba20432f',
+        'libtss2-tcti-cmd0t64_4.1.7-0unformat1~deb13_amd64.deb':
+            'f0d7cb833d29f1fce77b733857b4ca3079641c5f2cee1e7bcfaab27bd685f24f',
+        'libtss2-tcti-device0t64_4.1.7-0unformat1~deb13_amd64.deb':
+            '10d0aff8ea69383a2a59200a15b79736562635b562317aa6f60cb22615451ce5',
+        'libtss2-tcti-libtpms0t64_4.1.7-0unformat1~deb13_amd64.deb':
+            '0de7062a8857a3c6898b1d209d18731d23e483f0f7ed8b695a661b0a6a70ed50',
+        'libtss2-tcti-mssim0t64_4.1.7-0unformat1~deb13_amd64.deb':
+            '760d4b7208cc74b0adcfe8fe8de3c6849f5eceef0fe2b9570314b3810cc7b4f0',
+        'libtss2-tcti-spi-helper0t64_4.1.7-0unformat1~deb13_amd64.deb':
+            '4e28601f9a4e713ee9786afff0c337589c0d85899cb9b6c8430bdc5b9bf7318b',
+        'libtss2-tcti-swtpm0t64_4.1.7-0unformat1~deb13_amd64.deb':
+            '2928e6e95bef125df0f01723b1bb5a51ea043ac6cbedcfe3623675886a0b6ff3',
+        'libtss2-tctildr0t64_4.1.7-0unformat1~deb13_amd64.deb':
+            '1cd2e2309d4d4841b997cbe9659ccf92cd2e0df4c08ee937c02655257746dcb9',
+    }},
+}
 TAILNET_RESERVED_PORTS = {41641}
 COMPOSITOR = 'sway'   # the kiosk's compositor (thinclient-kiosk.service; owner, 11 December 2026: sway replaces cage)
 HOSTNAME_PREFIX = re.compile(r'^[a-z][a-z0-9-]{0,30}$')
@@ -701,6 +735,10 @@ def build_env(s, version):
         'TC_TIME_WAIT': s['time_wait_seconds'],
         'TC_TAILSCALE_URL': f"{TAILSCALE['base']}/tailscale_{TAILSCALE['version']}_amd64.tgz",
         'TC_TAILSCALE_SHA256': TAILSCALE['sha256'],
+        # Our own Debian packages (OWN_DEBS): "SHA-256  path" lines, and the version each source must have.
+        'TC_OWN_DEBS': '\n'.join(f"{sha}  {own['folder']}/{name}" for own in OWN_DEBS.values()
+                                 for name, sha in sorted(own['files'].items())),
+        'TC_OWN_DEBS_VERSIONS': ' '.join(f"{src}={own['version']}" for src, own in sorted(OWN_DEBS.items())),
         # Wi-Fi drivers left out: their firmware is dead weight (the network comes over the cable).
         'TC_DROP_WIFI_FIRMWARE': 'yes' if 'kernel/drivers/net/wireless' in s['drop_module_dirs'] else 'no',
     }

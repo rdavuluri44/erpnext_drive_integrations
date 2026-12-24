@@ -3180,8 +3180,11 @@ tested files is the second part (its own pull request).
   - *Stage 1, the base* (`customize-base.sh`, run in mmdebstrap's customize hook): only work whose result depends on
     the packages alone: QEMU's optional parts removed, the dropped kernel module folders (with the dependency check)
     and `depmod`, the Wi-Fi firmware, the xwayland and QEMU checks, Chromium's languages, apt's lists and caches,
-    Debian's SSH host keys, the pinned Tailscale download. It reads only `base.env` (the keyed values); our files are
-    hidden behind an empty folder while it runs, and its environment holds nothing else.
+    Debian's SSH host keys, the pinned Tailscale download, and our own builds of Debian packages (`OWN_DEBS` in
+    `thinclient.py`, since 24 December 2026 tpm2-tss 4.1.7 from `packages/tpm2-tss/`): each .deb is checked against its
+    pinned SHA-256 and replaces the installed package of the same name, and the build stops when any installed package
+    of that source has another version. It reads only `base.env` (the keyed values) and the .debs `build.sh` copies
+    beside it; our files are hidden behind an empty folder while it runs, and its environment holds nothing else.
   - *Stage 2, ours* (`customize.sh`, at every build on a copy of the base): our files, modes, users, services, the
     keyrings, time zone and hosts, the start-up image (initrd), the package list, the clean-up. It may not change what
     is installed: afterwards `/var/lib/dpkg/status` and the kernel modules must be the base's, or the build stops
@@ -3192,7 +3195,7 @@ tested files is the second part (its own pull request).
 - **The base's key** is the SHA-256 of one document holding: suite and sources (the snapshot is in the URLs), the
   package list in its order, mmdebstrap's options, the builder image's digest and its tools mirror, the content of
   `customize-base.sh`, the dropped module folders, the Wi-Fi firmware switch, the language, the Tailscale URL and
-  SHA-256, and a format number. Anything else cannot reach stage 1. The base's own time (`SOURCE_DATE_EPOCH`) is the
+  SHA-256, our own .debs' SHA-256s and versions, and a format number. Anything else cannot reach stage 1. The base's own time (`SOURCE_DATE_EPOCH`) is the
   snapshot's, so the same snapshot gives the same base whatever the commit.
 - **Trust:** each base has a record (`base.json`: the key document, a manifest hash over every path with its type,
   mode, owner, size, link target, content SHA-256 and extended attributes, no times). Before every use the base is

@@ -15626,3 +15626,27 @@ check themselves in keep their existing workflows.
   devices in the support report"); code `rootfs/usr/local/lib/thinclient/tcmedia.py`, `thinclient-support-report`
   (`media_devices`), `tc-diag` (`section_media`); tests `tests/test_thinclient_media.py`,
   `tests/test_thinclient_admin_ssh.py`. AI-assisted by Claude Code.
+
+### Thin clients: our own build of tpm2-tss 4.1.7 replaces Debian 13's 4.1.3-1.2 (24 December 2026)
+
+- **Decided:** the owner, 24 December 2026, choosing "b": build the fixed tpm2-tss ourselves, rebuild the image and
+  test again, instead of accepting the open advisories in writing. Why: Debian 13's tpm2-tss 4.1.3-1.2 has 12 upstream
+  advisories (three high: CVE-2026-73987, CVE-2026-73985, CVE-2026-73982), fixed upstream in 4.1.4 and later; Debian
+  has no fixed trixie build, and under our security rule a known high flaw in what we ship blocks the release.
+- **What:** tpm2-tss 4.1.7 (the newest 4.1.x, 30 November 2026) built with Debian's own 4.1.3-1.2 packaging, unchanged
+  but one changelog entry, as `4.1.7-0unformat1~deb13`: the same binary package names and sonames, so tpm2-tools 5.7-1
+  and systemd (the vault seal) use it as they are. Built in the thin client's pinned trixie container from the image's
+  Debian snapshot, from upstream's signed tag (tag, commit and maintainer key pinned; the signed release tarball
+  checked against it), with the package's unit tests and an ABI check against Debian's binaries. The .debs and the
+  source package are kept in the repository (`integrations/thinclient/packages/tpm2-tss/`, as for the MiniFASNet
+  files built by us); the publisher's files are in `deployment/thinclient-tpm2-tss/build-files.json` for our copies
+  (`tools/upstream_copies.py`). The image build installs them in the base over Debian's packages, each checked
+  against the SHA-256 pinned in `thinclient.py` (`OWN_DEBS`, part of the base's key), and stops when any installed
+  package of the source has another version.
+- **Alternative on record:** accept the three high flaws in writing until Debian ships a fix (in our use two are
+  FAPI-only and one needs write access to a TPM context file); not chosen. Retire our build when Debian 13 ships
+  4.1.4 or later (register THINCLIENT-24).
+- **Where:** guide `docs/guides/thin-clients.md`, section 16 (stage 1 and the base's key); register
+  `docs/upstream-customizations.md` THINCLIENT-24; code `integrations/thinclient/packages/tpm2-tss/build-debs.sh`,
+  `thinclient.py` (`OWN_DEBS`, `build_env`), `tcbase.py` (`BASE_ENV_KEYS`, `key_document`), `build.sh`,
+  `customize-base.sh`; tests `tests/test_thinclient_base.py`, `tests/test_thinclient.py`. AI-assisted by Claude Code.
