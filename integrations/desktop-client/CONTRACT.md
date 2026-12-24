@@ -45,6 +45,8 @@ LocalSend is on only between `/session/begin` and the sign-out, as on the thin c
 gets a ticket for transfer reports only (`localsend_api.windows_ticket`, one hour, renewed every 30 minutes) and hands it
 over with `/session/begin`. A report refused with `tc_old_ticket` or `ls_signed_out` is kept and sent with the same
 person's next ticket, never another person's. The node sends no Work session events with this ticket.
+`verified` and `full_name` are only ever set for thin clients; a Windows client's peer is listed without them, because any
+program of that PC's user can claim a name. The person's own full name is sent to thin clients only.
 
 ## 3. App and Desk: `window.desktopClient`
 
@@ -87,6 +89,7 @@ the app puts no mark in its User-Agent.
   a small starter `wc.exe` (the one autostart and the Start menu use), `update-ready.json` and `too-old.json`
   (`{"version","after"}`) at the top. A waiting update is also finished at the next start.
 - The app runs `update.exe check` every 4 hours, outside any job object that ends with the app.
+- `update-status.json` at the top: the running version, the last good check and the reason of the last failure.
 - `too_old_after` (a date) in the signed update list stops an old version: the app shows `too-old`.
 - Autostart: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, `wc.exe --autostart`, which starts minimised.
 
