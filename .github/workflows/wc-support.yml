@@ -21,8 +21,10 @@ jobs:
         with:
           go-version: '1.27.5'
           cache-dependency-path: integrations/desktop-client/node/go.sum
-      - run: go vet ./support/
-      - run: go test -race -count=1 -v ./support/
+      # The program's own build tags, less the one the test control server needs (as in the node's README)
+      - run: echo "TAGS=$(sed s/,ts_omit_tailnetlock// ../../../mobile-native/pn/tags.txt)" >> "$GITHUB_ENV"
+      - run: go vet -tags "$TAGS" ./support/
+      - run: go test -race -count=1 -v -tags "$TAGS" ./support/
         env:
           WC_SUPPORT_CHROMIUM: 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
-      - run: go test -run xxx -fuzz FuzzViewerMessages -fuzztime 60s ./support/
+      - run: go test -tags "$TAGS" -run xxx -fuzz FuzzViewerMessages -fuzztime 60s ./support/
