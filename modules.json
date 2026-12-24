@@ -874,7 +874,9 @@
         "erpnext_drive_integrations/www/thinclient_approvals.py",
         "erpnext_drive_integrations/public/private_network/**",
         "tests/test_private_network.py",
-        "tests/test_thinclient_approval.py"
+        "tests/test_thinclient_approval.py",
+        "tests/test_thinclient_tpm_proof.py",
+        "tests/test_thinclient_tpm_erp.py"
       ],
       "depends_on": [
         "erp-addon-shell",
@@ -883,7 +885,9 @@
       ],
       "tests": [
         "tests/test_private_network.py",
-        "tests/test_thinclient_approval.py"
+        "tests/test_thinclient_approval.py",
+        "tests/test_thinclient_tpm_proof.py",
+        "tests/test_thinclient_tpm_erp.py"
       ],
       "upstream": [
         {
