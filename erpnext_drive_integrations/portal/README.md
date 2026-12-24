@@ -277,6 +277,35 @@ Settings (Single doctype **Desk Web Settings**, System Manager; checked on save,
 
 `tests/test_desk_web_app.py`.
 
+### The Desk in the Windows client (P198, step 1)
+
+The Desk recognises the Windows client only by `window.desktopClient`, which that program sets in the Desk's top page
+before any script (`integrations/desktop-client/CONTRACT.md`, section 3). Elsewhere it is missing and nothing changes.
+The code is the marked block `P198-WC` at the end of `www/place_holder.html`, with small conditions at the shared parts:
+
+- **As on a thin client:** the tab row, the Ctrl+Tab strip, Ctrl+PageUp / Ctrl+PageDown, also from inside an
+  application's page and the office editor; no "Open in its own window". **Left out:** the calculator, clock, calendar,
+  volume, the Web app and the "Thin client v1.N" line; none of the thin client's helpers is called, also when the
+  address says `?thinclient=1`.
+- **LocalSend:** the same screens over `helper()` (`<base>/localsend/...`, the token in `X-Thinclient-Web-Token`), read again
+  at the event `helper`. An entry under `received` means that the helper has put the file in the PC's Downloads: the Desk
+  says "The file is in your downloads." once and answers `saved` with `{"result": "accepted"}`; an entry with
+  `"failed": true` shows "Could not save the file. Nothing was saved." and answers `failed`. No bytes are read here.
+- **Counts:** `notify(kind, count)` for `approval`, `mail`, `chat` and `task` (overdue only), each time the Desk reads them;
+  while the window is put away too, once a minute as in front. `open` brings the place to the front.
+- **Unsaved work:** the open pages are asked every 5 seconds, between pages only, and `unsaved(names)` is called when the
+  answer changed. **Sign-out:** `signedOut()` from the Desk's sign-out, an application's, and `session.js` for a session
+  that ended elsewhere (also by a sign-in on another computer, P172), which it checks once a minute while put away.
+- **Without a connection:** `keepOffline(inbox, tasks)` after each reading of the Inbox; see `team_tasks/README.md`.
+- **Update:** the event `update` shows "An update is ready. Restart to finish it." with "Restart now"
+  (`restartForUpdate()`) and "Later" (hidden for 4 hours, the thin client's default).
+
+One computer session per person (P172) counts the Windows client without anything added: its sign-in carries no device
+claim, or `qr`, as any browser on a computer. No mark is sent or read, so none can be copied to get round a rule; a person
+in the "thin client only" group is refused by the sign-in service, as in any browser. No setting.
+
+`tests/test_desk_windows_client.py`.
+
 ### Isolated test identity
 
 A marked test copy can set `cloud_test_identity_origin` to its dedicated Authentik HTTPS origin. Its

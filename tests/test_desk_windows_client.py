@@ -1,0 +1,401 @@
+"""P198, step 1: the Desk in the Windows client (owner, 24 December 2026: "i want experience to be simiar on both
+platforms"). The Desk knows it only by `window.desktopClient` (integrations/desktop-client/CONTRACT.md, section 3).
+
+| Situation | What the Desk does |
+| Tabs and keys | the tab row, the Ctrl+Tab strip and Ctrl+PageUp/PageDown as on a thin client; no "Open in its own window" |
+| Left out | calculator, clock, calendar, volume, the Web app, the "Thin client v1.N" line; no call to a thin client's helper |
+| LocalSend | the thin client's screens over `helper()`; received: "The file is in your downloads." |
+| Put away | the counts go on once a minute; `notify(kind, count)`, never a name or an amount; `open` shows the place |
+| Unsaved work, sign-out | `unsaved(names)` when it changes; `signedOut()` on every way out |
+| Without a connection | `keepOffline(inbox, tasks)`: the lines the server allows, without pay and amounts |
+| Update | "An update is ready. Restart to finish it.", "Restart now", "Later" |
+
+`OnTheServer` and `InNode` run everywhere; `InABrowser` runs the whole page in a headless Chrome with a stand-in for the
+program (needs Playwright for Python and Chrome). Written with AI assistance.
+"""
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from erpnext_drive_integrations.team_tasks import offline_copy  # noqa: E402
+
+PAGE = (ROOT / 'erpnext_drive_integrations/www/place_holder.html').read_text(encoding='utf-8')
+SCRIPT = re.search(r'<script>\{% raw %\}(.*?)\{% endraw %\}</script>', PAGE, re.S).group(1)
+BLOCK = SCRIPT[SCRIPT.index('/* P198-WC-BEGIN */'):SCRIPT.index('/* P198-WC-END */')]
+SESSION = (ROOT / 'erpnext_drive_integrations/public/session.js').read_text(encoding='utf-8')
+INBOX = (ROOT / 'erpnext_drive_integrations/public/team_tasks/inbox.js').read_text(encoding='utf-8')
+CHROME = next((p for p in (r'C:\Program Files\Google\Chrome\Application\chrome.exe', '/usr/bin/google-chrome',
+                           shutil.which('google-chrome') or '', shutil.which('chromium') or '') if p and Path(p).exists()), None)
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:
+    sync_playwright = None
+
+
+class OnTheServer(unittest.TestCase):
+    """Which lines may be kept: decided by what a line is about, failing closed."""
+    MONEY = {'Purchase Order', 'Salary Slip'}
+
+    def lines(self, decide=(), groups=None):
+        return offline_copy.lines(decide, groups or {}, money=lambda doctype: doctype in self.MONEY)
+
+    def test_a_line_about_money_or_pay_is_left_out(self):
+        found = self.lines([{'key': 'a', 'doctype': 'Purchase Order', 'title': 'Example Supplier'},
+                            {'key': 'b', 'doctype': 'Salary Slip', 'title': 'Slip'},
+                            {'key': 'c', 'doctype': 'Leave Application', 'title': 'Asha', 'state': 'Open'}])
+        self.assertEqual(found['inbox'], ['c'])
+
+    def test_a_task_made_from_such_a_document_is_left_out(self):
+        found = self.lines(groups={'today': [{'name': 'T1', 'title': 'Grease the crane'},
+                                             {'name': 'T2', 'title': 'Call them', 'source_doctype': 'Purchase Order'}],
+                                   'later': [{'name': 'T1', 'title': 'Grease the crane'}]})
+        self.assertEqual(found['tasks'], ['T1'])
+
+    def test_words_that_name_an_amount_or_pay(self):
+        for text in ('Collect ₹5000', 'Rs. 500 from stores', 'INR 12', '500 rupees', '2 lakh advance', '3cr', '500/-',
+                     '1,50,000 to vendor', '25k', 'balance 1500.50', 'Pay the vendor', 'Salary query', 'Amount to check'):
+            self.assertTrue(offline_copy.speaks_of_money(text), text)
+        for text in ('Grease the crane', 'HR-LAP-2026-00012', '3 cranes at Site 1', 'Paint the gate', 'Check 12 bolts',
+                     'by 24-Dec-26', '', None):
+            self.assertFalse(offline_copy.speaks_of_money(text), text)
+
+    def test_what_cannot_be_judged_is_not_kept(self):
+        self.assertTrue(offline_copy.carries_money(None))
+        self.assertTrue(offline_copy.carries_money('No Such Thing'))    # no site here: cannot be read
+        self.assertTrue(offline_copy.carries_money('Payment Entry'))
+
+    def test_the_judge_is_the_approvals_own(self):
+        """The real `approvals` and `rules`, on the approvals tests' stand-in for Frappe (its own process: that
+        stand-in replaces the module for good)."""
+        code = '''
+import json, types
+from tests import test_app_approvals as site
+from erpnext_drive_integrations.notifications import approvals
+from erpnext_drive_integrations.team_tasks import offline_copy
+field = lambda kind, options=None: site.Row(fieldname="f", fieldtype=kind, options=options)
+types_ = {"Gate Pass": [field("Data")], "Note X": [field("Currency")], "Lines X": [field("Table", "Line")], "Line": [field("Currency")]}
+site.fake.get_meta = lambda name: types.SimpleNamespace(fields=types_[name], get_table_fields=lambda: [f for f in types_[name] if f.fieldtype == "Table"])
+approvals.amount_table = lambda: {"Admin Type": ("total", None)}
+names = ["Gate Pass", "Leave Application", "Note X", "Lines X", "Unreadable", "Purchase Order", "Salary Slip", "Admin Type"]
+print(json.dumps([n for n in names if not offline_copy.carries_money(n)]))
+'''
+        done = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, encoding='utf-8', cwd=ROOT)
+        self.assertEqual(done.returncode, 0, done.stderr[-800:])
+        self.assertEqual(json.loads(done.stdout.splitlines()[-1]), ['Gate Pass', 'Leave Application'])
+
+    def test_at_most_fifty(self):
+        self.assertEqual(len(self.lines([{'key': str(i), 'doctype': 'X'} for i in range(80)])['inbox']), 50)
+
+
+def node(code):
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / 'probe.js'
+        path.write_text(code, encoding='utf-8')
+        done = subprocess.run(['node', str(path)], capture_output=True, text=True, encoding='utf-8')
+    if done.returncode:
+        raise AssertionError(done.stderr[:1500])
+    return json.loads(done.stdout)
+
+
+CLIENT = """const SAID=[],ON={};const desktopClient={version:'v0.1',helper:()=>HELPER,notify:(...a)=>SAID.push(['notify',...a]),
+unsaved:n=>SAID.push(['unsaved',n]),keepOffline:(i,t)=>SAID.push(['keep',i,t]),signedOut:()=>SAID.push(['signedOut']),
+on:(e,f)=>{ON[e]=f;},restartForUpdate:()=>SAID.push(['restart'])};let HELPER=null;"""
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class InNode(unittest.TestCase):
+    def test_counts_and_the_helper_as_the_program_gets_them(self):
+        functions = BLOCK[:BLOCK.index('if(window.desktopClient&&!ownWindow){')]
+        out = node(CLIENT + 'const window={desktopClient};' + functions + """
+wcCount('approvals',2,false);wcCount('mail',0,false);wcCount('chat',4,false);wcCount('tasks',7,true);wcCount('tasks',3,false);
+wcCount('mail',null);wcCount('other',2);const helpers=[];for(const h of [null,{base:'http://127.0.0.1:5123',token:'abc'},
+{base:'http://10.0.0.1:5123',token:'abc'},{base:'http://127.0.0.1:5123/x',token:'abc'},{base:'http://127.0.0.1:5123',token:'a b'}]){HELPER=h;helpers.push(wcHelper());}
+window.desktopClient={};wcCall('notify','mail',1);window.desktopClient=undefined;wcCall('signedOut');
+console.log(JSON.stringify({said:SAID,helpers}));""")
+        self.assertEqual(out['said'], [['notify', 'approval', 2], ['notify', 'mail', 0], ['notify', 'chat', 4],
+                                       ['notify', 'task', 0], ['notify', 'task', 3]])
+        self.assertEqual(out['helpers'], [None, {'base': 'http://127.0.0.1:5123', 'token': 'abc'}, None, None, None])
+
+    def session(self, path='/', hidden=False, client=True, answers=(401,), cookie='', ticks=1):
+        """The shared session script on the Desk's top page, its 5-second check run `ticks` times."""
+        return node(CLIENT + """
+const EVERY=[],GONE=[],ASKED=[];let NOW=1e9;Date.now=()=>NOW;const ANSWERS=%s;
+const location={hostname:'erp.example.com',pathname:%s,search:'',replace:u=>GONE.push(u),assign:u=>GONE.push(u)};
+const document={cookie:%s,visibilityState:%s,getElementById:()=>null,querySelectorAll:()=>[],addEventListener(){},body:{replaceChildren(){}},documentElement:{classList:{}}};
+const sessionStorage={clear(){}},localStorage={clear(){},getItem:()=>null},history={};
+const window={desktopClient:%s};window.self=window.top=window;globalThis.window=window;
+const addEventListener=()=>{},matchMedia=()=>({matches:false,addEventListener(){}});
+const setInterval=(f,ms)=>{EVERY.push([f,ms]);};
+const fetch=async u=>{ASKED.push(u);const s=ANSWERS[Math.min(ASKED.length-1,ANSWERS.length-1)];return{status:s,json:async()=>({message:{authenticated:s===200}})};};
+%s
+(async()=>{const check=(EVERY.find(e=>e[1]===5000)||[])[0];for(let i=0;check&&i<%d;i++){await check();NOW+=5000;}
+console.log(JSON.stringify({said:SAID,gone:GONE,asked:ASKED.length,ended:!!window.__cloudSessionEnded}));process.exit(0);})();"""
+                    % (json.dumps(list(answers)), json.dumps(path), json.dumps(cookie), json.dumps('hidden' if hidden else 'visible'),
+                       'desktopClient' if client else 'undefined', SESSION, ticks))
+
+    def test_a_session_ended_elsewhere_is_told_also_while_put_away(self):
+        for hidden in (False, True):
+            out = self.session(hidden=hidden)
+            self.assertEqual(out['said'], [['signedOut']])
+            self.assertEqual(out['gone'], ['/signed-out'])
+            self.assertTrue(out['ended'])
+
+    def test_while_put_away_it_asks_once_a_minute(self):
+        self.assertEqual(self.session(hidden=True, answers=(200,), ticks=13)['asked'], 2)
+        self.assertEqual(self.session(hidden=False, answers=(200,), ticks=13)['asked'], 13)
+
+    def test_a_hidden_pc_browser_is_not_checked_as_before(self):
+        self.assertEqual(self.session(hidden=True, client=False)['asked'], 0)
+
+    def test_the_other_ways_out(self):
+        self.assertEqual(self.session(cookie='cloud_logout_pending=1')['said'], [['signedOut']])
+        self.assertEqual(self.session(path='/login')['said'], [['signedOut']])
+
+
+def render(apps):
+    """The page as the server renders it: its few template marks, worked out here."""
+    kept = []
+    page = re.sub(r'\{% raw %\}(.*?)\{% endraw %\}', lambda m: (kept.append(m.group(1)), '\0%d\0' % (len(kept) - 1))[1], PAGE, flags=re.S)
+    page = re.sub(r'\{#.*?#\}', '', page, flags=re.S)
+    links = ''.join('<a href="%s" data-app-id="%s" title="%s" aria-label="%s"><img src="x.svg" alt=""></a>'
+                    % (a['url'], a['id'], a['name'], a['name']) for a in apps if a['id'] not in ('mail', 'chat'))
+    page = re.sub(r'\{% for app in portal_apps.*?\{% endfor %\}', lambda m: links, page, flags=re.S)
+    true = {'web_app', 'not own_window'}
+    inner = re.compile(r'\{% if ([^%]*?) %\}((?:(?!\{% if ).)*?)\{% endif %\}', re.S)
+    while inner.search(page):
+        page = inner.sub(lambda m: (m.group(2).split('{% else %}') + [''])[0 if m.group(1) in true else 1], page)
+    data = {'portal_apps': apps, '(web_app or {})': {'downloads_check_seconds': 4, 'handover_max_mb': 100},
+            '(file_tabs or {})': {'files_open_max': 4}, '(thinclient_sessions or {})': {'user': 'asha@example.net', 'csrf': 'c'},
+            '(locale or {})': {}}
+    page = re.sub(r'\{\{ ([^{}]*(?:\{\}[^{}]*)?) \| tojson \}\}', lambda m: json.dumps(data[m.group(1)]), page)
+    page = re.sub(r'\{\{ user_name \| e \}\}', 'Asha Rao', page)
+    page = re.sub(r'\{\{.*?\}\}', '', page)
+    assert '{%' not in page and '{{' not in page
+    return re.sub('\0(\\d+)\0', lambda m: kept[int(m.group(1))], page)
+
+
+APPS = [{'id': 'erpnext', 'name': 'ERP', 'url': '/desk/setup/home', 'logo': 'x'},
+        {'id': 'drive', 'name': 'Drive', 'url': 'https://drive.example.com/files/spaces/projects', 'logo': 'x'},
+        {'id': 'mail', 'name': 'Mail', 'url': 'https://mail.example.com/mail/folder/inbox', 'logo': 'x'},
+        {'id': 'chat', 'name': 'Chat', 'url': 'https://chat.example.com/', 'logo': 'x', 'calls': True}]
+# The stand-in for an application's page: ready, its count, its unsaved work, and Ctrl+Tab handed to the Desk.
+APP_PAGE = """<!doctype html><title>app</title><input id="f"><script>
+const kind=location.hostname.split('.')[0],tell=m=>parent.postMessage(Object.assign({source:'cloud-session'},m),'https://erp.example.com');
+addEventListener('message',e=>{const t=e.data&&e.data.type;if(t==='notifications?'&&kind==='mail')tell({type:'notifications',items:[{title:'3 unread in the inbox',path:'/'}]});
+if(t==='notifications?'&&kind==='chat')tell({type:'notifications',items:[],unread:4});if(t==='unsaved?')tell({type:'unsaved',value:kind==='mail'&&!!window.name.length&&document.title==='dirty'});
+if(t==='signout')tell({type:'logout'});if(t==='localsend')document.title='localsend '+e.data.on;});
+addEventListener('keydown',e=>{if(e.key==='Tab'&&e.ctrlKey){e.preventDefault();top.postMessage({source:'cloud-desk-keys',type:'app-switch',key:'ctrl-tab'},'https://erp.example.com');}},true);
+tell({type:'ready',signedIn:true});</script>"""
+HOME = {'ok': True, 'cards': {'approvals': {'count': 2}, 'mail': {'unread': 0, 'lines': []}, 'chat': {'mentions': 0, 'lines': []}},
+        'decide': [{'key': 'a', 'kind': 'approval', 'title': 'Leave of a colleague', 'state': 'Open', 'path': '/desk/x'},
+                   {'key': 'b', 'kind': 'approval', 'title': 'Example Supplier', 'state': 'Pending', 'path': '/desk/y'}],
+        'work': {'groups': {'overdue': [{'name': 'T1', 'title': 'Grease the crane', 'project': 'Site 1', 'days_late': 1, 'state': 'Open'}],
+                            'later': [{'name': 'T2', 'title': 'Pay 500', 'state': 'Open'}]}},
+        'inform': [], 'dashboards': [], 'can_team': False, 'offline': {'inbox': ['a'], 'tasks': ['T1']}}
+PROGRAM = """(()=>{if(window.top!==window||location.origin!=='https://erp.example.com')return;window.SAID=[];window.ON={};window.HELPER=null;window.AWAY=false;
+Object.defineProperty(document,'hidden',{get:()=>window.AWAY});
+Object.defineProperty(window,'desktopClient',{value:Object.freeze({version:'v0.1',helper:()=>window.HELPER,notify:(k,n)=>{SAID.push(['notify',k,n]);},
+unsaved:n=>{SAID.push(['unsaved',n]);},keepOffline:(i,t)=>{SAID.push(['keep',i,t]);},signedOut:()=>{SAID.push(['signedOut']);window.OUT&&window.OUT();},on:(e,f)=>{ON[e]=f;},restartForUpdate:()=>{SAID.push(['restart']);}})});})();"""
+BROWSER = "Object.defineProperty(document,'hidden',{get:()=>window.AWAY===true});"
+
+
+@unittest.skipUnless(CHROME and sync_playwright, 'needs Playwright for Python and Chrome')
+class InABrowser(unittest.TestCase):
+    """The whole page, headless; nothing leaves this computer (every request is answered here)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.play = sync_playwright().start()
+        cls.browser = cls.play.chromium.launch(executable_path=CHROME, headless=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.play.stop()
+
+    def desk(self, client=True, query=''):
+        whole = render(APPS)
+        context = self.browser.new_context(viewport={'width': 1280, 'height': 800})
+        self.addCleanup(context.close)
+        page = context.new_page()
+        self.asked, self.out, self.errors = [], [], []
+        self.status = {'available': True, 'signed_in': True, 'full_name': 'Asha Rao', 'incoming': [], 'received': []}
+        page.expose_function('OUT', lambda: self.out.append(1))
+        page.on('pageerror', lambda e: self.errors.append(str(e)))
+        page.clock.install()
+
+        def answer(route):
+            url, method = route.request.url, route.request.method
+            self.asked.append((method, url, route.request.headers.get('x-thinclient-web-token'), route.request.post_data))
+            send = lambda body: route.fulfill(status=200, content_type='application/json', body=json.dumps(body),
+                                              headers={'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*'})
+            if '//127.0.0.1' in url:
+                return send(self.status if url.endswith('/status') else {})
+            if 'desk.counts' in url:
+                return send({'message': {'approvals': 2, 'tasks': 5, 'overdue': 1}})
+            if 'inbox.home' in url:
+                return send({'message': HOME})
+            if '/api/' in url:
+                return send({'message': {'items': []}})
+            if 'inbox.js' in url:
+                return route.fulfill(status=200, content_type='text/javascript; charset=utf-8', body=INBOX)
+            if 'erp.example.com/place_holder' in url:
+                return route.fulfill(status=200, content_type='text/html; charset=utf-8', body=whole)
+            if '/assets/' in url or url.endswith('.svg'):
+                return route.fulfill(status=404, body='')
+            return route.fulfill(status=200, content_type='text/html; charset=utf-8', body=APP_PAGE)
+        context.route('**/*', answer)
+        page.add_init_script(PROGRAM if client else BROWSER)
+        page.set_default_timeout(5000)
+        page.goto('https://erp.example.com/place_holder' + query)
+        self.run_on(page, 20000)
+        return page
+
+    @staticmethod
+    def run_on(page, ms):
+        for _ in range(max(1, ms // 1000)):
+            page.clock.run_for(1000)
+            page.wait_for_timeout(15)
+
+    def said(self, page, name):
+        return [s[1:] for s in page.evaluate('SAID') if s[0] == name]
+
+    def local(self):
+        return [a for a in self.asked if '//127.0.0.1' in a[1]]
+
+    def test_nothing_of_the_thin_client_shows_or_is_called(self):
+        page = self.desk(query='?thinclient=1')
+        for name in ('ph-tray', 'ph-web', 'ph-tc-line'):
+            self.assertFalse(page.locator('#' + name).is_visible(), name)
+        self.assertTrue(self.said(page, 'notify'), 'the page runs')
+        self.assertEqual(self.local(), [], 'the helper is not connected: no call at all')
+        self.assertNotIn('cloud_thinclient', page.evaluate('document.cookie'))
+        self.assertEqual(self.errors, [])
+
+    def test_counts_go_on_while_it_is_put_away_and_a_click_opens_the_place(self):
+        page = self.desk()
+        latest = {k: n for k, n in self.said(page, 'notify')}
+        self.assertEqual(latest, {'approval': 2, 'task': 1, 'mail': 3, 'chat': 4})
+        page.evaluate('AWAY=true;SAID.length=0')
+        self.asked.clear()
+        self.run_on(page, 121000)
+        self.assertEqual({k for k, _ in self.said(page, 'notify')}, {'approval', 'task', 'mail', 'chat'})
+        self.assertIn(sum('desk.counts' in a[1] for a in self.asked), (2, 3), 'once a minute, no more')
+        page.evaluate("AWAY=false;ON.open('mail')")
+        self.assertEqual(page.evaluate('location.hash'), '#mail')
+        page.evaluate("ON.open('approval')")
+        self.assertFalse(page.evaluate("document.body.classList.contains('ph-active')"))
+        page.evaluate("ON.open('nonsense')")
+        self.assertEqual(self.errors, [])
+
+    def test_the_last_read_lists_only_as_the_server_allows(self):
+        page = self.desk()
+        self.assertTrue(any('inbox.home?offline=1' in a[1] for a in self.asked))
+        kept = self.said(page, 'keep')
+        self.assertEqual(kept[0], [[], []], 'a Desk opened for another person clears what was kept')
+        self.assertEqual(kept[-1], [[{'title': 'Leave of a colleague', 'detail': 'Approval · Open'}],
+                                    [{'title': 'Grease the crane', 'detail': 'Site 1 · 1 day late · Open'}]])
+
+    def test_unsaved_work_and_the_sign_out(self):
+        page = self.desk()
+        self.assertEqual(self.said(page, 'unsaved'), [[[]]])
+        mail = next(f for f in page.frames if 'mail.example' in f.url)
+        mail.evaluate("document.title='dirty'")
+        self.run_on(page, 6000)
+        self.assertEqual(self.said(page, 'unsaved')[-1], [['Mail']])
+        mail.evaluate("document.title='x'")
+        self.run_on(page, 6000)
+        self.assertEqual(self.said(page, 'unsaved')[-1], [[]])
+        self.assertEqual(self.out, [])
+        page.click('#ph-user')
+        page.click('#ph-signout')
+        self.run_on(page, 4000)
+        self.assertTrue(self.out, 'signedOut')
+        self.assertTrue(any('finish_logout' in a[1] for a in self.asked))
+
+    def test_localsend_over_the_programs_helper(self):
+        page = self.desk()
+        self.status['incoming'] = [{'id': 'o1', 'from': {'alias': 'ravi'}, 'files': [{'name': 'plan.pdf', 'size': 2048}]}]
+        page.evaluate("HELPER={base:'http://127.0.0.1:5123',token:'tok'};ON.helper()")
+        self.run_on(page, 3000)
+        self.assertEqual(page.locator('#ph-ls-ask-text').inner_text().split(), 'LS_ravi wants to send you plan.pdf (2 KB).'.split())
+        page.click('#ph-ls-accept')
+        self.status['incoming'], self.status['received'] = [], [{'id': 'f1', 'name': 'plan.pdf'}]
+        self.run_on(page, 5000)
+        self.assertEqual(page.locator('#ph-saved').inner_text(), 'The file is in your downloads.')
+        self.assertTrue(all(a[1].startswith('http://127.0.0.1:5123/localsend/') for a in self.local()))
+        self.assertEqual({a[2] for a in self.local() if a[0] != 'OPTIONS'}, {'tok'})
+        paths = [(a[0], a[1].split('/localsend')[1]) for a in self.local()]
+        self.assertIn(('POST', '/incoming/o1/accept'), paths)
+        self.assertEqual(paths.count(('POST', '/received/f1/saved')), 1)
+        self.assertNotIn(('GET', '/received/f1'), paths, 'the bytes stay with the helper')
+        page.evaluate('HELPER=null;ON.helper()')
+        self.run_on(page, 1000)
+        self.asked.clear()
+        self.run_on(page, 5000)
+        self.assertEqual(self.local(), [])
+
+    def test_the_update_notice(self):
+        page = self.desk()
+        page.evaluate("ON.update({version:'v0.2'});ON.update({version:'v0.2'})")
+        card = page.locator('#ph-wc-update')
+        self.assertEqual(card.locator('p').inner_text(), 'An update is ready. Restart to finish it.')
+        self.assertEqual(card.locator('button').all_inner_texts(), ['Restart now', 'Later'])
+        card.locator('button').nth(1).click()
+        page.evaluate("ON.update({version:'v0.2'})")
+        self.assertEqual(card.count(), 0, 'Later hides it, also when the program says so again')
+        page.clock.fast_forward(4 * 3600 * 1000 + 1000)
+        page.wait_for_timeout(50)
+        self.assertEqual(card.count(), 1)
+        card.locator('button').nth(0).click()
+        self.assertEqual(len(self.said(page, 'restart')), 1)
+
+    def test_ctrl_tab_from_the_desk_and_from_inside_an_application(self):
+        page = self.desk()
+        page.evaluate("ON.open('mail');ON.open('chat')")
+        page.evaluate("dispatchEvent(new Event('x'));document.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',ctrlKey:true,bubbles:true}))")
+        self.run_on(page, 1000)
+        self.assertTrue(page.locator('#ph-switcher').is_visible())
+        self.assertNotIn('Calculator', page.locator('#ph-switcher').inner_text())
+        page.evaluate("document.dispatchEvent(new KeyboardEvent('keyup',{key:'Control',bubbles:true}))")
+        self.assertEqual(page.evaluate('location.hash'), '#mail')
+        mail = next(f for f in page.frames if 'mail.example' in f.url)
+        mail.evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',ctrlKey:true,bubbles:true}))")
+        self.run_on(page, 1000)
+        self.assertTrue(page.locator('#ph-switcher').is_visible())
+
+    def test_a_pc_browser_is_as_before(self):
+        page = self.desk(client=False)
+        self.assertEqual(self.local(), [])
+        self.assertTrue(any(a[1].endswith('inbox.home') for a in self.asked))
+        self.assertFalse(any('offline=1' in a[1] for a in self.asked))
+        page.evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',ctrlKey:true,bubbles:true}))")
+        self.run_on(page, 1000)
+        self.assertFalse(page.locator('#ph-switcher').is_visible())
+        page.evaluate('AWAY=true')
+        self.asked.clear()
+        self.run_on(page, 121000)
+        self.assertFalse([a for a in self.asked if 'desk.counts' in a[1]])
+        self.assertEqual(self.errors, [])
+
+
+class Pinned(unittest.TestCase):
+    def test_no_way_round_the_thin_client_only_group(self):
+        """The Desk's server code takes no word from the program: the group is refused by the sign-in service."""
+        for name in ('portal/sso.py', 'www/place_holder.py', 'team_tasks/inbox.py'):
+            text = (ROOT / 'erpnext_drive_integrations' / name).read_text(encoding='utf-8')
+            self.assertNotRegex(text, r'(?i)desktop.?client|user.agent', name)
+
+    def test_open_in_its_own_window_is_not_offered(self):
+        self.assertIn('if(t.closable&&t.own&&!thinClient&&!window.desktopClient){', SCRIPT)
+
+
+if __name__ == '__main__':
+    unittest.main()

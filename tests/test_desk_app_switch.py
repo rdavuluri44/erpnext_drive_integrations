@@ -106,8 +106,8 @@ m.known(['mail','chat','drive','calc']);m.used('mail');console.log(JSON.stringif
 
 
 class SwitchGlue(unittest.TestCase):
-    def test_thin_clients_only(self):
-        self.assertIn('const webForSwitch={};\nif(thinClient){', SWITCH)
+    def test_thin_clients_only(self):   # and the Windows client (P198, tests/test_desk_windows_client.py)
+        self.assertIn('const webForSwitch={};\nif(thinClient||window.desktopClient){', SWITCH)
         self.assertLess(SCRIPT.index('const thinClient=(()=>{'), SCRIPT.index('/* P277-SWITCH-BEGIN */'))
 
     def test_keys_on_the_desk(self):

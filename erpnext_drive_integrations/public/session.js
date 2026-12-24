@@ -144,16 +144,23 @@
   // P172: the top page of a thin client's Desk (its mark: localStorage 'thinclient' or the cookie cloud_thinclient).
   const thinDesk = () => {
     if (window.self !== window.top) return false;
+    if (window.desktopClient) return true;   // P198: the Windows client's Desk too (below, once a minute)
     try { if (localStorage.getItem('thinclient') === '1') return true; } catch (_) { /* no storage */ }
     return document.cookie.split(';').some(v => v.trim() === 'cloud_thinclient=1');
   };
+  // P198: the Windows client (window.desktopClient, in the top page only) is told on every way out, so it forgets the
+  // Inbox it kept.
+  const winDesk = () => window.self === window.top && !!window.desktopClient;
+  const signedOut = () => { try { if (winDesk()) window.desktopClient.signedOut(); } catch (_) { /* an older one */ } };
+  if (location.pathname === '/login') signedOut();
+  let awayCheck = 0;
   const check = async () => {
     // P133: while this page is itself leaving for the sign-out (the Desk sets the flag before it navigates), the
     // new logout cookie must not send it to /signed-out: that would cancel the sign-in service's sign-out page
     // before it ends the session, and the next sign-in would go straight in without a passkey.
     if (busy || window.__cloudSigningOut || location.pathname.includes('finish_logout')) return;
-    if (pending()) { busy = true; if (window.self !== window.top) { window.parent.postMessage({source:'cloud-session',type:'logout'},'https://erp.example.com'); } else location.replace(finish); return; }
-    if (changed()) { busy = true; document.body?.replaceChildren(); sessionStorage.clear(); localStorage.clear(); location.replace('/signed-out'); return; }
+    if (pending()) { busy = true; signedOut(); if (window.self !== window.top) { window.parent.postMessage({source:'cloud-session',type:'logout'},'https://erp.example.com'); } else location.replace(finish); return; }
+    if (changed()) { busy = true; signedOut(); document.body?.replaceChildren(); sessionStorage.clear(); localStorage.clear(); location.replace('/signed-out'); return; }
     // A test data restore deliberately replaces ERP sessions. Keep its
     // progress-only home visible until it can renew through normal SSO.
     // Explicit logout signals above still take precedence; server permissions
@@ -164,12 +171,13 @@
     // P172: a thin client's Desk is checked while hidden too (the session lock covers it), so a session ended by a
     // sign-in on another computer ends the lock as well (the Desk leaving ends the thin client's Work session).
     if ((document.visibilityState !== 'visible' && !thinDesk()) || location.pathname === '/login' || checking) return;
+    if (document.visibilityState !== 'visible' && winDesk()) { if (Date.now() - awayCheck < 60000) return; awayCheck = Date.now(); }
     checking = true;
     try {
       const r = await timedFetch('/api/method/erpnext_drive_integrations.portal.sso.session_status', { credentials: 'same-origin', cache: 'no-store' });
       const body = await r.json();
       if (r.status === 401 || r.status === 403 || body.message?.authenticated === false) {
-        busy = true;
+        busy = true; signedOut();
         // P172: the Desk leaves because its session ended without its own sign-out; it ends the Web window and the
         // thin client's Work session as it goes (www/place_holder.html, pagehide). /signed-out leads to the website,
         // or, for a computer signed out by a newer sign-in elsewhere, to the sign-in page with the agreed line.

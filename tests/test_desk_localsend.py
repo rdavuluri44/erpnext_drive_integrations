@@ -290,8 +290,8 @@ class VirusScan(unittest.TestCase):
 class Pinned(unittest.TestCase):
     """Thin clients only; the thin client's local API exactly; the markup."""
 
-    def test_thin_clients_only(self):
-        self.assertIn('if(thinClient){const LS=localSendModel()', GLUE)
+    def test_thin_clients_only(self):   # and the Windows client (P198, tests/test_desk_windows_client.py)
+        self.assertIn('if(thinClient||window.desktopClient){const LS=localSendModel()', GLUE)
 
     def test_local_api_calls(self):
         for call in ["BASE='http://127.0.0.1:8770/localsend'", "json('/status')", "json('/peers')", "post('/peers/refresh')",

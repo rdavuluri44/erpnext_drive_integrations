@@ -118,8 +118,9 @@ const ownWindow=root.classList.contains('ph-own');
 /* P219: a thin client opens the Desk with "?thinclient=1". The mark is kept in this browser: in localStorage (as
    agreed with the thin client) and in a cookie, because every sign-out clears this site's storage. It is taken out of
    the address; "?thinclient=0" removes it. Only a marked browser ever calls the thin client's helper (127.0.0.1):
-   on any other computer Chrome would ask the person about the local network. */
-const thinClient=(()=>{const C='cloud_thinclient';try{const q=new URLSearchParams(location.search),v=q.get('thinclient');if(v==='1'){localStorage.setItem('thinclient','1');document.cookie=C+'=1; path=/; max-age=34560000; secure; samesite=lax';}else if(v==='0'){localStorage.removeItem('thinclient');document.cookie=C+'=; path=/; max-age=0; secure; samesite=lax';}if(q.has('thinclient')){q.delete('thinclient');const rest=q.toString();history.replaceState(history.state,'',location.pathname+(rest?'?'+rest:'')+location.hash);}const marked=localStorage.getItem('thinclient')==='1'||document.cookie.split(/;\s*/).includes(C+'=1');if(marked)localStorage.setItem('thinclient','1');return marked;}catch(_){return false;}})();
+   on any other computer Chrome would ask the person about the local network. The Windows client (P198,
+   window.desktopClient) is never a thin client, whatever the address says. */
+const thinClient=(()=>{if(window.desktopClient)return false;const C='cloud_thinclient';try{const q=new URLSearchParams(location.search),v=q.get('thinclient');if(v==='1'){localStorage.setItem('thinclient','1');document.cookie=C+'=1; path=/; max-age=34560000; secure; samesite=lax';}else if(v==='0'){localStorage.removeItem('thinclient');document.cookie=C+'=; path=/; max-age=0; secure; samesite=lax';}if(q.has('thinclient')){q.delete('thinclient');const rest=q.toString();history.replaceState(history.state,'',location.pathname+(rest?'?'+rest:'')+location.hash);}const marked=localStorage.getItem('thinclient')==='1'||document.cookie.split(/;\s*/).includes(C+'=1');if(marked)localStorage.setItem('thinclient','1');return marked;}catch(_){return false;}})();
 /* P277 (owner, 20 December 2026): the person's menu on a thin client starts with "Desk N · Thin client v1.N". The
    values come from the thin client the way the Web app's token does (P219): its consent extension sets
    window.thinclientInfo = {tc_desk, tc_version} in this page and fires the event "thinclient-info". tc_desk is "1" to
@@ -247,7 +248,7 @@ for(const link of strip.querySelectorAll('[data-app-id]')){const shapes=APP_GLYP
 const statusBar=$('ph-status'),counted={},mailIn={value:false},quietly=new Set();
 const statusButton=key=>statusBar.querySelector('[data-status="'+key+'"]');
 for(const key of['mail','chat'])statusButton(key).hidden=!manifest.has(key);
-function paint(key,n,calm){const b=statusButton(key),mark=b.querySelector('b'),name=b.getAttribute('aria-label').split(':')[0],known=Number.isInteger(n)&&n>=0;counted[key]=known?n:null;mark.hidden=!known||!n;mark.textContent=known?(n>99?'99+':String(n)):'';mark.classList.toggle('ph-quiet',!!calm);b.title=known?name+': '+n:name;b.setAttribute('aria-label',b.title);}
+function paint(key,n,calm){const b=statusButton(key),mark=b.querySelector('b'),name=b.getAttribute('aria-label').split(':')[0],known=Number.isInteger(n)&&n>=0;counted[key]=known?n:null;if(window.desktopClient)wcCount(key,n,calm);mark.hidden=!known||!n;mark.textContent=known?(n>99?'99+':String(n)):'';mark.classList.toggle('ph-quiet',!!calm);b.title=known?name+': '+n:name;b.setAttribute('aria-label',b.title);}
 function appReady(id,signedIn){if(!id)return;if(id==='mail'){mailIn.value=signedIn===true;if(!mailIn.value)paint('mail',null);}if(id==='mail'||id==='chat'){const f=frames.get(id);for(const ms of[2000,8000])setTimeout(()=>tell(f,'notifications?'),ms);}}
 function appCount(id,data){if(id==='chat'&&Number.isInteger(data.unread)){quietly.delete('chat');paint('chat',data.unread);}if(id==='mail'&&mailIn.value){const first=Array.isArray(data.items)&&data.items[0],found=first&&/^(\d+) unread/.exec(String(first.title));quietly.delete('mail');paint('mail',found?Number(found[1]):0);}}
 function wake(id){if(id==='mail'&&mailAsked){const asked=mailAsked;mailAsked=null;quietly.delete(id);setTimeout(()=>signInMail(asked),0);return;}if(!quietly.delete(id))return;const f=frames.get(id),app=manifest.get(id);if(f&&app&&counted[id]==null&&!(pendingOpen&&pendingOpen.id===id))f.src=app.url;}
@@ -290,7 +291,7 @@ function draw(o,focus){row.replaceChildren();row.setAttribute('aria-label',o.lab
  for(const t of o.tabs()){const tab=el('div','ph-ftab'+(t.closable?'':' ph-ftab-drive')),name=el('button','ph-ftab-name',t.label);name.type='button';name.setAttribute('role','tab');name.setAttribute('aria-selected',String(!!t.current));if(t.current)tab.dataset.current='';if(t.closing)tab.dataset.closing='';
   if(Number.isInteger(t.badge)&&t.badge>0)name.append(el('b','ph-ftab-badge',t.badge>99?'99+':String(t.badge)));
   name.addEventListener('click',()=>t.select());tab.append(name);
-  if(t.closable&&t.own&&!thinClient){const w=el('button','ph-ftab-own');w.type='button';w.title=t.saving?OWN_WAIT:OWN;w.setAttribute('aria-label',w.title);if(t.saving)w.setAttribute('aria-disabled','true');w.append(ownIcon());
+  if(t.closable&&t.own&&!thinClient&&!window.desktopClient){const w=el('button','ph-ftab-own');w.type='button';w.title=t.saving?OWN_WAIT:OWN;w.setAttribute('aria-label',w.title);if(t.saving)w.setAttribute('aria-disabled','true');w.append(ownIcon());
    w.addEventListener('click',e=>{e.stopPropagation();if(!t.saving)t.own();});tab.append(w);
    tab.addEventListener('contextmenu',e=>{e.preventDefault();openMenu(t,e.clientX,e.clientY);});}
   if(t.closable){const x=el('button','ph-ftab-close','×');x.type='button';x.setAttribute('aria-label','Close '+t.label);x.addEventListener('click',e=>{e.stopPropagation();t.close();});tab.append(x);}
@@ -426,7 +427,7 @@ function run(effects){let again=false,focus=false;for(const x of effects||[]){
  else if(x.do==='browse'){const b=browser();if(b)tell(b,'open',{path:x.path});}
  else if(x.do==='show'){again=true;focus=focus||!!x.focus;}}
  if(again)deskTabs.paint(focus);}
-fileTabs={frames:()=>model.frames()};deskTabs.add('drive',owner);
+fileTabs={frames:()=>model.frames(),saving:()=>model.all().some(f=>f.saving)};deskTabs.add('drive',owner);
 const inFront=ref=>deskTabs.front()==='drive'&&!ref.hidden;
 /* Drive's pages: what each shows, its questions before opening a file, and the keys pressed in it. */
 addEventListener('message',e=>{if(e.origin!==DRIVE_AT||e.data?.source!=='cloud-session')return;const b=browser(),ref=[b,...model.frames()].find(f=>f&&f.contentWindow===e.source);if(!ref)return;const d=e.data,isBrowser=ref===b;
@@ -528,7 +529,7 @@ return{
    20 December 2026); the Desk then opens the strip with Web as the most recent, so letting go of Ctrl lands on the
    application before it. */
 const webForSwitch={};
-if(thinClient){
+if(thinClient||window.desktopClient){
 const switcher=appSwitchModel(),box=$('ph-switcher');let current=body.classList.contains('ph-active')?fromHash().id:'',later=0,idle=0,afterWeb=false;
 const webOpen=()=>!!(webForSwitch.open&&webForSwitch.open()),webFront=()=>!!(webForSwitch.front&&webForSwitch.front());
 const ids=()=>[...apps.map(a=>a.id).filter(id=>manifest.has(id)),...(webOpen()||webFront()?['web']:[]),...(calcForSwitch.listed&&calcForSwitch.listed()?['calc']:[])];
@@ -846,11 +847,13 @@ const savedNote=(d,name,drive)=>d&&d.reason==='infected'?{result:'virus'}:{resul
  drive_link:d&&typeof d.fileId==='string'&&/^[\x21-\x7e]{1,200}$/.test(d.fileId)?drive+'/f/'+encodeURIComponent(d.fileId):''};
 return{who,size,filter,settings,T,sendView,pick,sendStep,sender,inbox,saveText,meName,savedNote,MB,SAVE_TRIES};}
 /* P308-MODEL-END */
-if(thinClient){const LS=localSendModel(),DRIVE='https://drive.example.com';
+if(thinClient||window.desktopClient){const LS=localSendModel(),DRIVE='https://drive.example.com';
 /* The local API (docs/guides/thin-client-localsend.md, "The local API for the Desk page"); every call lives here. */
-const lsApi=(()=>{const BASE='http://127.0.0.1:8770/localsend';
- const headers=extra=>{const t=window.thinclientWebToken;return Object.assign(typeof t==='string'&&/^[\x21-\x7e]{1,512}$/.test(t)?{'X-Thinclient-Web-Token':t}:{},extra||{});};
- const call=async(path,init)=>{const r=await fetch(BASE+path,Object.assign({cache:'no-store',credentials:'omit'},init||{},{headers:headers((init||{}).headers)}));
+const lsApi=(()=>{let BASE='http://127.0.0.1:8770/localsend';
+ /* P198: in the Windows client the address and the token are its helper's, asked before each call; none: no call. */
+ const key=()=>{if(!window.desktopClient)return window.thinclientWebToken;const h=wcHelper();BASE=h?h.base+'/localsend':'';return h?h.token:'';};
+ const headers=extra=>{const t=key();return Object.assign(typeof t==='string'&&/^[\x21-\x7e]{1,512}$/.test(t)?{'X-Thinclient-Web-Token':t}:{},extra||{});};
+ const call=async(path,init)=>{const h=headers((init||{}).headers);if(!BASE)throw new Error('failed');const r=await fetch(BASE+path,Object.assign({cache:'no-store',credentials:'omit'},init||{},{headers:h}));
   if(!r.ok){let code='';try{code=String((await r.json())?.error||'');}catch(_){}const e=new Error(code||'failed');e.code=code;throw e;}return r;};
  const json=async(path,init)=>(await call(path,init)).json(),post=(path,body)=>call(path,Object.assign({method:'POST'},body===undefined?{}:{body,headers:{'Content-Type':'application/octet-stream'}}));
  const id=x=>encodeURIComponent(String(x));
@@ -861,7 +864,7 @@ const lsApi=(()=>{const BASE='http://127.0.0.1:8770/localsend';
   answer:(oid,accept)=>post('/incoming/'+id(oid)+'/'+(accept?'accept':'decline')),
   file:async fid=>(await call('/received/'+id(fid))).arrayBuffer(),saved:(fid,note)=>call('/received/'+id(fid)+'/saved',{method:'POST',body:JSON.stringify(note||{}),headers:{'Content-Type':'application/json'}}),
   failed:(fid,reason)=>call('/received/'+id(fid)+'/failed',{method:'POST',body:JSON.stringify({reason}),headers:{'Content-Type':'application/json'}}),
-  end:()=>fetch(BASE+'/end',{method:'POST',cache:'no-store',credentials:'omit',keepalive:true,headers:headers()})};})();
+  end:async()=>{const h=headers();if(BASE)await fetch(BASE+'/end',{method:'POST',cache:'no-store',credentials:'omit',keepalive:true,headers:h});}};})();
 let conf=LS.settings(null);const box=$('ph-ls-send'),find=$('ph-ls-find'),list=$('ph-ls-list'),note=$('ph-ls-note'),cancelB=$('ph-ls-cancel'),retryB=$('ph-ls-retry'),ask=$('ph-ls-ask'),askText=$('ph-ls-ask-text');
 const toast=(text,bad)=>{let b=$('ph-saved');if(!b){b=document.createElement('div');b.id='ph-saved';b.setAttribute('role','status');b.style.cssText='position:fixed;right:16px;bottom:16px;z-index:2147483000;max-width:360px;padding:10px 14px;border-radius:8px;font:14px/1.4 system-ui,sans-serif;color:#fff;box-shadow:0 2px 10px rgba(0,0,0,.3)';document.body.append(b);}
  b.style.background=bad?'#b3261e':'#1f3a5f';b.textContent=text;b.hidden=false;clearTimeout(b._t);b._t=setTimeout(()=>{b.hidden=true;},bad?12000:7000);};
@@ -911,7 +914,12 @@ function answer(accept){const c=offers.current();if(!c)return;offers.answer(c.id
    the file. Nothing was saved." once. P311: "saved" carries the receiver's copy in Drive, or "virus", for the transfer
    record the thin client reports to the ERP. */
 const tries=new Map();
-async function keep(f){if(saving.has(f.id))return;saving.add(f.id);let d={ok:false},name=String(f.name||'file');
+/* P198: in the Windows client its helper has already put the accepted file in the PC's Downloads; the Desk reads no bytes
+   and saves nothing in Drive: it says so once and tells the helper it was told. */
+const onPc=new Set();
+async function keptOnPc(f){if(saving.has(f.id))return;saving.add(f.id);if(!onPc.has(f.id)){onPc.add(f.id);toast(f.failed===true?LS.T.notSaved:'The file is in your downloads.',f.failed===true);}
+ try{await(f.failed===true?lsApi.failed(f.id,'not-saved'):lsApi.saved(f.id,{result:'accepted'}));}catch(_){setTimeout(()=>saving.delete(f.id),60000);}}
+async function keep(f){if(window.desktopClient)return keptOnPc(f);if(saving.has(f.id))return;saving.add(f.id);let d={ok:false},name=String(f.name||'file');
  try{const buffer=await lsApi.file(f.id),w=await browsing();d=await toDrive(w,'ls-save',{name,buffer},[buffer],150000);name=String(d.name||name);if(d.ok||d.reason==='infected')await lsApi.saved(f.id,LS.savedNote(d,name,DRIVE)).catch(()=>{});}catch(_){d={ok:false,reason:'not-read'};}
  if(d.ok||d.reason==='infected'){tries.delete(f.id);toast(LS.saveText(d,name),!d.ok);return;}
  const n=(tries.get(f.id)||0)+1;tries.set(f.id,n);
@@ -933,7 +941,7 @@ async function poll(){let s=null;try{s=await lsApi.status();}catch(_){}const was
  offers.update(conf.up&&Array.isArray(s.incoming)?s.incoming:[]);paintAsk();
  if(conf.up&&Array.isArray(s.received))for(const f of s.received)if(f&&typeof f.id==='string'&&f.id)void keep(f);
  clearTimeout(timer);timer=setTimeout(()=>void poll(),conf.up?2000:30000);}
-void tokenReady().then(poll);addEventListener('thinclient-web-token',()=>void poll());
+if(window.desktopClient){void poll();wcCall('on','helper',()=>void poll());}else{void tokenReady().then(poll);addEventListener('thinclient-web-token',()=>void poll());}
 signoutEnds.push(()=>{try{void lsApi.end().catch(()=>{});}catch(_){}});}
 /* P190: downloads on a thin client. Its browser has no disk, so a download would only sit in memory. A small helper on
    the machine itself (127.0.0.1, answers only this page) lists the files the browser finished downloading; each one is
@@ -1077,5 +1085,49 @@ Object.assign(calcForSwitch,{listed:()=>shown,front:()=>inFront,show:showCalc,hi
  head.addEventListener('pointerup',()=>{from=null;});}
 paintCalc();
 appear();addEventListener('thinclient-info',appear);}}
+/* P198-WC-BEGIN */
+/* P198, step 1 (owner, 24 December 2026: "i want experience to be simiar on both platforms"): the Desk in the Windows
+   client. It is known only by window.desktopClient, which that program sets in this page before any script
+   (integrations/desktop-client/CONTRACT.md, section 3); on a thin client, in a browser and on the phone it is missing and
+   nothing below runs. It is a client that keeps tabs, so the tab row, the Ctrl+Tab strip and the tab keys work as on a
+   thin client, "Open in its own window" is not shown (passkeys) and LocalSend uses the program's own helper (above).
+   Not in it: the calculator, clock, calendar, volume, the Web app and the "Thin client v1.N" line (all thinClient only).
+   Here: the counts for its notifications (kinds and numbers only, never a name or an amount), what a click on one opens,
+   the unsaved work for its question on Quit, the sign-out, and the notice of an update. Each function is checked before
+   it is called: a missing one never breaks the Desk. */
+function wcCall(name,...args){try{const c=window.desktopClient;if(c&&typeof c[name]==='function')return c[name](...args);}catch(_){}return undefined;}
+/* The program's helper: its address on this PC and the token of this start, or null while it is not connected. */
+function wcHelper(){const h=wcCall('helper');return h&&typeof h.base==='string'&&/^http:\/\/127\.0\.0\.1:[0-9]{1,5}$/.test(h.base)&&typeof h.token==='string'&&/^[\x21-\x7e]{1,512}$/.test(h.token)?{base:h.base,token:h.token}:null;}
+/* A number painted on the bar, told as it is read; for tasks only the overdue ones (quiet: none is overdue). */
+function wcCount(key,n,quiet){const kind={approvals:'approval',mail:'mail',chat:'chat',tasks:'task'}[key];if(kind&&Number.isInteger(n)&&n>=0)wcCall('notify',kind,key==='tasks'&&quiet?0:n);}
+if(window.desktopClient&&!ownWindow){
+/* While the window is put away the bar's own readings stop (above); here they go on, at the same pace: once a minute. */
+setInterval(()=>{if(document.hidden){void refreshNotes();void ownCounts();}},60000);
+/* A notification was clicked: that place comes to the front, as its icon on the bar does. */
+wcCall('on','open',kind=>{const key={approval:'approvals',mail:'mail',chat:'chat',task:'tasks'}[kind];if(key)statusButton(key).click();});
+/* Unsaved work: the same question to the open pages as at sign-out, every 5 seconds (between pages, nothing goes to the
+   server), and at once when the window is put away; told only when it changed. A file still saving counts too. */
+let dirty=new Set(),said=null,asked=0;
+const ofPage=w=>nameOf(w)||([...tabFrames].some(f=>f.contentWindow===w)?manifest.get('admin'):manifest.get('drive'))?.name||'';
+addEventListener('message',e=>{if(e.data?.source!=='cloud-session'||e.data.type!=='unsaved'||e.data.value!==true)return;const f=[...frames.values(),...openFileFrames()].find(x=>x.contentWindow===e.source);if(f&&e.origin===originOf(f))dirty.add(ofPage(e.source));});
+function tellUnsaved(){clearTimeout(asked);dirty=new Set();for(const f of[...frames.values(),...openFileFrames()])if(talks(f))tell(f,'unsaved?');
+ asked=setTimeout(()=>{if(fileTabs&&fileTabs.saving())dirty.add(manifest.get('drive')?.name||'');const names=[...dirty].filter(Boolean).sort(),now=JSON.stringify(names);if(now!==said){said=now;wcCall('unsaved',names);}},450);}
+tellUnsaved();setInterval(tellUnsaved,5000);wcCall('on','visible',v=>{if(v===false)tellUnsaved();});
+/* Every way out: the Desk's sign-out, one an application began, and a session that ended elsewhere, also by a sign-in on
+   another computer (P172: session.js marks such a leave and tells the program itself too). A Desk opened for another
+   person than before in this window clears what was kept for the one before. */
+signoutEnds.push(()=>wcCall('signedOut'));
+addEventListener('pagehide',()=>{if(window.__cloudSigningOut||window.__cloudSessionEnded)wcCall('signedOut');});
+{let who='';try{who=String(JSON.parse($('ph-tc-data').textContent).user||'');}catch(_){}let before=null;try{before=sessionStorage.getItem('cloud-desk-client-user');sessionStorage.setItem('cloud-desk-client-user',who);}catch(_){}if(!who||before!==who)wcCall('keepOffline',[],[]);}
+/* An update is ready: the thin client's notice, word for word (consent-extension/update-notice.js), in the same corner.
+   "Later" hides it for 4 hours, the thin client's default; the program asks about unsaved work itself before it restarts. */
+const LATER=4*3600000;let card=null,quietTill=0,again=0;
+function notice(){if(card)return;if(Date.now()<quietTill){clearTimeout(again);again=setTimeout(notice,quietTill-Date.now());return;}
+ card=document.createElement('div');card.id='ph-wc-update';card.setAttribute('role','status');card.style.cssText='position:fixed;left:16px;bottom:16px;z-index:2147483001;max-width:340px;padding:12px 14px;border-radius:10px;background:#1f3a5f;color:#fff;font:14px/1.4 system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.35)';
+ const p=document.createElement('p');p.style.margin='0 0 10px';p.textContent='An update is ready. Restart to finish it.';card.append(p);
+ for(const[text,color,act]of[['Restart now','background:#e8731a;color:#fff',()=>wcCall('restartForUpdate')],['Later','background:#d0d7de;color:#111',()=>{card.remove();card=null;quietTill=Date.now()+LATER;notice();}]]){const b=document.createElement('button');b.type='button';b.textContent=text;b.style.cssText='font:inherit;padding:6px 14px;border-radius:7px;border:0;margin-right:8px;cursor:pointer;'+color;b.addEventListener('mousedown',e=>e.preventDefault());b.addEventListener('click',act);card.append(b);}
+ document.body.append(card);}
+wcCall('on','update',()=>notice());}
+/* P198-WC-END */
 })();{% endraw %}</script><script>(function(){try{if(window.top!==window||!/^test[.-]/.test(location.hostname)||document.getElementById('cloud-test-marker'))return;}catch(e){return;}var add=function(){if(document.getElementById('cloud-test-marker'))return;var s=document.createElement('style');s.textContent='#cloud-test-marker{position:fixed;top:0;left:0;right:0;height:3px;background:repeating-linear-gradient(135deg,#e8590c 0 12px,#f59f00 12px 24px);z-index:2147483647;pointer-events:none}#cloud-test-marker span{position:absolute;top:3px;left:50%;transform:translateX(-50%);background:#e8590c;color:#fff;font:600 10px/14px system-ui,sans-serif;letter-spacing:.08em;padding:0 8px;border-radius:0 0 4px 4px;opacity:.92}';var d=document.createElement('div');d.id='cloud-test-marker';d.setAttribute('aria-hidden','true');d.innerHTML='<span>TEST SITE</span>';document.head.appendChild(s);document.body.appendChild(d);};if(document.body)add();else document.addEventListener('DOMContentLoaded',add);})();</script>{% if portal_clean_root %}<script>/* Site setting: this host serves the portal at its root too (P63), so show the clean address. */if(location.pathname==='/place_holder')history.replaceState(history.state,'','/'+location.search+location.hash);</script>{% endif %}</body></html>
 {% if not own_window %}<script defer src="/assets/erpnext_drive_integrations/team_tasks/inbox.js"></script>{% endif %}
