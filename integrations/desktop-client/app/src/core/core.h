@@ -1,0 +1,177 @@
+// The app's rules without any CEF or window code, so the unit tests run them as they are. All text is UTF-8.
+#pragma once
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "core/json.h"
+
+namespace wc {
+
+// ---- addresses ------------------------------------------------------------------------------------------------------
+
+// The parts of an address the engine has already put in its normal form. Nothing for one with a user name or odd signs.
+struct Address {
+  std::string scheme, host, path;  // path without query and fragment
+  int port = 0;
+  std::string Origin() const;      // "https://host" or "https://host:444"
+};
+std::optional<Address> ParseAddress(std::string_view address);
+// https, or http on this PC itself (test pages).
+bool IsAppAddress(std::string_view address);
+// For the log: host and path; never a query, a fragment or anything that is not a web address.
+std::string Place(std::string_view address);
+
+inline constexpr char kPagesOrigin[] = "https://wc.invalid";
+
+// ---- settings -------------------------------------------------------------------------------------------------------
+
+struct Config {
+  std::string desk;                 // the Desk's address
+  std::vector<std::string> sites;   // origins that may load; the Desk's own is always one
+  std::string control_url, approval_url;
+  std::vector<std::string> hosts;   // "name:port=100.x.y.z:port": these go through the node only
+  std::string product, name;        // the updater's too: Windows' app id, and the program's name
+  int offline_hours = 12;           // 0 to 12
+
+  std::string DeskOrigin() const;
+  bool HasNode() const { return !control_url.empty(); }
+  std::vector<std::string> HostNames() const;
+};
+// Nothing and a problem without any value from the file.
+std::optional<Config> ParseConfig(std::string_view json, std::string& problem);
+
+// ---- where the window may go ----------------------------------------------------------------------------------------
+
+enum class Go { kLoad, kBlock, kOutside };  // kOutside: the person's own browser
+struct Move {
+  std::string address;
+  bool frame = false;      // inside a page
+  bool click = false;      // the person's own click or key
+  bool redirect = false;   // the server's next step, not the person's
+};
+Go Decide(const Config& config, const Move& move);
+
+// ---- keys -----------------------------------------------------------------------------------------------------------
+
+enum class KeyAction {
+  kDefault,   // the page gets it, then the engine may act on it (copy, print, find, zoom, reload)
+  kPageOnly,  // the page gets it and the engine never does
+  kDesk,      // the Desk's page gets it, whichever frame has the keyboard
+  kHome,      // the Desk's own Home
+  kAway,      // puts the window away
+};
+struct Key {
+  int code = 0;  // Windows' key number
+  bool ctrl = false, alt = false, shift = false;
+};
+KeyAction Route(const Key& key);
+// What a web page expects for a key that is passed on: key and code.
+struct KeyNames { std::string key, code; };
+KeyNames NamesOf(const Key& key);
+// The script that gives the Desk's page a key.
+std::string DeskKeyScript(const Key& key, bool down);
+
+// ---- the proxy to the node -----------------------------------------------------------------------------------------
+
+// A listed host never goes any other way: without the node it is sent to a dead port and fails.
+class ProxyRule {
+ public:
+  static constexpr int kDeadPort = 9;
+  static constexpr char kUser[] = "wc";
+  ProxyRule() = default;
+  ProxyRule(std::vector<std::string> hosts, int port, std::string password)
+      : hosts_(std::move(hosts)), port_(port), password_(std::move(password)) {}
+  bool open() const { return port_ > 0; }
+  bool Covers(std::string_view host) const;
+  std::string Script() const;
+  std::string ScriptAddress() const;
+  // The password, only for our own node's question; nothing for every other question. It stops after 200 answers in a
+  // row that were not accepted.
+  std::optional<std::string> Answer(bool is_proxy, std::string_view host, int port, std::string_view realm, std::string_view scheme);
+  void Accepted() { answers_ = 0; }
+
+ private:
+  std::vector<std::string> hosts_;
+  int port_ = 0, answers_ = 0;
+  std::string password_;
+};
+std::string Base64(std::string_view bytes);
+
+// ---- the node's lines ----------------------------------------------------------------------------------------------
+
+struct NodeStart { std::string proxy_password, helper_token, state_dir, device_name, downloads_dir; };
+std::string NodeHello(const Config& config, const NodeStart& start);
+struct NodeSays {
+  enum What { kOther, kState, kPorts, kSupportAsk, kSupportStarted, kSupportEnded } what = kOther;
+  std::string state, code, id, name;
+  int proxy = 0, helper = 0;
+};
+// kOther for an unknown or damaged line.
+NodeSays ParseNodeLine(std::string_view line);
+// Seconds before the node is started again: 1, 2, 5, 15, 30, then 60. A node that stayed connected for a minute starts it over.
+int RestartPause(int failures);
+
+// ---- what the Desk and our pages may say ---------------------------------------------------------------------------
+
+struct Line { std::string title, detail; };
+struct Call {
+  enum What { kBad, kHello, kNotify, kUnsaved, kKeepOffline, kSignedOut, kRestart, kAct } what = kBad;
+  std::string text;                  // kNotify: the kind; kAct: the action
+  int count = 0;
+  std::vector<std::string> names;
+  std::vector<Line> inbox, tasks;
+};
+inline constexpr size_t kCallMost = 512 * 1024;
+Call ParseDeskCall(std::string_view name, std::string_view args);
+// Only what the page in front can say.
+Call ParsePageCall(std::string_view page, std::string_view name, std::string_view args);
+bool IsPage(std::string_view name);
+// The content type of a file our pages may load; empty: there is no such file.
+std::string PageFileType(std::string_view file);
+
+// The agreed text for a kind, or nothing.
+const wchar_t* NoticeText(std::string_view kind);
+class Notices {
+ public:
+  // True when the count grew and the window is put away.
+  bool Tell(const std::string& kind, int count, bool away);
+  void Clear() { seen_.clear(); }
+
+ private:
+  std::vector<std::pair<std::string, int>> seen_;
+};
+
+// ---- the last copy ---------------------------------------------------------------------------------------------------
+
+// In memory only. The clock counts milliseconds since Windows started, sleep included.
+class OfflineCopy {
+ public:
+  ~OfflineCopy() { Clear(); }
+  void Keep(std::vector<Line> inbox, std::vector<Line> tasks, uint64_t now);
+  void Clear();
+  // Clears it when it is too old.
+  void Check(uint64_t now, int hours);
+  bool empty() const { return inbox_.empty() && tasks_.empty(); }
+  Json Items() const;
+
+ private:
+  std::vector<Line> inbox_, tasks_;
+  uint64_t at_ = 0;
+};
+
+// ---- files and versions ----------------------------------------------------------------------------------------------
+
+// A full path in the folder that is not taken yet. The name comes from the server, so it is not trusted.
+std::wstring DownloadTarget(const std::wstring& folder, std::wstring_view suggested, const std::function<bool(const std::wstring&)>& taken);
+// -1, 0 or 1; "v" in front does not count.
+int CompareVersions(std::string_view a, std::string_view b);
+// too-old.json: {"version", "after"}. True when this version is older and that day is over.
+bool IsTooOld(std::string_view json, std::string_view version, std::string_view today);
+// update-ready.json: the version when it is newer than this one.
+std::optional<std::string> ReadyVersion(std::string_view json, std::string_view version);
+
+}  // namespace wc

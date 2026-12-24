@@ -1,0 +1,163 @@
+// The one window, what it shows, and everything that decides it. All on the window's thread, which is CEF's UI thread.
+#pragma once
+#include <windows.h>
+
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "core/core.h"
+#include "include/cef_browser.h"
+#include "win/node.h"
+#include "win/win.h"
+
+namespace wc {
+
+inline constexpr UINT kTrayMessage = WM_APP + 1, kShowMessage = WM_APP + 2, kEndViewMessage = WM_APP + 3;
+
+// One page area: the Desk, our own page over it, the support bar, or a window a page opened.
+struct View {
+  enum Role { kDesk, kPage, kBar, kPopup } role = kDesk;
+  HWND host = nullptr;
+  CefRefPtr<CefBrowser> browser;
+  std::string page;        // kPage and kBar: which of our pages
+  std::string state;       // kPage and kBar: what wcPage.state() gives, as JSON
+  bool ready = false;      // the page has asked for its state
+  bool shown = false;      // kPopup
+};
+
+class App {
+ public:
+  App(HINSTANCE instance, std::optional<Config> config, std::wstring root, std::string version, bool put_away);
+  static App* Get();
+
+  // From CEF, when the engine is up.
+  void EngineReady();
+  const Config& config() const { return config_; }
+  const std::string& version() const { return version_; }
+  HWND window() const { return window_; }
+
+  // ---- from the views ----
+  void Created(View& view);
+  void Closed(View& view);
+  void AskedToClose(View& view);
+  void Title(View& view, const std::wstring& title);
+  void Moved(View& view, const std::string& address);
+  void Loaded(View& view, int status);
+  void LoadFailed(View& view, int code, const std::string& address);
+  void Ended(View& view);     // a load that was given up: another page came, or it may not go there
+  void PageProcessEnded(View& view);
+  void Said(View& view, const std::string& name, const std::string& args);
+  // A key the view must not act on; false: not ours.
+  void Do(View& view, KeyAction action, const Key& key, bool down);
+  // Where a view may go. Opens the person's own browser when that is the answer. True: the view may load it.
+  bool MayGo(const Move& move, const char* what);
+  std::shared_ptr<View> NewPopup(int width, int height);
+  void ShowPopup(View& view);
+  void OpenWindow(const std::string& address);
+  std::wstring DownloadPlace(const std::wstring& suggested);
+  void DownloadEnded(const std::wstring& file, bool complete);
+  // On CEF's network thread too.
+  std::optional<std::string> ProxyAnswer(bool is_proxy, const std::string& host, int port, const std::string& realm, const std::string& scheme);
+
+  void Bring();
+  void PutAway();
+  // After the last message: takes the window away.
+  void Gone();
+
+ private:
+  static LRESULT CALLBACK MainProc(HWND, UINT, WPARAM, LPARAM);
+  static LRESULT CALLBACK ViewProc(HWND, UINT, WPARAM, LPARAM);
+  LRESULT OnMain(UINT message, WPARAM w, LPARAM l);
+  void MakeWindow(bool put_away);
+  void FitMonitor(HMONITOR monitor);
+  void Layout();
+  void DrawClose(const DRAWITEMSTRUCT& d);
+  void Focus();
+  void AwayChanged(bool away);
+  void Tray(bool show);
+  void TrayMenu();
+  void Notice(const std::string& kind);
+
+  std::shared_ptr<View> MakeView(View::Role role);
+  void Browse(View& view, const std::string& address);
+  void LoadDesk();
+  // Works out which of our pages belongs in front now, if any, and puts it there.
+  void Refresh();
+  std::string PageNow(Json& state);
+  void ShowPage(std::shared_ptr<View>& slot, View::Role role, const std::string& page, const Json& state);
+  bool DeskInFront() const;
+  void Act(const std::string& action);
+  void TellDesk(const std::string& name, const Json& value);
+  void Tell(View& view, const std::string& name, const std::string& json);
+  void RunOnDesk(const std::string& script);
+
+  void StartNode();
+  void NodeSaid(const NodeSays& says);
+  void UseProxy(int port, const std::string& password);
+  void Tick();
+  void ReadUpdateFiles();
+  void Update(bool ready);
+  void Quit(bool ask, bool update);
+  void End();
+
+  HINSTANCE instance_;
+  bool configured_;
+  Config config_;
+  std::wstring root_;
+  std::string version_;
+  HWND window_ = nullptr, close_ = nullptr;
+  UINT taskbar_created_ = 0;
+  HICON icon_ = nullptr, small_icon_ = nullptr;
+  bool away_ = false, tray_ = false, close_hot_ = false;
+
+  std::shared_ptr<View> desk_, page_, bar_;
+  std::vector<std::shared_ptr<View>> popups_, all_;
+
+  std::unique_ptr<Node> node_;
+  std::mutex proxy_lock_;
+  ProxyRule proxy_;
+  int helper_port_ = 0;
+  std::string helper_token_;
+  bool node_connected_ = false, node_open_ = false;
+  std::string approval_code_;
+  bool needs_approval_ = false;
+  uint64_t lost_at_ = 0;
+
+  bool desk_loaded_ = false, desk_failed_ = false, desk_ever_ = false, desk_trying_ = false;
+  uint64_t retry_at_ = 0;
+  int retries_ = 0;
+  bool sign_in_ = false;
+  Bluetooth bluetooth_ = Bluetooth::kUnknown;
+  bool bluetooth_asked_ = false;
+  uint64_t bluetooth_at_ = 0;
+
+  Notices notices_;
+  std::string notice_kind_;
+  OfflineCopy offline_;
+  std::vector<std::string> unsaved_;
+  std::string ask_id_, ask_name_, on_id_, on_name_;
+
+  uint64_t files_at_ = 0, check_at_ = 0, outside_at_ = 0;
+  std::string ready_version_, update_state_;   // update_state_: "", "working", "failed"
+  bool too_old_ = false;
+  bool asking_ = false, then_update_ = false, ending_ = false;
+  uint64_t end_by_ = 0;
+  bool ctrl_tab_ = false;
+  std::set<std::wstring> given_;
+};
+
+// Runs something on the window's thread; from any thread.
+void OnWindowThread(std::function<void()> act, int wait_ms = 0);
+CefRefPtr<CefClient> NewClient(std::shared_ptr<View> view);
+// The engine's settings that are ours: called once the engine is up.
+void SetPreferences(const Config& config);
+void SetProxyScript(const std::string& script_address);
+void RegisterPages(const std::wstring& folder);
+void FlushSignIn();
+
+}  // namespace wc
