@@ -9,7 +9,7 @@ import datetime
 
 import frappe
 
-from erpnext_drive_integrations.private_network import headscale, rules
+from erpnext_drive_integrations.private_network import headscale, rules, thinclient_approval as waiting_rules
 
 SOURCE = 'private-network'
 
@@ -109,6 +109,14 @@ def approve(code, confirm):
                 raise
             node = client.register(shorter)
         node_id = str(node['id'])
+        # P198: a typed code always makes a thin client; a Windows client's is refused and undone, never made one.
+        tags = rules.device(node)['tags']
+        if waiting_rules.DESKTOP_TAG in tags or any(waiting_rules.is_desktop(node.get(k)) for k in ('name', 'givenName')):
+            if tags:
+                client.expire(node_id)
+            else:
+                client.delete(node_id)
+            frappe.throw(waiting_rules.SERVICE_REFUSALS['not_a_thin_client'])
         client.set_tags(node_id, [rules.APPROVE_TAG])
         until = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(
             days=settings['thinclient_expiry_days'])

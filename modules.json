@@ -256,6 +256,7 @@
         "tests/test_desk_app_switch.py",
         "tests/test_desk_tray.py",
         "tests/test_desk_localsend.py",
+        "tests/test_desk_windows_client.py",
         "tools/about_components.py",
         "tests/test_portal_site_look.py"
       ],
@@ -282,6 +283,7 @@
         "tests/test_desk_app_switch.py",
         "tests/test_desk_tray.py",
         "tests/test_desk_localsend.py",
+        "tests/test_desk_windows_client.py",
         "tests/test_narrow_layout.py",
         "tests/test_loading_cover.py",
         "tests/test_slash_search.py",
@@ -925,6 +927,7 @@
         "erpnext_drive_integrations/public/private_network/**",
         "tests/test_private_network.py",
         "tests/test_thinclient_approval.py",
+        "tests/test_windows_client_waiting.py",
         "tests/test_thinclient_tpm_proof.py",
         "tests/test_thinclient_tpm_erp.py",
         "tests/test_thinclient_tpm_makers.py"
@@ -937,6 +940,7 @@
       "tests": [
         "tests/test_private_network.py",
         "tests/test_thinclient_approval.py",
+        "tests/test_windows_client_waiting.py",
         "tests/test_thinclient_tpm_proof.py",
         "tests/test_thinclient_tpm_erp.py",
         "tests/test_thinclient_tpm_makers.py"
@@ -964,6 +968,7 @@
         "erpnext_drive_integrations/www/thin_client_web_sites.py",
         "erpnext_drive_integrations/public/thin_client_sessions/**",
         "tests/test_thinclient_sessions.py",
+        "tests/test_localsend_windows_client.py",
         "tests/test_thinclient_web_sites.py"
       ],
       "depends_on": [
@@ -972,6 +977,7 @@
       ],
       "tests": [
         "tests/test_thinclient_sessions.py",
+        "tests/test_localsend_windows_client.py",
         "tests/test_thinclient_web_sites.py"
       ],
       "upstream": []
@@ -1477,14 +1483,16 @@
         "integrations/headscale/**",
         "tests/test_headscale_module.py",
         "tests/test_headscale_expiry.py",
-        "tests/test_headscale_duplicates.py"
+        "tests/test_headscale_duplicates.py",
+        "tests/test_desktopclient_approval.py"
       ],
       "depends_on": [],
       "tests": [
         "tests/test_headscale_module.py",
         "tests/test_headscale_expiry.py",
         "tests/test_headscale_duplicates.py",
-        "tests/test_thinclient_approval.py"
+        "tests/test_thinclient_approval.py",
+        "tests/test_desktopclient_approval.py"
       ],
       "upstream": [
         {

@@ -40,10 +40,20 @@
     return td;
   }
 
+  // P198: a Windows client's row: its kind beside the name, the PC's own name beside the code (as text).
+  const withKind = (td, text) => {
+    if (!text) return td;
+    const small = document.createElement('div');
+    small.className = 'pn-hint';
+    small.textContent = text;
+    td.appendChild(small);
+    return td;
+  };
+
   function line(entry, typed) {
     const tr = document.createElement('tr');
-    cell(tr, entry.name, 'pn-mono');
-    cell(tr, entry.code, 'pn-mono');
+    withKind(cell(tr, entry.name, 'pn-mono'), entry.kind);
+    withKind(cell(tr, entry.code, 'pn-mono'), entry.device);
     cell(tr, new Date(entry.asked * 1000).toLocaleTimeString());
     cell(tr, entry.address || 'not known', 'pn-mono');
     cell(tr, `${entry.minutes_left} min`);
@@ -78,7 +88,7 @@
       if (!window.confirm(`Refuse ${entry.name}? Its request is turned down.`)) return;
       try {
         const done = await call('refuse', {entry: entry.id});
-        say(`Refused: ${done.name}. If nobody expected it, check for a lost stick.`);
+        say(entry.kind ? `Refused: ${done.name}.` : `Refused: ${done.name}. If nobody expected it, check for a lost stick.`);
       } catch (error) { say(error.message, true); }
       load();
     });

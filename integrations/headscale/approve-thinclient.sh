@@ -32,7 +32,14 @@ id=$(printf '%s' "$out" | python3 -c '
 import json, sys
 d = json.load(sys.stdin) or {}
 node = d.get("node", d) if isinstance(d, dict) else {}
-print(node.get("id", ""))')
+print(node.get("id", ""), "-" if not node.get("tags") else "tagged", node.get("name") or node.get("given_name") or "")')
+name=${id#* }; id=${id%% *}; tagged=${name%% *}; name=${name#* }
 [ -n "$id" ] || { echo "the approved node was not found" >&2; exit 1; }
+# P198: a Windows client's code never makes a thin client; an administrator approves it in the ERP.
+case "$name" in
+  wc-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])
+    if [ "$tagged" = tagged ]; then hs nodes expire -i "$id" > /dev/null; else hs nodes delete -i "$id" --force > /dev/null; fi
+    echo "refused: this is a Windows client, not a thin client; nothing was approved" >&2; exit 1 ;;
+esac
 hs nodes tag -i "$id" -t tag:thinclient > /dev/null
 echo "approved: node $id is now tag:thinclient; delete the stick's old node (headscale nodes list)"

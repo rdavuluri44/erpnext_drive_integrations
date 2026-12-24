@@ -35,6 +35,13 @@ CODE = re.compile(r'[A-Za-z0-9_-]{8,64}')
 MACHINE_KEY = re.compile(r'[0-9a-f]{32}')
 # A thin client's node name: its prefix, six hexadecimal digits, `-weak` on a weak PC (the service checks the prefix).
 NAME = re.compile(r'[a-z][a-z0-9-]{0,40}-[0-9a-f]{6}(-weak)?')
+# P198: a Windows client waits in the same list. Its node name (integrations/headscale/desktopclient_approval.py) makes
+# the row's kind and chooses the service's call; the service then checks that name on the control server itself.
+DESKTOP_NAME = re.compile(r'wc-[0-9a-f]{8}')
+DESKTOP_TAG = 'tag:desktopclient'
+DESKTOP_WORD = 'Windows client'
+DEVICE_MAX = 64           # the PC's own name, as it says it: only a hint for the list
+CONTROL = re.compile(r'[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069]')
 ENTRY_ID = re.compile(r'[0-9a-f]{16}')
 TPM_CODE = re.compile(r'[A-Z2-7]{6}')   # P366: the six characters from the PC's TPM (tpm_proof.tpm_code)
 TYPED = 6                 # the admin types the code's last six characters (owner's flow)
@@ -52,11 +59,28 @@ SERVICE_REFUSALS = {
                     'approved and that device was removed. Treat it as an incident.',
     'not_a_thin_client': 'The control server found a device that is not one of our thin clients behind this code. '
                          'Nothing was approved.',
+    'not_a_desktop_client': 'The control server found a device that is not one of our Windows clients behind this code. '
+                            'Nothing was approved.',
     'daily_limit': 'The approval service has approved as many thin clients as it may today. Use the typed-code '
                    'command on the control server.',
     'unknown_node': 'The control server has no thin client with this machine key and name.',
     'node_expired': 'This thin client\'s time on the private network ran out: it is approved again, not renewed.',
 }
+
+
+def is_desktop(name):
+    """Whether a node name is a Windows client's (P198)."""
+    return bool(isinstance(name, str) and DESKTOP_NAME.fullmatch(name))
+
+
+def worded(text, name):
+    """A sentence of these pages for this device: "Windows client" where it says "thin client", for a Windows client, and
+    without the typed-code command, which makes thin clients only."""
+    if not is_desktop(name):
+        return text
+    for hint in (' Use the typed-code command on the control server.', ', or use the typed-code command on the control server'):
+        text = text.replace(hint, '')
+    return re.sub('[Tt]hin client', DESKTOP_WORD, text)
 
 
 class RuleError(ValueError):
@@ -94,20 +118,26 @@ def service_config(raw):
     return {'url': f'{parts.scheme}://{parts.netloc}', 'token': token}
 
 
-def announced(code, machine_key, name, tpm=None):
+def announced(code, machine_key, name, tpm=None, device=None):
     """The thin client's message, checked: {code, machine_key, name} and, from a PC with a TPM 2.0 (P366), tpm: the
-    six characters its screen adds to the code. Refused `not_a_thin_client` otherwise."""
+    six characters its screen adds to the code. A Windows client's (P198) may carry device, the PC's own name, and no
+    tpm. Refused `not_a_thin_client` otherwise."""
     code = re.sub(r'\s+', '', code) if isinstance(code, str) else ''
     if code.startswith('hskey-authreq-'):
         code = code[len('hskey-authreq-'):]
     if not (CODE.fullmatch(code) and isinstance(machine_key, str) and MACHINE_KEY.fullmatch(machine_key)
-            and isinstance(name, str) and NAME.fullmatch(name)):
+            and isinstance(name, str) and (NAME.fullmatch(name) or is_desktop(name))):
+        raise RuleError('This is not a thin client\'s message.', 'not_a_thin_client')
+    if is_desktop(name) and (tpm or not (device is None or isinstance(device, str) and len(device) <= DEVICE_MAX)):
         raise RuleError('This is not a thin client\'s message.', 'not_a_thin_client')
     if tpm not in (None, '') and not (isinstance(tpm, str) and TPM_CODE.fullmatch(tpm)):
         raise RuleError('This is not a thin client\'s message.', 'not_a_thin_client')
     out = {'code': code, 'machine_key': machine_key, 'name': name}
     if tpm:
         out['tpm'] = tpm
+    device = CONTROL.sub('', device or '').strip() if is_desktop(name) else ''
+    if device:
+        out['device'] = device
     return out
 
 
@@ -155,7 +185,8 @@ def pc_of(name):
 def thin_client_rows(waiting_rows, devices):
     """P369 step 1 (the Admin tab "Thin clients", section Thin clients): every thin client and its desks, the waiting ones
     (rows of `row`) with status "waiting", the approved ones (the private network's devices with the thin-client tag)
-    "online" or "offline" with when they were last seen. A desk is told by its name: its PC's name and "-d<N>"; the page
+    "online" or "offline" with when they were last seen. A Windows client (P198) is in the same list with `kind`: an
+    approved one by its tag on the control server, a waiting one by the name it announced. A desk is told by its name: its PC's name and "-d<N>"; the page
     shows it under its PC. No keys, no addresses of the approved ones."""
     out = []
     for entry in waiting_rows or []:
@@ -163,21 +194,27 @@ def thin_client_rows(waiting_rows, devices):
             pc, desk = pc_of(entry['name'])
             out.append(dict(entry, status='waiting', pc=pc, desk=desk, last_seen=''))
     for device in devices or []:
-        if not isinstance(device, dict) or THIN_CLIENT_TAG not in (device.get('tags') or []) or not device.get('name'):
+        if not isinstance(device, dict) or not device.get('name'):
+            continue
+        tags = device.get('tags') or []
+        if THIN_CLIENT_TAG not in tags and DESKTOP_TAG not in tags:
             continue
         pc, desk = pc_of(device['name'])
         out.append({'name': device['name'], 'pc': pc, 'desk': desk,
                     'status': 'online' if device.get('online') else 'offline',
                     'last_seen': '' if str(device.get('last_seen') or '').startswith('0001-') else
                     str(device.get('last_seen') or '')})
+        if THIN_CLIENT_TAG not in tags:
+            out[-1]['kind'] = DESKTOP_WORD
     return out
 
 
 def row(entry, now, minutes):
     """One entry for the page: never the machine key."""
     left = int((entry['first_seen'] + minutes * 60 - now) // 60)
-    return {'id': entry['id'], 'name': entry['name'], 'code': grouped(shown(entry)),
-            'asked': int(entry['first_seen']), 'address': entry.get('address') or '', 'minutes_left': max(0, left)}
+    out = {'id': entry['id'], 'name': entry['name'], 'code': grouped(shown(entry)),
+           'asked': int(entry['first_seen']), 'address': entry.get('address') or '', 'minutes_left': max(0, left)}
+    return dict(out, kind=DESKTOP_WORD, device=entry.get('device') or '') if is_desktop(entry['name']) else out
 
 
 def matches(code, typed):
@@ -219,8 +256,10 @@ class Service:
         return data
 
     def approve(self, entry):
-        data = self._post('/approve', {'code': entry['code'], 'machine_key': entry['machine_key'],
-                                       'name': entry['name']})
+        # P198: a Windows client goes to its own path, so it gets its own tag; the service refuses the wrong kind.
+        path = '/approve-desktopclient' if is_desktop(entry['name']) else '/approve'
+        data = self._post(path, {'code': entry['code'], 'machine_key': entry['machine_key'],
+                                 'name': entry['name']})
         if not re.fullmatch(r'[0-9]{1,12}', str(data.get('node_id') or '')):
             raise RuleError('The approval service sent an answer that cannot be read.', 'approval_service_error')
         return {'node_id': str(data['node_id']), 'name': str(data.get('name') or entry['name']),
@@ -258,4 +297,4 @@ class Service:
 
 
 def log_subject(result, name):
-    return f'{LOG_SUBJECT}: {result}: {name or "-"}'[:140]
+    return f'{worded(LOG_SUBJECT, name)}: {result}: {name or "-"}'[:140]

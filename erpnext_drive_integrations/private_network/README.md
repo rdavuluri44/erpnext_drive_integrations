@@ -61,6 +61,16 @@ Development is assisted by AI agents (Claude Code).
   endorsement-key certificate against the makers' roots in `tpm_roots/` (source and checksums in its `SOURCES.md`) at
   the admin's first approval: the record says "Maker certificate" or "Pinned by key". Guide `docs/guides/thin-clients.md`,
   section 28; SOP `docs/sop/thin-client-tpm.md`.
+- **Windows clients (P198)** wait and are approved in the same list. `announce` also takes a node named `wc-<8 hex>`, with
+  `device`, the PC's own name (at most 64 characters, control characters removed; a hint for the list, never checked against
+  anything), under the same limits and size checks. Its row carries `kind` "Windows client" and `device`; an approved
+  one's kind is its tag on the control server (`tag:desktopclient`). `Service.approve` sends it to
+  `/approve-desktopclient`; the service checks the device's real name and machine key at the control server and refuses
+  the other kind (`not_a_desktop_client`, `not_a_thin_client`), undoing it. The typed code of the Devices page and
+  `approve-thinclient.sh` make thin clients only: a Windows client's code there is refused and undone too. When its
+  days run out it waits again and is approved again, as a thin client without a TPM proof; `/renew` stays the thin
+  clients'. The PC's name is in the approval's Activity Log row; the control server does not know it, so an approved
+  row shows the node's name only.
 - `../www/thinclient-approvals.html`, `../www/thinclient_approvals.py`, `../public/private_network/waiting.js`: the
   page "Thin clients waiting" (`/thinclient-approvals`), still reachable; in the Desk it is the section Thin clients of
   Admin's tab "Thin clients" (P369 step 1: `waiting.thin_clients`, `waiting.waiting_count`,
@@ -133,6 +143,7 @@ made in software (and on CI with tpm2-tools on swtpm), each refusal code, the PC
 on a fake site.
 `tests/test_thinclient_approval.py`: the approval service, the rules, and `announce`, `waiting_list`, `approve`
 and `refuse` on a fake site (the admin, the typed match, the expiry, the listing, the log).
+`tests/test_windows_client_waiting.py`: the same for a Windows client, and that no way approves one kind as the other.
 
 ## Reuse
 
