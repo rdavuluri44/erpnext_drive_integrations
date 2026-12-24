@@ -71,8 +71,6 @@ static void Addresses() {
     CHECK(!ParseAddress(s));
   CHECK(IsAppAddress("http://localhost:8080/"));
   CHECK(!IsAppAddress("http://a.example/"));
-  CHECK(Place("https://erp.example.com/app?code=1#token=2") == "erp.example.com/app");
-  CHECK(Place("data:text/html,private") == "(other)");
 }
 
 static std::string With(const char* more) { return std::string("{\"desk\":\"https://erp.example.com/app\"") + more + "}"; }
@@ -81,7 +79,7 @@ static void Settings() {
   std::string why;
   std::ifstream in(std::string(WC_APP_FOLDER) + "/config.example.json", std::ios::binary);
   auto example = ParseConfig(std::string((std::istreambuf_iterator<char>(in)), {}), why);
-  CHECK(example && example->HasNode() && example->offline_hours == 12 && example->support_admins.size() == 1 && example->HostNames().size() == 2);
+  CHECK(example && example->HasNode() && example->offline_hours == 12 && example->support_admins.size() == 1 && example->HostNames().size() == 3 && example->sign_in_site == "https://sso.example.com");
   auto c = ParseConfig(With(",\"update_url\":\"https://x.example\""), why);     // the updater's own settings are in the same file
   CHECK(c && !c->HasNode() && c->offline_hours == 12 && c->sites == std::vector<std::string>{"https://erp.example.com"});
   CHECK(ParseConfig("\xEF\xBB\xBF" + With(""), why));
@@ -105,6 +103,60 @@ static void Settings() {
   };
   for (auto& h : hosts) CHECK(node(h.entry, "https://erp.example.com/announce") == h.good);
   for (auto approval : {"", "https://erp.example.com", "https://other.example.com/announce", "http://erp.example.com/announce"}) CHECK(!node(hosts[0].entry, approval));
+  auto sign_in = [&](const char* site) {
+    return ParseConfig(With((std::string(",\"control_url\":\"https://net.example.com\",\"approval_url\":\"https://erp.example.com/announce\",\"hosts\":[\"erp.example.com:443=100.64.0.1:443\","
+                                         "\"SSO.example.com:443=100.64.0.1:443\"],\"sign_in_site\":\"") + site + "\"").c_str()), why);
+  };
+  auto s = sign_in("https://sso.example.com/");
+  CHECK(s && s->sign_in_site == "https://sso.example.com" && Decide(*s, {"https://sso.example.com/x"}) == Go::kLoad);
+  CHECK(sign_in("https://erp.example.com"));
+  for (auto bad : {"https://other.example.com", "https://sso.example.com:444", "http://sso.example.com", "https://sso.example.com/x", "sso.example.com", "https://so.example.com"}) CHECK(!sign_in(bad));
+  CHECK(!ParseConfig(With(",\"sign_in_site\":\"https://erp.example.com\""), why));      // without hosts
+}
+
+static void Kinds() {
+  std::string why;
+  auto c = *ParseConfig(With(",\"sites\":[\"https://a.example.com\",\"https://b.example.com:444\"]"), why);
+  struct { const char* address; const char* kind; } all[] = {
+      {"https://erp.example.com/app/person?code=1#token=2", "desk"}, {"https://a.example.com/s/share-token", "own site 1"}, {"https://b.example.com:444/x", "own site 2"},
+      {"blob:https://a.example.com/1", "own site 1"}, {"https://b.example.com/x", "outside"}, {"https://out.example/written-by-a-page", "outside"},
+      {"data:text/html,private", "outside"}, {"", "outside"}, {"https://wc.invalid/start.html", "own page"}};
+  for (auto& k : all) CHECK(Kind(c, k.address) == k.kind);
+  c.sign_in_site = "https://a.example.com";
+  CHECK(Kind(c, "https://a.example.com/flow") == "sign-in site");
+
+  for (auto good : {"https://erp.example.com/f.pdf", "https://a.example.com/f", "blob:https://erp.example.com/1", "data:text/csv,a"}) CHECK(MayDownload(c, good));
+  for (auto bad : {"https://out.example/f.pdf", "https://b.example.com/f", "http://erp.example.com/f", "blob:https://out.example/1", "blob:null/1", "file:///C:/f", "ftp://a.example.com/f", ""})
+    CHECK(!MayDownload(c, bad));
+}
+
+static void Question() {
+  SupportQuestion q;
+  CHECK(!q.open() && !q.Counts(true, "", 5000) && !q.Counts(false, "", 5000));
+  q.Ask("s1", "A");
+  CHECK(q.open() && !q.Counts(true, "s1", 5000) && q.Counts(false, "s1", 5000));      // not in front yet
+  q.Shown(5000);
+  CHECK(!q.Counts(true, "s1", 5000) && !q.Counts(true, "s1", 5999) && q.Counts(true, "s1", 6000));
+  CHECK(q.Counts(false, "s1", 5000));
+  q.Shown(7000);       // it was behind something
+  CHECK(!q.Counts(true, "s1", 7500) && q.Counts(true, "s1", 8000));
+  q.Clear();
+  q.Ask("s2", "B");     // a press on the page that still showed s1 is no answer to s2
+  q.Shown(9000);
+  CHECK(!q.Counts(true, "s1", 20000) && !q.Counts(false, "s1", 20000) && !q.Counts(true, "", 20000));
+  CHECK(q.Counts(true, "s2", 20000));
+}
+
+static void Outside() {
+  OutsideRule r;
+  CHECK(r.Take(10000));
+  CHECK(!r.Take(10001) && !r.Take(11000) && !r.Take(15999));      // a script goes on after the one click
+  r.Act();
+  CHECK(r.Take(16000));
+  r.Act();
+  CHECK(!r.Take(16500));       // a double click
+  CHECK(r.Take(16800));
+  CHECK(!r.Take(22000) && r.Take(22800));     // a link followed without a click or a key we saw
 }
 
 static void Sites() {
@@ -201,7 +253,9 @@ static void Calls() {
   CHECK(what("run", "[]") == Call::kBad);
   CHECK(ParseDeskCall("unsaved", std::string(kCallMost + 1, ' ')).what == Call::kBad);
 
-  CHECK(ParsePageCall("support-ask", "act", "[\"allow\"]").text == "allow");
+  CHECK(ParsePageCall("support-ask", "act", "[\"allow\",\"s1\"]").text == "allow" && ParsePageCall("support-ask", "act", "[\"decline\",\"s1\"]").id == "s1");
+  for (auto s : {"[\"allow\"]", "[\"allow\",\"\"]", "[\"allow\",1]", "[\"allow\",\"s1\",\"s2\"]"}) CHECK(ParsePageCall("support-ask", "act", s).what == Call::kBad);     // which question?
+  CHECK(ParsePageCall("support-bar", "act", "[\"end_support\",\"s1\"]").what == Call::kBad);
   CHECK(ParsePageCall("start", "act", "[\"allow\"]").what == Call::kBad);        // only what the page in front can say
   CHECK(ParsePageCall("unsaved", "act", "[\"keep_working close_anyway\"]").what == Call::kBad);
   CHECK(ParsePageCall("start", "hello", "[]").what == Call::kHello);
@@ -214,7 +268,14 @@ static void Calls() {
   CHECK(SignInFailed(c, back + "?state=x&error=x", 200));
   CHECK(SignInFailed(c, back + "?code=x", 403));
   CHECK(!SignInFailed(c, back + "?code=x&my_error=1", 200));
-  CHECK(SignInFailed(c, "https://auth.example.com/flow", 403));
+  CHECK(!SignInFailed(c, "https://auth.example.com/flow", 403) && !AtSignIn(c, "https://auth.example.com/flow"));     // any other site
+  c.sign_in_site = "https://auth.example.com";
+  CHECK(SignInFailed(c, "https://auth.example.com/flow", 403) && AtSignIn(c, "https://auth.example.com/flow?x"));
+  CHECK(!SignInFailed(c, "https://files.example.com/x", 403) && !AtSignIn(c, "https://files.example.com/x"));
+  CHECK(!AtSignIn(c, "https://desk.example.com/login") && !AtSignIn(c, "https://auth.example.com:444/flow"));
+  c.sign_in_site = "https://desk.example.com";
+  CHECK(AtSignIn(c, "https://desk.example.com/login") && !AtSignIn(c, "https://desk.example.com/app"));
+  c.sign_in_site = "https://auth.example.com";
   CHECK(!SignInFailed(c, "https://auth.example.com/flow?error=x", 200));       // its own page says what to do
   CHECK(SignInFailed(c, "https://desk.example.com/login", 417));
   CHECK(!SignInFailed(c, "https://desk.example.com/app", 403));
@@ -290,7 +351,7 @@ static void JsonText() {
 
 int main() {
   setvbuf(stdout, nullptr, _IONBF, 0);
-  Keys(); NoHooks(); Addresses(); Settings(); Sites(); Proxy(); NodeLines(); Calls(); Offline(); Files(); Versions(); JsonText();
+  Keys(); NoHooks(); Addresses(); Settings(); Sites(); Outside(); Kinds(); Question(); Proxy(); NodeLines(); Calls(); Offline(); Files(); Versions(); JsonText();
   printf("%d checks, %d wrong\n", g_done, g_wrong);
   return g_wrong != 0;
 }

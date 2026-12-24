@@ -15,8 +15,9 @@ library used here is `golang.org/x/sys` (BSD-3-Clause), at the node's version.
   installed apps, and starts the app. Run again, it repairs; a newer one updates, and while the app is open it only gets
   the update ready; an older one changes nothing.
 - **Update:** list, signature, date, product, channel, serial; then the package's size and SHA-256; then every name in the
-  archive; then it is unpacked beside the running version, each file flushed to the disk. At the switch every file is
-  read again, and one small file (`current.json`) is replaced in one step. So the power may go at any moment.
+  archive; then it is unpacked beside the running version, each file flushed to the disk. Before the
+  switch the signed list is read again, the version's folder must come from the package with the SHA-256 in it, and every
+  file is read again; then one small file (`current.json`) is replaced in one step. So the power may go at any moment.
 - **A new version is on trial** until its window has shown and stayed for 5 seconds (90 seconds at most). After two starts
   without that, the previous version is back by itself. The failed one is offered again only when a newer one is
   published, or when the running one is too old to go on.
@@ -35,7 +36,8 @@ library used here is `golang.org/x/sys` (BSD-3-Clause), at the node's version.
 | `data\` | **for the app and the node** (browser profile, node state). Anything put elsewhere is not removed |
 | `update-ready.json` | `{"version":"1.2.3"}`: a checked update waits for a restart |
 | `too-old.json` | `{"version":"1.2.3","after":"2027-01-31"}`: from the day after `after`, versions older than `version` stop |
-| `current.json`, `state.json`, `update.log` | the updater's own; the log holds times, versions and codes only |
+| `update-status.json` | what runs and whether updates still arrive, see below; for the app and the Desk |
+| `current.json`, `state.json`, `waiting.list`, `update.log` | the updater's own; the log holds times, versions and codes only |
 
 From `versions\<version>\` the app finds the others at `..\..\`. The app:
 - calls its neighbour `update.exe check` now and then. It answers with one line, `{"result":"none"}`,
@@ -45,6 +47,23 @@ From `versions\<version>\` the app finds the others at `..\..\`. The app:
 - starts both outside any job object that ends them together with the app;
 - sets its Windows id (`SetCurrentProcessExplicitAppUserModelID`) to `product`: notifications and a taskbar pin need it.
 
+## A PC that gets no updates (`update-status.json`)
+
+Whoever controls the update server cannot give a PC anything that we did not sign, but can keep it on an old version. So
+every check, good or failed, and every start writes this file. No screen shows it; the app or the Desk passes it on:
+
+`{"version":"1.2.3","channel":"stable","offered":"1.2.4","list_issued":"2027-01-10T11:00:00Z","last_good":"2027-01-10T12:00:00Z","last_try":"2027-01-10T16:00:00Z","reason":"network"}`
+
+| Field | What |
+|:--|:--|
+| `version`, `channel` | what was started last; `trial` is a build that no ordinary PC should have |
+| `offered`, `list_issued` | the version in the last list that was good, and when that list was signed |
+| `last_good` | the last check in which everything went well, the download of a new version included; empty for never |
+| `last_try`, `reason` | the last check: `ok`, `version_failed` (the offered version did not come up here), `not_checked`, or a code below |
+
+Times are the PC's own clock, in UTC. An old list that is still in date looks good to the PC. Only the server that
+collects these files can see that: it compares `version` and `list_issued` with what was really published.
+
 ## Settings (`config.json`, from the deployment's private profile)
 
 | Setting | Default | Allowed |
@@ -53,7 +72,7 @@ From `versions\<version>\` the app finds the others at `..\..\`. The app:
 | `name` | none | up to 60 characters; the name in the Start menu and in the list of installed apps |
 | `publisher` | none | up to 60 characters |
 | `update_url` | none | the `https` address of `updates.list`; the package lies beside it |
-| `update_channel` | `stable` | small letters, digits, `-`, up to 20 |
+| `update_channel` | `stable` | small letters, digits, `-`, up to 20; `trial...` belongs to trial builds and is refused |
 | `update_key` | none | the public half of the signing key, base64 |
 | `update_key_spare` | none | a second one, whose private half is kept apart for the day the first is lost |
 
@@ -68,9 +87,19 @@ When signing: `--expires-days` 60 (1 to 365), after which PCs refuse the list un
    (`-Logo` and `-Icons` for a client's own). It refuses a key that does not fit the settings.
    It builds the node with the command in [the node's README](../node/README.md), and refuses a `wc-node.exe` with other
    build tags or with a console window. It also refuses an `approval_url` that is not a full `https` address (with its
-   path) on the Desk's own origin, and `hosts` without the Desk's name and port.
+   path) on the Desk's own origin, and `hosts` without the Desk's name and port, and a
+   `sign_in_site` that is missing, not `https://name`, or not in `hosts`.
+   **It refuses a browser engine older than `chromium_min` in `../app/cef.lock.json`**, and so does signing. What counts is
+   the version inside `libcef.dll`. Raise `chromium_min` whenever Chrome fixes a critical or an exploited flaw.
 3. Publish `wc-1.2.3.zip` first and `updates.list` last. `setup-1.2.3.exe` is for new PCs.
-4. Before 60 days are over, sign again: `pack sign --package wc-1.2.3.zip --key <key file> --out <folder>`.
+4. Before 60 days are over, sign again: `pack sign --package wc-1.2.3.zip --key <key file> --engine
+   ../app/cef.lock.json --out <folder>`. If the engine has become too old since, this is refused: make a new release.
+
+**A trial build**, for our own test PCs only: `build.ps1 ... -Trial` (`pack build --trial`, `pack sign --trial`) takes any
+engine and says so loudly. Its channel is `trial`, whatever the settings say, and its files are `wc-trial-1.2.3.zip`,
+`setup-trial-1.2.3.exe` and `updates-trial.list`, which may lie beside the release's. A PC refuses the other channel's list,
+a package of the other channel in its own list, and the other channel's setup file. To change a PC from one to the other,
+remove the program first. (This is not the trial of a new version above.)
 
 **Size** (measured with CEF 156.0.35): 198 MB package, 205 MB setup file, 408 MB on the disk, twice that with the kept
 previous version. Every update is a full download. Sending only the changed parts was measured between two neighbouring
@@ -83,9 +112,11 @@ can fail.
   `list_channel`, `list_serial` (older than one already seen), `list_expired`, `list_not_yet` (or the PC's clock is wrong)
 - **Download:** `not_https`, `redirect` (to another host), `network`, `package_missing`, `package_size`,
   `package_checksum`, `disk`, `disk_full`
-- **Package:** `package_damaged`, `package_unsafe`, `package_incomplete`, `package_product`
+- **Package:** `package_damaged`, `package_unsafe`, `package_incomplete`, `package_product`,
+  `package_channel`, `other_channel` (a trial's setup file over a release, or the reverse)
 - **Settings:** `config_missing`, `config_damaged`, `config_invalid`, `config_key`
-- **Switching:** `nothing_ready`, `version_incomplete`, `version_damaged`, `older`, `still_running`, `start`, `register`,
+- **Switching:** `nothing_ready`, `version_incomplete`, `version_damaged`, `version_unsigned` (the folder is
+  not from the package in the signed list, or that list is gone), `older`, `still_running`, `start`, `register`,
   `busy`, `not_installed`, `windows_too_old` (Windows 11 23H2 is needed), `unexpected`
 
 ## Tests

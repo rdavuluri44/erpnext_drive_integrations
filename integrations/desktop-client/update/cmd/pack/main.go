@@ -2,10 +2,13 @@
 //
 //	pack keygen --out DIR                 a new signing key, outside every repository; prints the public half
 //	pack build  --app DIR --pages DIR --node FILE --node-tags TAGS --update FILE --config FILE --version 1.2.3 --out DIR
-//	            [--logo FILE] [--icons DIR]   -> DIR\wc-1.2.3.zip
-//	pack sign   --package ZIP --key FILE --out DIR [--expires-days 60] [--too-old-after 2027-01-31] [--serial N]
-//	                                      -> DIR\updates.list and DIR\setup-1.2.3.exe
+//	            --engine app\cef.lock.json [--logo FILE] [--icons DIR]   -> DIR\wc-1.2.3.zip
+//	pack sign   --package ZIP --key FILE --out DIR --engine app\cef.lock.json [--expires-days 60]
+//	            [--too-old-after 2027-01-31] [--serial N]   -> DIR\updates.list and DIR\setup-1.2.3.exe
 //	pack check  --setup FILE              reads a finished setup file as a PC would, and installs nothing
+//
+// Both refuse a browser engine older than chromium_min in cef.lock.json. "--trial" on both makes a build for our own test
+// PCs instead, with any engine: its channel is "trial" and its files are wc-trial-..., setup-trial-... and updates-trial.list.
 //
 // Only "sign" needs the key, so a build machine never has it. Written with AI assistance (Claude).
 package main
@@ -156,7 +159,9 @@ func build(f *flag.FlagSet, args []string) error {
 	out := f.String("out", "", "folder for the result")
 	logo := f.String("logo", "", "the deployment's logo.svg (else the one in pages)")
 	icons := f.String("icons", "", "folder with favicon-16/32/48/192.png for the programs' icon")
-	if err := need(f, args, "app", "pages", "node", "node-tags", "update", "config", "version", "out"); err != nil {
+	engine := f.String("engine", "", "app/cef.lock.json: the lowest engine a release may have")
+	trial := f.Bool("trial", false, "for our own test PCs only: any engine, a channel of its own")
+	if err := need(f, args, "engine", "app", "pages", "node", "node-tags", "update", "config", "version", "out"); err != nil {
 		return err
 	}
 	if !wcu.GoodVersion(*version) {
@@ -170,7 +175,22 @@ func build(f *flag.FlagSet, args []string) error {
 	if err != nil {
 		return err // a code, never a value
 	}
+	if settings, err = forChannel(settings, c, *trial); err != nil {
+		return err
+	}
+	if c, err = wcu.ParseConfig(settings); err != nil {
+		return err
+	}
 	if err := errors.Join(checkNetwork(settings), checkNode(*node, *nodeTags)); err != nil {
+		return err
+	}
+	lib, err := os.Open(filepath.Join(*app, "libcef.dll"))
+	if err != nil {
+		return errors.New("libcef.dll is missing")
+	}
+	err = checkEngine(lib, *engine, *trial)
+	lib.Close()
+	if err != nil {
 		return err
 	}
 	// name in the package -> file, or bytes
@@ -232,7 +252,7 @@ func build(f *flag.FlagSet, args []string) error {
 	}
 	names = append(names, "config.json")
 	sort.Strings(names)
-	path := filepath.Join(*out, "wc-"+*version+".zip")
+	path := filepath.Join(*out, "wc-"+kind(*trial)+*version+".zip")
 	file, err := os.Create(path)
 	if err != nil {
 		return err
@@ -309,7 +329,9 @@ func sign(f *flag.FlagSet, args []string) error {
 	days := f.Int("expires-days", expiresDays, "how long the list counts, 1 to 365")
 	tooOld := f.String("too-old-after", "", "after this day (like 2027-01-31) versions older than this one stop")
 	serial := f.Int64("serial", 0, "default: the seconds of the clock, so a later list always counts more")
-	if err := need(f, args, "package", "key", "out"); err != nil {
+	engine := f.String("engine", "", "app/cef.lock.json: the lowest engine a release may have")
+	trial := f.Bool("trial", false, "sign a trial build")
+	if err := need(f, args, "package", "key", "out", "engine"); err != nil {
 		return err
 	}
 	if *days < 1 || *days > expiresDaysMax {
@@ -319,6 +341,7 @@ func sign(f *flag.FlagSet, args []string) error {
 		return errors.New("--too-old-after: a day like 2027-01-31")
 	}
 	version, ok := strings.CutPrefix(strings.TrimSuffix(filepath.Base(*pack), ".zip"), "wc-")
+	version, named := strings.CutPrefix(version, kind(true))
 	if !ok || !wcu.GoodVersion(version) {
 		return errors.New("not a package of build")
 	}
@@ -330,7 +353,13 @@ func sign(f *flag.FlagSet, args []string) error {
 	if err != nil {
 		return err
 	}
+	if is := c.Channel == wcu.TrialChannel; is != *trial || is != named {
+		return errors.New("a trial build is signed with --trial, and only a trial build")
+	}
 	if err := checkNetwork(settings); err != nil {
+		return err
+	}
+	if err := engineInZip(*pack, *engine, *trial); err != nil {
 		return err
 	}
 	private, err := readKey(*keyFile)
@@ -361,7 +390,7 @@ func sign(f *flag.FlagSet, args []string) error {
 	if err != nil {
 		return err
 	}
-	setup := filepath.Join(*out, "setup-"+version+".exe")
+	setup := filepath.Join(*out, "setup-"+kind(*trial)+version+".exe")
 	file, err := os.Create(setup)
 	if err != nil {
 		return err
@@ -380,15 +409,16 @@ func sign(f *flag.FlagSet, args []string) error {
 		return err
 	}
 	// Last, and as one step: a published folder never holds a list whose package is not there yet.
-	tmp := filepath.Join(*out, "updates.list.new")
+	name := listName(*trial)
+	tmp := filepath.Join(*out, name+".new")
 	if err := os.WriteFile(tmp, list, 0o600); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, filepath.Join(*out, "updates.list")); err != nil {
+	if err := os.Rename(tmp, filepath.Join(*out, name)); err != nil {
 		return err
 	}
 	fmt.Printf("version %s, serial %d, counts until %s\n", version, l.Serial, l.Expires.Format(time.DateOnly))
-	fmt.Println("publish the package first, updates.list last, in the folder of update_url")
+	fmt.Printf("publish the package first, %s last, in the folder of update_url\n", name)
 	return nil
 }
 

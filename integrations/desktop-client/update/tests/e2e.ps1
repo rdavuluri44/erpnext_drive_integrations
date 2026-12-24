@@ -32,10 +32,12 @@ $env:CGO_ENABLED = '0'
 foreach ($n in 'testserver', 'pack') { go build -o "$work\$n.exe" "./cmd/$n"; if ($LASTEXITCODE) { throw $n } }
 go build -trimpath -ldflags '-s -w -H=windowsgui' -o "$work\update.exe" ./cmd/update; if ($LASTEXITCODE) { throw 'update' }
 go build -tags standin -ldflags '-H=windowsgui' -o "$work\node.exe" ./cmd/standin; if ($LASTEXITCODE) { throw 'node' }
+$least = (Get-Content "$update\..\app\cef.lock.json" -Raw | ConvertFrom-Json).chromium_min
 foreach ($n in 'app', 'bad') {
   New-Item -ItemType Directory "$work\$n" | Out-Null
   go build -ldflags '-H=windowsgui' -o "$work\$n\wc.exe" ./cmd/standin; if ($LASTEXITCODE) { throw 'standin' }
   foreach ($f in 'wc.dll', 'libcef.dll') { [IO.File]::WriteAllBytes("$work\$n\$f", [byte[]]::new(200KB)) }
+  [IO.File]::AppendAllText("$work\$n\libcef.dll", "chromium-$least", [Text.Encoding]::Unicode)
 }
 [IO.File]::AppendAllText("$work\bad\wc.exe", 'crash')
 Pop-Location
@@ -46,12 +48,12 @@ Await 'the server is there' { Test-Path "$work\server.cer" } | Out-Host
 Import-Certificate "$work\server.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
 $public = (& "$work\pack.exe" keygen --out "$work\keys") -replace '.*"([^"]+)"$', '$1'
 @{ product = $product; name = $name; publisher = 'Test'; update_url = 'https://localhost:18443/updates.list'; update_key = $public
-  desk = 'https://erp.example.com/app'; approval_url = 'https://erp.example.com/api/method/x.y'; hosts = @('erp.example.com:443=100.64.0.1:443') } |
+  desk = 'https://erp.example.com/app'; sign_in_site = 'https://erp.example.com'; approval_url = 'https://erp.example.com/api/method/x.y'; hosts = @('erp.example.com:443=100.64.0.1:443') } |
   ConvertTo-Json | Set-Content "$work\config.json"
-function Release($version, $app = 'app', $more = @()) {
-  & "$work\pack.exe" build --app "$work\$app" --pages "$update\..\app\pages" --node "$work\node.exe" --node-tags standin --update "$work\update.exe" --config "$work\config.json" --version $version --icons "$update\..\..\..\branding\unformat" --out $pub
+function Release($version, $app = 'app', $more = @(), $kind = '', $trial = @()) {
+  & "$work\pack.exe" build --app "$work\$app" --pages "$update\..\app\pages" --node "$work\node.exe" --node-tags standin --update "$work\update.exe" --config "$work\config.json" --version $version --icons "$update\..\..\..\branding\unformat" --out $pub --engine "$update\..\app\cef.lock.json" @trial
   if ($LASTEXITCODE) { throw 'build' }
-  & "$work\pack.exe" sign --package "$pub\wc-$version.zip" --key "$work\keys\wc-update.pem" --out $pub @more
+  & "$work\pack.exe" sign --package "$pub\wc-$kind$version.zip" --key "$work\keys\wc-update.pem" --out $pub --engine "$update\..\app\cef.lock.json" @trial @more
   if ($LASTEXITCODE) { throw 'sign' }
 }
 try {
@@ -75,6 +77,12 @@ try {
   Check "the entry carries the app's Windows id" ($folder.ParseName((Split-Path $link -Leaf)).ExtendedProperty('System.AppUserModel.ID') -eq $product)
 
   Updater '1.0.0' 'check'; Check 'nothing new' ($answer.result -eq 'none')
+  $status = Get-Content "$root\update-status.json" -Raw | ConvertFrom-Json
+  Check "the status file ($($status | ConvertTo-Json -Compress))" ($status.version -eq '1.0.0' -and $status.channel -eq 'stable' -and $status.reason -eq 'ok' -and $status.last_good)
+  Release '1.9.0' 'app' @() 'trial-' @('--trial')
+  Updater '1.0.0' 'check'; Check 'a trial beside the release is not offered' ($answer.result -eq 'none')
+  $p = Start-Process "$pub\setup-trial-1.9.0.exe" '--quiet' -PassThru; $null = $p.Handle; $p.WaitForExit(60000) | Out-Null
+  Check "a trial's setup file changes nothing here" ($p.ExitCode -eq 1 -and (Pointer).current -eq '1.0.0' -and @(Get-ChildItem "$root\versions").Count -eq 1)
   Release '1.1.0'
   Updater '1.0.0' 'check'; Check 'the update is ready' ($answer.result -eq 'ready' -and $answer.version -eq '1.1.0')
   Check 'the app still runs' ((Apps).Count -eq 1)
@@ -90,8 +98,11 @@ try {
   Check 'exactly two tries' (@(Starts | Where-Object { $_ -like '1.2.0*' }).Count -eq 2)
   Updater '1.1.0' 'check'; Check 'it is not offered again' ($answer.result -eq 'none')
 
+  Start-Sleep 2      # the status file counts in whole seconds
   Add-Content "$pub\updates.list" ' '
   Updater '1.1.0' 'check'; Check 'a changed list is refused' ($answer.code -eq 'list_signature')
+  $status = Get-Content "$root\update-status.json" -Raw | ConvertFrom-Json
+  Check "the status file says so ($($status | ConvertTo-Json -Compress))" ($status.version -eq '1.1.0' -and $status.reason -eq 'list_signature' -and $status.last_good -lt $status.last_try)
 
   Release '1.3.0' 'app' @('--too-old-after', '2020-01-31')
   Updater '1.1.0' 'check'

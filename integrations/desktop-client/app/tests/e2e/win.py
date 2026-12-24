@@ -175,6 +175,13 @@ def rect(window):
     return r.left, r.top, r.right, r.bottom
 
 
+def root_at(x, y):
+    """The window of its own that is seen at this point."""
+    user32.WindowFromPoint.argtypes, user32.WindowFromPoint.restype = [w.POINT], w.HWND
+    user32.GetAncestor.argtypes, user32.GetAncestor.restype = [w.HWND, w.UINT], w.HWND
+    return user32.GetAncestor(user32.WindowFromPoint(w.POINT(int(x), int(y))), 2)
+
+
 def _send(*inputs):
     block = (Input * len(inputs))(*inputs)
     if user32.SendInput(len(inputs), block, sizeof(Input)) != len(inputs):
@@ -197,6 +204,16 @@ def click(x, y):
     _send(Input(0, Either(mouse=Mouse(0, 0, 0, 2, 0, None))))
     kernel32.Sleep(40)
     _send(Input(0, Either(mouse=Mouse(0, 0, 0, 4, 0, None))))
+
+
+def alt_click(x, y):
+    """The engine's own way to download a link straight away."""
+    alt = lambda flags: _send(Input(1, Either(key=Key(0x12, user32.MapVirtualKeyW(0x12, 0), flags, 0, None))))
+    alt(0)
+    kernel32.Sleep(60)
+    click(x, y)
+    kernel32.Sleep(60)
+    alt(2)
 
 
 def tray_icon(window):

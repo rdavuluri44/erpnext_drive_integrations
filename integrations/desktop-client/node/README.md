@@ -57,6 +57,15 @@ The thin client's rules and calls (`docs/guides/thin-client-localsend.md`), writ
 - **Only our own devices:** devices the private network's server has tagged `tag:desktopclient` or `tag:thinclient`. Any
   other device is refused and never listed. Its port (TCP 53317, on the private network only, never on the PC's own
   network) is open only while a person is signed in to the Desk. No multicast.
+- **Only a thin client's word counts as checked.** It runs our own system. A Windows client is in its user's hands and could
+  be altered, so its person's full name is neither shown nor kept (`verified: false`, empty `full_name`, in the offer, the
+  list and the record), and its device model comes from its tag. It is not told our person's full name either. A
+  device with both tags counts as a Windows client. Symbols (such as a tick) and invisible characters are taken out of
+  every device's LocalSend name, by the same rule as in the Desk and the ERP.
+- **Offers that come to nothing** (refused before the person is asked, taken back, or not answered) give one record each,
+  with the first file's name, the number of files and their size together. At most 20 refused ones a minute from one
+  address are recorded; at most 40 of one address and 200 in all wait for the ERP, and when the box is full they are
+  dropped before any other record.
 - **Received files go to the PC's Downloads folder** as soon as the person accepted and the bytes are checked. The name is
   made safe for Windows, an existing file is never overwritten (`name (1).pdf`), the file carries Windows' "from another
   computer" mark, and nothing opens it. A folder that cannot hold the mark (a FAT disk) counts as "not saved". The
@@ -81,7 +90,8 @@ TCP 5900 on the private network only, hears administrators only (devices tagged 
 `support_admins`), asks the person each time, and shows only the app's own window, view-only. If it cannot start, the node
 runs without it.
 
-Each request, answer and end goes into `support-record.jsonl` in `state_dir`, the newest 1000 lines. It names the
+Each request, answer and end goes into `support-record.jsonl` in `state_dir`, the newest 1000 lines. A refused device is
+recorded once a minute, and refused ones are dropped before the others. It names the
 administrator's device and sign-in name in clear, on purpose (`../CONTRACT.md`, section 6).
 
 ## What protects the kept state, and what does not
@@ -130,8 +140,8 @@ signed-in person readable in the folder; a file each way over the private networ
 
 Two tests use this repository's real Python code (they need Python): `TestWithTheThinClientsCode` sends both ways against
 the thin client's `tclocalsend.py`; `TestTheERPTakesTheRecords` lets the ERP's own rules sign the ticket and check the
-transfer records. They take the files from the checkout named in `WC_TEST_SOURCES`, else from the branches
-`origin/p198/v1-desk` and `origin/erp/next-1224`, else from this checkout, and say which; without Python or the files they
+transfer records. They take the files from the checkout named in `WC_TEST_SOURCES`, else from this
+checkout, else from the branches `origin/p198/v1-desk` and `origin/erp/next-1224`, and say which; without Python or the files they
 are skipped and say so.
 
 **Tried on the test network, 24 December 2026, with the trial version (a join key, no LocalSend)** (Headscale v0.29.8 with this branch's policy; Windows 11, a user without

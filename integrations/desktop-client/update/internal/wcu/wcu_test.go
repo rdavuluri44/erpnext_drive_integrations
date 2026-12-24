@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -375,7 +377,7 @@ func TestDamageIsFound(t *testing.T) {
 	}
 	os.WriteFile(w.store.program("1.1.0"), []byte("half"), 0o600)
 	w.must("setup " + w.setupFile("1.1.0", "good"))
-	if w.store.verify("1.1.0") != nil {
+	if !w.whole("1.1.0") {
 		t.Error("the setup file did not repair it")
 	}
 	os.WriteFile(w.store.path(pointerIn), []byte("{"), 0o600)
@@ -393,6 +395,160 @@ func TestDamageIsFound(t *testing.T) {
 	w.conf["product"] = "another"
 	w.publish("1.4.0", "good")
 	code(t, "another product inside", do(w.store, w.fetch, "check"), "package_product")
+}
+
+// A folder that agrees with its own file list is still not trusted: the signed list names the package it must come from.
+func TestAFolderIsNotTrustedByItsOwnList(t *testing.T) {
+	w := installed(t)
+	w.publish("1.1.0", "good")
+	w.must("check")
+	dir := w.store.version("1.1.0")
+	planted := func(sum string) { // whole in itself, but not what was signed
+		c, _ := w.store.contents("1.1.0")
+		text := []byte("bad planted")
+		hash := sha256.Sum256(text)
+		os.WriteFile(filepath.Join(dir, "wc.exe"), text, 0o600)
+		c.Files["wc.exe"], c.Package = fileInfo{int64(len(text)), hex.EncodeToString(hash[:])}, sum
+		data, _ := json.Marshal(c)
+		os.WriteFile(filepath.Join(dir, manifest), data, 0o600)
+	}
+	for _, sum := range []string{"", strings.Repeat("0", 64)} {
+		planted(sum)
+		code(t, "a planted version", do(w.store, w.fetch, "apply"), "version_unsigned")
+		planted(sum)
+		w.store.writeJSON(readyIn, ready{"1.1.0"})
+		w.must("launch")
+		if w.current().Current != "1.0.0" || w.has(readyIn) {
+			t.Fatal("switched to a planted version")
+		}
+		planted(sum)
+		w.must("check") // fetched again instead of taken as it is
+		if data, _ := os.ReadFile(filepath.Join(dir, "wc.exe")); string(data) != "good 1.1.0" || !w.has(readyIn) {
+			t.Fatalf("the check took the planted version: %s", data)
+		}
+	}
+	for what, change := range map[string]func(){
+		"no list":        func() { os.Remove(w.store.path(offerIn)) },
+		"a changed list": func() { os.WriteFile(w.store.path(offerIn), []byte(w.text(offerIn)+" "), 0o600) },
+		"another version's list": func() {
+			other, _ := SignList(w.list("1.0.9", []byte("x")), w.signer)
+			os.WriteFile(w.store.path(offerIn), other, 0o600)
+		},
+	} {
+		w.must("check")
+		change()
+		if err := do(w.store, w.fetch, "apply"); err == nil || w.current().Current != "1.0.0" || w.has(readyIn) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	w.must("check")
+	w.publish("1.1.0", "good again") // the same version, made and signed again while the first one waits
+	w.must("check", "apply", "launch")
+	if data, _ := os.ReadFile(w.store.program("1.1.0")); string(data) != "good again 1.1.0" || w.current().Current != "1.1.0" {
+		t.Errorf("not the package of the newest list: %s", data)
+	}
+	w.must("check")
+	if w.has(offerIn) {
+		t.Error("the list of a finished update is left")
+	}
+}
+
+func TestATrialNeverMeetsARelease(t *testing.T) {
+	trial := func(w *world) { w.conf["update_channel"] = TrialChannel }
+	w := installed(t)
+	pack := func() []byte { return zipOf(t, w.contentsOf("1.1.0", "good")) }
+	trial(w)
+	l := w.list("1.1.0", pack())
+	l.Channel = TrialChannel
+	w.offer(l, pack())
+	code(t, "a trial's list", do(w.store, w.fetch, "check"), "list_channel")
+	w.publish("1.1.0", "good") // signed for the release's channel, with a trial inside
+	code(t, "a trial in a release's list", do(w.store, w.fetch, "check"), "package_channel")
+	setup := func(w *world, version string) string {
+		pack := zipOf(t, w.contentsOf(version, "good"))
+		l := w.list(version, pack)
+		if w.conf["update_channel"] != "" {
+			l.Channel = w.conf["update_channel"]
+		}
+		list, _ := SignList(l, w.signer)
+		path := filepath.Join(w.dir, "setup-"+version)
+		os.WriteFile(path, bytes.Join([][]byte{[]byte("the program"), pack, list, Tail(len(pack), len(list))}, nil), 0o600)
+		return "setup " + path
+	}
+	job := setup(w, "1.2.0")
+	code(t, "a trial's setup file", do(w.store, w.fetch, job), "other_channel")
+	os.WriteFile(filepath.Join(w.store.version("1.0.0"), "config.json"), []byte("{"), 0o600)
+	code(t, "the same on a damaged release", do(w.store, w.fetch, job), "other_channel")
+	if w.current() != (pointer{Current: "1.0.0"}) || len(w.store.versions()) != 1 {
+		t.Error("something of the trial was installed")
+	}
+	w = newWorld(t)
+	trial(w)
+	w.must(setup(w, "1.0.0"), "launch")
+	delete(w.conf, "update_channel")
+	code(t, "a release's setup file over a trial", do(w.store, w.fetch, setup(w, "1.2.0")), "other_channel")
+	w.must("remove", setup(w, "1.2.0"), "launch")
+	if st := w.status(); st.Version != "1.2.0" || st.Channel != "stable" {
+		t.Errorf("%+v", st)
+	}
+}
+
+func TestStatusForTheAdministrator(t *testing.T) {
+	w := installed(t)
+	if st := w.status(); st != (Status{Version: "1.0.0", Channel: "stable", Reason: "not_checked"}) {
+		t.Fatalf("before the first check: %+v", st)
+	}
+	at := func(days int, want string) Status {
+		t.Helper()
+		_, err := w.store.Check(context.Background(), w.fetch, day.AddDate(0, 0, days))
+		st := w.status()
+		if st.Reason != want || st.LastTry != stamp(day.AddDate(0, 0, days)) || (err != nil && Code(err) != want) {
+			t.Errorf("day %d: %+v %v, not %s", days, st, err, want)
+		}
+		return st
+	}
+	if st := at(0, "list_missing"); st.LastGood != "" || st.Offered != "" {
+		t.Errorf("%+v", st)
+	}
+	w.publish("1.0.0", "good")
+	good := at(1, "ok")
+	if good.LastGood != good.LastTry || good.Offered != "1.0.0" || good.ListIssued != stamp(day.Add(-time.Hour)) {
+		t.Errorf("%+v", good)
+	}
+	kept := func(what string, st Status) {
+		t.Helper()
+		if st.LastGood != good.LastGood || st.Version != "1.0.0" {
+			t.Errorf("%s moves the last good check: %+v", what, st)
+		}
+	}
+	kept("an expired list", at(70, "list_expired"))
+	w.files["updates.list"] = append(w.files["updates.list"], ' ')
+	kept("a changed list", at(2, "list_signature"))
+	w.publish("1.1.0", "bad")
+	delete(w.files, "wc-1.1.0.zip")
+	st := at(2, "package_missing") // the list comes and its package never does
+	kept("a missing package", st)
+	if st.Offered != "1.1.0" {
+		t.Errorf("%+v", st)
+	}
+	w.server.Close()
+	kept("no server", at(3, "network"))
+	w2 := installed(t)
+	w2.publish("1.1.0", "bad")
+	w2.must("check", "launch")
+	if st := w2.status(); st.Version != "1.0.0" {
+		t.Errorf("after it went back: %+v", st)
+	}
+	w2.must("check")
+	if st := w2.status(); st.Reason != "version_failed" || st.Offered != "1.1.0" || st.LastGood == "" {
+		t.Errorf("%+v", st)
+	}
+	os.WriteFile(w2.store.path(statusIn), []byte(`{"version":7`), 0o600)
+	w2.publish("1.1.1", "good")
+	w2.must("check", "launch")
+	if st := w2.status(); st.Version != "1.1.1" || st.Reason != "ok" {
+		t.Errorf("after a damaged file: %+v", st)
+	}
 }
 
 func TestASlowNoBringsTheAppBack(t *testing.T) {
@@ -456,7 +612,7 @@ func TestPowerCuts(t *testing.T) {
 			w.t.Fatalf("step %d: the program does not start: %v", step, err)
 		}
 		p := w.current()
-		if !contains(want, p.Current) || w.store.verify(p.Current) != nil {
+		if !contains(want, p.Current) || !w.whole(p.Current) {
 			w.t.Fatalf("step %d: %+v is current", step, p)
 		}
 		if got := w.starts(); !strings.HasSuffix(got, p.Current) {

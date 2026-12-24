@@ -42,15 +42,25 @@ try {
   function Release($version) {
     # In a program of its own: build.ps1 takes in the compiler's settings.
     pwsh -NoProfile -File "$module\app\tools\build.ps1" -Work $Built -Version $version -Name $name | Out-Null; if ($LASTEXITCODE) { throw 'the app' }
-    & "$module\update\build.ps1" -App "$Built\package" -Config "$Work\config.json" -Version $version -Out "$Work\pub" -Key "$Work\keys\wc-update.pem"
+    & "$module\update\build.ps1" -App "$Built\package" -Config "$Work\config.json" -Version $version -Out "$Work\pub" -Key "$Work\keys\wc-update.pem" @trial
   }
+  # An engine older than chromium_min makes no release; a trial build has the same parts, but its own names and list.
+  $lock = Get-Content "$module\app\cef.lock.json" -Raw | ConvertFrom-Json
+  $old = [version]($lock.version -replace '.*chromium-') -lt [version]$lock.chromium_min
+  $trial = @{ Trial = $old }; $kind = if ($old) { 'trial-' } else { '' }
   $wrong = $false
   try { & "$module\update\build.ps1" -App "$Built\package" -Config "$Work\config.json" -Version 1.0.0 -Out "$Work\none" } catch { $wrong = "$_" -match 'wc.exe says' }
   Check 'an app built under another name is refused' $wrong
   Release '1.0.0'
+  if ($old) {
+    $said = pwsh -NoProfile -File "$module\update\build.ps1" -App "$Built\package" -Config "$Work\config.json" -Version 1.0.0 -Out "$Work\refused" -Key "$Work\keys\wc-update.pem" 2>&1 | Out-String
+    $no = $LASTEXITCODE -ne 0 -and $said -match 'REFUSED: the browser engine is Chromium' -and -not (Test-Path "$Work\refused\*")
+    if (-not $no) { $said | Write-Host }
+    Check 'the same build without -Trial is refused for its engine, and leaves no file' $no
+  }
   Get-ChildItem "$Work\pub" | ForEach-Object { "{0}  {1:N1} MB  sha256 {2}" -f $_.Name, ($_.Length / 1MB), (Get-FileHash $_).Hash.ToLower() }
 
-  runas /machine:amd64 /trustlevel:0x20000 "`"$Work\pub\setup-1.0.0.exe`" --quiet"      # an ordinary user's rights
+  runas /machine:amd64 /trustlevel:0x20000 "`"$Work\pub\setup-${kind}1.0.0.exe`" --quiet"      # an ordinary user's rights
   Await 'installed and started as an ordinary user' { (Main '1.0.0').Count -eq 1 } 180
   Await 'the real node is started and its state arrives' { (Log) -match 'node: (starting|lost|needs_approval|failed)' }
   "the node says, without a control server: $([regex]::Matches((Log), 'node: .*') | ForEach-Object Value | Select-Object -Unique | Join-String -Separator '; ')"

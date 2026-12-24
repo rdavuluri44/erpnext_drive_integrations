@@ -105,7 +105,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
   }
   // No way round a wrong certificate, and none of the engine's own warning pages.
   bool OnCertificateError(CefRefPtr<CefBrowser>, cef_errorcode_t error, const CefString& url, CefRefPtr<CefSSLInfo>, CefRefPtr<CefCallback> callback) override {
-    Log("page: certificate refused, " + std::to_string(int(error)) + " at " + Place(url.ToString()));
+    Log("page: certificate refused, " + std::to_string(int(error)) + ", " + Kind(App::Get()->config(), url.ToString()));
     callback->Cancel();
     return true;
   }
@@ -130,7 +130,9 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
 
   // ---- keys ----
 
-  bool OnPreKeyEvent(CefRefPtr<CefBrowser> browser, const CefKeyEvent& e, CefEventHandle, bool*) override {
+  bool OnPreKeyEvent(CefRefPtr<CefBrowser> browser, const CefKeyEvent& e, CefEventHandle message, bool*) override {
+    bool held = message && (message->lParam & (1 << 30));
+    if (e.type == KEYEVENT_RAWKEYDOWN && !held && view_->role != View::kPage && view_->role != View::kBar) App::Get()->Act();
     if (e.type == KEYEVENT_CHAR) return taken_ != 0;
     Key key{e.windows_key_code, bool(e.modifiers & EVENTFLAG_CONTROL_DOWN), bool(e.modifiers & EVENTFLAG_ALT_DOWN), bool(e.modifiers & EVENTFLAG_SHIFT_DOWN)};
     if (e.type == KEYEVENT_KEYUP) {
@@ -176,8 +178,10 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
 
   // ---- files ----
 
-  bool OnBeforeDownload(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDownloadItem>, const CefString& name, CefRefPtr<CefBeforeDownloadCallback> callback) override {
-    callback->Continue(App::Get()->DownloadPlace(name.ToWString()), false);
+  bool CanDownload(CefRefPtr<CefBrowser>, const CefString& url, const CefString&) override { return MayKeep(url.ToString()); }
+  bool OnBeforeDownload(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDownloadItem> item, const CefString& name, CefRefPtr<CefBeforeDownloadCallback> callback) override {
+    // Again, for where a server sent it on to. Without an answer the engine gives the file up.
+    if (MayKeep(item->GetURL().ToString())) callback->Continue(App::Get()->DownloadPlace(name.ToWString()), false);
     if (view_->role == View::kPopup && !view_->shown) browser->GetHost()->CloseBrowser(true);
     return true;
   }
@@ -223,6 +227,12 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
   }
 
  private:
+  static bool MayKeep(const std::string& address) {
+    if (MayDownload(App::Get()->config(), address)) return true;
+    Log("download: blocked, " + Kind(App::Get()->config(), address));
+    return false;
+  }
+
   std::shared_ptr<View> view_;
   std::map<int, std::shared_ptr<View>> popups_;
   std::set<uint32_t> ended_;

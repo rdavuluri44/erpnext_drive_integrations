@@ -22,8 +22,6 @@ struct Address {
 std::optional<Address> ParseAddress(std::string_view address);
 // https, or http on this PC itself (test pages).
 bool IsAppAddress(std::string_view address);
-// For the log: host and path; never a query, a fragment or anything that is not a web address.
-std::string Place(std::string_view address);
 
 inline constexpr char kPagesOrigin[] = "https://wc.invalid";
 
@@ -32,6 +30,7 @@ inline constexpr char kPagesOrigin[] = "https://wc.invalid";
 struct Config {
   std::string desk;                 // the Desk's address
   std::vector<std::string> sites;   // origins that may load; the Desk's own is always one
+  std::string sign_in_site;         // the origin where people sign in; always one of sites too
   std::string control_url, approval_url;
   std::vector<std::string> hosts;   // "name:port=100.x.y.z:port": these go through the node only
   std::string product, name;        // the updater's too: Windows' app id, and the program's name
@@ -57,6 +56,22 @@ struct Move {
   bool redirect = false;   // the server's next step, not the person's
 };
 Go Decide(const Config& config, const Move& move);
+// For the log: "desk", "sign-in site", "own site 2" (its place in the setting `sites`), "own page" or "outside". Never a
+// name or a path: paths carry names and tokens, and a page can write what it likes there.
+std::string Kind(const Config& config, std::string_view address);
+// Files only from our own sites, or made by a page of theirs.
+bool MayDownload(const Config& config, std::string_view address);
+
+// One click or key opens at most one address outside. The engine itself only says that there was a click or a key in the
+// last 5 seconds, so a page's script could open one address after the other in that time.
+class OutsideRule {
+ public:
+  void Act() { fresh_ = true; }     // the person clicked or pressed a key in a page
+  bool Take(uint64_t now);          // milliseconds; false: this click or key has opened one already
+ private:
+  bool fresh_ = true;
+  std::optional<uint64_t> last_;
+};
 
 // ---- keys -----------------------------------------------------------------------------------------------------------
 
@@ -124,6 +139,7 @@ struct Line { std::string title, detail; };
 struct Call {
   enum What { kBad, kHello, kNotify, kUnsaved, kKeepOffline, kSignedOut, kRestart, kAct } what = kBad;
   std::string text;                  // kNotify: the kind; kAct: the action
+  std::string id;                    // kAct on support's question: the question the page showed
   int count = 0;
   std::vector<std::string> names;
   std::vector<Line> inbox, tasks;
@@ -133,6 +149,25 @@ Call ParseDeskCall(std::string_view name, std::string_view args);
 // Only what the page in front can say.
 Call ParsePageCall(std::string_view page, std::string_view name, std::string_view args);
 bool IsPage(std::string_view name);
+// Support's question. It can come up under a mouse that is already clicking, so Allow counts only once the question has been
+// in front for a second, and an answer only for the question that was shown.
+class SupportQuestion {
+ public:
+  static constexpr uint64_t kWait = 1000;
+  void Ask(const std::string& id, const std::string& name) { id_ = id; name_ = name; shown_.reset(); }
+  void Shown(uint64_t now) { shown_ = now; }     // it came up, changed, or came out from behind something
+  void Clear() { id_.clear(); shown_.reset(); }
+  bool open() const { return !id_.empty(); }
+  const std::string& id() const { return id_; }
+  const std::string& name() const { return name_; }
+  bool Counts(bool allow, std::string_view shown_id, uint64_t now) const;
+ private:
+  std::string id_, name_;
+  std::optional<uint64_t> shown_;
+};
+
+// The page where the person signs in, by the setting: a passkey is asked for there and nowhere else.
+bool AtSignIn(const Config& config, std::string_view address);
 // A page that came up in the Desk's place says that the sign-in failed or was cancelled.
 bool SignInFailed(const Config& config, std::string_view address, int status);
 // The content type of a file our pages may load; empty: there is no such file.

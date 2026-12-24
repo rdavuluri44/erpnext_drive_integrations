@@ -111,11 +111,6 @@ bool IsAppAddress(std::string_view s) {
   return a && (a->scheme == "https" || IsLoopback(a->host));
 }
 
-std::string Place(std::string_view s) {
-  auto a = ParseAddress(s);
-  return a ? a->host + Cut(a->path, 200) : "(other)";
-}
-
 // ---- settings -------------------------------------------------------------------------------------------------------
 
 std::string Config::DeskOrigin() const { auto a = ParseAddress(desk); return a ? a->Origin() : ""; }
@@ -144,16 +139,25 @@ std::optional<Config> ParseConfig(std::string_view text, std::string& problem) {
   };
   auto list = [&](const char* name, std::vector<std::string>& out) { auto v = json->Find(name); return !v || Texts(*v, 100, 500, out); };
   if (!take("desk", c.desk) || !take("control_url", c.control_url) || !take("approval_url", c.approval_url) ||
-      !take("product", c.product) || !take("name", c.name) || !list("sites", c.sites) || !list("hosts", c.hosts) ||
+      !take("sign_in_site", c.sign_in_site) || !take("product", c.product) || !take("name", c.name) || !list("sites", c.sites) || !list("hosts", c.hosts) ||
       !list("support_admins", c.support_admins))
     return no("a setting is not of the right kind");
   if (!IsAppAddress(c.desk)) return no("desk is not an https address");
-  for (auto& s : c.sites) {
+  auto site = [](std::string& s) {
     auto a = ParseAddress(s);
-    if (!a || !IsAppAddress(s) || a->path != "/" || s.find_first_of("?#") != s.npos) return no("sites holds something that is not https://name");
+    if (!a || !IsAppAddress(s) || a->path != "/" || s.find_first_of("?#") != s.npos) return false;
     s = a->Origin();
-  }
+    return true;
+  };
+  for (auto& s : c.sites) if (!site(s)) return no("sites holds something that is not https://name");
   c.sites.push_back(c.DeskOrigin());
+  if (!c.sign_in_site.empty()) {
+    if (!site(c.sign_in_site)) return no("sign_in_site is not https://name");
+    auto a = ParseAddress(c.sign_in_site);
+    auto entry = a->host + ":" + std::to_string(a->port) + "=";
+    if (std::none_of(c.hosts.begin(), c.hosts.end(), [&](auto& h) { return Lower(h).starts_with(entry); })) return no("hosts does not hold sign_in_site");
+    c.sites.push_back(c.sign_in_site);
+  }
   auto number = [&](const char* name, int least, int most, int& out) {
     auto v = json->Find(name);
     auto n = v ? v->Whole(least, most) : out;
@@ -197,6 +201,23 @@ Go Decide(const Config& config, const Move& move) {
   if (std::find(config.sites.begin(), config.sites.end(), a->Origin()) != config.sites.end()) return Go::kLoad;
   if (blob || !move.click || move.redirect || IsLoopback(a->host) || a->host == "wc.invalid") return Go::kBlock;
   return Go::kOutside;
+}
+
+std::string Kind(const Config& config, std::string_view s) {
+  auto a = ParseAddress(s.starts_with("blob:") ? s.substr(5) : s);
+  if (!a) return "outside";
+  auto origin = a->Origin();
+  if (origin == config.DeskOrigin()) return "desk";
+  if (origin == config.sign_in_site) return "sign-in site";
+  if (origin == "https://wc.invalid") return "own page";
+  auto at = std::find(config.sites.begin(), config.sites.end(), origin);
+  return at == config.sites.end() ? "outside" : "own site " + std::to_string(at - config.sites.begin() + 1);
+}
+
+bool MayDownload(const Config& config, std::string_view s) {
+  if (s.starts_with("data:")) return true;     // it is in the page already; nothing is fetched
+  auto a = ParseAddress(s.starts_with("blob:") ? s.substr(5) : s);
+  return a && std::find(config.sites.begin(), config.sites.end(), a->Origin()) != config.sites.end();
 }
 
 // ---- keys -----------------------------------------------------------------------------------------------------------
@@ -373,11 +394,31 @@ bool IsPage(std::string_view name) {
   return std::any_of(std::begin(kPages), std::end(kPages), [&](auto& p) { return p.page == name; });
 }
 
+bool SupportQuestion::Counts(bool allow, std::string_view shown_id, uint64_t now) const {
+  if (id_.empty() || shown_id != id_) return false;
+  return !allow || (shown_ && now - *shown_ >= kWait);
+}
+
+bool AtSignIn(const Config& config, std::string_view address) {
+  auto a = ParseAddress(address);
+  if (!a || config.sign_in_site.empty() || a->Origin() != config.sign_in_site) return false;
+  return config.sign_in_site != config.DeskOrigin() || a->path == "/login" || a->path.starts_with("/login/");
+}
+
+bool OutsideRule::Take(uint64_t now) {
+  // After 6 seconds what the engine calls the person's own must be a newer click or key, seen here or not: a screen
+  // reader follows a link without either. A double click is one.
+  if (last_ && (now - *last_ <= 700 || (!fresh_ && now - *last_ < 6000))) return false;
+  fresh_ = false;
+  last_ = now;
+  return true;
+}
+
 bool SignInFailed(const Config& config, std::string_view address, int status) {
   auto a = ParseAddress(address);
   if (!a) return false;
   bool refused = status >= 400 && status < 500;
-  if (a->Origin() != config.DeskOrigin()) return refused;      // in the Desk's place, another site is the sign-in
+  if (a->Origin() != config.DeskOrigin()) return refused && AtSignIn(config, address);
   if (a->path == "/login" || a->path.starts_with("/login/")) return refused;
   // Where the sign-in service sends the person back to; it says so in the address when it was refused or cancelled.
   if (!a->path.starts_with("/api/method/") || a->path.find(".oauth2_logins.") == a->path.npos) return false;
@@ -387,13 +428,18 @@ bool SignInFailed(const Config& config, std::string_view address, int status) {
 
 Call ParsePageCall(std::string_view page, std::string_view name, std::string_view args) {
   Call bad, c;
-  if (args.size() > 200) return bad;
+  if (args.size() > 2000) return bad;
   auto j = Json::Read(args);
   if (!j || j->kind != Json::kArray) return bad;
   if (name == "hello" && j->array.empty()) { c.what = Call::kHello; return c; }
-  if (name != "act" || j->array.size() != 1 || j->array[0].kind != Json::kString || j->array[0].string.empty() ||
+  bool question = page == "support-ask";
+  if (name != "act" || j->array.size() != (question ? 2 : 1) || j->array[0].kind != Json::kString || j->array[0].string.empty() ||
       j->array[0].string.find(' ') != std::string::npos)
     return bad;
+  if (question) {
+    if (j->array[1].kind != Json::kString || j->array[1].string.empty()) return bad;
+    c.id = j->array[1].string;
+  }
   for (auto& p : kPages)
     if (p.page == page && p.acts.find(" " + j->array[0].string + " ") != p.acts.npos) {
       c.what = Call::kAct;

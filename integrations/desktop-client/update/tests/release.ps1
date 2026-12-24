@@ -11,6 +11,9 @@ $work = Join-Path ([IO.Path]::GetTempPath()) "wc-release-$([guid]::NewGuid().ToS
 New-Item -ItemType Directory "$work\app" | Out-Null
 try {
   foreach ($f in 'wc.exe', 'wc.dll', 'libcef.dll') { [IO.File]::WriteAllText("$work\app\$f", 'a stand-in') }
+  $least = (Get-Content "$update\..\app\cef.lock.json" -Raw | ConvertFrom-Json).chromium_min
+  function Engine($version) { [IO.File]::WriteAllText("$work\app\libcef.dll", "chromium-$version", [Text.Encoding]::Unicode) }
+  Engine $least
   New-Item -ItemType Directory "$work\app\licences" | Out-Null
   foreach ($f in 'LICENSE.txt', 'CEF-LICENSE.txt', 'CEF-CREDITS.html') { [IO.File]::WriteAllText("$work\app\licences\$f", 'a stand-in ' * 100) }
   Push-Location $update
@@ -18,16 +21,36 @@ try {
   $public = (& "$work\pack.exe" keygen --out "$work\keys") -replace '.*"([^"]+)"$', '$1'
   $settings = @{ product = 'release-test'; name = 'Release test'; publisher = 'Test'; update_url = 'https://updates.example.com/updates.list'
     update_key = $public; desk = 'https://erp.example.com/app'; approval_url = 'https://erp.example.com/api/method/x.y'
-    control_url = 'https://net.example.com'; hosts = @('erp.example.com:443=100.64.0.1:443') }
+    sign_in_site = 'https://erp.example.com'; control_url = 'https://net.example.com'; hosts = @('erp.example.com:443=100.64.0.1:443') }
   $settings | ConvertTo-Json | Set-Content "$work\config.json"
   & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.0 -Out "$work\out" -Key "$work\keys\wc-update.pem"
   & "$work\pack.exe" check --setup "$work\out\setup-1.0.0.exe"; if ($LASTEXITCODE) { throw 'the setup file' }
+  Engine '156.0.8078.149'      # known critical flaw: no release, and a trial only when it is asked for
+  $refused = $false
+  try { & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.1 -Out "$work\out" -Node "$work\pack.exe" } catch { $refused = $true }
+  if (-not $refused -or (Test-Path "$work\out\wc-*1.0.1.zip")) { throw 'a wrong node was taken' }
+  $node = "$work\wc-node.exe"
+  Expand-Archive "$work\out\wc-1.0.0.zip" "$work\made"; Copy-Item "$work\made\wc-node.exe" $node
+  $refused = $false
+  try { & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.1 -Out "$work\out" -Node $node -Key "$work\keys\wc-update.pem" } catch { $refused = $true }
+  if (-not $refused -or (Test-Path "$work\out\*1.0.1*")) { throw 'a release with an old browser engine was made' }
+  & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.1 -Out "$work\out" -Node $node -Key "$work\keys\wc-update.pem" -Trial
+  & "$work\pack.exe" check --setup "$work\out\setup-trial-1.0.1.exe"; if ($LASTEXITCODE) { throw 'the trial setup file' }
+  if ((Get-Content "$work\out\updates.list" -Raw) -notmatch '"version": "1.0.0"' -or (Get-Content "$work\out\updates-trial.list" -Raw) -notmatch '"channel": "trial"') { throw 'the lists are mixed up' }
+  Engine $least
   $settings.approval_url = 'https://erp.example.com'
   $settings | ConvertTo-Json | Set-Content "$work\config.json"
   $refused = $false
   try { & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.1 -Out "$work\out" -Node "$work\pack.exe" } catch { $refused = $true }
   if (-not $refused -or (Test-Path "$work\out\wc-1.0.1.zip")) { throw 'a wrong approval_url was taken' }
   $settings.approval_url = 'https://erp.example.com/api/method/x.y'
+  $settings | ConvertTo-Json | Set-Content "$work\config.json"
+  $settings.sign_in_site = 'https://sso.example.com'
+  $settings | ConvertTo-Json | Set-Content "$work\config.json"
+  $refused = $false
+  try { & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.1 -Out "$work\out" -Node $node } catch { $refused = $true }
+  if (-not $refused -or (Test-Path "$work\out\wc-1.0.1.zip")) { throw 'a sign_in_site outside hosts was taken' }
+  $settings.sign_in_site = 'https://erp.example.com'
   $settings | ConvertTo-Json | Set-Content "$work\config.json"
   Remove-Item "$work\app\licences\CEF-CREDITS.html"
   $refused = $false

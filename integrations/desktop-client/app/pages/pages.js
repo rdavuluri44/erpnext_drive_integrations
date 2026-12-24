@@ -8,18 +8,38 @@
     .trim().slice(0, most);
 
   // Only a real click or key of the person counts, and one press acts once until the app says something new.
+  // Allow waits: the question can come up under a mouse that is already clicking. For its first second in sight, and again
+  // when it changes, neither mouse nor key can allow; Decline always works. The app checks the same.
+  const allow = document.querySelector('[data-act=allow]'), WAIT = 1000;
+  let seen = Infinity, shows = 0, down = 0;
+  addEventListener('pointerdown', () => { down = performance.now(); }, true);
+  const early = (since) => !(since >= seen + WAIT);
+  function appeared() {
+    const mine = ++shows;
+    seen = Infinity;
+    requestAnimationFrame(() => setTimeout(() => {
+      if (mine !== shows) return;
+      seen = performance.now();
+      setTimeout(buttons, WAIT + 20);
+    }));
+  }
+  function buttons() { for (const b of all('button')) b.disabled = working || pressed || (b === allow && early(performance.now())); }
+
   let pressed = false;
   function act(name) {
     if (pressed || !wc) return;
     pressed = true;
-    for (const b of all('button')) b.disabled = true;
+    buttons();
     wc.act(name);
     // The app normally changes the page; when nothing comes, the person can press again.
     setTimeout(free, 3000);
   }
   let working = false;
-  function free() { pressed = false; for (const b of all('button')) b.disabled = working; }
-  for (const b of all('button[data-act]')) b.addEventListener('click', (e) => { if (e.isTrusted) act(b.dataset.act); });
+  function free() { pressed = false; buttons(); }
+  for (const b of all('button[data-act]')) b.addEventListener('click', (e) => {
+    // A mouse button that went down too early counts for nothing, however late it comes up.
+    if (e.isTrusted && !(b === allow && early(e.detail ? down : performance.now()))) act(b.dataset.act);
+  });
   const escape = document.body.dataset.escape;
   if (escape) addEventListener('keydown', (e) => { if (e.isTrusted && e.key === 'Escape') act(escape); });
 
@@ -54,6 +74,7 @@
     for (const e of all('[data-no-lists]')) e.hidden = any;
     working = values.code === 'working';
     document.body.setAttribute('aria-busy', String(working));
+    if (allow) appeared();
     free();
     const focus = [...all('[data-focus]')].find((e) => e.offsetParent !== null);
     if (focus && (!document.activeElement || document.activeElement === document.body)) focus.focus();

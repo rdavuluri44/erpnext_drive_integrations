@@ -22,7 +22,8 @@ from `wcPage.state()`, and says with `wcPage.act()`:
 
 - Everything the app gives is shown as text, never as HTML, with control characters taken out and cut to a length.
 - Only a real click or key counts, and one press speaks once until the app gives a new state (or 3 seconds pass).
-  Nobody allows support by an Enter meant for another window: no button there has the focus.
+  Nobody allows support by an Enter meant for another window: no button there has the focus. Allow waits a second after
+  the question appears or changes; Decline works at once.
 - Serve only the files directly in this folder that end in `.html`, `.css`, `.js` or `.svg`, each with its own content
   type, and `X-Content-Type-Options: nosniff`. The content policy is in each page.
 - `logo.svg` is a copy of `branding/unformat/logo.svg`; a deployment's package may carry its own (see `../../update/`).
