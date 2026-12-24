@@ -100,10 +100,14 @@ def oid(data):
 
 def parse(der):
     """What the chain needs from one certificate (DER; a PEM is read too). Raises Unreadable."""
-    if der[:5] == b'-----':
-        lines = [ln for ln in der.decode('ascii', 'replace').splitlines() if ln and not ln.startswith('-----')]
+    begin, end_mark = b'-----BEGIN CERTIFICATE-----', b'-----END CERTIFICATE-----'
+    if begin in der:   # PEM, with or without text before it (some tools write a readable header first)
         import base64
-        der = base64.b64decode(''.join(lines))
+        body = der.split(begin, 1)[1].split(end_mark, 1)[0]
+        try:
+            der = base64.b64decode(b''.join(body.split()), validate=True)
+        except ValueError:
+            raise Unreadable('PEM') from None
     tag, start, end = tlv(der)
     if tag != 0x30:
         raise Unreadable('not a certificate')

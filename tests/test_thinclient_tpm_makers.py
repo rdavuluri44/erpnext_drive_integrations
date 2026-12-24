@@ -148,6 +148,7 @@ class Check(unittest.TestCase):
         pem = b'-----BEGIN CERTIFICATE-----\n' + __import__('base64').encodebytes(t.ek_cert) + \
             b'-----END CERTIFICATE-----\n'
         self.assertEqual(M.parse(pem)['spki'], M.parse(t.ek_cert)['spki'])
+        self.assertEqual(M.parse(b'Certificate:\n  Subject: CN=x\n' + pem)['spki'], M.parse(t.ek_cert)['spki'])
 
     def test_only_the_makers_hosts_are_asked(self):
         for url in ('http://pki.infineon.com/a.crt', 'https://ftpm.amd.com/pki/aia/X', 'http://tsci.intel.com/c',
