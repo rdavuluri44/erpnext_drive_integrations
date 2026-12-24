@@ -98,10 +98,11 @@ try {
   Check 'exactly two tries' (@(Starts | Where-Object { $_ -like '1.2.0*' }).Count -eq 2)
   Updater '1.1.0' 'check'; Check 'it is not offered again' ($answer.result -eq 'none')
 
+  Start-Sleep 2      # the status file counts in whole seconds
   Add-Content "$pub\updates.list" ' '
   Updater '1.1.0' 'check'; Check 'a changed list is refused' ($answer.code -eq 'list_signature')
   $status = Get-Content "$root\update-status.json" -Raw | ConvertFrom-Json
-  Check 'the status file says so' ($status.version -eq '1.1.0' -and $status.reason -eq 'list_signature' -and $status.last_good -lt $status.last_try)
+  Check "the status file says so ($($status | ConvertTo-Json -Compress))" ($status.version -eq '1.1.0' -and $status.reason -eq 'list_signature' -and $status.last_good -lt $status.last_try)
 
   Release '1.3.0' 'app' @('--too-old-after', '2020-01-31')
   Updater '1.1.0' 'check'
