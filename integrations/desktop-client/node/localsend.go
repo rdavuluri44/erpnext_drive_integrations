@@ -205,12 +205,11 @@ func (l *localSend) setOurs(ours map[string]string) {
 // vouched: what this device says of its person may be shown as checked.
 func (l *localSend) vouched(address string) bool { return l.ours[address] == tagThin }
 
-// known is a device's description of itself, less what it is not believed. A Windows client keeps only a LocalSend name of
-// the form ours give (letters, digits, "._-": no tick, no bracket that looks like a remark of ours); what kind of device
-// it is comes from its tag.
+// known is a device's description of itself, less what it is not believed: a Windows client keeps its LocalSend name, but no
+// full name, and what kind of device it is comes from its tag.
 func (l *localSend) known(p peerInfo, address string) peerInfo {
 	if !l.vouched(address) {
-		p.alias, p.fullName, p.deviceType, p.deviceModel = aliasFrom(p.alias), "", "desktop", lsDeviceModel
+		p.fullName, p.deviceType, p.deviceModel = "", "desktop", lsDeviceModel
 	}
 	return p
 }

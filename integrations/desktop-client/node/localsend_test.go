@@ -869,11 +869,11 @@ func TestRecordsWaitForTheSamePersonsTicket(t *testing.T) {
 // From the security review of 25 December 2026: an altered node names itself after someone else, with a tick of its own.
 func TestAWindowsClientsWordIsNeverShownAsChecked(t *testing.T) {
 	const windows, thin = "100.100.0.9", "100.100.0.8"
-	info := `{"alias":"LS_md ✓ (verified)","fingerprint":"%s","fullName":"Managing Director","deviceModel":"Thin client ✓","deviceType":"server"}`
+	info := `{"alias":"LS_md ✓✔️\u200b√","fingerprint":"%s","fullName":"Managing Director","deviceModel":"Thin client ✓","deviceType":"server"}`
 	for _, x := range []struct {
 		address, alias, name, model string
 		verified                    bool
-	}{{windows, "LS_mdverified", "", "Windows client", false}, {thin, "LS_md ✓ (verified)", "Managing Director", "Thin client ✓", true}} {
+	}{{windows, "LS_md", "", "Windows client", false}, {thin, "LS_md", "Managing Director", "Thin client ✓", true}} {
 		l, recorded, _ := startLocalSend(t)
 		l.setOurs(map[string]string{windows: tagWindows, thin: tagThin})
 		mine, err := l.register(fmt.Appendf(nil, info, "g"), x.address)
@@ -906,8 +906,13 @@ func TestAWindowsClientsWordIsNeverShownAsChecked(t *testing.T) {
 		recorded.mu.Unlock()
 		// The same device, now only a Windows client: what it said before is not shown as checked either.
 		l.setOurs(map[string]string{x.address: tagWindows})
-		if row := l.peerList()[0]; row["verified"] != false || row["full_name"] != "" || row["alias"] != "LS_mdverified" {
+		if row := l.peerList()[0]; row["verified"] != false || row["full_name"] != "" || row["alias"] != "LS_md" {
 			t.Errorf("after its tag changed: %v", row)
+		}
+	}
+	for alias, want := range map[string]string{"LS_✅": "LS_", "✓": "LS_?", "": "", "Ravi ☑": "Ravi", "రవి": "రవి", "LS_a.b-c_1": "LS_a.b-c_1"} {
+		if got := peerAlias(alias); got != want {
+			t.Errorf("%q: %q", alias, got)
 		}
 	}
 	tags := func(t ...string) *views.Slice[string] { v := views.SliceOf(t); return &v }

@@ -59,8 +59,9 @@ The thin client's rules and calls (`docs/guides/thin-client-localsend.md`), writ
   network) is open only while a person is signed in to the Desk. No multicast.
 - **Only a thin client's word counts as checked.** It runs our own system. A Windows client is in its user's hands and could
   be altered, so its person's full name is neither shown nor kept (`verified: false`, empty `full_name`, in the offer, the
-  list and the record), its LocalSend name is cut to letters, digits and `._-`, and its device model comes from its tag. It
-  is not told our person's full name either.
+  list and the record), and its device model comes from its tag. It is not told our person's full name either. A
+  device with both tags counts as a Windows client. Symbols (such as a tick) and invisible characters are taken out of
+  every device's LocalSend name, by the same rule as in the Desk and the ERP.
 - **Offers that come to nothing** (refused before the person is asked, taken back, or not answered) give one record each,
   with the first file's name, the number of files and their size together. At most 20 refused ones a minute from one
   address are recorded; at most 40 of one address and 200 in all wait for the ERP, and when the box is full they are
