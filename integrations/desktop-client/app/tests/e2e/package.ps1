@@ -1,0 +1,75 @@
+# The whole release, with the real app and the real node: built, signed with a key made here, installed as an ordinary
+# user, started, updated and removed. GitHub's throw-away Windows only.   package.ps1 <package folder> <empty work folder>
+# Written with AI assistance (Claude).
+param([Parameter(Mandatory)][string]$App, [Parameter(Mandatory)][string]$Work)
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true') { throw 'only on a throw-away build machine' }
+$module = (Resolve-Path "$PSScriptRoot\..\..\..").Path
+New-Item -ItemType Directory -Force $Work, "$Work\pub", "$Work\pictures" | Out-Null
+$product = 'wc-package-test'; $name = 'WC package test'
+$root = "$env:LOCALAPPDATA\Programs\$product"
+$entry = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$product"
+function Log { if (Test-Path "$root\data\app.log") { Get-Content "$root\data\app.log" -Raw } else { '' } }
+function Check($what, $ok) { if (-not $ok) { Log | Write-Host; throw "FAIL $what" }; "PASS $what" }
+function Await($what, [scriptblock]$is, $seconds = 90) {
+  for ($end = (Get-Date).AddSeconds($seconds); (Get-Date) -lt $end; Start-Sleep -Milliseconds 500) { if (& $is) { return "PASS $what" } }
+  Get-Content "$root\update.log", "$root\current.json" -ErrorAction SilentlyContinue | Write-Host
+  Get-Process wc, wc-node, update -ErrorAction SilentlyContinue | Format-Table Id, Path | Out-String | Write-Host
+  Check $what $false
+}
+function Main($version) { @(Get-Process wc -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$root\versions\$version\wc.exe" -and $_.MainWindowHandle -ne 0 }) }
+function Ours { @(Get-Process -ErrorAction SilentlyContinue | Where-Object Path -like "$root\*") }
+function Picture($file) {
+  Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+  $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $b = New-Object Drawing.Bitmap $s.Width, $s.Height
+  [Drawing.Graphics]::FromImage($b).CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$Work\pictures\$file.png")
+}
+
+Push-Location "$module\update"
+$env:CGO_ENABLED = '0'
+foreach ($n in 'testserver', 'pack') { go build -o "$Work\$n.exe" "./cmd/$n"; if ($LASTEXITCODE) { throw $n } }
+Pop-Location
+Push-Location "$module\node"
+go build -mod=readonly -trimpath -ldflags '-s -w' -o "$Work\wc-node.exe" .; if ($LASTEXITCODE) { throw 'the node' }
+Pop-Location
+$server = Start-Process "$Work\testserver.exe" "$Work\pub", "$Work\server.cer", 18443 -PassThru
+try {
+  Await 'the update server is there' { Test-Path "$Work\server.cer" }
+  Import-Certificate "$Work\server.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+  $public = (& "$Work\pack.exe" keygen --out "$Work\keys") -replace '.*"([^"]+)"$', '$1'
+  # The example settings, with what this machine can give: no control server is there, so the node cannot connect.
+  $config = Get-Content "$module\app\config.example.json" -Raw | ConvertFrom-Json -AsHashtable
+  $config.product = $product; $config.name = $name; $config.update_key = $public
+  $config.update_url = 'https://localhost:18443/updates.list'; $config.control_url = 'https://localhost:9'
+  $config | ConvertTo-Json | Set-Content "$Work\config.json"
+  function Release($version) {
+    & "$module\update\build.ps1" -App $App -Config "$Work\config.json" -Version $version -Out "$Work\pub" -Node "$Work\wc-node.exe" -Key "$Work\keys\wc-update.pem"
+  }
+  Release '1.0.0'
+  Get-ChildItem "$Work\pub" | ForEach-Object { "{0}  {1:N1} MB  sha256 {2}" -f $_.Name, ($_.Length / 1MB), (Get-FileHash $_).Hash.ToLower() }
+
+  runas /machine:amd64 /trustlevel:0x20000 "`"$Work\pub\setup-1.0.0.exe`" --quiet"      # an ordinary user's rights
+  Await 'installed and started as an ordinary user' { (Main '1.0.0').Count -eq 1 } 180
+  Await 'the real node is started and its state arrives' { (Log) -match 'node: (starting|lost|needs_approval|failed)' }
+  "the node says, without a control server: $([regex]::Matches((Log), 'node: .*') | ForEach-Object Value | Select-Object -Unique | Join-String -Separator '; ')"
+  Check 'the node accepts the settings' ((Log) -notmatch 'bad_config')
+  Await 'the start page is shown' { (Log) -match 'page: start' }
+  Start-Sleep 6; Picture 'package-1-start'
+  python "$PSScriptRoot\rights.py" (Main '1.0.0')[0].Id; if ($LASTEXITCODE) { throw 'FAIL every page process is sandboxed' }
+  $v = (Main '1.0.0')[0].MainModule.FileVersionInfo
+  Check "the program has its name and version ($($v.FileDescription), $($v.FileVersion))" ($v.FileDescription -eq $name -and $v.FileVersion -like '1.0.0*')
+
+  Release '1.1.0'
+  $p = Start-Process "$root\versions\1.0.0\update.exe" check -RedirectStandardOutput "$Work\answer.json" -PassThru; $null = $p.Handle; $p.WaitForExit(120000) | Out-Null
+  Check "the update is ready ($(Get-Content "$Work\answer.json" -Raw))" ((Get-Content "$root\update-ready.json" -Raw | ConvertFrom-Json).version -eq '1.1.0')
+  Start-Process "$root\versions\1.0.0\update.exe" apply
+  Await 'the new version runs' { (Main '1.1.0').Count -eq 1 -and (Main '1.0.0').Count -eq 0 } 180
+  Await 'it came up: no longer on trial' { -not (Get-Content "$root\current.json" -Raw | ConvertFrom-Json).trial }
+  Check 'nothing of the old one runs' (@(Ours | Where-Object Path -like "$root\versions\1.0.0\*").Count -eq 0)
+  Picture 'package-2-updated'
+
+  cmd /c (Get-ItemProperty $entry).UninstallString
+  Await 'removed: no folder, no process' { -not (Test-Path $root) -and (Ours).Count -eq 0 }
+  Check 'no entry left' (-not (Test-Path $entry))
+  'the whole package passed'
+} finally { Stop-Process $server.Id -ErrorAction SilentlyContinue }

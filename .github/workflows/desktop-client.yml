@@ -14,7 +14,7 @@ concurrency:
 jobs:
   app:
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,6 +36,17 @@ jobs:
       - name: End-to-end check with the real window
         shell: pwsh
         run: python integrations/desktop-client/app/tests/e2e/check.py "$env:RUNNER_TEMP\wc\package" "$env:RUNNER_TEMP\wc\build" "$env:RUNNER_TEMP\wc\e2e"
+      - name: Go, the version of go.mod, checksum checked
+        shell: pwsh
+        run: |
+          $sum = 'd32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847'
+          Invoke-WebRequest https://go.dev/dl/go1.27.5.windows-amd64.zip -OutFile "$env:RUNNER_TEMP\go.zip"
+          if ((Get-FileHash "$env:RUNNER_TEMP\go.zip").Hash -ne $sum) { throw 'checksum' }
+          Expand-Archive "$env:RUNNER_TEMP\go.zip" "$env:RUNNER_TEMP\sdk"
+          "$env:RUNNER_TEMP\sdk\go\bin" >> $env:GITHUB_PATH
+      - name: The full package with the real app and node, installed, updated and removed
+        shell: pwsh
+        run: integrations/desktop-client/app/tests/e2e/package.ps1 -App "$env:RUNNER_TEMP\wc\package" -Work "$env:RUNNER_TEMP\wc\full"
       - name: Where it crashed (with the publisher's symbols)
         if: failure()
         shell: pwsh
@@ -51,5 +62,7 @@ jobs:
         if: always()
         with:
           name: windows-client-pictures
-          path: ${{ runner.temp }}/wc/e2e/pictures
+          path: |
+            ${{ runner.temp }}/wc/e2e/pictures
+            ${{ runner.temp }}/wc/full/pictures
           retention-days: 5
