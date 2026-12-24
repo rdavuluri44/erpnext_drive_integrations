@@ -7,8 +7,8 @@ Written with AI assistance (Claude). Chosen by the owner on 6 December 2026 over
 
 Headscale is the open-source, self-hosted control server that Tailscale's clients can use instead of Tailscale's
 hosted service. It decides which devices join the private network, gives each an address, and applies the access
-policy. The phone app and the thin-client image will carry their own node (P191); until they do, this module only
-stands up the server and its policy.
+policy. The phone app, the thin-client image and the Windows client (P198) carry their own node; this module
+stands up the server, its policy and the approval service.
 
 ## Contents
 
@@ -119,7 +119,7 @@ profile's names; the repository's `policy.hujson` names nobody, and lets `group:
 
 ## The thin-client approval service (P234)
 
-The admin approves a waiting thin client on the ERP's page "Thin clients waiting", after the person at the PC reads
+The admin approves a waiting thin client or Windows client on the ERP's page "Thin clients waiting", after the person at the PC reads
 the code out over the phone (guide `docs/guides/thin-clients.md`, section 4; SOP `docs/sop/thin-client-approval.md`).
 Headscale 0.29.8 has no scoped API keys: every key may do everything. So the ERP gets no key; this service on the
 Headscale host holds one and does four things (the third, `/renew`, since P366; the fourth, approving a Windows client,
@@ -146,7 +146,8 @@ this service only acts on a code the ERP sends.
   the administrator approves decides it, not what the device says of itself. The name must be a Windows client's
   (`wc-` and eight hex digits), and a device that already has another tag is refused: `not_a_desktop_client` (409),
   undone as above. A Windows client's name is refused by `/approve`. Its values are in `desktopclient_approval.py`,
-  installed beside `thinclient_approval.py`. The ERP does not call this path yet.
+  installed beside `thinclient_approval.py`. The ERP calls it when the waiting device's
+  name is a Windows client's (`private_network/thinclient_approval.py`).
 - `POST /reject` with exactly `{"code"}`: `POST /api/v1/auth/reject`, so the waiting request is turned down; it
   registers nothing. A code Headscale no longer has: `unknown_code` (404).
 - `POST /renew` with exactly `{"machine_key", "name"}` (P366 step 4, owner, 23 December 2026: a thin client its TPM
@@ -213,8 +214,8 @@ database in the restore drill; the server's health address is in the outside pro
 `python3 -m unittest tests.test_headscale_module` checks, without a container, that the image is pinned by version and
 digest, that the one published port is bound to a required single address, that the template holds no secret, and that
 the policy denies by default and lets phones reach only the servers' web port, and that a build VM (`tag:buildvm`) is reached only by a developer PC (`tag:builddev`) on
-SSH, and reaches nothing itself (owner, 8 December 2026), and that the Windows client (`tag:desktopclient`, P198, a
-trial) reaches only the ERP on 443 and the LocalSend port of Windows clients and thin clients, never the sign-in gate. The behaviour of the running server
+SSH, and reaches nothing itself (owner, 8 December 2026), and that the Windows client (`tag:desktopclient`, P198)
+reaches only the ERP on 443 and the LocalSend port of Windows clients and thin clients, never the sign-in gate. The behaviour of the running server
 (health, a node joining, the policy applied) is tried on the test VM, not by this test.
 
 `python3 -m unittest tests.test_thinclient_approval` checks the approval service (only `tag:thinclient`, the
