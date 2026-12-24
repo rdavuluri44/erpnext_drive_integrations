@@ -196,9 +196,9 @@ div {
            editor, spreadsheets too, where the tab switch wins over ONLYOFFICE's own Ctrl+PageUp / Ctrl+PageDown
            between sheets (Alt+PageUp / Alt+PageDown switch sheets there, ONLYOFFICE's own): the keys are taken before
            ONLYOFFICE sees them and the page around (window.top) is told
-           {source: 'cloud-editor-keys', type: 'file-tab', step: -1 | 1}. In every editor, Ctrl+Tab and
-           Ctrl+Shift+Tab go to the Desk's application switcher, with the release of Ctrl that follows:
-           {source: 'cloud-desk-keys', type: 'app-switch', key: 'ctrl-tab' | 'ctrl-up', back} (P198, 24 December
+           {source: 'cloud-editor-keys', type: 'file-tab', step: -1 | 1}. In every editor, Ctrl+Tab
+           goes to the Desk's application switcher, with the release of Ctrl that follows:
+           {source: 'cloud-desk-keys', type: 'app-switch', key: 'ctrl-tab' | 'ctrl-up'} (P198, 24 December
            2026: Ctrl+Tab replaces Alt+Tab, the same keys as the Windows client; ONLYOFFICE's own Ctrl+Tab is only the
            browser's next tab, so the editor loses nothing; Alt+PageUp / Alt+PageDown stay ONLYOFFICE's). That release
            is kept from ONLYOFFICE. Outside the Desk on a thin client nothing listens to them.
@@ -222,11 +222,11 @@ div {
                 var swallow = false;
                 var tell = function (data) { try { w.top.postMessage(data, '*'); } catch (x) {} };
                 w.addEventListener('keydown', function (e) {
-                    if (e.key === 'Tab' && e.ctrlKey && !e.altKey && !e.metaKey) {
+                    if (e.key === 'Tab' && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey) {
                         e.preventDefault();
                         e.stopImmediatePropagation();
                         swallow = true;
-                        tell({ source: 'cloud-desk-keys', type: 'app-switch', key: 'ctrl-tab', back: e.shiftKey });
+                        tell({ source: 'cloud-desk-keys', type: 'app-switch', key: 'ctrl-tab' });
                         return;
                     }
                     if (!cloudDeskTabs || !e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || (e.key !== 'PageUp' && e.key !== 'PageDown')) return;

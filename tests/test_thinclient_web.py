@@ -1259,9 +1259,9 @@ class WebKeys(unittest.TestCase):
                                   timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
         out = json.loads(done.stdout)
-        # Ctrl+Tab goes to the Desk; Alt+Tab is no longer taken (P198, 24 December 2026)
-        self.assertEqual(out['stopped'], [2, 2, 0, 0, 0, 0, 2, 2, 2, 0, 0, 0])
-        self.assertEqual(out['sent'], [{'cmd': 'step', 'by': 1}, {'cmd': 'step', 'by': -1}, {'cmd': 'to-desk'},
+        # Ctrl+Tab goes to the Desk; Ctrl+Shift+Tab and Alt+Tab are not taken (P198, 24 December 2026)
+        self.assertEqual(out['stopped'], [2, 2, 0, 0, 0, 0, 2, 0, 2, 0, 0, 0])
+        self.assertEqual(out['sent'], [{'cmd': 'step', 'by': 1}, {'cmd': 'step', 'by': -1},
                                        {'cmd': 'to-desk'}])   # a held Ctrl+Tab (repeat) asks once
 
     def test_every_web_window_has_the_keys(self):

@@ -86,13 +86,13 @@ const tell = (message) => {
     if (FRAMED) window.parent.postMessage({ source: 'cloud-session', ...message }, DESK);
 };
 // P277 (owner, 20 December 2026), P198 (24 December 2026: Ctrl+Tab replaces Alt+Tab, the same keys as the Windows
-// client): Ctrl+Tab, Ctrl+Shift+Tab and the release of Ctrl go to the Desk's application switcher (thin clients; on a
+// client): Ctrl+Tab and the release of Ctrl go to the Desk's application switcher (thin clients; on a
 // PC the browser keeps Ctrl+Tab and the Desk ignores these).
 if (FRAMED) {
     const toDesk = (extra) => { try { window.top.postMessage({ source: 'cloud-desk-keys', type: 'app-switch', ...extra }, DESK); } catch (_) { /* no Desk */ } };
     window.addEventListener('keydown', (event) => {
-        if (event.key === 'Tab' && event.ctrlKey && !event.altKey && !event.metaKey) {
-            event.preventDefault(); event.stopImmediatePropagation(); toDesk({ key: 'ctrl-tab', back: event.shiftKey });
+        if (event.key === 'Tab' && event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey) {
+            event.preventDefault(); event.stopImmediatePropagation(); toDesk({ key: 'ctrl-tab' });
         }
     }, true);
     window.addEventListener('keyup', (event) => { if (event.key === 'Control') toDesk({ key: 'ctrl-up' }); }, true);

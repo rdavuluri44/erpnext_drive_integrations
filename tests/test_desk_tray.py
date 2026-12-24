@@ -86,9 +86,11 @@ class CalendarArrows(unittest.TestCase):
     keyboard, ‹ › ← → the month before / after, Esc closes."""
 
     def test_the_arrows_on_either_side_of_the_month(self):
-        self.assertIn('<p id="ph-cal-title"><button id="ph-cal-prev" type="button" aria-label="Previous month">‹</button>'
-                      '<span id="ph-cal-month"></span><button id="ph-cal-next" type="button" aria-label="Next month">›'
-                      '</button></p>', PAGE)
+        self.assertIn('<p id="ph-cal-title"><button id="ph-cal-prev" type="button">‹</button>'
+                      '<span id="ph-cal-month"></span><button id="ph-cal-next" type="button">›</button></p>', PAGE)
+        # only the agreed texts: no hidden names on the arrows (owner, 24 December 2026: "follow the plan")
+        self.assertNotIn('Previous month', PAGE)
+        self.assertNotIn('Next month', PAGE)
         self.assertIn('<div id="ph-cal" class="ph-pop" role="dialog" aria-labelledby="ph-cal-month" tabindex="-1" hidden>',
                       PAGE)
         self.assertIn("$('ph-cal-prev').addEventListener('click',()=>calMove(-1));$('ph-cal-next').addEventListener('click',()=>calMove(1));", GLUE)

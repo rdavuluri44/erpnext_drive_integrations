@@ -7,7 +7,8 @@ discussion that led to a decision is not repeated here.
 ### Ctrl+Tab switches the Desk's applications; the Calculator always in the strip; the calendar's months (owner, 24 December 2026, P198)
 
 - **Decided (owner):** the thin client uses the keys agreed for the Windows client: Ctrl+Tab switches between the
-  Desk's applications (hold Ctrl, Tab steps, Shift+Tab steps back, letting go of Ctrl switches, Escape closes);
+  Desk's applications (hold Ctrl, Tab steps, letting go of Ctrl switches, Escape closes; no step back: Ctrl+Shift+Tab
+  was dropped);
   Ctrl+PageDown / Ctrl+PageUp switch tabs; Alt+PageDown / Alt+PageUp switch sheets in the editor (ONLYOFFICE's own);
   Alt+Home goes back to the Desk (owner, 24 December 2026: "yes, go", after "three key is clumsy / ctrl+tab?").
   **Replaces** Alt+Tab of 20 December 2026 (P277): Alt+Tab no longer opens the strip on a thin client, and on a

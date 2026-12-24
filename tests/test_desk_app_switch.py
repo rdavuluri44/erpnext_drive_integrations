@@ -10,8 +10,8 @@ Documents, the business system, the editor) pass Alt+Tab, Alt+Shift+Tab and the 
 {source:'cloud-desk-keys', type:'app-switch', key:'tab'|'alt-up', back}.
 
 Changed 24 December 2026 (owner, P198: "yes, go" to the keys shared with the Windows client): Ctrl+Tab replaces Alt+Tab.
-Hold Ctrl, Tab steps, Shift+Tab steps back, letting go of Ctrl switches, Escape closes; Alt+Tab no longer opens the
-strip. The frames pass {source:'cloud-desk-keys', type:'app-switch', key:'ctrl-tab'|'ctrl-up', back}; the older
+Hold Ctrl, Tab steps, letting go of Ctrl switches, Escape closes; no step back (Ctrl+Shift+Tab was dropped); Alt+Tab
+no longer opens the strip. The frames pass {source:'cloud-desk-keys', type:'app-switch', key:'ctrl-tab'|'ctrl-up'}; the older
 'tab' / 'alt-up' are ignored. The Calculator is always in the list (after the other applications until first used). The thin client hands the Desk tc_desk and
 tc_version as window.thinclientInfo with the event "thinclient-info" (its consent extension, as P219's token). The Web
 window is in the list while it is open.
@@ -112,7 +112,10 @@ class SwitchGlue(unittest.TestCase):
 
     def test_keys_on_the_desk(self):
         # Ctrl+Tab from 24 December 2026 (P198), Alt+Tab before
-        self.assertIn("document.addEventListener('keydown',e=>{if(e.key==='Tab'&&e.ctrlKey&&!e.altKey&&!e.metaKey){e.preventDefault();e.stopPropagation();stepSwitch(e.shiftKey);return;}", SWITCH)
+        # no step back: Ctrl+Shift+Tab is not taken (owner, 24 December 2026: "follow the plan")
+        self.assertIn("document.addEventListener('keydown',e=>{if(e.key==='Tab'&&e.ctrlKey&&!e.shiftKey&&!e.altKey&&!e.metaKey){e.preventDefault();e.stopPropagation();stepSwitch(false);return;}", SWITCH)
+        self.assertNotIn('stepSwitch(e.shiftKey)', SWITCH)
+        self.assertNotIn('d.back', SWITCH)
         self.assertIn("if(switcher.open&&e.key==='Escape')", SWITCH)
         self.assertIn("document.addEventListener('keyup',e=>{if(switcher.open&&(e.key==='Control'||!e.ctrlKey)){e.preventDefault();finishSwitch();}},true);", SWITCH)
         self.assertIn("document.addEventListener('pointermove',e=>{if(switcher.open&&!e.ctrlKey&&idle)finishSwitch();},true);", SWITCH)
@@ -128,7 +131,7 @@ class SwitchGlue(unittest.TestCase):
         # the older key:'tab' / 'alt-up' (Alt+Tab, pages not yet updated) are ignored
         self.assertIn("if(d?.source!=='cloud-desk-keys'||d.type!=='app-switch'||(d.key!=='ctrl-tab'&&d.key!=='ctrl-up'))return;", SWITCH)
         self.assertIn("const ours=[...frames.values(),...openFileFrames()].map(f=>f.contentWindow);", SWITCH)
-        self.assertIn("if(!found)return;if(d.key==='ctrl-tab')stepSwitch(d.back===true);else if(switcher.open)finishSwitch();", SWITCH)
+        self.assertIn("if(!found)return;if(d.key==='ctrl-tab')stepSwitch(false);else if(switcher.open)finishSwitch();", SWITCH)
 
     def test_the_strip_names_and_icons_as_text_and_copies(self):
         self.assertIn("const nameOf=id=>id==='web'?'Web':id==='calc'?'Calculator':(manifest.get(id)?.name||id);", SWITCH)
@@ -155,7 +158,8 @@ class SwitchGlue(unittest.TestCase):
             self.assertIn("'ctrl-up'", text, path)
             self.assertIn("'ctrl-tab'", text, path)
             self.assertNotIn("'alt-up'", text, path)
-            self.assertRegex(text, r"e(vent)?\.key ?=== ?'Tab' ?&& ?e(vent)?\.ctrlKey ?&& ?!e(vent)?\.altKey ?&& ?!e(vent)?\.metaKey", path)
+            self.assertRegex(text, r"e(vent)?\.key ?=== ?'Tab' ?&& ?e(vent)?\.ctrlKey ?&& ?!e(vent)?\.shiftKey ?&& ?!e(vent)?\.altKey ?&& ?!e(vent)?\.metaKey", path)
+            self.assertNotRegex(text, r"back: ?e(vent)?\.shiftKey", path)
             self.assertNotRegex(text, r"e(vent)?\.key ?=== ?'Tab' ?&& ?e(vent)?\.altKey", path)
             self.assertRegex(text, r"e(vent)?\.key ?=== ?'Control'", path)
 

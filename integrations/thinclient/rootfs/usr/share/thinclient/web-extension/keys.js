@@ -3,8 +3,8 @@
 // Ctrl+Pg.up/down on image to change between tabs of one app"; replaces P276's Alt+PageUp / Alt+PageDown). Chromium
 // gives keys to the page first in an app window (--app), and every Web window is one; the key is taken here, before
 // the site's own script sees it. Only a real key press counts (isTrusted).
-// Ctrl+Tab (and Ctrl+Shift+Tab) go to the Desk (owner, 20 December 2026 with Alt+Tab; Ctrl+Tab from 24 December 2026,
-// P198, the same keys as the Windows client; Alt+Tab is no longer taken): the Web window is the app in front, and the
+// Ctrl+Tab goes to the Desk (owner, 20 December 2026 with Alt+Tab; Ctrl+Tab from 24 December 2026, P198, the same
+// keys as the Windows client; Alt+Tab and Ctrl+Shift+Tab are not taken): the Web window is the app in front, and the
 // Desk page's own Ctrl+Tab switcher lists it as "Web"; here the key asks for "to-desk", which the strip's title carries
 // to thinclient-web-ctl (its sixth word). It hides the Web window, the Desk gets the keyboard with Ctrl still held, and
 // the Desk page (which sees /web/status "switched" go up) opens its switcher there. In an app window (--app) Chromium
@@ -13,7 +13,7 @@
 (() => {
   const ask = (msg) => { try { chrome.runtime.sendMessage(msg, () => void chrome.runtime.lastError); } catch (e) { /* reloaded */ } };
   window.addEventListener('keydown', (e) => {
-    if (e.isTrusted && e.ctrlKey && !e.altKey && !e.metaKey && e.key === 'Tab') {
+    if (e.isTrusted && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && e.key === 'Tab') {
       e.preventDefault();
       e.stopImmediatePropagation();
       if (!e.repeat) ask({cmd: 'to-desk'});

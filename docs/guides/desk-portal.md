@@ -410,10 +410,10 @@ the lower / upper header) in documents.
 
 | Situation | What shows | Choices |
 | --- | --- | --- |
-| Ctrl held, Tab pressed | A strip in the middle of the screen: each application's icon and name, most recently used first, the chosen one marked | Tab: next; Shift+Tab: back (round the ends); let go of Ctrl: switch to the chosen one; Escape: close without switching |
+| Ctrl held, Tab pressed | A strip in the middle of the screen: each application's icon and name, most recently used first, the chosen one marked | Tab: next (round the end); let go of Ctrl: switch to the chosen one; Escape: close without switching |
 | A quick Ctrl+Tab (Ctrl let go at once) | No strip (it shows only after 150 ms) | Swaps the two most recent applications |
 | From Home | The first Tab picks the most recent application | — |
-| Alt+Tab | Nothing on the Desk (no strip) | — |
+| Alt+Tab, or Ctrl+Shift+Tab | Nothing on the Desk (no strip; there is no step back, as agreed for P198) | — |
 | On a PC | Nothing: the browser's own Ctrl+Tab, the computer's own Alt+Tab | — |
 
 - The list holds every application of the Desk bar that opens inside the Desk (Mail and Chat included), most recently
@@ -427,8 +427,8 @@ the lower / upper header) in documents.
   reaches it: Web is no longer in front, and the strip opens with Web as the most recent, so letting go of Ctrl lands
   on the application before it. If Ctrl was let go before the Desk noticed, the strip switches by itself after 3
   seconds or at the first mouse move without Ctrl; Escape there shows the Web window again.
-- An application in a frame has the keyboard, so its page passes Ctrl+Tab, Ctrl+Shift+Tab and the release of Ctrl to
-  the Desk: `{source:'cloud-desk-keys', type:'app-switch', key:'ctrl-tab' | 'ctrl-up', back}` to `window.top`. Sent by
+- An application in a frame has the keyboard, so its page passes Ctrl+Tab and the release of Ctrl to the Desk:
+  `{source:'cloud-desk-keys', type:'app-switch', key:'ctrl-tab' | 'ctrl-up'}` to `window.top`. Sent by
   Drive (`integrations/drive/workspace.js`, after the Desk's "file-tabs", so thin clients only), Mail
   (`overlay/components/cloud-session-guard.tsx`), Chat (`web-module/index.js`), Documents (`cloud_session/session.js`),
   the business system (`public/session.js`) and the editor (`editor-wopi.ejs`, every editor; the release of Ctrl after
@@ -505,8 +505,8 @@ Before the person's icon, from the left: the calculator, the speaker, the date a
 - **The calendar** opens on this month each time, with the keyboard (so ← and → work at once). ‹ and › on either side
   of the month name, and ← / →, go to the month before / after (owner, 24 December 2026: "give arrows on either side to
   the months and let users change months to view", "let arrow keys work when calendar is highlighted", then "go,
-  both"); today is marked only in its own month. The arrows' names for screen readers are "Previous month" and "Next
-  month"; they have no tooltip. Esc closes it and gives the keyboard back to the clock. Read only: no day can be
+  both"); today is marked only in its own month. The arrows carry only ‹ and ›: no tooltip and no other name (none was
+  agreed in the screens table). Esc closes it and gives the keyboard back to the clock. Read only: no day can be
   chosen.
 - **The speaker:** the page posts `{type:'thinclient-volume-ask', id, level?}` to itself; the thin client's consent
   extension (`content.js`) passes it to its background, which answers the Desk's origin only, through its helper and
