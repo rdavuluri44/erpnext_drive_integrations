@@ -14,6 +14,11 @@ if (-not $Icons) { $Icons = "$module\..\..\branding\unformat" }
 function Full($p) { if ($p) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($p) } else { '' } }
 $App = Full $App; $Config = Full $Config; $Out = Full $Out; $Logo = Full $Logo; $Icons = Full $Icons; $Node = Full $Node; $Key = Full $Key
 function Need($what) { if ($LASTEXITCODE) { throw "$what failed" } }
+# The app carries its name and version in itself (Task Manager, Windows' questions): both are given again when it is built.
+$says = (Get-Item "$App\wc.exe").VersionInfo; $name = (Get-Content $Config -Raw | ConvertFrom-Json).name
+if ($says.FileDescription -and ($says.FileDescription -ne $name -or $says.FileVersion -notlike "$Version*")) {
+  throw "wc.exe says $($says.FileDescription) $($says.FileVersion), not $name ${Version}: build the app with -Name and -Version"
+}
 # How the node is built stands in one place, its README: this takes the command from there, tags and all.
 $found = [regex]::Match((Get-Content "$module\node\README.md" -Raw), '(?m)^\s+go build -p 2 -trimpath -tags "\$\(sed s/,(\w+)// (\S+tags\.txt)\)" -ldflags "([^"]+)" -o wc-node\.exe \.\s*$')
 if (-not $found.Success) { throw 'the node README has no build command that this script understands' }

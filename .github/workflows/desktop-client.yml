@@ -48,7 +48,7 @@ jobs:
       - name: The full package with the real app and node, installed, updated and removed
         if: ${{ !cancelled() }}
         shell: pwsh
-        run: integrations/desktop-client/app/tests/e2e/package.ps1 -App "$env:RUNNER_TEMP\wc\package" -Work "$env:RUNNER_TEMP\wc\full"
+        run: integrations/desktop-client/app/tests/e2e/package.ps1 -Built "$env:RUNNER_TEMP\wc" -Work "$env:RUNNER_TEMP\wc\full"
       - name: Where it crashed (with the publisher's symbols)
         if: failure()
         shell: pwsh

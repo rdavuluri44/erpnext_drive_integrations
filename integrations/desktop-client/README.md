@@ -10,7 +10,7 @@ its own, installed without administrator rights. macOS and Linux may follow as o
 
 ## Contents
 
-- [`shell/`](shell/README.md): the browser window, on CEF (C#, a trial).
+- [`app/`](app/README.md): the browser window, on CEF (C++, being built; it replaces step 0's C# trial).
 - [`node/`](node/README.md): the private-network node, `wc-node.exe` (Go, a trial).
 
 Each part's README has the commands to build and try it.
