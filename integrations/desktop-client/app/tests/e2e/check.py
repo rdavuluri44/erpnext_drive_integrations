@@ -28,8 +28,9 @@ results, started = [], []
 AWAY, TRAY, BALLOON_CLICK = "window: put away", 0x8001, 0x405
 CONFIG = {
     "desk": "https://desk.example.com/app", "sites": ["https://app.example.com"], "control_url": "https://net.example.com",
+    "sign_in_site": "https://sso.example.com",
     "approval_url": "https://desk.example.com/announce",
-    "hosts": ["desk.example.com:443=100.64.0.1:443", "app.example.com:443=100.64.0.1:443"], "product": "WcCheck", "name": "WC check"}
+    "hosts": ["desk.example.com:443=100.64.0.1:443", "app.example.com:443=100.64.0.1:443", "sso.example.com:443=100.64.0.1:443"], "product": "WcCheck", "name": "WC check"}
 BUTTONS = {"not-set-up": [("close", "Close")], "too-old": [("update_now", "Update now")], "unsaved": [("keep_working", "Keep working"), ("close_anyway", "Close anyway")],
            "support-ask": [("allow", "Allow"), ("decline", "Decline")], "support-bar": [("end_support", "End now")],
            "start": [], "approval": [], "offline": [], "signin-failed": [("sign_in", "Sign in again")], "no-bluetooth": [],
@@ -168,7 +169,13 @@ def bridge(wc):
     check("the Desk reaches the helper", desk("fetch(desktopClient.helper().base + '/ping', {headers: {'X-Thinclient-Web-Token': desktopClient.helper().token}}).then((r) => r.status)") == 200)
     check("a frame has no bridge", sites.run("frame", "typeof window.desktopClient + typeof window.wcPage") == "undefinedundefined")
     check("Keyboard Lock is refused", desk("navigator.permissions.query({name: 'keyboard-lock'}).then((p) => p.state)") == "denied", desk("navigator.permissions.query({name: 'keyboard-lock'}).then((p) => p.state)"))
-    check("camera and microphone are refused", str(desk("navigator.mediaDevices.getUserMedia({audio: true}).then(() => 'given', (e) => 'no')")) == "no")
+    for name, ask in (("camera", "{video: true}"), ("microphone", "{audio: true}"), ("both", "{video: true, audio: true}")):
+        got = desk("navigator.mediaDevices.getUserMedia(%s).then(() => 'given', (e) => 'no: ' + e.name)" % ask)
+        check(f"{name}: not given", str(got).startswith("no: "), got)
+    # This machine has neither, so the engine's own answer counts: refused, not "ask".
+    for name in ("camera", "microphone"):
+        got = desk("navigator.permissions.query({name: '%s'}).then((p) => p.state)" % name)
+        check(f"{name}: refused by the engine", got == "denied", got)
 
 
 def strip(wc):
@@ -235,10 +242,14 @@ def pop_up(wc):
     sites.jobs.pop("page", None)
     if not check("the Desk still answers", desk("1 + 1") == 2):
         return
+    at = len(log())
     desk("location.href = 'https://app.example.com/page'")
     until(lambda: "page" in sites.jobs)
-    check("no Bluetooth on this PC: the page that says so", logged("page: no-bluetooth"))
+    time.sleep(6)      # Bluetooth is read every 2 seconds
+    check("another site in the same window: nothing about Bluetooth", "no-bluetooth" not in log(), log()[at:])
     check("another site in the same window has no bridge", sites.run("page", "typeof window.desktopClient") == "undefined")
+    sites.run("page", "setTimeout(() => { location.href = 'https://sso.example.com/signin' }, 100); 0")
+    check("the sign-in site without Bluetooth on this PC: the page that says so", logged("page: no-bluetooth", at), log()[at:])
     sites.jobs.pop("desk")
     win.click(700, top + 500)
     win.press("alt+home")
@@ -400,6 +411,35 @@ def outside_link(wc):
     win.click(300, strip(wc) + 40)
     check("a clicked link to another site opens outside", logged("site: opened outside", at), log()[at:])
     check("not here", len(win.windows(wc.process.pid)) == 1 and not any(a.startswith("other.") for a in node.asked))
+    back()
+    time.sleep(6)
+    at = len(log())
+    desk("setTimeout(() => { window.open('https://other.example.com/script'); location.href = 'https://other.example.com/script' }, 0); 0")
+    check("a script without a click opens none", logged("site: blocked in a page, other.example.com/script", at) and "opened outside" not in log()[at:], log()[at:])
+
+    top, at = strip(wc) + 40, len(log())
+    desk("document.getElementById('do').outerHTML = '<button id=do style=\"position:fixed;left:200px;top:20px;width:200px;height:40px\">x</button>';"
+         "document.getElementById('do').onclick = () => { for (const n of [0, 1, 2, 3]) setTimeout(() => { location.href = 'https://other.example.com/n' + n }, n * 1000) }; 0")
+    win.click(300, top)
+    logged("site: opened outside", at)
+    time.sleep(5)
+    new = log()[at:]
+    check("one click opens one, however long a script goes on", new.count("site: opened outside") == 1 and "site: a click opens one, not a second in a page" in new, new)
+    back()
+
+    time.sleep(6)
+    at, times = len(log()), []
+    desk("document.getElementById('do').onclick = () => { location.href = 'https://other.example.com/each' }; 0")
+    for n in (1, 2):
+        win.click(300, top)
+        until(lambda: log()[at:].count("site: opened outside") >= n, 5)
+        times.append(time.monotonic())
+        back()
+    new = log()[at:]
+    check("a second click opens a second at once", new.count("site: opened outside") == 2 and times[1] - times[0] < 5.5, (times[1] - times[0], new))
+
+
+def back():
     subprocess.run([program / "wc.exe"], timeout=30)
     time.sleep(2)
 

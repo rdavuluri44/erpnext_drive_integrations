@@ -178,6 +178,10 @@ LRESULT CALLBACK App::ViewProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_SETFOCUS:
       if (v->browser) v->browser->GetHost()->SetFocus(true);
       return 0;
+    case WM_PARENTNOTIFY:   // Windows tells of every click in the engine's windows inside ours
+      if (v->role != View::kPage && v->role != View::kBar)
+        for (int click : {WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_XBUTTONDOWN, WM_POINTERDOWN}) if (LOWORD(w) == click) g_app->Act();
+      break;
     case WM_CLOSE:   // a window a page opened; the page may still ask about unsaved work
       if (v->browser) v->browser->GetHost()->CloseBrowser(false);
       return 0;
@@ -463,14 +467,17 @@ void App::ShowPage(std::shared_ptr<View>& slot, View::Role role, const std::stri
 void App::Moved(View& view, const std::string& address) {
   if (view.role != View::kDesk) return;
   auto a = ParseAddress(address);
-  bool sign_in = a && (a->Origin() != config_.DeskOrigin() || a->path == "/login" || a->path.starts_with("/login/"));
+  bool left = a && (a->Origin() != config_.DeskOrigin() || a->path == "/login" || a->path.starts_with("/login/"));
+  bool sign_in = AtSignIn(config_, address), changed = left != left_desk_ || sign_in != sign_in_;
   if (sign_in != sign_in_) {
-    sign_in_ = sign_in;
     bluetooth_ = Bluetooth::kUnknown;
     bluetooth_at_ = 0;
-    // A session that ended elsewhere leaves the Desk without a word, or with one that comes too late.
-    if (sign_in && desk_ever_) SignedOut(); else Refresh();
   }
+  bool leaves = left && !left_desk_;
+  left_desk_ = left;
+  sign_in_ = sign_in;
+  // A session that ended elsewhere leaves the Desk without a word, or with one that comes too late.
+  if (leaves && desk_ever_) SignedOut(); else if (changed) Refresh();
 }
 
 void App::Loaded(View& view, int status, const std::string& address) {
@@ -634,11 +641,9 @@ bool App::MayGo(const Move& move, const char* what) {
   auto go = Decide(config_, move);
   if (go == Go::kLoad) return true;
   if (go == Go::kBlock) { Log(std::string("site: blocked in a ") + what + ", " + Place(move.address)); return false; }
-  if (GetTickCount64() - outside_at_ > 700) {
-    outside_at_ = GetTickCount64();
-    Log("site: opened outside");
-    OpenOutside(move.address);
-  }
+  if (!outside_.Take(GetTickCount64())) { Log(std::string("site: a click opens one, not a second in a ") + what + ", " + Place(move.address)); return false; }
+  Log("site: opened outside");
+  OpenOutside(move.address);
   return false;
 }
 

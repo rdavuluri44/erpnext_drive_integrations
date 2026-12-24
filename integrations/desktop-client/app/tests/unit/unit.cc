@@ -81,7 +81,7 @@ static void Settings() {
   std::string why;
   std::ifstream in(std::string(WC_APP_FOLDER) + "/config.example.json", std::ios::binary);
   auto example = ParseConfig(std::string((std::istreambuf_iterator<char>(in)), {}), why);
-  CHECK(example && example->HasNode() && example->offline_hours == 12 && example->support_admins.size() == 1 && example->HostNames().size() == 2);
+  CHECK(example && example->HasNode() && example->offline_hours == 12 && example->support_admins.size() == 1 && example->HostNames().size() == 3 && example->sign_in_site == "https://sso.example.com");
   auto c = ParseConfig(With(",\"update_url\":\"https://x.example\""), why);     // the updater's own settings are in the same file
   CHECK(c && !c->HasNode() && c->offline_hours == 12 && c->sites == std::vector<std::string>{"https://erp.example.com"});
   CHECK(ParseConfig("\xEF\xBB\xBF" + With(""), why));
@@ -105,6 +105,27 @@ static void Settings() {
   };
   for (auto& h : hosts) CHECK(node(h.entry, "https://erp.example.com/announce") == h.good);
   for (auto approval : {"", "https://erp.example.com", "https://other.example.com/announce", "http://erp.example.com/announce"}) CHECK(!node(hosts[0].entry, approval));
+  auto sign_in = [&](const char* site) {
+    return ParseConfig(With((std::string(",\"control_url\":\"https://net.example.com\",\"approval_url\":\"https://erp.example.com/announce\",\"hosts\":[\"erp.example.com:443=100.64.0.1:443\","
+                                         "\"SSO.example.com:443=100.64.0.1:443\"],\"sign_in_site\":\"") + site + "\"").c_str()), why);
+  };
+  auto s = sign_in("https://sso.example.com/");
+  CHECK(s && s->sign_in_site == "https://sso.example.com" && Decide(*s, {"https://sso.example.com/x"}) == Go::kLoad);
+  CHECK(sign_in("https://erp.example.com"));
+  for (auto bad : {"https://other.example.com", "https://sso.example.com:444", "http://sso.example.com", "https://sso.example.com/x", "sso.example.com", "https://so.example.com"}) CHECK(!sign_in(bad));
+  CHECK(!ParseConfig(With(",\"sign_in_site\":\"https://erp.example.com\""), why));      // without hosts
+}
+
+static void Outside() {
+  OutsideRule r;
+  CHECK(r.Take(10000));
+  CHECK(!r.Take(10001) && !r.Take(11000) && !r.Take(15999));      // a script goes on after the one click
+  r.Act();
+  CHECK(r.Take(16000));
+  r.Act();
+  CHECK(!r.Take(16500));       // a double click
+  CHECK(r.Take(16800));
+  CHECK(!r.Take(22000) && r.Take(22800));     // a link followed without a click or a key we saw
 }
 
 static void Sites() {
@@ -214,7 +235,14 @@ static void Calls() {
   CHECK(SignInFailed(c, back + "?state=x&error=x", 200));
   CHECK(SignInFailed(c, back + "?code=x", 403));
   CHECK(!SignInFailed(c, back + "?code=x&my_error=1", 200));
-  CHECK(SignInFailed(c, "https://auth.example.com/flow", 403));
+  CHECK(!SignInFailed(c, "https://auth.example.com/flow", 403) && !AtSignIn(c, "https://auth.example.com/flow"));     // any other site
+  c.sign_in_site = "https://auth.example.com";
+  CHECK(SignInFailed(c, "https://auth.example.com/flow", 403) && AtSignIn(c, "https://auth.example.com/flow?x"));
+  CHECK(!SignInFailed(c, "https://files.example.com/x", 403) && !AtSignIn(c, "https://files.example.com/x"));
+  CHECK(!AtSignIn(c, "https://desk.example.com/login") && !AtSignIn(c, "https://auth.example.com:444/flow"));
+  c.sign_in_site = "https://desk.example.com";
+  CHECK(AtSignIn(c, "https://desk.example.com/login") && !AtSignIn(c, "https://desk.example.com/app"));
+  c.sign_in_site = "https://auth.example.com";
   CHECK(!SignInFailed(c, "https://auth.example.com/flow?error=x", 200));       // its own page says what to do
   CHECK(SignInFailed(c, "https://desk.example.com/login", 417));
   CHECK(!SignInFailed(c, "https://desk.example.com/app", 403));
@@ -290,7 +318,7 @@ static void JsonText() {
 
 int main() {
   setvbuf(stdout, nullptr, _IONBF, 0);
-  Keys(); NoHooks(); Addresses(); Settings(); Sites(); Proxy(); NodeLines(); Calls(); Offline(); Files(); Versions(); JsonText();
+  Keys(); NoHooks(); Addresses(); Settings(); Sites(); Outside(); Proxy(); NodeLines(); Calls(); Offline(); Files(); Versions(); JsonText();
   printf("%d checks, %d wrong\n", g_done, g_wrong);
   return g_wrong != 0;
 }

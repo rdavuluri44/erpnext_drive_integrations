@@ -63,10 +63,11 @@ func checkNetwork(settings []byte) error {
 	var c struct {
 		Desk        string   `json:"desk"`
 		ApprovalURL string   `json:"approval_url"`
+		SignInSite  string   `json:"sign_in_site"`
 		Hosts       []string `json:"hosts"`
 	}
 	if json.Unmarshal(bytes.TrimPrefix(settings, []byte("\ufeff")), &c) != nil {
-		return errors.New("config.json: desk, approval_url or hosts is not of the right kind")
+		return errors.New("config.json: desk, approval_url, sign_in_site or hosts is not of the right kind")
 	}
 	desk, _ := place(c.Desk)
 	if desk == "" {
@@ -80,10 +81,22 @@ func checkNetwork(settings []byte) error {
 	if approval != desk {
 		return errors.New("config.json: approval_url is not on the Desk's own origin")
 	}
-	for _, h := range c.Hosts {
-		if name, _, ok := strings.Cut(h, "="); ok && strings.ToLower(name) == desk {
-			return nil
-		}
+	// Without it the app could not say that the PC's Bluetooth is off, and nobody would notice.
+	signIn, u := place(c.SignInSite)
+	if signIn == "" || strings.Trim(u.Path, "/") != "" || strings.Contains(c.SignInSite, "?") {
+		return errors.New("config.json: sign_in_site is not https://name")
 	}
-	return errors.New("config.json: the Desk's name and port are missing from hosts")
+	in := func(at string) bool {
+		return slices.ContainsFunc(c.Hosts, func(h string) bool {
+			name, _, ok := strings.Cut(h, "=")
+			return ok && strings.ToLower(name) == at
+		})
+	}
+	if !in(desk) {
+		return errors.New("config.json: the Desk's name and port are missing from hosts")
+	}
+	if !in(signIn) {
+		return errors.New("config.json: sign_in_site's name and port are missing from hosts")
+	}
+	return nil
 }

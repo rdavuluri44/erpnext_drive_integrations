@@ -46,7 +46,7 @@ Await 'the server is there' { Test-Path "$work\server.cer" } | Out-Host
 Import-Certificate "$work\server.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
 $public = (& "$work\pack.exe" keygen --out "$work\keys") -replace '.*"([^"]+)"$', '$1'
 @{ product = $product; name = $name; publisher = 'Test'; update_url = 'https://localhost:18443/updates.list'; update_key = $public
-  desk = 'https://erp.example.com/app'; approval_url = 'https://erp.example.com/api/method/x.y'; hosts = @('erp.example.com:443=100.64.0.1:443') } |
+  desk = 'https://erp.example.com/app'; sign_in_site = 'https://erp.example.com'; approval_url = 'https://erp.example.com/api/method/x.y'; hosts = @('erp.example.com:443=100.64.0.1:443') } |
   ConvertTo-Json | Set-Content "$work\config.json"
 function Release($version, $app = 'app', $more = @()) {
   & "$work\pack.exe" build --app "$work\$app" --pages "$update\..\app\pages" --node "$work\node.exe" --node-tags standin --update "$work\update.exe" --config "$work\config.json" --version $version --icons "$update\..\..\..\branding\unformat" --out $pub

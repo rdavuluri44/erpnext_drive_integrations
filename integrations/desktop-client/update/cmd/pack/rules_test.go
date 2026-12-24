@@ -29,9 +29,17 @@ func TestSettingsForTheNode(t *testing.T) {
 		"hosts without the Desk":   {"https://erp.example.com/app", method, good[:1], false},
 		"the Desk on another port": {"https://erp.example.com/app", method, []string{"erp.example.com:80=100.64.0.1:443"}, false},
 	} {
-		data, _ := json.Marshal(map[string]any{"desk": c.desk, "approval_url": c.approval, "hosts": c.hosts})
+		data, _ := json.Marshal(map[string]any{"desk": c.desk, "approval_url": c.approval, "hosts": c.hosts, "sign_in_site": "https://files.example.com"})
 		if err := checkNetwork(data); (err == nil) != c.ok {
 			t.Errorf("%s: %v", what, err)
+		}
+	}
+	for site, ok := range map[string]bool{"https://files.example.com": true, "https://FILES.example.com:443/": true, "https://erp.example.com": true, "": false,
+		"https://sso.example.com": false, "https://files.example.com:8443": false, "https://files.example.com/x": false, "https://files.example.com/?x": false,
+		"http://files.example.com": false, "files.example.com": false} {
+		data, _ := json.Marshal(map[string]any{"desk": "https://erp.example.com/app", "approval_url": method, "hosts": good, "sign_in_site": site})
+		if err := checkNetwork(data); (err == nil) != ok {
+			t.Errorf("sign_in_site %q: %v", site, err)
 		}
 	}
 	if checkNetwork([]byte(`{"hosts":"x"}`)) == nil {

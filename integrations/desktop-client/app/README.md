@@ -44,6 +44,7 @@ Missing or not valid: the page "not set up" and nothing else; the log says which
 |:--|:--|:--|
 | `desk` | none, needed | the Desk's address, `https` (`http` only on this PC, for tests) |
 | `sites` | the Desk's own | other sites that may load, each `https://name` or `https://name:port`, without a path |
+| `sign_in_site` | empty: the page "no Bluetooth" never comes; the build of a release needs it | the site where people sign in with their phone, `https://name`; its name and port must be in `hosts`; it may load without being in `sites` |
 | `control_url` | empty: no private network | the control server, `https` |
 | `approval_url` | none; needed with `control_url` | the full address of the ERP's call for a waiting PC, on the Desk's own origin |
 | `hosts` | none; needed with `control_url` | `name:port=100.x.y.z:port`, the Desk's name among them: these go through the node only, never directly |
@@ -81,8 +82,12 @@ password, a key, a person or a page's text.
   | Copy, paste, print, find, zoom, reload | the page, then the engine |
 
 - **Own sites** (`Decide`). Only `desk` and `sites` load, in the page, a frame or a new window. Another web address opens
-  in the person's own browser when they clicked it themselves (Chromium counts a script's step up to 5 seconds after a
-  click or key as the person's); everything else is blocked and logged.
+  in the person's own browser when they clicked it themselves; everything else is blocked and logged. Chromium counts a
+  script's step up to 5 seconds after a click or key as the person's, and shows no more than that. So one click or key
+  opens at most one address outside (`OutsideRule`; clicks as Windows reports them to our window, keys as the engine
+  shows them before the page). That one may still be chosen by a script within those 5 seconds.
+- **No Bluetooth** (`AtSignIn`). The page comes only over `sign_in_site`. CEF tells nothing of a page's passkey request,
+  and what the page's process says of it is not trusted, so a setting decides.
 - **Bridge** (`src/bridge.cc`). `window.desktopClient` exists only in the top page of the Desk's own origin,
   `window.wcPage` only in our own pages. The page's process is not trusted: `src/client.cc` checks again which page speaks
   and `ParseDeskCall` / `ParsePageCall` check every value.
@@ -96,7 +101,7 @@ password, a key, a person or a page's text.
   from another computer; CEF does not set it, and Office's protected view depends on it. A strip at the bottom says so
   for 20 seconds in front of the person. Its Open is only for the person's own click and only for a file with the mark, so
   Windows can still warn; without the mark it shows the folder instead.
-- **Sign-in failed** (`SignInFailed`): the sign-in site answers with 400 to 499, or sends the person back with `error=`.
+- **Sign-in failed** (`SignInFailed`): `sign_in_site` or the Desk's `/login` answers with 400 to 499, or sends the person back with `error=`.
 - **Refused without a question:** camera, microphone, location, notifications of pages, Keyboard Lock, client
   certificates, password boxes of sites, wrong certificates. Given: the clipboard, several downloads after one click,
   and the Desk's calls to the node's helper on this PC.

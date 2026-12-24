@@ -58,6 +58,7 @@ class App {
   void Do(View& view, KeyAction action, const Key& key, bool down);
   // Where a view may go. Opens the person's own browser when that is the answer. True: the view may load it.
   bool MayGo(const Move& move, const char* what);
+  void Act() { outside_.Act(); }     // a click or a key in a page
   std::shared_ptr<View> NewPopup(int width, int height);
   void ShowPopup(View& view);
   bool MayTakeKeyboard(View& view, bool by_itself);
@@ -137,7 +138,7 @@ class App {
   bool desk_loaded_ = false, desk_failed_ = false, desk_ever_ = false, desk_trying_ = false;
   uint64_t retry_at_ = 0;
   int retries_ = 0;
-  bool sign_in_ = false, sign_in_failed_ = false;
+  bool left_desk_ = false, sign_in_ = false, sign_in_failed_ = false;
   Bluetooth bluetooth_ = Bluetooth::kUnknown;
   bool bluetooth_asked_ = false;
   uint64_t bluetooth_at_ = 0;
@@ -148,7 +149,8 @@ class App {
   std::vector<std::string> unsaved_;
   std::string ask_id_, ask_name_, on_id_, on_name_;
 
-  uint64_t files_at_ = 0, check_at_ = 0, outside_at_ = 0;
+  uint64_t files_at_ = 0, check_at_ = 0;
+  OutsideRule outside_;
   std::string ready_version_, update_state_;   // update_state_: "", "working", "failed"
   bool too_old_ = false;
   bool asking_ = false, then_update_ = false, ending_ = false;

@@ -18,7 +18,7 @@ try {
   $public = (& "$work\pack.exe" keygen --out "$work\keys") -replace '.*"([^"]+)"$', '$1'
   $settings = @{ product = 'release-test'; name = 'Release test'; publisher = 'Test'; update_url = 'https://updates.example.com/updates.list'
     update_key = $public; desk = 'https://erp.example.com/app'; approval_url = 'https://erp.example.com/api/method/x.y'
-    control_url = 'https://net.example.com'; hosts = @('erp.example.com:443=100.64.0.1:443') }
+    sign_in_site = 'https://erp.example.com'; control_url = 'https://net.example.com'; hosts = @('erp.example.com:443=100.64.0.1:443') }
   $settings | ConvertTo-Json | Set-Content "$work\config.json"
   & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.0 -Out "$work\out" -Key "$work\keys\wc-update.pem"
   & "$work\pack.exe" check --setup "$work\out\setup-1.0.0.exe"; if ($LASTEXITCODE) { throw 'the setup file' }
@@ -28,6 +28,13 @@ try {
   try { & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.1 -Out "$work\out" -Node "$work\pack.exe" } catch { $refused = $true }
   if (-not $refused -or (Test-Path "$work\out\wc-1.0.1.zip")) { throw 'a wrong approval_url was taken' }
   $settings.approval_url = 'https://erp.example.com/api/method/x.y'
+  $settings | ConvertTo-Json | Set-Content "$work\config.json"
+  $settings.sign_in_site = 'https://sso.example.com'
+  $settings | ConvertTo-Json | Set-Content "$work\config.json"
+  $refused = $false
+  try { & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.1 -Out "$work\out" -Node "$work\pack.exe" } catch { $refused = $true }
+  if (-not $refused -or (Test-Path "$work\out\wc-1.0.1.zip")) { throw 'a sign_in_site outside hosts was taken' }
+  $settings.sign_in_site = 'https://erp.example.com'
   $settings | ConvertTo-Json | Set-Content "$work\config.json"
   Remove-Item "$work\app\licences\CEF-CREDITS.html"
   $refused = $false

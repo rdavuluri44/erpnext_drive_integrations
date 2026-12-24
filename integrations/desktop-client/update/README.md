@@ -68,7 +68,8 @@ When signing: `--expires-days` 60 (1 to 365), after which PCs refuse the list un
    (`-Logo` and `-Icons` for a client's own). It refuses a key that does not fit the settings.
    It builds the node with the command in [the node's README](../node/README.md), and refuses a `wc-node.exe` with other
    build tags or with a console window. It also refuses an `approval_url` that is not a full `https` address (with its
-   path) on the Desk's own origin, and `hosts` without the Desk's name and port.
+   path) on the Desk's own origin, and `hosts` without the Desk's name and port, and a
+   `sign_in_site` that is missing, not `https://name`, or not in `hosts`.
 3. Publish `wc-1.2.3.zip` first and `updates.list` last. `setup-1.2.3.exe` is for new PCs.
 4. Before 60 days are over, sign again: `pack sign --package wc-1.2.3.zip --key <key file> --out <folder>`.
 

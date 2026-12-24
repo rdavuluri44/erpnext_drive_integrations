@@ -130,7 +130,9 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
 
   // ---- keys ----
 
-  bool OnPreKeyEvent(CefRefPtr<CefBrowser> browser, const CefKeyEvent& e, CefEventHandle, bool*) override {
+  bool OnPreKeyEvent(CefRefPtr<CefBrowser> browser, const CefKeyEvent& e, CefEventHandle message, bool*) override {
+    bool held = message && (message->lParam & (1 << 30));
+    if (e.type == KEYEVENT_RAWKEYDOWN && !held && view_->role != View::kPage && view_->role != View::kBar) App::Get()->Act();
     if (e.type == KEYEVENT_CHAR) return taken_ != 0;
     Key key{e.windows_key_code, bool(e.modifiers & EVENTFLAG_CONTROL_DOWN), bool(e.modifiers & EVENTFLAG_ALT_DOWN), bool(e.modifiers & EVENTFLAG_SHIFT_DOWN)};
     if (e.type == KEYEVENT_KEYUP) {

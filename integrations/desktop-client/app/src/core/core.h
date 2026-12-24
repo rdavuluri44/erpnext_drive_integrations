@@ -32,6 +32,7 @@ inline constexpr char kPagesOrigin[] = "https://wc.invalid";
 struct Config {
   std::string desk;                 // the Desk's address
   std::vector<std::string> sites;   // origins that may load; the Desk's own is always one
+  std::string sign_in_site;         // the origin where people sign in; always one of sites too
   std::string control_url, approval_url;
   std::vector<std::string> hosts;   // "name:port=100.x.y.z:port": these go through the node only
   std::string product, name;        // the updater's too: Windows' app id, and the program's name
@@ -57,6 +58,17 @@ struct Move {
   bool redirect = false;   // the server's next step, not the person's
 };
 Go Decide(const Config& config, const Move& move);
+
+// One click or key opens at most one address outside. The engine itself only says that there was a click or a key in the
+// last 5 seconds, so a page's script could open one address after the other in that time.
+class OutsideRule {
+ public:
+  void Act() { fresh_ = true; }     // the person clicked or pressed a key in a page
+  bool Take(uint64_t now);          // milliseconds; false: this click or key has opened one already
+ private:
+  bool fresh_ = true;
+  std::optional<uint64_t> last_;
+};
 
 // ---- keys -----------------------------------------------------------------------------------------------------------
 
@@ -133,6 +145,8 @@ Call ParseDeskCall(std::string_view name, std::string_view args);
 // Only what the page in front can say.
 Call ParsePageCall(std::string_view page, std::string_view name, std::string_view args);
 bool IsPage(std::string_view name);
+// The page where the person signs in, by the setting: a passkey is asked for there and nowhere else.
+bool AtSignIn(const Config& config, std::string_view address);
 // A page that came up in the Desk's place says that the sign-in failed or was cancelled.
 bool SignInFailed(const Config& config, std::string_view address, int status);
 // The content type of a file our pages may load; empty: there is no such file.
