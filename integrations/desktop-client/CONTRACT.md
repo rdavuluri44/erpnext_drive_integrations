@@ -19,8 +19,10 @@ UTF-8, one object a line, at most 64 KiB. Secrets only here, never on a command 
 node. Every message has `"t"`. Unknown message types are ignored; an unknown field in `config` is refused.
 
 App to node:
-- `{"t":"config","v":1,"proxy_password","helper_token","control_url","state_dir","hosts":[...],"device_name","downloads_dir","approval_url"}`
-  first, once. Both secrets are new at each start, 32 characters or more.
+- `{"t":"config","v":1,"proxy_password","helper_token","control_url","state_dir","hosts":[...],"device_name","downloads_dir","approval_url","support_admins":[...],"support_consent_seconds","support_session_minutes"}`
+  first, once. Both secrets are new at each start, 32 characters or more. `support_admins` holds sign-in names exactly as
+  the control server gives them (empty: only devices tagged `tag:admin` may view); the two support limits are optional
+  (defaults 30 s and 60 min, ranges 10-120 s and 5-480 min).
 - `{"t":"window","hwnd":"<decimal>","visible":true|false}` when the window is made, put away or shown.
 - `{"t":"support_answer","id","allow":true|false}`, `{"t":"support_end","id"}`
 - `{"t":"signed_out"}` ends support viewing and forgets the LocalSend person.
@@ -28,7 +30,9 @@ App to node:
 Node to app:
 - `{"t":"state","state":"starting"|"needs_approval"|"connected"|"lost"|"failed","code":"<approval code or error code>"}`
 - `{"t":"ports","proxy":N,"helper":N}` once both listen (127.0.0.1 only). When the node ends, the app stops using both.
-- `{"t":"support_ask","id","name"}`, `{"t":"support_started","id","name"}`, `{"t":"support_ended","id"}`
+- `{"t":"support_ask","id","name"}`, `{"t":"support_started","id","name"}`, `{"t":"support_ended","id"}`. Every ask gets
+  exactly one `support_ended`, also after Decline or no answer; the app then closes the question or the bar. An ask while
+  the window is put away brings the window to the front first, as on the thin client.
 
 ## 2. The node's helper port
 
@@ -73,4 +77,5 @@ A missing function never breaks the Desk: it checks before each call. The app ch
 ## 6. Rules for everyone
 
 No administrator rights. No key hook and no Keyboard Lock. No remote debugging in a release build. No secret, host name
-or person in a log. No text on a screen that is not in the agreed table.
+or person in a log. One exception, as on the thin client: the support record (who asked, when, the answer) is a separate
+file in the Windows user's own folder, `support-record.jsonl`, at most 1000 lines, written by the node. No text on a screen that is not in the agreed table.
