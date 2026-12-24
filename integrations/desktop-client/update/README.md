@@ -66,6 +66,9 @@ When signing: `--expires-days` 60 (1 to 365), after which PCs refuse the list un
    clients' signing key does; the line it prints goes into the settings. Make the spare one the same way, and keep it apart.
 2. `build.ps1 -App <the app's package> -Config <config.json> -Version 1.2.3 -Out <folder> -Key <key file>`
    (`-Logo` and `-Icons` for a client's own). It refuses a key that does not fit the settings.
+   It builds the node with the command in [the node's README](../node/README.md), and refuses a `wc-node.exe` with other
+   build tags or with a console window. It also refuses an `approval_url` that is not a full `https` address (with its
+   path) on the Desk's own origin, and `hosts` without the Desk's name and port.
 3. Publish `wc-1.2.3.zip` first and `updates.list` last. `setup-1.2.3.exe` is for new PCs.
 4. Before 60 days are over, sign again: `pack sign --package wc-1.2.3.zip --key <key file> --out <folder>`.
 
@@ -90,6 +93,7 @@ can fail.
 - `go test ./...`: everything above with small stand-ins, in a temporary folder. For each job the program is ended at every
   single step and the work goes on afterwards. It changes nothing on the PC and shows nothing. Not covered: a disk that
   loses what it said it had written.
+- `tests/release.ps1`: `build.ps1` with the real node and a stand-in app; it installs nothing.
 - `tests/e2e.ps1`: a real installation with a stand-in app, on GitHub's Windows only (`desktop-client-update.yml`).
 
 **What it does not protect against:** a program that runs as the same person can change this folder, as it can change

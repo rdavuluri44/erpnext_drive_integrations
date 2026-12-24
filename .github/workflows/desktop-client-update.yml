@@ -4,7 +4,7 @@ name: Windows client, install and update
 on:
   push:
     branches: ['p198/**', main]
-    paths: &paths ['integrations/desktop-client/update/**', 'integrations/desktop-client/app/pages/**', '.github/workflows/desktop-client-update.yml']
+    paths: &paths ['integrations/desktop-client/update/**', 'integrations/desktop-client/app/pages/**', 'integrations/desktop-client/node/**', 'mobile-native/pn/tags.txt', '.github/workflows/desktop-client-update.yml']
   pull_request:
     paths: *paths
 permissions:
@@ -36,6 +36,10 @@ jobs:
           go test -count=1 ./...
       - name: The pages in a browser
         run: node --test integrations/desktop-client/app/pages/tests/pages.test.mjs
+      - name: A release with the real node
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: integrations/desktop-client/update/tests/release.ps1
       - name: Install, update, go back and remove on a real Windows
         if: ${{ !cancelled() }}
         shell: pwsh

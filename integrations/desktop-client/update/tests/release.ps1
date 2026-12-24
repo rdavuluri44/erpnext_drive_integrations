@@ -1,0 +1,30 @@
+# build.ps1 with the real node, and stand-ins for the app: a release is put together, signed and read again. It installs
+# nothing and shows nothing. Written with AI assistance (Claude).
+$ErrorActionPreference = 'Stop'
+$update = Split-Path $PSScriptRoot
+$node = Get-Content "$update\..\node\README.md" -Raw
+if ($node -notmatch 'windowsgui') {   # until the node's branch is merged with this one
+  Write-Host '::warning::NOT TESTED: the node on this branch has no build command with its tags yet'
+  exit 0
+}
+$work = Join-Path ([IO.Path]::GetTempPath()) "wc-release-$([guid]::NewGuid().ToString('N'))"
+New-Item -ItemType Directory "$work\app" | Out-Null
+try {
+  foreach ($f in 'wc.exe', 'wc.dll', 'libcef.dll') { [IO.File]::WriteAllText("$work\app\$f", 'a stand-in') }
+  Push-Location $update
+  try { go build -o "$work\pack.exe" ./cmd/pack; if ($LASTEXITCODE) { throw 'pack' } } finally { Pop-Location }
+  $public = (& "$work\pack.exe" keygen --out "$work\keys") -replace '.*"([^"]+)"$', '$1'
+  $settings = @{ product = 'release-test'; name = 'Release test'; publisher = 'Test'; update_url = 'https://updates.example.com/updates.list'
+    update_key = $public; desk = 'https://erp.example.com/app'; approval_url = 'https://erp.example.com/api/method/x.y'
+    control_url = 'https://net.example.com'; hosts = @('erp.example.com:443=100.64.0.1:443') }
+  $settings | ConvertTo-Json | Set-Content "$work\config.json"
+  & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.0 -Out "$work\out" -Key "$work\keys\wc-update.pem"
+  & "$work\pack.exe" check --setup "$work\out\setup-1.0.0.exe"; if ($LASTEXITCODE) { throw 'the setup file' }
+  $settings.approval_url = 'https://erp.example.com'
+  $settings | ConvertTo-Json | Set-Content "$work\config.json"
+  $refused = $false
+  try { & "$update\build.ps1" -App "$work\app" -Config "$work\config.json" -Version 1.0.1 -Out "$work\out" -Node "$work\none.exe" } catch { $refused = $true }
+  if (-not $refused -or (Test-Path "$work\out\wc-1.0.1.zip")) { throw 'a wrong approval_url was taken' }
+  'the release is whole, and wrong settings are refused'
+  exit 0
+} finally { Remove-Item $work -Recurse -Force }
