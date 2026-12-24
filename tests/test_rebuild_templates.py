@@ -15,6 +15,10 @@ from prepare_runtime import prepare
 from prepare_ingress import prepare as ingress
 from prepare_auth_bridge import prepare as auth_bridge
 
+# P261 proposal 2: a production ERP render needs a private route to the outgoing mail server on every mail role.
+MAIL_ROUTE={'erp':{role:{'extra_hosts':['mx.example.com:10.45.0.1']}
+                   for role in ('backend','queue-short','queue-long','scheduler')}}
+
 
 class Reconstruction(unittest.TestCase):
     def test_test_runtime_cannot_publish_mail_protocols(self):
@@ -163,6 +167,44 @@ class Reconstruction(unittest.TestCase):
             test_hosts={k:('test.example.net' if k=='erp' else ('sso.example.net' if k=='sso' else 'test-'+k+'.example.net')) for k in hosts}
             with self.assertRaises(ValueError):
                 prepare(ROOT,Path(folder)/'t',dict(base,tier='test',hosts=test_hosts))
+    def test_production_refuses_an_erp_without_a_private_mail_route(self):
+        # P261 proposal 2 (owner, 15 and 19 December 2026): production sent no mail for a month because the ERP roles
+        # reached the mail server's public address. A production render now refuses that, before writing anything.
+        with tempfile.TemporaryDirectory() as folder:
+            hosts={k:k+'.example.net' for k in ['erp','sso','drive','office','mail','dms','respond']}
+            base={'instance':'route','tier':'production','domain':'example.net','hosts':hosts,'network':'n',
+                  'network_subnet':'10.44.0.0/24','erp_image':'e','mail_image':'m','projects':['erp'],
+                  'erp_mail_host':'mx.example.net',
+                  'settings':{'CI_MAIL_WEBMAIL_OAUTH_CLIENT_ID':'office-mail'}}
+            route=lambda address:{'erp':{role:{'extra_hosts':['mx.example.net:'+address]}
+                                         for role in ('backend','queue-short','queue-long','scheduler')}}
+            prepare(ROOT,Path(folder)/'ok',dict(base,production_bindings=route('10.44.0.1')))
+            compose=json.loads((Path(folder)/'ok/compose/erp.json').read_text())['services']
+            for role in ('backend','queue-short','queue-long','scheduler'):
+                self.assertEqual(compose[role]['extra_hosts'],['mx.example.net:10.44.0.1'])
+            missing=route('10.44.0.1');del missing['erp']['queue-long']
+            public_route=route('203.0.113.5')
+            cases=[(dict(base),'role backend has no private route to the mail server mx.example.net'),
+                   (dict(base,production_bindings=missing),'role queue-long has no private route'),
+                   (dict(base,production_bindings=public_route),'203.0.113.5, which is not a private address'),
+                   (dict(base,production_bindings=route('127.0.0.1')),'127.0.0.1, which is not a private address'),
+                   # the route must be for the name the ERP sends to, not another name
+                   (dict(base,erp_mail_host='smtp.example.net',production_bindings=route('10.44.0.1')),
+                    'no private route to the mail server smtp.example.net')]
+            for number,(profile,reason) in enumerate(cases):
+                output=Path(folder)/('bad%d'%number)
+                with self.assertRaisesRegex(ValueError,'Refused: this production release would leave the ERP unable '
+                                                       'to send mail') as caught:
+                    prepare(ROOT,output,profile)
+                self.assertIn(reason,str(caught.exception))
+                self.assertIn('nothing was written',str(caught.exception))
+                self.assertFalse(output.exists())
+            # without erp_mail_host the deployment's outgoing mail server setting names the server
+            named=dict(base,settings=dict(base['settings'],CI_IDENTITY_SERVER_AUTHENTIK_EMAIL__HOST='mx.example.net'))
+            named.pop('erp_mail_host')
+            prepare(ROOT,Path(folder)/'named',dict(named,production_bindings=route('100.64.0.7')))
+            # a production render without the ERP, and every test render, is not asked for the route
+            prepare(ROOT,Path(folder)/'no-erp',dict(base,projects=['identity']))
     def test_remote_auth_bridge_has_fixed_host_and_source_ip_restriction(self):
         profile={'tier':'test','hosts':{'erp':'test.example.net','sso':'sso.example.net'},
                  'test_server_ip':'192.0.2.20','identity_service':'identity@file'}
@@ -543,6 +585,7 @@ class Reconstruction(unittest.TestCase):
                     ['erp','sso','drive','office','mail','dms','respond']},
                 'network':'isolated-workspace','network_subnet':'10.45.0.0/24',
                 'erp_image':'example/erp:prod','mail_image':'example/mail:prod','projects':['erp'],
+                'production_bindings':MAIL_ROUTE,
                 'existing_volumes':{'erp':{'erp-sites':'erp-production-sites','erp-db-data':'erp-production-db-data',
                                            'erp-redis-queue-data':'erp-production-redis-queue-data'}}}
             profile['settings']={'CI_MAIL_WEBMAIL_OAUTH_CLIENT_ID':'office-mail'}
@@ -561,6 +604,7 @@ class Reconstruction(unittest.TestCase):
                     ['erp','sso','drive','office','mail','dms','respond']},
                 'network':'isolated-workspace','network_subnet':'10.45.0.0/24',
                 'erp_image':'example/erp:prod','mail_image':'example/mail:prod','projects':['erp'],
+                'production_bindings':MAIL_ROUTE,
                 'extra_networks':{'erp':{'frontend':{'workspace':['frontend-legacy'],'coolify':['frontend-legacy']},
                                          'backend':{'workspace':['auth-backend']}}}}
             profile['settings']={'CI_MAIL_WEBMAIL_OAUTH_CLIENT_ID':'office-mail'}
