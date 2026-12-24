@@ -101,7 +101,13 @@ def approve(code, confirm):
         frappe.throw('Type the code again to confirm.')
     client = _client(settings)
     try:
-        node = client.register(auth_id)
+        try:
+            node = client.register(auth_id)
+        except headscale.HeadscaleError:   # P366: the code may end in the PC's TPM six; the server knows its own part
+            shorter = rules.without_tpm_letters(auth_id)
+            if not shorter:
+                raise
+            node = client.register(shorter)
         node_id = str(node['id'])
         client.set_tags(node_id, [rules.APPROVE_TAG])
         until = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(
@@ -134,6 +140,8 @@ def remove(node_id, confirm):
         client.delete(node_id)
     except headscale.HeadscaleError as error:
         _fail(error)
+    from erpnext_drive_integrations.private_network import tpm
+    tpm.forget(names[node_id])   # P366: a removed thin client does not approve itself back with its TPM
     _record('removed', names[node_id], f'Device {node_id} was removed from the private network.', 'warning')
     return {'ok': True}
 
@@ -157,6 +165,8 @@ def expire(node_id, confirm):
         client.expire(node_id)
     except headscale.HeadscaleError as error:
         _fail(error)
+    from erpnext_drive_integrations.private_network import tpm
+    tpm.forget(names[node_id])   # P366: nor an expired one: its next approval is the admin's
     _record('expired', names[node_id], f'Device {node_id} was expired; it needs an approval to join again.')
     return {'ok': True}
 

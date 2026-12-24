@@ -4,6 +4,7 @@
 # and a code. Run on the Headscale host:
 #
 #   approve-thinclient.sh 'L0UD CCUT yW71 Tak7 QcHw 44TZ'
+#   approve-thinclient.sh 'L0UD CCUT yW71 Tak7 QcHw 44TZ ABCD EF'   (P366: a PC with a TPM; its last six are the TPM's)
 #
 # It registers the waiting request under the service user and gives the node the thin-client tag, so the policy
 # treats it as a thin client. Then delete the stick's old node (the SOP says how). Prints node ids only.
@@ -20,7 +21,13 @@ esac
 container=${HEADSCALE_CONTAINER:-headscale-trial-headscale-1}
 user=${HEADSCALE_THINCLIENT_USER:-admin}
 hs() { docker exec "$container" headscale "$@"; }
-out=$(hs auth register --auth-id "hskey-authreq-$code" --user "$user" -o json)
+# P366: a PC with a TPM 2.0 shows six more characters at the end (its TPM's code). The control server knows only its
+# own part, so a code it does not know is tried once more without those six.
+if ! out=$(hs auth register --auth-id "hskey-authreq-$code" --user "$user" -o json); then
+  [ "${#code}" -gt 6 ] || exit 1
+  short=$(printf '%s' "$code" | sed 's/......$//')
+  out=$(hs auth register --auth-id "hskey-authreq-$short" --user "$user" -o json)
+fi
 id=$(printf '%s' "$out" | python3 -c '
 import json, sys
 d = json.load(sys.stdin) or {}

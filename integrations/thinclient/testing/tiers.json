@@ -43,6 +43,9 @@
         "integrations/thinclient/stick_manifest.py",
         "integrations/thinclient/sign_settings.py",
         "integrations/thinclient/release_scan.py",
+        "integrations/thinclient/release_starts.py",
+        "integrations/thinclient/rootfs/usr/local/lib/thinclient/tctpm.py",
+        "integrations/thinclient/rootfs/usr/local/sbin/thinclient-tpm",
         "integrations/thinclient/test_addon.py"
       ]
     },

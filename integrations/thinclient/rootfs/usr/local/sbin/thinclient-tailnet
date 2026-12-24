@@ -59,6 +59,7 @@ sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient')
 import tcseal  # noqa: E402  P224: the seal to what started
 import tcown  # noqa: E402  P274: the partitions of the device this start came from
 import tcwaiting  # noqa: E402  P234: tell the ERP this PC is waiting
+import tctpm  # noqa: E402  P366: the PC proves itself with its TPM
 import tcdesks  # noqa: E402  a desk of a multi-desk PC: its node name after its PC
 import tchost  # noqa: E402  the PC's node name for its desks (tchost.PC_NAME_FILE)
 
@@ -1167,23 +1168,55 @@ def note_pending(server, name):
         pass
 
 
+TPM_JOIN_WAIT = 60   # P366: seconds a PC its TPM approved waits to join before the approval page shows after all
+
+
+def tpm_proof(name, code=''):
+    """P366 (owner, 23 December 2026: "steps 3 and 4 on from day 1"): prove this PC with its TPM to the ERP, for the
+    control server's code (or, without one, to renew its key). {'result', 'tpm', 'code'} (tctpm.prove); never raises.
+    Not on a desk of a multi-desk PC (a desk VM has no TPM of its own)."""
+    if tcdesks.desk_number() or not tctpm.available():
+        return {'result': 'failed', 'tpm': '', 'code': 'no_tpm'}
+    try:
+        desk = desk_url() or first_approval().get('desk', '')
+        got = tctpm.prove(desk, name, tcwaiting.machine_key_fingerprint(state_file()), code, log=log)
+    except Exception as exc:  # noqa: BLE001 - the approval page as today, whatever went wrong
+        log(f'TPM proof: not made ({exc.__class__.__name__})')
+        return {'result': 'failed', 'tpm': '', 'code': 'error'}
+    log(f"TPM proof: {got['result']}" + (f" ({got['code']})" if got.get('code') else ''))
+    return got
+
+
+def shown_code(shown):
+    """The code on the page: the control server's, then (P366, condition a) the TPM's six characters, in groups of
+    four as before. The administrator types the last six, so a PC with a TPM is approved by its TPM's six."""
+    whole = (shown['code'] or '').replace(' ', '') + (shown.get('tpm') or '')
+    return ' '.join(whole[i:i + 4] for i in range(0, len(whole), 4)) if shown['code'] else ''
+
+
 def wait_for_approval(base, server=''):
     """Join without a key: the control server gives a code, the kiosk shows it, an administrator approves it. When a
     join asked for earlier at this start (same server, same name) still waits (pending_code), it waits on that one:
-    the same code stays on the screen, and the browser is not restarted again."""
+    the same code stays on the screen, and the browser is not restarted again.
+
+    P366: before the page shows, the PC proves itself with its TPM for that code. When the ERP knows this TPM (the
+    admin approved it once) and the start is one of ours, the approval service approves it at once: the page never
+    shows, and the PC goes on to the start screen and the sign-in. Otherwise (a new PC, a TPM it does not know, a proof
+    that fails, no TPM) today's page shows, the code ending in the TPM's six characters where the PC has a TPM."""
     args = [a for a in base if not a.startswith('--timeout')] + ['--timeout=0s']
     name = next((a.split('=', 1)[1] for a in base if a.startswith('--hostname=')), '')
-    shown = {'code': pending_code(server, name)}
+    shown = {'code': pending_code(server, name), 'tpm': tctpm.letters_kept()}
+    page_due = None   # P366: when the TPM approved it, the page shows only if the join does not come by then
     proc = None
     if shown['code']:
-        log('the approval asked for before this restart still waits; its code stays: ' + shown['code'])
+        log('the approval asked for before this restart still waits; its code stays: ' + shown_code(shown))
         if not os.path.exists(os.path.join(RUN, 'approval-needed')):
             kiosk(True)
     else:
         proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         note_pending(server, name)
-    page = serve_approval(lambda: shown['code'])
-    stop = announcer(lambda: shown['code'], name)
+    page = serve_approval(lambda: shown_code(shown))
+    stop = announcer(lambda: shown['code'], name, get_tpm=lambda: shown.get('tpm') or '')
     try:
         while proc is None or proc.poll() is None:
             st = status()
@@ -1198,9 +1231,18 @@ def wait_for_approval(base, server=''):
             elif code and code != shown['code']:
                 first = not shown['code']
                 shown['code'] = code
-                log('waiting for an administrator\'s approval; code ' + code)
-                if first:
+                got = tpm_proof(name, code)
+                shown['tpm'] = got.get('tpm') or shown.get('tpm') or ''
+                log('waiting for an administrator\'s approval; code ' + shown_code(shown))
+                if got.get('result') == 'approved':
+                    log('approved by its TPM proof: the approval page is not shown')
+                    page_due = time.monotonic() + TPM_JOIN_WAIT if first else None
+                elif first:
                     kiosk(True)
+            if page_due is not None and time.monotonic() > page_due:
+                log('approved by its TPM proof, but not joined in time: the approval page shows')
+                page_due = None
+                kiosk(True)
             time.sleep(3)
         if proc is not None:
             try:
@@ -1221,10 +1263,10 @@ def wait_for_approval(base, server=''):
     return status().get('BackendState') == 'Running'
 
 
-def announcer(get_code, name, every=tcwaiting.ANNOUNCE_SECONDS):
+def announcer(get_code, name, every=tcwaiting.ANNOUNCE_SECONDS, get_tpm=None):
     """P234: while the PC waits, tell the ERP once a minute (and at once when the code changes) that it is waiting,
-    so the admin's page lists it with its code. In its own thread: the screen and the wait never depend on it. Returns
-    the event that stops it."""
+    so the admin's page lists it with its code (P366: and the TPM's six characters, get_tpm). In its own thread: the
+    screen and the wait never depend on it. Returns the event that stops it."""
     import threading
     stop = threading.Event()
 
@@ -1232,17 +1274,20 @@ def announcer(get_code, name, every=tcwaiting.ANNOUNCE_SECONDS):
         sent = ('', 0.0)
         while not stop.is_set():
             code = get_code().replace(' ', '')
-            if code and (code != sent[0] or time.monotonic() - sent[1] >= every):
+            tpm = get_tpm() if get_tpm else ''
+            if code and (code + tpm != sent[0] or time.monotonic() - sent[1] >= every):
                 try:
                     # P235 one code: before its first approval the PC knows its company's Desk only from the
                     # signed settings it read but does not use yet (thinclient-enrol begin), for this message only.
                     desk = desk_url() or first_approval().get('desk', '')
-                    ok = tcwaiting.announce(desk, code, tcwaiting.machine_key_fingerprint(state_file()), name)
+                    extra = {'tpm': tpm} if tpm else {}
+                    ok = tcwaiting.announce(desk, code, tcwaiting.machine_key_fingerprint(state_file()), name,
+                                            **extra)
                 except Exception:  # noqa: BLE001 - the next minute tries again; the wait goes on
                     ok = False
-                if ok and code != sent[0]:
+                if ok and code + tpm != sent[0]:
                     log("the admin's page lists this PC as waiting")
-                sent = (code, time.monotonic())
+                sent = (code + tpm, time.monotonic())
             stop.wait(3)
     threading.Thread(target=run, daemon=True).start()
     return stop
@@ -1369,6 +1414,8 @@ def cmd_up():
             log('starting the node failed: ' + done.stderr.decode(errors='replace')[-300:].replace('\n', ' '))
             return 1
         log('joined with the saved state')
+        if not desk:   # P366 step 4: a proven PC renews its key at start, so it never runs out before sign-in
+            tpm_proof(name)
     ip = subprocess.run([TAILSCALE, '--socket', SOCKET, 'ip', '-4'], capture_output=True, timeout=20).stdout.decode().strip()
     if not re.fullmatch(r'\d{1,3}(\.\d{1,3}){3}', ip):
         log('the node has no private-network address yet')

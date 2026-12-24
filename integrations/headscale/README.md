@@ -115,7 +115,7 @@ profile's names; the repository's `policy.hujson` names nobody, and lets `group:
 The admin approves a waiting thin client on the ERP's page "Thin clients waiting", after the person at the PC reads
 the code out over the phone (guide `docs/guides/thin-clients.md`, section 4; SOP `docs/sop/thin-client-approval.md`).
 Headscale 0.29.8 has no scoped API keys: every key may do everything. So the ERP gets no key; this service on the
-Headscale host holds one and does two things. Headscale 0.29.8 also cannot list waiting requests, so the list on the
+Headscale host holds one and does three things (the third, `/renew`, since P366). Headscale 0.29.8 also cannot list waiting requests, so the list on the
 ERP's page comes from the thin clients themselves (each tells the ERP its code, name and machine key while it waits);
 this service only acts on a code the ERP sends.
 
@@ -135,6 +135,12 @@ this service only acts on a code the ERP sends.
   policy gives no rights: it reaches nothing until an administrator tags or deletes it.
 - `POST /reject` with exactly `{"code"}`: `POST /api/v1/auth/reject`, so the waiting request is turned down; it
   registers nothing. A code Headscale no longer has: `unknown_code` (404).
+- `POST /renew` with exactly `{"machine_key", "name"}` (P366 step 4, owner, 23 December 2026: a thin client its TPM
+  proved renews its key at start): exactly one node with that machine key and name, tagged `tag:thinclient` only and
+  not yet expired, gets its expiry set to now + `HEADSCALE_THINCLIENT_EXPIRY_DAYS`. It registers, tags and deletes
+  nothing. The ERP calls it only after the TPM proof passed (`private_network/tpm.py`). Refusals `unknown_node` (404),
+  `not_a_thin_client` and `node_expired` (409, an expired node needs an approval), `daily_limit` (429, its own count
+  under `RENEWALS_PER_DAY_MAX`).
 - `GET /healthz`: `{"ok": true}`. Nothing else is served.
 - It answers only addresses in `APPROVAL_ALLOW_FROM` (its own check) and systemd's IP firewall allows only what the
   drop-in `allow.conf` lists (the ERP's addresses, Headscale's address, and, with Docker's published port, the
@@ -151,6 +157,7 @@ this service only acts on a code the ERP sends.
 | `HEADSCALE_USER` | same | `thinclient-approvals` | a Headscale user name |
 | `THINCLIENT_NAME_PREFIX` | same | `thinclient` | lower-case letters, digits and `-` |
 | `APPROVALS_PER_DAY_MAX` | same | 100 | 1 to 100 (the ERP's own `thinclient_approvals_per_day` is usually lower) |
+| `RENEWALS_PER_DAY_MAX` | same | 500 | 1 to 2000 (P366: one renewal per thin client start) |
 | `HEADSCALE_THINCLIENT_EXPIRY_DAYS` | `/etc/headscale-thinclient.env` (shared with the expiry job) | 30 | 1 to 365 |
 | `headscale-api-key`, `erp-token-sha256` | root-only files in `/etc/headscale-thinclient-approval/`, passed with `LoadCredential=` | none | a Headscale API key; the SHA-256 (hex) of the ERP's token |
 

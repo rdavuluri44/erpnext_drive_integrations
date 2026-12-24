@@ -1068,12 +1068,19 @@ class DesktopMenuSettings(unittest.TestCase):
         return mock.patch.object(self.mod, 'MENU_CONF', str(path))
 
     def test_the_signed_values_go_into_the_menus_state_file(self):
-        with self.conf({'seconds': 12, 'default': 'other'}), mock.patch.object(self.mod, 'others_found', lambda: True):
+        with self.conf({'seconds': 12, 'default': 'other'}), mock.patch.object(self.mod, 'others_found', lambda: True), \
+                mock.patch.object(self.mod, 'windows_found', lambda: True):
             self.mod.menu()
         state = self.mod.read_state(str(self.state))
         self.assertEqual((state['menu_wait'], state['menu_seconds'], state['menu_default'], state['version_a']),
                          ('12', '12', 'other', 'v1'))
         self.assertEqual(self.state.stat().st_size, 1024)
+
+    def test_other_with_linux_but_not_windows_keeps_the_thin_client_first(self):
+        with self.conf({'seconds': 12, 'default': 'other'}), mock.patch.object(self.mod, 'others_found', lambda: True), \
+                mock.patch.object(self.mod, 'windows_found', lambda: False):
+            self.mod.menu()
+        self.assertEqual(self.mod.read_state(str(self.state))['menu_default'], 'thinclient')
 
     def test_bad_or_missing_values_give_the_defaults(self):
         for bad in ({'seconds': 99, 'default': 'reboot'}, {'seconds': -1}, {'seconds': True}, ['x']):
@@ -1143,6 +1150,8 @@ class DesktopMenuSettings(unittest.TestCase):
             self.assertIn('\ntimeout 0\n', conf)
             self.assertIn('\ndefault tc-z*\n', self.mod.sd_conf({'slot': 'A', 'trial': 'B'}, 'desktop'))
             self.assertIn('\ndefault tc-z*\n', self.mod.sd_conf({'slot': 'A'}, 'desktop', {}), 'no other system there')
+            self.assertIn('\ndefault tc-z*\n', self.mod.sd_conf({'slot': 'A'}, 'desktop', {'tc-o-debian': (0, '')}),
+                          'Linux but not Windows: the thin client stays first')
         self.assertIn('\nauto-entries no\n', self.mod.sd_conf({'slot': 'A'}, 'stick'))
 
     def test_a_stick_has_no_such_menu(self):

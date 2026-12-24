@@ -243,6 +243,20 @@ class Tokens(unittest.TestCase):
         self.assertIn('start-up files', tcseal.reason_text([9]))
 
 
+class JoinedInitrds(unittest.TestCase):
+    """The next thin-client update after 20261222b: systemd-boot pads every initrd but the last to 4 bytes."""
+
+    def test_one_initrd_is_measured_as_it_is(self):
+        self.assertEqual(tcseal.initrd_digest([b'abcde']), hashlib.sha256(b'abcde').digest())
+
+    def test_every_initrd_but_the_last_is_padded_to_four_bytes(self):
+        got = tcseal.initrd_digest([b'abcde', b'xy', b'last1'])
+        self.assertEqual(got, hashlib.sha256(b'abcde\0\0\0' + b'xy\0\0' + b'last1').digest())
+
+    def test_an_initrd_already_on_four_bytes_gets_no_pad(self):
+        self.assertEqual(tcseal.initrd_digest([b'abcd', b'z']), hashlib.sha256(b'abcdz').digest())
+
+
 class StickGlue(unittest.TestCase):
     """thinclient-stick's seal_refresh(): nothing to do without an opened vault; the entries it seals."""
 
@@ -363,6 +377,76 @@ class StickGlue(unittest.TestCase):
         self.assertEqual([s[0] for s in starts], ['tc-z1-good-A', 'tc-z2-trial-B+2-0'])
         self.assertEqual(starts[1][4], hashlib.sha256(b'initrd B').digest())
         self.assertEqual(starts[1][5], 'initrd=\\EFI\\thinclient\\slots\\B\\initrd.img tc_slot=B')
+
+    def test_an_entry_with_two_initrds_is_predicted_with_systemd_boots_padding(self):
+        with tempfile.TemporaryDirectory() as esp:
+            root = Path(esp)
+            for rel in ('EFI/BOOT/BOOTX64.EFI', 'EFI/BOOT/grubx64.efi'):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_bytes(pe(rel.encode()))
+            folder = root / 'EFI/thinclient/slots/A'
+            folder.mkdir(parents=True)
+            (folder / 'vmlinuz').write_bytes(pe(b'kernel A'))
+            (folder / 'initrd.img').write_bytes(b'initrd A')    # 8 bytes: no pad
+            (folder / 'addon.img').write_bytes(b'add-on')       # 6 bytes, the first line: padded to 8
+            entries = root / 'loader/entries'
+            entries.mkdir(parents=True)
+            (entries / 'tc-z1-good-A.conf').write_text(
+                '# thinclient-sdboot\ntitle x\nlinux /EFI/thinclient/slots/A/vmlinuz\n'
+                'initrd /EFI/thinclient/slots/A/addon.img\ninitrd /EFI/thinclient/slots/A/initrd.img\n'
+                'options tc_slot=A\n', encoding='utf-8')
+            starts = self.stick.seal_starts(esp, 'stick')
+        self.assertEqual(starts[0][4], hashlib.sha256(b'add-on\0\0' + b'initrd A').digest())
+
+    def sealed(self, result, on_device='', boot_sealed=False, opened=''):
+        notes = []
+        with mock.patch.multiple(self.stick, seal_refresh=mock.Mock(return_value=result),
+                                 vault_on_device=mock.Mock(return_value=on_device),
+                                 vault_target=mock.Mock(return_value=opened),
+                                 boot_sealed=mock.Mock(return_value=boot_sealed), my_slot=mock.Mock(return_value='A'),
+                                 seal_held_note=mock.Mock(side_effect=lambda what, why: notes.append(why)),
+                                 seal_held_clear=mock.Mock()):
+            return self.stick.sealed_for_next('update'), notes
+
+    def test_a_seal_made_lets_the_switch_go(self):
+        self.assertEqual(self.sealed('2 seal(s) kept (this start, tc-z2-trial-B+2-0); 1 new'), (True, []))
+
+    def test_no_vault_on_the_device_needs_no_seal(self):
+        self.assertEqual(self.sealed('no vault'), (True, []))
+        self.assertEqual(self.sealed('no vault', on_device='/dev/sdb4', boot_sealed=False), (True, []))
+
+    def test_a_vault_sealed_to_what_started_but_not_opened_holds_the_switch(self):
+        ok, notes = self.sealed('no vault', on_device='/dev/sdb4', boot_sealed=True)
+        self.assertFalse(ok)
+        self.assertIn('not opened at this start', notes[0])
+
+    def test_kept_the_secure_boot_seal_holds_only_a_vault_sealed_to_what_started(self):
+        self.assertEqual(self.sealed('kept the Secure Boot seal (PCR 7): GRUB', opened='/dev/sdb4'), (True, []))
+        ok, notes = self.sealed('kept the Secure Boot seal (PCR 7): the event log does not add up',
+                                opened='/dev/sdb4', boot_sealed=True)
+        self.assertFalse(ok)
+        self.assertIn('cannot predict', notes[0])
+
+    def test_a_seal_that_fails_holds_the_switch(self):
+        note = mock.Mock()
+        with mock.patch.multiple(self.stick, seal_refresh=mock.Mock(side_effect=tcseal.SealError('too many')),
+                                 seal_held_note=note):
+            self.assertFalse(self.stick.sealed_for_next('update'))
+        note.assert_called_once()
+
+    def test_a_partition_without_a_vault_is_not_sealed_to_what_started(self):
+        with tempfile.TemporaryDirectory() as folder:
+            empty, vault = os.path.join(folder, 'empty'), os.path.join(folder, 'vault')
+            Path(empty).write_bytes(b'\0' * 64)
+            Path(vault).write_bytes(self.stick.LUKS_MAGIC + b'\0' * 58)
+            self.assertFalse(self.stick.boot_sealed(empty))
+            self.assertFalse(self.stick.boot_sealed(os.path.join(folder, 'missing')))
+            with mock.patch.object(tcseal, 'tpm_tokens', return_value={0: (1, [7])}):
+                self.assertFalse(self.stick.boot_sealed(vault))
+            with mock.patch.object(tcseal, 'tpm_tokens', return_value={0: (1, [4, 7, 9])}):
+                self.assertTrue(self.stick.boot_sealed(vault))
+            with mock.patch.object(tcseal, 'tpm_tokens', side_effect=tcseal.SealError('unreadable')):
+                self.assertTrue(self.stick.boot_sealed(vault))
 
 
 class Mode(unittest.TestCase):

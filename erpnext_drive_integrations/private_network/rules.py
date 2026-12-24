@@ -162,6 +162,15 @@ def auth_id(code):
     return AUTH_PREFIX + bare if CODE.fullmatch(bare) else None
 
 
+def without_tpm_letters(auth_id):
+    """P366: a PC with a TPM 2.0 shows its TPM's six characters after the control server's code. The auth id without
+    them, or None when the code cannot end in them."""
+    bare = (auth_id or '')[len(AUTH_PREFIX):] if (auth_id or '').startswith(AUTH_PREFIX) else ''
+    if len(bare) < 14 or not re.fullmatch(r'[A-Z2-7]{6}', bare[-6:]):
+        return None
+    return AUTH_PREFIX + bare[:-6]
+
+
 def node_id(value):
     text = str(value if value is not None else '').strip()
     return text if re.fullmatch(r'[0-9]{1,12}', text) else None

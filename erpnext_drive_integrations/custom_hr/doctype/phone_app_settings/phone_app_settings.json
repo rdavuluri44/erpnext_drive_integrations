@@ -97,6 +97,8 @@
   "private_network_joins_per_day",
   "section_thinclients",
   "thinclient_waiting_minutes",
+  "thinclient_tpm_self_approve",
+  "thinclient_tpm_renew",
   "section_fence",
   "fence_times",
   "fence_shift_margin_minutes",
@@ -788,6 +790,24 @@
    "default": "30",
    "label": "Minutes a waiting thin client stays on the admin's page",
    "description": "Default 30; allowed 5 to 120. From its first message; after it the entry has expired (entry_expired) and the person restarts the thin client for a new code (P234)."
+  },
+  {
+   "fieldname": "thinclient_tpm_self_approve",
+   "label": "Thin clients whose TPM the admin approved approve themselves",
+   "fieldtype": "Select",
+   "options": "yes\nno",
+   "default": "yes",
+   "permlevel": 1,
+   "description": "Default yes; allowed yes or no. After an update, a reinstall, an expired or moved stick or a Secure Boot update, when the TPM proof and the start log pass; no: every one waits for the admin, with the TPM's code (P366). The owner."
+  },
+  {
+   "fieldname": "thinclient_tpm_renew",
+   "label": "Proven thin clients renew their private-network key at start",
+   "fieldtype": "Select",
+   "options": "yes\nno",
+   "default": "yes",
+   "permlevel": 1,
+   "description": "Default yes; allowed yes or no. So the person always meets the sign-in screen; no: the key runs out after its days and the admin approves again, or the TPM does (P366). The owner."
   },
   {
    "fieldname": "section_fence",

@@ -51,6 +51,12 @@ An approval nobody checked lets an unknown PC in.
 5. If the stick was moved from another PC: delete the stick's old node (the same name, the older "last seen") on the
    Devices page or on the control server, as in SOP [thin-client image](thin-client-image.md), step 8.
 
+**A PC with a TPM 2.0 (P366, owner, 23 December 2026):** its code ends in six more characters from its TPM, and the
+admin types those last six as before. That approval also records the PC's TPM, so after an update, a reinstall, an
+expired or moved stick or a Secure Boot update the PC approves itself and does not wait here again. If such a PC does
+show the approval page, approve it as above; the reason is in its Activity Log row. SOP
+[A thin client's TPM](thin-client-tpm.md) takes a PC's trust away.
+
 Approve and Refuse follow the rule of every private-network change (P196, owner 7 December 2026): the admin's own
 account (not the built-in Administrator), and the presence rule of an approval (the key phone, a check-in today).
 

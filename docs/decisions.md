@@ -4,6 +4,90 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### The TPM maker's certificate is checked at a thin client's first approval (P366 conditions b and e, 24 December 2026)
+
+- **Decided (owner):** "follow the plan" (24 December 2026), for P366's agreed conditions: "(b) TPM2_MakeCredential /
+  ActivateCredential ties the quote key to the maker's certificate" and "(e) makers' certificates checked on our real
+  PCs first ... such a PC is pinned by its key at the first approval". The first version of this update left the
+  maker's certificate unchecked; this puts the agreed plan in.
+- **Now:** the credential ties the quote's key to the endorsement key (as before); at the admin's first approval the
+  ERP checks the endorsement key's certificate: for that key, and chained to one of the makers' roots we ship (AMD,
+  Intel, Infineon, Nuvoton, STMicroelectronics, from Microsoft's bundle of TPM makers' certificates plus two AMD roots
+  from AMD's own addresses; source and SHA-256 of each in `private_network/tpm_roots/SOURCES.md` and `SHA256SUMS`). An
+  intermediate not shipped is fetched by its address, only from the makers' hosts, no redirects, 5 seconds. The
+  record says "Maker certificate" or "Pinned by key" with the reason, and the weekly line counts both. Day 1 stays on
+  (owner, 23 December 2026); a failure still means today's approval page.
+- **Why read leniently:** 22 of the 337 makers' own certificates break the rules a strict X.509 parser applies (set
+  ordering, trailing bytes, odd values), and EK certificates often do too; `tpm_makers.py` reads only what the chain
+  needs and checks every signature with the issuer's key. Dates are not checked (makers give EK certificates long or
+  odd validity).
+- **Ways around it:** a software TPM has no maker's certificate, so it is pinned by key only after an admin approved
+  it, as before; a certificate fetched from an address is never a root; a request cannot make the ERP fetch from
+  another host (an allowlist, no redirects), and the check runs only in the admin's approval, not in the guests'
+  calls.
+- **Where:** guide `docs/guides/thin-clients.md`, section 28; SOP `docs/sop/thin-client-tpm.md` (section D, refreshing
+  the certificates); `private_network/tpm_makers.py`, `tpm_roots/`, `tpm.py` (`_trust`, `trust_counts`); tests
+  `tests/test_thinclient_tpm_makers.py`, `tests/test_thinclient_tpm_proof.py` (SoftwareTpm, swtpm's test CA). AI-assisted
+  by Claude Code.
+
+### Thin clients prove themselves with the PC's TPM after the first approval (P366 steps 1-4, owner, 23 December 2026)
+
+- **Decided (owner):** "steps 3 and 4 on from day 1 / we do this way", then "go" (23 December 2026); the owner said
+  "can you start building tc?" on 24 December 2026. Steps 1 (reading the TPMs) and 2 (every proof reported) run, and
+  steps 3 (no repeat approvals) and 4 (the key renewed before sign-in) are on from the first day of the update.
+  Condition (d), two weeks report-only first, is dropped by the owner; conditions (a), (b), (c) and (e) stay.
+- **Before:** a thin client was trusted only through the admin's approval of the code it shows. An update that gave
+  way, a reinstall, an expired or moved stick or a Secure Boot key update sent it back to that approval.
+- **Now:** a PC with a TPM 2.0 shows its code with six more characters from its TPM's endorsement key (a); the admin's
+  first approval, typed on those six, pins that TPM in the ERP. At later starts the PC proves itself: a credential
+  only that TPM opens, for an attestation key in that TPM (b), and a quote of PCRs 4, 7 and 9 with the start log and
+  command line over a one-time challenge (the maker's certificate: the entry above). When the ERP knows the TPM for that name, Secure Boot is on and the start is
+  one we released (c: Secure Boot database changes allowed; boot programs, kernel, start-up files and command line
+  only as released; the firmware's own programs only as seen at the first approval), the approval service approves it
+  or moves its key's expiry on. Anything else is today's approval page, never a blocked PC.
+- **Changes** the rule of 13 December 2026 (P234) that only the admin approves a waiting thin client: after the first
+  approval, the TPM proof approves (roles-and-access).
+- **Settings:** `thinclient_tpm_self_approve` and `thinclient_tpm_renew` (yes, the owner); the approval service's
+  `RENEWALS_PER_DAY_MAX` (500, 1 to 2000).
+- **Tool:** tpm2-tools (BSD-3-Clause, Debian 13's 5.7-1) on the PC. Already covered? `systemd-cryptenroll` seals but
+  cannot quote or activate a credential. Alternative: our own calls to the libtss2 libraries already in the image (more
+  code to keep). Advisories checked (OSV, 24 December 2026): CVE-2024-29038 and CVE-2024-29039 (in `tpm2_checkquote`)
+  fixed in 5.7-1; we never run `tpm2_checkquote`, the server checks quotes in Python (`cryptography`, a Frappe
+  dependency). CI adds swtpm (not shipped) to run the whole proof.
+- **Ways around it, and how each is closed:** a TPM nobody approved is only recorded; a pin approves only its own
+  name; removing or expiring a thin client on the Devices page drops the pin; a pin can be blocked; the owner's two
+  switches turn steps 3 and 4 off. Not closed: removing or expiring a node directly on the control server's command
+  line leaves the pin (the SOP says to block it as well).
+- **Where:** guide `docs/guides/thin-clients.md`, section 28; `docs/guides/roles-and-access.md`; SOPs
+  `docs/sop/thin-client-tpm.md` and `docs/sop/thin-client-approval.md`; `private_network/tpm_proof.py`, `tpm.py`;
+  `integrations/headscale/thinclient_approval.py` (`/renew`); `lib/thinclient/tctpm.py`, `sbin/thinclient-tailnet`,
+  `sbin/thinclient-tpm`; `integrations/thinclient/release_starts.py`. AI-assisted by Claude Code.
+
+### The vault's seal before a slot switch, and its prediction of joined start-up files (owner, 22 and 23 December 2026)
+
+- **Decided (owner):** both on the thin-client update's list, built with the owner's "can you start building tc?" (24
+  December 2026).
+- **Before:** the stick's update could switch slots when its seal step had quietly made nothing, so the new slot's
+  vault did not open and the start gave way. And the seal's prediction hashed several start-up files joined without
+  the padding systemd-boot adds, so an entry with two of them was sealed to the wrong value.
+- **Now:** `sealed_for_next` lets the switch go only when the seal was made, or when this device's vault needs none;
+  a vault sealed to what started with no seal made holds the switch (the PC stays on its version; `thinclient-stick
+  status` says so; no new text on any screen). The prediction pads every start-up file but the last to 4 bytes, as
+  systemd-boot does (`tcseal.initrd_digest`).
+- **Where:** guide `docs/guides/thin-clients.md`, section 29; `sbin/thinclient-stick` (`seal_starts`,
+  `sealed_for_next`, `boot_sealed`), `lib/thinclient/tcseal.py`; tests `tests/test_thinclient_seal.py`. AI-assisted by
+  Claude Code.
+
+### Windows first, the remaining cases: the thin client once from the stick, and Linux next to it (owner, 23 December 2026)
+
+- **Decided (owner):** on the thin-client update's list, built with "can you start building tc?" (24 December 2026).
+- **Now:** the stick's "Start installed thin client" and the restart after "Update the installed thin client from this
+  stick" start the installed thin client once (a one-time entry for the next start); later starts follow the list. On
+  a PC with Linux, not Windows, next to the thin client, `boot_menu.default` `other` keeps the thin client first.
+- **Where:** guide `docs/guides/thin-clients.md`, section 29; `sbin/thinclient-menu` (`installed_once`),
+  `sbin/thinclient-stick` (`windows_found`, `menu`, `sd_conf`); tests `tests/test_thinclient_menu.py`,
+  `tests/test_thinclient_install.py`. AI-assisted by Claude Code.
+
 ### One repository, with the phone app, the thin client and the Windows client as modules (owner, 24 December 2026, P375)
 
 - **Decided (owner):** the code stays in one public repository, with one private companion, and the coming Windows

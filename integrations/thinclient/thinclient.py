@@ -219,6 +219,9 @@ CORE_PACKAGES = [
     # P194 (owner, 7 December 2026): the stick's node state is encrypted and sealed to the PC's TPM 2.0.
     'cryptsetup-bin', 'systemd-cryptsetup', 'e2fsprogs', 'ethtool',   # ethtool: the card's permanent address (no TPM)
     'libtss2-esys-3.0.2-0t64', 'libtss2-rc0t64', 'libtss2-mu-4.0.1-0t64', 'libtss2-tcti-device0t64', 'libtss2-tctildr0t64',
+    # P366 (owner, 23 December 2026: "steps 3 and 4 on from day 1"): the thin client proves itself with the PC's TPM
+    # (its endorsement key, an attestation key, a quote, the credential's activation): tpm2-tools, BSD-3-Clause
+    'tpm2-tools',
     # P218: the stick's install mode (a GPT, an EFI partition, the firmware's boot entry) and its TC_INSTALL drive
     'gdisk', 'efibootmgr', 'dosfstools',
     # P287 (owner, 17 December 2026: "dont limit yourself. those are company owned computers"): the admins' SSH, on the

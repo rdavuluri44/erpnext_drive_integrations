@@ -1124,10 +1124,11 @@
       "repo": "https://github.com/pyca/cryptography",
       "licence": "Apache-2.0 OR BSD-3-Clause",
       "used_in": [
-        "P322"
+        "P322",
+        "P366"
       ],
       "status": "evaluating",
-      "note": "Not shipped, vector generator only (mobile-native/tools/noise_vector.py): P-256 for noiseprotocol. 51.0.1 (PyPI). OSV (PyPI, 51.0.1): no known advisories (21 Dec 2026). Maintained (PyCA)."
+      "note": "Not shipped, vector generator only (mobile-native/tools/noise_vector.py): P-256 for noiseprotocol. 51.0.1 (PyPI). OSV (PyPI, 51.0.1): no known advisories (21 Dec 2026). Maintained (PyCA). P366 (thin-client TPM proof): the ERP checks TPM keys, quotes and credentials with it (private_network/tpm_proof.py); it is already a Frappe dependency, so nothing new ships."
     },
     {
       "name": "Synapse",
@@ -1539,6 +1540,39 @@
       "note": "thin clients (P221): GRUB's BIOS loader (i386-pc) on every stick, so old BIOS PCs start it; the Debian 13 package grub-pc-bin 2.12-9+deb13u4 from the build's snapshot, used only while the stick image is made (since P223 the UEFI way starts systemd-boot; GRUB stays for BIOS PCs and, during a move by update, as the way back on UEFI PCs that started it)"
     },
     {
+      "name": "tpm2-tools",
+      "repo": "https://github.com/tpm2-software/tpm2-tools",
+      "licence": "BSD-3-Clause (Debian copyright file of tpm2-tools 5.7-1)",
+      "used_in": [
+        "thinclient",
+        "P366"
+      ],
+      "status": "evaluating",
+      "note": "thin clients (P366, next update): the PC's side of the TPM proof (lib/thinclient/tctpm.py: tpm2_createek, tpm2_createak, tpm2_activatecredential, tpm2_quote, tpm2_nvread, tpm2_getcap); the Debian 13 package 5.7-1 from the build's snapshot. Already covered? systemd-cryptenroll (in the image) seals but cannot make a quote or activate a credential; the libtss2 libraries are already in the image. Alternative: our own calls to libtss2 (more code to keep). Advisories (OSV, Debian:13, 24 Dec 2026): CVE-2024-29038 and CVE-2024-29039 (tpm2_checkquote) fixed in 5.7-1, the version we pin; we never run tpm2_checkquote (the server checks quotes itself, private_network/tpm_proof.py). Maintained (tpm2-software); 5.8 in Debian forky."
+    },
+    {
+      "name": "swtpm",
+      "repo": "https://github.com/stefanberger/swtpm",
+      "licence": "BSD-3-Clause",
+      "used_in": [
+        "P366"
+      ],
+      "status": "evaluating",
+      "note": "Not shipped, CI only: a software TPM for the whole TPM proof with tpm2-tools (tests/test_thinclient_tpm_proof.py, SoftwareTpm), from the GitHub runner's Ubuntu packages. Advisories (OSV, Debian:13, 24 Dec 2026): CVE-2026-75900 (an out-of-bounds read of its own state file) open there; it reads only the test's own fresh state, so not relevant to a test run."
+    },
+    {
+      "name": "TPM makers' certificates (Microsoft's TrustedTpm.cab)",
+      "repo": "https://go.microsoft.com/fwlink/?linkid=2097925",
+      "licence": "public CA certificates of the TPM makers (no licence text; redistributed as published)",
+      "used_in": [
+        "private-network-devices",
+        "P366"
+      ],
+      "status": "borrowed",
+      "not_watched": "fixed files, refreshed by hand when a maker adds a root (docs/sop/thin-client-tpm.md, section D)",
+      "note": "erpnext_drive_integrations/private_network/tpm_roots/: the AMD, Intel, Infineon, Nuvoton and STMicro folders of the bundle dated 17 Nov 2026 (SHA-256 df1693d8...a96b), plus two AMD roots from ftpm.amd.com; checks a thin client's EK certificate at its first approval (tpm_makers.py)."
+    },
+    {
       "name": "systemd-boot (Debian's signed build, systemd-boot-efi-amd64-signed)",
       "repo": "https://github.com/systemd/systemd",
       "licence": "LGPL-2.1-or-later (to verify from the Debian copyright file of systemd 257.13-1~deb13u1)",
@@ -1902,7 +1936,7 @@
         "custom-hr (P298: tools/site_map, the per-site map file)"
       ],
       "status": "adopted",
-      "note": "30 m ground height for the relief; the notice \"produced using Copernicus WorldDEM-30 \u00a9 DLR e.V. 2010-2014 and \u00a9 Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved\" and the no-liability sentence are in every file",
+      "note": "30 m ground height for the relief; the notice \"produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved\" and the no-liability sentence are in every file",
       "not_watched": "open data read at each run"
     },
     {
