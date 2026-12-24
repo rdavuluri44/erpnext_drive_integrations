@@ -98,9 +98,13 @@ static void Settings() {
   struct { const char* entry; bool good; } hosts[] = {
       {"ERP.example.com:443=100.64.0.1:443", true}, {"erp.example.com=100.64.0.1:443", false}, {"erp.example.com", false}, {"erp.example.com:443=192.0.2.1:443", false},
       {"erp.example.com:443=100.64.0.1", false}, {"erp.example.com:0=100.64.0.1:443", false}, {"erp.example.com:443=other.example.com:443", false},
-      {"a b:443=100.64.0.1:443", false}, {"a.example:443=100.128.0.1:443", false}, {"a.example:443=100.64.0.01:443", false}, {"a.example:443=100.64.0.1.1:443", false}};
-  for (auto& h : hosts)
-    CHECK(ParseConfig(With((std::string(",\"control_url\":\"https://net.example.com\",\"hosts\":[\"") + h.entry + "\"]").c_str()), why).has_value() == h.good);
+      {"a b:443=100.64.0.1:443", false}, {"erp.example.com:443=100.128.0.1:443", false}, {"erp.example.com:443=100.64.0.01:443", false},
+      {"erp.example.com:443=100.64.0.1.1:443", false}, {"other.example.com:443=100.64.0.1:443", false}};      // the last: not the Desk
+  auto node = [&](const std::string& entry, const char* approval) {
+    return ParseConfig(With((",\"control_url\":\"https://net.example.com\",\"approval_url\":\"" + std::string(approval) + "\",\"hosts\":[\"" + entry + "\"]").c_str()), why).has_value();
+  };
+  for (auto& h : hosts) CHECK(node(h.entry, "https://erp.example.com/announce") == h.good);
+  for (auto approval : {"", "https://other.example.com/announce", "http://erp.example.com/announce"}) CHECK(!node(hosts[0].entry, approval));
 }
 
 static void Sites() {

@@ -6,8 +6,8 @@ import sys
 cdb = pathlib.Path(r"C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe")
 if not cdb.exists():
     sys.exit("no cdb.exe here")
-stop = '.echo CRASHED; .lastevent; r rip; lm m wc; kc 40; qq'
-run = subprocess.Popen([cdb, "-g", "-G", "-o", "-y", sys.argv[2], "-c", f'sxe -c "{stop}" av; sxe -c "{stop}" c0000409; g', pathlib.Path(sys.argv[1]) / "wc.exe", *sys.argv[3:]],
+stop = '.echo CRASHED; .lastevent; r rip; lm m wc; k 60; qq'
+run = subprocess.Popen([cdb, "-G", "-o", "-y", sys.argv[2], "-c", f'sxd ibp; sxe -c "{stop}" av; sxe -c "{stop}" c0000409; g', pathlib.Path(sys.argv[1]) / "wc.exe", *sys.argv[3:]],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True, errors="replace")
 try:
     out, _ = run.communicate(timeout=60)

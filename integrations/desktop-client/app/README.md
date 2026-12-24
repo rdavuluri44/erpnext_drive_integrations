@@ -42,8 +42,8 @@ Missing or not valid: the page "not set up" and nothing else; the log says which
 | `desk` | none, needed | the Desk's address, `https` (`http` only on this PC, for tests) |
 | `sites` | the Desk's own | other sites that may load, each `https://name` or `https://name:port`, without a path |
 | `control_url` | empty: no private network | the control server, `https` |
-| `approval_url` | empty | `https` |
-| `hosts` | none; needed with `control_url` | `name:port=100.x.y.z:port`: these go through the node only, never directly |
+| `approval_url` | none; needed with `control_url` | the full address of the ERP's call for a waiting PC, on the Desk's own origin |
+| `hosts` | none; needed with `control_url` | `name:port=100.x.y.z:port`, the Desk's name among them: these go through the node only, never directly |
 | `offline_hours` | 12 | 0 (off) to 12: how long the last copy may be shown without a connection |
 | `support_admins` | none: only devices tagged for administrators may view | sign-in names, exactly as the control server gives them |
 | `support_consent_seconds` | 30 | 10 to 120: how long the question waits for an answer |

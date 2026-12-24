@@ -168,7 +168,9 @@ std::optional<Config> ParseConfig(std::string_view text, std::string& problem) {
     return c;
   }
   if (!IsAppAddress(c.control_url)) return no("control_url is not https");
-  if (!c.approval_url.empty() && !IsAppAddress(c.approval_url)) return no("approval_url is not https");
+  // The node takes the Desk's place on the network from these two, and refuses to start without them.
+  auto approval = ParseAddress(c.approval_url);
+  if (!approval || !IsAppAddress(c.approval_url) || approval->Origin() != c.DeskOrigin()) return no("approval_url is not an address of the Desk");
   if (c.hosts.empty()) return no("control_url without hosts");
   for (auto& h : c.hosts) {
     size_t equal = h.find('='), a = h.find(':'), b = h.rfind(':');
@@ -176,6 +178,8 @@ std::optional<Config> ParseConfig(std::string_view text, std::string& problem) {
         !PortOf(h.substr(b + 1)) || !IsPrivateNetwork(std::string_view(h).substr(equal + 1, b - equal - 1)))
       return no("hosts holds an entry that is not name:port=100.x.y.z:port");
   }
+  auto names = c.HostNames();
+  if (std::find(names.begin(), names.end(), ParseAddress(c.desk)->host) == names.end()) return no("hosts does not hold the Desk's name");
   return c;
 }
 

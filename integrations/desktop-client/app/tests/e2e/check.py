@@ -24,6 +24,7 @@ results = []
 AWAY, TRAY, BALLOON_CLICK = "window: put away", 0x8001, 0x405
 CONFIG = {
     "desk": "https://desk.example.com/app", "sites": ["https://app.example.com"], "control_url": "https://net.example.com",
+    "approval_url": "https://desk.example.com/announce",
     "hosts": ["desk.example.com:443=100.64.0.1:443", "app.example.com:443=100.64.0.1:443"], "product": "WcCheck", "name": "WC check"}
 BUTTONS = {"not-set-up": [("close", "Close")], "too-old": [("update_now", "Update now")], "unsaved": [("keep_working", "Keep working"), ("close_anyway", "Close anyway")],
            "support-ask": [("allow", "Allow"), ("decline", "Decline")], "support-bar": [("end_support", "End now")],
