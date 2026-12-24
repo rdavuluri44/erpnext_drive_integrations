@@ -690,7 +690,7 @@ void App::Tick() {
   if (now >= files_at_) { files_at_ = now + 15 * kMinute; ReadUpdateFiles(); }
   if (!check_at_) check_at_ = now + 2 * kMinute;
   if (now >= check_at_) {
-    check_at_ = now + 6 * 60 * kMinute;
+    check_at_ = now + 4 * 60 * kMinute;
     auto program = ProgramFolder() + L"\\update.exe";
     if (Exists(program)) RunQuietly(program, L"check", [](int code) { OnWindowThread([code] {
       Log("update: looked, " + std::to_string(code));

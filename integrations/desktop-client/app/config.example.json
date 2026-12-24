@@ -9,5 +9,8 @@
   "support_session_minutes": 60,
   "offline_hours": 12,
   "product": "WindowsClient",
-  "name": "Windows client"
+  "name": "Windows client",
+  "publisher": "Example",
+  "update_url": "https://updates.example.com/windows/updates.list",
+  "update_key": ""
 }

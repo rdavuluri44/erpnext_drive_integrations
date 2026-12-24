@@ -206,7 +206,11 @@ def tray_icon(window):
 
 
 def _powershell(script):
-    done = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, timeout=90)
+    try:
+        done = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        print("  powershell: no answer", flush=True)
+        return ""
     if done.returncode:
         print("  powershell:", done.stderr.strip()[:500], flush=True)
     return done.stdout

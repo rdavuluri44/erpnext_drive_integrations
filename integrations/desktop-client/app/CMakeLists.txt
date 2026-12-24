@@ -33,10 +33,10 @@ add_library(wc MODULE src/main.cc src/app.cc src/client.cc src/bridge.cc src/wc.
 set_library_target_properties(wc)
 target_include_directories(wc PRIVATE src "${ICON_FOLDER}")
 target_compile_features(wc PRIVATE cxx_std_20)
-target_compile_options(wc PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/guard:cf>)
+target_compile_options(wc PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/guard:cf /Zi>)
 target_compile_definitions(wc PRIVATE WC_VERSION="${WC_VERSION}" WC_NAME="${WC_NAME}" WC_VERSION_NUMBERS=${VERSION_NUMBERS})
 target_link_libraries(wc PRIVATE libcef_lib libcef_dll_wrapper ${CEF_STANDARD_LIBS} ${LIBS} windowsapp)
-target_link_options(wc PRIVATE /guard:cf /CETCOMPAT /DELAYLOAD:comctl32.dll)
+target_link_options(wc PRIVATE /guard:cf /CETCOMPAT /DEBUG /OPT:REF /OPT:ICF /PDBALTPATH:%_PDB% /DELAYLOAD:comctl32.dll)
 
 # ---- tests: never in the package ----
 add_executable(unit tests/unit/unit.cc ${PLAIN})

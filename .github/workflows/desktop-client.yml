@@ -33,6 +33,9 @@ jobs:
           name: windows-client-package
           path: ${{ runner.temp }}/wc/package
           retention-days: 5
+      - name: Where it crashes, if it does
+        shell: pwsh
+        run: python integrations/desktop-client/app/tests/e2e/crash.py "$env:RUNNER_TEMP\wc\package" "$env:RUNNER_TEMP\wc\build"
       - name: End-to-end check with the real window
         shell: pwsh
         run: python integrations/desktop-client/app/tests/e2e/check.py "$env:RUNNER_TEMP\wc\package" "$env:RUNNER_TEMP\wc\build" "$env:RUNNER_TEMP\wc\e2e"

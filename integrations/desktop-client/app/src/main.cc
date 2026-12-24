@@ -57,7 +57,6 @@ std::wstring NameOf(const std::wstring& folder) {
 
 int Run(HINSTANCE instance, const CefMainArgs& args, void* sandbox) {
   using namespace wc;
-  HardenProcess();
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
   std::string problem = "missing";
@@ -118,6 +117,7 @@ int Run(HINSTANCE instance, const CefMainArgs& args, void* sandbox) {
 }  // namespace
 
 CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE, LPWSTR, int, void* sandbox, cef_version_info_t*) {
+  wc::HardenProcess();
   // Our icon and our windows belong to this DLL, not to the starter.
   HINSTANCE self = nullptr;
   GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&HasWord), &self);
