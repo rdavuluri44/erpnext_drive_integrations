@@ -26,6 +26,22 @@ Filter → select → **Alt+;** → **Ctrl+C** / **Ctrl+V** (or **Ctrl+D**, **De
 The same actions are in the cell menu (right-click): **Select visible cells (Alt+;)**, **Paste into visible rows** (a
 small window: paste the copied cells into it, then **Paste**) and **Fill down into visible rows**.
 
+## Extra spaces (temporary)
+
+ONLYOFFICE's filter shows "MS" and "MS " as one value while a pivot table counts two
+(ONLYOFFICE/DocumentServer#4041). Until that is fixed the plugin:
+
+- takes the spaces at the start and end of a typed cell away as soon as the cell is left; **Ctrl+Z** once brings them
+  back when they were meant (installed on the document server only);
+- on opening a spreadsheet with such cells, says "14 cells have extra spaces at the start or end." with **Review** and
+  **Not now**. **Review** lists one ticked line per value and column, for example Column A · "MS·" → "MS" · 14 cells
+  (a dot shows each space); untick what to keep, then **Clean ticked**: "14 cells cleaned. Ctrl+Z brings them back."
+  One Ctrl+Z undoes the whole cleaning;
+- offers the same list for the selected cells in the cell menu, **Extra spaces**.
+
+Formulas are not touched and a cleaned value stays text. Nothing of it appears in a view-only file. It goes once
+ONLYOFFICE's filter keeps the two values apart.
+
 ## Also (installed on the document server only)
 
 - **The filter window with the keyboard:** in a column's filter window (Alt+↓), Tab goes from the search box to the

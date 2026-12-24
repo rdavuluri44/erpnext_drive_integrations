@@ -1,5 +1,17 @@
 # Change log
 
+## 1.5.0
+
+- Extra spaces at the start or end of cell text, a temporary workaround until ONLYOFFICE's filter stops merging "MS"
+  and "MS " (ONLYOFFICE/DocumentServer#4041; its pivot counts them apart) (P275):
+  - a typed cell loses them as soon as it is left; one Ctrl+Z brings them back (no note);
+  - on opening a spreadsheet with such cells: "14 cells have extra spaces at the start or end." with Review and Not
+    now; Review lists one ticked line per value and column (Column A · "MS·" → "MS" · 14 cells), and "Clean ticked"
+    cleans the ticked ones in one undo step: "14 cells cleaned. Ctrl+Z brings them back." for 2 seconds;
+  - the same list for the selected cells in the cell menu, **Extra spaces** ("No extra spaces in the selected cells."
+    when there are none); "Nothing was changed. Try again." when it fails; nothing of it in a view-only file.
+  - Formulas are not touched, and a cleaned value stays text.
+
 ## 1.4.0
 
 - After Alt+; the selected cells turn purple at once. When a command is given on them (Ctrl+C, Ctrl+X, Ctrl+V, the

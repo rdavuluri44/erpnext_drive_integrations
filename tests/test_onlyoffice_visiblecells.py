@@ -46,7 +46,7 @@ class VisibleCellsPlugin(unittest.TestCase):
             self.assertTrue((PLUGIN / variation['store']['icons']['light'] / f'icon{scale}.png').is_file())
 
     def test_pages_load_the_local_runtime_and_their_scripts(self):
-        for page in ('index.html', 'paste.html'):
+        for page in ('index.html', 'paste.html', 'spaces.html'):
             text = (PLUGIN / page).read_text(encoding='utf-8')
             # installed on the document server: the runtime one folder up (no download from the internet)
             self.assertIn('src="../v1/plugins.js"', text)
@@ -84,7 +84,7 @@ class VisibleCellsPlugin(unittest.TestCase):
         page = (PLUGIN / 'index.html').read_text(encoding='utf-8')
         order = re.findall(r'src="scripts/([^"]+)"', page)
         self.assertEqual(order, ['core.js', 'filterkeys.js', 'frozenview.js', 'sheetkeys.js', 'selectiontint.js',
-                                 'code.js'])
+                                 'spaces.js', 'code.js'])
         code = (PLUGIN / 'scripts/code.js').read_text(encoding='utf-8')
         self.assertIn('VisibleCellsFilterKeys.attach(editor)', code)
         self.assertIn('watchFrozenView(editor)', code)
@@ -113,6 +113,35 @@ class VisibleCellsPlugin(unittest.TestCase):
         keys = (PLUGIN / 'scripts/sheetkeys.js').read_text(encoding='utf-8')
         self.assertNotIn('postMessage', keys)
         self.assertNotIn('asc_showWorksheet', keys)
+
+    def test_p275_extra_spaces_as_agreed_and_marked_temporary(self):
+        # owner, 23 December 2026: "1= go, but if the spaces are deliberate for alignment, let user press 'undo' so the
+        # spaces remain / 2= for remove, give selection dots ..."; screens agreed 24 December 2026
+        logic = (PLUGIN / 'scripts/spaces.js').read_text(encoding='utf-8')
+        for text in ("title: 'Extra spaces'", "none: 'No extra spaces in the selected cells.'",
+                     "failed: 'Nothing was changed. Try again.'", "' extra spaces at the start or end.'",
+                     "' cleaned. Ctrl+Z brings them back.'", "var NOTE_MS = 2000;"):
+            self.assertIn(text, logic)
+        self.assertIn('ONLYOFFICE/DocumentServer#4041', logic)  # temporary: removed when ONLYOFFICE fixes it
+        page = (PLUGIN / 'spaces.html').read_text(encoding='utf-8')
+        for button in ('>Review<', '>Not now<', '>Clean ticked<', '>Cancel<'):
+            self.assertIn(button, page)
+        window_script = (PLUGIN / 'scripts/spaceswindow.js').read_text(encoding='utf-8')
+        self.assertNotIn('innerHTML', window_script)  # cell text is shown as text only
+        self.assertIn('box.checked = true;', window_script)  # all lines ticked
+        code = (PLUGIN / 'scripts/code.js').read_text(encoding='utf-8')
+        self.assertIn('spaces.attachTyping(editor, trimTypedCell)', code)
+        self.assertIn("plugin.attachContextMenuClickEvent('visiblecells-spaces', reviewSelectedSpaces);", code)
+        self.assertIn('if (spaces && !viewOnly()) {', code)
+        # one command for every cleaning: one Ctrl+Z brings the cells back
+        self.assertIn('run(spaces.cleanCommand, { areas: scan.areas, lines: lines }, true)', code)
+        register = (ROOT / 'docs/upstream-customizations.md').read_text(encoding='utf-8')
+        entry = register[register.index('### OFFICE-12 '):]
+        entry = entry[:entry.index('\n### ', 1)]
+        self.assertIn('https://github.com/ONLYOFFICE/DocumentServer/issues/4041', entry)
+        self.assertIn('- **Workaround to retire:** yes', entry)
+        watch = json.loads((ROOT / 'deployment/upstream-watch.json').read_text(encoding='utf-8'))
+        self.assertTrue(any('OFFICE-12' in s.get('workaround', '') for s in watch['sources'].values()))
 
     def test_register_entry(self):
         register = (ROOT / 'docs/upstream-customizations.md').read_text(encoding='utf-8')
