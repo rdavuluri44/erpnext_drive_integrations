@@ -135,7 +135,9 @@ and the settings-signing key (it stays on the production host, root-only).
 
 ## 7. Devices on the Desk (P196)
 
-**Workflow.** An administrator opens **Devices** in the Desk menu (`/private-network`):
+**Workflow.** An administrator opens **Devices** (`/private-network`; since P369 step 1 a tab of Admin, before an
+application of its own in the Desk menu; desk-portal.md, "The Desk's tab row for every application"). A list that did
+not load says "The list did not load. Nothing was changed. Press Refresh to try again.":
 - the list shows every device with its tag, owner, addresses, online, last seen and expiry; a PC with blank or
   factory-default hardware IDs is flagged "weak PC IDs";
 - **a stick waits** (moved to another PC, repaired, or its 30 days ran out): it shows a code; the administrator

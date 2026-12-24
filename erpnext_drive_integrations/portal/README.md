@@ -184,11 +184,22 @@ About, font size, mode and Sign out. There is no search box and no bell.
   `/place_holder#open:/desk/...` a page of the business system. The proxy sends a person's page visit to an
   application's own address there (P112, register PROXY-7).
 
+### The Desk's tab row for every application (P369 step 1)
+
+One tab row under the Desk bar for every application that has tabs, its own page the fixed first tab (owner,
+22 December 2026: "editor tabbed view we built for TC / pl make it default on pc too"; screens agreed 23 December
+2026). Step 1: Drive with its files, now on every computer, and on a PC "Open in its own window" on a file's tab (a new
+window of the same browser, Drive's page without the Desk bar: `/place_holder?own_window=1#drive:<file>`); Admin with
+the tabs Admin, Alerts, Devices and Thin clients (`/thin-clients`: Thin clients, Sessions, LocalSend transfers), each
+for those its page lets in, with badges. Ctrl+PageUp / Ctrl+PageDown move between the tabs. Workflow, texts, rules
+and code: `docs/guides/desk-portal.md`, "The Desk's tab row for every application"; tests `tests/test_desk_tabs.py`.
+
 ### Files open at once: the file tabs (P277)
 
-On thin clients only (owner, 18 December 2026: "tabbed editor i asked only in thinstation. looks like miscommunication. on OS browser dont need it"; P219's thin-client mark decides). On a PC each file Drive
+~~On thin clients only (owner, 18 December 2026: "tabbed editor i asked only in thinstation. looks like miscommunication. on OS browser dont need it"; P219's thin-client mark decides). On a PC each file Drive
 opens goes to a new browser tab and Drive's page in the Desk stays where it was; no tab row, no ▦, and
-Alt+PageUp / Alt+PageDown do nothing in the Desk. On a thin client: with two or more files open in the editor, a row of file tabs under the Desk bar: ▦ (every open file as a tile),
+Alt+PageUp / Alt+PageDown do nothing in the Desk.~~ Replaced 22 December 2026 by P369 step 1: the same tabs on every
+computer. On a thin client: with two or more files open in the editor, a row of file tabs under the Desk bar: ▦ (every open file as a tile),
 then one tab per file; a click switches, × closes that file (after its changes are saved:
 "Saving… the file closes when it's saved."); Ctrl+PageUp / Ctrl+PageDown move between the tabs (Alt+PageUp / Alt+PageDown until 20 December 2026; see docs/guides/desk-portal.md for Drive as the fixed first tab and Ctrl+Tab, which replaced Alt+Tab on 24 December 2026). Each open file keeps
 its own Drive page and editor alive. At most `files_open_max` files are open at once (default 4); one more is refused

@@ -11,8 +11,6 @@ Before P369 Devices, "Thin clients waiting", "Thin client sessions" and "LocalSe
 own in the Desk menu; their pages stay where they are (links and bookmarks still open them)."""
 import frappe
 
-from erpnext_drive_integrations.admin_board import api
-
 LOGO = '/assets/erpnext_drive_integrations/app-logos/admin.svg'
 
 
@@ -45,6 +43,7 @@ def sections():
 
 def tabs():
     """The Admin tabs this person may open: [{id, name, url}], in the agreed order."""
+    from erpnext_drive_integrations.admin_board import api
     out = []
     if api.allowed():
         out.append({'id': 'admin', 'name': 'Admin', 'url': '/admin-board'})
