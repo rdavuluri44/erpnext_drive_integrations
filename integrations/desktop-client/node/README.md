@@ -126,9 +126,10 @@ message to the ERP, the approval; expiry and removal with a new approval; a lost
 listening on 127.0.0.1 only; the end when stdin closes; the next start with the kept state; no key, password, ticket or
 signed-in person readable in the folder; a file each way over the private network; support viewing heard from an administrator only, asked, declined, allowed; LocalSend's port closed while nobody is signed in.
 
-`TestWithTheThinClientsCode` sends both ways against the thin client's real `tclocalsend.py` (needs Python). It takes the file
-from `WC_TEST_TCLOCALSEND`, else from the branch `origin/erp/next-1224`, else from this checkout, and says which; without
-Python or the file it is skipped and says so.
+Two tests use this repository's real Python code (they need Python): `TestWithTheThinClientsCode` sends both ways against
+the thin client's `tclocalsend.py`; `TestTheERPTakesTheRecords` lets the ERP's own rules sign the ticket and check the
+transfer records. They take the files from the checkout named in `WC_TEST_SOURCES`, else from the branch
+`origin/erp/next-1224`, else from this checkout, and say which; without Python or the files they are skipped and say so.
 
 **Tried on the test network, 24 December 2026, with the trial version (a join key, no LocalSend)** (Headscale v0.29.8 with this branch's policy; Windows 11, a user without
 administrator rights, a PC that also runs Tailscale's own client; temporary stand-in devices, all removed afterwards):

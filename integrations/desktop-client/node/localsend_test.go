@@ -142,32 +142,39 @@ func (p *python) do(t *testing.T, what string, args map[string]any, into any) st
 
 const pythonFile = "integrations/thinclient/rootfs/usr/local/lib/thinclient/tclocalsend.py"
 
-// startPython: the newest tclocalsend.py there is: WC_TEST_TCLOCALSEND, the ERP's next branch, or this checkout's.
-func startPython(t *testing.T) *python {
+// realCode puts the newest copy of a file of this repository into dir: from the folder WC_TEST_SOURCES (a checkout), the
+// ERP's next branch, or this checkout. Without python or the file the test is skipped, and says so.
+func realCode(t *testing.T, dir, path string) (python string) {
 	t.Helper()
-	interpreter, err := exec.LookPath("python")
+	python, err := exec.LookPath("python")
 	if err != nil {
-		t.Skip("NOT TESTED against the thin client's code: no python")
+		t.Skip("NOT TESTED against the real code: no python")
 	}
-	dir := t.TempDir()
-	code, from := []byte(nil), os.Getenv("WC_TEST_TCLOCALSEND")
+	var code []byte
+	from := os.Getenv("WC_TEST_SOURCES")
 	if from != "" {
-		code, _ = os.ReadFile(from)
+		code, _ = os.ReadFile(filepath.Join(from, filepath.FromSlash(path)))
 	}
 	if len(code) == 0 {
 		from = "origin/erp/next-1224"
-		code, _ = exec.Command("git", "show", from+":"+pythonFile).Output()
+		code, _ = exec.Command("git", "show", from+":"+path).Output()
 	}
 	if len(code) == 0 {
 		from = "this checkout"
-		code, _ = os.ReadFile(filepath.Join("..", "..", "..", filepath.FromSlash(pythonFile)))
+		code, _ = os.ReadFile(filepath.Join("..", "..", "..", filepath.FromSlash(path)))
 	}
 	if len(code) == 0 {
-		t.Skip("NOT TESTED against the thin client's code: no tclocalsend.py found")
+		t.Skip("NOT TESTED against the real code: no " + path)
 	}
-	t.Log("tclocalsend.py from", from)
-	os.WriteFile(filepath.Join(dir, "tclocalsend.py"), code, 0600)
+	t.Log(path, "from", from)
+	os.WriteFile(filepath.Join(dir, filepath.Base(path)), code, 0600)
+	return python
+}
 
+func startPython(t *testing.T) *python {
+	t.Helper()
+	dir := t.TempDir()
+	interpreter := realCode(t, dir, pythonFile)
 	store, _ := openSealed(t.TempDir(), localSendFile)
 	cert, err := ownCertificate(store)
 	if err != nil {
@@ -494,6 +501,62 @@ func TestNamesAndTypes(t *testing.T) {
 	}
 	if _, err := saveDownload(filepath.Join(t.TempDir(), "gone"), "a.pdf", []byte("x")); err == nil {
 		t.Error("saved into a folder that is not there")
+	}
+}
+
+// The ERP's real code signs the ticket for a Windows client's name and takes the node's records with it.
+func TestTheERPTakesTheRecords(t *testing.T) {
+	dir := t.TempDir()
+	realCode(t, dir, "erpnext_drive_integrations/thinclient_sessions/rules.py")
+	python := realCode(t, dir, "erpnext_drive_integrations/thinclient_sessions/localsend.py")
+	erp := func(in string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(python, append([]string{"-X", "utf8", filepath.Join("testdata", "erp_check.py"), dir}, args...)...)
+		cmd.Stdin, cmd.Stderr = strings.NewReader(in), os.Stderr
+		b, err := cmd.Output()
+		if err != nil {
+			t.Fatal(args, err)
+		}
+		return strings.TrimSpace(string(b))
+	}
+	l, _, _ := startLocalSend(t)
+	store, _ := openSealed(t.TempDir(), localSendFile)
+	var posted []string
+	device := hostname()
+	o := openOutbox(store, device, "https://erp.example.test", func(url string, body []byte) (int, []byte, error) {
+		if strings.HasSuffix(url, reportMethod) {
+			posted = append(posted, string(body))
+		}
+		return 200, nil, nil
+	})
+	const user = "asha.k@example.test"
+	id := o.status()["next_id"].(string)
+	if _, err := o.begin(id, erp("", "ticket", id, user, device), "work", user); err != nil {
+		t.Fatal(err)
+	}
+	l.record = o.add
+
+	info := `"info":{"alias":"LS_ravi","fingerprint":"` + strings.Repeat("ab", 32) + `","xFullName":"x"}`
+	offer := func(name string) []byte {
+		return []byte(`{` + info + `,"files":{"a":{"id":"a","fileName":"` + name + `","size":1}}}`)
+	}
+	l.prepareUpload(t.Context(), offer("a.exe"), "127.0.0.1")
+	l.prepareUpload(t.Context(), offer("a.pdf"), "192.0.2.9")
+	done := make(chan bool)
+	go func() { l.prepareUpload(t.Context(), offer("b.pdf"), "127.0.0.1"); close(done) }()
+	until(t, "an offer", func() bool { return len(l.status()["incoming"].([]map[string]any)) == 1 })
+	l.answer(l.status()["incoming"].([]map[string]any)[0]["id"].(string), false)
+	<-done
+	o.tick()
+	if len(posted) != 3 {
+		t.Fatal(posted)
+	}
+	kept := strings.Split(erp(strings.Join(posted, "\n"), "check"), "\n")
+	for i, want := range []string{"refused: type not allowed", "refused: outside the organization", "declined"} {
+		var row []string
+		if json.Unmarshal([]byte(kept[i]), &row) != nil || row[0] != user || row[1] != device || row[2] != id || row[5] != want {
+			t.Errorf("%d: %s, want %s", i, kept[i], want)
+		}
 	}
 }
 
