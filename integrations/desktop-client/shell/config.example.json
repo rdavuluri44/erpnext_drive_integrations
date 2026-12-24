@@ -1,0 +1,7 @@
+{
+  "apps": ["https://erp.example.com/app", "https://drive.example.com/"],
+  "full_screen": true,
+  "data_dir": "",
+  "download_dir": "",
+  "remote_debugging_port": 0
+}

@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>check</title>
+<body style="font-family:sans-serif"><p>Engine check page</p><input id="box">
+<script>
+  window.keys = [];
+  const note = e => { const t = (e.ctrlKey ? 'c' : '') + (e.altKey ? 'a' : '') + (e.shiftKey ? 's' : '') + ':' + e.key + (e.isTrusted ? '' : ':fake');
+    keys.push(t); if (parent !== window) parent.postMessage(t, '*'); };
+  addEventListener('keydown', note, true);
+  window.fromFrame = [];
+  addEventListener('message', e => fromFrame.push(e.data));
+</script>
