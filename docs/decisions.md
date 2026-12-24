@@ -4,6 +4,38 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### The Windows client's security review: what was found and what was done (P198, 25 December 2026)
+
+A review of our own code by agents (AI) before anyone uses it, not an outside audit. Nothing was released, so nobody was
+affected. The points are design, not the owner's words.
+
+| Found | Done |
+|:--|:--|
+| A release could be made with a browser engine that has a known critical flaw | `chromium_min` in `app/cef.lock.json`: an older engine is refused when packing and when signing. Trial builds, for our test PCs, have their own channel and never mix with releases |
+| A PC could stay on an old version without anyone noticing | each PC writes `update-status.json`. **Open:** nothing reads it yet |
+| The folder of a waiting version was trusted by itself | it must come from the package the signed list names; list and files are read again before the switch |
+| A Windows client's name in LocalSend was shown as checked, though any program of that Windows user can claim one | never checked; no full name in either direction. Thin clients follow with their next update |
+| A device could put a tick or invisible characters into its own LocalSend name | taken out in the node, the Desk and the ERP |
+| Many failed offers, or refused support callers, could push out the records that matter | one record per offer, limits per address, and they give way first |
+| Allow could be hit by a click meant for something else | one second in front first, and only for the question shown. Decline works at once |
+| Windows of ours could cover "Support is seeing this window" | it is a window of its own above them. Another program's window can still cover it |
+| A page could start downloads from any site | only from our own sites, also after a redirect |
+| One click could open several outside addresses | one per click or key |
+| "No Bluetooth" could come up over any site | only over the sign-in site, a setting a release must have |
+| The log named sites | it names kinds of places only |
+| Amounts written in other ways stayed in the last copy | a stricter filter that leaves out what it cannot read, titles in other scripts among them |
+
+- **What stays, and why:**
+  - a script may choose the one address that opens within 5 seconds of a click: that is Chromium's own rule;
+  - scripts and pictures from elsewhere are not blocked by the program: it could not stop every kind, and mail pictures and
+    Drive's maps would break. Each site's content security policy decides;
+  - any program of the same Windows user can use that person's connection: Windows draws no line between a person's programs.
+    The network's rules and the ERP's sign-in limit what it gets;
+  - the last copy's filter is not a proof.
+- **Not tried:** all of it on people's PCs; it was tried on GitHub's Windows.
+- **Where:** [the guide](guides/desktop-client.md), sections 4 and 5; [releases](sop/windows-client-release.md), [a late
+  browser fix](sop/windows-client-late-browser-fix.md), [LocalSend](guides/thin-client-localsend.md).
+
 ### The Windows client's first version: what is in it, its window, its engine and its updates (owner, 24 December 2026, P198)
 
 - **Decided (owner):** "go / build with multiple agents" to the complete list of the first version. **Nothing is

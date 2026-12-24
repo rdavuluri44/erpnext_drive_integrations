@@ -36,7 +36,8 @@ Operator, once per company:
    waiting PC is not on the private network yet.
 4. **The signing key and its spare** are made and kept ([SOP](../sop/windows-client-release.md), section A).
 5. **The settings** (`config.json`, section 5) are written in the private deployment profile. In `hosts`, name every
-   address of ours that must go through the private network. Name the administrators who may view in `support_admins`.
+   address of ours that must go through the private network, the sign-in service too, and name that service as
+   `sign_in_site`: a release without it is refused. Name the administrators who may view in `support_admins`.
 6. **Build, sign, publish** a version ([SOP](../sop/windows-client-release.md), section B).
 
 For each PC:
@@ -64,7 +65,8 @@ belong to Windows.
 7. **No connection.** It says so and tries again by itself. The Inbox and tasks read last can still be read.
 8. **LocalSend.** As on a thin client, between Windows clients and thin clients. Received files go to the PC's Downloads.
 9. **Support.** An administrator asks to view; the window comes to the front and the person answers Allow or Decline,
-   each time. A strip with "End now" stays while it runs. While the window is put away, nothing is shown.
+   each time. Allow works after one second. A strip with "End now" stays while it runs. While the window is put away,
+   nothing is shown.
 10. **Update.** The Desk says that one is ready: "Restart now" or "Later" (it asks again after 4 hours). A version that
     is too old does not open the Desk until it is updated.
 11. **Quit, sign-out or restart.** The last copy of the Inbox and tasks is gone. With unsaved work, Quit asks first.
@@ -105,15 +107,21 @@ unless a line says otherwise.
 | Notifications on by default, only while the window is put away, no names and no amounts | Owner: "so the user knows if something is waiting for him"; other people can see the screen |
 | Sign-in by phone only | As on thin clients; no secret on the PC |
 | CEF used directly, with Chromium's sandbox on | The sandbox keeps a page that exploits a flaw away from the person's files. CefSharp runs without it. The trial's window (C#, CefSharp) was replaced by `app/` and removed |
-| Only our own sites load. Another address the person clicks opens in their own browser; anything else is blocked | A smaller target, and no second browser to manage |
+| Only our own sites load. Another address the person clicks opens in their own browser, one per click; anything else is blocked | A smaller target, and no second browser to manage |
+| Downloads only from our own sites (`desk`, `sites`, `sign_in_site`), or made by one of their pages; checked again after a redirect (security review, 25 December 2026) | A page cannot bring a stranger's file onto the PC |
+| Scripts, pictures, fonts and connections that our own sites take from elsewhere are **not** blocked by the program (design) | It could not stop every kind (WebSockets), and it would break pictures in mail and Drive's maps. Each site's own content security policy decides |
+| "No Bluetooth" and "sign-in failed" come up only over the sign-in site (`sign_in_site`) or the Desk's own sign-in | The engine does not say when a page asks for a passkey, so a setting names the site |
 | Browser security fixes **as soon as CEF has them**; when a critical one is late, the owner decides ([SOP](../sop/windows-client-late-browser-fix.md)) | CEF follows Chrome by days; we cannot be faster than CEF |
-| No release to staff before CEF has Chromium 156.0.8078.159 or later | It fixes a critical flaw (CVE-2026-155242) |
+| No release to staff before CEF has Chromium 156.0.8078.159 or later | It fixes a critical flaw (CVE-2026-155242). Enforced: `chromium_min` in `app/cef.lock.json`; a release with an older engine can be neither put together nor signed |
+| A trial build, for our own test PCs, may have an older engine. It has its own channel and file names, and never mixes with a release | Testing must go on while CEF is late, without a way for that build to reach staff |
 | Approval per Windows user, for 30 days | One person cannot use another's device; a forgotten device ends by itself |
 | A tag of its own, `tag:desktopclient`, never the thin client's | "Thin client only" (P193) is enforced by the network, not by a check in a program people can change |
 | The private network's port on the PC asks a password made new at each start | Every program on the PC can try that port |
 | Support sees our window only, view only, after Allow each time, and nothing while the window is put away | The rest of a person's screen is theirs |
-| The last copy is in memory only, up to 12 hours with sleep counted; own decisions and own tasks; no line with pay or an amount | A file on a PC can be opened by any program running as the same person |
+| Allow counts only once the question has been in front for one second, and only for the question shown; Decline counts at once (security review, 25 December 2026) | The question can come up under a hand that is already clicking |
+| The last copy is in memory only, up to 12 hours with sleep counted; own decisions and own tasks; no line with pay or an amount ("The last copy", section 5) | A file on a PC can be opened by any program running as the same person |
 | LocalSend only with our own thin clients and Windows clients, over the private network, while signed in | Those devices were approved by an administrator |
+| A Windows client's name is never shown as checked; a thin client's is (security review, 25 December 2026) | On a PC any program of the person can speak for the app ([LocalSend](thin-client-localsend.md)) |
 | Copy and paste with other programs allowed | People work with other programs beside it |
 | Every update is checked against our own key. A new version that does not start gives way to the previous one | Whoever takes over the download address cannot give the PCs a program |
 | No paid code signing. Without a signature, test PCs only | Staff should not learn to click past Windows' warning |
@@ -160,8 +168,24 @@ a browser.
 | Builds and checks on GitHub's Windows | `.github/workflows/desktop-client.yml`, `desktop-client-update.yml`, `wc-node.yml` |
 
 Installed in `%LOCALAPPDATA%\Programs\<product>\`: the starter `wc.exe`, `versions\<version>\`, and `data\` (browser
-profile, the node's sealed identity, `app.log`, the support record). Nothing of ours is written elsewhere but
-Downloads.
+profile, the node's sealed identity, `app.log`, the support record). Beside them, the updater's own files:
+`current.json`, `state.json`, `waiting.list` (the signed list of the version that waits), `update.log` and
+`update-status.json`. Nothing of ours is written elsewhere but Downloads.
+
+**`update-status.json`: does this PC still get updates?** Written at each start and each look for an update: `version`,
+`channel`, `offered`, `list_issued`, `last_good`, `last_try` and `reason` (`ok`, `not_checked`, `version_failed` or a code
+below); times by the PC's clock, in UTC. **Nothing reads it yet:** no screen shows it and no server collects it. A PC on which
+updates stopped is found only by opening the file. Also, an old list that is still in date looks good to the PC.
+
+**What the log holds** (`app.log`): times, what happened and the kind of place ("desk", "sign-in site", "own site 2", "own
+page", "outside"). Never an address, not even a site's name, and no password, key, person or text of a page.
+
+**The last copy leaves out:** notices, alerts, the team's work and work given to others; money and pay documents and tasks
+made from them; every line whose words name an amount or pay: four or more digits, however separated, "5L", "2.5cr", "10k",
+"twelve thousand", any number beside a money word, a year standing alone; and **every title in a script other than Latin**,
+because the filter cannot read it. Full dates, months with a year, financial years, times and record numbers stay. When it
+cannot tell, it leaves the line out. **It is a filter, not a proof:** a small bare number ("Handed 500 to Ravi") or slang
+still passes.
 
 **Settings: `config.json`.** Written when the package is built, from the deployment's private profile. Who may change
 them: the operator, with a new version. The person has none. Missing or wrong settings show "This program is not set up
@@ -171,6 +195,7 @@ on this PC"; the log names the rule, never the value.
 |:--|:--|:--|
 | `desk` | none, needed | the Desk's `https` address |
 | `sites` | the Desk's own | other sites that may load: `https://name` or `https://name:port`, no path |
+| `sign_in_site` | none: "No Bluetooth" never comes up. **Needed for a release** | the sign-in service, `https://name`; its `name:port` must be in `hosts`. It may load without being in `sites` |
 | `control_url` | empty: no private network | the control server, `https` |
 | `approval_url` | none; needed with `control_url` | the ERP's call `…private_network.waiting.announce` (a post, without a sign-in), on the Desk's own origin |
 | `hosts` | none; needed with `control_url` | `name:port=100.x.y.z:port`, the Desk's name among them. These go through the private network only |
@@ -182,7 +207,7 @@ on this PC"; the log names the rule, never the value.
 | `name` | none, needed to install | up to 60 characters: Start menu, installed apps, icon beside the clock |
 | `publisher` | none, needed to install | up to 60 characters |
 | `update_url` | none, needed to install | the `https` address of `updates.list`; the package lies beside it |
-| `update_channel` | `stable` | small letters, digits, `-`, up to 20 |
+| `update_channel` | `stable` | small letters, digits, `-`, up to 20; a name that begins with `trial` is refused (a trial build sets its own) |
 | `update_key` | none, needed to install | the public half of the signing key, base64 |
 | `update_key_spare` | none | the public half of the spare key |
 
@@ -195,6 +220,10 @@ whoever is on the list.
 
 **Set when a list is signed** (operator): `--expires-days` 60 (1 to 365), `--too-old-after` none (a date),
 `--serial` the clock's seconds (never lower than the last one).
+
+**Set in the repository** (developer, by pull request): `chromium_min` in `app/cef.lock.json`, the oldest Chromium a release may
+have, now 156.0.8078.159. It is raised whenever Chrome fixes a critical flaw or one that is used in attacks
+([SOP](../sop/windows-client-release.md), B1).
 
 **Set on the control server** (operator): `HEADSCALE_DESKTOPCLIENT_EXPIRY_DAYS` 30 (1 to 365), in
 `/etc/headscale-thinclient.env`. Waiting time and approvals per day are the thin clients' settings, shared
@@ -210,8 +239,11 @@ whoever is on the list.
 | The Desk is tried again | after 2, 5, 15, then every 30 seconds |
 | The node is started again if it ends | after 1, 2, 5, 15, 30, then every 60 seconds |
 | Waiting for approval: tells the ERP | every minute |
-| LocalSend | 10 MB, documents and images; 60 seconds to answer, 120 for the other device; 20 requests a minute; 3 going out at once; records wait up to 30 days |
-| Support viewing | TCP 5900 on the private network only; ends after 5 minutes with an idle viewer; the last 1000 lines are kept in `support-record.jsonl` |
+| LocalSend | 10 MB, documents and images; 60 seconds to answer, 120 for the other device; 20 requests a minute; 3 going out at once; records wait up to 30 days; one record per offer that came to nothing, at most 40 of one address and 200 in all waiting |
+| Support viewing | TCP 5900 on the private network only; ends after 5 minutes with an idle viewer; the last 1000 lines are kept in `support-record.jsonl`, a refused device once a minute, refused ones dropped first |
+| Allow | after one second in front, checked by the page and by the program |
+| The support strip | a window of its own above every other window of ours, put back there five times a second; it goes and comes with our window |
+| A version is switched to | only if its folder came from the package the signed list names; the list's signature and every file are read again just before |
 | The Desk's part | counts once a minute, unsaved work every 5 seconds, at most 50 decisions and 50 tasks in the last copy |
 
 **Refused without asking the person:** camera, microphone, location, notifications of pages, Keyboard Lock, client
@@ -219,8 +251,13 @@ certificates, password boxes, wrong certificates. Given: the clipboard, several 
 Desk's calls to the node on this PC.
 
 **Limits to know:**
-- **A script can open an outside site for about 5 seconds after a click or a key.** Chromium counts what a page does in that
-  time as the person's own step. The site opens in the person's own browser, never in our window.
+- **One click or key opens at most one outside address, and a script may choose it.** Chromium counts what a page does in
+  the 5 seconds after a click or a key as the person's own step. A double click counts as one. The address opens in the
+  person's own browser, never in our window; further ones are blocked and logged.
+- **A blocked download or address shows no message.** Only the log has it.
+- **Another program's window can cover the support strip.** It stays above our own windows only.
+- **Any program of the same Windows user can use that person's connection** to the private network ("What protects the
+  device's identity").
 - **No camera and no microphone**, so no calls and no scanning in this program.
 - **No release to staff until CEF has Chromium 156.0.8078.159** (section 4).
 
@@ -235,9 +272,9 @@ Desk's calls to the node on this PC.
 | Support record | refused before asking: `not an administrator`, `busy`, `nobody` (no window); the answer: accepted, declined, timeout, closed; the end: ended, signed out, quit, time limit, `viewer idle`, protocol error |
 | Update: the list | `list_missing`, `list_too_large`, `list_damaged`, `list_signature`, `list_invalid`, `list_product`, `list_channel`, `list_serial`, `list_expired`, `list_not_yet` |
 | Update: the download | `not_https`, `redirect`, `network`, `package_missing`, `package_size`, `package_checksum`, `disk`, `disk_full` |
-| Update: the package | `package_damaged`, `package_unsafe`, `package_incomplete`, `package_product` |
+| Update: the package | `package_damaged`, `package_unsafe`, `package_incomplete`, `package_product`, `package_channel` |
 | Update: settings | `config_missing`, `config_damaged`, `config_invalid`, `config_key` |
-| Update: switching | `nothing_ready`, `version_incomplete`, `version_damaged`, `older`, `still_running`, `start`, `register`, `busy`, `not_installed`, `windows_too_old`, `unexpected` |
+| Update: switching | `nothing_ready`, `version_incomplete`, `version_damaged`, `version_unsigned`, `other_channel`, `older`, `still_running`, `start`, `register`, `busy`, `not_installed`, `windows_too_old`, `unexpected` |
 | Approval service `/approve-desktopclient` | `bad_request` (400), `unauthorised` (401), `not_allowed_from` (403), `unknown_code` (404), `key_mismatch`, `not_a_desktop_client` (409), `daily_limit` (429), `headscale_unreachable` (502), `headscale_refused` |
 | ERP `localsend_api.windows_ticket` | `ls_signed_out` (403), `ls_bad_request` (400); in `report`: `tc_old_ticket` (403), `ls_signed_out` (403), `ls_id_taken` |
 
@@ -245,7 +282,10 @@ What each means is in the part's README.
 
 **What protects the device's identity.** Its keys are in one file, sealed by Windows for that Windows user (DPAPI).
 Another ordinary user, and a copy of the file on another PC, cannot open it. **Not protected:** any program running as
-the same person, and an administrator of the PC. For a lost PC, an administrator removes its device; the file is then
+the same person, and an administrator of the PC. Such a program can open the file and join as this PC, or read the port's
+password from memory and use the connection while the program runs. It reaches what the network's rules give a Windows client
+(the ERP's address and LocalSend), and the ERP still asks for its own sign-in. That is why a Windows client's word is never
+shown as checked. For a lost PC, an administrator removes its device; the file is then
 worthless.
 
 ## 6. Why these parts
@@ -293,13 +333,15 @@ real document):
 - on GitHub's Windows: the setup, update, going back and removal with a stand-in app; the node with Tailscale's own test
   control server, LocalSend both ways against the thin client's code, support viewing of a window.
 
-**The window's own check** (GitHub's Windows, real keys and mouse, a stand-in node and Desk; commit `ed53a764f`, run
-51652808553; P198): 128 of 128 points pass. Among them: approval, the Desk through the node's port, sandbox and bridge, every
-key of section 4, other sites blocked or opened outside, a refused sign-in, downloads with Windows' mark, the print window
+**The window's own check** (GitHub's Windows, real keys and mouse, a stand-in node and Desk; commit `05b34815c`, run
+51662249430; P198): 153 of 153 points pass. Among them: approval, the Desk through the node's port, sandbox and bridge, every
+key of section 4, other sites blocked or opened outside, one address per click, a download from another site blocked, a refused sign-in,
+downloads with Windows' mark, the print window
 and a print to PDF, putting away and coming back, a notification and the click on it, the last copy, support's question
 and End now, unsaved work, Windows ending the session, a version that is too old.
 
-**The full package** (the same run): the real app and the real node built, signed with a key made on the spot, installed and
+**The full package** (the same run): the build as a release refused, because today's CEF is older than `chromium_min`; then, as
+a trial build, the real app and the real node built, signed with a key made on the spot, installed and
 started with an ordinary user's rights, updated from 1.0.0 to 1.1.0 and removed without a trace. No control server was there, so
 the node did not connect.
 

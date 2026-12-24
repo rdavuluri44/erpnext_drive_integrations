@@ -204,6 +204,7 @@ ended and `tc_old_ticket` (403) after an hour: the helper keeps the report and s
 | pass a PC off as a thin client | the device is recorded as `Windows client <name>`, which no thin client can be called; the name itself is only what the PC says |
 | use an old or copied ticket | an hour at most, and every report checks that the sign-in still stands: a sign-out, a newer computer sign-in (P172) and an end at the sign-in service stop it at once |
 | name a colleague as a verified other side, or put a link before an administrator | the PC is in the person's hands, so the other side is never marked ✓ and its full name is not kept (the LocalSend name and address are); a Drive path or link is dropped |
+| put a tick into a device's own LocalSend name | symbols and invisible characters are taken out of it here, in the Desk and in the helper |
 
 What is left: a signed-in person can write untrue reports about their own transfers, under their own name, also from a PC
 browser. The number of reports is not limited, as for a thin client. No setting: the hour and the 30 minutes are fixed in

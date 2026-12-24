@@ -1,7 +1,7 @@
 # The Windows client: the signing key, and making, signing and publishing a version
 
 **Status:** draft, applies when built (P198; tried with a stand-in app and test keys only) · **Owner of this SOP:**
-operator · **Last reviewed:** 24 December 2026
+operator · **Last reviewed:** 25 December 2026
 
 ## Purpose
 
@@ -57,6 +57,9 @@ public half and `update_key_spare` to the new one's. Release a version with thes
    the daily watch reports "no release to people" until the version we pin has it (`chromium_minimum`,
    `deployment/upstream-watch.json`).
    To change CEF: `integrations/desktop-client/app/cef.lock.json`, with the publisher's checksum, by pull request.
+   **Raise `chromium_min` in the same file whenever Chrome fixes a critical flaw or one that is used in attacks**, to the
+   version with the fix, and `chromium_minimum` of the watch with it. A release with an older engine is then refused, when it
+   is put together and when it is signed; what counts is the version inside `libcef.dll`.
 2. The checks on GitHub are green for the commit: "Windows client", "Windows client, install and update", "Windows client
    node".
 3. Choose the version: always higher than the last (`1.2.3`; two to four numbers).
@@ -65,7 +68,7 @@ public half and `update_key_spare` to the new one's. Release a version with thes
    GitHub's run carries the name "WC" and version 0.1.0 and is refused for a release. Then put the release together:
    `update\build.ps1 -App <empty folder>\package -Config <private profile>\config.json -Version 1.2.3 -Out <empty folder> -Key <key file>`.
    Without `-Key` nothing is signed; sign later with `pack sign`. A key that does not fit the settings, and a missing licence
-   notice, are refused.
+   notice, are refused. So are settings without `sign_in_site`, or with one that is not in `hosts`.
    Use `-TooOldAfter <date>` only when old versions must stop: people then cannot work until they update.
 5. `pack check --setup setup-1.2.3.exe`: reads the setup file as a PC would.
 6. **Test first:** publish to the test place, and update a test PC from the version staff have now. Sign in, print, download,
@@ -75,17 +78,26 @@ public half and `update_key_spare` to the new one's. Release a version with thes
 8. Put `setup-1.2.3.exe` and its SHA-256 where installers get them ([installing](windows-client-install.md)).
 9. Keep the last two packages in the published place and every package in the release archive.
 
+**A trial build is not a release.** For our own test PCs, `update\build.ps1 ... -Trial` takes any engine and says so loudly. Its
+channel is `trial`, whatever the settings say, and its files have their own names (`wc-trial-1.2.3.zip`,
+`setup-trial-1.2.3.exe`, `updates-trial.list`). **The two never mix:** a PC refuses the other kind's list, package and setup file.
+To change a PC from one to the other, remove the program first. Never give a trial build to staff.
+
 PCs look every 4 hours. The person is told and restarts when it suits them; otherwise the update is finished at the next start.
 
 ### C. Signing the list again
 
-`pack sign --package wc-<the published version>.zip --key <key file> --out <folder>`, then publish `updates.list` only. If
+`pack sign --package wc-<the published version>.zip --key <key file> --engine <checkout>\integrations\desktop-client\app\cef.lock.json
+--out <folder>`, then publish `updates.list` only. It is refused when the published version's browser engine has become older
+than `chromium_min`: then make a new release (B). If
 the published list had a `--too-old-after` date, give it again: a new list without it lets old versions go on. Put the next
 date in the operator's calendar: 45 days from now.
 
 ## Checks
 
 - A test PC's `update.log` shows no `list_` code; its installed version is the new one.
+- The test PC's `update-status.json`, in the program's folder, says `"reason": "ok"` and the right `channel`. **Every PC writes
+  this file and nothing collects it yet**, so a PC that quietly gets no updates is found only by looking at it.
 - From outside, `updates.list` and the package answer with `https` and without a redirect to another host.
 - No key is in a checkout, in Downloads or in the release folder.
 
@@ -103,6 +115,9 @@ spare, never the key), the list's serial and end date, the advisories checked, t
   previous code with a higher version number and release that.
 - **`list_serial`:** the list is older than one the PC has seen. Sign again; check the signing computer's clock.
 - **`list_not_yet`:** the PC's clock is wrong.
+- **"REFUSED: the browser engine is Chromium ...":** older than `chromium_min`. Take a newer CEF. Never lower the number to get a
+  release out; the owner decides what happens until CEF has the fix ([late fix](windows-client-late-browser-fix.md)).
+- **`package_channel`, `other_channel`:** a trial build and a release were mixed.
 
 ## Private companion
 

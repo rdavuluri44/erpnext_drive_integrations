@@ -1,7 +1,7 @@
 # Support: viewing a person's Windows client window
 
 **Status:** draft, applies when built (P198; the UltraVNC viewer has not been tried against a Windows client yet) ·
-**Owner of this SOP:** admin · **Last reviewed:** 24 December 2026
+**Owner of this SOP:** admin · **Last reviewed:** 25 December 2026
 
 ## Purpose
 
@@ -34,8 +34,10 @@ you, unless your computer is a device tagged `tag:admin`.
 4. The viewer asks whether to trust a server without a password. Answer yes: the person's Allow is the lock, and the private
    network encrypts the session.
 5. The person's window comes to the front and asks: "Support wants to see your screen", with your name. They press **Allow**.
-   No answer in 30 seconds counts as no.
-6. While you look, the person sees "Support (<name>) is seeing this window." with **End now**. When they put the window away,
+   Allow can be pressed only after the question has been in front for one second, so a click meant for something else allows
+   nothing; Decline works at once. No answer in 30 seconds counts as no.
+6. While you look, the person sees "Support (<name>) is seeing this window." with **End now**, above every window of ours.
+   Another program's window can cover it. When they put the window away,
    you see nothing until it is back.
 7. Close the viewer when you are done. It also ends by itself: End now, sign-out, Quit, after 60 minutes, or after 5 minutes
    without a sign of life from the viewer.
@@ -47,7 +49,8 @@ you, unless your computer is a device tagged `tag:admin`.
 ## Record
 
 The PC keeps each request, answer and end by itself (`support-record.jsonl` in the program's `data\node` folder, the last 1000
-lines): your device and sign-in name, the time and the result. It is sent nowhere, and removing the program deletes it. When a
+lines): your device and sign-in name, the time and the result. A device that is refused again and again is written down once a
+minute, and refused ones give way first, so they cannot push out who did look. It is sent nowhere, and removing the program deletes it. When a
 session matters for a complaint or an incident, copy the lines into the incident record the same day.
 
 ## When it goes wrong

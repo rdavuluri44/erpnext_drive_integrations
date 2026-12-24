@@ -21,7 +21,9 @@ stable, desktop): the daily watch does not read them. It does read the
 [CEF builds](https://cef-builds.spotifycdn.com/index.html) and reports a newer build of our branch with the Chromium in it.
 
 **While a fix is missing,** write the Chromium version that has it, and why, as `chromium_minimum` of `cef` in
-`deployment/upstream-watch.json` (pull request). The watch then reports "no release to people" until the version we pin has
+`deployment/upstream-watch.json`, and **raise `chromium_min`** in `integrations/desktop-client/app/cef.lock.json` to the same
+version, in one pull request ([release](windows-client-release.md), B1). From then on no release with an older engine can be made
+or signed, also not the 45-day signing of the version people have: plan for its date. The watch then reports "no release to people" until the version we pin has
 it. The day CEF has a build with it, that build is reported as urgent, whatever was decided about waiting.
 
 ## Steps

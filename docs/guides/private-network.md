@@ -112,6 +112,9 @@ and the settings-signing key (it stays on the production host, root-only).
   client or the other way round. Its keys are sealed on the PC by Windows for that user; an administrator removes the node of
   a leaver or a lost PC here ([SOP](../sop/private-network-devices.md)): removing the program does not. See
   [The Windows client](desktop-client.md).
+- **The tag proves the PC, not the person or the program** (security review, 25 December 2026): any program of the same Windows
+  user can use the Windows client's connection. So nothing a Windows client says of its person is shown as checked, in
+  LocalSend or in its record; a thin client's word is.
 - **Keys are single-use, expiring and tagged** (6 December 2026): a leaked key is useless after minutes.
 - **The control server stays public** (owner, 7 December 2026, P191): a device enrols, renews and learns its peers
   through it. Everything else can close in stages, after the node release is in every phone.

@@ -25,8 +25,17 @@ the private network. The person sees the same questions in the same Desk. What d
 - its transfers are in the same record on Admin's tab "Thin clients", as "Windows client <name>"; the name is only what the PC
   says, so they never carry the ✓, and the time is the server's own. The ticket for these reports is
   `localsend_api.windows_ticket` (one hour, renewed every 30 minutes; refusals `ls_signed_out` 403, `ls_bad_request` 400).
-- A thin client finds Windows clients by their tag and shows them as verified only from its own next update on. Until then a
-  Windows client can send to a thin client, but the thin client does not list Windows clients to send to (P198).
+- **A Windows client's name is never shown as checked** (security review, 25 December 2026): on a PC any program of its user
+  can speak for the app and claim a name. It has the yellow question mark, no full name, and "desktop" as its kind of device;
+  that holds in the list, in the question and in the record, on Windows clients and on thin clients. It is not told the full
+  name of the person at the other device either. A device with both tags counts as a Windows client. A thin client is still
+  shown as checked on a Windows client;
+- symbols and invisible characters are taken out of every device's LocalSend name, so no name brings a tick of its own;
+- **one record per offer that came to nothing** (refused, taken back or not answered), however many files it named: the first
+  file's name, how many files, the total size. At most 20 refused offers a minute from one address are recorded; at most 40 of
+  one address and 200 in all wait for the ERP, and they give way before any other record;
+- a thin client lists Windows clients, to send files to them, **only from its own next update on**, never as verified. Until
+  then a Windows client can send to a thin client, not the other way round (P198).
 
 ## 1. What it is for, and who uses it
 
