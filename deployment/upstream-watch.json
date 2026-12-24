@@ -373,6 +373,16 @@
       "exposure": "build",
       "requirements": "deployment/face-models/minifasnet-litert/requirements.txt"
     },
+    "playwright": {
+      "name": "Playwright for Python (tests in a browser)",
+      "github": "microsoft/playwright-python",
+      "osv": {
+        "ecosystem": "PyPI",
+        "name": "playwright"
+      },
+      "exposure": "build",
+      "requirements": "tests/browser-requirements.txt"
+    },
     "ai-edge-litert": {
       "name": "LiteRT (build: MiniFASNet LiteRT)",
       "github": "google-ai-edge/LiteRT",

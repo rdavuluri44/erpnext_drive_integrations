@@ -55,6 +55,8 @@ jobs:
       - name: A software TPM for the thin client's TPM proof (P366)
         # the whole proof with tpm2-tools on swtpm (tests/test_thinclient_tpm_proof.py, SoftwareTpm)
         run: sudo apt-get update -q && sudo apt-get install -y -q swtpm swtpm-tools tpm2-tools libtss2-tcti-swtpm0t64
+      - name: Playwright for the Desk's tests in a browser (P198), pinned by hash; the browser is the runner's own Chrome
+        run: pip install --require-hashes --only-binary=:all: -r tests/browser-requirements.txt
       - run: python tools/run_unit_tests.py
       - run: python test_recovery_guard.py
         working-directory: integrations/authentik/invite-recovery

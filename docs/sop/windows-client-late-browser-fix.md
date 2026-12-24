@@ -22,7 +22,7 @@ stable, desktop): the daily watch does not read them. It does read the
 
 **While a fix is missing,** write the Chromium version that has it, and why, as `chromium_minimum` of `cef` in
 `deployment/upstream-watch.json` (pull request). The watch then reports "no release to people" until the version we pin has
-it, and says when CEF has a build with it.
+it. The day CEF has a build with it, that build is reported as urgent, whatever was decided about waiting.
 
 ## Steps
 

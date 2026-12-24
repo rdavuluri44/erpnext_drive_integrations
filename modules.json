@@ -1161,6 +1161,7 @@
         "tests/test_module_manifest.py",
         "tests/test_run_unit_tests.py",
         "tests/allowed-skips.txt",
+        "tests/browser-requirements.txt",
         ".github/**",
         "tools/sso_proxy_trust.py",
         "tests/test_sso_proxy_trust.py",

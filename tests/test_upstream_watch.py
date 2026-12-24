@@ -289,6 +289,30 @@ class UpstreamWatchTests(unittest.TestCase):
         for path in self.out.iterdir():
             self.assertNotIn(TOKEN, path.read_text())
 
+    def test_the_awaited_build_is_reported_the_day_it_appears_in_spite_of_the_decision_to_wait(self):
+        """P198: the entry in docs/upstream-findings.json is about the hold, not about the build that ends it."""
+        waits = {'finding': 'minimum:cef@156.0.35:156.0.8078.159', 'decided': '2026-11-23', 'disposition': 'wait',
+                 'item': 'P198', 'until': '2027-01-07', 'reason': 'with no staff member yet'}
+        (self.source / 'docs').mkdir()
+        (self.source / 'docs/upstream-findings.json').write_text(json.dumps({'decisions': [waits]}))
+        self.with_cef(self.CEF)
+        day = TODAY + datetime.timedelta(days=1)
+
+        def http(*builds):
+            rows = [{'cef_version': '%s+g0000000+chromium-%s' % b[:2], 'chromium_version': b[1], 'channel': b[2]} for b in builds]
+            return FakeHTTP({'cef-builds.spotifycdn.com/index.json': {'windows64': {'versions': rows}}, **answers()})
+        quiet, _ = self.run_watch(http(*self.CEF), today=day)
+        self.assertFalse((self.out / (str(day) + '.md')).exists(), 'nothing new: no digest')
+        before = json.loads((self.out / 'status.json').read_text())['urgent']
+        self.assertFalse([i for i in before if 'cef@' in i])
+        day += datetime.timedelta(days=1)
+        code, _ = self.run_watch(http(*self.CEF, ('156.0.36', '156.0.8078.159', 'stable')), today=day)
+        text = (self.out / (str(day) + '.md')).read_text(encoding='utf-8')
+        self.assertIn("URGENT: CEF (the Windows client's browser) 156.0.35: newer build of our branch: 156.0.36", text)
+        self.assertIn('CEF has the fix we wait for', text)
+        self.assertEqual(code, 2, 'an urgent finding: the alert sender tells the admin')
+        self.assertIn('release:cef@156.0.35:156.0.36', json.loads((self.out / 'status.json').read_text())['urgent'])
+
     def with_cef(self, builds, pinned='156.0.35+gee5e2fa+chromium-156.0.8078.149'):
         """The sample checkout with the Windows client's browser pinned, and the publisher's list of builds."""
         lock = self.source / 'integrations/desktop-client/app/cef.lock.json'
@@ -297,7 +321,8 @@ class UpstreamWatchTests(unittest.TestCase):
         path = self.source / 'deployment/upstream-watch.json'
         catalog = json.loads(path.read_text())
         real = json.loads((ROOT / 'deployment/upstream-watch.json').read_text(encoding='utf-8'))
-        catalog['sources']['cef'] = real['sources']['cef']
+        catalog['sources']['cef'] = {**real['sources']['cef'], 'chromium_minimum': {
+            'version': '156.0.8078.159', 'why': 'it fixes CVE-2026-155242 (critical)'}}
         path.write_text(json.dumps(catalog))
         rows = [{'cef_version': '%s+g0000000+chromium-%s' % (cef, chromium), 'chromium_version': chromium, 'channel': channel}
                 for cef, chromium, channel in builds]
@@ -355,7 +380,7 @@ class RepositoryInventoryTests(unittest.TestCase):
         # P135: the build-only tools of the MiniFASNet LiteRT files take their versions from the pinned requirements.
         build = {c['key']: c for c in items if c.get('requirements')}
         self.assertEqual({k: build[k]['version'] for k in build},
-                         {'onnx2tf': '1.28.8', 'tensorflow': '2.19.0', 'ai-edge-litert': '2.4.1', 'onnx': '1.17.0',
+                         {'playwright': '1.66.1', 'onnx2tf': '1.28.8', 'tensorflow': '2.19.0', 'ai-edge-litert': '2.4.1', 'onnx': '1.17.0',
                           'onnxruntime': '1.18.1'})
         for c in build.values():
             self.assertEqual(c['exposure'], 'build', c['key'])

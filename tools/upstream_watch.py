@@ -359,18 +359,23 @@ def check(watch, c, today, kev, licences, licence_due, policy=None):
         if not any(r[0] == ours for r in branch):
             watch.errors.append(c['name'] + ' (build list): our build ' + version + ' is not listed')
         newer = [r for r in branch if r[0] > ours]
+        least = c.get('chromium_minimum')
+        below = least and vkey(c['chromium']) < vkey(least['version'])
         if newer:
             top = max(newer)
+            # The build people wait for is urgent, and its own finding: a decision to wait for it cannot silence it.
+            fixes = bool(below and vkey(top[2]) >= vkey(least['version']))
             finding('release', top[1], title='newer build of our branch: %s with Chromium %s (ours %s)' % (
-                top[1], top[2], c['chromium']), severity='high', recommendation='upgrade now', url=page,
-                reason="Chromium's updates within a branch carry its security fixes; read the Chrome release notes")
+                top[1], top[2], c['chromium']), severity='critical' if fixes else 'high', urgent=fixes,
+                recommendation='upgrade now', url=page,
+                reason='CEF has the fix we wait for: ' + least['why'] if fixes else
+                "Chromium's updates within a branch carry its security fixes; read the Chrome release notes")
         later = [r for r in rows if r[0][0] > ours[0]]
         if later:
             top = max(later)
             finding('major', top[1], title='newer branch: %s with Chromium %s' % top[1:], recommendation='ignore',
                     reason='a newer branch is its own planned upgrade, before ours gets no more builds', url=page)
-        least = c.get('chromium_minimum')
-        if least and vkey(c['chromium']) < vkey(least['version']):
+        if below:
             ready = [r for r in branch if vkey(r[2]) >= vkey(least['version'])]
             item = finding('minimum', least['version'], title='Chromium %s is below %s: no release to people' % (
                 c['chromium'], least['version']), severity='critical', affected=True, fixed='Chromium ' + least['version'],
