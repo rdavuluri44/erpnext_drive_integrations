@@ -25,6 +25,18 @@ discussion that led to a decision is not repeated here.
   screen therefore ends too, and the kiosk's next start opens the Desk with `signed_out=other-computer`
   (`thinclient-profile-ctl` keeps the note until the next sign-in there; `thinclient-browser` adds the mark), which
   shows the same page and line. A thin client's Desk is checked while the lock hides it.
+- **The ended computer's next sign-in needs the passkey again** (24 December 2026, on the coordinator's go): the
+  callback refuses a sign-in on that browser whose `auth_time` is not after its end (`browsers.ended_at`) and sends it
+  back to the sign-in service with `prompt=login`; a second old answer is refused with the existing text "Fresh
+  passkey authentication is required. Start sign-in again." The browser keeps its id until then (so the check also
+  covers a computer that was off when it was ended), and a fresh sign-in starts a new one. Why not end that
+  computer's login at the sign-in service: its sessions list (`core/authenticated_sessions/`, authentik 2026.8.7)
+  gives no session id, so that computer's session cannot be told from the newer computer's or the phone's; its
+  end-session works only from that computer's own browser and comes back to our sign-in page only with a new
+  sign-in service setting (a post-logout address on the ERP's provider) and the ID token kept. Why `prompt=login`
+  and not `max_age`: authentik 2026.8.7 re-asks for `prompt=login` only until a new login is made, so the passkey is
+  asked once; a `max_age` small enough to catch an end a few seconds old would ask twice (as P56 found). Not
+  covered: a person who deletes the business system's cookies on that computer by hand.
 - **Why:** the owner's rule: one computer session per person, so a computer left signed in is not used by someone
   else while its person works elsewhere. The phone app is the person's key and is never pushed out.
 - **Not a setting:** the owner's rule is business logic, with no switch; what counts as a computer, the text and its

@@ -172,7 +172,13 @@ class TheEndedComputer(Rule):
         self.assertEqual(caught.exception.url, '/login?redirect-to=%2Fplace_holder')
         self.assertEqual(fake.session.user, 'Guest')
         self.assertIn((sso.ELSEWHERE_COOKIE, '1', sso.ELSEWHERE_MAX_AGE), self.set_cookies)
-        self.assertIn((sso.BROWSER_COOKIE, '', 0), self.set_cookies)      # its next sign-in makes a new browser
+        # the browser keeps its id: its next sign-in must be newer than the end (FreshPasskeyAfterTheEnd)
+        self.assertNotIn(sso.BROWSER_COOKIE, [name for name, *_ in self.set_cookies])
+
+    def test_the_sign_in_page_itself_is_shown_not_sent_round(self):
+        a = self.signed_out_a()
+        self.request('/login', raw=a, user='Guest')       # no redirect: the page with the line
+        self.assertIn((sso.ELSEWHERE_COOKIE, '1', sso.ELSEWHERE_MAX_AGE), self.set_cookies)
 
     def test_a_thin_client_keeps_its_mark_through_the_sign_in(self):
         a = self.signed_out_a()
@@ -186,6 +192,9 @@ class TheEndedComputer(Rule):
             self.request('/api/method/erpnext_drive_integrations.portal.sso.session_status', raw=a)
         self.assertIn((sso.ELSEWHERE_COOKIE, '1', sso.ELSEWHERE_MAX_AGE), self.set_cookies)
         with self.assertRaises(Redirected) as caught:
+            self.request('/signed-out', user='Guest', raw=a, cookies={sso.ELSEWHERE_COOKIE: '1'})
+        self.assertEqual(caught.exception.url, '/login?redirect-to=%2Fplace_holder')
+        with self.assertRaises(Redirected) as caught:   # a restarted thin client: no browser id, only the mark
             self.request('/signed-out', user='Guest', cookies={sso.ELSEWHERE_COOKIE: '1'})
         self.assertEqual(caught.exception.url, '/login?redirect-to=%2Fplace_holder')
 
@@ -236,6 +245,62 @@ class TheEndedComputer(Rule):
 
     def test_the_text_is_the_agreed_one(self):
         self.assertEqual(sso.ELSEWHERE_TEXT, TEXT)
+
+
+class FreshPasskeyAfterTheEnd(Rule):
+    """The ended computer's next sign-in must be made after the end: the sign-in service's older login on that
+    computer (one click away) is sent back with prompt=login, never let in."""
+
+    def setUp(self):
+        super().setUp()
+        self.a = self.on('', None, sid='a')
+        self.b = self.on('', None, sid='b')
+        self.end = sso.ended_at(sso.digest(self.a))
+        patcher = mock.patch.object(sso, 'get_oauth2_authorize_url', side_effect=lambda provider, back: (
+            'https://sso.example.org/application/o/authorize/?client_id=erp&state=s1&max_age=600&redirect_uri=x'))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def check(self, raw, auth_time):
+        with mock.patch.object(sso, 'redirect', side_effect=lambda url: (_ for _ in ()).throw(Redirected(url))):
+            sso.require_signin_after_end(sso.digest(raw), {'auth_time': auth_time}, '/place_holder')
+
+    def test_the_end_time_is_kept(self):
+        self.assertIsInstance(self.end, int)
+        self.assertGreater(self.end, 0)
+        self.assertIsNone(sso.ended_at(sso.digest(self.b)))
+
+    def test_an_old_login_is_asked_for_the_passkey_again_once(self):
+        with self.assertRaises(Redirected) as caught:
+            self.check(self.a, self.end - 30)
+        url = caught.exception.url
+        self.assertIn('prompt=login', url)
+        self.assertNotIn('max_age', url)
+        self.assertIn('state=s1', url)
+        with self.assertRaises(fake.AuthenticationError) as refused:   # the same old login again: refused, no loop
+            self.check(self.a, self.end)
+        self.assertEqual(str(refused.exception), 'Fresh passkey authentication is required. Start sign-in again.')
+
+    def test_a_fresh_passkey_sign_in_is_accepted(self):
+        with self.assertRaises(Redirected):
+            self.check(self.a, self.end - 30)
+        self.check(self.a, self.end + 5)       # no redirect, no refusal
+        self.check(self.a, self.end + 5)       # and nothing is left over
+
+    def test_the_newer_computer_and_the_phone_app_are_not_asked(self):
+        self.check(self.b, 1)                  # the computer signed in now was not ended
+        app = self.on('', 'phone', sid='app', app=True)
+        self.check(app, 1)
+        self.assertFalse(self.ended(app))
+
+    def test_the_callback_checks_before_anything_else_and_then_starts_a_new_browser(self):
+        source = (ROOT / 'erpnext_drive_integrations/portal/sso.py').read_text(encoding='utf-8')
+        callback = source[source.index('def callback('):source.index('def signin_username(')]
+        self.assertIn('if old and old["revoked"] and ended_by_newer_signin(bid):\n', callback)
+        self.assertLess(callback.index('require_signin_after_end(bid, claims, redirect_to)'),
+                        callback.index('host_only_cookie()'))
+        self.assertIn('require_signin_after_end(bid, claims, redirect_to)\n            frappe.flags.cloud_reset_local_browser = True',
+                      callback)
 
 
 class TheDeskAndTheThinClient(unittest.TestCase):

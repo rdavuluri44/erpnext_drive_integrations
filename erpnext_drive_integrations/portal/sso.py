@@ -94,6 +94,7 @@ def init_state():
         # P172 (one computer session per person): why a browser was ended (ENDED_BY_NEWER_SIGNIN), so the computer it
         # was on can say so on its sign-in page.
         add_column(db, 'browsers', 'ended TEXT')
+        add_column(db, 'browsers', 'ended_at INTEGER')   # when: a sign-in there must be newer (fresh passkey)
         # P172: the key phone's last heartbeat (the network rule): where the server saw it, and what it said.
         db.execute('''CREATE TABLE IF NOT EXISTS phone_beats (site TEXT NOT NULL, user TEXT NOT NULL,
             address TEXT NOT NULL, network TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(site, user))''')
@@ -193,13 +194,16 @@ def callback(code, state):
     if bid:
         with registry() as db:
             old = db.execute("SELECT user,revoked FROM browsers WHERE id=?", (bid,)).fetchone()
+        if old and old["revoked"] and ended_by_newer_signin(bid):
+            # P172: this computer was signed out because the person signed in on another one. Its next sign-in must
+            # be a fresh passkey (never the sign-in service's older login on this computer, one click away); then it
+            # starts a new browser id.
+            require_signin_after_end(bid, claims, redirect_to)
+            frappe.flags.cloud_reset_local_browser = True
+        else:
             if old and old["revoked"] and host_only_cookie():
                 # The ERP logout endpoint cannot clear a cookie on a different
                 # hostname. Only a freshly verified OIDC callback may replace it.
-                frappe.flags.cloud_reset_local_browser = True
-            elif old and old["revoked"] and ended_by_newer_signin(bid):
-                # P172: this computer was signed out because the person signed in on another one; a verified sign-in
-                # here starts a new browser id, as on a separately hosted portal.
                 frappe.flags.cloud_reset_local_browser = True
             elif old and (old["revoked"] or old["user"] != email):
                 redirect(FINISH)
@@ -451,7 +455,8 @@ def end_older_computers(db, user, keep):
     ended = sorted({row["browser"] for row in rows} - kept)
     for browser in ended:
         try:
-            db.execute("UPDATE browsers SET revoked=1, ended=? WHERE id=?", (ENDED_BY_NEWER_SIGNIN, browser))
+            db.execute("UPDATE browsers SET revoked=1, ended=?, ended_at=? WHERE id=?",
+                       (ENDED_BY_NEWER_SIGNIN, int(time.time()), browser))
         except sqlite3.OperationalError as error:   # before the migrate that adds `ended`: ended without the line
             if "no such column" not in str(error).lower():
                 raise
@@ -473,6 +478,49 @@ def ended_by_newer_signin(bid):
     return bool(row and row["revoked"] and row["ended"] == ENDED_BY_NEWER_SIGNIN)
 
 
+def ended_at(bid):
+    """P172: when this browser was ended by a newer sign-in elsewhere (seconds), or None."""
+    try:
+        with registry() as db:
+            row = db.execute("SELECT ended, ended_at FROM browsers WHERE id=?", (bid,)).fetchone()
+    except sqlite3.OperationalError as error:
+        if "no such column" not in str(error).lower():
+            raise
+        return None
+    return int(row["ended_at"] or 0) if row and row["ended"] == ENDED_BY_NEWER_SIGNIN else None
+
+
+REASK_KEY = "cloud:p172-reask:"
+
+
+def require_signin_after_end(bid, claims, redirect_to):
+    """P172: a sign-in on a computer that a newer sign-in elsewhere ended must have been made after that end (the
+    verified ID token's `auth_time`). An older one (the sign-in service still had this computer's login) is sent back
+    to the sign-in service with `prompt=login`, which asks for the passkey once more (authentik 2026.8 re-asks only
+    until a new login, so never twice). A second old answer is refused, never sent round again."""
+    end = ended_at(bid)
+    if end is None:
+        return
+    try:
+        signed_in = int((claims or {}).get("auth_time") or 0)
+    except (TypeError, ValueError):
+        signed_in = 0
+    key = REASK_KEY + digest(bid)
+    if signed_in > end:
+        frappe.cache.delete_value(key)
+        return
+    if frappe.cache.get_value(key):
+        frappe.cache.delete_value(key)
+        raise frappe.AuthenticationError("Fresh passkey authentication is required. Start sign-in again.")
+    frappe.cache.set_value(key, 1, expires_in_sec=FRESH_WINDOW)
+    url = get_oauth2_authorize_url("authentik", redirect_to or "/place_holder")
+    parts = urlsplit(url)
+    query = dict(parse_qsl(parts.query))
+    query.pop("max_age", None)
+    query["prompt"] = "login"
+    redirect(urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment)))
+
+
 def signed_out_elsewhere():
     """P172: this browser shows the line on its sign-in page (the mark set now, or already there)."""
     request = getattr(frappe, "request", None)
@@ -481,9 +529,8 @@ def signed_out_elsewhere():
 
 
 def note_signed_out_elsewhere():
-    """P172: the ended browser lets its id go (its next sign-in makes a new one, instead of the sign-out every
-    other revoked browser goes through) and keeps the mark that shows the line until that sign-in."""
-    cookie(BROWSER_COOKIE, "", max_age=0)
+    """P172: the ended browser keeps its id (its next sign-in must be newer than the end, and then makes a new one,
+    instead of the sign-out every other revoked browser goes through) and the mark that shows the line until then."""
     cookie(PENDING_COOKIE, "", httponly=False, max_age=0)
     cookie(ELSEWHERE_COOKIE, "1", httponly=False, max_age=ELSEWHERE_MAX_AGE)
     frappe.flags.cloud_signed_out_elsewhere = True
@@ -673,6 +720,8 @@ def before_request():
             frappe.local.login_manager.logout()
             frappe.db.commit()
         note_signed_out_elsewhere()
+        if path == "/login" and frappe.request.method == "GET":
+            return   # the sign-in page itself, with the line (after_request)
         if not path.startswith("/api/") and frappe.request.method == "GET":
             redirect(signin_page())
         raise frappe.AuthenticationError("Your SSO session has ended. Sign in again.")
