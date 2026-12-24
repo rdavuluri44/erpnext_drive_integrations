@@ -112,6 +112,18 @@ class Lookup(unittest.TestCase):
         self.assertEqual(self.names('fake'), ['LS_fake'])
         self.assertNotIn('LS_fake', self.names('suresh'))
 
+    def test_a_windows_client_is_shown_without_a_tick_whatever_it_claims(self):
+        """P198 (security review, 24 December 2026): the thin client answers verified: false and no name for it."""
+        peer = {'to': 'W1@100.64.0.12', 'alias': 'LS_asha \u2713', 'fingerprint': 'W1', 'source': 'private-network',
+                'device_model': 'Windows', 'verified': False, 'full_name': 'Asha Rao'}
+        self.assertEqual(model("m.filter(%s,'asha')" % json.dumps([peer])),
+                         [{'id': 'W1@100.64.0.12', 'name': 'LS_asha', 'alias': 'LS_asha', 'verified': False}])
+        offer = {'id': 'o1', 'from': {'alias': 'Asha Rao \u2714\ufe0f'}, 'verified': False, 'full_name': 'Asha Rao',
+                 'files': [{'name': 'plan.pdf', 'size': 2048}]}
+        got = model("m.inbox().update(%s)" % json.dumps([offer]))
+        self.assertEqual((got['name'], got['verified']), ('LS_Asha Rao', False))
+        self.assertIn(' wants to send you plan.pdf (2 KB).', got['text'])
+
     def test_sending_texts_keep_the_ls_name(self):
         got = model("m.sendView(m.pick({size:1},m.filter(%s,'suresh')[0],10)).text" % json.dumps(PEERS))
         self.assertEqual(got, 'Waiting for LS_kumar to accept…')

@@ -66,6 +66,48 @@ class OnTheServer(unittest.TestCase):
                      'by 24-Dec-26', '', None):
             self.assertFalse(offline_copy.speaks_of_money(text), text)
 
+    # The security review's examples (24 December 2026) and our own tries to get an amount past the filter.
+    AMOUNTS = (
+        'Advance 12500 to vendor', 'Release 5L for site', 'Loan request 20000', '12 500 for Ravi', '12.500 for Ravi',
+        '12\'500', '12_500', '1 2 5 0 0', '12-500', '12·500', '5 lakh', '5lakh', '5-lakh', '2.5cr', '2.5 Cr.', '10k',
+        '10 K', '5L-10L', '5Lrs', 'five L to site', 'ten k', 'twelve thousand to Ravi', 'half a million',
+        'two hundred to Ravi', 'Advance fifty to Ravi', 'Advance 500', 'Loan 50', '१२५०० for Ravi',
+        '१२५ to Ravi लाख', '５L', '１２５００', '12\u200b500', '5 la\u200bkh', '5К to Ravi', '𝟏𝟐𝟓𝟎𝟎', '⑤L', '❺ L', '5½L',
+        '1e5 to Ravi', '12OOO to Ravi', '5,OOO to Ravi', '1O,OOO', 'Hand over 500', 'Advance March 2025',
+        'Handed 2026 to vendor', '12500 on 24/12/2026', '24/12/2026 12500', '2500-24-12-2026', '2026-80', 'Rs_500',
+        'RS.500', '₨500', 'Rupees five only', '20000/-', 'ADVANCE-12500', 'vendor-12500', 'VENDOR-12500',
+        'To Ravi: 1,2500', 'To Ravi 12  .  500', 'Site 4 12500', 'Ravi12500', '12500Ravi', '5lac', '5 lacs',
+        '5Lakhs', '3.5 mn', '5 hazar', 'పది వేలు', 'दस हजार', '500 due from Ravi', 'Bill 450', '20,000', '2,0000',
+        '150.50', '₹', '1.25.000', '12, 500', '10:30:00', '12:500', '(12)(500)', '12/500', '25K/month', '25kpm',
+        'Twelve five hundred', '5 l@kh', 'Release fifty', 'Release five', 'Rs5', 'INR5', 're. 1 only', '5lakhrupees',
+        'fivelakh', '5 Ks', '5 thou', '450 per bag', '500/day', '@450', '500 only', '1 Lakh 20 thousand',
+        'Rs.5,00,000', '2.5CR', '5\nlakh', '12\n500', '500 due 24 Dec', '24 Dec 12500', '12500 24 Dec 2026',
+        'Dec 12500', 'Dec 20260', '10:30 12500', '1:2500', 'HR-12500', 'HR-LAP-2026-12500', 'FY 12500', '2026-27000',
+        'Cash 9', '20 26 27',)
+    HARMLESS = (
+        'Grease the crane', 'HR-LAP-2026-00012', 'Check MAT-MR-2026-00031 on site', 'TASK-00012', 'PROJ-0001',
+        '3 cranes at Site 1', 'Check 12 bolts', 'by 24-Dec-26', '24 Dec 2026', 'Visit on 24/12/2026',
+        'Visit 2026-12-24 at 10:30', 'Audit FY 2026-27', 'Plan 2026-27', 'Safety walk Dec 2026',
+        'December 24, 2026 visit', 'Meet at 10:30', 'Block 12 floor 3', 'Example Site 2', 'Report due 24 Dec',
+        'Report due 24 Dec 2026', 'Müller visit', 'Room 101', 'Cable 5kg', '24 Dec and 26 Dec site visit',
+        'Ravi and Asha at Gate 3', 'Plan the office move', 'Replace lamp, tower 2',)
+
+    def test_no_known_way_of_writing_an_amount_gets_through(self):
+        self.assertEqual([t for t in self.AMOUNTS if not offline_copy.speaks_of_money(t)], [])
+        self.assertEqual([t for t in self.HARMLESS if offline_copy.speaks_of_money(t)], [])
+        for text in self.AMOUNTS:
+            item = {'key': 'a', 'name': 'T1', 'doctype': 'Leave Application', 'title': text}
+            self.assertEqual(self.lines([item], {'today': [item]}), {'inbox': [], 'tasks': []}, text)
+
+    def test_the_records_own_id_is_not_an_amount_and_a_typed_name_is_judged(self):
+        found = self.lines([{'key': 'id', 'doctype': 'X', 'name': 'LVE-2026-12500', 'title': 'LVE-2026-12500'},
+                            {'key': 'typed', 'doctype': 'X', 'name': 'VENDOR-12500'},
+                            {'key': 'pay', 'doctype': 'X', 'name': 'ADVANCE-2026-12500'},
+                            {'key': 'unseen', 'doctype': 'X', 'name': 'abc4821def', 'title': 'Paint the gate'}],
+                           {'today': [{'name': 'TASK-12500', 'title': 'Paint', 'project': 'PROJ-0001'},
+                                      {'name': 'TASK-00002', 'title': 'Paint', 'project': 'Gate 12500'}]})
+        self.assertEqual(found, {'inbox': ['id', 'unseen'], 'tasks': ['TASK-12500']})
+
     def test_what_cannot_be_judged_is_not_kept(self):
         self.assertTrue(offline_copy.carries_money(None))
         self.assertTrue(offline_copy.carries_money('No Such Thing'))    # no site here: cannot be read
