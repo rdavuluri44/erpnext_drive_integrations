@@ -20,7 +20,7 @@ root = work / "installed"
 program = root / "versions" / "0.1.0"
 log_file = root / "data" / "app.log"
 downloads = pathlib.Path.home() / "Downloads"
-results = []
+results, started = [], []
 AWAY, TRAY, BALLOON_CLICK = "window: put away", 0x8001, 0x405
 CONFIG = {
     "desk": "https://desk.example.com/app", "sites": ["https://app.example.com"], "control_url": "https://net.example.com",
@@ -58,6 +58,7 @@ def logged(text, since=0, seconds=20):
 class Wc:
     def __init__(self, *args):
         self.process = subprocess.Popen([program / "wc.exe", *args], env={**os.environ, "WC_CHECK_PORT": str(node.control.getsockname()[1])})
+        started.append(self.process)
         self.window = until(lambda: next((h for h in win.windows(self.process.pid) if win.class_of(h) == "wc-window"), None), 40)
 
     def away(self):
@@ -65,10 +66,11 @@ class Wc:
 
     def press_button(self, name):
         """Clicks a button of our page with the mouse; the strip's own Close is not one of them."""
-        found = until(lambda: [f for f in win.named(self.window, name) if f[0] == "Button" and f[2] > 22], 30)
-        if found:
-            win.click(*found[-1][1:])
-        return bool(found)
+        found = until(lambda: self.process.poll() is not None or [f for f in win.named(self.window, name) if f[0] == "Button" and f[2] > 22], 30)
+        if found is None or found is True:
+            return False
+        win.click(*found[-1][1:])
+        return True
 
     def ended(self, seconds=15):
         try:
@@ -415,6 +417,8 @@ try:
     too_old()
 finally:
     picture("last")
+    if any(p.poll() and p.returncode >= 0x80000000 for p in started):
+        (work / "crashed").touch()
     print(log())
 wrong = [name for name, ok in results if not ok]
 print(f"{len(results) - len(wrong)} of {len(results)} passed", *wrong, sep="\n  ")
