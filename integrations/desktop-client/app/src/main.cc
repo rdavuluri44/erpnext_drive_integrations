@@ -19,13 +19,13 @@ class BrowserSide : public CefApp, public CefBrowserProcessHandler {
   void OnBeforeCommandLineProcessing(const CefString& process, CefRefPtr<CefCommandLine> line) override {
     if (!process.empty()) return;
     for (const char* s : {"no-first-run", "no-default-browser-check", "disable-background-networking", "disable-component-update", "disable-domain-reliability",
-                          "disable-breakpad", "disable-crash-reporter", "no-pings", "disable-sync", "disable-extensions", "hide-crash-restore-bubble",
+                          "disable-breakpad", "disable-crash-reporter", "no-pings", "hide-crash-restore-bubble",
                           // The Desk goes on reading its counts while the window is put away.
                           "disable-background-timer-throttling", "disable-renderer-backgrounding"})
       line->AppendSwitch(s);
     // Keys outside our window: media keys, and Keyboard Lock, which this Chromium gives without asking unless its question
     // is on; the answer is then set to no.
-    line->AppendSwitchWithValue("disable-features", "HardwareMediaKeyHandling,BackForwardCache,Translate,GlobalMediaControls,MediaRouter");
+    line->AppendSwitchWithValue("disable-features", "HardwareMediaKeyHandling");
     line->AppendSwitchWithValue("enable-features", "KeyboardLockPrompt");
   }
   void OnContextInitialized() override {
