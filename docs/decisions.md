@@ -42,7 +42,7 @@ discussion that led to a decision is not repeated here.
   - "Chromium security fixes within days": now "as soon as CEF has them";
   - "it reaches the ERP on 443 and nothing else": now LocalSend's port too, and administrators' devices reach the
     viewing port;
-  - CefSharp and the trial window in `shell/`: now `app/`, in C++ on CEF;
+  - CefSharp and the trial window in `shell/` (removed 25 December 2026): now `app/`, in C++ on CEF;
   - the recommendation of Velopack in the guide's step 0 findings.
 - **Not tried yet:** the finished window with the real node, control server, approval service and ERP; two PCs; the
   list is in the guide, section 7.

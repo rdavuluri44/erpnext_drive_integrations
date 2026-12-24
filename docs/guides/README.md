@@ -63,7 +63,7 @@ companion. A pull request that changes a workflow's behaviour updates its guide 
 | [The Web app on thin clients](thin-client-web.md) | Government sites in a separate window beside the Desk; files from Drive; downloads saved to Drive (P219) |
 | [The "thin client only" group](thin-client-only.md) | Members sign in only on our thin clients, through the sign-in gate (P193) |
 | [Work and Personal on thin clients](thin-client-personal.md) | A sealed personal browser next to Work; the role, site switch, restricted hours and short sessions; the session log of both (P236) |
-| [The Windows client](desktop-client.md) | Our own Windows app with its own private-network node (P198: the first version is being built, nothing released) |
+| [The Windows client](desktop-client.md) | Our own Windows app with its own private-network node (P198: the first version is built, nothing released) |
 | [Files and links](files-and-links.md) | Drive as the one home, and links that expire: our own link page, files in chat and a project's Drive space in the app are built (server side), the rest is planned (P181, P182, P73, P74) |
 
 **Files, approvals and contacts (planned, 4 December 2026)**

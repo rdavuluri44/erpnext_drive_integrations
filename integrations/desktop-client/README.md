@@ -1,6 +1,7 @@
 # Desktop client (the Windows client, "WC")
 
-Written with AI assistance (Claude). **State: the first version is being built (P198). Nothing is released.** The
+Written with AI assistance (Claude). **State: the first version is built and passes its checks on
+GitHub's Windows (P198); not yet tried on a person's PC, and nothing is released.** The
 workflow, the rules, every setting and every code are in [the guide](../../docs/guides/desktop-client.md).
 
 ## Purpose

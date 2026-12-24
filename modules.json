@@ -96,7 +96,7 @@
     {
       "id": "desktop-client",
       "title": "Desktop client (Windows)",
-      "summary": "A Windows 11 app that opens the workspace in its own full-screen browser window and joins the private network with a node of its own, without administrator rights: the window on CEF, the network node with LocalSend and support viewing, and the setup and signed updates (P198; the first version is being built, nothing released).",
+      "summary": "A Windows 11 app that opens the workspace in its own full-screen browser window and joins the private network with a node of its own, without administrator rights: the window on CEF, the network node with LocalSend and support viewing, and the setup and signed updates (P198; the first version is built, nothing released).",
       "readme": "integrations/desktop-client/README.md",
       "paths": [
         "integrations/desktop-client/**",
@@ -113,16 +113,6 @@
           "name": "Chromium Embedded Framework (CEF)",
           "license": "BSD-3-Clause",
           "url": "https://github.com/chromiumembedded/cef"
-        },
-        {
-          "name": "CefSharp",
-          "license": "BSD-3-Clause",
-          "url": "https://github.com/cefsharp/CefSharp"
-        },
-        {
-          "name": ".NET",
-          "license": "MIT",
-          "url": "https://github.com/dotnet/runtime"
         },
         {
           "name": "Tailscale",

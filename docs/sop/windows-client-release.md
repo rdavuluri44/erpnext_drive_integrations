@@ -58,10 +58,14 @@ public half and `update_key_spare` to the new one's. Release a version with thes
    `deployment/upstream-watch.json`).
    To change CEF: `integrations/desktop-client/app/cef.lock.json`, with the publisher's checksum, by pull request.
 2. The checks on GitHub are green for the commit: "Windows client", "Windows client, install and update", "Windows client
-   node". Download the app's package from that run.
+   node".
 3. Choose the version: always higher than the last (`1.2.3`; two to four numbers).
-4. `build.ps1 -App <package> -Config <private profile>\config.json -Version 1.2.3 -Out <empty folder> -Key <key file>`.
-   Without `-Key` nothing is signed; sign later with `pack sign`. A key that does not fit the settings is refused.
+4. **Build the app with this name and version,** on a Windows PC with Visual Studio's C++ tools, CMake, Ninja and Python:
+   `app\tools\build.ps1 -Work <empty folder> -Version 1.2.3 -Name "<the name in config.json>" -Icons <files>`. The package of
+   GitHub's run carries the name "WC" and version 0.1.0 and is refused for a release. Then put the release together:
+   `update\build.ps1 -App <empty folder>\package -Config <private profile>\config.json -Version 1.2.3 -Out <empty folder> -Key <key file>`.
+   Without `-Key` nothing is signed; sign later with `pack sign`. A key that does not fit the settings, and a missing licence
+   notice, are refused.
    Use `-TooOldAfter <date>` only when old versions must stop: people then cannot work until they update.
 5. `pack check --setup setup-1.2.3.exe`: reads the setup file as a PC would.
 6. **Test first:** publish to the test place, and update a test PC from the version staff have now. Sign in, print, download,

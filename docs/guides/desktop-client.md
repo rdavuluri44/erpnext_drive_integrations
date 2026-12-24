@@ -1,8 +1,8 @@
 # The Windows client ("WC")
 
-**State:** step 1, the first version, is being built (P198, 24 December 2026). **Nothing is released, on test or on
-production.** The parts are written and tested one by one; the whole program with the real private network, server and
-phone has not run yet (section 7). Development of this part is assisted by AI agents (see the repository README).
+**State:** step 1, the first version, is built (P198, 25 December 2026). **Nothing is released, on test or on production.**
+The program and its full package pass their checks on GitHub's Windows; with the real private network, server and phone it
+has not run yet (section 7). Development of this part is assisted by AI agents (see the repository README).
 
 ## 1. What it is for, and who uses it
 
@@ -31,8 +31,9 @@ Operator, once per company:
 2. **The approval service** on the control server is the version with `/approve-desktopclient`, and
    `desktopclient_approval.py` lies beside `thinclient_approval.py`
    ([SOP](../sop/thin-client-approval.md), section C).
-3. **The ERP** is the version with the Windows client's calls (section 5). `approval_url` must answer on the ordinary
-   internet: a waiting PC is not on the private network yet.
+3. **The ERP** is the version with the Windows client's calls (section 5). `approval_url` is its call
+   `private_network.waiting.announce`, which takes a post without a sign-in. It must answer on the ordinary internet: a
+   waiting PC is not on the private network yet.
 4. **The signing key and its spare** are made and kept ([SOP](../sop/windows-client-release.md), section A).
 5. **The settings** (`config.json`, section 5) are written in the private deployment profile. In `hosts`, name every
    address of ours that must go through the private network. Name the administrators who may view in `support_admins`.
@@ -76,7 +77,7 @@ belong to Windows.
 |:--|:--|:--|
 | Starting; no network after 8 seconds | "Starting"; "Waiting for the network" | wait |
 | Waits for approval | "This PC needs an administrator's approval" "Give this code to an administrator:" "This page goes on by itself once it is approved." | give the code |
-| Sign-in failed | "The sign-in could not be finished and was ended. Sign in again." **The page exists; the window does not show it yet (P198)** | "Sign in again" |
+| Sign-in failed | "The sign-in could not be finished and was ended. Sign in again." | "Sign in again" |
 | Bluetooth is off | "Bluetooth is off. Turn it on to sign in with your phone." | "Open Bluetooth settings" |
 | No Bluetooth | "Phone sign-in is not available on this PC right now. Ask your administrator." | ask |
 | No connection | "No connection. Trying again by itself." With a last copy: "No connection. This is the last copy. Deciding needs a connection." or "… Changing a task needs a connection." | read, wait |
@@ -85,7 +86,7 @@ belong to Windows.
 | Settings missing | "This program is not set up on this PC. Ask your administrator." | "Close" |
 | The engine does not start | "The program could not start. Restart the PC. If it happens again, ask your administrator." | "Close" |
 | A LocalSend file arrived (the Desk's) | "The file is in your downloads." Failed: "Could not save the file. Nothing was saved." | |
-| A page's download | **no message yet; the agreed one is "The file is in your downloads." with "Open" and "Show in folder" (P198)** | |
+| A page's download, 20 seconds at the bottom of the window | "The file is in your downloads." Failed: "The file was not downloaded. Try again." | "Open", "Show in folder" |
 | Support asks | "Support wants to see your screen" "<name> asks to see this window. Nothing is shown unless you allow it. You can end it at any time." | "Allow", "Decline" |
 | Support is viewing | "Support (<name>) is seeing this window." | "End now" |
 | Quit with unsaved work | "You have unsaved work in <app>. If you close now, it will be lost." | "Keep working", "Close anyway" |
@@ -103,7 +104,7 @@ unless a line says otherwise.
 | Installs and starts with Windows without asking | Owner. Pinning to the taskbar cannot be done without Windows asking the person, so starting with Windows takes its place |
 | Notifications on by default, only while the window is put away, no names and no amounts | Owner: "so the user knows if something is waiting for him"; other people can see the screen |
 | Sign-in by phone only | As on thin clients; no secret on the PC |
-| CEF used directly, with Chromium's sandbox on | The sandbox keeps a page that exploits a flaw away from the person's files. CefSharp runs without it |
+| CEF used directly, with Chromium's sandbox on | The sandbox keeps a page that exploits a flaw away from the person's files. CefSharp runs without it. The trial's window (C#, CefSharp) was replaced by `app/` and removed |
 | Only our own sites load. Another address the person clicks opens in their own browser; anything else is blocked | A smaller target, and no second browser to manage |
 | Browser security fixes **as soon as CEF has them**; when a critical one is late, the owner decides ([SOP](../sop/windows-client-late-browser-fix.md)) | CEF follows Chrome by days; we cannot be faster than CEF |
 | No release to staff before CEF has Chromium 156.0.8078.159 or later | It fixes a critical flaw (CVE-2026-155242) |
@@ -151,7 +152,6 @@ a browser.
 | Our own pages: start, approval, no connection and the others | [`app/pages/`](../../integrations/desktop-client/app/pages/README.md) |
 | Private network, LocalSend, support viewing: `wc-node.exe` (Go) | [`node/`](../../integrations/desktop-client/node/README.md) |
 | Setup, updates, removal (Go) | [`update/`](../../integrations/desktop-client/update/README.md) |
-| The trial window of step 0 (C#, CefSharp), replaced by `app/` | [`shell/`](../../integrations/desktop-client/shell/README.md) |
 | The Desk's part: notifications, unsaved work, last copy, update notice, LocalSend | `erpnext_drive_integrations/www/place_holder.html` (`P198-WC`), `public/session.js`; it knows the WC only by `window.desktopClient` |
 | Which lines may be kept for reading without a connection | `erpnext_drive_integrations/team_tasks/offline_copy.py`, asked with `home?offline=1` |
 | Waiting and approval, shared with the thin clients | `erpnext_drive_integrations/private_network/waiting.py`, `thinclient_approval.py`; `integrations/headscale/desktopclient_approval.py` |
@@ -172,7 +172,7 @@ on this PC"; the log names the rule, never the value.
 | `desk` | none, needed | the Desk's `https` address |
 | `sites` | the Desk's own | other sites that may load: `https://name` or `https://name:port`, no path |
 | `control_url` | empty: no private network | the control server, `https` |
-| `approval_url` | none; needed with `control_url` | the ERP's call `…private_network.waiting.announce`, on the Desk's own origin |
+| `approval_url` | none; needed with `control_url` | the ERP's call `…private_network.waiting.announce` (a post, without a sign-in), on the Desk's own origin |
 | `hosts` | none; needed with `control_url` | `name:port=100.x.y.z:port`, the Desk's name among them. These go through the private network only |
 | `offline_hours` | 12 | 0 (off) to 12 |
 | `support_admins` | none: only devices tagged `tag:admin` | sign-in names, exactly as the control server gives them. **A new administrator needs a new release** (below) |
@@ -218,6 +218,12 @@ whoever is on the list.
 certificates, password boxes, wrong certificates. Given: the clipboard, several downloads after one click, and the
 Desk's calls to the node on this PC.
 
+**Limits to know:**
+- **A script can open an outside site for about 5 seconds after a click or a key.** Chromium counts what a page does in that
+  time as the person's own step. The site opens in the person's own browser, never in our window.
+- **No camera and no microphone**, so no calls and no scanning in this program.
+- **No release to staff until CEF has Chromium 156.0.8078.159** (section 4).
+
 **Refusal and failure codes.** For logs and callers; a person sees only the texts of section 3.
 
 | Where | Codes |
@@ -256,8 +262,8 @@ worthless.
   for administrator rights when it cannot write, switches with two renames that a power cut can leave half done,
   deletes the old version, and checks no signature. NSIS would have needed the same updater of ours, so it was not
   needed either. Inno Setup and WiX were set aside for their licence terms.
-- **Every update is a full download** (198 MB). Sending only the changed parts was measured: 79 instead of 111 MB for
-  the largest file, not worth a second way that can fail. On the disk: 408 MB, twice that with the previous version.
+- **Every update is a full download** (197 MB). Sending only the changed parts was measured: 79 instead of 111 MB for
+  the largest file, not worth a second way that can fail. On the disk: 410 MB, twice that with the previous version.
 - **Phone sign-in is Windows' own window** on Windows 11 from 23H2
   ([passkeys.dev](https://passkeys.dev/docs/reference/windows/)); from 24H2 Windows asks once whether the app may use
   passkeys ([Microsoft](https://learn.microsoft.com/en-us/windows/security/identity-protection/passkeys/)).
@@ -287,19 +293,25 @@ real document):
 - on GitHub's Windows: the setup, update, going back and removal with a stand-in app; the node with Tailscale's own test
   control server, LocalSend both ways against the thin client's code, support viewing of a window.
 
-**The window's own check** (on GitHub's Windows with a stand-in node and Desk, 24 December 2026, commit `c3e11938c`; P198):
-64 of 90 points pass. Seen to work: the approval page, the Desk loading through the private network's port, sandbox and
-bridge, the keys into the Desk and out of an app's frame, the last copy without a connection, support's question with Allow
-and End now, a version that is too old. **Does not work yet, or could not be checked because an earlier point failed:**
-ending the program (closing on "not set up" and with unsaved work ends with an error; processes stay), a link to another site
-opening outside, downloads, the print window, putting the window away with its icon, and letting go of Ctrl after switching.
+**The window's own check** (GitHub's Windows, real keys and mouse, a stand-in node and Desk; commit `ed53a764f`, run
+51652808553; P198): 128 of 128 points pass. Among them: approval, the Desk through the node's port, sandbox and bridge, every
+key of section 4, other sites blocked or opened outside, a refused sign-in, downloads with Windows' mark, the print window
+and a print to PDF, putting away and coming back, a notification and the click on it, the last copy, support's question
+and End now, unsaved work, Windows ending the session, a version that is too old.
 
-**Not tried yet** (P198, step 1's test on two PCs):
-- the finished window with the real node, control server, approval service and ERP;
-- ERP Mobile as the passkey on the phone;
-- a second PC, a clean PC, and a Windows user without administrator rights;
-- a real printer, two monitors, sleep and a changed network;
-- the keys by hand, and in a real document in the office editor;
+**The full package** (the same run): the real app and the real node built, signed with a key made on the spot, installed and
+started with an ordinary user's rights, updated from 1.0.0 to 1.1.0 and removed without a trace. No control server was there, so
+the node did not connect.
+
+**Not tried yet** (P198, step 1's test on real PCs):
+- phone sign-in in this program (only in the trial window), and ERP Mobile as the passkey;
+- the real Desk as the counterpart, and the real node with a control server, the approval service and the ERP;
+- sites that are not in `hosts`, which go directly over the ordinary internet;
+- a real printer, and a page that calls `window.print()` by itself;
+- two monitors, sleep and a changed network;
+- Windows' own keys (Alt+Tab, the Win key, Ctrl+Alt+Del, Win+L), and the keys in a real document in the office editor;
+- notifications as a person sees them;
+- a second PC and a clean PC;
 - LocalSend between two real PCs, and the UltraVNC viewer;
 - a large download through the private network, and many people at once.
 
