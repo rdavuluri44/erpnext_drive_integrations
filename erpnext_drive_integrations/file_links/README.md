@@ -298,7 +298,7 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `erp_mail_links_per_person_day` | 500 | 1 to 10000 | links one person sends with ERP mails in a day (counted apart from `links_per_person_day`) |
 | `erp_attachment_max_mb` | 25 | 1 to 2000 | the largest file attached to an ERP record, in MB (it passes through the server's memory) |
 | `erp_attachments_per_person_day` | 200 | 1 to 5000 | files one person attaches to ERP records in a day |
-| `erp_mail_print_as_link` | 1 | 0 to 1 | a tick box: on, the PDF of a mailed ERP document goes as a link; off, it stays attached |
+| `erp_mail_print_as_link` | 1 | 0 to 1 | a tick box: on, the PDF of a mailed ERP document goes as a link; off, it stays attached. Set to 0 on sites updated before P371, as it ran (owner, 23 December 2026; release patch `operations/patches/decided_settings_values.py`) |
 
 | Setting | Default | Limits | What it is |
 |---|---|---|---|
