@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8" />
+    <title>Extra spaces</title>
+    <script type="text/javascript" src="../v1/plugins.js"></script>
+    <link rel="stylesheet" href="../v1/plugins.css">
+    <style>
+        body { margin: 0; padding: 12px; box-sizing: border-box; font-size: 12px; }
+        p { margin: 4px 0 0; }
+        .lines { height: 290px; overflow-y: auto; border: 1px solid rgba(128, 128, 128, .4); padding: 4px 6px; }
+        .lines label { display: block; padding: 3px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .lines input { margin: 0 6px 0 0; vertical-align: middle; }
+        .lines .sheet { font-weight: bold; padding: 6px 0 2px; }
+        .row { margin-top: 10px; text-align: right; }
+        .row button { margin-left: 8px; min-width: 80px; }
+    </style>
+</head>
+<body>
+    <div id="ask" hidden>
+        <p id="ask-text"></p>
+        <div class="row">
+            <button id="review" class="btn-text-default">Review</button>
+            <button id="not-now" class="btn-text-default">Not now</button>
+        </div>
+    </div>
+    <div id="list" hidden>
+        <div id="lines" class="lines"></div>
+        <div class="row">
+            <button id="clean" class="btn-text-default">Clean ticked</button>
+            <button id="cancel" class="btn-text-default">Cancel</button>
+        </div>
+    </div>
+    <div id="note" hidden>
+        <p id="note-text"></p>
+    </div>
+    <script type="text/javascript" src="scripts/spaceswindow.js"></script>
+</body>
+</html>
