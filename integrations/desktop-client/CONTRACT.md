@@ -41,6 +41,10 @@ that `place_holder.html` calls), so the Desk's screens are shared. Each call car
 <helper_token>`; the Origin must be the Desk's; loopback only. Paths the Windows client does not have answer 404.
 A received file is written to Downloads first, then listed under `received` in `/localsend/status` as `{id, name, size}`,
 or with `failed: true`; `POST /received/<id>/saved` or `/failed` takes it off the list.
+LocalSend is on only between `/session/begin` and the sign-out, as on the thin client: the Desk reads `/session/status`,
+gets a ticket for transfer reports only (`localsend_api.windows_ticket`, one hour, renewed every 30 minutes) and hands it
+over with `/session/begin`. A report refused with `tc_old_ticket` or `ls_signed_out` is kept and sent with the same
+person's next ticket, never another person's. The node sends no Work session events with this ticket.
 
 ## 3. App and Desk: `window.desktopClient`
 
