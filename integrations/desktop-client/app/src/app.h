@@ -28,6 +28,7 @@ struct View {
   std::string state;       // kPage and kBar: what wcPage.state() gives, as JSON
   bool ready = false;      // the page has asked for its state
   bool shown = false;      // kPopup
+  bool above = false;      // a window of its own that stays above all of ours: the bar while support is viewing
   bool asked = false;      // the engine is making it
   std::string next;        // where to go once it is made
 };
@@ -87,16 +88,19 @@ class App {
   void TrayMenu();
   void Notice(const std::string& kind);
 
-  std::shared_ptr<View> MakeView(View::Role role);
+  std::shared_ptr<View> MakeView(View::Role role, bool above = false);
   void Browse(View& view, const std::string& address);
   void LoadDesk();
   // Works out which of our pages belongs in front now, if any, and puts it there.
   void Refresh();
   std::string PageNow(Json& state);
-  void ShowPage(std::shared_ptr<View>& slot, View::Role role, const std::string& page, const Json& state);
+  void ShowPage(std::shared_ptr<View>& slot, View::Role role, const std::string& page, const Json& state, bool above = false);
   void HidePage(std::shared_ptr<View>& slot);
   bool DeskInFront() const;
-  void Act(const std::string& action);
+  bool InFront() const;
+  void KeepBarAbove();
+  void QuestionShown();
+  void Act(const std::string& action, const std::string& id);
   void SignedOut();
   void TellDesk(const std::string& name, const Json& value);
   void Tell(View& view, const std::string& name, const std::string& json);
@@ -147,7 +151,9 @@ class App {
   std::string notice_kind_;
   OfflineCopy offline_;
   std::vector<std::string> unsaved_;
-  std::string ask_id_, ask_name_, on_id_, on_name_;
+  SupportQuestion question_;
+  std::string on_id_, on_name_;
+  bool bar_kept_ = false;
 
   uint64_t files_at_ = 0, check_at_ = 0;
   OutsideRule outside_;

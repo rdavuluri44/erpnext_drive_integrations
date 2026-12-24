@@ -61,7 +61,7 @@ Other names are left alone: the updater has its settings in the same file.
 person, by Windows or because another copy runs; 3 the engine did not start (Windows' message box says so).
 
 Its files are in `data\` of the product's folder (`%LOCALAPPDATA%\wc\data` when it was not installed): the engine's
-`profile`, `node`, and `app.log` (1 MB, the one before is kept). The log never holds an address's query, a
+`profile`, `node`, and `app.log` (1 MB, the one before is kept). The log never holds an address, not even a site's name (only "desk", "own site 2", "outside"), a
 password, a key, a person or a page's text.
 
 ## How it works
@@ -84,7 +84,7 @@ password, a key, a person or a page's text.
 - **Own sites** (`Decide`). Only `desk` and `sites` load, in the page, a frame or a new window. Another web address opens
   in the person's own browser when they clicked it themselves; everything else is blocked and logged. Chromium counts a
   script's step up to 5 seconds after a click or key as the person's, and shows no more than that. So one click or key
-  opens at most one address outside (`OutsideRule`; clicks as Windows reports them to our window, keys as the engine
+  opens at most one address outside (the engine mostly sees to it itself; `OutsideRule` makes sure; clicks as Windows reports them to our window, keys as the engine
   shows them before the page). That one may still be chosen by a script within those 5 seconds.
 - **No Bluetooth** (`AtSignIn`). The page comes only over `sign_in_site`. CEF tells nothing of a page's passkey request,
   and what the page's process says of it is not trusted, so a setting decides.
@@ -97,7 +97,15 @@ password, a key, a person or a page's text.
 - **Last copy** (`OfflineCopy`). In memory only; gone after `offline_hours` (sleep counts), at sign-out and at the end.
 - **Notifications.** Only while put away and only the four agreed texts. They come from the icon beside the clock, so
   Windows needs no package and no shortcut for them.
-- **Downloads** go to the Downloads folder under a cleaned name that never replaces a file, with Windows' mark for files
+- **Scripts, pictures, fonts and connections from elsewhere are not blocked.** The engine could ask us about each one, but
+  not about WebSockets, and it would cost every request a detour. It would also break pages that need them, among them
+  remote pictures in mail and Drive's maps. What a page may fetch is for each site's own content security policy.
+- **Support's question** (`SupportQuestion`). Allow counts only after the question has been in front for a second, and only
+  for the question that was shown; the page and the app each check it. Decline always counts.
+- **Support's bar** is a window of its own above every other window of ours, as long as the viewing runs
+  (`App::KeepBarAbove` looks five times a second). It goes and comes with our window.
+- **Downloads** come only from `desk`, `sites` and `sign_in_site`, or from a page of theirs that made the file itself
+  (`MayDownload`). They go to the Downloads folder under a cleaned name that never replaces a file, with Windows' mark for files
   from another computer; CEF does not set it, and Office's protected view depends on it. A strip at the bottom says so
   for 20 seconds in front of the person. Its Open is only for the person's own click and only for a file with the mark, so
   Windows can still warn; without the mark it shows the folder instead.

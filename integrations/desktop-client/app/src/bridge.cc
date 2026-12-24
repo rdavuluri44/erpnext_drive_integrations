@@ -45,7 +45,7 @@ if (role === 'desk') {
 } else {
   let state = null, waiting = [];
   take = (name, value) => { if (name !== 'state') return; state = value; for (const done of waiting) done(state); waiting = []; fire('state', state); };
-  api = {on, state: () => state || new P((done) => waiting.push(done)), act: (name) => say('act', name)};
+  api = {on, state: () => state || new P((done) => waiting.push(done)), act: (name) => (state && state.id ? say('act', name, state.id) : say('act', name))};
 }
 defineProperty(window, role === 'desk' ? 'desktopClient' : 'wcPage', {value: freeze(api), enumerable: true, writable: false, configurable: false});
 say('hello');

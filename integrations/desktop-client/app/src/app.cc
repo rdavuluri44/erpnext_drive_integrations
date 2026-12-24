@@ -87,7 +87,9 @@ void App::Layout() {
   SetWindowPos(close_, nullptr, r.right - button, 0, button, strip, SWP_NOZORDER | SWP_NOACTIVATE);
   if (bar_ && !bar_->page.empty()) {
     int height = Scaled(window_, kBarHeight);
-    SetWindowPos(bar_->host, nullptr, 0, top, r.right, height, SWP_NOZORDER | SWP_NOACTIVATE);
+    POINT at{0, top};
+    ClientToScreen(window_, &at);
+    SetWindowPos(bar_->host, nullptr, at.x, at.y, r.right, height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     top += height;
   }
   int bottom = r.bottom;
@@ -134,6 +136,7 @@ LRESULT App::OnMain(UINT m, WPARAM w, LPARAM l) {
       if (w != SIZE_MINIMIZED) { FitMonitor(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST)); Layout(); }
       AwayChanged(w == SIZE_MINIMIZED);
       return 0;
+    case WM_MOVE: Layout(); return 0;      // the bar is a window of its own
     case WM_DISPLAYCHANGE:
     case WM_DPICHANGED: FitMonitor(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST)); Layout(); return 0;
     case WM_ACTIVATE:
@@ -182,7 +185,9 @@ LRESULT CALLBACK App::ViewProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       if (v->role != View::kPage && v->role != View::kBar)
         for (int click : {WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_XBUTTONDOWN, WM_POINTERDOWN}) if (LOWORD(w) == click) g_app->Act();
       break;
-    case WM_CLOSE:   // a window a page opened; the page may still ask about unsaved work
+    case WM_CLOSE:
+      if (v->above) { g_app->PutAway(); return 0; }
+      // A window a page opened; the page may still ask about unsaved work
       if (v->browser) v->browser->GetHost()->CloseBrowser(false);
       return 0;
   }
@@ -207,7 +212,55 @@ void App::AwayChanged(bool away) {
   Log(away ? "window: put away" : "window: in front");
   TellDesk("visible", !away);
   if (node_) node_->Send(Json::Object().Set("t", "window").Set("hwnd", std::to_string(reinterpret_cast<uintptr_t>(window_))).Set("visible", !away));
-  if (!away) OnWindowThread([] { if (g_app) g_app->Focus(); });
+  if (away) return;
+  QuestionShown();
+  OnWindowThread([] {
+    if (!g_app || g_app->ending_) return;
+    // Windows brings the bar back with us, also when the viewing ended meanwhile.
+    if (g_app->bar_ && g_app->bar_->page.empty()) ShowWindow(g_app->bar_->host, SW_HIDE);
+    g_app->Refresh();
+    g_app->Focus();
+  });
+}
+
+bool App::InFront() const {
+  HWND front = GetForegroundWindow();
+  return front && (front == window_ || (bar_ && front == bar_->host));
+}
+
+// Again and again while support is viewing: any window of ours may come up over the bar (one a page opened, the engine's
+// own), and none may hide it. Windows of other programs stay where they are.
+void App::KeepBarAbove() {
+  if (ending_ || !bar_ || bar_->page.empty()) { bar_kept_ = false; return; }
+  OnWindowThread([] { if (g_app) g_app->KeepBarAbove(); }, 200);
+  if (away_ || !bar_->host) return;
+  struct Look { HWND bar, first, before; bool above; } look{bar_->host, nullptr, nullptr, false};
+  EnumWindows([](HWND h, LPARAM l) -> BOOL {
+    auto& k = *reinterpret_cast<Look*>(l);
+    if (h == k.bar) { k.above = true; return TRUE; }
+    DWORD process = 0;
+    GetWindowThreadProcessId(h, &process);
+    if (process == GetCurrentProcessId() && IsWindowVisible(h) && !IsIconic(h)) { k.first = h; return FALSE; }
+    k.before = h;
+    return TRUE;
+  }, reinterpret_cast<LPARAM>(&look));
+  if (!look.first) return;
+  auto topmost = [](HWND h) { return h && (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOPMOST); };
+  auto put = [&](HWND after) { SetWindowPos(look.bar, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER); };
+  if (topmost(look.first)) {      // a video in its own small window, for one
+    if (!look.above) put(HWND_TOPMOST);
+    return;
+  }
+  if (topmost(look.bar)) put(HWND_NOTOPMOST);
+  else if (look.above) return;
+  put(look.before && !topmost(look.before) ? look.before : HWND_TOP);
+}
+
+// The question came up, changed or came out from behind something: both sides count its second from here.
+void App::QuestionShown() {
+  if (!question_.open() || !page_ || page_->page != "support-ask" || !page_->ready) return;
+  question_.Shown(GetTickCount64());
+  Tell(*page_, "state", page_->state);
 }
 
 // ---- the icon beside the clock, and notifications -------------------------------------------------------------------
@@ -258,13 +311,15 @@ void App::Notice(const std::string& kind) {
 
 // ---- views -----------------------------------------------------------------------------------------------------------
 
-std::shared_ptr<View> App::MakeView(View::Role role) {
+std::shared_ptr<View> App::MakeView(View::Role role, bool above) {
   auto v = std::make_shared<View>();
   v->role = role;
+  v->above = above;
   // Before the window exists, so that its first messages find it.
   all_.push_back(v);
   if (role != View::kPopup) {
-    v->host = CreateWindowExW(0, kViewClass, L"", WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 10, 10, window_, nullptr, instance_, nullptr);
+    v->host = CreateWindowExW(above ? WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE : 0, kViewClass, L"", (above ? WS_POPUP : WS_CHILD) | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+                              0, 0, 10, 10, window_, nullptr, instance_, nullptr);
   }
   return v;
 }
@@ -298,7 +353,7 @@ void App::Created(View& view) {
   SetWindowPos(view.browser->GetHost()->GetWindowHandle(), nullptr, 0, 0, r.right, r.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
   if (ending_) { view.browser->GetHost()->CloseBrowser(true); return; }
   if (auto next = std::exchange(view.next, ""); !next.empty()) view.browser->GetMainFrame()->LoadURL(next);
-  if (view.role != View::kPopup && GetForegroundWindow() == window_) Focus();
+  if (view.role != View::kPopup && InFront()) Focus();
 }
 
 void App::Closed(View& view) {
@@ -320,7 +375,7 @@ void App::Closed(View& view) {
     if (all_.empty()) OnWindowThread([] { OnWindowThread([] { CefQuitMessageLoop(); }); });   // after the windows, and what the engine put in line
     return;
   }
-  if (keep->role == View::kPopup) { if (!away_) SetForegroundWindow(window_); return; }
+  if (keep->role == View::kPopup) { QuestionShown(); if (!away_) SetForegroundWindow(window_); return; }
   if (was_desk) { desk_loaded_ = desk_trying_ = false; retry_at_ = GetTickCount64() + 1000; }
   Layout();
   Refresh();
@@ -351,8 +406,8 @@ void App::ShowPopup(View& view) {
 bool App::MayTakeKeyboard(View& view, bool by_itself) {
   if (ending_ || away_) return false;
   HWND front = GetForegroundWindow();
-  if (view.role == View::kPopup) return !by_itself || front == view.host || front == window_;
-  return !by_itself || (front == window_ && view.role != View::kBar);
+  if (view.role == View::kPopup) return !by_itself || front == view.host || InFront();
+  return !by_itself || (InFront() && view.role != View::kBar);
 }
 
 void App::OpenWindow(const std::string& address) { Browse(*NewPopup(0, 0), address); }
@@ -391,7 +446,7 @@ std::string App::PageNow(Json& s) {
   if (!configured_) return "not-set-up";
   if (too_old_) { s.Set("code", update_state_); return "too-old"; }
   if (asking_) { s.Set("app", Json::Strings(unsaved_)); return "unsaved"; }
-  if (!ask_id_.empty()) { s.Set("name", ask_name_); return "support-ask"; }
+  if (question_.open()) { s.Set("name", question_.name()).Set("id", question_.id()); return "support-ask"; }
   if (needs_approval_) { s.Set("code", approval_code_); return "approval"; }
   bool lost = desk_failed_ || (lost_at_ && GetTickCount64() - lost_at_ > 5000);
   if (lost && desk_ever_) {
@@ -420,7 +475,8 @@ void App::Refresh() {
   if (on_id_.empty()) {
     HidePage(bar_);
   } else {
-    ShowPage(bar_, View::kBar, "support-bar", Json::Object().Set("name", on_name_));
+    ShowPage(bar_, View::kBar, "support-bar", Json::Object().Set("name", on_name_), true);
+    if (!std::exchange(bar_kept_, true)) KeepBarAbove();
   }
   if (!note_left_) {
     HidePage(note_);
@@ -432,21 +488,23 @@ void App::Refresh() {
 // Hidden and emptied, never closed: when an area inside our window closes, the engine sends "close" to the whole window.
 void App::HidePage(std::shared_ptr<View>& slot) {
   if (!slot || slot->page.empty()) return;
+  bool front = InFront();
   ShowWindow(slot->host, SW_HIDE);
   slot->page.clear();
   slot->state.clear();     // the last copy does not stay in a page nobody sees
   slot->ready = false;
   Browse(*slot, "about:blank");
   Layout();
-  if (GetForegroundWindow() == window_) Focus();
+  if (front && slot->above) SetForegroundWindow(window_);
+  if (front) Focus();
 }
 
-void App::ShowPage(std::shared_ptr<View>& slot, View::Role role, const std::string& page, const Json& more) {
+void App::ShowPage(std::shared_ptr<View>& slot, View::Role role, const std::string& page, const Json& more, bool above) {
   Json state = Json::Object();
   state.Set("page", page);
   for (auto& [name, value] : more.object) state.Set(name, value);
   auto text = state.Write();
-  if (!slot) slot = MakeView(role);
+  if (!slot) slot = MakeView(role, above);
   if (slot->page != page) {
     Log("page: " + page);
     slot->page = page;
@@ -455,12 +513,14 @@ void App::ShowPage(std::shared_ptr<View>& slot, View::Role role, const std::stri
     Browse(*slot, std::string(kPagesOrigin) + "/" + page + ".html");
   } else if (slot->state != text) {
     slot->state = text;
-    if (slot->ready) Tell(*slot, "state", text);
+    if (slot->ready && page != "support-ask") Tell(*slot, "state", text);
+    if (page == "support-ask") QuestionShown();
   }
-  if (!(GetWindowLongPtrW(slot->host, GWL_STYLE) & WS_VISIBLE)) {
+  // The bar would show itself although our window is put away; it comes when we do.
+  if (!(above && away_) && !(GetWindowLongPtrW(slot->host, GWL_STYLE) & WS_VISIBLE)) {
     SetWindowPos(slot->host, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     Layout();
-    if (role == View::kPage && GetForegroundWindow() == window_) Focus();
+    if (role == View::kPage && InFront()) Focus();
   }
 }
 
@@ -496,7 +556,7 @@ void App::Loaded(View& view, int status, const std::string& address) {
 }
 
 void App::LoadFailed(View& view, int code, const std::string& address) {
-  Log("page: did not load, " + std::to_string(code) + (address.empty() ? "" : " at " + Place(address)));
+  Log("page: did not load, " + std::to_string(code) + (address.empty() ? "" : ", " + Kind(config_, address)));
   if (view.role != View::kDesk) return;
   desk_trying_ = desk_loaded_ = false;
   desk_failed_ = true;
@@ -546,8 +606,11 @@ void App::Said(View& view, const std::string& name, const std::string& args) {
   if (ending_) return;
   if (view.role == View::kPage || view.role == View::kBar) {
     auto call = ParsePageCall(view.page, name, args);
-    if (call.what == Call::kHello) { view.ready = true; Tell(view, "state", view.state.empty() ? "{}" : view.state); }
-    else if (call.what == Call::kAct) Act(call.text);
+    if (call.what == Call::kHello) {
+      view.ready = true;
+      if (view.page == "support-ask") QuestionShown(); else Tell(view, "state", view.state.empty() ? "{}" : view.state);
+    }
+    else if (call.what == Call::kAct) Act(call.text, call.id);
     else Log("bridge: a page's call was refused");
     return;
   }
@@ -574,12 +637,12 @@ void App::SignedOut() {
   offline_.Clear();
   notices_.Clear();
   unsaved_.clear();
-  ask_id_.clear();
+  question_.Clear();
   if (node_) node_->Send(Json::Object().Set("t", "signed_out"));
   Refresh();
 }
 
-void App::Act(const std::string& action) {
+void App::Act(const std::string& action, const std::string& id) {
   if (action == "sign_in") { desk_loaded_ = false; LoadDesk(); Refresh(); }
   else if (action == "open_file" || action == "show_file") {
     // The page only says which button: the file is the one we saved. Without Windows' mark it is shown, not opened.
@@ -593,8 +656,10 @@ void App::Act(const std::string& action) {
   else if (action == "update_now" || action == "retry") Update(false);
   else if (action == "close") OnWindowThread([] { if (g_app) g_app->End(); });    // not from inside the page's own message
   else if (action == "allow" || action == "decline") {
-    if (node_ && !ask_id_.empty()) node_->Send(Json::Object().Set("t", "support_answer").Set("id", ask_id_).Set("allow", action == "allow"));
-    ask_id_.clear();
+    bool allow = action == "allow";
+    if (!question_.Counts(allow, id, GetTickCount64())) { Log("support: an answer too early or to another question does not count"); return; }
+    if (node_) node_->Send(Json::Object().Set("t", "support_answer").Set("id", id).Set("allow", allow));
+    question_.Clear();
     Refresh();
   } else if (action == "end_support") {
     if (node_) node_->Send(Json::Object().Set("t", "support_end").Set("id", on_id_));
@@ -640,8 +705,8 @@ void App::WatchCtrl() {
 bool App::MayGo(const Move& move, const char* what) {
   auto go = Decide(config_, move);
   if (go == Go::kLoad) return true;
-  if (go == Go::kBlock) { Log(std::string("site: blocked in a ") + what + ", " + Place(move.address)); return false; }
-  if (!outside_.Take(GetTickCount64())) { Log(std::string("site: a click opens one, not a second in a ") + what + ", " + Place(move.address)); return false; }
+  if (go == Go::kBlock) { Log(std::string("site: blocked in a ") + what + ", " + Kind(config_, move.address)); return false; }
+  if (!outside_.Take(GetTickCount64())) { Log(std::string("site: a click opens one, not a second in a ") + what + ", " + Kind(config_, move.address)); return false; }
   Log("site: opened outside");
   OpenOutside(move.address);
   return false;
@@ -679,7 +744,7 @@ void App::StartNode() {
     e.says = [this](const NodeSays& s) { NodeSaid(s); };
     e.ended = [this](int seconds) {
       node_connected_ = false;
-      ask_id_.clear();
+      question_.Clear();
       on_id_.clear();
       if (!lost_at_) lost_at_ = GetTickCount64();
       Refresh();
@@ -702,13 +767,13 @@ void App::NodeSaid(const NodeSays& s) {
     else if (!lost_at_) lost_at_ = GetTickCount64();
     if (node_connected_ && !desk_loaded_ && !desk_trying_) { if (node_open_ && !too_old_) LoadDesk(); }
   } else if (s.what == NodeSays::kSupportAsk) {
-    if (ask_id_.empty() && on_id_.empty()) { ask_id_ = s.id; ask_name_ = s.name; if (away_) Bring(); }
+    if (!question_.open() && on_id_.empty()) { question_.Ask(s.id, s.name); if (away_) Bring(); }
   } else if (s.what == NodeSays::kSupportStarted) {
-    if (ask_id_ == s.id) ask_id_.clear();
+    if (question_.id() == s.id) question_.Clear();
     on_id_ = s.id;
     on_name_ = s.name;
   } else if (s.what == NodeSays::kSupportEnded) {
-    if (ask_id_ == s.id) ask_id_.clear();
+    if (question_.id() == s.id) question_.Clear();
     if (on_id_ == s.id) on_id_.clear();
   }
   Refresh();
@@ -835,6 +900,7 @@ void App::End() {
   offline_.Clear();
   FlushSignIn();
   Tray(false);
+  if (bar_) ShowWindow(bar_->host, SW_HIDE);
   ShowWindow(window_, SW_HIDE);
   node_ = nullptr;      // closes its stdin and waits for it
   auto views = all_;

@@ -175,6 +175,13 @@ def rect(window):
     return r.left, r.top, r.right, r.bottom
 
 
+def root_at(x, y):
+    """The window of its own that is seen at this point."""
+    user32.WindowFromPoint.argtypes, user32.WindowFromPoint.restype = [w.POINT], w.HWND
+    user32.GetAncestor.argtypes, user32.GetAncestor.restype = [w.HWND, w.UINT], w.HWND
+    return user32.GetAncestor(user32.WindowFromPoint(w.POINT(int(x), int(y))), 2)
+
+
 def _send(*inputs):
     block = (Input * len(inputs))(*inputs)
     if user32.SendInput(len(inputs), block, sizeof(Input)) != len(inputs):

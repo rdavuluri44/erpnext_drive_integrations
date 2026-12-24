@@ -71,8 +71,6 @@ static void Addresses() {
     CHECK(!ParseAddress(s));
   CHECK(IsAppAddress("http://localhost:8080/"));
   CHECK(!IsAppAddress("http://a.example/"));
-  CHECK(Place("https://erp.example.com/app?code=1#token=2") == "erp.example.com/app");
-  CHECK(Place("data:text/html,private") == "(other)");
 }
 
 static std::string With(const char* more) { return std::string("{\"desk\":\"https://erp.example.com/app\"") + more + "}"; }
@@ -114,6 +112,39 @@ static void Settings() {
   CHECK(sign_in("https://erp.example.com"));
   for (auto bad : {"https://other.example.com", "https://sso.example.com:444", "http://sso.example.com", "https://sso.example.com/x", "sso.example.com", "https://so.example.com"}) CHECK(!sign_in(bad));
   CHECK(!ParseConfig(With(",\"sign_in_site\":\"https://erp.example.com\""), why));      // without hosts
+}
+
+static void Kinds() {
+  std::string why;
+  auto c = *ParseConfig(With(",\"sites\":[\"https://a.example.com\",\"https://b.example.com:444\"]"), why);
+  struct { const char* address; const char* kind; } all[] = {
+      {"https://erp.example.com/app/person?code=1#token=2", "desk"}, {"https://a.example.com/s/share-token", "own site 1"}, {"https://b.example.com:444/x", "own site 2"},
+      {"blob:https://a.example.com/1", "own site 1"}, {"https://b.example.com/x", "outside"}, {"https://out.example/written-by-a-page", "outside"},
+      {"data:text/html,private", "outside"}, {"", "outside"}, {"https://wc.invalid/start.html", "own page"}};
+  for (auto& k : all) CHECK(Kind(c, k.address) == k.kind);
+  c.sign_in_site = "https://a.example.com";
+  CHECK(Kind(c, "https://a.example.com/flow") == "sign-in site");
+
+  for (auto good : {"https://erp.example.com/f.pdf", "https://a.example.com/f", "blob:https://erp.example.com/1", "data:text/csv,a"}) CHECK(MayDownload(c, good));
+  for (auto bad : {"https://out.example/f.pdf", "https://b.example.com/f", "http://erp.example.com/f", "blob:https://out.example/1", "blob:null/1", "file:///C:/f", "ftp://a.example.com/f", ""})
+    CHECK(!MayDownload(c, bad));
+}
+
+static void Question() {
+  SupportQuestion q;
+  CHECK(!q.open() && !q.Counts(true, "", 5000) && !q.Counts(false, "", 5000));
+  q.Ask("s1", "A");
+  CHECK(q.open() && !q.Counts(true, "s1", 5000) && q.Counts(false, "s1", 5000));      // not in front yet
+  q.Shown(5000);
+  CHECK(!q.Counts(true, "s1", 5000) && !q.Counts(true, "s1", 5999) && q.Counts(true, "s1", 6000));
+  CHECK(q.Counts(false, "s1", 5000));
+  q.Shown(7000);       // it was behind something
+  CHECK(!q.Counts(true, "s1", 7500) && q.Counts(true, "s1", 8000));
+  q.Clear();
+  q.Ask("s2", "B");     // a press on the page that still showed s1 is no answer to s2
+  q.Shown(9000);
+  CHECK(!q.Counts(true, "s1", 20000) && !q.Counts(false, "s1", 20000) && !q.Counts(true, "", 20000));
+  CHECK(q.Counts(true, "s2", 20000));
 }
 
 static void Outside() {
@@ -222,7 +253,9 @@ static void Calls() {
   CHECK(what("run", "[]") == Call::kBad);
   CHECK(ParseDeskCall("unsaved", std::string(kCallMost + 1, ' ')).what == Call::kBad);
 
-  CHECK(ParsePageCall("support-ask", "act", "[\"allow\"]").text == "allow");
+  CHECK(ParsePageCall("support-ask", "act", "[\"allow\",\"s1\"]").text == "allow" && ParsePageCall("support-ask", "act", "[\"decline\",\"s1\"]").id == "s1");
+  for (auto s : {"[\"allow\"]", "[\"allow\",\"\"]", "[\"allow\",1]", "[\"allow\",\"s1\",\"s2\"]"}) CHECK(ParsePageCall("support-ask", "act", s).what == Call::kBad);     // which question?
+  CHECK(ParsePageCall("support-bar", "act", "[\"end_support\",\"s1\"]").what == Call::kBad);
   CHECK(ParsePageCall("start", "act", "[\"allow\"]").what == Call::kBad);        // only what the page in front can say
   CHECK(ParsePageCall("unsaved", "act", "[\"keep_working close_anyway\"]").what == Call::kBad);
   CHECK(ParsePageCall("start", "hello", "[]").what == Call::kHello);
@@ -318,7 +351,7 @@ static void JsonText() {
 
 int main() {
   setvbuf(stdout, nullptr, _IONBF, 0);
-  Keys(); NoHooks(); Addresses(); Settings(); Sites(); Outside(); Proxy(); NodeLines(); Calls(); Offline(); Files(); Versions(); JsonText();
+  Keys(); NoHooks(); Addresses(); Settings(); Sites(); Outside(); Kinds(); Question(); Proxy(); NodeLines(); Calls(); Offline(); Files(); Versions(); JsonText();
   printf("%d checks, %d wrong\n", g_done, g_wrong);
   return g_wrong != 0;
 }

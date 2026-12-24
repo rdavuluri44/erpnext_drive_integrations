@@ -89,6 +89,7 @@ async function open(name, state, {width = 1920, height = 1080, dark = false} = {
     close: () => send('Target.closeTarget', {targetId})};
 }
 
+const WAITS = 1300;     // longer than Allow waits
 const STRIPS = ['support-bar', 'download'];
 const LAST = 'No connection. This is the last copy.';
 // page, state, the exact text shown, the buttons and what each one says to the app
@@ -118,7 +119,8 @@ test('every situation shows the agreed text, and each button says its own word',
     assert.equal(await p.texts(), text, name);
     assert.deepEqual(await p.run(`[...document.querySelectorAll('button')].filter(b=>b.offsetParent).map(b=>b.innerText)`), Object.keys(buttons), name);
     for (const [label, word] of Object.entries(buttons)) {
-      await p.run(`said.length=0;tell(wcPage.state())`);
+      if (word === 'allow') { await p.run(`tell(wcPage.state())`); await wait(WAITS); }
+      await p.run(word === 'allow' ? 'said.length=0' : `said.length=0;tell(wcPage.state())`);
       await p.run(`[...document.querySelectorAll('button')].forEach(b=>b.click())`);
       assert.deepEqual(await p.run('said'), [], `${name}: a script's click must not count`);
       await p.click(label);
@@ -154,10 +156,36 @@ test('the keyboard: Enter on the safe choice; an unasked Enter never allows supp
   const ask = await open('support-ask', {name: 'A'});
   await ask.key('Enter', 13);
   assert.deepEqual(await ask.run('said'), []);
+  await wait(WAITS);
   await ask.key('Tab', 9);
   await ask.key('Enter', 13);
   assert.deepEqual(await ask.run('said'), ['allow']);
   await ask.close();
+});
+
+test('Allow does nothing for the first second after the question appears or changes; Decline always works', async () => {
+  const p = await open('support-ask', {name: 'A', id: '1'});
+  const begin = () => p.run(`said.length=0;tell({name:'B',id:'2'})`);
+  await begin();
+  for (let i = 0; i < 5; i++) { await p.click('Allow'); await wait(80); }
+  assert.deepEqual(await p.run('said'), [], 'the mouse');
+  await begin();
+  await p.run(`document.querySelector('[data-act=allow]').focus()`);
+  await p.key('Enter', 13);
+  await p.key(' ', 32);
+  assert.deepEqual(await p.run('said'), [], 'the keyboard');
+  await begin();
+  const [x, y] = await p.run(`(()=>{const r=document.querySelector('[data-act=allow]').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`);
+  await p.s('Input.dispatchMouseEvent', {type: 'mousePressed', x, y, button: 'left', clickCount: 1});
+  await wait(WAITS);
+  await p.s('Input.dispatchMouseEvent', {type: 'mouseReleased', x, y, button: 'left', clickCount: 1});
+  assert.deepEqual(await p.run('said'), [], 'pressed too early, released later');
+  await p.click('Allow');
+  assert.deepEqual(await p.run('said'), ['allow'], 'after the second');
+  await begin();
+  await p.click('Decline');
+  assert.deepEqual(await p.run('said'), ['decline']);
+  await p.close();
 });
 
 test('a new state changes the page: the update runs, fails and can be tried again', async () => {

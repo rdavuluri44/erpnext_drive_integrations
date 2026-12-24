@@ -6,6 +6,7 @@ import faulthandler
 import json
 import os
 import pathlib
+import re
 import secrets
 import shutil
 import socket
@@ -70,9 +71,14 @@ class Wc:
     def away(self):
         return bool(win.user32.IsIconic(self.window))
 
+    def named(self, name):
+        """In our window and in the bar, which is a window of its own."""
+        others = [h for h in win.windows(self.process.pid) if h != self.window and win.class_of(h) == "wc-view"]
+        return win.named(self.window, name) + [f for h in others for f in win.named(h, name)]
+
     def press_button(self, name):
         """Clicks a button of our page with the mouse; the strip's own Close is not one of them."""
-        found = until(lambda: self.process.poll() is not None or [f for f in win.named(self.window, name) if f[0] == "Button" and f[2] > 22], 30)
+        found = until(lambda: self.process.poll() is not None or [f for f in self.named(name) if f[0] == "Button" and f[2] > 22], 30)
         if found is None or found is True:
             return False
         win.click(*found[-1][1:])
@@ -216,12 +222,12 @@ def sites_rule(wc):
     time.sleep(6)
     at = len(log())
     desk("void setTimeout(() => { location.href = 'https://other.example.com/x?secret=1' })")
-    check("another site is blocked in the page", logged("site: blocked in a page, other.example.com/x", at))
-    check("and the log has no query", "secret" not in log())
+    check("another site is blocked in the page", logged("site: blocked in a page, outside", at))
     desk("const f = document.createElement('iframe'); f.src = 'https://other.example.com/f'; document.body.append(f); 0")
-    check("in a frame", logged("site: blocked in a frame, other.example.com/f", at))
+    check("in a frame", logged("site: blocked in a frame, outside", at))
+    at = len(log())
     desk("const g = document.createElement('iframe'); g.src = 'https://app.example.com/away'; document.body.append(g); 0")
-    check("after a redirect", logged("site: blocked in a frame, other.example.com/", at))
+    check("after a redirect", logged("site: blocked in a frame, outside", at))
     desk("document.getElementById('do').onclick = () => { setTimeout(() => window.open('https://other.example.com/p'), 0) }")
     check("the Desk is still there", desk("1 + 1") == 2)
     check("nothing was asked of it", not any(a.startswith("other.") for a in node.asked), node.asked)
@@ -284,6 +290,13 @@ def files(wc):
     check("the page is still there", desk("1 + 1") == 2)
     time.sleep(1)
     picture("4-download")
+    at = len(log())
+    desk(f"a.href = 'https://other.example.com/{name}-x.csv'; a.download = '{name}-x.csv'; a.click(); a.removeAttribute('download'); 0")
+    check("a download from another site is blocked", logged("download: blocked, outside", at) or logged("site: blocked in a page, outside", at, 1), log()[at:])
+    check("nothing was asked of it, and no file came", not any(downloads.glob(f"{name}-x*")) and not any(a.startswith("other.") for a in node.asked), node.asked)
+    desk(f"a.href = URL.createObjectURL(new Blob(['x'])); a.download = '{name}-b.csv'; a.click(); a.removeAttribute('download'); 0")
+    check("a file that the Desk makes itself comes", until((downloads / f"{name}-b.csv").exists))
+    time.sleep(1)
     at = len(log())
     check("Show in folder shows it", wc.press_button("Show in folder") and until(lambda: any(win.class_of(h) == "CabinetWClass" for h in win.windows())))
     check("and the strip goes, not the window", until(lambda: not win.named(wc.window, "Show in folder"), 5) and not wc.away())
@@ -390,14 +403,72 @@ def support(wc):
     time.sleep(1.5)
     picture("9-support-ask")
     check("with the person's name", until(lambda: win.named(wc.window, "Support person"), 15))
+    question_waits()
+    node.say(t="support_ask", id="s1", name="Support person")
+    time.sleep(3)
     check("Allow goes to the node", wc.press_button("Allow") and until(lambda: {"t": "support_answer", "id": "s1", "allow": True} in node.said("support_answer")), node.said("support_answer"))
     node.say(t="support_started", id="s1", name="Support person")
     check("the bar is there", logged("page: support-bar", at))
     time.sleep(1.5)
     picture("10-support-bar")
+    bar_above(wc)
     check("End now goes to the node", wc.press_button("End now") and until(lambda: node.said("support_end")))
     time.sleep(2)
-    check("the bar goes, not the window", not wc.away() and not win.named(wc.window, "End now"))
+    check("the bar goes, not the window", not wc.away() and not wc.named("End now"))
+
+
+def question_waits():
+    """Allow does nothing in the first second, whatever the mouse is doing; Decline always works."""
+    allow, decline = ([f for f in win.named(running.window, n) if f[0] == "Button"][-1][1:] for n in ("Allow", "Decline"))
+    answers = lambda who: [m["allow"] for m in node.said("support_answer") if m["id"] == who]
+    win.click(*decline)
+    check("Decline goes to the node", until(lambda: answers("s1") == [False], 5), node.said("support_answer"))
+    node.heard[:] = [m for m in node.heard if m.get("t") != "support_answer"]
+    time.sleep(1)
+    at = len(log())
+    node.say(t="support_ask", id="s2", name="Support person")
+    end = time.monotonic() + 15
+    while time.monotonic() < end:
+        win.click(*allow)
+        if "page: support-ask" in log()[at:]:
+            end = min(end, time.monotonic() + 0.7)
+    check("clicking while the question comes up allows nothing", "page: support-ask" in log()[at:] and answers("s2") == [], (answers("s2"), log()[at:]))
+    end = time.monotonic() + 5
+    while time.monotonic() < end and not answers("s2"):
+        win.click(*decline)
+    check("Decline works at once", answers("s2") == [False], answers("s2"))
+    time.sleep(1)
+
+
+def bar_above(wc):
+    """A window that a page opened, as large as the screen, does not hide the bar."""
+    bar = next((h for h in win.windows(wc.process.pid) if win.class_of(h) == "wc-view" and win.rect(h)[3] - win.rect(h)[1] < 100), None)
+    if not check("the bar is a window of ours", bar):
+        return
+    left, top, right, bottom = win.rect(bar)
+    seen = lambda: all(win.root_at(x, (top + bottom) // 2) == bar for x in (left + 40, (left + right) // 2, right - 40))
+    check("the bar is in sight", seen())
+    before = win.windows(wc.process.pid)
+    desk("document.getElementById('do').onclick = () => window.open('https://app.example.com/page', '_blank', 'width=500,height=300')")
+    win.click(300, strip(wc) + 40)
+    other = until(lambda: [h for h in win.windows(wc.process.pid) if h not in before and win.class_of(h) == "wc-view"], 15)
+    if not check("a window comes up while support is viewing", other):
+        return
+    win.user32.ShowWindowAsync(other[0], 3)
+    time.sleep(2)
+    a, b, c, d = win.rect(other[0])
+    check("it covers the place of the bar", a <= left and b <= top and c >= right and d >= bottom, (win.rect(other[0]), win.rect(bar)))
+    win.click((left + right) // 2, bottom + 200)
+    time.sleep(1)
+    check("the bar stays in sight above it", seen())
+    picture("10-support-bar-above")
+    win.user32.PostMessageW(wc.window, 0x10, 0, 0)
+    check("put away, the bar goes too", until(wc.away, 5) and not win.user32.IsWindowVisible(bar))
+    back()
+    check("and comes back with the window", until(lambda: win.user32.IsWindowVisible(bar) and seen(), 5))
+    win.user32.PostMessageW(other[0], 0x10, 0, 0)
+    until(lambda: other[0] not in win.windows(wc.process.pid), 10)
+    sites.jobs.pop("page", None)
 
 
 def update_ready(wc):
@@ -415,18 +486,19 @@ def outside_link(wc):
     time.sleep(6)
     at = len(log())
     desk("setTimeout(() => { window.open('https://other.example.com/script'); location.href = 'https://other.example.com/script' }, 0); 0")
-    check("a script without a click opens none", logged("site: blocked in a page, other.example.com/script", at) and "opened outside" not in log()[at:], log()[at:])
+    check("a script without a click opens none", logged("site: blocked in a page, outside", at) and "opened outside" not in log()[at:], log()[at:])
 
     top, at = strip(wc) + 40, len(log())
     desk("document.getElementById('do').outerHTML = '<button id=do style=\"position:fixed;left:200px;top:20px;width:200px;height:40px\">x</button>';"
-         "document.getElementById('do').onclick = () => { window.clicked = 1; for (const n of [0, 1, 2, 3]) setTimeout(() => { location.href = 'https://other.example.com/n' + n }, n * 1000) }; 0")
+         "document.getElementById('do').onclick = () => { window.steps = 0; const to = 'https://other.example.com/', a = document.createElement('a'); a.href = to; a.target = '_blank'; document.body.append(a);"
+         "[() => window.open(to), () => { location.href = to }, () => a.click(), () => window.open(to), () => { location.href = to }].forEach((go, n) => setTimeout(() => { go(); window.steps++ }, n * 800)) }; 0")
     back()      # the browser from before may have come in front late
     win.click(300, top)
     logged("site: opened outside", at)
     time.sleep(5)
-    check("the click arrived", desk("window.clicked") == 1)
+    check("the click arrived, and the script did all it wanted", desk("window.steps") == 5)
     new = log()[at:]
-    check("one click opens one, however long a script goes on", new.count("site: opened outside") == 1 and "site: a click opens one, not a second in a page" in new, new)
+    check("one click opens one, however long a script goes on", new.count("site: opened outside") == 1, new)
     back()
 
     time.sleep(6)
@@ -539,6 +611,7 @@ try:
         running.ended()
     next_start()
     too_old()
+    check("the log names no site and no path", not re.search(r"example|secret|[/\\]", log()), re.findall(r".*(?:example|secret|[/\\]).*", log())[:5])
 finally:
     picture("last")
     if any(p.poll() and p.returncode >= 0x80000000 for p in started):
