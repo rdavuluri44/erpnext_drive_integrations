@@ -191,7 +191,8 @@ database in the restore drill; the server's health address is in the outside pro
 `python3 -m unittest tests.test_headscale_module` checks, without a container, that the image is pinned by version and
 digest, that the one published port is bound to a required single address, that the template holds no secret, and that
 the policy denies by default and lets phones reach only the servers' web port, and that a build VM (`tag:buildvm`) is reached only by a developer PC (`tag:builddev`) on
-SSH, and reaches nothing itself (owner, 8 December 2026). The behaviour of the running server
+SSH, and reaches nothing itself (owner, 8 December 2026), and that the Windows client (`tag:desktopclient`, P198, a
+trial) reaches only the ERP on 443, never the sign-in gate. The behaviour of the running server
 (health, a node joining, the policy applied) is tried on the test VM, not by this test.
 
 `python3 -m unittest tests.test_thinclient_approval` checks the approval service (only `tag:thinclient`, the

@@ -213,6 +213,12 @@
       "steps": ["build and distribute the app (no server stack)"]
     },
     {
+      "name": "Windows client (P198, step 0: a trial, nothing is deployed)",
+      "paths": ["integrations/desktop-client/**"],
+      "stacks": [],
+      "steps": ["nothing to deploy: a trial program run on the test PCs only"]
+    },
+    {
       "name": "The phone's own alert check and the send-only token's gateway route (P321)",
       "paths": ["deployment/config/proxy/cloud-native-clients.yaml", "mobile-native/app/src/main/kotlin/com/example/erp/app/WaitCheck.kt"],
       "stacks": ["proxy", "mobile"],
