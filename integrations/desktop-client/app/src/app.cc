@@ -344,6 +344,13 @@ void App::ShowPopup(View& view) {
   if (view.browser && !away_) view.browser->GetHost()->SetFocus(true);
 }
 
+bool App::MayTakeKeyboard(View& view, bool by_itself) {
+  if (ending_ || away_) return false;
+  HWND front = GetForegroundWindow();
+  if (view.role == View::kPopup) return !by_itself || front == view.host || front == window_;
+  return !by_itself || (front == window_ && view.role != View::kBar);
+}
+
 void App::OpenWindow(const std::string& address) { Browse(*NewPopup(0, 0), address); }
 
 void App::Title(View& view, const std::wstring& title) {

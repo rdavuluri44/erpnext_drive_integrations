@@ -433,7 +433,7 @@ def next_start():
     wc = Wc("--autostart", "--remote-debugging-port=9333", "--no-sandbox", "--remote-allow-origins=*")
     check("--autostart comes up put away, with its icon", wc.away() and until(lambda: win.tray_icon(wc.window), 10))
     now = win.user32.GetForegroundWindow()
-    check("and leaves the front window alone", not now or win.owner_pid(now) != wc.process.pid, [(win.class_of(h), win.text_of(h)) for h in (front, now) if h])
+    check("and leaves the front window alone", not now or win.owner_pid(now) != wc.process.pid, [(win.class_of(h), win.text_of(h), win.owner_pid(h) == wc.process.pid, hex(win.user32.GetWindowLongW(h, -16) & 0xFFFFFFFF), win.rect(h)) for h in (front, now) if h])
     until(lambda: len(node.said("config")) > configs, 20)
     node.up()
     check("the Desk loads while put away", until(lambda: "desk" in sites.jobs, 40), log()[at:])

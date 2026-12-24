@@ -60,6 +60,7 @@ class App {
   bool MayGo(const Move& move, const char* what);
   std::shared_ptr<View> NewPopup(int width, int height);
   void ShowPopup(View& view);
+  bool MayTakeKeyboard(View& view, bool by_itself);
   void OpenWindow(const std::string& address);
   std::wstring DownloadPlace(const std::wstring& suggested);
   void DownloadEnded(const std::wstring& file, bool complete);

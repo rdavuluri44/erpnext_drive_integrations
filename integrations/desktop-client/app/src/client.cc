@@ -40,7 +40,8 @@ bool MayRun(int id) {
 }
 
 class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHandler, public CefKeyboardHandler, public CefCommandHandler,
-               public CefDownloadHandler, public CefPermissionHandler, public CefDisplayHandler, public CefLoadHandler, public CefContextMenuHandler {
+               public CefDownloadHandler, public CefPermissionHandler, public CefDisplayHandler, public CefLoadHandler, public CefContextMenuHandler,
+               public CefFocusHandler {
  public:
   explicit Client(std::shared_ptr<View> view) : view_(std::move(view)) {}
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
@@ -52,6 +53,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
   CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
   CefRefPtr<CefContextMenuHandler> GetContextMenuHandler() override { return this; }
+  CefRefPtr<CefFocusHandler> GetFocusHandler() override { return this; }
 
   // ---- windows ----
 
@@ -78,6 +80,9 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefRequestHan
   }
   void OnAfterCreated(CefRefPtr<CefBrowser> browser) override { view_->browser = browser; App::Get()->Created(*view_); }
   void OnBeforeClose(CefRefPtr<CefBrowser>) override { App::Get()->Closed(*view_); }
+
+  // A page that loads takes no keyboard: not from another program, and a strip not from the page being typed in.
+  bool OnSetFocus(CefRefPtr<CefBrowser>, FocusSource source) override { return !App::Get()->MayTakeKeyboard(*view_, source == FOCUS_SOURCE_NAVIGATION); }
 
   // ---- where it may go ----
 
